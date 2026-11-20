@@ -1,0 +1,58 @@
+# Build context of deploy/workspace/Dockerfile (built from the repository root). An allowlist
+# (foundation review m7, RN4): everything is out, then exactly what the Dockerfile's COPY lines
+# need comes back in, then what must never be in a layer is taken out again from inside that.
+#
+# What the Dockerfile copies, stage by stage:
+#   node   COPY package.json                       (the pinned pnpm)
+#   build  COPY . .                                (pnpm install --frozen-lockfile for the whole
+#          workspace, so every package.json under apps/ and packages/; turbo build of @polvo/api...
+#          and @polvo/web, which read turbo.json, tsconfig.base.json and vitest.shared.ts, the
+#          last one imported by apps/web/vite.config.ts)
+#   base   COPY deploy/homelab/polvo.nft, deploy/workspace/entrypoint.sh
+# Adding a COPY of anything else means adding it here too; the build fails loudly when it is
+# missing.
+
+# Everything out.
+*
+
+# Back in: the workspace and the root files its install and build read.
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!turbo.json
+!tsconfig.base.json
+!vitest.shared.ts
+!LICENSE
+!apps
+!packages
+!deploy/homelab/polvo.nft
+!deploy/workspace/entrypoint.sh
+
+# Out again, from inside apps/ and packages/.
+# Every dotfile and dot folder: .env files, .npmrc, .netrc, .mcp.json, .aws, .config (gh's token),
+# .git-credentials, .pgpass, .vite, .turbo, .DS_Store. None is tracked there except
+# apps/api/.env.example, which the image does not need.
+**/.*
+# Secrets under any other name.
+**/*.env
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/auth.json
+**/id_rsa*
+**/id_dsa*
+**/id_ecdsa*
+**/id_ed25519*
+# Installed and built on the host: the image installs and builds its own, for Linux.
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+# Local data, logs and test output.
+**/*.log
+**/*.sqlite
+**/*.sqlite3
+**/coverage
+**/test-results
+**/playwright-report
+apps/web/test/screenshots

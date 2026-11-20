@@ -45,6 +45,8 @@ PG_VOLUME=polvo_pgdata
 STACK_ENV=$STACK/.env
 HEALTH_URL=http://127.0.0.1:4420/health
 KEEP_RELEASES=3
+# The Node major the unit, the build and the sandbox need (package.json engines, .nvmrc).
+NODE_MAJOR=26
 POOL_MAX=99
 # The app's own loopback ports (API, MCP proxy, egress proxy, model proxy, pages); the Postgres
 # host port (POLVO_PG_PORT) is added where it is known.
@@ -203,10 +205,7 @@ cmd_install() {
   [[ -x /usr/bin/setpriv ]] || die "/usr/bin/setpriv missing (package util-linux)"
   for c in nft docker git curl node getent useradd groupadd usermod sed awk diff cmp ss; do need_cmd "$c"; done
   docker compose version >/dev/null 2>&1 || die "docker compose v2 missing (package docker-compose-plugin)"
-  [[ -x /usr/bin/node ]] || die "/usr/bin/node missing: the unit runs /usr/bin/node (README.md, Node 22)"
-  local nodemajor
-  nodemajor=$(/usr/bin/node -p 'process.versions.node.split(".")[0]')
-  [[ $nodemajor -ge 22 ]] || die "Node 22 or newer needed at /usr/bin/node, found $nodemajor"
+  check_node /usr/bin/node
 
   [[ -f $ENV_FILE ]] || die "$ENV_FILE missing: write it first (README.md, step 4)"
   [[ -f $PG_ENV_FILE ]] || die "$PG_ENV_FILE missing: write it first (README.md, step 4)"
@@ -335,7 +334,7 @@ install will make sure that (only what is missing or different changes):
     same number, no login, no password; 'polvo' is a member of every one of those groups
   - $( ((ufirst)) && echo "sandbox users polvo-untrusted-01.. exist for uids $ufirst-$ulast (same shape, polvo in no group of theirs)" || echo "no sandbox users (POLVO_UNTRUSTED_POOL empty)")
   - directories exist with these owners and modes (top level only, never recursive):
-      $DATA polvo:polvo 0711, its repos checkouts scratch memory agent-home runs untrusted 0711,
+      $DATA polvo:polvo 0711, its repos checkouts scratch memory agent-home harness-state runs untrusted 0711,
       pages policy 0700; $BACKUPS root:root 0700; $ETC root:polvo 0750;
       $PREFIX root 0755, $RELEASES $admin 0755, $STACK root 0755
   - $ETC/polvo.nft is rendered from polvo.nft for those uid ranges (checked with nft -c); pool
@@ -403,7 +402,7 @@ EOF
   log "directories"
   ensure_dir "$DATA" polvo:polvo 0711
   local d
-  for d in repos checkouts scratch memory agent-home runs untrusted; do ensure_dir "$DATA/$d" polvo:polvo 0711; done
+  for d in repos checkouts scratch memory agent-home harness-state runs untrusted; do ensure_dir "$DATA/$d" polvo:polvo 0711; done
   # Each slot's HOME and work folder are untrusted/slot-<uid>/{home,work}, made 0700 by the
   # engine and emptied around every batch. The slot traverses the levels above them; bin/ holds
   # the engine's pnpm shim, read by every slot.
@@ -412,6 +411,13 @@ EOF
     ensure_dir "$DATA/untrusted/bin" polvo:polvo 0755
   fi
   for d in pages policy; do ensure_dir "$DATA/$d" polvo:polvo 0700; done
+  # An earlier install kept polvo's TMPDIR here (review N7): it now lives in /run/polvo
+  # (polvo-api.service, RuntimeDirectory), never in the backed-up data folder. coreutils rm walks
+  # without following links.
+  if [[ -d $DATA/tmp && ! -L $DATA/tmp ]]; then
+    rm -rf --one-file-system -- "$DATA/tmp"
+    log "  removed: $DATA/tmp (polvo's TMPDIR is /run/polvo now)"
+  fi
   ensure_dir "$BACKUPS" root:root 0700
   ensure_dir "$ETC" root:polvo 0750
   ensure_dir "$PREFIX" root:root 0755
@@ -434,8 +440,11 @@ EOF
   [[ -n $testurl ]] && testpg_sed=(-e "s/@TEST_PG_PORT@/$testport/g")
   sed -e "s/@POOL_FIRST@/$first/g" -e "s/@POOL_LAST@/$last/g" "${untrusted_sed[@]}" "${testpg_sed[@]}" \
     -e "s/@RUN_PORT_FIRST@/$run_first/g" -e "s/@RUN_PORT_LAST@/$run_last/g" \
-    -e "s/@EPHEMERAL_FIRST@/$eph_first/g" -e "s/@EPHEMERAL_LAST@/$eph_last/g" "$HERE/polvo.nft" >"$rendered"
-  grep -q '@POOL_\|@UNTRUSTED_\|@TEST_PG_PORT@\|@RUN_PORT_\|@EPHEMERAL_' "$rendered" && die "polvo.nft: a placeholder was left unreplaced"
+    -e "s/@EPHEMERAL_FIRST@/$eph_first/g" -e "s/@EPHEMERAL_LAST@/$eph_last/g" \
+    -e '/@CHECK_UID@/d' -e '/@LOGIN_UID@/d' "$HERE/polvo.nft" >"$rendered"
+  # No check or sign-in uid here: only the workspace container installs and signs in harness CLIs
+  # (its entrypoint fills them).
+  grep -q '@POOL_\|@UNTRUSTED_\|@TEST_PG_PORT@\|@RUN_PORT_\|@EPHEMERAL_\|@CHECK_UID@\|@LOGIN_UID@' "$rendered" && die "polvo.nft: a placeholder was left unreplaced"
   nft -c -f "$rendered" || die "nft rejected the rendered table; nothing loaded"
   CHANGED=0
   install_file "$rendered" "$ETC/polvo.nft" 0644
@@ -563,24 +572,40 @@ check_sudo() {
   as_root true || die "sudo failed; release needs sudo for 4 steps (README.md, step 6)"
 }
 
-# pnpm: a global one if present, else through corepack (ships with Node 22; the repo's
-# packageManager field pins the version). Never prompts: corepack's download question is off.
+# Node at `bin` must be NODE_MAJOR or newer. The unit runs /usr/bin/node; a release builds with the
+# `node` on PATH.
+check_node() {
+  local bin=$1 major
+  [[ -x $bin ]] || bin=$(command -v "$bin" 2>/dev/null) || true
+  [[ -n $bin && -x $bin ]] || die "$1 missing: the unit runs /usr/bin/node (README.md, Node $NODE_MAJOR)"
+  major=$("$bin" -p 'process.versions.node.split(".")[0]')
+  [[ $major -ge $NODE_MAJOR ]] || die "Node $NODE_MAJOR or newer needed at $bin, found $major (README.md, Node $NODE_MAJOR)"
+}
+
+# pnpm: installed once by the operator, as root, at the version the repo's packageManager field
+# pins (`sudo npm install -g pnpm@<version>`, README.md, Prerequisites). Node 26 ships no corepack,
+# and nothing here downloads pnpm: the same global pnpm builds releases and runs the sandboxed
+# checks of every slot user, who can run it and never write it.
 PNPM=()
 find_pnpm() {
-  if command -v pnpm >/dev/null 2>&1; then
-    PNPM=(pnpm)
-  elif command -v corepack >/dev/null 2>&1; then
-    # turbo looks for a `pnpm` binary on PATH, so put corepack's shims in a private folder
-    # for this run instead of `corepack enable` system-wide (which needs root).
-    local shims
-    shims=$(mktemp -d "${TMPDIR:-/tmp}/polvo-corepack.XXXXXX")
-    corepack enable --install-directory "$shims" pnpm
-    export PATH="$shims:$PATH"
-    PNPM=(pnpm)
-  else
-    die "neither pnpm nor corepack found (Node 22 ships corepack: README.md, Prerequisites)"
-  fi
-  export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+  command -v pnpm >/dev/null 2>&1 ||
+    die "pnpm is not installed: sudo npm install -g pnpm@<packageManager in package.json> (README.md, Prerequisites)"
+  PNPM=(pnpm)
+}
+
+# The installed pnpm must be the one the release pins, or the build and the sandbox would run a
+# different pnpm than CI (and pnpm 10 would fetch the pinned one into your HOME).
+check_pnpm_pin() {
+  local src=$1 sha=$2 pin have
+  pin=$(git -C "$src" show "$sha:package.json" | node -e '
+    let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+      const pm = String(JSON.parse(s).packageManager ?? "").split("+")[0];
+      process.stdout.write(/^pnpm@\d/.test(pm) ? pm.slice(5) : "");
+    });') || true
+  [[ -n $pin ]] || die "the release's package.json pins no pnpm (packageManager)"
+  have=$(cd / && npm_config_manage_package_manager_versions=false pnpm --version 2>/dev/null) || die "pnpm --version failed"
+  [[ $have == "$pin" ]] ||
+    die "pnpm $have is installed; this release pins pnpm $pin: sudo npm install -g pnpm@$pin (README.md, Prerequisites)"
 }
 
 check_installed_copies() {
@@ -621,6 +646,8 @@ cmd_release() {
   [[ $# -eq 1 ]] || die "usage: $ME release <git-ref>   (a tag, branch or commit)"
   local ref=$1
   for c in git tar node curl sudo pgrep; do need_cmd "$c"; done
+  check_node /usr/bin/node
+  check_node node
   find_pnpm
   [[ -d $RELEASES && -w $RELEASES ]] || die "$RELEASES missing or not writable by $(id -un): run sudo $HERE/deploy.sh install first"
 
@@ -633,6 +660,7 @@ cmd_release() {
       git -C "$src" fetch --tags --quiet || die "git fetch failed (POLVO_NO_FETCH=1 to build from what is local)"
   fi
   sha=$(git -C "$src" rev-parse --verify --quiet "$ref^{commit}") || die "'$ref' is not a commit in $src"
+  check_pnpm_pin "$src" "$sha"
   short=${sha:0:12}
   dir=$RELEASES/$short
   prev=$(readlink "$CURRENT" 2>/dev/null || true)
@@ -778,8 +806,8 @@ note() { printf 'NOTE  %s\n' "$*"; }
 as_pool() {
   local uid=$1
   shift
-  /usr/bin/setpriv --reuid="$uid" --regid="$uid" --init-groups \
-    --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- "$@"
+  /usr/bin/setpriv --reuid="$uid" --regid="$uid" --clear-groups \
+    --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs -- "$@"
 }
 
 cmd_verify() {
@@ -792,14 +820,22 @@ cmd_verify() {
   # Firewall table.
   if nft list table inet polvo >/dev/null 2>&1; then pass "nftables table inet polvo is loaded"; else fail "nftables table inet polvo is NOT loaded"; fi
 
+  # polvo's TMPDIR (review N7): systemd's RuntimeDirectory, tmpfs, polvo 0700; never the data folder.
+  if systemctl is-active --quiet polvo-api; then
+    if [[ $(stat -c %U:%a /run/polvo 2>/dev/null) == polvo:700 && $(findmnt -no FSTYPE -T /run/polvo 2>/dev/null) == tmpfs ]]; then
+      pass "polvo's TMPDIR /run/polvo is a tmpfs folder, polvo 0700"
+    else fail "/run/polvo is not polvo's 0700 tmpfs folder: is polvo-api.service the one install writes?"; fi
+  else note "polvo-api is not running: its TMPDIR /run/polvo was not checked"; fi
+  if [[ -e $DATA/tmp ]]; then fail "$DATA/tmp still exists (an older TMPDIR, may hold keys): rerun install"; else pass "no TMPDIR left in the data folder"; fi
+
   # The exact privilege drop of architecture 14.2, started the way polvo-api starts it: as polvo,
   # with the unit's ambient capabilities and no_new_privs.
   if caps=$(systemd-run --quiet --wait --pipe --collect --uid=polvo --gid=polvo \
     -p NoNewPrivileges=yes \
     -p "AmbientCapabilities=CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_KILL CAP_CHOWN" \
     -p "CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_KILL CAP_CHOWN" \
-    /usr/bin/setpriv --reuid="$uid" --regid="$uid" --init-groups \
-    --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- \
+    /usr/bin/setpriv --reuid="$uid" --regid="$uid" --clear-groups \
+    --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs -- \
     /bin/sh -c 'id -u; grep "^Cap" /proc/self/status' 2>&1); then
     if [[ $(head -n 1 <<<"$caps") == "$uid" ]]; then pass "polvo can start a child as $first_user (uid $uid)"; else fail "child runs as uid $(head -n 1 <<<"$caps"), expected $uid"; fi
     local bad=0
@@ -844,7 +880,7 @@ cmd_verify() {
   run_last=$((20000 + 100 * maxruns - 1))
   local chain
   chain=$(nft list chain inet polvo harness_out 2>/dev/null || true)
-  if grep -q "ip daddr 127.0.0.0/8 tcp dport 20000-$run_last accept" <<<"$chain"; then
+  if grep -q "ip daddr 127.0.0.1 tcp dport 20000-$run_last accept" <<<"$chain"; then
     pass "the run slots' rule opens loopback 20000-$run_last to the pool (POLVO_MAX_RUNS=$maxruns)"
   else fail "the loaded table has no rule for loopback 20000-$run_last: rerun install after changing POLVO_MAX_RUNS"; fi
   # The rule must expose nothing that is already there: no listener in the range. A run's own
@@ -863,9 +899,18 @@ cmd_verify() {
   if grep -q 'oifname "lo" ct direction reply accept' <<<"$chain"; then
     pass "loopback replies to a pool user's own connections pass (ct direction reply)"
   else fail "the loaded table has no loopback reply rule: rerun install"; fi
-  if grep -q "ip daddr 127.0.0.0/8 tcp dport $eph_first-$eph_last accept" <<<"$chain"; then
+  if grep -q "ip daddr 127.0.0.1 tcp dport $eph_first-$eph_last accept" <<<"$chain"; then
     pass "the ephemeral rule opens loopback $eph_first-$eph_last to the pool (ip_local_port_range)"
   else fail "the loaded table has no rule for loopback $eph_first-$eph_last (ip_local_port_range changed? rerun install)"; fi
+  # The port rules name 127.0.0.1 only, not the rest of 127.0.0.0/8 (foundation review B1:
+  # Docker's resolver listens on 127.0.0.11). The firewall's answer is "No route to host"; without
+  # it nothing listens there and the answer would be "Connection refused".
+  # Captured first: under pipefail a `| grep -q` takes the failed connect's exit 1 and never passes.
+  local refused
+  refused=$(as_pool "$uid" bash -c "exec 3<>/dev/tcp/127.0.0.2/$eph_last" 2>&1 || true)
+  if grep -q 'No route to host' <<<"$refused"; then
+    pass "$first_user is refused 127.0.0.2:$eph_last (the port rules name 127.0.0.1 only)"
+  else fail "$first_user was not refused by the firewall on 127.0.0.2:$eph_last: the table predates the 127.0.0.1-only rules (rerun install)"; fi
   rt_js='const net = require("net");
 const srv = net.createServer((s) => s.end("ok"));
 srv.on("error", (e) => { console.error(e.message); process.exit(2); });
@@ -933,11 +978,14 @@ setTimeout(() => { console.error("timed out"); process.exit(1); }, 5000);'
       elif as_pool "$suid" test -w "$sdir/$sd"; then pass "$slot_user can write its $sd/"; else fail "$slot_user cannot write $sdir/$sd (owner $(stat -c %U "$sdir/$sd"))"; fi
     done
     if as_pool "$suid" ls "$DATA/checkouts" >/dev/null 2>&1; then fail "$slot_user can list $DATA/checkouts"; else pass "$slot_user cannot list the checkouts"; fi
-    # pnpm as the sandbox finds it: a global one, or corepack behind the engine's shim (R-04).
-    if as_pool "$suid" env -i PATH="/usr/local/bin:/usr/bin:/bin:$DATA/untrusted/bin" HOME=/nonexistent \
-      sh -c 'command -v pnpm >/dev/null || command -v corepack >/dev/null'; then
-      pass "pnpm or corepack resolves on the sandbox PATH for $slot_user"
-    else fail "neither pnpm nor corepack on the sandbox PATH: Node 22 from NodeSource ships corepack (README.md, Sandboxed checks)"; fi
+    # pnpm as the sandbox finds it (R-04): a global one runs. The engine's shim, last on the
+    # PATH, only says that pnpm is missing and exits 127, so this runs pnpm rather than look for it.
+    local spnpm
+    # From /: pnpm reads the working directory, and a slot user cannot enter the admin's clone.
+    if spnpm=$(cd / && as_pool "$suid" env -i PATH="/usr/local/bin:/usr/bin:/bin:$DATA/untrusted/bin" HOME=/nonexistent CI=1 \
+      npm_config_manage_package_manager_versions=false pnpm --version 2>/dev/null); then
+      pass "pnpm $spnpm runs on the sandbox PATH for $slot_user"
+    else fail "no pnpm on the sandbox PATH: sudo npm install -g pnpm@<packageManager in package.json> (README.md, Sandboxed checks)"; fi
     if [[ -x /usr/bin/prlimit ]]; then pass "/usr/bin/prlimit exists (sandbox limits)"; else fail "/usr/bin/prlimit is missing (util-linux)"; fi
     # Nothing of a finished batch lives on (R-08). A fix running right now shows up here too.
     local left=0 su

@@ -17,6 +17,7 @@ const BASE_ENV = {
   POLVO_DATA_DIR: "/tmp/x",
   BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
   POLVO_ISOLATION: "none",
+  POLVO_UNSAFE_NO_ISOLATION: "1",
 };
 
 describe("S-04 allowed hosts", () => {

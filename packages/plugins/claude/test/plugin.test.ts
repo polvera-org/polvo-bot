@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import type { SecretValue } from "@polvo/kernel";
+import { DEFAULT_RUN_LIMITS, type SecretValue } from "@polvo/kernel";
 import {
   collectRun,
   createTestHost,
@@ -22,7 +22,8 @@ import {
   tempRunRequest,
 } from "@polvo/kernel/testing";
 
-import { OAUTH_BETA } from "../src/auth.js";
+import { fixedAuth, OAUTH_BETA } from "../src/auth.js";
+import { API_KEY_NOT_SUBSCRIPTION, createClaudeHarness } from "../src/harness.js";
 import { createClaudePlugin } from "../src/plugin.js";
 import { sandboxCacheEnv, sandboxCacheRoot } from "../src/settings.js";
 import { FIXTURES } from "./support.js";
@@ -116,8 +117,9 @@ describe("claude plugin", () => {
           "MCP_TOOL_TIMEOUT",
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "DISABLE_AUTOUPDATER",
+          "DISABLE_UPDATES",
           "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
-          ...Object.keys(sandboxCacheEnv(req, { home: "/Users/dev", buildPath: [] })),
+          ...Object.keys(sandboxCacheEnv(req)),
         ]),
       ].sort(),
     );
@@ -199,21 +201,15 @@ describe("claude plugin", () => {
         expect(touches(fs.allowWrite!, owner), owner).toBe(false);
       for (const owner of [".npm", "Library/Caches/pnpm"])
         expect(touches(fs.allowRead!, owner), owner).toBe(false);
-      // Of ~/.cache (other tools keep tokens there) only corepack's folder is readable.
-      expect(fs.allowRead!.filter((x) => inside(x, join(home, ".cache")))).toEqual([
-        join(home, ".cache", "node", "corepack"),
-      ]);
+      // Nothing of ~/.cache (other tools keep tokens there) is readable.
+      expect(fs.allowRead!.filter((x) => inside(x, join(home, ".cache")))).toEqual([]);
       // pnpm's own folder (it holds the `pnpm` program) is on the build path: read, never written.
       expect(touches(fs.allowWrite!, "Library/pnpm"), "Library/pnpm").toBe(false);
       expect(fs.allowRead).toContain(join(home, "Library", "pnpm"));
-      // corepack's own folder (it holds the pnpm node's shim runs): read, never written.
-      const corepack = join(home, ".cache", "node", "corepack");
-      expect(fs.allowRead).toContain(corepack);
-      expect(touches(fs.allowWrite!, ".cache/node/corepack")).toBe(false);
-      expect(p.env.COREPACK_HOME).toBe(corepack);
-      expect(p.env.COREPACK_DEFAULT_TO_LATEST).toBe("0");
+      // Node 26 has no corepack: nothing points a run at one.
+      expect(Object.keys(p.env).some((k) => k.startsWith("COREPACK_"))).toBe(false);
       // Every other cache variable points into the space's caches, and the folders exist.
-      const env = sandboxCacheEnv(dirs, { home, buildPath: [] });
+      const env = sandboxCacheEnv(dirs);
       for (const [k, v] of Object.entries(env)) {
         expect(p.env[k], k).toBe(v);
         if (/^(npm_config_cache|npm_config_.*_dir|XDG_)/.test(k)) {
@@ -227,12 +223,8 @@ describe("claude plugin", () => {
           "npm_config_store_dir",
           "npm_config_cache_dir",
           "XDG_CACHE_HOME",
-          "COREPACK_HOME",
         ]),
       );
-      expect(
-        sandboxCacheEnv(dirs, { home, buildPath: [], corepackHome: "/opt/corepack" }).COREPACK_HOME,
-      ).toBe("/opt/corepack");
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -535,6 +527,157 @@ describe("claude plugin with a stored token, against the guarded secret store", 
       await host.dispose();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("billing", () => {
+  const API_KEY = "sk-ant-api03-not-a-real-key";
+  const SUBSCRIPTION = { billing: "subscription", subscriptionMaxTurns: 20 };
+
+  const hosted = (o: {
+    env?: Record<string, string>;
+    secrets?: Record<string, SecretValue | string>;
+    config?: Record<string, unknown>;
+  }) =>
+    createTestHost({
+      plugins: [createClaudePlugin()],
+      env: o.env ?? {},
+      secrets: { claude: o.secrets ?? {} },
+      config: { claude: { binaryPath: FAKE_CLI_PATH, ...o.config } },
+    });
+
+  it("is metered by default", async () => {
+    const host = await hosted({ secrets: { token: TOKEN } });
+    try {
+      expect(host.registry.harness("claude")!.billing).toEqual({ mode: "metered" });
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("subscription with a setup token or a development login, with its limits", async () => {
+    for (const o of [
+      { secrets: { token: TOKEN } },
+      { env: { POLVO_ISOLATION: "none", HOME: "/Users/dev", USER: "dev" } },
+    ]) {
+      const host = await hosted({ ...o, config: SUBSCRIPTION });
+      try {
+        expect(host.registry.harness("claude")!.billing).toEqual({
+          mode: "subscription",
+          maxTurns: 20,
+          timeoutMs: 30 * 60_000,
+        });
+      } finally {
+        await host.dispose();
+      }
+    }
+  });
+
+  it("an Anthropic API key forces metered", async () => {
+    const host = await hosted({ secrets: { token: API_KEY }, config: SUBSCRIPTION });
+    try {
+      const h = host.registry.harness("claude")!;
+      expect(h.billing).toEqual({ mode: "metered", maxTurns: 20, timeoutMs: 30 * 60_000 });
+      expect(JSON.stringify(h.billing)).not.toContain(API_KEY);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("a key swapped for an API key since the last check: the uncapped run is refused, then metered", async () => {
+    const h = createClaudeHarness({
+      bin: FAKE_CLI_PATH,
+      auth: fixedAuth({ kind: "token", value: API_KEY }),
+      billing: { mode: "subscription" },
+      credential: { apiKey: false },
+    });
+    expect(h.billing?.mode).toBe("subscription");
+    const req = tempRunRequest();
+    try {
+      const { events } = await collectRun(
+        await h.start({ ...req, limits: { ...req.limits, maxCostMicrousd: Infinity } }),
+      );
+      expect(events).toEqual([{ kind: "error", message: API_KEY_NOT_SUBSCRIPTION, fatal: true, retry: false }]);
+      expect(JSON.stringify(events)).not.toContain(API_KEY);
+      expect(h.billing?.mode).toBe("metered");
+    } finally {
+      removeRunDirs(req);
+    }
+  });
+
+  it("F4: an API key first seen at the proxy grant of a subscription run gets no grant, and the run is refused", async () => {
+    const h = createClaudeHarness({
+      bin: FAKE_CLI_PATH,
+      auth: fixedAuth({ kind: "token", value: API_KEY }),
+      billing: { mode: "subscription" },
+      credential: { apiKey: false },
+    });
+    // What the engine does: read billing, ask for a grant, then start the run.
+    expect(h.billing?.mode).toBe("subscription");
+    let granted = false;
+    const grant = h.withUpstreamAuth!(() => {
+      granted = true;
+      return "polvo-run-token";
+    });
+    await expect(grant).rejects.toThrow(API_KEY_NOT_SUBSCRIPTION);
+    await grant.catch((err: unknown) => expect(String(err)).not.toContain(API_KEY));
+    expect(granted).toBe(false);
+    expect(h.billing?.mode).toBe("metered");
+    // The engine starts the run without the proxy (the grant failed): refused, not uncapped.
+    const req = tempRunRequest();
+    try {
+      const { events } = await collectRun(
+        await h.start({ ...req, limits: { ...req.limits, maxCostMicrousd: Infinity } }),
+      );
+      expect(events).toEqual([{ kind: "error", message: API_KEY_NOT_SUBSCRIPTION, fatal: true, retry: false }]);
+    } finally {
+      removeRunDirs(req);
+    }
+  });
+
+  it("F4: a proxied uncapped run is refused when the grant already marked the key", async () => {
+    const h = createClaudeHarness({
+      bin: FAKE_CLI_PATH,
+      auth: fixedAuth({ kind: "token", value: API_KEY }),
+      billing: { mode: "subscription" },
+      credential: { apiKey: false },
+    });
+    await h.withUpstreamAuth!(() => "t").catch(() => undefined);
+    const req = tempRunRequest({ modelProxy: { url: "http://127.0.0.1:4423", token: "polvo-run-x" } });
+    try {
+      const { events } = await collectRun(
+        await h.start({ ...req, limits: { ...req.limits, maxCostMicrousd: Infinity } }),
+      );
+      expect(events).toEqual([{ kind: "error", message: API_KEY_NOT_SUBSCRIPTION, fatal: true, retry: false }]);
+    } finally {
+      removeRunDirs(req);
+    }
+  });
+
+  it("F4: once metered, an API key is granted as before; a setup token on subscription too", async () => {
+    for (const [value, billing, credential] of [
+      [API_KEY, { mode: "subscription" }, { apiKey: true }],
+      [API_KEY, { mode: "metered" }, { apiKey: false }],
+      [API_KEY, { mode: "subscription" }, { apiKey: null }],
+      [TOKEN, { mode: "subscription" }, { apiKey: false }],
+    ] as const) {
+      const h = createClaudeHarness({
+        bin: FAKE_CLI_PATH,
+        auth: fixedAuth({ kind: "token", value }),
+        billing,
+        credential: { ...credential },
+      });
+      expect(await h.withUpstreamAuth!(() => "polvo-run-token")).toBe("polvo-run-token");
+    }
+  });
+
+  it("an uncapped run with a setup token starts, with no --max-budget-usd", async () => {
+    const { echo } = await echoRun({
+      env: { HOME: "/Users/dev", USER: "dev" },
+      secrets: { token: { type: "token", value: TOKEN } },
+      req: { limits: { ...DEFAULT_RUN_LIMITS, killGraceMs: 300, maxCostMicrousd: Infinity } },
+    });
+    expect(echo.argv).not.toContain("--max-budget-usd");
   });
 });
 

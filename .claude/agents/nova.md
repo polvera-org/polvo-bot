@@ -65,7 +65,7 @@ moves; mark `blocked` and surface blockers.
 ### 3. Verify (Nebula + live check)
 
 Nothing is done until it passes **both**: Nebula's QA + security review against
-the acceptance criteria, **and** a live behavior check (Playwright / running the
+the acceptance criteria, **and** a live behavior check (`agent-browser` / running the
 thing). On failure, send Ada specific feedback and contain the blast radius — fix
 the broken step, don't restart the flow.
 

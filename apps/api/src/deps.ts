@@ -3,11 +3,12 @@
 // only reach a package through what is listed here.
 import type { Automations } from "@polvo/automations";
 import type { Catalog } from "@polvo/bundles";
-import type { CredentialStore, Engine } from "@polvo/engine";
+import type { CredentialStore, Engine, HarnessInstaller, HarnessLogin, IsolationSelfTest } from "@polvo/engine";
 import type { Kernel, Redactor, SpaceRef } from "@polvo/kernel";
 import type { PagesService } from "@polvo/pages";
 import type { createAssist } from "@polvo/router";
 import type { HarnessCheck } from "@polvo/shared";
+import type { Workspaces } from "@polvo/workspaces";
 import type pg from "pg";
 import type { Logger } from "pino";
 
@@ -42,6 +43,11 @@ export interface ApiDeps {
   /** Masks secrets in what the API logs or echoes. */
   redactor: Redactor;
   /**
+   * The engine's `@polvo/workspaces`, for deleting a space: in users isolation its folders are
+   * removed as its run user (`removeDirectory`). Absent (tests): the host removes alone.
+   */
+  workspaces?: Pick<Workspaces, "removeDirectory">;
+  /**
    * Opens and closes one space in every package, in order. The API calls `open` after it creates
    * a space (setup, `POST /spaces`); `assemble` calls it for each existing space at boot.
    */
@@ -59,6 +65,25 @@ export interface ApiDeps {
    * not `kernel.health` (which needs an open space). `recheck` skips any cached answer.
    */
   harnessProbe(opts: { recheck: boolean }): Promise<HarnessCheck[]>;
+  /**
+   * The boot self-test of the walls (design 9.3), already run once by `compose`. Read by
+   * `GET /api/instance/isolation` and `polvo verify`. Absent (tests): reported as not run.
+   */
+  isolation?: IsolationSelfTest;
+  /**
+   * Installs the harness plugins' pinned CLIs in the workspace container (`managed`); elsewhere it
+   * only reports that the owner installs them. Absent (hand-built test deps): the install routes
+   * answer 404.
+   */
+  harnessInstaller?: HarnessInstaller;
+  /**
+   * "Log in with your Claude account": runs the CLI's sign-in on the server as the reserved
+   * sign-in uid (the workspace container). Elsewhere it reports why not. Absent (hand-built test
+   * deps): the sign-in routes answer 404.
+   */
+  harnessLogin?: HarnessLogin;
+  /** Each sign-in recipe's secret slot, by plugin id: where the token is stored. */
+  harnessLoginSlots?: Record<string, string>;
   /** The app version, for `GET /about` and `GET /health`. */
   version: string;
   /** Where the server runs, in plain words, for Settings › About. Default "This computer". */

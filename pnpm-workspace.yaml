@@ -5,3 +5,13 @@ packages:
 
 onlyBuiltDependencies:
   - esbuild
+
+# Platform packages for this machine and for Linux on the same CPU (esbuild, rollup, turbo), so one
+# node_modules also runs vitest inside the workspace container, where the repository is mounted
+# read-only (`pnpm test:isolation`; design 7.4, spike S2). Docker Desktop runs containers on the
+# Mac's own CPU, and CI installs on Linux itself, so the other CPU is not needed. musl builds are
+# left out: the image is Debian (glibc).
+supportedArchitectures:
+  os: [current, linux]
+  cpu: [current]
+  libc: [current, glibc]

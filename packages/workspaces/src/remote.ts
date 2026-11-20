@@ -272,6 +272,49 @@ export function pushRefspec(branch: string, baseBranch?: string, remoteBranch?: 
   return `refs/heads/${branch}:refs/heads/${to}`;
 }
 
+/**
+ * Why a `git push --porcelain` failed, in one line of at most 400 characters: the server's
+ * `remote:` lines (GH007 private email, GH013 rules, a missing workflow scope), each rejected ref
+ * from the porcelain `!` lines with its reason, then git's final `error:`/`fatal:` line. Any
+ * `user:token@` inside a URL is removed.
+ */
+export function pushFailureDetail(stdout: string, stderr: string): string {
+  const lines = (t: string) =>
+    t
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+  const err = lines(stderr);
+  const remote = err
+    .filter((l) => /^remote:/.test(l))
+    .map((l) => l.replace(/^remote:\s*/, "").trim())
+    .filter((l) => l && !/^[-=*\s]+$/.test(l));
+  // Porcelain: `!\t<from>:<to>\t[rejected] (reason)`; the reason is the useful part.
+  const rejected = lines(stdout)
+    .filter((l) => l.startsWith("!"))
+    .map((l) => {
+      const f = l.split("\t");
+      return `${f[1] ?? ""} ${f.slice(2).join(" ")}`.trim();
+    });
+  const last = [...err].reverse().find((l) => /^(error|fatal):/.test(l));
+  const parts = [...remote, ...rejected, ...(last ? [last] : [])];
+  const text = (parts.length ? parts : err.slice(-3)).join(" | ");
+  const clean = text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1");
+  return clean.length > 400 ? `${clean.slice(0, 399)}…` : clean;
+}
+
+/**
+ * A plain next step for a push failure the owner can fix, or null. GitHub refuses a token without
+ * the `workflow` scope when the pushed branch's workflow files differ from the repository's: a
+ * branch made on an older base carries the old ones, and syncing the folder with its base first
+ * brings the current ones in.
+ */
+export function pushFailureHint(output: string): string | null {
+  if (/without [`'"]?workflow[`'"]? scope/i.test(output))
+    return "The branch was made on an older base whose workflow files differ from the current ones. Sync the folder with its base first (Fetch and sync), then try again.";
+  return null;
+}
+
 // ---- GitHub ----------------------------------------------------------------------------------------
 
 /** `owner/repo` for a github.com remote, or null for any other host. */

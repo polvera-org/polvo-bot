@@ -3,7 +3,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { agents as agentsTable, withSpaceDb } from "@polvo/db";
+import { agents as agentsTable, getPluginState, withSpaceDb } from "@polvo/db";
 import {
   agentSchema,
   approvalSchema,
@@ -121,6 +121,33 @@ describe.skipIf(!reachable)("space resources", () => {
     const off = await call("PATCH", "/api/plugins/echo", { enabled: false, secrets: { token: "" } });
     expect(off.json()).toMatchObject({ state: { enabled: false, secretsSet: [] } });
     expect((await call("GET", "/api/plugins/nope")).statusCode).toBe(404);
+  });
+
+  it("a locked toggle is sent off with the reason, cannot be saved on, and is switched off when it goes stale", async () => {
+    await call("PATCH", "/api/plugins/echo", { config: { channel: "#general" }, enabled: true });
+    const ref = await w.spaceRef(space);
+    const stored = () => withSpaceDb({ spaceId: ref.id, schemaName: ref.schemaName }, (db) => getPluginState(db, "echo"));
+    const state = async () => (await call("GET", "/api/plugins/echo")).json<{ state: { config: Record<string, unknown>; locked?: Record<string, string> } }>().state;
+    expect(await state()).toMatchObject({ config: { loud: false }, locked: { loud: "Press Check first." } });
+
+    const refused = await call("PATCH", "/api/plugins/echo", { config: { channel: "#general", loud: true } });
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json<{ error: { details: { issues: unknown[] } } }>().error.details.issues).toEqual([{ key: "loud", message: "Press Check first." }]);
+
+    expect((await call("POST", "/api/plugins/echo/actions/check")).json()).toMatchObject({ ok: true });
+    expect((await state()).locked).toBeUndefined();
+    const on = await call("PATCH", "/api/plugins/echo", { config: { channel: "#general", loud: true } });
+    expect(on.statusCode).toBe(200);
+    expect(on.json()).toMatchObject({ state: { config: { loud: true } } });
+    const row = await stored();
+    expect(row).toMatchObject({ config: { loud: true }, data: { checked: true } });
+
+    // The check goes stale: the stored setting is switched off, and the page says why.
+    await call("POST", "/api/plugins/echo/actions/uncheck");
+    expect(await state()).toMatchObject({ config: { loud: false }, locked: { loud: "Press Check first." } });
+    const after = await stored();
+    expect(after?.config).toMatchObject({ loud: false });
+    await call("PATCH", "/api/plugins/echo", { enabled: false });
   });
 
   it("adds, undoes and updates marketplace entries", async () => {

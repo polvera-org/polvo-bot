@@ -23,6 +23,7 @@ import {
   listPluginStates,
   listSpaces,
   migrateAll,
+  savePluginData,
   savePluginState,
   withLandlordDb,
   withSpaceDb,
@@ -35,14 +36,22 @@ import {
   createEgressProxy,
   createEngine,
   createOrchestration,
+  createIsolationSelfTest,
+  createHarnessInstaller,
+  createHarnessLogin,
   createSecretRedactor,
   engineConfigFromEnv,
   isSensitivePath,
+  isWorkspaceContainer,
+  killUidProcesses,
 } from "@polvo/engine";
 import type {
   EgressProxy,
   Engine,
   EngineConfig,
+  HarnessInstaller,
+  HarnessLogin,
+  IsolationProbes,
   OrchestrationConfig,
   RouterCandidate,
   RouterHook,
@@ -76,7 +85,8 @@ import type { ApiDeps } from "./deps.js";
 import { createApiLogger } from "./logger.js";
 import { createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
 import { ensureHarnessUser } from "./ops/harness-user.js";
-import { firstPartyPlugins, harnessesForProbe } from "./plugins/registry.js";
+import { checkIsolationAtBoot, createOpsSocket, opsSocketPath } from "./ops/isolation.js";
+import { firstPartyPlugins, harnessLoginRecipes, harnessRecipes, harnessesForProbe } from "./plugins/registry.js";
 import { createHostNotifier } from "./push/index.js";
 import type { PushSender } from "./push/index.js";
 import { spaceRefOf } from "./routes/instance.js";
@@ -113,6 +123,12 @@ export interface ComposeOptions {
   hostLabel?: string;
   /** Replaces the Web Push sender (tests: a fake that records; never a real push service). */
   pushSender?: PushSender;
+  /** Replaces probes of the isolation self-test (tests: this machine has no setpriv or nftables). */
+  isolationProbes?: Partial<IsolationProbes>;
+  /** Replaces the harness CLI installer (tests: one over a temporary folder and a fake server). */
+  harnessInstaller?: HarnessInstaller;
+  /** Replaces the harness sign-in (tests: one over a fake CLI). */
+  harnessLogin?: HarnessLogin;
 }
 
 export interface Listening {
@@ -156,14 +172,22 @@ const PROBE_CACHE_MS = 60_000;
 
 const tenant = (space: Pick<SpaceRef, "id" | "schemaName">) => ({ spaceId: space.id, schemaName: space.schemaName });
 
-/** The kernel's plugin state in the space's `plugin_state` table. */
+/** The kernel's plugin state (settings and each plugin's own data) in the space's `plugin_state` table. */
 const dbPluginStore: PluginStateStore = {
   async list(space) {
     const rows = await withSpaceDb(tenant(space), (db) => listPluginStates(db));
-    return rows.map((r) => ({ pluginId: r.pluginId, enabled: r.enabled, config: (r.config as Record<string, unknown>) ?? {} }));
+    return rows.map((r) => ({
+      pluginId: r.pluginId,
+      enabled: r.enabled,
+      config: (r.config as Record<string, unknown>) ?? {},
+      data: (r.data as Record<string, unknown>) ?? {},
+    }));
   },
   async save(space, s) {
     await withSpaceDb(tenant(space), (db) => savePluginState(db, s));
+  },
+  async saveData(space, pluginId, data) {
+    await withSpaceDb(tenant(space), (db) => savePluginData(db, pluginId, data));
   },
 };
 
@@ -236,6 +260,17 @@ function siteKitPaths(dataDir: string): { wrapperBin: string; readable: string[]
   return { wrapperBin, readable };
 }
 
+/** POLVO_CLAUDE_BIN and POLVO_CURSOR_BIN default to the installed CLIs' `current` paths. */
+function withInstalledBins(env: Env, installer: HarnessInstaller): Env {
+  const out: Record<string, string | undefined> = { ...env };
+  for (const [name, id] of [
+    ["POLVO_CLAUDE_BIN", "claude"],
+    ["POLVO_CURSOR_BIN", "cursor"],
+  ] as const)
+    if (!env[name]?.trim()) out[name] = installer.binPath(id) ?? undefined;
+  return out;
+}
+
 /** What plugins see as `HostContext.env` (the harness plugins' table in their READMEs). */
 function kernelEnv(env: Env, config: ApiConfig, buildPath: string[]): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {
@@ -254,7 +289,6 @@ function kernelEnv(env: Env, config: ApiConfig, buildPath: string[]): Record<str
     "POLVO_SLACK_API_BASE",
     "POLVO_GITHUB_API_BASE",
     "POLVO_GITHUB_GIT_BASE",
-    "COREPACK_HOME",
   ])
     if (env[k]?.trim()) out[k] = env[k];
   // The GitHub plugin's loop-guard mark key (review R-05): HKDF-SHA256 of the credentials master
@@ -319,7 +353,7 @@ function createHarnessProbe(env: Env, config: ApiConfig, buildPath: string[]): A
   async function probeAll(): Promise<HarnessCheck[]> {
     const home = mkdtempSync(path.join(tmpdir(), "polvo-probe-"));
     try {
-      const probeEnv = buildHarnessEnv({ home });
+      const probeEnv = buildHarnessEnv({ home, tmpdir: home });
       const results = await Promise.all(
         harnessesForProbe({ env, devLogin, buildPath }).map(async (h) => ({ h, health: await h.probe({ env: probeEnv }) })),
       );
@@ -347,6 +381,22 @@ function createHarnessProbe(env: Env, config: ApiConfig, buildPath: string[]): A
   };
 }
 
+/**
+ * `POLVO_HARNESS_AUTO_INSTALL`: each named CLI with nothing installed yet is installed in the
+ * background, as if the owner had clicked Install. Never on a host that does not manage them.
+ */
+function autoInstallHarnesses(installer: HarnessInstaller, ids: string[], log: Logger): void {
+  for (const id of ids)
+    void (async () => {
+      const s = await installer.status(id);
+      if (!s?.managed || s.installed !== null) return;
+      log.info({ harness: id, version: s.pinned }, "installing a harness CLI at start (POLVO_HARNESS_AUTO_INSTALL)");
+      await installer.install(id);
+    })().catch((err: unknown) =>
+      log.warn({ harness: id, err: err instanceof Error ? err.message : String(err) }, "harness CLI install at start did not begin"),
+    );
+}
+
 // ── The composition ───────────────────────────────────────────────────────────────────────────
 
 export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Promise<Composed> {
@@ -360,7 +410,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   const log: Logger = createApiLogger({ level: config.logLevel, redactor }, opts.logDestination);
   if (config.isolation === "none")
     log.warn(
-      "Development mode (POLVO_ISOLATION=none): agents run as this OS user with its own Claude Code login. Only the no-credentials wall applies; there is no separate user and no egress filter.",
+      "UNSAFE: no isolation (POLVO_ISOLATION=none with POLVO_UNSAFE_NO_ISOLATION=1). Agents run as this OS user with its own files, logins and network. Only the no-credentials wall applies; there is no separate user and no egress filter.",
     );
 
   // Migrations run before anything opens a space (architecture 11.4).
@@ -379,12 +429,93 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     ...(loopbackGitBase ? { allowLoopbackHttp: { base: loopbackGitBase } } : {}),
   });
   let egress: EgressProxy | null = null;
+  let egressPort: number | null = null;
   if (config.isolation === "users") {
     egress = createEgressProxy({ port: ports.egress, log: log.child({ area: "egress" }) });
-    await egress.listen();
+    egressPort = (await egress.listen()).port;
+  }
+
+  const engineConfig = engineConfigFromEnv(
+    { ...env, POLVO_ISOLATION: config.isolation },
+    {
+      dataDir,
+      isolation: config.isolation,
+      maxRuns: config.maxRuns,
+      mcpPort: ports.mcp,
+      egressAllow: config.egressAllow,
+      toolTimeoutMs: TOOL_TIMEOUT_MS,
+      ...opts.engine,
+    },
+  );
+  // The walls, tested as the first pool uid now that the egress proxy listens (design 9.3). Not
+  // applicable (nothing privileged runs) with isolation none or outside the workspace container.
+  // Reported only, unless POLVO_REQUIRE_ISOLATION=1.
+  const isolation = createIsolationSelfTest({
+    config: engineConfig,
+    probeAs: config.agentPool ? { uid: config.agentPool.first, gid: config.agentPool.first } : null,
+    lastPoolAs: config.agentPool ? { uid: config.agentPool.last, gid: config.agentPool.last } : null,
+    sandboxAs: engineConfig.untrustedPool
+      ? { uid: engineConfig.untrustedPool.first, gid: engineConfig.untrustedPool.first }
+      : null,
+    loginAs: config.harnessLoginUid != null ? { uid: config.harnessLoginUid, gid: config.harnessLoginUid } : null,
+    egressPort,
+    log: log.child({ area: "isolation" }),
+    ...(opts.isolationProbes ? { probes: opts.isolationProbes } : {}),
+  });
+  try {
+    await checkIsolationAtBoot(isolation, { requireIsolation: config.requireIsolation ?? false, log });
+  } catch (err) {
+    if (egress) await egress.close();
+    await closePool();
+    throw err;
   }
 
   const buildPath = harnessBuildPath(env, dataDir);
+
+  // The harness CLIs: in the workspace container this process installs them (design amendment
+  // 1), and the plugins run `/opt/polvo-harness/<id>/current/<bin>` unless POLVO_*_BIN says
+  // otherwise. The new CLI's `--version` runs as the reserved check uid, never a space's (review
+  // M3): the entrypoint always sets it in the container. Elsewhere the owner installs.
+  const managedHarness = isWorkspaceContainer(env);
+  const checkUid = config.harnessCheckUid ?? null;
+  if (managedHarness && config.isolation === "users" && checkUid === null)
+    throw new Error("POLVO_HARNESS_CHECK_UID is not set: the workspace entrypoint sets it from the image. Rebuild the image.");
+  const harnessInstaller =
+    opts.harnessInstaller ??
+    createHarnessInstaller({
+      managed: managedHarness,
+      recipes: harnessRecipes(),
+      log: log.child({ area: "harness-install" }),
+      versionAs: managedHarness && checkUid !== null ? { uid: checkUid, gid: checkUid } : null,
+      stopUid: killUidProcesses,
+    });
+  const harnessEnv = managedHarness ? withInstalledBins(env, harnessInstaller) : env;
+
+  // "Log in with your Claude account": the CLI's own sign-in, run on this server as the reserved
+  // sign-in uid (POLVO_HARNESS_LOGIN_UID, the image's `polvo-harness-login`), through the egress
+  // proxy with the sign-in hosts only. Only in the workspace container with users isolation;
+  // anywhere else the page says why and offers pasting a token. A missing uid (an image older
+  // than this code) is not a boot error: the sign-in is just not offered.
+  const loginUid = config.harnessLoginUid ?? null;
+  const loginRecipes = harnessLoginRecipes();
+  const harnessLogin =
+    opts.harnessLogin ??
+    createHarnessLogin({
+      recipes: loginRecipes.map((r) => r.recipe),
+      unavailable: !managedHarness
+        ? "Signing in from this page works when polvo runs in its workspace container. On this machine, paste a token instead."
+        : config.isolation !== "users" || !egress
+          ? "Signing in from this page needs the workspace container's isolation. Paste a token instead."
+          : loginUid === null
+            ? "This server has no sign-in user (POLVO_HARNESS_LOGIN_UID): update the polvo image, or paste a token instead."
+            : null,
+      loginAs: loginUid !== null ? { uid: loginUid, gid: loginUid } : null,
+      homeRoot: path.join(dataDir, "harness-login"),
+      binPath: (id) => harnessInstaller.binPath(id),
+      egress,
+      stopUid: killUidProcesses,
+      log: log.child({ area: "harness-login" }),
+    });
 
   // Pages: the store, the service, the target. The listener starts in `start()`.
   const pagesBase = (config.pagesUrl ?? `http://127.0.0.1:${ports.pages}`).replace(/\/+$/, "");
@@ -422,7 +553,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       // `search_web` and `ask_web`: every agent has them (a sandboxed run cannot reach the web).
       webToolsHost({ keys: webKeys(config, credentials, log), ...(opts.webFetch ? { fetch: opts.webFetch } : {}) }),
     ],
-    env: kernelEnv(env, config, buildPath),
+    env: kernelEnv(harnessEnv, config, buildPath),
     // Plugin `uses` declarations are audited; POLVO_PLUGIN_STRICT=1 refuses undeclared services.
     strictPlugins: env.POLVO_PLUGIN_STRICT === "1",
   });
@@ -433,18 +564,6 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     POLVO_ROUTER_FALLBACK: config.routerFallback ?? undefined,
   });
   const redact = (t: string) => redactor.redact(t);
-  const engineConfig = engineConfigFromEnv(
-    { ...env, POLVO_ISOLATION: config.isolation },
-    {
-      dataDir,
-      isolation: config.isolation,
-      maxRuns: config.maxRuns,
-      mcpPort: ports.mcp,
-      egressAllow: config.egressAllow,
-      toolTimeoutMs: TOOL_TIMEOUT_MS,
-      ...opts.engine,
-    },
-  );
   const engineOptions = {
     config: engineConfig,
     log: log.child({ area: "engine" }),
@@ -456,6 +575,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     budget,
     workspaces,
     egress,
+    isolation,
     router: routerHook(createRouter({ ...routerCfg, redact })),
   };
   const engine = createEngine(engineOptions);
@@ -508,6 +628,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     kernel,
     engine,
     credentials,
+    workspaces,
     automations,
     pages: { service: pages },
     catalog,
@@ -544,9 +665,13 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       },
       degraded: () => [...degraded.values()].map((d) => ({ spaceId: d.space.id, error: d.error, since: d.since })),
     },
-    harnessProbe: opts.harnessProbe ?? createHarnessProbe(env, config, buildPath),
+    isolation,
+    harnessProbe: opts.harnessProbe ?? createHarnessProbe(harnessEnv, config, buildPath),
+    harnessInstaller,
+    harnessLogin,
+    harnessLoginSlots: Object.fromEntries(loginRecipes.map((r) => [r.recipe.id, r.slot])),
     version: opts.version ?? API_VERSION,
-    hostLabel: opts.hostLabel ?? (config.isolation === "none" ? "This computer (development mode)" : "This computer"),
+    hostLabel: opts.hostLabel ?? (config.isolation === "none" ? "This computer (no isolation, unsafe)" : "This computer"),
   };
   market = createMarket(deps);
 
@@ -596,6 +721,13 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     },
   });
 
+  // `polvo verify` asks this process over a socket only the API's own user can open. Only where
+  // the self-test applies (users isolation in the workspace container): elsewhere nothing changes.
+  const opsSocket =
+    engineConfig.isolation === "users" && engineConfig.workspaceContainer
+      ? createOpsSocket({ socketPath: opsSocketPath(dataDir), isolation, log })
+      : null;
+
   let stopped: Promise<void> | null = null;
   let listening = false;
   const composed: Composed = {
@@ -610,7 +742,12 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     async start() {
       const api = await app.listen({ host: config.host, port: config.port });
       const pagesPort = await pagesServer.listen(ports.pages, config.host);
+      // Reported, not gating (W3): without the socket only `polvo verify` is lost.
+      await opsSocket?.listen().catch((err: unknown) =>
+        log.error({ err: err instanceof Error ? err.message : String(err) }, "the ops socket for `polvo verify` did not open"),
+      );
       listening = true;
+      autoInstallHarnesses(harnessInstaller, config.harnessAutoInstall ?? [], log);
       const host = config.host.includes(":") ? `[${config.host}]` : config.host;
       return { api, pages: `http://${host}:${pagesPort}`, mcp: mcpUrl };
     },
@@ -619,6 +756,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
         // Stop taking requests; long-lived streams are cut once the runs behind them have ended.
         const closing = listening ? app.close() : Promise.resolve();
         const pagesClosing = listening ? pagesServer.close() : Promise.resolve();
+        const opsClosing = opsSocket ? opsSocket.close() : Promise.resolve();
         await automations.stop();
         // No report is delivered while the engine shuts down: the next start delivers it.
         orchestration.dispose();
@@ -628,8 +766,11 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
         app.server.closeAllConnections();
         await closing;
         await pagesClosing;
+        await opsClosing;
         if (!listening) await app.close();
         await kernel.dispose();
+        // A sign-in still running is ended: its child killed, its HOME removed, its grant ended.
+        await harnessLogin.close();
         if (egress) await egress.close();
         await closePool();
       })();

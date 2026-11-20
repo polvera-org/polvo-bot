@@ -19,6 +19,10 @@ Ops commands (built `bin/polvo.mjs`; from the repo root: `pnpm polvo <command>`,
 - `polvo migrate` runs every migration.
 - `polvo reset-password --email <email>` reads the new password from stdin, rehashes it and ends
   every session for that user.
+- `polvo verify` asks the running API to test its walls again (the isolation self-test) and
+  prints pass or fail per line; exit 0 only when every line passes. Only in the workspace
+  container (`POLVO_WORKSPACE=container`), run as the API's own user: it talks to the API over
+  `<POLVO_DATA_DIR>/ops/api.sock`. Elsewhere it prints "not applicable" and exits 1.
 
 Tests run against a real Postgres. They create and drop a throwaway database per file and refuse
 a database called `polvo`:
@@ -54,7 +58,7 @@ shows server errors while debugging.
 
 | Domain | Routes |
 | --- | --- |
-| Instance | `GET /health`, `GET /api/about`, `GET /api/me`, `GET/POST /api/setup`, `POST /api/auth/sign-in`, `POST /api/auth/sign-out`, `/api/auth/*`, `GET /api/harnesses`, `GET /api/programs`, `DELETE /api/account` (hard delete, see [docs/deleting-data.md](../../docs/deleting-data.md)) |
+| Instance | `GET /health`, `GET /api/about`, `GET /api/me`, `GET/POST /api/setup`, `POST /api/auth/sign-in`, `POST /api/auth/sign-out`, `/api/auth/*`, `GET /api/harnesses`, `GET /api/programs`, `GET /api/instance/isolation` (owner only: the boot self-test), `DELETE /api/account` (hard delete, see [docs/deleting-data.md](../../docs/deleting-data.md)) |
 | Spaces | `GET/POST /api/spaces`, `PATCH /api/spaces/:id`, `POST /api/spaces/:id/archive`, `DELETE /api/spaces/:id` (hard delete), `GET/PATCH /api/space/settings` |
 | Threads | `GET /api/threads`, `GET/PATCH /api/threads/:id`, `GET/POST /api/threads/:id/messages`, `DELETE /api/threads/:id/messages/:messageId`, `POST /api/threads/:id/attachments`, `GET /api/threads/:id/attachments/:attachmentId`, `POST /api/threads/:id/reset`, `POST /api/threads/:id/read` |
 | Sessions | `GET/POST /api/sessions`, `GET/PATCH /api/sessions/:id`, `POST /api/sessions/:id/messages`, `GET /api/sessions/:id/diff`, `POST /api/sessions/:id/commit`, `POST /api/sessions/:id/discard`, `POST /api/sessions/:id/pr` |
@@ -66,7 +70,7 @@ shows server errors while debugging.
 | Workspaces | `GET/POST /api/workspaces`, `PATCH/DELETE /api/workspaces/:id`, `POST /api/workspaces/:id/check` |
 | Credentials | `GET/POST /api/credentials`, `PATCH/DELETE /api/credentials/:id` (write-only secrets) |
 | Budget | `GET/PATCH /api/budget` |
-| Plugins | `GET /api/plugins`, `GET/PATCH /api/plugins/:id`, `POST /api/plugins/:id/health`, `POST /api/plugins/:id/actions/:action` |
+| Plugins | `GET /api/plugins`, `GET/PATCH /api/plugins/:id`, `POST /api/plugins/:id/health`, `POST /api/plugins/:id/actions/:action`, `GET/POST /api/plugins/:id/install`, `GET/POST /api/plugins/:id/sign-in`, `POST /api/plugins/:id/sign-in/code`, `POST /api/plugins/:id/sign-in/cancel` |
 | Market | `GET /api/market`, `GET /api/market/extras`, `POST /api/market/team`, `GET/DELETE /api/market/:id`, `POST /api/market/:id/install`, `POST /api/market/:id/undo`, `POST /api/market/:id/update` |
 | Automations | `GET/POST /api/automations`, `GET/PATCH/DELETE /api/automations/:id`, `GET /api/automations/node-types`, `GET /api/automations/catalog`, `POST /api/automations/validate`, `GET /api/automations/bundled`, `POST /api/automations/bundled/install`, `POST /api/automations/:id/run`, `GET /api/automations/:id/runs`, `POST /api/automations/:id/duplicate`, `GET /api/automations/:id/update-preview`, `POST /api/automations/:id/update`, `GET /api/automation-runs/:id`, `POST /api/automation-runs/:id/cancel`, `POST /api/automation-runs/:id/retry`, `POST /api/automation-runs/:id/steps/:nodeId/decision` |
 | Pages | Mounted from `@polvo/pages` (`pagesRoutes`) under `/api/pages`; publishing asks for approval (202 `needs_approval`) |

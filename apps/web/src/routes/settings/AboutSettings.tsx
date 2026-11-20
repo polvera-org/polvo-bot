@@ -34,7 +34,7 @@ export function safetyText(about: About | undefined): string {
   if (!about) return "";
   if (about.demo) return "This is demo data in your browser. Nothing is sent anywhere, and no agent really runs.";
   if (about.isolation === "none")
-    return "Agents run on this Mac as you, with your own Claude Code login. Good for trying things; not how you'd run it for a team.";
+    return "Agents run on this machine as you, with your files, your logins and your network. Nothing keeps them apart. The server was started with POLVO_ISOLATION=none; remove it to run isolated.";
   return "Each space's agents run as their own user on this machine, kept apart from your files and from each other.";
 }
 
@@ -85,7 +85,14 @@ export function AboutSettings() {
       <RowGroup title="Where polvo runs">
         <NavRow label="Runs on" value={about.data?.host ?? "…"} />
         <NavRow label="Version" value={about.data?.version ?? "…"} />
-        {about.isError ? null : (
+        {about.isError ? null : about.data?.isolation === "none" && !about.data.demo ? (
+          // The unsafe option (apps/api config.ts, POLVO_UNSAFE_NO_ISOLATION): in flame, not as a lede.
+          <div className="set-pad">
+            <Banner tone="danger" title="No isolation. This is unsafe.">
+              {safetyText(about.data)}
+            </Banner>
+          </div>
+        ) : (
           <div className="set-pad">
             <p className="set-lede">{safetyText(about.data)}</p>
           </div>

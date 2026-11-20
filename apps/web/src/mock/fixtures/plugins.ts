@@ -47,7 +47,7 @@ export const pluginManifests: PluginManifest[] = [
     ],
     needs: [
       "Claude Code installed on this machine.",
-      "A Claude sign-in: either signed in on this machine, or a token pasted below.",
+      "A Claude sign-in: signed in on this machine, signed in from this page, or a token pasted below.",
     ],
     requires: [],
     contributes: {
@@ -74,7 +74,7 @@ export const pluginManifests: PluginManifest[] = [
           key: "token",
           kind: "secret",
           label: "Claude sign-in token",
-          help: "Not needed on your own computer: polvo uses the Claude Code you are signed in with. On a server, run `claude setup-token` in a terminal and paste the result. An Anthropic API key (starts with sk-ant-) works too.",
+          help: "A token from `claude setup-token`, run on any computer with Claude Code, or an Anthropic API key. Signing in with your Claude account on this page fills it for you where the page offers that. In development the account you are signed in with is used when this is empty.",
           credentialType: "api_key",
         },
         {
@@ -99,6 +99,31 @@ export const pluginManifests: PluginManifest[] = [
           help: "Instead of refusing a command that is not allowed, Claude Code asks you in the chat. Always on when you run polvo on your own computer.",
           default: false,
           advanced: true,
+        },
+        {
+          key: "billing",
+          kind: "select",
+          label: "Billing",
+          help: "Pay per use: the cost Claude Code reports counts against your budgets and a run stops at its budget. Subscription: your Claude plan pays (a `claude setup-token` token, or your own sign-in in development), so runs count $0 here and stop at the turn and time limits below. Paid tools still count. An Anthropic API key is always pay per use.",
+          options: [
+            { value: "metered", label: "Pay per use (API prices)" },
+            { value: "subscription", label: "Subscription (flat plan)" },
+          ],
+          default: "metered",
+        },
+        {
+          key: "subscriptionMaxTurns",
+          kind: "number",
+          label: "Subscription: most turns per run",
+          help: "Used only with a subscription. A run stops after this many turns. The server's own limit still applies if it is lower.",
+          default: 80,
+        },
+        {
+          key: "subscriptionTimeoutMin",
+          kind: "number",
+          label: "Subscription: longest run, in minutes",
+          help: "Used only with a subscription. A run stops after this many minutes. The server's own limit still applies if it is lower.",
+          default: 30,
         },
       ],
       actions: [
@@ -163,6 +188,45 @@ export const pluginManifests: PluginManifest[] = [
           default: "cursor-agent",
           advanced: true,
         },
+        {
+          key: "billing",
+          kind: "select",
+          label: "Billing",
+          help: "Pay per use: the estimate counts against your budgets and a run stops at its budget. Subscription: your Cursor plan pays, so runs count $0 here and stop at the turn and time limits below. Paid tools still count.",
+          options: [
+            { value: "metered", label: "Pay per use (API prices)" },
+            { value: "subscription", label: "Subscription (flat plan)" },
+          ],
+          default: "metered",
+        },
+        {
+          key: "subscriptionMaxTurns",
+          kind: "number",
+          label: "Subscription: most turns per run",
+          help: "Used only with a subscription. A run stops after this many turns. The server's own limit still applies if it is lower.",
+          default: 80,
+        },
+        {
+          key: "subscriptionTimeoutMin",
+          kind: "number",
+          label: "Subscription: longest run, in minutes",
+          help: "Used only with a subscription. A run stops after this many minutes. The server's own limit still applies if it is lower.",
+          default: 30,
+        },
+        {
+          key: "continueChats",
+          kind: "toggle",
+          label: "Continue chats (experimental)",
+          help: "Each message continues the agent's Cursor chat instead of starting a new one. It can be switched on once Check continue has passed on the installed Cursor CLI version, and it switches off when a check fails or the CLI is updated.",
+          default: false,
+        },
+        {
+          key: "appTools",
+          kind: "toggle",
+          label: "Polvo's tools (experimental)",
+          help: "Agents on Cursor can use polvo's tools: hand work to other agents, merge their work, run checks. It can be switched on once Check tools has passed on the installed Cursor CLI version, and it switches off when a check fails or the CLI is updated.",
+          default: false,
+        },
       ],
       actions: [
         {
@@ -170,6 +234,8 @@ export const pluginManifests: PluginManifest[] = [
           label: "Try it",
           help: "Sends one tiny prompt and shows the answer.",
         },
+        { id: "checkResume", label: "Check continue" },
+        { id: "checkTools", label: "Check tools" },
       ],
     },
     needsCredentials: [],
@@ -284,7 +350,7 @@ export const pluginManifests: PluginManifest[] = [
         },
         {
           title: "Make an app-level token",
-          body: "Under App-Level Tokens, add the `connections:write` scope and copy the token that starts with xapp- into \"App token\".",
+          body: 'Under App-Level Tokens, add the `connections:write` scope and copy the token that starts with xapp- into "App token".',
         },
       ],
       scopes: [],
@@ -413,6 +479,7 @@ export type PluginScenario =
   | "ok"
   | "not_installed"
   | "not_signed_in"
+  | "install_fails"
   | "try_fails"
   | "connection_lost"
   | "source_down"
@@ -426,18 +493,43 @@ export interface PluginRuntimeRow {
   /** Keys of secret fields that hold a value. The values themselves are never kept. */
   secretsSet: string[];
   checkedAt: string;
+  /** Cursor: "Check continue" passed on the installed CLI, so Continue chats may be on. */
+  resumeChecked?: boolean;
+  /** Cursor: the last "Check continue" failed (the page says so instead of "Not checked yet"). */
+  resumeFailed?: boolean;
+  /** Claude, Cursor: when the pretend install of the CLI started (`POST /plugins/:id/install`). */
+  installStartedAt?: string;
+  /** Claude, Cursor: what the last pretend install said when it failed. */
+  installError?: string;
+  /** Claude: the pretend "Log in with your Claude account" (`/plugins/:id/sign-in`). */
+  signIn?: {
+    id: string;
+    state: "starting" | "waiting" | "checking" | "signed_in" | "failed" | "cancelled" | "expired";
+    /** When it entered this state. */
+    at: string;
+    expiresAt: string;
+    error: string | null;
+    /** Set once a code was sent: whether Claude "accepts" it. */
+    accepted?: boolean;
+  };
+  /** Cursor: "Check tools" passed on the installed CLI, so Polvo's tools may be on. */
+  toolsChecked?: boolean;
+  /** Cursor: the last "Check tools" failed. */
+  toolsFailed?: boolean;
 }
 
 export const SCENARIOS: Record<string, { id: PluginScenario; label: string }[]> = {
   claude: [
     { id: "ok", label: "Working" },
     { id: "not_installed", label: "Not installed" },
+    { id: "install_fails", label: "Not installed, and the install fails" },
     { id: "not_signed_in", label: "Installed, not signed in" },
     { id: "try_fails", label: "Working, but Try it fails" },
   ],
   cursor: [
     { id: "ok", label: "Working" },
     { id: "not_installed", label: "Not installed" },
+    { id: "install_fails", label: "Not installed, and the install fails" },
     { id: "not_signed_in", label: "Installed, not signed in" },
     { id: "try_fails", label: "Working, but Try it fails" },
   ],

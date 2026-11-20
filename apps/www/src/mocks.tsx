@@ -4,7 +4,8 @@
  * shows only what the app has today, in the app's own words (see content.ts).
  *
  * A mock is a picture: it is `inert`, so nothing in it takes focus or a click, and the caption
- * under it says what it shows. Anything that asks for your OK never carries a character.
+ * under it says what it shows. The first fold is the one you can use (demos.tsx, shell.tsx).
+ * Anything that asks for your OK never carries a character.
  */
 import {
   Button,
@@ -73,6 +74,7 @@ export function MockHead({
   sub,
   tone = "plain",
   busy = false,
+  aside,
 }: {
   who?: CastId;
   expression?: PolvoExpression;
@@ -80,6 +82,8 @@ export function MockHead({
   sub?: string;
   tone?: StatusTone;
   busy?: boolean;
+  /** A control at the end of the header (a view switch). */
+  aside?: ReactNode;
 }) {
   return (
     <div className="m-head">
@@ -93,6 +97,7 @@ export function MockHead({
           </p>
         ) : null}
       </div>
+      {aside}
     </div>
   );
 }
@@ -143,6 +148,8 @@ export function AskCard({
   allow,
   deny,
   pressed = false,
+  onAllow,
+  onDeny,
 }: {
   testId: string;
   status: string;
@@ -153,6 +160,9 @@ export function AskCard({
   deny: string;
   /** The moment "Allow" is being tapped. */
   pressed?: boolean;
+  /** Where the card can be answered (the first fold, once you take over): what each answer does. */
+  onAllow?: () => void;
+  onDeny?: () => void;
 }) {
   return (
     <div className="approve approve--chat enter" data-testid={testId}>
@@ -173,20 +183,28 @@ export function AskCard({
         </dl>
       ) : null}
       <div className="approve__actions">
-        <Button variant="primary" className={pressed ? "is-pressed" : undefined}>
+        <Button variant="primary" className={pressed ? "is-pressed" : undefined} onClick={onAllow}>
           {allow}
         </Button>
-        <Button>{deny}</Button>
+        <Button onClick={onDeny}>{deny}</Button>
       </div>
     </div>
   );
 }
 
-/** What an answered request turns into. */
-export function Outcome({ title, note }: { title: string; note: string }) {
+/** What an answered request turns into: a tick for a yes, a plain line for a no. */
+export function Outcome({
+  title,
+  note,
+  refused = false,
+}: {
+  title: string;
+  note: string;
+  refused?: boolean;
+}) {
   return (
     <p className="outcome enter">
-      <Icon name="check" size={15} />
+      {refused ? null : <Icon name="check" size={15} />}
       <b>{title}</b>
       <span>{note}</span>
     </p>

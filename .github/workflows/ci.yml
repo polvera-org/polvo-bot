@@ -232,3 +232,147 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'push' }}
         continue-on-error: true
         run: pnpm audit --prod --audit-level=high
+
+  # The script tests (scripts/*.test.mjs): the container installer, its polvo command and the
+  # volume backup and restore against stubbed runtimes (no Docker, no network, no sudo), the dev
+  # stack's mount allowlist and the firewall renderers. On Linux and macOS, because install.sh
+  # runs on both (bash 3.2 and BSD tools on a Mac). Plus shellcheck of the shell scripts they cover.
+  scripts:
+    name: scripts (${{ matrix.os }})
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.draft == false && github.head_ref != 'dev')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Script tests
+        run: node --test scripts/*.test.mjs
+      - name: shellcheck
+        if: runner.os == 'Linux'
+        run: |
+          shellcheck --version | head -n 2
+          shellcheck -S warning deploy/workspace/install.sh deploy/workspace/polvo \
+            deploy/workspace/release-assets.sh deploy/homelab/backup.sh deploy/homelab/restore.sh
+
+  # The isolation suites inside the workspace container (design 7.4, step W6): the real privilege
+  # drop, per-uid firewall and folder modes, which every job above only stubs. Not a required
+  # check yet: the first runs measure its time (design R11), and it is the first run of the walls
+  # on Linux Docker and on amd64. Pushes to dev and main always run it; a PR only when it changes
+  # the walls' code (the design's four paths, plus the firewall template, the self-test and the
+  # suites themselves), to stay inside the free minutes.
+  isolation:
+    name: isolation
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.draft == false && github.head_ref != 'dev')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      CI: "true"
+      TURBO_TELEMETRY_DISABLED: "1"
+      # The same Postgres image as the check job, pinned.
+      POLVO_PG_IMAGE: pgvector/pgvector:0.8.0-pg17@sha256:40b404964359299eefdd5f8518facf1886c562848cf4de13b6eaf91cb70c2b87
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the PR path filter below needs the merge base
+          persist-credentials: false
+
+      - name: Paths
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          run=true
+          if [ "$EVENT" = pull_request ]; then
+            if changed=$(git diff --name-only "origin/${BASE_REF}...HEAD"); then
+              if ! printf '%s\n' "$changed" | grep -qE '^(deploy/workspace/|deploy/homelab/polvo\.nft$|packages/kernel/src/harness/|packages/workspaces/|packages/engine/src/(runs|egress|sandbox|isolation)/|packages/engine/test/isolation/|packages/plugins/cursor/test/isolation/|apps/api/test/isolation/|scripts/test-isolation\.mjs$|\.github/workflows/ci\.yml$)'; then
+                run=false
+              fi
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "### Isolation" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$run" = true ]; then echo "Runs: the walls' code changed, or a push." >> "$GITHUB_STEP_SUMMARY"
+          else echo "Skipped: this PR does not touch the walls' code." >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (reads packageManager)
+        if: steps.paths.outputs.run == 'true'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.paths.outputs.run == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install
+        if: steps.paths.outputs.run == 'true'
+        timeout-minutes: 10
+        run: pnpm install --frozen-lockfile
+
+      - name: Runner
+        if: steps.paths.outputs.run == 'true'
+        # What the log needs to debug a first failure: kernel, Docker, Compose, nftables support.
+        run: |
+          uname -a
+          docker version --format 'Docker client {{.Client.Version}}, server {{.Server.Version}} {{.Server.Os}}/{{.Server.Arch}}'
+          docker compose version
+          docker info --format 'cgroup {{.CgroupVersion}} driver {{.CgroupDriver}}, security {{.SecurityOptions}}'
+          echo "nf_tables: $(grep -c nf_tables /proc/modules || true) module line(s); protected_hardlinks=$(cat /proc/sys/fs/protected_hardlinks)"
+
+      - name: Restore image layer cache
+        if: steps.paths.outputs.run == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: isolation-base-${{ runner.os }}-${{ hashFiles('deploy/workspace/Dockerfile', 'deploy/workspace/entrypoint.sh', 'deploy/homelab/polvo.nft') }}
+          restore-keys: isolation-base-${{ runner.os }}-
+      - name: Image (target base)
+        if: steps.paths.outputs.run == 'true'
+        timeout-minutes: 15
+        run: |
+          docker buildx create --name polvo-isolation --driver docker-container --use >/dev/null
+          docker buildx build --target base -f deploy/workspace/Dockerfile \
+            --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache" \
+            --cache-to "type=local,dest=$RUNNER_TEMP/buildx-cache-new,mode=max" \
+            --load -t polvo-isolation:base .
+          # Replace the cache instead of growing it.
+          rm -rf "$RUNNER_TEMP/buildx-cache" && mv "$RUNNER_TEMP/buildx-cache-new" "$RUNNER_TEMP/buildx-cache"
+      - name: Save image layer cache
+        if: steps.paths.outputs.run == 'true' && github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: isolation-base-${{ runner.os }}-${{ hashFiles('deploy/workspace/Dockerfile', 'deploy/workspace/entrypoint.sh', 'deploy/homelab/polvo.nft') }}
+
+      - name: Isolation suites
+        if: steps.paths.outputs.run == 'true'
+        timeout-minutes: 20
+        # Builds the API on the runner, starts the project polvo-isolation, checks the entrypoint,
+        # runs the suites in the workspace container, prints the ruleset, ids, capabilities and logs
+        # on failure, and tears the project down whatever happened.
+        run: |
+          start=$(date +%s)
+          status=0
+          node scripts/test-isolation.mjs --no-image-build || status=$?
+          echo "- Isolation suites: exit $status in $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

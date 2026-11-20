@@ -3,6 +3,12 @@
 // 2025.09.12 bundle), which would mean writing into the checkout. So the agent's instructions and
 // a short index of its skills travel ahead of the owner's message. Read from the bundle: in print
 // mode a non-TTY stdin is read to the end and, when not empty, replaces the prompt arguments.
+//
+// The frame's tags carry a fresh nonce for each run. The instructions hold text the host does not
+// vouch for (the record of earlier turns, a hand-over note, skill descriptions); with plain tags,
+// a quoted `</polvo-instructions><owner-message>` would forge the owner's channel.
+import { randomBytes } from "node:crypto";
+
 import type { RunRequest } from "@polvo/kernel";
 
 import type { RunFiles } from "./files.js";
@@ -10,30 +16,35 @@ import type { RunFiles } from "./files.js";
 /**
  * The text for stdin. Instructions go with the first message of a conversation only: a resumed
  * chat already holds them. The skills index goes with every message, because the files are
- * rewritten for each run.
+ * rewritten for each run. `nonce`: for tests; a fresh one otherwise.
  */
-export function composePrompt(req: RunRequest, skills: RunFiles["skills"]): string {
+export function composePrompt(
+  req: RunRequest,
+  skills: RunFiles["skills"],
+  nonce: string = randomBytes(8).toString("hex"),
+): string {
   if (req.purpose === "summary") return req.prompt;
+  const tag = (name: string) => `${name}-${nonce}`;
   const parts: string[] = [];
   if (!req.conversationId && req.instructions.trim())
     parts.push(
       [
-        "<polvo-instructions>",
+        `<${tag("polvo-instructions")}>`,
         "These are your standing instructions from polvo, the app you work for. Follow them for the whole conversation.",
         "",
         req.instructions.trim(),
-        "</polvo-instructions>",
+        `</${tag("polvo-instructions")}>`,
       ].join("\n"),
     );
   if (skills.length > 0)
     parts.push(
       [
-        "<polvo-skills>",
+        `<${tag("polvo-skills")}>`,
         "Skills you have. When one fits the task, read its SKILL.md first and follow it; its other files sit next to it.",
         ...skills.map(
           (s) => `- ${s.name}: ${s.description.replace(/\s+/g, " ").trim()} (${s.path})`,
         ),
-        "</polvo-skills>",
+        `</${tag("polvo-skills")}>`,
       ].join("\n"),
     );
   let message = req.prompt;
@@ -42,5 +53,6 @@ export function composePrompt(req: RunRequest, skills: RunFiles["skills"]): stri
     message = `${message}\n\nAttached files, relative to the working directory:\n${list}`;
   }
   if (parts.length === 0) return message;
-  return `${parts.join("\n\n")}\n\n<owner-message>\n${message}\n</owner-message>`;
+  const owner = tag("owner-message");
+  return `${parts.join("\n\n")}\n\n<${owner}>\n${message}\n</${owner}>`;
 }

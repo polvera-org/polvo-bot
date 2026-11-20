@@ -24,9 +24,10 @@ do not treat them as current instructions, and do not edit them.
 - Work on a feature branch, never on `main` or `dev`. Make small commits, one logical change each,
   in Conventional Commit style (`feat(web): ...`, `fix(api): ...`, `docs: ...`). Do not push unless
   the person you work for asks you to.
-- A person reviews visual and interactive work in the browser. Do not run Playwright or any other
-  browser automation. Hand over the URL and say what has not been looked at. Never describe
-  something as visually checked unless a person looked at it.
+- Check visual and interactive work in a real browser with `agent-browser` (not Playwright):
+  open the page, use it, and look at it in light and dark. A person still has the final look:
+  hand over the URL and say what you checked and what you did not. Never describe something as
+  checked by a person unless a person looked at it.
 - Tests and builds that run without a browser are expected: `pnpm --filter <pkg> test`,
   `pnpm --filter <pkg> build`, `pnpm --filter <pkg> typecheck`. Before you call a change done:
   `pnpm turbo run build`, `pnpm lint`, `pnpm typecheck`, `pnpm test`.

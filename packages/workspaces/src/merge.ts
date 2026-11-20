@@ -172,6 +172,49 @@ type HostGit = (gitDir: string, args: string[], c?: Omit<GitCall, "gitDir">) => 
 type AgentGit = (args: string[], extra?: Partial<GitCall>) => Promise<ExecResult>;
 type Ident = { name: string; email: string };
 
+const LONG = { timeoutMs: 300_000 };
+
+/**
+ * `git merge-tree --write-tree` of `from` into `into` in the mirror: the result's tree and the
+ * conflicted paths, sorted. Writes objects only: no ref moves and no copy changes. Internal: the
+ * trial merge and "Fetch and sync" both use it.
+ */
+export async function mergeTree(
+  hostGit: HostGit,
+  mirror: string,
+  into: string,
+  from: string,
+): Promise<{ tree: string; clean: boolean; conflicts: string[] }> {
+  const r = await hostGit(
+    mirror,
+    ["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", into, from],
+    { ...LONG, ok: [0, 1] },
+  );
+  const [tree, ...conflicted] = r.stdout.split("\0").filter(Boolean);
+  if (!tree || !SHA_RE.test(tree)) throw new WorkspaceError("git", "git merge-tree gave no tree");
+  const clean = r.code === 0;
+  return { tree, clean, conflicts: clean ? [] : [...new Set(conflicted)].sort() };
+}
+
+/**
+ * Move a copy's files from `from` to `tree` (a two-tree read), as the harness user. Git refuses,
+ * and changes nothing, when a file it must update has unsaved edits. Internal.
+ */
+export async function moveFiles(G: AgentGit, checkout: string, from: string, tree: string) {
+  const inCopy = { workTree: checkout, cwd: checkout, ...LONG };
+  // After a host commit the copy's index entries carry no stat data (`syncCheckout` reads the
+  // new tree without touching files), and read-tree would call every such file "not uptodate".
+  // A refresh re-stats them; a file that really differs stays different and read-tree refuses.
+  await G(["update-index", "-q", "--refresh"], { ...inCopy, ok: [0, 1] });
+  try {
+    await G(["read-tree", "-m", "-u", from, tree], inCopy);
+  } catch (e) {
+    if (e instanceof WorkspaceError && e.code === "git")
+      throw new WorkspaceError("refused", "the copy changed during the merge");
+    throw e;
+  }
+}
+
 /** What `createWorkspaces` lends the merge code. Internal. */
 export interface MergeDeps {
   setprivBin?: string;
@@ -199,8 +242,6 @@ export interface MergeDeps {
 }
 
 export function createMergeOps(d: MergeDeps) {
-  const LONG = { timeoutMs: 300_000 };
-
   async function branchTip(mirror: string, branch: string): Promise<string | null> {
     const r = await d.hostGit(
       mirror,
@@ -295,17 +336,10 @@ export function createMergeOps(d: MergeDeps) {
         stat,
       };
     }
-    const r = await d.hostGit(
-      mirror,
-      ["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", intoTip, fromTip],
-      { ...LONG, ok: [0, 1] },
-    );
-    const [tree, ...conflicted] = r.stdout.split("\0").filter(Boolean);
-    if (!tree || !SHA_RE.test(tree)) throw new WorkspaceError("git", "git merge-tree gave no tree");
-    const conflicts = r.code === 0 ? [] : [...new Set(conflicted)].sort();
+    const { tree, clean, conflicts } = await mergeTree(d.hostGit, mirror, intoTip, fromTip);
     return {
       upToDate: false,
-      clean: r.code === 0,
+      clean,
       conflicts,
       tree,
       mergeBase,
@@ -328,25 +362,6 @@ export function createMergeOps(d: MergeDeps) {
     ).stdout.trim();
     if (head !== tip) throw new WorkspaceError("refused", "commit this copy first");
     return { checkout, G, tip };
-  }
-
-  /**
-   * Move the copy's files from `from` to `tree` (a two-tree read, as `syncToBase`). Git refuses,
-   * and changes nothing, when a file it must update has unsaved edits.
-   */
-  async function moveFiles(G: AgentGit, checkout: string, from: string, tree: string) {
-    const inCopy = { workTree: checkout, cwd: checkout, ...LONG };
-    // After a host commit the copy's index entries carry no stat data (`syncCheckout` reads the
-    // new tree without touching files), and read-tree would call every such file "not uptodate".
-    // A refresh re-stats them; a file that really differs stays different and read-tree refuses.
-    await G(["update-index", "-q", "--refresh"], { ...inCopy, ok: [0, 1] });
-    try {
-      await G(["read-tree", "-m", "-u", from, tree], inCopy);
-    } catch (e) {
-      if (e instanceof WorkspaceError && e.code === "git")
-        throw new WorkspaceError("refused", "the copy changed during the merge");
-      throw e;
-    }
   }
 
   async function readPending(mirror: string, branch: string): Promise<PendingMerge | null> {

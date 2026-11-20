@@ -2,23 +2,24 @@
 // Every child gets an env built from scratch, never process.env.
 import { spawn } from "node:child_process";
 
+import type { RunAs } from "@polvo/kernel";
+import { dropPrivileges, SETPRIV_BIN } from "@polvo/kernel/harness";
+
 import { WorkspaceError } from "./errors.js";
 
 /** The harness OS user a command runs as. `null` means the current user (POLVO_ISOLATION=none). */
-export interface RunAs {
-  uid: number;
-  gid: number;
-}
+export type { RunAs } from "@polvo/kernel";
 
-export const SETPRIV_BIN = "/usr/bin/setpriv";
+export { SETPRIV_BIN };
 export const SAFE_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin";
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 /**
- * The command line that runs `bin args` as `runAs`, with every capability set emptied. The flags are
- * fixed by architecture 14.2 so the kernel's harness spawn and this package agree. Linux only:
- * `setpriv` does not exist on macOS, where runAs is always null.
+ * The command line that runs `bin args` as `runAs`: the kernel's `dropPrivileges`, the one setpriv
+ * line every run-user child gets (its comment gives the flags and why), after refusing an id that
+ * is not a non-negative integer. Linux only: `setpriv` does not exist on macOS, where runAs is
+ * always null.
  */
 export function privilegedCommand(
   bin: string,
@@ -35,23 +36,7 @@ export function privilegedCommand(
   ) {
     throw new WorkspaceError("config", "invalid runAs");
   }
-  return {
-    bin: setprivBin,
-    args: [
-      "--reuid",
-      String(runAs.uid),
-      "--regid",
-      String(runAs.gid),
-      "--clear-groups",
-      "--inh-caps=-all",
-      "--ambient-caps=-all",
-      "--bounding-set=-all",
-      "--no-new-privs",
-      "--",
-      bin,
-      ...args,
-    ],
-  };
+  return dropPrivileges(bin, args, runAs, setprivBin);
 }
 
 export interface ExecResult {
@@ -135,6 +120,8 @@ export async function util(
   o: { runAs: RunAs | null; input?: string | Buffer; setprivBin?: string; ok?: number[] },
 ): Promise<ExecResult> {
   const res = await exec(bin, args, {
+    // From /: the child never starts in a folder of the host's (every path given is absolute).
+    cwd: "/",
     env: { PATH: SAFE_PATH, LC_ALL: "C", HOME: "/nonexistent" },
     runAs: o.runAs,
     input: o.input,
@@ -189,6 +176,30 @@ export function hardenedConfig(safeDirs: string[], protocols: Protocol[]): Array
     ["log.showSignature", "false"],
     ["advice.detachedHead", "false"],
   ];
+}
+
+/** One shell word: `sh` reads it back as exactly `s`. */
+const shellWord = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * `--upload-pack` for a clone or fetch whose source is a local repository: `safe.directory` for
+ * exactly that source, in the upload-pack process itself.
+ *
+ * Why: over the local transport git starts upload-pack in the source with the repository-local
+ * variables removed from its env (`local_repo_env`), and GIT_CONFIG_COUNT and
+ * GIT_CONFIG_PARAMETERS are among them, so the command-scope `safe.directory` of `buildGitEnv`
+ * never reaches it. Since the fix for CVE-2024-32004 (git 2.45.1, backported to 2.39.4 and the
+ * other maintained lines) upload-pack refuses a source another uid owns: "detected dubious
+ * ownership". `git -c` puts the setting back at command scope, which git honours for
+ * `safe.directory`, for this one process. Only paths the host chose go here (a mirror, the
+ * owner's source folder), never a folder an agent can write; a repository at any other path, a
+ * `.git` an agent planted inside the source included, is still refused.
+ *
+ * The value is run by `sh -c` (git appends the source path, quoted), hence the quoting.
+ */
+export function uploadPackFor(safeDirs: string[]): string {
+  const trust = safeDirs.map((d) => `-c ${shellWord(`safe.directory=${d}`)}`).join(" ");
+  return `--upload-pack=git ${trust} upload-pack`;
 }
 
 /** The git env, from scratch. `extra` adds auth variables or a temporary index. */

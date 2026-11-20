@@ -7,6 +7,7 @@ import {
   MERGE_OUTCOMES,
   REVIEW_KINDS,
   REVIEW_STATES,
+  childSchema,
 } from "./orchestration.js";
 
 /**
@@ -61,9 +62,14 @@ export const reviewItemSchema = z.object({
 });
 export type ReviewItemDto = z.infer<typeof reviewItemSchema>;
 
-/** GET /api/review. `items`: state open or approved, oldest first. `open`: the badge count. */
+/**
+ * GET /api/review. `items`: state open or approved, oldest first. `ready`: stacked children that
+ * finished with changes and wait for the owner's merge or close (no item: nothing was past a
+ * limit), across every lead, oldest first. `open`: the badge count, open items plus `ready`.
+ */
 export const reviewListSchema = z.object({
   items: z.array(reviewItemSchema),
+  ready: z.array(childSchema),
   open: z.number().int().nonnegative(),
 });
 export type ReviewList = z.infer<typeof reviewListSchema>;

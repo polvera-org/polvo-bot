@@ -218,7 +218,11 @@ describe("outbound", () => {
     const [top, reply] = received(env);
     expect(top).toMatchObject({ isThreadReply: false, conversationKey: `${env.dm}:${root.ts}` });
     expect(reply).toMatchObject({ isThreadReply: true, conversationKey: `${env.dm}:${root.ts}` });
-    await channelOf(env).send({ conversationKey: reply!.conversationKey, placeId: env.dm, text: "ok" });
+    await channelOf(env).send({
+      conversationKey: reply!.conversationKey,
+      placeId: env.dm,
+      text: "ok",
+    });
     expect(env.fake.posts[0]).toMatchObject({ threadTs: root.ts });
   });
 
@@ -278,7 +282,13 @@ describe("settings, health and actions", () => {
 
   it("reports the connection by name", async () => {
     env = await connected();
-    const health = await env.host.kernel.health(env.host.space.id, "slack");
+    // `connected()` returns when the fake accepts the socket; the hub is connected only after
+    // Slack's hello, and the name comes from auth.test. Wait on the health itself.
+    const { host } = env;
+    const health = await env.fake.waitFor(async () => {
+      const h = await host.kernel.health(host.space.id, "slack");
+      return h.status === "ok" && h.message.startsWith("Connected as") && h;
+    });
     expect(health).toMatchObject({ status: "ok", message: "Connected as @polvo in Team 1." });
   });
 

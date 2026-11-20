@@ -79,7 +79,7 @@ export function freePort(): Promise<number> {
   });
 }
 
-/** The env the composed process gets: development mode, loopback, random ports. */
+/** The env the composed process gets: no isolation (the unsafe option, acknowledged), loopback, random ports. */
 export function stackEnv(o: { dbUrl: string; dataDir: string; pagesPort: number; secret?: string }): Record<string, string> {
   return {
     DATABASE_URL: o.dbUrl,
@@ -93,6 +93,7 @@ export function stackEnv(o: { dbUrl: string; dataDir: string; pagesPort: number;
     BETTER_AUTH_SECRET: o.secret ?? randomBytes(24).toString("hex"),
     CREDENTIALS_MASTER_KEY: randomBytes(32).toString("hex"),
     POLVO_ISOLATION: "none",
+    POLVO_UNSAFE_NO_ISOLATION: "1",
     POLVO_LOG_LEVEL: process.env.TEST_LOG_LEVEL ?? "silent",
     HOME: process.env.HOME ?? "",
     USER: process.env.USER ?? "",

@@ -1,6 +1,9 @@
 // The API's configuration, parsed once from an env-like object (architecture 14.4 names).
 // Every problem is collected and reported together, so a misconfigured host fails at boot with
 // one clear message instead of one variable at a time.
+import { isWorkspaceContainer } from "@polvo/engine";
+
+import { DEFAULT_TRUSTED_PROXY, parseTrustedProxy, trustsLoopback } from "./http/trusted-proxy.js";
 import { checkVapidKeys } from "./push/webpush.js";
 import type { VapidKeys } from "./push/webpush.js";
 
@@ -45,10 +48,26 @@ export interface ApiConfig {
    * reads the same variable (`engineConfigFromEnv`).
    */
   testPgUrl?: string | null;
-  /** `POLVO_ISOLATION`: `users` on the homelab, `none` only in development. Must be set. */
+  /**
+   * `POLVO_ISOLATION`, default `users` on every install. `none` (agents run as this OS user, no
+   * wall) is the explicit unsafe option: accepted only with `POLVO_UNSAFE_NO_ISOLATION=1`, and
+   * never inside the workspace container (design 7.3 and 14, amendment 2).
+   */
   isolation: Isolation;
   /** `POLVO_AGENT_POOL`: the OS user pool range, `first-last` uids. Null with isolation `none`. */
   agentPool: { first: number; last: number } | null;
+  /**
+   * `POLVO_HARNESS_CHECK_UID`: the uid the harness installer runs a new CLI's `--version` as (review
+   * M3). The workspace entrypoint sets it from the image (`polvo-harness-check`); no space ever
+   * holds it, and the firewall refuses it everything. Null outside the container.
+   */
+  harnessCheckUid?: number | null;
+  /**
+   * `POLVO_HARNESS_LOGIN_UID`: the uid "Log in with your Claude account" runs `claude setup-token`
+   * as. The workspace entrypoint sets it from the image (`polvo-harness-login`); no space holds it,
+   * and the firewall lets it reach the egress proxy only. Null: the sign-in is not offered.
+   */
+  harnessLoginUid?: number | null;
   /** `POLVO_EGRESS_ALLOW`: extra hosts runs may reach with network off. */
   egressAllow: string[];
   /** `POLVO_WEB_DIST`: the built web app to serve. Null: the API serves no static files. */
@@ -68,10 +87,28 @@ export interface ApiConfig {
    */
   allowedHosts?: string[];
   /**
+   * `POLVO_TRUSTED_PROXY`: the peers whose `X-Forwarded-For` sets the client address, as
+   * `address/prefix`, with `users` isolation only. Default (and absent, in hand-built configs):
+   * `127.0.0.1/32`. See `http/trusted-proxy.ts`.
+   */
+  trustedProxy?: string[];
+  /**
+   * `POLVO_REQUIRE_ISOLATION=1`: the boot self-test of the walls (`@polvo/engine`'s `isolation/`)
+   * must pass, or the API does not start. Needs `users` isolation. Off (and absent): a failed
+   * self-test is logged and shown, and the API starts.
+   */
+  requireIsolation?: boolean;
+  /**
    * `POLVO_VAPID_PUBLIC_KEY`, `POLVO_VAPID_PRIVATE_KEY`, `POLVO_VAPID_SUBJECT`: Web Push. All
    * three or none. Null or absent: push is off, and Settings › Notifications says so.
    */
   vapid?: VapidKeys | null;
+  /**
+   * `POLVO_HARNESS_AUTO_INSTALL`: harness CLIs (`claude`, `cursor`) the workspace container
+   * installs in the background after start when none is installed yet. Empty (and absent): none;
+   * the owner installs from the plugin's page. Ignored outside the container.
+   */
+  harnessAutoInstall?: string[];
 }
 
 export class ConfigError extends Error {
@@ -80,6 +117,9 @@ export class ConfigError extends Error {
     this.name = "ConfigError";
   }
 }
+
+/** The harness CLIs `POLVO_HARNESS_AUTO_INSTALL` may name: the harness plugins' ids. */
+const AUTO_INSTALLABLE = ["claude", "cursor"];
 
 /** Sign-in and setup tries per client address per minute. */
 export const DEFAULT_AUTH_RATE_LIMIT = 10;
@@ -144,15 +184,7 @@ export function loadConfig(env: Env): ApiConfig {
   if (credentialsMasterKey && !/^[0-9a-fA-F]{64}$/.test(credentialsMasterKey))
     problems.push("CREDENTIALS_MASTER_KEY must be 64 hex characters (32 bytes).");
 
-  const rawIsolation = str("POLVO_ISOLATION");
-  let isolation: Isolation = "users";
-  if (rawIsolation === "none" || rawIsolation === "users") isolation = rawIsolation;
-  else
-    problems.push(
-      rawIsolation
-        ? `POLVO_ISOLATION must be "users" or "none" (got "${rawIsolation}").`
-        : 'POLVO_ISOLATION is missing: "users" on a deployed host, "none" only in development.',
-    );
+  const { isolation, valid: isolationValid } = isolationFrom(str, isWorkspaceContainer(env), problems);
 
   let agentPool: ApiConfig["agentPool"] = null;
   const rawPool = str("POLVO_AGENT_POOL");
@@ -162,7 +194,7 @@ export function loadConfig(env: Env): ApiConfig {
     const last = m ? Number(m[2]) : NaN;
     if (!m || first > last) problems.push(`POLVO_AGENT_POOL must look like 61000-61099 (got "${rawPool}").`);
     else agentPool = { first, last };
-  } else if (isolation === "users" && rawIsolation === "users") {
+  } else if (isolation === "users" && isolationValid) {
     problems.push("POLVO_AGENT_POOL is missing: the uid range of the agent users, like 61000-61099.");
   }
   // S-03: untrusted slots (design §6.4) must be uids of their own.
@@ -176,6 +208,25 @@ export function loadConfig(env: Env): ApiConfig {
     else if (agentPool && first <= agentPool.last && last >= agentPool.first)
       problems.push("POLVO_UNTRUSTED_POOL must not overlap POLVO_AGENT_POOL.");
   }
+  /** A reserved uid from `name`: a uid outside both pools. Null when unset. */
+  const reservedUid = (name: string): number | null => {
+    const raw = str(name);
+    if (!raw) return null;
+    const uid = /^\d+$/.test(raw) ? Number(raw) : NaN;
+    const inRange = (r: string | null) => {
+      const m = r ? /^(\d+)-(\d+)$/.exec(r) : null;
+      return m ? uid >= Number(m[1]) && uid <= Number(m[2]) : false;
+    };
+    if (!Number.isInteger(uid) || uid < 1 || uid > 65533) problems.push(`${name} must be a uid (got "${raw}").`);
+    else if (inRange(rawPool) || inRange(rawUntrusted))
+      problems.push(`${name} must lie outside POLVO_AGENT_POOL and POLVO_UNTRUSTED_POOL.`);
+    else return uid;
+    return null;
+  };
+  const harnessCheckUid = reservedUid("POLVO_HARNESS_CHECK_UID");
+  const harnessLoginUid = reservedUid("POLVO_HARNESS_LOGIN_UID");
+  if (harnessLoginUid !== null && harnessLoginUid === harnessCheckUid)
+    problems.push("POLVO_HARNESS_LOGIN_UID must differ from POLVO_HARNESS_CHECK_UID.");
 
   const egressAllow = (str("POLVO_EGRESS_ALLOW") ?? "")
     .split(",")
@@ -218,7 +269,11 @@ export function loadConfig(env: Env): ApiConfig {
       );
   }
 
-  const vapid = vapidFrom(str, problems);
+  const trustedProxy = trustedProxyFrom(str, isolation, isWorkspaceContainer(env), problems);
+  const requireIsolation = requireIsolationFrom(str, isolation, problems);
+
+  // Web Push and the harness CLIs installed at start: off unless set.
+  const optional = optionalFrom(str, problems);
 
   if (problems.length) throw new ConfigError(problems);
   return {
@@ -240,6 +295,8 @@ export function loadConfig(env: Env): ApiConfig {
     testPgUrl,
     isolation,
     agentPool,
+    harnessCheckUid,
+    harnessLoginUid,
     egressAllow,
     webDist: str("POLVO_WEB_DIST"),
     production: env.NODE_ENV === "production",
@@ -247,8 +304,96 @@ export function loadConfig(env: Env): ApiConfig {
     setupTokenRequired: !(isolation === "none" && isLoopbackHost(host)),
     authRateLimit: int("POLVO_AUTH_RATE_LIMIT", DEFAULT_AUTH_RATE_LIMIT, 0, 10_000),
     allowedHosts: [...allowedHosts],
-    vapid,
+    trustedProxy,
+    requireIsolation,
+    ...optional,
   };
+}
+
+/** The acknowledgement `POLVO_ISOLATION=none` needs. Nothing in the repository sets it. */
+export const UNSAFE_NO_ISOLATION = "POLVO_UNSAFE_NO_ISOLATION";
+
+/**
+ * `POLVO_ISOLATION`. Unset: `users`, on every install. `none` runs every agent as this OS user,
+ * with its files, its logins and its network, so it is refused unless `POLVO_UNSAFE_NO_ISOLATION=1`
+ * says the owner means it; inside the workspace container it is refused even then, since the
+ * container exists to isolate. The flag has no effect with `users`. `valid`: the value itself
+ * was readable (an unreadable one is not also reported as a missing pool).
+ */
+function isolationFrom(
+  str: (name: string) => string | null,
+  container: boolean,
+  problems: string[],
+): { isolation: Isolation; valid: boolean } {
+  const raw = str("POLVO_ISOLATION");
+  const ack = str(UNSAFE_NO_ISOLATION);
+  if (ack !== null && ack !== "0" && ack !== "1")
+    problems.push(`${UNSAFE_NO_ISOLATION} must be 1 or 0 (got "${ack}").`);
+  if (raw === null || raw === "users") return { isolation: "users", valid: true };
+  if (raw !== "none") {
+    problems.push(`POLVO_ISOLATION must be "users" or "none" (got "${raw}"). Leave it unset for "users".`);
+    return { isolation: "users", valid: false };
+  }
+  if (container)
+    problems.push(
+      "POLVO_ISOLATION=none is refused inside the workspace container: the container exists to keep agents apart. Remove it (the default is users).",
+    );
+  else if (ack !== "1")
+    problems.push(
+      `POLVO_ISOLATION=none is unsafe: every agent runs as this OS user, with its files, its logins and its network, and no wall between spaces. Remove it to run isolated (the default), or set ${UNSAFE_NO_ISOLATION}=1 as well if you mean it.`,
+    );
+  return { isolation: "none", valid: true };
+}
+
+/**
+ * `POLVO_TRUSTED_PROXY`, default 127.0.0.1, plus the pool-range check (spike S5): in the
+ * workspace container loopback is the API's own processes and the agents' runs, never the proxy,
+ * so trusting it would let a run that reaches the API pick its own client address and dodge the
+ * per-address limits. Read only with `users` isolation; without it no proxy is trusted.
+ */
+function trustedProxyFrom(
+  str: (name: string) => string | null,
+  isolation: Isolation,
+  container: boolean,
+  problems: string[],
+): string[] {
+  let entries = [...DEFAULT_TRUSTED_PROXY];
+  const raw = str("POLVO_TRUSTED_PROXY");
+  if (raw) {
+    const parsed = parseTrustedProxy(raw);
+    problems.push(...parsed.problems);
+    entries = parsed.entries;
+  }
+  if (isolation === "users" && container && trustsLoopback(entries))
+    problems.push(
+      `POLVO_TRUSTED_PROXY ${raw ? "includes" : "is unset, so it defaults to"} loopback, which inside the workspace container is the agents' runs, not a proxy. Set it to the bridge gateway the proxy connects from.`,
+    );
+  return entries;
+}
+
+function optionalFrom(
+  str: (name: string) => string | null,
+  problems: string[],
+): Pick<ApiConfig, "vapid" | "harnessAutoInstall"> {
+  return { vapid: vapidFrom(str, problems), harnessAutoInstall: harnessAutoInstallFrom(str, problems) };
+}
+
+/** `POLVO_HARNESS_AUTO_INSTALL`: harness plugin ids, comma-separated, each at most once. */
+function harnessAutoInstallFrom(str: (name: string) => string | null, problems: string[]): string[] {
+  const ids = [...new Set((str("POLVO_HARNESS_AUTO_INSTALL") ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean))];
+  for (const h of ids)
+    if (!AUTO_INSTALLABLE.includes(h))
+      problems.push(`POLVO_HARNESS_AUTO_INSTALL holds "${h}": it takes ${AUTO_INSTALLABLE.join(" and ")}, comma-separated.`);
+  return ids;
+}
+
+/** `POLVO_REQUIRE_ISOLATION`: 1 or 0, default 0. 1 makes sense only with `users` isolation. */
+function requireIsolationFrom(str: (name: string) => string | null, isolation: Isolation, problems: string[]): boolean {
+  const raw = str("POLVO_REQUIRE_ISOLATION");
+  if (raw && raw !== "0" && raw !== "1") problems.push(`POLVO_REQUIRE_ISOLATION must be 1 or 0 (got "${raw}").`);
+  if (raw === "1" && isolation === "none")
+    problems.push("POLVO_REQUIRE_ISOLATION=1 needs POLVO_ISOLATION=users: with none there is no wall to require.");
+  return raw === "1";
 }
 
 const VAPID_NAMES = ["POLVO_VAPID_PUBLIC_KEY", "POLVO_VAPID_PRIVATE_KEY", "POLVO_VAPID_SUBJECT"] as const;

@@ -301,15 +301,19 @@ export type SessionFreshness = z.infer<typeof sessionFreshnessSchema>;
 export const sessionSyncInput = z.object({ workspaceId: z.uuid().optional() });
 export type SessionSyncInput = z.infer<typeof sessionSyncInput>;
 /**
- * `synced` / `current`: up to date. `unsaved`: changes nobody kept or discarded. `kept_changes`:
- * kept changes not sent yet (open a pull request, or discard). `diverged`: the base was rewritten.
- * Nothing moves in the last three. Kept changes that already landed in the base (their pull request
- * was merged) sync like a clean copy. `fetchError`: fetching the base failed (a short reason), so
- * the result is against what Polvo already had.
+ * `synced` / `current`: up to date. `merged`: the copy had kept changes not sent yet, and the base
+ * was merged into them (a merge commit); they stay kept. `conflicts`: that merge would conflict in
+ * `conflicts` (paths), so nothing moved. `unsaved`: changes nobody kept or discarded. `diverged`:
+ * the base was rewritten. Nothing moves in those three. Kept changes that already landed in the
+ * base (their pull request was merged) sync like a clean copy. `kept_changes`: kept changes the
+ * sync could not merge (no longer answered by the app; kept for older clients). `fetchError`:
+ * fetching the base failed (a short reason), so the result is against what Polvo already had.
  */
 export const sessionSyncResultSchema = z.object({
-  status: z.enum(["synced", "current", "unsaved", "kept_changes", "diverged"]),
+  status: z.enum(["synced", "current", "unsaved", "kept_changes", "conflicts", "diverged"]),
   behind: z.number().int().nonnegative().nullable(),
+  merged: z.boolean().optional(),
+  conflicts: z.array(z.string()).optional(),
   fetchError: z.string().optional(),
 });
 export type SessionSyncResult = z.infer<typeof sessionSyncResultSchema>;

@@ -8,6 +8,8 @@
  */
 import type { PolvoExpression } from "@polvo/ui";
 
+import type { IconName } from "./icons";
+
 /**
  * Where "Open the app" goes: the root of the polvo web app on this machine, which decides between
  * first-run setup, sign-in and the chats. `VITE_APP_URL` at build time; the dev port otherwise.
@@ -57,12 +59,14 @@ export type DemoStepId =
 
 /** The loop the demo plays, in order, with how long each moment is held (seconds). */
 export const DEMO_STEPS: readonly { id: DemoStepId; seconds: number }[] = [
-  { id: "rest", seconds: 0.8 },
+  /* the overview, still: the opening view */
+  { id: "rest", seconds: 2.6 },
   { id: "typing", seconds: 2.4 },
   { id: "sent", seconds: 0.9 },
   { id: "plan", seconds: 2.2 },
-  { id: "handoff", seconds: 1.9 },
-  { id: "scout", seconds: 2 },
+  /* these two are watched in the overview: who got what, and who hands on */
+  { id: "handoff", seconds: 2.4 },
+  { id: "scout", seconds: 2.6 },
   { id: "ask", seconds: 2.4 },
   { id: "tap", seconds: 0.7 },
   { id: "allowed", seconds: 1.6 },
@@ -71,7 +75,7 @@ export const DEMO_STEPS: readonly { id: DemoStepId; seconds: number }[] = [
 
 export const DEMO = {
   caption:
-    "The app, playing one job from the first message to the result: you ask, Polvo hands parts to Scout and Pixel, you approve publishing the page, and the answer comes back with what it took. A drawing of the real screens with a made-up job.",
+    "The app, playing one job from the first message to the result: you ask, Polvo hands parts to Scout and Pixel, you approve publishing the page, and the answer comes back with what it took. A drawing of the real screens with a made-up job. You can click around it: each agent's chat, the overview and the other places open. Soon, not in the app yet: the usage rings on the strip, files handed over in a reply, and the Preview and Code switch on a diagram.",
   beats: [
     { label: "You ask", from: "typing" },
     { label: "Polvo plans", from: "plan" },
@@ -106,11 +110,17 @@ export const DEMO = {
     task: "Build a one-page price comparison",
     workingLine: "Working on it…",
     done: "Page built and published: class-prices, version 1.",
+    stopped: "Stopped. Nothing was published.",
   },
-  others: [
-    { who: "quill", name: "Quill", preview: "Writes in your voice.", time: "Tue" },
-    { who: "juno", name: "Juno", preview: "Plans the next steps.", time: "Mon" },
-  ],
+  /* Pixel's helper: Pixel asks Quill for the words at the top of the page */
+  quill: {
+    name: "Quill",
+    idle: "Writes in your voice.",
+    task: "Write two lines for the top of the page",
+    done: "Two lines for the page, written.",
+  },
+  others: [{ who: "juno", name: "Juno", preview: "Plans the next steps.", time: "Mon" }],
+  leadDone: "Answered: the page is live.",
   approval: {
     status: "Needs your OK",
     action: "Publish page",
@@ -120,12 +130,325 @@ export const DEMO = {
     deny: "Not now",
     yes: "You said yes",
     yesNote: "Done as asked.",
+    no: "You said no",
+    noNote: "Nothing was published.",
   },
+  denied: "OK. The page stays a draft that only you can open. Tell me when you want it live.",
   answer:
     "Done. The page is live: three studios, three prices, each with its source. The cheapest beginner class is $45.",
   receipt: "Worked 4 min · 9 steps",
   cost: "about $0.31",
   time: "14:06",
+  /* what the line under the app says: playing, or stopped because you took over */
+  hint: "Click an agent or a place to look around. The job stops where it needs you.",
+  taken: "Stopped where the job needs you. Answer it, or look around.",
+  answered: "You answered. Look around, or hand the job back.",
+  replay: "Play the job again",
+  back: "Back to the finished job",
+} as const;
+
+/* ------------------------------------------------------------------ */
+/* The app's places, and what the hero shows when you open one         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The places of the app, in the app's own words and icons (apps/web/src/layout/places.ts), plus
+ * Overview (`/office`), which the app puts first in its strip on wide screens and reaches from the
+ * line above the chat list on a phone. On the page they stand in a strip to the left of the chat
+ * list, as in the app; `foot` puts one at the bottom of it.
+ */
+export type PlaceId = "chats" | "overview" | "review" | "automations" | "pages" | "settings";
+
+export const PLACES: readonly { id: PlaceId; label: string; icon: IconName; foot?: boolean }[] = [
+  { id: "chats", label: "Chats", icon: "chats" },
+  { id: "overview", label: "Overview", icon: "overview" },
+  { id: "review", label: "Review", icon: "plan" },
+  { id: "automations", label: "Automations", icon: "bolt" },
+  { id: "pages", label: "Pages", icon: "pages" },
+  { id: "settings", label: "Settings", icon: "settings", foot: true },
+];
+
+export const PLACES_LABEL = "Places";
+/** What the lime dot on Chats counts, for screen readers (the app's words). */
+export const PLACES_WAITING = "waiting for you";
+
+/** A chat with one agent of the team, as it stands. Each is short and about the same studio. */
+export interface Talk {
+  /** The line under the name while the agent has nothing going on. */
+  sub: string;
+  composer: string;
+  lines: readonly { from: "you" | "agent"; text: string }[];
+  /** A diagram at the end of the last answer: its boxes in order, and the source it is drawn from. */
+  diagram?: { label: string; steps: readonly (readonly [string, string])[]; code: string };
+  /** Files the agent hands over with its last answer. */
+  files?: readonly { name: string; size: string }[];
+}
+
+export const TALK_WORDS = {
+  view: "Diagram view",
+  preview: "Preview",
+  code: "Code",
+  files: "Files",
+  download: "Download",
+  open: "Open",
+} as const;
+
+export const TALKS: Readonly<Record<"scout" | "pixel" | "quill" | "juno", Talk>> = {
+  scout: {
+    sub: "Looks things up, with sources.",
+    composer: "Message Scout",
+    lines: [
+      { from: "you", text: "Which of the three studios is closest to us?" },
+      {
+        from: "agent",
+        text: "Clay Room, 1.2 km by road. Mud & Fire is 3.4 km and Kiln Street is 5 km. Distances are from the map, read today.",
+      },
+      { from: "you", text: "Does Clay Room list a price for a second class?" },
+      {
+        from: "agent",
+        text: "No. Its site lists the beginner class at $45 and nothing after it. I did not guess one.",
+      },
+    ],
+    files: [
+      { name: "class-prices.csv", size: "1 KB" },
+      { name: "sources.md", size: "2 KB" },
+    ],
+  },
+  pixel: {
+    sub: "Builds a small website.",
+    composer: "Message Pixel",
+    lines: [
+      { from: "you", text: "Make the opening hours page easier to read on a phone." },
+      {
+        from: "agent",
+        text: "Done as a draft: opening-hours, version 3. One column, larger type, today's hours first. It is not live. Publishing waits for your OK.",
+      },
+    ],
+  },
+  quill: {
+    sub: "Writes in your voice.",
+    composer: "Message Quill",
+    lines: [
+      { from: "you", text: "Two lines for the door: we are closed on Monday for a kiln repair." },
+      {
+        from: "agent",
+        text: "Closed Monday: the kiln is being repaired. Back on Tuesday at 10:00, classes as planned.",
+      },
+      { from: "you", text: "Shorter." },
+      { from: "agent", text: "Closed Monday for a kiln repair. Open again Tuesday at 10:00." },
+    ],
+  },
+  juno: {
+    sub: "Plans the next steps.",
+    composer: "Message Juno",
+    lines: [
+      { from: "you", text: "Plan the autumn classes. We start on September 1." },
+      {
+        from: "agent",
+        text: "Three steps before the first class. The clay supplier needs a week, so that order cannot slip.",
+      },
+    ],
+    diagram: {
+      label:
+        "Set prices by Friday, then open booking on the 18th, then order clay by the 25th, then the first class on September 1.",
+      steps: [
+        ["Set prices", "by Friday"],
+        ["Open booking", "on the 18th"],
+        ["Order clay", "by the 25th"],
+        ["First class", "September 1"],
+      ],
+      code: [
+        "flowchart LR",
+        "  A[Set prices by Friday] --> B[Open booking on the 18th]",
+        "  B --> C[Order clay by the 25th]",
+        "  C --> D([First class, September 1])",
+      ].join("\n"),
+    },
+    files: [{ name: "autumn-plan.md", size: "3 KB" }],
+  },
+};
+
+/**
+ * Soon: how much of each subscription's limit is used, low in the strip. The agents run on the
+ * harnesses you already pay for; the app does not read their limits yet. `used` is a share of 100.
+ */
+export const USAGE = {
+  soon: "Soon",
+  items: [
+    { id: "claude", name: "Claude", used: 62, of: "this week's limit", resets: "resets Friday" },
+    {
+      id: "cursor",
+      name: "Cursor",
+      used: 34,
+      of: "this month's limit",
+      resets: "resets on the 1st",
+    },
+  ],
+} as const;
+
+/**
+ * Overview: who is working and what waits on you. The app draws it as the team picture; here it
+ * is that chart, with the same facts as a list. The header counts the octopuses drawn ("3 of 5 working"),
+ * the lead among them. The app's own line counts runs against its limit ("2 of 4 running"),
+ * which next to five octopuses read as a miscount.
+ */
+export const OVERVIEW = {
+  title: "Overview",
+  working: "working",
+  waiting: "Waiting for you",
+  nothing: "Nothing waits on you.",
+  team: "Your team",
+  ask: "Polvo asks: version 1 of class-prices, visible only to you.",
+  forLead: "For Polvo:",
+  words: { needs: "Needs you", working: "Working" },
+} as const;
+
+/* ------------------------------------------------------------------ */
+/* Overview: the team, as a chart and as a list                        */
+/* ------------------------------------------------------------------ */
+
+export type FolderId = "studio-site" | "class-plans";
+export type ReachId = "memory" | "skills" | "connections";
+type OfficeWho = "polvo" | "scout" | "pixel" | "quill" | "juno";
+
+export interface OfficeMember {
+  who: OfficeWho;
+  /** Its job in one word; "Lead" for Polvo. */
+  role: string;
+  /** Its default folder. Null: a chat with no folder runs in a scratch copy. */
+  folder: FolderId | null;
+}
+export interface OfficeFolder {
+  id: FolderId;
+  name: string;
+  uses: readonly OfficeWho[];
+}
+export interface OfficeReach {
+  id: ReachId;
+  name: string;
+  items: readonly { name: string; reach: readonly OfficeWho[] }[];
+}
+
+/**
+ * The team of this page's made-up studio: who can ask whom (the chart), which folder each works
+ * in, and what the team can reach. The lines are the catalog's own ("Pixel asks Quill for page
+ * copy").
+ */
+export const OFFICE = {
+  label: "Your team: who can ask whom",
+  chart: "Team",
+  list: "List",
+  view: "Overview as",
+  you: "You",
+  members: [
+    { who: "polvo", role: "Lead", folder: null },
+    { who: "scout", role: "Research", folder: null },
+    { who: "pixel", role: "Pages", folder: "studio-site" },
+    { who: "juno", role: "Planning", folder: "class-plans" },
+    { who: "quill", role: "Writing", folder: "studio-site" },
+  ] satisfies OfficeMember[],
+  /* who can ask whom, top down */
+  edges: [
+    ["polvo", "scout"],
+    ["polvo", "pixel"],
+    ["polvo", "juno"],
+    ["pixel", "quill"],
+  ] satisfies [OfficeWho, OfficeWho][],
+  folders: [
+    { id: "studio-site", name: "studio-site", uses: ["pixel", "quill", "polvo"] },
+    { id: "class-plans", name: "class-plans", uses: ["juno"] },
+  ] satisfies OfficeFolder[],
+  reach: [
+    {
+      id: "memory",
+      name: "Memory",
+      items: [
+        { name: "each agent's own notes", reach: ["polvo", "scout", "pixel", "quill", "juno"] },
+      ],
+    },
+    {
+      id: "skills",
+      name: "Skills",
+      items: [
+        { name: "Build a page", reach: ["pixel"] },
+        { name: "Research brief", reach: ["scout"] },
+        { name: "Write in the house voice", reach: ["quill", "pixel"] },
+      ],
+    },
+    {
+      id: "connections",
+      name: "Connections",
+      items: [
+        { name: "Web search", reach: ["polvo", "scout", "pixel", "quill", "juno"] },
+        { name: "GitHub", reach: ["pixel"] },
+        { name: "Slack", reach: ["quill"] },
+      ],
+    },
+  ] satisfies OfficeReach[],
+  /* the words the chart, its sentences and its list are made of */
+  words: {
+    hierarchy: "You lead Polvo. Polvo asks Scout, Pixel and Juno. Pixel asks Quill.",
+    working: "Working",
+    needs: "Needs you",
+    done: "Done",
+    failed: "Couldn't finish its last task",
+    failedWord: "Failed",
+    paused: "Paused",
+    workingIn: "Working in",
+    for: "for",
+    forLine: "For",
+    needsOkCap: "Needs your OK",
+    worksIn: "Works in",
+    scratch: "Works in a scratch copy, not in a folder.",
+    youTalkTo: "You talk to",
+    asks: "asks",
+    canAsk: "can ask",
+    folder: "Folder",
+    hereNow: "Working here now:",
+    nobodyHere: "Nobody is working here now.",
+    canUseIt: "can use it.",
+    canUseThem: "can use them.",
+    and: "and",
+    folders: "Folders",
+    reach: "What they can reach",
+  },
+} as const;
+
+/** The other places, each as a small picture of the app's own screen: its title and first words. */
+export const PLACE_NOTES = {
+  review: {
+    title: "Review",
+    description:
+      "Work your agents finished that needs your decision before it lands. Nothing here merges until you say so.",
+    emptyTitle: "Nothing to review",
+    empty:
+      "When a lead's child changes more than the limits allow, or touches a sensitive file, it waits here for you.",
+  },
+  automations: {
+    title: "Automations",
+    description:
+      "Work that starts by itself: on a schedule, or when something happens. One that is switched on reports in your chats.",
+  },
+  pages: {
+    title: "Pages",
+    description: "Web pages your agents built. Nobody but you can see a page until you publish it.",
+    live: "Live now",
+    rest: "Not live",
+    restNote: "Only you can see these.",
+    rows: [
+      { name: "class-prices", line: "Version 1 · built by Pixel" },
+      { name: "opening-hours", line: "Version 3 · built by Pixel", draft: true },
+    ],
+  },
+  settings: {
+    title: "Settings",
+    groups: [
+      { title: "Your team", items: ["Agents", "Skills", "Who can ask whom", "Leads and merging"] },
+      { title: "Add-ons", items: ["Plugins", "Marketplace"] },
+      { title: "This space", items: ["Folders", "Keys & logins", "Budget"] },
+      { title: "App", items: ["General", "Notifications", "About"] },
+    ],
+  },
 } as const;
 
 /* ------------------------------------------------------------------ */
@@ -343,45 +666,228 @@ export const PHONE = {
 /* Connections                                                         */
 /* ------------------------------------------------------------------ */
 
-export type ConnectionIcon = "slack" | "google" | "search" | "github" | "program";
+export type ConnectionIcon = "slack" | "google" | "search" | "github" | "program" | "research";
 
+/** Where an entry stands: there after setup, added or switched on in the app, or not there yet. */
+export type MarketState = "builtin" | "available" | "soon";
+export type MarketKind = "apps" | "agents" | "skills";
+export type SkillIcon =
+  "research" | "build" | "write" | "plan" | "done" | "review" | "program" | "learn" | "pages";
+
+/**
+ * What you can add to polvo, in three kinds. Everything listed exists in the code today
+ * (packages/plugins, packages/web-tools, packages/bundles), in the catalog's own words, except
+ * what is marked Soon. `items` are the apps.
+ */
 export const CONNECTIONS = {
   eyebrow: "Connections",
-  heading: "It works with the tools you already use.",
-  lede: "A connection is switched on per space, with your own keys. Anything that sends something outside asks you first.",
+  heading: "Add what the work needs: apps, agents and skills.",
+  lede: "They are in the app today, under Plugins and Marketplace, unless one says Soon. An app is switched on per space, with your own keys. Anything that sends something outside asks you first.",
   soon: "Soon",
+  kindLabel: "Kind",
+  kinds: [
+    { id: "apps", label: "Apps" },
+    { id: "agents", label: "Agents" },
+    { id: "skills", label: "Skills" },
+  ] satisfies { id: MarketKind; label: string }[],
+  states: { builtin: "Built in", available: "Available", soon: "Soon" } satisfies Record<
+    MarketState,
+    string
+  >,
+  legend:
+    "Built in: there after setup. Available: you add it or switch it on in the app. Soon: not there yet.",
   items: [
     {
       icon: "slack",
       name: "Slack",
       text: "Message your agents from Slack. An agent posts to a channel only after you approve the exact text.",
+      note: "Channel",
+      state: "available",
       soon: false,
     },
     {
       icon: "google",
       name: "Google Workspace",
       text: "Next on the list.",
+      note: "Tools",
+      state: "soon",
       soon: true,
     },
     {
       icon: "search",
       name: "Web search",
       text: "Every agent can search the web, and ask a question that comes back with its sources.",
+      note: "Tools",
+      state: "builtin",
       soon: false,
     },
     {
       icon: "github",
       name: "GitHub",
       text: "An agent can open a pull request. It asks you first.",
+      note: "Tools",
+      state: "available",
       soon: false,
     },
     {
       icon: "program",
       name: "Claude Code and Cursor",
       text: "The AI programs your agents work through, signed in as you.",
+      note: "Harness",
+      state: "builtin",
       soon: false,
     },
-  ] satisfies { icon: ConnectionIcon; name: string; text: string; soon: boolean }[],
+    {
+      icon: "research",
+      name: "Research",
+      text: "Follows the topics you name and writes a digest. It brings its own agent and a routine, switched off until you turn it on.",
+      note: "Tools",
+      state: "available",
+      soon: false,
+    },
+  ] satisfies {
+    icon: ConnectionIcon;
+    name: string;
+    text: string;
+    note: string;
+    state: MarketState;
+    soon: boolean;
+  }[],
+  /* the bundled team (packages/bundles/content/agents). `seed` draws the ones not in cast.ts. */
+  agentNote: "Brings",
+  agents: [
+    {
+      seed: "polvo",
+      name: "Polvo",
+      text: "Your main agent. Talk to it, and it gets the team on the job.",
+      note: "Break down a request",
+      state: "builtin",
+    },
+    {
+      seed: "scout",
+      name: "Scout",
+      text: "Looks things up and answers in one page, with sources.",
+      note: "Research brief",
+      state: "available",
+    },
+    {
+      seed: "pixel",
+      name: "Pixel",
+      text: "Builds a small website and asks you before it goes live.",
+      note: "Build a page",
+      state: "available",
+    },
+    {
+      seed: "quill",
+      name: "Quill",
+      text: "Writes posts, emails, docs and changelogs in your voice.",
+      note: "Write in the house voice",
+      state: "available",
+    },
+    {
+      seed: "juno",
+      name: "Juno",
+      text: "Breaks a goal into small steps and says what to do first.",
+      note: "Break down a request",
+      state: "available",
+    },
+    {
+      seed: "bram-builder",
+      name: "Bram",
+      text: "Writes and fixes code in your workspace.",
+      note: "Make a code change",
+      state: "available",
+    },
+    {
+      seed: "noor-clarifier",
+      name: "Noor",
+      text: "Pins down what you mean, so everyone knows when it is done.",
+      note: "Define done",
+      state: "available",
+    },
+    {
+      seed: "wren-reviewer",
+      name: "Wren",
+      text: "Checks a change and says plainly what is wrong.",
+      note: "Review a change",
+      state: "available",
+    },
+    {
+      seed: "sweep-operator",
+      name: "Sweep",
+      text: "Tidies up notes, memory and loose ends, and asks before deleting.",
+      note: "Tidy a workspace",
+      state: "available",
+    },
+  ] satisfies { seed: string; name: string; text: string; note: string; state: MarketState }[],
+  /* nine of the catalog's eleven skills (packages/bundles/content/skills) */
+  skillNote: "Used by",
+  skillsMore: "Two more are in the app: Tidy a workspace and Update the docs.",
+  skills: [
+    {
+      icon: "research",
+      name: "Research brief",
+      text: "Researches a question and answers it in one page, with sources.",
+      note: "Scout",
+      state: "available",
+    },
+    {
+      icon: "build",
+      name: "Build a page",
+      text: "Builds a small website and asks you before it goes live.",
+      note: "Pixel",
+      state: "available",
+    },
+    {
+      icon: "write",
+      name: "Write in the house voice",
+      text: "Keeps everything you write sounding like you.",
+      note: "Quill, Pixel",
+      state: "available",
+    },
+    {
+      icon: "plan",
+      name: "Break down a request",
+      text: "Turns a big or fuzzy request into small steps in a sensible order.",
+      note: "Polvo, Juno",
+      state: "builtin",
+    },
+    {
+      icon: "done",
+      name: "Define done",
+      text: "Pins down what you mean, so everyone knows when the work is finished.",
+      note: "Noor",
+      state: "available",
+    },
+    {
+      icon: "review",
+      name: "Review a change",
+      text: "Checks a change and says plainly what is wrong and what is fine.",
+      note: "Wren",
+      state: "available",
+    },
+    {
+      icon: "program",
+      name: "Make a code change",
+      text: "Makes a small, tested change in the workspace and explains it.",
+      note: "Bram",
+      state: "available",
+    },
+    {
+      icon: "learn",
+      name: "Keep memory tidy",
+      text: "Keeps an agent's memory notes short, true and easy to find.",
+      note: "Every agent",
+      state: "builtin",
+    },
+    {
+      icon: "pages",
+      name: "Write a changelog",
+      text: "Turns what changed into a short note people will actually read.",
+      note: "Quill",
+      state: "available",
+    },
+  ] satisfies { icon: SkillIcon; name: string; text: string; note: string; state: MarketState }[],
 } as const;
 
 /* ------------------------------------------------------------------ */

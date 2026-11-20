@@ -25,7 +25,7 @@ import {
 } from "@polvo/db";
 import type { Agent } from "@polvo/db";
 
-import { describeRefusal, formatMicrousd } from "../budget/index.js";
+import { billingQuery, describeRefusal, formatMicrousd } from "../budget/index.js";
 import type { BudgetRefusal } from "../budget/index.js";
 import type { Engine } from "../compose/index.js";
 import { inSpace } from "../core/context.js";
@@ -307,6 +307,8 @@ export function createDelegation(
     const plan = await deps.budget.planRun(space, {
       agentId: target.id,
       parentRemainingMicrousd: left,
+      // The helper's own billing (a subscription helper is not refused by a used-up week).
+      ...billingQuery(deps.registry(space.id).harness(target.harness ?? "")),
     });
     if (!plan.ok)
       return refuse(

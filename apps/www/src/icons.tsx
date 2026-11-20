@@ -3,11 +3,18 @@
  * are imported one file each, so the page ships only the icons it draws. Decorative: the words
  * next to an icon, or the control's own label, say what it means.
  */
+import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
+import { ArrowRightIcon } from "@phosphor-icons/react/dist/csr/ArrowRight";
+import { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
 import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { BinocularsIcon } from "@phosphor-icons/react/dist/csr/Binoculars";
+import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
+import { DownloadSimpleIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
 import { ExclamationMarkIcon } from "@phosphor-icons/react/dist/csr/ExclamationMark";
+import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
+import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { GithubLogoIcon } from "@phosphor-icons/react/dist/csr/GithubLogo";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
 import { GoogleLogoIcon } from "@phosphor-icons/react/dist/csr/GoogleLogo";
@@ -19,10 +26,13 @@ import { MoonIcon } from "@phosphor-icons/react/dist/csr/Moon";
 import { NotebookIcon } from "@phosphor-icons/react/dist/csr/Notebook";
 import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneRight";
 import { PauseIcon } from "@phosphor-icons/react/dist/csr/Pause";
+import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
 import { SealCheckIcon } from "@phosphor-icons/react/dist/csr/SealCheck";
 import { SlackLogoIcon } from "@phosphor-icons/react/dist/csr/SlackLogo";
+import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
 import { SunIcon } from "@phosphor-icons/react/dist/csr/Sun";
+import { TargetIcon } from "@phosphor-icons/react/dist/csr/Target";
 import { TerminalWindowIcon } from "@phosphor-icons/react/dist/csr/TerminalWindow";
 import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
 
@@ -49,6 +59,18 @@ const ICONS = {
   search: GlobeIcon,
   github: GithubLogoIcon,
   program: TerminalWindowIcon,
+  /* the app's places, with the app's own glyphs (apps/web/src/layout/places.ts) */
+  chats: ChatCircleIcon,
+  overview: SquaresFourIcon,
+  pages: FileTextIcon,
+  settings: GearSixIcon,
+  replay: ArrowCounterClockwiseIcon,
+  arrow: ArrowRightIcon,
+  /* skills in the marketplace */
+  write: PencilSimpleIcon,
+  done: TargetIcon,
+  download: DownloadSimpleIcon,
+  window: ArrowSquareOutIcon,
 } as const;
 
 export type IconName = keyof typeof ICONS;

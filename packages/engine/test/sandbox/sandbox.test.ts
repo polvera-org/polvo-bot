@@ -25,7 +25,14 @@ import type { SandboxStep, SpaceRef } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import type { RunAs } from "@polvo/workspaces";
 
-import { createSandbox, slotPaths, type SandboxSession, type SlotOps } from "../../src/sandbox/index.js";
+import {
+  createSandbox,
+  killUidProcesses,
+  slotPaths,
+  uidHasProcesses,
+  type SandboxSession,
+  type SlotOps,
+} from "../../src/sandbox/index.js";
 import { sandboxEnv, sandboxPath, shimDir } from "../../src/sandbox/slot.js";
 import type { EgressProxy } from "../../src/egress/index.js";
 
@@ -324,14 +331,41 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     await sandbox().exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step("true")] });
     const shim = path.join(shimDir(dataDir), "pnpm");
     expect(statSync(shim).mode & 0o777).toBe(0o755);
-    expect(readFileSync(shim, "utf8")).toContain("exec corepack pnpm");
+    // Node 26 has no corepack: the shim only says that pnpm is missing, and downloads nothing.
+    const text = readFileSync(shim, "utf8");
+    const code = text.split("\n").filter((l) => l.trim() && !l.startsWith("#"));
+    expect(code).toHaveLength(2);
+    expect(code[0]).toMatch(/^echo "polvo sandbox: pnpm is not installed/);
+    expect(code[1]).toBe("exit 127");
+    expect(text).not.toContain("corepack");
     expect(statSync(shimDir(dataDir)).mode & 0o777).toBe(0o755);
     const dirs = sandboxPath(dataDir, "/opt/node/bin").split(":");
     expect(dirs).toEqual(["/usr/local/bin", "/usr/bin", "/bin", "/opt/node/bin", shimDir(dataDir)]);
     expect(sandboxPath(dataDir, "/usr/bin").split(":")).toEqual(["/usr/local/bin", "/usr/bin", "/bin", shimDir(dataDir)]);
     const env = sandboxEnv(dataDir, slotPaths(dataDir, SLOT));
-    expect(env).toMatchObject({ COREPACK_ENABLE_DOWNLOAD_PROMPT: "0", COREPACK_ENABLE_AUTO_PIN: "0" });
-    expect(env.COREPACK_HOME!.startsWith(slotPaths(dataDir, SLOT).home)).toBe(true);
+    // The installed pnpm never fetches the version a repo's packageManager names.
+    expect(env.npm_config_manage_package_manager_versions).toBe("false");
+    // Review M2: no node compile cache, and TMPDIR is the slot's own.
+    expect(env.NODE_DISABLE_COMPILE_CACHE).toBe("1");
+    expect(env.TMPDIR).toBe(slotPaths(dataDir, SLOT).tmp);
+    expect(Object.keys(env).some((k) => k.startsWith("COREPACK_"))).toBe(false);
     expect(Object.keys(env).some((k) => /TOKEN|KEY|SECRET|DATABASE/.test(k))).toBe(false);
+  });
+});
+
+describe("per-uid process control", () => {
+  it("never signals as uid 0 or as the API's own uid", async () => {
+    for (const uid of [0, -1, 1.5, process.getuid!()]) {
+      await expect(killUidProcesses(uid)).rejects.toThrow(/refusing/);
+      await expect(uidHasProcesses(uid)).rejects.toThrow(/refusing/);
+    }
+  });
+
+  // As root the drop would work and the answer would be real: skip there.
+  it.skipIf(process.getuid?.() === 0)("fails closed when it cannot ask as the uid", async () => {
+    // setpriv does not exist on macOS; on Linux CI without CAP_SETUID it refuses. Either way the
+    // answer is "cannot tell" or "not clean", never "no process left".
+    await expect(uidHasProcesses(61001)).rejects.toThrow(/could not tell/);
+    expect(await killUidProcesses(61001)).toBe(false);
   });
 });

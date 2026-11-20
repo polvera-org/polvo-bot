@@ -31,6 +31,13 @@ export const fixedAuth =
   (fn) =>
     fn(auth);
 
+/**
+ * An Anthropic API key (`sk-ant-api…`), as opposed to a subscription token from
+ * `claude setup-token` (`sk-ant-oat01-…`) or a login. An API key is billed per token.
+ */
+export const isApiKeyAuth = (auth: ClaudeAuth): boolean =>
+  auth.kind === "token" && auth.value.startsWith("sk-ant-api");
+
 export const hasTokenEnv =(env: Record<string, string>): boolean =>
   Boolean(env[TOKEN_ENV] || env[API_KEY_ENV]);
 
@@ -88,4 +95,4 @@ export function proxyEnv(proxy: { url: string; token: string }): Record<string, 
 }
 
 export const NOT_SIGNED_IN =
-  "Claude Code is not signed in. Run `claude setup-token` and paste the token in the Claude Code plugin settings.";
+  "Claude Code is not signed in. Sign in with your Claude account on the Claude Code plugin page, or paste a token from `claude setup-token` there.";

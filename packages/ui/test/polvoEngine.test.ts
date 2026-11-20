@@ -188,6 +188,30 @@ describe("frames", () => {
     }
   });
 
+  it("draws a working face awake: open dot eyes on its work, never the shut line of sleep", () => {
+    const y = (d: string) => Number(/^M[-\d.]+ ([-\d.]+)/.exec(d)![1]);
+    for (const tier of TIERS) {
+      const line = POLVO_TIERS[tier].line;
+      for (const spec of [normalizePolvoSpec(), ...generatePolvoTeam("team-001")]) {
+        const idle = polvoStillFrame(spec, tier, "idle");
+        const working = polvoStillFrame(spec, tier, "working");
+        const sleeping = polvoStillFrame(spec, tier, "sleeping");
+        for (const i of [0, 1] as const) {
+          const name = `${spec.name} ${tier} eye ${i}`;
+          /* a dot is a point drawn with a round, thick stroke; a shut eye is a thin line */
+          expect(working.eyes[i].d, name).toMatch(/h0\.01$/);
+          expect(idle.eyes[i].d, name).toMatch(/h0\.01$/);
+          expect(sleeping.eyes[i].d, name).not.toMatch(/h0\.01$/);
+          expect(working.eyes[i].sw, name).toBeGreaterThan(line * 1.5);
+          expect(sleeping.eyes[i].sw, name).toBe(line);
+          /* nearly as big as a resting eye, and looking down at what the hands do */
+          expect(working.eyes[i].sw, name).toBeGreaterThan(idle.eyes[i].sw * 0.8);
+          expect(y(working.eyes[i].d), name).toBeGreaterThan(y(idle.eyes[i].d));
+        }
+      }
+    }
+  });
+
   it("draws state glyphs by size: all when large, only the three badges when small, none when tiny", () => {
     const spec = normalizePolvoSpec();
     const glyphOf = (tier: PolvoTier, e: PolvoExpression) => polvoStillFrame(spec, tier, e).glyph;
@@ -498,6 +522,14 @@ describe.skipIf(!existsSync(PROTOTYPE))("parity with the moodboard A prototype",
             const got = paths(polvoStillFrame(ours[i]!, tier, expression, { quiet })).filter(
               (d) => d !== "",
             );
+            /* the working eyes are ours: the prototype's short flat line read as asleep at the
+               desk, so they are open dots now. Everything else in that state is still the same. */
+            if (expression === "working") {
+              const frame = polvoStillFrame(ours[i]!, tier, expression, { quiet });
+              const eyes = [got.indexOf(frame.eyes[0].d), got.lastIndexOf(frame.eyes[1].d)];
+              expect(expected).toHaveLength(got.length);
+              for (const at of eyes) expected[at] = got[at]!;
+            }
             expect(got, `${ours[i]!.name} ${tier} ${expression} quiet=${quiet}`).toEqual(expected);
           }
         }

@@ -61,6 +61,18 @@ function collect(): Alias[] {
 /** `resolve.alias` entries: every `@polvo/*` export to its source file. */
 export const workspaceSource: Alias[] = collect();
 
+// --- jsdom suites on Node 25 and later ----------------------------------------------------------
+//
+// Node 25 turned Web Storage on: `localStorage` and `sessionStorage` are globals of the test process
+// itself (undefined without `--localstorage-file`). Vitest's jsdom environment does not replace a
+// global that already exists, so tests never see jsdom's Storage (vitest issues 8757 and 10867).
+// With the flag off in the test processes, jsdom's Storage is the one tests get, as on Node 22.
+
+/** Spread into `test` of a jsdom config. Forks only (the default pool): workers refuse the flag. */
+export const jsdomStorage = {
+  poolOptions: { forks: { execArgv: ["--no-experimental-webstorage"] } },
+};
+
 // --- Test database: skip, or fail -----------------------------------------------------------------
 //
 // The database suites skip when Postgres is not configured or does not answer, so a laptop with no
@@ -123,4 +135,36 @@ export async function reachableOrFail(probe: () => Promise<void>, skipMessage: s
     }
     await new Promise((resolve) => setTimeout(resolve, RETRY_EVERY_MS));
   }
+}
+
+// --- Isolation suites: skip, or fail ---------------------------------------------------------------
+//
+// The isolation suites (`test/isolation/` of the engine, the API and the Cursor plugin) test the
+// real walls: setpriv, the per-uid firewall, folder modes. They only mean something inside the
+// workspace container, started by its entrypoint, so they skip unless `POLVO_WORKSPACE=container`.
+// `pnpm test:isolation` (scripts/test-isolation.mjs) runs them there with
+// `POLVO_REQUIRE_ISOLATION=1`: then a suite that would skip fails instead, the same pattern as
+// `POLVO_REQUIRE_TEST_DB` above.
+
+/** True when `POLVO_REQUIRE_ISOLATION` is `1`, `true` or `yes`; a value it does not know throws. */
+export function isolationRequired(): boolean {
+  const raw = process.env.POLVO_REQUIRE_ISOLATION;
+  if (raw === undefined) return false;
+  const value = raw.trim().toLowerCase();
+  if (REQUIRE_ON.has(value)) return true;
+  if (REQUIRE_OFF.has(value)) return false;
+  throw new Error(`POLVO_REQUIRE_ISOLATION=${JSON.stringify(raw)} is not understood: use 1, true or yes (or 0, false, no).`);
+}
+
+/**
+ * Whether the isolation suites run here: `POLVO_WORKSPACE=container` on Linux. Otherwise `false`
+ * (skip), or a throw when `POLVO_REQUIRE_ISOLATION` is set.
+ */
+export function inWorkspaceOrFail(): boolean {
+  if (process.platform === "linux" && process.env.POLVO_WORKSPACE?.trim() === "container") return true;
+  if (isolationRequired())
+    throw new Error(
+      "Not inside the workspace container (POLVO_WORKSPACE is not container, or this is not Linux). POLVO_REQUIRE_ISOLATION is set, so this fails instead of skipping. Run `pnpm test:isolation`.",
+    );
+  return false;
 }

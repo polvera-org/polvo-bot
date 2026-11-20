@@ -64,7 +64,9 @@ export function createRunMeter(o: RunMeterOptions): RunMeter {
       warned = true;
       o.onWarn?.(s);
     }
-    if (!capped && s.spentMicrousd >= cap) {
+    // Only money spent can reach the cap: a subscription run's cap may be 0 while it has spent
+    // nothing (planRun). A metered run never gets a cap of 0, so nothing changes for it.
+    if (!capped && s.spentMicrousd > 0 && s.spentMicrousd >= cap) {
       capped = true;
       const final = state();
       o.onCap?.(final, BUDGET_END);

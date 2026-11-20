@@ -45,7 +45,17 @@ export {
   SENSITIVE_HOME,
   type CursorConfigInput,
 } from "./permissions.js";
-export { configDirFor, skillDirName, skillMarkdown } from "./files.js";
+export { configDirFor, skillDirName, skillMarkdown, SIGN_IN_PATHS } from "./files.js";
+export {
+  checkMcpServer,
+  checkToolNames,
+  mcpAllow,
+  mcpJson,
+  RUN_HOME_PREFIX,
+  toolsRunEnv,
+  withMcpNoProxy,
+  withSpaceCaches,
+} from "./mcp.js";
 export { composePrompt } from "./prompt.js";
 export {
   CURSOR_DEFAULT_MODEL,
@@ -72,3 +82,4 @@ export {
   toolSummary,
   type CursorStreamState,
 } from "./stream.js";
+export { CURSOR_CLI_PIN } from "./pin.js";

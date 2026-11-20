@@ -106,3 +106,32 @@ export function useWidth<T extends Element>(fallback: number): [RefObject<T | nu
   }, []);
   return [ref, width];
 }
+
+/**
+ * The element's outer size in pixels, kept up to date; null until it has been measured, and
+ * wherever there is no layout to measure (tests). Meant for a box whose size is set from outside,
+ * so what is drawn in it can be fitted to it without the fit changing the measure.
+ */
+export function useBox<T extends Element>(): [
+  RefObject<T | null>,
+  { width: number; height: number } | null,
+] {
+  const ref = useRef<T>(null);
+  const [box, setBox] = useState<{ width: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const measure = () => {
+      const rect = node.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const next = { width: Math.round(rect.width), height: Math.floor(rect.height) };
+      setBox((now) => (now?.width === next.width && now.height === next.height ? now : next));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, box];
+}

@@ -6,7 +6,7 @@
   "type": "module",
   "packageManager": "pnpm@10.30.3",
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "scripts": {
     "dev": "turbo run dev",
@@ -20,6 +20,8 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test --continue",
     "test:affected": "TURBO_SCM_BASE=${TURBO_SCM_BASE:-dev} turbo run test --affected --continue",
+    "test:isolation": "node scripts/test-isolation.mjs",
+    "test:scripts": "node --test scripts/*.test.mjs",
     "lint": "NODE_OPTIONS=--max-old-space-size=${LINT_HEAP_MB:-8192} eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,css}\"",
@@ -28,7 +30,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.0",
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.0.0",
     "eslint": "^9.18.0",
     "eslint-plugin-react-hooks": "^7.0.0",
     "globals": "^16.0.0",

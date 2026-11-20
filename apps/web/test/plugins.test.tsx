@@ -1,9 +1,13 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { PLUGINS_REFRESH_MS } from "../src/api";
+import { spaceKey } from "../src/api/queryClient";
+import { MOCK_SIGN_IN_STATE, MOCK_SIGN_IN_URL } from "../src/mock/domains/plugins";
 import { SPACE } from "../src/mock/fixtures/ids";
-import { renderApp } from "./helpers";
+import { setActiveSpaceId } from "../src/state/activeSpace";
+import { mountApp, renderApp, startMockServer } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
 const caci = { spaceId: SPACE.caci };
@@ -169,6 +173,19 @@ describe("settings", () => {
     expect(screen.getAllByText("optional").length).toBeGreaterThan(2);
   });
 
+  it("Billing shows pay per use when nothing was chosen, and offers no Not set (m2)", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins/cursor", polvera);
+    const billing = await screen.findByRole("combobox", { name: "Billing" });
+    expect(billing).toHaveTextContent("Pay per use (API prices)");
+    await user.click(billing);
+    const choices = within(await screen.findByRole("listbox")).getAllByRole("option");
+    expect(choices.map((o) => o.textContent)).toEqual([
+      "Pay per use (API prices)",
+      "Subscription (flat plan)",
+    ]);
+  });
+
   it("asks before leaving with unsaved settings", async () => {
     const user = userEvent.setup();
     const { router } = renderApp("/plugins/slack", polvera);
@@ -180,6 +197,192 @@ describe("settings", () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Keep editing" }));
     expect(router.state.location.pathname).toBe("/plugins/slack");
+  });
+});
+
+/** The "Off for now." reason of a locked toggle, found by what its button is called. */
+const lockSaying = (button: string): HTMLElement | undefined =>
+  screen.queryAllByText(/Off for now\./).find((el) => el.textContent?.includes(`Press ${button}`));
+
+describe("Continue chats", () => {
+  it("the switch is off and disabled with the reason until Check continue passes, then it can be saved on", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins/cursor", polvera);
+    const toggle = await screen.findByRole("switch", { name: "Continue chats (experimental)" });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(lockSaying("Check continue")).toHaveTextContent(/Not checked yet/);
+    // The server refuses it too, whatever the page does.
+    const refused = await server.fetch("/api/plugins/cursor", {
+      method: "PATCH",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ config: { continueChats: true } }),
+    });
+    expect(refused.status).toBe(400);
+
+    await user.click(screen.getByRole("button", { name: "Check continue" }));
+    expect(await screen.findByText(/remembered the first prompt/)).toBeInTheDocument();
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(lockSaying("Check continue")).toBeUndefined();
+    await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(async () => {
+      const after = await plugins(server, SPACE.polvera);
+      expect(
+        (after.find((p) => p.id === "cursor")?.state as { config?: Record<string, unknown> })
+          ?.config?.continueChats,
+      ).toBe(true);
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+  });
+
+  it(`an open plugin page reads again every ${PLUGINS_REFRESH_MS / 1000} s, so a switch the server turned off shows off`, async () => {
+    // Fake before the page mounts, so the poll's timer is one the test can move.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const { server, queryClient } = renderApp("/plugins/cursor", polvera);
+      const toggle = await screen.findByRole("switch", { name: "Continue chats (experimental)" });
+      await user.click(screen.getByRole("button", { name: "Check continue" }));
+      await waitFor(() => expect(toggle).toBeEnabled());
+      await user.click(toggle);
+      await user.click(screen.getByRole("button", { name: "Save settings" }));
+      await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+
+      const queries = queryClient
+        .getQueryCache()
+        .findAll({ queryKey: spaceKey(SPACE.polvera, "plugins") });
+      expect(queries).toHaveLength(1);
+      const live = queries[0]!.observers.find(
+        (o) => o.options.refetchInterval === PLUGINS_REFRESH_MS,
+      );
+      expect(live?.options.refetchIntervalInBackground).toBe(false);
+
+      // The server switches it off on its own (a later check failed): the stored row says off.
+      const rows = server.db.table<{ id: string; config: Record<string, unknown> }>("pluginStates");
+      const id = `${SPACE.polvera}:cursor`;
+      rows.update(id, { config: { ...rows.get(id)!.config, continueChats: false } });
+      await act(() => vi.advanceTimersByTimeAsync(PLUGINS_REFRESH_MS + 50));
+      await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("as the real kernel: a failed check says so, and a stored on is switched off, so a later pass shows off until saved", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins/cursor", polvera);
+    const toggle = await screen.findByRole("switch", { name: "Continue chats (experimental)" });
+    await user.click(screen.getByRole("button", { name: "Check continue" }));
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+
+    const demo = (scenario: string) =>
+      server.fetch("/api/plugins/cursor/demo", {
+        method: "POST",
+        headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+        body: JSON.stringify({ scenario }),
+      });
+    await demo("try_fails");
+    await user.click(screen.getByRole("button", { name: "Check continue" }));
+    await waitFor(() =>
+      expect(lockSaying("Check continue")).toHaveTextContent(/The last check did not pass/),
+    );
+    const cursorConfig = async () =>
+      (
+        (await plugins(server, SPACE.polvera)).find((p) => p.id === "cursor")?.state as {
+          config?: Record<string, unknown>;
+        }
+      )?.config?.continueChats;
+    expect(await cursorConfig()).toBe(false);
+
+    await demo("ok");
+    await user.click(screen.getByRole("button", { name: "Check continue" }));
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(await screen.findByText(/with Cursor 2025\.11\.06/)).toBeInTheDocument();
+  });
+
+  it("the plugins list does not poll", async () => {
+    const { queryClient } = renderApp("/plugins", polvera);
+    await screen.findByRole("link", { name: /Claude/ });
+    const queries = queryClient
+      .getQueryCache()
+      .findAll({ queryKey: spaceKey(SPACE.polvera, "plugins") });
+    expect(queries[0]!.observers.every((o) => !o.options.refetchInterval)).toBe(true);
+  });
+});
+
+describe("Polvo's tools", () => {
+  it("the switch is off and disabled until Check tools passes; Check continue does not unlock it", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins/cursor", polvera);
+    const toggle = await screen.findByRole("switch", { name: "Polvo's tools (experimental)" });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(lockSaying("Check tools")).toHaveTextContent(/Not checked yet/);
+    const refused = await server.fetch("/api/plugins/cursor", {
+      method: "PATCH",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ config: { appTools: true } }),
+    });
+    expect(refused.status).toBe(400);
+
+    await user.click(screen.getByRole("button", { name: "Check continue" }));
+    expect(await screen.findByText(/remembered the first prompt/)).toBeInTheDocument();
+    expect(toggle).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Check tools" }));
+    expect(await screen.findByText(/called polvo's test tool/)).toBeInTheDocument();
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(lockSaying("Check tools")).toBeUndefined();
+    await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(async () => {
+      const after = await plugins(server, SPACE.polvera);
+      expect(
+        (after.find((p) => p.id === "cursor")?.state as { config?: Record<string, unknown> })
+          ?.config?.appTools,
+      ).toBe(true);
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("as the real kernel: a failed Check tools says so and switches the stored on off; Continue chats keeps its own state", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins/cursor", polvera);
+    const tools = await screen.findByRole("switch", { name: "Polvo's tools (experimental)" });
+    const resume = screen.getByRole("switch", { name: "Continue chats (experimental)" });
+    await user.click(screen.getByRole("button", { name: "Check tools" }));
+    await waitFor(() => expect(tools).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Check continue" }));
+    await waitFor(() => expect(resume).toBeEnabled());
+    await user.click(tools);
+    await user.click(resume);
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(tools).toHaveAttribute("aria-checked", "true"));
+
+    await server.fetch("/api/plugins/cursor/demo", {
+      method: "POST",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ scenario: "try_fails" }),
+    });
+    await user.click(screen.getByRole("button", { name: "Check tools" }));
+    expect(await screen.findByText(/Polvo's tools stays off/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(lockSaying("Check tools")).toHaveTextContent(/The last check did not pass/),
+    );
+    const config = async () =>
+      (
+        (await plugins(server, SPACE.polvera)).find((p) => p.id === "cursor")?.state as {
+          config?: Record<string, unknown>;
+        }
+      )?.config;
+    expect((await config())?.appTools).toBe(false);
+    expect((await config())?.continueChats).toBe(true);
+    expect(lockSaying("Check continue")).toBeUndefined();
   });
 });
 
@@ -302,5 +505,207 @@ describe("plugins in direction A", () => {
     const ready = await screen.findByRole("region", { name: "Ready-made" });
     const row = await within(ready).findByRole("link", { name: /Support Triage/ });
     expect(row.querySelector(".polvo-agent-avatar")).not.toBeNull();
+  });
+});
+
+describe("the harness CLI this server installs (the mock plays the workspace container)", () => {
+  /** A fresh mock in this demo state, then the page. */
+  async function openIn(scenario: string, id = "claude") {
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    await server.fetch(`/api/plugins/${id}/demo`, {
+      method: "POST",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ scenario }),
+    });
+    return { server, ...mountApp(`/plugins/${id}`) };
+  }
+
+  it("says which version is installed when it is", async () => {
+    renderApp("/plugins/claude", polvera);
+    expect(
+      await screen.findByText("Claude Code 2.1.322 is installed on this server."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Install Claude Code/ })).toBeNull();
+  });
+
+  it("switched on and missing: leads to Install, shows progress, then the plugin checks itself again", async () => {
+    const user = userEvent.setup();
+    await openIn("not_installed");
+    const banner = await screen.findByText("Claude Code is not installed on this server yet.");
+    expect(banner.closest(".polvo-banner")).toHaveClass("polvo-banner--warning");
+    await user.click(screen.getByRole("button", { name: "Install Claude Code" }));
+    expect(
+      await screen.findByText("Installing Claude Code 2.1.322 on this server."),
+    ).toBeInTheDocument();
+    expect(await screen.findByText(/^(Downloading|Checking the download)/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "Claude Code 2.1.322 is installed on this server.",
+        {},
+        { timeout: 6000 },
+      ),
+    ).toBeInTheDocument();
+    // The check ran again: the CLI is there now, and it waits on a sign-in.
+    expect(await screen.findByText(/installed but not signed in/)).toBeInTheDocument();
+  }, 15_000);
+
+  it("a failed install says what went wrong and offers to try again", async () => {
+    const user = userEvent.setup();
+    await openIn("install_fails");
+    await user.click(await screen.findByRole("button", { name: "Install Claude Code" }));
+    const title = await screen.findByText(
+      "Claude Code 2.1.322 was not installed.",
+      {},
+      { timeout: 6000 },
+    );
+    expect(title.closest(".polvo-banner")).toHaveClass("polvo-banner--danger");
+    expect(screen.getByText(/Could not reach downloads\.claude\.ai/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  }, 15_000);
+
+  it("switched off and missing: a quiet line and the button, no banner", async () => {
+    await openIn("not_installed", "cursor");
+    expect(
+      await screen.findByText(
+        /Cursor CLI is not installed on this server\. polvo installs version/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Install Cursor CLI" })).toBeInTheDocument();
+    expect(screen.queryByText("Cursor CLI is not installed on this server yet.")).toBeNull();
+  });
+
+  it("a plugin with no CLI shows no install line", async () => {
+    renderApp("/plugins/slack", polvera);
+    await screen.findByRole("heading", { level: 1, name: "Slack" });
+    await screen.findByRole("heading", { level: 2, name: "Is it working?" });
+    expect(screen.queryByText(/installed on this server/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Install / })).toBeNull();
+  });
+});
+
+describe("Log in with your Claude account (the mock plays the workspace container)", () => {
+  async function openIn(scenario: string) {
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    await server.fetch(`/api/plugins/claude/demo`, {
+      method: "POST",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ scenario }),
+    });
+    return { server, ...mountApp(`/plugins/claude`) };
+  }
+  /** A stand-in for the tab the click opens: blank, then sent to the link. */
+  function fakeTab() {
+    const tab = {
+      opener: {} as unknown,
+      closed: false,
+      close: vi.fn(),
+      location: { replace: vi.fn() },
+    };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    return { tab, open };
+  }
+
+  it("leads with the button, opens the tab in the click, shows the link, takes the code, and saves", async () => {
+    const user = userEvent.setup();
+    const { tab, open } = fakeTab();
+    const { server } = await openIn("not_signed_in");
+    const button = await screen.findByRole("button", { name: "Log in with your Claude account" });
+    // Pasting a token is still there, tucked away.
+    expect(screen.getByRole("button", { name: /Paste a token instead/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.queryByPlaceholderText("Paste it here")).toBeNull();
+
+    await user.click(button);
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    expect(tab.opener).toBeNull();
+    const field = await screen.findByLabelText("Code from the Claude page", {}, { timeout: 4000 });
+    expect(tab.location.replace).toHaveBeenCalledWith(MOCK_SIGN_IN_URL);
+    expect(screen.getByRole("group", { name: "Link to sign in to Claude" })).toHaveTextContent(
+      MOCK_SIGN_IN_URL,
+    );
+    expect(screen.getByRole("button", { name: "Copy link" })).toBeInTheDocument();
+    expect(screen.getByText(/The link works until/)).toBeInTheDocument();
+
+    // "Open the Claude page" opens the link itself, with no opener.
+    await user.click(screen.getByRole("button", { name: "Open the Claude page" }));
+    expect(open).toHaveBeenLastCalledWith(MOCK_SIGN_IN_URL, "_blank", "noopener,noreferrer");
+
+    // A code of the wrong shape is refused on the field and the sign-in keeps waiting.
+    await user.type(field, "not-a-code");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(
+      await screen.findByText(/Paste the whole code from the Claude page/),
+    ).toBeInTheDocument();
+
+    await user.clear(field);
+    await user.type(field, `abcdefgh12#${MOCK_SIGN_IN_STATE}`);
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(await screen.findByText("Signed in", {}, { timeout: 4000 })).toBeInTheDocument();
+    // The token is in the plugin's token field now, and the check says so.
+    await waitFor(async () =>
+      expect(
+        (await plugins(server, SPACE.polvera)).find((p) => p.id === "claude")?.state.secretsSet,
+      ).toContain("token"),
+    );
+    expect(
+      await screen.findByText("With the token you saved", {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    open.mockRestore();
+  }, 15_000);
+
+  it("a code Claude turns down ends the sign-in with why, and offers to start again", async () => {
+    const user = userEvent.setup();
+    const { open } = fakeTab();
+    await openIn("not_signed_in");
+    await user.click(
+      await screen.findByRole("button", { name: "Log in with your Claude account" }),
+    );
+    const field = await screen.findByLabelText("Code from the Claude page", {}, { timeout: 4000 });
+    await user.type(field, `refusedcode#${MOCK_SIGN_IN_STATE}`);
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    const title = await screen.findByText("The sign-in did not finish.", {}, { timeout: 4000 });
+    expect(title.closest(".polvo-banner")).toHaveClass("polvo-banner--danger");
+    expect(screen.getByText(/Claude did not accept that code/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start again" })).toBeInTheDocument();
+    open.mockRestore();
+  }, 15_000);
+
+  it("Cancel ends it and brings the button back; a blocked tab still leaves the link to open", async () => {
+    const user = userEvent.setup();
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await openIn("not_signed_in");
+    await user.click(
+      await screen.findByRole("button", { name: "Log in with your Claude account" }),
+    );
+    await screen.findByRole("button", { name: "Open the Claude page" }, { timeout: 4000 });
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(
+      await screen.findByRole("button", { name: "Log in with your Claude account" }),
+    ).toBeInTheDocument();
+    open.mockRestore();
+  }, 15_000);
+
+  it("offers the install first when the CLI is not on the server", async () => {
+    await openIn("not_installed");
+    expect(
+      await screen.findByText(
+        /To log in with your Claude account, install Claude Code on this server first/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Log in with your Claude account" })).toBeNull();
+    // The one Install button, under "Is it working?".
+    expect(screen.getAllByRole("button", { name: "Install Claude Code" })).toHaveLength(1);
+  });
+
+  it("a plugin with no sign-in keeps its token field in the open", async () => {
+    renderApp("/plugins/cursor", polvera);
+    await screen.findByRole("heading", { level: 1, name: /Cursor/ });
+    await screen.findByRole("heading", { level: 2, name: "What it needs from you" });
+    expect(screen.queryByRole("button", { name: /Log in with your/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Paste a token instead/ })).toBeNull();
   });
 });

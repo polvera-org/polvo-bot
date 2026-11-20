@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { DEMO, DEMO_STEPS, LOOP, ORG_STEPS, PHONE_STEPS, TEAM } from "../src/content";
-import { curve, loopLayout, orgLayout } from "../src/diagrams";
+import { loopLayout, orgLayout } from "../src/diagrams";
 import {
   ORG_ROUNDS,
   SCRIPT_START,
@@ -13,6 +13,7 @@ import {
   scriptNext,
   scriptSeconds,
 } from "../src/script";
+import { curve } from "../src/team-model";
 
 describe("a script", () => {
   it("goes step by step and starts over, counting the rounds", () => {

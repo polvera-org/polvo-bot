@@ -38,6 +38,11 @@ export interface CursorStreamState {
   buffer: string;
   tools: Map<string, { name: string; summary: string }>;
   gotResult: boolean;
+  /**
+   * A resumed run reported another chat than the one it was asked to continue: fatal, and the
+   * rest of the stream is dropped (the harness stops the child).
+   */
+  chatMismatch: boolean;
   /** Error lines the CLI wrote on stdout (plain text or an `error` message), newest last, max 5. */
   errorLines: string[];
 }
@@ -57,6 +62,7 @@ export function createStreamState(o: {
     buffer: "",
     tools: new Map(),
     gotResult: false,
+    chatMismatch: false,
     errorLines: [],
   };
 }
@@ -266,6 +272,13 @@ function mapToolCall(msg: Rec, state: CursorStreamState): HarnessEvent[] {
   return [];
 }
 
+/**
+ * How the fatal error begins when a resumed run reports another chat id than the one it was given.
+ * That chat has neither the instructions nor the earlier turns (both go only into a new chat), so
+ * the run must not go on in it: the engine starts over fresh, with the record.
+ */
+export const CHAT_MISMATCH = "cursor-agent reported chat";
+
 function mapSystem(msg: Rec, state: CursorStreamState): HarnessEvent[] {
   if (msg.subtype !== "init") return [];
   const id = str(msg.session_id);
@@ -273,14 +286,16 @@ function mapSystem(msg: Rec, state: CursorStreamState): HarnessEvent[] {
     state.conversationId = id;
     return [{ kind: "conversation", id }];
   }
-  if (id && id !== state.conversationId)
+  if (id && id !== state.conversationId) {
+    state.chatMismatch = true;
     return [
       {
         kind: "error",
-        message: `cursor-agent reported chat ${id}, expected ${state.conversationId}`,
-        fatal: false,
+        message: `${CHAT_MISMATCH} ${id}, expected ${state.conversationId}`,
+        fatal: true,
       },
     ];
+  }
   return [];
 }
 
@@ -303,7 +318,7 @@ function mapResult(msg: Rec, state: CursorStreamState): HarnessEvent[] {
 /** One stream-json object to normalised events. `state` is per-run bookkeeping. */
 export function mapCursorMessage(message: unknown, state: CursorStreamState): HarnessEvent[] {
   const msg = obj(message);
-  if (!msg || state.gotResult) return [];
+  if (!msg || state.gotResult || state.chatMismatch) return [];
   switch (msg.type) {
     case "system":
       return mapSystem(msg, state);

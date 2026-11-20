@@ -5,8 +5,10 @@
 //   polvo reset-password --email <email>   new password from stdin; signs out every device
 //   polvo vapid-keys                       a fresh Web Push key pair, as env lines
 //   polvo push-test --email <email>        a test notification to every device of that user
+//   polvo verify                           the running API tests its walls again, line by line
 //
 // Development: `pnpm --filter @polvo/api polvo <command>` with DATABASE_URL in the environment.
+import { lstat } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -16,7 +18,10 @@ import type { PushTestResultDto } from "@polvo/shared";
 import { hashPassword } from "better-auth/crypto";
 import { and, eq } from "drizzle-orm";
 
+import { createIsolationSelfTest, isWorkspaceContainer } from "@polvo/engine";
+
 import { vapidFromEnv } from "../config.js";
+import { askIsolation, opsSocketPath, reportLines } from "./isolation.js";
 import { createPushNotifier } from "../push/notifier.js";
 import { dbPushStore } from "../push/store.js";
 import { createWebPushSender, generateVapidKeys } from "../push/webpush.js";
@@ -29,9 +34,12 @@ Commands:
   reset-password --email <email>  Set a new password, read from stdin. Signs out every device.
   vapid-keys                      Print a new Web Push key pair as POLVO_VAPID_* lines.
   push-test --email <email>       Send a test notification to every device of that user.
+  verify                          Ask the running API to test its walls again; print each line.
+                                  Exit 0 only when every line passes.
 
 Environment: DATABASE_URL; push-test also needs POLVO_VAPID_PUBLIC_KEY,
-POLVO_VAPID_PRIVATE_KEY and POLVO_VAPID_SUBJECT.`;
+POLVO_VAPID_PRIVATE_KEY and POLVO_VAPID_SUBJECT; verify needs POLVO_DATA_DIR and runs as the
+API's own user.`;
 
 type Env = Record<string, string | undefined>;
 type Out = { log(msg: string): void; error(msg: string): void };
@@ -86,6 +94,65 @@ export async function pushTest(email: string, vapid: VapidKeys): Promise<PushTes
   }
 }
 
+/**
+ * True unless nothing is at `p` (ENOENT, ENOTDIR). EACCES counts as there: asking then says why
+ * the caller cannot open it, which is the truth.
+ */
+async function present(p: string): Promise<boolean> {
+  try {
+    await lstat(p);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code !== "ENOENT" && code !== "ENOTDIR";
+  }
+}
+
+/**
+ * `polvo verify`. When the running API's ops socket is there it is asked, whatever this process's
+ * own environment says, and the API's own answer is printed (src/ops/isolation.ts says why the
+ * checks are not run here). That is how an operator runs it: `docker compose exec -u polvo
+ * workspace node /opt/polvo/current/apps/api/bin/polvo.mjs verify` gets the container's
+ * environment, not the API's, so POLVO_WORKSPACE (exported by the entrypoint to the API alone) is
+ * missing (foundation review m2). Without a socket the local decision stands: where the self-test
+ * does not apply (isolation none, or not the workspace container) it says so without asking
+ * anyone, since the API opens its socket only where it applies.
+ * Exit 0: every line passed. 1: a line failed, or not applicable. 2: no answer.
+ */
+export async function verify(env: Env, out: Out, o: { timeoutMs?: number } = {}): Promise<number> {
+  const dataDir = env.POLVO_DATA_DIR?.trim();
+  const socket = dataDir ? opsSocketPath(dataDir) : null;
+  if (!socket || !(await present(socket))) {
+    const isolation = env.POLVO_ISOLATION?.trim() === "none" ? "none" : "users";
+    if (isolation === "none" || !isWorkspaceContainer(env)) {
+      // Not applicable: the self-test decides that without running anything.
+      const r = await createIsolationSelfTest({
+        config: { isolation, workspaceContainer: isWorkspaceContainer(env), maxRuns: 1, testPgUrl: null },
+        probeAs: null,
+        egressPort: null,
+      }).run();
+      for (const l of reportLines(r)) out.log(l);
+      return 1;
+    }
+    if (!socket) {
+      out.error("POLVO_DATA_DIR is not set: it says where the running API keeps its ops socket.");
+      return 2;
+    }
+  }
+  let r;
+  try {
+    r = await askIsolation(socket, o);
+  } catch (err) {
+    out.error(err instanceof Error ? err.message : String(err));
+    return 2;
+  }
+  for (const l of reportLines(r)) {
+    if (r.passed) out.log(l);
+    else out.error(l);
+  }
+  return r.passed ? 0 : 1;
+}
+
 export async function main(
   argv: string[],
   env: Env,
@@ -104,6 +171,7 @@ export async function main(
     out.log("POLVO_VAPID_SUBJECT=mailto:you@example.com");
     return 0;
   }
+  if (command === "verify") return verify(env, out);
   const url = env.DATABASE_URL?.trim();
   if (!url) {
     out.error("DATABASE_URL is not set.");

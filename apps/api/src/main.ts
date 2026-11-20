@@ -41,7 +41,10 @@ export async function main(env: Record<string, string | undefined> = process.env
   say(`polvo pages    ${urls.pages}`);
   say(`polvo tools    ${urls.mcp} (MCP proxy, loopback only)`);
   say(`polvo open     ${config.publicUrl}`);
-  if (config.isolation === "none") say("polvo mode     development (POLVO_ISOLATION=none): agents run as you, with your own logins");
+  if (config.isolation === "none")
+    say(
+      "polvo mode     UNSAFE: no isolation (POLVO_ISOLATION=none, POLVO_UNSAFE_NO_ISOLATION=1). Agents run as you, with your files, your logins and your network. Unset both to run isolated.",
+    );
 
   return new Promise<number>((resolve) => {
     onShutdownSignals(() => composed.stop(), composed.deps.log, resolve);

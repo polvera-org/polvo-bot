@@ -32,6 +32,8 @@ set. Errors are `WorkspaceError` with a `code` (`confinement`, `notfound`, `busy
 | `createScratch({ path, gid, runAs?, memory? })` | Scratch folder for a chat with no workspace: same layout, no `.git` (WS-6). |
 | `linkMemory({ path, agentSlug, memoryDir, runAs })` | (Re)create `.polvo/memory/<agent>` in a checkout or scratch folder. |
 | `isClean(ref)` | The working tree equals the branch tip (ignoring `.polvo/`) and nothing was skipped. |
+| `behind({ mirrorPath, baseBranch, baseSha })` | Commits the base branch gained since `baseSha`, as the mirror knows it (call `updateBase` first). Null when either is unknown. |
+| `syncToBase(ref, baseBranch, { author? })` | "Fetch and sync", inside the copy's lock. Unsaved changes: `unsaved`; a rewritten base: `diverged`; nothing changes. A copy with nothing of its own, or whose kept commits already landed in the base (merge, squash or rebase), moves to the base tip (`landed: true` for the latter, which also forgets the remote name and a pending merge). Kept commits that did not land, with `author`: the base tip is merged in (trial merge with `merge-tree --write-tree`; files first as the harness user, then a merge commit by `author` with the branch tip and the base tip as parents, `update-ref` guarded by the old tip, then the copy's HEAD): `{ status: "synced", baseSha, tipSha, merged: true }`. The caller stores the new `baseSha`; the remote name is kept, so the next push fast-forwards the same pull request. A merge that would conflict: `{ status: "conflicts", conflicts }`, nothing changed. Without `author`: `kept_changes`. |
 | `carryCheckout(ref)` | For the next segment of a thread: folds agent commits, returns `{ checkout, clean, folded }`. The engine decides whether to continue in it or start fresh. |
 | `listStale({ roots, days?, now? })` | Folders with no activity for N days (default 14). Report only (WS-8). |
 | `removeDirectory({ path, runAs })` | Remove a scratch folder or an orphaned checkout directory. Touches no branch. |
@@ -183,8 +185,12 @@ Not verifiable here (one OS user, no `setpriv`), to check on the homelab:
 
 - `setpriv` exists only on Linux; on macOS `runAs` must be null. The flags follow architecture 14.2.
 - The harness user must pass git's ownership check: `safe.directory` for the mirror (owned by
-  `polvo`) is set on every harness-user command (git 2.45.1 refuses local clones of repos owned by
-  another user, CVE-2024-32004). The checkout is created by the clone as the harness user, so it owns
+  `polvo`) is set on every harness-user command (git 2.45.1, and 2.39.4 in the older lines, refuses
+  local clones of repos owned by another user, CVE-2024-32004). Over the local transport git starts
+  upload-pack without the command-scope config (`GIT_CONFIG_COUNT` is dropped from its env), so
+  local clones and fetches also pass `--upload-pack="git -c safe.directory=<source> upload-pack"`
+  (`uploadPackFor`), naming only the mirror or the owner's source folder. Checked in a container
+  with git 2.39.5 and 2.47.3. The checkout is created by the clone as the harness user, so it owns
   its directory. The agent's own git in the checkout needs no `safe.directory`.
 - The mirror must be group-readable for alternates: `core.sharedRepository=0640` and setgid dirs
   when `gid` is set (tested with the current user's group).

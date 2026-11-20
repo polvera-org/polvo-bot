@@ -34,6 +34,10 @@ export interface MemoryPluginStateStore extends PluginStateStore {
   rows: Map<string, StoredPluginState[]>;
   /** Every save, in order. */
   saves: { spaceId: string; state: StoredPluginState }[];
+  /** Every `saveData`, in order. */
+  dataSaves: { spaceId: string; pluginId: string; data: Record<string, unknown> }[];
+  /** Makes the next `saveData` calls reject with this error (null: store again). */
+  failDataWith: Error | null;
 }
 
 export function createMemoryPluginStateStore(
@@ -41,17 +45,39 @@ export function createMemoryPluginStateStore(
 ): MemoryPluginStateStore {
   const rows = new Map(Object.entries(initial).map(([k, v]) => [k, v.map((s) => ({ ...s }))]));
   const saves: MemoryPluginStateStore["saves"] = [];
-  return {
+  const dataSaves: MemoryPluginStateStore["dataSaves"] = [];
+  const put = (
+    spaceId: string,
+    pluginId: string,
+    change: (row: StoredPluginState) => StoredPluginState,
+  ) => {
+    const list = rows.get(spaceId) ?? [];
+    const row = list.find((s) => s.pluginId === pluginId) ?? {
+      pluginId,
+      enabled: false,
+      config: {},
+    };
+    rows.set(spaceId, [...list.filter((s) => s.pluginId !== pluginId), change(row)]);
+  };
+  const store: MemoryPluginStateStore = {
     rows,
     saves,
-    list: (space) => Promise.resolve((rows.get(space.id) ?? []).map((s) => ({ ...s }))),
+    dataSaves,
+    failDataWith: null,
+    list: (space) => Promise.resolve((rows.get(space.id) ?? []).map((s) => structuredClone(s))),
     save(space, state) {
-      const list = rows.get(space.id) ?? [];
-      rows.set(space.id, [...list.filter((s) => s.pluginId !== state.pluginId), { ...state }]);
+      put(space.id, state.pluginId, (row) => ({ ...row, ...state, data: row.data }));
       saves.push({ spaceId: space.id, state: { ...state } });
       return Promise.resolve();
     },
+    saveData(space, pluginId, data) {
+      if (store.failDataWith) return Promise.reject(store.failDataWith);
+      put(space.id, pluginId, (row) => ({ ...row, data: structuredClone(data) }));
+      dataSaves.push({ spaceId: space.id, pluginId, data: structuredClone(data) });
+      return Promise.resolve();
+    },
   };
+  return store;
 }
 
 export interface TestHostOptions {
@@ -60,6 +86,8 @@ export interface TestHostOptions {
   host?: HostContribution[];
   /** Stored settings by plugin id. */
   config?: Record<string, Record<string, unknown>>;
+  /** What each plugin kept for itself (`SpaceContext.data`), by plugin id. */
+  data?: Record<string, Record<string, unknown>>;
   /** Secret settings by plugin id, then slot. */
   secrets?: Record<string, Record<string, SecretValue | string>>;
   /** Which plugins are switched on. `all` (default), `defaults` (each manifest's `defaultEnabled`), or ids. */
@@ -130,6 +158,7 @@ export async function createTestHost(o: TestHostOptions): Promise<TestHost> {
               ? (p.manifest.defaultEnabled ?? false)
               : mode.includes(p.manifest.id),
         config: { ...(o.config?.[p.manifest.id] ?? {}) },
+        ...(o.data?.[p.manifest.id] ? { data: structuredClone(o.data[p.manifest.id]) } : {}),
       })),
     );
   };

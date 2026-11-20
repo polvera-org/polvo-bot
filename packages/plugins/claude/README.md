@@ -20,7 +20,6 @@ Checked against `claude` 2.1.322 on macOS on 2026-11-10, with 22 short real prom
 | `POLVO_PERMISSION_TOOL=unavailable` | The host cannot serve `mcp__polvo__permission`: prompts are refused, also in development                                                                                       |
 | `POLVO_BUILD_PATH`                  | Directories of node, npm/pnpm and git (PATH syntax). Put first on every run's PATH, deduplicated, and readable inside the sandbox. Nothing else of the host PATH reaches a run |
 | `POLVO_SANDBOX_DOMAINS`             | Comma-separated hosts shell commands may reach in development when the run has network (default: the npm and GitHub registries)                                                |
-| `COREPACK_HOME`                     | The owner's corepack folder, readable (never writable) by shell commands in development. Default `~/.cache/node/corepack`                                                      |
 | `PATH`                              | Where a bare binary name is looked up. Never given to runs                                                                                                                     |
 | `POLVO_CLAUDE_BIN`                  | Default binary, overridden by the `binaryPath` setting                                                                                                                         |
 
@@ -47,6 +46,32 @@ Chosen per run, in order:
 
 In development the conversation store is therefore the developer's own `~/.claude/projects`.
 
+### Signing in from the page
+
+In the workspace container, **Log in with your Claude account** on the plugin's page fills the
+`token` secret without a terminal. The API runs the pinned CLI's `claude setup-token`, shows the
+link it prints, and types the code the owner pastes back; the token the CLI then prints is saved in
+the `token` slot exactly like a pasted one. `src/setup-token.ts` has the parts the API uses:
+
+- `setupTokenCommand`: `script --command 'stty cols 1000 rows 200; exec "$POLVO_SETUP_BIN" setup-token'`
+  (`setup-token` is an Ink screen and needs a terminal). The env is built from nothing: a fresh
+  `HOME` and `TMPDIR`, `TERM`, `DISABLE_AUTOUPDATER=1`, `DISABLE_UPDATES=1`,
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and the egress proxy as `HTTPS_PROXY`. No
+  `DISPLAY` and no `BROWSER`: on Linux with no display the CLI does not try to open a browser and
+  asks for the code at once.
+- `createScreen` and `readSetupToken`: a small terminal screen (the CLI places words with cursor
+  moves, draws later frames as diffs, and wraps the link). The link comes from the OSC 8 targets of
+  the link text, and must be Claude's authorize page with a code callback on `platform.claude.com`
+  or `console.anthropic.com`. The token must match `sk-ant-oat01-…` and appear once. Anything else
+  fails closed with a fixed message (`SETUP_TOKEN_FAILURES`); the screen text is never logged.
+- `checkSignInCode`: the pasted code must be `<code>#<state>`, base64url, with the state of the
+  link this sign-in showed. Refusals never repeat what was pasted.
+
+Fixtures (`test/fixtures/setup-token-*.ansi`) are real 2.1.325 screens up to the link, with the
+PKCE challenge and state replaced by fake values, plus made-up screens for the success and refusal
+parts with a fake token. Everything after the code is written from the CLI's code, not from a real
+sign-in.
+
 ## Command line
 
 ```
@@ -60,7 +85,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages
   [--append-system-prompt-file <runDir>/claude-instructions.md] [--plugin-dir <runDir>/claude-plugin]
 ```
 
-Prompt and attachment paths go on stdin. Env adds `MCP_TOOL_TIMEOUT=660000`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1` (`req.env` wins over these), and `POLVO_BUILD_PATH` in front of the run's PATH.
+Prompt and attachment paths go on stdin. Env adds `MCP_TOOL_TIMEOUT=660000`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`, `DISABLE_UPDATES=1` (`req.env` wins over these), and `POLVO_BUILD_PATH` in front of the run's PATH.
 
 `--settings` applies even with `--setting-sources ""`; it is the only settings layer a run sees. It always holds `autoMemoryEnabled: false` and `permissions.disableBypassPermissionsMode: "disable"`. Verified: with both off switches, `system/init` lists no memory paths; through a logging CONNECT proxy only `api.anthropic.com` was reached (nonessential traffic on, a telemetry host was reached too).
 
@@ -70,7 +95,7 @@ Prompt and attachment paths go on stdin. Env adds `MCP_TOOL_TIMEOUT=660000`, `CL
 
 ## What a run can read on a development machine
 
-Honestly: the boundary is two layers, and neither is a VM. The file tools (Read, Glob, Grep, Edit, Write) are allowed inside the checkout only; anywhere else under the root that holds it (in development, the rest of `/Users`) the CLI asks the permission tool, so a person sees and decides, and the credential paths above are refused outright. Every Bash command runs in the CLI's sandbox (Seatbelt on macOS): it cannot read or write the developer's HOME except the checkout, the build tools on `POLVO_BUILD_PATH` (read only), the space's own package caches (`<space harness HOME>/tool-cache`, read and write), corepack's folder (`COREPACK_HOME`, default `~/.cache/node/corepack`, read only) and `~/.gitconfig`/`~/.config/git` (read only); it cannot read or write `runDir`; it reaches no host unless the run has network, and then only `POLVO_SANDBOX_DOMAINS`. What a shell command **can** still read: everything outside HOME that the user can read (`/etc`, `/usr`, `/opt`, other volumes, other people's world-readable files) and everything in the temp directories, which it can also write. Inside the checkout it can read everything, `.env` files included (the Read tool cannot, the shell can). With the sandbox on, Bash calls are not routed to the permission tool (`autoAllowBashIfSandboxed`), so the sandbox costs no approvals; prompts come only from file tools outside the checkout and from other tools outside the allow list. Nothing in the owner's HOME is writable: the run's env points npm (`npm_config_cache`), pnpm (`npm_config_store_dir`, `npm_config_cache_dir`, `npm_config_state_dir`) and XDG tools (`XDG_CACHE_HOME`, `XDG_STATE_HOME`) at the space's `tool-cache`, one per space and shared by its runs; corepack keeps the owner's folder read-only with `COREPACK_DEFAULT_TO_LATEST=0`, so node's `pnpm` shim runs offline and cannot be replaced. Verified on 2026-11-10 with the real CLI: `polvo-site new` + `polvo-site build`, `pnpm --version` and `npx --version` worked offline; `touch ~/Library/pnpm/should-not-exist` was refused. If the sandbox cannot start, the run fails (`failIfUnavailable`) rather than run open.
+Honestly: the boundary is two layers, and neither is a VM. The file tools (Read, Glob, Grep, Edit, Write) are allowed inside the checkout only; anywhere else under the root that holds it (in development, the rest of `/Users`) the CLI asks the permission tool, so a person sees and decides, and the credential paths above are refused outright. Every Bash command runs in the CLI's sandbox (Seatbelt on macOS): it cannot read or write the developer's HOME except the checkout, the build tools on `POLVO_BUILD_PATH` (read only), the space's own package caches (`<space harness HOME>/tool-cache`, read and write) and `~/.gitconfig`/`~/.config/git` (read only); it cannot read or write `runDir`; it reaches no host unless the run has network, and then only `POLVO_SANDBOX_DOMAINS`. What a shell command **can** still read: everything outside HOME that the user can read (`/etc`, `/usr`, `/opt`, other volumes, other people's world-readable files) and everything in the temp directories, which it can also write. Inside the checkout it can read everything, `.env` files included (the Read tool cannot, the shell can). With the sandbox on, Bash calls are not routed to the permission tool (`autoAllowBashIfSandboxed`), so the sandbox costs no approvals; prompts come only from file tools outside the checkout and from other tools outside the allow list. Nothing in the owner's HOME is writable: the run's env points npm (`npm_config_cache`), pnpm (`npm_config_store_dir`, `npm_config_cache_dir`, `npm_config_state_dir`) and XDG tools (`XDG_CACHE_HOME`, `XDG_STATE_HOME`) at the space's `tool-cache`, one per space and shared by its runs. Node 26 has no corepack: `pnpm` is the one on `POLVO_BUILD_PATH` (for a standalone pnpm on macOS, `~/Library/pnpm`), readable and never writable; a repository that pins another pnpm version would make pnpm try to install it there, and the sandbox refuses the write. Verified on 2026-11-10 with the real CLI, before the move to Node 26: `polvo-site new` + `polvo-site build`, `pnpm --version` and `npx --version` worked offline; `touch ~/Library/pnpm/should-not-exist` was refused. `pnpm --version` from an agent's Bash on Node 26 is not yet verified. If the sandbox cannot start, the run fails (`failIfUnavailable`) rather than run open.
 
 Verified on 2.1.322 with the settings this package writes: `npm run`, `pnpm --version`, `git status`, `node`, Glob, Grep, Edit and Write in the checkout worked; `cat ~/.zshrc`, `ls ~`, `cat ~/.ssh/known_hosts`, `echo > ~/file`, `cat <runDir>/file`, `echo > <runDir>/file` and `curl https://example.com` were refused by the sandbox; Read and Write of files outside the checkout went to the permission tool and followed its answer. Also found: `permissions.blockReadsOutsideWorkingDirectories` does not stop `cat` through Bash and broke `npm` inside the sandbox, so it is not used; a `Read(...)` deny rule does stop `cat` of the same path when the sandbox is on; `git init` cannot create `.git` inside the sandbox (an existing repository works).
 

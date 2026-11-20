@@ -2,6 +2,10 @@ import {
   pluginPatchInput,
   type AgentProgramOption,
   type HarnessDto,
+  type HarnessInstallDto,
+  type HarnessSignInDto,
+  harnessSignInCancelInput,
+  harnessSignInCodeInput,
   type PluginActionResult,
   type PluginDto,
   type PluginHealth,
@@ -16,7 +20,7 @@ import {
   type PluginScenario,
 } from "../fixtures/plugins";
 import { connectionFor, isGithubScenario } from "../fixtures/github";
-import { HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
+import { HttpError, conflict, invalid, notFound, parse, route, type MockContext } from "../http";
 import { T, type AgentRow, type AutomationRow, type PluginStateRow } from "../types";
 import { installEntry } from "./market";
 import { inSpace } from "./util";
@@ -33,6 +37,9 @@ export function enabledPlugins(ctx: MockContext): Set<string> {
 /** Mock-only table: pretend machine state and which secrets are saved. Values are never kept. */
 const RUNTIME = "pluginRuntime";
 
+/** The Cursor CLI version the mock plays: health and Check continue name the same one. */
+const CURSOR_MOCK_VERSION = "2025.11.06";
+
 function manifestOf(id: string): PluginManifest {
   const m = pluginManifests.find((x) => x.id === id);
   if (!m) throw notFound("Plugin");
@@ -45,6 +52,134 @@ function runtimeOf(ctx: MockContext, id: string): PluginRuntimeRow {
   const found = table.get(key);
   if (found) return found;
   return table.insert(defaultRuntime(ctx.space(), id));
+}
+
+/**
+ * The mock plays the workspace container, which installs the harness CLIs itself: the pinned
+ * version, a pretend download that takes `INSTALL_MS`, then "installed, not signed in" (or a
+ * failure, in the "install_fails" demo state).
+ */
+const PINNED: Record<string, { name: string; version: string; bytes: number; host: string }> = {
+  claude: {
+    name: "Claude Code",
+    version: "2.1.322",
+    bytes: 341_501_368,
+    host: "downloads.claude.ai",
+  },
+  cursor: {
+    name: "Cursor CLI",
+    version: CURSOR_MOCK_VERSION,
+    bytes: 175_500_000,
+    host: "downloads.cursor.com",
+  },
+};
+export const INSTALL_MS = 2000;
+
+function installDto(ctx: MockContext, id: string): HarnessInstallDto {
+  const pin = PINNED[id];
+  if (!pin) throw notFound("A CLI to install for that plugin");
+  const rt = runtimeOf(ctx, id);
+  const base = {
+    pluginId: id,
+    name: pin.name,
+    managed: true,
+    pinned: pin.version,
+    phase: null,
+    receivedBytes: 0,
+    totalBytes: null,
+  };
+  const missing = rt.scenario === "not_installed" || rt.scenario === "install_fails";
+  if (rt.installStartedAt) {
+    const elapsed = Date.parse(ctx.now()) - Date.parse(rt.installStartedAt);
+    if (elapsed < INSTALL_MS) {
+      const share = Math.max(0, elapsed) / INSTALL_MS;
+      return {
+        ...base,
+        installed: missing ? null : pin.version,
+        state: "installing",
+        phase: share < 0.8 ? "download" : "verify",
+        receivedBytes: Math.round(pin.bytes * Math.min(1, share / 0.8)),
+        totalBytes: pin.bytes,
+        error: null,
+      };
+    }
+    const failed = rt.scenario === "install_fails";
+    ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, {
+      installStartedAt: undefined,
+      ...(failed
+        ? {
+            installError: `Could not reach ${pin.host}. Check that this server can reach the internet, then try again.`,
+          }
+        : { scenario: "not_signed_in", checkedAt: ctx.now() }),
+    });
+    return installDto(ctx, id);
+  }
+  return {
+    ...base,
+    installed: missing ? null : pin.version,
+    state: rt.installError ? "failed" : "idle",
+    error: rt.installError ?? null,
+  };
+}
+
+/**
+ * The mock plays "Log in with your Claude account" in the workspace container: the link after
+ * `SIGN_IN_LINK_MS`, then the code. A code `<8 or more characters>#<MOCK_SIGN_IN_STATE>` is
+ * accepted, one starting with "refused" is turned down the way Claude does, any other shape is a
+ * 400 on the field. The token is never kept: only that the slot holds one.
+ */
+export const SIGN_IN_LINK_MS = 400;
+export const SIGN_IN_CHECK_MS = 600;
+const SIGN_IN_SLOT: Record<string, string> = { claude: "token" };
+export const MOCK_SIGN_IN_STATE = "mockStateMockStateMockState00";
+export const MOCK_SIGN_IN_URL = `https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=mockChallengeMockChallengeMockChallenge00&code_challenge_method=S256&state=${MOCK_SIGN_IN_STATE}`;
+const WHOLE_CODE = "Paste the whole code from the Claude page: two parts joined by #.";
+
+function signInDto(ctx: MockContext, id: string): HarnessSignInDto {
+  const slot = SIGN_IN_SLOT[id];
+  const pin = PINNED[id];
+  if (!slot || !pin) throw notFound("A sign-in for that plugin");
+  const rt = runtimeOf(ctx, id);
+  let s = rt.signIn;
+  const since = s ? Date.parse(ctx.now()) - Date.parse(s.at) : 0;
+  const move = (next: Partial<NonNullable<PluginRuntimeRow["signIn"]>>, extra = {}) => {
+    s = { ...s!, ...next, at: ctx.now() };
+    ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { signIn: s, ...extra });
+  };
+  if (s?.state === "starting" && since >= SIGN_IN_LINK_MS) move({ state: "waiting" });
+  if (s?.state === "waiting" && Date.parse(ctx.now()) > Date.parse(s.expiresAt))
+    move({ state: "expired" });
+  if (s?.state === "checking" && since >= SIGN_IN_CHECK_MS)
+    move(
+      s.accepted
+        ? { state: "signed_in" }
+        : {
+            state: "failed",
+            error:
+              "Claude did not accept that code. It may be incomplete, used already, or from an earlier try. Start again to get a new link.",
+          },
+      s.accepted
+        ? { secretsSet: [...new Set([...rt.secretsSet, slot])], checkedAt: ctx.now() }
+        : {},
+    );
+  const missing = rt.scenario === "not_installed" || rt.scenario === "install_fails";
+  return {
+    pluginId: id,
+    name: pin.name,
+    available: true,
+    reason: null,
+    installed: !missing,
+    slot,
+    session: s
+      ? {
+          id: s.id,
+          state: s.state,
+          url: s.state === "waiting" ? MOCK_SIGN_IN_URL : null,
+          expiresAt: s.expiresAt,
+          error: s.error,
+        }
+      : null,
+  };
 }
 
 function stateOf(ctx: MockContext, id: string) {
@@ -90,7 +225,9 @@ function programHealth(
 ): Omit<PluginHealth, "checkedAt"> {
   const configured = typeof cfg.binaryPath === "string" && cfg.binaryPath ? cfg.binaryPath : p.bin;
   const found =
-    rt.scenario !== "not_installed" && (configured === p.bin || configured.endsWith(`/${p.bin}`));
+    rt.scenario !== "not_installed" &&
+    rt.scenario !== "install_fails" &&
+    (configured === p.bin || configured.endsWith(`/${p.bin}`));
   if (!found) {
     return {
       status: "unavailable",
@@ -156,7 +293,7 @@ function healthOf(
     return programHealth(rt, cfg, {
       name: "Cursor",
       bin: "cursor-agent",
-      version: "2025.11.06",
+      version: CURSOR_MOCK_VERSION,
       tokenKey: "apiKey",
       loginCommand: "cursor-agent login",
       where: "cursor.com/cli",
@@ -307,6 +444,27 @@ export function programOptions(ctx: MockContext): AgentProgramOption[] {
   return out;
 }
 
+/** One lock as the Cursor plugin's `checkLock` words it: not checked yet, or the last check failed. */
+const checkLockOf = (checked: boolean | undefined, failed: boolean | undefined, button: string) => {
+  if (checked) return null;
+  const press = `Press ${button} to check this Cursor CLI.`;
+  return failed ? `The last check did not pass. ${press}` : `Not checked yet. ${press}`;
+};
+
+/**
+ * As the real API (the Cursor plugin's `continueLock` and `toolsLock`): toggles kept off for now,
+ * by key, with why. Each toggle has its own check.
+ */
+function locksOf(id: string, rt: PluginRuntimeRow): Record<string, string> {
+  if (id !== "cursor") return {};
+  const out: Record<string, string> = {};
+  const resume = checkLockOf(rt.resumeChecked, rt.resumeFailed, "Check continue");
+  if (resume) out.continueChats = resume;
+  const tools = checkLockOf(rt.toolsChecked, rt.toolsFailed, "Check tools");
+  if (tools) out.appTools = tools;
+  return out;
+}
+
 function toDto(ctx: MockContext, id: string): PluginDto {
   const manifest = manifestOf(id);
   const state = stateOf(ctx, id);
@@ -315,9 +473,18 @@ function toDto(ctx: MockContext, id: string): PluginDto {
     ...healthOf(manifest, effectiveConfig(manifest, state.config), rt),
     checkedAt: rt.checkedAt,
   };
+  // A locked toggle is sent off, whatever is stored, so the page never shows on what does not work.
+  const locked = locksOf(id, rt);
+  const config = { ...state.config };
+  for (const k of Object.keys(locked)) config[k] = false;
   return {
     ...manifest,
-    state: { ...state, secretsSet: rt.secretsSet },
+    state: {
+      ...state,
+      config,
+      secretsSet: rt.secretsSet,
+      ...(Object.keys(locked).length ? { locked } : {}),
+    },
     status: {
       enabled: state.enabled,
       health,
@@ -409,6 +576,55 @@ function validate(
 
 const delay = (ctx: MockContext, ms: number) => new Promise<void>((r) => ctx.later(ms, r));
 
+/** The Cursor plugin's two checks, each proving one toggle; as the real plugin and kernel. */
+const CURSOR_CHECKS = {
+  checkResume: {
+    key: "continueChats",
+    checked: "resumeChecked",
+    failed: "resumeFailed",
+    setting: "Continue chats",
+    passed: "Cursor continued a chat and remembered the first prompt.",
+    fails: "The first prompt failed (no result).",
+    tookMs: 9400,
+  },
+  checkTools: {
+    key: "appTools",
+    checked: "toolsChecked",
+    failed: "toolsFailed",
+    setting: "Polvo's tools",
+    passed: "Cursor called polvo's test tool, and could not call a tool polvo did not allow.",
+    fails: "Cursor did not call polvo's test tool: it did not load the server or refused the call.",
+    tookMs: 7800,
+  },
+} as const;
+
+function cursorCheck(
+  ctx: MockContext,
+  rt: PluginRuntimeRow,
+  actionId: keyof typeof CURSOR_CHECKS,
+): PluginActionResult {
+  const c = CURSOR_CHECKS[actionId];
+  const passed = rt.scenario !== "try_fails";
+  ctx.db
+    .table<PluginRuntimeRow>(RUNTIME)
+    .update(rt.id, { [c.checked]: passed, [c.failed]: !passed });
+  if (!passed) {
+    // As the kernel after a button: a stored "on" whose lock is final is switched off and saved.
+    const row = ctx.db.table<PluginStateRow>(T.pluginStates).get(`${ctx.space()}:cursor`);
+    if (row?.config[c.key] === true)
+      ctx.db
+        .table<PluginStateRow>(T.pluginStates)
+        .update(row.id, { config: { ...row.config, [c.key]: false } });
+    return { ok: false, message: `${c.fails} ${c.setting} stays off.` };
+  }
+  const on = stateOf(ctx, "cursor").config[c.key] === true;
+  return {
+    ok: true,
+    message: `${c.passed} ${on ? `${c.setting} is on` : `Switch on ${c.setting} and save to use it`} with Cursor ${CURSOR_MOCK_VERSION}.`,
+    tookMs: c.tookMs,
+  };
+}
+
 async function runAction(
   ctx: MockContext,
   id: string,
@@ -426,6 +642,8 @@ async function runAction(
       message: health.message,
       ...(health.fix ? { fix: health.fix } : {}),
     };
+  if (id === "cursor" && (actionId === "checkResume" || actionId === "checkTools"))
+    return cursorCheck(ctx, rt, actionId);
   if (id === "claude" || id === "cursor") {
     const name = m.name;
     if (rt.scenario === "try_fails")
@@ -471,6 +689,9 @@ export const routes = [
     const v = parse(pluginPatchInput, ctx.body);
     if (v.config || v.secrets) {
       const issues = validate(ctx, m, v);
+      // A locked toggle cannot be switched on (the kernel's `settingLocks`).
+      for (const [key, reason] of Object.entries(current.state.locked ?? {}))
+        if (v.config?.[key] === true) issues.push({ key, message: reason });
       if (issues.length > 0) throw invalid("Some settings need another look.", { issues });
     }
     const spaceId = ctx.space();
@@ -533,8 +754,90 @@ export const routes = [
       patch.scenario = v.scenario as PluginScenario;
     }
     if (v.forgetSecrets) patch.secretsSet = [];
+    // A new demo state starts without a pretend install running or failed.
+    if (v.scenario !== undefined)
+      Object.assign(patch, {
+        installStartedAt: undefined,
+        installError: undefined,
+        signIn: undefined,
+      });
     ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { ...patch, checkedAt: ctx.now() });
     return toDto(ctx, id);
+  }),
+
+  route("GET", "/plugins/:id/install", (ctx) => installDto(ctx, ctx.params.id ?? "")),
+
+  route("POST", "/plugins/:id/install", (ctx) => {
+    const id = ctx.params.id ?? "";
+    const now = installDto(ctx, id);
+    if (now.state !== "installing" && now.installed !== now.pinned)
+      ctx.db
+        .table<PluginRuntimeRow>(RUNTIME)
+        .update(runtimeOf(ctx, id).id, { installStartedAt: ctx.now(), installError: undefined });
+    return installDto(ctx, id);
+  }),
+
+  route("GET", "/plugins/:id/sign-in", (ctx) => signInDto(ctx, ctx.params.id ?? "")),
+
+  route("POST", "/plugins/:id/sign-in", (ctx) => {
+    const id = ctx.params.id ?? "";
+    const now = signInDto(ctx, id);
+    if (!now.installed)
+      throw conflict(`${now.name} is not installed on this server yet. Install it first.`);
+    const running = ["starting", "waiting", "checking"].includes(now.session?.state ?? "");
+    if (!running)
+      ctx.db.table<PluginRuntimeRow>(RUNTIME).update(runtimeOf(ctx, id).id, {
+        signIn: {
+          id: ctx.uuid(),
+          state: "starting",
+          at: ctx.now(),
+          expiresAt: new Date(Date.parse(ctx.now()) + 10 * 60_000).toISOString(),
+          error: null,
+        },
+      });
+    return signInDto(ctx, id);
+  }),
+
+  route("POST", "/plugins/:id/sign-in/code", (ctx) => {
+    const id = ctx.params.id ?? "";
+    const v = parse(harnessSignInCodeInput, ctx.body);
+    const now = signInDto(ctx, id);
+    if (!now.session || now.session.id !== v.sessionId)
+      throw new HttpError("not_found", "That sign-in is over. Start again to get a new link.");
+    if (now.session.state !== "waiting") throw conflict("That sign-in is not waiting for a code.");
+    const [first, second, ...rest] = v.code.trim().split("#");
+    const bad = (message: string) =>
+      invalid(message, { reason: "bad_code", issues: [{ key: "code", message }] });
+    if (!first || !second || rest.length > 0 || first.length < 8) throw bad(WHOLE_CODE);
+    if (second !== MOCK_SIGN_IN_STATE)
+      throw bad(
+        "That code belongs to another sign-in. Open the link shown here, then paste the code it gives you.",
+      );
+    const rt = runtimeOf(ctx, id);
+    ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, {
+      signIn: {
+        ...rt.signIn!,
+        state: "checking",
+        at: ctx.now(),
+        accepted: !first.startsWith("refused"),
+      },
+    });
+    return signInDto(ctx, id);
+  }),
+
+  route("POST", "/plugins/:id/sign-in/cancel", (ctx) => {
+    const id = ctx.params.id ?? "";
+    const v = parse(harnessSignInCancelInput, ctx.body);
+    const now = signInDto(ctx, id);
+    if (!now.session || now.session.id !== v.sessionId)
+      throw new HttpError("not_found", "That sign-in is over.");
+    if (["starting", "waiting", "checking"].includes(now.session.state)) {
+      const rt = runtimeOf(ctx, id);
+      ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, {
+        signIn: { ...rt.signIn!, state: "cancelled", at: ctx.now() },
+      });
+    }
+    return signInDto(ctx, id);
   }),
 
   route("GET", "/harnesses", (ctx) => {

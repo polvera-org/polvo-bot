@@ -48,6 +48,41 @@ export const aboutSchema = z.object({
 export type AboutDto = z.infer<typeof aboutSchema>;
 
 /**
+ * The boot self-test of the walls (`GET /api/instance/isolation`, owner only; `polvo verify`).
+ * `not_applicable`: isolation `none`, or not started by the workspace container. Only `passed`
+ * means the walls were tested and held in the running server.
+ */
+export const isolationReportSchema = z.object({
+  status: z.enum(["not_run", "not_applicable", "passed", "failed"]),
+  ran: z.boolean(),
+  ranAt: z.string().nullable(),
+  passed: z.boolean(),
+  probeUid: z.number().int().nullable(),
+  reason: z.string().nullable(),
+  lines: z.array(
+    z.object({
+      // The engine's ISOLATION_CHECK_IDS (packages/engine/src/isolation/self-test.ts), in order.
+      id: z.enum([
+        "child-caps",
+        "api-bounding-set",
+        "loopback-refused",
+        "loopback-others-refused",
+        "dns-refused",
+        "gateway-refused",
+        "userns-refused",
+        "sandbox-refused",
+        "login-refused",
+        "egress-reachable",
+      ]),
+      name: z.string(),
+      ok: z.boolean(),
+      reason: z.string(),
+    }),
+  ),
+});
+export type IsolationReportDto = z.infer<typeof isolationReportSchema>;
+
+/**
  * Settings of the active space that the spaces list does not carry (`GET/PATCH /space/settings`,
  * space-scoped). The time zone is the one schedules read in.
  */

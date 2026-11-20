@@ -139,6 +139,63 @@
   color: var(--polvo-text-subtle);
 }
 
+/* ---- the harness CLI this server installs (workspace container): words and one button ---- */
+
+.harness-install {
+  display: grid;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.harness-install__line {
+  margin: 0;
+  font-weight: var(--polvo-weight-bold);
+  color: var(--polvo-text);
+}
+.harness-install__sub {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  max-width: 40rem;
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ---- signing the CLI in from the page (workspace container): button, link, code ---- */
+
+.harness-sign-in {
+  display: grid;
+  /* one column that may shrink: an auto column grows to the link's full length and overflows */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--polvo-space-3);
+  min-width: 0;
+  max-width: min(40rem, 100%);
+}
+.harness-sign-in__line {
+  margin: 0;
+  font-weight: var(--polvo-weight-bold);
+  color: var(--polvo-text);
+}
+.harness-sign-in__sub {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+}
+.harness-sign-in__link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.harness-sign-in__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-2);
+}
+
 /* ---- is it working? One line with a mark, the fix, then the checks as ruled facts ---- */
 
 .plugin-status {
@@ -460,4 +517,9 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--polvo-space-2);
+}
+/* A toggle the plugin keeps off for now: the reason, on its own line under the help. */
+.schema-form__locked {
+  display: block;
+  margin-top: var(--polvo-space-1);
 }

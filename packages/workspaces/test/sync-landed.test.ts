@@ -45,7 +45,8 @@ function fetchPr(c: CheckoutRef): void {
 async function expectLanded(c: CheckoutRef, files: string[]): Promise<void> {
   await f.ws.updateBase({ mirrorPath: c.mirrorPath });
   const next = sh(f.owner, "rev-parse", "main");
-  expect(await f.ws.syncToBase(c, "main")).toEqual({
+  // With an author too: work that landed is never merged again, the copy moves to the base.
+  expect(await f.ws.syncToBase(c, "main", { author: OWNER })).toEqual({
     status: "synced",
     baseSha: next,
     landed: true,

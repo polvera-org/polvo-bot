@@ -19,14 +19,16 @@ import {
   readdir,
   realpath,
   rm,
+  rmdir,
   unlink,
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { WorkspaceError } from "./errors.js";
 import { CheckoutLocks, KeyedMutex, type LeaseOption, type Release } from "./locks.js";
-import { assertGit, createMergeOps, pendingMergeFile } from "./merge.js";
+import { assertGit, createMergeOps, mergeTree, moveFiles, pendingMergeFile } from "./merge.js";
 import {
   AGENT_BRANCH_RE,
   POLVO_EXCLUDES,
@@ -44,11 +46,13 @@ import {
   safeRepoRel,
 } from "./paths.js";
 import { FETCH_REF_RE, MAX_STRIPPED, strippedOf } from "./pinned.js";
-import { git, util, type GitCall, type RunAs } from "./proc.js";
+import { git, uploadPackFor, util, type GitCall, type RunAs } from "./proc.js";
 import {
   classifyRemoteUrl,
   isLoopbackHttpUrl,
   openPr as openPrRequest,
+  pushFailureDetail,
+  pushFailureHint,
   pushRefspec,
   stripUserInfo,
   withRemoteEnv,
@@ -184,12 +188,28 @@ function checkPinnedInput(o: {
 const MESSAGE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ARG_CHUNK = 200;
 const DAY_MS = 86_400_000;
+const FIND = "/usr/bin/find";
+/**
+ * Empties `dir` and never leaves it: `-P` follows no link, the start included; `-xdev` stays on
+ * its file system; `-delete` walks depth first. Run as the harness user, then as the host.
+ */
+const emptyArgs = (dir: string) => ["-P", dir, "-xdev", "-mindepth", "1", "-delete"];
 
 const exists = (p: string) =>
   lstat(p).then(
     () => true,
     () => false,
   );
+
+/**
+ * Where upload-pack finds a local source's repository, for `uploadPackFor`: the folder itself (a
+ * bare repository) and its `.git` (a working tree). Both are the owner's source folder, never a
+ * folder an agent can write.
+ */
+function localSourceDirs(url: string): string[] {
+  const p = url.startsWith("file://") ? fileURLToPath(url) : url;
+  return [p, path.join(p, ".git")];
+}
 
 function chunks<T>(xs: T[], n = ARG_CHUNK): T[][] {
   const out: T[][] = [];
@@ -351,7 +371,16 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     }
   }
 
-  /** Remove a directory an agent could write into. Contents go as the harness user. */
+  /**
+   * Remove a directory an agent could write into (review N1). The harness user empties it first;
+   * then the host removes what is left (its own files in a sticky folder) with `find -delete`,
+   * whose walk opens each folder relative to the one above with O_NOFOLLOW and deletes with
+   * `unlinkat`: a folder swapped for a link mid-walk is removed as a link, never followed. Never a
+   * path-based recursive delete by the host (Node's `rm`), which a process of that user, still
+   * alive (another run of the space), could steer elsewhere by renaming a folder under it. The
+   * folder itself goes with `rmdir`; refilled meanwhile, it stays and this throws. Without a
+   * harness user (development) nothing else writes there, and the host removes it alone.
+   */
   async function removeTree(p: string, runAs: RunAs | null): Promise<void> {
     const st = await lstat(p).catch(() => null);
     if (!st) return;
@@ -360,9 +389,20 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       return;
     }
     const real = await realDir(p, await dataDir(), "directory");
+    if (!runAs) {
+      await rm(real, { recursive: true, force: true });
+      return;
+    }
     await util("/bin/chmod", ["-R", "u+rwX", "--", real], { runAs, setprivBin, ok: [0, 1] });
-    await util("/bin/rm", ["-rf", "--", real], { runAs, setprivBin, ok: [0, 1] });
-    await rm(real, { recursive: true, force: true });
+    await util(FIND, emptyArgs(real), { runAs, setprivBin, ok: [0, 1] });
+    await util(FIND, emptyArgs(real), { runAs: null, ok: [0, 1] });
+    await rmdir(real).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT") return;
+      throw new WorkspaceError(
+        "conflict",
+        `a folder could not be removed (${e.code ?? "error"}): a process may still write in it`,
+      );
+    });
   }
 
   /** mkdir inside an agent-writable directory, as the harness user. */
@@ -846,7 +886,17 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
                 : null;
             // --no-local: objects are packed and copied, never hard-linked to the owner's repository.
             await git(
-              ["clone", "--bare", "--no-local", "--template=", "--progress", "--", src, target],
+              [
+                "clone",
+                "--bare",
+                "--no-local",
+                "--template=",
+                "--progress",
+                uploadPackFor([src, srcGitDir]),
+                "--",
+                src,
+                target,
+              ],
               {
                 protocols: ["file"],
                 safeDirs: [src, srcGitDir],
@@ -931,6 +981,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
               "fetch",
               "--quiet",
               "--no-write-fetch-head",
+              ...(protocols.includes("file") ? [uploadPackFor(localSourceDirs(remote))] : []),
               "--",
               remote,
               "+refs/heads/*:refs/heads/*",
@@ -1029,6 +1080,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
             "--no-checkout",
             "--quiet",
             `--template=${path.join(mirror, "polvo", "template")}`,
+            uploadPackFor([mirror]),
             "--",
             mirror,
             target,
@@ -1140,6 +1192,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
               "--no-tags",
               "--no-write-fetch-head",
               "--no-recurse-submodules",
+              ...(protocols.includes("file") ? [uploadPackFor(localSourceDirs(url))] : []),
               "--",
               url,
               `+${o.fetchRef}:${pinRef}`,
@@ -1166,6 +1219,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
                 "--no-tags",
                 "--no-write-fetch-head",
                 "--no-recurse-submodules",
+                ...(protocols.includes("file") ? [uploadPackFor(localSourceDirs(url))] : []),
                 "--",
                 url,
                 `+refs/heads/${o.baseBranch}:refs/heads/${o.baseBranch}`,
@@ -1198,6 +1252,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
             "--no-recurse-submodules",
             "--quiet",
             `--template=${path.join(mirror, "polvo", "template")}`,
+            uploadPackFor([mirror]),
             "--",
             mirror,
             target,
@@ -1289,9 +1344,13 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           mode: o.mode,
           hidden: roots,
         };
+        // As the run user, who made `.polvo/pr` above and so could replace these files anyway:
+        // another of its processes swapping a link in can only lead the write where that user
+        // may write. The host never writes or chowns by path in its folder (review N1).
         const share = async (file: string, body: string) => {
-          await writeFile(file, body, { flag: "wx", mode: 0o644 });
-          if (gid !== null) await chown(file, process.getuid?.() ?? -1, gid);
+          if (o.runAs)
+            await util("/usr/bin/tee", ["--", file], { runAs: o.runAs, input: body, setprivBin });
+          else await writeFile(file, body, { flag: "wx", mode: 0o644 });
         };
         await share(p("pr/diff.patch"), diff);
         await share(p("pr/meta.json"), `${JSON.stringify(meta, null, 2)}\n`);
@@ -1555,22 +1614,39 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     },
 
     /**
-     * "Fetch and sync": moves a checkout that holds nothing of its own (clean, no app commits) to
-     * the base branch's tip in the mirror, files included. Never merges or rebases: with unsaved
-     * changes or kept commits it answers why and changes nothing. Kept commits that already landed
-     * in the base (their pull request was merged, by merge commit, squash or rebase) do not hold the
-     * copy back: it moves to the base as a clean one would, and forgets the pull request's remote
-     * branch and any pending merge, so the next push opens a new pull request.
+     * "Fetch and sync": brings a checkout up to date with the base branch's tip in the mirror.
+     * Unsaved changes (`unsaved`) and a base that was rewritten (`diverged`) change nothing.
+     *
+     * - Nothing of its own (clean, no app commits): the branch and the files move to the base tip.
+     * - Kept commits that already landed in the base (their pull request was merged, by merge
+     *   commit, squash or rebase): the same move, and the pull request's remote branch and any
+     *   pending merge are forgotten, so the next push opens a new pull request (`landed: true`).
+     * - Kept commits that did not land, with `author`: the base tip is merged into the branch, a
+     *   merge commit (the branch tip first, the base tip second) by `author`, and the files move
+     *   to it (`merged: true`, `tipSha` the merge). The caller stores the new `baseSha`, so diffs,
+     *   pushes and the CI guard (`baseSha..tip`) see only the chat's own changes. The remote name
+     *   is kept: the next push fast-forwards the same pull request. When the trial merge
+     *   conflicts nothing changes, on disk or in refs: `conflicts` with the paths. Without
+     *   `author`: `kept_changes`, nothing changes.
      */
     async syncToBase(
       c: CheckoutRef,
       baseBranch: string,
+      o: { author?: { name: string; email: string } } = {},
     ): Promise<
-      | { status: "synced" | "current"; baseSha: string; landed?: boolean }
+      | {
+          status: "synced" | "current";
+          baseSha: string;
+          tipSha?: string;
+          landed?: boolean;
+          merged?: boolean;
+        }
+      | { status: "conflicts"; baseSha: string; conflicts: string[] }
       | { status: "unsaved" | "kept_changes" | "diverged"; baseSha: string }
     > {
       checkRef(c);
       assertBranchName(baseBranch);
+      const ids = o.author ? commitIdents({ message: "", author: o.author }) : null;
       return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
         const mirror = await mirrorOf(c.mirrorPath);
         const s = await status(c);
@@ -1587,17 +1663,55 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         if (!next) throw new WorkspaceError("base", `base branch "${baseBranch}" not found`);
         const tip = s.tipSha;
         const landed = s.appCommits > 0;
-        if (landed && !(await landedIn(mirror, tip, next)))
-          return { status: "kept_changes" as const, baseSha: c.baseSha };
+        const isAncestor = async (a: string, b: string) =>
+          (await hostGit(mirror, ["merge-base", "--is-ancestor", a, b], { ok: [0, 1] })).code === 0;
+        if (landed && !(await landedIn(mirror, tip, next))) {
+          if (!ids) return { status: "kept_changes" as const, baseSha: c.baseSha };
+          // A base that was rewritten (force-pushed) is not a fast-forward: leave it to the owner.
+          if (!(await isAncestor(c.baseSha, next)))
+            return { status: "diverged" as const, baseSha: c.baseSha };
+          if (await isAncestor(next, tip)) {
+            // The branch already holds the base tip (an earlier merge): only the recorded base moves.
+            return next === c.baseSha
+              ? { status: "current" as const, baseSha: next }
+              : { status: "synced" as const, baseSha: next, tipSha: tip };
+          }
+          const m = await mergeTree(hostGit, mirror, tip, next);
+          if (!m.clean)
+            return { status: "conflicts" as const, baseSha: c.baseSha, conflicts: m.conflicts };
+          const { checkout, gitDir } = await checkoutGitDir(c);
+          // Files first, as the harness user: git refuses, and changes nothing, over an unsaved edit.
+          await moveFiles(agentGit(c, gitDir, mirror), checkout, tip, m.tree);
+          const sha = await mirrorLocks.run(mirror, async () => {
+            const made = (
+              await hostGit(mirror, ["commit-tree", m.tree, "-p", tip, "-p", next, "-F", "-"], {
+                input: `Merge branch '${baseBranch}'\n`,
+                extraEnv: {
+                  GIT_AUTHOR_NAME: ids.author.name,
+                  GIT_AUTHOR_EMAIL: ids.author.email,
+                  GIT_COMMITTER_NAME: ids.committer.name,
+                  GIT_COMMITTER_EMAIL: ids.committer.email,
+                },
+              })
+            ).stdout.trim();
+            const r = await hostGit(
+              mirror,
+              ["update-ref", "-m", "polvo: sync", `refs/heads/${c.branch}`, made, tip],
+              { ok: [0, 1, 128] },
+            );
+            if (r.code !== 0)
+              throw new WorkspaceError("conflict", "the branch moved while syncing; try again");
+            return made;
+          });
+          // As after a commit: a copy whose `.git` the agent broke still has the merged files.
+          await syncCheckout(c, mirror, sha).catch(() => undefined);
+          return { status: "synced" as const, baseSha: next, tipSha: sha, merged: true };
+        }
         if (!landed && next === tip) return { status: "current" as const, baseSha: next };
         // A base that was rewritten (force-pushed) is not a fast-forward: leave it to the owner.
         // Kept work that landed by squash or rebase is not an ancestor; the copy's base must be.
-        const ff = await hostGit(
-          mirror,
-          ["merge-base", "--is-ancestor", landed ? c.baseSha : tip, next],
-          { ok: [0, 1] },
-        );
-        if (ff.code !== 0) return { status: "diverged" as const, baseSha: c.baseSha };
+        if (!(await isAncestor(landed ? c.baseSha : tip, next)))
+          return { status: "diverged" as const, baseSha: c.baseSha };
         await mirrorLocks.run(mirror, () =>
           hostGit(mirror, ["update-ref", `refs/heads/${c.branch}`, next, tip]),
         );
@@ -1720,10 +1834,11 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
                 "stale",
                 `the remote already has a branch named ${remoteBranch}`,
               );
-            const detail = (pushed.stderr || pushed.stdout).trim().split("\n").slice(-3).join(" ");
+            const detail = pushFailureDetail(pushed.stdout, pushed.stderr);
+            const hint = pushFailureHint(`${pushed.stdout}\n${pushed.stderr}`);
             throw new WorkspaceError(
               "git",
-              `git push failed (exit ${pushed.code}): ${detail.slice(0, 400)}`,
+              `git push failed (exit ${pushed.code}): ${detail}${hint ? ` ${hint}` : ""}`,
             );
           }
           if (remoteBranch !== c.branch) {

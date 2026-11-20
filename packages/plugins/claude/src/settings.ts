@@ -17,20 +17,6 @@ export interface DevSandbox {
   buildPath: string[];
   /** Hosts shell commands may reach when the run has network on (npm registries by default). */
   allowedDomains?: string[];
-  /**
-   * The owner's corepack folder (default `~/.cache/node/corepack`). Where node's `pnpm` is
-   * corepack's shim, the pnpm it runs lives here: readable, never writable, so `pnpm` works
-   * offline without a run being able to replace it.
-   */
-  corepackHome?: string;
-}
-
-/** Corepack's own default home under HOME. */
-const COREPACK_DEFAULT = ".cache/node/corepack";
-
-/** The owner's corepack folder, read-only inside the sandbox. */
-export function corepackHome(sandbox: DevSandbox): string {
-  return resolve(sandbox.corepackHome ?? join(sandbox.home, COREPACK_DEFAULT));
 }
 
 /** Registries an install needs. Only used when the run's policy allows network. */
@@ -65,20 +51,15 @@ export function sandboxCacheDirs(req: Pick<RunRequest, "home">): Record<string, 
     pnpmState: join(root, "pnpm-state"),
     xdgCache: join(root, "xdg-cache"),
     xdgState: join(root, "xdg-state"),
-    corepack: join(root, "corepack"),
   };
 }
 
 /**
  * The child env that moves every cache npm, npx, pnpm and node tools write away from the owner's
- * HOME, into the space's own folders (the only writable place outside the checkout). Corepack
- * keeps the owner's folder, read-only (`corepackHome`), and never looks for a newer version.
- * Without `sandbox`, corepack gets the space's own folder too.
+ * HOME, into the space's own folders (the only writable place outside the checkout). Node 26 has
+ * no corepack: pnpm is the one on the build path, readable and never writable.
  */
-export function sandboxCacheEnv(
-  req: Pick<RunRequest, "home">,
-  sandbox?: DevSandbox | null,
-): Record<string, string> {
+export function sandboxCacheEnv(req: Pick<RunRequest, "home">): Record<string, string> {
   const d = sandboxCacheDirs(req);
   return {
     // npm and npx (npx keeps its packages in `<cache>/_npx`; logs go to `<cache>/_logs`).
@@ -91,9 +72,6 @@ export function sandboxCacheEnv(
     // Anything that follows the XDG layout (pnpm on Linux, many node tools).
     XDG_CACHE_HOME: d.xdgCache!,
     XDG_STATE_HOME: d.xdgState!,
-    COREPACK_HOME: sandbox ? corepackHome(sandbox) : d.corepack!,
-    COREPACK_DEFAULT_TO_LATEST: "0",
-    COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
   };
 }
 
@@ -141,7 +119,6 @@ export function claudeSettings(req: RunRequest, sandbox: DevSandbox | null): obj
         ...extra,
         ...memory,
         caches,
-        corepackHome(sandbox),
         ...toolRoots(sandbox.buildPath),
         ...HOME_READ.map((p) => join(home, p)),
       ]),

@@ -17,7 +17,8 @@ const path = (router: { state: { location: { pathname: string } } }) =>
   router.state.location.pathname;
 
 describe("places", () => {
-  it("every path belongs to one of the four places; setup is tucked into Settings", () => {
+  it("every path belongs to one of the places; setup is tucked into Settings", () => {
+    expect(placeOf("/office")).toBe("overview");
     expect(placeOf("/")).toBe("chats");
     expect(placeOf("/chat/abc")).toBe("chats");
     expect(placeOf("/automations/abc/edit")).toBe("automations");
@@ -31,7 +32,8 @@ describe("places", () => {
   it("only the four root screens carry the dock on a phone", () => {
     for (const p of ["/", "/automations", "/pages", "/settings", "/settings/"])
       expect(isRoot(p)).toBe(true);
-    for (const p of ["/chat/abc", "/settings/general", "/agents", "/automations/new"])
+    // Overview is on the strip only, so the office keeps its back arrow on a phone.
+    for (const p of ["/chat/abc", "/settings/general", "/agents", "/automations/new", "/office"])
       expect(isRoot(p)).toBe(false);
   });
 
@@ -57,8 +59,8 @@ describe("viewport", () => {
   });
 });
 
-describe("shell: the dock", () => {
-  it("moves between the four places and marks the current one", async () => {
+describe("shell: the strip of places", () => {
+  it("moves between the places and marks the current one", async () => {
     const user = userEvent.setup();
     const { router } = renderApp("/", polvera);
     expect(await h1()).toHaveTextContent("polvera");
@@ -67,10 +69,12 @@ describe("shell: the dock", () => {
       within(nav)
         .getAllByRole("link")
         .filter((l) => l.getAttribute("aria-current") === "page")
-        .map((l) => l.textContent);
+        .map((l) => l.getAttribute("data-tip"));
     expect(current()).toEqual(["Chats"]);
+    expect(within(nav).getAllByRole("link")[0]).toHaveAccessibleName("Overview");
 
     for (const [label, to, title] of [
+      ["Overview", "/office", "Office"],
       ["Automations", "/automations", "Automations"],
       ["Pages", "/pages", "Pages"],
       ["Settings", "/settings", "Settings"],
@@ -82,6 +86,36 @@ describe("shell: the dock", () => {
     }
     await user.click(within(await dock()).getByRole("link", { name: /^Chats/ }));
     expect(path(router)).toBe("/");
+  });
+
+  it("is one tab stop; the arrow keys, Home and End move along it", async () => {
+    const user = userEvent.setup();
+    renderApp("/automations", polvera);
+    const nav = await dock();
+    const links = within(nav).getAllByRole("link");
+    expect(links.filter((l) => l.tabIndex === 0).map((l) => l.dataset.tip)).toEqual([
+      "Automations",
+    ]);
+    links[3]!.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(links[4]);
+    await user.keyboard("{ArrowUp}{ArrowUp}");
+    expect(document.activeElement).toBe(links[2]);
+    await user.keyboard("{End}");
+    expect(document.activeElement).toBe(links[5]);
+    await user.keyboard("{Home}");
+    expect(document.activeElement).toBe(links[0]);
+  });
+
+  it("on a phone, the root screens carry the dock of five, without Overview", async () => {
+    renderApp("/", { ...polvera, viewport: "phone" });
+    const nav = await dock();
+    expect(
+      within(nav)
+        .getAllByRole("link")
+        .map((l) => l.getAttribute("href")),
+    ).toEqual(["/", "/review", "/automations", "/pages", "/settings"]);
+    expect(nav).toHaveClass("polvo-dock");
   });
 
   it("keeps Settings current on the screens tucked into it", async () => {

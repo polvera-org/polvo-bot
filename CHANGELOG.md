@@ -2,6 +2,96 @@
 
 ## Unreleased
 
+### Fetch and sync works with kept changes
+
+- **Kept changes no longer block "Fetch and sync".** A chat's folder with committed changes that
+  are not sent yet used to answer "Open a pull request or discard them, then sync", while a push
+  from its old base could fail. The sync now merges the base branch's tip into the chat's branch
+  (a merge commit by the owner), updates the files, and records the new base, so the chat's
+  changes, the push and the CI configuration check compare against it and show only the chat's
+  own work. A pull request already open stays the same one; the next push is a plain
+  fast-forward. [packages/workspaces/README.md](packages/workspaces/README.md#checkouts-62-and-threads)
+- **A merge that would conflict changes nothing.** The toast names the files (the first three)
+  and says to ask the agent to bring the folder up to date, or to discard the changes.
+- Unsaved changes, a rewritten base and kept changes that already landed keep their behaviour.
+- **A push GitHub refuses for the `workflow` scope says what to do:** sync the folder with its
+  base first (Fetch and sync), then try again. [docs/github.md](docs/github.md)
+
+### A strip of places on the far left (new)
+
+- **The places moved from a dock under the chat list to an icon strip on the far left** on tablet
+  and desktop: Overview (`/office`) first, then Chats, Review, Automations, Pages, with Settings
+  at the foot. The name shows beside the icon on hover or focus. It is one tab stop; the arrow keys
+  move along it and Home and End jump to its ends. Chats shows a lime dot when something elsewhere
+  waits for you, Review its open count. [docs/design/ux.md](docs/design/ux.md#3-layouts)
+- **The phone keeps its bottom dock** of five (no Overview). Overview is reached from the
+  "Overview" link in the line above the chat list, which is plain text on wider screens.
+- On a tablet, a focus screen hides the strip and the list, as it hid the dock.
+
+### Node 26 required; pnpm without corepack
+
+- **Node 26 or newer** (`package.json` engines `>=26`, `.nvmrc` 26, `@types/node` 26, the image
+  on `node:26-bookworm-slim`). `deploy.sh install` and `deploy.sh release` stop on an older Node.
+- **pnpm is installed once, at the pinned version.** Node 26 ships no corepack. The image runs
+  `npm install -g` with the version `package.json`'s `packageManager` names; a plain host's
+  operator runs `sudo npm install -g pnpm@10.30.3`. `deploy.sh release` stops when there is no
+  pnpm or it is not the version the release pins, and prints the command. CI already reads the pin
+  through pnpm/action-setup. [deploy/homelab/README.md](deploy/homelab/README.md#upgrading-to-the-node-26-release)
+- **Sandboxed checks download no pnpm by default.** The engine's `untrusted/bin/pnpm` no longer
+  runs corepack: it is found only when no pnpm is installed, says so and exits 127. Steps run with
+  `npm_config_manage_package_manager_versions=false`, so a repo that pins another pnpm runs the
+  installed one, unless its `pnpm-workspace.yaml` sets `managePackageManagerVersions: true`; that
+  is a default, not a wall. `deploy.sh verify` runs `pnpm --version` as a slot user.
+- Tests: jsdom suites (`apps/web`, `apps/www`, `packages/ui`) run with
+  `--no-experimental-webstorage`, because Node 25 and later define their own `localStorage`,
+  which hid jsdom's.
+
+### Cursor continuity, subscription billing and Polvo's tools on Cursor (new)
+
+- **A fresh conversation carries what came before.** When a harness starts a new conversation in a
+  chat with earlier runs (Cursor by default), the run's instructions hold a record of the earlier
+  turns: what was asked and what each run answered, redacted, newest kept within 32,000 characters,
+  marked as data and not as orders. Untrusted runs get none. The prompt is larger, so a fresh
+  Cursor run's estimate goes up. [docs/orchestration.md](docs/orchestration.md#what-a-fresh-conversation-is-given)
+- **Switching harness or model** after a run opens a new segment with a hand-over note. On Claude
+  Code the old agent is asked on a fork first, which is a short paid run and can take up to 60
+  seconds; otherwise the record is used. A switch while a run is going is refused as busy.
+- **A resumed run that fails before any output starts over once, fresh** (Claude Code too), with a
+  notice. Not when the harness refused the run before starting it. A resumed Cursor chat counts as
+  nearly full after 12 runs and the next run starts a new segment from a summary.
+- **Continue chats** (Cursor, experimental, off by default): each message resumes the agent's Cursor
+  chat. Chats are kept in `harness-state/<space>/`, outside the space HOME (new folder under the
+  data folder, in `backup.sh`, deleted with the space). It switches on only after **Check continue**
+  passes on the installed CLI, and off again when a check fails or the CLI updates.
+- **Polvo's tools on Cursor** (experimental, off by default): a Cursor agent can lead, spawn and
+  merge children, and use app tools, over MCP. Each run gets its own HOME with one `polvo` server
+  and exact `Mcp(polvo:<tool>)` allow rules; `--approve-mcps` and `--force` are never passed. It
+  switches on only after **Check tools** passes. [docs/security.md](docs/security.md#cursor-chats-and-polvos-tools)
+- **Subscription billing** per harness (Claude Code and Cursor): Billing in the plugin's settings,
+  pay per use by default. A subscription run counts $0 against the budgets, shows "Subscription ·
+  about $X API-equivalent", and stops on its own turn and minute limits (defaults 80 and 30, under
+  the server's limits) instead of the dollar meter. Paid tools still count. A used-up week does not
+  refuse it. Claude Code on an API key is always pay per use. Settings › Budget says so.
+  [packages/engine/README.md](packages/engine/README.md#budget-srcbudget)
+- Cursor's **Estimate factor** setting is applied now. It was read nowhere before.
+- Plugin page: it reads again every 5 seconds while open, and every button re-checks the status
+  afterwards. A toggle is shown on only while it is in effect, with the reason when it is off.
+- Plugin contract: `SpaceContext.data`, `Plugin.settingLocks`, `SpaceContext.locksChanged()`,
+  `RunRequest.stateDir`, `retry: false` on a harness error, and a `default` on a select field.
+  [docs/writing-a-plugin.md](docs/writing-a-plugin.md)
+- **Security.** A Cursor run, test prompt or check is refused when its HOME holds
+  `.cursor/mcp.json` or `.cursor/hooks.json` (the CLI starts the programs in them with the run's
+  key), and so is a kept chat folder that holds one. **In development, a global
+  `~/.cursor/mcp.json` now stops every Cursor run until you move it aside.** Accepted residuals:
+  the check runs once at spawn, and the run's own shell can read its MCP token.
+  [docs/security.md](docs/security.md#cursor-chats-and-polvos-tools). Reviews:
+  [a](docs/reviews/cursor-continuity-a.md), [b](docs/reviews/cursor-continuity-b.md),
+  [c](docs/reviews/cursor-continuity-c.md), [final](docs/reviews/cursor-continuity-final.md).
+- Migrations `0011_plugin_data` and `0012_subscription_billing` (additive, run on start).
+- Homelab: after this release Continue chats and Polvo's tools show off until Check continue and
+  Check tools are pressed, even if Continue chats was on before:
+  [deploy/homelab/README.md](deploy/homelab/README.md), "Upgrading to the Cursor continuity release".
+
 ### CI on GitHub (new)
 
 - **CI** (`.github/workflows/ci.yml`): one job, `check`, runs install, build, lint, typecheck and

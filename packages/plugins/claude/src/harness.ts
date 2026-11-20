@@ -7,6 +7,7 @@ import { delimiter, join } from "node:path";
 
 import type {
   Harness,
+  HarnessBilling,
   HarnessCapabilities,
   HarnessHealth,
   PreparedRun,
@@ -21,6 +22,7 @@ import {
   API_KEY_ENV,
   authEnv,
   hasTokenEnv,
+  isApiKeyAuth,
   NOT_SIGNED_IN,
   proxyEnv,
   TOKEN_ENV,
@@ -70,6 +72,9 @@ export const CLAUDE_ADAPTER_ENV: Readonly<Record<string, string>> = {
   // Belt and braces with `autoMemoryEnabled: false` in the settings file.
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
   DISABLE_AUTOUPDATER: "1",
+  // DISABLE_AUTOUPDATER stops only the background check; this also refuses `claude update` and
+  // `claude install`, which would otherwise put a second ~350 MB copy in the run's HOME (spike S6).
+  DISABLE_UPDATES: "1",
 };
 
 export interface ClaudeHarnessOptions {
@@ -91,7 +96,66 @@ export interface ClaudeHarnessOptions {
   /** Development on the owner's machine: confine shell commands with the CLI's sandbox. */
   sandbox?: DevSandbox | null;
   uuid?: () => string;
+  /**
+   * How the owner pays (plugin settings). Subscription applies only while the credential is
+   * known not to be an API key (`credential`): an API key is billed per token, so it is metered.
+   */
+  billing?: HarnessBilling;
+  /** What the sign-in was last seen to be; the plugin keeps one per space. */
+  credential?: ClaudeCredential;
 }
+
+/**
+ * Whether the stored sign-in is an Anthropic API key. Null: not known yet. The plugin reads it when
+ * it starts and at each health check; every run and proxy grant updates it from what it was lent.
+ */
+export interface ClaudeCredential {
+  apiKey: boolean | null;
+}
+
+/** Subscription only while the credential is known not to be an API key; metered otherwise. */
+export function effectiveBilling(
+  declared: HarnessBilling | undefined,
+  credential: ClaudeCredential,
+): HarnessBilling {
+  if (!declared) return { mode: "metered" };
+  if (declared.mode === "subscription" && credential.apiKey !== false)
+    return { ...declared, mode: "metered" };
+  return declared;
+}
+
+/**
+ * A run refused before anything started (no cap on an API key, a prepare that failed): a fresh
+ * attempt would be refused too, so the engine does not start a resumed run over (`retry: false`).
+ */
+const refused = (message: string): RunHandle => failedHandle(message, undefined, { retry: false });
+
+/** Records what a lent sign-in is; `none` (env or proxy carries it) tells nothing. */
+function observeCredential(credential: ClaudeCredential, auth: ClaudeAuth): void {
+  if (auth.kind !== "none") credential.apiKey = isApiKeyAuth(auth);
+}
+
+/**
+ * The engine gave no dollar cap (a subscription run), but the credential is billed per token. The
+ * run is refused rather than spend without a cap, and the credential is marked so the next run is
+ * metered.
+ */
+function uncappedOnApiKey(
+  req: RunRequest,
+  auth: ClaudeAuth,
+  credential: ClaudeCredential,
+): boolean {
+  const apiKey =
+    isApiKeyAuth(auth) ||
+    Boolean(req.env[API_KEY_ENV]) ||
+    (req.modelProxy ? credential.apiKey === true : false);
+  if (!apiKey || Number.isFinite(req.limits.maxCostMicrousd)) return false;
+  credential.apiKey = true;
+  return true;
+}
+
+export const API_KEY_NOT_SUBSCRIPTION =
+  "The Claude Code key is an Anthropic API key, which is billed per token, so this run was not started as a subscription run. polvo now counts it as pay per use. Send the message again.";
 
 function isExecutable(path: string): boolean {
   try {
@@ -129,6 +193,9 @@ export function promptWithAttachments(req: RunRequest): string {
 export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
   const binName = o.bin ?? "claude";
   const uuid = o.uuid ?? randomUUID;
+  // Without a lender nothing but the run's env can carry a key, and `run` checks that.
+  const credential: ClaudeCredential = o.credential ?? { apiKey: o.auth ? null : false };
+  const observe = (auth: ClaudeAuth) => observeCredential(credential, auth);
 
   const withPath = (env: Record<string, string>): Record<string, string> => {
     const path = runPath(o.buildPath ?? [], env.PATH);
@@ -159,7 +226,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     const proxied = req.modelProxy ?? null;
     const bin = resolveBin(binName, [req.env.PATH, o.searchPath]);
     // Development: the space's own package caches, the only writable place besides the checkout.
-    const cacheEnv = o.sandbox ? sandboxCacheEnv(req, o.sandbox) : {};
+    const cacheEnv = o.sandbox ? sandboxCacheEnv(req) : {};
     if (o.sandbox)
       await Promise.all(
         Object.values(sandboxCacheDirs(req)).map((d) => mkdir(d, { recursive: true, mode: 0o700 })),
@@ -208,11 +275,13 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     // ever being returned. The handle that comes back holds no credential.
     try {
       return await withRunAuth(r, async (auth) => {
+        observe(auth);
+        if (uncappedOnApiKey(r, auth, credential)) return refused(API_KEY_NOT_SUBSCRIPTION);
         let prepared: PreparedRun;
         try {
           prepared = await prepareWith(r, conversationId, auth);
         } catch (err) {
-          return failedHandle(
+          return refused(
             `claude: could not prepare the run (${err instanceof Error ? err.message : String(err)})`,
           );
         }
@@ -253,13 +322,20 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
       };
     return probeInLoan(
       (fn) => withAuthFor(opts.env, fn),
-      (auth) => checkCli(bin, opts.env, auth),
+      (auth) => {
+        observe(auth);
+        return checkCli(bin, opts.env, auth);
+      },
     );
   }
 
   return {
     id: CLAUDE_HARNESS_ID,
     name: "Claude Code",
+    // A getter: the credential can change (a new key saved) without the plugin restarting.
+    get billing() {
+      return effectiveBilling(o.billing, credential);
+    },
     // Prompts for its own tools go to polvo's `permission` tool exactly when configured to.
     capabilities: { ...CLAUDE_CAPABILITIES, permissionPrompt: o.permissionTool ?? false },
     modelHosts: CLAUDE_MODEL_HOSTS,
@@ -278,6 +354,13 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
       const lend = o.auth;
       if (!lend) return null;
       return lend(async (auth) => {
+        // The engine read `billing` before asking for this grant. If it said subscription (the
+        // run has no dollar cap) and the key lent now is billed per token, no proxy token is
+        // minted for it: the credential is marked, so the run is refused at its start and the
+        // next one is metered.
+        const plannedSubscription = effectiveBilling(o.billing, credential).mode === "subscription";
+        observe(auth);
+        if (plannedSubscription && isApiKeyAuth(auth)) throw new Error(API_KEY_NOT_SUBSCRIPTION);
         const upstream = upstreamAuthOf(auth);
         return upstream ? await fn(upstream) : null;
       });

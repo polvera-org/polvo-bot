@@ -40,7 +40,7 @@ A review verdict (`docs/reviews/<slug>.review.md`) with:
   error handling, edge cases, and spec compliance. Reuse the `code-review` skill
   for the security checklist.
 - Confirm behavior, don't just read code: run the tests; for user-facing changes,
-  exercise the running thing (Playwright / live). State what you observed.
+  exercise the running thing (`agent-browser` / live; run `agent-browser skills get core` first). State what you observed.
 - Be decisive. If it's not safe or not correct, it does not pass — say so, with the
   precise reason and the path back to green.
 

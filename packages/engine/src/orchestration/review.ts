@@ -14,6 +14,7 @@ import {
   getReviewItem,
   getThread,
   getWorkspace,
+  listChildrenInStates,
   listReviewItems,
   setReviewState,
 } from "@polvo/db";
@@ -26,6 +27,8 @@ import { closeChild } from "./service.js";
 import type { Ctx } from "./service.js";
 import { mergeApprovedLocked, moveChild } from "./merge.js";
 import type { MergeOutcome } from "./merge.js";
+import { viewOf } from "./views.js";
+import type { ChildView } from "./views.js";
 
 /** The fields of the shared `ReviewItemDto`, with `Date` where the DTO has an ISO string. */
 export interface ReviewView {
@@ -58,7 +61,14 @@ export type ReviewDecision = "approve" | "reject" | "send_back" | "done";
 export interface ReviewService {
   /** State open or approved, oldest first. */
   list(space: SpaceRef): Promise<ReviewView[]>;
+  /** Open items: the dock's badge counts these plus `ready`. */
   count(space: SpaceRef): Promise<number>;
+  /**
+   * Stacked children that finished with changes and wait for the owner's merge or close, across
+   * every lead in the space (the chat's "ready to merge into this chat"). They have no review item:
+   * nothing was past a limit, the owner just has not decided yet. Oldest first.
+   */
+  ready(space: SpaceRef): Promise<ChildView[]>;
   /**
    * Throws `not_found`, `not_open` (the item is not open, or someone else decided first) and
    * `wrong_kind` (`done` is for pull request items, the others for merge items).
@@ -68,6 +78,24 @@ export interface ReviewService {
     itemId: string,
     o: { decision: ReviewDecision; note?: string; by: { userId: string } },
   ): Promise<{ item: ReviewView; outcome: MergeOutcome | null }>;
+}
+
+/** Ended runs whose work is still in the child's copy (failed is not offered a merge). */
+const READY_STATES = ["reported", "stopped", "done"] as const satisfies readonly ChildState[];
+
+/**
+ * The same rule as the web's `childNext(...).merge`: open, stacked, ended, and changed something
+ * (unsaved files or commits of its own).
+ */
+export function waitsForMerge(
+  v: Pick<ChildView, "closed" | "kind" | "state" | "files" | "commits">,
+): boolean {
+  return (
+    !v.closed &&
+    v.kind === "stacked" &&
+    (READY_STATES as readonly ChildState[]).includes(v.state) &&
+    (v.files > 0 || v.commits > 0)
+  );
 }
 
 const TARGET: Record<ReviewDecision, ReviewState> = {
@@ -132,6 +160,21 @@ export function createReviewService(ctx: Ctx): ReviewService {
         out.push(await reviewViewOf(space, item));
       } catch {
         // An item whose child row is gone (cascade in flight): not shown.
+      }
+    }
+    return out;
+  }
+
+  async function ready(space: SpaceRef): Promise<ChildView[]> {
+    const rows = await inSpace(space, (d) => listChildrenInStates(d, READY_STATES));
+    const out: ChildView[] = [];
+    for (const row of rows) {
+      if (row.closedAt || row.kind !== "stacked") continue;
+      try {
+        const v = await viewOf(ctx, space, row);
+        if (waitsForMerge(v)) out.push(v);
+      } catch {
+        // A child going away while it is read: not shown.
       }
     }
     return out;
@@ -233,6 +276,7 @@ export function createReviewService(ctx: Ctx): ReviewService {
   return {
     list,
     count: (space) => inSpace(space, (d) => countOpenReviewItems(d)),
+    ready,
     decide,
   };
 }

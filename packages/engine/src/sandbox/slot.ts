@@ -7,9 +7,9 @@
 // just made itself, in a parent no one else can write.
 //
 // Layout, under DATA/untrusted/ (polvo:polvo 0711, made by `deploy.sh install`):
-//   bin/            polvo 0755: the `pnpm` shim (corepack) every slot finds last on its PATH
+//   bin/            polvo 0755: the `pnpm` fallback every slot finds last on its PATH
 //   slot-<uid>/     polvo 0711: the slot may enter, never list or create
-//     home/         <uid>:<uid> 0700: HOME, TMPDIR, the corepack and pnpm caches
+//     home/         <uid>:<uid> 0700: HOME, TMPDIR, the pnpm caches
 //     work/         <uid>:<uid> 0700: the copy of the committed tree the commands run in
 //
 // The copy: `git archive <HEAD>` of the session's checkout, run as the SPACE's uid (who may read
@@ -62,21 +62,62 @@ const WIPE_SCRIPT = [
   "done",
 ].join("\n");
 /**
- * Kills every process of the slot's uid, as that uid (R-08). `kill -9 -1` reaches every process
- * the caller may signal except itself, so a double fork or `setsid` does not escape it. It fails
- * once nothing is left, which is the success case here. The API cannot see the slot's processes
- * (ProtectProc=invisible), so the slot looks for itself.
+ * `left <uid>`: whether a process of that uid other than this shell is left (zombies aside), from
+ * /proc, as that uid. The API cannot see other uids' processes on the homelab
+ * (ProtectProc=invisible), but a uid sees its own. Builtins only, so the scan forks nothing that
+ * would count itself. A status file that vanishes mid-scan is skipped.
  */
-const KILL_SCRIPT = "i=0; while [ $i -lt 20 ]; do kill -9 -1 2>/dev/null || exit 0; i=$((i+1)); sleep 0.1; done; exit 1";
+const LEFT_FN = [
+  "left() {",
+  '  for f in /proc/[0-9]*/status; do',
+  '    p=${f#/proc/}; p=${p%/status}; [ "$p" = "$$" ] && continue',
+  "    z=",
+  "    while read -r k a b c d; do",
+  "      case $k in",
+  '        State:) [ "$a" = Z ] && z=1 ;;',
+  '        Uid:) [ -z "$z" ] && { [ "$a" = "$1" ] || [ "$b" = "$1" ] || [ "$c" = "$1" ] || [ "$d" = "$1" ]; } && return 0; break ;;',
+  "      esac",
+  '    done 2>/dev/null < "$f"',
+  "  done",
+  "  return 1",
+  "}",
+  // No /proc to read: nothing can be told, which must never read as "none left".
+  "[ -r /proc/self/status ] || exit 3",
+].join("\n");
+/**
+ * Kills every process of the slot's uid, as that uid (R-08), then checks that none is left.
+ * `kill -9 -1` reaches every process the caller may signal except itself, so a double fork or
+ * `setsid` does not escape it. Its exit status cannot say whether anything was left: the kernel
+ * answers success while any other process exists in the PID namespace, signalled or not (found
+ * while fixing foundation review M1), so `left` asks /proc. Argument: the uid.
+ */
+const KILL_SCRIPT = `${LEFT_FN}
+i=0
+while [ $i -lt 20 ]; do
+  kill -9 -1 2>/dev/null
+  left "$1" || exit 0
+  i=$((i+1)); sleep 0.1
+done
+exit 1`;
+/**
+ * Whether any process of the uid is left, asked as that uid (LEFT_FN). A word on stdout, because
+ * setpriv failing also exits non-zero, and that must not read as "nothing is left".
+ */
+const BUSY_SCRIPT = `${LEFT_FN}
+if left "$1"; then echo busy; else echo free; fi`;
 
+/**
+ * Node 26 ships no corepack, so pnpm is installed once by a privileged step, where a slot can run
+ * it and never write it: the image runs `npm install -g` with the version from package.json's
+ * packageManager, the plain host's operator does the same (deploy/homelab/README.md). By default a
+ * slot downloads no pnpm (sandboxEnv); a repo can change that default, and the wall is the slot uid
+ * and the egress filter, not this binary. This file only stands last on the PATH so that a host
+ * without pnpm fails with a sentence instead of `pnpm: not found`.
+ */
 const SHIM = `#!/bin/sh
-# polvo sandbox: pnpm through corepack, for slots on a host without a global pnpm.
-# Last on the sandbox PATH, so an installed pnpm (sudo corepack enable) wins. Written by polvo-api.
-if ! command -v corepack >/dev/null 2>&1; then
-  echo "polvo sandbox: no pnpm and no corepack on this host (deploy/homelab/README.md, Sandboxed checks)" >&2
-  exit 127
-fi
-exec corepack pnpm "$@"
+# polvo sandbox: found only when no pnpm is installed on this host. Written by polvo-api.
+echo "polvo sandbox: pnpm is not installed on this host; an admin installs it once with npm install -g (deploy/homelab/README.md, Sandboxed checks)" >&2
+exit 127
 `;
 
 export interface SlotPaths {
@@ -94,7 +135,7 @@ export const slotPaths = (dataDir: string, uid: number): SlotPaths => {
 
 export const shimDir = (dataDir: string) => path.join(dataDir, "untrusted", "bin");
 
-/** System bins, Node's own folder (corepack, npm), then the shim folder. */
+/** System bins, Node's own folder (npm, a global pnpm), then the shim folder. */
 export function sandboxPath(dataDir: string, nodeBin = path.dirname(process.execPath)): string {
   const dirs = [...BASE_PATH];
   if (!dirs.includes(nodeBin)) dirs.push(nodeBin);
@@ -110,12 +151,16 @@ export function sandboxEnv(dataDir: string, p: SlotPaths, nodeBin?: string): Rec
     TMPDIR: p.tmp,
     LANG: "C.UTF-8",
     CI: "1",
+    // Defaults, not walls: no lifecycle scripts, and the installed pnpm runs whatever version the
+    // repo's packageManager names (pnpm 10 would otherwise download that version into HOME, which
+    // needs the network a slot may not have). A repo's pnpm-workspace.yaml overrides both
+    // (`ignoreScripts`, `managePackageManagerVersions`); that gains it nothing a step's own command
+    // could not do. The walls are the slot uid and the egress filter (re-check R3).
     npm_config_ignore_scripts: "true",
-    COREPACK_HOME: path.join(p.home, ".cache", "corepack"),
-    COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
-    // Never let corepack write a packageManager field into the repo's package.json.
-    COREPACK_ENABLE_AUTO_PIN: "0",
+    npm_config_manage_package_manager_versions: "false",
     NODE_OPTIONS: `--max-old-space-size=${NODE_HEAP_MB}`,
+    // No node compile cache (dev-harness review M2); TMPDIR is the slot's own anyway.
+    NODE_DISABLE_COMPILE_CACHE: "1",
   };
 }
 
@@ -152,19 +197,48 @@ export function defaultSlotOps(): SlotOps {
     lchown: (p, uid, gid) => lchown(p, uid, gid),
     writeFile: (p, data, mode) => writeFile(p, data, { mode, flag: "wx" }),
     rename: (a, b) => rename(a, b),
-    async killUid(uid) {
-      // Always through setpriv, whatever `command` a caller swapped in: as the API's own user this
-      // would kill the API itself.
-      if (uid === 0 || uid === process.getuid?.()) throw new Error("refusing to kill as the API's own uid");
-      const cmd = privilegedCommand("/bin/sh", ["-c", KILL_SCRIPT], { uid, gid: uid });
-      const r = await run(cmd, { cwd: "/", env: { PATH: BASE_PATH.join(":") }, timeoutMs: 30_000 });
-      return r.code === 0;
-    },
+    killUid: (uid) => killUidProcesses(uid),
     selfUid: process.getuid?.() ?? 0,
   };
 }
 
 // --- processes ---------------------------------------------------------------------------------
+
+/** As root or as the API's own uid, `kill -1` would reach the API itself. */
+function refuseOwnUid(uid: number): void {
+  if (!Number.isInteger(uid) || uid <= 0 || uid === process.getuid?.())
+    throw new Error("refusing to signal as uid 0 or the API's own uid");
+}
+
+/**
+ * Kills every process of `uid`, as `uid` (KILL_SCRIPT, through setpriv: no `command` a caller
+ * swapped in), until none is left. True when none is. Used for a sandbox slot after each step
+ * and for a deleted space's run user (apps/api purge.ts, foundation review M1). Throws for uid 0
+ * and the API's own uid.
+ */
+export async function killUidProcesses(uid: number): Promise<boolean> {
+  refuseOwnUid(uid);
+  const cmd = privilegedCommand("/bin/sh", ["-c", KILL_SCRIPT, "polvo-kill", String(uid)], { uid, gid: uid });
+  const r = await run(cmd, { cwd: "/", env: { PATH: BASE_PATH.join(":") }, timeoutMs: 30_000 });
+  return r.code === 0;
+}
+
+/**
+ * True while any process runs as `uid`, asked as that uid (BUSY_SCRIPT), so it holds where the
+ * API cannot see other uids' processes (the homelab unit's ProtectProc=invisible). Rejects when
+ * it cannot tell: setpriv refused, or the answer was not one of the two words. Diagnostics and
+ * tests only: under hidepid a non-dumpable process is hidden even from its own uid, so `false` is
+ * no proof (re-check R2). To clear a uid, `killUidProcesses`; its signal reaches such a process.
+ */
+export async function uidHasProcesses(uid: number): Promise<boolean> {
+  refuseOwnUid(uid);
+  const cmd = privilegedCommand("/bin/sh", ["-c", BUSY_SCRIPT, "polvo-busy", String(uid)], { uid, gid: uid });
+  const r = await run(cmd, { cwd: "/", env: { PATH: BASE_PATH.join(":") }, timeoutMs: 30_000 });
+  const word = r.output.trim();
+  if (r.code === 0 && word === "busy") return true;
+  if (r.code === 0 && word === "free") return false;
+  throw new Error(`could not tell whether uid ${uid} runs a process: ${word.slice(0, 160) || `exit ${r.code}`}`);
+}
 
 /** Keeps the last `max` bytes. */
 export function tail(max: number) {

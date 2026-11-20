@@ -188,6 +188,31 @@ describe("cursor plugin", () => {
     );
   });
 
+  it("billing: metered by default, the estimate factor carried to the engine", async () => {
+    // The field's default (1) is filled in by the kernel.
+    expect((await prepared({})).harness.billing).toEqual({ mode: "metered", estimateFactor: 1 });
+    expect((await prepared({ config: { estimateFactor: 0.4 } })).harness.billing).toEqual({
+      mode: "metered",
+      estimateFactor: 0.4,
+    });
+  });
+
+  it("billing: a subscription with its turn and time limits", async () => {
+    const { harness } = await prepared({
+      config: { billing: "subscription", subscriptionMaxTurns: 40, subscriptionTimeoutMin: 10 },
+    });
+    expect(harness.billing).toEqual({
+      mode: "subscription",
+      estimateFactor: 1,
+      maxTurns: 40,
+      timeoutMs: 600_000,
+    });
+    const fields = createCursorPlugin().manifest.settings!.fields.map((f) => f.key);
+    expect(fields).toEqual(
+      expect.arrayContaining(["billing", "subscriptionMaxTurns", "subscriptionTimeoutMin"]),
+    );
+  });
+
   it("health: not installed, with what to do", async () => {
     const host = await hosted({ config: { binaryPath: "/nonexistent/cursor-agent" } });
     const health = await host.kernel.health(host.space.id, "cursor");

@@ -1,12 +1,15 @@
 // The disk half of hard delete: which folders a space has, and removing them (read-only page
 // versions included) without ever leaving the data folder.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { createWorkspaces } from "@polvo/workspaces";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { removeUnder, spaceFolders } from "../src/purge.js";
+import { heldUids, holdUid } from "../src/ops/held-uids.js";
+import type { AsRunUser } from "../src/purge.js";
+import { removeUnder, runUserOf, spaceFolders, stopRunUser } from "../src/purge.js";
 
 const made: string[] = [];
 const temp = () => {
@@ -15,7 +18,11 @@ const temp = () => {
   return d;
 };
 afterEach(() => {
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of made.splice(0)) {
+    // A test may leave a parent read-only (a removal that fails).
+    for (const sub of ["agent-home", "checkouts"]) if (existsSync(path.join(d, sub))) chmodSync(path.join(d, sub), 0o755);
+    rmSync(d, { recursive: true, force: true });
+  }
 });
 
 describe("purge: a space's folders", () => {
@@ -28,6 +35,7 @@ describe("purge: a space's folders", () => {
       `scratch/${hex}`,
       `memory/${hex}`,
       `agent-home/${hex}`,
+      `harness-state/${hex}`,
       `policy/${hex}`,
       `pages/spaces/${hex}`,
       `runs/${run}`,
@@ -46,6 +54,21 @@ describe("purge: removeUnder", () => {
     chmodSync(v, 0o555);
     expect(await removeUnder(root, "pages/spaces/abc")).toBe(true);
     expect(existsSync(path.join(root, "pages/spaces/abc"))).toBe(false);
+  });
+
+  it("removes a space's harness state (Cursor's chats), keeping the shared root", async () => {
+    const root = temp();
+    const chats = path.join(root, "harness-state/abc/cursor/0123456789abcdef/chats/x");
+    mkdirSync(chats, { recursive: true });
+    writeFileSync(path.join(chats, "store.db"), "transcript");
+    chmodSync(path.join(chats, "store.db"), 0o600);
+    // The modes the engine gives them (harness-state.ts).
+    chmodSync(path.join(root, "harness-state/abc/cursor"), 0o2750);
+    chmodSync(path.join(root, "harness-state/abc"), 0o2750);
+    chmodSync(path.join(root, "harness-state"), 0o711);
+    expect(await removeUnder(root, "harness-state/abc")).toBe(true);
+    expect(existsSync(path.join(root, "harness-state/abc"))).toBe(false);
+    expect(existsSync(path.join(root, "harness-state"))).toBe(true);
   });
 
   it("is done when the folder is not there", async () => {
@@ -67,5 +90,128 @@ describe("purge: removeUnder", () => {
     await expect(removeUnder(root, "../elsewhere")).rejects.toThrow(/outside/);
     await expect(removeUnder(root, "")).rejects.toThrow(/outside/);
     await expect(removeUnder(root, "/etc")).rejects.toThrow(/outside/);
+  });
+});
+
+// W13: users isolation. Two uids cannot be had here (and macOS has no setpriv), so these prove the
+// wiring: which folders go to the run user, with which path, and that a uid stays held while a
+// leftover exists. That the run user really empties its 0700 HOME is checked on the homelab.
+const HEX = "0123456789abcdef0123456789abcdef";
+const RUN = "11111111-2222-4333-8444-555555555555";
+const RUN_AS = { uid: 61001, gid: 61001 };
+
+/** Records what would be removed as the run user; removes nothing. */
+const recorder = () => {
+  const calls: string[] = [];
+  const as: AsRunUser = {
+    runAs: RUN_AS,
+    removeDirectory: (o) => Promise.resolve(void calls.push(`as ${o.runAs?.uid ?? "host"}: ${o.path}`)),
+  };
+  return { calls, as };
+};
+
+describe("purge: users isolation", () => {
+  it("removes every folder a run user writes into as that user first, run folders child by child", async () => {
+    const root = temp();
+    const folders = spaceFolders({ schemaName: `space_${HEX}` }, [RUN]);
+    for (const rel of folders) mkdirSync(path.join(root, rel), { recursive: true });
+    mkdirSync(path.join(root, "runs", RUN, "cursor-home-a"));
+    const { calls, as } = recorder();
+    for (const rel of folders) expect(await removeUnder(root, rel, undefined, as)).toBe(true);
+    expect(calls).toEqual([
+      ...["checkouts", "scratch", "memory", "agent-home", "harness-state"].map((r) => `as 61001: ${path.join(root, r, HEX)}`),
+      `as 61001: ${path.join(root, "runs", RUN, "cursor-home-a")}`,
+    ]);
+    for (const rel of folders) expect(existsSync(path.join(root, rel))).toBe(false);
+  });
+
+  it("goes through the workspaces' run-user removal: setpriv, the checked path, a planted link removed as a link", async () => {
+    const root = temp();
+    const bin = temp();
+    const outside = temp();
+    writeFileSync(path.join(outside, "keep.txt"), "mine");
+    const log = path.join(bin, "calls.log");
+    const setpriv = path.join(bin, "setpriv");
+    writeFileSync(setpriv, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n`, { mode: 0o755 });
+    const ws = createWorkspaces({ dataDir: root, setprivBin: setpriv });
+    const home = path.join(root, "agent-home", HEX);
+    mkdirSync(path.join(home, ".cache"), { recursive: true });
+    symlinkSync(outside, path.join(home, "escape"));
+    mkdirSync(path.join(root, "scratch"));
+    symlinkSync(outside, path.join(root, "scratch", HEX));
+    const as = runUserOf(
+      { config: { isolation: "users" } as never, workspaces: ws },
+      { harnessUid: RUN_AS.uid, harnessGid: RUN_AS.gid },
+    );
+    expect(as?.runAs).toEqual(RUN_AS);
+    expect(await removeUnder(root, `agent-home/${HEX}`, undefined, as)).toBe(true);
+    expect(await removeUnder(root, `scratch/${HEX}`, undefined, as)).toBe(true);
+    const lines = readFileSync(log, "utf8").trim().split("\n");
+    const drop = "--reuid=61001 --regid=61001 --clear-groups --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs --";
+    // Only the HOME went to the run user; the scratch link was unlinked by the host, never followed.
+    // It empties the HOME with find, which follows no link (review N1); the host then only rmdirs.
+    expect(lines).toEqual([`${drop} /bin/chmod -R u+rwX -- ${home}`, `${drop} /usr/bin/find -P ${home} -xdev -mindepth 1 -delete`]);
+    expect(existsSync(home)).toBe(false);
+    expect(existsSync(path.join(root, "scratch", HEX))).toBe(false);
+    expect(existsSync(path.join(outside, "keep.txt"))).toBe(true);
+  });
+
+  it("none isolation, or no uid: the host removes alone", () => {
+    const ws = { removeDirectory: vi.fn(() => Promise.resolve()) };
+    const uid = { harnessUid: 61001, harnessGid: 61001 };
+    expect(runUserOf({ config: { isolation: "none" } as never, workspaces: ws }, uid)).toBeNull();
+    expect(runUserOf({ config: { isolation: "users" } as never, workspaces: ws }, { harnessUid: null, harnessGid: null })).toBeNull();
+    expect(runUserOf({ config: { isolation: "users" } as never }, uid)).toBeNull();
+    expect(ws.removeDirectory).not.toHaveBeenCalled();
+  });
+
+  it("refuses a path outside the data folder before the run user is asked", async () => {
+    const root = temp();
+    const { calls, as } = recorder();
+    await expect(removeUnder(root, "../agent-home", undefined, as)).rejects.toThrow(/outside/);
+    await expect(removeUnder(root, "/etc", undefined, as)).rejects.toThrow(/outside/);
+    expect(calls).toEqual([]);
+  });
+
+  it("a folder it cannot remove is reported, and its uid stays held until it is gone", async () => {
+    const root = temp();
+    const folders = spaceFolders({ schemaName: `space_${HEX}` }, []);
+    mkdirSync(path.join(root, "agent-home", HEX), { recursive: true });
+    await holdUid(root, RUN_AS.uid, folders);
+    // The host cannot remove it (stands in for a run user's 0700 HOME it cannot empty).
+    chmodSync(path.join(root, "agent-home"), 0o555);
+    const { as } = recorder();
+    const error = vi.fn();
+    expect(await removeUnder(root, `agent-home/${HEX}`, { warn: vi.fn(), error }, as)).toBe(false);
+    expect(error).toHaveBeenCalledWith({ path: `agent-home/${HEX}`, err: "EACCES" }, expect.any(String));
+    expect(await heldUids(root)).toEqual(new Set([RUN_AS.uid]));
+    chmodSync(path.join(root, "agent-home"), 0o755);
+    expect(await removeUnder(root, `agent-home/${HEX}`, undefined, as)).toBe(true);
+    expect(await heldUids(root)).toEqual(new Set());
+  });
+
+  it("kills the run user's processes before anything is released, and stops the delete when one is left", async () => {
+    const as = { runAs: RUN_AS };
+    const kill = vi.fn((uid: number) => Promise.resolve(uid === RUN_AS.uid));
+    await stopRunUser(as, kill);
+    expect(kill).toHaveBeenCalledWith(RUN_AS.uid);
+    // Something survived the kill, or the kill could not run: nothing may be released.
+    await expect(stopRunUser(as, () => Promise.resolve(false))).rejects.toThrow(
+      /Processes of the space's run user \(uid 61001\) could not be stopped/,
+    );
+    await expect(stopRunUser(as, () => Promise.reject(new Error("setpriv: ENOENT")))).rejects.toThrow(/could not be stopped/);
+    // No run user (isolation none): nothing to kill.
+    const none = vi.fn(() => Promise.resolve(true));
+    await stopRunUser(null, none);
+    expect(none).not.toHaveBeenCalled();
+  });
+
+  it("a hold names only folders inside the data folder, and a line it cannot read holds nothing", async () => {
+    const root = temp();
+    const outside = temp();
+    await holdUid(root, 61002, [`../${path.basename(outside)}`, "/etc"]);
+    writeFileSync(path.join(root, "held-uids.jsonl"), "not json\n", { flag: "a" });
+    expect(await heldUids(root)).toEqual(new Set());
+    await expect(holdUid(root, -1, [])).rejects.toThrow();
   });
 });

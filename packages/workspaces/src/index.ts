@@ -41,6 +41,8 @@ export {
   isLoopbackHttpUrl,
   loopbackGitBaseFromEnv,
   parseGithubRemote,
+  pushFailureDetail,
+  pushFailureHint,
   pushRefspec,
   stripUserInfo,
 } from "./remote.js";

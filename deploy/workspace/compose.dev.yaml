@@ -1,0 +1,53 @@
+# The development stack `pnpm dev:stack` runs (scripts/dev-stack.mjs; design 7.1 with the
+# amendments of section 14). On top of compose.yaml, under its own project name (`polvo-dev`),
+# never the product's (`polvo`) or the isolation suite's (`polvo-isolation`):
+#
+# - The image is target `base` (the runtime without the app). The app at /opt/polvo/current, where a
+#   release keeps it, comes from the host's own build (apps/api/dist, `tsc` on the host) under
+#   `node --watch`, which restarts it when a built file changes (spike S2: file events cross the
+#   mount).
+# - The checkout itself is never mounted: from macOS a bind mount keeps no owners, so every uid in
+#   the container, a run user included, would read every file of it. dev-stack adds a third compose
+#   file, generated at each start outside the checkout, that mounts an allowlist read-only: a tree
+#   with what the API runs (each package's package.json, its shipped files, its dependency links)
+#   and live binds of each `dist` and of node_modules/.pnpm. A file made anywhere else in the
+#   checkout is not in the container, whatever its name and whenever it appears. A pool uid checks
+#   that shape at every start (scripts/dev-stack-mounts.mjs). The stack's own secrets live outside
+#   the checkout (POLVO_CONFIG_DIR, set by dev-stack) and reach the API as environment.
+# - Data, installed harness CLIs and the database are the project's own named volumes (real
+#   Linux owners, so the uid wall holds), never the mount. `down -v` deletes them and nothing else
+#   (`dev-stack reset`).
+# - The live database is published on the host's loopback (POLVO_DEV_PG_PORT, default 5440) for
+#   host tools and the test commands of CONTRIBUTING.md. Run users cannot reach it: they live in
+#   the workspace's namespace, where the host's loopback does not exist.
+# - No restart policy on the workspace: a crash shows in `dev-stack status` instead of a loop.
+services:
+  workspace:
+    build:
+      target: base
+    restart: "no"
+    environment:
+      # As the host path ran the API (no NODE_ENV): plain, not `__Host-`, cookies on http://localhost.
+      NODE_ENV: development
+    command:
+      - /bin/sh
+      - -c
+      - node /opt/polvo/current/apps/api/bin/polvo.mjs migrate && exec node --watch /opt/polvo/current/apps/api/dist/main.js
+    # /opt/polvo/current: the mounts dev-stack generates (compose.mounts.yaml in POLVO_DEV_STACK_DIR).
+
+  db:
+    ports:
+      # Empty (dev-stack sets it so when 5440 is taken, by polvo-pg for one): a free port Docker
+      # picks; `dev-stack status` shows it.
+      - "127.0.0.1:${POLVO_DEV_PG_PORT-5440}:5432"
+
+volumes:
+  data:
+    external: false
+    name: ${POLVO_DATA_VOLUME:?set by scripts/dev-stack.mjs}
+  harness:
+    external: false
+    name: ${POLVO_HARNESS_VOLUME:?set by scripts/dev-stack.mjs}
+  pgdata:
+    external: false
+    name: ${POLVO_PG_VOLUME:?set by scripts/dev-stack.mjs}

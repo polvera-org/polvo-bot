@@ -36,6 +36,8 @@ area's folder. Tests live in `test/<area>/`.
 | `src/orchestration` | `orchestration` | Leads and children: the lead's tools, reports, merges, the review queue (registers through `src/extension/`) |
 | `src/checks`     | `orchestration` | The folder's check command (`createChecks`)                   |
 | `src/testdb`     | `orchestration` | A test database per run slot (`POLVO_TEST_PG_URL`)            |
+| `src/isolation`  | `workspace-container` | The boot self-test of the walls; `isolationProven` (design 9.3) |
+| `src/harness-install` | `workspace-container` | Installs the pinned Claude Code and Cursor CLIs under `/opt/polvo-harness` in the container: download, signature or pinned hash, atomic `current` switch |
 
 Tests that need Postgres read `TEST_DATABASE_URL` (else `POLVO_TEST_DATABASE_URL`, which a run
 slot provides) and skip (saying so) without it:
@@ -193,6 +195,26 @@ describeRefusal(refusal, timezone, { estimated? }) -> "The space's weekly budget
   events, `runs.cost_estimated` and the report.
 - **Run meter**: own + tool + delegated; fires `onCap` once with `BUDGET_END`, `onWarn` once at
   80 %. Cost never goes down within a run.
+- **Billing mode** (`src/budget/billing.ts`). Each harness plugin has a Billing setting, shown on
+  its page in Settings › Plugins, as `Harness.billing`. Default and when unset: **pay per use**
+  (`metered`), which works as everything above says. With **subscription**:
+  - The run's own cost is stored as 0 in `runs.cost_microusd`, so every week and day sum stays
+    right. The figure the same tokens would cost at API prices is kept in
+    `runs.api_equiv_microusd` (migration `0012_subscription_billing`) and the chat shows "Subscription
+    · about $X API-equivalent". Paid tools and metered helpers still count, and the dollar meter
+    still caps them.
+  - Turns and time stop the run instead: the plugin's "Subscription: most turns per run" (default
+    80) and "Subscription: longest run, in minutes" (default 30). The engine's own limits stay the
+    ceiling: the lower one applies (`runLimitsFor`). The run ends `capped` or `timed_out`.
+  - `planRun` never refuses it for a used-up week (the week is counted in dollars, and this run
+    adds none). A pay-per-use run in the same space still is refused. There is no weekly turn cap.
+  - Claude Code gets no `--max-budget-usd` (`harnessCostCap`). **Claude Code on an API key is
+    always pay per use**, since an API key is billed per token: subscription counts only while the
+    plugin knows the sign-in is not an API key (a `claude setup-token` token, or your own sign-in in
+    development). Cursor has no such rule.
+  - A child chat is planned with its own agent's harness billing (`billingQuery`).
+  - `estimateFactor` (Cursor's setting) scales the engine's estimate for a harness that reports no
+    cost. It is applied now; before this release the setting was read nowhere.
 
 ### Egress proxy (`src/egress/`)
 
@@ -996,7 +1018,11 @@ child thread's runs send no run notification.
 `createTestDatabases({ adminUrl, liveUrl, redactor, log })`, wired by `createEngine` only when
 `config.testPgUrl` (`POLVO_TEST_PG_URL`) is set. `start` refuses the live server (same host and
 port, else the same `system_identifier`, else the same `pg_postmaster_start_time()`) and adds
-`vector` and `pgcrypto` to `template1`. An env provider calls `prepare(slot)` for every run that
+`vector` and `pgcrypto` to `template1`. `createEngine`'s `start` runs it through
+`startTestDatabases`: the live server still fails the engine's start, but a test server that does
+not answer (in the workspace container it starts after the API) is logged and retried in the
+background (`START_RETRY_MS`: 1, 2, 5, 10, 30, then every 60 s) while runs get
+`notice test_db_unavailable` and no address. An env provider calls `prepare(slot)` for every run that
 takes a slot: drop the databases role `polvo_t<slot>` owns, end its sessions, give it a fresh
 password (registered with the redactor), make database `polvo_t<slot>`, revoke `CONNECT` from
 `PUBLIC`. It returns `POLVO_TEST_DATABASE_URL`. A failure writes `notice test_db_unavailable` and

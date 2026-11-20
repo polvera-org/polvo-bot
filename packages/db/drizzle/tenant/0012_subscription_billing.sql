@@ -1,0 +1,1 @@
+ALTER TABLE "runs" ADD COLUMN IF NOT EXISTS "api_equiv_microusd" bigint;

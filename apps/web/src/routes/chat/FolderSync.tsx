@@ -36,11 +36,27 @@ export function syncWords(
   };
 }
 
+/** "README.md", "a.ts and b.ts", "a.ts, b.ts, c.ts and 2 more". */
+export function fileList(paths: string[], max = 3): string {
+  const shown = paths.slice(0, max);
+  const more = paths.length - shown.length;
+  if (more > 0) return `${shown.join(", ")} and ${more} more`;
+  if (shown.length <= 1) return shown[0] ?? "some files";
+  return `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
+}
+
 function statusWords(name: string, r: SessionSyncResult): { title: string; ok: boolean } {
   switch (r.status) {
     case "synced":
     case "current":
+      if (r.merged)
+        return { title: `${name} is up to date. Its kept changes stay, with the base merged in.`, ok: true };
       return { title: `${name} is up to date`, ok: true };
+    case "conflicts":
+      return {
+        title: `${name} can't be synced: ${fileList(r.conflicts ?? [])} changed in the base too. Ask the agent to bring the folder up to date, or discard the changes.`,
+        ok: false,
+      };
     case "unsaved":
       return { title: `Keep or discard the changes in ${name} first, then sync.`, ok: false };
     case "kept_changes":

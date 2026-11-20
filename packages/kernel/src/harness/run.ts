@@ -117,10 +117,17 @@ export function runHarnessProcess(o: ProcessRunOptions): RunHandle {
   };
 }
 
-/** A handle for a run that could not be started: one fatal `error` event, then the end. */
-export function failedHandle(message: string, prepared?: PreparedRun): RunHandle {
+/**
+ * A handle for a run that could not be started: one fatal `error` event, then the end.
+ * `o.retry` false: a refusal that a fresh attempt would meet again (`HarnessEvent` `error`).
+ */
+export function failedHandle(
+  message: string,
+  prepared?: PreparedRun,
+  o: { retry?: false } = {},
+): RunHandle {
   const q = eventQueue<HarnessEvent>();
-  q.put({ kind: "error", message, fatal: true });
+  q.put({ kind: "error", message, fatal: true, ...(o.retry === false ? { retry: false } : {}) });
   q.close();
   const exit = (async (): Promise<HarnessExit> => {
     await prepared?.cleanup().catch(() => undefined);

@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 
+import { DEFAULT_RUN_LIMITS } from "@polvo/kernel";
 import type { HarnessModel } from "@polvo/kernel";
 
 import {
   BUDGET_END,
   FALLBACK_PRICE,
+  billingOf,
+  billingQuery,
+  harnessCostCap,
+  runLimitsFor,
   createCostEstimator,
   createRunMeter,
   describeRefusal,
@@ -187,6 +192,55 @@ describe("caps and the run meter", () => {
     expect(capped).toEqual([{ spent: 1000, state: "capped", endReason: "budget" }]);
     expect(m.state()).toMatchObject({ remainingMicrousd: 0, estimated: true });
     expect(BUDGET_END).toEqual({ state: "capped", endReason: "budget" });
+  });
+
+  it("a cap of 0 fires only once real money is spent; a paid call does not fit", () => {
+    const capped: number[] = [];
+    const m = createRunMeter({ capMicrousd: 0, onCap: (s) => capped.push(s.spentMicrousd) });
+    expect(m.setOwn(0, true).capped).toBe(false);
+    expect(m.addTool(0).capped).toBe(false);
+    expect(capped).toEqual([]);
+    expect(m.fits(0)).toBe(true);
+    expect(m.fits(1)).toBe(false);
+    expect(m.addTool(5).capped).toBe(true);
+    expect(capped).toEqual([5]);
+  });
+});
+
+describe("billing", () => {
+  const engine = { ...DEFAULT_RUN_LIMITS, killGraceMs: 300 };
+
+  it("is metered unless the harness declares a subscription", () => {
+    expect(billingOf(undefined)).toEqual({ mode: "metered" });
+    expect(billingOf({})).toEqual({ mode: "metered" });
+    expect(billingOf({ billing: { mode: "metered", estimateFactor: 2 } })).toEqual({
+      mode: "metered",
+      estimateFactor: 2,
+    });
+    expect(billingOf({ billing: { mode: "subscription", maxTurns: 5 } })).toEqual({
+      mode: "subscription",
+      maxTurns: 5,
+    });
+    expect(billingQuery(undefined)).toEqual({});
+    expect(billingQuery({ billing: { mode: "subscription" } })).toEqual({
+      billing: "subscription",
+    });
+  });
+
+  it("a subscription lowers turns and wall-clock under the engine's limits, never above", () => {
+    expect(runLimitsFor(engine, { mode: "metered", maxTurns: 3, timeoutMs: 1 })).toEqual(engine);
+    expect(runLimitsFor(engine, { mode: "subscription", maxTurns: 12, timeoutMs: 60_000 })).toEqual(
+      { ...engine, maxTurns: 12, timeoutMs: 60_000 },
+    );
+    expect(
+      runLimitsFor(engine, { mode: "subscription", maxTurns: 500, timeoutMs: 10 * 3_600_000 }),
+    ).toEqual(engine);
+    expect(runLimitsFor(engine, { mode: "subscription" })).toEqual(engine);
+  });
+
+  it("a subscription run's harness gets no dollar cap", () => {
+    expect(harnessCostCap({ mode: "metered" }, 2_000)).toBe(2_000);
+    expect(harnessCostCap({ mode: "subscription" }, 2_000)).toBe(Number.POSITIVE_INFINITY);
   });
 });
 

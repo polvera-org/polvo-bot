@@ -200,6 +200,7 @@ describe("VAPID configuration", () => {
     POLVO_PUBLIC_URL: "http://127.0.0.1:4420/",
     BETTER_AUTH_SECRET: "a".repeat(32),
     POLVO_ISOLATION: "none",
+    POLVO_UNSAFE_NO_ISOLATION: "1",
   };
   const pair = generateVapidKeys();
   const problems = (env: Record<string, string>): string => {

@@ -25,6 +25,7 @@ import {
   aboutSchema,
   capacitySchema,
   healthSchema,
+  isolationReportSchema,
   meResult,
   setupInput,
   setupResult,
@@ -36,7 +37,14 @@ import {
   traitsInInstructions,
   userSchema,
 } from "@polvo/shared";
-import type { AboutDto, CapacityDto, HarnessDto, SetupStatus, StarterAgent } from "@polvo/shared";
+import type {
+  AboutDto,
+  CapacityDto,
+  HarnessDto,
+  IsolationReportDto,
+  SetupStatus,
+  StarterAgent,
+} from "@polvo/shared";
 import { sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -53,6 +61,7 @@ import {
   createRateLimiter,
 } from "../http/rate-limit.js";
 import { liveEdges, rehashAgent } from "../market/service.js";
+import { ISOLATION_NOT_RUN } from "../ops/isolation.js";
 
 /** An unfinished claim older than this (the sign-up crashed) may be taken over. */
 const STALE_CLAIM_MS = 2 * 60 * 1000;
@@ -248,6 +257,19 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
     (req): CapacityDto => {
       userOf(req);
       return deps.engine.runs.capacity();
+    },
+  );
+
+  // The boot self-test of the walls (design 9.3), as this process holds it. The owner only: it
+  // names the run user's uid and which wall failed. Read-only; `polvo verify` runs it again.
+  app.get(
+    "/api/instance/isolation",
+    { config: none, schema: { response: { 200: isolationReportSchema } } },
+    async (req): Promise<IsolationReportDto> => {
+      const user = userOf(req);
+      const claim = await withLandlordDb((db) => getBootstrap(db));
+      if (claim?.ownerUserId !== user.id) throw new ApiError("forbidden", "Only the owner can see this.");
+      return deps.isolation?.report() ?? ISOLATION_NOT_RUN;
     },
   );
 

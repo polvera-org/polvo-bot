@@ -12,6 +12,7 @@ import {
   type ReviewReason,
 } from "@polvo/shared";
 
+import { waitsForMerge } from "../../lib/children";
 import { HttpError, notFound, parse, route, type MockContext } from "../http";
 import { strip, T, type Scoped, type SessionRow, type ThreadRow } from "../types";
 import { mustBeSignedIn } from "./auth";
@@ -299,9 +300,16 @@ export const routes = [
           r.state === "open" || (r.state === "approved" && children.get(r.child.id)?.closed !== true),
       )
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    // Finished stacked children with changes and no item: they wait for the merge button.
+    const ready = inSpace<ChildRow>(ctx, ORCH.children)
+      .map((c) => liveChild(ctx, c))
+      .filter(waitsForMerge)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((c) => strip(c));
     return {
       items: rows.map((r) => reviewDto(ctx, r)),
-      open: rows.filter((r) => r.state === "open").length,
+      ready,
+      open: rows.filter((r) => r.state === "open").length + ready.length,
     };
   }),
 

@@ -1,0 +1,2 @@
+# Filled-in env files hold secrets: never commit them (the *.example templates are tracked).
+*.env

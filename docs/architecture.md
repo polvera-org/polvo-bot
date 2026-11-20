@@ -445,7 +445,7 @@ tables. It is off without `POLVO_VAPID_*` keys. Guide: [notifications.md](notifi
 | --- | --- | --- |
 | Secrets | `packages/engine/src/secrets` | AES-256-GCM under a per-space key derived from `CREDENTIALS_MASTER_KEY`. Plaintext exists only inside a callback, and a callback that returns its own secret is refused |
 | Redaction | `packages/engine/src/redact` | Known secret values are masked in run events, logs and tool results before anything is stored or streamed |
-| Budget | `packages/engine/src/budget` | Caps per space, per agent, per run and per automation day, in integer micro-USD. At a cap the run stops and says so |
+| Budget | `packages/engine/src/budget` | Caps per space, per agent, per run and per automation day, in integer micro-USD. At a cap the run stops and says so. A harness set to subscription billing counts $0 for its own work and stops on turns and time instead ([engine README](../packages/engine/README.md#budget-srcbudget)) |
 | Approvals | `packages/engine/src/approvals` | The row is the truth. The first decision wins, an approval is used at most once, and no answer in time means no |
 | Egress proxy | `packages/engine/src/egress` | With `POLVO_ISOLATION=users`: a CONNECT-only proxy that limits which hosts a run can reach |
 | Model proxy | `packages/engine/src/egress/model-proxy.ts` | Keeps the model credential out of the run's environment (S-01) |

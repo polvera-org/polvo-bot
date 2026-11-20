@@ -15,6 +15,7 @@ import { eventQueue } from "../harness/proc.js";
 import { failedHandle } from "../harness/run.js";
 import type {
   Harness,
+  HarnessBilling,
   HarnessCapabilities,
   HarnessEvent,
   HarnessExit,
@@ -76,6 +77,8 @@ export interface FakeHarnessOptions {
   conversationId?: ((n: number) => string) | null;
   /** Played by every run that has no queued script. Default: `fakeScripts.reply("done")`. */
   defaultScript?: FakeScript;
+  /** `Harness.billing`. Absent: metered. */
+  billing?: HarnessBilling;
 }
 
 export interface FakeHarness extends Harness {
@@ -514,6 +517,7 @@ export function createFakeHarness(o: FakeHarnessOptions = {}): FakeHarness {
     id: o.id ?? "fake",
     name: o.name ?? "Fake harness",
     capabilities,
+    ...(o.billing ? { billing: o.billing } : {}),
     modelHosts: o.modelHosts ?? ["fake.invalid"],
     models: () => Promise.resolve(o.models ?? FAKE_MODELS),
     probe(opts) {

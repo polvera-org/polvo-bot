@@ -596,6 +596,7 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
     });
     expect(reviewListSchema.parse((await c.get("/api/review")).json)).toEqual({
       items: [],
+      ready: [],
       open: 0,
     });
 

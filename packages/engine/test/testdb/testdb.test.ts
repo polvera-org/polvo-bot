@@ -329,4 +329,23 @@ describe.skipIf(!reachable)("the engine gives each run its slot's test database"
       startEngine({ space: await db.space(), harnesses: [fake], config: { testPgUrl: TEST_URL! } }),
     ).rejects.toThrow(LIVE_SERVER_MESSAGE);
   });
+
+  // W6: in the workspace container the test server can only start after the API, and an engine
+  // that failed its start on it took the whole container down (and the namespace test-db lives in).
+  it("starts without test databases when the test server does not answer; runs get the notice", async () => {
+    const fake = createFakeHarness({ defaultScript: () => fakeScripts.reply("done") });
+    const t = await startEngine({
+      space: await db.space(),
+      harnesses: [fake],
+      config: { testPgUrl: "postgres://postgres:pw@127.0.0.1:1/postgres" },
+    });
+    engines.push(t);
+    const runId = await run(t, "hello");
+    expect((await t.done(runId)).state).toBe("succeeded");
+    expect(reqOf(fake, runId)!.env).not.toHaveProperty("POLVO_TEST_DATABASE_URL");
+    expect(notices(await t.events(runId))).toContainEqual({
+      code: "test_db_unavailable",
+      message: expect.stringMatching(/not answering .*ECONNREFUSED.*polvo keeps trying/),
+    });
+  });
 });

@@ -3,14 +3,16 @@
 import { accessSync, constants } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join, relative, sep } from "node:path";
+import { delimiter, join } from "node:path";
 
 import type {
   Harness,
+  HarnessBilling,
   HarnessCapabilities,
   HarnessEvent,
   HarnessHealth,
   HarnessModel,
+  Logger,
   PreparedRun,
   RunHandle,
   RunRequest,
@@ -22,6 +24,8 @@ import {
   runHarnessProcess,
 } from "@polvo/kernel/harness";
 
+import { binIdentity, createCursorCli, type CliSeen, type CursorCli } from "./cli.js";
+export { createCursorCli, type CursorCli } from "./cli.js";
 import {
   authEnv,
   hasKeyEnv,
@@ -31,14 +35,15 @@ import {
   type AuthLender,
   type CursorAuth,
 } from "./auth.js";
-import { removeRunFiles, writeRunFiles } from "./files.js";
+import { ChatStoreError, keepsChats, removeRunFiles, writeRunFilesKeeping } from "./files.js";
+import { toolsRunEnv } from "./mcp.js";
 import { createModelCache, type ModelCache } from "./model-cache.js";
 import { CURSOR_DEFAULT_MODEL, mergeModels, parseModelList, RETIRED_MODELS } from "./models.js";
 import {
   cursorCliConfig,
   extraDirsOf,
-  repoPermissionFiles,
-  repoPermissionsRefused,
+  refuseHomeExec,
+  refuseRepoPermissions,
 } from "./permissions.js";
 import { composePrompt } from "./prompt.js";
 import {
@@ -55,32 +60,52 @@ export const CURSOR_HARNESS_ID = "cursor";
  * What has been checked against a real, signed-in CLI. Each flag turns a capability on, and a
  * flag goes true only after a run has shown it (README, "Turning a capability on").
  * - `resume`: `--resume <chatId>` continues a chat in print mode. The 2025.09.12 bundle has the
- *   code path; no run has shown it.
+ *   code path; no run in development has shown it. The plugin switches it on per space when the
+ *   owner's "Check continue" passed on the installed CLI (resume-check.ts).
  * - `partialOutput`: the CLI takes `--stream-partial-output` (not in 2025.09.12).
+ * - `tools`: polvo's app tools through a per-run `$HOME/.cursor/mcp.json` and exact
+ *   `Mcp(polvo:<tool>)` allow rules (seen on the homelab with 2026.11.10, architecture C §4). The
+ *   plugin switches it on per space when "Polvo's tools" is on and the owner's "Check tools"
+ *   passed on the installed CLI (mcp-check.ts).
  */
 export interface CursorFeatures {
   resume: boolean;
   partialOutput: boolean;
+  tools: boolean;
 }
 
 /** Nothing verified yet: the CLI on the development machine is signed out and would not update. */
 export const CURSOR_VERIFIED_FEATURES: Readonly<CursorFeatures> = {
   resume: false,
   partialOutput: false,
+  tools: false,
 };
 
-/** Unknown for this CLI; the architecture's default for a harness whose timeout is unknown. */
-export const CURSOR_TOOL_CALL_HOLD_MS = 45_000;
-
 /**
- * What the plugin last learnt about the installed CLI, shared by the harness a space registers and
- * the ones its health checks build: each probe records the version it read.
+ * The features a harness uses, read each time they are asked for: the plugin may pass a getter
+ * (`resume` changes when a check passes or a health check reads a new CLI version), so they are
+ * never copied out of `f`.
  */
-export interface CursorCli {
-  version: string | null;
+export function liveFeatures(f: Partial<CursorFeatures> = {}): CursorFeatures {
+  return {
+    get resume() {
+      return f.resume ?? CURSOR_VERIFIED_FEATURES.resume;
+    },
+    get partialOutput() {
+      return f.partialOutput ?? CURSOR_VERIFIED_FEATURES.partialOutput;
+    },
+    get tools() {
+      return f.tools ?? CURSOR_VERIFIED_FEATURES.tools;
+    },
+  };
 }
 
-export const createCursorCli = (version: string | null = null): CursorCli => ({ version });
+/**
+ * How long the MCP proxy holds an app tool call before answering with a handle (`wait`). Cursor
+ * 2026.11.10 gave up on a tool that never answered with "MCP error -32001: Request timed out",
+ * about 60s in (architecture C §4; the exact figure is unverified), so the hold ends well before.
+ */
+export const CURSOR_TOOL_CALL_HOLD_MS = 40_000;
 
 /**
  * `--add-dir <path>` ("Add an additional workspace root directory", repeatable): in 2026.11.10,
@@ -97,8 +122,7 @@ export function cursorCapabilities(
 ): HarnessCapabilities {
   const caps: HarnessCapabilities = {
     resume: f.resume,
-    // Without --force, print mode refuses every MCP call (no allow rule applies to them in
-    // 2025.09.12), and --force is never used. So the app's tools cannot be offered.
+    // Live, below: on only where the owner switched "Polvo's tools" on and "Check tools" passed.
     tools: false,
     cost: "none",
     usage: false,
@@ -121,19 +145,15 @@ export function cursorCapabilities(
     enumerable: true,
     get: () => supportsAddDir(cli.version),
   });
+  // Live too: the plugin's "Continue chats" goes off when a health check reads another version.
+  Object.defineProperty(caps, "resume", { enumerable: true, get: () => f.resume });
+  // Live as well, for the same reason. App approvals are decided on the host (the proxy holds the
+  // call), so `permissionPrompt` stays unset: Cursor's own tools still cannot ask.
+  Object.defineProperty(caps, "tools", { enumerable: true, get: () => f.tools });
   return caps;
 }
 
-/** The sentence the app shows about what Cursor runs cannot do. */
-export const CURSOR_LIMITS =
-  "Cursor can't ask before it acts: it edits files only inside the agent's folders, runs only a short list of build commands, can't use polvo's tools, and starts each message as a fresh chat.";
-
-/** The same in development (`POLVO_ISOLATION=none`), where Cursor has no shell sandbox. */
-export const CURSOR_DEV_LIMITS =
-  "On this computer Cursor runs as you with no sandbox around its commands: polvo can't stop an allowed command from reading or changing anything your account can, and Cursor can read files anywhere except a few credential folders. So it may not run node, npm, npx or pnpm here; polvo-site still runs and builds the page's own code. It can't ask before it acts, can't use polvo's tools, and starts each message as a fresh chat.";
-
-export const cursorLimits = (development: boolean): string =>
-  development ? CURSOR_DEV_LIMITS : CURSOR_LIMITS;
+export { CURSOR_DEV_LIMITS, CURSOR_LIMITS, cursorLimits } from "./limits.js";
 
 /**
  * Hosts the CLI talks to. Seen through a logging proxy on 2026.11.10 (one `-p` run): api2.cursor.sh
@@ -159,7 +179,10 @@ export interface CursorHarnessOptions {
   buildPath?: string[];
   /** The plugin's "Default model" setting; without it the CLI uses the account's own pick. */
   defaultModel?: string | null;
-  /** Defaults to CURSOR_VERIFIED_FEATURES. Only a verification run may say more. */
+  /**
+   * Defaults to CURSOR_VERIFIED_FEATURES. Only a verification run may say more. Read live
+   * (`liveFeatures`): a getter here is asked again at every run.
+   */
   features?: Partial<CursorFeatures>;
   /**
    * Where `models()` keeps the live list. The plugin passes one per space, so a health check can
@@ -168,7 +191,14 @@ export interface CursorHarnessOptions {
   modelCache?: ModelCache;
   /** The CLI version seen by the last probe; the plugin passes one per space. */
   cli?: CursorCli;
+  /** How the owner pays (plugin settings). Absent: metered, estimate factor 1. */
+  billing?: HarnessBilling;
+  /** Where a run that goes without its chat folder says so (the plugin's space log). */
+  log?: Pick<Logger, "warn">;
 }
+
+/** A run ready to spawn; `resumable`: its chat outlives it. `notice`: told at its start. */
+type Prepared = { run: PreparedRun; resumable: boolean; notice: string | null };
 
 /** How long `cursor-agent --list-models` may take before the curated list is used. */
 export const CURSOR_LIST_MODELS_TIMEOUT_MS = 20_000;
@@ -213,6 +243,9 @@ export function parseVersion(stdout: string): string | null {
  *
  * The model: the request's, else the plugin default, else `auto`. Always passed, so an account
  * whose own default is a retired model (sonnet-4 answers "Provider Error") still runs.
+ *
+ * App tools need no flag: `--approve-mcps` is never passed. On 2026.11.10 it let `curl` run with
+ * no allow rule (architecture C §4); the per-run `Mcp(polvo:<tool>)` rules are enough.
  */
 export function buildCursorArgs(o: {
   req: RunRequest;
@@ -241,7 +274,7 @@ function envWithBuildPath(
 
 export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
   const binName = o.bin ?? "cursor-agent";
-  const features: CursorFeatures = { ...CURSOR_VERIFIED_FEATURES, ...o.features };
+  const features = liveFeatures(o.features);
   const cli = o.cli ?? createCursorCli();
   const capabilities = cursorCapabilities(features, cli);
   const withPath = (env: Record<string, string>) => envWithBuildPath(o.buildPath, env);
@@ -258,9 +291,9 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
   // Returns the child env: with a stored key that is the credential, and a guarded secret store
   // refuses it. The engine never calls this; it uses start/resume, which spawn inside the loan.
   const prepare = (req: RunRequest): Promise<PreparedRun> =>
-    withAuthFor(req.env, (auth) => prepareWith(req, auth));
+    withAuthFor(req.env, async (auth) => (await prepareWith(req, auth)).run);
 
-  async function prepareWith(asked: RunRequest, auth: CursorAuth): Promise<PreparedRun> {
+  async function prepareWith(asked: RunRequest, auth: CursorAuth): Promise<Prepared> {
     // Extra folders only when this CLI takes `--add-dir`; never for an untrusted run.
     const req: RunRequest = {
       ...asked,
@@ -269,47 +302,64 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     const summary = req.purpose === "summary";
     const mode = req.conversationId ? "resume" : "start";
     const childEnv = { ...req.env, ...authEnv(auth) };
+    // Polvo's tools: only while switched on and checked, never for a summary or an untrusted run.
+    const mcp =
+      capabilities.tools && req.mcp && !summary && req.profile !== "untrusted" ? req.mcp : null;
     const bin = resolveBin(binName, [req.env.PATH, o.searchPath]);
     // S-02: cursor-agent merges allow rules from these files. Refused before anything is written.
     // The extra folders too: whether 2026.x merges `.cursor/cli.json` from an added root is unknown.
     const stops = [childEnv.HOME, req.home].filter((h): h is string => Boolean(h));
-    const planted = (
-      await Promise.all(
-        [req.workdir, ...(req.extraDirs ?? [])].map((d) => repoPermissionFiles(d, stops)),
-      )
-    ).flat();
-    if (planted.length)
-      throw new Error(
-        repoPermissionsRefused(
-          planted.map((f) => (f.startsWith(req.workdir + sep) ? relative(req.workdir, f) : f)),
-        ),
-      );
-    const files = await writeRunFiles(req, {
-      persistentConfig: features.resume,
+    await refuseRepoPermissions(req, stops);
+    // F1: the scan above stops at HOME, but the CLI reads `<HOME>/.cursor/mcp.json` itself and
+    // starts what it lists. Checked on the HOME the run would otherwise use (and the space's)
+    // before a tools run's own HOME is written: a planted file refuses every run, polvo's never.
+    // As the run user when there is one: the host cannot look inside a users-mode space HOME.
+    await refuseHomeExec(stops, { runAs: req.runAs });
+    // Chats are kept in `<stateDir>/cursor/<sha16>` (CURSOR_CONFIG_DIR), not under HOME, so a run
+    // with polvo's tools (a new HOME per attempt) continues its chat the same way.
+    const { files, resumable, notice } = await writeRunFilesKeeping(req, {
+      keep: keepsChats(req, features.resume),
+      resuming: mode === "resume",
+      log: o.log,
       withSkills: !summary,
-      config: ({ configDir, skillsDir }) =>
+      tools: mcp
+        ? {
+            mcp,
+            signInFrom:
+              auth.kind === "apiKey" || hasKeyEnv(req.env) ? null : (childEnv.HOME ?? null),
+          }
+        : null,
+      config: ({ configDir, skillsDir, home }) =>
         cursorCliConfig({
           req,
           configDir,
           skillsDir,
           home: childEnv.HOME ?? null,
+          runHome: home,
+          mcpTools: mcp?.tools ?? [],
           extraShellAllow: o.extraShellAllow ?? [],
           development: o.development ?? false,
         }),
     });
+    // With tools the CLI gets the attempt's own HOME, which holds `.cursor/mcp.json`.
+    const env = files.home ? toolsRunEnv(childEnv, files.home, mcp!.url, req.home) : childEnv;
     return {
-      argv: [
-        bin,
-        ...buildCursorArgs({ req, mode, features, defaultModel: o.defaultModel ?? null }),
-      ],
-      stdin: composePrompt(req, files.skills),
-      env: withPath({
-        ...childEnv,
-        // Config, permissions, chats and per-project state (CURSOR_DATA_DIR) stay out of ~/.cursor.
-        CURSOR_CONFIG_DIR: files.configDir,
-        CURSOR_DATA_DIR: files.configDir,
-      }),
-      cleanup: () => removeRunFiles(files),
+      resumable,
+      notice,
+      run: {
+        argv: [
+          bin,
+          ...buildCursorArgs({ req, mode, features, defaultModel: o.defaultModel ?? null }),
+        ],
+        stdin: composePrompt(req, files.skills),
+        env: withPath({
+          ...env,
+          // Config, permissions, chats and per-project state (CURSOR_DATA_DIR) stay out of ~/.cursor.
+          CURSOR_CONFIG_DIR: files.configDir,
+          CURSOR_DATA_DIR: files.configDir,
+        }),
+        cleanup: () => removeRunFiles(files),
+      },
     };
   }
 
@@ -329,15 +379,27 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     // returned. The handle that comes back holds no credential.
     try {
       return await withAuthFor(r.env, async (auth) => {
-        let prepared: PreparedRun;
+        let prepared: Prepared;
         try {
           prepared = await prepareWith(r, auth);
         } catch (err) {
+          // A refusal (a planted file, a HOME or chat folder that cannot be checked) would refuse
+          // a fresh attempt too: final. Only a chat folder that could not be prepared lets the
+          // engine start a resumed run over, in a fresh chat that carries the conversation.
           return failedHandle(
             `cursor: could not prepare the run (${err instanceof Error ? err.message : String(err)})`,
+            undefined,
+            err instanceof ChatStoreError ? {} : { retry: false },
           );
         }
-        return spawnRun({ req: r, prepared, auth, features, notice: chosen.notice });
+        return spawnRun({
+          req: r,
+          prepared: prepared.run,
+          auth,
+          features,
+          resumable: prepared.resumable,
+          notices: [chosen.notice, prepared.notice].filter((n): n is string => n !== null),
+        });
       });
     } catch (err) {
       return failedHandle(
@@ -378,6 +440,7 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     id: CURSOR_HARNESS_ID,
     name: "Cursor",
     capabilities,
+    ...(o.billing ? { billing: o.billing } : {}),
     modelHosts: CURSOR_MODEL_HOSTS,
     models: () => modelCache.get(),
     probe,
@@ -393,7 +456,9 @@ function spawnRun(o: {
   prepared: PreparedRun;
   auth: CursorAuth;
   features: CursorFeatures;
-  notice: string | null;
+  /** The chat is kept past the run (`Prepared.resumable`). */
+  resumable: boolean;
+  notices: string[];
 }): RunHandle {
   const { req, prepared, auth } = o;
   const state = createStreamState({
@@ -403,15 +468,28 @@ function spawnRun(o: {
   });
   const initial: HarnessEvent[] = [
     ...(req.conversationId ? [{ kind: "conversation" as const, id: req.conversationId }] : []),
-    ...(o.notice ? [{ kind: "error" as const, message: o.notice, fatal: false }] : []),
+    ...o.notices.map((message) => ({ kind: "error" as const, message, fatal: false })),
   ];
+  // Without resume the chat lives in the runDir and is removed with the run: its id is not
+  // reported, so a session never keeps an id that a later resume could not find.
+  const resumable = o.resumable;
   let detail: string | null = null;
+  // Set once the handle exists; a line is never read before that.
+  let stopChild = (): void => undefined;
   const handle = runHarnessProcess({
     req,
     prepared,
     name: "cursor-agent",
     initial,
-    map: (message) => mapCursorMessage(message, state),
+    map: (message) => {
+      const events = mapCursorMessage(message, state).filter(
+        (ev) => resumable || ev.kind !== "conversation",
+      );
+      // The CLI answers in another chat than the one asked for: stopped before it says or does
+      // anything (init comes first), so the engine's fresh start can take over.
+      if (state.chatMismatch) stopChild();
+      return events;
+    },
     rawLine: (line) => noteErrorLine(state, line),
     flush: (exit) => {
       const out = flushStream(state);
@@ -426,6 +504,12 @@ function spawnRun(o: {
       return out;
     },
   });
+  let stopping = false;
+  stopChild = () => {
+    if (stopping) return;
+    stopping = true;
+    void handle.cancel().catch(() => undefined);
+  };
   return withNoResultDetail(handle, () => detail);
 }
 
@@ -478,7 +562,7 @@ export async function listLiveModels(o: {
 }): Promise<HarnessModel[] | null> {
   const home = await mkdtemp(join(tmpdir(), "polvo-cursor-models-"));
   try {
-    const base = buildHarnessEnv({ home });
+    const base = buildHarnessEnv({ home, tmpdir: home });
     const bin = resolveBin(o.bin, [base.PATH, o.searchPath]);
     if (!bin.includes("/") || !isExecutable(bin)) return null;
     const live = await o.lend(async (auth) => {
@@ -561,11 +645,12 @@ async function probeWith(
   env: Record<string, string>,
   cli?: CursorCli,
 ): Promise<HarnessHealth> {
+  const id = binIdentity(bin);
   const version = await execCapture(bin, ["--version"], { env, timeoutMs: 15_000 });
   if (!version.ok)
     return { status: "unavailable", message: `The Cursor CLI did not start (${version.error}).` };
   const v = parseVersion(version.stdout);
-  if (cli) cli.version = v;
+  if (cli) Object.assign(cli, { version: v, seen: { bin, id, at: Date.now() } });
   const named = v ? `Cursor Agent ${v}` : "Cursor Agent";
   const withVersion = (h: HarnessHealth): HarnessHealth => (v ? { ...h, version: v } : h);
   if (hasKeyEnv(env))
@@ -585,24 +670,30 @@ async function probeWith(
 
 /**
  * `cursor-agent --version` alone, without a sign-in: so a space knows its CLI's flags before the
- * first health check. A throwaway HOME and config dir, as a probe. Null when it cannot tell.
+ * first health check, and sees a self-update before a run continues a chat. A throwaway HOME and
+ * config dir, as a probe. `version` is null when it cannot tell; the whole answer is null when the
+ * binary is not there.
  */
 export async function readCliVersion(o: {
   bin: string;
   searchPath?: string | undefined;
   timeoutMs?: number;
-}): Promise<string | null> {
+}): Promise<{ version: string | null; seen: CliSeen } | null> {
   const home = await mkdtemp(join(tmpdir(), "polvo-cursor-version-"));
   try {
-    const env = buildHarnessEnv({ home });
+    const env = buildHarnessEnv({ home, tmpdir: home });
     const bin = resolveBin(o.bin, [env.PATH, o.searchPath]);
     if (!bin.includes("/") || !isExecutable(bin)) return null;
+    const id = binIdentity(bin);
     const out = await execCapture(bin, ["--version"], {
       env: { ...env, CURSOR_CONFIG_DIR: home, CURSOR_DATA_DIR: home },
       cwd: home,
       timeoutMs: o.timeoutMs ?? 15_000,
     });
-    return out.ok ? parseVersion(out.stdout) : null;
+    return {
+      version: out.ok ? parseVersion(out.stdout) : null,
+      seen: { bin, id, at: Date.now() },
+    };
   } catch {
     return null;
   } finally {
@@ -627,32 +718,41 @@ export async function deepCheck(o: {
   const root = await mkdtemp(join(tmpdir(), "polvo-cursor-check-"));
   try {
     const harness = createCursorHarness({ bin: o.bin });
-    const prepared = await harness.prepare({
-      runId: "deep-check",
-      prompt: "Reply with the single word ok.",
-      attachments: [],
-      workdir: root,
-      home: o.env.HOME ?? root,
-      runDir: root,
-      conversationId: null,
-      model: null,
-      instructions: "",
-      skills: [],
-      mcp: null,
-      permission: "read",
-      network: false,
-      env: o.env,
-      limits: {
-        timeoutMs: 90_000,
-        idleTimeoutMs: 90_000,
-        maxTurns: 1,
-        maxCostMicrousd: 0,
-        killGraceMs: 1_000,
-      },
-      priorCostMicrousd: 0,
-      runAs: null,
-      purpose: "summary",
-    });
+    // A refusal (F1: a file in HOME's .cursor that would start a program) is the answer.
+    let prepared: PreparedRun;
+    try {
+      prepared = await harness.prepare({
+        runId: "deep-check",
+        prompt: "Reply with the single word ok.",
+        attachments: [],
+        workdir: root,
+        home: o.env.HOME ?? root,
+        runDir: root,
+        conversationId: null,
+        model: null,
+        instructions: "",
+        skills: [],
+        mcp: null,
+        permission: "read",
+        network: false,
+        env: o.env,
+        limits: {
+          timeoutMs: 90_000,
+          idleTimeoutMs: 90_000,
+          maxTurns: 1,
+          maxCostMicrousd: 0,
+          killGraceMs: 1_000,
+        },
+        priorCostMicrousd: 0,
+        runAs: null,
+        purpose: "summary",
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        message: `The test prompt could not run (${err instanceof Error ? err.message : String(err)})`,
+      };
+    }
     const [bin, ...args] = prepared.argv;
     const out = await execCapture(
       bin!,

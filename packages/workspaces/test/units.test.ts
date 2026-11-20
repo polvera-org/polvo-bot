@@ -1,9 +1,12 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { dropPrivileges } from "@polvo/kernel/harness";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import {
+  SETPRIV_BIN,
   CheckoutLocks,
   KeyedMutex,
   assertPushable,
@@ -16,11 +19,14 @@ import {
   makeSlug,
   parseGithubRemote,
   privilegedCommand,
+  pushFailureDetail,
+  pushFailureHint,
   pushRefspec,
   slugify,
   sniffImage,
   stripUserInfo,
 } from "../src/index.js";
+import { uploadPackFor } from "../src/proc.js";
 import { makeFixture, newCheckout, sh, type Fixture } from "./helpers.js";
 
 const PNG = Buffer.concat([
@@ -36,26 +42,18 @@ const WEBP = Buffer.concat([
 ]);
 
 describe("pure helpers", () => {
-  test("privilege drop matches architecture 14.2", () => {
+  test("privilege drop is the kernel's dropPrivileges, whose flags its own test asserts", () => {
+    const runAs = { uid: 1001, gid: 2001 };
     expect(privilegedCommand("git", ["status"], null)).toEqual({ bin: "git", args: ["status"] });
-    expect(privilegedCommand("git", ["status"], { uid: 1001, gid: 2001 })).toEqual({
-      bin: "/usr/bin/setpriv",
-      args: [
-        "--reuid",
-        "1001",
-        "--regid",
-        "2001",
-        "--clear-groups",
-        "--inh-caps=-all",
-        "--ambient-caps=-all",
-        "--bounding-set=-all",
-        "--no-new-privs",
-        "--",
-        "git",
-        "status",
-      ],
-    });
+    expect(privilegedCommand("git", ["status"], runAs)).toEqual(
+      dropPrivileges("git", ["status"], runAs),
+    );
+    expect(privilegedCommand("git", ["status"], runAs).bin).toBe(SETPRIV_BIN);
+    expect(privilegedCommand("git", ["status"], runAs, "/fake/setpriv")).toEqual(
+      dropPrivileges("git", ["status"], runAs, "/fake/setpriv"),
+    );
     expect(() => privilegedCommand("git", [], { uid: -1, gid: 0 })).toThrow();
+    expect(() => privilegedCommand("git", [], { uid: 1.5, gid: 0 })).toThrow();
   });
 
   test("git env is built from scratch with hooks, fsmonitor and protocols off", () => {
@@ -84,6 +82,27 @@ describe("pure helpers", () => {
     });
     expect(env.HOME).toBe("/nonexistent");
     expect(Object.keys(env).some((k) => k === "GIT_DIR" || k === "GIT_WORK_TREE")).toBe(false);
+  });
+
+  test("upload-pack trusts exactly the given paths, read back by sh as single words", () => {
+    // git runs the value with `sh -c`, appending the source path. Swap `git` for printf to see the
+    // argv upload-pack would get, with paths an owner's folder name could hold.
+    const odd = '/data/it\'s a $HOME `x` "q"\nrepo=1.git';
+    const value = uploadPackFor(["/data/repos/m.git", odd]);
+    expect(value.startsWith("--upload-pack=git -c ")).toBe(true);
+    expect(value.endsWith(" upload-pack")).toBe(true);
+    const cmd = value.slice("--upload-pack=git".length);
+    const argv = execFileSync("/bin/sh", ["-c", `printf '%s\\0' ${cmd} "$@"`, "sh", "/src"], {
+      encoding: "utf8",
+    }).split("\0");
+    expect(argv.slice(0, -1)).toEqual([
+      "-c",
+      "safe.directory=/data/repos/m.git",
+      "-c",
+      `safe.directory=${odd}`,
+      "upload-pack",
+      "/src",
+    ]);
   });
 
   test("slugs", () => {
@@ -125,6 +144,45 @@ describe("pure helpers", () => {
       expect(() => assertPushable(b)).toThrow();
     }
     expect(() => assertPushable("agent/x", "agent/x")).toThrow();
+  });
+
+  test("a failed push says why: remote lines, rejected refs, the final error", () => {
+    const stderr = [
+      "remote: error: GH007: Your push would publish a private email address.",
+      "remote: You can make your email public or disable this protection.",
+      "To https://x-access-token:ghp_secret@github.com/o/r.git",
+      "error: failed to push some refs to 'https://x-access-token:ghp_secret@github.com/o/r.git'",
+    ].join("\n");
+    const stdout =
+      "To https://github.com/o/r.git\n!\trefs/heads/agent/a:refs/heads/polvo/a\t[remote rejected] (push declined due to email privacy restrictions)\nDone\n";
+    const d = pushFailureDetail(stdout, stderr);
+    expect(d).toContain("GH007");
+    expect(d).toContain("[remote rejected] (push declined due to email privacy restrictions)");
+    expect(d).toContain("error: failed to push some refs to 'https://github.com/o/r.git'");
+    expect(d).not.toContain("ghp_secret");
+    expect(d).not.toContain("x-access-token");
+
+    const nonFf = pushFailureDetail(
+      "!\trefs/heads/agent/a:refs/heads/agent/a\t[rejected] (fetch first)\nDone\n",
+      "error: failed to push some refs to 'https://github.com/o/r.git'\n",
+    );
+    expect(nonFf).toMatch(
+      /^refs\/heads\/agent\/a:refs\/heads\/agent\/a \[rejected\] \(fetch first\) \| error:/,
+    );
+
+    expect(pushFailureDetail("", `remote: ${"x".repeat(1000)}`).length).toBeLessThanOrEqual(400);
+  });
+
+  test("a push GitHub refused for the workflow scope says to sync the folder first", () => {
+    const stdout =
+      "To https://github.com/o/r.git\n!\trefs/heads/agent/a:refs/heads/polvo/a\t[remote rejected] (refusing to allow a Personal Access Token to create or update workflow `.github/workflows/ci.yml` without `workflow` scope)\nDone\n";
+    expect(pushFailureHint(stdout)).toMatch(
+      /Sync the folder with its base first \(Fetch and sync\)/,
+    );
+    expect(pushFailureHint("! [rejected] (fetch first)")).toBeNull();
+    expect(
+      pushFailureHint("remote: GH007: Your push would publish a private email address."),
+    ).toBeNull();
   });
 
   test("a push may land on a polvo/* name, never on anything else", () => {

@@ -36,8 +36,8 @@ import { createSandbox } from "../sandbox/index.js";
 import { DEFAULT_MODEL_PROXY_PORT, createModelProxy } from "../egress/model-proxy.js";
 import type { RecoveryReport } from "../recovery/index.js";
 import { createRunner } from "../runs/index.js";
-import { createTestDatabases, testDatabaseEnv } from "../testdb/index.js";
-import type { TestDatabases } from "../testdb/index.js";
+import { createTestDatabases, startTestDatabases, testDatabaseEnv } from "../testdb/index.js";
+import type { TestDatabases, TestDatabasesStarter } from "../testdb/index.js";
 import type { EngineRuns } from "../runs/index.js";
 import { createSessionActions, createSessions, createWorkdirs } from "../sessions/index.js";
 import type { EngineSessions, SessionActions, Workdirs } from "../sessions/index.js";
@@ -208,12 +208,14 @@ export function createEngine(o: EngineOptions): Engine {
   // where the live address is known; runs get nothing until it started.
   let testDatabases: TestDatabases | null = null;
   let testDatabasesReady = false;
+  let testDbStarter: TestDatabasesStarter | null = null;
   if (config.testPgUrl)
     runner.addEnvProvider(
       testDatabaseEnv(
         { prepare: (slot) => testDatabases!.prepare(slot) },
         redactor,
         () => testDatabasesReady,
+        () => testDbStarter?.unavailable() ?? null,
       ),
     );
   const intake = createIntake({ deps, spaces, threads, runs: runner, audit });
@@ -304,16 +306,23 @@ export function createEngine(o: EngineOptions): Engine {
       };
     },
     async start() {
-      if (config.testPgUrl && !testDatabasesReady) {
-        testDatabases ??= createTestDatabases({
+      if (config.testPgUrl && !testDatabasesReady && !testDbStarter) {
+        const dbs = (testDatabases ??= createTestDatabases({
           adminUrl: config.testPgUrl,
           liveUrl: getDatabaseUrl(),
           redactor,
           log: log.child({ area: "testdb" }),
+        }));
+        // Fails the start only when the test server is the live one (it must never be used). A test
+        // server that does not answer leaves the engine running without test databases and retries
+        // in the background.
+        testDbStarter = await startTestDatabases(dbs, {
+          log: log.child({ area: "testdb" }),
+          redactor,
+          onReady: () => {
+            testDatabasesReady = true;
+          },
         });
-        // Fails the start: a test server that is the live one must never be used.
-        await testDatabases.start();
-        testDatabasesReady = true;
       }
       const { url } = await proxy.listen();
       // S-01. A port that cannot be bound leaves runs on the env credential, as before, loudly.
@@ -397,6 +406,7 @@ export function createEngine(o: EngineOptions): Engine {
       await tasks.idle();
       await proxy.close();
       await modelProxy.close();
+      testDbStarter?.stop();
       testDatabasesReady = false;
       await testDatabases?.stop();
     },

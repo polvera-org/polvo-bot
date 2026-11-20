@@ -171,7 +171,7 @@ export type RunEventBody =
       segmentIndex: number;
       reason: SegmentReason;
       previousSessionId: string | null;
-      /** `compact` only: the summary carried into this segment. */
+      /** A compaction's summary (`compact`), or a harness or model switch's hand-over note (`new`). */
       summary?: string;
     }
   /** What the conversation thinks with, decided in the first run of a segment. */
@@ -284,6 +284,8 @@ export type RunEventBody =
       turns: number;
       costMicrousd: number;
       estimated: boolean;
+      /** A subscription run: what its own work would cost at API prices. Not money spent. */
+      apiEquivalentMicrousd?: number;
       inputTokens?: number;
       outputTokens?: number;
       /** How full the conversation is, when the program the agent thinks with reports it. */

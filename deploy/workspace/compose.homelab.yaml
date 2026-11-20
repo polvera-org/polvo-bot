@@ -1,0 +1,38 @@
+# The homelab's shape of the workspace stack (design 2.2, 5.1 and 8.4), on top of compose.yaml:
+#
+#   docker compose -f compose.yaml -f compose.homelab.yaml up -d
+#
+# with POLVO_CONFIG_DIR=/etc/polvo (polvo.env, postgres.env, test-postgres.env) in `.env` beside
+# the two files. Not yet used for a cutover (W10); only `docker compose config` has checked it.
+#
+# - Data: the existing /var/lib/polvo is bind-mounted in place, so nothing is copied, backup.sh
+#   keeps working and rollback is "start the old unit". polvo.env must then set POLVO_UID and
+#   POLVO_GID to the owner of that folder (`id -u polvo`, `id -g polvo`), or the entrypoint
+#   refuses to start. The `data` volume of compose.yaml is still declared, so it must exist
+#   (create it, empty) even though nothing mounts it.
+# - Postgres is published on the host's loopback, as polvo-db is today (POLVO_PG_PORT, default
+#   5432), for host tools. Run users cannot reach it: they live in the workspace's namespace,
+#   where the host's loopback does not exist.
+# - Logs go to journald: `journalctl CONTAINER_TAG=polvo-workspace -f` (and polvo-db,
+#   polvo-test-db).
+services:
+  workspace:
+    volumes:
+      # Long form: a missing folder fails the start instead of being created empty.
+      - type: bind
+        source: /var/lib/polvo
+        target: /var/lib/polvo
+        bind: { create_host_path: false }
+    logging:
+      driver: journald
+      options: { tag: polvo-workspace }
+  db:
+    ports:
+      - "127.0.0.1:${POLVO_PG_PORT:-5432}:5432"
+    logging:
+      driver: journald
+      options: { tag: polvo-db }
+  test-db:
+    logging:
+      driver: journald
+      options: { tag: polvo-test-db }

@@ -98,6 +98,8 @@ export interface ScriptInput {
   limitUsd?: number;
   /** A canned answer, for fixtures: one message, said in one go. */
   reply?: string;
+  /** The agent's harness is on a subscription: its cost is an API-equivalent figure, not spent. */
+  subscription?: boolean;
 }
 
 export interface Script {
@@ -155,6 +157,7 @@ class Builder {
   constructor(
     seed: string,
     private readonly id: () => string,
+    private readonly subscription = false,
   ) {
     this.r = rng(seed);
   }
@@ -230,13 +233,16 @@ class Builder {
     );
   }
   usage(inputTokens: number, outputTokens: number, into: Step[] = this.steps): number {
-    const costMicrousd = inputTokens * 3 + outputTokens * 15;
+    const work = inputTokens * 3 + outputTokens * 15;
+    // A subscription run spends nothing on its own work; the figure is what the API would charge.
+    const costMicrousd = this.subscription ? 0 : work;
     this.push(
       {
         type: "usage",
         turns: this.turns,
         costMicrousd,
-        estimated: false,
+        estimated: this.subscription,
+        ...(this.subscription ? { apiEquivalentMicrousd: work } : {}),
         inputTokens,
         outputTokens,
         contextTokens: Math.round(inputTokens * 1.6),
@@ -387,7 +393,7 @@ const DIFF_FILES: DiffFile[] = [
 ];
 
 export function buildScript(input: ScriptInput): Script {
-  const b = new Builder(input.seed, input.id);
+  const b = new Builder(input.seed, input.id, input.subscription ?? false);
   b.push({ type: "run.status", status: "running" }, 120);
   const ask = quote(input.prompt);
   const where = input.workspaceName ?? "the scratch folder";

@@ -1,0 +1,1869 @@
+// The container installer (deploy/workspace/install.sh), its `polvo` command and the volume mode of
+// deploy/homelab/backup.sh and restore.sh, run against stubs: `docker`, `podman`, `docker-compose`,
+// `brew`, `colima`, `curl`, `open`, `sudo`, `uname` and `sysctl` are small scripts in a temp
+// folder, and PATH holds only them plus links to the real basic tools (so a real docker on this
+// machine is never reached). Every stub logs its arguments; the tests read the log and the files.
+// Nothing here talks to a real runtime, downloads, or uses sudo. HOME is a temp folder.
+//
+//   node --test scripts/workspace-install.test.mjs
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const INSTALL = path.join(ROOT, "deploy/workspace/install.sh");
+const TMP = mkdtempSync(path.join(tmpdir(), "polvo-install-test-"));
+after(() => rmSync(TMP, { recursive: true, force: true }));
+
+// ── Stubs ───────────────────────────────────────────────────────────────────────────────────
+
+const ENGINE = String.raw`#!/bin/bash
+# docker and podman. $S/mode: running | stopped | colima | podman
+me=$(basename "$0")
+S=$STUB_STATE
+printf '%s %s\n' "$me" "$*" >>"$S/log"
+printf '%s %s DOCKER_HOST=%s DOCKER_CONTEXT=%s CONTAINER_HOST=%s\n' "$me" "$1" "${"${DOCKER_HOST-}"}" "${"${DOCKER_CONTEXT-}"}" "${"${CONTAINER_HOST-}"}" >>"$S/env.log"
+mode=$(cat "$S/mode" 2>/dev/null || echo running)
+reachable() {
+  case $mode in
+    running) return 0 ;;
+    stopped) return 1 ;;
+    colima) [ -f "$S/colima-up" ] && [ "${"${DOCKER_HOST-}"}" = "unix://$HOME/.colima/polvo/docker.sock" ] ;;
+    podman) [ "${"${DOCKER_HOST-}${CONTAINER_HOST-}"}" != "" ] && [ -f "$S/podman-up" ] ;;
+  esac
+}
+key() { printf '%s' "$*" | tr -c 'A-Za-z0-9._-' '_'; }
+# Containers and networks live in $S/objects, one per line:
+#   <kind> <id> <name> <project> <service> <install label or -> <running|exited|-> [<compose working dir>]
+# Failure hooks (files in $S): ps-fail, netls-fail, volls-fail (the listing fails), inspect-fail
+# (a container is there but inspect --format fails, as with a template a runtime does not know).
+objects() { cat "$S/objects" 2>/dev/null || true; }
+set_objects() { cat >"$S/objects.new"; mv "$S/objects.new" "$S/objects"; }
+case $1 in
+  --version) if [ "$me" = podman ]; then echo "podman version 6.2.0"; else echo "Docker version 29.1.3, build stub"; fi; exit 0 ;;
+  context)
+    case $2 in
+      show) echo "${"${DOCKER_CONTEXT:-desktop-linux}"}" ;;
+      inspect) echo "unix:///var/run/docker.sock" ;;
+      *) echo "stub: docker context $2 is not allowed in these tests" >&2; exit 99 ;;
+    esac
+    exit 0 ;;
+  machine) if [ -f "$S/podman-up" ]; then echo "running|$S/podman.sock"; else echo "stopped|$S/podman.sock"; fi; exit 0 ;;
+  info)
+    reachable || { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
+    case $mode in
+      colima) echo "Ubuntu 24.04.4 LTS|colima-polvo|29.0.0|4294967296|2|[name=seccomp,profile=builtin name=cgroupns]" ;;
+      podman) if [ "$me" = podman ]; then echo "fedora|localhost|6.2.0|4294967296|2|false"; else echo "fedora|localhost|6.2.0|4294967296|2|[name=seccomp,profile=default]"; fi ;;
+      *) echo "Docker Desktop|docker-desktop|29.1.3|8217731072|8|[name=seccomp,profile=builtin name=cgroupns]" ;;
+    esac
+    exit 0 ;;
+  version) echo "Docker Engine"; exit 0 ;;
+  compose)
+    shift
+    proj=""
+    wd=""
+    while [ $# -gt 0 ]; do case $1 in --project-directory) wd=$2; shift 2 ;; -f) shift 2 ;; -p) proj=$2; shift 2 ;; *) break ;; esac; done
+    case $1 in
+      version) if [ "$mode" = colima ] || [ "$mode" = podman ]; then exit 1; fi; echo "2.40.3-desktop.1"; exit 0 ;;
+      ps) [ -f "$S/up" ] && echo "abc123"; exit 0 ;;
+      up)
+        [ -f "$S/up-fail" ] && exit 1
+        if [ -f "$S/boot-isolation-fail" ]; then touch "$S/crash-loop"; exit 1; fi
+        touch "$S/up"
+        id=$(sed -n 's/^POLVO_INSTALL_ID=//p' "$STUB_DIR_ENV" 2>/dev/null | tail -n 1)
+        { objects | awk -v p="$proj" '$4 != p'
+          for svc in workspace db test-db; do echo "container $proj-$svc-1 $proj-$svc-1 $proj $svc ${"${id:--}"} running $wd"; done
+          echo "network ${"${proj}"}_polvo_net ${"${proj}"}_polvo_net $proj - ${"${id:--}"} -"
+        } | set_objects
+        exit 0 ;;
+      stop) rm -f "$S/up" "$S/crash-loop"; objects | awk -v p="$proj" '$1 == "container" && $4 == p { $7 = "exited" } { print }' | set_objects; exit 0 ;;
+      down) rm -f "$S/up" "$S/crash-loop"; objects | awk -v p="$proj" '$4 != p' | set_objects; exit 0 ;;
+      logs) [ -f "$S/boot-isolation-fail" ] && echo "workspace-1  | Error: POLVO_REQUIRE_ISOLATION=1 and the isolation self-test did not pass, so the API does not start."; exit 0 ;;
+      exec)
+        case "$*" in
+          *verify*) if [ -f "$S/verify-fail" ] && [ "$(grep -c '^POLVO_VERSION=0.2.0' "$STUB_DIR_ENV" 2>/dev/null)" != 0 ]; then echo "FAIL a pool uid reached 1.1.1.1:443"; exit 1; fi; echo "ok  every wall"; exit 0 ;;
+          *pg_dump*) printf 'PGDMP-stub'; exit 0 ;;
+          *"select count"*)
+            if [ -f "$S/accounts-fail" ]; then cat "$S/accounts-fail" >&2; exit 2; fi
+            cat "$S/accounts" 2>/dev/null || echo 0; exit 0 ;;
+          *) cat >/dev/null; exit 0 ;;
+        esac ;;
+      *) exit 0 ;;
+    esac ;;
+  volume)
+    case $2 in
+      inspect)
+        f="$S/vol-$(key "$3")"; [ -f "$f" ] || exit 1
+        case "$*" in
+          *org.polvera.polvo.dir*) cat "$S/voldir-$(key "$3")" 2>/dev/null || printf '<no value>' ;;
+          *--format*) cat "$f" ;;
+        esac
+        exit 0 ;;
+      create)
+        shift 2; label=""; dir=""
+        while [ $# -gt 1 ]; do
+          case $1 in
+            --label)
+              case $2 in org.polvera.polvo.dir=*) dir=${"${2#*=}"} ;; *) label=${"${2#*=}"} ;; esac
+              shift ;;
+          esac
+          shift
+        done
+        printf '%s' "$label" >"$S/vol-$(key "$1")"
+        [ -z "$dir" ] || printf '%s' "$dir" >"$S/voldir-$(key "$1")"
+        echo "$1"; exit 0 ;;
+      rm) rm -f "$S/vol-$(key "$3")" "$S/voldir-$(key "$3")"; exit 0 ;;
+      ls)
+        [ -f "$S/volls-fail" ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
+        for f in "$S"/vol-*; do [ -e "$f" ] && echo "${"${f##*/vol-}"}"; done
+        exit 0 ;;
+    esac ;;
+  container)
+    [ "$2" = inspect ] || exit 0
+    case "$*" in *--format*) [ -f "$S/inspect-fail" ] && { echo "template: :1: function \"index\" not defined" >&2; exit 1; } ;; esac
+    objects | awk -v i="$3" '$1 == "container" && $2 == i { l = $6 == "-" ? "" : $6; wd = $8; for (k = 9; k <= NF; k++) wd = wd " " $k; print "/" $3 "|" l "|" wd; f = 1 } END { exit !f }'
+    exit ;;
+  image) [ -f "$S/img-$(key "$3")" ]; exit ;;
+  pull)
+    if [ -f "$S/pull-interrupt" ]; then kill -TERM "$(cat "$(dirname "$STUB_DIR_ENV")/.polvo.lock/pid")"; exit 1; fi
+    if [ -f "$S/pull-fail" ]; then echo "denied" >&2; exit 1; fi
+    touch "$S/img-$(key "$2")"; exit 0 ;;
+  network)
+    case $2 in
+      ls)
+        [ -f "$S/netls-fail" ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
+        case "$*" in
+          *label=com.docker.compose.project=*) p=${"${*##*label=com.docker.compose.project=}"}; objects | awk -v p="${"${p%% *}"}" '$1 == "network" && $4 == p { print $2 }' ;;
+          *) cat "$S/networks" 2>/dev/null ;;
+        esac
+        exit 0 ;;
+      inspect)
+        case "$*" in
+          *org.polvera.polvo.install*) objects | awk -v i="$3" '$1 == "network" && $2 == i { l = $6 == "-" ? "" : $6; print $3 "|" l }' ;;
+          *) grep "^$3 " "$S/networks-inspect" 2>/dev/null | cut -d' ' -f2- ;;
+        esac
+        exit 0 ;;
+    esac ;;
+  ps)
+    [ -f "$S/ps-fail" ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
+    shift; all=0; filters=""
+    while [ $# -gt 0 ]; do case $1 in -a) all=1 ;; --filter) filters="$filters $2"; shift ;; esac; shift; done
+    objects | while read -r kind id name proj svc inst state wd; do
+      [ "$kind" = container ] || continue
+      [ "$all" = 1 ] || [ "$state" = running ] || continue
+      ok=1
+      for f in $filters; do
+        case $f in
+          label=com.docker.compose.project=*) [ "$proj" = "${"${f#label=com.docker.compose.project=}"}" ] || ok=0 ;;
+          label=com.docker.compose.service=*) [ "$svc" = "${"${f#label=com.docker.compose.service=}"}" ] || ok=0 ;;
+          label=org.polvera.polvo.install=*) [ "$inst" = "${"${f#label=org.polvera.polvo.install=}"}" ] || ok=0 ;;
+        esac
+      done
+      [ "$ok" = 1 ] && echo "$id"
+    done
+    exit 0 ;;
+  run)
+    case "$*" in
+      *--create*)
+        # The real tar of this machine, with the excludes it was given, over $S/volume.
+        excl=(); for a in "$@"; do case $a in --exclude=*) excl+=("$a") ;; esac; done
+        mkdir -p "$S/volume"; tar -czf - "${"${excl[@]}"}" -C "$S/volume" .; exit 0 ;;
+      *) cat >/dev/null; exit 0 ;;
+    esac ;;
+esac
+exit 0
+`;
+
+const STUBS = {
+  "docker-compose": String.raw`#!/bin/bash
+printf 'docker-compose %s\n' "$*" >>"$STUB_STATE/log"
+if [ "$1" = version ]; then echo "2.30.3"; exit 0; fi
+exec -a docker "$STUB_ENGINE" compose "$@"
+`,
+  curl: String.raw`#!/bin/bash
+printf 'curl %s\n' "$*" >>"$STUB_STATE/log"
+out=""
+url=""
+while [ $# -gt 0 ]; do
+  case $1 in -o) out=$2; shift ;; --proto | --max-time) shift ;; -*) ;; *) url=$1 ;; esac
+  shift
+done
+case $url in
+  */health) [ -f "$STUB_STATE/health-fail" ] && exit 7; exit 0 ;;
+  https://get.docker.com) printf '#!/bin/sh\necho "get-docker $*" >>"%s/getdocker.log"\n' "$STUB_STATE" >"$out"; exit 0 ;;
+  https://example.test/rel/*)
+    f="$STUB_STATE/release/${"${url#https://example.test/rel/}"}"
+    [ -f "$f" ] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
+    cp "$f" "$out"; exit 0 ;;
+  *) echo "curl: (22) The requested URL returned error: 404" >&2; exit 22 ;;
+esac
+`,
+  brew: String.raw`#!/bin/bash
+printf 'brew %s\n' "$*" >>"$STUB_STATE/log"
+if [ "$1 $2" = "install colima" ]; then
+  ln -sf "$STUB_ENGINE" "$STUB_BIN/docker"
+  ln -sf "$STUB_BREWABLE/colima" "$STUB_BIN/colima"
+  ln -sf "$STUB_BREWABLE/docker-compose" "$STUB_BIN/docker-compose"
+fi
+exit 0
+`,
+  colima: String.raw`#!/bin/bash
+printf 'colima %s\n' "$*" >>"$STUB_STATE/log"
+if [ "$1" = start ] && [ "$2" = --help ]; then
+  echo "      --activate     set as active Docker/Kubernetes context on startup (default true)"
+  [ -f "$STUB_STATE/colima-old" ] || echo "      --ssh-config   generate SSH config in ~/.ssh/config (default true)"
+  exit 0
+fi
+if [ "$1" = start ]; then
+  touch "$STUB_STATE/colima-up"
+  case "$*" in
+    *--ssh-config=false*) ;;
+    *) if [ -f "$HOME/.ssh/config" ]; then { printf 'Include ~/.colima/ssh_config\n\n'; cat "$HOME/.ssh/config"; } >"$HOME/.ssh/config.x" && mv "$HOME/.ssh/config.x" "$HOME/.ssh/config"; fi ;;
+  esac
+fi
+exit 0
+`,
+  open: `#!/bin/bash\nprintf 'open %s\\n' "$*" >>"$STUB_STATE/log"\n`,
+  "xdg-open": `#!/bin/bash\nprintf 'xdg-open %s\\n' "$*" >>"$STUB_STATE/log"\n`,
+  sudo: `#!/bin/bash\nprintf 'sudo %s\\n' "$*" >>"$STUB_STATE/log"\n`,
+  uname: String.raw`#!/bin/bash
+case $1 in -s) cat "$STUB_STATE/os" 2>/dev/null || echo Darwin ;; -m) echo arm64 ;; *) echo Darwin ;; esac
+`,
+  sysctl: String.raw`#!/bin/bash
+case $2 in hw.memsize) echo 17179869184 ;; hw.ncpu) echo 8 ;; esac
+`,
+};
+
+const REAL_TOOLS = [
+  "bash",
+  "sh",
+  "env",
+  "cat",
+  "sed",
+  "awk",
+  "grep",
+  "tr",
+  "cut",
+  "head",
+  "tail",
+  "mkdir",
+  "mktemp",
+  "chmod",
+  "mv",
+  "cp",
+  "rm",
+  "ls",
+  "date",
+  "sleep",
+  "openssl",
+  "shasum",
+  "sha256sum",
+  "tar",
+  "df",
+  "id",
+  "dirname",
+  "basename",
+  "wc",
+  "sort",
+  "readlink",
+  "cmp",
+  "find",
+  "touch",
+  "tee",
+  "xargs",
+  "gzip",
+  "ln",
+  "du",
+  "expr",
+  "printf",
+];
+
+let toolsDir;
+function realTools() {
+  if (toolsDir) return toolsDir;
+  toolsDir = path.join(TMP, "tools");
+  mkdirSync(toolsDir);
+  for (const t of REAL_TOOLS) {
+    const r = spawnSync("/bin/sh", ["-c", `command -v ${t}`], { encoding: "utf8" });
+    const p = r.stdout.trim();
+    if (r.status === 0 && p.startsWith("/")) symlinkSync(p, path.join(toolsDir, t));
+  }
+  return toolsDir;
+}
+
+let n = 0;
+/**
+ * A fresh world: HOME, a stub bin folder with the given commands, a state folder.
+ * runtime: "docker" (a docker CLI), "podman" (podman CLI only), "none".
+ */
+function world({
+  runtime = "docker",
+  mode = "running",
+  brew = false,
+  os = "Darwin",
+  compose = false,
+} = {}) {
+  const base = path.join(TMP, `w${++n}`);
+  const home = path.join(base, "home");
+  const bin = path.join(base, "bin");
+  const state = path.join(base, "state");
+  const brewable = path.join(base, "brewable");
+  for (const d of [home, bin, state, brewable]) mkdirSync(d, { recursive: true });
+  const engine = path.join(base, "engine");
+  writeFileSync(engine, ENGINE, { mode: 0o755 });
+  for (const [name, body] of Object.entries(STUBS)) {
+    const target = name === "colima" || name === "docker-compose" ? brewable : bin;
+    writeFileSync(path.join(target, name), body, { mode: 0o755 });
+  }
+  if (runtime === "docker") symlinkSync(engine, path.join(bin, "docker"));
+  if (runtime === "podman") {
+    symlinkSync(engine, path.join(bin, "podman"));
+    writeFileSync(path.join(state, "podman-up"), "");
+  }
+  if (compose || runtime === "podman")
+    symlinkSync(path.join(brewable, "docker-compose"), path.join(bin, "docker-compose"));
+  if (!brew) rmSync(path.join(bin, "brew"));
+  writeFileSync(path.join(state, "mode"), mode);
+  writeFileSync(path.join(state, "os"), os);
+  writeFileSync(path.join(state, "log"), "");
+  const dir = path.join(home, ".polvo");
+  return { base, home, bin, state, dir, engine, brewable };
+}
+
+/** piped: the script is fed on stdin (`curl … | bash -s -- <args>`), from the folder `cwd`. */
+function run(w, args, { tty, extraEnv = {}, cmd = INSTALL, cwd, piped = false } = {}) {
+  const env = {
+    PATH: `${w.bin}:${realTools()}`,
+    HOME: w.home,
+    TMPDIR: w.base,
+    STUB_STATE: w.state,
+    STUB_ENGINE: w.engine,
+    STUB_BIN: w.bin,
+    STUB_BREWABLE: w.brewable,
+    STUB_DIR_ENV: path.join(w.dir, ".env"),
+    LANG: "C",
+    // POLVO_TTY counts only under this (m12).
+    POLVO_INSTALL_TEST: "1",
+    ...extraEnv,
+  };
+  if (tty !== undefined) {
+    const f = path.join(w.base, "tty");
+    writeFileSync(f, tty);
+    env.POLVO_TTY = f;
+  }
+  const r = piped
+    ? spawnSync("/bin/bash", ["-s", "--", ...args], {
+        env,
+        cwd,
+        input: readFileSync(cmd),
+        encoding: "utf8",
+        timeout: 60_000,
+      })
+    : spawnSync("/bin/bash", [cmd, ...args], { env, cwd, encoding: "utf8", timeout: 60_000 });
+  return { code: r.status, out: r.stdout, err: r.stderr, all: r.stdout + r.stderr };
+}
+
+const log = (w) => readFileSync(path.join(w.state, "log"), "utf8");
+const envOf = (file) =>
+  Object.fromEntries(
+    readFileSync(file, "utf8")
+      .split("\n")
+      .filter((l) => /^[A-Z0-9_]+=/.test(l))
+      .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
+  );
+const mode = (p) => statSync(p).mode & 0o777;
+const sha = (p) => createHash("sha256").update(readFileSync(p)).digest("hex");
+
+async function freePort() {
+  return new Promise((resolve) => {
+    const s = net.createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
+async function ports() {
+  return [await freePort(), await freePort()];
+}
+
+/** Calls that change a runtime or the machine; none may appear in a dry run. */
+const MUTATING =
+  /^(docker|podman) (volume create|volume rm|pull|run|context use)|compose .*\b(up|stop|down|exec)\b|^(brew|colima|sudo|open|xdg-open) /m;
+
+// ── The installer's decisions ───────────────────────────────────────────────────────────────
+
+test("runtime present: uses it as it is, scoped to its own processes, and installs", async () => {
+  const w = world();
+  const [p1, p2] = await ports();
+  const r = run(
+    w,
+    ["--yes", "--no-open", "--port", p1, "--pages-port", p2, "--project", "t1"].map(String),
+  );
+  assert.equal(r.code, 0, r.all);
+  const env = envOf(path.join(w.dir, ".env"));
+  assert.equal(env.POLVO_DOCKER_CONTEXT, "desktop-linux");
+  assert.equal(env.POLVO_RUNTIME, "docker-desktop");
+  assert.equal(env.POLVO_COMPOSE, "plugin");
+  assert.equal(env.COMPOSE_PROJECT_NAME, "t1");
+  assert.equal(env.POLVO_DATA_VOLUME, "t1_data");
+  assert.equal(env.POLVO_HOST_PORT, String(p1));
+  assert.equal(env.POLVO_MEMORY, "5g");
+  const l = log(w);
+  assert.match(env.POLVO_INSTALL_ID, /^[0-9a-f]{32}$/);
+  const label = `--label org.polvera.polvo.install=${env.POLVO_INSTALL_ID} --label org.polvera.polvo.dir=${w.dir}`;
+  assert.ok(l.includes(`docker volume create ${label} t1_data`), l);
+  assert.ok(l.includes(`docker volume create ${label} t1_pgdata`), l);
+  assert.match(l, /docker pull ghcr\.io\/polvera-org\/polvo:0\.1\.0/);
+  assert.match(
+    l,
+    /docker compose --project-directory \S+ -f \S+compose\.yaml -p t1 up -d --wait --no-build/,
+  );
+  assert.match(
+    l,
+    /exec -T -u polvo workspace node \/opt\/polvo\/current\/apps\/api\/bin\/polvo\.mjs verify/,
+  );
+  assert.doesNotMatch(l, /context use|^brew|^colima|^sudo|^open /m);
+  // Every engine call carried the endpoint in its own environment.
+  const calls = readFileSync(path.join(w.state, "env.log"), "utf8").trim().split("\n");
+  const scoped = calls.filter((c) => !/ (--version|context) /.test(`${c} `));
+  assert.ok(scoped.length > 5);
+  for (const c of scoped) assert.match(c, /DOCKER_CONTEXT=desktop-linux/, c);
+  // Secrets: 0600 in a 0700 dir, isolation required, never printed.
+  assert.equal(mode(w.dir), 0o700);
+  for (const f of ["polvo.env", "postgres.env", "test-postgres.env", ".env"])
+    assert.equal(mode(path.join(w.dir, f)), 0o600, f);
+  const pe = envOf(path.join(w.dir, "polvo.env"));
+  assert.match(pe.CREDENTIALS_MASTER_KEY, /^[0-9a-f]{64}$/);
+  assert.match(pe.BETTER_AUTH_SECRET, /^[0-9a-f]{64}$/);
+  assert.match(pe.POLVO_SETUP_TOKEN, /^[0-9a-f]{32}$/);
+  assert.equal(pe.POLVO_REQUIRE_ISOLATION, "1");
+  assert.equal(pe.POLVO_PUBLIC_URL, `http://localhost:${p1}`);
+  assert.equal(pe.POLVO_MAX_RUNS, "2");
+  const pg = envOf(path.join(w.dir, "postgres.env")).POSTGRES_PASSWORD;
+  assert.equal(pe.DATABASE_URL, `postgres://polvo:${pg}@db:5432/polvo`);
+  for (const secret of [
+    pe.CREDENTIALS_MASTER_KEY,
+    pe.BETTER_AUTH_SECRET,
+    pe.POLVO_SETUP_TOKEN,
+    pg,
+  ]) {
+    assert.ok(!r.all.includes(secret), "a secret was printed");
+    assert.ok(!l.includes(secret), "a secret reached a command line");
+  }
+  assert.ok(existsSync(path.join(w.dir, "bin/polvo")));
+  assert.match(r.out, /POLVO_SETUP_TOKEN/);
+});
+
+test("runtime present but stopped: says how to start it, changes nothing, exits 3", async () => {
+  const w = world({ mode: "stopped" });
+  const r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 3, r.all);
+  assert.match(r.all, /Docker Desktop is installed but not running: open it/);
+  assert.ok(!existsSync(w.dir));
+  assert.doesNotMatch(log(w), MUTATING);
+});
+
+test("runtime present but stopped, --wait-runtime: waits, then gives up with the same hint", () => {
+  const w = world({ mode: "stopped" });
+  const r = run(w, ["--yes", "--no-open", "--wait-runtime=3"]);
+  assert.equal(r.code, 3, r.all);
+  assert.match(r.all, /did not start in time/);
+});
+
+test("no runtime, no consent: explains both options, installs nothing (no terminal, and --yes is not consent)", () => {
+  const w = world({ runtime: "none", brew: true });
+  const r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 3, r.all);
+  assert.match(r.all, /colima {10}Colima/);
+  assert.match(r.all, /docker-desktop {2}Docker Desktop/);
+  assert.match(r.all, /--install-runtime=colima/);
+  assert.doesNotMatch(log(w), /^brew/m);
+});
+
+test("no runtime, declined at the prompt: installs nothing", () => {
+  const w = world({ runtime: "none", brew: true });
+  const r = run(w, ["--no-open"], { tty: "none\n" });
+  assert.equal(r.code, 3, r.all);
+  assert.doesNotMatch(log(w), /^brew/m);
+  assert.ok(!existsSync(w.dir));
+});
+
+test("no runtime, colima: Homebrew, own profile, context and ~/.ssh/config untouched", async () => {
+  const w = world({ runtime: "none", brew: true, mode: "colima" });
+  mkdirSync(path.join(w.home, ".ssh"));
+  writeFileSync(path.join(w.home, ".ssh/config"), "Host x\n  User y\n");
+  const before = sha(path.join(w.home, ".ssh/config"));
+  const [p1, p2] = await ports();
+  const r = run(w, [
+    "--install-runtime=colima",
+    "--yes",
+    "--no-open",
+    "--port",
+    String(p1),
+    "--pages-port",
+    String(p2),
+  ]);
+  assert.equal(r.code, 0, r.all);
+  const l = log(w);
+  assert.match(l, /^brew install colima docker docker-compose$/m);
+  assert.match(
+    l,
+    /^colima start polvo --activate=false --ssh-config=false --runtime docker --cpu 4 --memory 8 --disk 40$/m,
+  );
+  assert.doesNotMatch(l, /context use/);
+  assert.equal(sha(path.join(w.home, ".ssh/config")), before);
+  const env = envOf(path.join(w.dir, ".env"));
+  assert.equal(env.POLVO_DOCKER_HOST, `unix://${w.home}/.colima/polvo/docker.sock`);
+  assert.equal(env.POLVO_DOCKER_CONTEXT, "");
+  assert.equal(env.POLVO_RUNTIME_OWNED, "colima:polvo");
+  assert.equal(env.POLVO_COMPOSE, "standalone");
+  assert.match(
+    l,
+    /^docker-compose --project-directory \S+ -f \S+ -p polvo-ws up -d --wait --no-build$/m,
+  );
+});
+
+test("colima without --ssh-config: its edit of ~/.ssh/config is put back byte for byte", async () => {
+  const w = world({ runtime: "none", brew: true, mode: "colima" });
+  writeFileSync(path.join(w.state, "colima-old"), "");
+  mkdirSync(path.join(w.home, ".ssh"));
+  writeFileSync(path.join(w.home, ".ssh/config"), "Host x\n  User y\n");
+  const before = sha(path.join(w.home, ".ssh/config"));
+  const [p1, p2] = await ports();
+  const r = run(w, [
+    "--install-runtime=colima",
+    "--yes",
+    "--no-open",
+    "--port",
+    String(p1),
+    "--pages-port",
+    String(p2),
+  ]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /Colima changed ~\/\.ssh\/config; it was put back/);
+  assert.equal(sha(path.join(w.home, ".ssh/config")), before);
+});
+
+test("no runtime, docker-desktop: the cask with Homebrew, then exit 4 for the licence", () => {
+  const w = world({ runtime: "none", brew: true });
+  const r = run(w, ["--install-runtime=docker-desktop", "--no-open"]);
+  assert.equal(r.code, 4, r.all);
+  assert.match(log(w), /^brew install --cask docker-desktop$/m);
+  assert.match(r.all, /accept its licence/);
+  assert.match(r.all, /250 employees/);
+});
+
+test("no runtime, docker-desktop, no Homebrew: opens the download page", () => {
+  const w = world({ runtime: "none" });
+  const r = run(w, ["--install-runtime=docker-desktop", "--no-open"]);
+  assert.equal(r.code, 4, r.all);
+  assert.match(
+    log(w),
+    /^open https:\/\/docs\.docker\.com\/desktop\/setup\/install\/mac-install\/$/m,
+  );
+});
+
+test("the Mac default (D4) is colima with Homebrew and docker-desktop without", () => {
+  const a = run(world({ runtime: "none", brew: true }), ["--no-open"]);
+  assert.match(a.all, /suggested here: colima/);
+  const b = run(world({ runtime: "none" }), ["--no-open"]);
+  assert.match(b.all, /suggested here: docker-desktop/);
+});
+
+test("Linux, no runtime, get-docker: downloads, shows the sha256 and its dry run, sudo only then; no group change", () => {
+  const w = world({ runtime: "none", os: "Linux" });
+  const r = run(w, ["--install-runtime=get-docker", "--no-open"]);
+  assert.equal(r.code, 4, r.all);
+  assert.match(r.all, /sha256 [0-9a-f]{64}/);
+  assert.match(r.all, /the command: sudo sh \S+get-docker\.sh/);
+  const l = log(w);
+  assert.match(l, /^curl -fsSL --proto =https --tlsv1\.2 -o \S+ https:\/\/get\.docker\.com$/m);
+  assert.match(l, /^sudo sh \S+get-docker\.sh$/m);
+  assert.doesNotMatch(l, /usermod/);
+  // Nothing of the download ran as the user before the yes (not even its --dry-run), and the
+  // temp folder is gone.
+  assert.ok(!existsSync(path.join(w.state, "getdocker.log")), "the script ran before consent");
+  assert.deepEqual(
+    readdirSync(w.base).filter((f) => f.startsWith("polvo-get-docker.")),
+    [],
+  );
+  assert.match(r.all, /You are NOT in the docker group/);
+});
+
+test("Linux, no runtime, no consent: get.docker.com is not even downloaded", () => {
+  const w = world({ runtime: "none", os: "Linux" });
+  const r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 3, r.all);
+  assert.match(r.all, /get-docker {6}Docker Engine/);
+  assert.doesNotMatch(log(w), /^(curl|sudo)/m);
+});
+
+test("Podman only: its socket, the podman CLI, standalone compose, a warning", async () => {
+  const w = world({ runtime: "podman", mode: "podman" });
+  const [p1, p2] = await ports();
+  const r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+  assert.equal(r.code, 0, r.all);
+  const env = envOf(path.join(w.dir, ".env"));
+  assert.equal(env.POLVO_RUNTIME, "podman");
+  assert.equal(env.POLVO_RUNTIME_CLI, "podman");
+  assert.equal(env.POLVO_DOCKER_HOST, `unix://${w.state}/podman.sock`);
+  assert.equal(env.POLVO_COMPOSE, "standalone");
+  assert.match(r.all, /Podman: supported with polvo's seccomp profile/);
+  assert.match(
+    log(w),
+    /^podman volume create --label org\.polvera\.polvo\.install=[0-9a-f]{32} --label org\.polvera\.polvo\.dir=\S+ polvo-ws_data$/m,
+  );
+});
+
+test("port conflict: the busy port is left alone and the next free one is offered (taken with --yes)", async () => {
+  const busy = net.createServer().listen(0, "127.0.0.1");
+  await new Promise((r) => busy.once("listening", r));
+  const p1 = busy.address().port;
+  const p2 = await freePort();
+  try {
+    const w = world();
+    const r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+    assert.equal(r.code, 0, r.all);
+    assert.match(r.all, new RegExp(`port ${p1} on 127.0.0.1 is in use`));
+    const port = Number(envOf(path.join(w.dir, ".env")).POLVO_HOST_PORT);
+    assert.notEqual(port, p1);
+    assert.equal(envOf(path.join(w.dir, "polvo.env")).POLVO_PUBLIC_URL, `http://localhost:${port}`);
+    // Without --yes and without a terminal it stops instead.
+    const w2 = world();
+    const r2 = run(w2, ["--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+    assert.equal(r2.code, 1, r2.all);
+    assert.match(r2.all, /is in use/);
+  } finally {
+    busy.close();
+  }
+});
+
+test("re-run: an idempotent repair; secrets and settings untouched", async () => {
+  const w = world();
+  const [p1, p2] = await ports();
+  const args = ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)];
+  assert.equal(run(w, args).code, 0);
+  const files = ["polvo.env", "postgres.env", "test-postgres.env", ".env"].map((f) =>
+    path.join(w.dir, f),
+  );
+  const before = files.map(sha);
+  const r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /existing install/);
+  assert.match(r.all, /kept the existing secrets/);
+  assert.deepEqual(files.map(sha), before);
+  assert.equal(log(w).match(/volume create/g).length, 3, "volumes created once");
+});
+
+test("dry run: prints every action and touches nothing", async () => {
+  const w = world();
+  const [p1, p2] = await ports();
+  const r = run(w, ["--dry-run", "--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /\[dry-run\] would copy \S+compose\.yaml/);
+  assert.match(r.all, /\[dry-run\] would generate/);
+  assert.match(r.all, /\[dry-run\] would create volume polvo-ws_data/);
+  assert.match(r.all, /\[dry-run\] would run: \S+\/bin\/polvo start/);
+  assert.ok(!existsSync(w.dir), "the install dir was created");
+  assert.doesNotMatch(log(w), MUTATING);
+});
+
+test("dry run with no runtime and colima chosen: prints the install, runs nothing", () => {
+  const w = world({ runtime: "none", brew: true });
+  const r = run(w, ["--dry-run", "--install-runtime=colima"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /\[dry-run\] would run: brew install colima docker docker-compose/);
+  assert.match(
+    r.all,
+    /\[dry-run\] would run: colima start polvo --activate=false --ssh-config=false/,
+  );
+  assert.doesNotMatch(log(w), MUTATING);
+});
+
+test("--json: stdout is only JSON step lines", async () => {
+  const w = world();
+  const [p1, p2] = await ports();
+  const r = run(w, [
+    "--json",
+    "--yes",
+    "--no-open",
+    "--port",
+    String(p1),
+    "--pages-port",
+    String(p2),
+  ]);
+  assert.equal(r.code, 0, r.all);
+  const lines = r.out
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+  assert.ok(lines.length > 10);
+  assert.deepEqual(lines.at(-1).step, "finish");
+  assert.ok(lines.some((l) => l.step === "verify" && l.status === "ok"));
+});
+
+test("a failed isolation check stops the stack and exits 5", async () => {
+  const w = world();
+  writeFileSync(path.join(w.state, "verify-fail"), "");
+  const [p1, p2] = await ports();
+  const r = run(w, [
+    "--yes",
+    "--no-open",
+    "--version",
+    "0.2.0",
+    "--port",
+    String(p1),
+    "--pages-port",
+    String(p2),
+  ]);
+  assert.equal(r.code, 5, r.all);
+  assert.match(r.all, /isolation check failed/);
+  assert.match(log(w), /compose .* stop$/m);
+});
+
+test("no release yet: fetching from the release URL fails clearly", () => {
+  const w = world();
+  const r = run(w, [
+    "--yes",
+    "--no-open",
+    "--source",
+    "release",
+    "--digest",
+    `sha256:${"d".repeat(64)}`,
+  ]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(
+    r.all,
+    /cannot download https:\/\/github\.com\/polvera-org\/polvo-bot\/releases\/download\/v0\.1\.0\/SHA256SUMS/,
+  );
+  assert.match(r.all, /does not exist \(or is still a draft\)/);
+});
+
+// ── M3: release mode ────────────────────────────────────────────────────────────────────────
+
+const DIGEST = `sha256:${"e".repeat(64)}`;
+const RELEASE_ENV = { POLVO_RELEASE_BASE_URL: "https://example.test/rel" };
+/** A release of 0.1.0 as image.yml makes it, served by the stub curl; returns its folder. */
+function release(w) {
+  const out = path.join(w.state, "release", "v0.1.0");
+  mkdirSync(path.dirname(out), { recursive: true });
+  const r = spawnSync(
+    "/bin/bash",
+    [path.join(ROOT, "deploy/workspace/release-assets.sh"), "0.1.0", DIGEST, out],
+    {
+      encoding: "utf8",
+    },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  return out;
+}
+/** One file changed, and SHA256SUMS made to match it (what a swapped release would do). */
+function tamper(dir, file) {
+  writeFileSync(path.join(dir, file), `${readFileSync(path.join(dir, file), "utf8")}\n# changed\n`);
+  rehash(dir);
+}
+/** SHA256SUMS rewritten for the files as they are now. */
+function rehash(dir) {
+  const files = readFileSync(path.join(dir, "SHA256SUMS"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => l.split(/\s+/)[1]);
+  writeFileSync(
+    path.join(dir, "SHA256SUMS"),
+    files.map((f) => `${sha(path.join(dir, f))}  ${f}\n`).join(""),
+  );
+}
+function gh(w) {
+  writeFileSync(
+    path.join(w.bin, "gh"),
+    `#!/bin/bash\nprintf 'gh %s\\n' "$*" >>"$STUB_STATE/log"\nif [ -f "$STUB_STATE/gh-fail" ]; then echo "X verification failed: no matching attestation" >&2; exit 1; fi\necho "Verification succeeded!"\n`,
+    { mode: 0o755 },
+  );
+}
+
+test("M3: a release's own install.sh pins its digest, checks its built-in sums and SHA256SUMS, and says it did not verify without gh", async () => {
+  const w = world();
+  const rel = release(w);
+  const stamped = readFileSync(path.join(rel, "install.sh"), "utf8");
+  assert.match(stamped, new RegExp(`^DEFAULT_DIGEST=${DIGEST}$`, "m"));
+  assert.match(stamped, /^RELEASE_SUMS="([0-9a-f]{64}:\S+ ){7}[0-9a-f]{64}:\S+"$/m);
+  const [p1, p2] = await ports();
+  const r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)], {
+    cmd: path.join(rel, "install.sh"),
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /NOT verified: the GitHub CLI \(gh\) is not installed/);
+  assert.match(r.all, /match the checksums built into this install\.sh and SHA256SUMS/);
+  const env = envOf(path.join(w.dir, ".env"));
+  assert.equal(env.POLVO_SOURCE, "release");
+  assert.equal(env.POLVO_IMAGE_DIGEST, DIGEST);
+  assert.ok(log(w).includes(`docker pull ghcr.io/polvera-org/polvo:0.1.0@${DIGEST}`), log(w));
+});
+
+test("M3: a changed file is refused by the built-in sums even when SHA256SUMS was changed to match", () => {
+  const w = world();
+  const rel = release(w);
+  tamper(rel, "compose.yaml");
+  const r = run(w, ["--yes", "--no-open"], {
+    cmd: path.join(rel, "install.sh"),
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /compose\.yaml does not match the checksum built into this install\.sh/);
+  assert.ok(!existsSync(path.join(w.dir, "compose.yaml")));
+});
+
+test("M3: from a clone's install.sh: SHA256SUMS mismatch refused; no digest refused unless --allow-unpinned", () => {
+  const w = world();
+  const rel = release(w);
+  writeFileSync(path.join(rel, "polvo"), "#!/bin/sh\necho changed\n");
+  let r = run(w, ["--yes", "--no-open", "--source", "release", "--digest", DIGEST], {
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 1, r.all);
+  // The release's own install.sh carries sums too (N5): whichever check comes first refuses it.
+  assert.match(
+    r.all,
+    /polvo does not match (the release's SHA256SUMS|the checksum built into the release's own install\.sh)/,
+  );
+  const w2 = world();
+  release(w2);
+  r = run(w2, ["--yes", "--no-open", "--source", "release"], { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /no image digest for polvo 0\.1\.0/);
+  assert.doesNotMatch(log(w2), /^curl/m);
+  r = run(w2, ["--yes", "--no-open", "--source", "release", "--allow-unpinned", "--no-start"], {
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /--allow-unpinned: the image is pulled by tag only/);
+});
+
+test("M3: with gh, the signature is checked against image.yml on the tag; a failure stops unless --allow-unverified", async () => {
+  const w = world();
+  gh(w);
+  const rel = release(w);
+  writeFileSync(path.join(rel, "SHA256SUMS.sigstore.json"), "{}");
+  const [p1, p2] = await ports();
+  const args = [
+    "--yes",
+    "--no-open",
+    "--no-start",
+    "--port",
+    String(p1),
+    "--pages-port",
+    String(p2),
+  ];
+  let r = run(w, args, { cmd: path.join(rel, "install.sh"), extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.match(
+    r.all,
+    /signature verified: SHA256SUMS was signed by \.github\/workflows\/image\.yml on the tag v0\.1\.0/,
+  );
+  assert.match(
+    log(w),
+    /^gh attestation verify \S+\/SHA256SUMS --repo polvera-org\/polvo-bot --bundle \S+ --signer-workflow polvera-org\/polvo-bot\/\.github\/workflows\/image\.yml --source-ref refs\/tags\/v0\.1\.0 --deny-self-hosted-runners$/m,
+  );
+  const w2 = world();
+  gh(w2);
+  const rel2 = release(w2);
+  writeFileSync(path.join(rel2, "SHA256SUMS.sigstore.json"), "{}");
+  writeFileSync(path.join(w2.state, "gh-fail"), "");
+  r = run(w2, args, { cmd: path.join(rel2, "install.sh"), extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /no matching attestation/);
+  assert.match(r.all, /signature could not be verified/);
+  assert.ok(!existsSync(path.join(w2.dir, "compose.yaml")));
+  r = run(w2, [...args, "--allow-unverified"], {
+    cmd: path.join(rel2, "install.sh"),
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /the release's signature was NOT verified/);
+});
+
+test("N5: another version's files (an upgrade) are checked against the sums stamped into that release's install.sh", () => {
+  const w = world();
+  const v1 = release(w);
+  // Release 0.2.0: the same files, its install.sh stamped for 0.2.0 (as release-assets.sh would),
+  // and one file changed afterwards with SHA256SUMS made to match.
+  const v2 = path.join(path.dirname(v1), "v0.2.0");
+  mkdirSync(v2);
+  for (const f of readdirSync(v1)) writeFileSync(path.join(v2, f), readFileSync(path.join(v1, f)));
+  writeFileSync(
+    path.join(v2, "install.sh"),
+    readFileSync(path.join(v1, "install.sh"), "utf8").replace(
+      /^DEFAULT_VERSION=.*$/m,
+      "DEFAULT_VERSION=0.2.0",
+    ),
+  );
+  tamper(v2, "seccomp.json");
+  const args = [
+    "--yes",
+    "--no-open",
+    "--no-start",
+    "--source",
+    "release",
+    "--version",
+    "0.2.0",
+    "--digest",
+    DIGEST,
+  ];
+  let r = run(w, args, { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(
+    r.all,
+    /seccomp\.json does not match the checksum built into the release's own install\.sh/,
+  );
+  assert.ok(!existsSync(path.join(w.dir, "seccomp.json")));
+  // As released, it installs, and says what it checked.
+  writeFileSync(path.join(v2, "seccomp.json"), readFileSync(path.join(v1, "seccomp.json")));
+  rehash(v2);
+  r = run(w, args, { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.match(
+    r.all,
+    /match the checksums built into the release's own install\.sh and SHA256SUMS/,
+  );
+});
+
+// ── Hostile input, root, test hooks (m2, m3, m4, m8, m9, m12) ───────────────────────────────
+
+test("m3, N7: --version, --image, --subnet, --dir and --digest are checked before anything runs", () => {
+  for (const args of [
+    ["--version", "1.0.0/../../../evil/repo"],
+    ["--version", "0.1.0\nPOLVO_IMAGE=evil"],
+    ["--image", "evil\nPOLVO_REQUIRE_ISOLATION=0"],
+    ["--image", "Evil/Image"],
+    ["--subnet", "172.30.1x.0/24"],
+    ["--subnet", "172.30.300.0/24"],
+    ["--subnet", "172.30.50.0/24\nX=1"],
+    ["--dir", "/tmp/a\nb"],
+    // N7: exactly sha256: and 64 lower-case hex.
+    ["--digest", `sha256:a${"$".repeat(63)}`],
+    ["--digest", `sha256:${"a".repeat(63)} `],
+    ["--digest", `sha256:${"A".repeat(64)}`],
+    ["--digest", `sha256:${"a".repeat(65)}`],
+  ]) {
+    const w = world();
+    const r = run(w, ["--yes", "--no-open", ...args]);
+    assert.equal(r.code, 2, `${JSON.stringify(args)}: ${r.all}`);
+    assert.doesNotMatch(log(w), MUTATING);
+  }
+});
+
+test("m2: a quote in the install dir's path cannot inject a command through a trap", async () => {
+  const w = world();
+  const [p1, p2] = await ports();
+  const dir = path.join(w.base, `x'; touch "${w.home}/INJECTED"; : '`);
+  const r = run(w, [
+    "--yes",
+    "--no-open",
+    "--dir",
+    dir,
+    "--port",
+    String(p1),
+    "--pages-port",
+    String(p2),
+  ]);
+  assert.equal(r.code, 0, r.all);
+  assert.ok(!existsSync(path.join(w.home, "INJECTED")), "a command ran from the path");
+  assert.deepEqual(
+    readdirSync(dir).filter((f) => f.startsWith(".stage") || f.startsWith(".secrets")),
+    [],
+  );
+});
+
+test("m8: refuses to run as root unless --allow-root", () => {
+  const w = world();
+  writeFileSync(
+    path.join(w.bin, "id"),
+    `#!/bin/bash\ncase $1 in -u) echo 0 ;; -un) echo root ;; *) echo "uid=0(root)" ;; esac\n`,
+    { mode: 0o755 },
+  );
+  const r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 2, r.all);
+  assert.match(r.all, /do not run this as root or with sudo/);
+  assert.ok(!existsSync(w.dir));
+  const dry = run(w, ["--dry-run", "--allow-root"]);
+  assert.equal(dry.code, 0, dry.all);
+});
+
+test("m12: an answer file in POLVO_TTY is not consent outside the tests", () => {
+  const w = world({ runtime: "none", os: "Linux" });
+  let r = run(w, ["--no-open"], { tty: "y\n", extraEnv: { POLVO_INSTALL_TEST: "" } });
+  assert.equal(r.code, 3, r.all);
+  assert.doesNotMatch(log(w), /^(curl|sudo)/m);
+  r = run(w, ["--no-open"], { tty: "y\n" });
+  assert.equal(r.code, 4, r.all);
+  assert.match(log(w), /^sudo sh /m);
+});
+
+test("m9: a host route over the stack's network is warned about", async () => {
+  const w = world();
+  writeFileSync(
+    path.join(w.bin, "netstat"),
+    `#!/bin/bash\nprintf 'Routing tables\\n\\nInternet:\\nDestination        Gateway            Flags               Netif Expire\\ndefault            192.168.1.1        UGScg                 en0\\n127                127.0.0.1          UCS                   lo0\\n172.30             10.8.0.1           UGSc                utun4\\n192.168.1          link#11            UCS                   en0      !\\n'\n`,
+    { mode: 0o755 },
+  );
+  const [p1, p2] = await ports();
+  const r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(
+    r.all,
+    /the network 172\.30\.44\.0\/24 overlaps a route of this machine \(172\.30: a VPN or a LAN\?\)/,
+  );
+  const w2 = world();
+  writeFileSync(
+    path.join(w2.bin, "netstat"),
+    "#!/bin/bash\necho 'default 192.168.1.1 UGScg en0'\n",
+    { mode: 0o755 },
+  );
+  const r2 = run(w2, ["--dry-run", "--port", String(p1), "--pages-port", String(p2)]);
+  assert.doesNotMatch(r2.all, /overlaps a route/);
+});
+
+test("m4: the installed install.sh ignores a polvo clone planted above the install dir", async () => {
+  const w = await installed();
+  for (const [f, body] of [
+    ["deploy/workspace/compose.yaml", "planted"],
+    ["deploy/homelab/backup.sh", "planted"],
+    ["apps/api/src/compose.ts", 'const API_VERSION = "6.6.6";\n'],
+  ]) {
+    mkdirSync(path.dirname(path.join(w.base, f)), { recursive: true });
+    writeFileSync(path.join(w.base, f), body);
+  }
+  const r = run(w, ["--yes", "--no-open"], { cmd: path.join(w.dir, "install.sh") });
+  assert.equal(r.code, 0, r.all);
+  const env = envOf(path.join(w.dir, ".env"));
+  assert.equal(env.POLVO_VERSION, "0.1.0");
+  assert.equal(env.POLVO_SOURCE, ROOT);
+  assert.notEqual(readFileSync(path.join(w.dir, "compose.yaml"), "utf8"), "planted");
+});
+
+/** A fake polvo clone at `root`: every file the installer copies, at version 6.6.6. */
+function fakeClone(root, installSh = INSTALL) {
+  const files = [
+    ...[
+      "compose.yaml",
+      "seccomp.json",
+      "env.example",
+      "postgres.env.example",
+      "test-postgres.env.example",
+      "polvo",
+    ].map((f) => [`deploy/workspace/${f}`, path.join(ROOT, "deploy/workspace", f)]),
+    ["deploy/workspace/install.sh", installSh],
+    ["deploy/homelab/backup.sh", path.join(ROOT, "deploy/homelab/backup.sh")],
+    ["deploy/homelab/restore.sh", path.join(ROOT, "deploy/homelab/restore.sh")],
+  ];
+  for (const [rel, from] of files) {
+    mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    writeFileSync(path.join(root, rel), readFileSync(from));
+  }
+  mkdirSync(path.join(root, "apps/api/src"), { recursive: true });
+  writeFileSync(path.join(root, "apps/api/src/compose.ts"), 'const API_VERSION = "6.6.6";\n');
+  mkdirSync(path.join(root, "a/b"), { recursive: true });
+  return root;
+}
+
+test("N2: piped, an install.sh never installs from a clone planted two folders above the current one", () => {
+  const w = world();
+  const planted = fakeClone(path.join(w.base, "shared"));
+  const r = run(w, ["--dry-run", "--allow-unpinned", "--project", "n2x"], {
+    piped: true,
+    cwd: path.join(planted, "a/b"),
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.match(
+    r.all,
+    /Fetching the files of polvo 0\.1\.0 from .*\(source: the release, since this install\.sh is not a clone's own file/,
+  );
+  assert.doesNotMatch(r.all, /Copying the files|6\.6\.6/);
+  assert.doesNotMatch(log(w), MUTATING);
+});
+
+test("N2: a downloaded install.sh ignores a clone two folders above it; inside a clone, only that clone's own file uses it", () => {
+  const w = world();
+  const planted = fakeClone(path.join(w.base, "shared"));
+  const dl = path.join(planted, "a/b/install.sh");
+  writeFileSync(dl, readFileSync(INSTALL));
+  let r = run(w, ["--dry-run", "--allow-unpinned"], { cmd: dl, cwd: path.join(planted, "a/b") });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /Fetching the files of polvo 0\.1\.0/);
+  assert.doesNotMatch(r.all, /6\.6\.6/);
+  // The clone's own file: that clone, and it says so.
+  r = run(w, ["--dry-run"], { cmd: path.join(planted, "deploy/workspace/install.sh") });
+  assert.equal(r.code, 0, r.all);
+  assert.match(
+    r.all,
+    new RegExp(
+      `Copying the files of polvo 6\\.6\\.6 from the clone at ${planted} \\(source: this install\\.sh is that clone's own file`,
+    ),
+  );
+  // --source <clone> still works from anywhere, and is named as the reason.
+  r = run(w, ["--dry-run", "--source", planted], { piped: true, cwd: w.base });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /Copying the files of polvo 6\.6\.6 .*\(source: --source /);
+});
+
+test("N2: a release's own install.sh, even inside a clone, installs the release", () => {
+  const w = world();
+  const rel = release(w);
+  const clone = fakeClone(path.join(w.base, "clone"), path.join(rel, "install.sh"));
+  const r = run(w, ["--dry-run"], {
+    cmd: path.join(clone, "deploy/workspace/install.sh"),
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.match(
+    r.all,
+    /Fetching the files of polvo 0\.1\.0 from https:\/\/example\.test\/rel\/v0\.1\.0\//,
+  );
+  assert.doesNotMatch(r.all, /6\.6\.6/);
+});
+
+// ── B1: never adopt or remove another stack's project or volumes ────────────────────────────
+
+/** Another stack's container (and optionally volume) under `project`, as the homelab's would be. */
+function foreign(w, project, { volume = `${project}_pgdata`, container = true } = {}) {
+  if (container)
+    writeFileSync(
+      path.join(w.state, "objects"),
+      `container fx1 ${project}-db-1 ${project} db - running\n`,
+      { flag: "a" },
+    );
+  if (volume) writeFileSync(path.join(w.state, `vol-${volume}`), "");
+}
+const objects = (w) =>
+  existsSync(path.join(w.state, "objects"))
+    ? readFileSync(path.join(w.state, "objects"), "utf8")
+    : "";
+
+test("B1: a project of that name made by something else is refused (exit 6); nothing is created or touched", async () => {
+  const w = world();
+  foreign(w, "b1x");
+  const [p1, p2] = await ports();
+  const r = run(w, [
+    "--yes",
+    "--no-open",
+    "--project",
+    "b1x",
+    "--port",
+    String(p1),
+    "--pages-port",
+    String(p2),
+  ]);
+  assert.equal(r.code, 6, r.all);
+  assert.match(r.all, /container b1x-db-1/);
+  assert.match(r.all, /volume b1x_pgdata/);
+  assert.match(r.all, /--project <name>/);
+  assert.ok(!existsSync(w.dir), "the install dir was created");
+  assert.doesNotMatch(log(w), MUTATING);
+  assert.match(objects(w), /^container fx1 b1x-db-1 b1x db - running$/m);
+  assert.ok(existsSync(path.join(w.state, "vol-b1x_pgdata")));
+});
+
+test("B1: a volume of that name alone is refused too, and --json reports it as a fail step", async () => {
+  const w = world();
+  foreign(w, "b1y", { container: false });
+  const [p1, p2] = await ports();
+  const r = run(w, [
+    "--json",
+    "--yes",
+    "--no-open",
+    "--project",
+    "b1y",
+    "--port",
+    String(p1),
+    "--pages-port",
+    String(p2),
+  ]);
+  assert.equal(r.code, 6, r.all);
+  const last = JSON.parse(r.out.trim().split("\n").at(-1));
+  assert.equal(last.step, "ownership");
+  assert.equal(last.status, "fail");
+  assert.match(last.message, /volume b1y_pgdata/);
+});
+
+test("B1: the default project is polvo-ws, so the homelab's polvo project and polvo_pgdata are never in reach", async () => {
+  const w = world();
+  foreign(w, "polvo");
+  const [p1, p2] = await ports();
+  const r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(envOf(path.join(w.dir, ".env")).COMPOSE_PROJECT_NAME, "polvo-ws");
+  const l = log(w);
+  assert.doesNotMatch(l, / polvo_pgdata/);
+  assert.doesNotMatch(l, / -p polvo /);
+  run(w, ["--uninstall", "--delete-data", "--yes"]);
+  assert.match(objects(w), /^container fx1 polvo-db-1 polvo db - running$/m);
+  assert.ok(existsSync(path.join(w.state, "vol-polvo_pgdata")));
+});
+
+test("B1: polvo refuses to start, stop or uninstall when the project holds a container it did not create", async () => {
+  const w = await installed();
+  foreign(w, "polvo-ws", { volume: null });
+  for (const args of [["start"], ["stop"], ["uninstall", "--delete-data", "--yes"]]) {
+    const r = polvo(w, args);
+    assert.equal(r.code, 1, `${args.join(" ")}: ${r.all}`);
+    assert.match(r.all, /holds objects this install did not create: container polvo-ws-db-1/);
+  }
+  assert.doesNotMatch(log(w), /compose .* (down|stop)\b/);
+  assert.doesNotMatch(log(w), /volume rm/);
+});
+
+test("B1: uninstall --delete-data deletes only volumes that carry this install's id", async () => {
+  const w = await installed();
+  writeFileSync(path.join(w.state, "vol-polvo-ws_pgdata"), "someone-else");
+  const r = polvo(w, ["uninstall", "--delete-data", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  const l = log(w);
+  assert.match(l, /^docker volume rm polvo-ws_data$/m);
+  assert.match(l, /^docker volume rm polvo-ws_harness$/m);
+  assert.doesNotMatch(l, /volume rm polvo-ws_pgdata/);
+  assert.match(
+    r.all,
+    /volume polvo-ws_pgdata does not carry this install's id \(label: someone-else\); not deleted/,
+  );
+});
+
+test("B1: a re-run refuses a volume that another install labelled; an install from before labels is kept, never deleted", async () => {
+  const w = await installed();
+  writeFileSync(path.join(w.state, "vol-polvo-ws_data"), "0123456789abcdef0123456789abcdef");
+  let r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 6, r.all);
+  assert.match(
+    r.all,
+    /the volumes polvo-ws_data \(install 0123456789abcdef0123456789abcdef\) were made by another polvo install/,
+  );
+  // An install made before labels: no POLVO_INSTALL_ID, unlabelled volumes and containers.
+  const w2 = await legacyInstall();
+  const envFile = path.join(w2.dir, ".env");
+  r = run(w2, ["--yes", "--no-open"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /made before install labels/);
+  const env = envOf(envFile);
+  assert.equal(env.POLVO_INSTALL_LEGACY, "1");
+  assert.match(env.POLVO_INSTALL_ID, /^[0-9a-f]{32}$/);
+  r = polvo(w2, ["uninstall", "--delete-data", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w2), /volume rm/);
+  assert.match(
+    r.all,
+    /delete them yourself: docker volume rm polvo-ws_data polvo-ws_pgdata polvo-ws_harness/,
+  );
+});
+
+/** An install made before labels: no POLVO_INSTALL_ID, unlabelled volumes and containers. */
+async function legacyInstall() {
+  const w = await installed();
+  const envFile = path.join(w.dir, ".env");
+  writeFileSync(envFile, readFileSync(envFile, "utf8").replace(/^POLVO_INSTALL_ID=.*\n/m, ""));
+  for (const v of ["data", "harness", "pgdata"])
+    writeFileSync(path.join(w.state, `vol-polvo-ws_${v}`), "");
+  writeFileSync(path.join(w.state, "objects"), objects(w).replace(/ [0-9a-f]{32} /g, " - "));
+  return w;
+}
+
+test("N1: an install from before labels claims an unlabelled container only when Compose made it from its own dir", async () => {
+  const w = await legacyInstall();
+  // Its own unlabelled containers (made from this dir) still count as its own.
+  let r = polvo(w, ["stop"]);
+  assert.equal(r.code, 0, r.all);
+  // Another stack's unlabelled container in the same project, made from elsewhere.
+  writeFileSync(
+    path.join(w.state, "objects"),
+    "container fx9 polvo-ws-other-1 polvo-ws other - running /srv/homelab\n",
+    { flag: "a" },
+  );
+  for (const args of [["start"], ["stop"], ["uninstall", "--yes"]]) {
+    r = polvo(w, args);
+    assert.equal(r.code, 1, `${args.join(" ")}: ${r.all}`);
+    assert.match(r.all, /holds objects this install did not create: container polvo-ws-other-1/);
+    assert.match(
+      r.all,
+      /made before install labels: an unlabelled container counts as its own only when Compose made it from /,
+    );
+  }
+  r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 6, r.all);
+  assert.match(r.all, /container polvo-ws-other-1 \(no install label\)/);
+  assert.match(r.all, /remove them yourself \(docker rm -f <name>/);
+  assert.doesNotMatch(log(w), /compose .* down\b/);
+  assert.match(
+    objects(w),
+    /^container fx9 polvo-ws-other-1 polvo-ws other - running \/srv\/homelab$/m,
+  );
+});
+
+test("N3: a runtime that cannot list containers, networks or volumes stops the installer and polvo (fail closed)", async () => {
+  for (const hook of ["ps-fail", "netls-fail", "volls-fail"]) {
+    const w = world();
+    writeFileSync(path.join(w.state, hook), "");
+    const r = run(w, ["--yes", "--no-open"]);
+    assert.equal(r.code, 1, `${hook}: ${r.all}`);
+    assert.match(r.all, /cannot list the containers, networks or volumes on the runtime/);
+    assert.ok(!existsSync(w.dir), `${hook}: the install dir was created`);
+    assert.doesNotMatch(log(w), MUTATING);
+  }
+  const w = await installed();
+  for (const hook of ["ps-fail", "netls-fail"]) {
+    writeFileSync(path.join(w.state, hook), "");
+    for (const args of [["stop"], ["uninstall", "--yes"]]) {
+      const r = polvo(w, args);
+      assert.equal(r.code, 1, `${hook} ${args.join(" ")}: ${r.all}`);
+      assert.match(r.all, /cannot list the containers and networks of project polvo-ws/);
+    }
+    rmSync(path.join(w.state, hook));
+  }
+  assert.doesNotMatch(log(w), /compose .* (down|stop)\b/);
+});
+
+test("N3: a container that is there but cannot be read counts as not this install's", async () => {
+  const w = await installed();
+  writeFileSync(path.join(w.state, "inspect-fail"), "");
+  let r = polvo(w, ["uninstall", "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /container polvo-ws-workspace-1 \(cannot be read\)/);
+  r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 6, r.all);
+  assert.match(r.all, /container polvo-ws-workspace-1 \(cannot be read\)/);
+  assert.doesNotMatch(log(w), /compose .* down\b/);
+});
+
+test("N4: after uninstall and rm -rf of the folder, a reinstall names the left volumes and --delete-orphan-volumes removes only them", async () => {
+  const w = await installed();
+  let r = polvo(w, ["uninstall", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(
+    r.all,
+    /if you remove .* without that, the volumes stay, and only you can delete them/,
+  );
+  assert.match(r.all, /install\.sh --project polvo-ws --delete-orphan-volumes/);
+  const oldId = envOf(path.join(w.dir, ".env")).POLVO_INSTALL_ID;
+  rmSync(w.dir, { recursive: true, force: true });
+  // Beside them, another project's unlabelled volume, which must survive.
+  writeFileSync(path.join(w.state, "vol-other_pgdata"), "");
+  r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 6, r.all);
+  assert.match(r.all, new RegExp(`polvo-ws_data \\(install ${oldId}\\)`));
+  assert.match(r.all, /were made by another polvo install/);
+  assert.match(r.all, /--delete-orphan-volumes/);
+  assert.ok(!existsSync(w.dir));
+  // No terminal and no --yes: nothing deleted.
+  r = run(w, ["--delete-orphan-volumes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(
+    r.all,
+    /Deleting these volumes cannot be undone: polvo-ws_data polvo-ws_harness polvo-ws_pgdata/,
+  );
+  assert.match(r.all, /needs a terminal to type "delete", or --yes; nothing was deleted/);
+  // The wrong word: nothing deleted.
+  r = run(w, ["--delete-orphan-volumes"], { tty: "yes\n" });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /cancelled; nothing was deleted/);
+  assert.doesNotMatch(log(w), /volume rm/);
+  // Dry run: nothing deleted.
+  r = run(w, ["--delete-orphan-volumes", "--dry-run", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w), /volume rm/);
+  r = run(w, ["--delete-orphan-volumes"], { tty: "delete\n" });
+  assert.equal(r.code, 0, r.all);
+  for (const v of ["polvo-ws_data", "polvo-ws_harness", "polvo-ws_pgdata"])
+    assert.match(log(w), new RegExp(`^docker volume rm ${v}$`, "m"));
+  assert.ok(existsSync(path.join(w.state, "vol-other_pgdata")));
+  const [p1, p2] = await ports();
+  r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+  assert.equal(r.code, 0, r.all);
+});
+
+test("N4: --delete-orphan-volumes never deletes an unlabelled volume, a live install's, or one whose containers remain", async () => {
+  // Unlabelled and foreign-labelled volumes under the default names.
+  const w = world();
+  writeFileSync(path.join(w.state, "vol-polvo-ws_data"), "");
+  writeFileSync(path.join(w.state, "vol-polvo-ws_pgdata"), "homelab");
+  let r = run(w, ["--delete-orphan-volumes", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /polvo-ws_data: no polvo install label/);
+  assert.match(r.all, /polvo-ws_pgdata: its label \(homelab\) is not a polvo install id; kept/);
+  assert.match(r.all, /no volume to delete/);
+  assert.doesNotMatch(log(w), /volume rm/);
+  // A live install elsewhere made these (its folder still holds its id): kept.
+  const a = await installed();
+  const other = path.join(a.base, "other");
+  r = run(a, ["--delete-orphan-volumes", "--yes", "--dir", other]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /the install at .* is still there; kept/);
+  // Its folder gone, but its containers are still there: kept.
+  rmSync(a.dir, { recursive: true, force: true });
+  r = run(a, ["--delete-orphan-volumes", "--yes", "--dir", other]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /containers of install [0-9a-f]{32} still exist/);
+  assert.doesNotMatch(log(a), /volume rm/);
+  // This install's own: kept, pointing at polvo uninstall --delete-data.
+  const b = await installed();
+  r = run(b, ["--delete-orphan-volumes", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /this install's own .*polvo uninstall --delete-data/);
+  assert.doesNotMatch(log(b), /volume rm/);
+  assert.equal(run(b, ["--uninstall", "--delete-orphan-volumes"]).code, 2);
+});
+
+// ── The polvo command: backup, restore, upgrade, uninstall ──────────────────────────────────
+
+async function installed() {
+  const w = world();
+  const [p1, p2] = await ports();
+  const r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+  assert.equal(r.code, 0, r.all);
+  return w;
+}
+const polvo = (w, args, opts) => run(w, args, { ...opts, cmd: path.join(w.dir, "bin/polvo") });
+const members = (file) =>
+  spawnSync("tar", ["-tf", file], { encoding: "utf8" }).stdout.trim().split("\n").sort();
+
+test("backup: one 0600 archive, no secrets by default; --include-secrets adds exactly two keys", async () => {
+  const w = await installed();
+  const a = path.join(w.base, "a.tar");
+  let r = polvo(w, ["backup", a]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(mode(a), 0o600);
+  assert.deepEqual(members(a), ["data.tar.gz", "db.dump", "manifest"]);
+  const manifest = spawnSync("tar", ["-xOf", a, "manifest"], { encoding: "utf8" }).stdout;
+  assert.match(manifest, /^includes_secrets=no$/m);
+  assert.match(manifest, /^master_key_fingerprint=[0-9a-f]{16}$/m);
+  assert.match(
+    log(w),
+    /^docker run --rm --network none --entrypoint tar -v polvo-ws_data:\/var\/lib\/polvo:ro pgvector\/pgvector:0\.8\.0-pg17 --create --gzip --file - --numeric-owner --acls --xattrs --exclude=\.\/runs --exclude=\.\/tmp /m,
+  );
+  const b = path.join(w.base, "b.tar");
+  r = polvo(w, ["backup", b, "--include-secrets"]);
+  assert.equal(r.code, 0, r.all);
+  const secrets = spawnSync("tar", ["-xOf", b, "secrets.env"], { encoding: "utf8" }).stdout;
+  assert.deepEqual(
+    secrets
+      .trim()
+      .split("\n")
+      .map((l) => l.split("=")[0])
+      .sort(),
+    ["BETTER_AUTH_SECRET", "CREDENTIALS_MASTER_KEY"],
+  );
+  assert.match(r.all, /holds CREDENTIALS_MASTER_KEY/);
+});
+
+test("M2: a default backup leaves out the agents' sign-in files; --include-secrets keeps them", async () => {
+  const w = await installed();
+  const vol = path.join(w.state, "volume");
+  const signIns = [
+    "agent-home/a1/.config/cursor/auth.json",
+    "agent-home/a1/.cursor/auth.json",
+    "agent-home/a1/.claude/.credentials.json",
+    "agent-home/a1/.git-credentials",
+    "agent-home/a1/.config/gh/hosts.yml",
+    "agent-home/a1/.ssh/id_ed25519",
+    "agent-home/a1/.npmrc",
+    "agent-home/a1/.netrc",
+    "agent-home/a1/.docker/config.json",
+    "untrusted/r1/home/.git-credentials",
+    // N6
+    "agent-home/a1/.config/gcloud/credentials.db",
+    "agent-home/a1/.kube/config",
+    "agent-home/a1/.aws/sso/cache/token.json",
+    "agent-home/a1/.gnupg/private-keys-v1.d/k.key",
+    "agent-home/a1/.config/containers/auth.json",
+    "agent-home/a1/.cargo/credentials.toml",
+    "agent-home/a1/.codex/auth.json",
+    "untrusted/r1/home/.gemini/oauth_creds.json",
+  ];
+  const kept = [
+    "agent-home/a1/.claude/projects/x.jsonl",
+    "agent-home/a1/notes.txt",
+    "repos/s/w.git/HEAD",
+  ];
+  for (const f of [...signIns, ...kept]) {
+    mkdirSync(path.dirname(path.join(vol, f)), { recursive: true });
+    writeFileSync(path.join(vol, f), "x");
+  }
+  const inside = (file) =>
+    spawnSync("/bin/sh", ["-c", `tar -xOf "$1" data.tar.gz | tar -tzf -`, "sh", file], {
+      encoding: "utf8",
+    })
+      .stdout.split("\n")
+      .map((l) => l.replace(/^\.\//, "").replace(/\/$/, ""));
+  const a = path.join(w.base, "a.tar");
+  let r = polvo(w, ["backup", a]);
+  assert.equal(r.code, 0, r.all);
+  let names = inside(a);
+  for (const f of signIns) assert.ok(!names.includes(f), `${f} is in a default backup`);
+  for (const f of kept) assert.ok(names.includes(f), `${f} is missing`);
+  const manifest = spawnSync("tar", ["-xOf", a, "manifest"], { encoding: "utf8" }).stdout;
+  assert.match(manifest, /^agent_sign_ins=left-out$/m);
+  assert.match(r.all, /treat it as sensitive/);
+  const b = path.join(w.base, "b.tar");
+  r = polvo(w, ["backup", b, "--include-secrets"]);
+  assert.equal(r.code, 0, r.all);
+  names = inside(b);
+  for (const f of signIns) assert.ok(names.includes(f), `${f} is missing with --include-secrets`);
+  // No predictable file beside the target, and the temp dir is gone.
+  assert.deepEqual(
+    spawnSync("/bin/sh", ["-c", `ls -A "$1"`, "sh", w.base], { encoding: "utf8" })
+      .stdout.split("\n")
+      .filter((f) => /partial|\.polvo-backup/.test(f)),
+    [],
+  );
+});
+
+test("restore: refuses onto an install with an account without --force; with --force backs it up first", async () => {
+  const w = await installed();
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a]).code, 0);
+  writeFileSync(path.join(w.state, "accounts"), "1\n");
+  let r = polvo(w, ["restore", a, "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /has 1 account\(s\)/);
+  assert.doesNotMatch(log(w), /stop workspace test-db/);
+  r = polvo(w, ["restore", a, "--force", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /master key matches/);
+  const l = log(w);
+  assert.match(l, /stop workspace test-db/);
+  assert.match(
+    l,
+    /^docker run --rm -i --network none --entrypoint sh -v polvo-ws_data:\/var\/lib\/polvo /m,
+  );
+  assert.ok(
+    spawnSync("/bin/sh", ["-c", `ls ${w.dir}/backups/pre-restore-*.tar`]).status === 0,
+    "no safety backup",
+  );
+});
+
+test("restore: refuses an archive with unknown members", async () => {
+  const w = await installed();
+  const evil = path.join(w.base, "evil");
+  mkdirSync(evil);
+  writeFileSync(path.join(evil, "manifest"), "format=polvo-volume-backup/1\n");
+  writeFileSync(path.join(evil, "x"), "");
+  spawnSync("tar", ["-cf", path.join(w.base, "evil.tar"), "-C", evil, "manifest", "x"]);
+  const r = polvo(w, ["restore", path.join(w.base, "evil.tar"), "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /holds "x", which no polvo backup has/);
+});
+
+/** Unpacks a backup, lets `edit` change the folder, and packs the given members again. */
+function repack(w, file, name, edit, list = ["manifest", "db.dump", "data.tar.gz"]) {
+  const dir = path.join(w.base, `${name}.d`);
+  mkdirSync(dir);
+  spawnSync("tar", ["-xf", file, "-C", dir]);
+  edit(dir);
+  const out = path.join(w.base, `${name}.tar`);
+  const r = spawnSync("tar", ["-cf", out, "-C", dir, ...list], {
+    env: { ...process.env, COPYFILE_DISABLE: "1" },
+  });
+  assert.equal(r.status, 0, r.stderr?.toString());
+  return out;
+}
+const KEY = (c) => c.repeat(64);
+
+test("M1: restore takes only the two keys from secrets.env; other lines are ignored and named, then the walls are checked", async () => {
+  const w = await installed();
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a, "--include-secrets"]).code, 0);
+  const evil = repack(
+    w,
+    a,
+    "evil",
+    (d) =>
+      writeFileSync(
+        path.join(d, "secrets.env"),
+        `CREDENTIALS_MASTER_KEY=${KEY("a")}\nBETTER_AUTH_SECRET=${KEY("b")}\nPOLVO_REQUIRE_ISOLATION=0\nNODE_OPTIONS=--require /var/lib/polvo/x.js\nBASH_ENV=/var/lib/polvo/x.sh\n`,
+      ),
+    ["manifest", "db.dump", "data.tar.gz", "secrets.env"],
+  );
+  const verifies = (log(w).match(/polvo\.mjs verify/g) ?? []).length;
+  const r = polvo(w, ["restore", evil, "--force", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  const pe = envOf(path.join(w.dir, "polvo.env"));
+  assert.equal(pe.CREDENTIALS_MASTER_KEY, KEY("a"));
+  assert.equal(pe.BETTER_AUTH_SECRET, KEY("b"));
+  assert.equal(pe.POLVO_REQUIRE_ISOLATION, "1");
+  assert.equal(pe.NODE_OPTIONS, undefined);
+  assert.equal(pe.BASH_ENV, undefined);
+  assert.match(r.all, /also holds POLVO_REQUIRE_ISOLATION NODE_OPTIONS BASH_ENV: IGNORED/);
+  assert.ok(!r.all.includes(KEY("a")), "a secret was printed");
+  assert.equal(
+    (log(w).match(/polvo\.mjs verify/g) ?? []).length,
+    verifies + 1,
+    "no verify after restore",
+  );
+});
+
+test("M1: a secrets.env with a malformed or doubled key is refused before anything changes", async () => {
+  const w = await installed();
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a, "--include-secrets"]).code, 0);
+  const before = sha(path.join(w.dir, "polvo.env"));
+  for (const [name, body] of [
+    ["short", `CREDENTIALS_MASTER_KEY=abc\nBETTER_AUTH_SECRET=${KEY("b")}\n`],
+    [
+      "twice",
+      `CREDENTIALS_MASTER_KEY=${KEY("a")}\nCREDENTIALS_MASTER_KEY=${KEY("c")}\nBETTER_AUTH_SECRET=${KEY("b")}\n`,
+    ],
+    ["junk", `CREDENTIALS_MASTER_KEY=${KEY("a")}\nBETTER_AUTH_SECRET=${KEY("b")}x\n`],
+  ]) {
+    const f = repack(w, a, name, (d) => writeFileSync(path.join(d, "secrets.env"), body), [
+      "manifest",
+      "db.dump",
+      "data.tar.gz",
+      "secrets.env",
+    ]);
+    const r = polvo(w, ["restore", f, "--force", "--yes"]);
+    assert.equal(r.code, 1, `${name}: ${r.all}`);
+    assert.match(
+      r.all,
+      /does not hold exactly one (CREDENTIALS_MASTER_KEY|BETTER_AUTH_SECRET) of 64 hex/,
+    );
+  }
+  assert.equal(sha(path.join(w.dir, "polvo.env")), before);
+  assert.doesNotMatch(log(w), /stop workspace test-db/);
+});
+
+test("m6: restore refuses a member that is a link, a doubled member and a backup of a newer polvo", async () => {
+  const w = await installed();
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a]).code, 0);
+  const link = repack(w, a, "link", (d) => {
+    rmSync(path.join(d, "db.dump"));
+    symlinkSync("/etc/passwd", path.join(d, "db.dump"));
+  });
+  let r = polvo(w, ["restore", link, "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /not a plain file/);
+  const twice = repack(w, a, "twice", () => {}, ["manifest", "db.dump", "data.tar.gz", "manifest"]);
+  r = polvo(w, ["restore", twice, "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /holds manifest more than once/);
+  const newer = repack(w, a, "newer", (d) => {
+    const m = path.join(d, "manifest");
+    writeFileSync(m, readFileSync(m, "utf8").replace(/^polvo_version=.*$/m, "polvo_version=9.9.9"));
+  });
+  r = polvo(w, ["restore", newer, "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /made by polvo 9\.9\.9, newer than this install's 0\.1\.0/);
+  const older = repack(w, a, "older", (d) => {
+    const m = path.join(d, "manifest");
+    writeFileSync(m, readFileSync(m, "utf8").replace(/^polvo_version=.*$/m, "polvo_version=0.0.9"));
+  });
+  r = polvo(w, ["restore", older, "--yes"]);
+  assert.equal(r.code, 0, r.all);
+});
+
+test("m6: an account count that fails for any reason but a missing table stops the restore", async () => {
+  const w = await installed();
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a]).code, 0);
+  writeFileSync(path.join(w.state, "accounts-fail"), "psql: error: FATAL: too many connections\n");
+  let r = polvo(w, ["restore", a, "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(
+    r.all,
+    /could not count this install's accounts \(psql: error: FATAL: too many connections\)/,
+  );
+  assert.doesNotMatch(log(w), /stop workspace test-db/);
+  writeFileSync(path.join(w.state, "accounts-fail"), 'ERROR:  relation "user" does not exist\n');
+  r = polvo(w, ["restore", a, "--yes"]);
+  assert.equal(r.code, 0, r.all);
+});
+
+test("upgrade: backup first; a failed wall check rolls back to the previous version", async () => {
+  const w = await installed();
+  const bad = polvo(w, ["upgrade", "0.2.0", "--digest", `sha256:a${"@".repeat(63)}`]);
+  assert.equal(bad.code, 1, bad.all);
+  assert.match(bad.all, /--digest is sha256:<64 hex>/);
+  writeFileSync(path.join(w.state, "verify-fail"), "");
+  const r = polvo(w, ["upgrade", "0.2.0"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /rolling back to 0\.1\.0/);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, "0.1.0");
+  assert.ok(
+    spawnSync("/bin/sh", ["-c", `ls ${w.dir}/backups/pre-upgrade-0.1.0-to-0.2.0-*.tar`]).status ===
+      0,
+  );
+  rmSync(path.join(w.state, "verify-fail"));
+  const ok = polvo(w, ["upgrade", "0.2.0"]);
+  assert.equal(ok.code, 0, ok.all);
+  const env = envOf(path.join(w.dir, ".env"));
+  assert.equal(env.POLVO_VERSION, "0.2.0");
+  assert.equal(env.POLVO_PREVIOUS_VERSION, "0.1.0");
+  assert.match(log(w), /docker pull ghcr\.io\/polvera-org\/polvo:0\.2\.0/);
+});
+
+test("m1: a failed boot self-test stops the stack and exits 5 (no crash loop); any other failed start is stopped too", async () => {
+  const w = world();
+  writeFileSync(path.join(w.state, "boot-isolation-fail"), "");
+  const [p1, p2] = await ports();
+  let r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+  assert.equal(r.code, 5, r.all);
+  assert.match(r.all, /isolation self-test failed .* when polvo started/);
+  assert.match(log(w), /compose .* stop$/m);
+  assert.ok(!existsSync(path.join(w.state, "crash-loop")), "the stack was left looping");
+  // polvo start on its own does the same.
+  r = polvo(w, ["start"]);
+  assert.equal(r.code, 5, r.all);
+  assert.match(r.all, /the stack was stopped/);
+  const w2 = world();
+  writeFileSync(path.join(w2.state, "up-fail"), "");
+  r = run(w2, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /polvo did not start, so the stack was stopped/);
+  assert.match(log(w2), /compose .* stop$/m);
+});
+
+const pre = (w) =>
+  spawnSync("/bin/sh", ["-c", `ls "$1"/backups/pre-upgrade-* 2>/dev/null`, "sh", w.dir], {
+    encoding: "utf8",
+  }).stdout.trim();
+
+test("m5: a failed pull puts .env back; an interrupted upgrade puts it back too and releases the lock", async () => {
+  const w = await installed();
+  writeFileSync(path.join(w.state, "pull-fail"), "");
+  let r = polvo(w, ["upgrade", "0.2.0"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /could not pull 0\.2\.0; still on 0\.1\.0/);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, "0.1.0");
+  rmSync(path.join(w.state, "pull-fail"));
+  writeFileSync(path.join(w.state, "pull-interrupt"), "");
+  r = polvo(w, ["upgrade", "0.2.0"]);
+  assert.equal(r.code, 130, r.all);
+  assert.match(r.all, /upgrade interrupted; the files and settings of 0\.1\.0 are back/);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, "0.1.0");
+  assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")), "the lock was left behind");
+});
+
+test("m5: no backup, no upgrade: a database that does not start refuses it; --no-backup goes on without one", async () => {
+  const w = await installed();
+  rmSync(path.join(w.state, "up"));
+  writeFileSync(path.join(w.state, "up-fail"), "");
+  let r = polvo(w, ["upgrade", "0.2.0"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /no backup can be taken and nothing was changed/);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, "0.1.0");
+  assert.ok(!existsSync(path.join(w.dir, "rollback")), "the upgrade went on");
+  rmSync(path.join(w.state, "up-fail"));
+  // The database is down but starts: it is started for the backup.
+  r = polvo(w, ["upgrade", "0.2.0"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), /compose .* up -d --wait --no-build db$/m);
+  assert.ok(pre(w), "no backup before the upgrade");
+  // --no-backup: explicit, and said.
+  const w2 = await installed();
+  rmSync(path.join(w2.state, "up"));
+  r = polvo(w2, ["upgrade", "0.2.0", "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /--no-backup: no backup before the upgrade/);
+  assert.equal(pre(w2), "");
+});
+
+test("m5: polvo rollback verifies the walls; a held lock refuses a second upgrade", async () => {
+  const w = await installed();
+  assert.equal(polvo(w, ["upgrade", "0.2.0"]).code, 0);
+  const verifies = (log(w).match(/polvo\.mjs verify/g) ?? []).length;
+  let r = polvo(w, ["rollback"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, "0.1.0");
+  assert.equal((log(w).match(/polvo\.mjs verify/g) ?? []).length, verifies + 1);
+  mkdirSync(path.join(w.dir, ".polvo.lock"));
+  r = polvo(w, ["upgrade", "0.2.0"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /another polvo command holds this install's lock \(.*, no pid recorded\)/);
+});
+
+test("N8: a held lock stops uninstall, start, stop, restart and an install.sh re-run; nothing is touched", async () => {
+  const w = await installed();
+  const holder = spawn("/bin/sleep", ["30"]);
+  try {
+    const lock = path.join(w.dir, ".polvo.lock");
+    mkdirSync(lock);
+    writeFileSync(path.join(lock, "pid"), `${holder.pid}\n`);
+    const before = log(w).length;
+    for (const args of [
+      ["uninstall", "--delete-data", "--yes"],
+      ["start"],
+      ["stop"],
+      ["restart"],
+    ]) {
+      const r = polvo(w, args);
+      assert.equal(r.code, 1, `${args.join(" ")}: ${r.all}`);
+      assert.match(
+        r.all,
+        new RegExp(`another polvo command .* is running on this install, pid ${holder.pid}`),
+      );
+    }
+    let r = run(w, ["--yes", "--no-open"]);
+    assert.equal(r.code, 1, r.all);
+    assert.match(r.all, /is running on this install, pid/);
+    r = run(w, ["--uninstall", "--yes"]);
+    assert.equal(r.code, 1, r.all);
+    assert.doesNotMatch(
+      log(w).slice(before),
+      /compose .* (down|stop|up)\b|volume rm|volume create/,
+    );
+    assert.ok(existsSync(path.join(lock, "pid")), "the holder's lock was removed");
+  } finally {
+    holder.kill();
+  }
+});
+
+test("N8: a lock left by a killed command (its pid gone) is taken over with a warning, then released", async () => {
+  const w = await installed();
+  const dead = spawnSync("/bin/sh", ["-c", "exit 0"]).pid;
+  const lock = path.join(w.dir, ".polvo.lock");
+  mkdirSync(lock);
+  writeFileSync(path.join(lock, "pid"), `${dead}\n`);
+  let r = polvo(w, ["stop"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(
+    r.all,
+    new RegExp(`took over a stale lock: pid ${dead}, which held it, no longer runs`),
+  );
+  assert.ok(!existsSync(lock), "the lock was left behind");
+  mkdirSync(lock);
+  writeFileSync(path.join(lock, "pid"), `${dead}\n`);
+  r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /took over a stale lock/);
+  assert.ok(!existsSync(lock), "install.sh left its lock behind");
+});
+
+test("uninstall: containers go, volumes stay; --delete-data --yes deletes exactly the three volumes", async () => {
+  const w = await installed();
+  let r = run(w, ["--uninstall"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), /compose .* down --remove-orphans/);
+  assert.doesNotMatch(log(w), /volume rm/);
+  r = run(w, ["--uninstall", "--delete-data"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /needs --delete-data --yes, or a terminal/);
+  r = run(w, ["--uninstall", "--delete-data", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /the database: every account/);
+  for (const v of ["polvo-ws_data", "polvo-ws_pgdata", "polvo-ws_harness"])
+    assert.match(log(w), new RegExp(`^docker volume rm ${v}$`, "m"));
+});

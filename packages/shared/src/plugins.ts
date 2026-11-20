@@ -161,8 +161,15 @@ export const pluginStateSchema = z.object({
 });
 export type PluginState = z.infer<typeof pluginStateSchema>;
 
-/** What `GET /plugins` sends as `state`: the stored state plus which secrets are saved (never values). */
-export type PluginStateDto = PluginState & { secretsSet: string[] };
+/**
+ * What `GET /plugins` sends as `state`: the stored state plus which secrets are saved (never
+ * values), and the toggles the plugin keeps off for now (`locked`, by key: why). A locked toggle is
+ * sent as off whatever is stored, so the page never shows on what does not work.
+ */
+export type PluginStateDto = PluginState & {
+  secretsSet: string[];
+  locked?: Record<string, string>;
+};
 
 /**
  * One line of health: installed, version, signed in. `PluginHealth` in the kernel has `status`,
@@ -222,7 +229,10 @@ export type PluginStatusOutput = z.infer<typeof pluginStatusSchema>;
 
 /** `GET /plugins`: manifest joined with this space's state and last health result. */
 export const pluginDtoSchema = pluginManifestSchema.extend({
-  state: pluginStateSchema.extend({ secretsSet: z.array(z.string()) }),
+  state: pluginStateSchema.extend({
+    secretsSet: z.array(z.string()),
+    locked: z.record(z.string(), z.string()).optional(),
+  }),
   status: pluginStatusSchema,
 });
 export type PluginDto = PluginManifest & { state: PluginStateDto; status: PluginStatus };
@@ -265,3 +275,80 @@ export type PluginActionResult = z.infer<typeof pluginActionResultSchema>;
 /** `GET /harnesses`: what a session can run on in this space (enabled harness plugins). */
 export type HarnessDto = HarnessContribution & { pluginId: string };
 export const harnessDtoSchema = harnessContribution.extend({ pluginId: z.string() });
+
+/**
+ * `GET|POST /plugins/:id/install`: the harness CLI this server installs for a harness plugin (the
+ * workspace container: pinned, under /opt/polvo-harness). `managed: false` on any other host,
+ * where the owner installs the CLI and nothing here applies.
+ */
+export const harnessInstallSchema = z.object({
+  pluginId: z.string(),
+  /** "Claude Code", "Cursor CLI". */
+  name: z.string(),
+  managed: z.boolean(),
+  /** The version this release of polvo installs. */
+  pinned: z.string(),
+  /** The version installed and in use; null when none is (or not managed). */
+  installed: z.string().nullable(),
+  state: z.enum(["idle", "installing", "failed"]),
+  phase: z.enum(["download", "verify", "unpack", "switch"]).nullable(),
+  receivedBytes: z.number().int().nonnegative(),
+  totalBytes: z.number().int().nonnegative().nullable(),
+  /** The last install's failure, written for the owner. */
+  error: z.string().nullable(),
+});
+export type HarnessInstallDto = z.infer<typeof harnessInstallSchema>;
+
+/**
+ * `GET|POST /plugins/:id/sign-in`: signing a harness CLI in from the app (Claude Code's
+ * `setup-token`, run on the server). `available: false` with a `reason` where the server cannot
+ * (outside the workspace container) or while someone else is signing in; the page then offers
+ * pasting a token. `session` is the caller's own sign-in, running or just ended.
+ */
+export const harnessSignInStateSchema = z.enum([
+  "starting",
+  "waiting",
+  "checking",
+  "signed_in",
+  "failed",
+  "cancelled",
+  "expired",
+]);
+export type HarnessSignInState = z.infer<typeof harnessSignInStateSchema>;
+export const harnessSignInSchema = z.object({
+  pluginId: z.string(),
+  name: z.string(),
+  available: z.boolean(),
+  reason: z.string().nullable(),
+  /** The CLI is installed where the sign-in runs it; false: install it first. */
+  installed: z.boolean(),
+  /** The plugin's secret field the token is saved in: the one a pasted token goes to. */
+  slot: z.string(),
+  session: z
+    .object({
+      id: z.string().uuid(),
+      state: harnessSignInStateSchema,
+      /** The sign-in link while the server waits for the code; always https on Claude's pages. */
+      url: z.string().url().nullable(),
+      expiresAt: z.string(),
+      /** What went wrong, written for the owner. */
+      error: z.string().nullable(),
+    })
+    .nullable(),
+});
+export type HarnessSignInDto = z.infer<typeof harnessSignInSchema>;
+
+/** `POST /plugins/:id/sign-in/code`: the code the sign-in page showed, pasted. Never echoed. */
+export const harnessSignInCodeInput = z.object({
+  sessionId: z.string().uuid(),
+  code: z
+    .string()
+    .min(1)
+    .max(1024)
+    .regex(/^[\x20-\x7e\t\r\n]+$/, "Paste the code as it was shown."),
+});
+export type HarnessSignInCodeInput = z.infer<typeof harnessSignInCodeInput>;
+
+/** `POST /plugins/:id/sign-in/cancel`. */
+export const harnessSignInCancelInput = z.object({ sessionId: z.string().uuid() });
+export type HarnessSignInCancelInput = z.infer<typeof harnessSignInCancelInput>;

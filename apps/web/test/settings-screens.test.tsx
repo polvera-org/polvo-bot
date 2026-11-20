@@ -82,7 +82,7 @@ describe("settings: plain helpers", () => {
 
   it("says in plain words where it runs and what that means", () => {
     expect(safetyText({ version: "1", isolation: "none", host: "This Mac", demo: false })).toMatch(
-      /run on this Mac as you/,
+      /run on this machine as you.*POLVO_ISOLATION=none/,
     );
     expect(safetyText({ version: "1", isolation: "none", host: "x", demo: true })).toMatch(/demo/i);
   });

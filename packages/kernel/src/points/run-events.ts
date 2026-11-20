@@ -122,7 +122,10 @@ export const runEventBodySchema = z.discriminatedUnion("type", [
     reason: segmentReasonSchema,
     /** The session of the segment this one follows. */
     previousSessionId: z.string().nullable(),
-    /** `compact` only: the summary carried into this segment. */
+    /**
+     * The note carried into this segment: a compaction's summary (`compact`), or the hand-over
+     * note of a harness or model switch (`new`). Never for `clear`.
+     */
     summary: z.string().optional(),
   }),
   /** The pick for a segment, in its first run (CHAT-3, CHAT-4). A quiet line in the thread. */
@@ -237,6 +240,8 @@ export const runEventBodySchema = z.discriminatedUnion("type", [
     turns: count,
     costMicrousd: count,
     estimated: z.boolean(),
+    /** A subscription run: what its own tokens would cost on the API. Not in `costMicrousd`. */
+    apiEquivalentMicrousd: count.optional(),
     inputTokens: count.optional(),
     outputTokens: count.optional(),
     /** Tokens the conversation holds now, when the harness reports context usage. */

@@ -97,6 +97,30 @@ describe.skipIf(!reachable)("the review queue", () => {
     expect((await t.orch.review.list(t.space)).some((v) => v.id === item.id)).toBe(false);
   });
 
+  it("lists a finished stacked child with changes as ready, until it is merged", async () => {
+    const quiet = await family(t);
+    expect((await t.orch.review.ready(t.space)).some((v) => v.id === quiet.child.id)).toBe(false);
+
+    const f = await family(t);
+    put(f.childDir, "small.txt", lines(3));
+    const ready = await t.orch.review.ready(t.space);
+    const view = ready.find((v) => v.id === f.child.id)!;
+    expect(view).toMatchObject({
+      leadThreadId: f.leadThreadId,
+      kind: "stacked",
+      state: "reported",
+      closed: false,
+      reviewItemId: null,
+    });
+    expect(view.files).toBeGreaterThan(0);
+    // No review item: the ready child is not in the item list.
+    expect((await t.orch.review.list(t.space)).some((v) => v.child.id === f.child.id)).toBe(false);
+
+    const r = await t.orch.merge(t.space, f.child.id, { by: by(t) });
+    expect(r.outcome).toBe("merged");
+    expect((await t.orch.review.ready(t.space)).some((v) => v.id === f.child.id)).toBe(false);
+  });
+
   it("a second decision on one item is not_open; the wrong decision for the kind is wrong_kind", async () => {
     const { item } = await inReview(t);
     await expect(

@@ -44,6 +44,7 @@ import { AppDemo, PhoneDemo } from "./demos";
 import { LoopDiagram, OrgDiagram } from "./diagrams";
 import { useSeen } from "./hooks";
 import { Icon } from "./icons";
+import { Market } from "./market";
 import {
   ApprovalMock,
   BudgetMock,
@@ -346,7 +347,7 @@ function Phone() {
 function Connections() {
   return (
     <section id="connections" className="block" aria-labelledby="connections-heading">
-      <div className="wrap split">
+      <div className="wrap">
         <Head
           id="connections-heading"
           eyebrow={CONNECTIONS.eyebrow}
@@ -354,24 +355,7 @@ function Connections() {
           lede={CONNECTIONS.lede}
         />
         <Reveal>
-          <ul className="conns">
-            {CONNECTIONS.items.map((item) => (
-              <li
-                key={item.name}
-                className={item.soon ? "conn is-soon" : "conn"}
-                data-connection={item.icon}
-              >
-                <span className="conn__icon">
-                  <Icon name={item.icon} size={28} weight="regular" />
-                </span>
-                <h3>
-                  {item.name}
-                  {item.soon ? <span className="soon">{CONNECTIONS.soon}</span> : null}
-                </h3>
-                <p>{item.text}</p>
-              </li>
-            ))}
-          </ul>
+          <Market />
         </Reveal>
       </div>
     </section>

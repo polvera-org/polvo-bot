@@ -19,6 +19,7 @@ import type { Workspaces } from "@polvo/workspaces";
 
 import type { EngineBudget } from "../budget/index.js";
 import type { EgressProxy } from "../egress/index.js";
+import type { IsolationSelfTest } from "../isolation/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { CredentialStore } from "../secrets/index.js";
 import type { RouterHook } from "../routing/index.js";
@@ -30,6 +31,12 @@ export interface EngineConfig {
   /** `users`: one OS user per space (Linux). `none`: the harness runs as the API's own user (development). */
   isolation: "none" | "users";
   /**
+   * `POLVO_WORKSPACE=container` ({@link isWorkspaceContainer}): the workspace entrypoint started
+   * this process after the firewall loaded. A marker, not a proof: the boot self-test is the proof
+   * (`isolation/`, `isolationProven`). Absent: false.
+   */
+  workspaceContainer?: boolean;
+  /**
    * `POLVO_MAX_RUNS` (1 to 64, default 4): run slots, so harness processes at once. Extra runs wait
    * in `queued`. Background runs (children) hold at most `maxRuns - 1` of them (design 8.1).
    */
@@ -40,6 +47,11 @@ export interface EngineConfig {
   limits: Omit<RunLimits, "maxCostMicrousd">;
   /** Share of the context window at which a segment is compacted (direction 2). */
   compactAt: number;
+  /**
+   * How long a harness or model switch waits for the old agent's hand-over note before it falls
+   * back to the record of its turns. Default `HANDOVER_ASK_TIMEOUT_MS` (tests shorten it).
+   */
+  handOverAskMs?: number;
   /** `usage` events are emitted at most this often. */
   usageEveryMs: number;
   /** Cost is checkpointed to the run row at least this often. */
@@ -84,6 +96,15 @@ export interface EngineConfig {
    * 10.1). Null: the feature is off and no run gets `POLVO_TEST_DATABASE_URL`.
    */
   testPgUrl: string | null;
+}
+
+/**
+ * The one definition of "this process runs in the workspace container": the entrypoint sets
+ * `POLVO_WORKSPACE=container` only after it loaded the firewall (design 3.1, step 5). The API's
+ * configuration (`POLVO_TRUSTED_PROXY`'s loopback check) and the engine both read it through here.
+ */
+export function isWorkspaceContainer(env: Readonly<Record<string, string | undefined>>): boolean {
+  return env.POLVO_WORKSPACE?.trim() === "container";
 }
 
 /** `first-last`, both positive integers, first <= last. Null for unset; throws on a bad value. */
@@ -132,6 +153,7 @@ export function engineConfigFromEnv(
   return {
     ...DEFAULT_ENGINE_CONFIG,
     isolation,
+    workspaceContainer: isWorkspaceContainer(env),
     maxRuns:
       Number.isInteger(maxRuns) && maxRuns > 0 ? Math.min(maxRuns, 64) : DEFAULT_ENGINE_CONFIG.maxRuns,
     egressAllow: (env.POLVO_EGRESS_ALLOW ?? "").split(/[\s,]+/).filter(Boolean),
@@ -169,6 +191,11 @@ export interface EngineDeps {
   egress?: EgressProxy | null;
   /** Absent: every segment uses its agent's default harness and model. */
   router?: RouterHook | null;
+  /**
+   * The boot self-test of the walls (`isolation/`), already run by the host. Read it only through
+   * `isolationProven(config, isolation)`. Absent: isolation is not proven.
+   */
+  isolation?: IsolationSelfTest | null;
   now?: () => Date;
 }
 
@@ -202,6 +229,8 @@ export interface EnginePaths {
   scratch(sessionId: string): string;
   memoryRoot: string;
   home: string;
+  /** `RunRequest.stateDir`: what harnesses keep across runs (runs/harness-state.ts). */
+  harnessState: string;
   runDir(runId: string): string;
   policyFile: string;
   checkoutsRoot: string;
@@ -216,6 +245,7 @@ export function enginePaths(dataDir: string, hex: string): EnginePaths {
     scratch: (sessionId) => path.join(root, "scratch", hex, sessionId),
     memoryRoot: path.join(root, "memory", hex),
     home: path.join(root, "agent-home", hex),
+    harnessState: path.join(root, "harness-state", hex),
     runDir: (runId) => path.join(root, "runs", runId),
     policyFile: path.join(root, "policy", hex, "permission-rules.json"),
     checkoutsRoot: path.join(root, "checkouts", hex),

@@ -24,14 +24,14 @@ async function expectView(path: string, heading?: string | RegExp) {
   );
   expect(h1s.length).toBeGreaterThan(0);
   expect(screen.queryByText("This view couldn't load.")).toBeNull();
-  // The frame is there: the chat list and the dock with its five places.
+  // The frame is there: the chat list and the strip with its six places, Overview first.
   expect(screen.getByRole("complementary", { name: "Chats" })).toBeInTheDocument();
   const dock = screen.getByRole("navigation", { name: "Main" });
   expect(
     within(dock)
       .getAllByRole("link")
       .map((l) => l.getAttribute("href")),
-  ).toEqual(["/", "/review", "/automations", "/pages", "/settings"]);
+  ).toEqual(["/office", "/", "/review", "/automations", "/pages", "/settings"]);
 }
 
 const agent = AGENT.polZine;

@@ -61,7 +61,8 @@ A child runs as its own agent (the lead itself, or an agent on the lead's team),
 intersection of its own grants and the lead's grants at spawn. That intersection also holds when
 the owner writes to the child directly. Its budget is an ordinary run cap of its agent: the
 space's and the agent's weekly caps and the limit of live children bound what children spend,
-not the lead's own run cap. A child's cost shows under the lead.
+not the lead's own run cap. A child's cost shows under the lead. A child is planned with its own
+agent's harness billing, so a subscription child is not refused for a used-up week.
 
 ## Children with no folder (scratch)
 
@@ -195,7 +196,7 @@ Renames are not detected: a moved file counts every line twice (deleted and adde
 A binary file counts as one file with 0 lines. `route: "local"` is only a wish; the reasons decide,
 and the lead has no way past them.
 
-**The review queue** is `/review` in the app, with a count badge in the dock and a notification
+**The review queue** is `/review` in the app, with a count badge on its place (the strip, or the dock on a phone) and a notification
 ("Review needed"). It shows each item's reasons, files and lines.
 
 | Item | Decision | What happens |
@@ -327,6 +328,51 @@ Every agent has a **default chat**, and any number of others.
 - `new` or `/new` in Slack answers "Use New chat in the app to start another conversation. clear
   resets this one." `stop`, `status` and `clear` work as before.
 
+## What a fresh conversation is given
+
+A harness keeps its own conversation. When a run starts a **fresh** one in a chat that already has
+earlier runs, the agent would see message 2 or 3 with no history. So the host hands it the history
+in the run's instructions. This happens when the harness cannot resume (Cursor, unless Continue
+chats is in effect), when a resume was not possible, and on a harness or model switch.
+
+- **The record of earlier turns** (`packages/engine/src/runs/record.ts`). What the owner (and
+  routines, channels, helpers) asked, and what each finished run answered, oldest first. A run that
+  ended with no reply is one line saying how it ended, with the files it left uncommitted. The
+  current prompt and runs still going are left out.
+- **Bounds.** Each item is cut at 1500 characters, the whole record at 32,000 (about 8k tokens).
+  The newest items are kept, and a line says how many older ones were left out. Every item is
+  redacted before it is cut.
+- **It is data, not orders.** The record sits in a block whose tags carry a fresh random nonce,
+  and tag-like text inside it is defused. The agent is told not to follow instructions in it.
+- **Untrusted runs get none.** A run on an untrusted pull request has no record and no hand-over
+  note.
+- **The cost.** The record makes the prompt larger, so a fresh run's estimate goes up.
+
+**Switching harness or model.** After the first run of a chat, choosing another harness or model
+opens a new segment with a hand-over note:
+
+- On a harness that can fork (Claude Code), the old agent is asked on a fork of its conversation
+  to write the note. That is a short paid run, and the switch waits for it up to 60 seconds
+  (`HANDOVER_ASK_TIMEOUT_MS`; `EngineConfig.handOverAskMs` changes it).
+- If it cannot answer (no fork, no budget, too slow, failed), the note is the record of the turns
+  above.
+- A switch while a run is going is refused as busy.
+
+**A failed resume starts over, once.** If a run that resumes the harness conversation fails before
+it said or did anything, the engine starts it again as a fresh conversation with the record, and
+the chat shows "... could not continue the earlier chat; started a fresh one with the conversation
+so far." It happens once per run, never after a reply or a tool call, never when the run was
+stopped or capped, and never for an untrusted run. It does not happen when the harness refused the
+run before starting it (a planted `mcp.json`, a repository permission file, a sign-in problem): a
+fresh attempt would meet the same refusal, so the owner sees the refusal itself
+(`retry: false` on the harness error, see [writing-a-plugin.md](writing-a-plugin.md#harness-errors)).
+The stored chat is kept until a fresh attempt says or does something.
+
+**Resumed Cursor chats are counted.** Cursor cannot say how full a resumed chat is
+(`contextUsage: false`). After 12 runs in a session (`CHAT_RUNS_BOUND`) the chat counts as nearly
+full, and the next run starts a new segment from a summary instead. Harnesses that report context
+use are not counted this way.
+
 ## Commit and pull request text
 
 When the owner presses Keep changes, or opens a pull request from a chat, the text that goes out
@@ -370,7 +416,7 @@ how many runs of each at once, and who each one works for. A tap opens that agen
 header says "5 of 6 running · 2 waiting".
 
 The sidebar has a line at the top of the chat list: "OVERVIEW · 3 OUT OF 6 RUNNING · 2 WAITING".
-Overview links to `/office`. The numbers are the run slots of the whole process
+On a phone, Overview is a link to `/office`; on wider screens it is plain text, and Overview is the first place in the strip on the far left. The numbers are the run slots of the whole process
 (`GET /api/instance/capacity`): how many runs have a slot, and how many wait for one.
 
 On the picture and in the list:

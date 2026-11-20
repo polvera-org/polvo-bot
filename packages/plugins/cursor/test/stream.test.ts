@@ -136,10 +136,19 @@ describe("edge cases", () => {
     ]);
   });
 
-  it("a different chat id on resume is a non-fatal error", () => {
+  it("a different chat id on resume is fatal, and nothing after it is mapped", () => {
     const state = createStreamState({ conversationId: "expected-id", workdir: "/w" });
-    const out = mapCursorMessage(lines("reply")[0], state);
-    expect(out).toEqual([expect.objectContaining({ kind: "error", fatal: false }) as unknown]);
+    const [first, ...rest] = lines("reply");
+    expect(mapCursorMessage(first, state)).toEqual([
+      {
+        kind: "error",
+        message: `cursor-agent reported chat ${sessionOf("reply")}, expected expected-id`,
+        fatal: true,
+      },
+    ]);
+    expect(state.chatMismatch).toBe(true);
+    expect(rest.flatMap((l) => mapCursorMessage(l, state))).toEqual([]);
+    expect(flushStream(state)).toEqual([]);
   });
 
   it("nothing after the result is mapped", () => {

@@ -7,7 +7,7 @@ import { countLiveChildren, getAgent, getSpaceSettings, getThread, listDelegates
 import type { ChildState } from "@polvo/db";
 import { z } from "zod";
 
-import { describeRefusal } from "../budget/index.js";
+import { billingQuery, describeRefusal } from "../budget/index.js";
 import { inSpace } from "../core/context.js";
 import { isEngineError } from "../core/errors.js";
 import { clip, firstLine } from "../core/util.js";
@@ -188,7 +188,10 @@ export function spawnTools(ctx: Ctx): HostTool[] {
         });
         if (agent?.pausedAt) return refuse("agent_paused", sentences.paused(agent.name));
         if (agent) {
-          const plan = await ctx.deps.budget.planRun(space, { agentId: agent.id });
+          const plan = await ctx.deps.budget.planRun(space, {
+            agentId: agent.id,
+            ...billingQuery(ctx.deps.registry(space.id).harness(agent.harness ?? "")),
+          });
           if (!plan.ok)
             return refuse(
               "budget",

@@ -17,16 +17,27 @@ export function SchemaForm({
   plugin,
   form,
   onSubmit,
+  tucked,
 }: {
   plugin: Plugin;
   form: SchemaFormState;
   onSubmit: () => void;
+  /**
+   * Fields another way fills (a sign-in fills the token): kept, but behind a toggle with this
+   * summary, so the page leads with the easier way.
+   */
+  tucked?: { keys: string[]; summary: string };
 }) {
-  const main = form.fields.filter((f) => !f.advanced);
-  const advanced = form.fields.filter((f) => f.advanced);
+  const isTucked = (f: SettingsField) => tucked?.keys.includes(f.key) ?? false;
+  const main = form.fields.filter((f) => !f.advanced && !isTucked(f));
+  const advanced = form.fields.filter((f) => f.advanced && !isTucked(f));
+  const aside = form.fields.filter(isTucked);
   // Open "Advanced" the first time a problem is inside it, and leave it open after that.
   const [opened, setOpened] = useState(false);
   if (!opened && advanced.some((f) => form.issues[f.key])) setOpened(true);
+  // The same for the tucked fields.
+  const [asideOpened, setAsideOpened] = useState(false);
+  if (!asideOpened && aside.some((f) => form.issues[f.key])) setAsideOpened(true);
   return (
     <FormStack
       className="schema-form"
@@ -38,6 +49,19 @@ export function SchemaForm({
       {main.map((f) => (
         <Field key={f.key} field={f} plugin={plugin} form={form} />
       ))}
+      {aside.length > 0 && tucked ? (
+        <Disclosure
+          key={asideOpened ? "aside-open" : "aside-closed"}
+          summary={tucked.summary}
+          defaultOpen={asideOpened}
+        >
+          <div className="schema-form__advanced">
+            {aside.map((f) => (
+              <Field key={f.key} field={f} plugin={plugin} form={form} />
+            ))}
+          </div>
+        </Disclosure>
+      ) : null}
       {advanced.length > 0 ? (
         <Disclosure key={opened ? "open" : "closed"} summary="Advanced" defaultOpen={opened}>
           <div className="schema-form__advanced">
@@ -76,19 +100,39 @@ function Field({
     optional: !field.required && field.kind !== "toggle",
   };
 
-  if (field.kind === "toggle")
+  if (field.kind === "toggle") {
+    // The plugin keeps it off for now (Cursor's Continue chats before a passed check): off and
+    // disabled, with why, so the switch never says on while it does not work.
+    const locked = plugin.state.locked?.[field.key];
     return (
-      <FormField {...common} layout="row">
+      <FormField
+        {...common}
+        description={
+          locked ? (
+            <>
+              {field.help ? <Rich text={field.help} /> : null}{" "}
+              <span className="schema-form__locked">
+                Off for now. <Rich text={locked} />
+              </span>
+            </>
+          ) : (
+            common.description
+          )
+        }
+        layout="row"
+      >
         {(ids) => (
           <Switch
             aria-label={field.label}
             aria-describedby={ids.describedBy}
-            checked={form.values[field.key] === true}
+            checked={!locked && form.values[field.key] === true}
+            disabled={Boolean(locked)}
             onCheckedChange={(v) => form.setValue(field.key, v)}
           />
         )}
       </FormField>
     );
+  }
 
   if (field.kind === "select")
     return (
@@ -185,13 +229,15 @@ function ChoiceField({
         ? (workspaces.data ?? []).map((w) => ({ value: w.id, label: w.name }))
         : [];
   const options = Array.isArray(field.options) ? field.options : loaded;
-  const withNone = field.required ? options : [{ value: NONE, label: "Not set" }, ...options];
+  // A field with a default is never unset: no value means the default.
+  const unsettable = !field.required && field.default === undefined;
+  const withNone = unsettable ? [{ value: NONE, label: "Not set" }, ...options] : options;
   const current = String(form.values[field.key] ?? "");
   return (
     <Select
       aria-label={field.label}
       options={withNone}
-      value={current === "" ? (field.required ? "" : NONE) : current}
+      value={current === "" ? (unsettable ? NONE : "") : current}
       placeholder="Choose one"
       onChange={(v) => form.setValue(field.key, v === NONE ? "" : v)}
     />

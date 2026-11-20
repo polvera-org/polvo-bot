@@ -96,7 +96,7 @@ export type Auth = ReturnType<typeof createAuth>;
 
 /**
  * The header BetterAuth reads the client address from (S-07). Only the API sets it, from
- * Fastify's `req.ip` (which trusts `X-Forwarded-For` from a loopback proxy only); a value the
+ * Fastify's `req.ip` (which trusts `X-Forwarded-For` from `POLVO_TRUSTED_PROXY` only); a value the
  * client sent is always dropped by {@link toHeaders}.
  */
 export const CLIENT_IP_HEADER = "x-polvo-client-ip";

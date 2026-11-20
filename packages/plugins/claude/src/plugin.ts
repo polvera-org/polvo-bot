@@ -11,8 +11,6 @@
 //   POLVO_BUILD_PATH       directories of node, npm/pnpm and git (PATH syntax), put first on each
 //                          run's PATH and readable inside the sandbox
 //   POLVO_SANDBOX_DOMAINS  comma-separated hosts shell commands may reach when a run has network
-//   COREPACK_HOME          the owner's corepack folder, read-only in the sandbox (default
-//                          ~/.cache/node/corepack)
 //   PATH                   where to find `claude` when the setting is a bare name; never given to runs
 //   POLVO_CLAUDE_BIN       default binary path, overridden by the plugin setting
 import { mkdtemp, rm } from "node:fs/promises";
@@ -20,15 +18,23 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
 import { definePlugin, type Plugin, type PluginFacts, type SpaceContext } from "@polvo/kernel";
-import { buildHarnessEnv } from "@polvo/kernel/harness";
+import { billingFromSettings, billingSettingsFields, buildHarnessEnv } from "@polvo/kernel/harness";
 
-import { authEnv, NOT_SIGNED_IN, type AuthLender, type ClaudeAuth } from "./auth.js";
-import { CLAUDE_MODEL_HOSTS, createClaudeHarness, deepCheck, resolveBin } from "./harness.js";
+import { authEnv, isApiKeyAuth, NOT_SIGNED_IN, type AuthLender, type ClaudeAuth } from "./auth.js";
+import {
+  CLAUDE_MODEL_HOSTS,
+  createClaudeHarness,
+  deepCheck,
+  resolveBin,
+  type ClaudeCredential,
+} from "./harness.js";
 import { CLAUDE_MODELS } from "./models.js";
 import type { DevSandbox } from "./settings.js";
 
 export const CLAUDE_PLUGIN_ID = "claude";
-const TOKEN_SLOT = "token";
+/** The secret field a pasted token, or one from signing in on the page, is stored in. */
+export const CLAUDE_TOKEN_SLOT = "token";
+const TOKEN_SLOT = CLAUDE_TOKEN_SLOT;
 
 /** What the plugins page says about Claude Code, also while it is off. */
 export const CLAUDE_FACTS: PluginFacts = {
@@ -40,7 +46,7 @@ export const CLAUDE_FACTS: PluginFacts = {
   ],
   needs: [
     "Claude Code installed on this machine.",
-    "A Claude sign-in: signed in on this machine, or a token pasted below.",
+    "A Claude sign-in: signed in on this machine, signed in from this page, or a token pasted below.",
   ],
   contributes: () => ({
     harnesses: [
@@ -86,7 +92,6 @@ export function hostSettings(env: Readonly<Record<string, string | undefined>>):
           home: env.HOME,
           buildPath,
           ...(domains.length ? { allowedDomains: domains } : {}),
-          ...(env.COREPACK_HOME ? { corepackHome: env.COREPACK_HOME } : {}),
         }
       : null;
   return {
@@ -127,6 +132,28 @@ function authLender(ctx: SpaceContext, host: HostSettings): AuthLender {
 export function createClaudePlugin(): Plugin {
   let host: HostSettings = hostSettings({});
 
+  // One record per space of whether the stored sign-in is an API key (which forces metered
+  // billing). Read when the plugin is enabled and at each health check. Saving a key on the
+  // plugin's page runs a health check right after the save while the plugin is on
+  // (apps/api/src/routes/plugins.ts, `checkNow`). A run that starts in between, with the key
+  // already swapped, is caught by the harness: its proxy grant and its start refuse an uncapped
+  // run on an API key (`withUpstreamAuth`, `uncappedOnApiKey`).
+  const credentials = new Map<string, ClaudeCredential>();
+  const credentialOf = (ctx: SpaceContext): ClaudeCredential => {
+    let c = credentials.get(ctx.space.id);
+    if (!c) credentials.set(ctx.space.id, (c = { apiKey: null }));
+    return c;
+  };
+  /** Only a yes or no comes out of the loan; unknown (null) when the sign-in cannot be read. */
+  const readCredential = async (ctx: SpaceContext): Promise<void> => {
+    const c = credentialOf(ctx);
+    try {
+      c.apiKey = await authLender(ctx, host)((auth) => Promise.resolve(isApiKeyAuth(auth)));
+    } catch {
+      c.apiKey = null;
+    }
+  };
+
   const harnessFor = (ctx: SpaceContext) =>
     createClaudeHarness({
       bin:
@@ -140,13 +167,15 @@ export function createClaudePlugin(): Plugin {
       extraAllowedTools: splitRules(ctx.config.extraAllowedTools),
       buildPath: host.buildPath,
       sandbox: host.sandbox,
+      billing: billingFromSettings(ctx.config),
+      credential: credentialOf(ctx),
     });
 
   /** A probe env like a run's: built from nothing, HOME a throwaway directory unless logging in. */
   async function withProbeEnv<T>(fn: (env: Record<string, string>) => Promise<T>): Promise<T> {
     const home = await mkdtemp(join(tmpdir(), "polvo-claude-probe-"));
     try {
-      return await fn(buildHarnessEnv({ home }));
+      return await fn(buildHarnessEnv({ home, tmpdir: home }));
     } finally {
       await rm(home, { recursive: true, force: true });
     }
@@ -178,7 +207,7 @@ export function createClaudePlugin(): Plugin {
             key: TOKEN_SLOT,
             kind: "secret",
             label: "Claude Code token",
-            help: "Run `claude setup-token` and paste the result. An Anthropic API key also works. In development the account you are signed in with is used when this is empty.",
+            help: "A token from `claude setup-token`, run on any computer with Claude Code, or an Anthropic API key. Signing in with your Claude account on this page fills it for you where the page offers that. In development the account you are signed in with is used when this is empty.",
             credentialType: "token",
           },
           {
@@ -194,6 +223,9 @@ export function createClaudePlugin(): Plugin {
             help: "Instead of refusing a command that is not allowed, Claude Code asks polvo's `permission` tool. Always on in development.",
             default: false,
           },
+          ...billingSettingsFields(
+            "Pay per use: the cost Claude Code reports counts against your budgets and a run stops at its budget. Subscription: your Claude plan pays (a `claude setup-token` token, or your own sign-in in development), so runs count $0 here and stop at the turn and time limits below. Paid tools still count. An Anthropic API key is always pay per use.",
+          ),
         ],
         actions: [{ id: "testPrompt", label: "Send a test prompt" }],
       },
@@ -202,10 +234,12 @@ export function createClaudePlugin(): Plugin {
     load(h) {
       host = hostSettings(h.env);
     },
-    enable(ctx) {
+    async enable(ctx) {
+      await readCredential(ctx);
       ctx.register.harness(harnessFor(ctx));
     },
     async health(ctx) {
+      await readCredential(ctx);
       const harness = harnessFor(ctx);
       const health = await withProbeEnv((env) => harness.probe({ env }));
       return {

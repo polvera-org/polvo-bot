@@ -7,10 +7,15 @@
 // Both folders are made fresh by the host in a parent only it can write, so the chowns touch
 // nothing anyone else made. Without the group on <runId>/ the pool user (not in group polvo)
 // cannot reach its own HOME, and the CLI fails at once writing ~/.claude.json.
-import { chmod, chown, mkdir, rm } from "node:fs/promises";
+import { chmod, chown, mkdir, rmdir } from "node:fs/promises";
 import path from "node:path";
 
 export interface HomeOps {
+  /**
+   * Removes a `<runId>/` an earlier attempt left. Never a recursive delete by the host: the HOME
+   * in it is the run user's to write (review N1). The runner empties it as the run user; this
+   * default only removes it when empty.
+   */
   rm(p: string): Promise<void>;
   /** One level, never recursive. */
   mkdir(p: string, mode: number): Promise<void>;
@@ -20,7 +25,10 @@ export interface HomeOps {
 }
 
 export const defaultHomeOps = (): HomeOps => ({
-  rm: (p) => rm(p, { recursive: true, force: true }),
+  rm: (p) =>
+    rmdir(p).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== "ENOENT") throw e;
+    }),
   mkdir: async (p, mode) => {
     await mkdir(p, { mode });
   },

@@ -16,10 +16,11 @@ import {
   execCapture,
   failedHandle,
   parseJsonLine,
+  probeChildCaps,
   spawnHarness,
   type SpawnFn,
 } from "../src/harness/index.js";
-import { summaryRequest, type RunRequest } from "../src/index.js";
+import { harnessEventSchema, summaryRequest, type RunRequest } from "../src/index.js";
 import {
   FAKE_CLI_PATH,
   collectRun,
@@ -94,6 +95,18 @@ describe("buildHarnessEnv", () => {
     for (const p of ["file", "http", "https", "ssh", "git", "ext"])
       expect(git[`protocol.${p}.allow`]).toBe("never");
     expect(git["core.hooksPath"]).toBe("/dev/null");
+  });
+
+  it("turns node's compile cache off and sets TMPDIR only when given one (review M2)", () => {
+    const shared = buildHarnessEnv({ home: "/h" });
+    expect(shared.NODE_DISABLE_COMPILE_CACHE).toBe("1");
+    expect(shared.TMPDIR).toBeUndefined();
+    const own = buildHarnessEnv({ home: "/h", tmpdir: "/data/runs/r1/tmp" });
+    expect(own.TMPDIR).toBe("/data/runs/r1/tmp");
+    expect(own.NODE_DISABLE_COMPILE_CACHE).toBe("1");
+    expect(() =>
+      buildHarnessEnv({ home: "/h", extra: { NODE_DISABLE_COMPILE_CACHE: "" } }),
+    ).toThrow(/cannot be overridden/);
   });
 
   it("sets the egress proxy in both cases and keeps loopback direct", () => {
@@ -247,21 +260,28 @@ describe("spawnHarness", () => {
   });
 
   it("drops privileges through setpriv with every capability set cleared, never node's uid/gid", () => {
+    // The one setpriv line for every run-user child, harness or workspace helper. This is the only
+    // place its exact flags are asserted; @polvo/workspaces' tests check they delegate here.
     expect(dropPrivileges("claude", ["-p"], null)).toEqual({ bin: "claude", args: ["-p"] });
-    expect(dropPrivileges("claude", ["-p"], { uid: 2001, gid: 2001 })).toEqual({
+    expect(dropPrivileges("claude", ["-p"], { uid: 2001, gid: 2002 })).toEqual({
       bin: SETPRIV_BIN,
       args: [
         "--reuid=2001",
-        "--regid=2001",
-        "--init-groups",
+        "--regid=2002",
+        "--clear-groups",
         "--inh-caps=-all",
         "--ambient-caps=-all",
         "--bounding-set=-all",
+        "--no-new-privs",
         "--",
         "claude",
         "-p",
       ],
     });
+    expect(SETPRIV_BIN).toBe("/usr/bin/setpriv");
+    expect(dropPrivileges("git", [], { uid: 1, gid: 1 }, "/opt/fake-setpriv").bin).toBe(
+      "/opt/fake-setpriv",
+    );
 
     const spawned: { bin: string; args: string[]; opts: Record<string, unknown> }[] = [];
     const spawnFn: SpawnFn = (bin, args, opts) => {
@@ -290,6 +310,26 @@ describe("spawnHarness", () => {
     expect(spawned[0]!.opts).not.toHaveProperty("uid");
     expect(spawned[0]!.opts).not.toHaveProperty("gid");
   });
+
+  it("probes a child's capabilities through the same drop, with a setpriv override for tests", async () => {
+    const spawned: { bin: string; args: string[] }[] = [];
+    const spawnFn: SpawnFn = (bin, args) => {
+      spawned.push({ bin, args });
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        pid: undefined,
+      });
+      queueMicrotask(() => {
+        child.stdout.end("Name:\tcat\nCapInh:\t0000000000000000\nCapEff:\t00000000000001e1\n");
+        setTimeout(() => child.emit("close", 0, null), 5);
+      });
+      return child as never;
+    };
+    const caps = await probeChildCaps({ uid: 2001, gid: 2002 }, { spawnFn, setprivBin: "/opt/fake-setpriv" });
+    expect(caps).toEqual({ CapInh: "0000000000000000", CapEff: "00000000000001e1" });
+    expect(spawned[0]).toEqual(dropPrivileges("/bin/cat", ["/proc/self/status"], { uid: 2001, gid: 2002 }, "/opt/fake-setpriv"));
+  });
 });
 
 describe("execCapture", () => {
@@ -311,6 +351,33 @@ describe("execCapture", () => {
         timeoutMs: 150,
       }),
     ).toMatchObject({ ok: false, error: "timeout" });
+  });
+
+  it("runs as runAs through setpriv, like a harness child", async () => {
+    const spawned: { bin: string; args: string[] }[] = [];
+    const spawnFn: SpawnFn = (bin, args) => {
+      spawned.push({ bin, args });
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        stdin: new PassThrough(),
+        pid: undefined,
+      });
+      queueMicrotask(() => {
+        child.stdout.end();
+        child.emit("close", 0, null);
+      });
+      return child as never;
+    };
+    const out = await execCapture("/usr/bin/stat", ["--", "/x"], {
+      env: {},
+      runAs: { uid: 2001, gid: 2002 },
+      spawnFn,
+    });
+    expect(out.ok).toBe(true);
+    expect(spawned[0]).toEqual(
+      dropPrivileges("/usr/bin/stat", ["--", "/x"], { uid: 2001, gid: 2002 }),
+    );
   });
 });
 
@@ -513,6 +580,16 @@ describe("a process adapter built on runHarnessProcess", () => {
     const { events, exit } = await collectRun(failedHandle("nope"));
     expect(events).toEqual([{ kind: "error", message: "nope", fatal: true }]);
     expect(exit).toEqual({ code: null, signal: null, stderrTail: "" });
+  });
+
+  it("failedHandle with retry false marks a refusal, and the event schema accepts it", async () => {
+    const { events } = await collectRun(failedHandle("refused", undefined, { retry: false }));
+    expect(events).toEqual([{ kind: "error", message: "refused", fatal: true, retry: false }]);
+    expect(harnessEventSchema.safeParse(events[0]).success).toBe(true);
+    expect(
+      harnessEventSchema.safeParse({ kind: "error", message: "x", fatal: true, retry: true })
+        .success,
+    ).toBe(false);
   });
 });
 

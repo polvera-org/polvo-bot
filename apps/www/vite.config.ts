@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-import { workspaceSource } from "../../vitest.shared.js";
+import { jsdomStorage, workspaceSource } from "../../vitest.shared.js";
 
 // Dev ports are fixed per app (www 4400, web 4410, api 4420): fail loudly instead of drifting.
 export default defineConfig({
@@ -11,6 +11,7 @@ export default defineConfig({
   server: { port: 4400, strictPort: true },
   preview: { port: 4400, strictPort: true },
   test: {
+    ...jsdomStorage,
     environment: "jsdom",
     setupFiles: ["./test/setup.ts"],
     css: false,

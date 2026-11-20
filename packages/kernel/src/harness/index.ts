@@ -20,3 +20,12 @@ export { createJsonLineParser, parseJsonLine } from "./jsonl.js";
 export { failedHandle, runHarnessProcess, type ProcessRunOptions } from "./run.js";
 export { createRunWatchdog, type RunWatchdog } from "./watchdog.js";
 export { RunNetwork, type RunNetworkService } from "./run-network.js";
+export {
+  BILLING_KEY,
+  DEFAULT_SUBSCRIPTION_MAX_TURNS,
+  DEFAULT_SUBSCRIPTION_TIMEOUT_MIN,
+  SUBSCRIPTION_MAX_TURNS_KEY,
+  SUBSCRIPTION_TIMEOUT_MIN_KEY,
+  billingFromSettings,
+  billingSettingsFields,
+} from "./billing.js";

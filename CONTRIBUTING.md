@@ -19,8 +19,9 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 You need:
 
-- Node 22 or newer (`.nvmrc` says 22; the install refuses an older Node).
-- pnpm 10. The repository pins `pnpm@10.30.3` in `package.json`.
+- Node 26 or newer (`.nvmrc` says 26; the install refuses an older Node).
+- pnpm 10. The repository pins `pnpm@10.30.3` in `package.json`. Node 26 ships no corepack:
+  install that version yourself (`npm install -g pnpm@10.30.3`, or pnpm's standalone installer).
 - Docker, for Postgres.
 - Optional: Claude Code (`claude`) or the Cursor CLI (`cursor-agent`), installed and signed in.
   You only need one to talk to a real agent. The tests never call a model.
@@ -151,14 +152,44 @@ About the database tests:
 To run one package: `pnpm --filter @polvo/<name> test`. `pnpm check` runs build, lint, typecheck
 and test in one go.
 
+### The isolation suite
+
+Every test above stubs the privilege drop. The isolation suites (`test/isolation/` in
+`packages/engine`, `packages/plugins/cursor` and `apps/api`) test the real walls inside the
+workspace container: a run user's child holds no capability, one space's run user cannot read
+another's folders, the firewall lets a run user reach the proxies and the test Postgres on
+loopback and nothing else, the boot self-test and `polvo verify`, and removing what a run user
+left behind. Run them with Docker (Docker Desktop on a Mac):
+
+```sh
+pnpm test:isolation                                   # build, start, test, tear down
+node scripts/test-isolation.mjs --keep --no-build     # leave the stack up to look around
+node scripts/test-isolation.mjs --down                # remove it
+```
+
+It builds the API on your machine, builds the image's `base` target (`polvo-isolation:base`,
+about 860 MB; the first build takes a minute or two and some GB of build cache, which
+`docker builder prune` clears), and runs the Compose project `polvo-isolation` on host ports 4820
+and 4830 with volumes of its own, which it deletes afterwards. Your own stack and data are not
+touched. Inside the container the suites run from your `node_modules`, which is why
+`pnpm-workspace.yaml` installs Linux builds of esbuild and rollup too. In `pnpm test` the same
+files skip; `POLVO_REQUIRE_ISOLATION=1` makes them fail instead, as `pnpm test:isolation` does.
+A test named `KNOWN DEFECT` is expected to fail until the defect it describes is fixed; when it
+starts passing, it turns red: remove the mark.
+
 There is no browser automation in this repository, and we do not want any added. Screens are
 reviewed by a person. If you change something visual, look at it yourself in light and in dark, at
 phone width and wide, and say in the pull request what you looked at.
 
 ## Continuous integration
 
-GitHub Actions runs one job, `check`, from [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
-install, build, lint, typecheck and test, against Postgres 17 with pgvector. Deploys are not part
+GitHub Actions runs `check` from [`.github/workflows/ci.yml`](.github/workflows/ci.yml): install,
+build, lint, typecheck and test, against Postgres 17 with pgvector. A second job, `isolation`, runs
+[the isolation suite](#the-isolation-suite) on every push to `dev` and `main`, and on a PR only
+when it changes the walls' code (`deploy/workspace/`, `deploy/homelab/polvo.nft`,
+`packages/kernel/src/harness/`, `packages/workspaces/`, the engine's `runs`, `egress`, `sandbox`
+and `isolation` folders, or the suites themselves). It is not required yet: its time is still
+being measured. Deploys are not part
 of it; they stay manual ([deploy/homelab/README.md](deploy/homelab/README.md)).
 
 **When it runs**

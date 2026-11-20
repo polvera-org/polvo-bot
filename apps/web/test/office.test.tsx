@@ -188,7 +188,7 @@ describe("office: the picture", () => {
 // ---- the sidebar line ---------------------------------------------------------------------------
 
 describe("office: the sidebar line", () => {
-  it("is text only, with Overview a link to the office", async () => {
+  it("is text only; on a wide screen Overview is a plain word, the strip carries the link", async () => {
     const { router } = renderApp("/", polvera);
     const meter = await screen.findByTestId("slot-meter");
     expect(meter).toHaveTextContent("Overview · 5 out of 6 running · 2 waiting");
@@ -196,6 +196,15 @@ describe("office: the sidebar line", () => {
     expect(within(meter).getByRole("status")).toHaveAccessibleName(
       "Run slots: 5 out of 6 running · 2 waiting",
     );
+    expect(within(meter).queryByRole("link")).toBeNull();
+    const strip = screen.getByRole("navigation", { name: "Main" });
+    await userEvent.setup().click(within(strip).getByRole("link", { name: "Overview" }));
+    expect(router.state.location.pathname).toBe("/office");
+  });
+
+  it("on a phone, Overview is a link to the office", async () => {
+    const { router } = renderApp("/", { ...polvera, viewport: "phone" });
+    const meter = await screen.findByTestId("slot-meter");
     await userEvent.setup().click(within(meter).getByRole("link", { name: "Overview" }));
     expect(router.state.location.pathname).toBe("/office");
   });
@@ -209,7 +218,7 @@ describe("office: the sidebar line", () => {
   });
 
   it("marks the link while the office is open", async () => {
-    renderApp("/office", polvera);
+    renderApp("/office", { ...polvera, viewport: "phone" });
     const meter = await screen.findByTestId("slot-meter");
     expect(within(meter).getByRole("link", { name: "Overview" })).toHaveAttribute(
       "aria-current",
