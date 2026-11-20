@@ -21,10 +21,24 @@ export { bundle, KEYS, reviewer, reviewFixPrs, reviewFixPrsGraph, reviewPrs, rev
 export { buildNodes, reviewOutput, reviewResult, type ScopeOf } from "./nodes.js";
 export { buildTools, REVIEW_TOOL_WAIT_MS } from "./tools.js";
 export { CURSOR_REFUSED, PLUGIN_ID, UNTRUSTED_HARNESSES, finishReview, startReview, type ReviewRequest } from "./review.js";
-export { CHECK_TIMEOUT_MS, findingsInScope, INSTALL_COMMAND, resumeFix, runFix } from "./fix.js";
+export { FIX_ESTIMATE_MICROUSD, findingsInScope, resolves, resumeFix, runFix } from "./fix.js";
+export {
+  BATCH_TIMEOUT_MS,
+  CHECK_OUTPUT_BYTES,
+  CHECK_TIMEOUT_MS,
+  checkFailuresPrompt,
+  checksOutcome,
+  compareChecks,
+  INSTALL_COMMAND,
+  type CheckFailure,
+  type CheckResult,
+  type CheckRow,
+  type CheckVerdict,
+} from "./checks.js";
 export { approvalCard, resumeEscalate, runEscalate } from "./escalate.js";
 export { armPullRequest, payloadOf, pollOnce, POLL_BACKOFF, POLL_JITTER } from "./trigger.js";
 export {
+  buildChecksTable,
   buildEscalation,
   buildFixPr,
   buildFixReply,
@@ -34,6 +48,7 @@ export {
   fixMarker,
   fixTitle,
   NO_CHECKS,
+  SANDBOX_LIMITS,
   diffIndex,
   escalateMarker,
   inlineText,

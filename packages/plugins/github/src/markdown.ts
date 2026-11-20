@@ -4,6 +4,8 @@
 // added by the host after escaping.
 import type { GithubFinding, GithubFindings } from "@polvo/shared";
 
+import type { CheckResult, CheckRow } from "./checks.js";
+
 const ZWSP = "​";
 const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/gi;
 const META = /[\\`*_{}[\]()#+\-.!|<>~]/g;
@@ -161,7 +163,10 @@ export const fixCommitMessage = (prNumber: number, ledgerId: string, mark: strin
 
 export const DEV_MODE_CHECKS =
   "Checks were not run: this install runs in development mode, where repository code would run as your own user.";
-export const NO_CHECKS = "No checks were declared for this repo.";
+export const NO_CHECKS = "No checks were declared for this repo, so no checks ran on this fix.";
+/** Under the checks table: what the sandbox cannot run, said plainly (spike §3.4). */
+export const SANDBOX_LIMITS =
+  "The checks ran in a sandbox with no network, no secrets and no database. Tests that need a database or the network were skipped there, so a pass means \"not broken as far as these commands can tell\", not the same as CI.";
 
 /** A host or owner value shown as inline code: no backticks inside, one line. */
 const code = (text: string, max = 200) => `\`${clean(text).replace(/[`\n]/g, " ").slice(0, max)}\``;
@@ -177,6 +182,62 @@ function webUrl(url: string | null): string | null {
   }
 }
 
+/** A duration in words: `9s`, `1m 33s`. */
+export function duration(ms: number): string {
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+/** One cell: the result and its time. Host text only: never the output. */
+function resultCell(r: CheckResult): string {
+  const t = duration(r.durationMs);
+  if (r.status === "passed") return `passed (${t})`;
+  if (r.status === "timed_out") return `timed out (${t})`;
+  if (r.status === "not_run") return "not run";
+  return `failed (exit ${r.exit ?? "none"}, ${t})`;
+}
+
+/** A command in a table cell: inline code, and no `|` that would end the cell. */
+const cellCode = (text: string) => code(text).replace(/\|/g, "\\|");
+const list = (rows: CheckRow[]) => rows.map((r) => (r.install ? "installing dependencies" : code(r.command))).join(", ");
+
+/**
+ * The checks section of a fix PR (design §2.1): one line per command with its result before the
+ * fix and with it, and the time. No output: it stays in the app.
+ */
+export function buildChecksTable(o: { rows: CheckRow[]; tries: number; brokenAfterTries: boolean }): string[] {
+  const lines = [
+    "| Command | Before this fix | With this fix |",
+    "| --- | --- | --- |",
+    ...o.rows.map((r) => {
+      const fix = r.secondRun && r.verdict === "flaky" ? `passed on a second run (${duration(r.secondRun.durationMs)})` : resultCell(r.fix);
+      return `| ${r.install ? "Install dependencies" : cellCode(r.command)} | ${resultCell(r.baseline)} | ${fix} |`;
+    }),
+    "| Tests that need a database or the network | skipped | skipped |",
+    "",
+    SANDBOX_LIMITS,
+  ];
+  const by = (v: CheckRow["verdict"]) => o.rows.filter((r) => r.verdict === v);
+  const broken = by("broken");
+  const already = by("already_failing");
+  const repaired = by("repaired");
+  const flaky = by("flaky");
+  if (broken.length && o.brokenAfterTries)
+    lines.push(
+      "",
+      `**This fix did not pass its checks.** Passed before this fix and fail with it, after ${o.tries} ${o.tries === 1 ? "try" : "tries"}: ${list(broken)}. It is a draft so that nothing red lands.`,
+    );
+  if (already.length) lines.push("", `Already failing before this fix: ${list(already)}.`);
+  if (repaired.length) lines.push("", `Failing before this fix and passing with it: ${list(repaired)}.`);
+  if (flaky.length) lines.push("", `Passed on a second run: ${list(flaky)}.`);
+  return lines;
+}
+
+export type FixPrChecks =
+  | { kind: "ran"; rows: CheckRow[]; tries: number; brokenAfterTries: boolean }
+  | { kind: "none" }
+  | { kind: "dev_mode" };
+
 /**
  * The stacked fix PR's body: which findings, a link to the review, what the checks said, and the
  * run's marker. Finding text is untrusted and escaped like a review's.
@@ -185,7 +246,7 @@ export function buildFixPr(o: {
   prNumber: number;
   reviewUrl: string | null;
   findings: GithubFinding[];
-  checks: { kind: "passed"; commands: string[] } | { kind: "none" } | { kind: "dev_mode" };
+  checks: FixPrChecks;
   ledgerId: string;
   redact: (s: string) => string;
 }): string {
@@ -195,8 +256,8 @@ export function buildFixPr(o: {
     o.checks.kind === "dev_mode"
       ? [`**${DEV_MODE_CHECKS}**`]
       : o.checks.kind === "none"
-        ? [NO_CHECKS]
-        : ["These passed with no network and no secrets:", ...o.checks.commands.map((c) => `- ${code(c)}`)];
+        ? [`**${NO_CHECKS}**`]
+        : buildChecksTable(o.checks);
   return [
     "### polvo fix",
     "",
