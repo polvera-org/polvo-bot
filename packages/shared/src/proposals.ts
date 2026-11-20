@@ -192,3 +192,7 @@ export const proposalDecisionResult = z.object({
   outcome: z.enum(PROPOSAL_OUTCOMES),
 });
 export type ProposalDecisionResult = z.infer<typeof proposalDecisionResult>;
+
+/** POST /api/proposals/:id/approve-stack: one decision per proposal, bottom-up, up to the one pressed. */
+export const proposalStackResult = z.object({ items: z.array(proposalDecisionResult) });
+export type ProposalStackResult = z.infer<typeof proposalStackResult>;
