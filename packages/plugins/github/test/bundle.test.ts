@@ -61,7 +61,13 @@ describe("bundle", () => {
       } else if (Array.isArray(v)) v.forEach(walk);
     };
     for (const g of [reviewPrsGraph, reviewFixPrsGraph]) for (const n of g.nodes) walk(n.config);
-    expect([...names].sort()).toEqual(Object.keys(githubAutomationParams.shape).sort());
+    // `answerers` and `landFixes` are for the "Review and fix issues" graph, which is not built yet.
+    const later = ["answerers", "landFixes"];
+    expect([...names].sort()).toEqual(
+      Object.keys(githubAutomationParams.shape)
+        .filter((k) => !later.includes(k))
+        .sort(),
+    );
   });
 
   it("installs nothing on enable and keeps the Reviewer toolless and out of direct chat", () => {

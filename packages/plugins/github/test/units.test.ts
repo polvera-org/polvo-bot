@@ -6,7 +6,7 @@ import {
   GITHUB_RUN_REASONS,
   GITHUB_RUN_STATES,
   githubTokenProblem,
-  type GithubFindings,
+  type GithubFindingV1,
 } from "@polvo/shared";
 import { describe, expect, it } from "vitest";
 
@@ -30,7 +30,7 @@ import { dayOf, nextMidnight, runDto } from "../src/store.js";
 const ZWSP = "​";
 const ID = "11111111-1111-4111-8111-111111111111";
 
-const finding = (o: Partial<GithubFindings["findings"][number]> = {}) => ({
+const finding = (o: Partial<GithubFindingV1> = {}) => ({
   severity: "minor" as const,
   category: "typo" as const,
   path: "src/a.ts",

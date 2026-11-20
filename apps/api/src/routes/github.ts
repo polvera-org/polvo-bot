@@ -132,6 +132,7 @@ function settingsOf(list: InstanceView[], paused: boolean): GithubRepoSettings {
     ...(stored.success ? stored.data : {}),
     autoReview: !!on,
     autoFix: on?.automation.sourceKey === GITHUB_BUNDLE_KEYS.reviewFixPrs,
+    fixMode: on?.automation.sourceKey === GITHUB_BUNDLE_KEYS.reviewFixPrs ? "small" : "off",
     paused,
   };
 }

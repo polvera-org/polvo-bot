@@ -212,7 +212,13 @@ const harnessField = githubHarness.default("claude").meta({
   widget: "harness",
 });
 
-export const GITHUB_PR_EVENTS = ["opened", "new_commit", "ready_for_review"] as const;
+/** What happened to a PR's head. The trigger's default `events`. */
+export const GITHUB_PR_HEAD_EVENTS = ["opened", "new_commit", "ready_for_review"] as const;
+/**
+ * Every event the trigger can fire. `answered`: an answerer resolved one or more of the bot's
+ * question threads (`gh_questions`); only automations that list it get it.
+ */
+export const GITHUB_PR_EVENTS = [...GITHUB_PR_HEAD_EVENTS, "answered"] as const;
 
 /** `github.pull_request` (trigger). Polls the repo's open PRs through the kernel poller. */
 export const githubPullRequestTriggerConfig = z.strictObject({
@@ -220,7 +226,7 @@ export const githubPullRequestTriggerConfig = z.strictObject({
   events: z
     .array(z.enum(GITHUB_PR_EVENTS))
     .min(1)
-    .default([...GITHUB_PR_EVENTS])
+    .default([...GITHUB_PR_HEAD_EVENTS])
     .meta({ title: "When", description: "Which changes start a run." }),
   /** Only PRs into this branch. Absent: any base. */
   baseBranch: z.string().min(1).max(200).optional().meta({
@@ -243,7 +249,10 @@ export const githubPullRequestTriggerConfig = z.strictObject({
 });
 export type GithubPullRequestTriggerConfig = z.infer<typeof githubPullRequestTriggerConfig>;
 
-/** The trigger's payload, `{{trigger.…}}`. Fired with key `<repo>#<prNumber>@<headSha>`. */
+/**
+ * The trigger's payload, `{{trigger.…}}`. Fired with key `<repo>#<prNumber>@<headSha>`, or
+ * `<repo>#<prNumber>@answers:<hash of the answered question ids>` for `answered`.
+ */
 export const githubPullRequestPayload = z.strictObject({
   repo: githubFullName,
   prNumber: z.number().int().positive(),
@@ -258,8 +267,13 @@ export const githubPullRequestPayload = z.strictObject({
   authorLogin: z.string(),
   event: z.enum(GITHUB_PR_EVENTS),
   seenAt: isoDate,
+  /** `answered` only: the `gh_questions` rows this firing answers. */
+  questionIds: z.array(z.uuid()).min(1).max(50).optional(),
 });
 export type GithubPullRequestPayload = z.infer<typeof githubPullRequestPayload>;
+
+export const GITHUB_REVIEW_RUBRICS = ["standard", "autonomous"] as const;
+export type GithubReviewRubric = (typeof GITHUB_REVIEW_RUBRICS)[number];
 
 /** `github.review` (action). Ports: `reviewed`, `skipped`. */
 export const githubReviewNodeConfig = z.strictObject({
@@ -288,6 +302,15 @@ export const githubReviewNodeConfig = z.strictObject({
     title: "Largest diff to review (changed lines)",
     advanced: true,
   }),
+  /**
+   * `standard`: findings version 1, anything unsure goes to the owner. `autonomous`: findings
+   * version 2, `needs_human` only for architecture or product choices nothing in the repo settles.
+   */
+  rubric: z.enum(GITHUB_REVIEW_RUBRICS).default("standard").meta({
+    title: "How strict about asking",
+    description: "Standard asks about anything unsure. Autonomous asks only about architecture and product.",
+    advanced: true,
+  }),
 });
 export type GithubReviewNodeConfig = z.infer<typeof githubReviewNodeConfig>;
 
@@ -309,13 +332,58 @@ export const githubReviewNodeOutput = z.strictObject({
 });
 export type GithubReviewNodeOutput = z.infer<typeof githubReviewNodeOutput>;
 
-export const GITHUB_FIX_SCOPES = ["minor", "approved"] as const;
+/**
+ * `minor`: the review's minor findings. `approved`: its needs-human findings, after an approval.
+ * `all`: every finding that is not a question (minor and major). `answered`: the questions in
+ * `questionIds`, with the owner's answers.
+ */
+export const GITHUB_FIX_SCOPES = ["minor", "approved", "all", "answered"] as const;
+
+/** Where a green fix goes: onto the PR's own branch when Polvo opened it, or always a stacked PR. */
+export const GITHUB_LAND_FIXES = ["own_prs", "never"] as const;
+export const githubLandFixes = z.enum(GITHUB_LAND_FIXES);
+export type GithubLandFixes = z.infer<typeof githubLandFixes>;
+
+/** With no checks declared: open the fix PR as a draft that says so, or do not fix at all. */
+export const GITHUB_NO_CHECKS = ["draft", "refuse"] as const;
+
+/** Edit runs per fix: a fix the checks call broken is retried until this many were made. */
+export const GITHUB_DEFAULT_FIX_ATTEMPTS = 2;
+export const GITHUB_MAX_FIX_ATTEMPTS = 6;
 
 /** `github.fix` (action). Ports: `fixed`, `not_fixed`. */
 export const githubFixNodeConfig = z.strictObject({
   reviewId: reviewIdField,
-  /** `minor`: the review's minor findings. `approved`: its needs-human findings, after an approval. */
   findings: z.enum(GITHUB_FIX_SCOPES).default("minor").meta({ title: "Which findings" }),
+  /** The head to fix. Absent: the review's head. `answered` fixes run on the PR's current head. */
+  headSha: gitSha.optional().meta({
+    title: "Head commit",
+    description: "Leave empty to fix the reviewed head. Usually {{trigger.headSha}} for answers.",
+    advanced: true,
+  }),
+  /** `answered` only: the questions whose answers this fix acts on. Usually {{trigger.questionIds}}. */
+  questionIds: z.array(z.uuid()).min(1).max(50).optional().meta({
+    title: "Answered questions",
+    description: "Usually {{trigger.questionIds}}.",
+    advanced: true,
+  }),
+  attempts: z
+    .number()
+    .int()
+    .min(1)
+    .max(GITHUB_MAX_FIX_ATTEMPTS)
+    .default(GITHUB_DEFAULT_FIX_ATTEMPTS)
+    .meta({ title: "Tries when the checks fail", advanced: true }),
+  landFixes: githubLandFixes.default("never").meta({
+    title: "Land fixes",
+    description: "On pull requests Polvo opened, push a checked fix onto the branch instead of a stacked PR.",
+    advanced: true,
+  }),
+  noChecks: z.enum(GITHUB_NO_CHECKS).default("draft").meta({
+    title: "With no checks",
+    description: "Open the fix PR as a draft, or do not fix.",
+    advanced: true,
+  }),
   agentId: z.string().min(1).meta({ title: "Fixer", widget: "agent" }),
   harness: harnessField,
   model: z.string().min(1).optional().meta({ title: "Model", widget: "model", advanced: true }),
@@ -432,18 +500,44 @@ export const githubReviewPrToolInput = z.strictObject({
 
 export const GITHUB_BUNDLE_KEYS = {
   reviewer: "github/reviewer",
+  /** The agent that fixes for "Review and fix issues", so it can have its own model. */
+  fixer: "github/fixer",
   reviewPrs: "github/review-prs",
   reviewFixPrs: "github/review-fix-prs",
+  reviewResolvePrs: "github/review-resolve-prs",
 } as const;
 
-/** What the switches turn on for a repo. `none`: neither managed automation is enabled. */
-export const GITHUB_PRESETS = ["none", "review", "review_fix"] as const;
+/**
+ * What the switches turn on for a repo. `none`: no managed automation is enabled. `review_fix`
+ * is "Fix small things", `review_resolve` is "Review and fix issues".
+ */
+export const GITHUB_PRESETS = ["none", "review", "review_fix", "review_resolve"] as const;
 export const githubPreset = z.enum(GITHUB_PRESETS);
 export type GithubPreset = z.infer<typeof githubPreset>;
 
+/** The most answerers a repo can list. */
+export const GITHUB_MAX_ANSWERERS = 20;
+
+/** A GitHub user login. Same shape as an owner's. */
+export const githubLogin = z.string().regex(GITHUB_OWNER_RE);
+
+/**
+ * Someone whose resolved thread answers the bot's question. Matched by `id` (a login can be
+ * renamed or re-registered); `login` is for display, as it was when saved.
+ */
+export const githubAnswererSchema = z.strictObject({
+  id: z.number().int().positive(),
+  login: githubLogin,
+});
+export type GithubAnswerer = z.infer<typeof githubAnswererSchema>;
+
+/** Empty means anyone who can resolve a thread (GitHub's own gate: the author, write or triage). */
+const answerersField = z.array(githubAnswererSchema).max(GITHUB_MAX_ANSWERERS);
+
 /**
  * The parameters of a managed automation, written into its graph at install (`{ "$param": … }`
- * slots, see the contract). The same names on both bundled automations.
+ * slots, see the contract). The same names on every bundled automation. `answerers` and
+ * `landFixes` have defaults so parameters stored before they existed still parse.
  */
 export const githubAutomationParams = z.strictObject({
   repo: githubFullName,
@@ -451,22 +545,34 @@ export const githubAutomationParams = z.strictObject({
   reviewsPerDay: z.number().int().min(0).max(GITHUB_MAX_CAPS.reviewsPerDay),
   fixesPerDay: z.number().int().min(0).max(GITHUB_MAX_CAPS.fixesPerDay),
   checks: z.array(githubCheckCommand).max(5),
+  answerers: answerersField.default([]),
+  landFixes: githubLandFixes.default("never"),
 });
 export type GithubAutomationParams = z.infer<typeof githubAutomationParams>;
 
 // --- repos ---------------------------------------------------------------------------------------
 
+/** The fix select on the GitHub screen: Off, Small things, Everything it can. */
+export const GITHUB_FIX_MODES = ["off", "small", "all"] as const;
+export const githubFixMode = z.enum(GITHUB_FIX_MODES);
+export type GithubFixMode = z.infer<typeof githubFixMode>;
+
 /**
  * The switches, as the repo row shows them. A view onto the managed automations: `autoReview`
- * is "a managed GitHub automation is enabled for this repo", `autoFix` is "that automation is
- * Review and fix PRs". The rest are that automation's parameters, except `paused`, which is the
- * plugin's own per-repo flag and also stops custom automations on the repo (the trigger checks
- * it).
+ * is "a managed GitHub automation is enabled for this repo", `fixMode` is which one (`small`:
+ * Review and fix PRs, `all`: Review and fix issues). The rest are that automation's parameters,
+ * except `paused`, which is the plugin's own per-repo flag and also stops custom automations on
+ * the repo (the trigger checks it).
  */
 export const githubRepoSettingsSchema = z.object({
   autoReview: z.boolean(),
-  /** Needs `autoReview`. Never applies to PRs from forks (the fix node refuses them). */
+  /**
+   * `fixMode !== "off"`. Kept for one release for older clients; `fixMode` is the source of
+   * truth. Never applies to PRs from forks (the fix node refuses them).
+   */
   autoFix: z.boolean(),
+  /** Needs `autoReview` for anything but `off`. */
+  fixMode: githubFixMode,
   paused: z.boolean(),
   harness: githubHarness,
   reviewsPerDay: z.number().int().min(0).max(GITHUB_MAX_CAPS.reviewsPerDay),
@@ -474,21 +580,31 @@ export const githubRepoSettingsSchema = z.object({
   fixesPerDay: z.number().int().min(0).max(GITHUB_MAX_CAPS.fixesPerDay),
   /** Checks for fix PRs. Empty: the fix PR says none ran. */
   checks: z.array(githubCheckCommand).max(5),
+  /** Who may answer the bot's questions. Empty: anyone who can resolve the thread. */
+  answerers: answerersField,
 });
 export type GithubRepoSettings = z.infer<typeof githubRepoSettingsSchema>;
 
 export const githubRepoSettingsDefaults: GithubRepoSettings = {
   autoReview: false,
   autoFix: false,
+  fixMode: "off",
   paused: false,
   harness: "claude",
   reviewsPerDay: GITHUB_DEFAULT_CAPS.reviewsPerDay,
   fixesPerDay: GITHUB_DEFAULT_CAPS.fixesPerDay,
   checks: [],
+  answerers: [],
 };
 
-export const presetOf = (s: Pick<GithubRepoSettings, "autoReview" | "autoFix">): GithubPreset =>
-  !s.autoReview ? "none" : s.autoFix ? "review_fix" : "review";
+export const presetOf = (s: Pick<GithubRepoSettings, "autoReview" | "fixMode">): GithubPreset =>
+  !s.autoReview
+    ? "none"
+    : s.fixMode === "all"
+      ? "review_resolve"
+      : s.fixMode === "small"
+        ? "review_fix"
+        : "review";
 
 /** An automation that acts on a repo: a managed one, or one the owner built or duplicated. */
 export const githubRepoAutomationSchema = z.object({
@@ -496,7 +612,9 @@ export const githubRepoAutomationSchema = z.object({
   name: z.string(),
   enabled: z.boolean(),
   /** The bundled automation it was installed from, for a managed one. Null for one built by hand. */
-  sourceKey: z.enum([GITHUB_BUNDLE_KEYS.reviewPrs, GITHUB_BUNDLE_KEYS.reviewFixPrs]).nullable(),
+  sourceKey: z
+    .enum([GITHUB_BUNDLE_KEYS.reviewPrs, GITHUB_BUNDLE_KEYS.reviewFixPrs, GITHUB_BUNDLE_KEYS.reviewResolvePrs])
+    .nullable(),
   /** Edited in the automations editor since install (the source's `edited`), or built by hand. */
   custom: z.boolean(),
   /** Web path to open it: `/automations/<id>`. */
@@ -558,17 +676,28 @@ export type GithubRepoListDto = z.infer<typeof githubRepoListSchema>;
 /**
  * `PATCH /api/plugins/github/repos/:owner/:repo`: the switches and the managed automation's
  * parameters. The server installs, enables, disables or re-parameterises the managed
- * automations (contract §1.2). `autoFix: true` needs `autoReview` true after the patch;
- * turning `autoReview` off turns `autoFix` off too. `409` when the repo's automation is custom.
+ * automations (contract §1.2). A fix mode other than `off` (or `autoFix: true`, which older
+ * clients send) needs `autoReview` true after the patch; turning `autoReview` off turns fixing
+ * off too. `answerers` are logins here: the server resolves them to ids before it saves them.
+ * `409` when the repo's automation is custom.
  */
 export const githubRepoPatch = githubRepoSettingsSchema
-  .omit({ paused: true })
+  .omit({ paused: true, answerers: true })
   .partial()
+  .extend({ answerers: z.array(githubLogin).max(GITHUB_MAX_ANSWERERS).optional() })
   .refine((p) => Object.keys(p).length > 0, "Nothing to change.")
   .refine((p) => !(p.autoFix === true && p.autoReview === false), {
     message: "Auto fix needs Auto review.",
     path: ["autoFix"],
-  });
+  })
+  .refine((p) => !(p.fixMode !== undefined && p.fixMode !== "off" && p.autoReview === false), {
+    message: "Fixing needs Auto review.",
+    path: ["fixMode"],
+  })
+  .refine(
+    (p) => p.autoFix === undefined || p.fixMode === undefined || p.autoFix === (p.fixMode !== "off"),
+    { message: "Auto fix and the fix mode disagree.", path: ["autoFix"] },
+  );
 export type GithubRepoPatch = z.input<typeof githubRepoPatch>;
 
 /** `POST /api/plugins/github/repos/:owner/:repo/pause` and `POST /api/plugins/github/pause` (all repos). */
@@ -583,13 +712,21 @@ export type GithubPauseInput = z.input<typeof githubPauseInput>;
 export const githubAutomationResetInput = z.object({ discardEdits: z.literal(true) });
 export type GithubAutomationResetInput = z.input<typeof githubAutomationResetInput>;
 
-/** The patch after defaults and the autoFix rule: what the server applies. */
+/**
+ * The patch after defaults and the fix rules: what the server applies. `autoFix` alone (an
+ * older client) maps to `small`, or keeps the current mode when one is on. `answerers` are not
+ * applied here: they are logins, and the server sets the resolved ids itself.
+ */
 export function applyGithubRepoPatch(
   current: GithubRepoSettings,
   patch: z.infer<typeof githubRepoPatch>,
 ): GithubRepoSettings {
-  const next = { ...current, ...patch };
-  if (!next.autoReview) next.autoFix = false;
+  const { answerers: _logins, ...rest } = patch;
+  const next: GithubRepoSettings = { ...current, ...rest };
+  if (rest.fixMode === undefined && rest.autoFix !== undefined)
+    next.fixMode = !rest.autoFix ? "off" : current.fixMode === "off" ? "small" : current.fixMode;
+  if (!next.autoReview) next.fixMode = "off";
+  next.autoFix = next.fixMode !== "off";
   return next;
 }
 
@@ -600,11 +737,17 @@ export const paramsOf = (repo: string, s: GithubRepoSettings): GithubAutomationP
   reviewsPerDay: s.reviewsPerDay,
   fixesPerDay: s.fixesPerDay,
   checks: s.checks,
+  answerers: s.answerers,
+  // Landing is part of "Review and fix issues" only (design §2.2).
+  landFixes: s.fixMode === "all" ? "own_prs" : "never",
 });
 
 // --- findings ------------------------------------------------------------------------------------
 
-export const GITHUB_FINDING_SEVERITIES = ["minor", "needs_human"] as const;
+/** Version 1 (the standard rubric) has no `major`. */
+export const GITHUB_FINDING_SEVERITIES_V1 = ["minor", "needs_human"] as const;
+/** Version 2 (the autonomous rubric): `major` is a real problem the fixer decides on its own. */
+export const GITHUB_FINDING_SEVERITIES = ["minor", "major", "needs_human"] as const;
 export const githubFindingSeverity = z.enum(GITHUB_FINDING_SEVERITIES);
 export type GithubFindingSeverity = z.infer<typeof githubFindingSeverity>;
 
@@ -622,10 +765,10 @@ export const GITHUB_FINDING_CATEGORIES = [
 
 /**
  * One finding as the Reviewer agent must output it (inside a fenced `polvo-findings` JSON block,
- * see the contract). Lengths are hard caps: longer output is invalid, not truncated.
+ * see the contract). Lengths are hard caps: longer output is invalid, not truncated. Version 1.
  */
-export const githubFindingSchema = z.strictObject({
-  severity: githubFindingSeverity,
+export const githubFindingV1Schema = z.strictObject({
+  severity: z.enum(GITHUB_FINDING_SEVERITIES_V1),
   category: z.enum(GITHUB_FINDING_CATEGORIES),
   /** Repo-relative, forward slashes, no `..`. Null: about the PR as a whole. */
   path: z
@@ -643,14 +786,61 @@ export const githubFindingSchema = z.strictObject({
   /** For `minor`: what to change, in words. Code goes in the fix run, never in a suggestion block. */
   fix: z.string().max(1000).nullable(),
 });
-export type GithubFinding = z.infer<typeof githubFindingSchema>;
+export type GithubFindingV1 = z.infer<typeof githubFindingV1Schema>;
 
-export const githubFindingsSchema = z.strictObject({
+/**
+ * A finding of version 2 (design §2.5). A `needs_human` finding is a question: it must carry
+ * `question` (one sentence ending in a question mark), 2 to 4 `options` and the `recommended`
+ * one of them. A `major` finding must carry `decision`: "Chose X over Y because Z". The new
+ * fields may be left out where they do not apply; they read as null.
+ */
+export const githubFindingV2Schema = githubFindingV1Schema
+  .extend({
+    severity: githubFindingSeverity,
+    question: z
+      .string()
+      .min(2)
+      .max(300)
+      .regex(/^[^\n\r]*\?$/, "One sentence ending in a question mark.")
+      .nullable()
+      .default(null),
+    options: z.array(z.string().min(1).max(200)).min(2).max(4).nullable().default(null),
+    recommended: z.string().min(1).max(200).nullable().default(null),
+    decision: z.string().min(1).max(500).nullable().default(null),
+  })
+  .superRefine((f, ctx) => {
+    if (f.severity === "needs_human") {
+      for (const key of ["question", "options", "recommended"] as const)
+        if (f[key] === null) ctx.addIssue({ code: "custom", path: [key], message: "A question needs this." });
+      if (f.options && f.recommended !== null && !f.options.includes(f.recommended))
+        ctx.addIssue({ code: "custom", path: ["recommended"], message: "Must be one of the options." });
+    }
+    if (f.severity === "major" && f.decision === null)
+      ctx.addIssue({ code: "custom", path: ["decision"], message: "A major finding needs its decision." });
+  });
+export type GithubFindingV2 = z.infer<typeof githubFindingV2Schema>;
+
+export type GithubFinding = GithubFindingV1 | GithubFindingV2;
+
+/** A short overall verdict, plain text. */
+const findingsSummary = z.string().max(1500);
+
+export const githubFindingsV1Schema = z.strictObject({
   version: z.literal(1),
-  /** A short overall verdict, plain text. */
-  summary: z.string().max(1500),
-  findings: z.array(githubFindingSchema).max(50),
+  summary: findingsSummary,
+  findings: z.array(githubFindingV1Schema).max(50),
 });
+export const githubFindingsV2Schema = z.strictObject({
+  version: z.literal(2),
+  summary: findingsSummary,
+  findings: z.array(githubFindingV2Schema).max(50),
+});
+
+/** Both versions parse: rows stored as version 1 stay readable (design §2.8). */
+export const githubFindingsSchema = z.discriminatedUnion("version", [
+  githubFindingsV1Schema,
+  githubFindingsV2Schema,
+]);
 export type GithubFindings = z.infer<typeof githubFindingsSchema>;
 
 // --- runs (the plugin's ledger of reviews and fixes) ---------------------------------------------

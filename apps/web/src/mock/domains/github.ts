@@ -190,7 +190,12 @@ function managedOf(ctx: MockContext, r: GhRepoRow): Managed {
 
 /** The switches as they really are: whichever managed automation is on, with the stored params. */
 function settingsOf(r: GhRepoRow, m: Managed): GithubRepoSettings {
-  return { ...r.settings, autoReview: m.on !== null, autoFix: m.on === "review_fix" };
+  return {
+    ...r.settings,
+    autoReview: m.on !== null,
+    autoFix: m.on === "review_fix",
+    fixMode: m.on === "review_fix" ? "small" : "off",
+  };
 }
 
 function automationDto(
