@@ -283,7 +283,7 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     const { lowerId, upperId } = await openStack();
     const lower = (await p().get(t.space, lowerId))!;
     merge(lower.prNumber!, "merge");
-    const real = github.updatePr;
+    const real = github.updatePr.bind(github);
     github.updatePr = () => Promise.reject(new Error("socket hang up ghp_shouldnotleak0123456789"));
     try {
       const r = await watcher.tick(t.space, { all: true });

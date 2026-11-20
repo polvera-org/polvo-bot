@@ -1635,7 +1635,7 @@ export function createProposals(d: ProposalDeps) {
       const pin = await pinOf(space, row);
       if (pin.ref) {
         const newParent = patch.parentId ? await db(space, (t) => getProposal(t, patch.parentId!)) : null;
-        const m = await measure(space, pin.ref, baseOfRow({ ...row, ...patch } as Proposal, newParent), row.tipSha);
+        const m = await measure(space, pin.ref, baseOfRow({ ...row, ...patch }, newParent), row.tipSha);
         Object.assign(patch, { baseSha: m.baseSha, files: m.files, lines: m.lines, reasons: m.reasons });
         // An approval holds for the range the owner saw: a different one needs a fresh look.
         if (to === "approved" && (m.baseSha !== row.baseSha || m.files > row.files || m.lines > row.lines))
