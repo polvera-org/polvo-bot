@@ -57,7 +57,10 @@ It takes about five minutes.
      | Issues | Read and write | Adds the `needs-human` comment and label |
 
    - **Never give it Workflows.** Polvo refuses to push any change under `.github/` anyway, but
-     a token that cannot change workflows is one less thing to trust.
+     a token that cannot change workflows is one less thing to trust. One effect: GitHub refuses
+     to push a chat's branch that was made on an older base whose workflow files differ from the
+     current ones. The failed push says so; choose **Fetch and sync** above the chat's composer,
+     which merges the current base into the chat's kept changes, then send again.
    - Pick an expiry date. The GitHub screen shows when the token expires and warns you before
      it does.
 4. **If the repositories belong to an organization,** the organization may have to approve the

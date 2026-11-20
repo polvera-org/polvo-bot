@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Fetch and sync works with kept changes
+
+- **Kept changes no longer block "Fetch and sync".** A chat's folder with committed changes that
+  are not sent yet used to answer "Open a pull request or discard them, then sync", while a push
+  from its old base could fail. The sync now merges the base branch's tip into the chat's branch
+  (a merge commit by the owner), updates the files, and records the new base, so the chat's
+  changes, the push and the CI configuration check compare against it and show only the chat's
+  own work. A pull request already open stays the same one; the next push is a plain
+  fast-forward. [packages/workspaces/README.md](packages/workspaces/README.md#checkouts-62-and-threads)
+- **A merge that would conflict changes nothing.** The toast names the files (the first three)
+  and says to ask the agent to bring the folder up to date, or to discard the changes.
+- Unsaved changes, a rewritten base and kept changes that already landed keep their behaviour.
+- **A push GitHub refuses for the `workflow` scope says what to do:** sync the folder with its
+  base first (Fetch and sync), then try again. [docs/github.md](docs/github.md)
+
 ### A strip of places on the far left (new)
 
 - **The places moved from a dock under the chat list to an icon strip on the far left** on tablet
