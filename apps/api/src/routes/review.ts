@@ -10,6 +10,7 @@ import {
   approvalSource,
   childSource,
   createReviewQueue,
+  proposalSource,
   reviewItemSource,
   waitingCount,
 } from "@polvo/engine";
@@ -65,10 +66,12 @@ export function reviewRoutes(app: ZApp, ctx: RouteContext): void {
     // Read even if a source below fails first, so no promise is left without a handler.
     void items.catch(() => undefined);
     void waiting.catch(() => undefined);
+    const proposals = ctx.deps.engine.internals.actions.proposals;
     const queue = createReviewQueue([
       approvalSource(ctx.deps.engine.approvals),
       reviewItemSource(orch.review, () => items),
-      childSource(orch.review, () => waiting),
+      childSource(orch.review, () => waiting, proposals),
+      proposalSource(proposals, ctx.deps.engine.approvals),
     ]);
     const entries = await queue.list(space);
     const count = waitingCount(entries);
