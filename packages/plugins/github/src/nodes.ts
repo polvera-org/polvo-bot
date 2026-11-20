@@ -117,6 +117,7 @@ function reviewNode(scopeOf: ScopeOf): NodeType<GithubReviewNodeConfig, GithubRe
         idempotencyKey: ctx.idempotencyKey,
         // A trigger that fired on a draft had `includeDrafts` on.
         allowDraft: trigger.success && trigger.data.draft,
+        rubric: ctx.config.rubric,
       });
       return reviewResult(step);
     },
@@ -129,7 +130,7 @@ function reviewNode(scopeOf: ScopeOf): NodeType<GithubReviewNodeConfig, GithubRe
         findGhRunOfNode(db, { automationRunId: ctx.automationRunId, nodeId: ctx.nodeId, kind: "review" }),
       );
       if (!row) return { status: "failed", error: "The review's ledger row is gone.", reason: "error" };
-      return reviewResult(await finishReview(s, ctx.services, row.id));
+      return reviewResult(await finishReview(s, ctx.services, row.id, ctx.config.rubric));
     },
   });
 }

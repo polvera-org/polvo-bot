@@ -8,6 +8,7 @@ import { createMemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { buildNodes } from "../src/nodes.js";
+import { NEEDS_HUMAN_RUBRIC } from "../src/prompt.js";
 import { CURSOR_REFUSED, finishReview, startReview, type ReviewRequest } from "../src/review.js";
 import { buildTools } from "../src/tools.js";
 import {
@@ -82,7 +83,7 @@ describe.skipIf(!available)("github.review", () => {
     const first = await startReview(w.scope, w.fakes.services, req(o));
     if (first.kind === "done") return first.row;
     w.fakes.runs.finish(first.row.runId!, { summary: answer, costMicrousd: 120_000 });
-    const done = await finishReview(w.scope, w.fakes.services, first.row.id);
+    const done = await finishReview(w.scope, w.fakes.services, first.row.id, o.rubric);
     expect(done.kind).toBe("done");
     return done.row;
   };
@@ -243,5 +244,97 @@ describe.skipIf(!available)("github.review", () => {
     expect(node.output.safeParse((done as { output: unknown }).output).success).toBe(true);
     expect(await node.run!(ctx())).toMatchObject({ status: "succeeded", port: "skipped", output: { skipReason: "duplicate" } });
     expect(await node.run!(ctx({ harness: "cursor" }))).toMatchObject({ status: "failed", error: CURSOR_REFUSED });
+  });
+
+  describe("autonomous rubric (design §2.5)", () => {
+    const v2 = (findings: unknown[]) =>
+      `I read the change.\n\n\`\`\`polvo-findings\n${JSON.stringify({ version: 2, summary: "Read it.", findings })}\n\`\`\``;
+    const major = (o: Record<string, unknown> = {}) =>
+      minor({ severity: "major", category: "bug", title: "Off by one", decision: "Chose < over <= because the loop is 0-based.", ...o });
+    const question = (o: Record<string, unknown> = {}) =>
+      human({
+        category: "design",
+        title: "New public endpoint",
+        question: "Should the endpoint be public?",
+        options: ["public", "owner only"],
+        recommended: "owner only",
+        ...o,
+      });
+
+    it("asks with the needs-human rubric and findings version 2, and posts a valid answer", async () => {
+      await setup();
+      const row = await review({ rubric: "autonomous" }, v2([minor(), major(), question()]));
+      const prompt = w.fakes.runs.started[0]!.input.prompt;
+      expect(prompt).toContain(NEEDS_HUMAN_RUBRIC);
+      expect(prompt).toContain('"version": 2');
+      expect(prompt).not.toContain("- needs_human: design, security, a behaviour change, or anything you are not sure of.");
+      expect(row).toMatchObject({ state: "escalated", reason: "needs_human", minor: 1, needsHuman: 1 });
+      expect(w.gh.reviews(REPO)).toHaveLength(1);
+    });
+
+    it.each([
+      ["a question without its question", [question({ question: undefined })]],
+      ["a question without options", [question({ options: undefined })]],
+      ["a question without a recommendation", [question({ recommended: undefined })]],
+      ["a recommendation that is not an option", [question({ recommended: "maybe" })]],
+      ["a major without its decision", [major({ decision: undefined })]],
+    ])("refuses %s as invalid_output and posts nothing", async (_name, findings) => {
+      await setup();
+      const row = await review({ rubric: "autonomous" }, v2(findings));
+      expect(row).toMatchObject({ state: "failed", reason: "invalid_output" });
+      expect(w.gh.reviews(REPO)).toHaveLength(0);
+    });
+
+    it("holds each rubric to its own version", async () => {
+      await setup();
+      expect(await review({ rubric: "autonomous" }, findingsMessage([minor()]))).toMatchObject({ state: "failed", reason: "invalid_output" });
+      w.gh.pull(REPO, { number: 2, sha: sha("b"), files: [{ filename: "src/a.ts", patch: PATCH }] });
+      expect(await review({ prNumber: 2, headSha: sha("b") }, v2([minor()]))).toMatchObject({ state: "failed", reason: "invalid_output" });
+    });
+
+    it("puts what earlier heads settled in the next review's prompt, as data", async () => {
+      await setup();
+      await review({ rubric: "autonomous" }, v2([minor({ title: "Typo nobody fixed" }), major(), question()]));
+      w.gh.pull(REPO, { number: 1, sha: sha("b"), files: [{ filename: "src/a.ts", patch: PATCH }] });
+      await review({ headSha: sha("b"), rubric: "autonomous" }, v2([]));
+      const prompt = w.fakes.runs.started[1]!.input.prompt;
+      const ledger = prompt.slice(prompt.search(/\n<<<LEDGER [0-9a-f]+>>>\n/), prompt.search(/\n<<<END LEDGER [0-9a-f]+>>>\n/));
+      expect(ledger).toContain('"status": "decided"');
+      expect(ledger).toContain("Off by one");
+      expect(ledger).toContain("Chose < over <= because the loop is 0-based.");
+      expect(ledger).toContain('"status": "asked"');
+      expect(ledger).toContain("New public endpoint");
+      expect(ledger).not.toContain("Typo nobody fixed"); // an unfixed minor may be raised again
+      expect(prompt).toContain("Do not raise again a finding listed as fixed, decided, asked or answered");
+      // The standard rubric reads no ledger.
+      w.gh.pull(REPO, { number: 1, sha: sha("c"), files: [{ filename: "src/a.ts", patch: PATCH }] });
+      await review({ headSha: sha("c") }, findingsMessage([]));
+      expect(w.fakes.runs.started[2]!.input.prompt).not.toContain("LEDGER");
+    });
+
+    it("as a node: the review step's rubric reaches the prompt and the parser", async () => {
+      await setup();
+      const tools = buildTools(() => w.scope);
+      const node = buildNodes(() => w.scope, new Map(tools.map((t) => [t.name, t]))).find((n) => n.type === "github.review") as NodeType;
+      const automationRunId = randomUUID();
+      const c: NodeRunContext<unknown> = {
+        space: w.space,
+        automation: { id: AUTOMATION, name: "Review and fix issues · acme/app" },
+        automationRunId,
+        nodeId: "review",
+        attempt: 1,
+        idempotencyKey: `${automationRunId}:review:1`,
+        config: node.config.parse({ repo: REPO, prNumber: 1, headSha: sha("a"), agentId: "a1", rubric: "autonomous" }),
+        trigger: {},
+        services: w.fakes.services,
+        signal: new AbortController().signal,
+        log: createMemoryLogger(),
+      };
+      const waiting = await node.run!(c);
+      if (waiting.status !== "waiting") throw new Error("not waiting");
+      expect(w.fakes.runs.started[0]!.input.prompt).toContain(NEEDS_HUMAN_RUBRIC);
+      w.fakes.runs.finish(waiting.wait.ref, { summary: v2([question({ options: undefined })]) });
+      expect(await node.resume!(c, waiting.wait)).toMatchObject({ status: "failed" });
+    });
   });
 });
