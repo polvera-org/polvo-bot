@@ -74,7 +74,7 @@ describe("parseFindings", () => {
   it("takes exactly one valid block", () => {
     const parsed = parseFindings(block(good));
     expect(parsed.ok).toBe(true);
-    if (parsed.ok) expect(countFindings(parsed.findings)).toEqual({ minor: 1, needsHuman: 1 });
+    if (parsed.ok) expect(countFindings(parsed.findings)).toEqual({ minor: 1, major: 0, needsHuman: 1 });
   });
 
   it.each([
@@ -86,6 +86,45 @@ describe("parseFindings", () => {
     ["too long a title", block({ ...good, findings: [finding({ title: "t".repeat(121) })] })],
   ])("refuses %s", (_name, text) => {
     expect(parseFindings(text).ok).toBe(false);
+  });
+
+  describe("version 2, the autonomous rubric (design §2.5)", () => {
+    const question = {
+      ...finding({ severity: "needs_human", category: "design", path: null, line: null, fix: null }),
+      question: "Should this be a new package?",
+      options: ["new package", "inside shared"],
+      recommended: "inside shared",
+    };
+    const major = { ...finding({ severity: "major" as never, category: "bug" }), decision: "Chose a guard over a throw because callers retry." };
+    const v2 = (findings: unknown[]) => block({ version: 2, summary: "Fine.", findings });
+    const without = (o: Record<string, unknown>, key: string) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
+
+    it("takes questions with question, options and recommendation, and majors with a decision", () => {
+      const parsed = parseFindings(v2([finding(), major, question]), "autonomous");
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) expect(countFindings(parsed.findings)).toEqual({ minor: 1, major: 1, needsHuman: 1 });
+    });
+
+    it.each(["question", "options", "recommended"])("refuses a needs_human without %s", (key) => {
+      const parsed = parseFindings(v2([without(question, key)]), "autonomous");
+      expect(parsed).toMatchObject({ ok: false, error: expect.stringContaining(key) });
+    });
+
+    it.each([
+      ["a question without a question mark", { ...question, question: "Should this be a new package." }],
+      ["one option", { ...question, options: ["inside shared"] }],
+      ["five options", { ...question, options: ["a", "b", "c", "d", "inside shared"] }],
+      ["a recommendation that is not an option", { ...question, recommended: "something else" }],
+      ["a major without its decision", without(major, "decision")],
+    ])("refuses %s", (_name, f) => {
+      expect(parseFindings(v2([f]), "autonomous").ok).toBe(false);
+    });
+
+    it("holds each rubric to its own version", () => {
+      expect(parseFindings(block(good), "autonomous")).toMatchObject({ ok: false, error: expect.stringContaining("version 2") });
+      expect(parseFindings(v2([finding()]))).toMatchObject({ ok: false, error: expect.stringContaining("version 1") });
+      expect(parseFindings(v2([finding()]), "standard").ok).toBe(false);
+    });
   });
 });
 
