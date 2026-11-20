@@ -309,7 +309,7 @@ steps:
     title: "W12: per-run limits with prlimit, and a disk watermark that pauses runs"
     depends_on: ["w11"]
     artifacts: ["packages/engine/src/runs/runner.ts"]
-    status: doing
+    status: done
 
   - id: review-autonomy
     phase: verify
@@ -317,7 +317,7 @@ steps:
     title: "Review W11 and W12: try to turn autonomy on outside the container; try to escape a space with permissions skipped"
     depends_on: ["w12"]
     artifacts: ["docs/reviews/workspace-container-autonomy.md"]
-    status: todo
+    status: doing
 
   - id: live-overnight
     phase: verify
