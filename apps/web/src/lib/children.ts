@@ -230,28 +230,28 @@ export type ProposalFacts = Pick<ProposalDto, "state" | "unpushed">;
 /**
  * A child whose work is proposed as a pull request on its lead: the proposal decides what is next
  * (pr-proposals design 2.8). It neither merges nor gets another pull request: one branch never
- * goes out twice.
+ * goes out twice. The row's pill says the state; these words only say what to do about it.
  */
 function proposedNext(p: ProposalFacts): ChildNext | null {
   switch (p.state) {
     case "proposed":
-      return { ...NOTHING, words: "Its pull request waits for your OK, under Pull requests." };
+      return { ...NOTHING, words: "Decide on its pull request under Pull requests." };
     case "approved":
     case "publishing":
-      return { ...NOTHING, words: "Its pull request is approved and on its way out." };
+      return { ...NOTHING, words: null };
     case "open":
       return {
         ...NOTHING,
         words: p.unpushed
-          ? "Its pull request is open. New commits wait for your OK, under Pull requests."
-          : "Its pull request is open.",
+          ? "New commits wait for your OK, under Pull requests."
+          : null,
       };
     case "failed":
-      return { ...NOTHING, words: "Its pull request didn't go out. Retry it under Pull requests." };
+      return { ...NOTHING, words: "Retry its pull request under Pull requests." };
     case "blocked":
       return {
         ...NOTHING,
-        words: "Its pull request is blocked: the one under it will not land. Decide it under Pull requests.",
+        words: "The pull request under it will not land. Decide it under Pull requests.",
       };
     default:
       return null;

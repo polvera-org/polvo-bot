@@ -188,7 +188,7 @@ describe("a child whose work is proposed on its lead", () => {
       "Pull request: Waits for your OK",
     );
     expect(within(row).getByTestId("child-next")).toHaveTextContent(
-      "Its pull request waits for your OK, under Pull requests.",
+      "Decide on its pull request under Pull requests.",
     );
     expect(within(row).queryByRole("button", { name: "Merge" })).toBeNull();
   });
