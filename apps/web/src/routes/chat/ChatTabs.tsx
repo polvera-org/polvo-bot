@@ -104,7 +104,7 @@ export function ChatTabs({
           role="tab"
           className="chat-tabs__tab chat-tabs__tab--main"
           aria-selected={isMain}
-          tabIndex={isMain ? 0 : -1}
+          tabIndex={isMain || !tabs.some((t) => t.id === threadId) ? 0 : -1}
           disabled={!main}
           onClick={() => main && open(main.id)}
         >
@@ -114,7 +114,12 @@ export function ChatTabs({
         {tabs.map((t) => {
           const selected = t.id === threadId;
           return (
-            <div key={t.id} className="chat-tabs__item" data-selected={selected || undefined}>
+            <div
+              key={t.id}
+              role="presentation"
+              className="chat-tabs__item"
+              data-selected={selected || undefined}
+            >
               <button
                 type="button"
                 role="tab"
