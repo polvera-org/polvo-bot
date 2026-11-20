@@ -16,12 +16,12 @@ import {
   proposalDecisionResult,
   proposalListSchema,
   proposalSchema,
+  proposalStackResult,
 } from "@polvo/shared";
 import type { ChildDto, ProposalDto } from "@polvo/shared";
 import type { OpenPrInput } from "@polvo/workspaces";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { proposalStackResult } from "../src/routes/proposals.js";
 import { withOrchestration } from "./support/orchestration.js";
 import { SKIP_MESSAGE, dbReachable, startWorld, until } from "./support/world.js";
 import type { World } from "./support/world.js";

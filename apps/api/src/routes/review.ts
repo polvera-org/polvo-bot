@@ -66,7 +66,7 @@ export function reviewRoutes(app: ZApp, ctx: RouteContext): void {
     // Read even if a source below fails first, so no promise is left without a handler.
     void items.catch(() => undefined);
     void waiting.catch(() => undefined);
-    const proposals = ctx.deps.engine.internals.actions.proposals;
+    const proposals = ctx.deps.engine.proposals;
     const queue = createReviewQueue([
       approvalSource(ctx.deps.engine.approvals),
       reviewItemSource(orch.review, () => items),

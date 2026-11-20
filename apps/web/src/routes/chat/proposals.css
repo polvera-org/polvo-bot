@@ -1,0 +1,212 @@
+/* ---- pull request proposals: the stack above the message box, and one proposal's card ---- */
+
+/* The same frame as the children strip: a hairline above, one line closed, rows open. */
+.proposal-stack {
+  display: grid;
+  border-top: 1px solid var(--polvo-border);
+}
+/* Something in it waits on the owner: a lime rule on the left, as everything that is their turn. */
+.proposal-stack--needs {
+  border-left: 3px solid var(--polvo-lime-line);
+}
+.proposal-stack__summary.polvo-button {
+  justify-content: flex-start;
+  gap: var(--polvo-space-2);
+  width: 100%;
+  min-height: 44px;
+  height: auto;
+  padding: var(--polvo-space-2) var(--polvo-page-gutter);
+  font-weight: var(--polvo-weight-semibold);
+  white-space: normal;
+  text-align: left;
+  border-radius: 0;
+}
+.proposal-stack__words {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.proposal-stack__caret {
+  flex: none;
+  color: var(--polvo-text-subtle);
+}
+.proposal-stack__summary[aria-expanded="true"] .proposal-stack__caret {
+  transform: rotate(180deg);
+}
+.proposal-stack__body {
+  display: grid;
+  gap: var(--polvo-space-2);
+  max-height: min(50dvh, 28rem);
+  padding: 0 var(--polvo-page-gutter) var(--polvo-space-2);
+  overflow-y: auto;
+}
+.proposal-stack__bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-2);
+}
+.proposal-stack__rows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Stacked: each level sits a step in, under the one it goes on top of. */
+.proposal-stack__row {
+  padding: var(--polvo-space-3) 0;
+  padding-left: calc(var(--proposal-level, 0) * var(--polvo-space-4));
+  border-top: 1px solid var(--polvo-border);
+}
+.proposal-stack__row:first-child {
+  border-top: none;
+}
+.proposal-stack__ended {
+  margin: var(--polvo-space-2) 0 0;
+}
+
+/* One proposal, printed: no box. A rule on the left only when it broke. */
+.proposal {
+  display: grid;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.proposal--problem {
+  padding-left: var(--polvo-space-3);
+  border-left: 2px solid var(--polvo-flame);
+}
+.proposal__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-1) var(--polvo-space-2);
+}
+.proposal__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--polvo-text-md);
+  font-weight: var(--polvo-weight-semibold);
+  overflow-wrap: anywhere;
+}
+.proposal__by,
+.proposal__note {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+}
+.proposal__problem {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-semibold);
+  color: var(--polvo-danger);
+  overflow-wrap: anywhere;
+}
+.proposal__facts {
+  display: grid;
+  margin: 0;
+}
+.proposal__facts > div {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  gap: var(--polvo-space-2);
+  padding: var(--polvo-space-1) 0;
+  border-top: 1px solid var(--polvo-border);
+}
+.proposal__facts dt {
+  padding-top: 2px;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
+.proposal__facts dd {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  overflow-wrap: anywhere;
+}
+.proposal__mono {
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+}
+/* The description, as it will be sent: lines kept, plain text, scrolling in place. */
+.proposal__body {
+  padding: var(--polvo-space-2) var(--polvo-space-3);
+  font-size: var(--polvo-text-sm);
+  line-height: var(--polvo-leading-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-left: 2px solid var(--polvo-border);
+}
+.proposal__body:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.proposal__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--polvo-text);
+  font-size: var(--polvo-text-sm);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  border-radius: var(--polvo-radius-sm);
+}
+/* Hover thickens the line; no colour change, so it reads the same over any state. */
+.proposal__link:hover {
+  text-decoration-thickness: 2px;
+}
+.proposal__link:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.proposal__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-2);
+}
+.proposal--ended .proposal__title {
+  font-weight: var(--polvo-weight-regular);
+}
+
+/* "Approve stack": what goes out, bottom first */
+.proposal-confirm__list {
+  display: grid;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  padding-left: var(--polvo-space-5);
+}
+.proposal-confirm__list > li {
+  display: grid;
+  gap: 2px;
+}
+.proposal-confirm__title {
+  font-weight: var(--polvo-weight-semibold);
+  overflow-wrap: anywhere;
+}
+.proposal-confirm__branch {
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+}
+.proposal-confirm__note {
+  margin: var(--polvo-space-3) 0 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+
+.proposal-edit {
+  display: grid;
+  gap: var(--polvo-space-4);
+}
+
+@media (max-width: 767px) {
+  .proposal__facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .proposal-stack__row {
+    padding-left: calc(var(--proposal-level, 0) * var(--polvo-space-2));
+  }
+}

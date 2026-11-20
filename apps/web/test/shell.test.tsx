@@ -219,24 +219,33 @@ describe("shell: the chat list", () => {
     setActiveSpaceId(SPACE.polvera);
     // Everything but Lesson Writer's question is answered: the queue holds one entry.
     const headers = { "x-space-id": SPACE.polvera, "content-type": "application/json" };
-    const queue = (await (await server.fetch("/api/review", { headers })).json()) as {
-      entries: { kind: string; sourceId: string; from: { label: string } }[];
-    };
-    for (const e of queue.entries) {
-      if (e.from.label === "Lesson Writer") continue;
-      const close = e.kind === "ready_child" || e.kind === "child_pr";
-      const [to, body] =
-        e.kind === "approval"
-          ? [`/approvals/${e.sourceId}/decision`, { decision: "deny" }]
-          : e.kind === "merge"
-            ? [`/review/${e.sourceId}/decision`, { decision: "reject" }]
-            : e.kind === "pr_tick"
-              ? [`/review/${e.sourceId}/decision`, { decision: "done" }]
-              : close
-                ? [`/children/${e.sourceId}/stop`, { discard: true }]
-                : [null, null];
-      if (to)
-        await server.fetch(`/api${to}`, { method: "POST", headers, body: JSON.stringify(body) });
+    // A rejected proposal hands its child back to the queue: a second pass answers that too.
+    for (let pass = 0; pass < 2; pass++) {
+      const queue = (await (await server.fetch("/api/review", { headers })).json()) as {
+        entries: { kind: string; sourceId: string; actions: string[]; from: { label: string } }[];
+      };
+      for (const e of queue.entries) {
+        if (e.from.label === "Lesson Writer") continue;
+        const close = e.kind === "ready_child" || e.kind === "child_pr";
+        const [to, body] =
+          e.kind === "approval"
+            ? [`/approvals/${e.sourceId}/decision`, { decision: "deny" }]
+            : e.kind === "merge"
+              ? [`/review/${e.sourceId}/decision`, { decision: "reject" }]
+              : e.kind === "pr_tick"
+                ? [`/review/${e.sourceId}/decision`, { decision: "done" }]
+                : close
+                  ? [`/children/${e.sourceId}/stop`, { discard: true }]
+                  : e.kind === "proposal"
+                    ? [
+                        `/proposals/${e.sourceId}/decision`,
+                        // An open pull request's new commits are sent; anything else is rejected.
+                        { decision: e.actions.includes("reject") ? "reject" : "approve" },
+                      ]
+                    : [null, null];
+        if (to)
+          await server.fetch(`/api${to}`, { method: "POST", headers, body: JSON.stringify(body) });
+      }
     }
     const { router } = mountApp("/");
     const pill = await within(await roster()).findByTestId("needs-you");

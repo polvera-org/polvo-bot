@@ -12,14 +12,15 @@ import { QueryView } from "../../components/QueryView";
 import { useAgentLook } from "../../lib/agents";
 import { formatStamp, relativeDay } from "../../lib/dates";
 import { safeHref } from "../../lib/links";
-import { Actions } from "./actions";
+import { Actions, ProposalEntry } from "./actions";
 
 import "./review.css";
 
 /**
  * Route `/review`: the one queue of everything that waits on the owner (design 2.9). An agent's
  * or an automation's approval, a child's merge past a limit, a lead's child that finished with
- * changes, an independent child's pull request, and a pull request to tick off. Each entry says
+ * changes, an independent child's pull request, a pull request proposal (with the same card and
+ * buttons as in its lead's chat), and a pull request to tick off. Each entry says
  * what it is, where it came from, what yes does, and carries its own decisions; they go to the
  * route of its kind. The server orders it: what holds a run first.
  *
@@ -297,7 +298,15 @@ function QueueItem({ entry, onDecided }: { entry: QueueEntry; onDecided?: () => 
 
       <div className="review-item__body">
         <p className="review-item__asks">{entry.asks}</p>
-        <Facts details={entry.details} />
+        {entry.kind === "proposal" ? (
+          <ProposalEntry
+            entry={entry}
+            onDecided={onDecided}
+            fallback={<Facts details={entry.details} />}
+          />
+        ) : (
+          <Facts details={entry.details} />
+        )}
         <p className="review-item__links">
           <Link className="review-link" to={entry.link}>
             {openWords(entry)} <Icon icon={ArrowUpRightIcon} size={14} />

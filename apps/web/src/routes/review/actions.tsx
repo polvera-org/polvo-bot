@@ -1,7 +1,7 @@
 import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
 import type { ApprovalStatus } from "@polvo/shared";
 import { Button, ConfirmDialog, Dialog, Icon, Textarea, useToast } from "@polvo/ui";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import {
   ApiError,
@@ -11,12 +11,14 @@ import {
   useDecideReview,
   useInvalidateSpace,
   useMergeChild,
+  useProposal,
   useStopChild,
   type ChildMergeResult,
   type QueueEntry,
 } from "../../api";
 import { UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
 import { mergeOutcomeWords, refusalWords } from "../../lib/children";
+import { ProposalCard } from "../chat/ProposalStack";
 
 /*
  * The buttons of a queue entry. The queue only reads: each decision goes to the route of the
@@ -37,9 +39,29 @@ export function Actions({ entry, onDecided }: { entry: QueueEntry; onDecided?: (
     case "child_pr":
       return <ChildActions entry={entry} onDecided={onDecided} />;
     case "proposal":
-      // Its own card comes with the proposals; until then it is decided where it shows.
+      // Its card brings its own buttons: `ProposalEntry`.
       return null;
   }
+}
+
+/**
+ * A pull request proposal: the same card as in its lead's chat, with the same buttons
+ * (`POST /api/proposals/:id/decision`, edit, propose on the base). `fallback` (the entry's facts)
+ * shows until the proposal is read.
+ */
+export function ProposalEntry({
+  entry,
+  onDecided,
+  fallback,
+}: {
+  entry: QueueEntry;
+  onDecided?: () => void;
+  fallback: ReactNode;
+}) {
+  const proposal = useProposal(entry.sourceId).data;
+  const lower = useProposal(proposal?.parentId ?? null).data;
+  if (!proposal) return <>{fallback}</>;
+  return <ProposalCard proposal={proposal} lower={lower ?? null} inQueue onDecided={onDecided} />;
 }
 
 /** Allow / Not now, as the approval card in a chat (`POST /api/approvals/:id/decision`). */

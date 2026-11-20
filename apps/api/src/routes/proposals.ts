@@ -13,6 +13,7 @@ import {
   proposalListSchema,
   proposalPatchInput,
   proposalSchema,
+  proposalStackResult,
 } from "@polvo/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -23,9 +24,6 @@ import { requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
 import { notFound } from "../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
-
-/** "Approve stack": one decision per proposal, bottom-up, up to the one pressed. */
-export const proposalStackResult = z.object({ items: z.array(proposalDecisionResult) });
 
 export function proposalRoutes(app: ZApp, ctx: RouteContext): void {
   const proposals = () => ctx.deps.engine.proposals;

@@ -14,13 +14,14 @@ import {
 } from "@polvo/shared";
 
 import { reasonWords, waitsForMerge } from "../../lib/children";
-import { QUEUE_APPROVALS, QUEUE_PROPOSALS, UNREADABLE_CHILDREN } from "../fixtures/orchestration";
+import { QUEUE_APPROVALS, UNREADABLE_CHILDREN } from "../fixtures/orchestration";
 import { HttpError, notFound, parse, route, type MockContext } from "../http";
 import { APPROVALS, type ApprovalRow } from "../player";
 import { strip, T, type AgentRow, type AutomationRow, type Scoped } from "../types";
 import type { SessionRow, ThreadRow } from "../types";
 import { mustBeSignedIn } from "./auth";
 import { activeRun, ensureApprovals, sendPrompt } from "./chat";
+import { proposalEntries, withoutProposed } from "./proposals";
 import { orchestrationLimits } from "./settings";
 import { getInSpace, inSpace } from "./util";
 
@@ -503,7 +504,8 @@ export const routes = [
           r.state === "open" || (r.state === "approved" && children.get(r.child.id)?.closed !== true),
       )
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    const live = inSpace<ChildRow>(ctx, ORCH.children).map((c) => liveChild(ctx, c));
+    // A child with a live pull request proposal waits on that: the proposal is its entry.
+    const live = withoutProposed(ctx, inSpace<ChildRow>(ctx, ORCH.children)).map((c) => liveChild(ctx, c));
     // Finished stacked children with changes and no item: they wait for the merge button.
     const ready = live
       .filter(waitsForMerge)
@@ -513,7 +515,7 @@ export const routes = [
       ...approvalEntries(ctx),
       ...rows.map((r) => reviewEntry(ctx, reviewDto(ctx, r))),
       ...live.flatMap((c) => childEntry(ctx, c)),
-      ...QUEUE_PROPOSALS.filter((p) => p.spaceId === ctx.space()).map(strip),
+      ...proposalEntries(ctx),
     ].sort(compareEntries);
     const count = waitingCount(entries);
     return { entries, count, items: rows.map((r) => reviewDto(ctx, r)), ready, open: count };

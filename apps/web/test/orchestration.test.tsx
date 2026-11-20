@@ -91,13 +91,13 @@ describe("a lead's chat and its children", () => {
     renderApp(`/chat/${CHAT.leadSprint}`, { ...polvera, resume: false });
     const strip = await screen.findByTestId("children-strip", {}, { timeout: 3000 });
     const summary = within(strip).getByRole("button", { expanded: false });
-    expect(summary).toHaveTextContent(/^6 helpers: /);
+    expect(summary).toHaveTextContent(/^7 helpers: /);
     expect(summary).toHaveTextContent(/1 working/);
     expect(summary).toHaveTextContent(/1 waiting for a slot/);
     expect(summary).toHaveTextContent(/1 with conflicts/);
     await u.click(summary);
     const rows = within(strip).getAllByTestId("child-row");
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(7);
     const byTitle = (t: string) => rows.find((r) => r.textContent?.includes(t))!;
     // Working: can be stopped, not merged.
     const running = byTitle("Check the sources in chapter 3");
@@ -189,16 +189,17 @@ describe("the review queue", () => {
         name: "Ask for its pull request",
       }),
     ).toBeInTheDocument();
-    // The proposal has no card of its own yet: it opens where it shows.
-    const proposal = list.find((e) => e.dataset.kind === "proposal")!;
-    expect(within(proposal).queryAllByRole("button")).toHaveLength(0);
+    // A pull request proposal: its card's own buttons, and a way to the stack where it shows.
+    const proposal = entryOf("Pull request: Chapter 4: proofreading, glossary and image paths")!;
+    expect(proposal.dataset.kind).toBe("proposal");
+    expect(await within(proposal).findByRole("button", { name: "Approve" })).toBeInTheDocument();
     expect(within(proposal).getByRole("link", { name: /Open the lead's chat/ })).toHaveAttribute(
       "href",
       `/chat/${CHAT.leadSprint}`,
     );
 
-    // Every entry but the proposal (nothing here decides it yet) waits on the owner.
-    const count = list.length - 1;
+    // Every entry waits on the owner, the proposals too.
+    const count = list.length;
     expect(screen.getByTestId("review-count")).toHaveTextContent(`${count} wait on you`);
     const dock = screen.getByRole("navigation", { name: "Main" });
     await waitFor(() =>
