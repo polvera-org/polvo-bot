@@ -52,7 +52,7 @@ steps:
     agent: ada
     title: "Agent git tools: git_status, propose/update/withdraw/list pull requests"
     depends_on: [s5-proposal-engine]
-    status: doing
+    status: done
 
   - id: s7-routes
     phase: implement
@@ -66,7 +66,7 @@ steps:
     agent: ada
     title: "Watch open PRs; switch an upper PR's base when the lower merges"
     depends_on: [s6-agent-tools]
-    status: todo
+    status: doing
 
   - id: s9-web-proposals
     phase: implement
