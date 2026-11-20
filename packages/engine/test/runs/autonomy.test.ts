@@ -5,12 +5,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
+import type { RunRequest } from "@polvo/kernel";
+import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
+
 import { autonomyOffFrom, engineConfigFromEnv } from "../../src/core/context.js";
 import { ISOLATION_CHECK_IDS, type IsolationReport } from "../../src/isolation/index.js";
+import { RUN_PROCESS_LIMITS } from "../../src/runs/limits.js";
 import {
   allUnder,
   autonomyUnsupported,
   decideAutonomy,
+  decideRunAutonomy,
   hostAutonomy,
   type AutonomyInput,
 } from "../../src/runs/autonomy.js";
@@ -54,6 +59,7 @@ const ok = (): AutonomyInput => ({
   runAs: { uid: 61000, gid: 61000 },
   engineUid: 999,
   folders,
+  modelProxy: true,
 });
 
 describe("the autonomy gate", () => {
@@ -104,6 +110,14 @@ describe("the autonomy gate", () => {
     expect((await decideAutonomy({ ...ok(), engineUid: null })).on).toBe(false);
   });
 
+  it("without the run's model proxy grant: no, whatever else holds (M1)", async () => {
+    expect(await decideAutonomy({ ...ok(), modelProxy: false })).toEqual({
+      on: false,
+      reason:
+        "polvo's model proxy is not running for this run, so it asks as usual: without the proxy, the harness's sign-in would be in the run's environment.",
+    });
+  });
+
   it("a read-only run never", async () => {
     expect((await decideAutonomy({ ...ok(), permission: "read" })).on).toBe(false);
   });
@@ -125,6 +139,65 @@ describe("the autonomy gate", () => {
       expect(d).toEqual({ on: false, reason: "A folder of this run is outside polvo's data, so it asks as usual." });
     }
     expect(await allUnder(root, folders)).toBe(true);
+  });
+});
+
+describe("the gate on a built request (decideRunAutonomy)", () => {
+  const POOL = { uid: 61000, gid: 61000 };
+  const GRANT = { url: "http://127.0.0.1:4422", token: "polvo-run-not-a-real-token" };
+  const made: RunRequest[] = [];
+  afterAll(() => made.forEach(removeRunDirs));
+  /** A request whose folders are all inside its own data folder, with everything the gate wants. */
+  const built = (over: Partial<RunRequest> = {}) => {
+    const req = tempRunRequest({
+      runAs: POOL,
+      modelProxy: GRANT,
+      processLimits: { ...RUN_PROCESS_LIMITS },
+      ...over,
+    });
+    made.push(req);
+    return req;
+  };
+  const decide = (req: RunRequest) =>
+    decideRunAutonomy({
+      ...ok(),
+      config: { ...ok().config, dataDir: path.dirname(req.workdir) },
+      req,
+    });
+
+  it("says yes with the grant, the limits and a run user", async () => {
+    expect(await decide(built())).toEqual({ on: true, reason: null });
+  });
+
+  // The three ways a run ends up without the grant all reach the gate as a request without it:
+  // POLVO_MODEL_PROXY=off, a proxy that could not bind at boot (`available()` false), and a grant
+  // that failed. The runner leaves `modelProxy` out in each (runs/autonomy-wiring.test.ts).
+  it.each<[string, Partial<RunRequest>]>([
+    ["no modelProxy field", { modelProxy: undefined }],
+    ["modelProxy null", { modelProxy: null }],
+  ])("no model proxy grant (%s): no, with why", async (_name, over) => {
+    const d = await decide(built(over));
+    expect(d.on).toBe(false);
+    expect(d.reason).toMatch(/^polvo's model proxy is not running for this run/);
+  });
+
+  it("no process limits: no", async () => {
+    expect(await decide(built({ processLimits: null }))).toEqual({
+      on: false,
+      reason: "This run would have no per-run limits, so it asks as usual.",
+    });
+  });
+
+  it("reads the profile, the permission, the run user and every folder from the request", async () => {
+    expect((await decide(built({ profile: "untrusted" }))).reason).toBe(
+      "An untrusted run never works without asking.",
+    );
+    expect((await decide(built({ permission: "read" }))).on).toBe(false);
+    expect((await decide(built({ runAs: null }))).on).toBe(false);
+    for (const out of [{ memoryDir: outside }, { stateDir: outside }, { extraDirs: [outside] }])
+      expect((await decide(built(out))).reason).toBe(
+        "A folder of this run is outside polvo's data, so it asks as usual.",
+      );
   });
 });
 

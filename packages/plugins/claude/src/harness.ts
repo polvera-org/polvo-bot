@@ -60,7 +60,7 @@ export const CLAUDE_CAPABILITIES: HarnessCapabilities = {
   fork: true,
   // Work without asking (design 9.3): `--dangerously-skip-permissions` in place of the permission
   // mode and the allow list; the deny list still holds on 2.1.322 (spike S8). The engine's gate
-  // decides; `autonomousRun` checks again.
+  // decides; `autonomousRun` checks again, and says no without the model proxy.
   autonomy: true,
 };
 

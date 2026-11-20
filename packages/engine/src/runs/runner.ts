@@ -103,9 +103,9 @@ import type { Presence } from "../threads/presence.js";
 import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
-import { decideAutonomy, hostAutonomy } from "./autonomy.js";
+import { decideRunAutonomy, hostAutonomy } from "./autonomy.js";
 import type { AutonomyDecision } from "./autonomy.js";
-import { autonomyUnderLimits, createDiskWatermark, processLimitsFor } from "./limits.js";
+import { createDiskWatermark, processLimitsFor } from "./limits.js";
 import { runInstructions, untrustedInstructions } from "./instructions.js";
 import { recordBody, recordItems } from "./record.js";
 import { ensureHarnessState } from "./harness-state.js";
@@ -1396,27 +1396,16 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     // W12: prlimit caps on every run with a run user (design 9.1), autonomous or not.
     const processLimits = processLimitsFor(config, rt.runAs);
     if (processLimits) req.processLimits = processLimits;
-    // Work without asking (design 9.3): the engine's gate, never the plugin's. Fails closed.
-    const gate = await decideAutonomy({
+    // Work without asking (design 9.3): the engine's gate, never the plugin's. Fails closed, and
+    // never without the model proxy's grant or the limits.
+    const autonomy = await decideRunAutonomy({
       config,
       selfTest: deps.isolation,
       agentSetting: a.agent.autonomy === true,
       harness: x.harness,
-      profile: untrusted ? "untrusted" : "standard",
-      permission: req.permission,
-      runAs: rt.runAs,
       engineUid: process.getuid?.() ?? null,
-      folders: [
-        req.workdir,
-        ...(req.extraDirs ?? []),
-        ...(req.memoryDir ? [req.memoryDir] : []),
-        ...(req.stateDir ? [req.stateDir] : []),
-        req.home,
-        req.runDir,
-      ],
+      req,
     });
-    // Never without the limits: an autonomous run without them cannot be built.
-    const autonomy = autonomyUnderLimits(gate, req.processLimits);
     if (autonomy.on) req.autonomy = true;
     return { req, closeNetwork, autonomy };
   }

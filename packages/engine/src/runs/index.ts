@@ -11,7 +11,13 @@ export type {
   RunnerDeps,
   SlotInfo,
 } from "./runner.js";
-export { allUnder, autonomyUnsupported, decideAutonomy, hostAutonomy } from "./autonomy.js";
+export {
+  allUnder,
+  autonomyUnsupported,
+  decideAutonomy,
+  decideRunAutonomy,
+  hostAutonomy,
+} from "./autonomy.js";
 export type { AutonomyDecision, AutonomyInput } from "./autonomy.js";
 export {
   RUN_PROCESS_LIMITS,

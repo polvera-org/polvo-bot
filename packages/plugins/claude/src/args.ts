@@ -141,13 +141,15 @@ export const SKIP_PERMISSIONS_FLAG = "--dangerously-skip-permissions";
 /**
  * Work without asking, as the adapter re-checks it: the engine's gate said yes, and nothing here
  * says no. Never untrusted, never a read or summary run, never without a run user or as root (the
- * CLI refuses root, and `IS_SANDBOX` would lift that, so it is never set either).
+ * CLI refuses root, and `IS_SANDBOX` would lift that, so it is never set either), and never
+ * without the model proxy: without it the run's env holds the owner's own sign-in.
  */
 export function autonomousRun(
-  req: Pick<RunRequest, "autonomy" | "profile" | "permission" | "purpose" | "runAs">,
+  req: Pick<RunRequest, "autonomy" | "profile" | "permission" | "purpose" | "runAs" | "modelProxy">,
 ): boolean {
   return (
     req.autonomy === true &&
+    req.modelProxy != null &&
     req.profile !== "untrusted" &&
     req.permission === "edit" &&
     req.purpose !== "summary" &&

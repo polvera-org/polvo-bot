@@ -65,6 +65,7 @@ describe("per-run process limits", () => {
       engineUid: 999,
       // Strictly inside the data folder: the folder itself is refused.
       folders: [runFolder],
+      modelProxy: true,
     };
     const yes = await decideAutonomy(input);
     expect(yes.on).toBe(true);

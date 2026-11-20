@@ -15,6 +15,10 @@ import { CLAUDE_CAPABILITIES, createClaudeHarness, withoutForbidden } from "../s
 import { claudeSettings } from "../src/settings.js";
 
 const POOL = { uid: 61000, gid: 61000 };
+/** The run's per-run model proxy grant. Not a real token shape. */
+const GRANT = { url: "http://127.0.0.1:4422", token: "polvo-run-not-a-real-token" };
+/** What the engine's gate hands over for an autonomous run. */
+const AUTO = { autonomy: true, runAs: POOL, modelProxy: GRANT } as const;
 
 const req = (over: Partial<RunRequest> = {}): RunRequest => {
   const r = tempRunRequest(over);
@@ -59,7 +63,7 @@ describe("claude: work without asking", () => {
   });
 
   it("autonomous: the skip flag replaces the permission mode, the prompts and the allow list", () => {
-    const a = args({ autonomy: true, runAs: POOL, mcp, network: true });
+    const a = args({ ...AUTO, mcp, network: true });
     expect(a).toContain(SKIP_PERMISSIONS_FLAG);
     expect(SKIP_PERMISSIONS_FLAG).toBe("--dangerously-skip-permissions");
     for (const f of PERMISSION_FLAGS) expect(a).not.toContain(f);
@@ -76,8 +80,8 @@ describe("claude: work without asking", () => {
 
   it("never combined with --restricted", () => {
     for (const r of [
-      { autonomy: true, runAs: POOL },
-      { autonomy: true, runAs: POOL, mcp },
+      { ...AUTO },
+      { ...AUTO, mcp },
       { autonomy: false, runAs: POOL },
     ])
       expect(args(r)).not.toContain("--restricted");
@@ -92,7 +96,7 @@ describe("claude: work without asking", () => {
 
   it("never as root, and never without a run user", () => {
     for (const runAs of [null, { uid: 0, gid: 0 }, { uid: 0, gid: 61000 }, { uid: 61000, gid: 0 }]) {
-      const a = args({ autonomy: true, runAs });
+      const a = args({ ...AUTO, runAs });
       expect(a).not.toContain(SKIP_PERMISSIONS_FLAG);
       expect(a).toContain("--permission-mode");
     }
@@ -100,16 +104,28 @@ describe("claude: work without asking", () => {
 
   it("untrusted runs never skip permissions, whatever the request says", () => {
     for (const permission of ["read", "edit"] as const) {
-      const a = args({ autonomy: true, runAs: POOL, profile: "untrusted", permission });
+      const a = args({ ...AUTO, profile: "untrusted", permission });
       expect(a).not.toContain(SKIP_PERMISSIONS_FLAG);
       expect(a).toContain("--permission-mode");
     }
-    expect(autonomousRun({ autonomy: true, runAs: POOL, profile: "untrusted", permission: "edit" })).toBe(false);
+    expect(autonomousRun({ ...AUTO, profile: "untrusted", permission: "edit" })).toBe(false);
+  });
+
+  it("never without the model proxy: the owner's sign-in would be in the run's env (M1)", () => {
+    for (const modelProxy of [undefined, null]) {
+      const r = { ...AUTO, mcp, modelProxy };
+      expect(autonomousRun({ ...r, permission: "edit" })).toBe(false);
+      const a = args(r);
+      expect(a).not.toContain(SKIP_PERMISSIONS_FLAG);
+      expect(a[a.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
+      const settings = claudeSettings(req(r), null) as { permissions?: { disableBypassPermissionsMode?: string } };
+      expect(settings.permissions?.disableBypassPermissionsMode).toBe("disable");
+    }
   });
 
   it("a read run or a summary never skips permissions", () => {
-    expect(args({ autonomy: true, runAs: POOL, permission: "read" })).not.toContain(SKIP_PERMISSIONS_FLAG);
-    const summary = summaryRequest(req({ autonomy: true, runAs: POOL, conversationId: "c1" }));
+    expect(args({ ...AUTO, permission: "read" })).not.toContain(SKIP_PERMISSIONS_FLAG);
+    const summary = summaryRequest(req({ ...AUTO, conversationId: "c1" }));
     expect(summary.autonomy).toBe(false);
     const a = buildClaudeArgs({ ...base, mode: "resume", req: { ...summary, autonomy: true } });
     expect(a).not.toContain(SKIP_PERMISSIONS_FLAG);
@@ -120,7 +136,7 @@ describe("claude: every Write deny has its Edit twin (Write rules match nothing 
   const shapes: [string, Partial<RunRequest>][] = [
     ["edit", {}],
     ["read", { permission: "read" }],
-    ["autonomous", { autonomy: true, runAs: POOL, mcp }],
+    ["autonomous", { ...AUTO, mcp }],
     ["untrusted", { profile: "untrusted" }],
     ["memory outside", { memoryDir: "/srv/polvo/memory/abc/agent" }],
     ["extra folders", { extraDirs: ["/var/lib/polvo/checkouts/abc/s1-api", "/var/lib/polvo/checkouts/abc/s1-web"] }],
@@ -157,10 +173,10 @@ describe("claude: the run's environment and settings", () => {
     const of = (over: Partial<RunRequest>) =>
       claudeSettings(req(over), null) as { permissions?: { disableBypassPermissionsMode?: string } };
     expect(of({ runAs: POOL }).permissions?.disableBypassPermissionsMode).toBe("disable");
-    expect(of({ autonomy: true, runAs: { uid: 0, gid: 0 } }).permissions?.disableBypassPermissionsMode).toBe("disable");
-    expect(of({ autonomy: true, runAs: POOL, profile: "untrusted" }).permissions?.disableBypassPermissionsMode).toBe(
+    expect(of({ ...AUTO, runAs: { uid: 0, gid: 0 } }).permissions?.disableBypassPermissionsMode).toBe("disable");
+    expect(of({ ...AUTO, profile: "untrusted" }).permissions?.disableBypassPermissionsMode).toBe(
       "disable",
     );
-    expect(of({ autonomy: true, runAs: POOL }).permissions).toBeUndefined();
+    expect(of({ ...AUTO }).permissions).toBeUndefined();
   });
 });

@@ -9,16 +9,26 @@
 // 4. The run is not `untrusted`. Never, whatever the setting (GitHub review and fix runs).
 // 5. Every folder of the run is strictly inside `POLVO_DATA_DIR`.
 // 6. The agent's setting is on and `POLVO_AUTONOMY` is not off.
+// 7. The run reaches its model through polvo's model proxy, with a per-run grant (S-01). Without
+//    it the harness's own sign-in is in the run's env, readable with nothing to ask first: the
+//    proxy off (`POLVO_MODEL_PROXY=off`), not bound at boot, or a failed grant all say no.
 // Plus: the harness implements it (`capabilities.autonomy`: Claude Code only, owner's decision on
 // D3, 2026-11-20), and the run may edit (a `read` run or a summary never skips anything).
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 
-import type { HarnessCapabilities, PermissionMode, RunAs, RunProfile } from "@polvo/kernel";
+import type {
+  HarnessCapabilities,
+  PermissionMode,
+  RunAs,
+  RunProfile,
+  RunRequest,
+} from "@polvo/kernel";
 
 import type { EngineConfig } from "../core/context.js";
 import { isolationProven } from "../isolation/index.js";
 import type { IsolationSelfTest } from "../isolation/index.js";
+import { autonomyUnderLimits } from "./limits.js";
 
 /** Why a harness without `capabilities.autonomy` asks as usual. Shown in the API, the editor and a run's notice. */
 export const autonomyUnsupported = (harnessName: string): string =>
@@ -56,6 +66,8 @@ export interface AutonomyInput {
   engineUid: number | null;
   /** Every folder the run is given: workdir, extras, memory, HOME, run folder. */
   folders: string[];
+  /** Condition 7: the run has its per-run model proxy grant, so the harness's sign-in stays host-side. */
+  modelProxy: boolean;
 }
 
 /** `on`: the run works without asking. `reason`: why not, when the agent asked for it; null when it did not. */
@@ -100,6 +112,11 @@ export async function decideAutonomy(i: AutonomyInput): Promise<AutonomyDecision
   const host = hostAutonomy(i.config, i.selfTest);
   if (host) return off(host);
   if (i.permission !== "edit") return off("A read-only run never works without asking.");
+  // Condition 7.
+  if (!i.modelProxy)
+    return off(
+      "polvo's model proxy is not running for this run, so it asks as usual: without the proxy, the harness's sign-in would be in the run's environment.",
+    );
   // Condition 1, the run's half. The CLI refuses its flag as root, and polvo never relies on that.
   if (!i.runAs || i.runAs.uid === 0 || i.runAs.gid === 0)
     return off("This run has no separate run user, so it asks as usual.");
@@ -113,4 +130,33 @@ export async function decideAutonomy(i: AutonomyInput): Promise<AutonomyDecision
     return off("A folder of this run could not be checked, so it asks as usual.");
   }
   return { on: true, reason: null };
+}
+
+/**
+ * The gate for one built request, as the runner calls it: the run user, the permission, the
+ * folders and the model proxy grant are read from the request itself, and the answer is never yes
+ * without the request's process limits (W12).
+ */
+export async function decideRunAutonomy(
+  i: Omit<AutonomyInput, "permission" | "runAs" | "folders" | "modelProxy" | "profile"> & {
+    req: RunRequest;
+  },
+): Promise<AutonomyDecision> {
+  const { req, ...rest } = i;
+  const gate = await decideAutonomy({
+    ...rest,
+    profile: req.profile ?? "standard",
+    permission: req.permission,
+    runAs: req.runAs,
+    modelProxy: req.modelProxy != null,
+    folders: [
+      req.workdir,
+      ...(req.extraDirs ?? []),
+      ...(req.memoryDir ? [req.memoryDir] : []),
+      ...(req.stateDir ? [req.stateDir] : []),
+      req.home,
+      req.runDir,
+    ],
+  });
+  return autonomyUnderLimits(gate, req.processLimits);
 }
