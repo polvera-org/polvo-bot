@@ -20,6 +20,7 @@ import {
   parseGithubRemote,
   privilegedCommand,
   pushFailureDetail,
+  pushFailureHint,
   pushRefspec,
   slugify,
   sniffImage,
@@ -170,6 +171,14 @@ describe("pure helpers", () => {
     );
 
     expect(pushFailureDetail("", `remote: ${"x".repeat(1000)}`).length).toBeLessThanOrEqual(400);
+  });
+
+  test("a push GitHub refused for the workflow scope says to sync the folder first", () => {
+    const stdout =
+      "To https://github.com/o/r.git\n!\trefs/heads/agent/a:refs/heads/polvo/a\t[remote rejected] (refusing to allow a Personal Access Token to create or update workflow `.github/workflows/ci.yml` without `workflow` scope)\nDone\n";
+    expect(pushFailureHint(stdout)).toMatch(/Sync the folder with its base first \(Fetch and sync\)/);
+    expect(pushFailureHint("! [rejected] (fetch first)")).toBeNull();
+    expect(pushFailureHint("remote: GH007: Your push would publish a private email address.")).toBeNull();
   });
 
   test("a push may land on a polvo/* name, never on anything else", () => {

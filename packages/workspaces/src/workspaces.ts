@@ -52,6 +52,7 @@ import {
   isLoopbackHttpUrl,
   openPr as openPrRequest,
   pushFailureDetail,
+  pushFailureHint,
   pushRefspec,
   stripUserInfo,
   withRemoteEnv,
@@ -1833,9 +1834,11 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
                 "stale",
                 `the remote already has a branch named ${remoteBranch}`,
               );
+            const detail = pushFailureDetail(pushed.stdout, pushed.stderr);
+            const hint = pushFailureHint(`${pushed.stdout}\n${pushed.stderr}`);
             throw new WorkspaceError(
               "git",
-              `git push failed (exit ${pushed.code}): ${pushFailureDetail(pushed.stdout, pushed.stderr)}`,
+              `git push failed (exit ${pushed.code}): ${detail}${hint ? ` ${hint}` : ""}`,
             );
           }
           if (remoteBranch !== c.branch) {

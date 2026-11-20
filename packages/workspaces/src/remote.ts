@@ -303,6 +303,18 @@ export function pushFailureDetail(stdout: string, stderr: string): string {
   return clean.length > 400 ? `${clean.slice(0, 399)}…` : clean;
 }
 
+/**
+ * A plain next step for a push failure the owner can fix, or null. GitHub refuses a token without
+ * the `workflow` scope when the pushed branch's workflow files differ from the repository's: a
+ * branch made on an older base carries the old ones, and syncing the folder with its base first
+ * brings the current ones in.
+ */
+export function pushFailureHint(output: string): string | null {
+  if (/without [`'"]?workflow[`'"]? scope/i.test(output))
+    return "The branch was made on an older base whose workflow files differ from the current ones. Sync the folder with its base first (Fetch and sync), then try again.";
+  return null;
+}
+
 // ---- GitHub ----------------------------------------------------------------------------------------
 
 /** `owner/repo` for a github.com remote, or null for any other host. */
