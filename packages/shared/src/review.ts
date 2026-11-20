@@ -13,6 +13,7 @@ import {
 /**
  * The owner's review queue: a child's merge that is past a limit or touches a sensitive path, and
  * an independent child's pull request to tick off. Only the owner's routes decide an item.
+ * `GET /api/review` also lists the one queue (`entries`) built from every source.
  */
 
 /** Why an item is in the queue, in the order they were found. */
@@ -63,11 +64,100 @@ export const reviewItemSchema = z.object({
 export type ReviewItemDto = z.infer<typeof reviewItemSchema>;
 
 /**
- * GET /api/review. `items`: state open or approved, oldest first. `ready`: stacked children that
- * finished with changes and wait for the owner's merge or close (no item: nothing was past a
- * limit), across every lead, oldest first. `open`: the badge count, open items plus `ready`.
+ * One queue for everything that waits on the owner (design 2.9). Each entry has one shape whatever
+ * its source. The queue only reads: a decision goes to the route of the entry's kind, with
+ * `sourceId` as the id.
+ *
+ * - `approval`: a pending approval (`POST /api/approvals/:sourceId/decision`, `approve | deny`): a
+ *   running chat's tool permission, an automation step waiting on the owner, a page publish, a
+ *   pull request card.
+ * - `merge`: a child's merge past a limit (`POST /api/review/:sourceId/decision`,
+ *   `approve | reject | send_back`).
+ * - `pr_tick`: an independent child's open pull request to tick off (`POST
+ *   /api/review/:sourceId/decision`, `done`).
+ * - `ready_child`: a stacked child that ended with changes, also one that failed, and any ended
+ *   child whose copy could not be read (`POST /api/children/:sourceId/merge`, `POST
+ *   /api/children/:sourceId/stop` with `discard: true` to close).
+ * - `child_pr`: an independent child that ended with changes and has a remote (`POST
+ *   /api/children/:sourceId/merge` asks for its pull request; `stop` closes).
+ * - `proposal`: a pull request proposal (added with the proposals).
+ */
+export const QUEUE_KINDS = [
+  "approval",
+  "merge",
+  "ready_child",
+  "child_pr",
+  "proposal",
+  "pr_tick",
+] as const;
+export type QueueKind = (typeof QUEUE_KINDS)[number];
+
+/** Where an entry comes from: a chat, a routine's chat, a lead's child, an automation's run. */
+export const QUEUE_FROM_KINDS = ["chat", "routine", "child", "automation"] as const;
+export type QueueFromKind = (typeof QUEUE_FROM_KINDS)[number];
+
+/** What the owner can do. `open` follows `link` and decides nothing. */
+export const QUEUE_ACTIONS = [
+  "approve",
+  "deny",
+  "reject",
+  "send_back",
+  "merge",
+  "close",
+  "done",
+  "retry",
+  "open",
+] as const;
+export type QueueAction = (typeof QUEUE_ACTIONS)[number];
+
+/** `waiting`: on the owner. `in_progress`: decided and being carried out (an approved merge). */
+export const QUEUE_STATES = ["waiting", "in_progress"] as const;
+export type QueueState = (typeof QUEUE_STATES)[number];
+
+export const queueEntrySchema = z.object({
+  /** `${kind}:${sourceId}`, stable across reads. */
+  id: z.string(),
+  kind: z.enum(QUEUE_KINDS),
+  /** The approval, review item, child or proposal id: what the decision route takes. */
+  sourceId: z.uuid(),
+  title: z.string(),
+  from: z.object({
+    kind: z.enum(QUEUE_FROM_KINDS),
+    threadId: z.uuid().nullable(),
+    agentId: z.uuid().nullable(),
+    /** The chat's title, or the automation's name. */
+    label: z.string(),
+  }),
+  /** One sentence: what yes does. */
+  asks: z.string(),
+  details: z.array(z.object({ label: z.string(), value: z.string() })),
+  /** Empty when there is nothing to decide now (`in_progress`). */
+  actions: z.array(z.enum(QUEUE_ACTIONS)),
+  /** An app path: the chat, the lead's chat, or the automation run. */
+  link: z.string(),
+  /** A run or an automation step is held until the owner answers. Listed first. */
+  blocking: z.boolean(),
+  /** Something went wrong with it: its run failed, or its copy could not be read. */
+  problem: z.string().nullable(),
+  since: isoDate,
+  expiresAt: isoDate.nullable(),
+  state: z.enum(QUEUE_STATES),
+});
+export type QueueEntryDto = z.infer<typeof queueEntrySchema>;
+
+/**
+ * GET /api/review. `entries`: the one queue, blocking first, then by `expiresAt` (soonest first,
+ * none last), then oldest first. `count`: entries in state `waiting` with an action other than
+ * `open`; the dock's badge and the sidebar's pill both show it. `open`: the same number as
+ * `count`, for the web that reads it.
+ *
+ * Kept until the web reads `entries` only: `items` (review items open or approved, oldest first)
+ * and `ready` (stacked children that finished with changes, no item, across every lead, oldest
+ * first).
  */
 export const reviewListSchema = z.object({
+  entries: z.array(queueEntrySchema),
+  count: z.number().int().nonnegative(),
   items: z.array(reviewItemSchema),
   ready: z.array(childSchema),
   open: z.number().int().nonnegative(),

@@ -58,6 +58,20 @@ export interface ReviewView {
 
 export type ReviewDecision = "approve" | "reject" | "send_back" | "done";
 
+/**
+ * Why a child waits on the owner without a review item (design 2.9, the queue's `ready_child` and
+ * `child_pr`). `merge`: stacked, ended with changes. `failed`: stacked, its run failed, but it
+ * changed something (a merge still takes it). `pr`: independent, ended with changes, its folder
+ * has a remote and no pull request was asked for yet. `unreadable`: ended, but its copy's status
+ * could not be read, so nobody knows whether it changed anything.
+ */
+export type ChildWait = "merge" | "failed" | "pr" | "unreadable";
+
+export interface WaitingChild {
+  view: ChildView;
+  why: ChildWait;
+}
+
 export interface ReviewService {
   /** State open or approved, oldest first. */
   list(space: SpaceRef): Promise<ReviewView[]>;
@@ -69,6 +83,11 @@ export interface ReviewService {
    * nothing was past a limit, the owner just has not decided yet. Oldest first.
    */
   ready(space: SpaceRef): Promise<ChildView[]>;
+  /**
+   * Every open child that waits on the owner's merge, pull request or close, with why: `ready`'s
+   * children (`merge`) and the ones it leaves out (`failed`, `pr`, `unreadable`). Oldest first.
+   */
+  waiting(space: SpaceRef): Promise<WaitingChild[]>;
   /**
    * Throws `not_found`, `not_open` (the item is not open, or someone else decided first) and
    * `wrong_kind` (`done` is for pull request items, the others for merge items).
@@ -83,6 +102,9 @@ export interface ReviewService {
 /** Ended runs whose work is still in the child's copy (failed is not offered a merge). */
 const READY_STATES = ["reported", "stopped", "done"] as const satisfies readonly ChildState[];
 
+/** The states `waiting` reads: the ended ones, failed included. */
+const WAIT_STATES = [...READY_STATES, "failed"] as const satisfies readonly ChildState[];
+
 /**
  * The same rule as the web's `childNext(...).merge`: open, stacked, ended, and changed something
  * (unsaved files or commits of its own).
@@ -96,6 +118,25 @@ export function waitsForMerge(
     (READY_STATES as readonly ChildState[]).includes(v.state) &&
     (v.files > 0 || v.commits > 0)
   );
+}
+
+/**
+ * Why the child waits on the owner, or null when it does not: closed, scratch, still working or
+ * in review, changed nothing, or an independent child with nowhere to push.
+ */
+export function childWait(
+  v: Pick<
+    ChildView,
+    "closed" | "kind" | "state" | "files" | "commits" | "statusError" | "canOpenPr" | "prUrl"
+  >,
+): ChildWait | null {
+  if (v.closed || v.kind === "scratch") return null;
+  // `done` is set when the run ended with an unchanged copy: nothing to merge, readable or not.
+  if (!(WAIT_STATES as readonly ChildState[]).includes(v.state) || v.state === "done") return null;
+  if (v.statusError) return "unreadable";
+  if (v.files === 0 && v.commits === 0) return null;
+  if (v.kind === "stacked") return v.state === "failed" ? "failed" : "merge";
+  return v.canOpenPr && !v.prUrl ? "pr" : null;
 }
 
 const TARGET: Record<ReviewDecision, ReviewState> = {
@@ -173,6 +214,22 @@ export function createReviewService(ctx: Ctx): ReviewService {
       try {
         const v = await viewOf(ctx, space, row);
         if (waitsForMerge(v)) out.push(v);
+      } catch {
+        // A child going away while it is read: not shown.
+      }
+    }
+    return out;
+  }
+
+  async function waiting(space: SpaceRef): Promise<WaitingChild[]> {
+    const rows = await inSpace(space, (d) => listChildrenInStates(d, WAIT_STATES));
+    const out: WaitingChild[] = [];
+    for (const row of rows) {
+      if (row.closedAt || row.kind === "scratch" || row.state === "done") continue;
+      try {
+        const view = await viewOf(ctx, space, row);
+        const why = childWait(view);
+        if (why) out.push({ view, why });
       } catch {
         // A child going away while it is read: not shown.
       }
@@ -277,6 +334,7 @@ export function createReviewService(ctx: Ctx): ReviewService {
     list,
     count: (space) => inSpace(space, (d) => countOpenReviewItems(d)),
     ready,
+    waiting,
     decide,
   };
 }
