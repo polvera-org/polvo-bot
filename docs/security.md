@@ -188,6 +188,34 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
 - **Low findings S-10 to S-20** are in the security review's backlog. S-19 (CI security checks)
   is the most urgent now that agents open pull requests.
 
+## Not yet verified
+
+Things the code or a review assumes that nobody has yet seen work against the real service. Each
+stays here until someone checks it, then moves out with the date and the result.
+
+- **Cursor with permissions skipped.** `--force` (alias `--yolo`) exists on the pinned Cursor CLI
+  (2026.11.17). From reading its bundled code it also trusts the workspace and approves web fetch
+  and web search by itself. It was never run with the flag, so its effect on deny rules, on MCP
+  tools and as root is unknown. Decision (2026-11-20): autonomy ships for Claude only; Cursor
+  stays fail-closed until one supervised run with a throwaway key in a throwaway container
+  checks it.
+- **Claude sign-in with no browser, last step.** In the container, `setup-token` on the pinned
+  Claude CLI (2.1.322) prints the link and asks for the code, and Polvo reads that output
+  correctly. The code exchange needs a real account and was not tried. One sign-in through the
+  Claude plugin's page in a running container closes this.
+- **Claude `Write(...)` deny rules match nothing** on 2.1.322, with or without permissions
+  skipped. Bash, `Read(...)` and `Edit(...)` rules do block. The plugin sends an `Edit(...)` rule
+  beside every `Write(...)` one, so its deny list holds. **Invariant: never ship a `Write(...)`
+  deny without its `Edit(...)` twin**, and check this again whenever the CLI pin moves.
+- **Claude with permissions skipped** must never get `IS_SANDBOX=1` (it lifts the CLI's refusal to
+  run as root) and never be combined with `--restricted` (the two conflict).
+- **Pull request proposals against GitHub itself.** Tested against the fake GitHub only. Not yet
+  seen end to end: a real push and pull request from an approval, a real Claude or Cursor run
+  calling the proposal tools, the 60-second watcher moving a stacked pull request's base after
+  the lower one merges, and the proposal limits.
+
+Evidence for the first four: [the S7 and S8 spikes](research/workspace-container-spike-s7-s8.md).
+
 ## CI threat model
 
 The workflow is `.github/workflows/ci.yml`. It assumes the author of a pull request is hostile
