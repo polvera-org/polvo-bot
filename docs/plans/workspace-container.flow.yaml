@@ -301,7 +301,7 @@ steps:
     title: "W11: autonomy setting, the fail-closed gate, and skip-permission flags for each harness"
     depends_on: ["w3", "live-homelab", "s7s8"]
     artifacts: ["packages/engine/src/runs/runner.ts", "packages/plugins/claude/src", "packages/plugins/cursor/src", "apps/web/src"]
-    status: todo
+    status: done
 
   - id: w12
     phase: implement
@@ -309,7 +309,7 @@ steps:
     title: "W12: per-run limits with prlimit, and a disk watermark that pauses runs"
     depends_on: ["w11"]
     artifacts: ["packages/engine/src/runs/runner.ts"]
-    status: todo
+    status: doing
 
   - id: review-autonomy
     phase: verify
