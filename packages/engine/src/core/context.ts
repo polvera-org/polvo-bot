@@ -101,6 +101,11 @@ export interface EngineConfig {
    * `on`: each agent's own setting decides, behind the gate. Anything else (`off`, a typo) is off.
    */
   autonomyOff?: boolean;
+  /**
+   * `POLVO_MIN_FREE_GB` (default 5; 0 turns it off): a run is refused while `dataDir` has less
+   * free space than this (design 9.2, W12, `runs/limits.ts`). Absent: the default.
+   */
+  minFreeGb?: number;
 }
 
 /**
@@ -116,6 +121,18 @@ export function isWorkspaceContainer(env: Readonly<Record<string, string | undef
 export function autonomyOffFrom(raw: string | undefined): boolean {
   const v = (raw ?? "").trim().toLowerCase();
   return !(v === "" || v === "on");
+}
+
+/** `POLVO_MIN_FREE_GB` when unset (design 9.2). */
+export const DEFAULT_MIN_FREE_GB = 5;
+
+/** `POLVO_MIN_FREE_GB`: a number of GB, 0 turns the watermark off. Throws on anything else. */
+export function minFreeGbFrom(raw: string | undefined): number {
+  const v = raw?.trim();
+  if (!v) return DEFAULT_MIN_FREE_GB;
+  if (!/^\d+(\.\d+)?$/.test(v))
+    throw new Error("POLVO_MIN_FREE_GB must be a number of GB, for example 5 (0 turns it off)");
+  return Number(v);
 }
 
 /** `first-last`, both positive integers, first <= last. Null for unset; throws on a bad value. */
@@ -178,6 +195,7 @@ export function engineConfigFromEnv(
     modelProxyOff: env.POLVO_MODEL_PROXY?.trim().toLowerCase() === "off",
     testPgUrl: env.POLVO_TEST_PG_URL?.trim() || null,
     autonomyOff: autonomyOffFrom(env.POLVO_AUTONOMY),
+    minFreeGb: minFreeGbFrom(env.POLVO_MIN_FREE_GB),
     ...(env.POLVO_MODEL_PROXY_PORT && Number.isInteger(Number(env.POLVO_MODEL_PROXY_PORT))
       ? { modelProxyPort: Number(env.POLVO_MODEL_PROXY_PORT) }
       : {}),
@@ -208,6 +226,8 @@ export interface EngineDeps {
    * `isolationProven(config, isolation)`. Absent: isolation is not proven.
    */
   isolation?: IsolationSelfTest | null;
+  /** Free bytes on the filesystem of a folder (the disk watermark). Default: `statfs`. Tests fake it. */
+  freeDisk?: (dir: string) => Promise<number>;
   now?: () => Date;
 }
 

@@ -80,6 +80,8 @@ export interface TestEngineOptions {
   secrets?: string[];
   /** Reuse a data directory (a second engine over the same files, as after a restart). */
   dataDir?: string;
+  /** The disk watermark's reading (EngineDeps.freeDisk). */
+  freeDisk?: (dir: string) => Promise<number>;
 }
 
 const git = (cwd: string, ...args: string[]) =>
@@ -135,6 +137,8 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
     approvalSweepMs: 60_000,
     limits: { ...DEFAULT_RUN_LIMITS, killGraceMs: 300 },
     permissionHarnesses: ["fake"],
+    // The watermark reads the test machine's disk only in the tests that set it (runs/limits).
+    minFreeGb: 0,
     ...o.config,
   };
   const engine = createEngine({
@@ -148,6 +152,7 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
     budget: createBudgetService(),
     workspaces: createWorkspaces({ dataDir, allowLocalRemotes: true, isSensitivePath }),
     ...(o.router ? { router: o.router } : {}),
+    ...(o.freeDisk ? { freeDisk: o.freeDisk } : {}),
   });
   engine.provide();
   await engine.start();

@@ -105,7 +105,7 @@ import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
 import { decideAutonomy, hostAutonomy } from "./autonomy.js";
 import type { AutonomyDecision } from "./autonomy.js";
-import { autonomyUnderLimits, processLimitsFor } from "./limits.js";
+import { autonomyUnderLimits, createDiskWatermark, processLimitsFor } from "./limits.js";
 import { runInstructions, untrustedInstructions } from "./instructions.js";
 import { recordBody, recordItems } from "./record.js";
 import { ensureHarnessState } from "./harness-state.js";
@@ -482,6 +482,13 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   let hooks: RunHooks = {};
   let shuttingDown = false;
   let warnedDevUntrusted = false;
+  // Design 9.2 (W12): read before each run starts; under POLVO_MIN_FREE_GB the run is refused.
+  const disk = createDiskWatermark({
+    dataDir: config.dataDir,
+    ...(config.minFreeGb !== undefined ? { minFreeGb: config.minFreeGb } : {}),
+    log,
+    ...(deps.freeDisk ? { read: deps.freeDisk } : {}),
+  });
 
   // --- starting -----------------------------------------------------------------------------
 
@@ -1431,6 +1438,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     a.harness = harness;
     a.billing = billingOf(harness);
     a.limits = runLimitsFor(config.limits, a.billing);
+
+    // Design 9.2 (W12): no run starts on a nearly full disk. Before the checkout is made.
+    const diskLow = await disk.check();
+    if (diskLow) return end(a, { state: "failed", endReason: "error", error: diskLow });
 
     const parent = a.internal.parent;
     const plan = await budget.planRun(space, {
