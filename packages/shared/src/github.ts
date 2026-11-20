@@ -358,6 +358,10 @@ export const githubReviewNodeOutput = z.strictObject({
   /** `skipped` port only: why. */
   skipReason: z.string().nullable(),
   minor: z.number().int().nonnegative(),
+  /** Findings version 2 only (the autonomous rubric): real problems the fixer decides on its own. */
+  major: z.number().int().nonnegative(),
+  /** `minor + major`: what a fix of scope `all` would act on. */
+  fixable: z.number().int().nonnegative(),
   needsHuman: z.number().int().nonnegative(),
   reviewUrl: z.url().nullable(),
   sessionId: z.string().nullable(),
