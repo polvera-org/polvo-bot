@@ -41,6 +41,7 @@ export {
   defaultSlotOps,
   killUidProcesses,
   slotPaths,
+  stopUidProcesses,
   uidHasProcesses,
   type SlotOps,
 } from "./slot.js";

@@ -100,6 +100,25 @@ while [ $i -lt 20 ]; do
 done
 exit 1`;
 /**
+ * The same, gently first (review N2: a space's run user once its last run has ended): SIGTERM to
+ * every process of the uid, up to `$2` tenths of a second for them to go, then KILL_SCRIPT's loop.
+ * Arguments: the uid, the grace in tenths of a second.
+ */
+const STOP_SCRIPT = `${LEFT_FN}
+kill -15 -1 2>/dev/null
+i=0
+while [ $i -lt "$2" ]; do
+  left "$1" || exit 0
+  i=$((i+1)); sleep 0.1
+done
+i=0
+while [ $i -lt 20 ]; do
+  kill -9 -1 2>/dev/null
+  left "$1" || exit 0
+  i=$((i+1)); sleep 0.1
+done
+exit 1`;
+/**
  * Whether any process of the uid is left, asked as that uid (LEFT_FN). A word on stdout, because
  * setpriv failing also exits non-zero, and that must not read as "nothing is left".
  */
@@ -220,6 +239,20 @@ export async function killUidProcesses(uid: number): Promise<boolean> {
   refuseOwnUid(uid);
   const cmd = privilegedCommand("/bin/sh", ["-c", KILL_SCRIPT, "polvo-kill", String(uid)], { uid, gid: uid });
   const r = await run(cmd, { cwd: "/", env: { PATH: BASE_PATH.join(":") }, timeoutMs: 30_000 });
+  return r.code === 0;
+}
+
+/**
+ * Stops every process of `uid`, as `uid` (STOP_SCRIPT): SIGTERM, `graceMs` for them to end, then
+ * SIGKILL until none is left. True only when none is; false when that could not be confirmed.
+ * Throws for uid 0 and the API's own uid. The engine's guard sweeps a space's run user with it
+ * (runs/autonomy.ts, review N2), and checks the uid is that space's pool uid first.
+ */
+export async function stopUidProcesses(uid: number, o: { graceMs: number }): Promise<boolean> {
+  refuseOwnUid(uid);
+  const tenths = String(Math.max(0, Math.min(600, Math.ceil(o.graceMs / 100))));
+  const cmd = privilegedCommand("/bin/sh", ["-c", STOP_SCRIPT, "polvo-stop", String(uid), tenths], { uid, gid: uid });
+  const r = await run(cmd, { cwd: "/", env: { PATH: BASE_PATH.join(":") }, timeoutMs: o.graceMs + 30_000 });
   return r.code === 0;
 }
 

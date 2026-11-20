@@ -29,6 +29,7 @@ import {
   createSandbox,
   killUidProcesses,
   slotPaths,
+  stopUidProcesses,
   uidHasProcesses,
   type SandboxSession,
   type SlotOps,
@@ -358,6 +359,7 @@ describe("per-uid process control", () => {
     for (const uid of [0, -1, 1.5, process.getuid!()]) {
       await expect(killUidProcesses(uid)).rejects.toThrow(/refusing/);
       await expect(uidHasProcesses(uid)).rejects.toThrow(/refusing/);
+      await expect(stopUidProcesses(uid, { graceMs: 100 })).rejects.toThrow(/refusing/);
     }
   });
 
@@ -367,5 +369,6 @@ describe("per-uid process control", () => {
     // answer is "cannot tell" or "not clean", never "no process left".
     await expect(uidHasProcesses(61001)).rejects.toThrow(/could not tell/);
     expect(await killUidProcesses(61001)).toBe(false);
+    expect(await stopUidProcesses(61001, { graceMs: 100 })).toBe(false);
   });
 });
