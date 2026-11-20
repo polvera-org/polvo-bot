@@ -96,6 +96,11 @@ export interface EngineConfig {
    * 10.1). Null: the feature is off and no run gets `POLVO_TEST_DATABASE_URL`.
    */
   testPgUrl: string | null;
+  /**
+   * `POLVO_AUTONOMY`: the instance-wide switch for "Work without asking" (design 9.3). Unset or
+   * `on`: each agent's own setting decides, behind the gate. Anything else (`off`, a typo) is off.
+   */
+  autonomyOff?: boolean;
 }
 
 /**
@@ -105,6 +110,12 @@ export interface EngineConfig {
  */
 export function isWorkspaceContainer(env: Readonly<Record<string, string | undefined>>): boolean {
   return env.POLVO_WORKSPACE?.trim() === "container";
+}
+
+/** `POLVO_AUTONOMY`: off unless unset, empty or `on`. A value nobody meant fails closed. */
+export function autonomyOffFrom(raw: string | undefined): boolean {
+  const v = (raw ?? "").trim().toLowerCase();
+  return !(v === "" || v === "on");
 }
 
 /** `first-last`, both positive integers, first <= last. Null for unset; throws on a bad value. */
@@ -166,6 +177,7 @@ export function engineConfigFromEnv(
       .filter(Boolean),
     modelProxyOff: env.POLVO_MODEL_PROXY?.trim().toLowerCase() === "off",
     testPgUrl: env.POLVO_TEST_PG_URL?.trim() || null,
+    autonomyOff: autonomyOffFrom(env.POLVO_AUTONOMY),
     ...(env.POLVO_MODEL_PROXY_PORT && Number.isInteger(Number(env.POLVO_MODEL_PROXY_PORT))
       ? { modelProxyPort: Number(env.POLVO_MODEL_PROXY_PORT) }
       : {}),

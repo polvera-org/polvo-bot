@@ -2,6 +2,7 @@ export { EngineError, isEngineError } from "./errors.js";
 export type { EngineErrorCode } from "./errors.js";
 export {
   DEFAULT_ENGINE_CONFIG,
+  autonomyOffFrom,
   Spaces,
   engineConfigFromEnv,
   enginePaths,

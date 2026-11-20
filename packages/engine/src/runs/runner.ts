@@ -103,6 +103,8 @@ import type { Presence } from "../threads/presence.js";
 import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
+import { decideAutonomy, hostAutonomy } from "./autonomy.js";
+import type { AutonomyDecision } from "./autonomy.js";
 import { runInstructions, untrustedInstructions } from "./instructions.js";
 import { recordBody, recordItems } from "./record.js";
 import { ensureHarnessState } from "./harness-state.js";
@@ -240,6 +242,11 @@ export interface EngineRuns extends RunService {
   capacity(): { max: number; running: number; queued: number };
   /** `ahead` of a queued run, or null when the run is not queued. */
   queueAhead(runId: string): number | null;
+  /**
+   * Whether this server may let a run work without asking (design 9.3, the host's half of the
+   * gate): null when it may, else why not, in a sentence. Each run still passes the whole gate.
+   */
+  autonomyHost(): string | null;
 }
 
 /** What an env provider is told about the run it adds variables to. */
@@ -1203,7 +1210,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       /** Extensions' `guide` texts, appended to the instructions (not for untrusted runs). */
       guides?: string[];
     },
-  ): Promise<{ req: RunRequest; closeNetwork: () => void }> {
+  ): Promise<{ req: RunRequest; closeNetwork: () => void; autonomy: AutonomyDecision }> {
     const { space, rt } = a;
     const untrusted = x.untrusted ?? null;
     // S-03: an untrusted run (users mode) gets a HOME of its own, empty, removed at its end: no
@@ -1378,7 +1385,27 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       priorCostMicrousd: x.priorCostMicrousd,
       runAs: rt.runAs,
     };
-    return { req, closeNetwork };
+    // Work without asking (design 9.3): the engine's gate, never the plugin's. Fails closed.
+    const autonomy = await decideAutonomy({
+      config,
+      selfTest: deps.isolation,
+      agentSetting: a.agent.autonomy === true,
+      harness: x.harness,
+      profile: untrusted ? "untrusted" : "standard",
+      permission: req.permission,
+      runAs: rt.runAs,
+      engineUid: process.getuid?.() ?? null,
+      folders: [
+        req.workdir,
+        ...(req.extraDirs ?? []),
+        ...(req.memoryDir ? [req.memoryDir] : []),
+        ...(req.stateDir ? [req.stateDir] : []),
+        req.home,
+        req.runDir,
+      ],
+    });
+    if (autonomy.on) req.autonomy = true;
+    return { req, closeNetwork, autonomy };
   }
 
   /** " Also reaches api and web.", or nothing without extra folders. */
@@ -1572,7 +1599,9 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     // it is forgotten; resuming it later would skip them, instructions and record both.
     if (!untrusted && !harness.capabilities.resume && a.session.conversationId !== null)
       await forgetConversation(a);
-    let { req, closeNetwork } = await requestOf();
+    const built = await requestOf();
+    const { autonomy } = built;
+    let { req, closeNetwork } = built;
     a.runDir = req.runDir;
     a.env = req.env;
     a.network = req.network ? "on" : "off";
@@ -1588,6 +1617,15 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
     await inSpace(space, (db) => markRunRunning(db, run.id));
     a.log.append({ type: "run.status", status: "running" });
+    // Said on every run the agent asked it for: on, or why not.
+    if (autonomy.on || autonomy.reason)
+      a.log.append({
+        type: "notice",
+        code: "autonomy",
+        message: autonomy.on
+          ? "Working without asking. Its deny list, the network setting and polvo's approvals still apply."
+          : `Asks as usual: ${autonomy.reason}`,
+      });
     if (a.firstOfSession)
       a.log.append({
         type: "notice",
@@ -2530,6 +2568,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       running: slots.running(),
       queued: queues.first.length + queues.background.length,
     }),
+    autonomyHost: () => hostAutonomy(config, deps.isolation),
     queueAhead(runId) {
       const a = active.get(runId);
       if (!a || a.started) return null;
