@@ -12,6 +12,7 @@ import {
   getAgent,
   getChild,
   getChildByThread,
+  getLiveProposal,
   getLiveReviewItem,
   getSession,
   getSpaceSettings,
@@ -32,6 +33,7 @@ import type { SpaceRuntime } from "../core/context.js";
 import { EngineError, isEngineError } from "../core/errors.js";
 import { clip } from "../core/util.js";
 import type { RunLog } from "../events/index.js";
+import type { ProposalActor, ProposalView } from "../proposals/service.js";
 import { defuse } from "../sessions/writeup.js";
 import { mergeReasons } from "./limits.js";
 import type { MergeLimits, MergeReason } from "./limits.js";
@@ -473,13 +475,19 @@ async function mergeOne(ctx: Ctx, space: SpaceRef, item: ReviewItem): Promise<Me
 
 // --- independent children (design 12.3) --------------------------------------------------------
 
-/** Asks the owner to approve the child's pull request (or a push to it). The child is `in_review`. */
+/**
+ * Proposes the child's pull request on its lead chat (pr-proposals design 2.3): nothing leaves until
+ * the owner approves the proposal there. The child is `in_review` meanwhile. A child whose pull
+ * request is open gets its new commits proposed as an update of it; with nothing new it stays as
+ * it is.
+ */
 export async function requestChildPr(
   ctx: Ctx,
   space: SpaceRef,
   child: Child,
   copies: Copies,
-): Promise<{ ok: true; child: Child } | OrchestrationRefusal> {
+  o: { by: ProposalActor },
+): Promise<{ ok: true; child: Child; proposal: ProposalView } | OrchestrationRefusal> {
   if (!copies.childRef) return refuse("closed", sentences.closed(child.title));
   try {
     await commitChild(ctx, space, copies, child);
@@ -488,23 +496,41 @@ export async function requestChildPr(
     return refuse("unavailable", redactOf(ctx)(err));
   }
   const report = child.report?.trim();
-  // The task is the lead's words and the report the child's: model text, defused for GitHub (M1).
+  // The task is the lead's words and the report the child's: model text, defused for GitHub (M1),
+  // and again with the redactor when the proposal stores it.
   const body = defuse(
     [clip(child.task, PR_TASK_CHARS), report ? `Report:\n\n${report}` : null]
       .filter(Boolean)
       .join("\n\n"),
   );
+  let proposal: ProposalView;
   try {
-    await ctx.engine.sessions.requestPr(space, copies.childSession.id, {
+    proposal = await ctx.actions.proposals.propose(space, {
+      sourceThreadId: child.childThreadId,
       title: defuse(child.title).replace(/\s+/g, " ") || "Work of a child",
       body,
-      by: { userId: copies.rt.owner.userId },
-      ...(child.prUrl ? { pushOnly: true } : {}),
+      by: o.by,
     });
   } catch (err) {
     return refuse("unavailable", redactOf(ctx)(err));
   }
-  return { ok: true, child: await moveChild(space, child, "in_review", PR_FROM) };
+  if (proposal.state === "open" && !proposal.unpushed) return { ok: true, child, proposal };
+  return { ok: true, child: await moveChild(space, child, "in_review", PR_FROM), proposal };
+}
+
+/**
+ * A stacked child with a live proposal of its own goes out as its own pull request: merging it
+ * into the lead too would send one branch twice (design 2.5). Null when it has none.
+ */
+export async function proposalGuard(
+  space: SpaceRef,
+  child: Child,
+  copies: Copies,
+): Promise<OrchestrationRefusal | null> {
+  const workspaceId = copies.childSession.workspaceId;
+  if (!workspaceId) return null;
+  const live = await inSpace(space, (d) => getLiveProposal(d, child.childThreadId, workspaceId));
+  return live ? refuse("has_proposal", sentences.hasProposal(child.title)) : null;
 }
 
 // --- the owner's merge button (design 12.5, B4) ------------------------------------------------
@@ -543,10 +569,14 @@ async function ownerMergeLocked(
 
   if (child.kind === "independent") {
     if (child.state === "in_review") return "waiting";
-    const r = await requestChildPr(ctx, space, child, copies);
+    const r = await requestChildPr(ctx, space, child, copies, {
+      by: { kind: "owner", userId: o.by.userId },
+    });
     if (!r.ok) throw refusalError(r);
     return "waiting";
   }
+  const own = await proposalGuard(space, child, copies);
+  if (own) throw refusalError(own);
 
   const item = await inSpace(space, (d) => getLiveReviewItem(d, child.id, "child_merge"));
   if (item?.state === "open") {
@@ -603,6 +633,7 @@ export function refusalError(r: OrchestrationRefusal): EngineError {
     case "in_review":
       return new EngineError("conflict", r.message, { reason: "in_review" });
     case "lead_moved":
+    case "has_proposal":
     case "needs_repository":
     case "no_folder":
     case "nothing_to_merge":
@@ -708,5 +739,22 @@ export function listenMerge(ctx: Ctx): Disposable[] {
     })().catch(failed("orchestration: pull request approval"));
   });
 
-  return [published, resolved];
+  // A proposal of an independent child that will not go out: the child is the lead's again.
+  const proposals = ctx.actions.proposals.onChanged((space, change) => {
+    const p = change.proposal;
+    if (!p.childId || (change.to !== "rejected" && change.to !== "withdrawn")) return;
+    return independentIn(space, p.sourceThreadId, async (child) => {
+      if (child.state !== "in_review") return;
+      const row = await moveChild(space, child, "reported", ["in_review"]);
+      const why = change.to === "rejected" ? "the owner rejected it" : "its proposal was withdrawn";
+      const note = change.to === "rejected" && p.note ? ` The owner's note: ${p.note}` : "";
+      await ctx.reports.note(
+        space,
+        row,
+        `The pull request for ${child.title} was not opened: ${why}.${note}`,
+      );
+    }).catch(failed("orchestration: pull request proposal"));
+  });
+
+  return [published, resolved, proposals];
 }

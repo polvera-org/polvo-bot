@@ -28,6 +28,7 @@ export * from "./delegation/index.js";
 export * from "./checks/index.js";
 export * from "./orchestration/index.js";
 export * from "./queue/index.js";
+export * from "./proposals/index.js";
 export * from "./isolation/index.js";
 export * from "./harness-install/index.js";
 export * from "./harness-login/index.js";
