@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 
 import type { TenantDb } from "../pool.js";
-import { ghChecks, ghDaily, ghIdentity, ghPrs, ghRepos, ghRuns } from "../schema/github.js";
+import { ghChecks, ghDaily, ghIdentity, ghPrs, ghQuestions, ghRepos, ghRuns } from "../schema/github.js";
 import { defined, one } from "./util.js";
 
 /**
@@ -16,6 +16,8 @@ export type GhNewRun = typeof ghRuns.$inferInsert;
 export type GhDaily = typeof ghDaily.$inferSelect;
 export type GhIdentity = typeof ghIdentity.$inferSelect;
 export type GhChecks = typeof ghChecks.$inferSelect;
+export type GhQuestion = typeof ghQuestions.$inferSelect;
+export type GhNewQuestion = typeof ghQuestions.$inferInsert;
 
 const TERMINAL = ["posted", "fixed", "escalated", "skipped", "failed"];
 
@@ -332,6 +334,82 @@ export async function saveGhChecks(
       .returning(),
     "upsert gh_checks",
   );
+}
+
+// ── questions ───────────────────────────────────────────────────────────────
+
+/**
+ * Records a review's questions, one per finding; a finding already asked keeps its row. Answers
+ * every row of those findings, new or not, by finding index.
+ */
+export async function insertGhQuestions(db: TenantDb, rows: GhNewQuestion[]): Promise<GhQuestion[]> {
+  if (!rows.length) return [];
+  await db.insert(ghQuestions).values(rows).onConflictDoNothing();
+  const reviews = [...new Set(rows.map((r) => r.reviewRunId))];
+  return db
+    .select()
+    .from(ghQuestions)
+    .where(inArray(ghQuestions.reviewRunId, reviews))
+    .orderBy(ghQuestions.reviewRunId, ghQuestions.findingIndex);
+}
+
+/** A PR's questions, oldest first; `states` narrows them. */
+export function listGhQuestions(
+  db: TenantDb,
+  q: { fullName: string; prNumber: number; states?: string[] },
+): Promise<GhQuestion[]> {
+  return db
+    .select()
+    .from(ghQuestions)
+    .where(
+      and(
+        eq(ghQuestions.fullName, q.fullName),
+        eq(ghQuestions.prNumber, q.prNumber),
+        q.states ? inArray(ghQuestions.state, q.states) : undefined,
+      ),
+    )
+    .orderBy(ghQuestions.askedAt, ghQuestions.findingIndex);
+}
+
+export function getGhQuestions(db: TenantDb, ids: string[]): Promise<GhQuestion[]> {
+  if (!ids.length) return Promise.resolve([]);
+  return db
+    .select()
+    .from(ghQuestions)
+    .where(inArray(ghQuestions.id, ids))
+    .orderBy(ghQuestions.askedAt, ghQuestions.findingIndex);
+}
+
+/**
+ * Updates a question. With `from`, only while its state is one of them (a state change happens
+ * once). Null: nothing changed.
+ */
+export async function updateGhQuestion(
+  db: TenantDb,
+  id: string,
+  patch: Partial<Omit<GhQuestion, "id" | "fullName" | "prNumber" | "reviewRunId" | "findingIndex">>,
+  from?: string[],
+): Promise<GhQuestion | null> {
+  const [row] = await db
+    .update(ghQuestions)
+    .set(defined(patch))
+    .where(and(eq(ghQuestions.id, id), from ? inArray(ghQuestions.state, from) : undefined))
+    .returning();
+  return row ?? null;
+}
+
+/** Sets the PR's `open_questions` to its questions still `asked`, and answers that count. */
+export async function syncGhPrOpenQuestions(db: TenantDb, fullName: string, prNumber: number): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(ghQuestions)
+    .where(and(eq(ghQuestions.fullName, fullName), eq(ghQuestions.prNumber, prNumber), eq(ghQuestions.state, "asked")));
+  const n = row?.n ?? 0;
+  await db
+    .update(ghPrs)
+    .set({ openQuestions: n })
+    .where(and(eq(ghPrs.fullName, fullName), eq(ghPrs.number, prNumber)));
+  return n;
 }
 
 // ── counters ────────────────────────────────────────────────────────────────
