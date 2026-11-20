@@ -134,6 +134,9 @@ const refused = (reason: ProposalRefusal, message: string, detail: Record<string
   });
 
 export const STALE_NOTE = "The branch changed after it was proposed. Approve the new commit.";
+/** An approval refused because the chat's folder has unsaved changes (they could not go out). */
+export const UNSAVED_NOTE =
+  "The folder has unsaved changes. Keep or discard them first, then approve again.";
 const BLOCKED_NOTE = "The pull request under it will not land.";
 const INTERRUPTED = "A restart interrupted the push. Retry it.";
 
@@ -875,19 +878,28 @@ export function createProposals(d: ProposalDeps) {
     return { session, ref, rt: loaded.rt };
   }
 
-  /** True when the branch is still at the pinned commit with nothing unsaved. */
-  async function stillPinned(space: SpaceRef, row: Proposal): Promise<boolean> {
+  /**
+   * `pinned` when the branch is still at the pinned commit with nothing unsaved; `unsaved` when it
+   * is at that commit but the folder has unsaved changes; else `moved`.
+   */
+  async function pinState(space: SpaceRef, row: Proposal): Promise<"pinned" | "unsaved" | "moved"> {
     const pin = await pinOf(space, row);
-    if (!pin.ref) return false;
+    if (!pin.ref) return "moved";
     const st = await workspaces.status(pin.ref).catch(() => null);
-    return !!st && st.clean && st.tipSha === row.tipSha;
+    if (!st || st.tipSha !== row.tipSha) return "moved";
+    return st.clean ? "pinned" : "unsaved";
   }
 
   /**
    * The approval was for another commit: the row is re-pinned to the branch as it is now (when it
    * can be read) and goes back to `proposed`, so the owner approves what would really go out.
    */
-  async function goStale(space: SpaceRef, row: Proposal, actor: AuditActor): Promise<Proposal> {
+  async function goStale(
+    space: SpaceRef,
+    row: Proposal,
+    actor: AuditActor,
+    why: "unsaved" | "moved" = "moved",
+  ): Promise<Proposal> {
     const patch: ProposalPatch = {};
     try {
       const pin = await pinOf(space, row);
@@ -911,10 +923,10 @@ export function createProposals(d: ProposalDeps) {
     const now = await move(space, row, to, {
       from: [row.state as ProposalState],
       patch,
-      note: STALE_NOTE,
+      note: why === "unsaved" ? UNSAVED_NOTE : STALE_NOTE,
       actor,
       action: "proposal.stale",
-      detail: { previousSha: row.tipSha },
+      detail: { previousSha: row.tipSha, ...(why === "unsaved" ? { unsaved: true } : {}) },
     });
     return now ?? (await mustRow(space, row.id));
   }
@@ -931,8 +943,9 @@ export function createProposals(d: ProposalDeps) {
     if (state === "open") {
       if (!row.pushedSha || row.pushedSha === row.tipSha)
         throw new EngineError("not_open", "Its pull request has nothing new to send.");
-      if (!(await stillPinned(space, row)))
-        return { proposal: await goStale(space, row, actor), outcome: "changed" };
+      const pinned = await pinState(space, row);
+      if (pinned !== "pinned")
+        return { proposal: await goStale(space, row, actor, pinned), outcome: "changed" };
       const now = await move(space, row, "publishing", {
         from: ["open"],
         by: o.userId,
@@ -960,9 +973,10 @@ export function createProposals(d: ProposalDeps) {
     if (state !== "proposed" && state !== "failed")
       throw new EngineError("not_open", "This pull request proposal is not waiting for a decision.");
 
-    // The approval holds for the pinned commit only.
-    if (!(await stillPinned(space, row)))
-      return { proposal: await goStale(space, row, actor), outcome: "changed" };
+    // The approval holds for the pinned commit only, with nothing unsaved beside it.
+    const pinned = await pinState(space, row);
+    if (pinned !== "pinned")
+      return { proposal: await goStale(space, row, actor, pinned), outcome: "changed" };
     const parent = row.parentId ? await db(space, (t) => getProposal(t, row.parentId!)) : null;
     if (row.baseKind === "stack" && (!parent || lowerWontLand(parent.state as ProposalState))) {
       await move(space, row, "blocked", {
@@ -1194,22 +1208,11 @@ export function createProposals(d: ProposalDeps) {
       });
       const prUrl = out.prUrl ?? row.prUrl;
       const prNumber = out.prNumber ?? row.prNumber;
-      const open = await move(space, row, "open", {
-        from: ["publishing"],
-        patch: {
-          remoteBranch: out.remoteBranch,
-          baseBranch: base.baseBranch,
-          pushedSha: row.tipSha,
-          prUrl,
-          prNumber,
-          error: null,
-        },
-        actor: by,
-        action: "proposal.publish",
-        detail: { ok: true, remoteBranch: out.remoteBranch, prUrl, update },
-      });
+      // The chat hears it first: by the time anyone sees the row open, the note is there.
       const opened = { ...(out.prUrl ? { prUrl: out.prUrl, changes: "pr_open" as const } : {}), tipSha: row.tipSha };
-      await db(space, (t) => updateSession(t, pin.session.id, opened));
+      await db(space, (t) => updateSession(t, pin.session.id, opened)).catch((err: unknown) =>
+        log.warn({ proposalId: row.id, err: redactErr(err) }, "the chat could not record its pull request"),
+      );
       d.events.emit("session.changed", {
         spaceId: space.id,
         sessionId: pin.session.id,
@@ -1226,6 +1229,20 @@ export function createProposals(d: ProposalDeps) {
           ? { kind: "link", title: out.prUrl ? row.title : `Compare ${out.remoteBranch}`, url: link }
           : undefined,
       ).catch(() => undefined);
+      const open = await move(space, row, "open", {
+        from: ["publishing"],
+        patch: {
+          remoteBranch: out.remoteBranch,
+          baseBranch: base.baseBranch,
+          pushedSha: row.tipSha,
+          prUrl,
+          prNumber,
+          error: null,
+        },
+        actor: by,
+        action: "proposal.publish",
+        detail: { ok: true, remoteBranch: out.remoteBranch, prUrl, update },
+      });
       await audit.record(space, {
         actor: by,
         action: "session.pr",

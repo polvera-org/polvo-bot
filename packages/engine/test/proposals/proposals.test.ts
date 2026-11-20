@@ -19,6 +19,7 @@ import type { OpenPrInput } from "@polvo/workspaces";
 
 import {
   STALE_NOTE,
+  UNSAVED_NOTE,
   cleanBody,
   cleanTitle,
   createReviewQueue,
@@ -199,6 +200,18 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     const actions = (await t.db((d) => listAudit(d, { target: first.id }))).map((a) => a.action);
     for (const a of ["proposal.propose", "proposal.stale", "proposal.approve", "proposal.publish", "proposal.update"])
       expect(actions).toContain(a);
+  });
+
+  it("approving over unsaved changes sends nothing and says to keep or discard them", async () => {
+    const remote = await withRemote();
+    const { threadId } = await rootChat();
+    const made = await p().propose(t.space, { sourceThreadId: threadId, title: "Unsaved", body: "", by: owner() });
+    put(await copyOf(threadId), "draft.md", "not kept yet\n");
+    const r = await p().decide(t.space, made.id, { decision: "approve", by: by() });
+    expect(r.outcome).toBe("changed");
+    expect(r.proposal).toMatchObject({ state: "proposed", tipSha: made.tipSha, note: UNSAVED_NOTE });
+    expect(UNSAVED_NOTE).not.toBe(STALE_NOTE);
+    expect(heads(remote)).toBe("");
   });
 
   it("the owner's button makes a proposal whose card is its approval; the queue lists the card only", async () => {

@@ -14,6 +14,7 @@ export {
   PROPOSAL_REFUSALS,
   PROPOSAL_TITLE_MAX,
   STALE_NOTE,
+  UNSAVED_NOTE,
   cleanBody,
   cleanTitle,
   createProposals,
