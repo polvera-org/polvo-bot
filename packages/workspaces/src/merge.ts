@@ -242,7 +242,6 @@ export interface MergeDeps {
 }
 
 export function createMergeOps(d: MergeDeps) {
-
   async function branchTip(mirror: string, branch: string): Promise<string | null> {
     const r = await d.hostGit(
       mirror,

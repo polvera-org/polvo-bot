@@ -17,7 +17,10 @@ afterAll(() => f.cleanup());
 let n = 0;
 
 /** A copy with one kept (committed, not landed) change to `file`. */
-async function keptCopy(file: string, body = `${file}\n`): Promise<{ c: CheckoutRef; tip: string }> {
+async function keptCopy(
+  file: string,
+  body = `${file}\n`,
+): Promise<{ c: CheckoutRef; tip: string }> {
   const c = await newCheckout(f);
   writeFileSync(path.join(c.checkoutPath, file), body);
   const tip = (await f.ws.commit(c, { message: `change ${file}`, author: OWNER })).sha!;
@@ -45,10 +48,18 @@ describe("fetch and sync with kept changes", () => {
     await f.ws.updateBase({ mirrorPath: c.mirrorPath });
 
     const res = await f.ws.syncToBase(c, "main", { author: OWNER });
-    expect(res).toEqual({ status: "synced", baseSha: next, tipSha: expect.any(String), merged: true });
+    expect(res).toEqual({
+      status: "synced",
+      baseSha: next,
+      tipSha: expect.any(String),
+      merged: true,
+    });
     const sha = (res as { tipSha: string }).tipSha;
     expect(sh(c.mirrorPath, "rev-parse", c.branch)).toBe(sha);
-    expect(sh(c.mirrorPath, "rev-list", "--parents", "-n", "1", sha).split(" ").slice(1)).toEqual([tip, next]);
+    expect(sh(c.mirrorPath, "rev-list", "--parents", "-n", "1", sha).split(" ").slice(1)).toEqual([
+      tip,
+      next,
+    ]);
     expect(sh(c.mirrorPath, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%s", sha)).toBe(
       "Owner <owner@example.com>|Owner <owner@example.com>|Merge branch 'main'",
     );
@@ -61,7 +72,9 @@ describe("fetch and sync with kept changes", () => {
     const after = { ...c, baseSha: next };
     expect(await f.ws.status(after)).toMatchObject({ clean: true, tipSha: sha, baseSha: next });
     expect((await f.ws.branchChanges(after)).files).toEqual(["own.md"]);
-    expect(await f.ws.behind({ mirrorPath: c.mirrorPath, baseBranch: "main", baseSha: next })).toBe(0);
+    expect(await f.ws.behind({ mirrorPath: c.mirrorPath, baseBranch: "main", baseSha: next })).toBe(
+      0,
+    );
     // Against the old base the CI guard would see the base's workflow change: why the base must move.
     await expect(
       f.ws.push(c, { remoteUrl: f.remote, baseBranch: "main", remoteBranch: "polvo/merge-pr" }),
@@ -70,13 +83,20 @@ describe("fetch and sync with kept changes", () => {
     // The pull request's branch is kept, and the next push is a plain fast-forward (never forced).
     expect(await f.ws.remoteBranchOf(after)).toBe("polvo/merge-pr");
     expect(
-      await f.ws.push(after, { remoteUrl: f.remote, baseBranch: "main", remoteBranch: "polvo/merge-pr" }),
+      await f.ws.push(after, {
+        remoteUrl: f.remote,
+        baseBranch: "main",
+        remoteBranch: "polvo/merge-pr",
+      }),
     ).toEqual({ sha, remoteBranch: "polvo/merge-pr" });
     expect(sh(f.remote, "rev-parse", "refs/heads/polvo/merge-pr")).toBe(sha);
     sh(f.remote, "merge-base", "--is-ancestor", pushedBefore, sha);
 
     // Synced again: current. A caller that missed the new base only gets it recorded.
-    expect(await f.ws.syncToBase(after, "main", { author: OWNER })).toEqual({ status: "current", baseSha: next });
+    expect(await f.ws.syncToBase(after, "main", { author: OWNER })).toEqual({
+      status: "current",
+      baseSha: next,
+    });
     expect(await f.ws.syncToBase(c, "main", { author: OWNER })).toEqual({
       status: "synced",
       baseSha: next,
