@@ -160,3 +160,76 @@ export async function decideRunAutonomy(
   });
   return autonomyUnderLimits(gate, req.processLimits);
 }
+
+// --- one space at a time (review N1) ---------------------------------------------------------
+//
+// Every run of a space runs as the same user, so a run that works without asking can read another
+// run's environment (`/proc/<pid>/environ`) with nothing to ask first. A run whose environment holds
+// a harness's sign-in or key therefore never works at the same time as an autonomous run of its
+// space: the later one gives way. An autonomous run asks as usual; a run with a credential is not
+// started. Whoever claims first wins, and a claim is checked and recorded in one synchronous call.
+
+/**
+ * True when this built request puts a provider credential (a sign-in token or a key) in its
+ * process's environment. Read from the request, not from the harness's name: only a per-run model
+ * proxy grant shows the credential stays with polvo, so a harness that has none, whatever it is,
+ * counts as carrying one.
+ */
+export function carriesRawCredential(req: Pick<RunRequest, "modelProxy">): boolean {
+  return !req.modelProxy?.token;
+}
+
+/** Why an autonomous run asks as usual this time. Shown after "Asks as usual: ". */
+export const AUTONOMY_YIELDS =
+  "Another run in this space has its harness's sign-in or key in its environment, and a run that works without asking could read it. This run asks as usual; the next one can work without asking once that run ends.";
+
+/** Why a run with a credential in its environment is not started. Ends the run, in the chat. */
+export const credentialRefused = (harnessName: string): string =>
+  `Not started: this ${harnessName} run would have its sign-in or key in its environment, and a run in this space is working without asking, which could read it. Nothing was started. Send it again once the run working without asking ends.`;
+
+/** What a claim answers: the autonomy the run starts with, or a refusal. */
+export type EnvClaim = { ok: true; autonomy: AutonomyDecision } | { ok: false };
+
+export interface RunEnvGuard {
+  /**
+   * Checks a run about to start against the active runs of its space, and records it when it
+   * starts. Synchronous, so no other claim can come between the check and the record. A later
+   * claim for the same run (the fresh-chat retry) replaces its earlier one.
+   */
+  claim(spaceId: string, runId: string, req: Pick<RunRequest, "modelProxy">, gate: AutonomyDecision): EnvClaim;
+  /** The run's process has ended. Safe to call more than once, or for a run never claimed. */
+  release(spaceId: string, runId: string): void;
+}
+
+export function createRunEnvGuard(): RunEnvGuard {
+  /** Per space: the runs that work without asking, and the runs with a credential in their env. */
+  const spaces = new Map<string, Map<string, "autonomous" | "credential">>();
+  const release = (spaceId: string, runId: string): void => {
+    const runs = spaces.get(spaceId);
+    if (!runs) return;
+    runs.delete(runId);
+    if (runs.size === 0) spaces.delete(spaceId);
+  };
+  return {
+    claim(spaceId, runId, req, gate) {
+      release(spaceId, runId);
+      const others = [...(spaces.get(spaceId)?.values() ?? [])];
+      const record = (kind: "autonomous" | "credential") => {
+        const runs = spaces.get(spaceId) ?? new Map<string, "autonomous" | "credential">();
+        runs.set(runId, kind);
+        spaces.set(spaceId, runs);
+      };
+      if (carriesRawCredential(req)) {
+        if (others.includes("autonomous")) return { ok: false };
+        record("credential");
+        // The gate never says yes without the grant; should it, the credential wins and it asks.
+        return { ok: true, autonomy: gate.on ? off(AUTONOMY_YIELDS) : gate };
+      }
+      if (!gate.on) return { ok: true, autonomy: gate };
+      if (others.includes("credential")) return { ok: true, autonomy: off(AUTONOMY_YIELDS) };
+      record("autonomous");
+      return { ok: true, autonomy: gate };
+    },
+    release,
+  };
+}

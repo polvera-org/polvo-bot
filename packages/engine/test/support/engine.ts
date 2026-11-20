@@ -39,6 +39,7 @@ import type {
   RecoveryReport,
   SecretRedactor,
 } from "../../src/index.js";
+import type { RunEnvGuard } from "../../src/runs/autonomy.js";
 
 export interface TestEngine {
   engine: Engine;
@@ -82,6 +83,8 @@ export interface TestEngineOptions {
   dataDir?: string;
   /** The disk watermark's reading (EngineDeps.freeDisk). */
   freeDisk?: (dir: string) => Promise<number>;
+  /** The space's run guard (EngineDeps.runEnvGuard): a test claims a run working without asking. */
+  runEnvGuard?: RunEnvGuard;
 }
 
 const git = (cwd: string, ...args: string[]) =>
@@ -153,6 +156,7 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
     workspaces: createWorkspaces({ dataDir, allowLocalRemotes: true, isSensitivePath }),
     ...(o.router ? { router: o.router } : {}),
     ...(o.freeDisk ? { freeDisk: o.freeDisk } : {}),
+    ...(o.runEnvGuard ? { runEnvGuard: o.runEnvGuard } : {}),
   });
   engine.provide();
   await engine.start();

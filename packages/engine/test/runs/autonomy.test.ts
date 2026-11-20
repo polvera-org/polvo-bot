@@ -12,11 +12,16 @@ import { autonomyOffFrom, engineConfigFromEnv } from "../../src/core/context.js"
 import { ISOLATION_CHECK_IDS, type IsolationReport } from "../../src/isolation/index.js";
 import { RUN_PROCESS_LIMITS } from "../../src/runs/limits.js";
 import {
+  AUTONOMY_YIELDS,
   allUnder,
   autonomyUnsupported,
+  carriesRawCredential,
+  createRunEnvGuard,
+  credentialRefused,
   decideAutonomy,
   decideRunAutonomy,
   hostAutonomy,
+  type AutonomyDecision,
   type AutonomyInput,
 } from "../../src/runs/autonomy.js";
 
@@ -224,5 +229,104 @@ describe("POLVO_AUTONOMY", () => {
     expect(hostAutonomy(config, selfTest(report()))).toBeNull();
     expect(hostAutonomy({ ...config, autonomyOff: true }, selfTest(report()))).toMatch(/POLVO_AUTONOMY/);
     expect(hostAutonomy(config, null)).toMatch(/polvo verify/);
+  });
+});
+
+// Review N1: every run of a space is the same user, so a run working without asking could read
+// another run's environment. A run with a credential there and an autonomous run never overlap.
+describe("one space at a time: credentials and work without asking (review N1)", () => {
+  const GRANT = { modelProxy: { url: "http://127.0.0.1:4423", token: "polvo-run-not-a-real-token" } };
+  const NO_GRANT = { modelProxy: null };
+  const ON: AutonomyDecision = { on: true, reason: null };
+  const NOT_ASKED: AutonomyDecision = { on: false, reason: null };
+  const YIELDED: AutonomyDecision = { on: false, reason: AUTONOMY_YIELDS };
+
+  it("a run carries a credential unless its request has a model proxy grant, whatever the harness", () => {
+    expect(carriesRawCredential(GRANT)).toBe(false);
+    // A harness polvo knows nothing about, a Cursor run with a stored key, a Claude run whose
+    // grant failed: none has a grant, so each counts as carrying one.
+    expect(carriesRawCredential({})).toBe(true);
+    expect(carriesRawCredential(NO_GRANT)).toBe(true);
+    expect(carriesRawCredential({ modelProxy: { url: "http://127.0.0.1:4423", token: "" } })).toBe(true);
+    const unknown = tempRunRequest({ env: { PATH: "/usr/bin", SOME_TOOL_TOKEN: "not-a-real-key" } });
+    try {
+      expect(carriesRawCredential(unknown)).toBe(true);
+    } finally {
+      removeRunDirs(unknown);
+    }
+  });
+
+  it("an autonomous run asks as usual while a run with a credential is active in its space", () => {
+    const g = createRunEnvGuard();
+    expect(g.claim("s1", "cursor", NO_GRANT, NOT_ASKED)).toEqual({ ok: true, autonomy: NOT_ASKED });
+    expect(g.claim("s1", "auto", GRANT, ON)).toEqual({ ok: true, autonomy: YIELDED });
+    expect(YIELDED.reason).toBe(
+      "Another run in this space has its harness's sign-in or key in its environment, and a run that works without asking could read it. This run asks as usual; the next one can work without asking once that run ends.",
+    );
+    // Another space is not touched; once the credential run ends, the next run works without asking.
+    expect(g.claim("s2", "auto-2", GRANT, ON)).toEqual({ ok: true, autonomy: ON });
+    g.release("s1", "cursor");
+    expect(g.claim("s1", "auto-3", GRANT, ON)).toEqual({ ok: true, autonomy: ON });
+  });
+
+  it("a run with a credential is refused while an autonomous run is active in its space", () => {
+    const g = createRunEnvGuard();
+    expect(g.claim("s1", "auto", GRANT, ON)).toEqual({ ok: true, autonomy: ON });
+    expect(g.claim("s1", "cursor", NO_GRANT, NOT_ASKED)).toEqual({ ok: false });
+    // The gate never says yes without a grant; were it to, the run is still refused.
+    expect(g.claim("s1", "odd", NO_GRANT, ON)).toEqual({ ok: false });
+    expect(credentialRefused("Cursor")).toBe(
+      "Not started: this Cursor run would have its sign-in or key in its environment, and a run in this space is working without asking, which could read it. Nothing was started. Send it again once the run working without asking ends.",
+    );
+    // A refused run was never recorded: the autonomous run ending is all it takes.
+    g.release("s1", "auto");
+    expect(g.claim("s1", "cursor", NO_GRANT, NOT_ASKED)).toEqual({ ok: true, autonomy: NOT_ASKED });
+  });
+
+  it("a proxied run and an autonomous run work side by side", () => {
+    const g = createRunEnvGuard();
+    expect(g.claim("s1", "auto", GRANT, ON)).toEqual({ ok: true, autonomy: ON });
+    expect(g.claim("s1", "claude", GRANT, NOT_ASKED)).toEqual({ ok: true, autonomy: NOT_ASKED });
+    expect(g.claim("s1", "auto-2", GRANT, ON)).toEqual({ ok: true, autonomy: ON });
+  });
+
+  it("a run's second claim (the fresh-chat retry) replaces its first", () => {
+    const g = createRunEnvGuard();
+    expect(g.claim("s1", "r", GRANT, ON)).toEqual({ ok: true, autonomy: ON });
+    // The retry lost its grant: it is the only run, so nothing refuses it, and it is not autonomous.
+    expect(g.claim("s1", "r", NO_GRANT, NOT_ASKED)).toEqual({ ok: true, autonomy: NOT_ASKED });
+    // Its own earlier autonomous claim is gone; its credential claim now holds.
+    expect(g.claim("s1", "auto", GRANT, ON)).toEqual({ ok: true, autonomy: YIELDED });
+    g.release("s1", "r");
+    g.release("s1", "r");
+    expect(g.claim("s1", "auto", GRANT, ON)).toEqual({ ok: true, autonomy: ON });
+  });
+
+  // Two runs start together: each builds its request (awaits in between, as the runner does), then
+  // claims. Whatever the order, never both: the second either asks as usual or is refused.
+  it.each([
+    ["the autonomous run claims first", true],
+    ["the credential run claims first", false],
+  ])("two starts interleaved: %s", async (_name, autoFirst) => {
+    const g = createRunEnvGuard();
+    const tick = () => new Promise<void>((r) => setImmediate(r));
+    const startAuto = async () => {
+      await tick();
+      if (!autoFirst) await tick();
+      return g.claim("s1", "auto", GRANT, ON);
+    };
+    const startCursor = async () => {
+      await tick();
+      if (autoFirst) await tick();
+      return g.claim("s1", "cursor", NO_GRANT, NOT_ASKED);
+    };
+    const [auto, cursor] = await Promise.all([startAuto(), startCursor()]);
+    if (autoFirst) {
+      expect(auto).toEqual({ ok: true, autonomy: ON });
+      expect(cursor).toEqual({ ok: false });
+    } else {
+      expect(cursor).toEqual({ ok: true, autonomy: NOT_ASKED });
+      expect(auto).toEqual({ ok: true, autonomy: YIELDED });
+    }
   });
 });

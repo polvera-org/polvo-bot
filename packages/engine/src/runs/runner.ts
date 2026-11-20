@@ -103,7 +103,12 @@ import type { Presence } from "../threads/presence.js";
 import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
-import { decideRunAutonomy, hostAutonomy } from "./autonomy.js";
+import {
+  createRunEnvGuard,
+  credentialRefused,
+  decideRunAutonomy,
+  hostAutonomy,
+} from "./autonomy.js";
 import type { AutonomyDecision } from "./autonomy.js";
 import { createDiskWatermark, processLimitsFor } from "./limits.js";
 import { runInstructions, untrustedInstructions } from "./instructions.js";
@@ -489,6 +494,9 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     log,
     ...(deps.freeDisk ? { read: deps.freeDisk } : {}),
   });
+  // Review N1: a run with a credential in its env never runs next to one working without asking
+  // in the same space. Claimed at the end of `buildRequest`, which every start path goes through.
+  const envGuard = deps.runEnvGuard ?? createRunEnvGuard();
 
   // --- starting -----------------------------------------------------------------------------
 
@@ -1217,8 +1225,16 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       extraEnv?: Record<string, string> | null;
       /** Extensions' `guide` texts, appended to the instructions (not for untrusted runs). */
       guides?: string[];
+      /** A short ask (`summaryRequest`): it never works without asking. */
+      summary?: boolean;
     },
-  ): Promise<{ req: RunRequest; closeNetwork: () => void; autonomy: AutonomyDecision }> {
+  ): Promise<{
+    req: RunRequest;
+    closeNetwork: () => void;
+    autonomy: AutonomyDecision;
+    /** Set when the run may not start (review N1): why, for the chat. Its network is closed. */
+    refused: string | null;
+  }> {
     const { space, rt } = a;
     const untrusted = x.untrusted ?? null;
     // S-03: an untrusted run (users mode) gets a HOME of its own, empty, removed at its end: no
@@ -1400,17 +1416,19 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     // never without the model proxy's grant or the limits. The setting is read now, not from the
     // row loaded when the run was queued: turning it off reaches every run that has not started
     // yet, and the fresh-chat retry. A run already working keeps it until it ends.
-    const agentSetting = await inSpace(space, (db) => getAgent(db, a.agent.id)).then(
-      (row) => row?.autonomy === true && !row.deletedAt,
-      (err: unknown) => {
-        log.warn(
-          { runId: x.runId, err: redactor.redactError(err) },
-          "could not read the agent's work-without-asking setting; it asks as usual",
+    const agentSetting = x.summary
+      ? false
+      : await inSpace(space, (db) => getAgent(db, a.agent.id)).then(
+          (row) => row?.autonomy === true && !row.deletedAt,
+          (err: unknown) => {
+            log.warn(
+              { runId: x.runId, err: redactor.redactError(err) },
+              "could not read the agent's work-without-asking setting; it asks as usual",
+            );
+            return false;
+          },
         );
-        return false;
-      },
-    );
-    const autonomy = await decideRunAutonomy({
+    const gate = await decideRunAutonomy({
       config,
       selfTest: deps.isolation,
       agentSetting,
@@ -1418,8 +1436,22 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       engineUid: process.getuid?.() ?? null,
       req,
     });
+    // Review N1: checked against the space's other runs and recorded in one synchronous call, with
+    // no await after it here, so two runs starting together cannot both pass. Released in
+    // `finalize`, or by `askSession`, once the process has ended.
+    const claimed = envGuard.claim(space.id, x.runId, req, gate);
+    if (!claimed.ok) {
+      closeNetwork();
+      return {
+        req,
+        closeNetwork: () => {},
+        autonomy: gate,
+        refused: credentialRefused(x.harness.name),
+      };
+    }
+    const autonomy = claimed.autonomy;
     if (autonomy.on) req.autonomy = true;
-    return { req, closeNetwork, autonomy };
+    return { req, closeNetwork, autonomy, refused: null };
   }
 
   /** The chat's line for the gate's answer: on, or why not; null when the agent did not ask. */
@@ -1627,6 +1659,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       await forgetConversation(a);
     const built = await requestOf();
     let { req, closeNetwork, autonomy } = built;
+    // Review N1: never started next to a run working without asking; its harness never ran.
+    if (built.refused) return end(a, { state: "failed", endReason: "error", error: built.refused });
     // Before the harness starts: an autonomous run is never served the `permission` tool.
     scope.autonomous = autonomy.on;
     a.runDir = req.runDir;
@@ -1693,7 +1727,14 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       a.holdConversation = true;
       closeNetwork();
       const first = autonomy;
-      ({ req, closeNetwork, autonomy } = await requestOf());
+      const again = await requestOf();
+      // Review N1: the retry is claimed again; refused, it does not start, and the stored chat stays.
+      if (again.refused) {
+        a.holdConversation = false;
+        a.session = { ...a.session, conversationId: earlier };
+        return end(a, { state: "failed", endReason: "error", error: again.refused });
+      }
+      ({ req, closeNetwork, autonomy } = again);
       scope.autonomous = autonomy.on;
       // The retry is gated again, with the setting as it is now: when the answer changed, the chat
       // says what this attempt does.
@@ -2223,6 +2264,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     if (a.runDir)
       await removeRunDir(a.runDir, a.rt.runAs, config.isolation === "users", runDirOps(run.id));
     hub.close(run.id);
+    // Its process has ended: the space's other runs no longer wait on it (review N1).
+    envGuard.release(space.id, run.id);
     active.delete(run.id);
     if (bySession.get(a.session.id) === run.id) bySession.delete(a.session.id);
 
@@ -2403,6 +2446,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     let lease: (() => void) | null = null;
     let closeNetwork = () => {};
     let runDir: string | null = null;
+    // Review N1: the ask's claim on its space goes once its process has ended, not before.
+    let exited: Promise<unknown> | null = null;
     try {
       const billing = billingOf(harness);
       const plan = await budget.planRun(space, { agentId: agent.id, billing: billing.mode });
@@ -2426,10 +2471,16 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           mcp: null,
           token,
           priorCostMicrousd: priorCostOf(prior),
+          summary: true,
         },
       );
       closeNetwork = built.closeNetwork;
       runDir = built.req.runDir;
+      if (built.refused) {
+        // The caller has its own fallback; there is no chat line to write for an ask.
+        log.warn({ sessionId, ref: o.ref }, "a short ask was not started: a run in this space works without asking");
+        return null;
+      }
       const asked = summaryRequest(built.req);
       const cap = (ms: number) => (o.timeoutMs ? Math.min(ms, o.timeoutMs) : ms);
       const req: RunRequest = {
@@ -2467,6 +2518,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         await handle.exit;
         return true;
       })();
+      exited = consume;
       try {
         // A capped ask also stops waiting for a harness that ignores its cancel, so the network
         // grant and the run folder are given up below and not held for as long as it hangs.
@@ -2497,6 +2549,9 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     } finally {
       closeNetwork();
       lease?.();
+      const release = () => envGuard.release(space.id, runId);
+      if (exited) void exited.then(release, release);
+      else release();
       if (runDir)
         await removeRunDir(runDir, rt.runAs, config.isolation === "users", runDirOps(runId));
     }

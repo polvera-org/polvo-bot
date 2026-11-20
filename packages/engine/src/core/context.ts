@@ -23,6 +23,7 @@ import type { IsolationSelfTest } from "../isolation/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { CredentialStore } from "../secrets/index.js";
 import type { RouterHook } from "../routing/index.js";
+import type { RunEnvGuard } from "../runs/autonomy.js";
 import { EngineError } from "./errors.js";
 
 export interface EngineConfig {
@@ -228,6 +229,11 @@ export interface EngineDeps {
   isolation?: IsolationSelfTest | null;
   /** Free bytes on the filesystem of a folder (the disk watermark). Default: `statfs`. Tests fake it. */
   freeDisk?: (dir: string) => Promise<number>;
+  /**
+   * Who of a space's runs may start next to a run working without asking (review N1). Default: one
+   * of the engine's own. Tests pass one to stand in for a run working without asking.
+   */
+  runEnvGuard?: RunEnvGuard;
   now?: () => Date;
 }
 
