@@ -444,6 +444,11 @@ Separate, small, outside this flow: the CI lint scope of 1.1 and the failing cha
 
 ## 6. Risks and test surface
 
+- **Retries start over (found in S2).** The design said a retry is a new edit run on the same
+  checkout. The engine does not allow it: an untrusted session takes no second run, and a run
+  pins only a sha it can fetch. So each retry starts from the reviewed head with the failing
+  output in the prompt, and the fixer redoes its edits. Accepted for v1; it costs more per retry.
+
 - **Sandbox fit.** The monorepo's build, lint and tests may not fit 4 GiB and 10 minutes, and
   turbo may want a network. If they do not fit, the feature is switched on with checks that
   cannot pass. Try it first (S8 can be pulled forward as a spike beside S1).
