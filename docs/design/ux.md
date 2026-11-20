@@ -30,7 +30,8 @@ tucked away on purpose: a newcomer should be able to use polvo for a week withou
 Five rules follow from that, and they outrank everything below.
 
 1. **The chat list is home.** Not a dashboard, not a menu. The list of agents.
-2. **Four places, no more.** Chats, Automations, Pages, Settings.
+2. **Six places, no more.** Overview, Chats, Review, Automations, Pages, Settings. The phone's
+   dock has five: Overview is not on it.
 3. **One thing per screen.** A screen is a list, a thing, or a form. Never two of those side by side.
 4. **Say it the way the owner would.** "Keys & logins", not "Credentials". A word of ours that the
    owner would not use gets a plain gloss the first time it appears on a screen.
@@ -41,8 +42,10 @@ Five rules follow from that, and they outrank everything below.
 ## 2 Where things live
 
 ```
+Overview         the team drawn live, read-only (wide screens only)      /office
 Chats            the list of agent threads, then routine threads        /
   thread           the conversation with one agent                      /chat/:threadId
+Review           the owner's review queue                                /review
 Automations      everything that starts by itself                       /automations
 Pages            what agents built for the web                          /pages
 Settings         one list that leads to all of the below                /settings
@@ -79,42 +82,53 @@ is in Settings, from the card at the top.
 
 ## 3 Layouts
 
-One concept at every width: **the chat list on one side, a stage on the other, and a dock of the
-four places under the list.** A phone shows one of the two at a time.
+One concept at every width: **a strip of the places on the far left, the chat list beside it,
+and a stage on the other side.** A phone has no strip: it shows the list or the stage, one at a
+time, with the places as a dock at the bottom of the root screens.
 
 ### Desktop, 1100px and up
 
 ```
-+--------------------------+-----------------------------------------------+
-| (P) polvera v     Q   +  | (o) Researcher                            ... |
-+--------------------------+     Working...                                |
-| (o) Lesson Writer  13:40 +-----------------------------------------------+
-|     Needs your OK      * |                                               |
-| (o) Researcher     14:05 |                       You: compare the three  |
-|     ... Working...       |                                               |
-| (o) Zine Editor      Tue |  (o) Here is what I found...                  |
-|     Draft is ready     2 |                                               |
-|                          |                                               |
-| Routines                 |                                               |
-| [z] Morning digest 08:00 |                                               |
-|     4 sources, 2 new   1 |  +-----------------------------------------+  |
-+--------------------------+  | Message Researcher                    ^ |  |
-| Chats  Autom.  Pages  Set|  +-----------------------------------------+  |
-+--------------------------+-----------------------------------------------+
-   chat list 340px                 stage: whatever you opened
++----+--------------------------+-----------------------------------------------+
+| [] | (P) polvera v     Q   +  | (o) Researcher                            ... |
+| () | OVERVIEW · 1 OF 6 RUN... +     Working...                                |
+| #  +--------------------------+-----------------------------------------------+
+| ~  | (o) Lesson Writer  13:40 |                                               |
+| f  |     Needs your OK      * |                       You: compare the three  |
+|    | (o) Researcher     14:05 |                                               |
+|    |     ... Working...       |  (o) Here is what I found...                  |
+|    | (o) Zine Editor      Tue |                                               |
+|    |     Draft is ready     2 |                                               |
+|    |                          |                                               |
+|    | Routines                 |                                               |
+|    | [z] Morning digest 08:00 |  +-----------------------------------------+  |
+|    |     4 sources, 2 new   1 |  | Message Researcher                    ^ |  |
+| *  |                          |  +-----------------------------------------+  |
++----+--------------------------+-----------------------------------------------+
+ strip   chat list 320px                 stage: whatever you opened
+ 56px
 ```
+
+The **strip** is icons only, top to bottom: Overview (`/office`, first), Chats, Review,
+Automations, Pages, and Settings pinned at the foot. The current place is filled. Hover or focus
+a place and its name is printed beside the icon. It is one tab stop: Up and Down arrows move along
+it, Home and End jump to the first and last place. Chats carries a lime dot when something
+elsewhere is waiting for you (not while you are in Chats); Review carries its open count.
 
 The list is always there. Open Automations and the stage shows Automations; the agents stay in
 view, still showing who is working and who needs you. That is the "persistent agents" feeling, and
 it is why the list is not swapped out when you go elsewhere.
 
+The line at the top of the list ("OVERVIEW · 1 OUT OF 6 RUNNING") is plain text here: Overview is
+one tap away in the strip.
+
 At `/` the stage shows the team: every agent you can talk to, as a large avatar you can tap.
 
 ### Tablet, 768 to 1099px
 
-The same, with a 320px list. A screen that is a canvas (the team map, the automation editor) may
-take the whole width: its route sets `handle: { focus: true }` and the list steps aside. Back
-brings it back.
+The same, with the 56px strip and a 304px list. A screen that is a canvas (the team map, the automation editor) may
+take the whole width: its route sets `handle: { focus: true }` and the strip and the list step
+aside. Back brings them back.
 
 ### Phone, under 768px
 
@@ -137,7 +151,9 @@ brings it back.
 +----------------------+   no dock: more room     +----------------------+   way out
 ```
 
-- The **dock** shows on the four root screens only (`/`, `/automations`, `/pages`, `/settings`).
+- The **dock** (Chats, Review, Automations, Pages, Settings) shows on the five root screens only
+  (`/`, `/review`, `/automations`, `/pages`, `/settings`). Overview is not on it: tap the
+  "Overview" link in the line above the chat list to reach `/office`.
   One level in, it is gone and the back arrow takes its place. A thread gets the whole screen.
 - Layout is CSS only. Both panes are always rendered, so the list keeps its scroll position and
   its live states. The breakpoints live in `apps/web/src/layout/layout.css` and
@@ -426,7 +442,7 @@ Hooks and helpers, in `apps/web/src/lib/`:
 | --- | --- | --- |
 | `viewport` | `useIsPhone()`, `useViewport()` | picking a control by width; layout itself stays in CSS |
 | `back` | `useGoBack(parent)` | a Cancel button that behaves like back |
-| `waiting` | `wantsYou(thread)`, `useWaitingElsewhere()` | the one definition of "needs you" (unread, or waiting for an OK). The dock, the back arrow and the list all read it |
+| `waiting` | `wantsYou(thread)`, `useWaitingElsewhere()` | the one definition of "needs you" (unread, or waiting for an OK). The strip, the dock, the back arrow and the list all read it |
 | `visible` | `usePageVisible()` | "the owner can see this": nothing is marked read in a hidden tab |
 | `skills` | `skillTitle(name)`, `skillSlug(text)` | a skill's name as people read it ("Fact check"), never its file name (`fact-check`) |
 | `diff` | `lineDiff(before, after)`, `hasChanges()` | a line diff for a suggestion or a change list |
@@ -461,7 +477,7 @@ import { Screen, Sheet, Fab, RowGroup, NavRow, FormField, FormStack,
 | `Sheet` | a short task over the current screen; bottom sheet on a phone | see "page, sheet or side panel" |
 | `Fab` | the floating "add one" | only through `PageScaffold`'s `primaryAction` |
 | `ChatList`, `ChatRow` | the chat list and its rows | the chat list; also any "pick an agent" list |
-| `Dock`, `DockItem` | the four places | the shell only |
+| `Dock`, `DockItem` | the phone's five places (the wide-screen strip is built in `layout/MainDock.tsx`) | the shell only |
 | `CountBadge` | a count or a dot | unread, things waiting. A state word is a `Badge` |
 | `TypingDots` | three moving dots | "the other side is busy" |
 
@@ -531,7 +547,7 @@ placeholder screen when the parallel steps began (none is left, and the placehol
 | `/chat/:threadId` | Thread | frame built, inside is plain | Feel like one endless conversation with someone who is there. Show what the agent is doing right now without making the owner read tool noise. | Show sessions, segments, harness or model names unless asked. No second header. |
 | `/chat/:threadId/work/:sessionId` | Handed-off work | plain | Let the owner see what a helper agent did, read-only, and get back to the thread. | Offer a message box: you talk to the agent you asked. |
 
-### `ui-onboarding` — `routes/auth/` (outside the frame: no list, no dock)
+### `ui-onboarding` — `routes/auth/` (outside the frame: no list, no strip, no dock)
 
 | Route | Screen | Now | Must | Must not |
 | --- | --- | --- | --- | --- |
@@ -620,7 +636,7 @@ the app has one owner at a time, and these rules replace "nobody touches the sha
   API), `apps/web/src/lib/` (a hook or a helper) or `packages/ui` (generic, with a `USAGE.md`
   line and a test), the copies are deleted in the same change, and section 6 gains a paragraph.
   A screen's own CSS file holds only what is particular to that screen.
-- **`layout/*`** (the frame, the chat list, the dock, the jump list in `destinations.ts`) is one
+- **`layout/*`** (the frame, the chat list, the strip and the dock, the jump list in `destinations.ts`) is one
   thing. A change to a label there is a change to the words in section 5: update both.
 - **Words** in section 5's table and section 6's "decided once" list are the source. A screen
   that needs a new word for one of ours adds a row there first.

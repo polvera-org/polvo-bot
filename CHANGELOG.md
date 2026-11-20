@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### A strip of places on the far left (new)
+
+- **The places moved from a dock under the chat list to an icon strip on the far left** on tablet
+  and desktop: Overview (`/office`) first, then Chats, Review, Automations, Pages, with Settings
+  at the foot. The name shows beside the icon on hover or focus. It is one tab stop; the arrow keys
+  move along it and Home and End jump to its ends. Chats shows a lime dot when something elsewhere
+  waits for you, Review its open count. [docs/design/ux.md](docs/design/ux.md#3-layouts)
+- **The phone keeps its bottom dock** of five (no Overview). Overview is reached from the
+  "Overview" link in the line above the chat list, which is plain text on wider screens.
+- On a tablet, a focus screen hides the strip and the list, as it hid the dock.
+
 ### Node 26 required; pnpm without corepack
 
 - **Node 26 or newer** (`package.json` engines `>=26`, `.nvmrc` 26, `@types/node` 26, the image

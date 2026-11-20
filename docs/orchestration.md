@@ -196,7 +196,7 @@ Renames are not detected: a moved file counts every line twice (deleted and adde
 A binary file counts as one file with 0 lines. `route: "local"` is only a wish; the reasons decide,
 and the lead has no way past them.
 
-**The review queue** is `/review` in the app, with a count badge in the dock and a notification
+**The review queue** is `/review` in the app, with a count badge on its place (the strip, or the dock on a phone) and a notification
 ("Review needed"). It shows each item's reasons, files and lines.
 
 | Item | Decision | What happens |
@@ -416,7 +416,7 @@ how many runs of each at once, and who each one works for. A tap opens that agen
 header says "5 of 6 running · 2 waiting".
 
 The sidebar has a line at the top of the chat list: "OVERVIEW · 3 OUT OF 6 RUNNING · 2 WAITING".
-Overview links to `/office`. The numbers are the run slots of the whole process
+On a phone, Overview is a link to `/office`; on wider screens it is plain text, and Overview is the first place in the strip on the far left. The numbers are the run slots of the whole process
 (`GET /api/instance/capacity`): how many runs have a slot, and how many wait for one.
 
 On the picture and in the list:

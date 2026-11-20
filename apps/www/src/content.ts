@@ -75,7 +75,7 @@ export const DEMO_STEPS: readonly { id: DemoStepId; seconds: number }[] = [
 
 export const DEMO = {
   caption:
-    "The app, playing one job from the first message to the result: you ask, Polvo hands parts to Scout and Pixel, you approve publishing the page, and the answer comes back with what it took. A drawing of the real screens with a made-up job. You can click around it: each agent's chat, the overview and the other places open. Soon, not in the app yet: the strip of places on the left (today they sit under the chat list), its usage rings, files handed over in a reply, and the Preview and Code switch on a diagram.",
+    "The app, playing one job from the first message to the result: you ask, Polvo hands parts to Scout and Pixel, you approve publishing the page, and the answer comes back with what it took. A drawing of the real screens with a made-up job. You can click around it: each agent's chat, the overview and the other places open. Soon, not in the app yet: the usage rings on the strip, files handed over in a reply, and the Preview and Code switch on a diagram.",
   beats: [
     { label: "You ask", from: "typing" },
     { label: "Polvo plans", from: "plan" },
@@ -153,8 +153,9 @@ export const DEMO = {
 
 /**
  * The places of the app, in the app's own words and icons (apps/web/src/layout/places.ts), plus
- * Overview, which the app reaches from the line above its chat list (`/office`). On the page they
- * stand in a strip to the left of the chat list; `foot` puts one at the bottom of it.
+ * Overview (`/office`), which the app puts first in its strip on wide screens and reaches from the
+ * line above the chat list on a phone. On the page they stand in a strip to the left of the chat
+ * list, as in the app; `foot` puts one at the bottom of it.
  */
 export type PlaceId = "chats" | "overview" | "review" | "automations" | "pages" | "settings";
 
