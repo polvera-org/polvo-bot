@@ -524,6 +524,37 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     expect(refusalOf(lastResult(t, "merge_child", f.child.id)).reason).toBe("has_proposal");
   });
 
+  it("a refused stacked child leaves no lead proposal behind", async () => {
+    await withRemote();
+    // Its own CI change: refused before a lead proposal is made for it.
+    const f = await stacked();
+    put(f.childDir, ".github/workflows/child.yml", "on: push\n");
+    await expect(
+      p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "X", body: "", by: owner() }),
+    ).rejects.toMatchObject({ detail: { reason: "ci_paths" } });
+    expect(await p().list(t.space, { leadThreadId: f.leadThreadId })).toEqual([]);
+
+    // Refused after the lead's was made (here: its measure against the lead's commit fails):
+    // the lead's is taken back, withdrawn and audited as a rollback.
+    const g = await stacked();
+    const ws = t.engine.internals.deps.workspaces;
+    const real = ws.rangeStat.bind(ws);
+    ws.rangeStat = (i) =>
+      /^[0-9a-f]{40}$/.test(i.base) ? Promise.reject(new Error("measure failed")) : real(i);
+    try {
+      await expect(
+        p().propose(t.space, { sourceThreadId: g.child.childThreadId, title: "Y", body: "", by: owner() }),
+      ).rejects.toThrow();
+    } finally {
+      ws.rangeStat = real;
+    }
+    expect(await p().list(t.space, { leadThreadId: g.leadThreadId })).toEqual([]);
+    const gone = await p().list(t.space, { leadThreadId: g.leadThreadId, states: ["withdrawn"] });
+    expect(gone.map((x) => x.source.threadId)).toEqual([g.leadThreadId]);
+    const audit = await t.db((d) => listAudit(d, { target: gone[0]!.id, action: "proposal.withdraw" }));
+    expect(audit[0]!.detail).toMatchObject({ rollback: true });
+  });
+
   it("the lead's CI change cannot ride out in a stacked child's push into the folder base", async () => {
     const remote = await withRemote();
     const f = await stacked({ leadFile: [".github/workflows/lead.yml", "on: push\n"] });

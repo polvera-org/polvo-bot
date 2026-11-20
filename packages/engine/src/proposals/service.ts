@@ -577,27 +577,46 @@ export function createProposals(d: ProposalDeps) {
   /**
    * The lower half of a stacked child's proposal: the lead's live proposal in the folder, or a new
    * one for the lead (its title from the lead's writeup). Null when the lead has nothing of its own
-   * to send: the child then goes into the folder's base, which is the same diff.
+   * to send: the child then goes into the folder's base, which is the same diff. `created`: this
+   * call made it, so a refusal of the child after it takes it back (`unmakeLower`).
    */
   async function lowerFor(
     space: SpaceRef,
     leadThreadId: string,
     workspaceId: string,
     by: ProposalActor,
-  ): Promise<Proposal | null> {
+  ): Promise<{ row: Proposal; created: boolean } | null> {
     const live = await db(space, (t) => getLiveProposal(t, leadThreadId, workspaceId));
-    if (live) return LOWER_LIVE.includes(live.state as ProposalState) ? live : null;
+    if (live) return LOWER_LIVE.includes(live.state as ProposalState) ? { row: live, created: false } : null;
     try {
-      return await proposeLocked(space, {
+      const row = await proposeLocked(space, {
         sourceThreadId: leadThreadId,
         workspaceId,
         stackOn: "none",
         by,
       });
+      return { row, created: true };
     } catch (err) {
       if (isEngineError(err, "refused") && err.detail?.reason === "nothing_to_propose") return null;
       throw err;
     }
+  }
+
+  /**
+   * A lower proposal made for a child whose own proposal was then refused (review m4): withdrawn,
+   * so no lead proposal is left behind that nobody asked for. Only while it is still `proposed`.
+   */
+  async function unmakeLower(space: SpaceRef, lower: Proposal, why: unknown): Promise<void> {
+    const row = await db(space, (t) => getProposal(t, lower.id));
+    if (!row || row.state !== "proposed") return;
+    await move(space, row, "withdrawn", {
+      from: ["proposed"],
+      actor: { kind: "system" },
+      action: "proposal.withdraw",
+      detail: { rollback: true, reason: isEngineError(why) ? (why.detail?.reason ?? why.code) : "error" },
+    }).catch((err: unknown) =>
+      log.warn({ proposalId: lower.id, err: redactErr(err) }, "a lower proposal could not be taken back"),
+    );
   }
 
   async function proposeLocked(space: SpaceRef, input: ProposeInput): Promise<Proposal> {
@@ -658,153 +677,172 @@ export function createProposals(d: ProposalDeps) {
     if (live?.state === "publishing")
       throw new EngineError("busy", "That pull request is being published. Try again in a moment.");
 
-    // Where it goes. An open proposal keeps its base: its pull request exists.
-    let base = folderBase(workspace.baseBranch);
-    if (live?.state === "open") {
-      const parent = live.parentId ? await db(space, (t) => getProposal(t, live.parentId!)) : null;
-      base = baseOfRow(live, parent);
-    } else if (child?.kind === "stacked" && input.stackOn !== "none") {
-      const lower = await lowerFor(space, leadThreadId, workspace.id, input.by);
-      if (lower) base = stackBase(lower, workspace.baseBranch);
-    }
-    const m = await measure(space, ref, base, st.tipSha);
-
-    if (!live) {
+    /** Refuses a new row past the limits; `extra`: rows this call makes besides this one. */
+    const checkLimits = async (extra: number) => {
       const [lead, all] = await db(space, async (t) => [
         await countLiveProposals(t, { leadThreadId }),
         await countLiveProposals(t),
       ]);
-      if (lead >= PROPOSAL_LIVE_PER_LEAD)
+      if (lead + extra >= PROPOSAL_LIVE_PER_LEAD)
         throw refused(
           "limit",
           `This chat has ${lead} live pull request proposals, the most allowed. Withdraw one first.`,
         );
-      if (all >= PROPOSAL_LIVE_PER_SPACE)
+      if (all + extra >= PROPOSAL_LIVE_PER_SPACE)
         throw refused(
           "limit",
           `This space has ${all} live pull request proposals, the most allowed. Withdraw or reject some first.`,
         );
-    }
-
-    // The text: what was given, else the writeup (asked again when the commit is new).
-    const given = input.title?.trim() ? input.title : null;
-    const tipMoved = !live || live.tipSha !== st.tipSha;
-    const needsText = !given || input.body === undefined;
-    // The text follows the commit: a new commit gets a new writeup unless text is given (an open
-    // pull request's title and body are updated with its next push, S8).
-    const keepText = !!live && needsText && !tipMoved;
-    const pushedBefore = !!session.prUrl;
-    const recorded = await workspaces.remoteBranchOf(ref).catch(() => null);
-    const needsName = !live?.remoteBranch && !recorded && !pushedBefore && !given;
-    let written: { writeup: Writeup; agentName: string } | null = null;
-    if ((needsText && !keepText) || needsName)
-      written = await ops.writeupOf(space, session, ref, {
-        kind: "pr",
-        files: m.paths,
-        baseBranch: workspace.baseBranch,
-        lease,
-      });
-    const rawBody =
-      input.body ??
-      (keepText
-        ? live.body
-        : written
-          ? composePrBody(written.writeup, {
-              checks: await ops.checksOf(space, session.id),
-              tipSha: st.tipSha,
-              chatTitle: redactor.redact(session.title ?? ""),
-              agentName: written.agentName,
-            })
-          : "");
-    const slug = (given ? branchSlug(given) : null) ?? written?.writeup.branch ?? "changes";
-    const remoteBranch =
-      live?.remoteBranch ??
-      (await ops.remoteNameFor(space, workspace, ref, { slug, tipSha: st.tipSha, pushedBefore }));
-    const title =
-      cleanTitle(
-        given ??
-          (keepText ? live.title : null) ??
-          written?.writeup.prTitle ??
-          session.title?.trim() ??
-          "",
-        redactor,
-      ) || remoteBranch;
-    const body = cleanBody(rawBody, redactor);
-    const draft = input.draft ?? live?.draft ?? false;
-    const actor = actorOf(input.by);
-    const fields = {
-      sessionId: session.id,
-      childId: child?.id ?? null,
-      parentId: base.parent?.id ?? null,
-      remoteBranch,
-      baseKind: base.baseKind,
-      baseBranch: base.baseBranch,
-      tipSha: st.tipSha,
-      baseSha: m.baseSha,
-      title,
-      body,
-      files: m.files,
-      lines: m.lines,
-      reasons: m.reasons,
-      draft,
-      runId: input.by.kind === "agent" ? input.by.runId : (live?.runId ?? null),
     };
 
-    if (!live) {
-      try {
-        const row = await db(space, (t) =>
-          createProposal(t, {
-            ...fields,
-            leadThreadId,
-            sourceThreadId: thread.id,
-            workspaceId: workspace.id,
-            branch: ref.branch,
-            proposedBy: input.by.kind,
-          }),
-        );
-        await record(space, actor, "proposal.propose", row, {
-          baseKind: row.baseKind,
-          parentId: row.parentId,
-          files: row.files,
-          lines: row.lines,
-          reasons: row.reasons,
-        });
-        await changed(space, { proposal: row, from: null, to: "proposed", actor });
-        return row;
-      } catch (err) {
-        // Another call made the chat's live row first: this one becomes an update of it.
-        if (!isUniqueViolation(err, PROPOSAL_LIVE_UQ)) throw err;
-        return proposeLocked(space, input);
+    // Where it goes. An open proposal keeps its base: its pull request exists.
+    let base = folderBase(workspace.baseBranch);
+    let madeLower: Proposal | null = null;
+    if (live?.state === "open") {
+      const parent = live.parentId ? await db(space, (t) => getProposal(t, live.parentId!)) : null;
+      base = baseOfRow(live, parent);
+    } else if (child?.kind === "stacked" && input.stackOn !== "none") {
+      // The child's own refusals come before a lead proposal is made for it (review m4): its CI
+      // paths (measured from the folder's base, which holds the lead's commits too) and the limits
+      // with the lower row counted.
+      const lowerLive = await db(space, (t) => getLiveProposal(t, leadThreadId, workspace.id));
+      if (!lowerLive) {
+        await measure(space, ref, base, st.tipSha);
+        if (!live) await checkLimits(1);
       }
+      const lower = await lowerFor(space, leadThreadId, workspace.id, input.by);
+      if (lower) base = stackBase(lower.row, workspace.baseBranch);
+      if (lower?.created) madeLower = lower.row;
     }
+    try {
+      const m = await measure(space, ref, base, st.tipSha);
 
-    const same =
-      !tipMoved &&
-      live.title === title &&
-      live.body === body &&
-      live.draft === draft &&
-      (live.parentId ?? null) === fields.parentId &&
-      live.baseBranch === fields.baseBranch;
-    if (same && live.state !== "failed" && live.state !== "blocked") return live;
-    if (live.state === "open") {
-      // Its pull request exists: the new commit (and text) waits for the owner's approval to go.
-      const row = await db(space, (t) =>
-        updateProposal(t, live.id, { ...fields, parentId: live.parentId, remoteBranch: live.remoteBranch }, { states: ["open"] }),
-      );
-      if (!row) return proposeLocked(space, input);
-      await record(space, actor, "proposal.update", row, { unpushed: row.pushedSha !== row.tipSha });
-      await changed(space, { proposal: row, from: "open", to: "open", actor });
-      return row;
+      if (!live) await checkLimits(0);
+
+      // The text: what was given, else the writeup (asked again when the commit is new).
+      const given = input.title?.trim() ? input.title : null;
+      const tipMoved = !live || live.tipSha !== st.tipSha;
+      const needsText = !given || input.body === undefined;
+      // The text follows the commit: a new commit gets a new writeup unless text is given (an open
+      // pull request's title and body are updated with its next push, S8).
+      const keepText = !!live && needsText && !tipMoved;
+      const pushedBefore = !!session.prUrl;
+      const recorded = await workspaces.remoteBranchOf(ref).catch(() => null);
+      const needsName = !live?.remoteBranch && !recorded && !pushedBefore && !given;
+      let written: { writeup: Writeup; agentName: string } | null = null;
+      if ((needsText && !keepText) || needsName)
+        written = await ops.writeupOf(space, session, ref, {
+          kind: "pr",
+          files: m.paths,
+          baseBranch: workspace.baseBranch,
+          lease,
+        });
+      const rawBody =
+        input.body ??
+        (keepText
+          ? live.body
+          : written
+            ? composePrBody(written.writeup, {
+                checks: await ops.checksOf(space, session.id),
+                tipSha: st.tipSha,
+                chatTitle: redactor.redact(session.title ?? ""),
+                agentName: written.agentName,
+              })
+            : "");
+      const slug = (given ? branchSlug(given) : null) ?? written?.writeup.branch ?? "changes";
+      const remoteBranch =
+        live?.remoteBranch ??
+        (await ops.remoteNameFor(space, workspace, ref, { slug, tipSha: st.tipSha, pushedBefore }));
+      const title =
+        cleanTitle(
+          given ??
+            (keepText ? live.title : null) ??
+            written?.writeup.prTitle ??
+            session.title?.trim() ??
+            "",
+          redactor,
+        ) || remoteBranch;
+      const body = cleanBody(rawBody, redactor);
+      const draft = input.draft ?? live?.draft ?? false;
+      const actor = actorOf(input.by);
+      const fields = {
+        sessionId: session.id,
+        childId: child?.id ?? null,
+        parentId: base.parent?.id ?? null,
+        remoteBranch,
+        baseKind: base.baseKind,
+        baseBranch: base.baseBranch,
+        tipSha: st.tipSha,
+        baseSha: m.baseSha,
+        title,
+        body,
+        files: m.files,
+        lines: m.lines,
+        reasons: m.reasons,
+        draft,
+        runId: input.by.kind === "agent" ? input.by.runId : (live?.runId ?? null),
+      };
+
+      if (!live) {
+        try {
+          const row = await db(space, (t) =>
+            createProposal(t, {
+              ...fields,
+              leadThreadId,
+              sourceThreadId: thread.id,
+              workspaceId: workspace.id,
+              branch: ref.branch,
+              proposedBy: input.by.kind,
+            }),
+          );
+          await record(space, actor, "proposal.propose", row, {
+            baseKind: row.baseKind,
+            parentId: row.parentId,
+            files: row.files,
+            lines: row.lines,
+            reasons: row.reasons,
+          });
+          await changed(space, { proposal: row, from: null, to: "proposed", actor });
+          return row;
+        } catch (err) {
+          // Another call made the chat's live row first: this one becomes an update of it.
+          if (!isUniqueViolation(err, PROPOSAL_LIVE_UQ)) throw err;
+          return proposeLocked(space, input);
+        }
+      }
+
+      const same =
+        !tipMoved &&
+        live.title === title &&
+        live.body === body &&
+        live.draft === draft &&
+        (live.parentId ?? null) === fields.parentId &&
+        live.baseBranch === fields.baseBranch;
+      if (same && live.state !== "failed" && live.state !== "blocked") return live;
+      if (live.state === "open") {
+        // Its pull request exists: the new commit (and text) waits for the owner's approval to go.
+        const row = await db(space, (t) =>
+          updateProposal(t, live.id, { ...fields, parentId: live.parentId, remoteBranch: live.remoteBranch }, { states: ["open"] }),
+        );
+        if (!row) return proposeLocked(space, input);
+        await record(space, actor, "proposal.update", row, { unpushed: row.pushedSha !== row.tipSha });
+        await changed(space, { proposal: row, from: "open", to: "open", actor });
+        return row;
+      }
+      const row = await move(space, live, "proposed", {
+        from: [live.state as ProposalState],
+        patch: { ...fields, error: null },
+        note: tipMoved ? STALE_NOTE : null,
+        actor,
+        action: "proposal.update",
+        detail: { previousSha: live.tipSha },
+      });
+      return row ?? proposeLocked(space, input);
+    } catch (err) {
+      // Anything else that refuses the child takes back the lower one it made.
+      if (madeLower) await unmakeLower(space, madeLower, err);
+      throw err;
     }
-    const row = await move(space, live, "proposed", {
-      from: [live.state as ProposalState],
-      patch: { ...fields, error: null },
-      note: tipMoved ? STALE_NOTE : null,
-      actor,
-      action: "proposal.update",
-      detail: { previousSha: live.tipSha },
-    });
-    return row ?? proposeLocked(space, input);
   }
 
   /**
