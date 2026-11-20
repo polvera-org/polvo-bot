@@ -12,7 +12,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { gunzipSync } from "node:zlib";
+
+import { pushCommands, refUpdatesOf, type FakeRefUpdate } from "./fake-push.js";
 
 /** git with no user or system config, as a fixed author. Throws on failure. */
 function runGit(cwd: string, ...args: string[]): string {
@@ -44,6 +45,8 @@ function commitFiles(work: string, files: Record<string, string>, message: strin
   runGit(work, "commit", "-q", "--allow-empty", "-m", message);
   return runGit(work, "rev-parse", "HEAD");
 }
+
+export type { FakeRefUpdate };
 
 export interface FakeUser {
   id: number;
@@ -131,19 +134,6 @@ export interface FakeGithubState {
   refUpdates: FakeRefUpdate[];
 }
 
-export interface FakeRefUpdate {
-  repo: string;
-  /** `refs/heads/<branch>`. */
-  ref: string;
-  /** The tip before; null: the push created the ref. */
-  before: string | null;
-  /** The tip asked for; null: the push deleted the ref. */
-  after: string | null;
-  /** The old tip is not an ancestor of the new one (a forced update), or the ref was deleted. */
-  forced: boolean;
-  /** The ref holds `after` now. */
-  applied: boolean;
-}
 
 export interface FakeGithub {
   url: string;
@@ -480,27 +470,6 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
     backend(req, res, path, query);
   }
 
-  /** The commands of a receive-pack request: `<old> <new> <ref>` pkt-lines up to the flush. */
-  function pushCommands(body: Buffer, gzip: boolean): { before: string; after: string; ref: string }[] {
-    let data: Buffer;
-    try {
-      data = gzip ? gunzipSync(body) : body;
-    } catch {
-      return [];
-    }
-    const out: { before: string; after: string; ref: string }[] = [];
-    let at = 0;
-    while (at + 4 <= data.length) {
-      const len = parseInt(data.subarray(at, at + 4).toString("ascii"), 16);
-      if (!Number.isFinite(len) || len === 0) break;
-      const line = data.subarray(at + 4, at + len).toString("utf8").split("\0")[0]!.trim();
-      at += len;
-      const c = /^([0-9a-f]{40}) ([0-9a-f]{40}) (refs\/\S+)$/.exec(line);
-      if (c) out.push({ before: c[1]!, after: c[2]!, ref: c[3]! });
-    }
-    return out;
-  }
-
   /** A push over smart HTTP: the body is read whole, its ref updates recorded once it lands. */
   function receivePack(req: IncomingMessage, res: ServerResponse, path: string, query: string, fullName: string): void {
     const chunks: Buffer[] = [];
@@ -508,26 +477,12 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
     req.on("end", () => {
       const body = Buffer.concat(chunks);
       const commands = pushCommands(body, /gzip/i.test(String(req.headers["content-encoding"] ?? "")));
-      backend(req, res, path, query, body, () => {
-        const bare = bareOf(fullName)!;
-        const tip = (ref: string) => {
-          const r = spawnSync("git", ["--git-dir", bare, "rev-parse", "--verify", "-q", ref], { encoding: "utf8" });
-          return r.status === 0 ? r.stdout.trim() : null;
-        };
-        for (const c of commands) {
-          const before = /^0+$/.test(c.before) ? null : c.before;
-          const after = /^0+$/.test(c.after) ? null : c.after;
-          const ff =
-            after !== null &&
-            (before === null || spawnSync("git", ["--git-dir", bare, "merge-base", "--is-ancestor", before, after]).status === 0);
-          state.refUpdates.push({ repo: fullName, ref: c.ref, before, after, forced: !ff, applied: tip(c.ref) === after });
-        }
-      });
+      backend(req, res, path, query, { body, done: () => state.refUpdates.push(...refUpdatesOf(bareOf(fullName)!, fullName, commands)) });
     });
   }
 
   /** `git http-backend` (CGI) for one request. `body`: already read; `done`: after the response. */
-  function backend(req: IncomingMessage, res: ServerResponse, path: string, query: string, body?: Buffer, done?: () => void): void {
+  function backend(req: IncomingMessage, res: ServerResponse, path: string, query: string, io: { body?: Buffer; done?: () => void } = {}): void {
     const cgi = spawn("git", ["http-backend"], {
       env: {
         ...process.env,
@@ -540,7 +495,7 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
         REMOTE_USER: "fake",
       },
     });
-    if (body) cgi.stdin.end(body);
+    if (io.body) cgi.stdin.end(io.body);
     else req.pipe(cgi.stdin);
     let head = Buffer.alloc(0);
     let headersDone = false;
@@ -563,7 +518,7 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
       res.write(head.subarray(end + 4));
     });
     cgi.on("close", () => {
-      done?.();
+      io.done?.();
       res.end();
     });
     cgi.on("error", () => {
