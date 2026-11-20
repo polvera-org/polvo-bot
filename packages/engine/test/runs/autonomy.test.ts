@@ -118,6 +118,14 @@ describe("the autonomy gate", () => {
     expect((await decideAutonomy({ ...ok(), folders: [] })).on).toBe(false);
     expect(await allUnder(path.join(root, "missing-root"), folders)).toBe(false);
   });
+
+  it("POLVO_DATA_DIR itself is not inside it: no", async () => {
+    for (const extra of [root, path.join(root, "."), path.join(root, "runs", "..")]) {
+      const d = await decideAutonomy({ ...ok(), folders: [...folders, extra] });
+      expect(d).toEqual({ on: false, reason: "A folder of this run is outside polvo's data, so it asks as usual." });
+    }
+    expect(await allUnder(root, folders)).toBe(true);
+  });
 });
 
 describe("POLVO_AUTONOMY", () => {

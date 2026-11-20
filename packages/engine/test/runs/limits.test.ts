@@ -2,7 +2,7 @@
 // go on every run with a run user, autonomous or not, and an autonomous run cannot be built
 // without them. The watermark refuses a run with a sentence while the disk is under the floor,
 // and lets the next one start once it is back over it.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -21,6 +21,8 @@ import {
 } from "../../src/runs/limits.js";
 
 const root = mkdtempSync(path.join(tmpdir(), "polvo-limits-"));
+const runFolder = path.join(root, "runs", "r1");
+mkdirSync(runFolder, { recursive: true });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const GB = 1e9;
@@ -61,7 +63,8 @@ describe("per-run process limits", () => {
       permission: "edit",
       runAs: RUN_USER,
       engineUid: 999,
-      folders: [root],
+      // Strictly inside the data folder: the folder itself is refused.
+      folders: [runFolder],
     };
     const yes = await decideAutonomy(input);
     expect(yes.on).toBe(true);

@@ -7,7 +7,7 @@
 // 2. The workspace entrypoint started this process (`POLVO_WORKSPACE=container`).
 // 3. The boot self-test of the walls passed in this process (`isolationProven`).
 // 4. The run is not `untrusted`. Never, whatever the setting (GitHub review and fix runs).
-// 5. Every folder of the run is under `POLVO_DATA_DIR`.
+// 5. Every folder of the run is strictly inside `POLVO_DATA_DIR`.
 // 6. The agent's setting is on and `POLVO_AUTONOMY` is not off.
 // Plus: the harness implements it (`capabilities.autonomy`: Claude Code only, owner's decision on
 // D3, 2026-11-20), and the run may edit (a `read` run or a summary never skips anything).
@@ -75,13 +75,16 @@ async function realOrNull(p: string): Promise<string | null> {
   }
 }
 
-/** True when every folder resolves (symlinks followed) to the data folder or below it. */
+/**
+ * True when every folder resolves (symlinks followed) to a folder strictly below the data folder.
+ * The data folder itself is outside: it holds every space's files and polvo's own.
+ */
 export async function allUnder(root: string, folders: string[]): Promise<boolean> {
   const base = await realOrNull(root);
   if (!base) return false;
   for (const f of folders) {
     const real = await realOrNull(f);
-    if (!real || (real !== base && !real.startsWith(base + path.sep))) return false;
+    if (!real || !real.startsWith(base + path.sep)) return false;
   }
   return true;
 }
