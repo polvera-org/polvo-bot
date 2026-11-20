@@ -10,9 +10,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import type { RunEvent, RunRequest, UpstreamAuth } from "@polvo/kernel";
+import { getRun, updateAgent } from "@polvo/db";
 
 import type { EngineConfig } from "../../src/index.js";
-import { owner, startEngine } from "../support/engine.js";
+import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
@@ -118,5 +119,33 @@ describe.skipIf(!reachable)("work without asking, as the runner wires it", () =>
     expect(req.modelProxy ?? null).toBeNull();
     expect(req.autonomy).toBeUndefined();
     expect(notices).toHaveLength(1);
+  });
+
+  // M2: the setting is read when the run starts, not when it was queued.
+  it("turning it off reaches a queued run: the second run of two with POLVO_MAX_RUNS=1", async () => {
+    const h = autonomous("auto-queued");
+    const t = await boot(h, { maxRuns: 1 });
+    const agent = await t.agent({ harness: h.id, autonomy: true });
+    const start = () =>
+      t.engine.runs.start(t.space, { agentId: agent.id, prompt: "Fix it.", origin: owner(t.ownerId) });
+    h.script(fakeScripts.hang());
+    const first = await start();
+    await until(() => h.calls.some((c) => c.req.runId === first.runId), "the first run to start");
+    h.script(fakeScripts.reply("ok"));
+    const second = await start();
+    expect(await t.db((d) => getRun(d, second.runId))).toMatchObject({ status: "queued" });
+
+    // The owner turns it off while the second run waits for the slot.
+    await t.db((d) => updateAgent(d, agent.id, { autonomy: false }));
+    await t.engine.runs.stop(t.space, first.runId, { userId: t.ownerId });
+    await t.done(first.runId);
+    await t.done(second.runId);
+
+    // The first run started with the setting on: the chat said what the gate answered.
+    expect(autonomyNotices(await t.events(first.runId))).toEqual([HOST_NO]);
+    // The second started after it was turned off: no flag, nothing to say.
+    const req = h.calls.find((c) => c.req.runId === second.runId)!.req;
+    expect(req.autonomy).toBeUndefined();
+    expect(autonomyNotices(await t.events(second.runId))).toEqual([]);
   });
 });

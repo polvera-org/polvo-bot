@@ -1397,11 +1397,23 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     const processLimits = processLimitsFor(config, rt.runAs);
     if (processLimits) req.processLimits = processLimits;
     // Work without asking (design 9.3): the engine's gate, never the plugin's. Fails closed, and
-    // never without the model proxy's grant or the limits.
+    // never without the model proxy's grant or the limits. The setting is read now, not from the
+    // row loaded when the run was queued: turning it off reaches every run that has not started
+    // yet, and the fresh-chat retry. A run already working keeps it until it ends.
+    const agentSetting = await inSpace(space, (db) => getAgent(db, a.agent.id)).then(
+      (row) => row?.autonomy === true && !row.deletedAt,
+      (err: unknown) => {
+        log.warn(
+          { runId: x.runId, err: redactor.redactError(err) },
+          "could not read the agent's work-without-asking setting; it asks as usual",
+        );
+        return false;
+      },
+    );
     const autonomy = await decideRunAutonomy({
       config,
       selfTest: deps.isolation,
-      agentSetting: a.agent.autonomy === true,
+      agentSetting,
       harness: x.harness,
       engineUid: process.getuid?.() ?? null,
       req,
