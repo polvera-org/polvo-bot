@@ -19,7 +19,15 @@ import {
 import { useState } from "react";
 import { useHref, useLinkClickHandler, useLocation, useNavigate } from "react-router";
 
-import { errorMessage, useAgents, useCreateThread, useThreads, type Agent, type Thread } from "../api";
+import {
+  errorMessage,
+  useAgents,
+  useCreateThread,
+  useReview,
+  useThreads,
+  type Agent,
+  type Thread,
+} from "../api";
 import { useAgentStatus } from "../api/agentProfile";
 import { RoutineMark } from "../components/RoutineMark";
 import { agentSeed } from "../lib/agents";
@@ -27,7 +35,7 @@ import { chatTime } from "../lib/dates";
 import { markdownToPlain } from "../lib/plainText";
 import { subjectOf } from "./places";
 import { SlotMeter } from "./SlotMeter";
-import { askingElsewhere, faceOfThread } from "./status";
+import { faceOfThread } from "./status";
 
 /** What a thread's row says, from its state. One line: state replaces the last message. */
 export function rowStatus(
@@ -314,24 +322,34 @@ function AgentGroup({
 }
 
 /**
- * Who needs me: one lime line at the top of the list while a chat other than the open one is
- * stopped at a question. It names the chat when there is one, counts them when there are more,
- * and goes to the first. No lime on screen means nobody is waiting on the owner.
+ * Who needs me: one lime line at the top of the list while anything waits on the owner. It reads
+ * the review queue's `count`, the same number as the strip's Review badge. One entry: it names
+ * where it comes from and goes there; more: it counts them and goes to Review. It steps aside on
+ * the page it would open. No lime on screen means nothing waits on the owner.
  */
-function NeedsYou({ asking }: { asking: readonly Thread[] }) {
+function NeedsYou() {
   const navigate = useNavigate();
-  const first = asking[0];
-  if (!first) return null;
+  const { pathname } = useLocation();
+  const queue = useReview().data;
+  const count = queue?.count ?? 0;
+  if (!queue || count === 0) return null;
+  // The one entry the count is about: waiting, with something to decide.
+  const only =
+    count === 1
+      ? queue.entries.find((e) => e.state === "waiting" && e.actions.some((a) => a !== "open"))
+      : undefined;
+  const to = only ? only.link : "/review";
+  if (to === pathname) return null;
   return (
     <div className="roster__needs">
       <Button
         className="needs-you"
         size="sm"
         leadingIcon={<Icon icon={HandPalmIcon} size={16} />}
-        onClick={() => void navigate(`/chat/${first.id}`)}
+        onClick={() => void navigate(to)}
         data-testid="needs-you"
       >
-        {asking.length === 1 ? `${first.title} needs you` : `${asking.length} chats need you`}
+        {only ? `${only.from.label} needs you` : `${count} things need you`}
       </Button>
     </div>
   );
@@ -398,11 +416,10 @@ export function Roster() {
     );
   }
 
-  const agentThreads = threads.data.filter(visible);
   return (
     <>
       <SlotMeter />
-      <NeedsYou asking={askingElsewhere([...agentThreads, ...routines], subject.threadId)} />
+      <NeedsYou />
       {people.length > 0 ? (
         <ChatList aria-label="Agents">
           {people.map((t) => {
