@@ -896,6 +896,8 @@ export const GITHUB_RUN_REASONS = {
     "too_large",
     /** No finding of the kind the fix was asked for. */
     "nothing_to_fix",
+    /** The PR used its fix rounds (`fixPrsPerPr`) with findings left. */
+    "rounds_used",
   ],
   failed: [
     "checkout_failed",
@@ -912,6 +914,10 @@ export const GITHUB_RUN_REASONS = {
     "checks_failed",
     /** The fix did not apply cleanly or touched files it must not (CI config, sensitive paths). */
     "fix_refused",
+    /** The checks were already red on the reviewed head and the fix did not make them green. */
+    "checks_baseline_red",
+    /** Every attempt left a check red that was green before; nothing was pushed. */
+    "attempts_used",
   ],
 } as const;
 export const GITHUB_RUN_REASON_LIST = [

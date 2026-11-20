@@ -236,6 +236,11 @@ describe("github runs", () => {
     expect(githubRunSchema.safeParse(run({ state: "skipped", reason: "own_commit" })).success).toBe(true);
     expect(githubRunSchema.safeParse(run({ state: "skipped", reason: "needs_human" })).success).toBe(false);
     expect(githubRunSchema.safeParse(run({ state: "posted", reason: "duplicate" })).success).toBe(false);
+    expect(githubRunSchema.safeParse(run({ state: "skipped", reason: "rounds_used" })).success).toBe(true);
+    for (const reason of ["checks_baseline_red", "attempts_used"] as const) {
+      expect(githubRunSchema.safeParse(run({ kind: "fix", state: "escalated", reason })).success).toBe(true);
+      expect(githubRunSchema.safeParse(run({ kind: "fix", state: "failed", reason })).success).toBe(false);
+    }
   });
 
   it("a fork PR is never fixed: its only fix row is skipped/fork", () => {
