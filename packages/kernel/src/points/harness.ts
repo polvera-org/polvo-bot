@@ -143,6 +143,21 @@ export const DEFAULT_RUN_LIMITS: Omit<RunLimits, "maxCostMicrousd"> = {
 };
 
 /**
+ * Per-process limits on a harness child and everything it starts (workspace container design 9.1,
+ * W12), applied with `prlimit` after the privilege drop, so as the run user. Linux only.
+ */
+export interface ProcessLimits {
+  /** RLIMIT_NPROC: processes and threads of the run user, every run of its space together. */
+  processes: number;
+  /** RLIMIT_DATA, bytes: private writable memory one process may map. */
+  dataBytes: number;
+  /** RLIMIT_FSIZE, bytes: the largest file one process may write. */
+  fileBytes: number;
+  /** RLIMIT_NOFILE: files one process may hold open. */
+  openFiles: number;
+}
+
+/**
  * How the owner pays for a harness. `metered`: per token, so the run's cost is real money and the
  * dollar meter stops it. `subscription`: a flat plan, so the run's own cost is not a bill; it is
  * kept as an API-equivalent figure, and turns and wall-clock stop the run instead.
@@ -247,6 +262,11 @@ export interface RunRequest {
    * `capabilities.autonomy`. Absent or false: the run is built exactly as before.
    */
   autonomy?: boolean;
+  /**
+   * The child's process limits (W12). Set by the engine for every run that has a run user;
+   * `runHarnessProcess` applies them, so an adapter built on it needs to do nothing. Absent: none.
+   */
+  processLimits?: ProcessLimits | null;
 }
 
 export interface PreparedRun {

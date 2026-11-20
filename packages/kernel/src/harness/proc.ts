@@ -3,7 +3,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 
-import type { RunAs } from "../points/harness.js";
+import type { ProcessLimits, RunAs } from "../points/harness.js";
 
 /** spawn-compatible; tests inject fakes that return a ChildProcess-shaped emitter. */
 export type SpawnFn = (bin: string, args: string[], opts: Record<string, unknown>) => ChildProcess;
@@ -12,6 +12,8 @@ const STDERR_TAIL_CHARS = 4096;
 const POLL_MS = 20;
 const HARD_STOP_MS = 5000;
 export const SETPRIV_BIN = "/usr/bin/setpriv";
+/** util-linux, next to setpriv (workspace container design 4.1). */
+export const PRLIMIT_BIN = "/usr/bin/prlimit";
 
 /**
  * The one setpriv command line for running `bin args` as `runAs`. Every child that runs as a run
@@ -55,6 +57,59 @@ export function dropPrivileges(
       ...args,
     ],
   };
+}
+
+/**
+ * `bin args` under `limits` (W12): `prlimit` sets them on itself, soft and hard, then execs the
+ * command, so every process the child starts inherits them. Put inside the privilege drop
+ * (`dropPrivileges(prlimit ...)`), as the sandbox slots do, so the run user can only lower them.
+ */
+export function withProcessLimits(
+  bin: string,
+  args: string[],
+  limits: ProcessLimits | null | undefined,
+  prlimitBin: string = PRLIMIT_BIN,
+): { bin: string; args: string[] } {
+  if (!limits) return { bin, args };
+  return {
+    bin: prlimitBin,
+    args: [
+      `--nproc=${limits.processes}`,
+      `--data=${limits.dataBytes}`,
+      `--fsize=${limits.fileBytes}`,
+      `--nofile=${limits.openFiles}`,
+      "--",
+      bin,
+      ...args,
+    ],
+  };
+}
+
+const GIB = 1024 ** 3;
+const amount = (bytes: number) =>
+  bytes % GIB === 0 ? `${bytes / GIB} GiB` : `${Math.round(bytes / 1024 ** 2)} MiB`;
+
+/**
+ * Which limit a child that died without a result most likely ran into, in a sentence, or null.
+ * SIGXFSZ is certain (only RLIMIT_FSIZE sends it); the others are read from the stderr tail, so
+ * they are worded as likely. Nothing is ever killed here: the kernel enforces the limit, this
+ * only says which one.
+ */
+export function describeLimitStop(
+  exit: Pick<ProcExit, "signal" | "stderrTail">,
+  limits: ProcessLimits | null | undefined,
+): string | null {
+  if (!limits) return null;
+  if (exit.signal === "SIGXFSZ")
+    return `It wrote a file larger than the per-run limit of ${amount(limits.fileBytes)} and was stopped.`;
+  const err = exit.stderrTail;
+  if (/heap out of memory|out of memory|cannot allocate memory|ENOMEM|bad_alloc/i.test(err))
+    return `It most likely ran out of the per-run memory limit (${amount(limits.dataBytes)} per process).`;
+  if (/cannot fork|resource temporarily unavailable|EAGAIN/i.test(err))
+    return `It most likely hit the per-run limit of ${limits.processes} processes for this space's runs together.`;
+  if (/too many open files|EMFILE/i.test(err))
+    return `It most likely hit the per-run limit of ${limits.openFiles} open files per process.`;
+  return null;
 }
 
 const CAP_FIELDS = ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"];
@@ -161,6 +216,8 @@ export interface SpawnHarnessOptions {
   /** Written to stdin, which is then closed. */
   stdin?: string;
   runAs?: RunAs | null;
+  /** Applied with prlimit inside the privilege drop (`withProcessLimits`). Absent: none. */
+  limits?: ProcessLimits | null;
   /** Each stdout line, without its newline. */
   onLine?: (line: string) => void;
   spawnFn?: SpawnFn;
@@ -186,7 +243,7 @@ export interface SpawnedHarness {
 
 /**
  * Spawns `bin args` with exactly `env` in its own process group, dropping to `runAs` through
- * setpriv when given. The prompt goes through stdin.
+ * setpriv when given, under `limits` when given. The prompt goes through stdin.
  */
 export function spawnHarness({
   bin,
@@ -195,10 +252,12 @@ export function spawnHarness({
   env,
   stdin = "",
   runAs = null,
+  limits = null,
   onLine,
   spawnFn = spawn,
 }: SpawnHarnessOptions): SpawnedHarness {
-  const cmd = dropPrivileges(bin, args, runAs);
+  const limited = withProcessLimits(bin, args, limits);
+  const cmd = dropPrivileges(limited.bin, limited.args, runAs);
   const child = spawnFn(cmd.bin, cmd.args, {
     cwd,
     env,

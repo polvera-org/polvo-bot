@@ -3,12 +3,15 @@
 
 export { buildHarnessEnv, type HarnessEnvOptions } from "./env.js";
 export {
+  PRLIMIT_BIN,
   SETPRIV_BIN,
+  describeLimitStop,
   dropPrivileges,
   eventQueue,
   execCapture,
   probeChildCaps,
   spawnHarness,
+  withProcessLimits,
   type EventQueue,
   type ExecResult,
   type ProcExit,
