@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { SETTINGS_GROUPS } from "../src/layout/destinations";
 import { isRoot, placeOf, subjectOf } from "../src/layout/places";
 import { readViewport } from "../src/lib/viewport";
+import { setActiveSpaceId } from "../src/state/activeSpace";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { mountApp, renderApp, startMockServer, stubViewport } from "./helpers";
 
@@ -198,14 +199,50 @@ describe("shell: the chat list", () => {
     ).toBeInTheDocument();
   });
 
-  it("says who needs you at the top of the list, and takes you there", async () => {
+  it("says how many things need you at the top of the list, as the Review badge, and takes you there", async () => {
     const user = userEvent.setup();
     const { router } = renderApp("/", { ...polvera, resume: false });
     const pill = await within(await roster()).findByTestId("needs-you");
-    expect(pill).toHaveTextContent("Lesson Writer needs you");
+    const strip = screen.getByRole("navigation", { name: "Main" });
+    const badge = within(strip).getByRole("link", { name: /^Review, \d+ to review$/ });
+    const count = /(\d+) to review/.exec(badge.getAttribute("aria-label") ?? "")?.[1];
+    expect(pill).toHaveTextContent(`${count} things need you`);
+    await user.click(pill);
+    expect(path(router)).toBe("/review");
+    // On the page it would open, the pill steps aside; the badge still counts.
+    await waitFor(() => expect(screen.queryByTestId("needs-you")).toBeNull());
+  });
+
+  it("names the one thing that needs you, and takes you to it", async () => {
+    const user = userEvent.setup();
+    const server = startMockServer({ resume: false });
+    setActiveSpaceId(SPACE.polvera);
+    // Everything but Lesson Writer's question is answered: the queue holds one entry.
+    const headers = { "x-space-id": SPACE.polvera, "content-type": "application/json" };
+    const queue = (await (await server.fetch("/api/review", { headers })).json()) as {
+      entries: { kind: string; sourceId: string; from: { label: string } }[];
+    };
+    for (const e of queue.entries) {
+      if (e.from.label === "Lesson Writer") continue;
+      const close = e.kind === "ready_child" || e.kind === "child_pr";
+      const [to, body] =
+        e.kind === "approval"
+          ? [`/approvals/${e.sourceId}/decision`, { decision: "deny" }]
+          : e.kind === "merge"
+            ? [`/review/${e.sourceId}/decision`, { decision: "reject" }]
+            : e.kind === "pr_tick"
+              ? [`/review/${e.sourceId}/decision`, { decision: "done" }]
+              : close
+                ? [`/children/${e.sourceId}/stop`, { discard: true }]
+                : [null, null];
+      if (to)
+        await server.fetch(`/api${to}`, { method: "POST", headers, body: JSON.stringify(body) });
+    }
+    const { router } = mountApp("/");
+    const pill = await within(await roster()).findByTestId("needs-you");
+    await waitFor(() => expect(pill).toHaveTextContent("Lesson Writer needs you"));
     await user.click(pill);
     expect(path(router)).toBe(`/chat/${threadOf(AGENT.polLesson)}`);
-    // Now that its chat is open, nothing else waits on a yes or a no: the pill goes.
     await waitFor(() => expect(screen.queryByTestId("needs-you")).toBeNull());
   });
 

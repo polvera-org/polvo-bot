@@ -1,8 +1,14 @@
-import type { ChildDto, ChildNoteCard, ChildState, ReviewItemDto } from "@polvo/shared";
+import type {
+  ChildDto,
+  ChildNoteCard,
+  ChildState,
+  QueueEntryDto,
+  ReviewItemDto,
+} from "@polvo/shared";
 
 import type { CapacityRow, ChildRow, NoteRow, ReviewRow } from "../domains/orchestration";
 import { fid } from "../ids";
-import type { Step } from "../player";
+import type { ApprovalRow, Step } from "../player";
 import type { ThreadRow } from "../types";
 import { past, sid, type ChatSeed } from "./chat";
 import { AGENT, ago, K, SPACE, WORKSPACE } from "./ids";
@@ -16,8 +22,12 @@ import { AGENT, ago, K, SPACE, WORKSPACE } from "./ids";
  * - **Lesson Writer** is a lead. Its chat "Chapter 4 sprint" has five live children (running,
  *   reported, conflicts, in review over the line limit, queued with two runs ahead) and one that
  *   was merged and closed. "Book build checks" has a child that touches CI and package scripts
- *   (in review) and an independent child whose pull request is open.
+ *   (in review), an independent child whose pull request is open, one whose run failed with
+ *   changes, one whose copy could not be read, and an independent one that waits for its own pull
+ *   request.
  * - The review queue holds three items: over the line limit, a sensitive path, a pull request.
+ *   With the approvals (Lesson Writer's, and the Friday lesson review's step), the children that
+ *   wait and a pull request proposal, the one queue has an entry of every kind.
  */
 
 const H = 60;
@@ -49,6 +59,9 @@ export const CHILD = {
   merged: child(6),
   sensitive: child(7),
   pullRequest: child(8),
+  failed: child(9),
+  unreadable: child(10),
+  ownPr: child(11),
 };
 
 /** Each child's own chat. */
@@ -61,9 +74,84 @@ export const CHILD_CHAT = {
   merged: thread(36),
   sensitive: thread(37),
   pullRequest: thread(38),
+  failed: thread(39),
+  unreadable: thread(40),
+  ownPr: thread(41),
 };
 
 export const REVIEW = { overLimit: review(1), sensitive: review(2), pullRequest: review(3) };
+
+/** Children whose copy could not be read: the queue says so (the engine's `statusError`). */
+export const UNREADABLE_CHILDREN: ReadonlySet<string> = new Set([CHILD.unreadable]);
+
+/** The Friday lesson review (`fixtures/automations.ts`), waiting at its "Wait for my OK" step. */
+const FRIDAY_REVIEW = fid(K.automation, 202);
+
+/**
+ * Approvals of automation steps that wait on the owner. The mock runs no automation, so the
+ * queue seeds these the first time it is read; deciding one is the same route as any approval.
+ */
+export const QUEUE_APPROVALS: { approval: ApprovalRow; automationId: string }[] = [
+  {
+    automationId: FRIDAY_REVIEW,
+    approval: {
+      id: fid(K.misc, 7_200_001),
+      spaceId: SPACE.polvera,
+      kind: "tool",
+      status: "pending",
+      action: "Apply Reviewer's notes",
+      summary:
+        "Lesson Writer applies Reviewer's three notes to the lesson drafts, one commit each.",
+      details: [
+        { label: "Step", value: "Wait for my OK" },
+        {
+          label: "Notes",
+          value:
+            "Lesson 4 says a model 'remembers' the chat; say it re-reads it.\nLesson 5's diagram labels are swapped.\nLesson 6 has no judgment scenario yet.",
+        },
+      ],
+      runId: null,
+      sessionId: null,
+      threadId: null,
+      requestedAt: ago(0, 0, 50),
+      expiresAt: ago(-2),
+      decidedAt: null,
+    },
+  },
+];
+
+/**
+ * A pull request proposal as the queue lists it. Proposals have no mock of their own yet (S9 adds
+ * their card and routes), so the entry is fixed here, with `open` only: nothing here can decide
+ * it, so it is not counted.
+ */
+export const QUEUE_PROPOSALS: (QueueEntryDto & { spaceId: string })[] = [
+  {
+    id: `proposal:${fid(K.misc, 7_300_001)}`,
+    kind: "proposal",
+    sourceId: fid(K.misc, 7_300_001),
+    spaceId: SPACE.polvera,
+    title: "Chapter 4 sprint: proofreading and image paths",
+    from: {
+      kind: "chat",
+      threadId: CHAT.leadSprint,
+      agentId: AGENT.polLesson,
+      label: "Chapter 4 sprint",
+    },
+    asks: "Approve pushes polvo/chapter-4-sprint and opens a pull request into main.",
+    details: [
+      { label: "Branch", value: "polvo/chapter-4-sprint → main" },
+      { label: "Changes", value: "10 files, +226 −51" },
+    ],
+    actions: ["open"],
+    link: `/chat/${CHAT.leadSprint}`,
+    blocking: false,
+    problem: null,
+    since: ago(0, 0, 25),
+    expiresAt: null,
+    state: "waiting",
+  },
+];
 
 interface ChildSpec {
   key: keyof typeof CHILD;
@@ -252,6 +340,59 @@ const CHILDREN: ChildSpec[] = [
     started: 26 * H,
     reported: 24 * H,
     reply: "The style guide now uses the publisher's format. One example per kind of source.",
+  },
+  {
+    key: "failed",
+    lead: CHAT.leadChecks,
+    agentId: AGENT.polReview,
+    agentName: "Reviewer",
+    title: "Speed up the book build",
+    task: "Make the book build faster: cache the images and skip unchanged chapters.",
+    state: "failed",
+    files: 2,
+    additions: 37,
+    deletions: 9,
+    checks: "failed",
+    cost: 410_000,
+    started: 26 * H,
+    reported: 23 * H,
+    reply:
+      "Cached the images. The run stopped while I was changing the chapter step: the build check timed out.",
+  },
+  {
+    key: "unreadable",
+    lead: CHAT.leadChecks,
+    agentId: AGENT.polResearch,
+    agentName: "Researcher",
+    title: "List the broken references",
+    task: "List every reference in the book that points to a page that moved.",
+    state: "reported",
+    files: 0,
+    additions: 0,
+    deletions: 0,
+    cost: 190_000,
+    started: 26 * H,
+    reported: 22 * H,
+    reply: "Found nine moved pages and fixed the references in place.",
+  },
+  {
+    key: "ownPr",
+    lead: CHAT.leadChecks,
+    agentId: AGENT.polResearch,
+    agentName: "Researcher",
+    title: "Add the publisher's citation examples",
+    task: "Add one citation example per source type to the publisher's style repository.",
+    state: "reported",
+    kind: "independent",
+    files: 2,
+    additions: 58,
+    deletions: 3,
+    commits: 1,
+    checks: "passed",
+    cost: 300_000,
+    started: 26 * H,
+    reported: 21 * H,
+    reply: "Added eight examples, one per source type, in the publisher's format.",
   },
 ];
 
@@ -619,7 +760,7 @@ export function orchestration(out: ChatSeed): OrchestrationSeed {
           kind: "default",
           minutesAgo: 26 * H + 2,
           steps: [
-            ...sayWhat(441, "Two children: one for the build, one for the citation guide. The guide goes to the publisher's repository, so it becomes its own pull request.", 0),
+            ...sayWhat(441, "Five children: the link check, a faster build, the broken references, and two for the publisher's repository, which become their own pull requests.", 0),
             ...checks.flatMap((c, i) => spawnSteps(c, 10 + i)),
             ...end(150_000),
           ],

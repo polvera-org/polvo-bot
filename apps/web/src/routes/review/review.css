@@ -1,4 +1,40 @@
-/* The review queue: items printed on the page, one under the other, ruled by hairlines. */
+/* The review queue: entries printed on the page, one under the other, ruled by hairlines. */
+
+.review-queue {
+  display: grid;
+  gap: var(--polvo-space-3);
+}
+.review-queue__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--polvo-space-2) var(--polvo-space-4);
+}
+.review-queue__count {
+  margin: 0;
+  font-weight: var(--polvo-weight-semibold);
+  font-variant-numeric: var(--polvo-numeric);
+}
+
+/* one by one: where you are, and the steps either way */
+.review-one {
+  display: grid;
+  gap: var(--polvo-space-2);
+}
+.review-one__nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+}
+.review-one__where {
+  margin-right: auto;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-sm);
+  font-variant-numeric: var(--polvo-numeric);
+  color: var(--polvo-text-muted);
+}
 
 .review-list {
   display: grid;
@@ -15,6 +51,12 @@
 .review-item:first-child {
   border-top: none;
   padding-top: var(--polvo-space-2);
+}
+/* It holds a run or an automation step: a lime rule down its side, beside the pill that says so.
+   lime-line is the rim that holds lime on paper, in both themes. */
+.review-item--blocking {
+  padding-left: var(--polvo-space-3);
+  border-left: 3px solid var(--polvo-lime-line);
 }
 .review-item__head {
   display: flex;
@@ -41,34 +83,64 @@
   margin: 0;
   font-size: var(--polvo-text-sm);
   color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
 }
-.review-item__why {
+.review-item__body {
   display: grid;
-  gap: var(--polvo-space-1);
-  margin: 0;
-  padding-left: calc(40px + var(--polvo-space-3) + 1.1em);
-  font-weight: var(--polvo-weight-semibold);
+  gap: var(--polvo-space-3);
+  min-width: 0;
 }
-.review-item__size,
+.review-item__asks {
+  margin: 0;
+  font-weight: var(--polvo-weight-semibold);
+  line-height: var(--polvo-leading-normal);
+}
+
+/* the facts of an entry: hairline rows, a small label and what it is. No fill, no box. */
+.review-facts {
+  display: grid;
+  margin: 0;
+  border-bottom: 1px solid var(--polvo-border);
+}
+.review-facts > div {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: var(--polvo-space-2);
+  padding: var(--polvo-space-2) 0;
+  border-top: 1px solid var(--polvo-border);
+}
+.review-facts dt {
+  padding-top: 2px;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
+.review-facts dd {
+  margin: 0;
+  line-height: var(--polvo-leading-normal);
+  overflow-wrap: anywhere;
+}
+/* a long fact (notes, a pull request's description): shown whole, lines kept, scrolling in place */
+.review-facts__long {
+  white-space: pre-wrap;
+  padding-right: var(--polvo-space-2);
+  font-size: var(--polvo-text-sm);
+}
+.review-facts__long:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+
 .review-item__links {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--polvo-space-1) var(--polvo-space-4);
   margin: 0;
-  padding-left: calc(40px + var(--polvo-space-3));
   font-size: var(--polvo-text-sm);
   color: var(--polvo-text-muted);
-}
-.review-item__size {
-  font-family: var(--polvo-font-mono);
-  font-variant-numeric: var(--polvo-numeric);
-}
-.review-item__branch {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  overflow-wrap: anywhere;
 }
 .review-link {
   display: inline-flex;
@@ -91,17 +163,11 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--polvo-space-2);
-  padding-left: calc(40px + var(--polvo-space-3));
 }
 
 @media (max-width: 767px) {
-  .review-item__why,
-  .review-item__size,
-  .review-item__links,
-  .review-item__actions {
-    padding-left: 0;
-  }
-  .review-item__why {
-    padding-left: 1.1em;
+  .review-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
   }
 }
