@@ -112,10 +112,13 @@ export interface FolderFreshness {
 
 /**
  * `fetchError`: the fetch from where the folder came from failed (a short, redacted reason), so the
- * result is against what the mirror already had. Absent when the fetch worked.
+ * result is against what the mirror already had. Absent when the fetch worked. `merged`: kept
+ * changes were brought up to date with a merge commit. `conflicts`: that merge would conflict in
+ * these paths, so nothing moved.
  */
 export type SyncResult = (
-  | { status: "synced" | "current"; behind: 0 }
+  | { status: "synced" | "current"; behind: 0; merged?: true }
+  | { status: "conflicts"; behind: number | null; conflicts: string[] }
   | { status: "unsaved" | "kept_changes" | "diverged"; behind: number | null }
 ) & { fetchError?: string };
 
@@ -968,7 +971,11 @@ export function createSessionActions(d: SessionActionsDeps) {
     return items;
   }
 
-  /** "Fetch and sync" one folder of a chat: never while a run uses it, never over unsaved work. */
+  /**
+   * "Fetch and sync" one folder of a chat: never while a run uses it, never over unsaved work.
+   * Kept changes that have not landed get the base merged in, as the owner; a merge that would
+   * conflict changes nothing and answers the paths.
+   */
   async function sync(
     space: SpaceRef,
     sessionId: string,
@@ -986,7 +993,9 @@ export function createSessionActions(d: SessionActionsDeps) {
     const fetched = fetchError ? { fetchError } : {};
     let res: Awaited<ReturnType<Workspaces["syncToBase"]>>;
     try {
-      res = await workspaces.syncToBase(ref, workspace.baseBranch);
+      res = await workspaces.syncToBase(ref, workspace.baseBranch, {
+        author: { name: rt.owner.name, email: rt.owner.email },
+      });
     } catch (err) {
       throw asEngineError(err, redactor);
     }
@@ -998,13 +1007,16 @@ export function createSessionActions(d: SessionActionsDeps) {
           baseSha: ref.baseSha,
         })
         .catch(() => null);
-      return { status: res.status, behind, ...fetched };
+      return res.status === "conflicts"
+        ? { status: res.status, behind, conflicts: res.conflicts, ...fetched }
+        : { status: res.status, behind, ...fetched };
     }
     if (res.status === "synced") {
       // Kept work that landed in the base: its pull request is done, the next push opens a new one.
+      // Kept work that did not land keeps its pull request; only the base moved under it.
       const patch = res.landed
         ? { baseSha: res.baseSha, tipSha: res.baseSha, prUrl: null, changes: "none" as const }
-        : { baseSha: res.baseSha, tipSha: res.baseSha };
+        : { baseSha: res.baseSha, tipSha: res.tipSha ?? res.baseSha };
       await inSpace<unknown>(space, (db) =>
         folder
           ? updateSessionWorkspace(db, session.id, folder.workspaceId, patch)
@@ -1019,11 +1031,12 @@ export function createSessionActions(d: SessionActionsDeps) {
           baseSha: res.baseSha,
           workspaceId,
           ...(res.landed ? { landed: true } : {}),
+          ...(res.merged ? { merged: true, tipSha: res.tipSha } : {}),
         },
       });
       changed(space, session);
     }
-    return { status: res.status, behind: 0, ...fetched };
+    return { status: res.status, behind: 0, ...(res.merged ? { merged: true as const } : {}), ...fetched };
   }
 
   return {

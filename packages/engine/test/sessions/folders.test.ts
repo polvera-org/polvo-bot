@@ -275,28 +275,23 @@ describe.skipIf(!reachable)("extra folders", () => {
     await t.db((d) => updateSession(d, ref.sessionId, { prUrl: "https://github.com/acme/api/pull/1", changes: "pr_open" }));
     const session = (await t.db((d) => getSession(d, ref.sessionId)))!;
 
-    // Nothing landed yet: the kept work holds the copy.
+    // The base moved on and the pull request is merged with a merge commit, as GitHub does.
     const source = api.sourcePath!;
     const git = (...a: string[]) => gitOut(source, "-c", "user.name=t", "-c", "user.email=t@t", ...a);
     writeFileSync(path.join(source, "OTHER.md"), "other\n");
     git("add", "-A");
     git("commit", "-q", "-m", "other");
-    expect(await t.engine.sessions.sync(t.space, ref.sessionId, { by: by() })).toEqual({
-      status: "kept_changes",
-      behind: 1,
-    });
-
-    // The pull request is merged with a merge commit, as GitHub does.
     git("fetch", "-q", req.workdir, `+refs/heads/${session.branch}:refs/heads/pr`);
     git("merge", "-q", "--no-ff", "-m", "Merge pull request #1", "pr");
     const merged = gitOut(source, "rev-parse", "HEAD");
 
     // The fetch fails (the source moved): the sync says so and moves nothing it does not know of.
+    // The mirror has no new base, so the kept work is already current against it.
     const away = `${source}-away`;
     renameSync(source, away);
     try {
       const failed = await t.engine.sessions.sync(t.space, ref.sessionId, { by: by() });
-      expect(failed).toMatchObject({ status: "kept_changes", behind: 1 });
+      expect(failed).toMatchObject({ status: "current", behind: 0 });
       expect(failed.fetchError).toEqual(expect.any(String));
       expect(failed.fetchError!.length).toBeLessThanOrEqual(160);
     } finally {
@@ -314,6 +309,57 @@ describe.skipIf(!reachable)("extra folders", () => {
       prUrl: null,
       changes: "none",
     });
+  });
+
+  it("merges the base into kept work that did not land, and refuses a merge that would conflict", async () => {
+    const api = await t.workspace("api-kept");
+    const agent = await t.agent({ name: "Keeper", defaultWorkspaceId: api.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const { req } = await say(fake, ref.threadId, "fix", fakeScripts.reply("fixed"));
+    writeFileSync(path.join(req.workdir, "kept.md"), "kept\n");
+    writeFileSync(path.join(req.workdir, "README.md"), "mine\n");
+    await t.engine.sessions.commit(t.space, ref.sessionId, { message: "add kept", by: by() });
+    const before = (await t.db((d) => getSession(d, ref.sessionId)))!;
+
+    const source = api.sourcePath!;
+    const git = (...a: string[]) => gitOut(source, "-c", "user.name=t", "-c", "user.email=t@t", ...a);
+    const baseCommit = (file: string, body: string) => {
+      writeFileSync(path.join(source, file), body);
+      git("add", "-A");
+      git("commit", "-q", "-m", `change ${file}`);
+    };
+
+    // The base changed the same file: nothing moves, and the sync names the file.
+    baseCommit("README.md", "theirs\n");
+    expect(await t.engine.sessions.sync(t.space, ref.sessionId, { by: by() })).toEqual({
+      status: "conflicts",
+      behind: 1,
+      conflicts: ["README.md"],
+    });
+    expect(await t.db((d) => getSession(d, ref.sessionId))).toMatchObject({
+      baseSha: before.baseSha,
+      tipSha: before.tipSha,
+    });
+    expect(gitOut(req.workdir, "rev-parse", "HEAD")).toBe(before.tipSha);
+
+    // The base takes the chat's README instead; the other change merges in.
+    baseCommit("README.md", "mine\n");
+    baseCommit("OTHER.md", "other\n");
+    const next = gitOut(source, "rev-parse", "HEAD");
+    expect(await t.engine.sessions.sync(t.space, ref.sessionId, { by: by() })).toEqual({
+      status: "synced",
+      behind: 0,
+      merged: true,
+    });
+    expect(existsSync(path.join(req.workdir, "OTHER.md"))).toBe(true);
+    const after = (await t.db((d) => getSession(d, ref.sessionId)))!;
+    expect(after).toMatchObject({ baseSha: next, changes: "committed" });
+    expect(gitOut(req.workdir, "rev-parse", "HEAD")).toBe(after.tipSha);
+    expect(gitOut(req.workdir, "log", "-1", "--format=%P", after.tipSha!)).toBe(`${before.tipSha} ${next}`);
+    // Only the chat's own change is left against the new base.
+    const st = await t.engine.sessions.status(t.space, ref.sessionId);
+    expect(st.status).toMatchObject({ clean: true, baseSha: next, tipSha: after.tipSha });
+    expect((await t.engine.sessions.freshness(t.space, ref.sessionId))[0]?.behind).toBe(0);
   });
 
   it("gives a harness without extraDirs the default folder only", async () => {
