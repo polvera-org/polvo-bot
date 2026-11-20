@@ -1,6 +1,7 @@
 import { NavLink } from "react-router";
 
 import { useCapacity, type CapacityDto } from "../api";
+import { useIsPhone } from "../lib/viewport";
 
 /** "3 of 4 running · 2 waiting": the office's header line. */
 export function slotWords(c: CapacityDto): string {
@@ -16,11 +17,13 @@ export function meterWords(c: CapacityDto): string {
 
 /**
  * How busy the machine is, in words only, at the top of the chat list:
- * "OVERVIEW · 3 OUT OF 6 RUNNING · 2 WAITING". Overview is a link to the office (`/office`),
- * where the team is drawn live. Says nothing until the numbers are in.
+ * "OVERVIEW · 3 OUT OF 6 RUNNING · 2 WAITING". On a phone, Overview is a link to the office
+ * (`/office`), where the team is drawn live; wider screens reach it from the strip of places, so
+ * here it is a plain word. Says nothing until the numbers are in.
  */
 export function SlotMeter() {
   const c = useCapacity().data;
+  const phone = useIsPhone();
   if (!c) return null;
   const words = meterWords(c);
   return (
@@ -29,9 +32,13 @@ export function SlotMeter() {
       data-testid="slot-meter"
       title="Runs at once on this machine. More wait their turn."
     >
-      <NavLink className="polvo-link slot-meter__link" to="/office">
-        Overview
-      </NavLink>
+      {phone ? (
+        <NavLink className="polvo-link slot-meter__link" to="/office">
+          Overview
+        </NavLink>
+      ) : (
+        <span>Overview</span>
+      )}
       <span aria-hidden="true"> · </span>
       <span className="slot-meter__words" role="status" aria-label={`Run slots: ${words}`}>
         {words}

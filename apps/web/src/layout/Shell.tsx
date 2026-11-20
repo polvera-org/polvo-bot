@@ -8,7 +8,7 @@ import { useKeepThreadsFresh, usePushPresence } from "../api";
 import { useNotificationClicks } from "../lib/push";
 import { useIsPhone } from "../lib/viewport";
 import { JumpSheet } from "./JumpSheet";
-import { MainDock } from "./MainDock";
+import { MainDock, PlaceStrip } from "./MainDock";
 import { isRoot } from "./places";
 import { Roster } from "./Roster";
 import { SpaceSwitcher } from "./SpaceSwitcher";
@@ -26,8 +26,9 @@ const wantsFocus = (handle: unknown): boolean =>
   typeof handle === "object" && handle !== null && (handle as RouteHandle).focus === true;
 
 /**
- * The app frame: the chat list on one side, whatever you opened on the other, and a dock of the
- * four places under the list (docs/design/ux.md, "Roster + stage").
+ * The app frame: a strip of the places on the far left, the chat list, and whatever you opened
+ * (docs/design/ux.md, "Roster + stage"). On a phone the places are a dock at the bottom of the
+ * root screens instead.
  *
  * Which pane shows at which width is CSS only (`layout.css`): both are always rendered, so the
  * list keeps its scroll position and its live states while you are somewhere else.
@@ -89,7 +90,7 @@ export function Shell() {
           </div>
         ) : null}
       </aside>
-      <MainDock className="shell__dock" />
+      {phone ? <MainDock className="shell__dock" /> : <PlaceStrip className="shell__strip" />}
       <main className="shell__stage">
         <Outlet />
       </main>

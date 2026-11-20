@@ -3,6 +3,7 @@ import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
+import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
 import type { IconGlyph } from "@polvo/ui";
 
 import { house } from "./glyph";
@@ -10,9 +11,10 @@ import { house } from "./glyph";
 /**
  * The places of the app (docs/design/ux.md, "Information architecture"). Everything else
  * lives one tap inside one of them. Adding one is a design decision, not a code change: Review
- * (the owner's review queue) was added by the orchestration plan (`web-proto`).
+ * (the owner's review queue) was added by the orchestration plan (`web-proto`); Overview (the office,
+ * where the team is drawn live) heads the strip on wide screens and stays off the phone's dock.
  */
-export type PlaceId = "chats" | "review" | "automations" | "pages" | "settings";
+export type PlaceId = "overview" | "chats" | "review" | "automations" | "pages" | "settings";
 
 export interface Place {
   id: PlaceId;
@@ -21,21 +23,36 @@ export interface Place {
   to: string;
   /** A Phosphor glyph, bold unless asked otherwise (`weight="fill"` marks the current place). */
   icon: IconGlyph;
+  /** Pinned to the foot of the strip on wide screens. */
+  foot?: boolean;
+  /** Left out of the phone's dock (five places at most fit there). */
+  wideOnly?: boolean;
 }
 
 export const PLACES: readonly Place[] = [
+  {
+    id: "overview",
+    label: "Overview",
+    to: "/office",
+    icon: house(SquaresFourIcon),
+    wideOnly: true,
+  },
   { id: "chats", label: "Chats", to: "/", icon: house(ChatCircleIcon) },
   { id: "review", label: "Review", to: "/review", icon: house(ListChecksIcon) },
   { id: "automations", label: "Automations", to: "/automations", icon: house(LightningIcon) },
   { id: "pages", label: "Pages", to: "/pages", icon: house(FileTextIcon) },
-  { id: "settings", label: "Settings", to: "/settings", icon: house(GearSixIcon) },
+  { id: "settings", label: "Settings", to: "/settings", icon: house(GearSixIcon), foot: true },
 ];
+
+/** The places on the phone's bottom dock. */
+export const DOCK_PLACES: readonly Place[] = PLACES.filter((p) => !p.wideOnly);
 
 /** First path segments that belong to each place. Agent setup and add-ons are tucked into Settings. */
 const SEGMENTS: Record<string, PlaceId> = {
   "": "chats",
   chat: "chats",
   chats: "chats",
+  office: "overview",
   review: "review",
   automations: "automations",
   pages: "pages",
@@ -57,7 +74,7 @@ export function placeOf(pathname: string): PlaceId | null {
 /** True on the root screens: the ones that carry the dock on a phone. */
 export function isRoot(pathname: string): boolean {
   const path = clean(pathname);
-  return PLACES.some((p) => p.to === path);
+  return DOCK_PLACES.some((p) => p.to === path);
 }
 
 /** What the open screen is about, so the chat list can keep that row lit. */
