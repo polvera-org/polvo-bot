@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import type { FinalReport, ProposalDto, SessionDto } from "@polvo/shared";
 import { ToastProvider } from "@polvo/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -69,6 +72,15 @@ describe("the stack in a lead's chat", () => {
     const body = within(upper).getByRole("region", { name: /Description of/ });
     expect(body).toHaveTextContent("[the answer key](https://example.com/answer-key)");
     expect(within(upper).queryByRole("link", { name: /answer key/ })).toBeNull();
+    // Its lines are kept as written: the newlines reach the page, and the style keeps them.
+    expect(body.textContent).toBe(
+      "Every exercise in chapter 4 has one right answer and a worked solution.\n\nSee [the answer key](https://example.com/answer-key) for the reasoning.",
+    );
+    const css = readFileSync(
+      join(import.meta.dirname, "../src/routes/chat/proposals.css"),
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(/\.proposal__body\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/white-space:\s*pre-wrap/);
   });
 
   it("Approve stack lists what goes out, asks first, then sends both bottom-up", async () => {
