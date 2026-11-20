@@ -44,14 +44,14 @@ steps:
     agent: ada
     title: S3 autonomous rubric, findings v2, Fixer agent
     depends_on: [s1]
-    status: doing
+    status: done
 
   - id: s5
     phase: implement
     agent: ada
     title: S5 landing fixes on Polvo-opened pull requests, verifying review, round caps
     depends_on: [s2, s3]
-    status: todo
+    status: doing
 
   - id: s4
     phase: implement
