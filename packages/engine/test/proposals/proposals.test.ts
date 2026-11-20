@@ -3,7 +3,7 @@
 // a lower proposal that will not land blocks the upper; the CI guard reads the pull request's real
 // base; a row left publishing by a crash is recovered; text is made inert before it is stored.
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -19,6 +19,7 @@ import {
 import type { OpenPrInput } from "@polvo/workspaces";
 
 import {
+  BASE_MOVED_NOTE,
   STALE_NOTE,
   UNSAVED_NOTE,
   cleanBody,
@@ -474,6 +475,79 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     expect(await p().get(t.space, child.id)).toMatchObject({ state: "open", files: 1 });
     expect(heads(remote).split("\n")).toHaveLength(2);
     expect(opened.at(-1)).toMatchObject({ branch: child.remoteBranch, base: pushed.remoteBranch });
+  });
+
+  /**
+   * The lead's pull request open at L1, then L2 committed and re-pinned (waiting), a child cut
+   * from L2 and approved: it waits on the lead.
+   */
+  async function childOnUnsentLead() {
+    const remote = await withRemote();
+    const { lead, threadId } = await rootChat();
+    const own = await p().propose(t.space, { sourceThreadId: threadId, title: "Lead work", body: "", by: owner() });
+    await approve(own.id);
+    await t.settle();
+    const pushed = (await p().get(t.space, own.id))!;
+    const f = await family(t, { lead, leadSteps: [{ writeFile: { path: "lead2.md", content: "more\n" } }] });
+    const agent = { kind: "agent" as const, runId: crypto.randomUUID(), threadId, agentId: lead.id };
+    await p().update(t.space, own.id, { refresh: true, by: agent });
+    put(f.childDir, "child.md", "child work\n");
+    const child = await p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "On L2", body: "", by: owner() });
+    expect((await approve(child.id)).outcome).toBe("waiting_parent");
+    await t.settle();
+    return { remote, own, pushed, child, agent, leadDir: await copyOf(threadId) };
+  }
+  /**
+   * Moves a chat's branch to `sha`, as a reset or an amend kept by the engine would: the branch in
+   * the folder's mirror (what the engine reads as the tip), and the working copy with it.
+   */
+  const moveBranch = (dir: string, sha: string) => {
+    const mirror = path.dirname(readFileSync(path.join(dir, ".git", "objects", "info", "alternates"), "utf8").trim());
+    const branch = execFileSync("git", ["-C", dir, "symbolic-ref", "--short", "HEAD"]).toString().trim();
+    execFileSync("git", ["--git-dir", mirror, "update-ref", `refs/heads/${branch}`, sha]);
+    execFileSync("git", ["-C", dir, "reset", "-q", "--hard", sha]);
+    return mirror;
+  };
+
+  it("a lead reset back to what it pushed does not let its child carry the dropped commit out", async () => {
+    const { remote, own, pushed, child, agent, leadDir } = await childOnUnsentLead();
+    // The lead drops L2 and re-pins: its tip is what it pushed, so its child looks ready.
+    moveBranch(leadDir, pushed.tipSha);
+    expect(await p().update(t.space, own.id, { refresh: true, by: agent })).toMatchObject({
+      state: "open",
+      unpushed: false,
+      tipSha: pushed.tipSha,
+    });
+    // A restart (or anything) sends the approved child: its base moved, so nothing goes out.
+    await p().recover(t.space);
+    await p().idle();
+    expect(heads(remote)).toBe(`${pushed.remoteBranch} ${pushed.tipSha}`);
+    expect(opened.some((o) => o.branch === child.remoteBranch)).toBe(false);
+    expect(await p().get(t.space, child.id)).toMatchObject({ state: "proposed", note: BASE_MOVED_NOTE });
+    const audit = await t.db((d) => listAudit(d, { target: child.id, action: "proposal.stale" }));
+    expect(audit.at(-1)!.detail).toMatchObject({ why: "base_moved", approvedBaseSha: child.baseSha });
+  });
+
+  it("a lead that amends its unsent commit does not let its child carry the old one out", async () => {
+    const { remote, own, pushed, child, agent, leadDir } = await childOnUnsentLead();
+    // L2 amended to L2': re-pinned, approved and sent by the owner. The child still holds L2.
+    const head = execFileSync("git", ["-C", leadDir, "rev-parse", "HEAD"]).toString().trim();
+    const mirror = moveBranch(leadDir, head);
+    const amended = execFileSync(
+      "git",
+      ["--git-dir", mirror, "-c", "user.name=Lead", "-c", "user.email=lead@example.com", "commit-tree", `${head}^{tree}`, "-p", pushed.tipSha, "-m", "docs: lead2, amended"],
+    )
+      .toString()
+      .trim();
+    moveBranch(leadDir, amended);
+    await p().update(t.space, own.id, { refresh: true, by: agent });
+    await approve(own.id);
+    await t.settle();
+    await p().idle();
+    expect(await p().get(t.space, own.id)).toMatchObject({ state: "open", unpushed: false, tipSha: amended });
+    expect(heads(remote)).toBe(`${pushed.remoteBranch} ${amended}`);
+    expect(opened.some((o) => o.branch === child.remoteBranch)).toBe(false);
+    expect(await p().get(t.space, child.id)).toMatchObject({ state: "proposed", note: BASE_MOVED_NOTE });
   });
 
   it("approve stack approves bottom-up, one approval per proposal", async () => {

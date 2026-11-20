@@ -151,6 +151,12 @@ const refused = (reason: ProposalRefusal, message: string, detail: Record<string
   });
 
 export const STALE_NOTE = "The branch changed after it was proposed. Approve the new commit.";
+/**
+ * Re-review N1: what it sits on moved after the approval (its lower one was reset, amended or
+ * rebased), so the push would carry commits the owner never saw in it. Nothing went out.
+ */
+export const BASE_MOVED_NOTE =
+  "What this sits on changed after it was approved, so it would carry other commits now. Nothing was pushed: look at its changes again and approve.";
 /** An approval refused because the chat's folder has unsaved changes (they could not go out). */
 export const UNSAVED_NOTE =
   "The folder has unsaved changes. Keep or discard them first, then approve again.";
@@ -1380,6 +1386,27 @@ export function createProposals(d: ProposalDeps) {
       // The numbers as the pull request will show them: measured again from its base as it is now
       // (the lower one's commits sent since are no longer this one's). The CI guard runs again too.
       const m = await measure(space, pin.ref, base, row.tipSha);
+      // The approval holds for the range the owner saw (`baseSha..tipSha`, its numbers). A base
+      // that moved (the lower one reset, amended or rebased under it) or a range that grew would
+      // push commits they never saw in it: back for a fresh look, nothing pushed.
+      if (m.baseSha !== row.baseSha || m.files > row.files || m.lines > row.lines) {
+        await move(space, row, update ? "open" : "proposed", {
+          from: ["publishing"],
+          patch: { baseSha: m.baseSha, files: m.files, lines: m.lines, reasons: m.reasons },
+          note: BASE_MOVED_NOTE,
+          actor: { kind: "system" },
+          action: "proposal.stale",
+          detail: {
+            why: "base_moved",
+            approvedBaseSha: row.baseSha,
+            baseSha: m.baseSha,
+            files: [row.files, m.files],
+            lines: [row.lines, m.lines],
+          },
+        });
+        await say(space, pin.session.id, `Nothing was pushed: ${BASE_MOVED_NOTE}`).catch(() => undefined);
+        return;
+      }
       const out = await publishBranch(d, space, {
         ref: pin.ref,
         pushCredentialId: workspace.pushCredentialId,
@@ -1433,7 +1460,9 @@ export function createProposals(d: ProposalDeps) {
           error: null,
         },
         // What the note asked for was done: the owner approved it as it is now.
-        ...(row.note === NEEDS_SYNC_NOTE || row.note === MERGED_UNKNOWN_NOTE ? { note: null } : {}),
+        ...(row.note === NEEDS_SYNC_NOTE || row.note === MERGED_UNKNOWN_NOTE || row.note === BASE_MOVED_NOTE
+          ? { note: null }
+          : {}),
         actor: by,
         action: "proposal.publish",
         detail: { ok: true, remoteBranch: out.remoteBranch, prUrl, update },
@@ -1599,11 +1628,30 @@ export function createProposals(d: ProposalDeps) {
       baseBranch: lower.baseBranch,
     };
     const state = row.state as ProposalState;
-    const to: ProposalState = state === "approved" && needsSync ? "proposed" : state;
+    let to: ProposalState = state === "approved" && needsSync ? "proposed" : state;
+    // Its range and numbers measured again from where it sits now: what the card shows (and an
+    // approval holds for, re-review N1) is the range that would go out on the new base.
+    try {
+      const pin = await pinOf(space, row);
+      if (pin.ref) {
+        const newParent = patch.parentId ? await db(space, (t) => getProposal(t, patch.parentId!)) : null;
+        const m = await measure(space, pin.ref, baseOfRow({ ...row, ...patch } as Proposal, newParent), row.tipSha);
+        Object.assign(patch, { baseSha: m.baseSha, files: m.files, lines: m.lines, reasons: m.reasons });
+        // An approval holds for the range the owner saw: a different one needs a fresh look.
+        if (to === "approved" && (m.baseSha !== row.baseSha || m.files > row.files || m.lines > row.lines))
+          to = "proposed";
+      }
+    } catch (err) {
+      log.warn({ proposalId: row.id, err: redactErr(err) }, "a retargeted proposal could not be measured again");
+    }
     const now = await move(space, row, to, {
       from: [state],
       patch,
-      ...(needsSync ? { note: known ? NEEDS_SYNC_NOTE : MERGED_UNKNOWN_NOTE } : {}),
+      ...(needsSync
+        ? { note: known ? NEEDS_SYNC_NOTE : MERGED_UNKNOWN_NOTE }
+        : to !== state
+          ? { note: BASE_MOVED_NOTE }
+          : {}),
       actor: { kind: "system" },
       action: "proposal.retarget",
       detail: {
