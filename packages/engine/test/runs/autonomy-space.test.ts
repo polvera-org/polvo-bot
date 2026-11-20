@@ -11,6 +11,7 @@ import type { RunEvent, UpstreamAuth } from "@polvo/kernel";
 
 import { enginePaths } from "../../src/index.js";
 import { AUTONOMY_YIELDS, createRunEnvGuard, credentialRefused } from "../../src/runs/autonomy.js";
+import type { RunEnvGuard } from "../../src/runs/autonomy.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -48,7 +49,35 @@ const status = (events: RunEvent[]) => {
 describe.skipIf(!reachable)("a credential and work without asking, one space at a time", () => {
   let db: TestDb;
   let t: TestEngine;
-  const guard = createRunEnvGuard();
+  // Review N2: what the runner does with the guard, recorded. A sweep would be a real one here
+  // (`swept`); without a run user (POLVO_ISOLATION=none) there must be none.
+  const swept: number[] = [];
+  const order: string[] = [];
+  const inner = createRunEnvGuard({
+    sweep: {
+      stop: (uid) => {
+        swept.push(uid);
+        return Promise.resolve(true);
+      },
+      engineUid: process.getuid?.() ?? null,
+      pool: { first: 1, last: 2 ** 31 - 1 },
+    },
+  });
+  const guard: RunEnvGuard = {
+    ...inner,
+    enter: (spaceId, runId, runAs) => {
+      order.push(`enter ${runId} ${runAs === null ? "no-user" : runAs.uid}`);
+      return inner.enter(spaceId, runId, runAs);
+    },
+    claim: (spaceId, runId, req, gate) => {
+      order.push(`claim ${runId}`);
+      return inner.claim(spaceId, runId, req, gate);
+    },
+    release: (spaceId, runId) => {
+      order.push(`release ${runId}`);
+      inner.release(spaceId, runId);
+    },
+  };
   // No `withUpstreamAuth`: its credential would be in the run's environment, as with Cursor.
   const keyed = createFakeHarness({ id: "keyed", name: "Keyed" });
   const viaProxy = proxied("via-proxy");
@@ -182,5 +211,22 @@ describe.skipIf(!reachable)("a credential and work without asking, one space at 
     } finally {
       guard.release(t.space.id, AUTO);
     }
+  });
+
+  it("every run enters before it claims and releases after; without a run user nothing is swept (N2)", async () => {
+    const agent = await t.agent({ harness: viaProxy.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    viaProxy.script(fakeScripts.reply("ok"));
+    const sent = await send(ref.threadId, "go");
+    expect(sent.outcome).toMatchObject({ state: "succeeded" });
+    const mine = order.filter((l) => l.split(" ")[1] === sent.runId).map((l) => l.split(" ")[0]);
+    expect(mine).toEqual(["enter", "claim", "release"]);
+    expect(order).toContain(`enter ${sent.runId} no-user`);
+    await t.engine.idle();
+    await inner.settled(t.space.id);
+    // Every run of this file has ended, in an engine with no run user: nothing was ever swept.
+    expect(swept).toEqual([]);
+    expect(await t.engine.runs.sweepSpaceUser(t.space)).toBe(false);
+    expect(swept).toEqual([]);
   });
 });

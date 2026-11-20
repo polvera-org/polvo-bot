@@ -1,0 +1,402 @@
+// Review N2: a process that outlives its run (a `setsid` child escapes the harness's process group)
+// must not carry a credential across to an autonomous run, or the other way round. The guard counts
+// every run of a space from `enter` to `release`; when the count drops to zero it sweeps the space's
+// run user, and a claim that would mix the two kinds in time needs that sweep to have confirmed an
+// empty user. These tests never signal a process they did not start: the "run user's processes"
+// are a fake process table, and on Linux the real `setsid` process in it is one the test spawned.
+import { execFileSync, spawnSync } from "node:child_process";
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  AUTONOMY_UNSWEPT,
+  AUTONOMY_YIELDS,
+  SPACE_BUSY_REFUSED,
+  createRunEnvGuard,
+  credentialRefusedUnswept,
+  refusedMessage,
+  sweepableUid,
+  type AutonomyDecision,
+  type SpaceUserSweep,
+} from "../../src/runs/autonomy.js";
+
+const ENGINE_UID = process.getuid?.() ?? 1000;
+const POOL = { first: 61000, last: 61099 };
+const S1 = { uid: 61001, gid: 61001 };
+const S2 = { uid: 61002, gid: 61002 };
+
+const GRANT = { modelProxy: { url: "http://127.0.0.1:4423", token: "polvo-run-not-a-real-token" } };
+const NO_GRANT = { modelProxy: null };
+const ON: AutonomyDecision = { on: true, reason: null };
+const NOT_ASKED: AutonomyDecision = { on: false, reason: null };
+const UNSWEPT: AutonomyDecision = { on: false, reason: AUTONOMY_UNSWEPT };
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+const waitGone = async (pid: number, ms: number): Promise<boolean> => {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (!alive(pid)) return true;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return !alive(pid);
+};
+
+/**
+ * A fake process table: the pids the test says belong to each uid. `stop` signals only those, and
+ * only pids this test spawned (`spawned`), never anything else.
+ */
+function processTable(o: { fail?: boolean | "throw"; slowMs?: number } = {}) {
+  const table = new Map<number, Set<number>>();
+  const spawned = new Set<number>();
+  const calls: number[] = [];
+  const add = (uid: number, pid: number, real: boolean) => {
+    if (real) spawned.add(pid);
+    const pids = table.get(uid) ?? new Set<number>();
+    pids.add(pid);
+    table.set(uid, pids);
+  };
+  const left = (uid: number) =>
+    [...(table.get(uid) ?? [])].filter((p) => (spawned.has(p) ? alive(p) : true));
+  const sweep: SpaceUserSweep = {
+    engineUid: ENGINE_UID,
+    pool: POOL,
+    async stop(uid) {
+      calls.push(uid);
+      if (o.slowMs) await new Promise((r) => setTimeout(r, o.slowMs));
+      if (o.fail === "throw") throw new Error("setpriv: not permitted");
+      if (o.fail) return false;
+      for (const pid of table.get(uid) ?? []) {
+        if (!spawned.has(pid)) continue;
+        try {
+          process.kill(pid, "SIGTERM");
+        } catch {
+          /* gone */
+        }
+      }
+      for (const pid of table.get(uid) ?? [])
+        if (spawned.has(pid) && !(await waitGone(pid, 1000))) process.kill(pid, "SIGKILL");
+      for (const pid of [...(table.get(uid) ?? [])]) {
+        // A fake pid (not spawned here) is never signalled, so it stays "left".
+        if (spawned.has(pid) && (await waitGone(pid, 1000))) table.get(uid)!.delete(pid);
+      }
+      return left(uid).length === 0;
+    },
+  };
+  return { table, sweep, calls, add, left };
+}
+
+/** A `setsid` process the test starts and owns; its parent shell exits at once, like an escape. */
+const hasSetsid =
+  process.platform === "linux" && spawnSync("sh", ["-c", "command -v setsid"]).status === 0;
+const started: number[] = [];
+function startEscaped(): number {
+  const out = execFileSync("sh", ["-c", "setsid sleep 300 >/dev/null 2>&1 </dev/null & echo $!"], {
+    encoding: "utf8",
+  });
+  const pid = Number(out.trim());
+  if (!Number.isInteger(pid) || pid <= 1) throw new Error(`no pid: ${out}`);
+  started.push(pid);
+  return pid;
+}
+afterEach(() => {
+  // Only what this file started, and only if it is still there.
+  for (const pid of started.splice(0)) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      /* gone */
+    }
+  }
+});
+
+describe("the sweep of a space's run user (review N2)", () => {
+  it.skipIf(!hasSetsid)(
+    "a setsid-detached process of the run user is gone after the last run ends",
+    async () => {
+      const t = processTable();
+      const g = createRunEnvGuard({ sweep: t.sweep });
+      await g.enter("s1", "r1", S1);
+      expect(g.claim("s1", "r1", { ...GRANT, runAs: S1 }, ON)).toEqual({ ok: true, autonomy: ON });
+      const pid = startEscaped();
+      t.add(S1.uid, pid, true);
+      expect(alive(pid)).toBe(true);
+      g.release("s1", "r1");
+      await g.settled("s1");
+      expect(await waitGone(pid, 3000)).toBe(true);
+      // The boot sweep at `enter` and the sweep at the end: the space's own uid, nothing else.
+      expect(t.calls).toEqual([S1.uid, S1.uid]);
+    },
+  );
+
+  it("the last run ending sweeps (fake process table)", async () => {
+    const t = processTable();
+    const g = createRunEnvGuard({ sweep: t.sweep });
+    await g.enter("s1", "r1", S1);
+    g.claim("s1", "r1", { ...GRANT, runAs: S1 }, ON);
+    t.table.set(S1.uid, new Set([424242]));
+    // A fake pid is never signalled: it is "left", so the sweep cannot confirm an empty user.
+    g.release("s1", "r1");
+    await g.settled("s1");
+    expect(t.left(S1.uid)).toEqual([424242]);
+    await g.enter("s1", "r2", S1);
+    expect(g.claim("s1", "r2", { ...GRANT, runAs: S1 }, ON)).toEqual({
+      ok: true,
+      autonomy: UNSWEPT,
+    });
+  });
+
+  it.skipIf(!hasSetsid)(
+    "with two runs in a space, the first ending does not stop the second's processes",
+    async () => {
+      const t = processTable();
+      const g = createRunEnvGuard({ sweep: t.sweep });
+      await g.enter("s1", "r1", S1);
+      await g.enter("s1", "r2", S1);
+      g.claim("s1", "r1", { ...GRANT, runAs: S1 }, NOT_ASKED);
+      g.claim("s1", "r2", { ...GRANT, runAs: S1 }, NOT_ASKED);
+      const pid = startEscaped();
+      t.add(S1.uid, pid, true);
+      const before = t.calls.length;
+      g.release("s1", "r1");
+      await g.settled("s1");
+      expect(t.calls.length).toBe(before);
+      expect(alive(pid)).toBe(true);
+      g.release("s1", "r2");
+      await g.settled("s1");
+      expect(await waitGone(pid, 3000)).toBe(true);
+      expect(t.calls.slice(before)).toEqual([S1.uid]);
+    },
+  );
+
+  it("with two runs in a space, the first ending sweeps nothing (any platform)", async () => {
+    const t = processTable();
+    const g = createRunEnvGuard({ sweep: t.sweep });
+    await g.enter("s1", "r1", S1);
+    await g.enter("s1", "r2", S1);
+    const before = t.calls.length;
+    g.release("s1", "r1");
+    await g.settled("s1");
+    expect(t.calls.length).toBe(before);
+    g.release("s1", "r2");
+    await g.settled("s1");
+    expect(t.calls.slice(before)).toEqual([S1.uid]);
+  });
+
+  it("another space's uid and the engine's own uid are never swept", async () => {
+    expect(sweepableUid(S1.uid, { engineUid: ENGINE_UID, pool: POOL })).toBe(true);
+    for (const uid of [0, -1, 1.5, ENGINE_UID, POOL.first - 1, POOL.last + 1])
+      expect(sweepableUid(uid, { engineUid: ENGINE_UID, pool: POOL })).toBe(false);
+    expect(sweepableUid(S1.uid, { engineUid: ENGINE_UID, pool: POOL }, new Set([S1.uid]))).toBe(
+      false,
+    );
+    expect(sweepableUid(S1.uid, { engineUid: null, pool: POOL })).toBe(false);
+    expect(sweepableUid(S1.uid, { engineUid: ENGINE_UID, pool: null })).toBe(false);
+    expect(sweepableUid(S1.uid, null)).toBe(false);
+
+    const t = processTable();
+    const g = createRunEnvGuard({ sweep: t.sweep });
+    // Two spaces: each one's end sweeps its own uid only.
+    await g.enter("s1", "a", S1);
+    await g.enter("s2", "b", S2);
+    const before = t.calls.length;
+    g.release("s1", "a");
+    await g.settled("s1");
+    expect(t.calls.slice(before)).toEqual([S1.uid]);
+    g.release("s2", "b");
+    await g.settled("s2");
+    expect(t.calls.slice(before)).toEqual([S1.uid, S2.uid]);
+
+    // A space whose run user is the engine's own, root, or outside the pool: never signalled.
+    for (const [space, uid] of [
+      ["engine", ENGINE_UID],
+      ["root", 0],
+      ["outside", 1234],
+    ] as const) {
+      const n = t.calls.length;
+      await g.enter(space, "r", { uid, gid: uid });
+      g.release(space, "r");
+      await g.settled(space);
+      expect(await g.sweepIdle(space, { uid, gid: uid })).toBe(false);
+      expect(t.calls.length).toBe(n);
+    }
+    // A third space given s1's uid: s1's user is never swept for it.
+    const n = t.calls.length;
+    await g.enter("s3", "r", S1);
+    g.release("s3", "r");
+    await g.settled("s3");
+    expect(t.calls.length).toBe(n);
+    expect(t.calls).not.toContain(ENGINE_UID);
+    expect(t.calls).not.toContain(0);
+  });
+
+  it("boot: sweepIdle sweeps each space's run user before any run, and then autonomy may hold", async () => {
+    const t = processTable();
+    const g = createRunEnvGuard({ sweep: t.sweep });
+    expect(await g.sweepIdle("s1", S1)).toBe(true);
+    expect(await g.sweepIdle("s2", S2)).toBe(true);
+    expect(t.calls).toEqual([S1.uid, S2.uid]);
+    // Confirmed empty: the first run's `enter` does not sweep again, and it may work without asking.
+    await g.enter("s1", "r1", S1);
+    expect(t.calls).toEqual([S1.uid, S2.uid]);
+    expect(g.claim("s1", "r1", { ...GRANT, runAs: S1 }, ON)).toEqual({ ok: true, autonomy: ON });
+    // Runs are active: no boot sweep under them.
+    expect(await g.sweepIdle("s1", S1)).toBe(false);
+    expect(t.calls).toEqual([S1.uid, S2.uid]);
+  });
+
+  it("a space never swept in this process is unknown: autonomy off, a credential run refused", () => {
+    const g = createRunEnvGuard({ sweep: processTable().sweep });
+    // Claimed without `enter` (nothing swept it): what ran before a restart is unknown.
+    expect(g.claim("s1", "auto", { ...GRANT, runAs: S1 }, ON)).toEqual({
+      ok: true,
+      autonomy: UNSWEPT,
+    });
+    expect(g.claim("s1", "cursor", { ...NO_GRANT, runAs: S1 }, NOT_ASKED)).toEqual({
+      ok: false,
+      why: "unswept",
+    });
+  });
+
+  it.each([
+    ["answers false", true],
+    ["throws", "throw"],
+  ] as const)("a sweep that %s fails closed, in plain words", async (_name, fail) => {
+    const t = processTable({ fail });
+    const reasons: string[] = [];
+    const g = createRunEnvGuard({
+      sweep: t.sweep,
+      onUnswept: (_s, uid) => reasons.push(String(uid)),
+    });
+    await g.enter("s1", "auto", S1);
+    // The sweep at `enter` failed: this autonomous run asks as usual.
+    expect(g.claim("s1", "auto", { ...GRANT, runAs: S1 }, ON)).toEqual({
+      ok: true,
+      autonomy: UNSWEPT,
+    });
+    expect(`Asks as usual: ${AUTONOMY_UNSWEPT}`).toBe(
+      "Asks as usual: polvo has not confirmed that no process is left from an earlier run in this space, and such a process could hold a harness's sign-in or key. This run asks as usual; once every run in this space has ended, polvo stops what is left and the next one can work without asking.",
+    );
+    g.release("s1", "auto");
+    await g.settled("s1");
+    // Unknown since the restart, never confirmed: a credential run is refused, with why.
+    await g.enter("s1", "cursor", S1);
+    expect(g.claim("s1", "cursor", { ...NO_GRANT, runAs: S1 }, NOT_ASKED)).toEqual({
+      ok: false,
+      why: "unswept",
+    });
+    expect(refusedMessage("unswept", "Cursor")).toBe(credentialRefusedUnswept("Cursor"));
+    expect(credentialRefusedUnswept("Cursor")).toBe(
+      "Not started: this Cursor run would have its sign-in or key in its environment, and a run in this space worked without asking earlier. polvo has not confirmed that it left no process behind that could read it. Nothing was started. Send it again once every run in this space has ended.",
+    );
+    g.release("s1", "cursor");
+    await g.settled("s1");
+    expect(reasons.length).toBeGreaterThan(0);
+    expect(reasons.every((r) => r === String(S1.uid))).toBe(true);
+  });
+
+  it("after an autonomous run, a credential run waits for a confirmed sweep; a failed one refuses it", async () => {
+    let fail = false;
+    const t = processTable();
+    const g = createRunEnvGuard({
+      sweep: { ...t.sweep, stop: (uid) => (fail ? Promise.resolve(false) : t.sweep.stop(uid)) },
+    });
+    await g.enter("s1", "auto", S1);
+    expect(g.claim("s1", "auto", { ...GRANT, runAs: S1 }, ON)).toEqual({ ok: true, autonomy: ON });
+    fail = true;
+    g.release("s1", "auto");
+    await g.settled("s1");
+    // The sweep at `enter` is tried again for this run, and fails again: refused.
+    await g.enter("s1", "cursor", S1);
+    expect(g.claim("s1", "cursor", { ...NO_GRANT, runAs: S1 }, NOT_ASKED)).toEqual({
+      ok: false,
+      why: "unswept",
+    });
+    g.release("s1", "cursor");
+    await g.settled("s1");
+    // Once a sweep confirms the user empty, the credential run starts.
+    fail = false;
+    await g.enter("s1", "cursor-2", S1);
+    expect(g.claim("s1", "cursor-2", { ...NO_GRANT, runAs: S1 }, NOT_ASKED)).toEqual({
+      ok: true,
+      autonomy: NOT_ASKED,
+    });
+  });
+
+  it("a credential run that ends beside another run leaves autonomy off until the space is swept", async () => {
+    const t = processTable();
+    const g = createRunEnvGuard({ sweep: t.sweep });
+    await g.enter("s1", "cursor", S1);
+    await g.enter("s1", "other", S1);
+    g.claim("s1", "cursor", { ...NO_GRANT, runAs: S1 }, NOT_ASKED);
+    g.claim("s1", "other", { ...GRANT, runAs: S1 }, NOT_ASKED);
+    g.release("s1", "cursor");
+    // What the credential run left may still be there: the other run kept the space from a sweep.
+    await g.enter("s1", "auto", S1);
+    expect(g.claim("s1", "auto", { ...GRANT, runAs: S1 }, ON)).toEqual({
+      ok: true,
+      autonomy: UNSWEPT,
+    });
+    g.release("s1", "other");
+    g.release("s1", "auto");
+    await g.settled("s1");
+    await g.enter("s1", "auto-2", S1);
+    expect(g.claim("s1", "auto-2", { ...GRANT, runAs: S1 }, ON)).toEqual({
+      ok: true,
+      autonomy: ON,
+    });
+    // And the reverse: an autonomous run that ends beside another run refuses a credential run.
+    await g.enter("s1", "other-2", S1);
+    g.claim("s1", "other-2", { ...GRANT, runAs: S1 }, NOT_ASKED);
+    g.release("s1", "auto-2");
+    await g.enter("s1", "cursor-2", S1);
+    expect(g.claim("s1", "cursor-2", { ...NO_GRANT, runAs: S1 }, NOT_ASKED)).toEqual({
+      ok: false,
+      why: "unswept",
+    });
+    expect(AUTONOMY_YIELDS).not.toBe(AUTONOMY_UNSWEPT);
+  });
+
+  it("a run waits for a sweep in progress; a claim that never entered is refused while it runs", async () => {
+    const t = processTable({ slowMs: 150 });
+    const g = createRunEnvGuard({ sweep: t.sweep });
+    await g.enter("s1", "r1", S1);
+    g.release("s1", "r1");
+    // The sweep runs now. A claim from outside `enter` cannot be counted under it.
+    expect(g.claim("s1", "x", { ...GRANT, runAs: S1 }, NOT_ASKED)).toEqual({
+      ok: false,
+      why: "busy",
+    });
+    expect(refusedMessage("busy", "Claude Code")).toBe(SPACE_BUSY_REFUSED);
+    let entered = false;
+    const entering = g.enter("s1", "r2", S1).then(() => {
+      entered = true;
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(entered).toBe(false);
+    await entering;
+    expect(entered).toBe(true);
+    expect(g.claim("s1", "r2", { ...GRANT, runAs: S1 }, ON)).toEqual({ ok: true, autonomy: ON });
+  });
+
+  it("without a run user (development), nothing is ever swept and the N1 rules stand", async () => {
+    const t = processTable();
+    const g = createRunEnvGuard({ sweep: t.sweep });
+    await g.enter("s1", "auto", null);
+    expect(g.claim("s1", "auto", GRANT, ON)).toEqual({ ok: true, autonomy: ON });
+    expect(g.claim("s1", "cursor", NO_GRANT, NOT_ASKED)).toEqual({ ok: false, why: "autonomous" });
+    g.release("s1", "auto");
+    await g.settled("s1");
+    await g.enter("s1", "cursor", null);
+    expect(g.claim("s1", "cursor", NO_GRANT, NOT_ASKED)).toEqual({ ok: true, autonomy: NOT_ASKED });
+    g.release("s1", "cursor");
+    await g.settled("s1");
+    expect(await g.sweepIdle("s1", null)).toBe(false);
+    expect(t.calls).toEqual([]);
+  });
+});

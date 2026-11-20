@@ -168,6 +168,17 @@ export async function decideRunAutonomy(
 // a harness's sign-in or key therefore never works at the same time as an autonomous run of its
 // space: the later one gives way. An autonomous run asks as usual; a run with a credential is not
 // started. Whoever claims first wins, and a claim is checked and recorded in one synchronous call.
+//
+// Review N2: a process can outlive its run (`setsid` escapes the harness's process group), and
+// then it is in the space next to the next run. So the guard counts every run of a space from the
+// moment it starts touching the space's files (`enter`) until its process has ended (`release`).
+// When the count drops to zero, every process of the space's run user is stopped and the guard
+// checks that none is left (the sweep). A claim that would mix the two kinds in time needs that
+// proof: an autonomous run only works without asking when the user was confirmed empty at the last
+// zero and no run with a credential has run since; a run with a credential is refused when an
+// autonomous run has run since the last confirmed sweep. Anything unknown (a sweep that failed, a
+// restart, a uid outside the pool) counts as the worst case. Without a run user (development,
+// `POLVO_ISOLATION=none`) nothing is ever swept, and autonomy is off there anyway.
 
 /**
  * True when this built request puts a provider credential (a sign-in token or a key) in its
@@ -183,14 +194,61 @@ export function carriesRawCredential(req: Pick<RunRequest, "modelProxy">): boole
 export const AUTONOMY_YIELDS =
   "Another run in this space has its harness's sign-in or key in its environment, and a run that works without asking could read it. This run asks as usual; the next one can work without asking once that run ends.";
 
+/** Why an autonomous run asks as usual when the space's run user may hold another run's leftovers. */
+export const AUTONOMY_UNSWEPT =
+  "polvo has not confirmed that no process is left from an earlier run in this space, and such a process could hold a harness's sign-in or key. This run asks as usual; once every run in this space has ended, polvo stops what is left and the next one can work without asking.";
+
 /** Why a run with a credential in its environment is not started. Ends the run, in the chat. */
 export const credentialRefused = (harnessName: string): string =>
   `Not started: this ${harnessName} run would have its sign-in or key in its environment, and a run in this space is working without asking, which could read it. Nothing was started. Send it again once the run working without asking ends.`;
 
-/** What a claim answers: the autonomy the run starts with, or a refusal. */
-export type EnvClaim = { ok: true; autonomy: AutonomyDecision } | { ok: false };
+/** Why a run with a credential is not started after an autonomous run whose leftovers are not cleared. */
+export const credentialRefusedUnswept = (harnessName: string): string =>
+  `Not started: this ${harnessName} run would have its sign-in or key in its environment, and a run in this space worked without asking earlier. polvo has not confirmed that it left no process behind that could read it. Nothing was started. Send it again once every run in this space has ended.`;
+
+/** Why a run is not started when the space was being cleared and stayed busy. */
+export const SPACE_BUSY_REFUSED =
+  "Not started: polvo was still stopping what earlier runs in this space left behind. Nothing was started. Send it again.";
+
+/**
+ * What a claim answers: the autonomy the run starts with, or a refusal and why. `autonomous`: a
+ * run in the space works without asking now. `unswept`: one did earlier, and what it may have left
+ * is not cleared. `busy`: the space's run user is being swept and this run never entered.
+ */
+export type EnvClaim =
+  { ok: true; autonomy: AutonomyDecision } | { ok: false; why: "autonomous" | "unswept" | "busy" };
+
+/** The chat's sentence for a refused claim. */
+export function refusedMessage(
+  why: "autonomous" | "unswept" | "busy",
+  harnessName: string,
+): string {
+  if (why === "autonomous") return credentialRefused(harnessName);
+  if (why === "unswept") return credentialRefusedUnswept(harnessName);
+  return SPACE_BUSY_REFUSED;
+}
+
+/** How a space's run user is swept (review N2). Absent from the guard: never swept, fails closed. */
+export interface SpaceUserSweep {
+  /**
+   * Stops every process of `uid` (SIGTERM, then SIGKILL) and checks that none is left. True only
+   * when none is. `stopUidProcesses` on a host; a fake process table in tests.
+   */
+  stop(uid: number): Promise<boolean>;
+  /** The engine's own uid: never swept. Null: nothing is ever swept. */
+  engineUid: number | null;
+  /** `POLVO_AGENT_POOL`: only a uid inside it is ever swept. Null: nothing is ever swept. */
+  pool: { first: number; last: number } | null;
+}
 
 export interface RunEnvGuard {
+  /**
+   * A run is about to touch its space's files as the space's run user: it is counted from now on,
+   * so no sweep can start under it. Waits for a sweep in progress; when the space has no run and
+   * its user has not been confirmed empty since its last run (a failed sweep, a restart), sweeps
+   * first. Never rejects. Pair with `release`.
+   */
+  enter(spaceId: string, runId: string, runAs: RunAs | null): Promise<void>;
   /**
    * Checks a run about to start against the active runs of its space, and records it when it
    * starts. Synchronous, so no other claim can come between the check and the record. A later
@@ -199,42 +257,200 @@ export interface RunEnvGuard {
   claim(
     spaceId: string,
     runId: string,
-    req: Pick<RunRequest, "modelProxy">,
+    req: Pick<RunRequest, "modelProxy"> & { runAs?: RunAs | null },
     gate: AutonomyDecision,
   ): EnvClaim;
-  /** The run's process has ended. Safe to call more than once, or for a run never claimed. */
+  /**
+   * The run's process has ended. When it was the space's last run, the space's run user is swept.
+   * Safe to call more than once, or for a run never claimed.
+   */
   release(spaceId: string, runId: string): void;
+  /**
+   * At boot, before any run of the space (engine `openSpace`): sweeps the space's run user when no
+   * run of the space is counted. True when the user was confirmed empty; false when it was not, or
+   * when there is nothing to sweep (no run user, or runs are active).
+   */
+  sweepIdle(spaceId: string, runAs: RunAs | null): Promise<boolean>;
+  /** Resolves when no sweep of the space is in progress. */
+  settled(spaceId: string): Promise<void>;
 }
 
-export function createRunEnvGuard(): RunEnvGuard {
-  /** Per space: the runs that work without asking, and the runs with a credential in their env. */
-  const spaces = new Map<string, Map<string, "autonomous" | "credential">>();
-  const release = (spaceId: string, runId: string): void => {
-    const runs = spaces.get(spaceId);
-    if (!runs) return;
-    runs.delete(runId);
-    if (runs.size === 0) spaces.delete(spaceId);
-  };
-  return {
-    claim(spaceId, runId, req, gate) {
-      release(spaceId, runId);
-      const others = [...(spaces.get(spaceId)?.values() ?? [])];
-      const record = (kind: "autonomous" | "credential") => {
-        const runs = spaces.get(spaceId) ?? new Map<string, "autonomous" | "credential">();
-        runs.set(runId, kind);
-        spaces.set(spaceId, runs);
+type RunKind = "autonomous" | "credential" | "other";
+
+interface SpaceState {
+  /** Every counted run of the space, and what it claimed ("other" until it claims). */
+  runs: Map<string, RunKind>;
+  /** The space's run user, from its runs; null in development. */
+  uid: number | null;
+  sweeping: Promise<void> | null;
+  /** Not confirmed that the run user had no process at the space's last zero. */
+  unconfirmed: boolean;
+  /** A run that worked without asking was recorded since the last confirmed sweep. */
+  autonomousSince: boolean;
+  /** A run with a credential in its environment was recorded since the last confirmed sweep. */
+  credentialSince: boolean;
+}
+
+/**
+ * True only for a uid the guard may sweep for this space: a positive integer inside the agent
+ * pool, never root or the engine's own uid, and no other space's run user.
+ */
+export function sweepableUid(
+  uid: number,
+  sweep: Pick<SpaceUserSweep, "engineUid" | "pool"> | null | undefined,
+  otherSpaceUids: ReadonlySet<number> = new Set(),
+): boolean {
+  if (!sweep || sweep.engineUid === null || sweep.pool === null) return false;
+  if (!Number.isInteger(uid) || uid <= 0 || uid === sweep.engineUid) return false;
+  if (uid < sweep.pool.first || uid > sweep.pool.last) return false;
+  return !otherSpaceUids.has(uid);
+}
+
+export function createRunEnvGuard(
+  o: {
+    sweep?: SpaceUserSweep | null;
+    /** Told why a sweep could not confirm an empty run user. */
+    onUnswept?: (spaceId: string, uid: number, err: unknown) => void;
+  } = {},
+): RunEnvGuard {
+  const spaces = new Map<string, SpaceState>();
+  const stateOf = (spaceId: string): SpaceState => {
+    let s = spaces.get(spaceId);
+    if (!s) {
+      // Never seen in this process: whatever ran before a restart is unknown.
+      s = {
+        runs: new Map(),
+        uid: null,
+        sweeping: null,
+        unconfirmed: true,
+        autonomousSince: true,
+        credentialSince: true,
       };
+      spaces.set(spaceId, s);
+    }
+    return s;
+  };
+  /** The run users of every other space this guard has seen. */
+  const otherUids = (spaceId: string): Set<number> => {
+    const out = new Set<number>();
+    for (const [id, s] of spaces) if (id !== spaceId && s.uid !== null) out.add(s.uid);
+    return out;
+  };
+  /**
+   * Learns the space's run user. A different one later (the space was given another) is unknown
+   * territory: everything counts as unswept. It replaces the old one only while nothing runs.
+   */
+  const learnUid = (s: SpaceState, runAs: RunAs | null | undefined): void => {
+    if (!runAs || s.uid === runAs.uid) return;
+    if (s.uid !== null) taint(s);
+    if (s.uid === null || (s.runs.size === 0 && !s.sweeping)) s.uid = runAs.uid;
+  };
+  const taint = (s: SpaceState): void => {
+    s.unconfirmed = true;
+    s.autonomousSince = true;
+    s.credentialSince = true;
+  };
+
+  const sweep = (spaceId: string, s: SpaceState): Promise<void> => {
+    if (s.sweeping) return s.sweeping;
+    const uid = s.uid;
+    if (uid === null) return Promise.resolve();
+    const run = async () => {
+      let ok = false;
+      let why: unknown = null;
+      try {
+        if (!o.sweep || !sweepableUid(uid, o.sweep, otherUids(spaceId)))
+          why = new Error(`uid ${uid} is not this space's pool uid, or there is no sweeper`);
+        else ok = await o.sweep.stop(uid);
+      } catch (err) {
+        why = err;
+      }
+      // No run can have entered while the sweep ran; checked anyway, so a bug fails closed.
+      if (ok && s.runs.size === 0) {
+        s.unconfirmed = false;
+        s.autonomousSince = false;
+        s.credentialSince = false;
+      } else {
+        s.unconfirmed = true;
+        o.onUnswept?.(spaceId, uid, why ?? new Error(`processes of uid ${uid} are left`));
+      }
+    };
+    s.sweeping = run().finally(() => {
+      s.sweeping = null;
+    });
+    return s.sweeping;
+  };
+
+  return {
+    async enter(spaceId, runId, runAs) {
+      const s = stateOf(spaceId);
+      let tried = false;
+      for (;;) {
+        if (s.sweeping) {
+          await s.sweeping;
+          continue;
+        }
+        learnUid(s, runAs);
+        // Once per run: a sweep that fails stays recorded, and the claim fails closed on it.
+        if (!tried && s.runs.size === 0 && s.unconfirmed && s.uid !== null) {
+          tried = true;
+          await sweep(spaceId, s);
+          continue;
+        }
+        // Checked and recorded with nothing awaited in between: no sweep can start under it.
+        if (!s.runs.has(runId)) s.runs.set(runId, "other");
+        return;
+      }
+    },
+    claim(spaceId, runId, req, gate) {
+      const s = stateOf(spaceId);
+      const entered = s.runs.has(runId);
+      if (!entered && s.sweeping) return { ok: false, why: "busy" };
+      learnUid(s, req.runAs);
+      // A run user is known: what ran before counts. None (development): only what runs now does.
+      const tracked = s.uid !== null;
+      s.runs.delete(runId);
+      const others = [...s.runs.values()];
+      const record = (kind: RunKind) => s.runs.set(runId, kind);
       if (carriesRawCredential(req)) {
-        if (others.includes("autonomous")) return { ok: false };
+        if (others.includes("autonomous")) {
+          if (entered) record("other");
+          return { ok: false, why: "autonomous" };
+        }
+        if (tracked && s.autonomousSince) {
+          if (entered) record("other");
+          return { ok: false, why: "unswept" };
+        }
         record("credential");
+        if (tracked) s.credentialSince = true;
         // The gate never says yes without the grant; should it, the credential wins and it asks.
         return { ok: true, autonomy: gate.on ? off(AUTONOMY_YIELDS) : gate };
       }
+      record("other");
       if (!gate.on) return { ok: true, autonomy: gate };
       if (others.includes("credential")) return { ok: true, autonomy: off(AUTONOMY_YIELDS) };
+      if (tracked && (s.unconfirmed || s.credentialSince))
+        return { ok: true, autonomy: off(AUTONOMY_UNSWEPT) };
       record("autonomous");
+      if (tracked) s.autonomousSince = true;
       return { ok: true, autonomy: gate };
     },
-    release,
+    release(spaceId, runId) {
+      const s = spaces.get(spaceId);
+      if (!s || !s.runs.delete(runId)) return;
+      if (s.runs.size === 0 && s.uid !== null) void sweep(spaceId, s);
+    },
+    async sweepIdle(spaceId, runAs) {
+      const s = stateOf(spaceId);
+      if (s.sweeping) await s.sweeping;
+      learnUid(s, runAs);
+      if (s.runs.size > 0 || s.uid === null) return false;
+      await sweep(spaceId, s);
+      return !s.unconfirmed;
+    },
+    async settled(spaceId) {
+      const s = spaces.get(spaceId);
+      while (s?.sweeping) await s.sweeping;
+    },
   };
 }

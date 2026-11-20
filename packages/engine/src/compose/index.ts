@@ -381,6 +381,10 @@ export function createEngine(o: EngineOptions): Engine {
         },
         space,
       );
+      // Review N2: what outlived the last process (a `setsid` child, a crash) is stopped before
+      // any run of the space starts. Unconfirmed, the space's runs fail closed (runs/autonomy.ts).
+      if (!(await runner.sweepSpaceUser(space).catch(() => false)) && config.isolation === "users")
+        log.warn({ spaceId: space.id }, "the space's run user was not confirmed empty at boot");
       // After the engine's own recovery (design 8.3): extensions pick up what they left open.
       for (const ext of extensions.all()) {
         if (!ext.spaceOpened) continue;

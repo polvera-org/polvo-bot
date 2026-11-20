@@ -278,9 +278,9 @@ describe("one space at a time: credentials and work without asking (review N1)",
   it("a run with a credential is refused while an autonomous run is active in its space", () => {
     const g = createRunEnvGuard();
     expect(g.claim("s1", "auto", GRANT, ON)).toEqual({ ok: true, autonomy: ON });
-    expect(g.claim("s1", "cursor", NO_GRANT, NOT_ASKED)).toEqual({ ok: false });
+    expect(g.claim("s1", "cursor", NO_GRANT, NOT_ASKED)).toEqual({ ok: false, why: "autonomous" });
     // The gate never says yes without a grant; were it to, the run is still refused.
-    expect(g.claim("s1", "odd", NO_GRANT, ON)).toEqual({ ok: false });
+    expect(g.claim("s1", "odd", NO_GRANT, ON)).toEqual({ ok: false, why: "autonomous" });
     expect(credentialRefused("Cursor")).toBe(
       "Not started: this Cursor run would have its sign-in or key in its environment, and a run in this space is working without asking, which could read it. Nothing was started. Send it again once the run working without asking ends.",
     );
@@ -329,7 +329,7 @@ describe("one space at a time: credentials and work without asking (review N1)",
     const [auto, cursor] = await Promise.all([startAuto(), startCursor()]);
     if (autoFirst) {
       expect(auto).toEqual({ ok: true, autonomy: ON });
-      expect(cursor).toEqual({ ok: false });
+      expect(cursor).toEqual({ ok: false, why: "autonomous" });
     } else {
       expect(cursor).toEqual({ ok: true, autonomy: NOT_ASKED });
       expect(auto).toEqual({ ok: true, autonomy: YIELDED });

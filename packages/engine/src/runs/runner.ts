@@ -103,12 +103,8 @@ import type { Presence } from "../threads/presence.js";
 import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
-import {
-  createRunEnvGuard,
-  credentialRefused,
-  decideRunAutonomy,
-  hostAutonomy,
-} from "./autonomy.js";
+import { stopUidProcesses } from "../sandbox/index.js";
+import { createRunEnvGuard, decideRunAutonomy, hostAutonomy, refusedMessage } from "./autonomy.js";
 import type { AutonomyDecision } from "./autonomy.js";
 import { createDiskWatermark, processLimitsFor } from "./limits.js";
 import { runInstructions, untrustedInstructions } from "./instructions.js";
@@ -205,6 +201,11 @@ export interface EngineRuns extends RunService {
   /** What a host-side tool may ask about a live run (S-05), provided as `RunNetwork`. */
   runNetwork: RunNetworkService;
   activeRunIds(spaceId?: string): string[];
+  /**
+   * At boot, before any run of the space starts (review N2): stops whatever is left running as
+   * the space's run user. True when it is confirmed empty. Nothing to do without a run user.
+   */
+  sweepSpaceUser(space: SpaceRef): Promise<boolean>;
   /** The hand-over note of a session's conversation, for engine-driven compaction. */
   summarize(space: SpaceRef, sessionId: string): Promise<{ summary: string; fromHarness: boolean }>;
   /**
@@ -496,7 +497,25 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   });
   // Review N1: a run with a credential in its env never runs next to one working without asking
   // in the same space. Claimed at the end of `buildRequest`, which every start path goes through.
-  const envGuard = deps.runEnvGuard ?? createRunEnvGuard();
+  // Review N2: every run is counted from `enter` to `release`; when a space's last run ends, its
+  // run user is swept. Only with a run user (users mode), and only a uid of the agent pool.
+  const envGuard =
+    deps.runEnvGuard ??
+    createRunEnvGuard({
+      sweep:
+        config.isolation === "users"
+          ? {
+              stop: (uid) => stopUidProcesses(uid, { graceMs: config.limits.killGraceMs }),
+              engineUid: process.getuid?.() ?? null,
+              pool: config.agentPool ?? null,
+            }
+          : null,
+      onUnswept: (spaceId, uid, err) =>
+        log.error(
+          { spaceId, uid, err: redactor.redactError(err) },
+          "could not confirm that the space's run user has no process left: its runs ask as usual, and a run with a credential after one working without asking is refused",
+        ),
+    });
 
   // --- starting -----------------------------------------------------------------------------
 
@@ -1438,7 +1457,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     });
     // Review N1: checked against the space's other runs and recorded in one synchronous call, with
     // no await after it here, so two runs starting together cannot both pass. Released in
-    // `finalize`, or by `askSession`, once the process has ended.
+    // `finalize`, or by `askSession`, once the process has ended. N2: the run entered the guard
+    // before its folders were made, so what earlier runs left is already swept or known unswept.
     const claimed = envGuard.claim(space.id, x.runId, req, gate);
     if (!claimed.ok) {
       closeNetwork();
@@ -1446,7 +1466,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         req,
         closeNetwork: () => {},
         autonomy: gate,
-        refused: credentialRefused(x.harness.name),
+        refused: refusedMessage(claimed.why, x.harness.name),
       };
     }
     const autonomy = claimed.autonomy;
@@ -1508,6 +1528,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         endReason: "error",
         error: "This harness cannot run on unvetted content safely.",
       });
+    // Review N2: counted in its space from before its folders are made, as the space's run user,
+    // so a sweep for an earlier run never stops them. Released in `finalize`.
+    await envGuard.enter(space.id, run.id, rt.runAs);
+    if (a.ending) return;
     try {
       if (untrusted) {
         // The pinned folder `start` made: no memory link, no workdir reuse (§6.1.3).
@@ -2452,6 +2476,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       const billing = billingOf(harness);
       const plan = await budget.planRun(space, { agentId: agent.id, billing: billing.mode });
       if (!plan.ok) return null;
+      // Review N2: counted before its folder is touched as the run user; released in `finally`.
+      await envGuard.enter(space.id, runId, rt.runAs);
       const workdir = await workdirs.ensure(space, rt, session, agent);
       if (!o.fork) lease = await workspaces.acquireRun(workdir.path);
       // The CLI reports the conversation's cumulative cost; what the session's runs cost is not
@@ -2479,8 +2505,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       if (built.refused) {
         // The caller has its own fallback; there is no chat line to write for an ask.
         log.warn(
-          { sessionId, ref: o.ref },
-          "a short ask was not started: a run in this space works without asking",
+          { sessionId, ref: o.ref, refused: built.refused },
+          "a short ask was not started: a run in this space works without asking, or did and was not swept",
         );
         return null;
       }
@@ -2552,11 +2578,16 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     } finally {
       closeNetwork();
       lease?.();
-      const release = () => envGuard.release(space.id, runId);
-      if (exited) void exited.then(release, release);
-      else release();
-      if (runDir)
-        await removeRunDir(runDir, rt.runAs, config.isolation === "users", runDirOps(runId));
+      try {
+        if (runDir)
+          await removeRunDir(runDir, rt.runAs, config.isolation === "users", runDirOps(runId));
+      } finally {
+        // After the run folder is gone (removed as the run user): the space's last run releasing
+        // sweeps that user (review N2).
+        const release = () => envGuard.release(space.id, runId);
+        if (exited) void exited.then(release, release);
+        else release();
+      }
     }
   }
 
@@ -2614,6 +2645,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     isActive: (sessionId) => bySession.has(sessionId),
     activeRunIds: (spaceId) =>
       [...active.values()].filter((a) => !spaceId || a.space.id === spaceId).map((a) => a.run.id),
+    async sweepSpaceUser(space) {
+      const rt = await spaces.resolve(space);
+      return envGuard.sweepIdle(space.id, rt.runAs);
+    },
     summarize,
     handOver,
     ask: askSession,

@@ -86,6 +86,12 @@ export interface EngineConfig {
   githubApiBase?: string | null;
   /** `POLVO_UNTRUSTED_POOL` (`first-last` uids): slots for untrusted runs and sandboxed checks. */
   untrustedPool?: { first: number; last: number } | null;
+  /**
+   * `POLVO_AGENT_POOL` (`first-last` uids, from the API's config): the spaces' run users. Only a
+   * uid inside it is ever swept when a space's last run ends (review N2). Absent: no run user is
+   * ever swept, so the guard cannot confirm one is clean and fails closed.
+   */
+  agentPool?: { first: number; last: number } | null;
   /** `POLVO_SANDBOX_REGISTRY`: hosts a sandboxed install may reach. Default registry.npmjs.org. */
   sandboxRegistry?: string[];
   /** The model proxy's port on 127.0.0.1 (S-01). Default 4423. 0: any free port (tests). */
