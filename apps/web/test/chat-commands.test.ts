@@ -179,7 +179,7 @@ describe("words", () => {
 });
 
 describe("folder sync words", async () => {
-  const { behindWords, syncWords } = await import("../src/routes/chat/FolderSync");
+  const { behindWords, fileList, syncWords } = await import("../src/routes/chat/FolderSync");
   it("says how far behind, and what a sync that moved nothing means", () => {
     expect(behindWords({ name: "polvo-bot", baseBranch: "dev", behind: 12 })).toBe("polvo-bot is 12 commits behind dev");
     expect(behindWords({ name: "api", baseBranch: "main", behind: 1 })).toBe("api is 1 commit behind main");
@@ -187,6 +187,21 @@ describe("folder sync words", async () => {
     expect(syncWords("api", { status: "unsaved", behind: 2 }).title).toMatch(/Keep or discard/);
     expect(syncWords("api", { status: "kept_changes", behind: 2 }).title).toMatch(/pull request/);
     expect(syncWords("api", { status: "diverged", behind: null }).title).toMatch(/rewritten/);
+  });
+  it("says kept changes got the base merged in, and which files would conflict", () => {
+    expect(syncWords("api", { status: "synced", behind: 0, merged: true })).toEqual({
+      title: "api is up to date. Its kept changes stay, with the base merged in.",
+      ok: true,
+    });
+    const conflicts = syncWords("api", { status: "conflicts", behind: 4, conflicts: ["README.md", "src/a.ts"] });
+    expect(conflicts).toEqual({
+      title:
+        "api can't be synced: README.md and src/a.ts changed in the base too. Ask the agent to bring the folder up to date, or discard the changes.",
+      ok: false,
+    });
+    expect(fileList(["a", "b", "c", "d", "e"])).toBe("a, b, c and 2 more");
+    expect(fileList(["a"])).toBe("a");
+    expect(fileList([])).toBe("some files");
   });
   it("says when the fetch failed, and keeps the kept-changes words", () => {
     expect(syncWords("api", { status: "current", behind: 0, fetchError: "could not resolve host" })).toEqual({
