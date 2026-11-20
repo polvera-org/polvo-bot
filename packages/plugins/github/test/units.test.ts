@@ -161,7 +161,7 @@ describe("buildReview", () => {
     expect(v1.body).toContain("\nMinor: 1 · Needs a person: 0\n");
     expect(v1.body).not.toContain("Major");
 
-    const major = (o: Record<string, unknown>) => ({ ...finding(), severity: "major" as const, category: "bug" as const, question: null, options: null, recommended: null, ...o });
+    const major = (o: Partial<GithubFindingV1> & { decision: string }) => ({ ...finding(o), severity: "major" as const, category: "bug" as const, question: null, options: null, recommended: null, decision: o.decision });
     const built = buildReview({
       findings: {
         version: 2,
