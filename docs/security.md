@@ -209,6 +209,12 @@ stays here until someone checks it, then moves out with the date and the result.
   deny without its `Edit(...)` twin**, and check this again whenever the CLI pin moves.
 - **Claude with permissions skipped** must never get `IS_SANDBOX=1` (it lifts the CLI's refusal to
   run as root) and never be combined with `--restricted` (the two conflict).
+- **Work without asking, end to end.** The gate (`packages/engine/src/runs/autonomy.ts`) and the
+  Claude arguments are tested with fakes only. No Claude run with `--dangerously-skip-permissions`
+  has gone through polvo itself: the per-run `--settings` file (which leaves out
+  `disableBypassPermissionsMode` only on such a run), the model proxy, the firewall and the MCP
+  tools were not part of spike S8. One supervised run in the container closes this. Cursor never
+  gets the flag (`capabilities.autonomy` is false; the API refuses the setting for it).
 - **Pull request proposals against GitHub itself.** Tested against the fake GitHub only. Not yet
   seen end to end: a real push and pull request from an approval, a real Claude or Cursor run
   calling the proposal tools, the 60-second watcher moving a stacked pull request's base after
