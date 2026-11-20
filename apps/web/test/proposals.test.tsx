@@ -181,6 +181,22 @@ describe("a child whose work is proposed on its lead", () => {
     expect(within(row).queryByRole("button", { name: "Merge" })).toBeNull();
   });
 
+  it("a helper row says its pull request's state once", async () => {
+    const u = user();
+    renderApp(`/chat/${CHAT.leadChecks}`, { ...polvera, resume: false });
+    const strip = await screen.findByTestId("children-strip", {}, { timeout: 3000 });
+    await u.click(within(strip).getByRole("button", { expanded: false }));
+    const row = within(strip)
+      .getAllByTestId("child-row")
+      .find((r) => r.textContent?.includes("Update the citation style guide"))!;
+    expect(await within(row).findByTestId("child-proposal")).toHaveTextContent(
+      "Pull request: New commits to send",
+    );
+    // Its own state (pull request open) only mirrors the proposal's: not said a second time.
+    expect(row).not.toHaveTextContent("Pull request open");
+    expect(row).toHaveAccessibleName(/pull request: New commits to send/);
+  });
+
   it("in the demo, its own chat shows where its work went", async () => {
     renderApp(`/chat/${CHILD_CHAT.exercises}`, { ...polvera, resume: false });
     await screen.findByTestId("changes-card", {}, { timeout: 3000 });

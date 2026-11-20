@@ -97,6 +97,8 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
     next.report && child.state === "reported"
       ? { label: "Done", tone: "done" as const }
       : childStatus(child.state, { queueAhead: child.queueAhead, reviewItemId: child.reviewItemId });
+  // Its state only mirrors its pull request (in review, open): the proposal's pill says it once.
+  const mirrored = proposed !== null && (child.state === "in_review" || child.state === "pr_open");
   const checks =
     child.checks === "passed"
       ? "Checks passed"
@@ -136,7 +138,7 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
       className={`child-row${child.closed ? " child-row--closed" : ""}`}
       data-testid="child-row"
       data-state={child.state}
-      aria-label={`${child.title}, ${look.name}, ${status.label}`}
+      aria-label={`${child.title}, ${look.name}, ${mirrored && proposed ? `pull request: ${proposed.label}` : status.label}`}
     >
       <AgentAvatar seed={look.seed} size={32} state={child.closed ? "idle" : (FACE[child.state] ?? "idle")} />
       <div className="child-row__main">
@@ -178,7 +180,7 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
       </div>
       <span />
       <div className="child-row__status">
-        <StatusPill tone={status.tone}>{status.label}</StatusPill>
+        {mirrored ? null : <StatusPill tone={status.tone}>{status.label}</StatusPill>}
         {proposed ? (
           <StatusPill tone={proposed.tone} data-testid="child-proposal">
             Pull request: {proposed.label}
