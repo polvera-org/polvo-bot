@@ -1,0 +1,265 @@
+# Workspace container: work without asking (W11) and per-run limits (W12) review (Nebula)
+
+Step `review-autonomy` of `docs/plans/workspace-container.flow.yaml`. Scope: `git diff dev...HEAD`
+on `feat/wc-autonomy` at `8f81833` (13 commits, 44 files). The spec is design section 9.1 to 9.3,
+decision D3 (Claude only), section 14, `docs/research/workspace-container-spike-s7-s8.md`, and the
+owner's brief: default off, owner only, audited, Cursor refused with a reason.
+
+I attacked it from three positions:
+
+- a misconfigured host that should never get the flag;
+- a run that already has the flag and wants more;
+- an owner who believes that turning the setting off, or the model proxy, still protects them.
+
+## Verdict
+
+**FAIL. Two majors.**
+
+The gate itself is sound. Every input fails closed:
+
+- garbage `POLVO_AUTONOMY` turns it off;
+- `POLVO_WORKSPACE` is matched exactly;
+- a self-test that is missing, re-running, failed or missing a line says no;
+- a uid or gid of 0, the engine's own uid, a missing run user, an empty folder list, `..`, a
+  symlink out, or a sibling prefix (`/data-evil` next to `/data`) all say no.
+
+Untrusted runs are refused first. Summaries are forced off in `summaryRequest`. Cursor gets no
+flag even when a request asks for one. The settings-file omission is computed by the same
+`autonomousRun` predicate as the argv, so it cannot reach a run that does not get the flag. Every
+deny source the plugin builds has its `Edit` twin, and a run that would ship a `Write` deny alone
+is not started. Market install, duplication and bundle paths never write `autonomy`. The bundle's
+`autonomy: ask-first|act-and-report` is an unrelated string and is not mapped to the column.
+prlimit runs inside setpriv, and a non-root process cannot raise its limits again (checked live
+below).
+
+There are two problems. The gate does not require the one wall that keeps the owner's Claude
+credential out of the run: the model proxy. And the owner's "off" is read from a snapshot, so it
+does not stop runs that are already queued.
+
+**Must fix before the owner turns it on:** M1, M2. **Should fix:** m1 to m6.
+
+| # | Grade | One line |
+| --- | --- | --- |
+| M1 | Major, security | Autonomy does not require the model proxy. With `POLVO_MODEL_PROXY=off`, a proxy that failed to start at boot, or a failed grant, an autonomous Claude run holds the owner's real Claude credential in its env, with nothing to ask before `printenv`. |
+| M2 | Major | The agent's setting is read from the `Agent` row loaded when the run was queued. Turning "Work without asking" off does not reach queued runs or the fresh-chat retry, and nothing says so. |
+| m1 | Minor, security | The `permission` MCP tool is still listed and served to autonomous runs. The model can make approval cards for itself, and an "always allow" answer becomes a stored rule for the agent's future runs, including non-autonomous ones. |
+| m2 | Minor | The adapter's second check (`autonomousRun`) does not check `processLimits`. "Never without limits" holds only in the engine. |
+| m3 | Minor | The guarantee sentence and the run notice say "Its deny list … still applies". Under the flag, the deny list only stops the CLI's own Read and Edit tools and exact Bash prefixes. Any shell form gets past it. |
+| m4 | Minor | The audit row is written after the commit, through `services.maybe(Audit)`. If there is no Audit service, nothing is written. If the write throws, the change stays and the caller gets a 500. |
+| m5 | Minor | The retry path builds the request again and gates it again, but it does not repeat the autonomy notice. The chat can then say one thing while the second attempt does another. |
+| m6 | Minor, tests | Nothing tests the runner's wiring: the agent row → the gate → `req.autonomy` → the notice. Nothing tests M1 or M2. |
+| n1 to n5 | Notes | See below. |
+
+## Acceptance criteria
+
+| Criterion | Status | Evidence |
+| --- | --- | --- |
+| Off by default | Met | Migration `0015` has `default false`. `agentFields.autonomy` defaults to false. The market, duplicate and bundle `createAgent` calls never set it. API test "is off on a new agent". |
+| Fails closed outside the proven-isolated container | Met | `hostAutonomy` and `decideAutonomy` (`packages/engine/src/runs/autonomy.ts:31-113`). My gate probe is below. The self-test result lives only in memory and is read on every run (`isolationProven`, `self-test.ts:734`), so it cannot go stale across processes. |
+| Never for untrusted runs (GitHub) | Met | `autonomy.ts:94` is checked before anything else. The adapter refuses it again (`args.ts:151`). `fix.ts:354` and `tools.ts` set `profile: "untrusted"`. |
+| Claude only; Cursor refused with a reason | Met | `CLAUDE_CAPABILITIES.autonomy: true`. Cursor has no capability. `autonomyRefusal` (`apps/api/src/routes/agents.ts:98`) refuses Cursor and "polvo chooses" (null harness). A harness change while the setting is on is checked again. Cursor test: no `--force`, `--yolo` or `--approve-mcps` even when the request asks. |
+| Owner only, audited | Met, with m4 | `checkAutonomy` calls `requireSpaceOwner` whenever the setting would change. API test: a member gets 403. One audit row per change, with who and the harness. |
+| `IS_SANDBOX` never; never with `--restricted` | Met | `withoutForbidden` runs on every env through `withPath` (`harness.ts:217-221`). The argv throws if both flags are present (`args.ts:312`). |
+| `disableBypassPermissionsMode` omitted only on autonomous runs | Met | `settings.ts:97` and the argv both read `autonomousRun(req)`. Nothing else in the file changes. The dev Seatbelt `sandbox` block is not reached in `users` mode. |
+| Every `Write` deny has its `Edit` twin | Met | `writeDeniesWithoutEdit` throws at build time (`args.ts:248`). The only deny sources are `DENIED_ALWAYS`, `WEB_TOOLS`, `UNTRUSTED_DENIED`, `outsideDenies` and `runDirDenies`. No plugin or owner setting adds deny rules: `extraAllowedTools` is allow-only and is dropped under the flag. |
+| Model proxy kept under the flag (design 9.3 table) | **Not met** | M1 |
+| Per-run prlimit after the privilege drop, not droppable | Met | `spawnHarness`: `dropPrivileges(withProcessLimits(...))` (`proc.ts:259-260`). Checked live below. |
+| Autonomy impossible without limits | Met in the engine; m2 in the adapter | `autonomyUnderLimits` (`limits.ts:49`) |
+| Disk floor refuses before start, with why | Met | `runner.ts:1443`, before budget and checkout. `diskLowReason` gives the sentence. Garbage `POLVO_MIN_FREE_GB` makes boot fail loudly. |
+| A limit stop is reported plainly | Met | `describeLimitStop`. SIGXFSZ is certain; the other limits are worded as "most likely". |
+
+## Findings
+
+### M1. Autonomy does not require the model proxy (Major, security)
+
+`packages/engine/src/runs/runner.ts:1270-1285` grants a per-run model-proxy token only when
+`mp.available()` and the grant succeeds. `available()` is false in three cases
+(`packages/engine/src/compose/index.ts:200, 336-341`):
+
+- `POLVO_MODEL_PROXY=off`;
+- the proxy port could not be bound at boot (`modelProxyDown = true`, logged as "harness
+  credentials stay in the run's env");
+- `withUpstreamAuth` throws ("no upstream credential").
+
+In each case `req.modelProxy` is absent. The Claude adapter then spreads `authEnv(auth)` into the
+child env (`packages/plugins/claude/src/harness.ts:281`). That is the stored `sk-ant-oat01-` token,
+valid for a year.
+
+`decideAutonomy` (`autonomy.ts:90-113`) never looks at `modelProxy`. Neither does `autonomousRun`.
+
+The failure path:
+
+1. The container restarts during the night.
+2. The proxy port is taken, so `modelProxyDown` is set.
+3. Every autonomous run now gets `--dangerously-skip-permissions` and the raw credential.
+4. With its workspace network on, the run can read the token with `printenv` and post it anywhere,
+   and nothing asks first.
+
+Design 9.3 lists "the model proxy for Claude" under *What still holds with permissions skipped*.
+Here it is not enforced. The same exposure existed before through `Bash(node:*)`, but autonomy
+removes the last place a person could see it.
+
+**Fix.**
+
+1. Add a gate condition in the engine: the harness has `withUpstreamAuth` (it can be proxied), and
+   `req.modelProxy` is set. Otherwise: "The model proxy is not running, so it asks as usual."
+2. Pass `modelProxy` into `AutonomyInput`.
+3. Make `autonomousRun` also require `req.modelProxy`, as the adapter's second check.
+4. Add a test for each of the three causes.
+
+### M2. "Off" does not reach queued runs or the retry (Major)
+
+`a.agent` is loaded once, at enqueue (`runner.ts:700-704`). The gate reads
+`a.agent.autonomy === true` when the request is built (`runner.ts:1403`). Nothing reloads it.
+
+- A run queued behind `POLVO_MAX_RUNS` keeps its snapshot.
+- So does an automation step queued for a slot.
+- The fresh-chat retry (`runner.ts:1691`) builds the request again from the same snapshot.
+
+So when the owner sees something bad and turns the switch off, every run already waiting still
+starts with permissions skipped. The editor says nothing about this.
+
+A run that is already running cannot drop the flag. That is acceptable, but it must be said.
+
+**Fix.**
+
+1. In `buildRequest`, read `agents.autonomy` fresh, with one query inside `inSpace`, just before
+   `decideAutonomy`.
+2. In the editor note, say that runs already working keep it until they end, or offer to stop them.
+3. Add a runner test: an agent with autonomy on, a queued run, the setting turned off, then the
+   slot frees. `req.autonomy` must be unset.
+
+### m1. The permission tool stays callable under the flag (Minor, security)
+
+`proxy.ts:154-160` lists `permission` to the model whenever `scope.permissionTool` is set, and
+`proxy.ts:297` serves it whether it is listed or not. `runner.ts:1569` sets `permissionTool` from
+the harness alone, before the gate runs.
+
+With bypass, every MCP tool is callable. An autonomous run can make approval cards with content it
+chose, for example a harmless-looking `Bash(git push:*)`. If the owner answers "always allow",
+that becomes a stored rule for the agent's next non-autonomous runs.
+
+**Fix.** Either decide autonomy before the scope is issued and leave out `permissionTool` when it
+is on, or mark the scope `autonomous` after the gate and have `proxy.ts` refuse `permission` for it.
+
+### m2. The adapter does not check the limits (Minor)
+
+`args.ts:146-158` checks `autonomy`, `profile`, `permission`, `purpose` and `runAs`, but not
+`processLimits`. If a future caller builds a `RunRequest` with `autonomy: true` outside `runner.ts`,
+it gets a run with no limits.
+
+**Fix.** Add `req.processLimits != null` to `autonomousRun`, and a test for it.
+
+### m3. "Its deny list still applies" overpromises (Minor)
+
+The wording is in `apps/web/src/routes/agents/editor/form.ts:112` (`AUTONOMY_GUARANTEE`) and in
+the run notice at `runner.ts:1643`. Under the flag, Bash is unrestricted apart from exact prefix
+denies. All of these get past the deny list:
+
+- `node -e`, `sh -c`, `env git …`;
+- `cat .env` (only the Read *tool* is denied);
+- `head <runDir>/mcp.json` (only `ls` and `cat` are denied).
+
+The real walls are the uid, the firewall, the egress proxy and the engine's server-side approvals.
+
+**Fix.** Say "its files and network stay inside this space and its network setting, and polvo's
+approvals and spending limits still apply". Do not name the deny list as a protection.
+
+### m4. The audit row is not guaranteed (Minor)
+
+In `apps/api/src/routes/agents.ts:125-129, 258, 313`, `services.maybe(Audit)?.write(...)` runs
+after the transaction committed. With no Audit service, nothing is written. If the write throws,
+the setting has changed but the caller sees an error.
+
+**Fix.** Use `services.get(Audit)`, or write the row inside `inSpaceTx`.
+
+### m5. The retry does not repeat the notice (Minor)
+
+`runner.ts:1691` decides autonomy again but drops the new decision: `({ req, closeNetwork } = …)`
+leaves out `autonomy`. If the second decision differs, for example because the self-test is
+re-running, the chat's "Working without asking" notice is wrong for that attempt.
+
+**Fix.** Keep the new decision, and add the notice again when it differs.
+
+### m6. Test gaps (Minor)
+
+The tests pin the gate's predicates well. My probe found no gap in them. Missing:
+
+- a runner-level test that the agent row reaches `decideAutonomy`, and that `req.autonomy` reaches
+  the harness only with a passed self-test (fake harness with `capabilities.autonomy`), with the
+  notice text for both answers;
+- M1: no proxy means no autonomy;
+- M2: a stale snapshot;
+- the API refusing a PATCH that sets `harness: null` while the setting is on;
+- a test that `processLimits` is set on the real request in `users` mode.
+
+## Notes
+
+- **n1.** `allUnder` accepts a folder that *is* `POLVO_DATA_DIR` (`autonomy.ts:84`). No run path
+  gives that today. Requiring "strictly below" costs nothing.
+- **n2.** The folder check uses `realpath` when the request is built, and the CLI starts later.
+  Runs of the same space share a uid and could swap a symlink in between. The uid wall still
+  bounds the result, so this matters only when host-mounted folders (design 10.1) arrive. Check
+  again then.
+- **n3.** The disk floor reads free space once per start and lets the run start when the reading
+  fails (`limits.ts:98-107`). That is acceptable: a `statfs` failure on the data dir means the run
+  would fail anyway, and failing open keeps one broken reading from stopping the server. It does
+  not stop a run that is already filling the disk. `RLIMIT_FSIZE` of 1 GiB per file does not cap
+  the total. The homelab's data filesystem has 133 GB free.
+- **n4.** Any agent that can delegate can hand work to an agent with the setting on, and that work
+  then runs without asking. This follows from the setting being per agent, but the editor could say
+  "including work other agents hand it".
+- **n5.** The engine's git hardening (`hardenedConfig`) and pushes from the host-owned mirror to an
+  explicit URL mean that an autonomous run rewriting `.git/config` or hooks in its checkout cannot
+  hijack a push or its token. The push credential never enters the run env. Checked because the
+  flag makes `.git` writes free.
+
+## What I verified
+
+Everything ran on the homelab (`~/polvo-check/wc-w11`, throwaway DB):
+
+- `packages/plugins/claude` `test/autonomy.test.ts`: 17 tests passed.
+- `packages/kernel` `test/process-limits.test.ts`: 8 tests passed.
+- `packages/plugins/cursor` `test/harness.test.ts`: 36 tests passed.
+- `packages/engine` `test/runs/autonomy.test.ts` and `test/runs/limits.test.ts`, with my probe:
+  43 tests passed. `test/runs/disk-watermark.test.ts` with a DB: passed.
+- `apps/api` `test/autonomy.test.ts` and `test/isolation.test.ts` with a DB: 29 tests passed.
+- **Gate probe.** A scratch test was copied in, run, then deleted. These gave `on: false`:
+  - a sibling prefix, `..`, a symlink out, and an empty folder list;
+  - a null self-test, a self-test not run yet, a missing check line;
+  - `workspaceContainer` undefined, isolation `"USERS"`, gid 0, an engine uid of null, and a
+    harness capability that is undefined.
+
+  `POLVO_AUTONOMY` values: `""` and `on` (any case, padded) leave the switch on. `off`, `0`,
+  `false`, `yes`, `1` and `true` all turn it off. `POLVO_WORKSPACE`: only `container` (trimmed,
+  case-sensitive) counts. The data dir itself is accepted (n1).
+- **prlimit, live, as a non-root user:**
+  - node with an 8 GiB `--data` limit allocated 512 MiB fine;
+  - `--fsize` 1 MiB plus a 2 MB write ended with exit 153 (SIGXFSZ);
+  - a child that tried `prlimit --nofile=65536` after `--nofile=8192` got "Operation not
+    permitted". The run cannot raise its limits again.
+
+## Not checked
+
+- No Claude CLI ran with the flag, through polvo or otherwise (hard constraint). `docs/security.md`
+  "Not yet verified" says so correctly.
+- How `--data=8G` behaves with the Claude CLI's Bun runtime under real load. Only node was tried.
+- The editor UI in a browser, in light and dark: not exercised.
+- Whether a run can disturb a `polvo verify` re-run of the self-test while it is running as the
+  first pool uid. I read the code: a run could make the test fail, which turns autonomy off, but
+  it could not make a failed test pass.
+
+## What the owner's overnight test should watch
+
+1. The first autonomous run's chat has the "Working without asking" notice. `ps` in the container
+   shows `--dangerously-skip-permissions` with `setpriv … prlimit` in front of it, and no
+   `IS_SANDBOX`.
+2. **The model proxy (M1).** Until M1 is fixed, confirm before you start that the API log has no
+   "the model proxy could not start" line. Run `printenv` in an autonomous run. You should see a
+   per-run proxy token and `ANTHROPIC_BASE_URL` pointing at loopback, never `sk-ant-`.
+3. **Turning it off (M2).** Queue two runs with `POLVO_MAX_RUNS` at 1, then turn the setting off.
+   Today the second run still skips permissions.
+4. Approval cards that come from the agent, not the harness (m1).
+5. Disk use on `/var/lib/polvo` during the night. The floor only stops new runs.
+6. Any run that ends with "exited without a result … per-run limit". This tells you whether 8 GiB
+   of data and 1024 processes per space are too tight for real builds.
