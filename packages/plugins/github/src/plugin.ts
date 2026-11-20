@@ -16,6 +16,7 @@ import { GITHUB_PLUGIN_ID, type PluginSetupGuide } from "@polvo/shared";
 import { bundle, KEYS } from "./bundle.js";
 import { connectionDto, factsOf, TOKEN_PAGE_URL, TOKEN_SLOT } from "./connection.js";
 import { createControl, GitHubControl } from "./control.js";
+import { createLookup, GitHubLookup } from "./lookup.js";
 import { githubEnv, type GithubEnv } from "./env.js";
 import { MARK_KEY_ENV, markKeyOf, type MarkKey } from "./mark.js";
 import { buildNodes, type ScopeOf } from "./nodes.js";
@@ -203,6 +204,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
       env = githubEnv(host.env, { ...(o.apiBase ? { apiBase: o.apiBase } : {}), ...(o.gitBase ? { gitBase: o.gitBase } : {}) });
       markKey = markKeyOf(o.markKey ?? host.env[MARK_KEY_ENV]);
       host.services.provide(GitHubControl, createControl(scopes, deps));
+      host.services.provide(GitHubLookup, createLookup(scopes));
     },
     async enable(ctx) {
       const s: Scope = { space: ctx.space, ctx, deps, rate: { current: null } };

@@ -17,6 +17,7 @@ export {
   type GithubSeenRepo,
   type GithubUsage,
 } from "./control.js";
+export { createLookup, GitHubLookup, SUGGESTED_SCRIPTS, suggestChecks, type GitHubLookupService } from "./lookup.js";
 export {
   bundle,
   fixer,
