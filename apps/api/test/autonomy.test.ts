@@ -112,6 +112,19 @@ describe.skipIf(!reachable)("work without asking", () => {
     expect(rows[0]).toMatchObject({ actorKind: "owner", actorRef: userId, detail: { on: true, harness: "fake" } });
   });
 
+  it("an agent made with it on is audited with it, by the same request (m4)", async () => {
+    capable(true);
+    const r = await call("POST", "/api/agents", { name: "Night shift", job: "Works alone", harness: "fake", autonomy: true });
+    expect(r.statusCode).toBe(201);
+    const made = agentSchema.parse(r.json()).id;
+    const ref = await w.spaceRef(space);
+    const rows = await withSpaceDb({ spaceId: ref.id, schemaName: ref.schemaName }, (db) =>
+      listAudit(db, { action: "agent.autonomy", target: made }),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ actorKind: "owner", actorRef: userId, detail: { on: true, harness: "fake" } });
+  });
+
   it("while on, moving the agent to a harness that cannot is refused, not silently kept", async () => {
     const r = await call("PATCH", `/api/agents/${id}`, { harness: null });
     expect(r.statusCode).toBe(400);

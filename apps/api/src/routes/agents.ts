@@ -11,10 +11,11 @@ import {
   setAgentSkills,
   setAgentWorkspaces,
   updateAgent,
+  writeAudit,
 } from "@polvo/db";
 import type { AgentPatch as DbAgentPatch, TenantDb } from "@polvo/db";
 import { autonomyUnsupported } from "@polvo/engine";
-import { Audit, guard } from "@polvo/kernel";
+import { guard } from "@polvo/kernel";
 import type { SpaceRef } from "@polvo/kernel";
 import type { AssistResult } from "@polvo/router";
 import {
@@ -121,11 +122,17 @@ async function checkAutonomy(
   if (why) throw invalid(why, { reason: "autonomy_unavailable" });
 }
 
-/** Every change of the setting is in the space's audit log, with who and on which harness. */
-async function auditAutonomy(deps: ApiDeps, req: FastifyRequest, agentId: string, on: boolean, harness: string | null) {
-  await deps.kernel.services
-    .maybe(Audit)
-    ?.write(spaceOf(req), { actor: { kind: "owner", userId: userOf(req).id }, action: "agent.autonomy", target: agentId, detail: { on, harness } });
+/**
+ * Every change of the setting is in the space's audit log, with who and on which harness. Written
+ * in the transaction that changes it: the change and its row are stored together or not at all.
+ */
+async function auditAutonomy(db: TenantDb, deps: ApiDeps, req: FastifyRequest, agentId: string, on: boolean, harness: string | null) {
+  await writeAudit(db, {
+    actor: { kind: "owner", ref: userOf(req).id },
+    action: "agent.autonomy",
+    target: agentId,
+    detail: deps.redactor.redactJson({ on, harness }),
+  });
 }
 
 /** Runs of this agent that have not ended (its own chat, an automation, or work handed to it). */
@@ -252,10 +259,10 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         await setAgentSkills(db, created.id, b.skills);
         await setAgentCredentials(db, created.id, b.credentialIds);
         await setAgentWorkspaces(db, created.id, folders.extras, folders.defaultWorkspaceId);
+        if (autonomy) await auditAutonomy(db, deps, req, created.id, true, b.harness);
         return created.id;
       }),
     );
-    if (autonomy) await auditAutonomy(deps, req, id, true, b.harness);
     // A chat agent's thread exists from the start, so it shows in the chat list at once.
     if (b.directChat) await deps.engine.threads.open(spaceOf(req), id);
     const dto = await inSpace(req, (db) => loadAgentDto(db, id, market));
@@ -270,7 +277,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.patch("/api/agents/:id", { schema: { params: idParam, body: agentPatchSchema, response: { 200: agentSchema } } }, async (req) => {
     const b = req.body;
-    // Set inside the transaction when the setting changes; audited once it committed.
+    // Set inside the transaction when the setting changes, and audited in it.
     const changed: { autonomy: { on: boolean; harness: string | null } | null } = { autonomy: null };
     await grantsOrInvalid(() =>
       inSpaceTx(req, async (db) => {
@@ -308,9 +315,9 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         if (b.credentialIds !== undefined) await setAgentCredentials(db, g.agent.id, b.credentialIds);
         if (folders) await setAgentWorkspaces(db, g.agent.id, folders.extras, folders.defaultWorkspaceId);
         await rehashAgent(db, g.agent.id);
+        if (changed.autonomy) await auditAutonomy(db, deps, req, g.agent.id, changed.autonomy.on, changed.autonomy.harness);
       }),
     );
-    if (changed.autonomy) await auditAutonomy(deps, req, req.params.id, changed.autonomy.on, changed.autonomy.harness);
     // Shown in chat now: its thread exists (opening is idempotent).
     if (b.directChat === true) await deps.engine.threads.open(spaceOf(req), req.params.id);
     const dto = await inSpace(req, (db) => loadAgentDto(db, req.params.id, market));
