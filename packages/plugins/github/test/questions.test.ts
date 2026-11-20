@@ -460,7 +460,7 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
     expect(waiting.status).toBe("waiting");
     if (waiting.status !== "waiting") return;
     expect((await questions()).map((q) => q.state)).toEqual(["answered"]); // not fixed while it runs
-    w.fakes.runs.finish(waiting.wait.ref, { state: "failed", endReason: "crashed" });
+    w.fakes.runs.finish(waiting.wait.ref, { state: "failed", endReason: "error" });
     const failed = await node.resume!(c, waiting.wait);
     expect(failed).toMatchObject({ status: "succeeded", port: "not_fixed", output: { state: "failed", reason: "harness_error" } });
     expect((await questions()).map((q) => q.state)).toEqual(["asked"]);
