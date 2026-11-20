@@ -295,6 +295,8 @@ describe("pull request proposals", () => {
     expect(canMoveProposal("approved", "publishing")).toBe(true);
     expect(canMoveProposal("publishing", "open")).toBe(true);
     expect(canMoveProposal("failed", "approved")).toBe(true);
+    // A retry finds the branch moved: back to proposed, re-pinned.
+    expect(canMoveProposal("failed", "proposed")).toBe(true);
     expect(canMoveProposal("proposed", "open")).toBe(false);
     expect(canMoveProposal("publishing", "publishing")).toBe(false);
     for (const s of ["merged", "closed", "rejected", "withdrawn"] as const) {
