@@ -1808,6 +1808,13 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         guardBase?: string;
         /** The commit the owner approved. Any other tip is refused, nothing is pushed. */
         expectSha?: string;
+        /**
+         * Landing a fix on a pull request's own branch: the tip must be exactly one commit whose
+         * only parent is `onto`, and the remote branch must be at `onto` when the push lands (a
+         * lease on that value). With no `+` in the refspec and the tip a child of `onto`, the
+         * update can only be that fast-forward. Anything else is refused and nothing is pushed.
+         */
+        onto?: string;
       },
     ): Promise<{ sha: string; remoteBranch: string }> {
       checkRef(c);
@@ -1826,6 +1833,16 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           const sha = r.stdout.trim();
           if (o.expectSha && sha !== o.expectSha)
             throw new WorkspaceError("refused", "the branch moved after it was approved");
+          if (o.onto !== undefined) {
+            if (!SHA_RE.test(o.onto)) throw new WorkspaceError("config", "onto must be a full commit sha");
+            const line = (await hostGit(mirror, ["rev-list", "--parents", "-n", "1", sha])).stdout.trim();
+            const parents = line.split(" ").slice(1);
+            if (parents.length !== 1 || parents[0] !== o.onto)
+              throw new WorkspaceError(
+                "refused",
+                "refusing to land: the branch is not one commit on top of the expected head",
+              );
+          }
           if ((await appCommits(mirror, c.baseSha, sha)) === 0) {
             throw new WorkspaceError("empty", "nothing to push: commit first");
           }
@@ -1849,8 +1866,13 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
               "ci",
               `refusing to push CI configuration changes: ${ci.slice(0, 5).join(", ")}`,
             );
-          // The refspec has no `+`; the lease only ever allows creating the ref.
-          const lease = o.createOnly ? [`--force-with-lease=refs/heads/${remoteBranch}:`] : [];
+          // The refspec has no `+`. The lease only ever allows creating the ref, or (`onto`) moving
+          // it from `onto` to its one child.
+          const lease = o.createOnly
+            ? [`--force-with-lease=refs/heads/${remoteBranch}:`]
+            : o.onto
+              ? [`--force-with-lease=refs/heads/${remoteBranch}:${o.onto}`]
+              : [];
           const pushed = await withRemoteEnv(
             o.remoteUrl,
             o.auth,
@@ -1864,7 +1886,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
                   extraEnv,
                   timeoutMs: netTimeout,
                   safeDirs: protocols.includes("file") ? [o.remoteUrl] : [],
-                  ok: o.createOnly ? [0, 1] : [0],
+                  ok: o.createOnly || o.onto ? [0, 1] : [0],
                 },
               ),
           );
@@ -1872,7 +1894,9 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
             if (/\[rejected\] \(stale info\)/.test(pushed.stdout))
               throw new WorkspaceError(
                 "stale",
-                `the remote already has a branch named ${remoteBranch}`,
+                o.onto
+                  ? `${remoteBranch} moved: it is no longer at the expected head`
+                  : `the remote already has a branch named ${remoteBranch}`,
               );
             const detail = pushFailureDetail(pushed.stdout, pushed.stderr);
             const hint = pushFailureHint(`${pushed.stdout}\n${pushed.stderr}`);
