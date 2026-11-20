@@ -51,7 +51,9 @@ import { git, uploadPackFor, util, type GitCall, type RunAs } from "./proc.js";
 import {
   classifyRemoteUrl,
   isLoopbackHttpUrl,
+  getPr as getPrRequest,
   openPr as openPrRequest,
+  updatePr as updatePrRequest,
   pushFailureDetail,
   pushFailureHint,
   pushRefspec,
@@ -59,8 +61,12 @@ import {
   withRemoteEnv,
   type FetchLike,
   type GitAuth,
+  type GithubResult,
   type OpenPrInput,
   type OpenPrResult,
+  type PrRef,
+  type PrState,
+  type UpdatePrInput,
 } from "./remote.js";
 import { sniffImage, type ImageType } from "./attachments.js";
 
@@ -1900,6 +1906,30 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     /** Open the PR on GitHub, or return the compare URL when there is no token. */
     async openPr(i: OpenPrInput, o: { apiBase?: string | null } = {}): Promise<OpenPrResult> {
       return openPrRequest(i, { apiBase: o.apiBase ?? apiBase, fetch: fetchImpl });
+    },
+
+    /** Reads a pull request's state on GitHub (the proposals watcher). Never throws for GitHub's answer. */
+    async getPr(
+      i: PrRef,
+      o: { apiBase?: string | null; signal?: AbortSignal } = {},
+    ): Promise<GithubResult<PrState>> {
+      return getPrRequest(i, {
+        apiBase: o.apiBase ?? apiBase,
+        fetch: fetchImpl,
+        ...(o.signal ? { signal: o.signal } : {}),
+      });
+    },
+
+    /** Changes a pull request's base, title or body on GitHub. Never throws for GitHub's answer. */
+    async updatePr(
+      i: UpdatePrInput,
+      o: { apiBase?: string | null; signal?: AbortSignal } = {},
+    ): Promise<GithubResult<PrState>> {
+      return updatePrRequest(i, {
+        apiBase: o.apiBase ?? apiBase,
+        fetch: fetchImpl,
+        ...(o.signal ? { signal: o.signal } : {}),
+      });
     },
 
     /**
