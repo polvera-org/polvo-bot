@@ -85,7 +85,7 @@ steps:
     title: "Spikes S7 and S8: Claude login with no browser; both skip-permission flags on the pinned CLI versions"
     depends_on: ["s6"]
     artifacts: ["docs/research/workspace-container-spikes.md"]
-    status: todo
+    status: done
 
   - id: spike-gate
     phase: verify
