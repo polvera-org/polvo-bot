@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 
 import type { TenantDb } from "../pool.js";
-import { ghDaily, ghIdentity, ghPrs, ghRepos, ghRuns } from "../schema/github.js";
+import { ghChecks, ghDaily, ghIdentity, ghPrs, ghRepos, ghRuns } from "../schema/github.js";
 import { defined, one } from "./util.js";
 
 /**
@@ -15,6 +15,7 @@ export type GhRun = typeof ghRuns.$inferSelect;
 export type GhNewRun = typeof ghRuns.$inferInsert;
 export type GhDaily = typeof ghDaily.$inferSelect;
 export type GhIdentity = typeof ghIdentity.$inferSelect;
+export type GhChecks = typeof ghChecks.$inferSelect;
 
 const TERMINAL = ["posted", "fixed", "escalated", "skipped", "failed"];
 
@@ -292,6 +293,45 @@ export async function countGhRunsByState(
     .where(inArray(ghRuns.state, states))
     .groupBy(ghRuns.state);
   return Object.fromEntries(rows.map((r) => [r.state, r.n]));
+}
+
+// ── check results ───────────────────────────────────────────────────────────
+
+/** The cached check results of a head for one command list, or null. */
+export async function getGhChecks(
+  db: TenantDb,
+  q: { fullName: string; headSha: string; commandsHash: string },
+): Promise<GhChecks | null> {
+  const [row] = await db
+    .select()
+    .from(ghChecks)
+    .where(
+      and(
+        eq(ghChecks.fullName, q.fullName),
+        eq(ghChecks.headSha, q.headSha),
+        eq(ghChecks.commandsHash, q.commandsHash),
+      ),
+    );
+  return row ?? null;
+}
+
+/** Records a head's check results; a later run of the same head and commands replaces them. */
+export async function saveGhChecks(
+  db: TenantDb,
+  v: { fullName: string; headSha: string; commandsHash: string; results: unknown; ranAt?: Date },
+): Promise<GhChecks> {
+  const set = { results: v.results, ranAt: v.ranAt ?? new Date() };
+  return one(
+    await db
+      .insert(ghChecks)
+      .values({ ...v, ...set })
+      .onConflictDoUpdate({
+        target: [ghChecks.fullName, ghChecks.headSha, ghChecks.commandsHash],
+        set,
+      })
+      .returning(),
+    "upsert gh_checks",
+  );
 }
 
 // ── counters ────────────────────────────────────────────────────────────────

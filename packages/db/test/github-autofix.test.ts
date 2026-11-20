@@ -8,7 +8,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { getGhPr, getGhRun, insertGhRun } from "../src/github.js";
+import { getGhChecks, getGhPr, getGhRun, insertGhRun, saveGhChecks } from "../src/github.js";
 import { TENANT_MIGRATIONS, dropSpaceSchema, migrateLandlord, migrateTenant, schemaNameForSpace } from "../src/index.js";
 import type { TenantDb } from "../src/index.js";
 import * as researchSchema from "../src/schema/research.js";
@@ -153,5 +153,17 @@ describe.skipIf(!reachable)("tenant 0015: github autofix", () => {
     await put("h1");
     await put("h2");
     await expect(put("h1")).rejects.toThrow();
+  });
+
+  it("reads and replaces a head's cached results through the repository", async () => {
+    const key = { fullName: "acme/app", headSha: SHA, commandsHash: "h3" };
+    expect(await getGhChecks(db, key)).toBeNull();
+    const first = [{ command: "pnpm lint", exit: 1, timedOut: false, durationMs: 5, tail: "1 error" }];
+    await saveGhChecks(db, { ...key, results: first });
+    expect(await getGhChecks(db, key)).toMatchObject({ ...key, results: first });
+    const second = [{ command: "pnpm lint", exit: 0, timedOut: false, durationMs: 4, tail: "" }];
+    await saveGhChecks(db, { ...key, results: second });
+    expect((await getGhChecks(db, key))?.results).toEqual(second);
+    expect(await getGhChecks(db, { ...key, commandsHash: "h4" })).toBeNull();
   });
 });
