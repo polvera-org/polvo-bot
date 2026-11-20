@@ -46,6 +46,7 @@ import { isGithubError, type GhPull } from "./api.js";
 import {
   baselineFailures,
   cachedBaseline,
+  checkFailuresPrompt,
   checksOutcome,
   compareChecks,
   failuresOf,
@@ -54,7 +55,6 @@ import {
   runBatch,
   saveBaseline,
   stepName,
-  withCheckFailures,
   type CheckFailure,
   type CheckResult,
   type CheckRow,
@@ -310,10 +310,18 @@ async function startAttempt(f: Fix, o: { workspaceId: string; attempt: number; f
   const { s, ctx, review } = f;
   const cfg = ctx.config;
   const branch = githubFixBranch(review.prNumber, review.headSha);
-  const prompt = fixPrompt({ repo: review.fullName, prNumber: review.prNumber, headSha: review.headSha, branch, findings: f.findings });
+  const prompt = fixPrompt({
+    repo: review.fullName,
+    prNumber: review.prNumber,
+    headSha: review.headSha,
+    branch,
+    findings: f.findings,
+    scope: cfg.findings,
+    checks: checkFailuresPrompt(o.failures),
+  });
   return ctx.services.get(Runs).start(s.space, {
     agentId: cfg.agentId,
-    prompt: withCheckFailures(prompt, o.failures),
+    prompt,
     origin: { kind: "automation", automationId: ctx.automation.id, automationRunId: ctx.automationRunId, nodeId: ctx.nodeId },
     harness: cfg.harness,
     ...(cfg.model ? { model: cfg.model } : {}),
