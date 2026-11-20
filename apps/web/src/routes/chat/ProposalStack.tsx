@@ -1,6 +1,7 @@
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
 import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { CaretUpIcon } from "@phosphor-icons/react/dist/csr/CaretUp";
+import { GitDiffIcon } from "@phosphor-icons/react/dist/csr/GitDiff";
 import { GitPullRequestIcon } from "@phosphor-icons/react/dist/csr/GitPullRequest";
 import { StackIcon } from "@phosphor-icons/react/dist/csr/Stack";
 import { Button, ConfirmDialog, Icon, ScrollArea, StatusPill, useToast } from "@polvo/ui";
@@ -28,6 +29,7 @@ import {
 } from "../../lib/children";
 import { safeHref } from "../../lib/links";
 import { EditProposal, RejectProposal } from "./ProposalDialogs";
+import { ProposalChangesSheet } from "./sheets";
 
 import "./proposals.css";
 
@@ -432,6 +434,7 @@ function ProposalActions({
   const { toast } = useToast();
   const [editing, setEditing] = useState(false);
   const [rejecting, setRejecting] = useState(false);
+  const [viewing, setViewing] = useState(false);
   const busy = decide.isPending || propose.isPending;
   const fail = (err: unknown, fallback: string) =>
     toast({ title: errorMessage(err, fallback), variant: "danger" });
@@ -549,15 +552,30 @@ function ProposalActions({
     default:
       break;
   }
+  // What it changes, as pinned: always there, before anything is approved.
+  const view = (
+    <Button
+      size="sm"
+      variant={buttons ? "ghost" : "secondary"}
+      leadingIcon={<Icon icon={GitDiffIcon} size={14} />}
+      onClick={() => setViewing(true)}
+    >
+      View changes
+    </Button>
+  );
   return (
     <>
-      {buttons ? <div className="proposal__actions">{buttons}</div> : null}
+      <div className="proposal__actions">
+        {buttons}
+        {view}
+      </div>
       {p.state === "open" && p.unpushed ? (
         <p className="proposal__note">
           New commits on {p.branch} are not in the pull request yet. Sending them pushes them to{" "}
           {headOf(p)}.
         </p>
       ) : null}
+      <ProposalChangesSheet open={viewing} proposal={p} onClose={() => setViewing(false)} />
       <EditProposal open={editing} proposal={p} onClose={() => setEditing(false)} />
       <RejectProposal
         open={rejecting}

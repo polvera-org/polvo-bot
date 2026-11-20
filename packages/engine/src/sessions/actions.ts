@@ -418,6 +418,28 @@ export function createSessionActions(d: SessionActionsDeps) {
     }
   }
 
+  /**
+   * `base..tip` of a folder's mirror: a pull request proposal's pinned range (pr-proposals design
+   * 2.7). Redacted as the chat's diff is; the checkout's `.env` values are read again when it has one.
+   */
+  async function rangeDiff(
+    space: SpaceRef,
+    o: { workspaceId: string; base: string; tip: string; checkoutPath: string | null },
+  ) {
+    const rt = await spaces.resolve(space);
+    try {
+      if (o.checkoutPath) await redactor.refreshDotenv(o.checkoutPath).catch(() => undefined);
+      const d = await workspaces.rangeDiff({
+        mirrorPath: spaces.paths(rt).mirror(o.workspaceId),
+        base: o.base,
+        tip: o.tip,
+      });
+      return { ...d, patches: d.patches.map(redactPatch) };
+    } catch (err) {
+      throw asEngineError(err, redactor);
+    }
+  }
+
   async function diffFile(
     space: SpaceRef,
     sessionId: string,
@@ -1150,6 +1172,7 @@ export function createSessionActions(d: SessionActionsDeps) {
       checksOf,
       remoteNameFor,
       refuseOnMergedChild,
+      rangeDiff,
       tellPublished,
     },
   });

@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { isoDate } from "./common.js";
 import { REVIEW_REASONS } from "./review.js";
+import { diffFileSchema } from "./sessions.js";
 
 /**
  * Pull request proposals: a chat's branch, pinned at a commit, that should become a pull request.
@@ -136,6 +137,26 @@ export const proposalSchema = z.object({
   decidedAt: isoDate.nullable(),
 });
 export type ProposalDto = z.infer<typeof proposalSchema>;
+
+/**
+ * GET /api/proposals/:id/diff: what the proposal changes, as pinned (`baseSha..tipSha`), with the
+ * files and patches of the chat's "Changes" view. Secrets are masked, private files listed and
+ * never shown, and patches past the size caps are left out (`truncated`).
+ */
+export const proposalDiffSchema = z.object({
+  proposalId: z.uuid(),
+  /** Where it goes out from and into, as the card says. */
+  branch: z.string(),
+  base: z.string(),
+  baseSha: z.string(),
+  tipSha: z.string(),
+  files: z.array(diffFileSchema),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  /** Some patches were left out: too many files, or too large. */
+  truncated: z.boolean(),
+});
+export type ProposalDiff = z.infer<typeof proposalDiffSchema>;
 
 /** GET /api/threads/:id/proposals: the lead chat's stack, bottom first. */
 export const proposalListSchema = z.object({ items: z.array(proposalSchema) });

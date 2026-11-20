@@ -46,7 +46,13 @@ import type {
   Workspace,
 } from "@polvo/db";
 import { KeyedMutex, ciConfigPaths } from "@polvo/workspaces";
-import type { CheckoutRef, CheckoutStatus, Release, Workspaces } from "@polvo/workspaces";
+import type {
+  CheckoutRef,
+  CheckoutStatus,
+  FileStat,
+  Release,
+  Workspaces,
+} from "@polvo/workspaces";
 
 import type { EngineAudit } from "../audit/index.js";
 import { inSpace } from "../core/context.js";
@@ -260,6 +266,13 @@ export interface ProposalView {
   decidedAt: Date | null;
 }
 
+/** What a proposal changes, as pinned: `baseSha..tipSha`, a patch per file (null when hidden or cut). */
+export interface ProposalDiff {
+  stat: { files: FileStat[]; ins: number; del: number };
+  patches: { path: string; patch: string | null; hidden: boolean; truncated: boolean }[];
+  truncated: boolean;
+}
+
 /** One state change, for listeners (orchestration's independent children, S8, notifications). */
 export interface ProposalChange {
   proposal: Proposal;
@@ -305,6 +318,14 @@ export interface ProposalSessionOps {
   ): Promise<string>;
   /** Throws `merged_into_lead` for a stacked child its lead merged. */
   refuseOnMergedChild(space: SpaceRef, session: Session): Promise<void>;
+  /**
+   * `base..tip` of a folder's mirror, patches redacted (the checkout's `.env` values too, when
+   * `checkoutPath` is given) and size-capped: a proposal's "View changes".
+   */
+  rangeDiff(
+    space: SpaceRef,
+    o: { workspaceId: string; base: string; tip: string; checkoutPath: string | null },
+  ): Promise<ProposalDiff>;
   tellPublished(space: SpaceRef, info: PublishedInfo): Promise<void>;
 }
 
@@ -1654,6 +1675,27 @@ export function createProposals(d: ProposalDeps) {
     return (await list(space)).filter(isWaiting);
   }
 
+  /**
+   * What the proposal changes, as the owner approves it: its pinned `baseSha..tipSha`, read from
+   * the folder's mirror, patches redacted and capped (design 2.7, review M2). Null when it does not
+   * exist.
+   */
+  async function diff(
+    space: SpaceRef,
+    id: string,
+  ): Promise<{ proposal: ProposalView; diff: ProposalDiff } | null> {
+    const row = await db(space, (t) => getProposal(t, id));
+    if (!row) return null;
+    const pin = await pinOf(space, row).catch(() => null);
+    const d = await ops.rangeDiff(space, {
+      workspaceId: row.workspaceId,
+      base: row.baseSha,
+      tip: row.tipSha,
+      checkoutPath: pin?.ref?.checkoutPath ?? null,
+    });
+    return { proposal: await viewOf(space, row), diff: d };
+  }
+
   async function get(space: SpaceRef, id: string): Promise<ProposalView | null> {
     const row = await db(space, (t) => getProposal(t, id));
     return row ? viewOf(space, row) : null;
@@ -1685,6 +1727,7 @@ export function createProposals(d: ProposalDeps) {
     forThread,
     waiting,
     get,
+    diff,
     liveOf,
     onChanged,
     /** For tests and shutdown: resolves when no publish is in flight. */

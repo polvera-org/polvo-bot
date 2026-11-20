@@ -10,6 +10,7 @@ import {
   proposalCreateInput,
   proposalDecisionInput,
   proposalDecisionResult,
+  proposalDiffSchema,
   proposalListSchema,
   proposalPatchInput,
   proposalSchema,
@@ -17,6 +18,7 @@ import {
   proposalStackResult,
 } from "@polvo/shared";
 import type { FastifyRequest } from "fastify";
+import type { DiffFile } from "@polvo/shared";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
@@ -25,6 +27,12 @@ import { requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
 import { notFound } from "../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
+const STATUS: Record<string, DiffFile["status"]> = {
+  A: "added",
+  M: "modified",
+  D: "deleted",
+  T: "modified",
+};
 
 export function proposalRoutes(app: ZApp, ctx: RouteContext): void {
   const proposals = () => ctx.deps.engine.proposals;
@@ -76,6 +84,37 @@ export function proposalRoutes(app: ZApp, ctx: RouteContext): void {
       const view = await proposals().get(spaceOf(req), req.params.id);
       if (!view) throw notFound("That pull request proposal");
       return proposalDto(view);
+    },
+  );
+
+  // "View changes" (design 2.7, 5): what the owner approves, as pinned (`baseSha..tipSha`), with
+  // the chat's diff shapes. A member may read it, like the proposal; patches are redacted and capped.
+  app.get(
+    "/api/proposals/:id/diff",
+    { schema: { params: idParam, response: { 200: proposalDiffSchema } } },
+    async (req) => {
+      const r = await proposals().diff(spaceOf(req), req.params.id);
+      if (!r) throw notFound("That pull request proposal");
+      const { proposal: p, diff: d } = r;
+      const patches = new Map(d.patches.map((x) => [x.path, x.patch]));
+      return {
+        proposalId: p.id,
+        branch: p.remoteBranch ?? p.branch,
+        base: p.baseBranch,
+        baseSha: p.baseSha,
+        tipSha: p.tipSha,
+        files: d.stat.files.map((f) => ({
+          path: f.path,
+          status: STATUS[f.status] ?? "modified",
+          additions: f.ins,
+          deletions: f.del,
+          hidden: f.hidden,
+          patch: f.hidden ? "" : (patches.get(f.path) ?? ""),
+        })),
+        additions: d.stat.ins,
+        deletions: d.stat.del,
+        truncated: d.truncated,
+      };
     },
   );
 

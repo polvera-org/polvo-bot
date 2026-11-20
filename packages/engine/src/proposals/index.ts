@@ -28,6 +28,7 @@ export type {
   ProposalChange,
   ProposalDecision,
   ProposalDeps,
+  ProposalDiff,
   ProposalOutcome,
   ProposalRefusal,
   ProposalSeen,

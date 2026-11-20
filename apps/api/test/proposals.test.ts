@@ -21,6 +21,7 @@ import type { FakeStep } from "@polvo/kernel/testing";
 import {
   childListSchema,
   proposalDecisionResult,
+  proposalDiffSchema,
   proposalListSchema,
   proposalSchema,
   proposalStackResult,
@@ -151,6 +152,7 @@ describe.skipIf(!reachable)("proposal routes", () => {
     expect(await stackOf(leadThreadId)).toEqual([]);
     expect(proposalListSchema.parse((await call("GET", "/api/proposals")).json())).toEqual({ items: [] });
     expect((await call("GET", `/api/proposals/${NONE}`)).statusCode).toBe(404);
+    expect((await call("GET", `/api/proposals/${NONE}/diff`)).statusCode).toBe(404);
     expect((await call("GET", `/api/threads/${NONE}/proposals`)).statusCode).toBe(404);
     expect((await call("POST", `/api/threads/${NONE}/proposals`, {})).statusCode).toBe(404);
     expect((await call("PATCH", `/api/proposals/${NONE}`, { title: "x" })).statusCode).toBe(404);
@@ -306,6 +308,21 @@ describe.skipIf(!reachable)("proposal routes", () => {
     const before = heads();
     const pushes = opened.length;
 
+    // "View changes": the pinned range, in the chat's diff shapes.
+    const seen = await call("GET", `/api/proposals/${made.id}/diff`);
+    expect(seen.statusCode, seen.body).toBe(200);
+    const diff = proposalDiffSchema.parse(seen.json());
+    expect(diff).toMatchObject({
+      proposalId: made.id,
+      base: "main",
+      tipSha: made.tipSha,
+      baseSha: made.baseSha,
+      truncated: false,
+    });
+    expect(diff.files.map((f) => f.path)).toContain("tokens.md");
+    expect(diff.files.find((f) => f.path === "tokens.md")).toMatchObject({ status: "added", additions: 1 });
+    expect(diff.files.find((f) => f.path === "tokens.md")!.patch).toContain("+tokens");
+
     // The text changed after the card was drawn (the agent, or another tab).
     const edited = await call("PATCH", `/api/proposals/${made.id}`, { body: "Changed later." });
     expect(edited.statusCode, edited.body).toBe(200);
@@ -392,6 +409,8 @@ describe.skipIf(!reachable)("proposal routes", () => {
       }
       expect((await call("GET", `/api/threads/${leadThreadId}/proposals`)).statusCode).toBe(200);
       expect((await call("GET", "/api/proposals")).statusCode).toBe(200);
+      const any = proposalListSchema.parse((await call("GET", "/api/proposals")).json()).items[0];
+      if (any) expect((await call("GET", `/api/proposals/${any.id}/diff`)).statusCode).toBe(200);
     } finally {
       await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "owner" }));
     }

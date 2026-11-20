@@ -303,6 +303,23 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     expect(await p().get(t.space, proposalId)).toMatchObject({ state: "proposed", body: "Swapped after the card." });
   });
 
+  it("view changes reads the pinned range, file by file, with secrets masked", async () => {
+    await withRemote();
+    const { threadId } = await rootChat();
+    const token = `ghp_${"d1ff".repeat(9)}`;
+    put(await copyOf(threadId), "config.md", `token ${token}\n`);
+    const made = await p().propose(t.space, { sourceThreadId: threadId, title: "Diff", body: "", by: owner() });
+    const r = (await p().diff(t.space, made.id))!;
+    expect(r.proposal).toMatchObject({ id: made.id, tipSha: made.tipSha });
+    expect(r.diff.stat.files.map((f) => f.path)).toEqual(expect.arrayContaining(["root.md", "config.md"]));
+    expect(r.diff.patches.find((x) => x.path === "root.md")!.patch).toContain("+root");
+    expect(JSON.stringify(r.diff)).not.toContain(token);
+    // A commit made since is not in it: the range stays the pinned one until it is re-pinned.
+    await commit(threadId, "later.md", "later\n");
+    expect((await p().diff(t.space, made.id))!.diff.stat.files.map((f) => f.path)).not.toContain("later.md");
+    expect(await p().diff(t.space, crypto.randomUUID())).toBeNull();
+  });
+
   it("approving over unsaved changes sends nothing and says to keep or discard them", async () => {
     const remote = await withRemote();
     const { threadId } = await rootChat();

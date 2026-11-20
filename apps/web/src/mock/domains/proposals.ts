@@ -6,6 +6,7 @@ import {
   proposalPatchInput,
   proposalStackInput,
   type ProposalDecisionResult,
+  type ProposalDiff,
   type ProposalDto,
   type ProposalOutcome,
   type ProposalState,
@@ -466,6 +467,48 @@ function chainTo(ctx: MockContext, top: ProposalRow): ProposalRow[] {
   return chain.filter(isLive);
 }
 
+/**
+ * A made-up diff with the proposal's numbers: one file per changed file (up to six), its lines
+ * split between them. The demo has no repository to read.
+ */
+function diffOf(p: ProposalRow): ProposalDiff {
+  const n = Math.max(1, Math.min(p.files, 6));
+  const slug = p.branch.replace(/^agent\//, "");
+  const files = Array.from({ length: n }, (_, i) => {
+    const path = `${slug}/part-${i + 1}.md`;
+    const added = Math.max(1, Math.round(p.lines / n / 2));
+    const removed = Math.max(0, Math.round(p.lines / n) - added);
+    const lines = [
+      `diff --git a/${path} b/${path}`,
+      `--- a/${path}`,
+      `+++ b/${path}`,
+      `@@ -1,${removed + 1} +1,${added + 1} @@`,
+      ` # Part ${i + 1}`,
+      ...Array.from({ length: removed }, (_, k) => `-An older line ${k + 1}.`),
+      ...Array.from({ length: added }, (_, k) => `+A new line ${k + 1}.`),
+    ];
+    return {
+      path,
+      status: "modified" as const,
+      additions: added,
+      deletions: removed,
+      hidden: false,
+      patch: `${lines.join("\n")}\n`,
+    };
+  });
+  return {
+    proposalId: p.id,
+    branch: p.remoteBranch ?? p.branch,
+    base: p.baseBranch,
+    baseSha: p.baseSha,
+    tipSha: p.tipSha,
+    files,
+    additions: files.reduce((s, f) => s + f.additions, 0),
+    deletions: files.reduce((s, f) => s + f.deletions, 0),
+    truncated: false,
+  };
+}
+
 export const routes = [
   route("GET", "/threads/:id/proposals", (ctx) => {
     const thread = getInSpace<ThreadRow>(ctx, T.threads, ctx.params.id ?? "", "Thread");
@@ -484,6 +527,8 @@ export const routes = [
   })),
 
   route("GET", "/proposals/:id", (ctx) => strip(one(ctx, ctx.params.id ?? ""))),
+
+  route("GET", "/proposals/:id/diff", (ctx) => diffOf(one(ctx, ctx.params.id ?? ""))),
 
   route("PATCH", "/proposals/:id", (ctx) => {
     const v = parse(proposalPatchInput, ctx.body);

@@ -2,6 +2,7 @@ import type {
   ProposalCreateInput,
   ProposalDecisionInput,
   ProposalDecisionResult,
+  ProposalDiff,
   ProposalDto,
   ProposalList,
   ProposalOutcome,
@@ -27,6 +28,8 @@ import { spaceKey } from "./queryClient";
  * - `POST /api/threads/:id/proposals` `{ workspaceId?, title?, body?, draft?, stack }` → 201 the
  *   proposal (owner). `stack: "none"` targets the folder's base branch.
  * - `GET /api/proposals/:id`; `PATCH /api/proposals/:id` `{ title?, body?, draft?, refresh? }`.
+ * - `GET /api/proposals/:id/diff` → what it changes as pinned (`baseSha..tipSha`), in the chat's
+ *   diff shapes: "View changes".
  * - `POST /api/proposals/:id/decision` `{ decision: approve | reject | retry, note?, tipSha?,
  *   textVersion? }` → `{ proposal, outcome }`; `POST /api/proposals/:id/approve-stack`
  *   `{ items: [{ id, tipSha, textVersion }] }` → `{ items }`, one decision per proposal from the
@@ -42,6 +45,7 @@ export type {
   ProposalCreateInput,
   ProposalDecisionInput,
   ProposalDecisionResult,
+  ProposalDiff,
   ProposalOutcome,
   ProposalPatchInput,
   ProposalStackInput,
@@ -65,6 +69,7 @@ export const proposeFromThread = (threadId: string, body: ProposalCreateInput) =
     body,
   });
 export const getProposal = (id: string) => request<Proposal>(proposal(id));
+export const getProposalDiff = (id: string) => request<ProposalDiff>(`${proposal(id)}/diff`);
 export const updateProposal = (id: string, body: ProposalPatchInput) =>
   request<Proposal>(proposal(id), { method: "PATCH", body });
 export const decideProposal = (id: string, body: ProposalDecisionInput) =>
@@ -111,6 +116,29 @@ export function useProposal(id: string | null) {
     queryKey: spaceKey(spaceId, "proposals", "one", id),
     queryFn: () => getProposal(id ?? ""),
     enabled: spaceId !== null && !!id,
+  });
+}
+
+/**
+ * What a proposal changes, as pinned. Keyed by its commit too: a re-pinned proposal is a new diff,
+ * never the old one under the new card.
+ */
+export function useProposalDiff(
+  p: Pick<Proposal, "id" | "tipSha" | "baseSha"> | null,
+  enabled: boolean,
+) {
+  const spaceId = useActiveSpaceId();
+  return useQuery({
+    queryKey: spaceKey(
+      spaceId,
+      "proposals",
+      "diff",
+      p?.id ?? null,
+      p?.baseSha ?? null,
+      p?.tipSha ?? null,
+    ),
+    queryFn: () => getProposalDiff(p?.id ?? ""),
+    enabled: spaceId !== null && !!p && enabled,
   });
 }
 

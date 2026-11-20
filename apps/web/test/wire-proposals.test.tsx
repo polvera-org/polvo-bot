@@ -272,6 +272,70 @@ describe("the stack against the API's answers", () => {
     ).toBeInTheDocument();
   });
 
+  it("View changes shows the pinned range file by file", async () => {
+    const diff = (tipSha: string) => ({
+      proposalId: id(1),
+      branch: "polvo/task-1",
+      base: "main",
+      baseSha: "b".repeat(40),
+      tipSha,
+      files: [
+        {
+          path: "src/parser.ts",
+          status: "modified",
+          additions: 1,
+          deletions: 1,
+          hidden: false,
+          patch: "@@ -1 +1 @@\n-old line\n+new line\n",
+        },
+        { path: ".env", status: "added", additions: 0, deletions: 0, hidden: true, patch: "" },
+      ],
+      additions: 1,
+      deletions: 1,
+      truncated: false,
+    });
+    const calls = stubApi(
+      (c) =>
+        list([proposal(1)])(c) ??
+        (c.path === `/api/proposals/${id(1)}/diff` ? { body: diff("a".repeat(40)) } : undefined),
+    );
+    const { u, stack } = await open();
+    await u.click(within(stack).getByRole("button", { name: "View changes" }));
+    const sheet = await screen.findByRole("dialog", { name: "Changes in Task 1" });
+    expect(await within(sheet).findByText("+new line")).toBeInTheDocument();
+    expect(within(sheet).getAllByTestId("diff-file")).toHaveLength(2);
+    expect(within(sheet).queryByText(/changed since its card was drawn/)).toBeNull();
+    expect(calls.some((c) => c.path === `/api/proposals/${id(1)}/diff`)).toBe(true);
+  });
+
+  it("View changes says when the proposal moved after its card was drawn", async () => {
+    stubApi(
+      (c) =>
+        list([proposal(1)])(c) ??
+        (c.path === `/api/proposals/${id(1)}/diff`
+          ? {
+              body: {
+                proposalId: id(1),
+                branch: "polvo/task-1",
+                base: "main",
+                baseSha: "b".repeat(40),
+                tipSha: "c".repeat(40),
+                files: [],
+                additions: 0,
+                deletions: 0,
+                truncated: false,
+              },
+            }
+          : undefined),
+    );
+    const { u, stack } = await open();
+    await u.click(within(stack).getByRole("button", { name: "View changes" }));
+    const sheet = await screen.findByRole("dialog", { name: "Changes in Task 1" });
+    expect(
+      await within(sheet).findByText("This proposal changed since its card was drawn."),
+    ).toBeInTheDocument();
+  });
+
   it("a refusal shows the server's sentence", async () => {
     stubApi(
       (c) =>

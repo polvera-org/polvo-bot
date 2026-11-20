@@ -1975,10 +1975,15 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       let tipSha: string;
       if (SHA_RE.test(o.tip)) tipSha = o.tip;
       else {
-        if (!AGENT_BRANCH_RE.test(o.tip)) throw new WorkspaceError("refused", "not an agent branch");
-        const r = await hostGit(mirror, ["rev-parse", "--verify", "-q", `refs/heads/${o.tip}^{commit}`], {
-          ok: [0, 1],
-        });
+        if (!AGENT_BRANCH_RE.test(o.tip))
+          throw new WorkspaceError("refused", "not an agent branch");
+        const r = await hostGit(
+          mirror,
+          ["rev-parse", "--verify", "-q", `refs/heads/${o.tip}^{commit}`],
+          {
+            ok: [0, 1],
+          },
+        );
         if (r.code !== 0) throw new WorkspaceError("notfound", "the branch does not exist");
         tipSha = r.stdout.trim();
       }
@@ -2044,6 +2049,66 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           symlinks,
         },
       };
+    },
+
+    /**
+     * What `tip` changes against `base`, both commits of the mirror (full shas): the numbers per
+     * file and one patch per file, capped as `diff` is. A pull request proposal's "View changes"
+     * reads its pinned `base..tip` with it. Sensitive files are listed, never shown; binary files
+     * have no patch. Reads the host-owned mirror only.
+     */
+    async rangeDiff(o: { mirrorPath: string; base: string; tip: string }): Promise<{
+      stat: DiffStat;
+      patches: FilePatch[];
+      truncated: boolean;
+    }> {
+      if (!SHA_RE.test(o.base) || !SHA_RE.test(o.tip))
+        throw new WorkspaceError("refused", "a range diff is between two commits");
+      const mirror = await mirrorOf(o.mirrorPath);
+      const range = ["--no-renames", "--no-ext-diff", "--no-textconv", "-z", o.base, o.tip];
+      const num = (await hostGit(mirror, ["diff", "--numstat", ...range])).stdout;
+      const names = (await hostGit(mirror, ["diff", "--name-status", ...range])).stdout;
+      const files = parseStat(num, names, isHidden);
+      const visible = files.filter((f) => !f.hidden && !f.binary);
+      const wanted = visible.slice(0, maxPatchFiles);
+      const flags = [
+        "diff",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        o.base,
+        o.tip,
+        "--",
+      ];
+      const patchOf = new Map<string, string>();
+      if (wanted.length) {
+        const out = (await hostGit(mirror, [...flags, ...wanted.map((f) => literal(f.path))]))
+          .stdout;
+        const parts = out.split(/^(?=diff --git )/m).filter((x) => x.startsWith("diff --git "));
+        if (parts.length === wanted.length)
+          wanted.forEach((f, i) => patchOf.set(f.path, parts[i]!));
+        else
+          for (const f of wanted)
+            patchOf.set(f.path, (await hostGit(mirror, [...flags, literal(f.path)])).stdout);
+      }
+      let total = 0;
+      let truncated = visible.length > wanted.length;
+      const patches: FilePatch[] = files.map((f) => {
+        const p = patchOf.get(f.path);
+        if (f.hidden || p === undefined)
+          return { path: f.path, patch: null, hidden: f.hidden, truncated: !f.hidden && !f.binary };
+        const bytes = Buffer.byteLength(p);
+        if (bytes > maxPatchBytes || total + bytes > maxDiffBytes) {
+          truncated = true;
+          return { path: f.path, patch: null, hidden: false, truncated: true };
+        }
+        total += bytes;
+        return { path: f.path, patch: p, hidden: false, truncated: false };
+      });
+      return { stat: statOf(files), patches, truncated };
     },
 
     /** The sha of `refs/heads/<branch>` on the remote, or null when it does not exist. */

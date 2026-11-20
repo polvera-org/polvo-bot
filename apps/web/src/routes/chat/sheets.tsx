@@ -20,10 +20,12 @@ import {
   errorMessage,
   unsavedWorkOf,
   useHarnesses,
+  useProposalDiff,
   useSessionDiff,
   useUpdateThreadSettings,
   useWorkspaces,
   type Approval,
+  type Proposal,
   type Session,
   type Thread,
   type UnsavedWorkDetails,
@@ -159,6 +161,77 @@ export function ChangesSheet({
             <DiffFileView key={f.path} file={f} startOpen={i === 0 && !f.hidden} />
           ))}
         </ul>
+      )}
+    </Sheet>
+  );
+}
+
+/**
+ * "View changes" of a pull request proposal: what the owner approves, as pinned (its base commit
+ * to its commit), file by file, with the same rows as the chat's changes. Read-only: the card
+ * holds the buttons.
+ */
+export function ProposalChangesSheet({
+  open,
+  onClose,
+  proposal: p,
+}: {
+  open: boolean;
+  onClose: () => void;
+  proposal: Proposal;
+}) {
+  const diff = useProposalDiff(p, open);
+  const files = diff.data?.files ?? [];
+  // The proposal moved after its card was drawn: this is no longer what the card shows.
+  const moved = !!diff.data && diff.data.tipSha !== p.tipSha;
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      size="lg"
+      title={`Changes in ${p.title}`}
+      description={
+        diff.data
+          ? `${plural(files.length, "file")}, ${diff.data.branch} → ${diff.data.base} at ${diff.data.tipSha.slice(0, 12)}. Lines with + were added, lines with − were removed.`
+          : undefined
+      }
+    >
+      {diff.isPending ? (
+        <SkeletonList label="Loading the changes" rows={4} />
+      ) : diff.isError ? (
+        <Banner
+          tone="danger"
+          title="Couldn't load the changes."
+          action={
+            <Button size="sm" onClick={() => void diff.refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          Nothing was approved or sent.
+        </Banner>
+      ) : (
+        <>
+          {moved ? (
+            <Banner tone="warning" title="This proposal changed since its card was drawn.">
+              These are its changes now. Look at its card again before you approve it.
+            </Banner>
+          ) : null}
+          {diff.data?.truncated ? (
+            <p className="sheet-note">
+              Some files are too large to show here. Their numbers are still counted above.
+            </p>
+          ) : null}
+          {files.length === 0 ? (
+            <p className="sheet-note">No changes in this range.</p>
+          ) : (
+            <ul className="diff-files" role="list">
+              {files.map((f, i) => (
+                <DiffFileView key={f.path} file={f} startOpen={i === 0 && !f.hidden} />
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </Sheet>
   );
