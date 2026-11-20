@@ -13,7 +13,8 @@ import {
   updateAgent,
 } from "@polvo/db";
 import type { AgentPatch as DbAgentPatch, TenantDb } from "@polvo/db";
-import { guard } from "@polvo/kernel";
+import { autonomyUnsupported } from "@polvo/engine";
+import { Audit, guard } from "@polvo/kernel";
 import type { SpaceRef } from "@polvo/kernel";
 import type { AssistResult } from "@polvo/router";
 import {
@@ -31,10 +32,12 @@ import type { AgentDtoOutput as AgentDto, AgentEditorOptions, AgentProgramOption
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 
+import type { FastifyRequest } from "fastify";
+
 import type { RouteContext, ZApp } from "../app.js";
 import type { ApiDeps } from "../deps.js";
 import { agentDto, microusdOrNull } from "../dto/map.js";
-import { inSpace, inSpaceTx, spaceOf } from "../http/context.js";
+import { inSpace, inSpaceTx, requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
 import { ApiError, conflict, invalid, notFound } from "../http/errors.js";
 import { agentSlugOf, rehashAgent } from "../market/service.js";
 import type { Market } from "../market/service.js";
@@ -89,6 +92,40 @@ async function grantsOrInvalid<T>(fn: () => Promise<T>): Promise<T> {
     if (isUniqueViolation(err)) throw conflict("An agent with that name exists already.");
     throw err;
   }
+}
+
+/** Why "Work without asking" cannot be on with this program, or null when it can (design 9.3). */
+export function autonomyRefusal(deps: ApiDeps, space: SpaceRef, harnessId: string | null): string | null {
+  if (!harnessId)
+    return "Pick Claude Code as its harness first. Only Claude Code can work without asking, and letting polvo choose could pick another.";
+  const h = deps.kernel.registry(space.id).harnesses().find((x) => x.value.id === harnessId)?.value;
+  if (!h) return `The harness "${harnessId}" is switched off in this space. Switch it on in Plugins first.`;
+  return h.capabilities.autonomy === true ? null : autonomyUnsupported(h.name);
+}
+
+/**
+ * "Work without asking" in a create or patch body (design 9.3). Changing it is the space owner's
+ * alone. On is refused, with the reason, for a program that cannot: never stored and ignored.
+ * Checked whenever the setting or the harness changes, so a Claude agent that works without
+ * asking cannot be moved to Cursor with it still on.
+ */
+async function checkAutonomy(
+  req: FastifyRequest,
+  deps: ApiDeps,
+  o: { want: boolean; current: boolean; harness: string | null; harnessChanged: boolean },
+): Promise<void> {
+  if (o.want !== o.current)
+    await requireSpaceOwner(req, "Only the space's owner can change whether an agent works without asking.");
+  if (!o.want || (o.want === o.current && !o.harnessChanged)) return;
+  const why = autonomyRefusal(deps, spaceOf(req), o.harness);
+  if (why) throw invalid(why, { reason: "autonomy_unavailable" });
+}
+
+/** Every change of the setting is in the space's audit log, with who and on which harness. */
+async function auditAutonomy(deps: ApiDeps, req: FastifyRequest, agentId: string, on: boolean, harness: string | null) {
+  await deps.kernel.services
+    .maybe(Audit)
+    ?.write(spaceOf(req), { actor: { kind: "owner", userId: userOf(req).id }, action: "agent.autonomy", target: agentId, detail: { on, harness } });
 }
 
 /** Runs of this agent that have not ended (its own chat, an automation, or work handed to it). */
@@ -149,6 +186,8 @@ export async function programOptions(deps: ApiDeps, space: SpaceRef): Promise<Ag
         reason: ok ? null : (st?.error ?? health?.message ?? `${h.name} is not ready.`),
         models,
         manyFolders: h.capabilities.extraDirs === true,
+        autonomy: h.capabilities.autonomy === true,
+        autonomyReason: h.capabilities.autonomy === true ? null : autonomyUnsupported(h.name),
       });
     }
   }
@@ -177,6 +216,8 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
       ? syncTraits(b.instructions, traitsInInstructions(b.instructions), b.traits)
       : b.instructions;
     const folders = foldersOf(b) ?? { defaultWorkspaceId: null, extras: [] };
+    const autonomy = b.autonomy ?? false;
+    await checkAutonomy(req, deps, { want: autonomy, current: false, harness: b.harness, harnessChanged: false });
     const id = await grantsOrInvalid(() =>
       inSpaceTx(req, async (db) => {
         const base = b.slug ?? agentSlugOf(b.name);
@@ -200,6 +241,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
               weekCapMicrousd: microusdOrNull(b.weeklyLimitUsd),
               // The owner's own act (design 12.5): only this route, the patch and setup write it.
               ...(b.canLead !== undefined ? { canLead: b.canLead } : {}),
+              ...(autonomy ? { autonomy: true } : {}),
             });
           } catch (err) {
             if (!isUniqueViolation(err) || b.slug) throw err;
@@ -213,6 +255,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         return created.id;
       }),
     );
+    if (autonomy) await auditAutonomy(deps, req, id, true, b.harness);
     // A chat agent's thread exists from the start, so it shows in the chat list at once.
     if (b.directChat) await deps.engine.threads.open(spaceOf(req), id);
     const dto = await inSpace(req, (db) => loadAgentDto(db, id, market));
@@ -227,10 +270,21 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.patch("/api/agents/:id", { schema: { params: idParam, body: agentPatchSchema, response: { 200: agentSchema } } }, async (req) => {
     const b = req.body;
+    // Set inside the transaction when the setting changes; audited once it committed.
+    const changed: { autonomy: { on: boolean; harness: string | null } | null } = { autonomy: null };
     await grantsOrInvalid(() =>
       inSpaceTx(req, async (db) => {
         const g = await getAgentWithGrants(db, req.params.id);
         if (!g || g.agent.deletedAt) throw notFound("That agent");
+        const autonomy = b.autonomy ?? g.agent.autonomy;
+        const harness = b.harness !== undefined ? b.harness : g.agent.harness;
+        await checkAutonomy(req, deps, {
+          want: autonomy,
+          current: g.agent.autonomy,
+          harness,
+          harnessChanged: harness !== g.agent.harness,
+        });
+        if (autonomy !== g.agent.autonomy) changed.autonomy = { on: autonomy, harness };
         const text = b.instructions ?? g.agent.instructions;
         const instructions = b.traits !== undefined ? syncTraits(text, traitsInInstructions(text), b.traits) : b.instructions;
         const folders = foldersOf(b, { defaultWorkspaceId: g.agent.defaultWorkspaceId, extraWorkspaceIds: g.extraWorkspaceIds });
@@ -247,6 +301,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
           ...(b.perRunLimitUsd !== undefined ? { runCapMicrousd: microusdOrNull(b.perRunLimitUsd) } : {}),
           ...(b.weeklyLimitUsd !== undefined ? { weekCapMicrousd: microusdOrNull(b.weeklyLimitUsd) } : {}),
           ...(b.canLead !== undefined ? { canLead: b.canLead } : {}),
+          ...(changed.autonomy ? { autonomy: changed.autonomy.on } : {}),
         };
         if (Object.keys(patch).length) await updateAgent(db, g.agent.id, patch);
         if (b.skills !== undefined) await setAgentSkills(db, g.agent.id, b.skills);
@@ -255,6 +310,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         await rehashAgent(db, g.agent.id);
       }),
     );
+    if (changed.autonomy) await auditAutonomy(deps, req, req.params.id, changed.autonomy.on, changed.autonomy.harness);
     // Shown in chat now: its thread exists (opening is idempotent).
     if (b.directChat === true) await deps.engine.threads.open(spaceOf(req), req.params.id);
     const dto = await inSpace(req, (db) => loadAgentDto(db, req.params.id, market));
@@ -293,7 +349,12 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         alwaysOn: t.everyAgent === true,
       }))
       .sort((a, b) => a.label.localeCompare(b.label));
-    return { tools, programs: await programOptions(deps, space) };
+    const host = deps.engine.runs.autonomyHost();
+    return {
+      tools,
+      programs: await programOptions(deps, space),
+      autonomy: { available: host === null, reason: host },
+    };
   });
 
   app.post("/api/agent-editor/draft", { schema: { body: agentDraftInput, response: { 200: agentHelpResult } } }, async (req) => {
