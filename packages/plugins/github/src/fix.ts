@@ -1,10 +1,15 @@
-// `github.fix` (contract §2.3, §3; design §6.9). The gate, in the contract's order, then an
-// untrusted Claude run on a pinned EDIT checkout of the reviewed head, on `agent/fix-<pr>-<sha12>`.
-// The agent can only read and edit files there. After it ends, the host commits its edits as one
-// commit with a `Polvo-Run:` trailer, runs the repo's declared checks in the sandbox (no network,
-// no secrets), re-reads the PR, and publishes a stacked PR into the PR's own branch through
-// `publishFix`. In development mode (no sandbox) the checks are not run and the PR opens as a
-// draft that says so. The checkout is removed whatever happens. Every outcome is a ledger row.
+// `github.fix` (contract §2.3, §3; design §6.9; github-autofix design §2.1). The gate, in the
+// contract's order, then an untrusted Claude run on a pinned EDIT checkout of the reviewed head, on
+// `agent/fix-<pr>-<sha12>`. The agent can only read and edit files there. After it ends, the host
+// commits its edits as one commit with a `Polvo-Run:` trailer and runs the repo's declared checks
+// in the sandbox (no network, no secrets) on the reviewed head (the baseline, cached per head) and
+// on the fix commit (`checks.ts`). A check the fix broke sends the work back: a new edit run from
+// the reviewed head with the failing output as data, up to `attempts` runs. Then the host re-reads
+// the PR and publishes a stacked PR into the PR's own branch through `publishFix`, or, for a fix
+// that still breaks a check, nothing (small fixes) or a draft (`all` and `answered` scopes, the
+// "Review and fix issues" preset). In development mode (no sandbox), or with no checks declared,
+// the PR opens as a draft that says no checks ran. The checkout is removed whatever happens. Every
+// outcome is a ledger row.
 import {
   findGhRunOfNode,
   getGhDaily,
@@ -38,9 +43,25 @@ import {
 } from "@polvo/shared";
 
 import { isGithubError, type GhPull } from "./api.js";
+import {
+  baselineFailures,
+  cachedBaseline,
+  checksOutcome,
+  compareChecks,
+  failuresOf,
+  flakyRerunLength,
+  ledgerChecks,
+  runBatch,
+  saveBaseline,
+  stepName,
+  withCheckFailures,
+  type CheckFailure,
+  type CheckResult,
+  type CheckRow,
+} from "./checks.js";
 import { storedScopes, TOKEN_SLOT } from "./connection.js";
 import { cloneUrlOf } from "./env.js";
-import { buildFixPr, buildFixReply, DEV_MODE_CHECKS, fixCommitMessage, fixTitle } from "./markdown.js";
+import { buildFixPr, buildFixReply, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixPrChecks } from "./markdown.js";
 import { fixPrompt } from "./prompt.js";
 import { CURSOR_REFUSED, errorText, isFork, PLUGIN_ID, UNTRUSTED_HARNESSES } from "./review.js";
 import { emitRun, markOf, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
@@ -51,21 +72,24 @@ type Result = NodeResult<GithubFixNodeOutput>;
 type Patch = Parameters<typeof updateGhRun>[2];
 type Ended = "fixed" | "skipped" | "escalated" | "failed";
 
-/** What a fix is assumed to cost when the budget is asked (micro-USD). */
+/** What one edit run of a fix is assumed to cost when the budget is asked (micro-USD). */
 export const FIX_ESTIMATE_MICROUSD = 500_000;
-/** Each check, and the install before them (design §6.9). */
-export const CHECK_TIMEOUT_MS = 10 * 60_000;
-/** Before the checks, when the repo has a pnpm lockfile: from the registry only, no scripts. */
-export const INSTALL_COMMAND =
-  "if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile --ignore-scripts; fi";
 const CURSOR_REFUSED_FIX = CURSOR_REFUSED.replace("reviews", "fixes");
 
-/** The findings a fix of this scope would act on. */
+/** The findings a fix of this scope would act on. `all`: every finding that is not a question. */
 export function findingsInScope(review: GhRun, scope: GithubFixNodeConfig["findings"]): GithubFinding[] {
   const parsed = githubFindingsSchema.safeParse(review.findings);
   if (!parsed.success) return [];
-  return parsed.data.findings.filter((f) => f.severity === (scope === "minor" ? "minor" : "needs_human"));
+  const severities: GithubFinding["severity"][] =
+    scope === "minor" ? ["minor"] : scope === "all" ? ["minor", "major"] : ["needs_human"];
+  return parsed.data.findings.filter((f) => severities.includes(f.severity));
 }
+
+/**
+ * The "Review and fix issues" scopes: a check that was already failing is the fixer's to fix too,
+ * and a fix that still breaks a check after its last try opens as a draft instead of nothing.
+ */
+export const resolves = (cfg: Pick<GithubFixNodeConfig, "findings">) => cfg.findings === "all" || cfg.findings === "answered";
 
 const isTerminal = (r: GhRun) => !["queued", "running"].includes(r.state);
 
@@ -112,7 +136,7 @@ class Fix {
   base(fromFork = this.review.fromFork) {
     const r = this.review;
     const n = this.findings.length;
-    const minorScope = this.ctx.config.findings === "minor";
+    const minorScope = this.ctx.config.findings === "minor" || this.ctx.config.findings === "all";
     return {
       kind: "fix",
       source: "automation",
@@ -270,10 +294,55 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
       `polvo opens fix PRs only into a pull request's own working branch, and ${pull.head.ref} is ${pull.head.ref === target.repoDefault ? "the default" : "a protected"} branch.`,
     );
 
+  // `noChecks: "refuse"`: no fix without checks, except in development mode, where none ever run.
+  const ready = ctx.services.maybe(Sandbox)?.available();
+  const devMode = ready !== undefined && !ready.ok && ready.kind === "development";
+  if (cfg.checks.length === 0 && cfg.noChecks === "refuse" && !devMode)
+    return f.end("escalated", "checks_failed", "This automation fixes only with checks, and the repo declares none. Add them on the GitHub screen.");
+
   const budget = await ctx.services.get(Budget).check(s.space, { agentId: cfg.agentId, estimateMicrousd: FIX_ESTIMATE_MICROUSD });
   if (!budget.ok) return f.end("skipped", "budget", "The budget for this agent or the space is used up.");
   return launch(f);
 }
+
+/** The edit run of try `attempt` (1-based), on a fresh pinned checkout of the reviewed head. */
+async function startAttempt(f: Fix, o: { workspaceId: string; attempt: number; failures: CheckFailure[] }) {
+  const { s, ctx, review } = f;
+  const cfg = ctx.config;
+  const branch = githubFixBranch(review.prNumber, review.headSha);
+  const prompt = fixPrompt({ repo: review.fullName, prNumber: review.prNumber, headSha: review.headSha, branch, findings: f.findings });
+  return ctx.services.get(Runs).start(s.space, {
+    agentId: cfg.agentId,
+    prompt: withCheckFailures(prompt, o.failures),
+    origin: { kind: "automation", automationId: ctx.automation.id, automationRunId: ctx.automationRunId, nodeId: ctx.nodeId },
+    harness: cfg.harness,
+    ...(cfg.model ? { model: cfg.model } : {}),
+    title: o.attempt === 1 ? `Fix ${review.fullName}#${review.prNumber}` : `Fix ${review.fullName}#${review.prNumber}, try ${o.attempt}`,
+    // A new run per try (an untrusted session takes no second run); the first keeps its old key.
+    idempotencyKey: o.attempt === 1 ? `${ctx.idempotencyKey}:github-fix` : `${ctx.idempotencyKey}:github-fix:${o.attempt}`,
+    checkout: { workspaceId: o.workspaceId, fetchRef: `refs/pull/${review.prNumber}/head`, sha: review.headSha, mode: "edit", branch },
+    profile: "untrusted",
+  });
+}
+
+/** Maps a failed `Runs.start` to the ledger's words. */
+function startError(err: unknown): { state: "skipped" | "failed"; reason: GithubRunReason; message: string } {
+  const code = (err as { code?: string }).code;
+  if (code === "conflict" && /stale/i.test(errorText(err)))
+    return { state: "skipped", reason: "stale_head", message: "The pull request moved on before the fix started." };
+  if (code === "unavailable" || code === "harness_unavailable") return { state: "failed", reason: "harness_error", message: errorText(err) };
+  return { state: "failed", reason: "checkout_failed", message: errorText(err) };
+}
+
+/** The repo's managed workspace (one per repo), made on first use. */
+const workspaceOf = (f: Fix) =>
+  f.ctx.services.get(ManagedWorkspaces).ensure(f.s.space, {
+    pluginId: PLUGIN_ID,
+    key: f.review.fullName,
+    name: f.review.fullName,
+    cloneUrl: cloneUrlOf(f.s.deps.env(), f.review.fullName),
+    credentialSlot: TOKEN_SLOT,
+  });
 
 class QuotaRefused extends Error {
   constructor(readonly reason: "daily_cap" | "pr_cap") {
@@ -331,39 +400,26 @@ async function launch(f: Fix): Promise<Result> {
 
   let workspaceId: string;
   try {
-    ({ workspaceId } = await ctx.services.get(ManagedWorkspaces).ensure(s.space, {
-      pluginId: PLUGIN_ID,
-      key: review.fullName,
-      name: review.fullName,
-      cloneUrl: cloneUrlOf(s.deps.env(), review.fullName),
-      credentialSlot: TOKEN_SLOT,
-    }));
+    ({ workspaceId } = await workspaceOf(f));
   } catch (err) {
     return settle("failed", "checkout_failed", `The repository could not be prepared: ${errorText(err)}`);
   }
+  // "Review and fix issues" with a red baseline already known for this head: the first try gets it.
+  let failures: CheckFailure[] = [];
+  if (resolves(cfg) && cfg.checks.length) {
+    const baseline = await cachedBaseline(s, { fullName: review.fullName, headSha: review.headSha, commands: cfg.checks });
+    if (baseline) failures = baselineFailures(baseline);
+  }
   try {
-    const started = await ctx.services.get(Runs).start(s.space, {
-      agentId: cfg.agentId,
-      prompt: fixPrompt({ repo: review.fullName, prNumber: review.prNumber, headSha: review.headSha, branch, findings: f.findings }),
-      origin: { kind: "automation", automationId: ctx.automation.id, automationRunId: ctx.automationRunId, nodeId: ctx.nodeId },
-      harness: cfg.harness,
-      ...(cfg.model ? { model: cfg.model } : {}),
-      title: `Fix ${review.fullName}#${review.prNumber}`,
-      idempotencyKey: `${ctx.idempotencyKey}:github-fix`,
-      checkout: { workspaceId, fetchRef: `refs/pull/${review.prNumber}/head`, sha: review.headSha, mode: "edit", branch },
-      profile: "untrusted",
-    });
+    const started = await startAttempt(f, { workspaceId, attempt: 1, failures });
     const running = await s.deps.store.run(s.space, async (db) =>
-      (await updateGhRun(db, row.id, { state: "running", runId: started.runId, sessionId: started.sessionId, startedAt: s.deps.now() })) ?? row,
+      (await updateGhRun(db, row.id, { state: "running", runId: started.runId, sessionId: started.sessionId, startedAt: s.deps.now(), attempts: 1 })) ?? row,
     );
     emitRun(s, running);
     return answer(running);
   } catch (err) {
-    const code = (err as { code?: string }).code;
-    if (code === "conflict" && /stale/i.test(errorText(err)))
-      return settle("skipped", "stale_head", "The pull request moved on before the fix started.");
-    if (code === "unavailable" || code === "harness_unavailable") return settle("failed", "harness_error", errorText(err));
-    return settle("failed", "checkout_failed", errorText(err));
+    const e = startError(err);
+    return settle(e.state, e.reason, e.message);
   }
 }
 
@@ -386,8 +442,12 @@ async function finish(
   outcome: { state: string; endReason: string | null; costMicrousd: number },
 ): Promise<Result> {
   const { s, ctx, review } = f;
+  const cfg = ctx.config;
   const managed = ctx.services.get(ManagedWorkspaces);
   const sessionId = row.sessionId!;
+  const attempt = Math.max(1, row.attempts);
+  // Every try's run is paid for: the row carries the earlier ones.
+  const costUsd = (row.costUsd ?? 0) + outcome.costMicrousd / 1e6;
   const discard = () =>
     managed.discardFix(s.space, { pluginId: PLUGIN_ID, sessionId }).catch((err: unknown) => {
       ctx.log.warn({ err: errorText(err) }, "github: could not remove a fix checkout");
@@ -395,7 +455,7 @@ async function finish(
   const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
     await discard();
     const done = await s.deps.store.run(s.space, async (db) =>
-      (await updateGhRun(db, row.id, { state, reason, message, costUsd: outcome.costMicrousd / 1e6, finishedAt: s.deps.now(), ...patch })) ??
+      (await updateGhRun(db, row.id, { state, reason, message, costUsd, finishedAt: s.deps.now(), ...patch })) ??
       (await getGhRun(db, row.id)),
     );
     if (!done) throw new Error("The fix's ledger row is gone.");
@@ -426,11 +486,25 @@ async function finish(
   }
   if (!committed.sha) return settle("escalated", "fix_refused", "The Fixer changed nothing, so there is nothing to publish.");
 
-  // 2. Checks, in the sandbox; none in development mode (design §6.9).
-  const checks = await runChecks(f, sessionId);
-  if (checks.kind === "failed") return settle("escalated", "checks_failed", checks.message);
+  // 2. Checks, in the sandbox: the baseline, then the fix commit; none in development mode.
+  const checks = await runChecks(f, sessionId, committed.sha);
+  if (checks.kind === "failed") return settle("escalated", "checks_failed", checks.message, { attempts: attempt });
+  const resolve = resolves(cfg);
+  const verdict = checks.kind === "ran" ? checksOutcome(checks.rows, resolve) : null;
+  const ledger = checks.kind === "ran" ? { checks: ledgerChecks(checks.rows) } : {};
 
-  // 3. Re-pin: the PR must still point at the reviewed head.
+  // 3. A check the fix broke (or, for "Review and fix issues", one still failing): another try.
+  if (verdict?.toFix.length && attempt < cfg.attempts) {
+    const next = await nextAttempt(f, { row, attempt: attempt + 1, failures: failuresOf(verdict.toFix), costUsd, ledger, discard });
+    if (next) return next;
+  }
+  const brokenAfterTries = (verdict?.broken.length ?? 0) > 0;
+  const tries = `${attempt} ${attempt === 1 ? "try" : "tries"}`;
+  const brokenText = brokenAfterTries ? `${names(verdict!.broken)} passed before this fix and failed with it, after ${tries}` : "";
+  if (brokenAfterTries && !resolve)
+    return settle("escalated", "attempts_used", `${brokenText}; nothing was pushed.`, { attempts: attempt, ...ledger });
+
+  // 4. Re-pin: the PR must still point at the reviewed head.
   let pull: GhPull;
   try {
     pull = await withApi(s, (api) => api.pull(review.fullName, review.prNumber));
@@ -445,13 +519,17 @@ async function finish(
   if (pull.state !== "open" || pull.head.sha.toLowerCase() !== review.headSha)
     return settle("skipped", "stale_head", "The pull request moved on while the fix ran; the fix was thrown away.");
 
-  // 4. Publish the stacked PR into the PR's own branch (G8).
-  const draft = checks.kind === "dev_mode";
+  // 5. Publish the stacked PR into the PR's own branch (G8). A draft when no check ran, or when
+  // "Review and fix issues" could not make a broken check pass: it never lands red.
+  // (Landing on Polvo's own PRs, `landFixes`, is S5's: it plugs in here, for green checks only.)
+  const draft = checks.kind !== "ran" || brokenAfterTries;
+  const prChecks: FixPrChecks =
+    checks.kind === "ran" ? { kind: "ran", rows: checks.rows, tries: attempt, brokenAfterTries } : { kind: checks.kind };
   const body = buildFixPr({
     prNumber: review.prNumber,
     reviewUrl: review.reviewUrl,
     findings: f.findings,
-    checks: checks.kind === "passed" ? { kind: "passed", commands: ctx.config.checks } : checks,
+    checks: prChecks,
     ledgerId: row.id,
     redact: redactorOf(ctx.services),
   });
@@ -477,17 +555,72 @@ async function finish(
   await withApi(s, (api) =>
     api.comment(review.fullName, review.prNumber, buildFixReply({ fixPrNumber: published.prNumber, draft, ledgerId: row.id })),
   ).catch((err: unknown) => ctx.log.warn({ err: errorText(err) }, "github: could not link the fix PR on the review"));
-  const message = published.prUrl
-    ? `Opened ${draft ? "a draft " : ""}fix PR${published.prNumber ? ` #${published.prNumber}` : ""}.${draft ? ` ${DEV_MODE_CHECKS}` : ""}`
+  const opened = published.prUrl
+    ? `Opened ${draft ? "a draft " : ""}fix PR${published.prNumber ? ` #${published.prNumber}` : ""}.`
     : `Pushed ${row.fixBranch ?? "the fix branch"}; the pull request could not be opened.`;
-  return settle("fixed", null, message, { fixPrUrl: published.prUrl });
+  const patch: Patch = { fixPrUrl: published.prUrl, attempts: attempt, delivered: draft ? "draft" : "stacked", ...ledger };
+  if (checks.kind === "dev_mode") return settle("fixed", null, `${opened} ${DEV_MODE_CHECKS}`, patch);
+  if (checks.kind === "none") return settle("fixed", null, `${opened} ${NO_CHECKS}`, patch);
+  if (brokenAfterTries) return settle("escalated", "attempts_used", `${opened} ${capitalize(brokenText)}.`, patch);
+  const already = verdict!.alreadyFailing;
+  if (already.length && resolve)
+    return settle("escalated", "checks_baseline_red", `${opened} Already failing before this fix, and still after ${tries}: ${names(already)}.`, patch);
+  if (already.length) return settle("fixed", null, `${opened} Already failing before this fix: ${names(already)}.`, patch);
+  return settle("fixed", null, `${opened} Its checks passed.`, patch);
 }
 
-type Checks = { kind: "passed" } | { kind: "none" } | { kind: "dev_mode" } | { kind: "failed"; message: string };
+const names = (rows: CheckRow[]) => rows.map((r) => (r.install ? stepName(r) : `\`${r.command.slice(0, 120)}\``)).join(", ");
+const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
-/** The repo's declared checks (`config.checks`), each with no network and no secrets. */
-async function runChecks(f: Fix, sessionId: string): Promise<Checks> {
-  const { s, ctx } = f;
+/**
+ * The next try: the last one's checkout goes, a new edit run starts from the reviewed head with
+ * the failing checks as data, and the node waits on it. Null when it cannot (paused, no budget):
+ * the caller ends with what the last try gave.
+ */
+async function nextAttempt(
+  f: Fix,
+  o: { row: GhRun; attempt: number; failures: CheckFailure[]; costUsd: number; ledger: Patch; discard: () => Promise<void> },
+): Promise<Result | null> {
+  const { s, ctx, review } = f;
+  if (await pauseOf(s, review.fullName)) return null;
+  const budget = await ctx.services.get(Budget).check(s.space, { agentId: ctx.config.agentId, estimateMicrousd: FIX_ESTIMATE_MICROUSD });
+  if (!budget.ok) return null;
+  await o.discard();
+  const save = async (patch: Patch) => {
+    const saved = await s.deps.store.run(s.space, async (db) =>
+      (await updateGhRun(db, o.row.id, { costUsd: o.costUsd, ...o.ledger, ...patch })) ?? (await getGhRun(db, o.row.id)),
+    );
+    if (!saved) throw new Error("The fix's ledger row is gone.");
+    emitRun(s, saved);
+    return answer(saved);
+  };
+  try {
+    const { workspaceId } = await workspaceOf(f);
+    const started = await startAttempt(f, { workspaceId, attempt: o.attempt, failures: o.failures });
+    return await save({
+      runId: started.runId,
+      sessionId: started.sessionId,
+      attempts: o.attempt,
+      message: `Try ${o.attempt} of ${ctx.config.attempts}: ${o.failures.map((x) => `\`${x.command.slice(0, 120)}\``).join(", ")} failed with the last try.`,
+    });
+  } catch (err) {
+    const e = startError(err);
+    return save({ state: e.state, reason: e.reason, message: e.message, finishedAt: s.deps.now() });
+  }
+}
+
+type Checks =
+  | { kind: "ran"; rows: CheckRow[] }
+  | { kind: "none" }
+  | { kind: "dev_mode" }
+  | { kind: "failed"; message: string };
+
+/**
+ * The repo's declared checks (`config.checks`) on the reviewed head (cached per head) and on the
+ * fix commit, with one fresh re-run of what passed before and failed with the fix.
+ */
+async function runChecks(f: Fix, sessionId: string, fixSha: string): Promise<Checks> {
+  const { s, ctx, review } = f;
   const commands = ctx.config.checks;
   const sandbox = ctx.services.maybe(Sandbox);
   const ready = sandbox ? sandbox.available() : null;
@@ -500,25 +633,32 @@ async function runChecks(f: Fix, sessionId: string): Promise<Checks> {
       kind: "failed",
       message: `The checks could not run: ${ready && !ready.ok ? ready.reason : "this install has no sandbox."} Nothing was pushed.`,
     };
-  const steps = [
-    { command: INSTALL_COMMAND, network: "registry" as const, timeoutMs: CHECK_TIMEOUT_MS },
-    ...commands.map((command) => ({ command, network: "off" as const, timeoutMs: CHECK_TIMEOUT_MS })),
-  ];
+  const redact = redactorOf(ctx.services);
+  const batch = (rev: string, cmds: readonly string[]) =>
+    runBatch(sandbox, s, { pluginId: PLUGIN_ID, sessionId, rev, commands: cmds, signal: ctx.signal, redact });
+  const stopped = { kind: "failed", message: "The checks were stopped before they finished; nothing was pushed." } as const;
   try {
-    // One batch: the install's node_modules carry to the checks, in the sandbox's own copy.
-    const out = await sandbox.exec(s.space, { pluginId: PLUGIN_ID, sessionId, steps, signal: ctx.signal });
-    for (const [i, r] of out.steps.entries())
-      if (r.timedOut || r.exitCode !== 0) {
-        const what = i === 0 ? "Installing dependencies" : `The check \`${r.command.slice(0, 120)}\``;
-        return {
-          kind: "failed",
-          message: `${what} ${r.timedOut ? "took longer than 10 minutes" : `failed (exit ${r.exitCode ?? "none"})`}; nothing was pushed.`,
-        };
-      }
-    if (out.steps.length < steps.length)
-      return { kind: "failed", message: "The checks did not finish; nothing was pushed." };
+    // The baseline: once per head and command list.
+    let baseline = await cachedBaseline(s, { fullName: review.fullName, headSha: review.headSha, commands });
+    if (!baseline) {
+      const ran = await batch(review.headSha, commands);
+      if (ctx.signal.aborted) return stopped;
+      baseline = ran.results;
+      // A batch the 30-minute bound cut short is not a fair record of the head: not cached.
+      if (!ran.aborted) await saveBaseline(s, { fullName: review.fullName, headSha: review.headSha, commands, results: baseline });
+    }
+    const fix = await batch(fixSha, commands);
+    if (ctx.signal.aborted) return stopped;
+    // Flaky: what passed before and failed with the fix runs once more, in a fresh batch, with
+    // every step before it (an earlier check may build what it reads).
+    const rerun = flakyRerunLength(baseline, fix.results);
+    let second: CheckResult[] | null = null;
+    if (rerun > 0) {
+      second = (await batch(fixSha, commands.slice(0, rerun - 1))).results;
+      if (ctx.signal.aborted) return stopped;
+    }
+    return { kind: "ran", rows: compareChecks(baseline, fix.results, second) };
   } catch (err) {
-    return { kind: "failed", message: `The checks could not run: ${errorText(err)}` };
+    return { kind: "failed", message: `The checks could not run: ${errorText(err)} Nothing was pushed.` };
   }
-  return { kind: "passed" };
 }

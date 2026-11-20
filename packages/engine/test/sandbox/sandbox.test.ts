@@ -28,6 +28,7 @@ import type { RunAs } from "@polvo/workspaces";
 import {
   createSandbox,
   killUidProcesses,
+  SLOT_LIMITS,
   slotPaths,
   uidHasProcesses,
   type SandboxSession,
@@ -297,6 +298,34 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     expect(out.steps[0]!.exitCode).toBe(0);
   });
 
+  it("goes on past a failing step that says so, times each step, and copies the commit asked for", async () => {
+    const first = git(checkout, "rev-parse", "HEAD").trim();
+    writeFileSync(path.join(checkout, "package.json"), '{"name":"second"}\n');
+    git(checkout, "commit", "-q", "-am", "second");
+    const sb = sandbox();
+    const out = await sb.exec(SPACE, {
+      pluginId: "github",
+      sessionId: "s",
+      rev: first,
+      steps: [
+        { ...step("exit 4"), continueOnFailure: true },
+        step('grep -q \'"x"\' package.json'),
+        step("exit 5"),
+        step("echo never"),
+      ],
+    });
+    expect(out.steps.map((x) => x.exitCode)).toEqual([4, 0, 5]);
+    expect(out.steps.every((x) => Number.isInteger(x.durationMs) && x.durationMs >= 0)).toBe(true);
+    // Without `rev`: HEAD, the second commit.
+    const head = await sb.exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step('grep -q \'"second"\' package.json')] });
+    expect(head.steps[0]!.exitCode).toBe(0);
+    // Only a full commit id: never a ref name, never an option.
+    for (const rev of ["HEAD", "--output=/tmp/x", first.slice(0, 12), `${first}\n`])
+      await expect(sb.exec(SPACE, { pluginId: "github", sessionId: "s", rev, steps: [step("true")] })).rejects.toMatchObject({
+        code: "invalid",
+      });
+  });
+
   it("kills a step that runs past its timeout", async () => {
     const out = await sandbox().exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step("sleep 30", "off", 1000)] });
     expect(out.steps[0]).toMatchObject({ timedOut: true });
@@ -348,6 +377,12 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     // Review M2: no node compile cache, and TMPDIR is the slot's own.
     expect(env.NODE_DISABLE_COMPILE_CACHE).toBe("1");
     expect(env.TMPDIR).toBe(slotPaths(dataDir, SLOT).tmp);
+    // A monorepo's checks fit (github-autofix spike): pnpm's pool does not follow the host's CPUs,
+    // turbo does not phone home, and the per-process caps leave room for typed lint and test workers.
+    expect(env.PNPM_MAX_WORKERS).toBe("4");
+    expect(env.TURBO_TELEMETRY_DISABLED).toBe("1");
+    expect(env.NODE_OPTIONS).toBe("--max-old-space-size=3072");
+    expect(SLOT_LIMITS).toEqual(["--nproc=1024", "--data=8589934592", "--fsize=1073741824", "--nofile=4096"]);
     expect(Object.keys(env).some((k) => k.startsWith("COREPACK_"))).toBe(false);
     expect(Object.keys(env).some((k) => /TOKEN|KEY|SECRET|DATABASE/.test(k))).toBe(false);
   });

@@ -331,6 +331,11 @@ export interface SandboxStep {
   /** "registry": only the package registry hosts (POLVO_SANDBOX_REGISTRY, default registry.npmjs.org). */
   network: "off" | "registry";
   timeoutMs: number;
+  /**
+   * The batch goes on to the next step even when this one fails or times out (each check gets a
+   * result of its own). Default false: a failure ends the batch, as an install's must.
+   */
+  continueOnFailure?: boolean;
 }
 
 export interface SandboxStepResult {
@@ -339,6 +344,8 @@ export interface SandboxStepResult {
   timedOut: boolean;
   /** Redacted, the last 64 KiB. */
   output: string;
+  /** Wall time of the step. */
+  durationMs: number;
 }
 
 /**
@@ -356,8 +363,10 @@ export interface SandboxService {
    * session's checkout, as one untrusted slot uid with a HOME and work folder of its own, no
    * secrets. The original checkout is never written or chowned. The copy, HOME and installed
    * dependencies carry from one step to the next and are wiped when the batch ends; nothing of
-   * the slot uid outlives the batch. Stops after the first step that fails or times out; `steps`
-   * holds the results of the steps that ran. The session's workspace must be managed by `pluginId`.
+   * the slot uid outlives the batch. Stops after the first step that fails or times out, unless
+   * that step says `continueOnFailure`; `steps` holds the results of the steps that ran. The
+   * session's workspace must be managed by `pluginId`. `rev`: copy this commit of the checkout
+   * instead of HEAD (a full hex sha, so a fix's checks run on exactly the commit they judge).
    */
   exec(
     space: SpaceRef,
@@ -365,6 +374,7 @@ export interface SandboxService {
       pluginId: string;
       sessionId: string;
       steps: SandboxStep[];
+      rev?: string;
       signal?: AbortSignal;
     },
   ): Promise<{ steps: SandboxStepResult[] }>;

@@ -1,16 +1,19 @@
-// `github.fix` (contract §2.3, §3; design §6.9, §8.1) over a real review row, the fake GitHub
-// (its open-PR endpoint) and the kernel's fakes for runs, workspaces, sandbox and approvals. The
-// fake workspaces' `publishFix` is wired to the fake GitHub here, the way the engine's is to
-// GitHub: it refuses a moved head, "pushes" the branch and opens the stacked PR.
+// `github.fix` (contract §2.3, §3; design §6.9, §8.1; github-autofix design §2.1) over a real
+// review row, the fake GitHub (its open-PR endpoint) and the kernel's fakes for runs, workspaces,
+// sandbox and approvals. The fake workspaces' `publishFix` is wired to the fake GitHub here, the
+// way the engine's is to GitHub: it refuses a moved head, "pushes" the branch and opens the
+// stacked PR. The fake sandbox tells the baseline (the reviewed head, `rev` = sha a) from the fix
+// commit by the batch's `rev`.
 import { randomUUID } from "node:crypto";
 
-import { getGhDaily, getGhRun, saveGhIdentity, type GhRun } from "@polvo/db/github";
+import { getGhChecks, getGhDaily, getGhRun, saveGhIdentity, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import { githubFixBranch, githubPullRequestTriggerConfig, type GithubFixNodeOutput } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { DEV_MODE_CHECKS, NO_CHECKS } from "../src/markdown.js";
+import { commandsHash, INSTALL_COMMAND } from "../src/checks.js";
+import { DEV_MODE_CHECKS, NO_CHECKS, SANDBOX_LIMITS } from "../src/markdown.js";
 import { buildNodes } from "../src/nodes.js";
 import { finishReview, startReview } from "../src/review.js";
 import { dayOf, runDto } from "../src/store.js";
@@ -178,13 +181,18 @@ describe.skipIf(!available)("github.fix", () => {
         author: { name: BOT.login, email: `${BOT.id}+${BOT.login}@users.noreply.github.com` },
       }),
     ]);
-    // Install first (registry only), then each check with no network.
-    expect(w.sandbox.calls.map((x) => [x.command, x.network, x.timeoutMs])).toEqual([
-      [expect.stringContaining("pnpm install --frozen-lockfile --ignore-scripts"), "registry", 600_000],
-      ["pnpm test", "off", 600_000],
-      ["pnpm lint", "off", 600_000],
+    // Two batches, the reviewed head then the fix commit: install first (registry only), then each
+    // check with no network, each going on when one fails.
+    const batch = (rev: unknown) => [
+      [expect.stringContaining("pnpm install --frozen-lockfile --ignore-scripts"), "registry", 600_000, undefined, rev],
+      ["pnpm test", "off", 600_000, true, rev],
+      ["pnpm lint", "off", 600_000, true, rev],
+    ];
+    expect(w.sandbox.calls.map((x) => [x.command, x.network, x.timeoutMs, x.continueOnFailure, x.rev])).toEqual([
+      ...batch(sha("a")),
+      ...batch(expect.not.stringMatching(sha("a"))),
     ]);
-    // One batch, for the fix's own session, as the plugin that manages it (R-11).
+    // Both batches for the fix's own session, as the plugin that manages it (R-11).
     expect(w.sandbox.calls.every((x) => x.pluginId === "github" && x.sessionId === row.sessionId)).toBe(true);
     // The stacked PR into the PR's own branch, escaped, linking the review.
     const opened = w.gh.openedPulls(REPO);
@@ -197,7 +205,9 @@ describe.skipIf(!available)("github.fix", () => {
     expect(body.body).not.toContain("```suggestion");
     expect(body.body).toContain("`https://evil.example/x`");
     expect(body.body).toContain(`[review](${review.reviewUrl})`);
-    expect(body.body).toContain("`pnpm test`");
+    expect(body.body).toContain("| `pnpm test` | passed (0s) | passed (0s) |");
+    expect(body.body).toContain("| `pnpm lint` | passed (0s) | passed (0s) |");
+    expect(body.body).toContain(SANDBOX_LIMITS);
     expect(body.body).toContain(`<!-- polvo:fix run=${row.id} -->`);
     // The publish was pinned to the reviewed head.
     expect(w.workspaces.published[0]).toMatchObject({ base: "feature-1", expectHeadSha: sha("a") });
@@ -212,6 +222,7 @@ describe.skipIf(!available)("github.fix", () => {
       links: { fixPr: `${w.gh.url}/${REPO}/pull/2`, review: review.reviewUrl },
     });
     expect(row.costUsd).toBeCloseTo(0.12, 5);
+    expect(row).toMatchObject({ attempts: 1, delivered: "stacked" });
     // A reply on the reviewed PR links the fix PR; the checkout is gone; counters and audit.
     const comments = w.gh.state.repos[REPO]!.comments[1]!;
     expect(comments.at(-1)!.body).toContain("polvo opened #2 with fixes");
@@ -253,11 +264,24 @@ describe.skipIf(!available)("github.fix", () => {
     expect(w.workspaces.discarded).toHaveLength(1);
   });
 
-  it("says so in the PR when the repo declares no checks", async () => {
-    const review = await setup();
-    await fix(ctx({ reviewId: review.id }));
-    expect((w.gh.openedPulls(REPO)[0]!.body as { body: string }).body).toContain(NO_CHECKS);
+  it("opens a draft that says no checks ran when the repo declares none, or refuses when told to", async () => {
+    let review = await setup();
+    const out = await fix(ctx({ reviewId: review.id }));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    const opened = w.gh.openedPulls(REPO)[0]!.body as { draft?: boolean; body: string };
+    expect(opened.draft).toBe(true);
+    expect(opened.body).toContain(NO_CHECKS);
     expect(w.sandbox.calls).toHaveLength(0);
+    expect(await ledger(fixId(out))).toMatchObject({ delivered: "draft" });
+    await w.close();
+
+    review = await setup();
+    const refused = await fix(ctx({ reviewId: review.id, noChecks: "refuse" }));
+    expect(refused).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "checks_failed" } });
+    expect(w.fakes.runs.started.filter((r) => r.input.checkout?.mode === "edit")).toHaveLength(0);
+    // Development mode never runs checks, so it keeps opening a draft.
+    w.sandbox.setAvailable("isolation is none");
+    expect(await fix(ctx({ reviewId: review.id, noChecks: "refuse" }))).toMatchObject({ port: "fixed" });
   });
 
   it("throws the fix away when the head moved, before or during the run", async () => {
@@ -322,13 +346,13 @@ describe.skipIf(!available)("github.fix", () => {
     expect(w.fakes.runs.started.filter((r) => r.input.checkout?.mode === "edit")).toHaveLength(0);
   });
 
-  it("escalates when a check fails, a publish is refused or nothing changed, and pushes nothing", async () => {
+  it("escalates when the checks cannot run, a publish is refused or nothing changed, and pushes nothing", async () => {
     const review = await setup();
     const again = () => ctx({ reviewId: review.id, fixPrsPerPr: 10 });
-    w.sandbox.onExec((_s, q) => ({ exitCode: q.command === "pnpm test" ? 1 : 0, timedOut: false, output: "1 failed" }));
+    w.sandbox.exec = () => Promise.reject(new Error("The sandbox could not be prepared: no slot."));
     const failed = await fix(ctx({ reviewId: review.id, checks: ["pnpm test"] }));
     expect(failed).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "checks_failed" } });
-    expect((failed as { summary: string }).summary).toContain("`pnpm test` failed (exit 1)");
+    expect((failed as { summary: string }).summary).toContain("The checks could not run: The sandbox could not be prepared");
     expect(w.workspaces.published).toHaveLength(0);
     expect(w.workspaces.discarded).toHaveLength(1);
 
@@ -398,5 +422,248 @@ describe.skipIf(!available)("github.fix", () => {
     expect(prompt).toContain("Rewrite the auth layer");
     expect(prompt).not.toContain("Ask @maintainer");
     expect(runDto((await ledger(fixId(out)))!).findings).toEqual({ minor: 0, needsHuman: 1 });
+  });
+  // ── checks before the fix goes out (github-autofix design §2.1) ─────────────────────────────
+
+  /** Text only check output carries: it must never reach GitHub. */
+  const OUTPUT = "polvo-check-output-5f1e";
+  const SECRET = "hunter2-s3cret";
+
+  /**
+   * Answers the sandbox from `pass(command, before, nth)`: `before` is the baseline batch (the
+   * reviewed head), `nth` counts the fix-side runs of that command. A failure prints OUTPUT and
+   * SECRET, which the space's redactor knows.
+   */
+  function checksSay(pass: (command: string, before: boolean, nth: number) => boolean) {
+    w.fakes.redact.addSecret(SECRET);
+    const seen = new Map<string, number>();
+    w.sandbox.onExec((_s, q) => {
+      const before = q.rev === sha("a");
+      const nth = before ? 0 : (seen.get(q.command) ?? 0) + 1;
+      if (!before) seen.set(q.command, nth);
+      const ok = q.command === INSTALL_COMMAND || pass(q.command, before, nth);
+      return { exitCode: ok ? 0 : 1, timedOut: false, output: ok ? "ok" : `${OUTPUT} ${q.command} token ${SECRET}`, durationMs: 1500 };
+    });
+  }
+
+  /** Runs the node, ending every run it waits on (one per try), until it answers. */
+  async function fixAll(c: NodeRunContext<unknown>): Promise<Out> {
+    const node = nodes.get("github.fix")!;
+    let out = (await node.run!(c)) as Out;
+    for (let i = 0; out.status === "waiting" && i < 10; i++) {
+      w.fakes.runs.finish(out.wait.ref, { summary: "Done.", costMicrousd: 100_000 });
+      out = (await node.resume!(c, out.wait)) as Out;
+    }
+    return out;
+  }
+
+  const PRESETS = {
+    small: { findings: "minor" },
+    resolve: { findings: "all", attempts: 4 },
+  } as const;
+  const editRuns = () => w.fakes.runs.started.filter((r) => r.input.checkout?.mode === "edit");
+  const prBody = () => w.gh.openedPulls(REPO)[0]?.body as { draft?: boolean; body: string } | undefined;
+  /** A batch on the baseline is install + every command; count its installs. */
+  const baselineBatches = () => w.sandbox.calls.filter((x) => x.rev === sha("a") && x.command === INSTALL_COMMAND).length;
+
+  it("green before, green with the fix: opens ready, for both presets", async () => {
+    for (const [i, preset] of Object.values(PRESETS).entries()) {
+      if (i) await w.close();
+      const review = await setup();
+      checksSay(() => true);
+      const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test"], ...preset }));
+      expect(out).toMatchObject({ port: "fixed", output: { state: "fixed", reason: null } });
+      expect(editRuns()).toHaveLength(1);
+      expect(prBody()!.body).toContain("| `pnpm test` | passed (2s) | passed (2s) |");
+      expect(prBody()!.draft).toBeUndefined();
+      expect((out as { summary: string }).summary).toContain("Its checks passed.");
+    }
+  });
+
+  it("red before, green with the fix: opens ready and says the fix repaired it, for both presets", async () => {
+    for (const [i, preset] of Object.values(PRESETS).entries()) {
+      if (i) await w.close();
+      const review = await setup();
+      checksSay((_c, before) => !before);
+      const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test"], ...preset }));
+      expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+      expect(editRuns()).toHaveLength(1);
+      expect(prBody()!.draft).toBeUndefined();
+      expect(prBody()!.body).toContain("| `pnpm test` | failed (exit 1, 2s) | passed (2s) |");
+      expect(prBody()!.body).toContain("Failing before this fix and passing with it: `pnpm test`.");
+    }
+  });
+
+  it("red before and with the fix: the small fix opens ready saying it was already failing", async () => {
+    const review = await setup();
+    checksSay((c) => c !== "pnpm lint");
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test", "pnpm lint"], ...PRESETS.small }));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    expect(editRuns()).toHaveLength(1); // not the small fixer's to repair
+    expect(prBody()!.draft).toBeUndefined();
+    expect(prBody()!.body).toContain("| `pnpm lint` | failed (exit 1, 2s) | failed (exit 1, 2s) |");
+    expect(prBody()!.body).toContain("Already failing before this fix: `pnpm lint`.");
+    expect((out as { summary: string }).summary).toContain("Already failing before this fix: `pnpm lint`.");
+  });
+
+  it("red before and with the fix: 'Review and fix issues' gives the failure to the fixer, then says so", async () => {
+    const review = await setup();
+    checksSay((c) => c !== "pnpm lint");
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test", "pnpm lint"], ...PRESETS.resolve }));
+    expect(editRuns()).toHaveLength(4);
+    // From the second try on, the prompt carries the failing check's output as marked data.
+    const second = editRuns()[1]!.input.prompt;
+    expect(second).toMatch(/<<<CHECK-OUTPUT [0-9a-f]+>>>/);
+    expect(second).toContain(OUTPUT);
+    expect(second).toContain('"beforeAnyFix": "failed"');
+    // Ready (nothing it broke), not landed: still red. The ledger says the baseline is red.
+    expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "checks_baseline_red" } });
+    expect(prBody()!.draft).toBeUndefined();
+    expect(prBody()!.body).toContain("Already failing before this fix: `pnpm lint`.");
+    expect(await ledger(fixId(out))).toMatchObject({ attempts: 4, delivered: "stacked" });
+
+    // The next fix on the same head knows the red baseline before its first try.
+    checksSay(() => true);
+    await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test", "pnpm lint"], fixPrsPerPr: 10, ...PRESETS.resolve }));
+    expect(editRuns().at(-1)!.input.prompt).toContain("already fail on the reviewed commit");
+    expect(editRuns().at(-1)!.input.prompt).toContain(OUTPUT);
+  });
+
+  it("green before, red with the fix: the small fix retries `attempts` times, then pushes nothing", async () => {
+    const review = await setup();
+    checksSay((c, before) => before || c !== "pnpm test");
+    const c = ctx({ reviewId: review.id, checks: ["pnpm test"], ...PRESETS.small });
+    const out = await fixAll(c);
+    expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "attempts_used", fixPrUrl: null } });
+    expect((out as { summary: string }).summary).toBe(
+      "`pnpm test` passed before this fix and failed with it, after 2 tries; nothing was pushed.",
+    );
+    // Exactly two edit runs, each its own run with its own key, the second told what broke.
+    expect(editRuns()).toHaveLength(2);
+    expect(editRuns().map((r) => r.input.idempotencyKey)).toEqual([`${c.idempotencyKey}:github-fix`, `${c.idempotencyKey}:github-fix:2`]);
+    expect(editRuns()[0]!.input.prompt).not.toContain("CHECK-OUTPUT");
+    expect(editRuns()[1]!.input.prompt).toContain('"withLastTry": "failed"');
+    expect(w.workspaces.published).toHaveLength(0);
+    expect(w.gh.openedPulls()).toHaveLength(0);
+    // Each try's checkout is thrown away; both runs are paid for.
+    expect(w.workspaces.discarded.map((d) => d.sessionId)).toEqual(editRuns().map((r) => r.run.sessionId));
+    const row = (await ledger(fixId(out)))!;
+    expect(row).toMatchObject({ attempts: 2, delivered: null });
+    expect(row.costUsd).toBeCloseTo(0.2, 5);
+    // A custom count is kept to exactly.
+    await w.close();
+    const again = await setup();
+    checksSay((cmd, before) => before || cmd !== "pnpm test");
+    await fixAll(ctx({ reviewId: again.id, checks: ["pnpm test"], attempts: 3 }));
+    expect(editRuns()).toHaveLength(3);
+  });
+
+  it("green before, red with the fix: 'Review and fix issues' iterates, then opens a draft that says so", async () => {
+    const review = await setup();
+    checksSay((c, before) => before || c !== "pnpm test");
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test"], ...PRESETS.resolve }));
+    expect(editRuns()).toHaveLength(4);
+    expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "attempts_used" } });
+    expect(prBody()!.draft).toBe(true);
+    expect(prBody()!.body).toContain("**This fix did not pass its checks.** Passed before this fix and fail with it, after 4 tries: `pnpm test`.");
+    expect(prBody()!.body).toContain("| `pnpm test` | passed (2s) | failed (exit 1, 2s) |");
+    const row = (await ledger(fixId(out)))!;
+    expect(row).toMatchObject({ attempts: 4, delivered: "draft" });
+    expect(row.fixPrUrl).toBe(`${w.gh.url}/${REPO}/pull/2`);
+    // The reply on the reviewed PR says it is a draft.
+    expect(w.gh.state.repos[REPO]!.comments[1]!.at(-1)!.body).toContain("as a draft");
+  });
+
+  it("a later try that passes opens the fix ready", async () => {
+    const review = await setup();
+    checksSay((_c, before, nth) => before || nth >= 3); // the first try fails twice (with its re-run)
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test"], ...PRESETS.small }));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    expect(editRuns()).toHaveLength(2);
+    expect(prBody()!.draft).toBeUndefined();
+    expect(await ledger(fixId(out))).toMatchObject({ attempts: 2, delivered: "stacked" });
+  });
+
+  it("runs the baseline once per head, cached in gh_checks", async () => {
+    const review = await setup();
+    checksSay((c, before) => before || c !== "pnpm test");
+    const checks = ["pnpm test", "pnpm lint"];
+    await fixAll(ctx({ reviewId: review.id, checks }));
+    // Two tries, one baseline.
+    expect(editRuns()).toHaveLength(2);
+    expect(baselineBatches()).toBe(1);
+    const cached = await w.scope.deps.store.run(w.space, (d) =>
+      getGhChecks(d, { fullName: REPO, headSha: sha("a"), commandsHash: commandsHash(checks) }),
+    );
+    expect((cached!.results as { command: string; status: string }[]).map((r) => [r.command, r.status])).toEqual([
+      [INSTALL_COMMAND, "passed"],
+      ["pnpm test", "passed"],
+      ["pnpm lint", "passed"],
+    ]);
+    // Another fix of the same head and commands: no new baseline. Other commands: a new one.
+    await fixAll(ctx({ reviewId: review.id, checks, fixPrsPerPr: 10 }));
+    expect(baselineBatches()).toBe(1);
+    await fixAll(ctx({ reviewId: review.id, checks: ["pnpm lint"], fixPrsPerPr: 10 }));
+    expect(baselineBatches()).toBe(2);
+  });
+
+  it("runs a check that passed before and failed with the fix once more, and passes it the second time", async () => {
+    const review = await setup();
+    checksSay((c, before, nth) => before || c !== "pnpm test" || nth > 1);
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm build", "pnpm test", "pnpm lint"] }));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    expect(editRuns()).toHaveLength(1);
+    // The fresh batch: the install and every check up to the flaky one, on the fix commit.
+    const fixCalls = w.sandbox.calls.filter((x) => x.rev !== sha("a")).map((x) => x.command);
+    expect(fixCalls).toEqual([INSTALL_COMMAND, "pnpm build", "pnpm test", "pnpm lint", INSTALL_COMMAND, "pnpm build", "pnpm test"]);
+    expect(prBody()!.body).toContain("| `pnpm test` | passed (2s) | passed on a second run (2s) |");
+    expect(prBody()!.body).toContain("Passed on a second run: `pnpm test`.");
+  });
+
+  it("stops after the try it has when the budget refuses another", async () => {
+    const review = await setup();
+    checksSay((c, before) => before || c !== "pnpm test");
+    const node = nodes.get("github.fix")!;
+    const c = ctx({ reviewId: review.id, checks: ["pnpm test"] });
+    const first = (await node.run!(c)) as Out;
+    if (first.status !== "waiting") throw new Error("not waiting");
+    w.fakes.budget.refuse("space_week");
+    w.fakes.runs.finish(first.wait.ref, { summary: "Done." });
+    const out = (await node.resume!(c, first.wait)) as Out;
+    expect(out).toMatchObject({ output: { state: "escalated", reason: "attempts_used" } });
+    expect(editRuns()).toHaveLength(1);
+    expect(await ledger(fixId(out))).toMatchObject({ attempts: 1 });
+  });
+
+  it("never sends check output to GitHub; the ledger keeps it redacted", async () => {
+    // A red baseline (ready PR), a broken check with nothing pushed, a broken check as a draft.
+    const red = (c: string) => c !== "pnpm lint";
+    const broken = (c: string, before: boolean) => (c === "pnpm lint" ? false : before || c !== "pnpm test");
+    const cases = [
+      [PRESETS.small, red],
+      [PRESETS.small, broken],
+      [PRESETS.resolve, broken],
+    ] as const;
+    for (const [i, [preset, pass]] of cases.entries()) {
+      if (i) await w.close();
+      const review = await setup();
+      checksSay(pass);
+      const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test", "pnpm lint"], ...preset }));
+      const sent = JSON.stringify([w.gh.state.writes, w.gh.state.requests, w.workspaces.published, w.workspaces.commits]);
+      expect(sent).not.toContain(OUTPUT);
+      expect(sent).not.toContain(SECRET);
+      expect((out as { summary: string }).summary).not.toContain(OUTPUT);
+      // In the app: the failing output, redacted, in the ledger row's checks.
+      const row = (await ledger(fixId(out)))!;
+      const stored = JSON.stringify(row.checks);
+      expect(stored).toContain(OUTPUT);
+      expect(stored).not.toContain(SECRET);
+      expect(stored).toContain("[redacted]");
+      // And to the fixer as data, redacted too.
+      const prompts = JSON.stringify(editRuns().map((r) => r.input.prompt));
+      if (editRuns().length > 1) expect(prompts).toContain(OUTPUT);
+      expect(prompts).not.toContain(SECRET);
+    }
+    expect(w.gh.openedPulls(REPO)).toHaveLength(1); // the last case's draft
   });
 });
