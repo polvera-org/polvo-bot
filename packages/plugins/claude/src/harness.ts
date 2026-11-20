@@ -58,10 +58,27 @@ export const CLAUDE_CAPABILITIES: HarnessCapabilities = {
   extraDirs: true,
   // `--resume <id> --fork-session` (RunRequest.fork): a copy of the conversation, the original untouched.
   fork: true,
+  // Work without asking (design 9.3): `--dangerously-skip-permissions` in place of the permission
+  // mode and the allow list; the deny list still holds on 2.1.322 (spike S8). The engine's gate
+  // decides; `autonomousRun` checks again.
+  autonomy: true,
 };
 
 /** Hosts the CLI reached through a CONNECT proxy on 2.1.322 with nonessential traffic left on. */
 export const CLAUDE_MODEL_HOSTS = ["api.anthropic.com"];
+
+/**
+ * Never in a run's environment: `IS_SANDBOX=1` lifts the CLI's refusal to skip permissions as
+ * root (spike S8). Removed whatever put it there.
+ */
+export const CLAUDE_FORBIDDEN_ENV = ["IS_SANDBOX"] as const;
+
+/** `env` without the variables no run may carry. */
+export function withoutForbidden(env: Record<string, string>): Record<string, string> {
+  const out = { ...env };
+  for (const k of CLAUDE_FORBIDDEN_ENV) delete out[k];
+  return out;
+}
 
 /** Adapter variables. `req.env` wins over these; auth wins over both. */
 export const CLAUDE_ADAPTER_ENV: Readonly<Record<string, string>> = {
@@ -197,9 +214,10 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
   const credential: ClaudeCredential = o.credential ?? { apiKey: o.auth ? null : false };
   const observe = (auth: ClaudeAuth) => observeCredential(credential, auth);
 
+  // Every run's env ends here: IS_SANDBOX is taken out whatever put it in (spike S8).
   const withPath = (env: Record<string, string>): Record<string, string> => {
     const path = runPath(o.buildPath ?? [], env.PATH);
-    return path === undefined ? env : { ...env, PATH: path };
+    return withoutForbidden(path === undefined ? env : { ...env, PATH: path });
   };
 
   /** Runs `fn` with the sign-in `env` needs: none when it carries a credential already. */

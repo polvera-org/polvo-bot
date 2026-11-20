@@ -124,6 +124,39 @@ export function runDirDenies(runDir: string): string[] {
   ];
 }
 
+/**
+ * `Write(...)` deny rules with no `Edit(...)` rule for the same path. On 2.1.322 a `Write(path)`
+ * rule matches nothing; only `Edit(path)` covers the file-writing tools (spike S8). Under
+ * `--dangerously-skip-permissions` the Edit rule is the only thing that stops the write, so a
+ * Write rule shipped alone protects nothing. Must stay empty.
+ */
+export function writeDeniesWithoutEdit(deny: string[]): string[] {
+  const set = new Set(deny);
+  return deny.filter((r) => r.startsWith("Write(") && !set.has(`Edit(${r.slice("Write(".length)}`));
+}
+
+/** The CLI's flag for a run with permissions skipped (design 9.3), checked on 2.1.322. */
+export const SKIP_PERMISSIONS_FLAG = "--dangerously-skip-permissions";
+
+/**
+ * Work without asking, as the adapter re-checks it: the engine's gate said yes, and nothing here
+ * says no. Never untrusted, never a read or summary run, never without a run user or as root (the
+ * CLI refuses root, and `IS_SANDBOX` would lift that, so it is never set either).
+ */
+export function autonomousRun(
+  req: Pick<RunRequest, "autonomy" | "profile" | "permission" | "purpose" | "runAs">,
+): boolean {
+  return (
+    req.autonomy === true &&
+    req.profile !== "untrusted" &&
+    req.permission === "edit" &&
+    req.purpose !== "summary" &&
+    // No run user reads as uid 0: refused like root.
+    (req.runAs?.uid ?? 0) !== 0 &&
+    (req.runAs?.gid ?? 0) !== 0
+  );
+}
+
 export interface ClaudeArgsInput {
   req: RunRequest;
   /** `--session-id` on start, `--resume` on resume. */
@@ -211,8 +244,33 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
     ...outsideDenies(req.workdir, [...extra, ...(mem ? [mem] : [])]),
     ...runDirDenies(req.runDir),
   ]);
+  // Every Write deny has its Edit twin, or the run is not started (spike S8).
+  const alone = writeDeniesWithoutEdit(deny);
+  if (alone.length > 0)
+    throw new Error(`a Write deny rule without its Edit twin: ${alone.join(", ")}`);
+  // Work without asking (design 9.3): the flag replaces the permission mode, the prompts and the
+  // allow list; the tools, the deny list, the limits and the model proxy stay. Never with
+  // `--restricted`, which refuses it.
+  const autonomous = autonomousRun(req);
   const routePrompts =
-    !untrusted && o.permissionTool && edit && req.mcp !== null && mcpConfigFile !== null;
+    !autonomous &&
+    !untrusted &&
+    o.permissionTool &&
+    edit &&
+    req.mcp !== null &&
+    mcpConfigFile !== null;
+  const permissions = autonomous
+    ? [SKIP_PERMISSIONS_FLAG]
+    : [
+        // edit: file edits in the workdir are accepted. read: `dontAsk` denies anything not
+        // allowed below; `plan` (architecture table 4.1) adds plan-file instructions to the
+        // prompt and writes under ~/.claude/plans, so it is not used.
+        "--permission-mode",
+        edit ? "acceptEdits" : "dontAsk",
+        ...(routePrompts
+          ? ["--permission-prompts", "host", "--permission-prompt-tool", mcpToolName(PERMISSION_TOOL)]
+          : ["--permission-prompts", "none"]),
+      ];
 
   const args = [
     "-p",
@@ -232,18 +290,10 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
     ...(o.settingsFile ? ["--settings", o.settingsFile] : []),
     "--strict-mcp-config",
     ...(mcpConfigFile ? ["--mcp-config", mcpConfigFile] : []),
-    // edit: file edits in the workdir are accepted. read: `dontAsk` denies anything not allowed
-    // below; `plan` (architecture table 4.1) adds plan-file instructions to the prompt and writes
-    // under ~/.claude/plans, so it is not used.
-    "--permission-mode",
-    edit ? "acceptEdits" : "dontAsk",
-    ...(routePrompts
-      ? ["--permission-prompts", "host", "--permission-prompt-tool", mcpToolName(PERMISSION_TOOL)]
-      : ["--permission-prompts", "none"]),
+    ...permissions,
     "--tools",
     ...tools,
-    "--allowedTools",
-    ...allow,
+    ...(autonomous ? [] : ["--allowedTools", ...allow]),
     "--disallowedTools",
     ...deny,
     "--max-turns",
@@ -258,5 +308,8 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
   if (req.model) args.push("--model", req.model);
   if (o.instructionsFile) args.push("--append-system-prompt-file", o.instructionsFile);
   if (o.pluginDir && !untrusted) args.push("--plugin-dir", o.pluginDir);
+  // The CLI refuses the two together (spike S8): a run that would carry both is not started.
+  if (autonomous && args.includes("--restricted"))
+    throw new Error("--dangerously-skip-permissions cannot be combined with --restricted");
   return args;
 }
