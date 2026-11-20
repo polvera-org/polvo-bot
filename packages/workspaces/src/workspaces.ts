@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 
 import { WorkspaceError } from "./errors.js";
 import { CheckoutLocks, KeyedMutex, type LeaseOption, type Release } from "./locks.js";
-import { assertGit, createMergeOps, pendingMergeFile } from "./merge.js";
+import { assertGit, createMergeOps, mergeTree, moveFiles, pendingMergeFile } from "./merge.js";
 import {
   AGENT_BRANCH_RE,
   POLVO_EXCLUDES,
@@ -1613,22 +1613,39 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     },
 
     /**
-     * "Fetch and sync": moves a checkout that holds nothing of its own (clean, no app commits) to
-     * the base branch's tip in the mirror, files included. Never merges or rebases: with unsaved
-     * changes or kept commits it answers why and changes nothing. Kept commits that already landed
-     * in the base (their pull request was merged, by merge commit, squash or rebase) do not hold the
-     * copy back: it moves to the base as a clean one would, and forgets the pull request's remote
-     * branch and any pending merge, so the next push opens a new pull request.
+     * "Fetch and sync": brings a checkout up to date with the base branch's tip in the mirror.
+     * Unsaved changes (`unsaved`) and a base that was rewritten (`diverged`) change nothing.
+     *
+     * - Nothing of its own (clean, no app commits): the branch and the files move to the base tip.
+     * - Kept commits that already landed in the base (their pull request was merged, by merge
+     *   commit, squash or rebase): the same move, and the pull request's remote branch and any
+     *   pending merge are forgotten, so the next push opens a new pull request (`landed: true`).
+     * - Kept commits that did not land, with `author`: the base tip is merged into the branch, a
+     *   merge commit (the branch tip first, the base tip second) by `author`, and the files move
+     *   to it (`merged: true`, `tipSha` the merge). The caller stores the new `baseSha`, so diffs,
+     *   pushes and the CI guard (`baseSha..tip`) see only the chat's own changes. The remote name
+     *   is kept: the next push fast-forwards the same pull request. When the trial merge
+     *   conflicts nothing changes, on disk or in refs: `conflicts` with the paths. Without
+     *   `author`: `kept_changes`, nothing changes.
      */
     async syncToBase(
       c: CheckoutRef,
       baseBranch: string,
+      o: { author?: { name: string; email: string } } = {},
     ): Promise<
-      | { status: "synced" | "current"; baseSha: string; landed?: boolean }
+      | {
+          status: "synced" | "current";
+          baseSha: string;
+          tipSha?: string;
+          landed?: boolean;
+          merged?: boolean;
+        }
+      | { status: "conflicts"; baseSha: string; conflicts: string[] }
       | { status: "unsaved" | "kept_changes" | "diverged"; baseSha: string }
     > {
       checkRef(c);
       assertBranchName(baseBranch);
+      const ids = o.author ? commitIdents({ message: "", author: o.author }) : null;
       return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
         const mirror = await mirrorOf(c.mirrorPath);
         const s = await status(c);
@@ -1645,17 +1662,55 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         if (!next) throw new WorkspaceError("base", `base branch "${baseBranch}" not found`);
         const tip = s.tipSha;
         const landed = s.appCommits > 0;
-        if (landed && !(await landedIn(mirror, tip, next)))
-          return { status: "kept_changes" as const, baseSha: c.baseSha };
+        const isAncestor = async (a: string, b: string) =>
+          (await hostGit(mirror, ["merge-base", "--is-ancestor", a, b], { ok: [0, 1] })).code === 0;
+        if (landed && !(await landedIn(mirror, tip, next))) {
+          if (!ids) return { status: "kept_changes" as const, baseSha: c.baseSha };
+          // A base that was rewritten (force-pushed) is not a fast-forward: leave it to the owner.
+          if (!(await isAncestor(c.baseSha, next)))
+            return { status: "diverged" as const, baseSha: c.baseSha };
+          if (await isAncestor(next, tip)) {
+            // The branch already holds the base tip (an earlier merge): only the recorded base moves.
+            return next === c.baseSha
+              ? { status: "current" as const, baseSha: next }
+              : { status: "synced" as const, baseSha: next, tipSha: tip };
+          }
+          const m = await mergeTree(hostGit, mirror, tip, next);
+          if (!m.clean)
+            return { status: "conflicts" as const, baseSha: c.baseSha, conflicts: m.conflicts };
+          const { checkout, gitDir } = await checkoutGitDir(c);
+          // Files first, as the harness user: git refuses, and changes nothing, over an unsaved edit.
+          await moveFiles(agentGit(c, gitDir, mirror), checkout, tip, m.tree);
+          const sha = await mirrorLocks.run(mirror, async () => {
+            const made = (
+              await hostGit(mirror, ["commit-tree", m.tree, "-p", tip, "-p", next, "-F", "-"], {
+                input: `Merge branch '${baseBranch}'\n`,
+                extraEnv: {
+                  GIT_AUTHOR_NAME: ids.author.name,
+                  GIT_AUTHOR_EMAIL: ids.author.email,
+                  GIT_COMMITTER_NAME: ids.committer.name,
+                  GIT_COMMITTER_EMAIL: ids.committer.email,
+                },
+              })
+            ).stdout.trim();
+            const r = await hostGit(
+              mirror,
+              ["update-ref", "-m", "polvo: sync", `refs/heads/${c.branch}`, made, tip],
+              { ok: [0, 1, 128] },
+            );
+            if (r.code !== 0)
+              throw new WorkspaceError("conflict", "the branch moved while syncing; try again");
+            return made;
+          });
+          // As after a commit: a copy whose `.git` the agent broke still has the merged files.
+          await syncCheckout(c, mirror, sha).catch(() => undefined);
+          return { status: "synced" as const, baseSha: next, tipSha: sha, merged: true };
+        }
         if (!landed && next === tip) return { status: "current" as const, baseSha: next };
         // A base that was rewritten (force-pushed) is not a fast-forward: leave it to the owner.
         // Kept work that landed by squash or rebase is not an ancestor; the copy's base must be.
-        const ff = await hostGit(
-          mirror,
-          ["merge-base", "--is-ancestor", landed ? c.baseSha : tip, next],
-          { ok: [0, 1] },
-        );
-        if (ff.code !== 0) return { status: "diverged" as const, baseSha: c.baseSha };
+        if (!(await isAncestor(landed ? c.baseSha : tip, next)))
+          return { status: "diverged" as const, baseSha: c.baseSha };
         await mirrorLocks.run(mirror, () =>
           hostGit(mirror, ["update-ref", `refs/heads/${c.branch}`, next, tip]),
         );
