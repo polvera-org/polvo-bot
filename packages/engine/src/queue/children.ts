@@ -10,6 +10,7 @@ import type { MergeReason } from "../orchestration/limits.js";
 import type { ReviewService, ReviewView, WaitingChild } from "../orchestration/review.js";
 import { chatTitle } from "../orchestration/service.js";
 import type { ChildView } from "../orchestration/views.js";
+import type { Proposals } from "../proposals/service.js";
 import type { QueueEntry, QueueSource } from "./types.js";
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -141,17 +142,24 @@ export function reviewItemSource(
 
 /**
  * Children that wait without an item (`ready_child`, `child_pr`). `load` defaults to
- * `review.waiting`.
+ * `review.waiting`. With `proposals`, a child whose chat has a live pull request proposal is left
+ * out: the proposal is its entry.
  */
 export function childSource(
   review: Pick<ReviewService, "waiting">,
   load: (space: SpaceRef) => Promise<WaitingChild[]> = (space) => review.waiting(space),
+  proposals?: Pick<Proposals, "list">,
 ): QueueSource {
   return {
     name: "children",
     async entries(space) {
-      const waiting = await load(space);
+      let waiting = await load(space);
       if (waiting.length === 0) return [];
+      if (proposals) {
+        const proposed = new Set((await proposals.list(space)).map((p) => p.source.threadId));
+        waiting = waiting.filter((w) => !proposed.has(w.view.threadId));
+        if (waiting.length === 0) return [];
+      }
       const leads = new Map<string, string>();
       await inSpace(space, async (db) => {
         for (const id of new Set(waiting.map((w) => w.view.leadThreadId))) {

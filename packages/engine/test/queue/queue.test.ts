@@ -22,6 +22,7 @@ import {
   childSource,
   compareEntries,
   createReviewQueue,
+  proposalSource,
   reviewItemSource,
   waitingCount,
 } from "../../src/index.js";
@@ -155,7 +156,8 @@ describe.skipIf(!reachable)("the one review queue", () => {
     createReviewQueue([
       approvalSource(t.engine.approvals),
       reviewItemSource(t.orch.review),
-      childSource(t.orch.review),
+      childSource(t.orch.review, undefined, t.engine.internals.actions.proposals),
+      proposalSource(t.engine.internals.actions.proposals, t.engine.approvals),
     ]);
   const find = async (sourceId: string) =>
     (await queue().list(t.space)).find((e) => e.sourceId === sourceId);
@@ -343,25 +345,26 @@ describe.skipIf(!reachable)("the one review queue", () => {
         link: `/chat/${f.leadThreadId}`,
         state: "waiting",
       });
-      // Asked for: the child is in review and its pull request card is the entry, from its chat,
-      // not holding any run.
+      // Asked for: the child is in review and its pull request proposal is the entry, from the
+      // child, on its lead's chat, not holding any run.
       await t.orch.merge(t.space, f.child.id, { by: { userId: t.ownerId } });
-      const [card] = await until(async () => {
-        const list = await t.engine.approvals.list(t.space, {
-          status: "pending",
-          threadId: f.child.childThreadId,
-        });
-        return list.length > 0 ? list : null;
-      }, "the pull request card");
+      const proposals = t.engine.internals.actions.proposals;
+      const [p] = await proposals.forThread(t.space, f.leadThreadId);
       expect(await find(f.child.id)).toBeUndefined();
-      expect(await find(card!.id)).toMatchObject({
-        kind: "approval",
+      const e2 = (await find(p!.id))!;
+      expect(e2).toMatchObject({
+        id: `proposal:${p!.id}`,
+        kind: "proposal",
         from: { kind: "child", threadId: f.child.childThreadId, label: f.child.title },
-        link: `/chat/${f.child.childThreadId}`,
+        link: `/chat/${f.leadThreadId}`,
+        actions: ["approve", "reject", "open"],
         blocking: false,
         state: "waiting",
       });
-      await t.engine.approvals.decide(t.space, card!.id, "deny", { userId: t.ownerId, via: "app" });
+      expect(e2.details).toContainEqual({ label: "Proposed by", value: "The owner" });
+      expect(waitingCount(await queue().list(t.space))).toBeGreaterThan(0);
+      await proposals.decide(t.space, p!.id, { decision: "reject", by: { userId: t.ownerId } });
+      expect(await find(p!.id)).toBeUndefined();
       await until(
         async () => (await find(f.child.id))?.kind === "child_pr",
         "the child to wait again",

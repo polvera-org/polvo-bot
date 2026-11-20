@@ -50,14 +50,15 @@ export const WAITING_PROPOSAL_STATES = [
 /**
  * The moves the engine makes. A live state may also move to itself: an update in place (new
  * title, new tip). `approved` stays `approved` while a stacked proposal waits for its parent to
- * open; it goes back to `proposed` when the tip moved (the approval was for the old one).
+ * open; it goes back to `proposed` when the tip moved (the approval was for the old one), and so
+ * does a `failed` one whose branch moved before the retry.
  */
 export const PROPOSAL_TRANSITIONS: Readonly<Record<ProposalState, readonly ProposalState[]>> = {
   proposed: ["proposed", "approved", "rejected", "withdrawn"],
   approved: ["approved", "publishing", "proposed", "rejected", "blocked"],
   publishing: ["open", "failed"],
   open: ["open", "publishing", "merged", "closed", "blocked"],
-  failed: ["failed", "approved", "rejected", "withdrawn"],
+  failed: ["failed", "approved", "proposed", "rejected", "withdrawn"],
   blocked: ["blocked", "approved", "proposed", "rejected", "withdrawn"],
   merged: [],
   closed: [],
@@ -80,6 +81,10 @@ export type Proposer = (typeof PROPOSERS)[number];
 export const PROPOSAL_TITLE_MAX = 120;
 /** Body: at most this many characters. */
 export const PROPOSAL_BODY_MAX = 20_000;
+/** Live proposals one lead chat may have. */
+export const PROPOSAL_LIVE_PER_LEAD = 10;
+/** Live proposals one space may have. */
+export const PROPOSAL_LIVE_PER_SPACE = 50;
 
 export const proposalSchema = z.object({
   id: z.uuid(),
