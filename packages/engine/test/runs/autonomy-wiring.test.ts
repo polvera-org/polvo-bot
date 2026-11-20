@@ -78,6 +78,30 @@ describe.skipIf(!reachable)("work without asking, as the runner wires it", () =>
     return { req, notices: autonomyNotices(await t.events(started.runId)) };
   }
 
+  // m6: the agent's row reaches the gate, and the chat says the gate's answer only when asked.
+  it("the agent's setting reaches the gate: off says nothing, on says why not", async () => {
+    const h = autonomous("auto-setting");
+    const t = await boot(h);
+    for (const [autonomy, want] of [
+      [false, []],
+      [true, [HOST_NO]],
+    ] as const) {
+      const agent = await t.agent({ harness: h.id, autonomy });
+      h.script(fakeScripts.reply("ok"));
+      const started = await t.engine.runs.start(t.space, {
+        agentId: agent.id,
+        prompt: "Fix it.",
+        origin: owner(t.ownerId),
+      });
+      await t.done(started.runId);
+      const req = h.calls.find((c) => c.req.runId === started.runId)!.req;
+      expect(req.autonomy).toBeUndefined();
+      // Development has no run user: no limits, and so never the flag.
+      expect(req.processLimits ?? null).toBeNull();
+      expect(autonomyNotices(await t.events(started.runId))).toEqual(want);
+    }
+  });
+
   // M1: the three ways a run has no per-run model proxy grant. In each, the request reaches the
   // gate without `modelProxy`, which the gate (and the Claude adapter) refuse.
   it("with the proxy working, the run gets its per-run grant (the baseline)", async () => {
