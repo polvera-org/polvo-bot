@@ -1,10 +1,12 @@
 import { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
 import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
+import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import {
   AgentAvatar,
   Button,
+  ConfirmDialog,
   Dialog,
   Icon,
   StatusPill,
@@ -12,14 +14,19 @@ import {
   useToast,
 } from "@polvo/ui";
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 
 import {
   ApiError,
   useChildren,
   useDecideReview,
+  useMergeChild,
   useReview,
   useSpaceSettings,
+  useStopChild,
+  useThread,
+  type Child,
+  type ChildMergeResult,
   type ReviewItem,
 } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
@@ -40,8 +47,9 @@ import "./review.css";
 
 /**
  * Route `/review`: what waits for the owner's decision. A child's merge that is past a limit or
- * touches a sensitive path (approve, reject, send back with a note), and an independent child's
- * pull request to tick off when it is merged on GitHub. Oldest first.
+ * touches a sensitive path (approve, reject, send back with a note), an independent child's
+ * pull request to tick off when it is merged on GitHub, and a lead's child that finished with
+ * changes and waits for the merge button (merge or close, as in the lead's chat). Oldest first.
  */
 export function ReviewPage() {
   const review = useReview();
@@ -58,18 +66,21 @@ export function ReviewPage() {
       <QueryView
         query={review}
         label="the review queue"
-        isEmpty={(d) => d.items.length === 0}
+        isEmpty={(d) => d.items.length === 0 && d.ready.length === 0}
         empty={{
           icon: <Icon icon={ListChecksIcon} size={40} />,
           title: "Nothing to review",
           description:
-            "When a lead's child changes more than the limits allow, or touches a sensitive file, it waits here for you.",
+            "When a lead's child finishes work for you to merge, changes more than the limits allow, or touches a sensitive file, it waits here for you.",
         }}
       >
         {(d) => (
           <ol className="review-list" aria-label="Waiting for your decision">
             {d.items.map((item) => (
               <ReviewEntry key={item.id} item={item} limits={limits} />
+            ))}
+            {d.ready.map((child) => (
+              <ReadyEntry key={child.id} child={child} />
             ))}
           </ol>
         )}
@@ -217,6 +228,125 @@ function ReviewEntry({ item, limits }: { item: ReviewItem; limits: Limits }) {
             },
           )
         }
+      />
+    </li>
+  );
+}
+
+/**
+ * A lead's child that finished with changes within the limits: nothing is past a limit, it just
+ * waits for the owner. The same merge and close as the row in the lead's chat.
+ */
+function ReadyEntry({ child }: { child: Child }) {
+  const look = useAgentLook();
+  const agent = look(child.agentId);
+  const lead = useThread(child.leadThreadId).data;
+  const leadTitle = lead?.title ?? "the lead's chat";
+  const navigate = useNavigate();
+  const merge = useMergeChild();
+  const stop = useStopChild();
+  const { toast } = useToast();
+  const [closing, setClosing] = useState(false);
+  const fail = (err: unknown, fallback: string) =>
+    toast({ title: refusalWords(err, fallback, child.title), variant: "danger" });
+  const merged = (res: ChildMergeResult) => {
+    const words = mergeOutcomeWords(res.outcome);
+    // Over a limit after all: it is an item in this queue now, on this page.
+    toast(
+      res.outcome === "merged" ? { title: `Merged into ${leadTitle}.`, variant: "success" } : words,
+    );
+  };
+  const close = () =>
+    stop.mutate(
+      { id: child.id, discard: true },
+      {
+        onSuccess: () => {
+          setClosing(false);
+          toast({ title: `Closed ${child.title}.`, variant: "info" });
+        },
+        onError: (err) => {
+          setClosing(false);
+          fail(err, "Couldn't close it. Try again.");
+        },
+      },
+    );
+  const ended = child.state === "stopped" ? "Stopped" : "Finished";
+
+  return (
+    <li className="review-item" data-testid="review-ready" aria-labelledby={`ready-${child.id}`}>
+      <div className="review-item__head">
+        <AgentAvatar seed={agent.seed} size={40} />
+        <div className="review-item__what">
+          <p className="review-item__kind polvo-label">
+            Merge into {leadTitle} · {relativeDay(child.reportedAt ?? child.updatedAt)}
+          </p>
+          <h2 className="review-item__title" id={`ready-${child.id}`}>
+            {child.title}
+          </h2>
+          <p className="review-item__by">
+            {child.agentName}
+            {lead?.agentId ? `, for ${look(lead.agentId).name}` : ""}
+            {child.workspaceName ? ` · in ${child.workspaceName}` : ""}
+          </p>
+        </div>
+        <StatusPill tone="needs">Ready to merge</StatusPill>
+      </div>
+
+      <ul className="review-item__why" aria-label="Why it is here">
+        <li>{ended}. Its work waits for you to merge it or close it.</li>
+      </ul>
+
+      <p className="review-item__size" data-testid="review-size">
+        {child.files > 0 ? <span>{filesWords(child.files)}</span> : null}
+        {child.commits > 0 ? (
+          <span>{child.commits === 1 ? "1 commit" : `${child.commits} commits`}</span>
+        ) : null}
+        <span className="review-item__diff">{diffWords(child.additions, child.deletions)}</span>
+        {child.branch ? (
+          <span className="review-item__branch">
+            <Icon icon={GitBranchIcon} size={14} /> {child.branch}
+          </span>
+        ) : null}
+      </p>
+
+      <p className="review-item__links">
+        <Link className="review-link" to={`/chat/${child.threadId}`}>
+          Open {child.agentName}'s chat <Icon icon={ArrowUpRightIcon} size={14} />
+        </Link>
+      </p>
+
+      <div className="review-item__actions">
+        <Button
+          variant="primary"
+          leadingIcon={<Icon icon={GitMergeIcon} size={14} />}
+          loading={merge.isPending}
+          disabled={stop.isPending}
+          onClick={() =>
+            merge.mutate(child.id, {
+              onSuccess: merged,
+              onError: (err) => fail(err, "Couldn't merge it. Try again."),
+            })
+          }
+        >
+          Merge
+        </Button>
+        <Button variant="secondary" onClick={() => void navigate(`/chat/${child.leadThreadId}`)}>
+          Open
+        </Button>
+        <Button variant="secondary" disabled={merge.isPending} onClick={() => setClosing(true)}>
+          Close
+        </Button>
+      </div>
+
+      <ConfirmDialog
+        open={closing}
+        onClose={() => setClosing(false)}
+        onConfirm={close}
+        loading={stop.isPending}
+        title={`Close ${child.title}?`}
+        description={`Its chat is archived and its copy removed. Nothing is merged: its work stays on ${child.branch ?? "its branch"}.`}
+        confirmLabel="Close it"
+        tone="danger"
       />
     </li>
   );

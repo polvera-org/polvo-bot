@@ -166,7 +166,7 @@ function stubApi(handler: Handler): Call[] {
           : call.path === "/api/threads"
             ? { body: { items: [] } }
             : call.path === "/api/review"
-              ? { body: { items: [], open: 0 } }
+              ? { body: { items: [], ready: [], open: 0 } }
               : refusal(404, "not_found", `No ${call.method} ${call.path}`));
       const status = res.status ?? 200;
       return Promise.resolve(new Response(JSON.stringify(res.body ?? {}), { status }));
@@ -233,7 +233,7 @@ describe("the orchestration calls, as the API takes them", () => {
   it("review: the list with its count, and each decision's body", async () => {
     const calls = stubApi((c) =>
       c.path === "/api/review"
-        ? { body: { items: [item(1)], open: 1 } }
+        ? { body: { items: [item(1)], ready: [], open: 1 } }
         : { body: { item: item(1, { state: "approved" }), outcome: "merged" } },
     );
     await expect(listReview()).resolves.toMatchObject({ open: 1 });
@@ -606,7 +606,7 @@ describe("the review queue on the real API", () => {
     return stubApi((c) => {
       const own = extra(c);
       if (own) return own;
-      if (c.path === "/api/review") return { body: { items, open: 3 } };
+      if (c.path === "/api/review") return { body: { items, ready: [], open: 3 } };
       if (c.path === "/api/space/settings")
         return {
           body: {
@@ -658,6 +658,7 @@ describe("the review queue on the real API", () => {
                 child: { ...item(9).child, kind: "independent", state: "pr_open" },
               }),
             ],
+            ready: [],
             open: 1,
           },
         };
@@ -903,7 +904,7 @@ describe("a lead's live run", () => {
   it("child.* and review.requested draw cards and read the children and the queue again", async () => {
     let open = 0;
     const calls = stubApi((c) =>
-      c.path === "/api/review" ? { body: { items: [], open } } : undefined,
+      c.path === "/api/review" ? { body: { items: [], ready: [], open } } : undefined,
     );
     const sources: { listeners: Map<string, (e: MessageEvent<unknown>) => void> }[] = [];
     vi.stubGlobal(

@@ -291,6 +291,13 @@ export function childNext(c: ChildFacts): ChildNext {
   };
 }
 
+/**
+ * A stacked child that finished with changes and waits for the owner's merge or close: the
+ * "ready to merge into this chat" row. The review page lists these next to the queue's items
+ * (the engine's `waitsForMerge` is the same rule).
+ */
+export const waitsForMerge = (c: ChildFacts): boolean => childNext(c).merge;
+
 /** Where a child stands, for the one line of the closed strip. Order is the order they show in. */
 type Bucket = "working" | "queued" | "you" | "finished" | "conflicts" | "failed" | "pr" | "closed";
 

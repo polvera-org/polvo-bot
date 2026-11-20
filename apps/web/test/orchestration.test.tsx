@@ -167,8 +167,29 @@ describe("the review queue", () => {
     expect(within(byTitle("Restructure chapter 2")).getByTestId("review-size")).toHaveTextContent(
       /1,430 lines/,
     );
+    // Finished children within the limits wait here too, and the dock counts them.
+    const ready = screen.getAllByTestId("review-ready");
+    expect(ready.some((r) => r.textContent?.includes("Proofread chapter 4"))).toBe(true);
     const dock = screen.getByRole("navigation", { name: "Main" });
-    await waitFor(() => expect(within(dock).getByRole("link", { name: /Review/ })).toHaveTextContent("3"));
+    await waitFor(() =>
+      expect(within(dock).getByRole("link", { name: /Review/ })).toHaveTextContent(String(3 + ready.length)),
+    );
+  });
+
+  it("a finished child ready to merge: Merge merges it and it leaves the page", async () => {
+    const u = user();
+    renderApp("/review", polvera);
+    const ready = await screen.findAllByTestId("review-ready");
+    const proofread = ready.find((r) => r.textContent?.includes("Proofread chapter 4"))!;
+    expect(proofread).toHaveTextContent("Ready to merge");
+    expect(within(proofread).getByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(within(proofread).getByRole("button", { name: "Open" })).toBeInTheDocument();
+    await u.click(within(proofread).getByRole("button", { name: "Merge" }));
+    await waitFor(() =>
+      expect(
+        screen.queryAllByTestId("review-ready").some((r) => r.textContent?.includes("Proofread chapter 4")),
+      ).toBe(false),
+    );
   });
 
   it("send back needs a note; approve merges and the item leaves the queue", async () => {
