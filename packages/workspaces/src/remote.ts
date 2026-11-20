@@ -581,6 +581,24 @@ function prTarget(i: PrRef): { owner: string; repo: string } | GithubFailure {
   return gh;
 }
 
+/** A commit's parent shas (`GET /commits/:sha`), or null when they cannot be read. */
+async function parentsOf(
+  url: string,
+  o: { fetch: FetchLike; headers: Record<string, string>; signal: AbortSignal },
+): Promise<string[] | null> {
+  try {
+    const res = await o.fetch(url, { headers: o.headers, signal: o.signal });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { parents?: unknown } | null;
+    if (!Array.isArray(body?.parents)) return null;
+    return body.parents
+      .map((p) => (p as { sha?: unknown } | null)?.sha)
+      .filter((sha): sha is string => typeof sha === "string");
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Reads a pull request: open or closed, merged or not, its base and head. For a merged one, the
  * merge commit's parents too (a second read), so a caller can tell a merge commit from a squash or
@@ -601,23 +619,12 @@ export async function getPr(
     if (!res.ok) return failureOf(res, now());
     const pr = prStateOf(await res.json());
     if (!pr) return failure("failed", res.status);
-    if (pr.mergeCommitSha && /^[0-9a-f]{40,64}$/i.test(pr.mergeCommitSha)) {
-      try {
-        const c = await o.fetch(`${o.apiBase}${repoPath}/commits/${pr.mergeCommitSha}`, {
-          headers,
-          signal,
-        });
-        if (c.ok) {
-          const body = (await c.json()) as { parents?: unknown } | null;
-          if (Array.isArray(body?.parents))
-            pr.mergeParents = body.parents
-              .map((p) => (p as { sha?: unknown } | null)?.sha)
-              .filter((sha): sha is string => typeof sha === "string");
-        }
-      } catch {
-        // the parents stay unknown
-      }
-    }
+    if (pr.mergeCommitSha && /^[0-9a-f]{40,64}$/i.test(pr.mergeCommitSha))
+      pr.mergeParents = await parentsOf(`${o.apiBase}${repoPath}/commits/${pr.mergeCommitSha}`, {
+        fetch: o.fetch,
+        headers,
+        signal,
+      });
     return { ok: true, value: pr };
   } catch {
     return failure("failed");
