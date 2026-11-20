@@ -1,4 +1,10 @@
-import type { ChildDto, ChildNoteCard, ChildState, ReviewItemDto } from "@polvo/shared";
+import type {
+  ChildDto,
+  ChildNoteCard,
+  ChildState,
+  ReportFile,
+  ReviewItemDto,
+} from "@polvo/shared";
 
 import type { CapacityRow, ChildRow, NoteRow, ReviewRow } from "../domains/orchestration";
 import { fid } from "../ids";
@@ -150,6 +156,11 @@ interface ChildSpec {
   reported?: number;
   /** What it answered (its report). */
   reply?: string;
+  /**
+   * The files its last run changed, as its report lists them: its chat shows the changes card
+   * (for a child proposed on its lead: "Proposed as a pull request in <lead>").
+   */
+  changed?: ReportFile[];
   live?: "working";
 }
 
@@ -368,9 +379,13 @@ const CHILDREN: ChildSpec[] = [
     title: "Tighten the chapter 4 exercises",
     task: "Give every exercise in chapter 4 one right answer and a worked solution. Its own pull request, on top of the chapter's.",
     state: "reported",
-    files: 0,
+    files: 2,
     additions: 64,
     deletions: 12,
+    changed: [
+      { path: "chapters/04/exercises.md", status: "modified", additions: 52, deletions: 12, hidden: false },
+      { path: "chapters/04/solutions.md", status: "added", additions: 12, deletions: 0, hidden: false },
+    ],
     commits: 1,
     checks: "passed",
     cost: 520_000,
@@ -480,7 +495,14 @@ const sayWhat = (n: number, text: string, i = 0): Step[] => {
   ];
 };
 
-const end = (cost: number, files = 0, additions = 0, deletions = 0, summary = "Done."): Step[] => [
+const end = (
+  cost: number,
+  files = 0,
+  additions = 0,
+  deletions = 0,
+  summary = "Done.",
+  list: ReportFile[] = [],
+): Step[] => [
   {
     delay: 200,
     body: {
@@ -500,7 +522,7 @@ const end = (cost: number, files = 0, additions = 0, deletions = 0, summary = "D
         state: "succeeded",
         endReason: null,
         summary,
-        files: [],
+        files: list,
         additions,
         deletions,
         costMicrousd: cost,
@@ -667,7 +689,17 @@ export function orchestration(out: ChatSeed): OrchestrationSeed {
             ? { text: c.task, kind: "default", minutesAgo: c.started, queuedAhead: c.queueAhead ?? 0 }
             : c.live
               ? { text: c.task, kind: "default", minutesAgo: c.started, live: c.live }
-              : {
+              : c.changed
+                ? {
+                    text: c.task,
+                    kind: "default",
+                    minutesAgo: c.started,
+                    steps: [
+                      ...sayWhat(n, c.reply ?? "Done."),
+                      ...end(c.cost, c.changed.length, c.additions, c.deletions, c.reply ?? "Done.", c.changed),
+                    ],
+                  }
+                : {
                   text: c.task,
                   kind: "default",
                   minutesAgo: c.started,

@@ -181,6 +181,22 @@ describe("a child whose work is proposed on its lead", () => {
     expect(within(row).queryByRole("button", { name: "Merge" })).toBeNull();
   });
 
+  it("in the demo, its own chat shows where its work went", async () => {
+    renderApp(`/chat/${CHILD_CHAT.exercises}`, { ...polvera, resume: false });
+    await screen.findByTestId("changes-card", {}, { timeout: 3000 });
+    // The lead's stack is read after the card is drawn: the card turns into where the work went.
+    await waitFor(() =>
+      expect(screen.getByTestId("changes-card")).toHaveTextContent(
+        "Proposed as a pull request in Chapter 4 sprint.",
+      ),
+    );
+    const card = screen.getByTestId("changes-card");
+    expect(within(card).getByRole("link", { name: /Open the pull requests in Chapter 4 sprint/ })).toHaveAttribute(
+      "href",
+      `/chat/${CHAT.leadSprint}?prs=open`,
+    );
+  });
+
   it("its changes card says so and links to the lead's stack", () => {
     setActiveSpaceId(SPACE.polvera);
     const exercises = proposals().find((p) => p.id === PROPOSAL.exercises)!;
