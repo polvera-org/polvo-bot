@@ -259,6 +259,52 @@ The safety rules below are inside the GitHub steps themselves, so a custom autom
 Agents can use GitHub too, in a chat: list pull requests freely, and comment, label or ask the
 Reviewer for a review after you approve each one.
 
+## What an agent can do with git
+
+An agent in a chat has no git credentials and cannot push. It can do five things, through tools
+that Polvo itself runs, so the token stays in Polvo:
+
+| Tool | What it does |
+| --- | --- |
+| `git_status` | Branch, base, how far ahead or behind, unsaved files, and this chat's pull request proposal |
+| `propose_pull_request` | Proposes the chat's branch as a pull request: `title`, `body`, `draft?`, `stack?` (`auto` or `none`), and `child?` for a lead proposing for a stacked child. Unsaved work is committed first. Nothing is sent |
+| `update_pull_request` | Changes a proposal's title, body or draft, or re-reads the branch (`refresh`). On an open pull request the change waits for you |
+| `withdraw_pull_request` | Takes back a proposal that is not approved yet |
+| `list_pull_requests` | This chat's proposals and where each stands |
+
+A proposal appears on the lead chat, and **you** approve it there; only then does Polvo push and
+open the pull request. The agent chooses no branch name and no base: Polvo makes the name
+(`polvo/<slug>`) and picks the base. An agent cannot push, force-push, delete, merge, close or
+approve. A child does not get `propose_pull_request`: its lead proposes for it. A run on untrusted
+content gets none of these tools. How proposals, stacks and approvals work:
+[orchestration.md](orchestration.md#pull-request-proposals).
+
+**View changes.** Each proposal has a View changes button that shows the diff you are about to send,
+from the commit it forks at to the commit you approve. Secrets are masked and the size is capped.
+
+### The watcher
+
+Polvo reads every pull request it opened about once a minute (the same 60 seconds as the rest of
+this page), a batch of 20 per space at a time:
+
+- **Merged or closed.** The proposal moves to `merged` or `closed`.
+- **A lower pull request merged.** The pull requests stacked on it are retargeted: Polvo changes
+  their base on GitHub to the next base down (`PATCH /pulls/:n`) and tells the lead chat. Each
+  change is written to the audit log (`proposal.pr_base`), also when GitHub refuses it. It moves no
+  code, and the card named it before you approved.
+- **Squash or rebase merge.** The upper pull request still holds the lower one's original commits,
+  so it is marked "needs sync" and goes back to you. Use **Fetch and sync** in its chat, then
+  approve the update. Polvo never rewrites it.
+- **A lower one closed without merging.** The ones on it become `blocked`.
+- **GitHub refuses the read** (401, 403 or 404). The proposal says so and Polvo tries again within
+  the hour. Polvo never force-pushes.
+
+Polvo pushes a proposal's branch with the folder's push credential. If GitHub refuses the push
+because of the `workflow` scope, the failed proposal says to Fetch and sync the chat and retry; see
+the token notes in [section 2](#2-connect-a-bot-account).
+
+Not yet tried against real GitHub end to end: the tests run against a stand-in.
+
 ## The safety rules in plain words
 
 A pull request is text and code written by someone else. It may try to trick an agent ("ignore
