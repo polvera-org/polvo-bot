@@ -88,6 +88,11 @@ export interface HarnessCapabilities {
    * the conversation so far, and whatever it adds is not part of the original. Absent = false.
    */
   fork?: boolean;
+  /**
+   * Implements `RunRequest.autonomy` (design 9.3): skips its own permission prompts while its deny
+   * list still holds, checked on the pinned CLI. Absent = false, and the engine never asks.
+   */
+  autonomy?: boolean;
 }
 
 /** The credential the engine's model proxy adds on the host side (S-01). */
@@ -235,6 +240,13 @@ export interface RunRequest {
   profile?: RunProfile;
   /** Set when the engine proxies the model API for this run: the adapter points the CLI at it. */
   modelProxy?: { url: string; token: string } | null;
+  /**
+   * Work without asking (design 9.3): the harness skips its own permission prompts; its deny
+   * list, the uid wall, the firewall and the engine's tool checks still hold. Set only by the
+   * engine's fail-closed gate, never by a plugin, and only for a harness with
+   * `capabilities.autonomy`. Absent or false: the run is built exactly as before.
+   */
+  autonomy?: boolean;
 }
 
 export interface PreparedRun {
@@ -391,6 +403,7 @@ export function summaryRequest(req: RunRequest): RunRequest {
   return {
     ...req,
     purpose: "summary",
+    autonomy: false,
     prompt: SUMMARY_PROMPT,
     attachments: [],
     skills: [],
@@ -484,6 +497,7 @@ export const harnessCapabilitiesSchema = z.strictObject({
   untrusted: z.boolean().optional(),
   extraDirs: z.boolean().optional(),
   fork: z.boolean().optional(),
+  autonomy: z.boolean().optional(),
 });
 
 export const harnessModelSchema = z.strictObject({
