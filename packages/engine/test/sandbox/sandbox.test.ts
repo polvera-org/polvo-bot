@@ -298,6 +298,34 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     expect(out.steps[0]!.exitCode).toBe(0);
   });
 
+  it("goes on past a failing step that says so, times each step, and copies the commit asked for", async () => {
+    const first = git(checkout, "rev-parse", "HEAD").trim();
+    writeFileSync(path.join(checkout, "package.json"), '{"name":"second"}\n');
+    git(checkout, "commit", "-q", "-am", "second");
+    const sb = sandbox();
+    const out = await sb.exec(SPACE, {
+      pluginId: "github",
+      sessionId: "s",
+      rev: first,
+      steps: [
+        { ...step("exit 4"), continueOnFailure: true },
+        step('grep -q \'"x"\' package.json'),
+        step("exit 5"),
+        step("echo never"),
+      ],
+    });
+    expect(out.steps.map((x) => x.exitCode)).toEqual([4, 0, 5]);
+    expect(out.steps.every((x) => Number.isInteger(x.durationMs) && x.durationMs >= 0)).toBe(true);
+    // Without `rev`: HEAD, the second commit.
+    const head = await sb.exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step('grep -q \'"second"\' package.json')] });
+    expect(head.steps[0]!.exitCode).toBe(0);
+    // Only a full commit id: never a ref name, never an option.
+    for (const rev of ["HEAD", "--output=/tmp/x", first.slice(0, 12), `${first}\n`])
+      await expect(sb.exec(SPACE, { pluginId: "github", sessionId: "s", rev, steps: [step("true")] })).rejects.toMatchObject({
+        code: "invalid",
+      });
+  });
+
   it("kills a step that runs past its timeout", async () => {
     const out = await sandbox().exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step("sleep 30", "off", 1000)] });
     expect(out.steps[0]).toMatchObject({ timedOut: true });
