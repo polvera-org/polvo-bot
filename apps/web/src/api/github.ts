@@ -1,6 +1,7 @@
 import {
   isTerminalGithubRunState,
   type GithubAutomationResetInput,
+  type GithubCheckSuggestionsDto,
   type GithubConnectInput,
   type GithubConnectionDto,
   type GithubOverviewDto,
@@ -66,6 +67,10 @@ export const resetGithubAutomation = (fullName: string) => {
   });
 };
 
+/** Check commands named after the repo's own scripts; the owner picks what to add. */
+export const getGithubCheckSuggestions = (fullName: string) =>
+  request<GithubCheckSuggestionsDto>(`${repoPath(fullName)}/check-suggestions`);
+
 /** True while a run is queued or running: the activity list then refreshes every 2 s. */
 export const hasActiveRun = (runs: readonly GithubRunDto[] | undefined): boolean =>
   (runs ?? []).some((r) => !isTerminalGithubRunState(r.state));
@@ -114,6 +119,17 @@ export function useGithubRuns(enabled = true) {
         ? GITHUB_POLL_MS.active
         : GITHUB_POLL_MS.idle,
     ...QUIET_IN_BACKGROUND,
+  });
+}
+
+/** Suggested checks for a repo, asked for only while its Checks field is shown. */
+export function useGithubCheckSuggestions(fullName: string, enabled: boolean) {
+  const spaceId = useActiveSpaceId();
+  return useQuery({
+    queryKey: spaceKey(spaceId, "github", "check-suggestions", fullName),
+    queryFn: () => getGithubCheckSuggestions(fullName),
+    enabled: spaceId !== null && enabled,
+    staleTime: 5 * 60_000,
   });
 }
 

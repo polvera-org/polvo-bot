@@ -717,6 +717,14 @@ export const githubRepoPatch = githubRepoSettingsSchema
   );
 export type GithubRepoPatch = z.input<typeof githubRepoPatch>;
 
+/**
+ * `GET /api/plugins/github/repos/:owner/:repo/check-suggestions`: check commands the screen may
+ * offer, named after the default branch's root `package.json` scripts. The owner confirms them;
+ * nothing is run because it was suggested.
+ */
+export const githubCheckSuggestionsSchema = z.object({ commands: z.array(githubCheckCommand).max(5) });
+export type GithubCheckSuggestionsDto = z.infer<typeof githubCheckSuggestionsSchema>;
+
 /** `POST /api/plugins/github/repos/:owner/:repo/pause` and `POST /api/plugins/github/pause` (all repos). */
 export const githubPauseInput = z.object({ paused: z.boolean() });
 export type GithubPauseInput = z.input<typeof githubPauseInput>;
