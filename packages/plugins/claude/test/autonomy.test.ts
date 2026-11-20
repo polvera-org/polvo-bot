@@ -17,8 +17,10 @@ import { claudeSettings } from "../src/settings.js";
 const POOL = { uid: 61000, gid: 61000 };
 /** The run's per-run model proxy grant. Not a real token shape. */
 const GRANT = { url: "http://127.0.0.1:4422", token: "polvo-run-not-a-real-token" };
+/** The per-run process limits (W12), as the engine sets them. */
+const LIMITS = { processes: 1024, dataBytes: 8 * 1024 ** 3, fileBytes: 1024 ** 3, openFiles: 8192 };
 /** What the engine's gate hands over for an autonomous run. */
-const AUTO = { autonomy: true, runAs: POOL, modelProxy: GRANT } as const;
+const AUTO = { autonomy: true, runAs: POOL, modelProxy: GRANT, processLimits: LIMITS } as const;
 
 const req = (over: Partial<RunRequest> = {}): RunRequest => {
   const r = tempRunRequest(over);
@@ -121,6 +123,19 @@ describe("claude: work without asking", () => {
       const settings = claudeSettings(req(r), null) as { permissions?: { disableBypassPermissionsMode?: string } };
       expect(settings.permissions?.disableBypassPermissionsMode).toBe("disable");
     }
+  });
+
+  it("never without the per-run process limits (m2)", () => {
+    for (const processLimits of [undefined, null]) {
+      const r = { ...AUTO, mcp, processLimits };
+      expect(autonomousRun({ ...r, permission: "edit" })).toBe(false);
+      const a = args(r);
+      expect(a).not.toContain(SKIP_PERMISSIONS_FLAG);
+      expect(a[a.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
+      const settings = claudeSettings(req(r), null) as { permissions?: { disableBypassPermissionsMode?: string } };
+      expect(settings.permissions?.disableBypassPermissionsMode).toBe("disable");
+    }
+    expect(autonomousRun({ ...AUTO, permission: "edit" })).toBe(true);
   });
 
   it("a read run or a summary never skips permissions", () => {
