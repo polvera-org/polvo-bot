@@ -31,7 +31,7 @@ steps:
     agent: ada
     title: "Review page shows the one queue, one by one; badge and pill share the count"
     depends_on: [s2-queue-backend]
-    status: doing
+    status: done
 
   - id: s4-proposal-data
     phase: implement
