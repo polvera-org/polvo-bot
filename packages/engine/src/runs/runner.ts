@@ -1422,6 +1422,14 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     return { req, closeNetwork, autonomy };
   }
 
+  /** The chat's line for the gate's answer: on, or why not; null when the agent did not ask. */
+  const autonomyNotice = (d: AutonomyDecision): string | null =>
+    d.on
+      ? "Working without asking. Its deny list, the network setting and polvo's approvals still apply."
+      : d.reason
+        ? `Asks as usual: ${d.reason}`
+        : null;
+
   /** " Also reaches api and web.", or nothing without extra folders. */
   const alsoIn = (w: Workdir): string =>
     w.extras.length > 0 ? ` Also reaches ${w.extras.map((x) => x.workspace.name).join(", ")}.` : "";
@@ -1618,8 +1626,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     if (!untrusted && !harness.capabilities.resume && a.session.conversationId !== null)
       await forgetConversation(a);
     const built = await requestOf();
-    const { autonomy } = built;
-    let { req, closeNetwork } = built;
+    let { req, closeNetwork, autonomy } = built;
     a.runDir = req.runDir;
     a.env = req.env;
     a.network = req.network ? "on" : "off";
@@ -1636,14 +1643,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     await inSpace(space, (db) => markRunRunning(db, run.id));
     a.log.append({ type: "run.status", status: "running" });
     // Said on every run the agent asked it for: on, or why not.
-    if (autonomy.on || autonomy.reason)
-      a.log.append({
-        type: "notice",
-        code: "autonomy",
-        message: autonomy.on
-          ? "Working without asking. Its deny list, the network setting and polvo's approvals still apply."
-          : `Asks as usual: ${autonomy.reason}`,
-      });
+    const said = autonomyNotice(autonomy);
+    if (said) a.log.append({ type: "notice", code: "autonomy", message: said });
     if (a.firstOfSession)
       a.log.append({
         type: "notice",
@@ -1689,7 +1690,18 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       a.session = { ...a.session, conversationId: null };
       a.holdConversation = true;
       closeNetwork();
-      ({ req, closeNetwork } = await requestOf());
+      const first = autonomy;
+      ({ req, closeNetwork, autonomy } = await requestOf());
+      // The retry is gated again, with the setting as it is now: when the answer changed, the chat
+      // says what this attempt does.
+      if (autonomy.on !== first.on || autonomy.reason !== first.reason)
+        a.log.append({
+          type: "notice",
+          code: "autonomy",
+          message:
+            autonomyNotice(autonomy) ??
+            "Asks as usual: work without asking was turned off for this agent.",
+        });
       a.env = req.env;
       // The run costs both attempts: a harness that reports totals restarts them.
       a.estimator = afterAttempt(a.estimator.snapshot(), estimatorOf(a, run.model));

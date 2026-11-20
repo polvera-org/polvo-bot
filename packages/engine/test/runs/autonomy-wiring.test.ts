@@ -148,4 +148,57 @@ describe.skipIf(!reachable)("work without asking, as the runner wires it", () =>
     expect(req.autonomy).toBeUndefined();
     expect(autonomyNotices(await t.events(second.runId))).toEqual([]);
   });
+
+  // m5: the fresh-chat retry is gated again; when its answer differs, the chat says so.
+  it("the fresh-chat retry repeats the notice when its answer differs from the first attempt's", async () => {
+    const h = autonomous("auto-retry");
+    const t = await boot(h);
+    const agent = await t.agent({ harness: h.id, autonomy: true });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const send = async (text: string) => {
+      const sent = await t.engine.threads.send(t.space, ref.threadId, { text, origin: owner(t.ownerId) });
+      if (sent.kind !== "started") throw new Error(`"${text}" was ${sent.kind}`);
+      await t.done(sent.runId);
+      return sent.runId;
+    };
+    h.script(fakeScripts.reply("It is 4."));
+    await send("what is 2+2?");
+
+    // The resume fails before any output, and the owner turned the setting off meanwhile.
+    const resume = h.resume.bind(h);
+    h.resume = async (req) => {
+      await t.db((d) => updateAgent(d, agent.id, { autonomy: false }));
+      return resume(req);
+    };
+    h.script([{ exit: { code: 1, signal: null, stderrTail: "chat not found" } }]);
+    h.script(fakeScripts.reply("Sunny."));
+    const runId = await send("and the weather?");
+    h.resume = resume;
+
+    expect(h.calls.filter((c) => c.req.runId === runId).map((c) => c.mode)).toEqual(["resume", "start"]);
+    expect(autonomyNotices(await t.events(runId))).toEqual([
+      HOST_NO,
+      "Asks as usual: work without asking was turned off for this agent.",
+    ]);
+  });
+
+  it("the retry says nothing more when its answer is the same", async () => {
+    const h = autonomous("auto-retry-same");
+    const t = await boot(h);
+    const agent = await t.agent({ harness: h.id, autonomy: true });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const send = async (text: string) => {
+      const sent = await t.engine.threads.send(t.space, ref.threadId, { text, origin: owner(t.ownerId) });
+      if (sent.kind !== "started") throw new Error(`"${text}" was ${sent.kind}`);
+      await t.done(sent.runId);
+      return sent.runId;
+    };
+    h.script(fakeScripts.reply("It is 4."));
+    await send("what is 2+2?");
+    h.script([{ exit: { code: 1, signal: null, stderrTail: "chat not found" } }]);
+    h.script(fakeScripts.reply("Sunny."));
+    const runId = await send("and the weather?");
+    expect(h.calls.filter((c) => c.req.runId === runId).map((c) => c.mode)).toEqual(["resume", "start"]);
+    expect(autonomyNotices(await t.events(runId))).toEqual([HOST_NO]);
+  });
 });
