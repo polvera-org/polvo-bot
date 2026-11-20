@@ -1524,6 +1524,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       // The harness says; one that does not is inferred from the configuration.
       permissionTool:
         harness.capabilities.permissionPrompt ?? config.permissionHarnesses.includes(harness.id),
+      ...(untrusted ? { untrusted: true } : {}),
       log: a.log,
       meter: a.meter,
       watchdog: { pause: () => watchdog.pause(), resume: () => watchdog.resume() },

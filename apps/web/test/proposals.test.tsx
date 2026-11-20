@@ -1,0 +1,374 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import type { FinalReport, ProposalDto, SessionDto } from "@polvo/shared";
+import { ToastProvider } from "@polvo/ui";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { spaceKey } from "../src/api/queryClient";
+import { UNKNOWN_AGENT } from "../src/lib/agents";
+import { childNext, proposalStatus, proposalsSummary } from "../src/lib/children";
+import { SPACE } from "../src/mock/fixtures/ids";
+import { CHAT, CHILD_CHAT } from "../src/mock/fixtures/orchestration";
+import { PROPOSAL, proposals } from "../src/mock/fixtures/proposals";
+import { ChangesCard } from "../src/routes/chat/cards";
+import { ChatEnvContext, type ChatEnv } from "../src/routes/chat/env";
+import { newRunView, type RunView } from "../src/routes/chat/run";
+import { setActiveSpaceId } from "../src/state/activeSpace";
+import { user } from "./chat-helpers";
+import { renderApp } from "./helpers";
+
+/*
+ * Pull request proposals in the web (pr-proposals design 2.8): the stack above a lead chat's
+ * message box, the helpers' rows, a child's changes card and the review page, on the mock
+ * (`mock/domains/proposals.ts`, fixtures in `mock/fixtures/proposals.ts`).
+ */
+
+const polvera = { spaceId: SPACE.polvera };
+
+afterEach(() => setActiveSpaceId(null));
+
+/** The lead chat's stack, opened. */
+async function openStack(threadId: string) {
+  const u = user();
+  renderApp(`/chat/${threadId}`, { ...polvera, resume: false });
+  const stack = await screen.findByTestId("proposal-stack", {}, { timeout: 3000 });
+  const summary = within(stack).getByRole("button", { expanded: false });
+  await u.click(summary);
+  const card = (title: string) =>
+    within(stack)
+      .getAllByTestId("proposal")
+      .find((c) => c.textContent?.includes(title))!;
+  return { u, stack, summary, card };
+}
+
+describe("the stack in a lead's chat", () => {
+  it("shows the stack bottom first, what goes where, and the agent's text as plain text", async () => {
+    const { stack, summary, card } = await openStack(CHAT.leadSprint);
+    expect(summary).toHaveTextContent("2 pull requests to approve");
+    const cards = within(stack).getAllByTestId("proposal");
+    expect(cards).toHaveLength(2);
+    const [lower, upper] = cards as [HTMLElement, HTMLElement];
+    expect(lower).toHaveTextContent("Chapter 4: proofreading, glossary and image paths");
+    expect(lower).toHaveTextContent("polvo/chapter-4-sprint → main");
+    expect(lower).toHaveTextContent("Written by Lesson Writer. Unverified.");
+    expect(lower).toHaveTextContent("10 files, 277 lines");
+    expect(upper).toBe(card("Chapter 4 exercises: one right answer each"));
+    expect(upper).toHaveTextContent(
+      "polvo/tighten-the-chapter-4-exercises → polvo/chapter-4-sprint · on top of Chapter 4: proofreading",
+    );
+    expect(upper).toHaveTextContent(
+      /When Chapter 4: proofreading.* merges, this one switches its base to main/,
+    );
+    expect(upper).toHaveTextContent("Written by Reviewer. Unverified.");
+    // Where it came from: a link to the child's chat.
+    expect(
+      within(upper).getByRole("link", { name: "Tighten the chapter 4 exercises" }),
+    ).toHaveAttribute("href", `/chat/${CHILD_CHAT.exercises}`);
+    // The markdown link an agent wrote stays text: no link to follow.
+    const body = within(upper).getByRole("region", { name: /Description of/ });
+    expect(body).toHaveTextContent("[the answer key](https://example.com/answer-key)");
+    expect(within(upper).queryByRole("link", { name: /answer key/ })).toBeNull();
+    // Its lines are kept as written: the newlines reach the page, and the style keeps them.
+    expect(body.textContent).toBe(
+      "Every exercise in chapter 4 has one right answer and a worked solution.\n\nSee [the answer key](https://example.com/answer-key) for the reasoning.",
+    );
+    const css = readFileSync(
+      join(import.meta.dirname, "../src/routes/chat/proposals.css"),
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(/\.proposal__body\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/white-space:\s*pre-wrap/);
+  });
+
+  it("Approve stack lists what goes out, asks first, then sends both bottom-up", async () => {
+    const { u, stack } = await openStack(CHAT.leadSprint);
+    await u.click(within(stack).getByRole("button", { name: "Approve stack" }));
+    const dialog = await screen.findByRole("dialog", { name: "Approve these 2 pull requests?" });
+    const items = within(dialog).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Chapter 4: proofreading, glossary and image paths");
+    expect(items[0]).toHaveTextContent("polvo/chapter-4-sprint → main");
+    expect(items[1]).toHaveTextContent("Chapter 4 exercises: one right answer each");
+    expect(dialog).toHaveTextContent("switches its base to where the lower one went, by itself");
+    await u.click(within(dialog).getByRole("button", { name: "Approve 2" }));
+    expect(await screen.findByText("Approved 2. They go out bottom first.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(stack).queryAllByRole("button", { name: "Approve" })).toHaveLength(0),
+    );
+  });
+
+  it("edit changes the title; reject takes a note and blocks the one on top", async () => {
+    const { u, stack, card } = await openStack(CHAT.leadSprint);
+    await u.click(within(card("Chapter 4: proofreading")).getByRole("button", { name: "Edit" }));
+    const edit = await screen.findByRole("dialog", { name: "Edit the pull request" });
+    const title = within(edit).getByLabelText("Title");
+    await u.clear(title);
+    await u.click(within(edit).getByRole("button", { name: "Save" }));
+    expect(within(edit).getByText("Write a title.")).toBeInTheDocument();
+    await u.type(title, "Chapter 4 for Friday");
+    await u.click(within(edit).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      await within(stack).findByRole("heading", { name: "Chapter 4 for Friday" }),
+    ).toBeInTheDocument();
+
+    await u.click(within(card("Chapter 4 for Friday")).getByRole("button", { name: "Reject…" }));
+    const reject = await screen.findByRole("dialog", { name: "Reject Chapter 4 for Friday?" });
+    await u.type(within(reject).getByLabelText("Note (optional)"), "Not before the exercises.");
+    await u.click(within(reject).getByRole("button", { name: "Reject" }));
+    expect(await screen.findByText("Rejected. Nothing was pushed.")).toBeInTheDocument();
+    // The exercises sat on it: blocked now, with the way out on its card.
+    await waitFor(() => expect(card("Chapter 4 exercises").dataset.state).toBe("blocked"));
+    expect(
+      within(card("Chapter 4 exercises")).getByRole("button", {
+        name: "Propose on the base instead",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("approving the lower one alone publishes it, and the one on top waits for it", async () => {
+    const { u, card } = await openStack(CHAT.leadSprint);
+    await u.click(within(card("Chapter 4: proofreading")).getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText("Approved. It is being pushed now.")).toBeInTheDocument();
+  });
+
+  it("failed retries, blocked proposes on the base, open sends its new commits", async () => {
+    const { u, stack, summary, card } = await openStack(CHAT.leadChecks);
+    expect(summary).toHaveTextContent(
+      "Pull requests: 1 to approve, 1 didn't go out, 1 blocked, 1 ended",
+    );
+    const failed = card("Book build: link check and image cache");
+    expect(failed).toHaveTextContent("GitHub refused the push");
+    expect(failed).toHaveTextContent("Changes how the project is built or checked (CI)");
+    await u.click(within(failed).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Approved. It is being pushed now.")).toBeInTheDocument();
+
+    const blocked = card("Cache the resized images between builds");
+    expect(blocked).toHaveTextContent("The pull request under it will not land");
+    await u.click(within(blocked).getByRole("button", { name: "Propose on the base instead" }));
+    expect(await screen.findByText("Proposed on main. It waits for your OK.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(card("Cache the resized images between builds").dataset.state).toBe("proposed"),
+    );
+    expect(card("Cache the resized images between builds")).toHaveTextContent(
+      "polvo/cache-the-book-s-images → main",
+    );
+
+    const open = card("Citation style guide in the publisher's format");
+    expect(within(open).getByRole("link", { name: /Pull request #42/ })).toHaveAttribute(
+      "href",
+      "https://github.com/example/book/pull/42",
+    );
+    await u.click(within(open).getByRole("button", { name: "Send the new commits" }));
+    expect(await screen.findAllByText("Approved. It is being pushed now.")).not.toHaveLength(0);
+
+    // The ended one: how it ended and its pull request, no buttons.
+    const ended = within(stack)
+      .getAllByTestId("proposal")
+      .find((c) => c.dataset.state === "closed")!;
+    expect(ended).toHaveTextContent("Book build: link check");
+    expect(ended).toHaveTextContent("Closed");
+    expect(within(ended).queryAllByRole("button")).toHaveLength(0);
+    expect(within(stack).getByRole("heading", { name: "Ended" })).toBeInTheDocument();
+  });
+});
+
+describe("a child whose work is proposed on its lead", () => {
+  it("its helper row says where its pull request stands and offers no merge", async () => {
+    const u = user();
+    renderApp(`/chat/${CHAT.leadSprint}`, { ...polvera, resume: false });
+    const strip = await screen.findByTestId("children-strip", {}, { timeout: 3000 });
+    await u.click(within(strip).getByRole("button", { expanded: false }));
+    const row = within(strip)
+      .getAllByTestId("child-row")
+      .find((r) => r.textContent?.includes("Tighten the chapter 4 exercises"))!;
+    expect(await within(row).findByTestId("child-proposal")).toHaveTextContent(
+      "Pull request: Waits for your OK",
+    );
+    expect(within(row).getByTestId("child-next")).toHaveTextContent(
+      "Decide on its pull request under Pull requests.",
+    );
+    expect(within(row).queryByRole("button", { name: "Merge" })).toBeNull();
+  });
+
+  it("a helper row says its pull request's state once", async () => {
+    const u = user();
+    renderApp(`/chat/${CHAT.leadChecks}`, { ...polvera, resume: false });
+    const strip = await screen.findByTestId("children-strip", {}, { timeout: 3000 });
+    await u.click(within(strip).getByRole("button", { expanded: false }));
+    const row = within(strip)
+      .getAllByTestId("child-row")
+      .find((r) => r.textContent?.includes("Update the citation style guide"))!;
+    expect(await within(row).findByTestId("child-proposal")).toHaveTextContent(
+      "Pull request: New commits to send",
+    );
+    // Its own state (pull request open) only mirrors the proposal's: not said a second time.
+    expect(row).not.toHaveTextContent("Pull request open");
+    expect(row).toHaveAccessibleName(/pull request: New commits to send/);
+  });
+
+  it("in the demo, its own chat shows where its work went", async () => {
+    renderApp(`/chat/${CHILD_CHAT.exercises}`, { ...polvera, resume: false });
+    await screen.findByTestId("changes-card", {}, { timeout: 3000 });
+    // The lead's stack is read after the card is drawn: the card turns into where the work went.
+    await waitFor(() =>
+      expect(screen.getByTestId("changes-card")).toHaveTextContent(
+        "Proposed as a pull request in Chapter 4 sprint.",
+      ),
+    );
+    const card = screen.getByTestId("changes-card");
+    expect(within(card).getByRole("link", { name: /Open the pull requests in Chapter 4 sprint/ })).toHaveAttribute(
+      "href",
+      `/chat/${CHAT.leadSprint}?prs=open`,
+    );
+  });
+
+  it("its changes card says so and links to the lead's stack", () => {
+    setActiveSpaceId(SPACE.polvera);
+    const exercises = proposals().find((p) => p.id === PROPOSAL.exercises)!;
+    const { spaceId: _space, ...dto } = exercises;
+    const qc = new QueryClient({
+      defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+    });
+    qc.setQueryData(spaceKey(SPACE.polvera, "proposals", "thread", CHILD_CHAT.exercises), [
+      dto satisfies ProposalDto,
+    ]);
+    qc.setQueryData(spaceKey(SPACE.polvera, "threads", CHAT.leadSprint), {
+      id: CHAT.leadSprint,
+      title: "Chapter 4 sprint",
+    });
+    const env: ChatEnv = {
+      threadId: CHILD_CHAT.exercises,
+      agent: UNKNOWN_AGENT,
+      asker: null,
+      lookOf: () => UNKNOWN_AGENT,
+      session: {
+        id: "00000000-0000-4000-8000-000000000001",
+        changes: "committed",
+        canOpenPr: true,
+        prUrl: null,
+      } as SessionDto,
+      workspaceName: "book",
+      readOnly: false,
+      thinksWith: (h, m) => `${h} ${m}`,
+      openModel: null,
+      openChanges: null,
+      say: null,
+      requestPr: () => undefined,
+    };
+    const run: RunView = {
+      ...newRunView("00000000-0000-4000-8000-000000000002", "succeeded"),
+      report: {
+        files: [
+          { path: "chapter-4.md", status: "modified", additions: 3, deletions: 1, hidden: false },
+        ],
+      } as FinalReport,
+    };
+    const router = createMemoryRouter(
+      [
+        {
+          path: "/",
+          element: (
+            <ChatEnvContext.Provider value={env}>
+              <ChangesCard run={run} actionable />
+            </ChatEnvContext.Provider>
+          ),
+        },
+      ],
+      { initialEntries: ["/"] },
+    );
+    render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <RouterProvider router={router} />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    const c = within(screen.getByTestId("changes-card"));
+    expect(
+      c.getByText("Proposed as a pull request in Chapter 4 sprint. It waits for your OK there."),
+    ).toBeInTheDocument();
+    expect(
+      c.getByRole("link", { name: /Open the pull requests in Chapter 4 sprint/ }),
+    ).toHaveAttribute("href", `/chat/${CHAT.leadSprint}?prs=open`);
+    expect(c.queryByRole("button", { name: /pull request/ })).toBeNull();
+  });
+});
+
+describe("proposals on the review page", () => {
+  const entries = () => screen.getAllByTestId("review-entry");
+  const entryOf = (t: string) => entries().find((e) => e.textContent?.includes(t));
+
+  it("each has the card's buttons, and every one counts", async () => {
+    renderApp("/review", polvera);
+    const list = await screen.findAllByTestId("review-entry");
+    const props = list.filter((e) => e.dataset.kind === "proposal");
+    expect(props).toHaveLength(5);
+    const upper = entryOf("Pull request: Chapter 4 exercises")!;
+    expect(await within(upper).findByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(within(upper).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(upper).toHaveTextContent("Written by Reviewer. Unverified.");
+    expect(
+      await within(entryOf("Pull request: Cache the resized images")!).findByRole("button", {
+        name: "Propose on the base instead",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("review-count")).toHaveTextContent(`${list.length} wait on you`);
+  });
+
+  it("one by one: a decision on a proposal moves on to the next", async () => {
+    const u = user();
+    const { router } = renderApp(`/review?focus=proposal:${PROPOSAL.citations}`, polvera);
+    await waitFor(() => expect(entries()).toHaveLength(1));
+    expect(entries()[0]).toHaveTextContent("Citation style guide");
+    await u.click(
+      await within(entries()[0]!).findByRole("button", { name: "Send the new commits" }),
+    );
+    await waitFor(() => expect(entries()[0]).not.toHaveTextContent("Citation style guide"));
+    expect(router.state.location.search).not.toContain(PROPOSAL.citations);
+  });
+});
+
+describe("proposal words", () => {
+  it("say where a proposal stands, sum a stack up, and take over a child's next step", () => {
+    expect(proposalStatus({ state: "proposed", unpushed: false })).toEqual({
+      label: "Waits for your OK",
+      tone: "needs",
+    });
+    expect(proposalStatus({ state: "open", unpushed: true }).tone).toBe("needs");
+    expect(proposalStatus({ state: "open", unpushed: false }).tone).toBe("done");
+    expect(proposalStatus({ state: "blocked", unpushed: false }).tone).toBe("failed");
+    expect(proposalStatus({ state: "publishing", unpushed: false }).tone).toBe("working");
+    expect(proposalsSummary([{ state: "proposed", unpushed: false }])).toBe(
+      "1 pull request to approve",
+    );
+    expect(
+      proposalsSummary([
+        { state: "proposed", unpushed: false },
+        { state: "open", unpushed: true },
+        { state: "merged", unpushed: false },
+      ]),
+    ).toBe("Pull requests: 2 to approve, 1 merged");
+    const kid = {
+      kind: "stacked" as const,
+      state: "reported" as const,
+      closed: false,
+      files: 2,
+      commits: 1,
+      canOpenPr: true,
+      branch: "agent/x",
+      workspaceName: "book",
+      reviewItemId: null,
+    };
+    expect(childNext(kid).merge).toBe(true);
+    expect(childNext(kid, { state: "proposed", unpushed: false })).toMatchObject({
+      merge: false,
+      pr: false,
+      close: false,
+    });
+    // An ended proposal leaves the child as it was.
+    expect(childNext(kid, { state: "rejected", unpushed: false }).merge).toBe(true);
+  });
+});

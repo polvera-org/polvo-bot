@@ -110,3 +110,40 @@ describe.skipIf(!hasGit)("fake GitHub over git", () => {
     expect(r.stdout.trim()).toBe(after.head.sha);
   });
 });
+
+describe("fake GitHub pull request state", () => {
+  let gh: FakeGithub;
+  beforeAll(async () => {
+    gh = await startFakeGithub();
+    gh.state.tokens[TOKEN] = { user: { id: 4242, login: "polvo-bot" } };
+    gh.state.tokens[READ_ONLY] = { user: { id: 4242, login: "polvo-bot" }, permissions: { pull_requests: "read" } };
+  });
+  afterAll(async () => {
+    await gh?.close();
+  });
+  const patch = (token: string, n: number, body: unknown) =>
+    fetch(`${gh.url}/repos/acme/app/pulls/${n}`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("reads merged state, and PATCH retargets an open PR's base and text with pull requests write", async () => {
+    gh.pull("acme/app", { number: 3, sha: "a".repeat(40), base: { ref: "polvo/lower" } });
+    gh.pull("acme/app", { number: 2, sha: "b".repeat(40), state: "closed", merged: true, merge_commit_sha: "c".repeat(40) });
+    const read = async (n: number) =>
+      (await (await fetch(`${gh.url}/repos/acme/app/pulls/${n}`, { headers: { authorization: `Bearer ${TOKEN}` } })).json()) as Record<string, unknown>;
+    expect(await read(2)).toMatchObject({ state: "closed", merged: true, merge_commit_sha: "c".repeat(40) });
+    expect((await read(2)).merged_at).toEqual(expect.any(String));
+    expect(await read(3)).toMatchObject({ state: "open", merged: false, merged_at: null, base: { ref: "polvo/lower" } });
+
+    expect((await patch(READ_ONLY, 3, { base: "main" })).status).toBe(403);
+    const res = await patch(TOKEN, 3, { base: "main", title: "New title", body: "New body" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ base: { ref: "main" }, title: "New title", body: "New body" });
+    expect(gh.state.writes.at(-1)).toMatchObject({ method: "PATCH", path: "/repos/acme/app/pulls/3", body: { base: "main" } });
+    // A closed PR's base does not move; a PR that is not there is 404.
+    expect((await patch(TOKEN, 2, { base: "main" })).status).toBe(422);
+    expect((await patch(TOKEN, 9, { title: "x" })).status).toBe(404);
+  });
+});

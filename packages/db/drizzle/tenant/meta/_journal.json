@@ -92,6 +92,20 @@
       "when": 1795010935012,
       "tag": "0012_subscription_billing",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795189758109,
+      "tag": "0013_pr_proposals",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795200144223,
+      "tag": "0014_pr_proposal_text_by",
+      "breakpoints": true
     }
   ]
 }

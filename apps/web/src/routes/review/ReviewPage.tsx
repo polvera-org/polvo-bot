@@ -1,413 +1,326 @@
-import { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
+import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+import { ArrowRightIcon } from "@phosphor-icons/react/dist/csr/ArrowRight";
 import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
-import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
-import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
-import {
-  AgentAvatar,
-  Button,
-  ConfirmDialog,
-  Dialog,
-  Icon,
-  StatusPill,
-  Textarea,
-  useToast,
-} from "@polvo/ui";
-import { useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { AgentAvatar, Button, Icon, ScrollArea, SegmentedControl, StatusPill } from "@polvo/ui";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 
-import {
-  ApiError,
-  useChildren,
-  useDecideReview,
-  useMergeChild,
-  useReview,
-  useSpaceSettings,
-  useStopChild,
-  useThread,
-  type Child,
-  type ChildMergeResult,
-  type ReviewItem,
-} from "../../api";
+import { useReview, type QueueEntry, type QueueKind } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { useAgentLook } from "../../lib/agents";
-import {
-  diffWords,
-  filesWords,
-  mergeOutcomeWords,
-  reasonWords,
-  refusalWords,
-  type Limits,
-} from "../../lib/children";
-import { relativeDay } from "../../lib/dates";
+import { formatStamp, relativeDay } from "../../lib/dates";
 import { safeHref } from "../../lib/links";
+import { Actions, ProposalEntry } from "./actions";
 
 import "./review.css";
 
 /**
- * Route `/review`: what waits for the owner's decision. A child's merge that is past a limit or
- * touches a sensitive path (approve, reject, send back with a note), an independent child's
- * pull request to tick off when it is merged on GitHub, and a lead's child that finished with
- * changes and waits for the merge button (merge or close, as in the lead's chat). Oldest first.
+ * Route `/review`: the one queue of everything that waits on the owner (design 2.9). An agent's
+ * or an automation's approval, a child's merge past a limit, a lead's child that finished with
+ * changes, an independent child's pull request, a pull request proposal (with the same card and
+ * buttons as in its lead's chat), and a pull request to tick off. Each entry says
+ * what it is, where it came from, what yes does, and carries its own decisions; they go to the
+ * route of its kind. The server orders it: what holds a run first.
+ *
+ * Two ways to go through it: the list, and one by one (`?focus=<entry id>`), where deciding an
+ * entry moves on to the next and Previous / Next (or the arrow keys) step through.
  */
 export function ReviewPage() {
   const review = useReview();
-  const settings = useSpaceSettings().data;
-  const limits: Limits = {
-    mergeMaxLines: settings?.mergeMaxLines ?? 1000,
-    mergeMaxFiles: settings?.mergeMaxFiles ?? 25,
-  };
   return (
     <PageScaffold
       title="Review"
-      description="Work your agents finished that needs your decision before it lands. Nothing here merges until you say so."
+      description="Everything that waits on you: approvals, merges and pull requests. Nothing here goes ahead until you say so."
     >
       <QueryView
         query={review}
         label="the review queue"
-        isEmpty={(d) => d.items.length === 0 && d.ready.length === 0}
+        isEmpty={(d) => d.entries.length === 0}
         empty={{
           icon: <Icon icon={ListChecksIcon} size={40} />,
-          title: "Nothing to review",
+          title: "Nothing waits on you",
           description:
-            "When a lead's child finishes work for you to merge, changes more than the limits allow, or touches a sensitive file, it waits here for you.",
+            "An agent's or an automation's request for your OK, a helper's merge that is past a limit or touches a sensitive file, a helper that finished with changes, and a pull request to open or tick off all wait here for you.",
         }}
       >
-        {(d) => (
-          <ol className="review-list" aria-label="Waiting for your decision">
-            {d.items.map((item) => (
-              <ReviewEntry key={item.id} item={item} limits={limits} />
-            ))}
-            {d.ready.map((child) => (
-              <ReadyEntry key={child.id} child={child} />
-            ))}
-          </ol>
-        )}
+        {(d) => <Queue entries={d.entries} count={d.count} />}
       </QueryView>
     </PageScaffold>
   );
 }
 
-/** One item, printed on the page: what it is, why it is here, how big, and the decision. */
-function ReviewEntry({ item, limits }: { item: ReviewItem; limits: Limits }) {
-  const look = useAgentLook();
-  const agent = look(item.child.agentId);
-  // The child's +/- lines come from the lead's children (the item carries the total only).
-  const child = useChildren(item.lead.threadId).data?.find((c) => c.id === item.child.id);
-  const decide = useDecideReview();
-  const { toast } = useToast();
-  const [sending, setSending] = useState(false);
-  const pr = item.kind === "pull_request";
-  const approved = item.state === "approved";
+/** Waits on the owner, with something to decide (what `count` counts). */
+const decidable = (e: QueueEntry) => e.state === "waiting" && e.actions.some((a) => a !== "open");
 
-  const run = (decision: "approve" | "reject" | "done", done: string) =>
-    decide.mutate(
-      { id: item.id, decision },
-      {
-        // An approve says what the merge did (it can wait for the lead's turn, or meet conflicts).
-        onSuccess: (res) =>
-          toast(
-            res.outcome && res.outcome !== "merged"
-              ? mergeOutcomeWords(res.outcome)
-              : { title: done, variant: "success" },
-          ),
-        onError: (err) =>
-          toast({
-            title: refusalWords(err, "Couldn't do that. Try again.", item.child.title),
-            variant: "danger",
-          }),
-      },
-    );
-
+/** Typing in a field or answering a dialog: the arrow keys are theirs. */
+function keysBusy(target: EventTarget | null): boolean {
+  if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return true;
+  if (!(target instanceof HTMLElement)) return false;
   return (
-    <li className="review-item" data-testid="review-item" aria-labelledby={`review-${item.id}`}>
-      <div className="review-item__head">
-        <AgentAvatar seed={agent.seed} size={40} />
-        <div className="review-item__what">
-          <p className="review-item__kind polvo-label">
-            {pr ? "Pull request" : `Merge into ${item.lead.title}`} · {relativeDay(item.createdAt)}
-          </p>
-          <h2 className="review-item__title" id={`review-${item.id}`}>
-            {item.child.title}
-          </h2>
-          <p className="review-item__by">
-            {item.child.agentName}, for {item.lead.agentName}
-            {item.workspaceName ? ` · in ${item.workspaceName}` : ""}
-          </p>
-        </div>
-        {approved ? (
-          <StatusPill tone="done">Approved, merging</StatusPill>
-        ) : (
-          <StatusPill tone="needs">Needs you</StatusPill>
-        )}
-      </div>
-
-      <ul className="review-item__why" aria-label="Why it is here">
-        {item.reasons.map((r) => (
-          <li key={r}>{reasonWords(r, item, limits)}</li>
-        ))}
-      </ul>
-
-      <p className="review-item__size" data-testid="review-size">
-        <span>{filesWords(item.files)}</span>
-        <span>{item.lines.toLocaleString("en-US")} lines</span>
-        {child ? <span className="review-item__diff">{diffWords(child.additions, child.deletions)}</span> : null}
-        {item.child.branch ? (
-          <span className="review-item__branch">
-            <Icon icon={GitBranchIcon} size={14} /> {item.child.branch}
-          </span>
-        ) : null}
-      </p>
-
-      <p className="review-item__links">
-        <Link className="review-link" to={`/chat/${item.child.threadId}`}>
-          Open {item.child.agentName}'s chat <Icon icon={ArrowUpRightIcon} size={14} />
-        </Link>
-        <Link className="review-link" to={`/chat/${item.lead.threadId}`}>
-          Open the lead's chat <Icon icon={ArrowUpRightIcon} size={14} />
-        </Link>
-        {safeHref(item.prUrl) ? (
-          <a className="review-link" href={safeHref(item.prUrl)} target="_blank" rel="noreferrer">
-            Open the pull request <Icon icon={ArrowSquareOutIcon} size={14} />
-          </a>
-        ) : null}
-      </p>
-
-      {approved ? null : (
-        <div className="review-item__actions">
-          {pr ? (
-            <Button
-              variant="primary"
-              loading={decide.isPending}
-              onClick={() => run("done", "Marked as done.")}
-            >
-              Done
-            </Button>
-          ) : (
-            <>
-              <Button
-                variant="primary"
-                loading={decide.isPending && decide.variables?.decision === "approve"}
-                disabled={decide.isPending}
-                onClick={() => run("approve", `Merged into ${item.lead.title}.`)}
-              >
-                Approve and merge
-              </Button>
-              <Button variant="secondary" disabled={decide.isPending} onClick={() => setSending(true)}>
-                Send back…
-              </Button>
-              <Button
-                variant="danger"
-                loading={decide.isPending && decide.variables?.decision === "reject"}
-                disabled={decide.isPending}
-                onClick={() => run("reject", "Rejected. The branch is kept.")}
-              >
-                Reject
-              </Button>
-            </>
-          )}
-        </div>
-      )}
-
-      <SendBack
-        open={sending}
-        item={item}
-        busy={decide.isPending}
-        onClose={() => setSending(false)}
-        onSend={(note) =>
-          decide.mutate(
-            { id: item.id, decision: "send_back", note },
-            {
-              onSuccess: () => {
-                setSending(false);
-                toast({ title: `Sent back to ${item.child.agentName}.`, variant: "success" });
-              },
-              onError: (err) =>
-                toast({ title: sendBackRefusal(err, item.child.title), variant: "danger" }),
-            },
-          )
-        }
-      />
-    </li>
+    target.isContentEditable ||
+    ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) ||
+    target.closest('[role="radiogroup"]') !== null
   );
 }
 
-/**
- * A lead's child that finished with changes within the limits: nothing is past a limit, it just
- * waits for the owner. The same merge and close as the row in the lead's chat.
- */
-function ReadyEntry({ child }: { child: Child }) {
-  const look = useAgentLook();
-  const agent = look(child.agentId);
-  const lead = useThread(child.leadThreadId).data;
-  const leadTitle = lead?.title ?? "the lead's chat";
-  const navigate = useNavigate();
-  const merge = useMergeChild();
-  const stop = useStopChild();
-  const { toast } = useToast();
-  const [closing, setClosing] = useState(false);
-  const fail = (err: unknown, fallback: string) =>
-    toast({ title: refusalWords(err, fallback, child.title), variant: "danger" });
-  const merged = (res: ChildMergeResult) => {
-    const words = mergeOutcomeWords(res.outcome);
-    // Over a limit after all: it is an item in this queue now, on this page.
-    toast(
-      res.outcome === "merged" ? { title: `Merged into ${leadTitle}.`, variant: "success" } : words,
+function Queue({ entries, count }: { entries: QueueEntry[]; count: number }) {
+  const [params, setParams] = useSearchParams();
+  const focus = params.get("focus");
+  const setFocus = (id: string | null) =>
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        if (id) next.set("focus", id);
+        else next.delete("focus");
+        return next;
+      },
+      { replace: true },
     );
+  // Where the focused entry was. Once it leaves the queue (decided here or elsewhere), the entry
+  // that moved up into its place is the next one, and the address follows it.
+  const [last, setLast] = useState(0);
+  const found = focus === null ? -1 : entries.findIndex((e) => e.id === focus);
+  if (found >= 0 && found !== last) setLast(found);
+  const at = found >= 0 ? found : Math.max(0, Math.min(last, entries.length - 1));
+  const one = focus !== null;
+  const current = one ? entries[at] : undefined;
+  const moved = one && found < 0 && current ? current.id : null;
+  useEffect(() => {
+    if (moved) setFocus(moved);
+  });
+
+  const step = (by: 1 | -1) => {
+    const next = entries[at + by];
+    if (next) setFocus(next.id);
   };
-  const close = () =>
-    stop.mutate(
-      { id: child.id, discard: true },
-      {
-        onSuccess: () => {
-          setClosing(false);
-          toast({ title: `Closed ${child.title}.`, variant: "info" });
-        },
-        onError: (err) => {
-          setClosing(false);
-          fail(err, "Couldn't close it. Try again.");
-        },
-      },
-    );
-  const ended = child.state === "stopped" ? "Stopped" : "Finished";
+  // After a decision: the next entry still waiting on the owner, after this one first.
+  const advance = (decided: string) => {
+    const i = entries.findIndex((e) => e.id === decided);
+    const rest = [...entries.slice(i + 1), ...entries.slice(0, Math.max(0, i))];
+    const next = rest.find(decidable) ?? rest[0];
+    if (next) setFocus(next.id);
+  };
+
+  // The arrow keys (and j / k) step through, one by one only.
+  useEffect(() => {
+    if (!one) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || keysBusy(event.target)) return;
+      const by = ({ ArrowRight: 1, j: 1, ArrowLeft: -1, k: -1 } as const)[
+        event.key as "ArrowRight" | "j" | "ArrowLeft" | "k"
+      ];
+      if (by === undefined) return;
+      event.preventDefault();
+      step(by);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   return (
-    <li className="review-item" data-testid="review-ready" aria-labelledby={`ready-${child.id}`}>
+    <div className="review-queue">
+      <div className="review-queue__bar">
+        <p className="review-queue__count" data-testid="review-count">
+          {count === 0
+            ? "Nothing waits on you"
+            : count === 1
+              ? "1 waits on you"
+              : `${count} wait on you`}
+        </p>
+        <SegmentedControl
+          aria-label="View"
+          size="sm"
+          value={one ? "one" : "list"}
+          onValueChange={(v) =>
+            setFocus(v === "one" ? ((entries.find(decidable) ?? entries[0])?.id ?? null) : null)
+          }
+          options={[
+            { value: "list", label: "List" },
+            { value: "one", label: "One by one" },
+          ]}
+        />
+      </div>
+
+      {one && current ? (
+        <section className="review-one" aria-label="One by one">
+          <div className="review-one__nav">
+            <span className="review-one__where" aria-live="polite">
+              {at + 1} of {entries.length}
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
+              leadingIcon={<Icon icon={ArrowLeftIcon} size={14} />}
+              disabled={at === 0}
+              onClick={() => step(-1)}
+            >
+              Previous
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              trailingIcon={<Icon icon={ArrowRightIcon} size={14} />}
+              disabled={at >= entries.length - 1}
+              onClick={() => step(1)}
+            >
+              Next
+            </Button>
+          </div>
+          <ol className="review-list" aria-label="Waiting for your decision">
+            <QueueItem key={current.id} entry={current} onDecided={() => advance(current.id)} />
+          </ol>
+        </section>
+      ) : (
+        <ol className="review-list" aria-label="Waiting for your decision">
+          {entries.map((e) => (
+            <QueueItem key={e.id} entry={e} />
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+/** What kind of thing it is, as the entry's first line says it. */
+const KIND_WORDS: Record<QueueKind, string> = {
+  approval: "Needs your OK",
+  merge: "Merge past a limit",
+  ready_child: "Ready to merge",
+  child_pr: "Ready for a pull request",
+  proposal: "Pull request proposal",
+  pr_tick: "Pull request to tick off",
+};
+
+/** Where it came from, in words. */
+function fromWords(from: QueueEntry["from"]): string {
+  switch (from.kind) {
+    case "chat":
+      return `From the chat ${from.label}`;
+    case "routine":
+      return `From the routine ${from.label}`;
+    case "child":
+      return `From the helper ${from.label}`;
+    case "automation":
+      return `From the automation ${from.label}`;
+  }
+}
+
+/** The pill: a problem in flame, work already under way in sky, else lime (it waits on you). */
+function EntryState({ entry }: { entry: QueueEntry }) {
+  if (entry.problem) return <StatusPill tone="failed">{entry.problem}</StatusPill>;
+  if (entry.state === "in_progress") return <StatusPill tone="working">In progress</StatusPill>;
+  if (entry.blocking)
+    return (
+      <StatusPill tone="needs" data-testid="review-blocking">
+        {entry.from.kind === "automation" ? "Holding an automation" : "Holding a run"}
+      </StatusPill>
+    );
+  return <StatusPill tone="needs">Needs you</StatusPill>;
+}
+
+/** A fact long enough to need lines of its own (a pull request's description, notes). */
+const isLong = (value: string) => value.includes("\n") || value.length > 240;
+
+/** The entry's facts: hairline rows, a small label and the value. A long value scrolls in place. */
+function Facts({ details }: { details: QueueEntry["details"] }) {
+  if (details.length === 0) return null;
+  return (
+    <dl className="review-facts">
+      {details.map((d) => {
+        const href = d.label === "Pull request" ? safeHref(d.value) : undefined;
+        return (
+          <div key={d.label}>
+            <dt>{d.label}</dt>
+            <dd>
+              {href ? (
+                <a className="review-link" href={href} target="_blank" rel="noreferrer">
+                  {d.value}
+                </a>
+              ) : isLong(d.value) ? (
+                <ScrollArea
+                  maxHeight={220}
+                  className="review-facts__long"
+                  tabIndex={0}
+                  role="region"
+                  aria-label={d.label}
+                >
+                  {d.value}
+                </ScrollArea>
+              ) : (
+                d.value
+              )}
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+/** One entry, printed on the page: what it is, where from, what yes does, its facts, its buttons. */
+function QueueItem({ entry, onDecided }: { entry: QueueEntry; onDecided?: () => void }) {
+  const look = useAgentLook();
+  const agent = entry.from.agentId ? look(entry.from.agentId) : null;
+  const titleId = `review-${entry.id.replace(/[^a-zA-Z0-9-]/g, "-")}`;
+  const classes = [
+    "review-item",
+    entry.blocking ? "review-item--blocking" : "",
+    entry.problem ? "review-item--problem" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <li
+      className={classes}
+      data-testid="review-entry"
+      data-kind={entry.kind}
+      aria-labelledby={titleId}
+    >
       <div className="review-item__head">
-        <AgentAvatar seed={agent.seed} size={40} />
+        {/* No character on an approval: it is a consent surface. */}
+        {agent && entry.kind !== "approval" ? <AgentAvatar seed={agent.seed} size={40} /> : null}
         <div className="review-item__what">
           <p className="review-item__kind polvo-label">
-            Merge into {leadTitle} · {relativeDay(child.reportedAt ?? child.updatedAt)}
+            {KIND_WORDS[entry.kind]} · {relativeDay(entry.since)}
           </p>
-          <h2 className="review-item__title" id={`ready-${child.id}`}>
-            {child.title}
+          <h2 className="review-item__title" id={titleId}>
+            {entry.title}
           </h2>
           <p className="review-item__by">
-            {child.agentName}
-            {lead?.agentId ? `, for ${look(lead.agentId).name}` : ""}
-            {child.workspaceName ? ` · in ${child.workspaceName}` : ""}
+            {fromWords(entry.from)}
+            {entry.expiresAt ? ` · answer by ${formatStamp(entry.expiresAt)}` : ""}
           </p>
         </div>
-        <StatusPill tone="needs">Ready to merge</StatusPill>
+        <EntryState entry={entry} />
       </div>
 
-      <ul className="review-item__why" aria-label="Why it is here">
-        <li>{ended}. Its work waits for you to merge it or close it.</li>
-      </ul>
-
-      <p className="review-item__size" data-testid="review-size">
-        {child.files > 0 ? <span>{filesWords(child.files)}</span> : null}
-        {child.commits > 0 ? (
-          <span>{child.commits === 1 ? "1 commit" : `${child.commits} commits`}</span>
-        ) : null}
-        <span className="review-item__diff">{diffWords(child.additions, child.deletions)}</span>
-        {child.branch ? (
-          <span className="review-item__branch">
-            <Icon icon={GitBranchIcon} size={14} /> {child.branch}
-          </span>
-        ) : null}
-      </p>
-
-      <p className="review-item__links">
-        <Link className="review-link" to={`/chat/${child.threadId}`}>
-          Open {child.agentName}'s chat <Icon icon={ArrowUpRightIcon} size={14} />
-        </Link>
-      </p>
-
-      <div className="review-item__actions">
-        <Button
-          variant="primary"
-          leadingIcon={<Icon icon={GitMergeIcon} size={14} />}
-          loading={merge.isPending}
-          disabled={stop.isPending}
-          onClick={() =>
-            merge.mutate(child.id, {
-              onSuccess: merged,
-              onError: (err) => fail(err, "Couldn't merge it. Try again."),
-            })
-          }
-        >
-          Merge
-        </Button>
-        <Button variant="secondary" onClick={() => void navigate(`/chat/${child.leadThreadId}`)}>
-          Open
-        </Button>
-        <Button variant="secondary" disabled={merge.isPending} onClick={() => setClosing(true)}>
-          Close
-        </Button>
+      <div className="review-item__body">
+        <p className="review-item__asks">{entry.asks}</p>
+        {entry.kind === "proposal" ? (
+          <ProposalEntry
+            entry={entry}
+            onDecided={onDecided}
+            fallback={<Facts details={entry.details} />}
+          />
+        ) : (
+          <Facts details={entry.details} />
+        )}
+        <p className="review-item__links">
+          <Link className="review-link" to={entry.link}>
+            {openWords(entry)} <Icon icon={ArrowUpRightIcon} size={14} />
+          </Link>
+        </p>
+        <Actions entry={entry} onDecided={onDecided} />
       </div>
-
-      <ConfirmDialog
-        open={closing}
-        onClose={() => setClosing(false)}
-        onConfirm={close}
-        loading={stop.isPending}
-        title={`Close ${child.title}?`}
-        description={`Its chat is archived and its copy removed. Nothing is merged: its work stays on ${child.branch ?? "its branch"}.`}
-        confirmLabel="Close it"
-        tone="danger"
-      />
     </li>
   );
 }
 
-/** A refused send back: the server's 400 is about the note, everything else as any refusal. */
-function sendBackRefusal(err: unknown, title: string): string {
-  if (err instanceof ApiError && err.code === "validation_error")
-    return "Write what should change. The child reads your note.";
-  return refusalWords(err, "Couldn't send it back. Try again.", title);
-}
-
-/** Send back needs a note: it goes to the child as a message and starts its next run. */
-function SendBack({
-  open,
-  item,
-  busy,
-  onClose,
-  onSend,
-}: {
-  open: boolean;
-  item: ReviewItem;
-  busy: boolean;
-  onClose: () => void;
-  onSend: (note: string) => void;
-}) {
-  const [note, setNote] = useState("");
-  const [tried, setTried] = useState(false);
-  const empty = note.trim() === "";
-  return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title={`Send "${item.child.title}" back?`}
-      description={`${item.child.agentName} gets your note as a message and works on it again. ${item.lead.agentName} is told.`}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            loading={busy}
-            onClick={() => {
-              setTried(true);
-              if (!empty) onSend(note.trim());
-            }}
-          >
-            Send back
-          </Button>
-        </>
-      }
-    >
-      <Textarea
-        label="What should change?"
-        autosize
-        rows={3}
-        value={note}
-        error={tried && empty ? "Write what should change. The child reads it." : undefined}
-        onChange={(e) => setNote(e.target.value)}
-      />
-    </Dialog>
-  );
+/** Where `link` goes, in words. */
+function openWords(entry: QueueEntry): string {
+  if (entry.from.kind === "automation") return "Open the automation";
+  if (entry.kind === "approval") return "Open the chat";
+  return "Open the lead's chat";
 }

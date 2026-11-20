@@ -293,7 +293,7 @@ steps:
     title: "Owner checks the homelab after cutover: existing spaces, chats and logins still work (human)"
     depends_on: ["w10"]
     artifacts: []
-    status: doing
+    status: done
 
   - id: w11
     phase: implement

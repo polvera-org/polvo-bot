@@ -10,12 +10,22 @@ import {
   withLandlordDb,
   withSpaceDb,
 } from "@polvo/db";
-import { MERGE_REASONS } from "@polvo/engine";
+import {
+  MERGE_REASONS,
+  QUEUE_ACTIONS as ENGINE_QUEUE_ACTIONS,
+  QUEUE_FROM_KINDS as ENGINE_QUEUE_FROM_KINDS,
+  QUEUE_KINDS as ENGINE_QUEUE_KINDS,
+  QUEUE_STATES as ENGINE_QUEUE_STATES,
+} from "@polvo/engine";
 import type { Orchestration } from "@polvo/engine";
 import { fakeScripts } from "@polvo/kernel/testing";
 import type { FakeStep } from "@polvo/kernel/testing";
 import type { SpaceRef } from "@polvo/kernel";
 import {
+  QUEUE_ACTIONS,
+  QUEUE_FROM_KINDS,
+  QUEUE_KINDS,
+  QUEUE_STATES,
   REVIEW_REASONS,
   childListSchema,
   childMergeResult,
@@ -38,6 +48,13 @@ const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`
 describe("review notices", () => {
   it("has the engine's reasons", () => {
     expect([...MERGE_REASONS]).toEqual([...REVIEW_REASONS]);
+  });
+
+  it("has the engine's queue kinds, sources, actions and states", () => {
+    expect([...ENGINE_QUEUE_KINDS]).toEqual([...QUEUE_KINDS]);
+    expect([...ENGINE_QUEUE_FROM_KINDS]).toEqual([...QUEUE_FROM_KINDS]);
+    expect([...ENGINE_QUEUE_ACTIONS]).toEqual([...QUEUE_ACTIONS]);
+    expect([...ENGINE_QUEUE_STATES]).toEqual([...QUEUE_STATES]);
   });
 
   it("says the child's title and the first reason, and links to /review", () => {
@@ -131,7 +148,13 @@ describe.skipIf(!reachable)("review routes", () => {
   it("starts empty", async () => {
     const r = await call("GET", "/api/review");
     expect(r.statusCode).toBe(200);
-    expect(reviewListSchema.parse(r.json())).toEqual({ items: [], ready: [], open: 0 });
+    expect(reviewListSchema.parse(r.json())).toEqual({
+      entries: [],
+      count: 0,
+      items: [],
+      ready: [],
+      open: 0,
+    });
   });
 
   it("the merge button sends a child over a limit to the queue; approving it merges", async () => {
@@ -145,8 +168,23 @@ describe.skipIf(!reachable)("review routes", () => {
 
     const listed = reviewListSchema.parse((await call("GET", "/api/review")).json());
     expect(listed.open).toBe(1);
+    expect(listed.count).toBe(1);
     expect(listed.items).toHaveLength(1);
     const item = listed.items[0]!;
+    // The same item in the one queue, decided at its own route.
+    expect(listed.entries).toHaveLength(1);
+    expect(listed.entries[0]).toMatchObject({
+      id: `merge:${item.id}`,
+      kind: "merge",
+      sourceId: item.id,
+      title: `Merge big into ${item.lead.title}`,
+      from: { kind: "child", threadId: big.threadId, label: "big" },
+      actions: ["approve", "reject", "send_back", "open"],
+      link: `/chat/${leadThreadId}`,
+      blocking: false,
+      expiresAt: null,
+      state: "waiting",
+    });
     expect(item).toMatchObject({
       id: merged.child.reviewItemId,
       kind: "child_merge",
@@ -189,6 +227,22 @@ describe.skipIf(!reachable)("review routes", () => {
     expect(waiting.ready.map((c) => c.id)).toEqual([small.id]);
     expect(waiting.ready[0]).toMatchObject({ leadThreadId, kind: "stacked", closed: false });
     expect(waiting.open).toBe(1);
+    expect(waiting.count).toBe(1);
+    expect(waiting.entries).toMatchObject([
+      {
+        id: `ready_child:${small.id}`,
+        kind: "ready_child",
+        sourceId: small.id,
+        from: { kind: "child", threadId: small.threadId, agentId: lead.id, label: "small" },
+        actions: ["merge", "close", "open"],
+        link: `/chat/${leadThreadId}`,
+        problem: null,
+        state: "waiting",
+      },
+    ]);
+    // The wire's child carries only the shared fields.
+    const raw = (await call("GET", "/api/review")).json<{ ready: object[] }>();
+    expect(raw.ready[0]).not.toHaveProperty("statusError");
     const pressed = await call("POST", `/api/children/${small.id}/merge`);
     expect(pressed.statusCode).toBe(200);
     expect(childMergeResult.parse(pressed.json())).toMatchObject({
@@ -199,7 +253,7 @@ describe.skipIf(!reachable)("review routes", () => {
     expect(closed.statusCode).toBe(409);
     expect(closed.json()).toMatchObject({ error: { details: { reason: "closed" } } });
     const after = reviewListSchema.parse((await call("GET", "/api/review")).json());
-    expect(after).toMatchObject({ ready: [], open: 0 });
+    expect(after).toMatchObject({ entries: [], count: 0, ready: [], open: 0 });
   });
 
   it("answers 404 for an unknown item or child, and the queue needs a signed-in owner", async () => {

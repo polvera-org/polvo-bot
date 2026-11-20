@@ -210,6 +210,44 @@ The workflow is `.github/workflows/ci.yml`. It assumes the author of a pull requ
   the review, Polvo's and the owner's, is the control.
 - **No branch protection** on the Free plan: a red PR can still be merged.
 
+## Pull request proposals
+
+How they work: [orchestration.md](orchestration.md#pull-request-proposals). What holds:
+
+- **The agent never holds a key.** It proposes with a host tool; the engine pushes and opens the
+  pull request with the folder's credential inside `withGitAuth`. The token is in no tool result,
+  audit row or DTO.
+- **Branch names are made by the server** (`polvo/<slug>`, create-only, never forced). The agent
+  picks no branch and no base, only `stack: auto|none`. CI paths are refused at propose time and
+  again at push, measured against the real base.
+- **Only the owner approves.** Every write route calls `requireSpaceOwner`, and a harness cannot
+  reach the API.
+- **An approval is bound to what the owner saw.** The decision carries the commit (`tipSha`) and a
+  hash of the title, body and draft (`textVersion`). If the agent changed either since the card was
+  drawn, the answer is `changed` and nothing is pushed. "Approve stack" carries the pair for every
+  card, and stops at the first mismatch.
+- **The range is measured again before the push.** If the base moved (a lower one was reset,
+  amended or rebased) or the range grew, the proposal goes back to `proposed` with a note and
+  nothing is pushed. This is audited as `proposal.stale`.
+- **A stacked child waits for its lead's unsent commits.** While the lower pull request has commits
+  not pushed yet, the upper one stays `approved` and does not publish, so it never carries
+  commits the owner has not approved under its own approval.
+- **Agent text is labelled and cleaned.** Title and body are marked "Written by <agent>.
+  Unverified." when an agent wrote them. Invisible characters are stripped first, then mentions,
+  closing keywords, credit trailers, HTML and links are defused, then secrets are redacted, so a
+  token split by a zero-width character does not get through. The title is one line of at most 120
+  characters, the body at most 20,000. They show as plain text in the app.
+- **Untrusted runs get no pull request tools.** Children get only the read tools; their lead
+  proposes for them.
+- **Limits.** 10 live proposals per lead chat, 50 per space.
+- **Audit rows.** `proposal.propose`, `update`, `approve`, `reject`, `withdraw`, `publish`,
+  `merged`, `closed`, `blocked`, `retarget`, `stale`, and `proposal.pr_base` for every base change
+  the watcher sends to GitHub, with the result (also when the call fails or is cut off).
+
+Accepted: a retarget after a lower pull request merges needs no new approval. It moves no code,
+and the card says it will happen. Channel-origin runs (Slack, Telegram) can still reach the tools;
+every push still needs the owner's approval.
+
 ## Orchestration: accepted risks
 
 How leads and children work: [orchestration.md](orchestration.md). From the orchestration review (`docs/reviews/orchestration-review.md`). Each holds while every

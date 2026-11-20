@@ -1,4 +1,11 @@
-import type { ChildDto, ChildState, MergeOutcome, ReviewReason } from "@polvo/shared";
+import type {
+  ChildDto,
+  ChildState,
+  MergeOutcome,
+  ProposalDto,
+  ProposalOutcome,
+  ReviewReason,
+} from "@polvo/shared";
 import type { StatusTone } from "@polvo/ui";
 
 import { ApiError, errorMessage } from "../api/client";
@@ -217,6 +224,40 @@ export interface ChildNext {
 
 const NOTHING: ChildNext = { words: null, report: false, merge: false, pr: false, close: false };
 
+/** The fields of a proposal that say where a child's pull request stands. */
+export type ProposalFacts = Pick<ProposalDto, "state" | "unpushed">;
+
+/**
+ * A child whose work is proposed as a pull request on its lead: the proposal decides what is next
+ * (pr-proposals design 2.8). It neither merges nor gets another pull request: one branch never
+ * goes out twice. The row's pill says the state; these words only say what to do about it.
+ */
+function proposedNext(p: ProposalFacts): ChildNext | null {
+  switch (p.state) {
+    case "proposed":
+      return { ...NOTHING, words: "Decide on its pull request under Pull requests." };
+    case "approved":
+    case "publishing":
+      return { ...NOTHING, words: null };
+    case "open":
+      return {
+        ...NOTHING,
+        words: p.unpushed
+          ? "New commits wait for your OK, under Pull requests."
+          : null,
+      };
+    case "failed":
+      return { ...NOTHING, words: "Retry its pull request under Pull requests." };
+    case "blocked":
+      return {
+        ...NOTHING,
+        words: "The pull request under it will not land. Decide it under Pull requests.",
+      };
+    default:
+      return null;
+  }
+}
+
 /** Ran and ended: its work stays as it is until someone writes to it again. */
 const FINISHED = new Set<ChildState>(["reported", "stopped", "failed", "done"]);
 
@@ -235,10 +276,13 @@ const workWords = (c: Pick<ChildDto, "files">) => (c.files > 0 ? filesWords(c.fi
  * The next step of a child, by kind and state. The word "merge" shows only for a child with
  * changes: a stacked one merges into this chat's work, an independent one gets its own pull
  * request. A child that changed nothing (research, a scratch child) is finished: its report is
- * the result and closing it is all that is left.
+ * the result and closing it is all that is left. A child whose work is proposed as a pull request
+ * (`proposal`, live) waits on that proposal instead.
  */
-export function childNext(c: ChildFacts): ChildNext {
+export function childNext(c: ChildFacts, proposal?: ProposalFacts | null): ChildNext {
   if (c.closed) return NOTHING;
+  const proposed = proposal ? proposedNext(proposal) : null;
+  if (proposed) return proposed;
   switch (c.state) {
     case "conflicts":
       return {
@@ -347,4 +391,126 @@ export function childrenSummary(children: readonly Pick<ChildDto, "state" | "clo
   const shown = (Object.keys(BUCKET_WORDS) as Bucket[]).filter((b) => counts.has(b));
   if (shown.length === 1) return `${helpers(children.length)} ${BUCKET_WORDS[shown[0]!]}`;
   return `${helpers(children.length)}: ${shown.map((b) => `${counts.get(b)} ${BUCKET_WORDS[b]}`).join(", ")}`;
+}
+
+/* ---- pull request proposals ---- */
+
+/** A proposal's state as a status: lime waits on the owner, sky is on its way, flame failed. */
+export function proposalStatus(p: ProposalFacts): { label: string; tone: StatusTone } {
+  switch (p.state) {
+    case "proposed":
+      return { label: "Waits for your OK", tone: "needs" };
+    case "approved":
+      return { label: "Approved", tone: "working" };
+    case "publishing":
+      return { label: "Going out", tone: "working" };
+    case "open":
+      return p.unpushed
+        ? { label: "New commits to send", tone: "needs" }
+        : { label: "Pull request open", tone: "done" };
+    case "merged":
+      return { label: "Merged", tone: "done" };
+    case "closed":
+      return { label: "Closed", tone: "quiet" };
+    case "failed":
+      return { label: "Didn't go out", tone: "failed" };
+    case "rejected":
+      return { label: "Rejected", tone: "quiet" };
+    case "withdrawn":
+      return { label: "Withdrawn", tone: "quiet" };
+    case "blocked":
+      return { label: "Blocked", tone: "failed" };
+  }
+}
+
+/** It waits on the owner: what the review queue counts (`WAITING_PROPOSAL_STATES`, and unpushed). */
+export const proposalWaits = (p: ProposalFacts) =>
+  p.state === "proposed" ||
+  p.state === "failed" ||
+  p.state === "blocked" ||
+  (p.state === "open" && p.unpushed);
+
+/** What a decision did, as a toast. */
+export function proposalOutcomeWords(outcome: ProposalOutcome): {
+  title: string;
+  variant: "success" | "info" | "warning";
+} {
+  switch (outcome) {
+    case "publishing":
+      return { title: "Approved. It is being pushed now.", variant: "success" };
+    case "waiting_parent":
+      return {
+        title: "Approved. It goes out once the pull request under it is open.",
+        variant: "info",
+      };
+    case "changed":
+      return {
+        title: "It changed since you looked, so nothing went out. Look at it again.",
+        variant: "warning",
+      };
+    case "rejected":
+      return { title: "Rejected. Nothing was pushed.", variant: "info" };
+  }
+}
+
+/** A proposal's warning (the review queue's reasons), with its own numbers. */
+export function proposalReasonWords(
+  reason: ReviewReason,
+  p: Pick<ProposalDto, "files" | "lines">,
+): string {
+  switch (reason) {
+    case "lines":
+      return `Changes ${n(p.lines)} lines, past the merge limit`;
+    case "files":
+      return `Touches ${n(p.files)} files, past the merge limit`;
+    default:
+      return reasonWords(reason, p, { mergeMaxLines: 0, mergeMaxFiles: 0 });
+  }
+}
+
+/** The words of each bucket of the stack's one line, in the order they show in. */
+const PROPOSAL_BUCKETS = [
+  "to approve",
+  "didn't go out",
+  "blocked",
+  "on the way",
+  "open",
+  "merged",
+  "ended",
+] as const;
+
+function proposalBucket(p: ProposalFacts): (typeof PROPOSAL_BUCKETS)[number] {
+  switch (p.state) {
+    case "proposed":
+      return "to approve";
+    case "failed":
+      return "didn't go out";
+    case "blocked":
+      return "blocked";
+    case "approved":
+    case "publishing":
+      return "on the way";
+    case "open":
+      return p.unpushed ? "to approve" : "open";
+    case "merged":
+      return "merged";
+    case "closed":
+    case "rejected":
+    case "withdrawn":
+      return "ended";
+  }
+}
+
+const pullRequests = (count: number) => `${count} ${count === 1 ? "pull request" : "pull requests"}`;
+
+/**
+ * "2 pull requests to approve", "Pull requests: 1 to approve, 1 open". An open one with commits
+ * to send counts as one to approve: it waits on the owner too.
+ */
+export function proposalsSummary(list: readonly ProposalFacts[]): string {
+  const counts = new Map<string, number>();
+  for (const p of list) counts.set(proposalBucket(p), (counts.get(proposalBucket(p)) ?? 0) + 1);
+  const shown = PROPOSAL_BUCKETS.filter((b) => counts.has(b));
+  if (shown.length === 1) return `${pullRequests(list.length)} ${shown[0]!}`;
+  return `Pull requests: ${shown.map((b) => `${counts.get(b)} ${b}`).join(", ")}`;
 }

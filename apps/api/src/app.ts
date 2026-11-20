@@ -37,6 +37,7 @@ import { instanceRoutes } from "./routes/instance.js";
 import { marketRoutes } from "./routes/market.js";
 import { officeRoutes } from "./routes/office.js";
 import { pluginRoutes } from "./routes/plugins.js";
+import { proposalRoutes } from "./routes/proposals.js";
 import { pushRoutes } from "./routes/push.js";
 import { runRoutes } from "./routes/runs.js";
 import { sessionRoutes } from "./routes/sessions.js";
@@ -155,6 +156,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   threadRoutes(z, ctx);
   childrenRoutes(z, ctx);
   reviewRoutes(z, ctx);
+  proposalRoutes(z, ctx);
   sessionRoutes(z, ctx);
   runRoutes(z, ctx);
   agentRoutes(z, ctx);

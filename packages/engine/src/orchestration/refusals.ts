@@ -58,6 +58,8 @@ export const ORCHESTRATION_REFUSALS = [
   "markers_left",
   /** The lead's copy changed while the merge moved its files: twice. */
   "lead_changed",
+  /** A stacked child with a pull request proposal of its own: it is not merged into the lead too. */
+  "has_proposal",
 ] as const;
 export type OrchestrationRefusalReason = (typeof ORCHESTRATION_REFUSALS)[number];
 
@@ -138,4 +140,14 @@ export const sentences = {
     `${n} files conflict, more than the ${max} you may fix here. Call sync_child, then tell the child to fix the markers.`,
   leadChanged:
     "Your folder changed during the merge. Let your other tool calls finish and call merge_child again.",
+  hasProposal: (title: string) =>
+    `${title} has a pull request proposal of its own, so it is not merged into your branch too. Withdraw the proposal first, or let it go out as its own pull request.`,
+  mergedIntoLead: (leadTitle: string) =>
+    `Merged into ${leadTitle}. It goes out with that chat's pull request.`,
 };
+
+/**
+ * `detail.reason` of the owner's "Open a pull request" on a stacked child its lead merged: its copy
+ * and branch are gone, and its work goes out with the lead's pull request.
+ */
+export const MERGED_INTO_LEAD_REFUSAL = "merged_into_lead";

@@ -35,6 +35,11 @@ export interface ChatEnv {
   /** Ask to open a pull request for the current conversation's changes. */
   requestPr: (() => void) | null;
   /**
+   * A child chat its lead merged: the lead's chat, whose pull request takes its work. Its own copy
+   * and branch are gone, so it offers no pull request of its own. Absent or null otherwise.
+   */
+  mergedInto?: { threadId: string; title: string } | null;
+  /**
    * What a question waiting in this thread is about, by approval id. The stream only says that
    * something waits; the thread knows whether it is a tool, a publish or a pull request.
    */

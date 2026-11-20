@@ -141,6 +141,7 @@ describe.skipIf(!reachable)("migrations from an empty database", () => {
         "pages",
         "permission_rules",
         "plugin_state",
+        "pr_proposals",
         "review_items",
         "run_events",
         "runs",

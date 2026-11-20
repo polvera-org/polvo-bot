@@ -91,13 +91,13 @@ describe("a lead's chat and its children", () => {
     renderApp(`/chat/${CHAT.leadSprint}`, { ...polvera, resume: false });
     const strip = await screen.findByTestId("children-strip", {}, { timeout: 3000 });
     const summary = within(strip).getByRole("button", { expanded: false });
-    expect(summary).toHaveTextContent(/^6 helpers: /);
+    expect(summary).toHaveTextContent(/^7 helpers: /);
     expect(summary).toHaveTextContent(/1 working/);
     expect(summary).toHaveTextContent(/1 waiting for a slot/);
     expect(summary).toHaveTextContent(/1 with conflicts/);
     await u.click(summary);
     const rows = within(strip).getAllByTestId("child-row");
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(7);
     const byTitle = (t: string) => rows.find((r) => r.textContent?.includes(t))!;
     // Working: can be stopped, not merged.
     const running = byTitle("Check the sources in chapter 3");
@@ -153,70 +153,146 @@ describe("a lead's chat and its children", () => {
 });
 
 describe("the review queue", () => {
-  it("counts what waits in the dock and lists each item with why it is there", async () => {
+  const entries = () => screen.getAllByTestId("review-entry");
+  const entryOf = (t: string) => entries().find((e) => e.textContent?.includes(t));
+  const kindsOf = (list: HTMLElement[]) => list.map((e) => e.dataset.kind);
+
+  it("lists one queue of every kind, blocking first, and the badge and the pill show its count", async () => {
     renderApp("/review", polvera);
     await screen.findByRole("heading", { level: 1, name: "Review" });
-    const items = await screen.findAllByTestId("review-item");
-    expect(items).toHaveLength(3);
-    const byTitle = (t: string) => items.find((i) => i.textContent?.includes(t))!;
-    expect(byTitle("Restructure chapter 2")).toHaveTextContent(/past the limit of 1,000/);
-    expect(byTitle("Add a link check to the book build")).toHaveTextContent(/\(CI\)/);
-    expect(byTitle("Add a link check to the book build")).toHaveTextContent(
+    const list = await screen.findAllByTestId("review-entry");
+    expect(new Set(kindsOf(list))).toEqual(
+      new Set(["approval", "merge", "ready_child", "child_pr", "proposal", "pr_tick"]),
+    );
+    // What holds a run or an automation step comes first, and says so.
+    const blocking = list.filter((e) => within(e).queryByTestId("review-blocking"));
+    expect(blocking.length).toBeGreaterThanOrEqual(2);
+    expect(list.slice(0, blocking.length)).toEqual(blocking);
+    const auto = entryOf("Apply Reviewer's notes")!;
+    expect(auto).toHaveTextContent("From the automation Friday lesson review");
+    expect(within(auto).getByTestId("review-blocking")).toHaveTextContent("Holding an automation");
+
+    const over = entryOf("Merge Restructure chapter 2 into Chapter 4 sprint")!;
+    expect(over).toHaveTextContent(/past the limit of 1,000/);
+    expect(entryOf("Merge Add a link check to the book build")).toHaveTextContent(
       "Changes the scripts in package.json",
     );
-    expect(within(byTitle("Restructure chapter 2")).getByTestId("review-size")).toHaveTextContent(
-      /1,430 lines/,
+    // A child whose run failed, and one whose copy could not be read: flame, and no merge for the
+    // one nobody can read.
+    expect(entryOf("Speed up the book build")).toHaveTextContent("Its run failed.");
+    const unread = entryOf("List the broken references")!;
+    expect(unread).toHaveTextContent("Couldn't read its copy.");
+    expect(within(unread).queryByRole("button", { name: "Merge" })).toBeNull();
+    expect(within(unread).getByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(
+      within(entryOf("Add the publisher's citation examples")!).getByRole("button", {
+        name: "Ask for its pull request",
+      }),
+    ).toBeInTheDocument();
+    // A pull request proposal: its card's own buttons, and a way to the stack where it shows.
+    const proposal = entryOf("Pull request: Chapter 4: proofreading, glossary and image paths")!;
+    expect(proposal.dataset.kind).toBe("proposal");
+    expect(await within(proposal).findByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(within(proposal).getByRole("link", { name: /Open the lead's chat/ })).toHaveAttribute(
+      "href",
+      `/chat/${CHAT.leadSprint}`,
     );
-    // Finished children within the limits wait here too, and the dock counts them.
-    const ready = screen.getAllByTestId("review-ready");
-    expect(ready.some((r) => r.textContent?.includes("Proofread chapter 4"))).toBe(true);
+
+    // Every entry waits on the owner, the proposals too.
+    const count = list.length;
+    expect(screen.getByTestId("review-count")).toHaveTextContent(`${count} wait on you`);
     const dock = screen.getByRole("navigation", { name: "Main" });
     await waitFor(() =>
-      expect(within(dock).getByRole("link", { name: /Review/ })).toHaveTextContent(String(3 + ready.length)),
+      expect(within(dock).getByRole("link", { name: /Review/ })).toHaveTextContent(String(count)),
     );
+    // The sidebar's pill counts the same, and steps aside on the page it would open.
+    expect(within(await roster()).queryByTestId("needs-you")).toBeNull();
   });
 
-  it("a finished child ready to merge: Merge merges it and it leaves the page", async () => {
+  it("a finished child ready to merge: Merge merges it and it leaves the queue", async () => {
     const u = user();
     renderApp("/review", polvera);
-    const ready = await screen.findAllByTestId("review-ready");
-    const proofread = ready.find((r) => r.textContent?.includes("Proofread chapter 4"))!;
+    await screen.findAllByTestId("review-entry");
+    const proofread = entryOf("Merge Proofread chapter 4 into Chapter 4 sprint")!;
     expect(proofread).toHaveTextContent("Ready to merge");
     expect(within(proofread).getByRole("button", { name: "Close" })).toBeInTheDocument();
-    expect(within(proofread).getByRole("button", { name: "Open" })).toBeInTheDocument();
     await u.click(within(proofread).getByRole("button", { name: "Merge" }));
-    await waitFor(() =>
-      expect(
-        screen.queryAllByTestId("review-ready").some((r) => r.textContent?.includes("Proofread chapter 4")),
-      ).toBe(false),
-    );
+    await waitFor(() => expect(entryOf("Proofread chapter 4")).toBeUndefined());
   });
 
-  it("send back needs a note; approve merges and the item leaves the queue", async () => {
+  it("close asks first, then the child leaves the queue", async () => {
     const u = user();
     renderApp("/review", polvera);
-    const items = await screen.findAllByTestId("review-item");
-    const over = items.find((i) => i.textContent?.includes("Restructure chapter 2"))!;
+    await screen.findAllByTestId("review-entry");
+    await u.click(
+      within(entryOf("List the broken references")!).getByRole("button", { name: "Close" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Close List the broken references?" });
+    await u.click(within(dialog).getByRole("button", { name: "Close it" }));
+    await waitFor(() => expect(entryOf("List the broken references")).toBeUndefined());
+  });
+
+  it("an automation's approval: Allow answers it and it leaves the queue", async () => {
+    const u = user();
+    renderApp("/review", polvera);
+    await screen.findAllByTestId("review-entry");
+    await u.click(
+      within(entryOf("Apply Reviewer's notes")!).getByRole("button", { name: "Allow" }),
+    );
+    await waitFor(() => expect(entryOf("Apply Reviewer's notes")).toBeUndefined());
+  });
+
+  it("send back needs a note; approve merges and the entry leaves the queue", async () => {
+    const u = user();
+    renderApp("/review", polvera);
+    await screen.findAllByTestId("review-entry");
+    const over = entryOf("Restructure chapter 2")!;
     await u.click(within(over).getByRole("button", { name: "Send back…" }));
-    const dialog = await screen.findByRole("dialog", { name: /Send "Restructure chapter 2" back\?/ });
+    const dialog = await screen.findByRole("dialog", {
+      name: /Send "Restructure chapter 2" back\?/,
+    });
     await u.click(within(dialog).getByRole("button", { name: "Send back" }));
-    expect(within(dialog).getByText("Write what should change. The child reads it.")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Write what should change. The child reads it."),
+    ).toBeInTheDocument();
     await u.type(within(dialog).getByLabelText("What should change?"), "Split it in two.");
     await u.click(within(dialog).getByRole("button", { name: "Send back" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(screen.getAllByTestId("review-item")).toHaveLength(2));
+    await waitFor(() => expect(entryOf("Restructure chapter 2")).toBeUndefined());
 
-    const sensitive = screen
-      .getAllByTestId("review-item")
-      .find((i) => i.textContent?.includes("Add a link check to the book build"))!;
+    const sensitive = entryOf("Add a link check to the book build")!;
     await u.click(within(sensitive).getByRole("button", { name: "Approve and merge" }));
-    await waitFor(() =>
-      expect(
-        screen
-          .queryAllByTestId("review-item")
-          .some((i) => i.textContent?.includes("Add a link check") && !/Approved/.test(i.textContent)),
-      ).toBe(false),
-    );
+    await waitFor(() => expect(entryOf("Add a link check to the book build")).toBeUndefined());
+  });
+
+  it("one by one: one entry at a time, Next and the arrow keys step, a decision moves on", async () => {
+    const u = user();
+    const { router } = renderApp("/review", polvera);
+    const all = await screen.findAllByTestId("review-entry");
+    const total = all.length;
+    await u.click(screen.getByRole("radio", { name: "One by one" }));
+    await waitFor(() => expect(entries()).toHaveLength(1));
+    const where = () => screen.getByText(/^\d+ of \d+$/);
+    expect(where()).toHaveTextContent(`1 of ${total}`);
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+    await u.click(screen.getByRole("button", { name: "Next" }));
+    expect(where()).toHaveTextContent(`2 of ${total}`);
+    await u.keyboard("{ArrowRight}");
+    expect(where()).toHaveTextContent(`3 of ${total}`);
+    await u.keyboard("{ArrowLeft}");
+    expect(where()).toHaveTextContent(`2 of ${total}`);
+
+    // Straight to an entry, by its address: deciding it shows the next one.
+    await router.navigate(`/review?focus=ready_child:${CHILD.reported}`);
+    await waitFor(() => expect(entries()[0]).toHaveTextContent("Proofread chapter 4"));
+    await u.click(within(entries()[0]!).getByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(entries()[0]).not.toHaveTextContent("Proofread chapter 4"));
+    expect(entries()).toHaveLength(1);
+    expect(router.state.location.search).toMatch(/^\?focus=/);
+    expect(router.state.location.search).not.toContain(CHILD.reported);
+
+    await u.click(screen.getByRole("radio", { name: "List" }));
+    await waitFor(() => expect(entries().length).toBe(total - 1));
   });
 });
 

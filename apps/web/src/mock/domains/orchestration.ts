@@ -6,17 +6,22 @@ import {
   type ChildMergeResult,
   type ChildNoteCard,
   type ChildState,
+  type QueueEntryDto,
   type ReviewDecisionResult,
   type ReviewItemDto,
   type ReviewList,
   type ReviewReason,
 } from "@polvo/shared";
 
-import { waitsForMerge } from "../../lib/children";
+import { reasonWords, waitsForMerge } from "../../lib/children";
+import { QUEUE_APPROVALS, UNREADABLE_CHILDREN } from "../fixtures/orchestration";
 import { HttpError, notFound, parse, route, type MockContext } from "../http";
-import { strip, T, type Scoped, type SessionRow, type ThreadRow } from "../types";
+import { APPROVALS, type ApprovalRow } from "../player";
+import { strip, T, type AgentRow, type AutomationRow, type Scoped } from "../types";
+import type { SessionRow, ThreadRow } from "../types";
 import { mustBeSignedIn } from "./auth";
-import { activeRun, sendPrompt } from "./chat";
+import { activeRun, ensureApprovals, sendPrompt } from "./chat";
+import { proposalEntries, withoutProposed } from "./proposals";
 import { orchestrationLimits } from "./settings";
 import { getInSpace, inSpace } from "./util";
 
@@ -195,6 +200,202 @@ function mergeNow(ctx: MockContext, child: ChildRow): ChildRow {
   return merged;
 }
 
+/* ---- the one queue (the engine's `packages/engine/src/queue/`) ---- */
+
+/** Blocking first, then the soonest `expiresAt` (none last), then the oldest `since`. */
+function compareEntries(a: QueueEntryDto, b: QueueEntryDto): number {
+  if (a.blocking !== b.blocking) return a.blocking ? -1 : 1;
+  const ae = a.expiresAt ? Date.parse(a.expiresAt) : Infinity;
+  const be = b.expiresAt ? Date.parse(b.expiresAt) : Infinity;
+  if (ae !== be) return ae < be ? -1 : 1;
+  return a.since.localeCompare(b.since);
+}
+
+/** The badge and the pill: waiting entries the owner can decide (an action other than `open`). */
+const waitingCount = (entries: readonly QueueEntryDto[]) =>
+  entries.filter((e) => e.state === "waiting" && e.actions.some((a) => a !== "open")).length;
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const detail = (label: string, value?: string | null) => (value ? [{ label, value }] : []);
+
+/** A chat's title as the list shows it: the default chat carries its agent's name. */
+function chatTitleOf(ctx: MockContext, thread: ThreadRow): string {
+  if (thread.isDefault === false) return thread.title ?? "New chat";
+  const agent = thread.agentId ? ctx.db.table<AgentRow>(T.agents).get(thread.agentId) : undefined;
+  return agent?.name ?? "Chat";
+}
+
+/** Pending approvals, wherever they show: a chat's, a routine's, a child's, an automation's. */
+function approvalEntries(ctx: MockContext): QueueEntryDto[] {
+  ensureApprovals(ctx);
+  // Automation steps that wait on the owner have no run in the mock: their approvals are seeded
+  // the first time the queue is read (`QUEUE_APPROVALS`), then decided like any other.
+  const table = ctx.db.table<ApprovalRow>(APPROVALS);
+  for (const { approval } of QUEUE_APPROVALS) if (!table.get(approval.id)) table.insert(approval);
+  const threads = ctx.db.table<ThreadRow>(T.threads);
+  return inSpace<ApprovalRow>(ctx, APPROVALS)
+    .filter((a) => a.status === "pending")
+    .map((a) => {
+      const auto = QUEUE_APPROVALS.find((q) => q.approval.id === a.id);
+      const thread = a.threadId ? threads.get(a.threadId) : undefined;
+      let from: QueueEntryDto["from"];
+      let link = thread ? `/chat/${thread.id}` : "/review";
+      const automation = (id: string | null) =>
+        id ? ctx.db.table<AutomationRow>(T.automations).get(id)?.name : undefined;
+      if (auto) {
+        const label = automation(auto.automationId) ?? "An automation";
+        from = { kind: "automation", threadId: null, agentId: null, label };
+        link = `/automations/${auto.automationId}`;
+      } else if (thread?.kind === "routine") {
+        const label = automation(thread.automationId) ?? "A routine";
+        from = { kind: "routine", threadId: thread.id, agentId: thread.agentId, label };
+      } else {
+        const child = thread
+          ? ctx.db.table<ChildRow>(ORCH.children).find((c) => c.threadId === thread.id)
+          : undefined;
+        from = {
+          kind: child ? "child" : "chat",
+          threadId: thread?.id ?? null,
+          agentId: thread?.agentId ?? null,
+          label: thread ? chatTitleOf(ctx, thread) : "A chat",
+        };
+      }
+      return {
+        id: `approval:${a.id}`,
+        kind: "approval",
+        sourceId: a.id,
+        title: a.action,
+        from,
+        asks: a.summary,
+        details: a.details,
+        actions: ["approve", "deny", "open"],
+        link,
+        // A run waits on its tool call; an automation step waits on its own.
+        blocking: a.runId !== null || auto !== undefined,
+        problem: null,
+        since: a.requestedAt,
+        expiresAt: a.expiresAt,
+        state: "waiting",
+      };
+    });
+}
+
+/** A review item: `merge` (a child's merge past a limit) or `pr_tick` (a pull request to tick off). */
+function reviewEntry(ctx: MockContext, v: ReviewItemDto): QueueEntryDto {
+  const base = {
+    sourceId: v.id,
+    from: {
+      kind: "child" as const,
+      threadId: v.child.threadId,
+      agentId: v.child.agentId || null,
+      label: v.child.title,
+    },
+    link: `/chat/${v.lead.threadId}`,
+    blocking: false,
+    problem: null,
+    since: v.createdAt,
+    expiresAt: null,
+  };
+  if (v.kind === "pull_request")
+    return {
+      ...base,
+      id: `pr_tick:${v.id}`,
+      kind: "pr_tick",
+      title: `Pull request for ${v.child.title}`,
+      asks: "Done closes the child once its pull request is merged or closed on GitHub.",
+      details: [
+        ...detail("Pull request", v.prUrl),
+        ...detail("Folder", v.workspaceName),
+        ...detail("Branch", v.child.branch),
+      ],
+      actions: v.state === "open" ? ["done", "open"] : [],
+      state: v.state === "open" ? "waiting" : "in_progress",
+    };
+  const approved = v.state === "approved";
+  const limits = orchestrationLimits(ctx);
+  return {
+    ...base,
+    id: `merge:${v.id}`,
+    kind: "merge",
+    title: `Merge ${v.child.title} into ${v.lead.title}`,
+    asks: approved
+      ? `Approved: it merges into ${v.lead.title} when that chat is free.`
+      : `Approve merges its work into ${v.lead.title}.`,
+    details: [
+      ...detail("Why", v.reasons.map((r) => reasonWords(r, v, limits)).join("; ")),
+      { label: "Changes", value: `${plural(v.files, "file")}, ${plural(v.lines, "line")}` },
+      ...detail("Folder", v.workspaceName),
+      ...detail("Branch", v.child.branch),
+    ],
+    actions: approved ? [] : ["approve", "reject", "send_back", "open"],
+    state: approved ? "in_progress" : "waiting",
+  };
+}
+
+/** The engine's `childWait`: why an open child with no item waits on the owner, if it does. */
+function childWait(c: ChildRow): "merge" | "failed" | "pr" | "unreadable" | null {
+  if (c.closed || c.kind === "scratch") return null;
+  if (!["reported", "stopped", "failed"].includes(c.state)) return null;
+  if (UNREADABLE_CHILDREN.has(c.id)) return "unreadable";
+  if (c.files === 0 && c.commits === 0) return null;
+  if (c.kind === "stacked") return c.state === "failed" ? "failed" : "merge";
+  return c.canOpenPr && !c.prUrl ? "pr" : null;
+}
+
+/** A child that waits without an item: `ready_child` (merge or close) or `child_pr`. */
+function childEntry(ctx: MockContext, c: ChildRow): QueueEntryDto[] {
+  const why = childWait(c);
+  if (!why) return [];
+  const lead = leadSummary(ctx, c).title;
+  const stays = "Close drops its copy; its branch stays.";
+  const merge = `Merge ${c.title} into ${lead}`;
+  // [title, what yes does, what went wrong], as the engine's `waitingChildEntry` words them.
+  const [title, asks, problem] = {
+    merge: [merge, `Merge brings its work into ${lead}. ${stays}`, null],
+    failed: [
+      merge,
+      `Its run failed, but it changed files. Merge brings them into ${lead}. ${stays}`,
+      "Its run failed.",
+    ],
+    pr: [
+      `Pull request for ${c.title}`,
+      `Yes asks to open its own pull request; you approve the push next. ${stays}`,
+      null,
+    ],
+    unreadable: [
+      `${c.title} in ${lead}`,
+      "Its copy could not be read, so what it changed is unknown. Open its chat, or close it; its branch stays.",
+      "Couldn't read its copy.",
+    ],
+  }[why] as [string, string, string | null];
+  const nothing = why === "unreadable" || c.files + c.additions + c.deletions === 0;
+  const changes = nothing ? null : `${plural(c.files, "file")}, +${c.additions} −${c.deletions}`;
+  const pr = why === "pr";
+  return [
+    {
+      id: `${pr ? "child_pr" : "ready_child"}:${c.id}`,
+      kind: pr ? "child_pr" : "ready_child",
+      sourceId: c.id,
+      title,
+      from: { kind: "child", threadId: c.threadId, agentId: c.agentId || null, label: c.title },
+      asks,
+      details: [
+        ...detail("Changes", changes),
+        ...(c.commits > 0 ? [{ label: "Commits", value: String(c.commits) }] : []),
+        ...detail("Folder", c.workspaceName),
+        ...detail("Branch", c.branch),
+      ],
+      actions: why === "unreadable" ? ["close", "open"] : ["merge", "close", "open"],
+      link: `/chat/${c.leadThreadId}`,
+      blocking: false,
+      problem,
+      since: c.reportedAt ?? c.updatedAt,
+      expiresAt: null,
+      state: "waiting",
+    },
+  ];
+}
+
 export const routes = [
   route("GET", "/threads/:id/children", (ctx) => {
     const lead = getInSpace<ThreadRow>(ctx, T.threads, ctx.params.id ?? "", "Thread");
@@ -291,7 +492,10 @@ export const routes = [
     return { child: strip(mergeNow(ctx, row)), outcome: "merged" };
   }),
 
-  /** Open items and approved ones still on their way, oldest first; `open` is the badge. */
+  /**
+   * The one queue (`entries`, design 2.9) built as the engine's `queue/` does, and its `count`.
+   * `items`, `ready` and `open` stay as the API keeps them for now.
+   */
   route("GET", "/review", (ctx): ReviewList => {
     const children = ctx.db.table<ChildRow>(ORCH.children);
     const rows = inSpace<ReviewRow>(ctx, ORCH.reviews)
@@ -300,17 +504,21 @@ export const routes = [
           r.state === "open" || (r.state === "approved" && children.get(r.child.id)?.closed !== true),
       )
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    // A child with a live pull request proposal waits on that: the proposal is its entry.
+    const live = withoutProposed(ctx, inSpace<ChildRow>(ctx, ORCH.children)).map((c) => liveChild(ctx, c));
     // Finished stacked children with changes and no item: they wait for the merge button.
-    const ready = inSpace<ChildRow>(ctx, ORCH.children)
-      .map((c) => liveChild(ctx, c))
+    const ready = live
       .filter(waitsForMerge)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       .map((c) => strip(c));
-    return {
-      items: rows.map((r) => reviewDto(ctx, r)),
-      ready,
-      open: rows.filter((r) => r.state === "open").length + ready.length,
-    };
+    const entries = [
+      ...approvalEntries(ctx),
+      ...rows.map((r) => reviewEntry(ctx, reviewDto(ctx, r))),
+      ...live.flatMap((c) => childEntry(ctx, c)),
+      ...proposalEntries(ctx),
+    ].sort(compareEntries);
+    const count = waitingCount(entries);
+    return { entries, count, items: rows.map((r) => reviewDto(ctx, r)), ready, open: count };
   }),
 
   route("POST", "/review/:id/decision", (ctx): ReviewDecisionResult => {

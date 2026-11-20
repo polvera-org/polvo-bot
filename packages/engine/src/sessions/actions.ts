@@ -9,10 +9,12 @@ import type { Approval, Disposable, EventBus, Logger, SpaceRef } from "@polvo/ke
 import {
   appendMessage,
   getAgent,
+  getChildByThread,
   getSession,
   getSessionWorkspace,
   getSpaceSettings,
   getCredentialBySlot,
+  getThread,
   getWorkspace,
   listAudit,
   listSessionWorkspaces,
@@ -23,17 +25,21 @@ import {
   updateWorkspace,
 } from "@polvo/db";
 import type { Session, SessionChanges, SessionWorkspace, Workspace } from "@polvo/db";
-import { POLVO_REMOTE_BRANCH_RE, isWorkspaceError, stripUserInfo } from "@polvo/workspaces";
+import { isWorkspaceError, stripUserInfo } from "@polvo/workspaces";
 import type { CheckoutRef, CheckoutStatus, FilePatch, Release, Workspaces } from "@polvo/workspaces";
 
 import type { ApprovalView, EngineApprovals } from "../approvals/index.js";
 import type { EngineAudit } from "../audit/index.js";
 import { inSpace } from "../core/context.js";
 import type { SpaceRuntime, Spaces } from "../core/context.js";
-import { EngineError } from "../core/errors.js";
+import { EngineError, isEngineError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { CredentialStore } from "../secrets/index.js";
 import { CHECKS_AUDIT_ACTION } from "../checks/index.js";
+import { MERGED_INTO_LEAD_REFUSAL, sentences } from "../orchestration/refusals.js";
+import { publishBranch, remoteNameCandidates } from "../proposals/publish.js";
+import { createProposals } from "../proposals/service.js";
+import type { Proposals } from "../proposals/service.js";
 import { checkoutRefOf, extraCheckoutRefOf } from "./workdir.js";
 import type { Workdirs } from "./workdir.js";
 import {
@@ -70,6 +76,15 @@ export interface PrBinding {
   base: string;
   title: string;
   body: string;
+  /**
+   * The owner's "Open a pull request" makes a proposal and this card approves it (pr-proposals
+   * design 2.3): approving the card is `proposals.decide("approve")` for `tipSha`, `title` and
+   * `body`. Absent on a "Push branch" card, a card of an extra folder, and cards made before
+   * proposals.
+   */
+  proposalId?: string;
+  /** The proposal's text version when the card was made (title, body and draft). */
+  textVersion?: string;
 }
 
 /** What an approved push or pull request did (orchestration design 12.3, `onPublished`). */
@@ -198,19 +213,7 @@ function refuseOnHelper(session: Session): void {
     );
 }
 
-/** The remote names tried for one branch, in order (decision 13): the name, `-2` to `-4`, the short sha. */
-export function remoteNameCandidates(base: string, tipSha: string): string[] {
-  return [base, `${base}-2`, `${base}-3`, `${base}-4`, `${base}-${tipSha.slice(0, 7)}`];
-}
-
-/** `name`, then the candidates after it (a push that found `name` taken). Unknown shape: just `name`. */
-export function nextRemoteNames(name: string, tipSha: string): string[] {
-  const sha = tipSha.slice(0, 7);
-  const base = name.replace(new RegExp(`-(?:[234]|${sha})$`), "");
-  const all = remoteNameCandidates(base, tipSha);
-  const at = all.indexOf(name);
-  return at < 0 ? [name] : all.slice(at);
-}
+export { nextRemoteNames, remoteNameCandidates } from "../proposals/publish.js";
 
 export function createSessionActions(d: SessionActionsDeps) {
   const { spaces, workspaces, approvals, audit, redactor } = d;
@@ -336,6 +339,30 @@ export function createSessionActions(d: SessionActionsDeps) {
     return { rt, session, ref: extraCheckoutRefOf(spaces, rt, folder), folder };
   }
 
+  /**
+   * A stacked child its lead merged has no copy or branch left: its work is in the lead's branch
+   * and goes out with the lead's pull request. Said as that, not as "no workspace folder".
+   */
+  async function refuseOnMergedChild(space: SpaceRef, session: Session): Promise<void> {
+    if (!session.threadId) return;
+    const threadId = session.threadId;
+    const merged = await inSpace(space, async (db) => {
+      const child = await getChildByThread(db, threadId);
+      if (child?.state !== "merged") return null;
+      const lead = await getThread(db, child.parentThreadId);
+      const leadAgent = lead?.agentId ? await getAgent(db, lead.agentId) : null;
+      const title = lead
+        ? lead.title.trim() || (lead.isDefault ? (leadAgent?.name ?? "the lead") : "New chat")
+        : "the lead's chat";
+      return { leadThreadId: child.parentThreadId, title };
+    });
+    if (!merged) return;
+    throw new EngineError("refused", sentences.mergedIntoLead(merged.title), {
+      reason: MERGED_INTO_LEAD_REFUSAL,
+      leadThreadId: merged.leadThreadId,
+    });
+  }
+
   function need(ref: CheckoutRef | null): CheckoutRef {
     if (!ref) throw new EngineError("no_checkout", "This chat has no workspace folder.");
     return ref;
@@ -386,6 +413,28 @@ export function createSessionActions(d: SessionActionsDeps) {
     try {
       const c = need(ref);
       return await redactedPatches(c, await workspaces.diff(c));
+    } catch (err) {
+      throw asEngineError(err, redactor);
+    }
+  }
+
+  /**
+   * `base..tip` of a folder's mirror: a pull request proposal's pinned range (pr-proposals design
+   * 2.7). Redacted as the chat's diff is; the checkout's `.env` values are read again when it has one.
+   */
+  async function rangeDiff(
+    space: SpaceRef,
+    o: { workspaceId: string; base: string; tip: string; checkoutPath: string | null },
+  ) {
+    const rt = await spaces.resolve(space);
+    try {
+      if (o.checkoutPath) await redactor.refreshDotenv(o.checkoutPath).catch(() => undefined);
+      const d = await workspaces.rangeDiff({
+        mirrorPath: spaces.paths(rt).mirror(o.workspaceId),
+        base: o.base,
+        tip: o.tip,
+      });
+      return { ...d, patches: d.patches.map(redactPatch) };
     } catch (err) {
       throw asEngineError(err, redactor);
     }
@@ -565,6 +614,11 @@ export function createSessionActions(d: SessionActionsDeps) {
   /**
    * Asks to push the branch and (unless `pushOnly`) open a pull request. Nothing leaves until the
    * owner approves the card; the approval is bound to this branch at this commit on this remote.
+   *
+   * The owner's "Open a pull request" on a chat's main folder (pr-proposals design 2.3): the
+   * chat's proposal is made (or updated: re-pinned to this commit) on its lead chat, and the card
+   * is its approval, so the button keeps working end to end. A stacked child's proposal stacks on
+   * its lead's and goes out after it. `pushOnly` and extra folders keep the plain card.
    */
   async function requestPr(
     space: SpaceRef,
@@ -579,6 +633,7 @@ export function createSessionActions(d: SessionActionsDeps) {
   ): Promise<{ approvalId: string }> {
     const { session, ref: maybe, folder } = await load(space, sessionId, o.workspaceId);
     refuseOnHelper(session);
+    await refuseOnMergedChild(space, session);
     const ref = need(maybe);
     const workspaceId = folder ? folder.workspaceId : session.workspaceId!;
     const workspace = await inSpace(space, (db) => getWorkspace(db, workspaceId));
@@ -600,6 +655,53 @@ export function createSessionActions(d: SessionActionsDeps) {
     const settings = await inSpace(space, (db) => getSpaceSettings(db));
     const remote = stripUserInfo(workspace.remoteUrl);
     const at = folder ?? session;
+
+    if (!o.pushOnly && !folder && session.threadId) {
+      const p = await proposals.propose(space, {
+        sourceThreadId: session.threadId,
+        sessionId: session.id,
+        ...(o.title?.trim() ? { title: o.title } : {}),
+        ...(o.body !== undefined ? { body: o.body } : {}),
+        commitUnsaved: false,
+        by: { kind: "owner", userId: o.by.userId },
+      });
+      const remoteBranch = p.remoteBranch ?? ref.branch;
+      const binding: PrBinding = {
+        kind: "pr",
+        sessionId: session.id,
+        workspaceId: workspace.id,
+        branch: ref.branch,
+        remoteBranch,
+        tipSha: p.tipSha,
+        remoteUrl: workspace.remoteUrl,
+        base: p.baseBranch,
+        title: p.title,
+        body: p.body,
+        proposalId: p.id,
+        textVersion: p.textVersion,
+      };
+      const stacked = p.baseKind === "stack";
+      return approvals.request(space, {
+        origin: { kind: "session_action", sessionId: session.id, action: "pr" },
+        sessionId: session.id,
+        ...(session.agentId ? { agentId: session.agentId } : {}),
+        action: "Open pull request",
+        summary: `Push ${remoteBranch} to ${remote} and open a pull request into ${p.baseBranch}.${
+          stacked ? " It goes out once the pull request under it is open." : ""
+        }`,
+        details: [
+          { label: "Branch", value: remoteBranch },
+          { label: "Remote", value: remote },
+          ...(stacked ? [{ label: "Into", value: p.baseBranch }] : []),
+          { label: "Commit", value: p.tipSha.slice(0, 12) },
+          { label: "Commits", value: String(st.appCommits) },
+          { label: "Title", value: p.title },
+          ...(p.body ? [{ label: "Description", value: p.body }] : []),
+        ],
+        binding,
+        expiresInMs: settings.chatApprovalMinutes * 60_000,
+      });
+    }
 
     // The writeup (decisions 11-15): asked before the card, so the owner approves what goes out.
     // An explicit title and body (an owner's, or a lead's for its child) win; then no run is needed.
@@ -689,6 +791,7 @@ export function createSessionActions(d: SessionActionsDeps) {
       sessionId: b.sessionId,
     });
     if (!used) return;
+    if (b.proposalId) return approvedProposal(space, approval, b, b.proposalId);
     const say = (text: string, card?: unknown) =>
       inSpace(space, (db) =>
         appendMessage(db, {
@@ -723,55 +826,20 @@ export function createSessionActions(d: SessionActionsDeps) {
         );
         return;
       }
-      let remoteBranch = b.remoteBranch ?? b.branch;
-      // A polvo/* name not pushed before is created, never updated (review m1): someone may have
-      // made a branch of that name since the card, even at an ancestor of ours. Taken: the next
-      // name, a few times. A name pushed before is updated as usual (no force either way).
-      const recordedNow = await workspaces.remoteBranchOf(ref).catch(() => null);
-      const createOnly =
-        POLVO_REMOTE_BRANCH_RE.test(remoteBranch) && remoteBranch !== recordedNow;
-      const names = createOnly ? nextRemoteNames(remoteBranch, b.tipSha) : [remoteBranch];
-      const push = async (auth?: Parameters<Workspaces["push"]>[1]["auth"]) => {
-        for (let i = 0; ; i++) {
-          try {
-            await workspaces.push(ref, {
-              remoteUrl: b.remoteUrl,
-              baseBranch: b.base,
-              remoteBranch: names[i]!,
-              ...(createOnly ? { createOnly: true } : {}),
-              ...(auth ? { auth } : {}),
-            });
-            remoteBranch = names[i]!;
-            return;
-          } catch (err) {
-            if (!(createOnly && isWorkspaceError(err, "stale") && i + 1 < names.length)) throw err;
-          }
-        }
-      };
-      let prUrl: string | null = null;
-      let compare: string | null = null;
-      const afterPush = async (token: string | null) => {
-        if (b.kind !== "pr") return;
-        const pr = await workspaces.openPr({
-          remoteUrl: b.remoteUrl,
-          base: b.base,
-          branch: remoteBranch,
-          title: b.title,
-          body: b.body,
-          token,
-        });
-        prUrl = pr.url;
-        compare = pr.compareUrl;
-      };
-      if (workspace.pushCredentialId) {
-        await d.credentials.withGitAuth(space, workspace.pushCredentialId, async (auth) => {
-          await push(auth);
-          await afterPush(auth.kind === "token" ? auth.token : null);
-        });
-      } else {
-        await push();
-        await afterPush(null);
-      }
+      const out = await publishBranch(d, space, {
+        ref,
+        pushCredentialId: workspace.pushCredentialId,
+        remoteUrl: b.remoteUrl,
+        tipSha: b.tipSha,
+        remoteBranch: b.remoteBranch ?? b.branch,
+        base: b.base,
+        title: b.title,
+        body: b.body,
+        openPr: b.kind === "pr",
+      });
+      const remoteBranch = out.remoteBranch;
+      const prUrl = out.prUrl;
+      const compare = out.compareUrl;
       outcome.ok = true;
       outcome.prUrl = prUrl;
       const link: string | null = prUrl ?? compare;
@@ -824,6 +892,56 @@ export function createSessionActions(d: SessionActionsDeps) {
         kind: b.kind,
         ...outcome,
       });
+    }
+  }
+
+  /**
+   * An approved card of a proposal: the owner's approval of that proposal at the card's commit.
+   * The publish itself tells the chat how it went; here only what did not start is said.
+   */
+  async function approvedProposal(
+    space: SpaceRef,
+    approval: Approval | ApprovalView,
+    b: PrBinding,
+    proposalId: string,
+  ): Promise<void> {
+    const say = (text: string) =>
+      inSpace(space, (db) =>
+        appendMessage(db, { sessionId: b.sessionId, author: { kind: "system" }, text }),
+      ).then(() => undefined);
+    let error: string | null = null;
+    try {
+      const outcome = await proposals.approveFromCard(space, proposalId, {
+        userId: approval.decidedBy ?? "",
+        tipSha: b.tipSha,
+        title: b.title,
+        body: b.body,
+        ...(b.textVersion ? { textVersion: b.textVersion } : {}),
+      });
+      if (outcome === "changed") {
+        error = "the branch or its text changed after the card was made";
+        await say(
+          "Nothing was pushed: the branch or the pull request's text changed after this card was made. Ask again to see and approve what would go out now.",
+        );
+      } else if (outcome === "waiting_parent")
+        await say("Approved. It goes out once the pull request under it is open.");
+      return;
+    } catch (err) {
+      error = redactor.redactError(asEngineError(err, redactor));
+      d.log.warn({ sessionId: b.sessionId, err: error }, "push failed");
+      await say(`The push did not go through: ${error}`).catch(() => undefined);
+    } finally {
+      if (error) {
+        const session = await inSpace(space, (db) => getSession(db, b.sessionId)).catch(() => null);
+        await tellPublished(space, {
+          sessionId: b.sessionId,
+          threadId: session?.threadId ?? null,
+          kind: "pr",
+          ok: false,
+          prUrl: null,
+          error,
+        });
+      }
     }
   }
 
@@ -1039,7 +1157,47 @@ export function createSessionActions(d: SessionActionsDeps) {
     return { status: res.status, behind: 0, ...(res.merged ? { merged: true as const } : {}), ...fetched };
   }
 
+  // Proposals (pr-proposals design 2.3) read and commit the chat's copy with the actions above.
+  const proposals: Proposals = createProposals({
+    workspaces,
+    credentials: d.credentials,
+    audit,
+    redactor,
+    events: d.events,
+    log: d.log.child({ area: "proposals" }),
+    session: {
+      load,
+      commitRef,
+      writeupOf,
+      checksOf,
+      remoteNameFor,
+      refuseOnMergedChild,
+      rangeDiff,
+      tellPublished,
+    },
+  });
+  // The owner denied the card of a proposal: the proposal is rejected. Expired or cancelled cards
+  // leave it proposed, on the lead chat, for a later decision.
+  approvals.onResolved((space, approval) => {
+    const b = approval.binding as PrBinding | null;
+    if (approval.status !== "denied" || approval.origin.kind !== "session_action" || !b?.proposalId)
+      return;
+    return proposals
+      .decide(space, b.proposalId, {
+        decision: "reject",
+        by: { userId: approval.decidedBy ?? "" },
+      })
+      .then(
+        () => undefined,
+        (err: unknown) => {
+          if (!isEngineError(err, "not_open"))
+            d.log.warn({ err: redactor.redactError(err) }, "a denied proposal card was not applied");
+        },
+      );
+  });
+
   return {
+    proposals,
     load,
     status,
     freshness,

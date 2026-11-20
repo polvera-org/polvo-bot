@@ -1,8 +1,10 @@
 import {
   childSchema,
+  queueEntrySchema,
   reviewItemSchema,
   workspaceSchema,
   type ChildDto,
+  type QueueEntryDto,
   type ReviewItemDto,
 } from "@polvo/shared";
 import { ToastProvider } from "@polvo/ui";
@@ -166,7 +168,7 @@ function stubApi(handler: Handler): Call[] {
           : call.path === "/api/threads"
             ? { body: { items: [] } }
             : call.path === "/api/review"
-              ? { body: { items: [], ready: [], open: 0 } }
+              ? { body: { entries: [], count: 0, items: [], ready: [], open: 0 } }
               : refusal(404, "not_found", `No ${call.method} ${call.path}`));
       const status = res.status ?? 200;
       return Promise.resolve(new Response(JSON.stringify(res.body ?? {}), { status }));
@@ -591,109 +593,206 @@ describe("the children strip on the real API", () => {
   });
 });
 
+/** A queue entry as the server sends it (`GET /api/review`'s `entries`). */
+function queued(
+  o: Partial<QueueEntryDto> & Pick<QueueEntryDto, "kind" | "sourceId" | "title">,
+): QueueEntryDto {
+  return queueEntrySchema.parse({
+    id: `${o.kind}:${o.sourceId}`,
+    from: { kind: "child", threadId: id(103), agentId: HELPER, label: o.title },
+    asks: "Approve merges its work into Chapter 4 sprint.",
+    details: [],
+    actions: ["open"],
+    link: `/chat/${LEAD_CHAT}`,
+    blocking: false,
+    problem: null,
+    since: at(30),
+    expiresAt: null,
+    state: "waiting",
+    ...o,
+  });
+}
+
 describe("the review queue on the real API", () => {
-  function reviewApi(extra: Handler = () => undefined) {
-    const items = [
-      item(3),
-      item(7, { reasons: ["ci", "package_scripts"], files: 2, lines: 18 }),
-      item(8, {
-        kind: "pull_request",
-        reasons: ["pull_request"],
-        prUrl: "https://github.com/o/r/pull/9",
-        child: { ...item(8).child, kind: "independent", state: "pr_open" },
-      }),
-    ];
+  const entries = (prUrl = "https://github.com/o/r/pull/9") => [
+    queued({
+      kind: "approval",
+      sourceId: id(301),
+      title: "Apply the notes",
+      from: { kind: "automation", threadId: null, agentId: null, label: "Friday review" },
+      asks: "Lesson Writer applies the three notes.",
+      details: [{ label: "Notes", value: "One.\nTwo.\nThree." }],
+      actions: ["approve", "deny", "open"],
+      link: "/automations/a1",
+      blocking: true,
+      expiresAt: at(-60),
+    }),
+    queued({
+      kind: "merge",
+      sourceId: id(203),
+      title: "Merge Task 3 into Chapter 4 sprint",
+      from: { kind: "child", threadId: id(103), agentId: HELPER, label: "Task 3" },
+      details: [
+        { label: "Why", value: "Changes 1,430 lines, past the limit of 1,000; You pressed merge" },
+        { label: "Changes", value: "12 files, 1430 lines" },
+      ],
+      actions: ["approve", "reject", "send_back", "open"],
+    }),
+    queued({
+      kind: "merge",
+      sourceId: id(207),
+      title: "Merge Task 7 into Chapter 4 sprint",
+      from: { kind: "child", threadId: id(107), agentId: HELPER, label: "Task 7" },
+      details: [{ label: "Why", value: "Changes the scripts in package.json" }],
+      actions: ["approve", "reject", "send_back", "open"],
+    }),
+    queued({
+      kind: "pr_tick",
+      sourceId: id(208),
+      title: "Pull request for Task 8",
+      asks: "Done closes the child once its pull request is merged or closed on GitHub.",
+      details: [{ label: "Pull request", value: prUrl }],
+      actions: ["done", "open"],
+    }),
+    queued({
+      kind: "ready_child",
+      sourceId: id(5),
+      title: "Merge Task 5 into Chapter 4 sprint",
+      from: { kind: "child", threadId: id(105), agentId: HELPER, label: "Task 5" },
+      details: [{ label: "Branch", value: "agent/task-5" }],
+      actions: ["merge", "close", "open"],
+    }),
+    queued({
+      kind: "ready_child",
+      sourceId: id(9),
+      title: "Task 9 in Chapter 4 sprint",
+      from: { kind: "child", threadId: id(109), agentId: HELPER, label: "Task 9" },
+      problem: "Couldn't read its copy.",
+      actions: ["close", "open"],
+    }),
+    queued({
+      kind: "child_pr",
+      sourceId: id(6),
+      title: "Pull request for Task 6",
+      from: { kind: "child", threadId: id(106), agentId: HELPER, label: "Task 6" },
+      actions: ["merge", "close", "open"],
+    }),
+  ];
+  function reviewApi(extra: Handler = () => undefined, list = entries()) {
     return stubApi((c) => {
       const own = extra(c);
       if (own) return own;
-      if (c.path === "/api/review") return { body: { items, ready: [], open: 3 } };
-      if (c.path === "/api/space/settings")
-        return {
-          body: {
-            timezone: "UTC",
-            mergeMaxLines: 1000,
-            mergeMaxFiles: 25,
-            mergeMaxConflictFiles: 5,
-            maxChildren: 5,
-          },
-        };
-      if (c.path.endsWith("/children")) return { body: { items: [] } };
+      // `open` is the old count: the web reads `count`.
+      if (c.path === "/api/review")
+        return { body: { entries: list, count: list.length, items: [], ready: [], open: 3 } };
       return undefined;
     });
   }
   const entry = (title: string) =>
-    screen.getAllByTestId("review-item").find((i) => i.textContent?.includes(title))!;
+    screen.getAllByTestId("review-entry").find((i) => i.textContent?.includes(title))!;
+  const buttons = (el: HTMLElement) =>
+    within(el)
+      .queryAllByRole("button")
+      .map((b) => b.textContent);
 
-  it("lists each item with why it is here; a child's merge has three actions, a pull request one", async () => {
+  it("lists each entry in the server's order with what it asks; each kind has its own buttons", async () => {
     reviewApi();
     mount(<ReviewPage />);
-    expect(await screen.findAllByTestId("review-item")).toHaveLength(3);
-    expect(entry("Task 3")).toHaveTextContent("Changes 1,430 lines, past the limit of 1,000");
-    expect(entry("Task 3")).toHaveTextContent("You pressed merge");
-    expect(entry("Task 7")).toHaveTextContent("Changes the scripts in package.json");
-    for (const name of ["Approve and merge", "Send back…", "Reject"])
-      expect(within(entry("Task 3")).getByRole("button", { name })).toBeInTheDocument();
-    const pr = entry("Task 8");
-    expect(
-      within(pr)
-        .getAllByRole("button")
-        .map((b) => b.textContent),
-    ).toEqual(["Done"]);
-    expect(within(pr).getByRole("link", { name: /Open the pull request/ })).toHaveAttribute(
-      "href",
-      "https://github.com/o/r/pull/9",
+    const list = await screen.findAllByTestId("review-entry");
+    expect(list.map((e) => e.dataset.kind)).toEqual([
+      "approval",
+      "merge",
+      "merge",
+      "pr_tick",
+      "ready_child",
+      "ready_child",
+      "child_pr",
+    ]);
+    const approval = entry("Apply the notes");
+    expect(within(approval).getByTestId("review-blocking")).toHaveTextContent(
+      "Holding an automation",
     );
+    expect(approval).toHaveTextContent("From the automation Friday review");
+    expect(approval).toHaveTextContent("Lesson Writer applies the three notes.");
+    expect(within(approval).getByRole("region", { name: "Notes" })).toHaveTextContent("One.");
+    expect(buttons(approval)).toEqual(["Allow", "Not now"]);
+    expect(within(approval).getByRole("link", { name: /Open the automation/ })).toHaveAttribute(
+      "href",
+      "/automations/a1",
+    );
+    expect(entry("Task 3")).toHaveTextContent("Changes 1,430 lines, past the limit of 1,000");
+    expect(buttons(entry("Task 3"))).toEqual(["Approve and merge", "Send back…", "Reject"]);
+    expect(buttons(entry("Task 8"))).toEqual(["Done"]);
+    expect(
+      within(entry("Task 8")).getByRole("link", { name: "https://github.com/o/r/pull/9" }),
+    ).toHaveAttribute("href", "https://github.com/o/r/pull/9");
+    expect(buttons(entry("Task 5"))).toEqual(["Merge", "Close"]);
+    expect(entry("Task 9")).toHaveTextContent("Couldn't read its copy.");
+    expect(buttons(entry("Task 9"))).toEqual(["Close"]);
+    expect(buttons(entry("Task 6"))).toEqual(["Ask for its pull request", "Close"]);
+    expect(screen.getByTestId("review-count")).toHaveTextContent("7 wait on you");
   });
 
   it("a pull request address that is not a web address is no link (safeHref)", async () => {
-    stubApi((c) => {
-      if (c.path === "/api/review")
-        return {
-          body: {
-            items: [
-              item(9, {
-                kind: "pull_request",
-                reasons: ["pull_request"],
-                prUrl: "javascript:alert(1)",
-                child: { ...item(9).child, kind: "independent", state: "pr_open" },
-              }),
-            ],
-            ready: [],
-            open: 1,
-          },
-        };
-      if (c.path.endsWith("/children")) return { body: { items: [] } };
-      return undefined;
-    });
+    reviewApi(undefined, entries("javascript:alert(1)"));
     mount(<ReviewPage />);
-    const pr = (await screen.findAllByTestId("review-item"))[0]!;
-    expect(within(pr).queryByRole("link", { name: /Open the pull request/ })).toBeNull();
+    await screen.findAllByTestId("review-entry");
+    expect(entry("Task 8")).toHaveTextContent("javascript:alert(1)");
     expect(document.querySelector('a[href^="javascript"]')).toBeNull();
   });
 
-  it("the dock's badge is the server's open count", async () => {
+  it("nothing waiting: the empty state names what lands here", async () => {
+    reviewApi(undefined, []);
+    mount(<ReviewPage />);
+    expect(await screen.findByText("Nothing waits on you")).toBeInTheDocument();
+    expect(screen.getByText(/request for your OK/)).toBeInTheDocument();
+  });
+
+  it("the dock's badge is the server's count", async () => {
     reviewApi();
     mount(<MainDock />);
     const dock = await screen.findByRole("navigation");
     await waitFor(() =>
-      expect(within(dock).getByRole("link", { name: /Review/ })).toHaveTextContent("3"),
+      expect(within(dock).getByRole("link", { name: /Review/ })).toHaveTextContent("7"),
     );
   });
 
-  it("approve, reject and done post their decision; approve says what the merge did", async () => {
-    const calls = reviewApi((c) =>
-      c.method === "POST"
-        ? {
-            body: {
-              item: item(3, { state: "approved" }),
-              outcome: (c.body as { decision: string }).decision === "approve" ? "queued" : null,
-            },
-          }
-        : undefined,
-    );
+  it("each decision goes to the route of its kind, with the entry's source id", async () => {
+    const calls = reviewApi((c) => {
+      if (c.method !== "POST") return undefined;
+      if (c.path.startsWith("/api/approvals/"))
+        return {
+          body: {
+            id: id(301),
+            kind: "tool",
+            status: (c.body as { decision: string }).decision === "approve" ? "approved" : "denied",
+            action: "Apply the notes",
+            summary: "",
+            details: [],
+            runId: null,
+            sessionId: null,
+            threadId: null,
+            requestedAt: at(5),
+            expiresAt: at(-60),
+            decidedAt: at(0),
+          },
+        };
+      if (c.path.endsWith("/merge"))
+        return { body: { child: kid(5, { state: "merged", closed: true }), outcome: "merged" } };
+      if (c.path.endsWith("/stop")) return { body: kid(9, { state: "stopped", closed: true }) };
+      return {
+        body: {
+          item: item(3, { state: "approved" }),
+          outcome: (c.body as { decision: string }).decision === "approve" ? "queued" : null,
+        },
+      };
+    });
     const u = user();
     mount(<ReviewPage />);
-    await screen.findAllByTestId("review-item");
+    await screen.findAllByTestId("review-entry");
+    await u.click(within(entry("Apply the notes")).getByRole("button", { name: "Allow" }));
+    expect(await screen.findByText("Allowed.")).toBeInTheDocument();
+    await u.click(within(entry("Apply the notes")).getByRole("button", { name: "Not now" }));
     await u.click(within(entry("Task 3")).getByRole("button", { name: "Approve and merge" }));
     expect(
       await screen.findByText("Approved. It merges when the lead finishes its turn."),
@@ -702,10 +801,25 @@ describe("the review queue on the real API", () => {
     expect(await screen.findByText("Rejected. The branch is kept.")).toBeInTheDocument();
     await u.click(within(entry("Task 8")).getByRole("button", { name: "Done" }));
     expect(await screen.findByText("Marked as done.")).toBeInTheDocument();
+    await u.click(within(entry("Task 5")).getByRole("button", { name: "Merge" }));
+    expect(await screen.findByText("Merged Task 5.")).toBeInTheDocument();
+    await u.click(
+      within(entry("Task 6")).getByRole("button", { name: "Ask for its pull request" }),
+    );
+    // Closing asks first.
+    await u.click(within(entry("Task 9")).getByRole("button", { name: "Close" }));
+    const confirm = await screen.findByRole("dialog", { name: "Close Task 9?" });
+    await u.click(within(confirm).getByRole("button", { name: "Close it" }));
+    await waitFor(() => expect(posts(calls).some((c) => c.path.endsWith("/stop"))).toBe(true));
     expect(posts(calls).map((c) => [c.path, c.body])).toEqual([
+      [`/api/approvals/${id(301)}/decision`, { decision: "approve" }],
+      [`/api/approvals/${id(301)}/decision`, { decision: "deny" }],
       [`/api/review/${id(203)}/decision`, { decision: "approve" }],
       [`/api/review/${id(207)}/decision`, { decision: "reject" }],
       [`/api/review/${id(208)}/decision`, { decision: "done" }],
+      [`/api/children/${id(5)}/merge`, undefined],
+      [`/api/children/${id(6)}/merge`, undefined],
+      [`/api/children/${id(9)}/stop`, { discard: true }],
     ]);
   });
 
@@ -717,7 +831,7 @@ describe("the review queue on the real API", () => {
     );
     const u = user();
     mount(<ReviewPage />);
-    await screen.findAllByTestId("review-item");
+    await screen.findAllByTestId("review-entry");
     await u.click(within(entry("Task 3")).getByRole("button", { name: "Send back…" }));
     const dialog = await screen.findByRole("dialog");
     await u.click(within(dialog).getByRole("button", { name: "Send back" }));
@@ -734,6 +848,22 @@ describe("the review queue on the real API", () => {
     });
   });
 
+  it("one by one: deciding an entry shows the next one still waiting", async () => {
+    reviewApi((c) =>
+      c.method === "POST"
+        ? { body: { item: item(7, { state: "rejected" }), outcome: null } }
+        : undefined,
+    );
+    const u = user();
+    const router = mount(<ReviewPage />, `/?focus=merge:${id(207)}`);
+    await waitFor(() => expect(screen.getAllByTestId("review-entry")).toHaveLength(1));
+    expect(screen.getByTestId("review-entry")).toHaveTextContent("Task 7");
+    expect(screen.getByText("3 of 7")).toBeInTheDocument();
+    await u.click(within(entry("Task 7")).getByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(screen.getByTestId("review-entry")).toHaveTextContent("Task 8"));
+    expect(router.state.location.search).toBe(`?focus=${encodeURIComponent(`pr_tick:${id(208)}`)}`);
+  });
+
   it("refusals read as sentences: already decided (and the queue is read again), wrong kind, a note the server wants", async () => {
     let answer: Answer = refusal(
       409,
@@ -744,7 +874,7 @@ describe("the review queue on the real API", () => {
     const calls = reviewApi((c) => (c.method === "POST" ? answer : undefined));
     const u = user();
     mount(<ReviewPage />);
-    await screen.findAllByTestId("review-item");
+    await screen.findAllByTestId("review-entry");
     const reads = () => calls.filter((c) => c.path === "/api/review").length;
     const before = reads();
     await u.click(within(entry("Task 7")).getByRole("button", { name: "Reject" }));

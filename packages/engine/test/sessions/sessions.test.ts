@@ -264,7 +264,11 @@ describe.skipIf(!reachable)("sessions", () => {
     );
     expect(remoteBranches(remote)).toBe(`polvo/add-the-feature ${c2.sha}`);
     expect((await t.engine.approvals.get(t.space, third.approvalId)).consumedAt).toBeTruthy();
-    const audit = await t.db((d) => listAudit(d, { target: ref.sessionId }));
+    // The chat hears it before the proposal is moved and audited: wait for the audit row.
+    const audit = await until(async () => {
+      const rows = await t.db((d) => listAudit(d, { target: ref.sessionId }));
+      return rows.some((a) => a.action === "session.pr") ? rows : null;
+    }, "the audit");
     expect(audit.filter((a) => a.action === "session.pr")).toHaveLength(1);
     expect(audit.find((a) => a.action === "session.pr")).toMatchObject({
       actorKind: "owner",

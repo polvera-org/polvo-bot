@@ -60,8 +60,14 @@ describe("leadGuide", () => {
     for (const part of ["Goal:", "Files:", "Facts:", "Done when:"]) expect(guide).toContain(part);
   });
 
+  it("names the pull request tools a lead uses for a child", () => {
+    expect(guide).toMatch(/\bpropose_pull_request with child\b/);
+    expect(guide).toContain('stack: "none"');
+  });
+
   it("stays tight", () => {
-    expect(words(guide)).toBeLessThan(900);
+    // 900 before the pull request section (pr-proposals 2.6) took about 35 words.
+    expect(words(guide)).toBeLessThan(950);
   });
 });
 

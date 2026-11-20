@@ -1,8 +1,14 @@
-import type { ChildDto, ChildNoteCard, ChildState, ReviewItemDto } from "@polvo/shared";
+import type {
+  ChildDto,
+  ChildNoteCard,
+  ChildState,
+  ReportFile,
+  ReviewItemDto,
+} from "@polvo/shared";
 
 import type { CapacityRow, ChildRow, NoteRow, ReviewRow } from "../domains/orchestration";
 import { fid } from "../ids";
-import type { Step } from "../player";
+import type { ApprovalRow, Step } from "../player";
 import type { ThreadRow } from "../types";
 import { past, sid, type ChatSeed } from "./chat";
 import { AGENT, ago, K, SPACE, WORKSPACE } from "./ids";
@@ -13,11 +19,16 @@ import { AGENT, ago, K, SPACE, WORKSPACE } from "./ids";
  *
  * - **Zine Editor** has seven chats: its default one and six others (one more is archived), so
  *   the sidebar shows the latest five and "All chats".
- * - **Lesson Writer** is a lead. Its chat "Chapter 4 sprint" has five live children (running,
- *   reported, conflicts, in review over the line limit, queued with two runs ahead) and one that
- *   was merged and closed. "Book build checks" has a child that touches CI and package scripts
- *   (in review) and an independent child whose pull request is open.
+ * - **Lesson Writer** is a lead. Its chat "Chapter 4 sprint" has six live children (running,
+ *   reported, conflicts, in review over the line limit, queued with two runs ahead, and one whose
+ *   work is proposed as a pull request stacked on the chat's own) and one that was merged and
+ *   closed. "Book build checks" has a child that touches CI and package scripts (in review), an
+ *   independent child whose pull request is open, one whose run failed with changes, one whose copy
+ *   could not be read, an independent one that waits for its own pull request, and one whose
+ *   stacked pull request is blocked. The pull request proposals are in `fixtures/proposals.ts`.
  * - The review queue holds three items: over the line limit, a sensitive path, a pull request.
+ *   With the approvals (Lesson Writer's, and the Friday lesson review's step), the children that
+ *   wait and the pull request proposals, the one queue has an entry of every kind.
  */
 
 const H = 60;
@@ -49,6 +60,11 @@ export const CHILD = {
   merged: child(6),
   sensitive: child(7),
   pullRequest: child(8),
+  failed: child(9),
+  unreadable: child(10),
+  ownPr: child(11),
+  exercises: child(12),
+  images: child(13),
 };
 
 /** Each child's own chat. */
@@ -61,9 +77,53 @@ export const CHILD_CHAT = {
   merged: thread(36),
   sensitive: thread(37),
   pullRequest: thread(38),
+  failed: thread(39),
+  unreadable: thread(40),
+  ownPr: thread(41),
+  exercises: thread(42),
+  images: thread(43),
 };
 
 export const REVIEW = { overLimit: review(1), sensitive: review(2), pullRequest: review(3) };
+
+/** Children whose copy could not be read: the queue says so (the engine's `statusError`). */
+export const UNREADABLE_CHILDREN: ReadonlySet<string> = new Set([CHILD.unreadable]);
+
+/** The Friday lesson review (`fixtures/automations.ts`), waiting at its "Wait for my OK" step. */
+const FRIDAY_REVIEW = fid(K.automation, 202);
+
+/**
+ * Approvals of automation steps that wait on the owner. The mock runs no automation, so the
+ * queue seeds these the first time it is read; deciding one is the same route as any approval.
+ */
+export const QUEUE_APPROVALS: { approval: ApprovalRow; automationId: string }[] = [
+  {
+    automationId: FRIDAY_REVIEW,
+    approval: {
+      id: fid(K.misc, 7_200_001),
+      spaceId: SPACE.polvera,
+      kind: "tool",
+      status: "pending",
+      action: "Apply Reviewer's notes",
+      summary:
+        "Lesson Writer applies Reviewer's three notes to the lesson drafts, one commit each.",
+      details: [
+        { label: "Step", value: "Wait for my OK" },
+        {
+          label: "Notes",
+          value:
+            "Lesson 4 says a model 'remembers' the chat; say it re-reads it.\nLesson 5's diagram labels are swapped.\nLesson 6 has no judgment scenario yet.",
+        },
+      ],
+      runId: null,
+      sessionId: null,
+      threadId: null,
+      requestedAt: ago(0, 0, 50),
+      expiresAt: ago(-2),
+      decidedAt: null,
+    },
+  },
+];
 
 interface ChildSpec {
   key: keyof typeof CHILD;
@@ -96,6 +156,11 @@ interface ChildSpec {
   reported?: number;
   /** What it answered (its report). */
   reply?: string;
+  /**
+   * The files its last run changed, as its report lists them: its chat shows the changes card
+   * (for a child proposed on its lead: "Proposed as a pull request in <lead>").
+   */
+  changed?: ReportFile[];
   live?: "working";
 }
 
@@ -253,6 +318,100 @@ const CHILDREN: ChildSpec[] = [
     reported: 24 * H,
     reply: "The style guide now uses the publisher's format. One example per kind of source.",
   },
+  {
+    key: "failed",
+    lead: CHAT.leadChecks,
+    agentId: AGENT.polReview,
+    agentName: "Reviewer",
+    title: "Speed up the book build",
+    task: "Make the book build faster: cache the images and skip unchanged chapters.",
+    state: "failed",
+    files: 2,
+    additions: 37,
+    deletions: 9,
+    checks: "failed",
+    cost: 410_000,
+    started: 26 * H,
+    reported: 23 * H,
+    reply:
+      "Cached the images. The run stopped while I was changing the chapter step: the build check timed out.",
+  },
+  {
+    key: "unreadable",
+    lead: CHAT.leadChecks,
+    agentId: AGENT.polResearch,
+    agentName: "Researcher",
+    title: "List the broken references",
+    task: "List every reference in the book that points to a page that moved.",
+    state: "reported",
+    files: 0,
+    additions: 0,
+    deletions: 0,
+    cost: 190_000,
+    started: 26 * H,
+    reported: 22 * H,
+    reply: "Found nine moved pages and fixed the references in place.",
+  },
+  {
+    key: "ownPr",
+    lead: CHAT.leadChecks,
+    agentId: AGENT.polResearch,
+    agentName: "Researcher",
+    title: "Add the publisher's citation examples",
+    task: "Add one citation example per source type to the publisher's style repository.",
+    state: "reported",
+    kind: "independent",
+    files: 2,
+    additions: 58,
+    deletions: 3,
+    commits: 1,
+    checks: "passed",
+    cost: 300_000,
+    started: 26 * H,
+    reported: 21 * H,
+    reply: "Added eight examples, one per source type, in the publisher's format.",
+  },
+  {
+    key: "exercises",
+    lead: CHAT.leadSprint,
+    agentId: AGENT.polReview,
+    agentName: "Reviewer",
+    title: "Tighten the chapter 4 exercises",
+    task: "Give every exercise in chapter 4 one right answer and a worked solution. Its own pull request, on top of the chapter's.",
+    state: "reported",
+    files: 2,
+    additions: 64,
+    deletions: 12,
+    changed: [
+      { path: "chapters/04/exercises.md", status: "modified", additions: 52, deletions: 12, hidden: false },
+      { path: "chapters/04/solutions.md", status: "added", additions: 12, deletions: 0, hidden: false },
+    ],
+    commits: 1,
+    checks: "passed",
+    cost: 520_000,
+    started: 3 * H,
+    reported: 28,
+    reply:
+      "Every exercise now has one right answer and a worked solution. The lead proposed it as a pull request on top of the chapter's.",
+  },
+  {
+    key: "images",
+    lead: CHAT.leadChecks,
+    agentId: AGENT.polReview,
+    agentName: "Reviewer",
+    title: "Cache the book's images",
+    task: "Cache the resized images between builds. Its own pull request, on top of this chat's.",
+    state: "reported",
+    files: 0,
+    additions: 27,
+    deletions: 4,
+    commits: 1,
+    checks: "passed",
+    cost: 290_000,
+    started: 26 * H,
+    reported: 20 * H,
+    reply: "The build keeps resized images between runs now. Proposed on top of the build checks.",
+  },
 ];
 
 /** Six other chats of the Zine Editor (and one archived), newest first. */
@@ -336,7 +495,14 @@ const sayWhat = (n: number, text: string, i = 0): Step[] => {
   ];
 };
 
-const end = (cost: number, files = 0, additions = 0, deletions = 0, summary = "Done."): Step[] => [
+const end = (
+  cost: number,
+  files = 0,
+  additions = 0,
+  deletions = 0,
+  summary = "Done.",
+  list: ReportFile[] = [],
+): Step[] => [
   {
     delay: 200,
     body: {
@@ -356,7 +522,7 @@ const end = (cost: number, files = 0, additions = 0, deletions = 0, summary = "D
         state: "succeeded",
         endReason: null,
         summary,
-        files: [],
+        files: list,
         additions,
         deletions,
         costMicrousd: cost,
@@ -523,7 +689,17 @@ export function orchestration(out: ChatSeed): OrchestrationSeed {
             ? { text: c.task, kind: "default", minutesAgo: c.started, queuedAhead: c.queueAhead ?? 0 }
             : c.live
               ? { text: c.task, kind: "default", minutesAgo: c.started, live: c.live }
-              : {
+              : c.changed
+                ? {
+                    text: c.task,
+                    kind: "default",
+                    minutesAgo: c.started,
+                    steps: [
+                      ...sayWhat(n, c.reply ?? "Done."),
+                      ...end(c.cost, c.changed.length, c.additions, c.deletions, c.reply ?? "Done.", c.changed),
+                    ],
+                  }
+                : {
                   text: c.task,
                   kind: "default",
                   minutesAgo: c.started,
@@ -566,15 +742,15 @@ export function orchestration(out: ChatSeed): OrchestrationSeed {
       threadId: CHAT.leadSprint,
       prompts: [
         {
-          text: "Chapter 4 has to be ready by Friday. Get the sources checked, proofread it, rewrite the glossary, fix the image paths, restructure chapter 2 around the four beats and summarise reader feedback. Split it up.",
+          text: "Chapter 4 has to be ready by Friday. Get the sources checked, proofread it, rewrite the glossary, fix the image paths, restructure chapter 2 around the four beats, summarise reader feedback and tighten the exercises. Split it up.",
           kind: "default",
           minutesAgo: 3 * H + 2,
           steps: [
-            ...sayWhat(440, "Six jobs, all in the book folder. I'll start one child for each and stack them on this chat's branch, so I can merge them here as they finish.", 0),
+            ...sayWhat(440, "Seven jobs, all in the book folder. I'll start one child for each and stack them on this chat's branch, so I can merge them here as they finish. The exercises get their own pull request on top of this chat's.", 0),
             ...sprint.flatMap(spawnSteps),
             ...sayWhat(
               440,
-              "Six children are on it. I'll merge each one when it reports and tell you when something needs you.",
+              "Seven children are on it. I'll merge each one when it reports and tell you when something needs you.",
               1,
             ),
             ...end(380_000),
@@ -619,7 +795,7 @@ export function orchestration(out: ChatSeed): OrchestrationSeed {
           kind: "default",
           minutesAgo: 26 * H + 2,
           steps: [
-            ...sayWhat(441, "Two children: one for the build, one for the citation guide. The guide goes to the publisher's repository, so it becomes its own pull request.", 0),
+            ...sayWhat(441, "Six children: the link check, a faster build, the broken references, the image cache, and two for the publisher's repository, which become their own pull requests.", 0),
             ...checks.flatMap((c, i) => spawnSteps(c, 10 + i)),
             ...end(150_000),
           ],
