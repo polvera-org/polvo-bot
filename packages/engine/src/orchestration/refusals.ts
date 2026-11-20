@@ -138,4 +138,12 @@ export const sentences = {
     `${n} files conflict, more than the ${max} you may fix here. Call sync_child, then tell the child to fix the markers.`,
   leadChanged:
     "Your folder changed during the merge. Let your other tool calls finish and call merge_child again.",
+  mergedIntoLead: (leadTitle: string) =>
+    `Merged into ${leadTitle}. It goes out with that chat's pull request.`,
 };
+
+/**
+ * `detail.reason` of the owner's "Open a pull request" on a stacked child its lead merged: its copy
+ * and branch are gone, and its work goes out with the lead's pull request.
+ */
+export const MERGED_INTO_LEAD_REFUSAL = "merged_into_lead";

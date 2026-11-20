@@ -6,10 +6,19 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ensureCurrentSegment, getLiveReviewItem, getThread, updateWorkspace } from "@polvo/db";
+import {
+  ensureCurrentSegment,
+  getLiveReviewItem,
+  getSession,
+  getThread,
+  updateSession,
+  updateWorkspace,
+} from "@polvo/db";
 import type { KernelEvents } from "@polvo/kernel";
 
+import { EngineError } from "../../src/index.js";
 import type { MergeChildOutput } from "../../src/index.js";
+import { MERGED_INTO_LEAD_REFUSAL } from "../../src/orchestration/refusals.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 import { owner, until } from "../support/engine.js";
@@ -87,6 +96,39 @@ describe.skipIf(!reachable)("merge_child and sync_child", () => {
     expect(ofType(await t.events(runId), "child.merged")).toEqual([
       expect.objectContaining({ childId: f.child.id, sha: out.sha, files: 1, additions: 1 }),
     ]);
+  });
+
+  it("a merged child's chat has nothing left to send: its pull request goes out with the lead's", async () => {
+    const f = await family(t);
+    put(f.childDir, "kept.txt", "kept\n");
+    const childSession = await t.db((d) => ensureCurrentSegment(d, f.child.childThreadId));
+    await t.engine.sessions.commit(t.space, childSession.id, {
+      message: "kept",
+      by: { userId: t.ownerId },
+    });
+    expect((await t.db((d) => getSession(d, childSession.id)))!.changes).toBe("committed");
+    await leadRun(t, f.lead, [merge(f)]);
+    expect(merged(f).state).toBe("merged");
+    // Its copy and branch are gone, and so is anything it could keep or send.
+    expect(await t.db((d) => getSession(d, childSession.id))).toMatchObject({
+      checkoutPath: null,
+      changes: "none",
+    });
+    const lead = (await t.db((d) => getThread(d, f.leadThreadId)))!;
+    const leadTitle = lead.title.trim() || f.lead.name;
+    const refusal = {
+      code: "refused",
+      message: `Merged into ${leadTitle}. It goes out with that chat's pull request.`,
+      detail: { reason: MERGED_INTO_LEAD_REFUSAL, leadThreadId: f.leadThreadId },
+    };
+    const ask = () =>
+      t.engine.sessions.requestPr(t.space, childSession.id, { by: { userId: t.ownerId } });
+    await expect(ask()).rejects.toBeInstanceOf(EngineError);
+    await expect(ask()).rejects.toMatchObject(refusal);
+    // A chat merged before the fix still reads "committed": the refusal is the same, not
+    // "This chat has no workspace folder."
+    await t.db((d) => updateSession(d, childSession.id, { changes: "committed" }));
+    await expect(ask()).rejects.toMatchObject(refusal);
   });
 
   it("merges 1000 lines locally and sends 1001 to the owner (lines)", async () => {

@@ -9,10 +9,12 @@ import type { Approval, Disposable, EventBus, Logger, SpaceRef } from "@polvo/ke
 import {
   appendMessage,
   getAgent,
+  getChildByThread,
   getSession,
   getSessionWorkspace,
   getSpaceSettings,
   getCredentialBySlot,
+  getThread,
   getWorkspace,
   listAudit,
   listSessionWorkspaces,
@@ -34,6 +36,7 @@ import { EngineError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { CredentialStore } from "../secrets/index.js";
 import { CHECKS_AUDIT_ACTION } from "../checks/index.js";
+import { MERGED_INTO_LEAD_REFUSAL, sentences } from "../orchestration/refusals.js";
 import { checkoutRefOf, extraCheckoutRefOf } from "./workdir.js";
 import type { Workdirs } from "./workdir.js";
 import {
@@ -336,6 +339,30 @@ export function createSessionActions(d: SessionActionsDeps) {
     return { rt, session, ref: extraCheckoutRefOf(spaces, rt, folder), folder };
   }
 
+  /**
+   * A stacked child its lead merged has no copy or branch left: its work is in the lead's branch
+   * and goes out with the lead's pull request. Said as that, not as "no workspace folder".
+   */
+  async function refuseOnMergedChild(space: SpaceRef, session: Session): Promise<void> {
+    if (!session.threadId) return;
+    const threadId = session.threadId;
+    const merged = await inSpace(space, async (db) => {
+      const child = await getChildByThread(db, threadId);
+      if (child?.state !== "merged") return null;
+      const lead = await getThread(db, child.parentThreadId);
+      const leadAgent = lead?.agentId ? await getAgent(db, lead.agentId) : null;
+      const title = lead
+        ? lead.title.trim() || (lead.isDefault ? (leadAgent?.name ?? "the lead") : "New chat")
+        : "the lead's chat";
+      return { leadThreadId: child.parentThreadId, title };
+    });
+    if (!merged) return;
+    throw new EngineError("refused", sentences.mergedIntoLead(merged.title), {
+      reason: MERGED_INTO_LEAD_REFUSAL,
+      leadThreadId: merged.leadThreadId,
+    });
+  }
+
   function need(ref: CheckoutRef | null): CheckoutRef {
     if (!ref) throw new EngineError("no_checkout", "This chat has no workspace folder.");
     return ref;
@@ -579,6 +606,7 @@ export function createSessionActions(d: SessionActionsDeps) {
   ): Promise<{ approvalId: string }> {
     const { session, ref: maybe, folder } = await load(space, sessionId, o.workspaceId);
     refuseOnHelper(session);
+    await refuseOnMergedChild(space, session);
     const ref = need(maybe);
     const workspaceId = folder ? folder.workspaceId : session.workspaceId!;
     const workspace = await inSpace(space, (db) => getWorkspace(db, workspaceId));

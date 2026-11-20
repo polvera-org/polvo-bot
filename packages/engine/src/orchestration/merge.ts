@@ -303,7 +303,11 @@ export async function closeMerged(
     );
     return { child: row, closed: false };
   }
-  await inSpace(space, (d) => updateSession(d, childSession.id, { checkoutPath: null }));
+  // Its kept work is in the lead's branch now and goes out with the lead's pull request: the chat
+  // has nothing of its own to keep or send any more.
+  await inSpace(space, (d) =>
+    updateSession(d, childSession.id, { checkoutPath: null, changes: "none" }),
+  );
   try {
     await ctx.engine.threads.archive(space, child.childThreadId, { host: true });
   } catch (err) {
