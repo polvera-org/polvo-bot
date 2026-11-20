@@ -211,6 +211,10 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     const audit = await t.db((d) => listAudit(d, { target: upperId, action: "proposal.retarget" }));
     expect(audit).toHaveLength(1);
     expect(audit[0]!.detail).toMatchObject({ from: lower.remoteBranch, to: "main", needsSync: false, prMoved: true });
+    const based = await t.db((d) => listAudit(d, { target: upperId, action: "proposal.pr_base" }));
+    expect(based.map((a) => a.detail)).toEqual([
+      expect.objectContaining({ from: lower.remoteBranch, to: "main", ok: true, lowerId, prNumber: upper.prNumber }),
+    ]);
     const said = (await leadMessages(f.leadThreadId)).map((m) => m.text);
     expect(said.some((x) => x.startsWith(`Pull request #${upper.prNumber} ("Upper") now goes into main`))).toBe(true);
 
@@ -259,10 +263,19 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     expect(first).toMatchObject({ merged: 1, retargeted: 0 });
     expect(first.failed).toBeGreaterThan(0);
     expect(await p().get(t.space, upperId)).toMatchObject({ parentId: lowerId, baseKind: "stack" });
+    // Each refused PATCH is on record too, one row per call made.
+    const refused = await t.db((d) => listAudit(d, { target: upperId, action: "proposal.pr_base" }));
+    expect(refused).toHaveLength(patches.length);
+    for (const a of refused)
+      expect(a.detail).toMatchObject({ to: "main", ok: false, reason: "failed", status: 502 });
+    const tried = patches.length;
 
     failPatch = new Map();
     expect(await watcher.tick(t.space, { all: true })).toMatchObject({ retargeted: 1 });
     expect(await p().get(t.space, upperId)).toMatchObject({ parentId: null, baseBranch: "main" });
+    const all = await t.db((d) => listAudit(d, { target: upperId, action: "proposal.pr_base" }));
+    expect(all).toHaveLength(patches.length);
+    expect(all.filter((a) => (a.detail as { ok: boolean }).ok)).toHaveLength(patches.length - tried);
   });
 
   it("a lower pull request closed unmerged blocks a waiting upper", async () => {

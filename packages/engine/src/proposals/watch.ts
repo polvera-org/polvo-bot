@@ -36,7 +36,7 @@ export const WATCH_GONE_ERROR =
 const READ_ERRORS = new Set([WATCH_AUTH_ERROR, WATCH_GONE_ERROR]);
 
 export interface ProposalWatcherDeps {
-  proposals: Pick<Proposals, "settle" | "retarget" | "checked">;
+  proposals: Pick<Proposals, "settle" | "retarget" | "checked" | "prBaseMoved">;
   workspaces: Pick<Workspaces, "getPr" | "updatePr">;
   credentials: Pick<CredentialStore, "withGitAuth">;
   redactor: Pick<SecretRedactor, "redactError">;
@@ -320,6 +320,14 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
           { remoteUrl: gh.remoteUrl, number: up.prNumber, token: gh.token, base: lower.baseBranch },
           { signal: abort.signal },
         );
+        // Every base change asked of GitHub is on record, whatever it answered (review m3).
+        await d.proposals.prBaseMoved(space, up.id, {
+          lowerId: lower.id,
+          from: up.baseBranch,
+          to: lower.baseBranch,
+          ok: moved.ok,
+          ...(moved.ok ? {} : { reason: moved.reason, status: moved.status }),
+        });
         if (!moved.ok) {
           await failed(space, up, moved, at, report);
           continue;

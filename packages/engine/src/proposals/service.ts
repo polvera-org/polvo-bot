@@ -1589,6 +1589,36 @@ export function createProposals(d: ProposalDeps) {
    * The watcher read an `open` row's pull request at `at` (a later `at` puts the next read off).
    * `error`: a reading error to show, or null to clear one; absent leaves it.
    */
+  /**
+   * The watcher asked GitHub to move an open pull request's base off a merged lower one: audited
+   * whatever came of it (`proposal.pr_base`, from, to, and how GitHub answered), before the row
+   * itself moves, so a PATCH that went through is on record even if the move after it does not
+   * happen.
+   */
+  async function prBaseMoved(
+    space: SpaceRef,
+    id: string,
+    o: {
+      lowerId: string;
+      from: string;
+      to: string;
+      ok: boolean;
+      reason?: string | null;
+      status?: number | null;
+    },
+  ): Promise<void> {
+    const row = await db(space, (t) => getProposal(t, id));
+    if (!row) return;
+    await record(space, { kind: "system" }, "proposal.pr_base", row, {
+      prNumber: row.prNumber,
+      lowerId: o.lowerId,
+      from: o.from,
+      to: o.to,
+      ok: o.ok,
+      ...(o.ok ? {} : { reason: o.reason ?? null, status: o.status ?? null }),
+    });
+  }
+
   async function checked(
     space: SpaceRef,
     id: string,
@@ -1769,6 +1799,7 @@ export function createProposals(d: ProposalDeps) {
     checked,
     blockAbove: async (space: SpaceRef, id: string) => blockAbove(space, await mustRow(space, id)),
     recover,
+    prBaseMoved,
     list,
     forThread,
     waiting,
