@@ -11,9 +11,11 @@
 // the PR opens as a draft that says no checks ran. With `landFixes: "own_prs"` in that preset, a
 // fix whose checks are all green, on a PR the bot opened from a branch Polvo's server named
 // (`polvo/*`, `agent/*`), lands on that branch as one commit instead (design §2.2, `deliver.ts`);
-// everywhere else it stays a stacked PR. The checkout is removed whatever happens. Every outcome
-// is a ledger row; a fix row keeps the findings it acted on, so the PR's history marks only those
-// as fixed.
+// everywhere else it stays a stacked PR. The `answered` scope (design §2.4) fixes the questions
+// the trigger fired with, each with the owner's answer as marked data, on the PR's current head
+// (`headSha`), and marks them fixed once it takes its round. The checkout is removed whatever
+// happens. Every outcome is a ledger row; a fix row keeps the findings it acted on, so the PR's
+// history marks only those as fixed.
 import {
   findGhRunOfNode,
   getGhDaily,
@@ -76,6 +78,7 @@ import {
   type FixPrChecks,
 } from "./markdown.js";
 import { fixPrompt } from "./prompt.js";
+import { answeredFindings, markFixed, type AnsweredFinding } from "./questions.js";
 import { CURSOR_REFUSED, errorText, isFork, PLUGIN_ID, UNTRUSTED_HARNESSES } from "./review.js";
 import { emitRun, markOf, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
 import { dayOf } from "./store.js";
@@ -132,10 +135,14 @@ class Fix {
   constructor(
     readonly s: Scope,
     readonly ctx: Ctx,
+    /** The review, with `headSha` the head this fix is made on (the config's, else the review's). */
     readonly review: GhRun,
+    /** `answered` scope: the questions with their answers. */
+    readonly answered: AnsweredFinding[] = [],
   ) {}
 
   get findings() {
+    if (this.ctx.config.findings === "answered") return this.answered.map((a) => a.finding);
     return findingsInScope(this.review, this.ctx.config.findings);
   }
 
@@ -201,6 +208,17 @@ class Fix {
   }
 }
 
+/**
+ * The fix of `review` on `head`. For `answered`, the config's questions on this PR in `states`:
+ * `answered` at the gate, and `fixed` too once the fix took them.
+ */
+async function fixOf(s: Scope, ctx: Ctx, review: GhRun, head: string, states: string[]): Promise<Fix> {
+  const target = { ...review, headSha: head.toLowerCase() };
+  if (ctx.config.findings !== "answered") return new Fix(s, ctx, target);
+  const answered = await answeredFindings(s, { fullName: review.fullName, prNumber: review.prNumber }, ctx.config.questionIds ?? [], states);
+  return new Fix(s, ctx, target, answered);
+}
+
 const earlier = (s: Scope, ctx: Ctx) =>
   s.deps.store.run(s.space, (db) =>
     findGhRunOfNode(db, { automationRunId: ctx.automationRunId, nodeId: ctx.nodeId, kind: "fix" }),
@@ -255,8 +273,8 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
   const review = await s.deps.store.run(s.space, (db) => getGhRun(db, ctx.config.reviewId));
   if (!review || review.kind !== "review")
     return { status: "failed", error: "That review is not in the ledger.", reason: "error" };
-  const f = new Fix(s, ctx, review);
   const cfg = ctx.config;
+  const f = await fixOf(s, ctx, review, cfg.headSha ?? review.headSha, ["answered"]);
 
   if (!UNTRUSTED_HARNESSES.includes(cfg.harness)) return f.end("failed", "harness_error", CURSOR_REFUSED_FIX);
   if (await pauseOf(s, review.fullName)) return f.end("skipped", "paused", "GitHub runs are paused.");
@@ -269,7 +287,7 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
   if (!("number" in read)) return read;
   const pull = read;
   if (isFork(pull)) return f.end("skipped", "fork", "This PR comes from a fork, so it gets a review only.", true);
-  if (pull.state !== "open" || pull.head.sha.toLowerCase() !== review.headSha)
+  if (pull.state !== "open" || pull.head.sha.toLowerCase() !== f.review.headSha)
     return f.end("skipped", "stale_head", "The pull request moved on after the review; the fix waits for the next one.");
 
   const day = dayOf(s.deps.now(), s.space.timezone);
@@ -325,6 +343,7 @@ async function startAttempt(f: Fix, o: { workspaceId: string; attempt: number; f
     findings: f.findings,
     scope: cfg.findings,
     checks: checkFailuresPrompt(o.failures),
+    ...(f.answered.length ? { answers: f.answered.map((a) => ({ askedOn: a.askedOn, comments: a.comments })) } : {}),
   });
   return ctx.services.get(Runs).start(s.space, {
     agentId: cfg.agentId,
@@ -416,6 +435,8 @@ async function launch(f: Fix): Promise<Result> {
         : `This pull request had its ${cfg.fixPrsPerPr} fix runs.`,
     );
 
+  // The round is taken: the answers it acts on are not fired again.
+  if (f.answered.length) await markFixed(s, f.answered.map((a) => a.question.id));
   let workspaceId: string;
   try {
     ({ workspaceId } = await workspaceOf(f));
@@ -451,7 +472,7 @@ export async function resumeFix(s: Scope, ctx: Ctx, wait: WaitRef): Promise<Resu
   if (!review) return { status: "failed", error: "That review is not in the ledger.", reason: "error" };
   const outcome = await ctx.services.get(Runs).wait(s.space, row.runId, { timeoutMs: 0 });
   if (!outcome) return answer(row);
-  return finish(new Fix(s, ctx, review), row, outcome);
+  return finish(await fixOf(s, ctx, review, row.headSha, ["answered", "fixed"]), row, outcome);
 }
 
 async function finish(

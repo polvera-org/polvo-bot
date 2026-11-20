@@ -45,13 +45,28 @@ export {
   type CheckVerdict,
 } from "./checks.js";
 export { approvalCard, resumeEscalate, runEscalate } from "./escalate.js";
+export {
+  ANSWER_MAX,
+  answerOf,
+  answeredFindings,
+  askQuestions,
+  dueAnswers,
+  findThread,
+  QUESTION_LABEL,
+  readAnswers,
+  type AnswerComment,
+  type AnsweredFinding,
+  type ThreadAnswer,
+} from "./questions.js";
 export { armPullRequest, payloadOf, pollOnce, POLL_BACKOFF, POLL_JITTER } from "./trigger.js";
 export {
   buildChecksTable,
   buildEscalation,
   buildFixPr,
   buildFixReply,
+  buildQuestion,
   buildReview,
+  buildReviewsUsed,
   DEV_MODE_CHECKS,
   fixCommitMessage,
   fixMarker,
@@ -60,9 +75,12 @@ export {
   SANDBOX_LIMITS,
   diffIndex,
   escalateMarker,
+  HOW_TO_ANSWER,
   inlineText,
+  questionMarker,
   POLVO_MARKER_RE,
   reviewMarker,
+  reviewsMarker,
   rightLines,
   toGithubMarkdown,
 } from "./markdown.js";
@@ -73,9 +91,10 @@ export {
   fixPrompt,
   NEEDS_HUMAN_RUBRIC,
   reviewPrompt,
+  type FixAnswer,
   type LedgerLine,
 } from "./prompt.js";
-export { createGithubApi, GithubError, isGithubError, type GithubApi } from "./api.js";
+export { createGithubApi, GithubError, isGithubError, type GhThread, type GithubApi } from "./api.js";
 export { cloneUrlOf, githubEnv, DEFAULT_API_BASE, DEFAULT_GIT_BASE, type GithubEnv } from "./env.js";
 export {
   connectionDto,
