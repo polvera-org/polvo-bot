@@ -53,6 +53,7 @@ const base = (
     reasons: [],
     draft: false,
     proposedBy: "agent",
+    textBy: "agent",
     unpushed: false,
     prUrl: null,
     prNumber: null,
@@ -135,6 +136,7 @@ export function proposals(): ProposalRow[] {
       lines: 66,
       state: "closed",
       proposedBy: "owner",
+      textBy: "owner",
       prUrl: "https://github.com/example/book/pull/40",
       prNumber: 40,
       decidedAt: ago(0, 23, 0),
@@ -181,6 +183,7 @@ export function proposals(): ProposalRow[] {
       files: 1,
       lines: 60,
       state: "open",
+      // The owner asked for it; the text is the agent's writeup.
       proposedBy: "owner",
       unpushed: true,
       prUrl: "https://github.com/example/book/pull/42",

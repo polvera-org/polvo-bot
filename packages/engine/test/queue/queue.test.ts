@@ -361,7 +361,11 @@ describe.skipIf(!reachable)("the one review queue", () => {
         blocking: false,
         state: "waiting",
       });
-      expect(e2.details).toContainEqual({ label: "Proposed by", value: "The owner" });
+      // The owner asked for it, but its text is the child's writeup: an agent's, unverified.
+      expect(e2.details).toContainEqual({
+        label: "Proposed by",
+        value: expect.stringMatching(/^Written by .+\. Unverified\.$/),
+      });
       expect(waitingCount(await queue().list(t.space))).toBeGreaterThan(0);
       await proposals.decide(t.space, p!.id, { decision: "reject", by: { userId: t.ownerId } });
       expect(await find(p!.id)).toBeUndefined();

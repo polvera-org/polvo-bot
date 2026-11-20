@@ -362,9 +362,11 @@ export function ProposalCard({
 }) {
   const status = proposalStatus(p);
   const by =
-    p.proposedBy === "agent"
+    p.textBy === "agent"
       ? `Written by ${p.source.agentName ?? "an agent"}. Unverified.`
-      : "Proposed by you.";
+      : p.proposedBy === "agent"
+        ? `Proposed by ${p.source.agentName ?? "an agent"}, with your text.`
+        : "Proposed by you.";
   return (
     <div
       className={`proposal${status.tone === "failed" ? " proposal--problem" : ""}`}

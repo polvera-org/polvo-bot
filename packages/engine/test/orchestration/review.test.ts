@@ -389,6 +389,7 @@ describe.skipIf(!reachable)("an independent child", () => {
       baseKind: "folder",
       baseBranch: "main",
       proposedBy: "agent",
+      textBy: "agent",
     });
     const decided = await proposals().decide(t.space, proposal!.id, {
       decision: "approve",

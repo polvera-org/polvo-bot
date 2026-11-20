@@ -36,6 +36,7 @@ export function proposalDto(v: ProposalView): ProposalDto {
     draft: v.draft,
     state: v.state,
     proposedBy: v.proposedBy,
+    textBy: v.textBy,
     unpushed: v.unpushed,
     prUrl: v.prUrl,
     prNumber: v.prNumber,

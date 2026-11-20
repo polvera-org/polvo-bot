@@ -39,6 +39,7 @@ import type {
   Proposal,
   ProposalPatch,
   ProposalState,
+  Proposer,
   Session,
   SessionWorkspace,
   TenantDb,
@@ -197,6 +198,11 @@ export interface ProposeInput {
   ifExists?: "update" | "refuse";
   /** False: unsaved work is refused (`unsaved_work`) instead of committed as the owner. */
   commitUnsaved?: boolean;
+  /**
+   * Who wrote the `title` and `body` given, when not `by` (the owner's merge button passes the
+   * child's title, its task and its report: an agent's words). Labels the card (`textBy`).
+   */
+  writtenBy?: Proposer;
   by: ProposalActor;
 }
 
@@ -258,6 +264,8 @@ export interface ProposalView {
   draft: boolean;
   state: ProposalState;
   proposedBy: "agent" | "owner";
+  /** Who wrote the title and body: `agent` when any of it is an agent's ("Unverified"). */
+  textBy: "agent" | "owner";
   /** `open` with commits not pushed yet: sending them needs the owner's approval. */
   unpushed: boolean;
   prUrl: string | null;
@@ -764,6 +772,15 @@ export function createProposals(d: ProposalDeps) {
         ) || remoteBranch;
       const body = cleanBody(rawBody, redactor);
       const draft = input.draft ?? live?.draft ?? false;
+      // Who wrote the text (review m5): the owner only when every part of it is theirs. A writeup,
+      // a chat title and anything an agent gave are an agent's.
+      // An agent's text is never the owner's, whatever it says.
+      const givenBy: Proposer = input.by.kind === "agent" ? "agent" : (input.writtenBy ?? "owner");
+      const titleBy: Proposer = given ? givenBy : keepText ? (live.textBy as Proposer) : "agent";
+      const bodyBy: Proposer =
+        input.body !== undefined ? givenBy : keepText ? (live.textBy as Proposer) : "agent";
+      const textBy: Proposer =
+        titleBy === "agent" || (bodyBy === "agent" && body !== "") ? "agent" : "owner";
       const actor = actorOf(input.by);
       const fields = {
         sessionId: session.id,
@@ -780,6 +797,7 @@ export function createProposals(d: ProposalDeps) {
         lines: m.lines,
         reasons: m.reasons,
         draft,
+        textBy,
         runId: input.by.kind === "agent" ? input.by.runId : (live?.runId ?? null),
       };
 
@@ -894,6 +912,15 @@ export function createProposals(d: ProposalDeps) {
       }
       if (o.body !== undefined) patch.body = cleanBody(o.body, redactor);
       if (o.draft !== undefined) patch.draft = o.draft;
+      // Who wrote the text now (review m5): an agent's edit makes it an agent's; the owner's makes
+      // it theirs once both parts are (a body left empty counts as theirs).
+      if (o.title !== undefined || o.body !== undefined) {
+        const ownerAll =
+          o.by.kind === "owner" &&
+          (o.title !== undefined || row.textBy === "owner") &&
+          (o.body !== undefined || row.textBy === "owner" || row.body === "");
+        patch.textBy = ownerAll ? "owner" : "agent";
+      }
       let tipMoved = false;
       if (o.refresh) {
         const pin = await pinOf(space, row);
@@ -1891,6 +1918,7 @@ function viewOfRow(
     draft: r.draft,
     state: r.state as ProposalState,
     proposedBy: r.proposedBy as "agent" | "owner",
+    textBy: r.textBy as "agent" | "owner",
     unpushed: r.state === "open" && r.pushedSha !== null && r.pushedSha !== r.tipSha,
     prUrl: r.prUrl,
     prNumber: r.prNumber,

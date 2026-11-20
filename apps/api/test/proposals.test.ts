@@ -183,6 +183,8 @@ describe.skipIf(!reachable)("proposal routes", () => {
       baseKind: "stack",
       state: "proposed",
       proposedBy: "owner",
+      // The owner typed both: the text is theirs.
+      textBy: "owner",
       title: "Parser",
       files: 1,
       unpushed: false,
@@ -197,6 +199,8 @@ describe.skipIf(!reachable)("proposal routes", () => {
     expect(stack.map((p) => p.id)).toEqual([upper.parentId, upper.id]);
     const lower = stack[0]!;
     expect(lower).toMatchObject({ source: { threadId: leadThreadId }, baseKind: "folder", parentId: null, childId: null });
+    // The lead's half was written from the lead's writeup: an agent's text, whoever asked.
+    expect(lower).toMatchObject({ proposedBy: "owner", textBy: "agent" });
     expect(upper.baseBranch).toBe(lower.remoteBranch);
     expect((await stackOf(kid.threadId)).map((p) => p.id)).toEqual([lower.id, upper.id]);
     const live = proposalListSchema.parse((await call("GET", "/api/proposals")).json());

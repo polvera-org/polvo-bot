@@ -82,9 +82,11 @@ export function proposalEntry(
       {
         label: "Proposed by",
         value:
-          p.proposedBy === "agent"
+          p.textBy === "agent"
             ? `Written by ${p.source.agentName ?? "an agent"}. Unverified.`
-            : "The owner",
+            : p.proposedBy === "agent"
+              ? `${p.source.agentName ?? "An agent"}, with text by the owner`
+              : "The owner",
       },
       ...(p.prUrl ? [{ label: "Pull request", value: p.prUrl }] : []),
       ...(p.note ? [{ label: "Note", value: p.note }] : []),

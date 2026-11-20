@@ -288,9 +288,11 @@ export function proposalEntries(ctx: MockContext): QueueEntryDto[] {
           {
             label: "Proposed by",
             value:
-              p.proposedBy === "agent"
+              p.textBy === "agent"
                 ? `Written by ${p.source.agentName ?? "an agent"}. Unverified.`
-                : "The owner",
+                : p.proposedBy === "agent"
+                  ? `${p.source.agentName ?? "An agent"}, with text by the owner`
+                  : "The owner",
           },
           ...(p.prUrl ? [{ label: "Pull request", value: p.prUrl }] : []),
           ...(p.note ? [{ label: "Note", value: p.note }] : []),
@@ -388,6 +390,7 @@ function newRow(
     draft: false,
     state: "proposed",
     proposedBy: "owner",
+    textBy: "agent",
     unpushed: false,
     prUrl: null,
     prNumber: null,
@@ -539,6 +542,16 @@ export const routes = [
       ...(v.title !== undefined ? { title: v.title } : {}),
       ...(v.body !== undefined ? { body: v.body } : {}),
       ...(v.draft !== undefined ? { draft: v.draft } : {}),
+      // The owner's edit: the text is theirs once both parts are (as the engine).
+      ...(v.title !== undefined || v.body !== undefined
+        ? {
+            textBy:
+              (v.title !== undefined || row.textBy === "owner") &&
+              (v.body !== undefined || row.textBy === "owner" || row.body === "")
+                ? ("owner" as const)
+                : ("agent" as const),
+          }
+        : {}),
     };
     // What the owner approved changed: it waits for a new approval (an open one, as new commits).
     const state: Partial<ProposalRow> =

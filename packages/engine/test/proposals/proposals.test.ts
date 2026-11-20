@@ -13,6 +13,7 @@ import {
   listAudit,
   listSessionMessages,
   setProposalState,
+  updateProposal,
   updateWorkspace,
 } from "@polvo/db";
 import type { OpenPrInput } from "@polvo/workspaces";
@@ -191,6 +192,8 @@ describe.skipIf(!reachable)("pull request proposals", () => {
       body: "Why: `@someone` asked.",
       files: 1,
       proposedBy: "owner",
+      // The owner gave the title and the body: the text is theirs.
+      textBy: "owner",
       unpushed: false,
     });
     expect(await p().waiting(t.space)).toContainEqual(expect.objectContaining({ id: first.id }));
@@ -320,6 +323,22 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     );
     expect(heads(remote)).toBe("");
     expect(await p().get(t.space, proposalId)).toMatchObject({ state: "proposed", body: "Swapped after the card." });
+  });
+
+  it("labels the text by who wrote it: an agent's until the owner wrote every part", async () => {
+    await withRemote();
+    const { threadId } = await rootChat();
+    const made = await p().propose(t.space, { sourceThreadId: threadId, title: "Mine", body: "", by: owner() });
+    expect(made).toMatchObject({ proposedBy: "owner", textBy: "owner" });
+    // As if an agent had written it (a writeup): the owner's title alone leaves the body an agent's.
+    await t.db((d) => updateProposal(d, made.id, { body: "From a writeup.", textBy: "agent" }, { states: ["proposed"] }));
+    const titled = await p().update(t.space, made.id, { title: "Mine, renamed", by: owner() });
+    expect(titled).toMatchObject({ textBy: "agent" });
+    // Both parts now the owner's: no longer "Unverified".
+    const both = await p().update(t.space, made.id, { body: "Mine too.", by: owner() });
+    expect(both).toMatchObject({ textBy: "agent" });
+    const all = await p().update(t.space, made.id, { title: "Mine, again", body: "All mine.", by: owner() });
+    expect(all).toMatchObject({ textBy: "owner" });
   });
 
   it("view changes reads the pinned range, file by file, with secrets masked", async () => {

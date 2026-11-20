@@ -345,6 +345,7 @@ describe("pull request proposals", () => {
       draft: false,
       state: "proposed",
       proposedBy: "agent",
+      textBy: "agent",
       unpushed: false,
       prUrl: null,
       prNumber: null,

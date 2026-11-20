@@ -384,6 +384,7 @@ describe.skipIf(!reachable)("pull request proposals", () => {
       );
     expect(await bad({ baseKind: "elsewhere" as never })).toBe("23514");
     expect(await bad({ proposedBy: "someone" as never })).toBe("23514");
+    expect(await bad({ textBy: "someone" as never })).toBe("23514");
     expect(await bad({ branch: "main" })).toBe("23514");
     expect(await bad({ remoteBranch: "main" })).toBe("23514");
     expect(await bad({ files: -1 })).toBe("23514");

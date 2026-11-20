@@ -509,6 +509,8 @@ export async function requestChildPr(
       sourceThreadId: child.childThreadId,
       title: defuse(child.title).replace(/\s+/g, " ") || "Work of a child",
       body,
+      // The child's title, its task and its report: an agent's words, whoever pressed merge.
+      writtenBy: "agent",
       by: o.by,
     });
   } catch (err) {

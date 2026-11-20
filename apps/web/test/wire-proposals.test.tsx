@@ -54,6 +54,7 @@ function proposal(n: number, o: Partial<ProposalDto> = {}): ProposalDto {
     draft: false,
     state: "proposed",
     proposedBy: "agent",
+    textBy: "agent",
     unpushed: false,
     prUrl: null,
     prNumber: null,
@@ -270,6 +271,23 @@ describe("the stack against the API's answers", () => {
         "Approved. It goes out after the new commits of Task 1 are sent: approve those first.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("labels the text by who wrote it, not by who asked", async () => {
+    stubApi(
+      list([
+        proposal(1, { proposedBy: "owner", textBy: "agent" }),
+        proposal(2, { proposedBy: "owner", textBy: "owner" }),
+        proposal(3, { proposedBy: "agent", textBy: "owner" }),
+      ]),
+    );
+    const { stack } = await open();
+    const cards = within(stack).getAllByTestId("proposal");
+    expect(cards[0]).toHaveTextContent(/Written by .+\. Unverified\./);
+    expect(cards[1]).toHaveTextContent("Proposed by you.");
+    expect(cards[1]).not.toHaveTextContent("Unverified");
+    expect(cards[2]).toHaveTextContent(/Proposed by .+, with your text\./);
+    expect(cards[2]).not.toHaveTextContent("Unverified");
   });
 
   it("View changes shows the pinned range file by file", async () => {

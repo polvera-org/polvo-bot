@@ -126,6 +126,11 @@ export const proposalSchema = z.object({
   draft: z.boolean(),
   state: z.enum(PROPOSAL_STATES),
   proposedBy: z.enum(PROPOSERS),
+  /**
+   * Who wrote the title and body: `agent` when any of it is an agent's (a writeup, a chat title,
+   * text an agent gave). The card labels it "Unverified" whoever proposed it.
+   */
+  textBy: z.enum(PROPOSERS),
   /** `open` with commits not pushed yet: sending them needs the owner's approval. */
   unpushed: z.boolean(),
   prUrl: z.string().nullable(),

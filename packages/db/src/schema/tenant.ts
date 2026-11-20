@@ -823,6 +823,9 @@ export const prProposals = pgTable(
     draft: boolean("draft").notNull().default(false),
     state: text("state").notNull().default("proposed"),
     proposedBy: text("proposed_by").notNull(),
+    // Who wrote the title and body now on it: an agent (its writeup, or text it gave), or the
+    // owner (typed or edited). The card labels agent text "Unverified".
+    textBy: text("text_by").notNull().default("agent"),
     // The agent's run that proposed it. No foreign key: runs are pruned.
     runId: uuid("run_id"),
     prUrl: text("pr_url"),
@@ -842,6 +845,7 @@ export const prProposals = pgTable(
     check("pr_proposals_state_check", oneOf(t.state, PROPOSAL_STATES)),
     check("pr_proposals_base_kind_check", oneOf(t.baseKind, PROPOSAL_BASE_KINDS)),
     check("pr_proposals_proposed_by_check", oneOf(t.proposedBy, PROPOSERS)),
+    check("pr_proposals_text_by_check", oneOf(t.textBy, PROPOSERS)),
     check("pr_proposals_counts_check", sql`${t.files} >= 0 and ${t.lines} >= 0`),
     check("pr_proposals_branch_check", sql`${t.branch} ~ '^agent/[a-z0-9-]+$'`),
     check(

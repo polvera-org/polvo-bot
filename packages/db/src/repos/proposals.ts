@@ -38,6 +38,8 @@ export interface ProposalCreate {
   reasons: string[];
   draft?: boolean;
   proposedBy: Proposer;
+  /** Who wrote the title and body (`agent` when any of it came from an agent; the default). */
+  textBy?: Proposer;
   runId: string | null;
 }
 
@@ -60,6 +62,7 @@ export type ProposalPatch = Partial<
     | "lines"
     | "reasons"
     | "draft"
+    | "textBy"
     | "runId"
     | "prUrl"
     | "prNumber"
