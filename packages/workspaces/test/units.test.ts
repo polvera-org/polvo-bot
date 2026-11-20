@@ -19,6 +19,7 @@ import {
   makeSlug,
   parseGithubRemote,
   privilegedCommand,
+  pushFailureDetail,
   pushRefspec,
   slugify,
   sniffImage,
@@ -142,6 +143,33 @@ describe("pure helpers", () => {
       expect(() => assertPushable(b)).toThrow();
     }
     expect(() => assertPushable("agent/x", "agent/x")).toThrow();
+  });
+
+  test("a failed push says why: remote lines, rejected refs, the final error", () => {
+    const stderr = [
+      "remote: error: GH007: Your push would publish a private email address.",
+      "remote: You can make your email public or disable this protection.",
+      "To https://x-access-token:ghp_secret@github.com/o/r.git",
+      "error: failed to push some refs to 'https://x-access-token:ghp_secret@github.com/o/r.git'",
+    ].join("\n");
+    const stdout =
+      "To https://github.com/o/r.git\n!\trefs/heads/agent/a:refs/heads/polvo/a\t[remote rejected] (push declined due to email privacy restrictions)\nDone\n";
+    const d = pushFailureDetail(stdout, stderr);
+    expect(d).toContain("GH007");
+    expect(d).toContain("[remote rejected] (push declined due to email privacy restrictions)");
+    expect(d).toContain("error: failed to push some refs to 'https://github.com/o/r.git'");
+    expect(d).not.toContain("ghp_secret");
+    expect(d).not.toContain("x-access-token");
+
+    const nonFf = pushFailureDetail(
+      "!\trefs/heads/agent/a:refs/heads/agent/a\t[rejected] (fetch first)\nDone\n",
+      "error: failed to push some refs to 'https://github.com/o/r.git'\n",
+    );
+    expect(nonFf).toMatch(
+      /^refs\/heads\/agent\/a:refs\/heads\/agent\/a \[rejected\] \(fetch first\) \| error:/,
+    );
+
+    expect(pushFailureDetail("", `remote: ${"x".repeat(1000)}`).length).toBeLessThanOrEqual(400);
   });
 
   test("a push may land on a polvo/* name, never on anything else", () => {

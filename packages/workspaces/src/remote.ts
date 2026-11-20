@@ -272,6 +272,37 @@ export function pushRefspec(branch: string, baseBranch?: string, remoteBranch?: 
   return `refs/heads/${branch}:refs/heads/${to}`;
 }
 
+/**
+ * Why a `git push --porcelain` failed, in one line of at most 400 characters: the server's
+ * `remote:` lines (GH007 private email, GH013 rules, a missing workflow scope), each rejected ref
+ * from the porcelain `!` lines with its reason, then git's final `error:`/`fatal:` line. Any
+ * `user:token@` inside a URL is removed.
+ */
+export function pushFailureDetail(stdout: string, stderr: string): string {
+  const lines = (t: string) =>
+    t
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+  const err = lines(stderr);
+  const remote = err
+    .filter((l) => /^remote:/.test(l))
+    .map((l) => l.replace(/^remote:\s*/, "").trim())
+    .filter((l) => l && !/^[-=*\s]+$/.test(l));
+  // Porcelain: `!\t<from>:<to>\t[rejected] (reason)`; the reason is the useful part.
+  const rejected = lines(stdout)
+    .filter((l) => l.startsWith("!"))
+    .map((l) => {
+      const f = l.split("\t");
+      return `${f[1] ?? ""} ${f.slice(2).join(" ")}`.trim();
+    });
+  const last = [...err].reverse().find((l) => /^(error|fatal):/.test(l));
+  const parts = [...remote, ...rejected, ...(last ? [last] : [])];
+  const text = (parts.length ? parts : err.slice(-3)).join(" | ");
+  const clean = text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1");
+  return clean.length > 400 ? `${clean.slice(0, 399)}…` : clean;
+}
+
 // ---- GitHub ----------------------------------------------------------------------------------------
 
 /** `owner/repo` for a github.com remote, or null for any other host. */
