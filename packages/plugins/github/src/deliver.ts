@@ -1,0 +1,105 @@
+// How a fix is delivered (github-autofix design §2.2, §2.4 loop limits): whether a checked fix lands
+// on the pull request's own branch or stays a stacked PR, what a fix row records of the findings it
+// acted on, and the one comment when "Review and fix issues" used its fix rounds. `fix.ts` drives.
+import { listGhRuns, type GhRun } from "@polvo/db/github";
+import type { NodeRunContext } from "@polvo/kernel";
+import { githubFindingsSchema, type GithubFinding, type GithubFindings, type GithubFixNodeConfig } from "@polvo/shared";
+
+import type { GhPull } from "./api.js";
+import type { CheckRow } from "./checks.js";
+import { buildRoundsUsed, roundsMarker } from "./markdown.js";
+import { errorText, isFork } from "./review.js";
+import { botUserId, redactorOf, withApi, type Scope } from "./scope.js";
+
+/** What delivery reads of a fix in progress (`fix.ts`'s `Fix`). */
+export interface FixScope {
+  s: Scope;
+  ctx: NodeRunContext<GithubFixNodeConfig>;
+  review: GhRun;
+  findings: GithubFinding[];
+}
+
+/**
+ * The "Review and fix issues" scopes: a check that was already failing is the fixer's to fix too,
+ * and a fix that still breaks a check after its last try opens as a draft instead of nothing.
+ */
+export const resolves = (cfg: Pick<GithubFixNodeConfig, "findings">) => cfg.findings === "all" || cfg.findings === "answered";
+
+/**
+ * What a fix row keeps in `findings`: the review's findings it acted on, in the review's version.
+ * The PR's history (`ledgerOf`) marks these, and only these, as fixed once the fix goes out.
+ */
+export function actedOn(review: GhRun, findings: GithubFinding[]): GithubFindings | null {
+  const parsed = githubFindingsSchema.safeParse(review.findings);
+  if (!parsed.success) return null;
+  return { ...parsed.data, summary: "", findings } as GithubFindings;
+}
+
+/** A branch Polvo's server named: `agent/<slug>`, or `polvo/<slug>` of at most 60 characters. */
+const OWN_BRANCH_RE = /^(agent|polvo)\/[a-z0-9]+(-[a-z0-9]+)*$/;
+export const isOwnBranch = (ref: string) => OWN_BRANCH_RE.test(ref) && (ref.startsWith("agent/") || ref.length <= 60);
+
+/** Every step passed with the fix (a flaky one on its second run). Nothing else lands. */
+export const isGreen = (rows: CheckRow[]) => rows.every((r) => r.verdict === "fine" || r.verdict === "repaired" || r.verdict === "flaky");
+
+export type Landing = { kind: "stacked" } | { kind: "land"; defaultBranch: string } | { kind: "refuse"; message: string };
+
+/**
+ * Whether this fix lands on the PR's own branch (design §2.2). All must hold: the "Review and fix
+ * issues" scopes with `landFixes: "own_prs"`, every check green, the PR opened by the bot's account
+ * (by id), from this repository, on an `agent/*` or `polvo/*` branch that is neither the default
+ * nor protected now. A branch that became the default or protected since the gate refuses, as the
+ * gate does; any other miss is a stacked PR. The engine checks the branch, the one commit and the
+ * head again when it pushes.
+ */
+export async function landing(f: FixScope, pull: GhPull, green: boolean): Promise<Landing> {
+  const { s, ctx, review } = f;
+  if (ctx.config.landFixes !== "own_prs" || !resolves(ctx.config) || !green) return { kind: "stacked" };
+  const bot = await botUserId(s).catch(() => null);
+  if (bot === null || pull.user?.id !== bot) return { kind: "stacked" };
+  if (isFork(pull) || !isOwnBranch(pull.head.ref)) return { kind: "stacked" };
+  try {
+    const repo = await withApi(s, (api) => api.repo(review.fullName));
+    const branch = await withApi(s, (api) => api.branch(review.fullName, pull.head.ref));
+    if (pull.head.ref === repo.default_branch || branch.protected)
+      return {
+        kind: "refuse",
+        message: `polvo adds fixes only to a pull request's own working branch, and ${pull.head.ref} is ${pull.head.ref === repo.default_branch ? "the default" : "a protected"} branch now. Nothing was pushed.`,
+      };
+    return { kind: "land", defaultBranch: repo.default_branch };
+  } catch (err) {
+    ctx.log.warn({ err: errorText(err) }, "github: could not read the branch before landing; opening a stacked PR");
+    return { kind: "stacked" };
+  }
+}
+
+/** The ledger's words for a landed fix. `repaired`: the checks it made pass, named, or "". */
+export const landedText = (sha: string, branch: string, repaired: string) =>
+  `Added fix commit ${sha.slice(0, 12)} to ${branch}. Its checks passed${repaired ? `, ${repaired} for the first time` : ""}.`;
+
+/** The comment on the PR a fix landed on (`buildFixPr` with `landed`). A failure is only logged. */
+export async function sayLanded(f: FixScope, body: string): Promise<void> {
+  await withApi(f.s, (api) => api.comment(f.review.fullName, f.review.prNumber, body)).catch((err: unknown) =>
+    f.ctx.log.warn({ err: errorText(err) }, "github: could not say where the fix landed"),
+  );
+}
+
+export const roundsText = (f: FixScope) => {
+  const n = f.findings.length;
+  const rounds = f.ctx.config.fixPrsPerPr;
+  return `This pull request used its ${rounds} fix round${rounds === 1 ? "" : "s"} with ${n} finding${n === 1 ? "" : "s"} left.`;
+};
+
+/** One comment per PR saying what the rounds left; never a second one. */
+export async function sayRoundsUsed(f: FixScope, ledgerId: string): Promise<void> {
+  const { s, ctx, review } = f;
+  const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: review.fullName, prNumber: review.prNumber, limit: 100 }));
+  if (runs.some((r) => r.kind === "fix" && r.reason === "rounds_used" && r.id !== ledgerId)) return;
+  // A retry of the same node: the comment may be there already.
+  const said = await withApi(s, (api) => api.comments(review.fullName, review.prNumber)).catch(() => []);
+  if (said.some((k) => (k.body ?? "").includes(roundsMarker(ledgerId)))) return;
+  const body = buildRoundsUsed({ rounds: ctx.config.fixPrsPerPr, findings: f.findings, ledgerId, redact: redactorOf(ctx.services) });
+  await withApi(s, (api) => api.comment(review.fullName, review.prNumber, body)).catch((err: unknown) =>
+    ctx.log.warn({ err: errorText(err) }, "github: could not say the fix rounds are used"),
+  );
+}

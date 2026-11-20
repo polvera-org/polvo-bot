@@ -5,6 +5,7 @@ export {
   type FakeGithub,
   type FakeGithubState,
   type FakePull,
+  type FakeRefUpdate,
   type FakeRepo,
   type FakeToken,
   type FakeUser,

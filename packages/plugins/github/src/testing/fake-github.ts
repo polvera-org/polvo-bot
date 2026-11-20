@@ -2,7 +2,9 @@
 // (`POLVO_GITHUB_API_BASE`). State is plain data the test edits; every write is recorded. With
 // `gitRoot` it also serves bare repositories over smart HTTP through `git http-backend`, so a
 // managed workspace can clone from it and a fix branch can be pushed to it
-// (`POLVO_GITHUB_GIT_BASE`); `gitPull` and `pushToHead` make real pull requests there.
+// (`POLVO_GITHUB_GIT_BASE`); `gitPull` and `pushToHead` make real pull requests there. Every ref
+// update a push asks for (over smart HTTP, or `receive` without a bare repository) is recorded in
+// `refUpdates` with whether it was a fast-forward, so a test can assert nothing was ever forced.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -10,6 +12,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+
+import { pushCommands, refUpdatesOf, type FakeRefUpdate } from "./fake-push.js";
 
 /** git with no user or system config, as a fixed author. Throws on failure. */
 function runGit(cwd: string, ...args: string[]): string {
@@ -41,6 +45,8 @@ function commitFiles(work: string, files: Record<string, string>, message: strin
   runGit(work, "commit", "-q", "--allow-empty", "-m", message);
   return runGit(work, "rev-parse", "HEAD");
 }
+
+export type { FakeRefUpdate };
 
 export interface FakeUser {
   id: number;
@@ -124,7 +130,10 @@ export interface FakeGithubState {
   failNext: { prefix: string; status: number; count: number }[];
   /** Every push over smart HTTP: the repo and whether the token was accepted. */
   pushes: { repo: string; token: string | null; accepted: boolean }[];
+  /** Every ref update a push asked for, smart HTTP or `receive`, in order. */
+  refUpdates: FakeRefUpdate[];
 }
+
 
 export interface FakeGithub {
   url: string;
@@ -149,6 +158,12 @@ export interface FakeGithub {
   ): FakePull;
   /** With `gitRoot`: the author pushes again to the PR's branch (its head moves). */
   pushToHead(fullName: string, number: number, files: Record<string, string>, message?: string): FakePull;
+  /**
+   * Without a bare repository: a push of `commit` to `branch`, as GitHub takes it. A branch that
+   * exists moves only by a fast-forward (its tip is one of the commit's parents) unless `force`.
+   * Open PRs on that branch get the new head. Recorded in `refUpdates`. Throws when refused.
+   */
+  receive(fullName: string, branch: string, commit: FakeCommit, o?: { force?: boolean }): FakeRefUpdate;
   close(): Promise<void>;
 }
 
@@ -206,7 +221,7 @@ function pullJson(repo: FakeRepo, p: FakePull, url: string) {
 }
 
 export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {}): Promise<FakeGithub> {
-  const state: FakeGithubState = { tokens: {}, repos: {}, requests: [], writes: [], rateRemaining: 5000, failNext: [], pushes: [] };
+  const state: FakeGithubState = { tokens: {}, repos: {}, requests: [], writes: [], rateRemaining: 5000, failNext: [], pushes: [], refUpdates: [] };
   /** Push access: the repo says so, else the token's Contents permission. */
   const canPush = (repo: FakeRepo, t: FakeToken) => repo.push ?? RANK[t.permissions?.contents ?? "write"] >= RANK.write;
   const bareOf = (fullName: string) => (o.gitRoot ? join(o.gitRoot, `${fullName}.git`) : null);
@@ -450,7 +465,24 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
         res.writeHead(403, { "content-type": "text/plain" });
         return void res.end("Permission to push denied.");
       }
+      if (path.endsWith("/git-receive-pack") && repo) return void receivePack(req, res, path, query, repo.full_name);
     }
+    backend(req, res, path, query);
+  }
+
+  /** A push over smart HTTP: the body is read whole, its ref updates recorded once it lands. */
+  function receivePack(req: IncomingMessage, res: ServerResponse, path: string, query: string, fullName: string): void {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks);
+      const commands = pushCommands(body, /gzip/i.test(String(req.headers["content-encoding"] ?? "")));
+      backend(req, res, path, query, { body, done: () => state.refUpdates.push(...refUpdatesOf(bareOf(fullName)!, fullName, commands)) });
+    });
+  }
+
+  /** `git http-backend` (CGI) for one request. `body`: already read; `done`: after the response. */
+  function backend(req: IncomingMessage, res: ServerResponse, path: string, query: string, io: { body?: Buffer; done?: () => void } = {}): void {
     const cgi = spawn("git", ["http-backend"], {
       env: {
         ...process.env,
@@ -463,7 +495,8 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
         REMOTE_USER: "fake",
       },
     });
-    req.pipe(cgi.stdin);
+    if (io.body) cgi.stdin.end(io.body);
+    else req.pipe(cgi.stdin);
     let head = Buffer.alloc(0);
     let headersDone = false;
     cgi.stdout.on("data", (chunk: Buffer) => {
@@ -484,7 +517,10 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
       res.statusCode = status;
       res.write(head.subarray(end + 4));
     });
-    cgi.on("close", () => res.end());
+    cgi.on("close", () => {
+      io.done?.();
+      res.end();
+    });
     cgi.on("error", () => {
       if (!res.headersSent) res.writeHead(500);
       res.end();
@@ -607,6 +643,23 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
       } finally {
         rmSync(work, { recursive: true, force: true });
       }
+    },
+    receive(fullName, branch, commit, o = {}) {
+      const repo = state.repos[fullName] ?? addRepo(fullName);
+      const ref = `refs/heads/${branch}`;
+      const open = repo.pulls.filter((p) => p.head.ref === branch && (p.state ?? "open") === "open" && p.head.repo?.full_name === fullName);
+      const before = repo.branches?.[branch]?.sha ?? open[0]?.head.sha ?? null;
+      const ff = before === null || (commit.parents ?? []).includes(before);
+      const update: FakeRefUpdate = { repo: fullName, ref, before, after: commit.sha, forced: !ff, applied: ff || o.force === true };
+      state.refUpdates.push(update);
+      if (!update.applied) throw new Error(`fake GitHub: ${ref} is not a fast-forward of ${before}; refused`);
+      repo.branches = { ...repo.branches, [branch]: { sha: commit.sha, message: commit.message, ...(commit.parents ? { parents: commit.parents } : {}) } };
+      if (!repo.commits.some((c) => c.sha === commit.sha)) repo.commits.push(commit);
+      for (const p of open) {
+        p.head = { ...p.head, sha: commit.sha };
+        p.updated_at = now();
+      }
+      return update;
     },
     close: () =>
       new Promise<void>((resolve, reject) => {

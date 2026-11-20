@@ -288,6 +288,11 @@ export interface ManagedWorkspaceService {
   /**
    * Contract G8. Refuses (EngineError "refused") on: non-agent/* branch, 0 commits, a change under
    * .github/**, CI or package-manager hook files, sensitive paths; or head moved (expectHeadSha).
+   * `stacked` (default): pushes the agent/* branch and opens a PR into `base`. `land`
+   * (github-autofix design §2.2): pushes the fix commit onto `base` itself, opens no PR. Only when
+   * `base` is an `agent/*` or `polvo/*` branch other than `defaultBranch`, the fix is exactly one
+   * commit on `expectHeadSha`, and `base` is still there when the push lands (reason
+   * `not_own_branch`, `not_one_commit` or `head_moved`). Never forced.
    */
   publishFix(
     space: SpaceRef,
@@ -298,6 +303,9 @@ export interface ManagedWorkspaceService {
       body: string;
       expectHeadSha: string;
       draft?: boolean;
+      mode?: "stacked" | "land";
+      /** `land`: the repository's default branch, which is never landed on. Required there. */
+      defaultBranch?: string;
     },
   ): Promise<{ prUrl: string | null; prNumber: number | null; pushedSha: string }>;
   /**

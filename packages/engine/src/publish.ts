@@ -1,11 +1,13 @@
 // Contract G8, design §6.9: publishing an agent's fix of an unvetted change. Host-side only: the
 // push uses the workspace's push credential at command scope, never forced, and only after the
-// gate below passes and the target branch's head is still the commit the fix was made on.
+// gate below passes and the target branch's head is still the commit the fix was made on. `land`
+// (github-autofix design §2.2) pushes the one fix commit onto that branch instead of opening a PR:
+// only an agent/* or polvo/* branch, never the default one, leased on the head it was made on.
 import path from "node:path";
 
 import type { ManagedWorkspaceService, SpaceRef } from "@polvo/kernel";
 import { getSession, getWorkspace, updateSession } from "@polvo/db";
-import { AGENT_BRANCH_RE, isWorkspaceError } from "@polvo/workspaces";
+import { AGENT_BRANCH_RE, assertRemoteBranch, isWorkspaceError } from "@polvo/workspaces";
 import type { GitAuth, Workspaces } from "@polvo/workspaces";
 
 import { inSpace } from "./core/context.js";
@@ -46,6 +48,8 @@ const REFUSAL_TEXT: Record<string, string> = {
   package_scripts: "The fix changes package.json scripts",
   sensitive: "The fix changes sensitive files",
   head_moved: "The pull request moved after the fix was made.",
+  not_own_branch: "A fix lands only on an agent/* or polvo/* branch, never the default branch.",
+  not_one_commit: "A fix lands only as one commit on the head it was made on.",
 };
 
 export interface PublishDeps {
@@ -164,6 +168,16 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
       throw new EngineError("no_checkout", "That session has no checkout.");
     if (!/^[0-9a-f]{40}$/.test(q.expectHeadSha))
       throw new EngineError("invalid", "expectHeadSha must be a full commit sha.");
+    const land = q.mode === "land";
+    if (land) {
+      if (!q.defaultBranch)
+        throw new EngineError("invalid", "Landing a fix needs the repository's default branch.");
+      try {
+        assertRemoteBranch(q.base, q.defaultBranch);
+      } catch {
+        refuse("not_own_branch", [q.base]);
+      }
+    }
     const workspace = await inSpace(space, (db) => getWorkspace(db, session.workspaceId!));
     if (!workspace?.remoteUrl)
       throw new EngineError("workspace_unavailable", "The workspace has no remote to push to.");
@@ -188,6 +202,17 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
         ...(auth ? { auth } : {}),
       });
       if (head !== q.expectHeadSha) refuse("head_moved");
+      if (land) {
+        // One commit on the head, leased on it: a fast-forward of `base` or nothing.
+        const pushed = await d.workspaces.push(ref, {
+          remoteUrl,
+          baseBranch: q.defaultBranch!,
+          remoteBranch: q.base,
+          onto: q.expectHeadSha,
+          ...(auth ? { auth } : {}),
+        });
+        return { pushedSha: pushed.sha, prUrl: null, prNumber: null };
+      }
       const pushed = await d.workspaces.push(ref, {
         remoteUrl,
         baseBranch: q.base,
@@ -216,6 +241,8 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
         : await publish();
     } catch (err) {
       if (isWorkspaceError(err, "ci")) refuse("ci_or_hooks");
+      if (land && isWorkspaceError(err, "stale")) refuse("head_moved");
+      if (land && isWorkspaceError(err, "refused")) refuse("not_one_commit");
       if (isWorkspaceError(err, "busy"))
         throw new EngineError("busy", "A run holds the checkout; publish after it ends.");
       if (isWorkspaceError(err))

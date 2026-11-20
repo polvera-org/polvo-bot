@@ -183,7 +183,10 @@ export const ghRuns = pgTable(
     automationRunId: uuid("automation_run_id"),
     nodeId: text("node_id"),
     reviewRunId: uuid("review_run_id"),
-    /** The parsed, validated findings of a review (`githubFindingsSchema`, version 1 or 2). */
+    /**
+     * The parsed, validated findings of a review (`githubFindingsSchema`, version 1 or 2). A fix:
+     * the findings of its review it acted on, in the same shape.
+     */
     findings: jsonb("findings"),
     /** A fix: edit runs made so far (one per try after red checks). 0 for reviews. */
     attempts: integer("attempts").notNull().default(0),

@@ -267,12 +267,6 @@ export function checkFailuresPrompt(failures: CheckFailure[], nonce = randomByte
   ].join("\n");
 }
 
-/** The fix prompt with the check-output block after it. Until S3 moves this into `fixPrompt`. */
-export const withCheckFailures = (prompt: string, failures: CheckFailure[]): string => {
-  const block = checkFailuresPrompt(failures);
-  return block ? `${prompt}\n\n${block}` : prompt;
-};
-
 /** What `gh_runs.checks` keeps of a comparison: no output of a step that passed. */
 export const ledgerChecks = (rows: CheckRow[]) =>
   rows.map((r) => ({

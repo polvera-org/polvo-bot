@@ -3,6 +3,8 @@
 // then the findings parsed, escaped and posted as ONE COMMENT review. Every outcome is a ledger row.
 // The rubric (github-autofix design §2.5) picks the prompt and the findings version; the autonomous
 // one also gets the ledger of earlier heads of the PR, so it does not raise a settled finding again.
+// A fix commit that landed on the PR's own branch (design §2.2) is polvo's own head, but the
+// autonomous rubric gives it one verifying review, counted against the caps like any other.
 import {
   findGhRunForHead,
   findGhRunOfNode,
@@ -37,6 +39,7 @@ import {
 } from "@polvo/shared";
 
 import { isGithubError, type GhPull } from "./api.js";
+import { markedLedgerId } from "./mark.js";
 import { cloneUrlOf } from "./env.js";
 import { countFindings, parseFindings } from "./findings.js";
 import { buildReview, diffIndex, POLVO_MARKER_RE } from "./markdown.js";
@@ -168,6 +171,39 @@ async function ownHead(c: Ctx, pull: GhPull): Promise<boolean> {
   return ownCommit(c.s, c.req.repo, pull.head.sha, await botUserId(c.s));
 }
 
+/**
+ * The fix run that landed `sha` on PR `prNumber`'s own branch, or null. Only for a head already
+ * known to be polvo's own (bot id AND valid mark): the mark names the fix run, whose row must say
+ * it landed, on this PR, on the commit's only parent. Not a stacked fix branch.
+ */
+export async function landedFix(s: Scope, o: { repo: string; prNumber: number; headRef: string; sha: string }): Promise<GhRun | null> {
+  if (GITHUB_FIX_BRANCH_RE.test(o.headRef)) return null;
+  const commit = await withApi(s, (api) => api.commit(o.repo, o.sha));
+  const id = markedLedgerId(commit);
+  const parents = commit.parents ?? [];
+  if (!id || parents.length !== 1 || !/^[0-9a-f-]{36}$/.test(id)) return null;
+  const row = await s.deps.store.run(s.space, (db) => getGhRun(db, id));
+  const landed =
+    row?.kind === "fix" &&
+    row.delivered === "landed" &&
+    row.fullName === o.repo &&
+    row.prNumber === o.prNumber &&
+    row.headSha === parents[0]!.sha.toLowerCase();
+  return landed ? row : null;
+}
+
+/**
+ * The trigger's side: a head polvo calls its own still fires when a fix landed it on this PR, so
+ * the autonomous review can verify it. A ledger read first; GitHub is asked only when this PR has
+ * a landed fix at all.
+ */
+export async function landedHead(s: Scope, pr: { fullName: string; number: number; headRef: string; headSha: string }): Promise<boolean> {
+  const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: pr.fullName, prNumber: pr.number, limit: 100 }));
+  if (!runs.some((r) => r.kind === "fix" && r.delivered === "landed")) return false;
+  const row = await landedFix(s, { repo: pr.fullName, prNumber: pr.number, headRef: pr.headRef, sha: pr.headSha }).catch(() => null);
+  return row !== null;
+}
+
 /** Gates 4 to 8. Null: go on. `source` may become `manual` (an owner's re-run). */
 async function counters(c: Ctx, pull: GhPull): Promise<{ stop: ReviewStep } | { source: "automation" | "tool" | "manual" }> {
   const { s, req } = c;
@@ -231,7 +267,13 @@ export async function startReview(s: Scope, services: Services, req: ReviewReque
   if (pull.state !== "open" || (req.headSha && pull.head.sha.toLowerCase() !== req.headSha.toLowerCase()))
     return end(c, "skipped", "stale_head", message("stale_head"));
   if (pull.draft && !req.allowDraft && automationOf(req.origin)) return end(c, "skipped", "draft", message("draft"));
-  if (await ownHead(c, pull)) return end(c, "skipped", "own_commit", message("own_commit"));
+  // polvo's own head is not reviewed again, except a landed fix under the autonomous rubric: it
+  // gets its one verifying review (a second one of the same head is a duplicate below).
+  if (
+    (await ownHead(c, pull)) &&
+    !(req.rubric === "autonomous" && (await landedFix(s, { repo: req.repo, prNumber: req.prNumber, headRef: pull.head.ref, sha: pull.head.sha.toLowerCase() })))
+  )
+    return end(c, "skipped", "own_commit", message("own_commit"));
   const gate = await counters(c, pull);
   if ("stop" in gate) return gate.stop;
   return launch(c, pull, gate.source);
@@ -356,13 +398,30 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
 
 /**
  * What earlier reviews of this PR (other heads) found and what became of it, newest first: a
- * finding of a review whose fix went out is `fixed`, a `major` left with its decision is
- * `decided`, a question is `asked`. Minor findings nobody fixed are left out: raising them again
- * is fair. Answers to questions (S4) will come from `gh_questions`.
+ * finding a fix acted on and delivered is `fixed`, a `major` left with its decision is `decided`, a
+ * question is `asked`. Minor findings nobody fixed are left out: raising them again is fair.
+ * Answers to questions (S4) will come from `gh_questions`. A fix row lists the findings it acted
+ * on; an older row without that list stands for every finding of its review, as it did.
  */
 export async function ledgerOf(s: Scope, row: Pick<GhRun, "fullName" | "prNumber" | "headSha">): Promise<LedgerLine[]> {
   const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: row.fullName, prNumber: row.prNumber, limit: 100 }));
-  const fixed = new Set(runs.filter((r) => r.kind === "fix" && r.state === "fixed" && r.reviewRunId).map((r) => r.reviewRunId));
+  const keyOf = (f: { path: string | null; title: string }) => `${f.path ?? ""}\n${f.title}`;
+  const fixedKeys = new Map<string, Set<string> | "all">();
+  for (const r of runs) {
+    if (r.kind !== "fix" || r.state !== "fixed" || !r.reviewRunId || fixedKeys.get(r.reviewRunId) === "all") continue;
+    const acted = githubFindingsSchema.safeParse(r.findings);
+    if (!acted.success) {
+      fixedKeys.set(r.reviewRunId, "all");
+      continue;
+    }
+    const keys = (fixedKeys.get(r.reviewRunId) as Set<string> | undefined) ?? new Set<string>();
+    for (const f of acted.data.findings) keys.add(keyOf(f));
+    fixedKeys.set(r.reviewRunId, keys);
+  }
+  const isFixed = (reviewId: string, f: { path: string | null; title: string }) => {
+    const keys = fixedKeys.get(reviewId);
+    return keys === "all" || (keys?.has(keyOf(f)) ?? false);
+  };
   const lines: LedgerLine[] = [];
   const seen = new Set<string>();
   for (const r of runs) {
@@ -372,8 +431,8 @@ export async function ledgerOf(s: Scope, row: Pick<GhRun, "fullName" | "prNumber
     for (const f of parsed.data.findings) {
       const decision = "decision" in f ? f.decision : null;
       const status: LedgerLine["status"] | null =
-        f.severity === "needs_human" ? "asked" : fixed.has(r.id) ? "fixed" : decision !== null ? "decided" : null;
-      const key = `${f.path ?? ""}\n${f.title}`;
+        f.severity === "needs_human" ? "asked" : isFixed(r.id, f) ? "fixed" : decision !== null ? "decided" : null;
+      const key = keyOf(f);
       if (!status || seen.has(key)) continue;
       seen.add(key);
       lines.push({ status, severity: f.severity, path: f.path, line: f.line, title: f.title, decision });
