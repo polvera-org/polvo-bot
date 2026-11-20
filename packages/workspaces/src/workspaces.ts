@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import { WorkspaceError } from "./errors.js";
 import { CheckoutLocks, KeyedMutex, type LeaseOption, type Release } from "./locks.js";
 import { assertGit, createMergeOps, mergeTree, moveFiles, pendingMergeFile } from "./merge.js";
+import type { MergeStat } from "./merge.js";
 import {
   AGENT_BRANCH_RE,
   POLVO_EXCLUDES,
@@ -627,6 +628,28 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       if (before !== after || after === "unparsable") out.push(f);
     }
     return out;
+  }
+
+  /**
+   * The commit a PR's base names in the mirror: a full sha as it is, else `refs/heads/<name>` (the
+   * folder's base branch, or another branch the mirror has). Throws `base` when it is not there.
+   */
+  async function baseCommit(mirror: string, base: string): Promise<string> {
+    if (!SHA_RE.test(base)) assertBranchName(base);
+    const rev = SHA_RE.test(base) ? base : `refs/heads/${base}`;
+    const r = await hostGit(mirror, ["rev-parse", "--verify", "-q", `${rev}^{commit}`], {
+      ok: [0, 1],
+    });
+    if (r.code !== 0) throw new WorkspaceError("base", `the base ${base} is not in the mirror`);
+    return r.stdout.trim();
+  }
+
+  /** Where `tip` left `base`: their merge base. Throws `git` when they share no history. */
+  async function forkPoint(mirror: string, base: string, tip: string): Promise<string> {
+    const at = await baseCommit(mirror, base);
+    const mb = await hostGit(mirror, ["merge-base", at, tip], { ok: [0, 1] });
+    if (mb.code !== 0) throw new WorkspaceError("git", `the branch and ${base} share no history`);
+    return mb.stdout.trim();
   }
 
   async function appCommits(mirror: string, base: string, tip: string): Promise<number> {
@@ -1771,6 +1794,14 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         baseBranch?: string;
         remoteBranch?: string;
         createOnly?: boolean;
+        /**
+         * What the pull request goes into: a branch of the mirror or a commit. The CI guard diffs
+         * from where the branch left it (`merge-base(guardBase, tip)..tip`), so commits a stacked
+         * branch carries from the lead are checked too. Absent: from `c.baseSha`.
+         */
+        guardBase?: string;
+        /** The commit the owner approved. Any other tip is refused, nothing is pushed. */
+        expectSha?: string;
       },
     ): Promise<{ sha: string; remoteBranch: string }> {
       checkRef(c);
@@ -1787,9 +1818,12 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           );
           if (r.code !== 0) throw new WorkspaceError("notfound", "the branch does not exist");
           const sha = r.stdout.trim();
+          if (o.expectSha && sha !== o.expectSha)
+            throw new WorkspaceError("refused", "the branch moved after it was approved");
           if ((await appCommits(mirror, c.baseSha, sha)) === 0) {
             throw new WorkspaceError("empty", "nothing to push: commit first");
           }
+          const from = o.guardBase ? await forkPoint(mirror, o.guardBase, sha) : c.baseSha;
           const changed = (
             await hostGit(mirror, [
               "diff",
@@ -1797,7 +1831,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
               "-z",
               "--no-renames",
               "--no-ext-diff",
-              c.baseSha,
+              from,
               sha,
             ])
           ).stdout
@@ -1895,6 +1929,91 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         .filter(Boolean);
       const packageScriptsChanged = await scriptsChanged(mirror, c.baseSha, tip, files);
       return { tip, files, packageScriptsChanged };
+    },
+
+    /**
+     * What `tip` (a sha or an `agent/*` branch) changes against `base` (a branch of the mirror or a
+     * sha), measured from their merge base (`baseSha`): the numbers a pull request proposal shows
+     * and the paths its warnings and the CI guard read. No rename detection.
+     */
+    async rangeStat(o: {
+      mirrorPath: string;
+      base: string;
+      tip: string;
+    }): Promise<{ baseSha: string; tipSha: string; stat: MergeStat }> {
+      const mirror = await mirrorOf(o.mirrorPath);
+      let tipSha: string;
+      if (SHA_RE.test(o.tip)) tipSha = o.tip;
+      else {
+        if (!AGENT_BRANCH_RE.test(o.tip)) throw new WorkspaceError("refused", "not an agent branch");
+        const r = await hostGit(mirror, ["rev-parse", "--verify", "-q", `refs/heads/${o.tip}^{commit}`], {
+          ok: [0, 1],
+        });
+        if (r.code !== 0) throw new WorkspaceError("notfound", "the branch does not exist");
+        tipSha = r.stdout.trim();
+      }
+      const baseSha = await forkPoint(mirror, o.base, tipSha);
+      const num = (
+        await hostGit(mirror, [
+          "diff",
+          "--numstat",
+          "-z",
+          "--no-renames",
+          "--no-ext-diff",
+          "--no-textconv",
+          baseSha,
+          tipSha,
+        ])
+      ).stdout;
+      let additions = 0;
+      let deletions = 0;
+      const seen = new Set<string>();
+      for (const entry of num.split("\0").filter(Boolean)) {
+        const [ins, del, ...rest] = entry.split("\t");
+        const file = rest.join("\t");
+        if (!file) continue;
+        seen.add(file);
+        // A binary file shows `-`: a changed file with 0 lines.
+        if (ins !== "-") additions += Number(ins) || 0;
+        if (del !== "-") deletions += Number(del) || 0;
+      }
+      const paths = [...seen].sort();
+      const symlinks: string[] = [];
+      if (paths.length > 0) {
+        // -z: ":<old mode> <new mode> <old sha> <new sha> <status>\0<path>\0" per file.
+        const parts = (
+          await hostGit(mirror, [
+            "diff",
+            "--raw",
+            "-z",
+            "--no-renames",
+            "--no-abbrev",
+            "--no-ext-diff",
+            baseSha,
+            tipSha,
+          ])
+        ).stdout.split("\0");
+        for (let i = 0; i + 1 < parts.length; i += 2) {
+          const meta = parts[i]!;
+          const file = parts[i + 1]!;
+          if (meta.startsWith(":") && file && meta.slice(1).split(" ")[1] === "120000")
+            symlinks.push(file);
+        }
+        symlinks.sort();
+      }
+      const scripts = await scriptsChanged(mirror, baseSha, tipSha, paths);
+      return {
+        baseSha,
+        tipSha,
+        stat: {
+          files: paths.length,
+          additions,
+          deletions,
+          paths,
+          packageScriptsChanged: scripts.length > 0,
+          symlinks,
+        },
+      };
     },
 
     /** The sha of `refs/heads/<branch>` on the remote, or null when it does not exist. */
