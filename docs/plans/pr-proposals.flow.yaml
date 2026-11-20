@@ -1,0 +1,91 @@
+slug: pr-proposals
+name: PR proposals and one review queue
+summary: Pull requests become proposals the owner approves from the lead chat or the Review page; Review lists everything waiting on the owner; agents get proxied git tools.
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: design
+    phase: plan
+    agent: turing
+    title: "Design: findings, proposal model, queue, tools"
+    depends_on: []
+    artifacts: [docs/plans/pr-proposals.design.md]
+    status: done
+
+  - id: s1-bug-a
+    phase: implement
+    agent: ada
+    title: "Merged child no longer offers a PR; says it goes out with the lead"
+    depends_on: [design]
+    status: doing
+
+  - id: s2-queue-backend
+    phase: implement
+    agent: ada
+    title: "One review queue on the server: approvals, merges, ready children"
+    depends_on: [design]
+    status: doing
+
+  - id: s3-queue-web
+    phase: implement
+    agent: ada
+    title: "Review page shows the one queue, one by one; badge and pill share the count"
+    depends_on: [s2-queue-backend]
+    status: todo
+
+  - id: s4-proposal-data
+    phase: implement
+    agent: ada
+    title: "pr_proposals table, repo and shared types"
+    depends_on: [s1-bug-a]
+    status: todo
+
+  - id: s5-proposal-engine
+    phase: implement
+    agent: ada
+    title: "Proposal service: propose, approve, publish, stacks"
+    depends_on: [s1-bug-a, s2-queue-backend, s4-proposal-data]
+    status: todo
+
+  - id: s6-agent-tools
+    phase: implement
+    agent: ada
+    title: "Agent git tools: git_status, propose/update/withdraw/list pull requests"
+    depends_on: [s5-proposal-engine]
+    status: todo
+
+  - id: s7-routes
+    phase: implement
+    agent: ada
+    title: "HTTP routes for proposals"
+    depends_on: [s5-proposal-engine]
+    status: todo
+
+  - id: s8-watcher
+    phase: implement
+    agent: ada
+    title: "Watch open PRs; switch an upper PR's base when the lower merges"
+    depends_on: [s6-agent-tools]
+    status: todo
+
+  - id: s9-web-proposals
+    phase: implement
+    agent: ada
+    title: "Proposal stack in the lead chat and in Review"
+    depends_on: [s3-queue-web, s7-routes]
+    status: todo
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "QA + security review, live check on the homelab"
+    depends_on: [s6-agent-tools, s8-watcher, s9-web-proposals]
+    status: todo
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Docs: orchestration, github, security, READMEs"
+    depends_on: [review]
+    status: todo
+
