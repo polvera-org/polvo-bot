@@ -108,11 +108,11 @@ export function sameForm(a: EditorForm, b: EditorForm): boolean {
 }
 
 /**
- * What still holds and what does not (design 9.3), and when turning it off takes effect. Shown
+ * What still holds and what does not (design 9.3), and when turning it on or off takes effect. Shown
  * beside the switch, on or off.
  */
 export const AUTONOMY_GUARANTEE =
-  "It runs commands and changes files without asking you first. Damage stays inside this space's files on this server, plus whatever its folders' network setting lets out; the nightly backup is how you get them back. Spending limits and polvo's own approvals still apply. Its deny list holds only in part: it still stops the harness's own file tools, but a shell command gets past it. Turning it off reaches every run that has not started yet; a run already working keeps it until it ends.";
+  "It runs commands and changes files without asking you first. Damage stays inside this space's files on this server, plus whatever its folders' network setting lets out; the nightly backup is how you get them back. Spending limits and polvo's own approvals still apply. Its deny list holds only in part: it still stops the harness's own file tools, but a shell command gets past it. While one of its runs works, a run of this space that would hold a sign-in or key, such as a Cursor run with a stored key, is not started. Turning it on or off reaches every run that has not started yet, including runs still waiting; a run already working keeps it until it ends.";
 
 /**
  * Why "Work without asking" cannot be turned on for this form, or null when it can. Turning it
