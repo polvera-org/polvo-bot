@@ -78,3 +78,4 @@ export * from "./repos/audit.js";
 export * from "./repos/permission-rules.js";
 export * from "./repos/orchestration.js";
 export * from "./repos/review.js";
+export * from "./repos/proposals.js";
