@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   applyGithubRepoPatch,
+  githubAutomationParams,
   githubConnectInput,
   githubEscalateNodeConfig,
   githubFindingsSchema,
@@ -17,6 +18,7 @@ import {
   githubRunSchema,
   githubTokenProblem,
   GITHUB_TOKEN_FORMAT_MESSAGE,
+  githubRepoSettingsSchema,
   paramsOf,
   presetOf,
   type GithubRunDto,
@@ -94,7 +96,50 @@ describe("github repo switches", () => {
       reviewsPerDay: 20,
       fixesPerDay: 5,
       checks: [],
+      answerers: [],
+      landFixes: "never",
     });
+  });
+
+  it("picks the preset from the fix mode; autoFix follows it", () => {
+    const on = applyGithubRepoPatch(githubRepoSettingsDefaults, { autoReview: true, autoFix: true });
+    expect(on).toMatchObject({ fixMode: "small", autoFix: true });
+    const all = applyGithubRepoPatch(on, { fixMode: "all" });
+    expect(all).toMatchObject({ fixMode: "all", autoFix: true });
+    expect(presetOf(all)).toBe("review_resolve");
+    // An older client's autoFix: true keeps the mode that is on.
+    expect(applyGithubRepoPatch(all, { autoFix: true }).fixMode).toBe("all");
+    expect(applyGithubRepoPatch(all, { autoFix: false })).toMatchObject({ fixMode: "off", autoFix: false });
+    expect(presetOf(applyGithubRepoPatch(all, { fixMode: "off" }))).toBe("review");
+    expect(applyGithubRepoPatch(all, { autoReview: false })).toMatchObject({ fixMode: "off", autoFix: false });
+    expect(githubRepoPatch.safeParse({ fixMode: "all", autoReview: false }).success).toBe(false);
+    expect(githubRepoPatch.safeParse({ fixMode: "all", autoFix: false }).success).toBe(false);
+    expect(githubRepoPatch.safeParse({ fixMode: "small", autoFix: true }).success).toBe(true);
+    expect(githubRepoPatch.safeParse({ fixMode: "everything" }).success).toBe(false);
+  });
+
+  it("answerers: logins in the patch, ids in the settings, and empty means anyone", () => {
+    expect(githubRepoPatch.safeParse({ answerers: [] }).success).toBe(true);
+    expect(githubRepoPatch.safeParse({ answerers: ["nicolas", "polvera-bot"] }).success).toBe(true);
+    expect(githubRepoPatch.safeParse({ answerers: ["not a login"] }).success).toBe(false);
+    expect(githubRepoPatch.safeParse({ answerers: [{ id: 1, login: "x" }] }).success).toBe(false);
+    // Logins are resolved by the server; applying the patch leaves the saved ids alone.
+    const saved = { ...githubRepoSettingsDefaults, answerers: [{ id: 7, login: "nicolas" }] };
+    expect(applyGithubRepoPatch(saved, { answerers: ["someone"] }).answerers).toEqual(saved.answerers);
+    expect(githubRepoSettingsSchema.safeParse(githubRepoSettingsDefaults).success).toBe(true);
+    expect(githubRepoSettingsSchema.safeParse(saved).success).toBe(true);
+    expect(
+      githubRepoSettingsSchema.safeParse({ ...saved, answerers: [{ id: 0, login: "nicolas" }] }).success,
+    ).toBe(false);
+  });
+
+  it("parameters stored before answerers and landing still parse; landing is the new option's", () => {
+    const old = { repo: "a/b", harness: "claude", reviewsPerDay: 20, fixesPerDay: 5, checks: [] };
+    expect(githubAutomationParams.parse(old)).toMatchObject({ answerers: [], landFixes: "never" });
+    const all = applyGithubRepoPatch(githubRepoSettingsDefaults, { autoReview: true, fixMode: "all" });
+    expect(paramsOf("a/b", all).landFixes).toBe("own_prs");
+    expect(paramsOf("a/b", { ...all, fixMode: "small" }).landFixes).toBe("never");
+    expect(githubAutomationParams.safeParse({ ...old, landFixes: "always" }).success).toBe(false);
   });
 
   it("connect refuses junk", () => {
@@ -120,6 +165,14 @@ describe("github nodes", () => {
       fixesPerDay: 5,
       checks: [],
     });
+    expect(githubFixNodeConfig.parse({ reviewId: ID, agentId: "x" })).toMatchObject({
+      attempts: 2,
+      landFixes: "never",
+      noChecks: "draft",
+    });
+    expect(
+      githubReviewNodeConfig.parse({ repo: "a/b", prNumber: 1, headSha: SHA, agentId: "x" }).rubric,
+    ).toBe("standard");
     expect(githubEscalateNodeConfig.parse({ reviewId: ID }).label).toBe("needs-human");
     expect(githubEscalateNodeConfig.safeParse({ reviewId: ID, extra: 1 }).success).toBe(false);
   });
@@ -128,6 +181,31 @@ describe("github nodes", () => {
     const base = { repo: "a/b", prNumber: 1, headSha: SHA, agentId: "x" };
     expect(githubReviewNodeConfig.safeParse({ ...base, reviewsPerDay: 501 }).success).toBe(false);
     expect(githubFixNodeConfig.safeParse({ reviewId: ID, agentId: "x", fixesPerDay: 101 }).success).toBe(false);
+    expect(githubFixNodeConfig.safeParse({ reviewId: ID, agentId: "x", attempts: 7 }).success).toBe(false);
+    expect(githubFixNodeConfig.safeParse({ reviewId: ID, agentId: "x", attempts: 0 }).success).toBe(false);
+  });
+
+  it("the new fix scopes, rubric and answered event", () => {
+    const fix = githubFixNodeConfig.parse({
+      reviewId: ID,
+      agentId: "x",
+      findings: "answered",
+      headSha: SHA,
+      questionIds: [ID],
+      attempts: 4,
+      landFixes: "own_prs",
+      noChecks: "refuse",
+    });
+    expect(fix).toMatchObject({ findings: "answered", headSha: SHA, questionIds: [ID], attempts: 4 });
+    expect(githubFixNodeConfig.safeParse({ reviewId: ID, agentId: "x", findings: "all" }).success).toBe(true);
+    expect(githubFixNodeConfig.safeParse({ reviewId: ID, agentId: "x", questionIds: [] }).success).toBe(false);
+    expect(githubFixNodeConfig.safeParse({ reviewId: ID, agentId: "x", headSha: "abc" }).success).toBe(false);
+    const base = { repo: "a/b", prNumber: 1, headSha: SHA, agentId: "x" };
+    expect(githubReviewNodeConfig.parse({ ...base, rubric: "autonomous" }).rubric).toBe("autonomous");
+    expect(githubReviewNodeConfig.safeParse({ ...base, rubric: "lenient" }).success).toBe(false);
+    expect(
+      githubPullRequestTriggerConfig.parse({ repo: "a/b", events: ["new_commit", "answered"] }).events,
+    ).toEqual(["new_commit", "answered"]);
   });
 
   it("the trigger payload is strict", () => {
@@ -147,6 +225,9 @@ describe("github nodes", () => {
     };
     expect(githubPullRequestPayload.safeParse(p).success).toBe(true);
     expect(githubPullRequestPayload.safeParse({ ...p, event: "merged" }).success).toBe(false);
+    const answered = { ...p, event: "answered", questionIds: [ID] };
+    expect(githubPullRequestPayload.safeParse(answered).success).toBe(true);
+    expect(githubPullRequestPayload.safeParse({ ...answered, questionIds: ["x"] }).success).toBe(false);
   });
 });
 
@@ -155,6 +236,11 @@ describe("github runs", () => {
     expect(githubRunSchema.safeParse(run({ state: "skipped", reason: "own_commit" })).success).toBe(true);
     expect(githubRunSchema.safeParse(run({ state: "skipped", reason: "needs_human" })).success).toBe(false);
     expect(githubRunSchema.safeParse(run({ state: "posted", reason: "duplicate" })).success).toBe(false);
+    expect(githubRunSchema.safeParse(run({ state: "skipped", reason: "rounds_used" })).success).toBe(true);
+    for (const reason of ["checks_baseline_red", "attempts_used"] as const) {
+      expect(githubRunSchema.safeParse(run({ kind: "fix", state: "escalated", reason })).success).toBe(true);
+      expect(githubRunSchema.safeParse(run({ kind: "fix", state: "failed", reason })).success).toBe(false);
+    }
   });
 
   it("a fork PR is never fixed: its only fix row is skipped/fork", () => {
@@ -192,5 +278,49 @@ describe("github findings", () => {
     expect(githubFindingsSchema.safeParse(extra).success).toBe(false);
     const escape = { ...ok, findings: [{ ...ok.findings[0], path: "../etc/passwd" }] };
     expect(githubFindingsSchema.safeParse(escape).success).toBe(false);
+  });
+
+  const v1 = {
+    severity: "needs_human",
+    category: "design",
+    path: null,
+    line: null,
+    title: "Which store?",
+    body: "Two ways.",
+    fix: null,
+  };
+  const question = {
+    ...v1,
+    question: "Keep the cache in Postgres or in memory?",
+    options: ["Postgres", "Memory"],
+    recommended: "Postgres",
+  };
+
+  it("version 1 still parses, and keeps its own rules", () => {
+    const parsed = githubFindingsSchema.parse({ version: 1, summary: "s", findings: [v1] });
+    expect(parsed.version).toBe(1);
+    expect(parsed.findings[0]).toEqual(v1);
+    expect(
+      githubFindingsSchema.safeParse({ version: 1, summary: "s", findings: [{ ...v1, severity: "major" }] }).success,
+    ).toBe(false);
+    expect(githubFindingsSchema.safeParse({ version: 1, summary: "s", findings: [question] }).success).toBe(false);
+    expect(githubFindingsSchema.safeParse({ version: 3, summary: "s", findings: [] }).success).toBe(false);
+  });
+
+  it("version 2: a question carries its options and pick, a major its decision", () => {
+    const minor = { ...v1, severity: "minor", category: "typo", fix: "Rename it." };
+    const major = { ...v1, severity: "major", category: "bug", decision: "Chose a guard over a retry because the caller retries." };
+    const ok = githubFindingsSchema.parse({ version: 2, summary: "s", findings: [question, major, minor] });
+    expect(ok.version).toBe(2);
+    expect(ok.findings[2]).toMatchObject({ question: null, options: null, recommended: null, decision: null });
+    const v2 = (f: object) => githubFindingsSchema.safeParse({ version: 2, summary: "s", findings: [f] }).success;
+    expect(v2(v1)).toBe(false);
+    expect(v2({ ...question, recommended: "Disk" })).toBe(false);
+    expect(v2({ ...question, options: ["Postgres"] })).toBe(false);
+    expect(v2({ ...question, options: ["a", "b", "c", "d", "e"] })).toBe(false);
+    expect(v2({ ...question, question: "Keep the cache in Postgres." })).toBe(false);
+    expect(v2({ ...question, extra: 1 })).toBe(false);
+    expect(v2({ ...major, decision: null })).toBe(false);
+    expect(v2({ ...minor, severity: "major" })).toBe(false);
   });
 });

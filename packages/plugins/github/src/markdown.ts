@@ -87,7 +87,7 @@ export const escalateMarker = (reviewId: string) => `<!-- polvo:escalate review=
 /** Any polvo marker: comments and reviews carrying one are polvo's own and are never fed back. */
 export const POLVO_MARKER_RE = /<!-- polvo:[a-z]+ [a-z]+=[0-9a-f-]{36} -->/;
 
-const SEVERITY = { minor: "Minor", needs_human: "Needs a person" } as const;
+const SEVERITY = { minor: "Minor", major: "Major", needs_human: "Needs a person" } as const;
 
 function where(f: GithubFinding): string {
   if (!f.path) return "";

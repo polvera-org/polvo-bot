@@ -713,6 +713,7 @@ export function buildScenario(
     const botSettings = settingsOf({
       autoReview: true,
       autoFix: true,
+      fixMode: "small",
       checks: ["pnpm turbo run build"],
     });
     const botAuto = install(1, "review_fix", "polvera-org/polvo-bot", botSettings, true);

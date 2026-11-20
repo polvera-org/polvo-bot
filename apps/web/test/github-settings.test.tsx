@@ -70,11 +70,13 @@ const repo = (over: Partial<GithubRepoDto["settings"]>, rest: Partial<GithubRepo
   settings: {
     autoReview: false,
     autoFix: false,
+    fixMode: "off" as const,
     paused: false,
     harness: "claude" as const,
     reviewsPerDay: 20,
     fixesPerDay: 5,
     checks: [],
+    answerers: [],
     ...over,
   },
   ...rest,
