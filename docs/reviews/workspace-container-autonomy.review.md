@@ -309,3 +309,90 @@ M1's invariant is checked only on the autonomous run's own request.
 3. With `POLVO_MAX_RUNS=1`, queue two runs, then turn the setting off. The second run should show "Asks as usual".
 4. No approval card should come from the `permission` tool during an autonomous run.
 5. Disk use on `/var/lib/polvo`, and any run that ends with "per-run limit".
+
+## Re-check 2 (`d289832..4d5da07`, 5 commits)
+
+**Verdict: PASS for the owner's supervised overnight test, only under the conditions below. N1 is
+closed for runs that overlap in time. One new major finding (N2): the guard does not cover
+processes that outlive their run. Fix N2 before autonomy is used in a space that also has
+credential-carrying runs.**
+
+### N1: closed for overlapping runs
+
+- The rule is read from the built request (`autonomy.ts:178`). A harness polvo does not know
+  counts as carrying a credential. The check and the record happen in one synchronous call
+  (`autonomy.ts:209`), and nothing is awaited between them (`runner.ts:1442`).
+- Every engine start path goes through `buildRequest`: turn, child, helper, automation, channel
+  and GitHub runs through `play`; the retry (`runner.ts:1732`); the summary (`runner.ts:2479`).
+  The claim is released in `finalize`, which `finally` always reaches (`runner.ts:2268`). For a
+  summary, it is released after the process exits (`runner.ts:2555`). A refused run leaves no
+  run folder (`runner.ts:1664`).
+- Paths outside the guard hold nothing a space-uid process could read:
+  - `setup-token`/sign-in runs as the reserved login uid.
+  - Install and `--version` run as the version uid.
+  - Probes, the Cursor mcp/resume checks and the Claude test prompt run as the host
+    (`runAs: null`).
+  - Authenticated git clone, fetch and push run as the host, with `hostGit` and `withRemoteEnv`.
+  - Sandbox check steps run under their own slot uid, and `killUid` runs after each step.
+- A grant means no provider credential for Claude: `withoutCredentials(req.env)` plus
+  `proxyEnv` (`claude/src/harness.ts:274-279`). The only other variables are from `extraEnv`:
+  the slot, the port base, and `POLVO_TEST_DATABASE_URL` (a throwaway per-slot DB, rated note).
+  Plugin secrets and GitHub tokens never reach a run's env.
+
+### N2. A process that outlives its run bypasses the guard (Major, security)
+
+The harness is spawned as a group leader (`kernel/src/harness/proc.ts:264`). `finalize` kills
+only that group (`runner.ts:2075`). Recovery kills only the recorded pgid. A `setsid` child
+escapes both. I checked this live on `wc-w11`: after a group SIGKILL, `setsid sh -c "sleep 30"`
+was still running.
+
+- **Path A.** An autonomous run (after a prompt injection, for example) starts
+  `setsid sh -c 'while :; do grep -a KEY /proc/*/environ; sleep 1; done' &` and ends. The guard
+  releases its claim. A Cursor run with a key starts. The watcher reads `CURSOR_API_KEY`, and also
+  that run's `HTTPS_PROXY` egress token, which it can use to send the key out.
+- **Path B.** A Cursor run leaves a detached child, such as a dev server, that inherits the key.
+  A later autonomous run reads the key.
+- An engine restart has the same effect: the in-memory guard is empty, and escaped processes
+  survive.
+
+**Fix.** When a guarded run is released, if no other run of that space is active, kill every
+process of the space uid with `killUidProcesses` before the space's next run of the other kind is
+claimed. Alternatively, refuse a claim of the other kind while `uidHasProcesses(spaceUid)` is
+true. Do the same once at boot for each users-mode space. Add a test.
+
+### Residual: a sibling run's per-run tokens (Minor; acceptable for the test)
+
+While a sibling run is active, an autonomous run can read three of its tokens:
+
+- **`ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL`.** It can call the model on the owner's
+  account through the sibling's grant. Polvo does not count that use: the cap is enforced by the
+  harness. On a subscription that costs quota. On an API key it costs real money.
+- **The `HTTPS_PROXY` egress token.** It gets the sibling's network policy, so it can reach the
+  network even when its own network is off.
+- **The sibling's MCP scope token** (in the run's mcp config file in its run folder, mode 0600 and
+  readable by the same uid). It can call polvo's tools as that run. Owner approvals still apply.
+  `docs/security.md` does not mention this token. Add it.
+
+Each of these lasts only while the sibling runs. None of them exposes the owner's long-lived
+credential. A space with one agent makes this moot.
+
+### Verified (homelab, `wc-w11`)
+
+- The engine `autonomy`, `autonomy-space` and `autonomy-wiring` tests: 51 passed.
+- `tsc` on the engine: clean.
+- The `setsid` escape demo, run with the harness's group-kill pattern: the escaped process
+  survived. I then stopped it and cleaned up.
+
+### Conditions for the overnight test
+
+1. Use a dedicated space. Its only agent is the autonomous Claude agent: no Cursor and no other
+   agents.
+2. Before you start, check that the API log has no "model proxy could not start" line.
+   `printenv` in a run should show a loopback `ANTHROPIC_BASE_URL` and no `sk-ant-`.
+3. Watch for "no upstream credential" and "Not started:" lines. Either one means a credential
+   run tried to start, so stop the test.
+4. Before you start, check that the space uid has no stray processes (`ps -u <space uid>`). Check
+   again in the morning; any process left after the last run ended is N2 in action.
+5. Do not sign in a harness or add keys for that space during the night.
+6. The earlier checks still apply: disk use, "per-run limit" endings, and no approval card from
+   the `permission` tool.
