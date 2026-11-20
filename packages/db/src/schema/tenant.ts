@@ -409,6 +409,10 @@ export const agents = pgTable(
     pausedAt: timestamp("paused_at", { withTimezone: true }),
     // May start child chats (`spawn`). Set by setup and the owner only, never by a bundle.
     canLead: boolean("can_lead").notNull().default(false),
+    // "Work without asking" (workspace container design 9.3): the harness may skip its own
+    // permission prompts, behind the engine's fail-closed gate. Off on every install. Set by the
+    // owner's routes only (audited), never by a bundle or setup.
+    autonomy: boolean("autonomy").notNull().default(false),
     ...sourceColumns(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps(),
