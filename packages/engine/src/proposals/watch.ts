@@ -316,10 +316,27 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
       if (stopped) return;
       let prMoved = false;
       if (up.state === "open" && up.prNumber) {
-        const moved = await d.workspaces.updatePr(
-          { remoteUrl: gh.remoteUrl, number: up.prNumber, token: gh.token, base: lower.baseBranch },
-          { signal: abort.signal },
-        );
+        let moved: Awaited<ReturnType<typeof d.workspaces.updatePr>>;
+        try {
+          moved = await d.workspaces.updatePr(
+            { remoteUrl: gh.remoteUrl, number: up.prNumber, token: gh.token, base: lower.baseBranch },
+            { signal: abort.signal },
+          );
+        } catch (err) {
+          // Stopped or timed out mid-call: GitHub may have moved the base. On record as unknown
+          // (no message: it could carry the request), then the round goes on as before.
+          await d.proposals
+            .prBaseMoved(space, up.id, {
+              lowerId: lower.id,
+              from: up.baseBranch,
+              to: lower.baseBranch,
+              ok: false,
+              reason: err instanceof Error && err.name === "AbortError" ? "aborted" : "unknown",
+              status: null,
+            })
+            .catch(() => undefined);
+          throw err;
+        }
         // Every base change asked of GitHub is on record, whatever it answered (review m3).
         await d.proposals.prBaseMoved(space, up.id, {
           lowerId: lower.id,

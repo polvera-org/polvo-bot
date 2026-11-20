@@ -278,6 +278,27 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     expect(all.filter((a) => (a.detail as { ok: boolean }).ok)).toHaveLength(patches.length - tried);
   });
 
+  it("a base PATCH that throws mid-call (stopped, timed out) is still on record", async () => {
+    await withRemote();
+    const { lowerId, upperId } = await openStack();
+    const lower = (await p().get(t.space, lowerId))!;
+    merge(lower.prNumber!, "merge");
+    const real = github.updatePr;
+    github.updatePr = () => Promise.reject(new Error("socket hang up ghp_shouldnotleak0123456789"));
+    try {
+      const r = await watcher.tick(t.space, { all: true });
+      expect(r.failed).toBeGreaterThan(0);
+    } finally {
+      github.updatePr = real;
+    }
+    const rows = await t.db((d) => listAudit(d, { target: upperId, action: "proposal.pr_base" }));
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0]!.detail).toMatchObject({ to: "main", ok: false, reason: "unknown", status: null });
+    expect(JSON.stringify(rows)).not.toContain("ghp_");
+    // Not moved in the app: the next round tries again.
+    expect(await p().get(t.space, upperId)).toMatchObject({ parentId: lowerId });
+  });
+
   it("a lower pull request closed unmerged blocks a waiting upper", async () => {
     await withRemote();
     const f = await family(t, { leadSteps: [{ writeFile: { path: "lead.md", content: "lead\n" } }] });
