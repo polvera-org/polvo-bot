@@ -59,7 +59,8 @@ export const CLAUDE_CAPABILITIES: HarnessCapabilities = {
   // `--resume <id> --fork-session` (RunRequest.fork): a copy of the conversation, the original untouched.
   fork: true,
   // Work without asking (design 9.3): `--dangerously-skip-permissions` in place of the permission
-  // mode and the allow list; the deny list still holds on 2.1.322 (spike S8). The engine's gate
+  // mode and the allow list; the deny list still holds on 2.1.322 (spike S8), but only for the
+  // CLI's own tools and exact Bash prefixes: any other shell form gets past it. The engine's gate
   // decides; `autonomousRun` checks again, and says no without the model proxy.
   autonomy: true,
 };

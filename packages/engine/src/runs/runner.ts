@@ -1425,7 +1425,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   /** The chat's line for the gate's answer: on, or why not; null when the agent did not ask. */
   const autonomyNotice = (d: AutonomyDecision): string | null =>
     d.on
-      ? "Working without asking. Its deny list, the network setting and polvo's approvals still apply."
+      ? "Working without asking. It stays inside this space's files and its folders' network setting, and polvo's approvals and spending limits still apply. Its deny list now stops only its file tools, not shell commands."
       : d.reason
         ? `Asks as usual: ${d.reason}`
         : null;

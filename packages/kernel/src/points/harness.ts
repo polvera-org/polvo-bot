@@ -256,8 +256,9 @@ export interface RunRequest {
   /** Set when the engine proxies the model API for this run: the adapter points the CLI at it. */
   modelProxy?: { url: string; token: string } | null;
   /**
-   * Work without asking (design 9.3): the harness skips its own permission prompts; its deny
-   * list, the uid wall, the firewall and the engine's tool checks still hold. Set only by the
+   * Work without asking (design 9.3): the harness skips its own permission prompts. The uid wall,
+   * the firewall, the model proxy and the engine's tool checks still hold; its deny list holds
+   * only for its own file tools, since a shell command gets past it. Set only by the
    * engine's fail-closed gate, never by a plugin, and only for a harness with
    * `capabilities.autonomy`. Absent or false: the run is built exactly as before.
    */
