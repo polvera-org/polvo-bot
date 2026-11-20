@@ -8,8 +8,12 @@
 // the PR and publishes a stacked PR into the PR's own branch through `publishFix`, or, for a fix
 // that still breaks a check, nothing (small fixes) or a draft (`all` and `answered` scopes, the
 // "Review and fix issues" preset). In development mode (no sandbox), or with no checks declared,
-// the PR opens as a draft that says no checks ran. The checkout is removed whatever happens. Every
-// outcome is a ledger row.
+// the PR opens as a draft that says no checks ran. With `landFixes: "own_prs"` in that preset, a
+// fix whose checks are all green, on a PR the bot opened from a branch Polvo's server named
+// (`polvo/*`, `agent/*`), lands on that branch as one commit instead (design §2.2, `deliver.ts`);
+// everywhere else it stays a stacked PR. The checkout is removed whatever happens. Every outcome
+// is a ledger row; a fix row keeps the findings it acted on, so the PR's history marks only those
+// as fixed.
 import {
   findGhRunOfNode,
   getGhDaily,
@@ -60,8 +64,17 @@ import {
   type CheckRow,
 } from "./checks.js";
 import { storedScopes, TOKEN_SLOT } from "./connection.js";
+import { actedOn, isGreen, landedText, landing, resolves, roundsText, sayLanded, sayRoundsUsed } from "./deliver.js";
 import { cloneUrlOf } from "./env.js";
-import { buildFixPr, buildFixReply, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixPrChecks } from "./markdown.js";
+import {
+  buildFixPr,
+  buildFixReply,
+  DEV_MODE_CHECKS,
+  fixCommitMessage,
+  fixTitle,
+  NO_CHECKS,
+  type FixPrChecks,
+} from "./markdown.js";
 import { fixPrompt } from "./prompt.js";
 import { CURSOR_REFUSED, errorText, isFork, PLUGIN_ID, UNTRUSTED_HARNESSES } from "./review.js";
 import { emitRun, markOf, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
@@ -84,12 +97,6 @@ export function findingsInScope(review: GhRun, scope: GithubFixNodeConfig["findi
     scope === "minor" ? ["minor"] : scope === "all" ? ["minor", "major"] : ["needs_human"];
   return parsed.data.findings.filter((f) => severities.includes(f.severity));
 }
-
-/**
- * The "Review and fix issues" scopes: a check that was already failing is the fixer's to fix too,
- * and a fix that still breaks a check after its last try opens as a draft instead of nothing.
- */
-export const resolves = (cfg: Pick<GithubFixNodeConfig, "findings">) => cfg.findings === "all" || cfg.findings === "answered";
 
 const isTerminal = (r: GhRun) => !["queued", "running"].includes(r.state);
 
@@ -271,7 +278,7 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
     daily: await getGhDaily(db, review.fullName, day),
   }));
   if ((pr?.fixPrs ?? 0) >= cfg.fixPrsPerPr)
-    return f.end("skipped", "pr_cap", `This pull request had its ${cfg.fixPrsPerPr} fix runs.`);
+    return resolves(cfg) ? roundsUsed(f) : f.end("skipped", "pr_cap", `This pull request had its ${cfg.fixPrsPerPr} fix runs.`);
   if (daily.fixes >= cfg.fixesPerDay)
     return f.end("skipped", "daily_cap", `Today's ${cfg.fixesPerDay} fix runs for this repo are used. More tomorrow.`);
 
@@ -365,7 +372,7 @@ async function launch(f: Fix): Promise<Result> {
   const branch = githubFixBranch(review.prNumber, review.headSha);
   let row: GhRun;
   try {
-    row = await f.record({ ...f.base(), state: "queued", fixBranch: branch });
+    row = await f.record({ ...f.base(), state: "queued", fixBranch: branch, findings: actedOn(review, f.findings) });
   } catch (err) {
     if (!isUniqueViolation(err)) throw err;
     const prior = await earlier(s, ctx);
@@ -397,6 +404,9 @@ async function launch(f: Fix): Promise<Result> {
       if (err instanceof QuotaRefused) return err.reason;
       throw err;
     });
+  // "Review and fix issues" at its rounds: the loop stops here, and says what is left, once.
+  if (refused === "pr_cap" && resolves(cfg))
+    return settle("skipped", "rounds_used", roundsText(f)).finally(() => sayRoundsUsed(f, row.id));
   if (refused)
     return settle(
       "skipped",
@@ -527,29 +537,33 @@ async function finish(
   if (pull.state !== "open" || pull.head.sha.toLowerCase() !== review.headSha)
     return settle("skipped", "stale_head", "The pull request moved on while the fix ran; the fix was thrown away.");
 
-  // 5. Publish the stacked PR into the PR's own branch (G8). A draft when no check ran, or when
-  // "Review and fix issues" could not make a broken check pass: it never lands red.
-  // (Landing on Polvo's own PRs, `landFixes`, is S5's: it plugs in here, for green checks only.)
+  // 5. Deliver. Landing first (design §2.2): only "Review and fix issues" with `landFixes` on, all
+  // checks green, the bot's own PR on a branch Polvo's server named; anything else is a stacked
+  // PR into the PR's own branch (G8), a draft when no check ran or a broken check stayed broken.
+  const land = await landing(f, pull, checks.kind === "ran" && isGreen(checks.rows));
+  if (land.kind === "refuse") return settle("escalated", "fix_refused", land.message, { attempts: attempt, ...ledger });
   const draft = checks.kind !== "ran" || brokenAfterTries;
   const prChecks: FixPrChecks =
     checks.kind === "ran" ? { kind: "ran", rows: checks.rows, tries: attempt, brokenAfterTries } : { kind: checks.kind };
-  const body = buildFixPr({
-    prNumber: review.prNumber,
-    reviewUrl: review.reviewUrl,
-    findings: f.findings,
-    checks: prChecks,
-    ledgerId: row.id,
-    redact: redactorOf(ctx.services),
-  });
+  const bodyOf = (landed?: { sha: string; branch: string }) =>
+    buildFixPr({
+      prNumber: review.prNumber,
+      reviewUrl: review.reviewUrl,
+      findings: f.findings,
+      checks: prChecks,
+      ledgerId: row.id,
+      redact: redactorOf(ctx.services),
+      ...(landed ? { landed } : {}),
+    });
   let published: { prUrl: string | null; prNumber: number | null; pushedSha: string };
   try {
     published = await managed.publishFix(s.space, {
       sessionId,
       base: pull.head.ref,
       title: fixTitle(review.prNumber),
-      body,
+      body: land.kind === "land" ? "" : bodyOf(),
       expectHeadSha: review.headSha,
-      ...(draft ? { draft: true } : {}),
+      ...(land.kind === "land" ? { mode: "land" as const, defaultBranch: land.defaultBranch } : draft ? { draft: true } : {}),
     });
   } catch (err) {
     const e = err as { code?: string; detail?: { reason?: string } };
@@ -557,6 +571,12 @@ async function finish(
       return settle("skipped", "stale_head", "The pull request moved on while the fix ran; the fix was thrown away.");
     if (e.code === "refused") return settle("escalated", "fix_refused", errorText(err));
     return settle("failed", "push_failed", errorText(err));
+  }
+  if (land.kind === "land") {
+    await f.audit("github.fix.land", row, { branch: pull.head.ref, pushedSha: published.pushedSha });
+    await sayLanded(f, bodyOf({ sha: published.pushedSha, branch: pull.head.ref }));
+    const repaired = checks.kind === "ran" ? names(checks.rows.filter((r) => r.verdict === "repaired")) : "";
+    return settle("fixed", null, landedText(published.pushedSha, pull.head.ref, repaired), { attempts: attempt, delivered: "landed", ...ledger });
   }
   await f.audit("github.fix.push", row, { branch: row.fixBranch, pushedSha: published.pushedSha });
   if (published.prUrl) await f.audit("github.fix.pr", row, { fixPr: published.prUrl, draft });
@@ -575,6 +595,13 @@ async function finish(
     return settle("escalated", "checks_baseline_red", `${opened} Already failing before this fix, and still after ${tries}: ${names(already)}.`, patch);
   if (already.length) return settle("fixed", null, `${opened} Already failing before this fix: ${names(already)}.`, patch);
   return settle("fixed", null, `${opened} Its checks passed.`, patch);
+}
+
+/** The fix gate at `fixPrsPerPr` for "Review and fix issues": the loop stops, and says so once. */
+async function roundsUsed(f: Fix): Promise<Result> {
+  const out = await f.end("skipped", "rounds_used", roundsText(f));
+  if (out.status === "succeeded") await sayRoundsUsed(f, out.output.fixId);
+  return out;
 }
 
 const names = (rows: CheckRow[]) => rows.map((r) => (r.install ? stepName(r) : `\`${r.command.slice(0, 120)}\``)).join(", ");

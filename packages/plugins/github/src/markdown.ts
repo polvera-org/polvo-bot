@@ -305,6 +305,27 @@ export const buildFixReply = (o: { fixPrNumber: number | null; draft: boolean; l
     fixMarker(o.ledgerId),
   ].join("\n");
 
+export const roundsMarker = (ledgerId: string) => `<!-- polvo:rounds run=${ledgerId} -->`;
+
+/** The one comment when "Review and fix issues" used its fix rounds on a PR: what is left. */
+export function buildRoundsUsed(o: {
+  rounds: number;
+  findings: GithubFinding[];
+  ledgerId: string;
+  redact: (s: string) => string;
+}): string {
+  const n = o.findings.length;
+  return [
+    "### Fix rounds used",
+    "",
+    `polvo made its ${o.rounds} fix round${o.rounds === 1 ? "" : "s"} on this pull request and stops here. ${n} finding${n === 1 ? " is" : "s are"} left for a person:`,
+    "",
+    ...o.findings.flatMap((f) => findingLines(f, o.redact)),
+    "",
+    roundsMarker(o.ledgerId),
+  ].join("\n");
+}
+
 /** The escalation comment: the needs-human findings, escaped, with the review's marker. */
 export function buildEscalation(o: {
   findings: GithubFinding[];

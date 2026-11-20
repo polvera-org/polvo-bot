@@ -29,7 +29,8 @@ export {
   startReview,
   type ReviewRequest,
 } from "./review.js";
-export { FIX_ESTIMATE_MICROUSD, findingsInScope, resolves, resumeFix, runFix } from "./fix.js";
+export { resolves } from "./deliver.js";
+export { FIX_ESTIMATE_MICROUSD, findingsInScope, resumeFix, runFix } from "./fix.js";
 export {
   BATCH_TIMEOUT_MS,
   CHECK_OUTPUT_BYTES,

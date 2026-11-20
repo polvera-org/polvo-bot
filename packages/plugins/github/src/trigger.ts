@@ -1,7 +1,8 @@
 // `github.pull_request` (contract §2.1): polls a repo's open PRs through the kernel poller
 // (`ctx.jobs`, G4), with the stored ETag, and fires once per head commit per automation
 // (`<repo>#<n>@<sha>`, `overlap: "allow"`, G9). Polvo's own heads are skipped by the fix-branch
-// name, or by the bot's user id AND this install's mark on the `Polvo-Run:` trailer (`mark.ts`).
+// name, or by the bot's user id AND this install's mark on the `Polvo-Run:` trailer (`mark.ts`),
+// except a fix commit that landed on the PR's own branch: it fires once, for its verifying review.
 // Every tick (after a sleep too) at most `catchUp` PRs fire, newest head first; the rest fire on
 // later ticks.
 import {
@@ -22,7 +23,7 @@ import {
 } from "@polvo/shared";
 
 import { isGithubError } from "./api.js";
-import { seenOf } from "./review.js";
+import { landedHead, seenOf } from "./review.js";
 import { botUserId, hasToken, ownCommit, withApi, type Scope } from "./scope.js";
 
 type Outcome = "ok" | "not_modified" | "rate_limited" | "error";
@@ -150,7 +151,7 @@ export async function pollOnce(
   const firing: GhPr[] = [];
   for (const pr of candidates) {
     if (firing.length >= config.catchUp) break;
-    if (!(await own(s, pr, bot))) firing.push(pr);
+    if (!(await own(s, pr, bot)) || (await landedHead(s, pr))) firing.push(pr);
   }
   for (const pr of firing) {
     await tctx.fire({ key: `${repo}#${pr.number}@${pr.headSha}`, payload: payloadOf(pr, now), overlap: "allow" });
