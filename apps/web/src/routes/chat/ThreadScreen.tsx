@@ -42,6 +42,7 @@ import {
   useCommitSession,
   useEdges,
   useHarnesses,
+  useInvalidateSpace,
   useMarkThreadRead,
   useRefreshThread,
   useRemoveQueuedMessage,
@@ -66,6 +67,7 @@ import { skillTitle } from "../../lib/skills";
 import { usePageVisible } from "../../lib/visible";
 import { ApprovalCard, DiscardChanges } from "./cards";
 import { ChildrenStrip } from "./ChildrenStrip";
+import { ProposalStack } from "./ProposalStack";
 import { RenameChat } from "./RenameChat";
 import type { CommandContext, CommandId } from "./commands";
 import { Composer } from "./Composer";
@@ -236,6 +238,13 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     setWasRunning(running);
     if (!running && live?.status === "succeeded") setCheering(true);
   }
+  // A run that ended may have proposed a pull request (an agent's tool): read the stack again.
+  const invalidate = useInvalidateSpace();
+  const ranBefore = useRef(running);
+  useEffect(() => {
+    if (ranBefore.current && !running) void invalidate("proposals", "thread", threadId);
+    ranBefore.current = running;
+  }, [running, invalidate, threadId]);
   useEffect(() => {
     if (!cheering) return;
     const timer = setTimeout(() => setCheering(false), CHEER_MS);
@@ -881,7 +890,9 @@ function ThreadFrame({ threadId }: { threadId: string }) {
                 sessionId={thread.segment.sessionId}
                 busy={running || compactingNow}
               />
-              {/* A lead's chat: its children, one line above the box. A child never has any. */}
+              {/* A lead's chat (or a chat on its own): its pull request proposals, then its
+                  children, one line each above the box. A child's proposals show on its lead. */}
+              {isChild ? null : <ProposalStack threadId={threadId} />}
               {isChild ? null : <ChildrenStrip threadId={threadId} />}
               <Composer
                 autoFocus
