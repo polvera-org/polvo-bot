@@ -1,6 +1,8 @@
 // The review routine (contract §2.2), shared by the `github.review` node and the
 // `github_review_pr` tool: the gate in order, the untrusted run on a pinned read checkout (G3),
 // then the findings parsed, escaped and posted as ONE COMMENT review. Every outcome is a ledger row.
+// The rubric (github-autofix design §2.5) picks the prompt and the findings version; the autonomous
+// one also gets the ledger of earlier heads of the PR, so it does not raise a settled finding again.
 import {
   findGhRunForHead,
   findGhRunOfNode,
@@ -8,6 +10,7 @@ import {
   getGhPr,
   getGhRun,
   insertGhRun,
+  listGhRuns,
   seeGhPr,
   setGhPrRerun,
   takeGhQuota,
@@ -26,8 +29,10 @@ import {
 } from "@polvo/kernel";
 import {
   GITHUB_FIX_BRANCH_RE,
+  githubFindingsSchema,
   type GithubFindings,
   type GithubHarness,
+  type GithubReviewRubric,
   type GithubRunReason,
 } from "@polvo/shared";
 
@@ -35,7 +40,7 @@ import { isGithubError, type GhPull } from "./api.js";
 import { cloneUrlOf } from "./env.js";
 import { countFindings, parseFindings } from "./findings.js";
 import { buildReview, diffIndex, POLVO_MARKER_RE } from "./markdown.js";
-import { reviewPrompt } from "./prompt.js";
+import { LEDGER_LINES, reviewPrompt, type LedgerLine } from "./prompt.js";
 import { botUserId, emitRun, ownCommit, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
 import { dayOf } from "./store.js";
 
@@ -65,6 +70,8 @@ export interface ReviewRequest {
   allowDraft: boolean;
   /** What the trigger said, used when the PR cannot be read. */
   hint?: { title: string; url: string; fromFork: boolean };
+  /** Absent: `standard`. The tool always reviews with the standard rubric. */
+  rubric?: GithubReviewRubric;
 }
 
 export type ReviewStep = { kind: "waiting"; row: GhRun } | { kind: "done"; row: GhRun };
@@ -305,7 +312,11 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
   }
   const bot = await botUserId(s).catch(() => null);
   const comments = await withApi(s, (api) => api.comments(req.repo, req.prNumber)).catch(() => []);
+  const rubric = req.rubric ?? "standard";
+  const ledger = rubric === "autonomous" ? await ledgerOf(s, row) : [];
   const prompt = reviewPrompt({
+    rubric,
+    ledger,
     repo: req.repo,
     prNumber: req.prNumber,
     headSha: row.headSha,
@@ -343,10 +354,44 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
   }
 }
 
+/**
+ * What earlier reviews of this PR (other heads) found and what became of it, newest first: a
+ * finding of a review whose fix went out is `fixed`, a `major` left with its decision is
+ * `decided`, a question is `asked`. Minor findings nobody fixed are left out: raising them again
+ * is fair. Answers to questions (S4) will come from `gh_questions`.
+ */
+export async function ledgerOf(s: Scope, row: Pick<GhRun, "fullName" | "prNumber" | "headSha">): Promise<LedgerLine[]> {
+  const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: row.fullName, prNumber: row.prNumber, limit: 100 }));
+  const fixed = new Set(runs.filter((r) => r.kind === "fix" && r.state === "fixed" && r.reviewRunId).map((r) => r.reviewRunId));
+  const lines: LedgerLine[] = [];
+  const seen = new Set<string>();
+  for (const r of runs) {
+    if (r.kind !== "review" || r.headSha === row.headSha || !["posted", "escalated"].includes(r.state)) continue;
+    const parsed = githubFindingsSchema.safeParse(r.findings);
+    if (!parsed.success) continue;
+    for (const f of parsed.data.findings) {
+      const decision = "decision" in f ? f.decision : null;
+      const status: LedgerLine["status"] | null =
+        f.severity === "needs_human" ? "asked" : fixed.has(r.id) ? "fixed" : decision !== null ? "decided" : null;
+      const key = `${f.path ?? ""}\n${f.title}`;
+      if (!status || seen.has(key)) continue;
+      seen.add(key);
+      lines.push({ status, severity: f.severity, path: f.path, line: f.line, title: f.title, decision });
+      if (lines.length >= LEDGER_LINES) return lines;
+    }
+  }
+  return lines;
+}
+
 export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 300);
 
 /** After the run: parse, post, settle. `waiting` while the run is still going. */
-export async function finishReview(s: Scope, services: Services, rowId: string): Promise<ReviewStep> {
+export async function finishReview(
+  s: Scope,
+  services: Services,
+  rowId: string,
+  rubric: GithubReviewRubric = "standard",
+): Promise<ReviewStep> {
   const row = await s.deps.store.run(s.space, (db) => getGhRun(db, rowId));
   if (!row) throw new Error("The review's ledger row is gone.");
   if (isTerminal(row) || !row.runId) return step(row);
@@ -358,12 +403,12 @@ export async function finishReview(s: Scope, services: Services, rowId: string):
     settle(c, row.id, { costUsd: cost, finishedAt: s.deps.now(), ...patch }).then(step);
   if (outcome.state !== "succeeded")
     return done({ state: "failed", reason: "harness_error", message: `The review run ended ${outcome.state}${outcome.endReason ? ` (${outcome.endReason})` : ""}.` });
-  const parsed = parseFindings(outcome.summary);
+  const parsed = parseFindings(outcome.summary, rubric);
   if (!parsed.ok) return done({ state: "failed", reason: "invalid_output", message: parsed.error });
   const counts = countFindings(parsed.findings);
   const kept = { findings: parsed.findings, minor: counts.minor, needsHuman: counts.needsHuman };
   if (await pauseOf(s, row.fullName)) return done({ ...kept, state: "skipped", reason: "paused", message: "Paused before the review was posted." });
-  return post(c, row, { ...kept, done });
+  return post(c, row, { ...kept, major: counts.major, done });
 }
 
 function requestOf(row: GhRun): ReviewRequest {
@@ -390,6 +435,8 @@ async function post(
   o: {
     findings: GithubFindings;
     minor: number;
+    /** Version 2 only; 0 for the standard rubric. */
+    major: number;
     needsHuman: number;
     done: (patch: Parameters<typeof updateGhRun>[2]) => Promise<ReviewStep>;
   },
@@ -410,7 +457,9 @@ async function post(
       reason: escalated ? "needs_human" : null,
       message: escalated
         ? `${o.needsHuman} finding${o.needsHuman === 1 ? " needs" : "s need"} a person.`
-        : o.minor ? `${o.minor} small thing${o.minor === 1 ? "" : "s"}.` : "Looks good. Nothing to add.",
+        : o.major
+          ? `${o.minor + o.major} thing${o.minor + o.major === 1 ? "" : "s"} to fix.`
+          : o.minor ? `${o.minor} small thing${o.minor === 1 ? "" : "s"}.` : "Looks good. Nothing to add.",
       reviewUrl: posted.html_url,
     });
     await services.maybe(Audit)?.write(s.space, {

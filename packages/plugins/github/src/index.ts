@@ -20,7 +20,15 @@ export {
 export { bundle, KEYS, reviewer, reviewFixPrs, reviewFixPrsGraph, reviewPrs, reviewPrsGraph } from "./bundle.js";
 export { buildNodes, reviewOutput, reviewResult, type ScopeOf } from "./nodes.js";
 export { buildTools, REVIEW_TOOL_WAIT_MS } from "./tools.js";
-export { CURSOR_REFUSED, PLUGIN_ID, UNTRUSTED_HARNESSES, finishReview, startReview, type ReviewRequest } from "./review.js";
+export {
+  CURSOR_REFUSED,
+  PLUGIN_ID,
+  UNTRUSTED_HARNESSES,
+  finishReview,
+  ledgerOf,
+  startReview,
+  type ReviewRequest,
+} from "./review.js";
 export { FIX_ESTIMATE_MICROUSD, findingsInScope, resolves, resumeFix, runFix } from "./fix.js";
 export {
   BATCH_TIMEOUT_MS,
@@ -57,8 +65,15 @@ export {
   rightLines,
   toGithubMarkdown,
 } from "./markdown.js";
-export { countFindings, parseFindings } from "./findings.js";
-export { FINDINGS_FORMAT, fixPrompt, reviewPrompt } from "./prompt.js";
+export { countFindings, parseFindings, RUBRIC_VERSION } from "./findings.js";
+export {
+  FINDINGS_FORMAT,
+  FINDINGS_FORMAT_V2,
+  fixPrompt,
+  NEEDS_HUMAN_RUBRIC,
+  reviewPrompt,
+  type LedgerLine,
+} from "./prompt.js";
 export { createGithubApi, GithubError, isGithubError, type GithubApi } from "./api.js";
 export { cloneUrlOf, githubEnv, DEFAULT_API_BASE, DEFAULT_GIT_BASE, type GithubEnv } from "./env.js";
 export {
