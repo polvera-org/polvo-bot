@@ -28,6 +28,7 @@ import type { RunAs } from "@polvo/workspaces";
 import {
   createSandbox,
   killUidProcesses,
+  SLOT_LIMITS,
   slotPaths,
   uidHasProcesses,
   type SandboxSession,
@@ -348,6 +349,12 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     // Review M2: no node compile cache, and TMPDIR is the slot's own.
     expect(env.NODE_DISABLE_COMPILE_CACHE).toBe("1");
     expect(env.TMPDIR).toBe(slotPaths(dataDir, SLOT).tmp);
+    // A monorepo's checks fit (github-autofix spike): pnpm's pool does not follow the host's CPUs,
+    // turbo does not phone home, and the per-process caps leave room for typed lint and test workers.
+    expect(env.PNPM_MAX_WORKERS).toBe("4");
+    expect(env.TURBO_TELEMETRY_DISABLED).toBe("1");
+    expect(env.NODE_OPTIONS).toBe("--max-old-space-size=3072");
+    expect(SLOT_LIMITS).toEqual(["--nproc=1024", "--data=8589934592", "--fsize=1073741824", "--nofile=4096"]);
     expect(Object.keys(env).some((k) => k.startsWith("COREPACK_"))).toBe(false);
     expect(Object.keys(env).some((k) => /TOKEN|KEY|SECRET|DATABASE/.test(k))).toBe(false);
   });
