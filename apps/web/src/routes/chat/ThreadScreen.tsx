@@ -65,6 +65,7 @@ import { lookOf, UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
 import { skillTitle } from "../../lib/skills";
 import { usePageVisible } from "../../lib/visible";
 import { ApprovalCard, DiscardChanges } from "./cards";
+import { ChatTabs } from "./ChatTabs";
 import { ChildrenStrip } from "./ChildrenStrip";
 import { RenameChat } from "./RenameChat";
 import type { CommandContext, CommandId } from "./commands";
@@ -897,6 +898,16 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         </div>
       }
     >
+      {/* An agent's chats as tabs. Not on automations, children or a deleted agent's chats. */}
+      {routine || gone || isChild || !thread.agentId ? null : (
+        <ChatTabs
+          agentId={thread.agentId}
+          agentName={look.name}
+          seed={look.seed}
+          threadId={threadId}
+          isMain={isMain}
+        />
+      )}
       <ChatEnvContext.Provider value={env}>
         <div className="thread-body">
           {empty ? (
