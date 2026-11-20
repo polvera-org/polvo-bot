@@ -283,6 +283,13 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     [parentAgentId, agents],
   );
   const workspaceName = thread?.segment.workspaceName ?? null;
+  // A child its lead merged: its work goes out with the lead's pull request.
+  const leadThreadId = thread?.child?.state === "merged" ? thread.parentThreadId : null;
+  const leadTitle = parentName(parent, asker?.name);
+  const mergedInto = useMemo(
+    () => (leadThreadId ? { threadId: leadThreadId, title: leadTitle } : null),
+    [leadThreadId, leadTitle],
+  );
   // The other folders the agent can reach besides the default one (its current directory).
   const extraFolders = thread?.segment.extraFolders ?? [];
   const waitingApprovals = data?.approvals;
@@ -390,6 +397,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       openChanges: () => setChangesOpen(true),
       say: (text) => void sendMessage(text).catch(() => undefined),
       requestPr: askPr,
+      mergedInto,
       approvalKind: (id) => waitingApprovals?.find((a) => a.id === id)?.kind,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -402,6 +410,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       harnesses,
       sendMessage,
       askPr,
+      mergedInto,
       agents,
       thread?.agentDeleted,
       waitingApprovals,

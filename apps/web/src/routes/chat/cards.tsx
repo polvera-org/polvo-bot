@@ -4,6 +4,7 @@ import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
 import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
+import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
 import { GitPullRequestIcon } from "@phosphor-icons/react/dist/csr/GitPullRequest";
 import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
@@ -385,6 +386,27 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
   };
 
   const head = changesHeadline(files);
+  // A child its lead merged: the work is in the lead's branch, and its copy and branch are gone.
+  const merged = actionable ? env.mergedInto : null;
+  if (merged) {
+    return (
+      <ChatCard
+        testId="changes-card"
+        icon={<Icon icon={GitMergeIcon} size={16} />}
+        title={head}
+        actions={
+          <Link className="chat-link" to={`/chat/${merged.threadId}`}>
+            <span className="chat-link__words">Open {merged.title}</span>
+            <Icon icon={ArrowUpRightIcon} size={14} />
+          </Link>
+        }
+      >
+        <p className="chat-card__note">
+          Merged into {merged.title}. It goes out with that chat&apos;s pull request.
+        </p>
+      </ChatCard>
+    );
+  }
   if (state === "none") {
     return (
       <ChatCard testId="changes-card" icon={<Icon icon={FileTextIcon} size={16} />} title={head}>
