@@ -58,6 +58,31 @@ The agent's face is the status, and one mapping feeds every place it shows:
 - The owner's pick of how an agent looks comes from its saved seed. Nothing here forces a look on
   an agent.
 
+## An agent's chats: tabs above the chat
+
+A strip above the conversation (`ChatTabs`) holds everything about one agent's chats, so
+switching is one click and never leaves the screen.
+
+- **The agent pill** comes first and is the main chat. It cannot be closed, renamed or archived.
+- **One tab per open chat**, with a status dot from `faceOfThread` (working, needs you, failed,
+  unread), the same mapping as the chat list. A close `×` shows on hover and focus.
+- **`+`** starts a new chat and opens it as the active tab.
+- **`⌄`** lists every chat, recent first, with archived ones apart and an "All chats" link.
+  Opening one adds it as a tab.
+- **Closing only hides.** The chat is not archived; reopen it from `⌄`. Archiving (in the "…"
+  menu) also closes its tab.
+- **Per device:** which tabs are open, and their order, are kept in this browser, per agent. At
+  most 8; opening a ninth drops the least recent. Going to a chat from anywhere opens its tab.
+- **Not on automation threads or children:** they keep their own header.
+- **Phone:** the strip scrolls sideways; `+` and `⌄` stay in view. `role="tablist"`, arrow keys
+  move between tabs.
+
+**The sidebar is slimmer for it.** An agent is one row that opens its main chat. No caret, no
+folded list of other chats, no "New chat" or "All chats" under it. A small count on the row ("3
+chats", hidden when there are none) says how many others are open. The row still shows when one of
+them works or needs you ("Working in Cover ideas…", lime "Needs your OK in …"), so nothing busy
+hides in a tab you are not looking at.
+
 ## What they see first
 
 - **Thread:** the newest messages, already at the bottom, with the agent's face and what it is

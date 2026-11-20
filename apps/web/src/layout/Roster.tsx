@@ -1,8 +1,4 @@
-import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
-import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
 import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
-import { ListBulletsIcon } from "@phosphor-icons/react/dist/csr/ListBullets";
-import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import {
   AgentAvatar,
   Banner,
@@ -11,15 +7,12 @@ import {
   ChatRow,
   EmptyState,
   Icon,
-  IconButton,
   SkeletonList,
-  useToast,
   type ChatRowProps,
 } from "@polvo/ui";
-import { useState } from "react";
 import { useHref, useLinkClickHandler, useLocation, useNavigate } from "react-router";
 
-import { errorMessage, useAgents, useCreateThread, useThreads, type Agent, type Thread } from "../api";
+import { useAgents, useThreads, type Agent, type Thread } from "../api";
 import { useAgentStatus } from "../api/agentProfile";
 import { RoutineMark } from "../components/RoutineMark";
 import { agentSeed } from "../lib/agents";
@@ -132,7 +125,6 @@ function ThreadRow({
   selected,
   paused = false,
   others = [],
-  className,
 }: {
   thread: Thread;
   agent: Agent | undefined;
@@ -141,15 +133,11 @@ function ThreadRow({
   paused?: boolean;
   /** The agent's other chats in the list: their state shows on its row. */
   others?: readonly Thread[];
-  className?: string;
 }) {
   const to = `/chat/${thread.id}`;
   const href = useHref(to);
   const onClick = useLinkClickHandler<HTMLElement>(to);
-  const sub = thread.isDefault === false;
-  const { spoken, ...status } = sub
-    ? rowStatus(thread, agent, paused)
-    : agentRowStatus(thread, others, agent, paused);
+  const { spoken, ...status } = agentRowStatus(thread, others, agent, paused);
   const unread = thread.unreadCount;
   const label = [thread.title, spoken, unread > 0 ? `${unread} new` : null]
     .filter(Boolean)
@@ -157,12 +145,9 @@ function ThreadRow({
   return (
     <ChatRow
       {...status}
-      className={className}
       name={thread.title}
       avatar={
-        sub ? (
-          <Icon icon={ChatCircleIcon} size={18} className="roster-chat__mark" />
-        ) : thread.kind === "agent" ? (
+        thread.kind === "agent" ? (
           <AgentAvatar
             seed={agentSeed(agent ?? { name: thread.title, avatarSeed: null })}
             size={44}
@@ -180,52 +165,19 @@ function ThreadRow({
       href={href}
       onClick={onClick}
       actionLabel={label}
-      data-testid={sub ? "chat-row" : undefined}
     />
   );
 }
 
-/** Which agents are open in the list, kept per agent in this browser. */
-const OPEN_KEY = "polvo.roster.open";
-
-function readOpen(): Set<string> {
-  try {
-    const raw = localStorage.getItem(OPEN_KEY);
-    const ids: unknown = raw ? JSON.parse(raw) : [];
-    return new Set(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string") : []);
-  } catch {
-    return new Set();
-  }
-}
-
-function useOpenAgents(): [Set<string>, (agentId: string, open: boolean) => void] {
-  const [open, setOpen] = useState(readOpen);
-  const toggle = (agentId: string, on: boolean) =>
-    setOpen((now) => {
-      const next = new Set(now);
-      if (on) next.add(agentId);
-      else next.delete(agentId);
-      try {
-        localStorage.setItem(OPEN_KEY, JSON.stringify([...next]));
-      } catch {
-        // Private window or storage off: it stays open for this visit only.
-      }
-      return next;
-    });
-  return [open, toggle];
-}
-
 /**
- * One agent in the list: its row opens its default chat. The caret beside it opens the latest
- * five other chats, "New chat" and, when there are more, "All chats". Closed by default.
+ * One agent in the list: its row opens its default chat. The other chats are tabs above the chat;
+ * here a small badge counts them, and the row itself says when one is busy or needs you.
  */
 function AgentGroup({
   main,
   others,
   agent,
   paused,
-  open,
-  onToggle,
   selectedId,
   agentSelected,
 }: {
@@ -233,28 +185,12 @@ function AgentGroup({
   others: Thread[];
   agent: Agent | undefined;
   paused: boolean;
-  open: boolean;
-  onToggle: (open: boolean) => void;
   selectedId: string | undefined;
   agentSelected: boolean;
 }) {
-  const navigate = useNavigate();
-  const create = useCreateThread();
-  const { toast } = useToast();
-  const agentId = main.agentId ?? "";
-  const more = (main.otherChats ?? others.length) > others.length;
-  const listId = `roster-chats-${main.id}`;
-  const newChat = () =>
-    create.mutate(
-      { agentId },
-      {
-        onSuccess: (t) => void navigate(`/chat/${t.id}`),
-        onError: (err) => toast({ title: errorMessage(err, "Couldn't start a chat."), variant: "danger" }),
-      },
-    );
-  const canExpand = !main.agentDeleted && agentId !== "";
+  const count = main.agentDeleted ? 0 : others.length;
   return (
-    <li className={`roster-agent${canExpand ? " roster-agent--expandable" : ""}`} data-testid="roster-agent">
+    <li className={`roster-agent${count > 0 ? " roster-agent--counted" : ""}`} data-testid="roster-agent">
       <ul className="roster-agent__rows" role="list">
         <ThreadRow
           thread={main}
@@ -263,51 +199,11 @@ function AgentGroup({
           paused={paused}
           others={others}
         />
-        {/* Closed, the chat on screen still shows under its agent so the list says where you are. */}
-        {(open ? others : others.filter((t) => t.id === selectedId)).map((t) => (
-          <ThreadRow
-            key={t.id}
-            thread={t}
-            agent={agent}
-            selected={t.id === selectedId}
-            paused={paused}
-            className="roster-chat"
-          />
-        ))}
       </ul>
-      {canExpand ? (
-        <IconButton
-          size="sm"
-          className={`roster-agent__toggle${open ? " is-open" : ""}`}
-          icon={<Icon icon={CaretDownIcon} size={16} />}
-          aria-label={`${main.title}: ${open ? "hide" : "show"} other chats`}
-          aria-expanded={open}
-          aria-controls={open ? listId : undefined}
-          onClick={() => onToggle(!open)}
-        />
-      ) : null}
-      {open && canExpand ? (
-        <div className="roster-agent__more" id={listId}>
-          <Button
-            variant="ghost"
-            size="sm"
-            leadingIcon={<Icon icon={NotePencilIcon} size={16} />}
-            loading={create.isPending}
-            onClick={newChat}
-          >
-            New chat
-          </Button>
-          {more ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              leadingIcon={<Icon icon={ListBulletsIcon} size={16} />}
-              onClick={() => void navigate(`/chats/${agentId}`)}
-            >
-              All chats
-            </Button>
-          ) : null}
-        </div>
+      {count > 0 ? (
+        <span className="roster-agent__count" data-testid="agent-chat-count">
+          {count === 1 ? "1 chat" : `${count} chats`}
+        </span>
       ) : null}
     </li>
   );
@@ -340,7 +236,7 @@ function NeedsYou({ asking }: { asking: readonly Thread[] }) {
 /**
  * The chat list: one row per agent you can talk to, then the routines that report back. It is the
  * app's home and, on wide screens, always in view, so you see who is working while you do
- * something else. An agent's row opens its default chat; its other chats fold under it.
+ * something else. An agent's row opens its default chat; its other chats are tabs in the chat.
  */
 export function Roster() {
   const threads = useThreads();
@@ -349,7 +245,6 @@ export function Roster() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const subject = subjectOf(pathname);
-  const [open, setOpen] = useOpenAgents();
 
   if (threads.isPending) return <SkeletonList label="Loading chats" rows={5} />;
   if (threads.isError) {
@@ -414,8 +309,6 @@ export function Roster() {
                 others={othersOf.get(agentId) ?? []}
                 agent={byId.get(agentId)}
                 paused={agentId !== "" && paused.has(agentId)}
-                open={open.has(agentId)}
-                onToggle={(on) => setOpen(agentId, on)}
                 selectedId={subject.threadId}
                 agentSelected={agentId !== "" && agentId === subject.agentId}
               />
