@@ -151,7 +151,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
         'Waits for a call that answered {"status":"pending","handle":"..."}. Pass that handle. Returns the result, or the same pending answer if it is still not ready.',
       inputSchema: WAIT_SCHEMA,
     });
-    if (scope.permissionTool)
+    if (scope.permissionTool && !scope.autonomous)
       list.push({
         name: PERMISSION_TOOL,
         description:

@@ -1627,6 +1627,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       await forgetConversation(a);
     const built = await requestOf();
     let { req, closeNetwork, autonomy } = built;
+    // Before the harness starts: an autonomous run is never served the `permission` tool.
+    scope.autonomous = autonomy.on;
     a.runDir = req.runDir;
     a.env = req.env;
     a.network = req.network ? "on" : "off";
@@ -1692,6 +1694,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       closeNetwork();
       const first = autonomy;
       ({ req, closeNetwork, autonomy } = await requestOf());
+      scope.autonomous = autonomy.on;
       // The retry is gated again, with the setting as it is now: when the answer changed, the chat
       // says what this attempt does.
       if (autonomy.on !== first.on || autonomy.reason !== first.reason)
