@@ -1,0 +1,148 @@
+// Pull request proposals over HTTP (pr-proposals design 2.7): the stack a chat shows, the space's
+// live ones, and the owner's "Open a pull request", edit, decision, "Approve stack" and withdraw.
+// Reading is open to a member of the space, like the review queue; every change is the owner's
+// (`requireSpaceOwner`, as `routes/review.ts`): a harness cannot reach the API, so no agent
+// approves a proposal, its own or another's. Refusals are `EngineError`s with `detail.reason` from
+// `PROPOSAL_REFUSALS`; the error handler answers them as the review and children routes do
+// (`409 { error: { code: "conflict", message, details: { reason } } }`), so the web shows the sentence.
+import type { ProposalActor } from "@polvo/engine";
+import {
+  proposalCreateInput,
+  proposalDecisionInput,
+  proposalDecisionResult,
+  proposalListSchema,
+  proposalPatchInput,
+  proposalSchema,
+} from "@polvo/shared";
+import type { FastifyRequest } from "fastify";
+import { z } from "zod";
+
+import type { RouteContext, ZApp } from "../app.js";
+import { proposalDto } from "../dto/proposal.js";
+import { requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
+import { notFound } from "../http/errors.js";
+
+const idParam = z.object({ id: z.uuid() });
+
+/** "Approve stack": one decision per proposal, bottom-up, up to the one pressed. */
+export const proposalStackResult = z.object({ items: z.array(proposalDecisionResult) });
+
+export function proposalRoutes(app: ZApp, ctx: RouteContext): void {
+  const proposals = () => ctx.deps.engine.proposals;
+  const owner = (req: FastifyRequest): ProposalActor => ({ kind: "owner", userId: userOf(req).id });
+
+  // The stack a chat shows: its lead's proposals when it is a child, else its own. Live ones
+  // bottom-up (each after the one it sits on, `parentId`), then the last ten that ended.
+  app.get(
+    "/api/threads/:id/proposals",
+    { schema: { params: idParam, response: { 200: proposalListSchema } } },
+    async (req) => {
+      const views = await proposals().forThread(spaceOf(req), req.params.id);
+      return { items: views.map(proposalDto) };
+    },
+  );
+
+  // The owner's "Open a pull request": proposes the chat's branch, or updates its live proposal.
+  app.post(
+    "/api/threads/:id/proposals",
+    {
+      schema: { params: idParam, body: proposalCreateInput, response: { 201: proposalSchema } },
+    },
+    async (req, reply) => {
+      await requireSpaceOwner(req, "Only the space's owner can propose a pull request.");
+      const b = req.body;
+      const view = await proposals().propose(spaceOf(req), {
+        sourceThreadId: req.params.id,
+        ...(b.workspaceId ? { workspaceId: b.workspaceId } : {}),
+        ...(b.title !== undefined ? { title: b.title } : {}),
+        ...(b.body !== undefined ? { body: b.body } : {}),
+        ...(b.draft !== undefined ? { draft: b.draft } : {}),
+        stackOn: b.stack,
+        by: owner(req),
+      });
+      return reply.code(201).send(proposalDto(view));
+    },
+  );
+
+  // Every live proposal of the space, each stack bottom-up.
+  app.get("/api/proposals", { schema: { response: { 200: proposalListSchema } } }, async (req) => {
+    const views = await proposals().list(spaceOf(req));
+    return { items: views.map(proposalDto) };
+  });
+
+  app.get(
+    "/api/proposals/:id",
+    { schema: { params: idParam, response: { 200: proposalSchema } } },
+    async (req) => {
+      const view = await proposals().get(spaceOf(req), req.params.id);
+      if (!view) throw notFound("That pull request proposal");
+      return proposalDto(view);
+    },
+  );
+
+  // Title, body and draft before it goes out; `refresh` re-pins the branch's tip. A moved tip
+  // needs a fresh approval; on an open pull request the change waits for the owner's approval.
+  app.patch(
+    "/api/proposals/:id",
+    { schema: { params: idParam, body: proposalPatchInput, response: { 200: proposalSchema } } },
+    async (req) => {
+      await requireSpaceOwner(req, "Only the space's owner can edit a pull request proposal.");
+      const b = req.body;
+      const view = await proposals().update(spaceOf(req), req.params.id, {
+        ...(b.title !== undefined ? { title: b.title } : {}),
+        ...(b.body !== undefined ? { body: b.body } : {}),
+        ...(b.draft !== undefined ? { draft: b.draft } : {}),
+        ...(b.refresh ? { refresh: true as const } : {}),
+        by: owner(req),
+      });
+      return proposalDto(view);
+    },
+  );
+
+  app.post(
+    "/api/proposals/:id/decision",
+    {
+      schema: {
+        params: idParam,
+        body: proposalDecisionInput,
+        response: { 200: proposalDecisionResult },
+      },
+    },
+    async (req) => {
+      await requireSpaceOwner(req, "Only the space's owner can decide a pull request proposal.");
+      const r = await proposals().decide(spaceOf(req), req.params.id, {
+        decision: req.body.decision,
+        ...(req.body.note ? { note: req.body.note } : {}),
+        by: { userId: userOf(req).id },
+      });
+      return { proposal: proposalDto(r.proposal), outcome: r.outcome };
+    },
+  );
+
+  // "Approve stack" (design 2.4): an approval for each proposal from the bottom of the stack up
+  // to this one, each for its own commit. Stops at the first whose branch moved (`changed`).
+  app.post(
+    "/api/proposals/:id/approve-stack",
+    { schema: { params: idParam, response: { 200: proposalStackResult } } },
+    async (req) => {
+      await requireSpaceOwner(req, "Only the space's owner can approve a stack.");
+      const results = await proposals().approveStack(spaceOf(req), req.params.id, {
+        by: { userId: userOf(req).id },
+      });
+      return {
+        items: results.map((r) => ({ proposal: proposalDto(r.proposal), outcome: r.outcome })),
+      };
+    },
+  );
+
+  // Taken back before it went out. Proposals stacked on it become `blocked`.
+  app.post(
+    "/api/proposals/:id/withdraw",
+    { schema: { params: idParam, response: { 200: proposalSchema } } },
+    async (req) => {
+      await requireSpaceOwner(req, "Only the space's owner can withdraw a pull request proposal.");
+      const view = await proposals().withdraw(spaceOf(req), req.params.id, { by: owner(req) });
+      return proposalDto(view);
+    },
+  );
+}

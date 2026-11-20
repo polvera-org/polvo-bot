@@ -42,7 +42,12 @@ import type { MergeChildOutput } from "@polvo/engine";
 import type { SpaceRef } from "@polvo/kernel";
 import { fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeScript, FakeStep, FakeToolResult } from "@polvo/kernel/testing";
-import { childListSchema, reviewDecisionResult, reviewListSchema } from "@polvo/shared";
+import {
+  childListSchema,
+  proposalDecisionResult,
+  reviewDecisionResult,
+  reviewListSchema,
+} from "@polvo/shared";
 import type { ChildDto, ChildNoteCard } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -157,7 +162,6 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
   let stack: Stack;
   let c: Client;
   let spaceId: string;
-  let ownerId: string;
   let space: SpaceRef;
   let wsId: string;
   let leadThreadId: string;
@@ -234,7 +238,6 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
   it("a lead spawns three stacked children; they run in slots and their reports reach it batched", async () => {
     const s = await setupOwner(c);
     spaceId = s.spaceId;
-    ownerId = s.userId;
     const { rows } = await getPool().query<{ schema_name: string; slug: string; timezone: string }>(
       "select schema_name, slug, timezone from spaces where id = $1",
       [spaceId],
@@ -568,7 +571,7 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
     expect(await child("gamma")).toMatchObject({ state: "merged", closed: true });
 
     // Delta's pull request: a proposal on the lead's chat, in the queue. The owner approves it
-    // (through the engine until its route exists), then ticks the item off.
+    // at its route, then ticks the item off.
     const entry = await until(async () => {
       const r = reviewListSchema.parse((await c.get("/api/review")).json);
       return r.entries.find((e) => e.kind === "proposal");
@@ -578,12 +581,9 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
       actions: ["approve", "reject", "open"],
       state: "waiting",
     });
-    const proposals = stack.composed.engine.internals.actions.proposals;
-    const yes = await proposals.decide(space, entry.sourceId, {
-      decision: "approve",
-      by: { userId: ownerId },
-    });
-    expect(yes.outcome).toBe("publishing");
+    const yes = await c.post(`/api/proposals/${entry.sourceId}/decision`, { decision: "approve" });
+    expect(yes.status, yes.text).toBe(200);
+    expect(proposalDecisionResult.parse(yes.json).outcome).toBe("publishing");
     const pr = await until(async () => {
       const r = reviewListSchema.parse((await c.get("/api/review")).json);
       return r.items.find((i) => i.kind === "pull_request" && i.child.id === kids.delta);
