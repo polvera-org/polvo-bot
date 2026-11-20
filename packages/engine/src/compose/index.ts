@@ -30,6 +30,7 @@ import type { EngineExtension } from "../extension/index.js";
 import { createIntake } from "../intake/index.js";
 import type { EngineIntake } from "../intake/index.js";
 import { recoverSpace } from "../recovery/index.js";
+import type { Proposals } from "../proposals/index.js";
 import { createManagedWorkspaces } from "../workspaces-service.js";
 import { createFixCheckout, createPublishFix } from "../publish.js";
 import { createSandbox } from "../sandbox/index.js";
@@ -74,6 +75,11 @@ export interface Engine {
   runs: EngineRuns;
   threads: EngineThreads;
   sessions: EngineSessions;
+  /**
+   * Pull request proposals (pr-proposals design 2.3): made with the session actions, the same
+   * object as `internals.actions.proposals`. The API's proposal routes call it.
+   */
+  proposals: Proposals;
   tools: EngineTools;
   approvals: EngineApprovals;
   intake: EngineIntake;
@@ -277,6 +283,7 @@ export function createEngine(o: EngineOptions): Engine {
     runs: runner,
     threads,
     sessions,
+    proposals: actions.proposals,
     tools,
     approvals,
     intake,
