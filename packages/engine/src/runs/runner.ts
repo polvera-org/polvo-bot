@@ -105,6 +105,7 @@ import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
 import { decideAutonomy, hostAutonomy } from "./autonomy.js";
 import type { AutonomyDecision } from "./autonomy.js";
+import { autonomyUnderLimits, processLimitsFor } from "./limits.js";
 import { runInstructions, untrustedInstructions } from "./instructions.js";
 import { recordBody, recordItems } from "./record.js";
 import { ensureHarnessState } from "./harness-state.js";
@@ -1385,8 +1386,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       priorCostMicrousd: x.priorCostMicrousd,
       runAs: rt.runAs,
     };
+    // W12: prlimit caps on every run with a run user (design 9.1), autonomous or not.
+    const processLimits = processLimitsFor(config, rt.runAs);
+    if (processLimits) req.processLimits = processLimits;
     // Work without asking (design 9.3): the engine's gate, never the plugin's. Fails closed.
-    const autonomy = await decideAutonomy({
+    const gate = await decideAutonomy({
       config,
       selfTest: deps.isolation,
       agentSetting: a.agent.autonomy === true,
@@ -1404,6 +1408,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         req.runDir,
       ],
     });
+    // Never without the limits: an autonomous run without them cannot be built.
+    const autonomy = autonomyUnderLimits(gate, req.processLimits);
     if (autonomy.on) req.autonomy = true;
     return { req, closeNetwork, autonomy };
   }
