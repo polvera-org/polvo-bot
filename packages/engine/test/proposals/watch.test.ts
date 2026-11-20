@@ -8,10 +8,18 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { ensureCurrentSegment, getProposal, listAudit, listSessionMessages, updateWorkspace } from "@polvo/db";
+import {
+  ensureCurrentSegment,
+  getProposal,
+  listAudit,
+  listSessionMessages,
+  setProposalState,
+  updateWorkspace,
+} from "@polvo/db";
 import type { GithubResult, PrRef, PrState, UpdatePrInput } from "@polvo/workspaces";
 
 import {
+  MERGED_UNKNOWN_NOTE,
   NEEDS_SYNC_NOTE,
   WATCH_AUTH_ERROR,
   createProposalWatcher,
@@ -284,6 +292,70 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     expect(await watcher.tick(t.space, { all: true })).toMatchObject({ merged: 1, retargeted: 1 });
     expect(await p().get(t.space, upper.id)).toMatchObject({ state: "proposed", baseKind: "folder", baseBranch: "main", parentId: null });
     expect(patches).toEqual([]);
+  });
+
+  /** A lower one merged and settled by a round that stopped before it moved the upper. */
+  async function strandedUpper() {
+    await withRemote();
+    const f = await family(t, { leadSteps: [{ writeFile: { path: "lead.md", content: "lead\n" } }] });
+    put(f.childDir, "child.md", "child\n");
+    const upper = await p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "Stranded", body: "", by: owner() });
+    await approve(upper.parentId!);
+    await t.settle();
+    const lower = (await p().get(t.space, upper.parentId!))!;
+    merge(lower.prNumber!, "merge");
+    await p().settle(t.space, lower.id, { merged: true });
+    expect(await p().get(t.space, upper.id)).toMatchObject({ state: "proposed", parentId: lower.id });
+    return { f, lower, upper };
+  }
+
+  it("an upper left on a merged lower one by an interrupted round moves on the next round", async () => {
+    const { lower, upper } = await strandedUpper();
+    reads = [];
+    expect(await watcher.tick(t.space, { all: true })).toMatchObject({ retargeted: 1 });
+    expect(reads).toContain(lower.prNumber);
+    expect(await p().get(t.space, upper.id)).toMatchObject({
+      state: "proposed",
+      baseKind: "folder",
+      parentId: null,
+      baseBranch: "main",
+    });
+    // Nothing left stranded: the next round has nothing to do.
+    reads = [];
+    expect(await watcher.tick(t.space, { all: true })).toMatchObject({ retargeted: 0 });
+    expect(reads).not.toContain(lower.prNumber);
+  });
+
+  it("approving an upper still on a merged lower one moves it first and asks the owner to look again", async () => {
+    const { upper } = await strandedUpper();
+    const first = await approve(upper.id);
+    expect(first.outcome).toBe("changed");
+    expect(await p().get(t.space, upper.id)).toMatchObject({
+      state: "proposed",
+      baseKind: "folder",
+      baseBranch: "main",
+      parentId: null,
+      note: MERGED_UNKNOWN_NOTE,
+    });
+    const audit = await t.db((d) => listAudit(d, { target: upper.id, action: "proposal.retarget" }));
+    expect(audit[0]!.detail).toMatchObject({ known: false, needsSync: true, prMoved: false });
+    // The owner looked again and approves: it goes out into main, and the note is gone.
+    await approve(upper.id);
+    await t.settle();
+    expect(await p().get(t.space, upper.id)).toMatchObject({ state: "open", baseBranch: "main", note: null });
+  });
+
+  it("recovery moves an approved upper still on a merged lower one instead of leaving it waiting", async () => {
+    const { upper } = await strandedUpper();
+    // As if the owner had approved it before the round stopped.
+    await t.db((d) => setProposalState(d, upper.id, "approved", { from: ["proposed"], by: t.ownerId }));
+    await p().recover(t.space);
+    expect(await p().get(t.space, upper.id)).toMatchObject({
+      state: "proposed",
+      parentId: null,
+      baseBranch: "main",
+      note: MERGED_UNKNOWN_NOTE,
+    });
   });
 
   it("no token: nothing is read; a refused token is shown and put off; a good read clears it", async () => {

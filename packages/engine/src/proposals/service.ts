@@ -160,6 +160,9 @@ export const UNSAVED_NOTE =
  */
 export const NEEDS_SYNC_NOTE =
   "The pull request under it was squashed or rebased when it merged, so this one still lists those commits. Fetch and sync this chat, then approve the update.";
+/** The pull request under it merged, and how could not be read: look before approving again. */
+export const MERGED_UNKNOWN_NOTE =
+  "The pull request under it merged, and Polvo could not read how. If it was squashed or rebased, this one still lists those commits: fetch and sync this chat, then approve it again.";
 const BLOCKED_NOTE = "The pull request under it will not land.";
 const INTERRUPTED = "A restart interrupted the push. Retry it.";
 
@@ -1025,6 +1028,9 @@ export function createProposals(d: ProposalDeps) {
     }
     if (state === "approved" || state === "publishing") {
       const parent = row.parentId ? await db(space, (t) => getProposal(t, row.parentId!)) : null;
+      // Its lower one merged and it was not moved off it yet: it moves now, and the owner looks again.
+      const moved = state === "approved" ? await unstrand(space, row, parent) : null;
+      if (moved) return { proposal: moved, outcome: "changed" };
       return {
         proposal: row,
         outcome: state === "publishing" || parentReady(row, parent) ? "publishing" : "waiting_parent",
@@ -1043,6 +1049,9 @@ export function createProposals(d: ProposalDeps) {
     if (pinned !== "pinned")
       return { proposal: await goStale(space, row, actor, pinned), outcome: "changed" };
     const parent = row.parentId ? await db(space, (t) => getProposal(t, row.parentId!)) : null;
+    // Its lower one merged and it was not moved off it yet: it moves now, and the owner looks again.
+    const moved = await unstrand(space, row, parent);
+    if (moved) return { proposal: moved, outcome: "changed" };
     if (row.baseKind === "stack" && (!parent || lowerWontLand(parent.state as ProposalState))) {
       await move(space, row, "blocked", {
         from: [state],
@@ -1358,8 +1367,8 @@ export function createProposals(d: ProposalDeps) {
           prNumber,
           error: null,
         },
-        // The update the note asked for went out.
-        ...(update && row.note === NEEDS_SYNC_NOTE ? { note: null } : {}),
+        // What the note asked for was done: the owner approved it as it is now.
+        ...(row.note === NEEDS_SYNC_NOTE || row.note === MERGED_UNKNOWN_NOTE ? { note: null } : {}),
         actor: by,
         action: "proposal.publish",
         detail: { ok: true, remoteBranch: out.remoteBranch, prUrl, update },
@@ -1492,56 +1501,77 @@ export function createProposals(d: ProposalDeps) {
    * sat on (its own lower proposal, or the folder's base branch). On an `open` row the watcher has
    * moved the pull request's base on GitHub first (`prMoved`); this moves no code. `needsSync`:
    * `lower` was squashed or rebased, so this branch still holds its commits: the row says so
-   * (`NEEDS_SYNC_NOTE`), and an approved one goes back to `proposed` for a fresh look. An approved
-   * one that may go out now does. Audited (`proposal.retarget`, from and to), and the lead chat
-   * hears it. Null when the row no longer sits on `lower`.
+   * (`NEEDS_SYNC_NOTE`), and an approved one goes back to `proposed` for a fresh look. `known:
+   * false`: how it merged could not be read (the engine found the lower one merged before the
+   * watcher finished), so the row says to check (`MERGED_UNKNOWN_NOTE`), as conservatively as a
+   * squash. An approved one that may go out now does. Audited (`proposal.retarget`, from and to),
+   * and the lead chat hears it. Null when the row no longer sits on `lower`: calling it again is
+   * harmless.
    */
   async function retarget(
     space: SpaceRef,
     id: string,
-    o: { lower: Proposal; needsSync: boolean; prMoved: boolean },
+    o: { lower: Proposal; needsSync: boolean; prMoved: boolean; known?: boolean },
   ): Promise<Proposal | null> {
     await ready(space);
     const found = await mustRow(space, id);
+    return locks.run(found.leadThreadId, async () => retargetLocked(space, await mustRow(space, id), o));
+  }
+
+  async function retargetLocked(
+    space: SpaceRef,
+    row: Proposal,
+    o: { lower: Proposal; needsSync: boolean; prMoved: boolean; known?: boolean },
+  ): Promise<Proposal | null> {
     const { lower } = o;
-    return locks.run(found.leadThreadId, async () => {
-      const row = await mustRow(space, id);
-      if (row.parentId !== lower.id || !RETARGETABLE.includes(row.state as ProposalState)) return null;
-      const stacked = lower.baseKind === "stack" && lower.parentId !== null;
-      const patch: ProposalPatch = {
-        parentId: stacked ? lower.parentId : null,
-        baseKind: stacked ? "stack" : "folder",
-        baseBranch: lower.baseBranch,
-      };
-      const state = row.state as ProposalState;
-      const to: ProposalState = state === "approved" && o.needsSync ? "proposed" : state;
-      const now = await move(space, row, to, {
-        from: [state],
-        patch,
-        ...(o.needsSync ? { note: NEEDS_SYNC_NOTE } : {}),
-        actor: { kind: "system" },
-        action: "proposal.retarget",
-        detail: {
-          lowerId: lower.id,
-          lowerPr: lower.prNumber,
-          from: row.baseBranch,
-          to: lower.baseBranch,
-          needsSync: o.needsSync,
-          prMoved: o.prMoved,
-          prNumber: row.prNumber,
-        },
-      });
-      if (!now) return null;
-      await tellLead(space, now, retargetSentence(now, lower, row.baseBranch, o.needsSync));
-      if (now.state === "approved") {
-        const parent = now.parentId ? await db(space, (t) => getProposal(t, now.parentId!)) : null;
-        if (parentReady(now, parent)) {
-          const next = await toPublishing(space, now, parent);
-          if (next) await startPublish(space, next, false);
-        }
-      }
-      return now;
+    if (row.parentId !== lower.id || !RETARGETABLE.includes(row.state as ProposalState)) return null;
+    const known = o.known !== false;
+    const needsSync = o.needsSync || !known;
+    const stacked = lower.baseKind === "stack" && lower.parentId !== null;
+    const patch: ProposalPatch = {
+      parentId: stacked ? lower.parentId : null,
+      baseKind: stacked ? "stack" : "folder",
+      baseBranch: lower.baseBranch,
+    };
+    const state = row.state as ProposalState;
+    const to: ProposalState = state === "approved" && needsSync ? "proposed" : state;
+    const now = await move(space, row, to, {
+      from: [state],
+      patch,
+      ...(needsSync ? { note: known ? NEEDS_SYNC_NOTE : MERGED_UNKNOWN_NOTE } : {}),
+      actor: { kind: "system" },
+      action: "proposal.retarget",
+      detail: {
+        lowerId: lower.id,
+        lowerPr: lower.prNumber,
+        from: row.baseBranch,
+        to: lower.baseBranch,
+        needsSync,
+        known,
+        prMoved: o.prMoved,
+        prNumber: row.prNumber,
+      },
     });
+    if (!now) return null;
+    await tellLead(space, now, retargetSentence(now, lower, row.baseBranch, needsSync, known));
+    if (now.state === "approved") {
+      const parent = now.parentId ? await db(space, (t) => getProposal(t, now.parentId!)) : null;
+      if (parentReady(now, parent)) {
+        const next = await toPublishing(space, now, parent);
+        if (next) await startPublish(space, next, false);
+      }
+    }
+    return now;
+  }
+
+  /**
+   * A waiting row whose lower proposal merged but was not moved off it (the watcher stopped or
+   * failed between the two): it moves now, as conservatively as a squash. Null when it was not
+   * stranded.
+   */
+  async function unstrand(space: SpaceRef, row: Proposal, parent: Proposal | null) {
+    if (row.baseKind !== "stack" || parent?.state !== "merged") return null;
+    return retargetLocked(space, row, { lower: parent, needsSync: true, prMoved: false, known: false });
   }
 
   /** A system note on the lead chat's current segment. A failure is logged. */
@@ -1586,14 +1616,25 @@ export function createProposals(d: ProposalDeps) {
    * After a crash (design 2.4): a row left in `publishing` by an earlier process is `failed` (the
    * owner retries; a branch that did reach the remote is updated, not duplicated, because its name
    * was recorded with the push), or back to `open` for an update of an open pull request. An
-   * `approved` row whose base is ready goes out: the owner's approval stands.
+   * `approved` row whose base is ready goes out: the owner's approval stands. A waiting row whose
+   * lower one merged but was not moved off it (the watcher was stopped between the two) moves now.
    */
   async function recover(space: SpaceRef): Promise<{ failed: number; resumed: number }> {
-    const rows = await db(space, (t) => listProposals(t, { states: ["publishing", "approved"] }));
+    const rows = await db(space, (t) =>
+      listProposals(t, { states: ["publishing", "approved", "proposed", "failed"] }),
+    );
     let failed = 0;
     let resumed = 0;
     for (const row of rows) {
       if (inFlight.has(row.id)) continue;
+      if (row.state === "proposed" || row.state === "failed") {
+        if (row.baseKind !== "stack" || !row.parentId) continue;
+        const lower = await db(space, (t) => getProposal(t, row.parentId!));
+        // Not under the lead's lock (recovery runs before the first call takes one): `move` is a
+        // compare-and-set, so a change made meanwhile wins.
+        await unstrand(space, row, lower);
+        continue;
+      }
       if (row.state === "publishing") {
         const update = row.pushedSha !== null;
         const now = await move(space, row, update ? "open" : "failed", {
@@ -1606,6 +1647,7 @@ export function createProposals(d: ProposalDeps) {
         continue;
       }
       const parent = row.parentId ? await db(space, (t) => getProposal(t, row.parentId!)) : null;
+      if (await unstrand(space, row, parent)) continue;
       if (row.baseKind === "stack" && parent && lowerWontLand(parent.state as ProposalState)) {
         await move(space, row, "blocked", {
           from: ["approved"],
@@ -1797,6 +1839,7 @@ function retargetSentence(
   lower: Proposal,
   fromBase: string,
   needsSync: boolean,
+  known = true,
 ): string {
   const lowerName = lower.prNumber ? `#${lower.prNumber}` : `"${lower.title}"`;
   const head =
@@ -1804,5 +1847,7 @@ function retargetSentence(
       ? `Pull request #${row.prNumber} ("${row.title}") now goes into ${row.baseBranch} instead of ${fromBase}: ${lowerName} under it merged.`
       : `The proposal "${row.title}" now goes into ${row.baseBranch} instead of ${fromBase}: ${lowerName} under it merged.`;
   if (!needsSync) return head;
+  if (!known)
+    return `${head} Polvo could not read how ${lowerName} merged: if it was squashed or rebased, this branch still holds its commits. Check, sync that chat if needed, then approve it again.`;
   return `${head} ${lowerName} was squashed or rebased, so this branch still holds its commits. Fetch and sync that chat, then approve the update.`;
 }

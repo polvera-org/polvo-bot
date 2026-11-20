@@ -136,16 +136,34 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
     return p;
   }
 
+  /**
+   * Merged lower proposals with waiting rows still on them: an earlier round settled the lower one
+   * but stopped (or failed) before it moved those rows. They are moved this round.
+   */
+  async function strandedLowers(space: SpaceRef): Promise<Proposal[]> {
+    return inSpace(space, async (t) => {
+      const ups = await listProposals(t, { states: ["proposed", "approved", "failed"] });
+      const lowers = new Map<string, Proposal>();
+      for (const up of ups) {
+        if (up.baseKind !== "stack" || !up.parentId || lowers.has(up.parentId)) continue;
+        const lower = await getProposal(t, up.parentId);
+        if (lower?.state === "merged" && lower.prNumber) lowers.set(lower.id, lower);
+      }
+      return [...lowers.values()];
+    });
+  }
+
   async function tickSpace(space: SpaceRef, o: { all?: boolean }): Promise<WatchReport> {
     const report = empty();
     const at = now();
     const rows = await inSpace(space, (t) => listProposals(t, { states: ["open"] }));
-    if (rows.length === 0) {
+    const stranded = await strandedLowers(space);
+    if (rows.length === 0 && stranded.length === 0) {
       backoff.delete(space.id);
       return report;
     }
     const folders = new Map<string, Workspace | null>();
-    for (const r of rows)
+    for (const r of [...rows, ...stranded])
       if (!folders.has(r.workspaceId))
         folders.set(r.workspaceId, await inSpace(space, (t) => getWorkspace(t, r.workspaceId)));
     const readable = rows.filter((r) => {
@@ -159,6 +177,13 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
       .slice(0, batch);
     const byFolder = new Map<string, Proposal[]>();
     for (const r of due) byFolder.set(r.workspaceId, [...(byFolder.get(r.workspaceId) ?? []), r]);
+    const strandedIn = new Map<string, Proposal[]>();
+    for (const l of stranded) {
+      const w = folders.get(l.workspaceId);
+      if (!w?.remoteUrl || !w.pushCredentialId) continue;
+      strandedIn.set(l.workspaceId, [...(strandedIn.get(l.workspaceId) ?? []), l]);
+      if (!byFolder.has(l.workspaceId)) byFolder.set(l.workspaceId, []);
+    }
 
     try {
       for (const [workspaceId, list] of byFolder) {
@@ -174,6 +199,19 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
             for (const row of list) {
               if (stopped) return;
               await readOne(space, gh, row, at, report);
+            }
+            // Rows left on a merged lower one by an interrupted round: read how it merged, move them.
+            for (const lower of strandedIn.get(workspaceId) ?? []) {
+              if (stopped) return;
+              const res = await d.workspaces.getPr(
+                { remoteUrl: gh.remoteUrl, number: lower.prNumber!, token: gh.token },
+                { signal: abort.signal },
+              );
+              if (!res.ok) {
+                await failed(space, lower, res, at, report);
+                continue;
+              }
+              await retargetAbove(space, gh, lower, res.value, { at, report });
             }
           });
         } catch (err) {
