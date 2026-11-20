@@ -13,9 +13,9 @@
 // (`polvo/*`, `agent/*`), lands on that branch as one commit instead (design §2.2, `deliver.ts`);
 // everywhere else it stays a stacked PR. The `answered` scope (design §2.4) fixes the questions
 // the trigger fired with, each with the owner's answer as marked data, on the PR's current head
-// (`headSha`), and marks them fixed once it takes its round. The checkout is removed whatever
-// happens. Every outcome is a ledger row; a fix row keeps the findings it acted on, so the PR's
-// history marks only those as fixed.
+// (`headSha`), and marks them fixed only once the fix is delivered; a round that failed asks them
+// again (`settleAnswers`). The checkout is removed whatever happens. Every outcome is a ledger
+// row; a fix row keeps the findings it acted on, so the PR's history marks only those as fixed.
 import {
   findGhRunOfNode,
   getGhDaily,
@@ -78,7 +78,7 @@ import {
   type FixPrChecks,
 } from "./markdown.js";
 import { fixPrompt } from "./prompt.js";
-import { answersFor, markFixed, type AnsweredFinding } from "./questions.js";
+import { answersFor, settleAnswers, type AnsweredFinding } from "./questions.js";
 import { CURSOR_REFUSED, errorText, isFork, PLUGIN_ID, UNTRUSTED_HARNESSES } from "./review.js";
 import { emitRun, markOf, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
 import { dayOf } from "./store.js";
@@ -386,12 +386,15 @@ async function launch(f: Fix): Promise<Result> {
     if (!prior) throw err;
     return answer(prior);
   }
+  let took = false;
   const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
     const done = await s.deps.store.run(s.space, async (db) =>
       (await updateGhRun(db, row.id, { state, reason, message, finishedAt: s.deps.now(), ...patch })) ?? (await getGhRun(db, row.id)),
     );
     if (!done) throw new Error("The fix's ledger row is gone.");
     emitRun(s, done);
+    // Only a round that was taken gives its answers back: a refused quota fires nothing again.
+    if (took) await settleAnswers(s, done, f.answered.map((a) => a.question.id));
     return answer(done);
   };
   const refused = await s.deps.store
@@ -423,8 +426,7 @@ async function launch(f: Fix): Promise<Result> {
         : `This pull request had its ${cfg.fixPrsPerPr} fix runs.`,
     );
 
-  // The round is taken: the answers it acts on are not fired again.
-  if (f.answered.length) await markFixed(s, f.answered.map((a) => a.question.id));
+  took = true;
   let workspaceId: string;
   try {
     ({ workspaceId } = await workspaceOf(f));
@@ -488,6 +490,7 @@ async function finish(
     if (!done) throw new Error("The fix's ledger row is gone.");
     emitRun(s, done);
     if (state !== "fixed") await f.audit("github.run.skip", done, { reason });
+    await settleAnswers(s, done, f.answered.map((a) => a.question.id));
     return answer(done);
   };
 
@@ -636,6 +639,7 @@ async function nextAttempt(
     );
     if (!saved) throw new Error("The fix's ledger row is gone.");
     emitRun(s, saved);
+    if (isTerminal(saved)) await settleAnswers(s, saved, f.answered.map((a) => a.question.id));
     return answer(saved);
   };
   try {
