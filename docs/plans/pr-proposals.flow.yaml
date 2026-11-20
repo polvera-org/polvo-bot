@@ -38,14 +38,14 @@ steps:
     agent: ada
     title: "pr_proposals table, repo and shared types"
     depends_on: [s1-bug-a]
-    status: doing
+    status: done
 
   - id: s5-proposal-engine
     phase: implement
     agent: ada
     title: "Proposal service: propose, approve, publish, stacks"
     depends_on: [s1-bug-a, s2-queue-backend, s4-proposal-data]
-    status: todo
+    status: doing
 
   - id: s6-agent-tools
     phase: implement
