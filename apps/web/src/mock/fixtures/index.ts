@@ -8,6 +8,8 @@ import { marketInstalls } from "./market";
 import { OFFICE } from "../domains/office";
 import { office } from "./office";
 import { orchestration } from "./orchestration";
+import { PROPOSALS } from "../domains/proposals";
+import { proposals } from "./proposals";
 import { pages } from "./pages";
 import { pluginStates } from "./plugins";
 import { budgets, credentials, workspaces } from "./settings";
@@ -48,6 +50,7 @@ export function seed(): Seed {
     [ORCH.reviews]: o.reviews,
     [ORCH.notes]: o.notes,
     [ORCH.capacity]: o.capacity,
+    [PROPOSALS]: proposals(),
     [OFFICE]: office(),
     [T.sessions]: c.sessions,
     [T.messages]: c.messages,

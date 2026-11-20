@@ -1,10 +1,4 @@
-import type {
-  ChildDto,
-  ChildNoteCard,
-  ChildState,
-  QueueEntryDto,
-  ReviewItemDto,
-} from "@polvo/shared";
+import type { ChildDto, ChildNoteCard, ChildState, ReviewItemDto } from "@polvo/shared";
 
 import type { CapacityRow, ChildRow, NoteRow, ReviewRow } from "../domains/orchestration";
 import { fid } from "../ids";
@@ -19,15 +13,16 @@ import { AGENT, ago, K, SPACE, WORKSPACE } from "./ids";
  *
  * - **Zine Editor** has seven chats: its default one and six others (one more is archived), so
  *   the sidebar shows the latest five and "All chats".
- * - **Lesson Writer** is a lead. Its chat "Chapter 4 sprint" has five live children (running,
- *   reported, conflicts, in review over the line limit, queued with two runs ahead) and one that
- *   was merged and closed. "Book build checks" has a child that touches CI and package scripts
- *   (in review), an independent child whose pull request is open, one whose run failed with
- *   changes, one whose copy could not be read, and an independent one that waits for its own pull
- *   request.
+ * - **Lesson Writer** is a lead. Its chat "Chapter 4 sprint" has six live children (running,
+ *   reported, conflicts, in review over the line limit, queued with two runs ahead, and one whose
+ *   work is proposed as a pull request stacked on the chat's own) and one that was merged and
+ *   closed. "Book build checks" has a child that touches CI and package scripts (in review), an
+ *   independent child whose pull request is open, one whose run failed with changes, one whose copy
+ *   could not be read, an independent one that waits for its own pull request, and one whose
+ *   stacked pull request is blocked. The pull request proposals are in `fixtures/proposals.ts`.
  * - The review queue holds three items: over the line limit, a sensitive path, a pull request.
  *   With the approvals (Lesson Writer's, and the Friday lesson review's step), the children that
- *   wait and a pull request proposal, the one queue has an entry of every kind.
+ *   wait and the pull request proposals, the one queue has an entry of every kind.
  */
 
 const H = 60;
@@ -62,6 +57,8 @@ export const CHILD = {
   failed: child(9),
   unreadable: child(10),
   ownPr: child(11),
+  exercises: child(12),
+  images: child(13),
 };
 
 /** Each child's own chat. */
@@ -77,6 +74,8 @@ export const CHILD_CHAT = {
   failed: thread(39),
   unreadable: thread(40),
   ownPr: thread(41),
+  exercises: thread(42),
+  images: thread(43),
 };
 
 export const REVIEW = { overLimit: review(1), sensitive: review(2), pullRequest: review(3) };
@@ -117,39 +116,6 @@ export const QUEUE_APPROVALS: { approval: ApprovalRow; automationId: string }[] 
       expiresAt: ago(-2),
       decidedAt: null,
     },
-  },
-];
-
-/**
- * A pull request proposal as the queue lists it. Proposals have no mock of their own yet (S9 adds
- * their card and routes), so the entry is fixed here, with `open` only: nothing here can decide
- * it, so it is not counted.
- */
-export const QUEUE_PROPOSALS: (QueueEntryDto & { spaceId: string })[] = [
-  {
-    id: `proposal:${fid(K.misc, 7_300_001)}`,
-    kind: "proposal",
-    sourceId: fid(K.misc, 7_300_001),
-    spaceId: SPACE.polvera,
-    title: "Chapter 4 sprint: proofreading and image paths",
-    from: {
-      kind: "chat",
-      threadId: CHAT.leadSprint,
-      agentId: AGENT.polLesson,
-      label: "Chapter 4 sprint",
-    },
-    asks: "Approve pushes polvo/chapter-4-sprint and opens a pull request into main.",
-    details: [
-      { label: "Branch", value: "polvo/chapter-4-sprint → main" },
-      { label: "Changes", value: "10 files, +226 −51" },
-    ],
-    actions: ["open"],
-    link: `/chat/${CHAT.leadSprint}`,
-    blocking: false,
-    problem: null,
-    since: ago(0, 0, 25),
-    expiresAt: null,
-    state: "waiting",
   },
 ];
 
@@ -393,6 +359,43 @@ const CHILDREN: ChildSpec[] = [
     started: 26 * H,
     reported: 21 * H,
     reply: "Added eight examples, one per source type, in the publisher's format.",
+  },
+  {
+    key: "exercises",
+    lead: CHAT.leadSprint,
+    agentId: AGENT.polReview,
+    agentName: "Reviewer",
+    title: "Tighten the chapter 4 exercises",
+    task: "Give every exercise in chapter 4 one right answer and a worked solution. Its own pull request, on top of the chapter's.",
+    state: "reported",
+    files: 0,
+    additions: 64,
+    deletions: 12,
+    commits: 1,
+    checks: "passed",
+    cost: 520_000,
+    started: 3 * H,
+    reported: 28,
+    reply:
+      "Every exercise now has one right answer and a worked solution. The lead proposed it as a pull request on top of the chapter's.",
+  },
+  {
+    key: "images",
+    lead: CHAT.leadChecks,
+    agentId: AGENT.polReview,
+    agentName: "Reviewer",
+    title: "Cache the book's images",
+    task: "Cache the resized images between builds. Its own pull request, on top of this chat's.",
+    state: "reported",
+    files: 0,
+    additions: 27,
+    deletions: 4,
+    commits: 1,
+    checks: "passed",
+    cost: 290_000,
+    started: 26 * H,
+    reported: 20 * H,
+    reply: "The build keeps resized images between runs now. Proposed on top of the build checks.",
   },
 ];
 
@@ -707,15 +710,15 @@ export function orchestration(out: ChatSeed): OrchestrationSeed {
       threadId: CHAT.leadSprint,
       prompts: [
         {
-          text: "Chapter 4 has to be ready by Friday. Get the sources checked, proofread it, rewrite the glossary, fix the image paths, restructure chapter 2 around the four beats and summarise reader feedback. Split it up.",
+          text: "Chapter 4 has to be ready by Friday. Get the sources checked, proofread it, rewrite the glossary, fix the image paths, restructure chapter 2 around the four beats, summarise reader feedback and tighten the exercises. Split it up.",
           kind: "default",
           minutesAgo: 3 * H + 2,
           steps: [
-            ...sayWhat(440, "Six jobs, all in the book folder. I'll start one child for each and stack them on this chat's branch, so I can merge them here as they finish.", 0),
+            ...sayWhat(440, "Seven jobs, all in the book folder. I'll start one child for each and stack them on this chat's branch, so I can merge them here as they finish. The exercises get their own pull request on top of this chat's.", 0),
             ...sprint.flatMap(spawnSteps),
             ...sayWhat(
               440,
-              "Six children are on it. I'll merge each one when it reports and tell you when something needs you.",
+              "Seven children are on it. I'll merge each one when it reports and tell you when something needs you.",
               1,
             ),
             ...end(380_000),
@@ -760,7 +763,7 @@ export function orchestration(out: ChatSeed): OrchestrationSeed {
           kind: "default",
           minutesAgo: 26 * H + 2,
           steps: [
-            ...sayWhat(441, "Five children: the link check, a faster build, the broken references, and two for the publisher's repository, which become their own pull requests.", 0),
+            ...sayWhat(441, "Six children: the link check, a faster build, the broken references, the image cache, and two for the publisher's repository, which become their own pull requests.", 0),
             ...checks.flatMap((c, i) => spawnSteps(c, 10 + i)),
             ...end(150_000),
           ],
