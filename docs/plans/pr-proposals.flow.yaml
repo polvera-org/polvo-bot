@@ -80,12 +80,12 @@ steps:
     agent: nebula
     title: "QA + security review, live check on the homelab"
     depends_on: [s6-agent-tools, s8-watcher, s9-web-proposals]
-    status: doing
+    status: done
 
   - id: docs
     phase: document
     agent: rosetta
     title: "Docs: orchestration, github, security, READMEs"
     depends_on: [review]
-    status: todo
+    status: done
 
