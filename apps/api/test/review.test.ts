@@ -131,7 +131,7 @@ describe.skipIf(!reachable)("review routes", () => {
   it("starts empty", async () => {
     const r = await call("GET", "/api/review");
     expect(r.statusCode).toBe(200);
-    expect(reviewListSchema.parse(r.json())).toEqual({ items: [], open: 0 });
+    expect(reviewListSchema.parse(r.json())).toEqual({ items: [], ready: [], open: 0 });
   });
 
   it("the merge button sends a child over a limit to the queue; approving it merges", async () => {
@@ -183,6 +183,12 @@ describe.skipIf(!reachable)("review routes", () => {
 
   it("the merge button merges a child within the limits at once", async () => {
     const small = await child("small", [{ writeFile: { path: "small.txt", content: "small\n" } }]);
+    // Finished with changes and within the limits: no item, but it waits for the owner's merge.
+    const waiting = reviewListSchema.parse((await call("GET", "/api/review")).json());
+    expect(waiting.items).toEqual([]);
+    expect(waiting.ready.map((c) => c.id)).toEqual([small.id]);
+    expect(waiting.ready[0]).toMatchObject({ leadThreadId, kind: "stacked", closed: false });
+    expect(waiting.open).toBe(1);
     const pressed = await call("POST", `/api/children/${small.id}/merge`);
     expect(pressed.statusCode).toBe(200);
     expect(childMergeResult.parse(pressed.json())).toMatchObject({
@@ -192,6 +198,8 @@ describe.skipIf(!reachable)("review routes", () => {
     const closed = await call("POST", `/api/children/${small.id}/merge`);
     expect(closed.statusCode).toBe(409);
     expect(closed.json()).toMatchObject({ error: { details: { reason: "closed" } } });
+    const after = reviewListSchema.parse((await call("GET", "/api/review")).json());
+    expect(after).toMatchObject({ ready: [], open: 0 });
   });
 
   it("answers 404 for an unknown item or child, and the queue needs a signed-in owner", async () => {

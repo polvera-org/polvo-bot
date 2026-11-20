@@ -11,6 +11,7 @@ import type { ReviewItemDto } from "@polvo/shared";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
+import { childDto } from "./children.js";
 import { requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
 import { ApiError } from "../http/errors.js";
 
@@ -40,8 +41,13 @@ export function reviewRoutes(app: ZApp, ctx: RouteContext): void {
   app.get("/api/review", { schema: { response: { 200: reviewListSchema } } }, async (req) => {
     const orch = service();
     const space = spaceOf(req);
-    const [items, open] = await Promise.all([orch.review.list(space), orch.review.count(space)]);
-    return { items: items.map(reviewDto), open };
+    const [items, open, ready] = await Promise.all([
+      orch.review.list(space),
+      orch.review.count(space),
+      orch.review.ready(space),
+    ]);
+    // The badge counts what the page lists as waiting: open items and ready children.
+    return { items: items.map(reviewDto), ready: ready.map(childDto), open: open + ready.length };
   });
 
   app.post(
