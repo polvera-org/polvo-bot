@@ -23,6 +23,7 @@ import {
   cleanBody,
   cleanTitle,
   createReviewQueue,
+  createSecretRedactor,
   proposalSource,
   stackOrder,
   waitingCount,
@@ -72,6 +73,24 @@ describe("proposal text", () => {
     expect(b).not.toContain("Co-authored-by");
     expect(b).not.toContain("hunter2-token");
     expect(cleanBody("x".repeat(25_000), redactor).length).toBeLessThanOrEqual(20_000);
+  });
+
+  it("strips invisible characters before redacting: a secret split by one is still caught", () => {
+    const zw = ["​", "‌", "‍", "⁠", "﻿", "­"];
+    for (const ch of zw) {
+      const t = cleanTitle(`Ship it hunter2${ch}-token`, redactor);
+      expect(t, JSON.stringify(ch)).not.toContain("hunter2-token");
+      expect(t).toContain("[redacted]");
+      const b = cleanBody(`Line one\nkey hunter2-${ch}token\n`, redactor);
+      expect(b, JSON.stringify(ch)).not.toContain("hunter2-token");
+      expect(b).toContain("Line one\n");
+    }
+    // With the real shapes: a GitHub token split by a zero-width joiner.
+    const real = createSecretRedactor();
+    const token = `ghp_${"a1".repeat(18)}`;
+    const split = `${token.slice(0, 10)}‍${token.slice(10)}`;
+    expect(cleanBody(`Use ${split} here`, real)).not.toContain(token);
+    expect(cleanTitle(`Use ${split} here`, real)).not.toContain(token);
   });
 
   it("orders a stack bottom-up, siblings oldest first", () => {

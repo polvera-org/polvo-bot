@@ -81,14 +81,32 @@ const CONVENTIONAL_RE = new RegExp(
 
 // --- cleaning ------------------------------------------------------------------------------------
 
-/** C0 and C1 controls, zero-width marks, bidi embeddings and isolates, the byte order mark. */
+/**
+ * C0 and C1 controls, zero-width marks and joiners, bidi embeddings and isolates, the byte order
+ * mark, and the other characters that draw nothing: the soft hyphen, the word joiner and the
+ * invisible operators, the Hangul fillers, the Mongolian vowel separator, variation selectors and
+ * tag characters. Any of them can split a secret so a redactor misses it, or hide text.
+ */
 const isInvisible = (c: number) =>
   c < 0x20 ||
   (c >= 0x7f && c <= 0x9f) ||
+  c === 0xad ||
+  c === 0x34f ||
+  c === 0x61c ||
+  c === 0x115f ||
+  c === 0x1160 ||
+  c === 0x17b4 ||
+  c === 0x17b5 ||
+  (c >= 0x180b && c <= 0x180f) ||
   (c >= 0x200b && c <= 0x200f) ||
   (c >= 0x202a && c <= 0x202e) ||
-  (c >= 0x2066 && c <= 0x2069) ||
-  c === 0xfeff;
+  (c >= 0x2060 && c <= 0x206f) ||
+  c === 0x3164 ||
+  (c >= 0xfe00 && c <= 0xfe0f) ||
+  c === 0xfeff ||
+  c === 0xffa0 ||
+  (c >= 0xfff0 && c <= 0xfffb) ||
+  (c >= 0xe0000 && c <= 0xe0fff);
 
 /** Removes control and invisible characters; a tab becomes a space, a newline stays only when `lines`. */
 export function stripControl(text: string, lines = false): string {

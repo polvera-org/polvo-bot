@@ -342,9 +342,11 @@ export interface ProposalDeps {
 // --- text ---------------------------------------------------------------------------------------
 
 /**
- * Model or owner text made safe before it is stored (design 5): secrets redacted, control and
- * invisible characters removed, mentions, closing keywords, credit trailers, HTML and links made
- * inert (`defuse`), then capped. A cut is cleaned again, so a code span it breaks cannot turn a
+ * Model or owner text made safe before it is stored (design 5): control and invisible characters
+ * removed first, so a secret split by a zero-width character is whole when the redactor reads it;
+ * secrets redacted; mentions, closing keywords, credit trailers, HTML and links made inert
+ * (`defuse`); then capped. Every cleaning pass redacts again, after `defuse` and after a cut, so
+ * nothing they join back together leaves unredacted, and a code span a cut breaks cannot turn a
  * mention back on.
  */
 function capped(text: string, max: number, clean: (s: string) => string): string {
@@ -358,13 +360,15 @@ function capped(text: string, max: number, clean: (s: string) => string): string
 }
 
 export function cleanTitle(raw: string, redactor: Pick<SecretRedactor, "redact">): string {
-  return capped(redactor.redact(raw), PROPOSAL_TITLE_MAX, (s) =>
-    defuse(stripControl(s)).replace(/\s+/g, " ").trim(),
+  return capped(redactor.redact(stripControl(raw)), PROPOSAL_TITLE_MAX, (s) =>
+    redactor.redact(defuse(stripControl(s)).replace(/\s+/g, " ").trim()),
   );
 }
 
 export function cleanBody(raw: string, redactor: Pick<SecretRedactor, "redact">): string {
-  return capped(redactor.redact(raw), PROPOSAL_BODY_MAX, (s) => defuse(stripControl(s, true)));
+  return capped(redactor.redact(stripControl(raw, true)), PROPOSAL_BODY_MAX, (s) =>
+    redactor.redact(defuse(stripControl(s, true))),
+  );
 }
 
 // --- the service --------------------------------------------------------------------------------
