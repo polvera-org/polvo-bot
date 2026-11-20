@@ -123,11 +123,47 @@ the two apart in time (`createRunEnvGuard` in `packages/engine/src/runs/autonomy
   fresh-chat retry, a child or helper run, a short ask) builds its request, and released when the
   process has ended. Two runs starting together cannot both pass.
 
+**Processes that outlive their run.** A run can leave a process behind: a `setsid` child escapes
+the harness's process group, which is all the runner stops at the end of a run. So the guard also
+counts every run of a space, from before its folders are made (`enter`) until its process has
+ended (`release`), and:
+
+- When the space's last run ends, polvo stops every process of the space's run user (SIGTERM,
+  then SIGKILL, `stopUidProcesses` in `packages/engine/src/sandbox/slot.ts`) and checks that none
+  is left. At boot it does the same for each space before any run of it starts
+  (`engine.openSpace`). Only a uid inside `POLVO_AGENT_POOL` is ever swept, never root, the API's
+  own uid or another space's uid (`sweepableUid`). Without a run user (`POLVO_ISOLATION=none`)
+  nothing is swept; autonomy is off there anyway.
+- A run that would work without asking does so only when the run user was confirmed empty the
+  last time no run was active, and no run with a credential has run since. Otherwise it asks as
+  usual, and the chat says why.
+- A run that would carry a credential is not started when a run that worked without asking has
+  run since the last confirmed sweep. It ends failed with a line saying so; send it again once
+  every run in the space has ended.
+- Anything unknown counts as the worst case: a sweep that failed, a space not yet swept since a
+  restart, a run user that changed.
+
+A sweep can also stop polvo's own short-lived work as the run user if it lands at that moment:
+for example a folder being removed when a chat is archived, or a pinned checkout being made for
+a run that is still queued.
+The runs themselves are never stopped: a run that is starting waits for the sweep to finish.
+
 **What stays open.** Same-user processes can still read each other's memory and files in general.
-A run that works without asking can read the per-run model proxy token and egress token of
-another run of its space. Its own tokens are per-run and revoked when it ends, but a sibling's
-egress token can carry it past its own folders' network setting while that sibling works. An OS
-user or PID namespace per run would close this.
+While another run of the same space is active, a run that works without asking can read three of
+that run's tokens:
+
+- its per-run model proxy token (`ANTHROPIC_AUTH_TOKEN`): it can call the model on the owner's
+  account through that run's grant;
+- its egress token (in `HTTPS_PROXY`): it gets that run's network setting, even when its own
+  folders have the network off;
+- its polvo tool token (in `claude-mcp.json` in that run's folder, mode 0600 but readable by the
+  same user): it can call polvo's tools as that run. Owner approvals still apply.
+
+Each token is per-run and revoked when its run ends, and none is the owner's long-lived
+credential. The sweep above is what bounds this to "while the other run is active": a process a
+run leaves behind lives only until the space next has no run active, so it cannot wait in an
+idle space for the next run's tokens. In a space that is never idle, that can be a long time. An
+OS user or PID namespace per run would close it. A space with one agent makes it moot.
 
 ## Other fixes this round
 
