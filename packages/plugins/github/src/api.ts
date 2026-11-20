@@ -1,7 +1,7 @@
-// The GitHub REST client. Host-side only: the token is attached here and nowhere else, to the
-// configured API host only, and redirects are never followed with it (design §6.8, S-15). Every
-// answer is parsed with a small schema of the fields the plugin reads; everything GitHub sends is
-// untrusted text.
+// The GitHub REST client, plus one GraphQL read (review threads, github-autofix design §2.4).
+// Host-side only: the token is attached here and nowhere else, to the configured API host only,
+// and redirects are never followed with it (design §6.8, S-15). Every answer is parsed with a
+// small schema of the fields the plugin reads; everything GitHub sends is untrusted text.
 import { z } from "zod";
 
 import type { GithubEnv } from "./env.js";
@@ -90,6 +90,43 @@ const comment = z.object({
   user: z.object({ login: z.string(), id: z.number() }).nullable(),
 });
 const review = z.object({ id: z.number(), html_url: z.string() });
+const reviewComment = z.object({ id: z.number(), html_url: z.string() });
+/** A GraphQL actor: a user (or bot) has a numeric `databaseId`; some actors have none. */
+const actor = z.object({ login: z.string(), databaseId: z.number().nullable().optional() }).nullable();
+const thread = z.object({
+  id: z.string(),
+  isResolved: z.boolean(),
+  resolvedBy: actor.optional(),
+  comments: z.object({
+    nodes: z.array(
+      z.object({
+        databaseId: z.number().nullable().optional(),
+        body: z.string(),
+        author: actor.optional(),
+      }),
+    ),
+  }),
+});
+const threadsPage = z.object({
+  data: z
+    .object({
+      repository: z
+        .object({
+          pullRequest: z
+            .object({
+              reviewThreads: z.object({
+                pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
+                nodes: z.array(thread),
+              }),
+            })
+            .nullable(),
+        })
+        .nullable(),
+    })
+    .nullable()
+    .optional(),
+  errors: z.array(z.object({ message: z.string() })).optional(),
+});
 const branch = z.object({ name: z.string(), protected: z.boolean().default(false) });
 const label = z.object({ name: z.string() });
 
@@ -99,6 +136,44 @@ export type GhPull = z.infer<typeof pull>;
 export type GhPrFile = z.infer<typeof prFile>;
 export type GhCommit = z.infer<typeof commit>;
 export type GhComment = z.infer<typeof comment>;
+
+/** A review thread as the GraphQL API has it, with numeric ids flattened. Untrusted text. */
+export interface GhThread {
+  id: string;
+  isResolved: boolean;
+  /** Who resolved it: numeric id, or null (unresolved, or an actor with no id). */
+  resolvedBy: { id: number | null; login: string } | null;
+  /** In thread order: the first one opened the thread. */
+  comments: { id: number | null; body: string; author: { id: number | null; login: string } | null }[];
+}
+
+/** Review threads per GraphQL page, comments read per thread, and pages read at most. */
+const THREADS_PER_PAGE = 50;
+const COMMENTS_PER_THREAD = 100;
+const THREAD_PAGES = 5;
+
+const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: ${THREADS_PER_PAGE}, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id
+          isResolved
+          resolvedBy { login databaseId }
+          comments(first: ${COMMENTS_PER_THREAD}) {
+            nodes { databaseId body author { login ... on User { databaseId } ... on Bot { databaseId } } }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+type ThreadsPage = z.infer<typeof threadsPage>;
+type ThreadList = NonNullable<NonNullable<NonNullable<ThreadsPage["data"]>["repository"]>["pullRequest"]>["reviewThreads"];
+
+const actorOf = (a: z.infer<typeof actor> | undefined) => (a ? { id: a.databaseId ?? null, login: a.login } : null);
 
 export interface InlineComment {
   path: string;
@@ -307,6 +382,60 @@ export function createGithubApi(o: GithubApiOptions) {
           what: `a review on ${fullName}#${n}`,
         })
       ).data,
+    /**
+     * One review comment that opens its own thread: on `line` of `path` (the head's side) when
+     * given, else on the file as a whole.
+     */
+    reviewComment: async (
+      fullName: string,
+      n: number,
+      c: { commitId: string; path: string; line: number | null; body: string },
+    ) =>
+      (
+        await json("POST", `${repoPath(fullName)}/pulls/${n}/comments`, reviewComment, {
+          body: {
+            body: c.body,
+            commit_id: c.commitId,
+            path: c.path,
+            ...(c.line ? { line: c.line, side: "RIGHT" } : { subject_type: "file" }),
+          },
+          what: `a review comment on ${fullName}#${n}`,
+        })
+      ).data,
+    /**
+     * A PR's review threads (GraphQL: the resolved state exists nowhere else), at most 250, each
+     * with its first 100 comments. `truncated`: more threads were left.
+     */
+    async reviewThreads(fullName: string, n: number): Promise<{ threads: GhThread[]; truncated: boolean }> {
+      const [owner = "", name = ""] = fullName.split("/");
+      const threads: GhThread[] = [];
+      let cursor: string | null = null;
+      const what = `the review threads of ${fullName}#${n}`;
+      for (let page = 1; page <= THREAD_PAGES; page++) {
+        const variables: Record<string, unknown> = { owner, name, number: n, cursor };
+        const answer: { data: ThreadsPage } = await json("POST", "/graphql", threadsPage, {
+          body: { query: THREADS_QUERY, variables },
+          what,
+        });
+        const data: ThreadsPage = answer.data;
+        if (data.errors?.length) throw new GithubError("other", `GitHub refused ${what}: ${data.errors[0]!.message.slice(0, 200)}`);
+        const list: ThreadList | undefined = data.data?.repository?.pullRequest?.reviewThreads;
+        if (!list) throw new GithubError("not_found", `GitHub has no ${what}.`, 404);
+        for (const t of list.nodes)
+          threads.push({
+            id: t.id,
+            isResolved: t.isResolved,
+            resolvedBy: actorOf(t.resolvedBy),
+            comments: t.comments.nodes.map((c) => ({ id: c.databaseId ?? null, body: c.body, author: actorOf(c.author) })),
+          });
+        if (!list.pageInfo.hasNextPage || !list.pageInfo.endCursor) return { threads, truncated: false };
+        cursor = list.pageInfo.endCursor;
+      }
+      return { threads, truncated: true };
+    },
+    /** A user by login: its numeric id, which never changes when the login does. */
+    userByLogin: async (login: string) =>
+      (await json("GET", `/users/${enc(login)}`, user, { what: `the GitHub user ${login}` })).data,
     comment: async (fullName: string, n: number, body: string) =>
       (
         await json("POST", `${repoPath(fullName)}/issues/${n}/comments`, comment, {
