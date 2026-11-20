@@ -63,6 +63,9 @@ export interface FakePull {
   title: string;
   body?: string;
   state?: "open" | "closed";
+  /** Closed by a merge. The merge (or squash) commit is `merge_commit_sha`. */
+  merged?: boolean;
+  merge_commit_sha?: string | null;
   draft?: boolean;
   user: { login: string; id: number };
   head: { ref: string; sha: string; repo: { full_name: string } | null };
@@ -173,6 +176,7 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 const NEEDS: { re: RegExp; method?: string; perm: "contents" | "pull_requests" | "issues" | "metadata"; access: "read" | "write" }[] = [
   { re: /\/pulls\/\d+\/reviews$/, method: "POST", perm: "pull_requests", access: "write" },
   { re: /\/pulls$/, method: "POST", perm: "pull_requests", access: "write" },
+  { re: /\/pulls\/\d+$/, method: "PATCH", perm: "pull_requests", access: "write" },
   { re: /\/issues\/\d+\/(comments|labels)/, method: "POST", perm: "issues", access: "write" },
   { re: /\/issues\/\d+\/labels\//, method: "DELETE", perm: "issues", access: "write" },
   { re: /\/pulls/, perm: "pull_requests", access: "read" },
@@ -188,6 +192,9 @@ function pullJson(repo: FakeRepo, p: FakePull, url: string) {
     body: p.body ?? "",
     html_url: `${url}/${repo.full_name}/pull/${p.number}`,
     state: p.state ?? "open",
+    merged: p.merged ?? false,
+    merged_at: p.merged ? (p.updated_at ?? now()) : null,
+    merge_commit_sha: p.merge_commit_sha ?? null,
     draft: p.draft ?? false,
     user: p.user,
     head: p.head,
@@ -338,6 +345,23 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
       return send(res, 200, list, { ...h, etag });
     }
     let pm = /^\/pulls\/(\d+)$/.exec(rest);
+    if (pm && method === "PATCH") {
+      const p = repo.pulls.find((x) => x.number === Number(pm![1]));
+      if (!p) return send(res, 404, { message: "Not Found" }, h);
+      const b = (body ?? {}) as { title?: unknown; body?: unknown; base?: unknown; state?: unknown };
+      if (b.base !== undefined && (typeof b.base !== "string" || !b.base))
+        return send(res, 422, { message: "Validation Failed" }, h);
+      if (typeof b.base === "string") {
+        if (p.merged || (p.state ?? "open") !== "open")
+          return send(res, 422, { message: "Cannot change the base branch of a closed pull request." }, h);
+        p.base = { ref: b.base };
+      }
+      if (typeof b.title === "string") p.title = b.title;
+      if (typeof b.body === "string") p.body = b.body;
+      if (b.state === "open" || b.state === "closed") p.state = b.state;
+      p.updated_at = now();
+      return send(res, 200, pullJson(repo, p, url), h);
+    }
     if (pm) {
       const p = repo.pulls.find((x) => x.number === Number(pm![1]));
       return p ? send(res, 200, pullJson(repo, p, url), h) : send(res, 404, { message: "Not Found" }, h);
