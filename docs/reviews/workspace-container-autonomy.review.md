@@ -263,3 +263,49 @@ Everything ran on the homelab (`~/polvo-check/wc-w11`, throwaway DB):
 5. Disk use on `/var/lib/polvo` during the night. The floor only stops new runs.
 6. Any run that ends with "exited without a result … per-run limit". This tells you whether 8 GiB
    of data and 1024 processes per space are too tight for real builds.
+
+## Re-check after the fixes (`d06e4bd..84dba37`, 9 commits)
+
+**Verdict: FAIL. One new major (N1). Every earlier finding is closed.**
+
+| # | Status | Evidence |
+| --- | --- | --- |
+| M1 | Closed for the run itself | `decideAutonomy` condition 7 (`packages/engine/src/runs/autonomy.ts:116`); `decideRunAutonomy` reads `modelProxy` from the built request (`autonomy.ts:141-162`); `autonomousRun` requires it (`packages/plugins/claude/src/args.ts:156`). The adapter picks proxy or `authEnv` from the same `req.modelProxy` (`harness.ts:245, 275-282`), so there is no fallback inside it. A grant revoked or lost mid-run gives a 401 from the proxy (`egress/model-proxy.ts:100`). The env is fixed at spawn, so the token is never swapped in. The retry calls `closeNetwork()` and then builds and gates a new request; the `a.revoke` closure sees the new `closeNetwork`. Child runs go through the same start path with their own grant and gate. Summary runs are forced off. |
+| M2 | Closed | A fresh `getAgent` read inside `buildRequest`; a failed read or a deleted agent counts as off (`runner.ts:1403-1413`). Wiring test: a queued run, then the setting turned off. |
+| m1 | Closed | `scope.autonomous` is set right after the build and before `play` (`runner.ts:1631`), and again on the retry (`runner.ts:1697`). `ScopeRegistry.issue` stores the object by reference (`scope.ts:73`). Before the flag is set, the token has not reached any process. The tool is hidden (`proxy.ts:154`), and calling it gets a fixed refusal that leaks nothing (`permission.ts:170`). `undefined` counts as false, and every run gets its own scope, so a non-autonomous run of the same agent in the same chat keeps the tool (test at `permission.test.ts:232`). |
+| m2 | Closed | `args.ts:157`, with a test. |
+| m3 | Closed | `form.ts:115`, and the notice at `runner.ts:1427`. |
+| m4 | Closed | `writeAudit` runs inside `inSpaceTx` (`agents.ts:262, 318`). |
+| m5 | Closed | `runner.ts:1695-1707`. |
+| m6 | Closed | `test/runs/autonomy-wiring.test.ts` covers the three M1 causes, M2 and the retry. |
+| n1 | Closed | `autonomy.ts:99`. |
+
+**Off→on for queued runs: acceptable.** Only the owner can turn it on (`requireSpaceOwner`, `agents.ts:119`). The editor text names only the off case; adding "turning it on also reaches runs still waiting" would make it complete. **TOCTOU:** between the fresh read and the spawn there are a few milliseconds of `realpath` calls and a DB write. That is the same as "a run already working keeps it", which the editor already says. A note, not a finding.
+
+### N1. A sibling run's credentials can be read through `/proc` (Major, security)
+
+The runs of a space share one uid, and `/proc` has no `hidepid`. Even with `hidepid` set, a process with the same uid could still read the file. So an autonomous run can run `cat /proc/<pid>/environ` against any other run of its space, with nothing to ask first. I checked live on the homelab: a same-uid read returned the probe secret.
+
+Two concrete paths:
+
+- **(a) Deterministic.** A Cursor agent with a stored key runs in the same space as the autonomous Claude agent. The Cursor key is in its child's env (`plugins/cursor/src/harness.ts:293`).
+- **(b) Transient.** A concurrent Claude run of the same space has its grant fail ("no upstream credential", `runner.ts:1278`). That run falls back to `authEnv`, and the owner's `sk-ant-oat01-` token sits in its env.
+
+M1's invariant is checked only on the autonomous run's own request.
+
+**Fix.** While host autonomy is enabled and any agent of the space has it on, refuse to start a run whose harness credential would land in its env: a Claude run without a grant, or a Cursor run with a stored key. Give the reason in plain words. Add a runner test. The other option is for the owner to accept and document this in `docs/security.md`. An isolated run uid or PID namespace per autonomous run would also close it.
+
+### Verified (homelab, `wc-w11`)
+
+- claude `autonomy.test.ts`: 19 passed.
+- engine `autonomy`, `autonomy-wiring`, `limits` and `permission` tests: 71 passed.
+- api `autonomy.test.ts` with a DB: 9 passed.
+- `tsc` on the engine: clean.
+
+### Overnight watch list (updated)
+
+1. Before you start, check that the API log has no "model proxy could not start" line. In an autonomous run, `printenv` should show a loopback `ANTHROPIC_BASE_URL` and no `sk-ant-` value.
+2. **N1.** Until it is fixed, do not run a Cursor agent, or any agent with a stored credential, in the same space as an autonomous agent. Watch for "no upstream credential" warnings.
+3. With `POLVO_MAX_RUNS=1`, queue two runs, then turn the setting off. The second run should show "Asks as usual".
+4. No approval card should come from the `permission` tool during an autonomous run.
+5. Disk use on `/var/lib/polvo`, and any run that ends with "per-run limit".
