@@ -175,6 +175,9 @@ interface Chat {
 }
 
 async function chatOf(scope: RunScope): Promise<Chat | null> {
+  // An untrusted run (unvetted content) never reaches these tools: it gets no tool server, and a
+  // scope marked untrusted is refused here too.
+  if (scope.untrusted) return null;
   if (scope.depth !== 0 || !scope.threadId || !scope.checkoutPath) return null;
   const threadId = scope.threadId;
   return inSpace(scope.space, async (d) => {

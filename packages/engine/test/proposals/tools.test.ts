@@ -17,6 +17,7 @@ import {
   PROPOSAL_TOOL_REFUSALS,
   leadGuide,
   proposalRefusalOf as refusalOf,
+  proposalTools,
   proposalsGuide,
 } from "../../src/index.js";
 import type { ProposalLine, Proposals } from "../../src/index.js";
@@ -33,6 +34,7 @@ import {
   toolStep,
 } from "../orchestration/support.js";
 import type { Crew } from "../orchestration/support.js";
+import type { RunScope } from "../../src/tools/scope.js";
 
 const TOOLS = [
   "git_status",
@@ -221,6 +223,26 @@ describe.skipIf(!reachable)("pull request tools", () => {
     expect(heads(remote)).toBe("polvo/add-the-first-note");
     // An open pull request is not withdrawn by the agent.
     expect(refusal("withdraw_pull_request").reason).toBe("not_proposed");
+  });
+
+  it("an untrusted run never reaches the pull request tools", async () => {
+    await withRemote();
+    const agent = await t.member("Vetting");
+    const { threadId } = await play(agent, [{ writeFile: { path: "u.md", content: "u\n" } }]);
+    // The run's scope as the proxy holds it, trusted and then marked untrusted.
+    const scope = {
+      space: t.space,
+      depth: 0,
+      threadId,
+      agentId: agent.id,
+      checkoutPath: t.dataDir,
+    } as unknown as RunScope;
+    const tools = proposalTools(t.engine);
+    expect(tools.map((x) => x.name)).toEqual(expect.arrayContaining(TOOLS));
+    for (const tool of tools) {
+      expect(await tool.available?.(scope), tool.name).toBe(true);
+      expect(await tool.available?.({ ...scope, untrusted: true }), tool.name).toBe(false);
+    }
   });
 
   it("withdraws a waiting proposal; nothing was pushed", async () => {
