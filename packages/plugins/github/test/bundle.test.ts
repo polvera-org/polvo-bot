@@ -14,7 +14,7 @@ import { createMemoryLogger } from "@polvo/kernel/testing";
 import { githubAutomationParams, githubRepoSettingsDefaults, paramsOf } from "@polvo/shared";
 import { describe, expect, it } from "vitest";
 
-import { bundle, KEYS, reviewer, reviewFixPrsGraph, reviewPrsGraph } from "../src/bundle.js";
+import { bundle, fixer, KEYS, reviewer, reviewFixPrsGraph, reviewPrsGraph } from "../src/bundle.js";
 import { buildNodes } from "../src/nodes.js";
 import { buildTools } from "../src/tools.js";
 
@@ -74,5 +74,14 @@ describe("bundle", () => {
     for (const a of bundle.automations ?? []) expect(a.installOnEnable).toBeFalsy();
     expect(reviewer).toMatchObject({ tools: [], skills: [], directChat: false });
     expect(reviewer.instructions).toContain("polvo-findings");
+  });
+
+  it("bundles the Fixer for the untrusted edit profile: no tools, no skills, no direct chat (R-09)", () => {
+    expect(bundle.agents?.map((a) => a.key)).toEqual([KEYS.reviewer, KEYS.fixer]);
+    expect(fixer).toMatchObject({ key: "github/fixer", version: 1, tools: [], skills: [], directChat: false });
+    expect(fixer.avatarSeed).not.toBe(reviewer.avatarSeed);
+    expect(fixer.instructions).toContain("You cannot run commands");
+    expect(fixer.instructions).toContain("Never delete, skip or loosen a test");
+    expect(fixer.instructions).toContain("Chose X over Y because Z");
   });
 });
