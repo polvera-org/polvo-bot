@@ -14,6 +14,7 @@ import { EngineError } from "../core/errors.js";
 import { Tasks } from "../core/util.js";
 import { helperKeeps, intersectGrants, ownGrants } from "../delegation/grants.js";
 import type { EngineExtension } from "../extension/index.js";
+import { createProposalExtension } from "../proposals/tools.js";
 import { leadGuide } from "./guide.js";
 import { listenMerge, mergeApproved, ownerMerge } from "./merge.js";
 import type { MergeOutcome } from "./merge.js";
@@ -91,6 +92,8 @@ export function createOrchestration(
   };
   ctx.reports = createReports(ctx);
   const handles = [...listen(ctx), ...listenMerge(ctx)];
+  // The agents' pull request tools (pr-proposals design 2.6), under the same lead-chat lock.
+  engine.extend(createProposalExtension(engine, { leadLocks: ctx.leadLocks }));
 
   const extension: EngineExtension = {
     name: "orchestration",
