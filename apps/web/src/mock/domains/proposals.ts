@@ -153,11 +153,14 @@ function publish(ctx: MockContext, row: ProposalRow): ProposalRow {
   return going;
 }
 
-/** The parent is open (or already merged): a stacked proposal may go out. */
+/**
+ * The parent is open with all its commits sent (or already merged): a stacked proposal may go out.
+ * One whose new commits wait for the owner holds what sits on it (the engine's `parentReady`).
+ */
 function parentReady(ctx: MockContext, row: ProposalRow): boolean {
   if (!row.parentId) return true;
   const parent = table(ctx).get(row.parentId);
-  return parent?.state === "open" || parent?.state === "merged";
+  return (parent?.state === "open" && !parent.unpushed) || parent?.state === "merged";
 }
 
 /** The owner's approve (or retry): the engine's `approveLocked`. */

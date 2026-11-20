@@ -241,6 +241,37 @@ describe("the stack against the API's answers", () => {
     ).toBeInTheDocument();
   });
 
+  it("an upper on a lower with commits not sent yet: says it waits for those, and why", async () => {
+    stubApi(
+      (c) =>
+        list([
+          proposal(1, {
+            state: "open",
+            unpushed: true,
+            prUrl: "https://github.com/o/r/pull/3",
+            prNumber: 3,
+          }),
+          proposal(2, { parentId: id(1), baseKind: "stack", baseBranch: "polvo/task-1" }),
+        ])(c) ??
+        (c.path.endsWith("/decision")
+          ? { body: { proposal: proposal(2, { state: "approved" }), outcome: "waiting_parent" } }
+          : undefined),
+    );
+    const { u, stack } = await open();
+    const upper = within(stack)
+      .getAllByTestId("proposal")
+      .find((x) => x.textContent?.includes("Task 2"))!;
+    expect(upper).toHaveTextContent(
+      "It goes out after the new commits of Task 1 are sent: approve those first.",
+    );
+    await u.click(within(upper).getByRole("button", { name: "Approve" }));
+    expect(
+      await screen.findByText(
+        "Approved. It goes out after the new commits of Task 1 are sent: approve those first.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("a refusal shows the server's sentence", async () => {
     stubApi(
       (c) =>

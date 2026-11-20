@@ -67,6 +67,7 @@ import {
   baseOfRow,
   chainTo,
   folderBase,
+  lowerUnpushed,
   lowerWontLand,
   parentReady,
   stackBase,
@@ -1270,8 +1271,16 @@ export function createProposals(d: ProposalDeps) {
       if (!workspace?.remoteUrl) throw new EngineError("refused", "This workspace has no remote to push to.");
       const parent = row.parentId ? await db(space, (t) => getProposal(t, row.parentId!)) : null;
       if (!parentReady(row, parent))
-        throw new EngineError("conflict", "the pull request under it is not open");
+        throw new EngineError(
+          "conflict",
+          lowerUnpushed(parent)
+            ? "the pull request under it has new commits that are not sent yet"
+            : "the pull request under it is not open",
+        );
       const base = baseOfRow(row, parent);
+      // The numbers as the pull request will show them: measured again from its base as it is now
+      // (the lower one's commits sent since are no longer this one's). The CI guard runs again too.
+      const m = await measure(space, pin.ref, base, row.tipSha);
       const out = await publishBranch(d, space, {
         ref: pin.ref,
         pushCredentialId: workspace.pushCredentialId,
@@ -1315,6 +1324,10 @@ export function createProposals(d: ProposalDeps) {
         patch: {
           remoteBranch: out.remoteBranch,
           baseBranch: base.baseBranch,
+          baseSha: m.baseSha,
+          files: m.files,
+          lines: m.lines,
+          reasons: m.reasons,
           pushedSha: row.tipSha,
           prUrl,
           prNumber,

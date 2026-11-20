@@ -1,7 +1,13 @@
 // Stacked proposals (pr-proposals design 2.5): a stacked child's proposal sits on its lead's
 // proposal. Its base on the remote is the lower proposal's `polvo/*` branch, it publishes only once
-// the lower one is open, and its CI guard and numbers are measured from the lower one's pinned
-// commit. Pure helpers: the service does the reads and writes.
+// the lower one is open with all its commits out, and its CI guard and numbers are measured from
+// the lower one's pinned commit. Pure helpers: the service does the reads and writes.
+//
+// "All its commits out" (review M1): a lower proposal whose pull request is open but has new
+// commits waiting for the owner (`tipSha` ≠ `pushedSha`) is not ready. An upper branch cut from
+// those commits would otherwise carry them to the remote under the upper's approval, while its
+// numbers (measured from the lower one's pinned commit) leave them out. It waits until the lower
+// one's update went out; then the remote base holds what the numbers were measured from.
 import type { Proposal, ProposalState } from "@polvo/db";
 
 /** States of a lower proposal under which an upper one can still go out later. */
@@ -60,15 +66,25 @@ export function baseOfRow(row: Proposal, parent: Proposal | null): ResolvedBase 
   return folderBase(row.baseBranch);
 }
 
-/** Whether `row` may publish now: a folder proposal always, a stacked one once its lower one is open. */
+/**
+ * Whether `row` may publish now: a folder proposal always, a stacked one once its lower one is open
+ * and nothing of the lower one waits to be pushed.
+ */
 export const parentReady = (row: Proposal, parent: Proposal | null): boolean =>
-  row.baseKind !== "stack" || (parent !== null && parent.state === "open");
+  row.baseKind !== "stack" ||
+  (parent !== null && parent.state === "open" && parent.pushedSha === parent.tipSha);
+
+/** The lower one is open but has new commits not pushed yet: the upper waits for them. */
+export const lowerUnpushed = (parent: Proposal | null): boolean =>
+  parent !== null && parent.state === "open" && parent.pushedSha !== parent.tipSha;
 
 /**
  * The rows bottom-up: every proposal after the one it sits on, siblings oldest first. Rows whose
  * lower proposal is not in `rows` count as bottoms.
  */
-export function stackOrder<T extends Pick<Proposal, "id" | "parentId" | "createdAt">>(rows: T[]): T[] {
+export function stackOrder<T extends Pick<Proposal, "id" | "parentId" | "createdAt">>(
+  rows: T[],
+): T[] {
   const ids = new Set(rows.map((r) => r.id));
   const above = new Map<string, T[]>();
   const bottoms: T[] = [];

@@ -45,6 +45,7 @@ export {
   baseOfRow,
   chainTo,
   folderBase,
+  lowerUnpushed,
   lowerWontLand,
   parentReady,
   stackBase,

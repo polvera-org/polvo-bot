@@ -274,7 +274,11 @@ function PrLink({ proposal: p }: { proposal: Proposal }) {
   );
 }
 
-type Lower = Pick<Proposal, "title" | "baseBranch">;
+type Lower = Pick<Proposal, "title" | "baseBranch"> & Partial<Pick<Proposal, "state" | "unpushed">>;
+
+/** The lower one's pull request is open but its new commits wait: what sits on it waits for those. */
+const lowerWaits = (lower: Lower | null | undefined) =>
+  !!lower && lower.state === "open" && lower.unpushed === true;
 
 /** What goes out: from which branch to which, how much, in which folder, what to watch for. */
 function Facts({ proposal: p, lower }: { proposal: Proposal; lower: Lower | null }) {
@@ -386,8 +390,10 @@ export function ProposalCard({
       <Facts proposal={p} lower={lower ?? null} />
       {p.baseKind === "stack" && lower && ["proposed", "approved", "failed"].includes(p.state) ? (
         <p className="proposal__note">
-          It goes out after {lower.title} is open. When {lower.title} merges, this one switches its
-          base to {lower.baseBranch} by itself.
+          {lowerWaits(lower)
+            ? `It goes out after the new commits of ${lower.title} are sent: approve those first.`
+            : `It goes out after ${lower.title} is open.`}{" "}
+          When {lower.title} merges, this one switches its base to {lower.baseBranch} by itself.
         </p>
       ) : null}
       {/* As it will be sent, lines kept. Plain text: an agent wrote it. */}
@@ -406,7 +412,7 @@ export function ProposalCard({
       )}
       <Notes proposal={p} lower={lower ?? null} />
       <PrLink proposal={p} />
-      <ProposalActions proposal={p} onDecided={onDecided} />
+      <ProposalActions proposal={p} lower={lower ?? null} onDecided={onDecided} />
     </div>
   );
 }
@@ -414,9 +420,11 @@ export function ProposalCard({
 /** The owner's buttons for a proposal, by its state. */
 function ProposalActions({
   proposal: p,
+  lower,
   onDecided,
 }: {
   proposal: Proposal;
+  lower: Lower | null;
   onDecided?: () => void;
 }) {
   const decide = useDecideProposal();
@@ -434,7 +442,14 @@ function ProposalActions({
       { id: p.id, decision, ...seenOf(p) },
       {
         onSuccess: (res) => {
-          toast(proposalOutcomeWords(res.outcome));
+          toast(
+            res.outcome === "waiting_parent" && lower && lowerWaits(lower)
+              ? {
+                  title: `Approved. It goes out after the new commits of ${lower.title} are sent: approve those first.`,
+                  variant: "info",
+                }
+              : proposalOutcomeWords(res.outcome),
+          );
           onDecided?.();
         },
         onError: (err) => fail(err, fallback),

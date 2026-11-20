@@ -385,6 +385,42 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     expect(heads(remote).split("\n")).toHaveLength(2);
   });
 
+  it("a stacked child waits while its lead's open pull request has commits not sent; then its numbers are GitHub's", async () => {
+    const remote = await withRemote();
+    const { lead, threadId } = await rootChat();
+    const own = await p().propose(t.space, { sourceThreadId: threadId, title: "Lead work", body: "", by: owner() });
+    await approve(own.id);
+    await t.settle();
+    const pushed = (await p().get(t.space, own.id))!;
+    expect(pushed.state).toBe("open");
+
+    // The lead commits more (the spawn keeps it), cuts a child from it, and re-pins its own pull
+    // request: that new commit waits for the owner.
+    const f = await family(t, { lead, leadSteps: [{ writeFile: { path: "lead2.md", content: "more\n" } }] });
+    expect(f.leadThreadId).toBe(threadId);
+    const agent = { kind: "agent" as const, runId: crypto.randomUUID(), threadId, agentId: lead.id };
+    expect(await p().update(t.space, own.id, { refresh: true, by: agent })).toMatchObject({
+      state: "open",
+      unpushed: true,
+    });
+    put(f.childDir, "child.md", "child work\n");
+    const child = await p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "On the new work", body: "", by: owner() });
+    expect(child).toMatchObject({ baseKind: "stack", parentId: own.id, files: 1 });
+
+    // Approved, it waits: pushing it now would carry the lead's unsent commit under its approval.
+    expect((await approve(child.id)).outcome).toBe("waiting_parent");
+    await t.settle();
+    expect(heads(remote)).toBe(`${pushed.remoteBranch} ${pushed.tipSha}`);
+    expect(await p().get(t.space, child.id)).toMatchObject({ state: "approved" });
+
+    // The lead's commits go out with the owner's approval; then the child, showing its own file.
+    await approve(own.id);
+    await t.settle();
+    expect(await p().get(t.space, child.id)).toMatchObject({ state: "open", files: 1 });
+    expect(heads(remote).split("\n")).toHaveLength(2);
+    expect(opened.at(-1)).toMatchObject({ branch: child.remoteBranch, base: pushed.remoteBranch });
+  });
+
   it("approve stack approves bottom-up, one approval per proposal", async () => {
     await withRemote();
     const f = await stacked();
