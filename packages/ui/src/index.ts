@@ -63,6 +63,12 @@ export {
   type TabProps,
   type TabPanelProps,
 } from "./components/Tabs/index.js";
+export {
+  WindowTabs,
+  WindowTab,
+  type WindowTabsProps,
+  type WindowTabProps,
+} from "./components/WindowTabs/index.js";
 export { Textarea, type TextareaProps } from "./components/Textarea/index.js";
 export { Checkbox, type CheckboxProps, type CheckboxShape } from "./components/Checkbox/index.js";
 export { Badge, type BadgeProps, type BadgeVariant } from "./components/Badge/index.js";

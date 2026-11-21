@@ -63,6 +63,8 @@ describe("@polvo/ui public API", () => {
       "Switch",
       "FilterChip",
       "MapView",
+      "WindowTabs",
+      "WindowTab",
     ]) {
       expect(ui).toHaveProperty(k);
     }
