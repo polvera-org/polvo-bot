@@ -67,19 +67,22 @@ switching is one click and never leaves the screen.
 - **One tab per open chat**, with a status dot from `faceOfThread` (working, needs you, failed,
   unread), the same mapping as the chat list. A close `×` shows on hover and focus.
 - **`+`** starts a new chat and opens it as the active tab.
-- **`⌄`** lists every chat, recent first, with archived ones apart and an "All chats" link.
-  Opening one adds it as a tab.
-- **Closing only hides.** The chat is not archived; reopen it from `⌄`. Archiving (in the "…"
-  menu) also closes its tab.
+- **`⌄`** lists the main chat and up to 10 other open chats, recent first, then a link to the
+  agent's "All chats" page, where the rest and the archived ones are. Opening one adds it as a tab.
+- **Closing only hides.** The chat is not archived; reopen it from `⌄` or All chats. Archiving
+  (in the chat's "…" menu or on All chats) also closes its tab and frees its slot.
 - **Per device:** which tabs are open, and their order, are kept in this browser, per agent. At
-  most 8; opening a ninth drops the least recent. Going to a chat from anywhere opens its tab.
-- **Not on automation threads or children:** they keep their own header.
+  most 8; opening a ninth drops the least recent. Going to a chat from anywhere opens its tab,
+  also one too old for the lists the strip reads; such a tab is read on its own and shows "…"
+  until it is. A saved tab drops out only once its chat is known to be archived or deleted.
+- **Not on automation threads, children or a deleted agent's chats:** they keep their own header.
 - **Phone:** the strip scrolls sideways; `+` and `⌄` stay in view. `role="tablist"`, arrow keys
   move between tabs.
 
 **The sidebar is slimmer for it.** An agent is one row that opens its main chat. No caret, no
 folded list of other chats, no "New chat" or "All chats" under it. A small count on the row ("3
-chats", hidden when there are none) says how many others are open. The row still shows when one of
+chats", hidden when there are none) says how many other chats it has that are not archived. The
+row stays lit on any of the agent's chats, not only the main one. The row still shows when one of
 them works or needs you ("Working in Cover ideas…", lime "Needs your OK in …"), so nothing busy
 hides in a tab you are not looking at.
 
