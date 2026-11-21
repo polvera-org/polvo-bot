@@ -40,24 +40,24 @@ export function withoutTab(ids: readonly string[], id: string): string[] {
  * opened as a tab on its own, however you got to it: sidebar, link or notification.
  */
 export function useChatTabs(agentId: string, current: string | undefined) {
-  const [ids, setIds] = useState(() => readTabs(agentId));
+  const opened = (ids: readonly string[]) => (current ? withTab(ids, current) : [...ids]);
+  const [tabs, setTabs] = useState(() => ({ agentId, current, ids: opened(readTabs(agentId)) }));
 
-  useEffect(() => setIds(readTabs(agentId)), [agentId]);
+  // Adjusted while rendering, not in an effect: another agent reads its own tabs, and a chat that
+  // comes on screen joins them. Only a new `current` adds it, so closing the open tab sticks.
+  if (tabs.agentId !== agentId || tabs.current !== current) {
+    setTabs({
+      agentId,
+      current,
+      ids: opened(tabs.agentId === agentId ? tabs.ids : readTabs(agentId)),
+    });
+  }
 
-  const update = useCallback(
-    (fn: (now: string[]) => string[]) =>
-      setIds((now) => {
-        const next = fn(now);
-        writeTabs(agentId, next);
-        return next;
-      }),
-    [agentId],
+  useEffect(() => writeTabs(tabs.agentId, tabs.ids), [tabs]);
+
+  const close = useCallback(
+    (id: string) => setTabs((now) => ({ ...now, ids: withoutTab(now.ids, id) })),
+    [],
   );
-
-  useEffect(() => {
-    if (current) update((now) => (now.includes(current) ? now : withTab(now, current)));
-  }, [current, update]);
-
-  const close = useCallback((id: string) => update((now) => withoutTab(now, id)), [update]);
-  return { ids, close };
+  return { ids: tabs.ids, close };
 }
