@@ -230,6 +230,21 @@ export function harnessBuildPath(env: Env, dataDir: string): string[] {
   return [...new Set([...(kit ? [kit.wrapperBin] : []), ...base, ...(kit ? kit.readable : [])])];
 }
 
+/**
+ * `polvo-site` by name (the package ships `polvo-site.mjs`): a small wrapper under the data
+ * directory, in the directory returned. Each run has its own OS user in the workspace container,
+ * outside the service's group; the service's umask, or a file an older build left, would shut
+ * those users out, so the modes are set on every start. The wrapper holds two paths and no secret.
+ */
+export function siteKitWrapper(dataDir: string, cli: string): string {
+  const wrapperBin = path.join(dataDir, "tools", "polvo-site", "bin");
+  mkdirSync(wrapperBin, { recursive: true });
+  const file = path.join(wrapperBin, "polvo-site");
+  writeFileSync(file, `#!/bin/sh\nexec "${process.execPath}" "${cli}" "$@"\n`, { mode: 0o755 });
+  for (const p of [path.join(dataDir, "tools"), path.dirname(wrapperBin), wrapperBin, file]) chmodSync(p, 0o755);
+  return wrapperBin;
+}
+
 function siteKitPaths(dataDir: string): { wrapperBin: string; readable: string[] } | null {
   let entry: string;
   try {
@@ -240,19 +255,7 @@ function siteKitPaths(dataDir: string): { wrapperBin: string; readable: string[]
   const root = realDir(path.resolve(path.dirname(entry), ".."));
   const cli = path.join(root, "bin", "polvo-site.mjs");
   if (!existsSync(cli)) return null;
-  // `polvo-site` by name: the package ships `polvo-site.mjs`.
-  const wrapperBin = path.join(dataDir, "tools", "polvo-site", "bin");
-  mkdirSync(wrapperBin, { recursive: true });
-  writeFileSync(
-    path.join(wrapperBin, "polvo-site"),
-    `#!/bin/sh\nexec "${process.execPath}" "${cli}" "$@"\n`,
-    { mode: 0o755 },
-  );
-  // Each run has its own OS user in the workspace container, outside the service's group. The
-  // service's umask (and a file made by an older build) would shut those users out, so the modes
-  // are set here on every start. The wrapper holds two paths and no secret.
-  for (const p of [path.join(dataDir, "tools"), path.dirname(wrapperBin), wrapperBin, path.join(wrapperBin, "polvo-site")])
-    chmodSync(p, 0o755);
+  const wrapperBin = siteKitWrapper(dataDir, cli);
   const readable = [path.join(root, "bin")];
   const ui = path.join(root, "node_modules", "@polvo", "ui");
   if (existsSync(ui)) readable.push(realDir(ui));

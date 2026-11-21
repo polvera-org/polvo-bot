@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { harnessBuildPath } from "../src/compose.js";
+import { siteKitWrapper } from "../src/compose.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -23,9 +23,8 @@ describe("the polvo-site wrapper on a run's PATH", () => {
     writeFileSync(path.join(bin, "polvo-site"), "#!/bin/sh\n");
     for (const p of [path.join(bin, "polvo-site"), bin, path.dirname(bin), path.join(dataDir, "tools")]) chmodSync(p, 0o750);
 
-    const onPath = harnessBuildPath({ PATH: process.env.PATH }, dataDir);
+    expect(siteKitWrapper(dataDir, "/somewhere/polvo-site.mjs")).toBe(bin);
 
-    expect(onPath[0]).toBe(bin);
     for (const p of [path.join(dataDir, "tools"), path.dirname(bin), bin, path.join(bin, "polvo-site")]) expect(mode(p)).toBe(0o755);
   });
 });
