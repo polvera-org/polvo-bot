@@ -14,7 +14,15 @@ import {
 import { useRef, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
 
-import { errorMessage, useAgentThreads, useCreateThread, useThreads, type Thread } from "../../api";
+import {
+  ApiError,
+  errorMessage,
+  useAgentThreads,
+  useCreateThread,
+  useThreads,
+  useThreadsById,
+  type Thread,
+} from "../../api";
 import { faceOfThread } from "../../layout/status";
 import { useChatTabs } from "./tabs";
 
@@ -29,45 +37,69 @@ export function ChatTabs({
   agentId,
   agentName,
   seed,
-  threadId,
-  isMain,
+  current,
 }: {
   agentId: string;
   agentName: string;
   seed: string;
-  threadId: string;
-  isMain: boolean;
+  /** The chat on screen, as its screen read it. */
+  current: Thread;
 }) {
   const navigate = useNavigate();
   const { toast } = useToast();
   const create = useCreateThread();
   const all = useThreads();
   const pages = useAgentThreads(agentId, false);
-  const { ids, close } = useChatTabs(agentId, isMain ? undefined : threadId);
+  const threadId = current.id;
+  const isMain = current.isDefault !== false;
+  // The chat on screen always has its tab, unless it is the main chat or archived.
+  const onScreen = isMain || current.archived ? undefined : threadId;
+  const { ids, close } = useChatTabs(agentId, onScreen);
   const strip = useRef<HTMLDivElement>(null);
 
-  // Everything known about this agent's open chats: the paged list, and the sidebar's list,
-  // which always carries the main chat and the busy ones.
+  // Everything known about this agent's chats: the paged list, the sidebar's list (which always
+  // carries the main chat and the busy ones), and the chat on screen.
   const known = new Map<string, Thread>();
-  for (const t of pages.data?.pages.flatMap((p) => p.items) ?? []) known.set(t.id, t);
-  for (const t of all.data ?? []) if (t.agentId === agentId) known.set(t.id, t);
+  const mine = (t: Thread) => {
+    if (t.agentId === agentId) known.set(t.id, t);
+  };
+  for (const t of pages.data?.pages.flatMap((p) => p.items) ?? []) mine(t);
+  for (const t of all.data ?? []) mine(t);
+  mine(current);
+  // A tab neither list carries (an older chat, opened from a link or All chats) is read on its own.
+  const listed = !pages.isPending && !all.isPending;
+  const missing = listed ? ids.filter((id) => !known.has(id)) : [];
+  const fetched = useThreadsById(missing);
+  const gone = new Set<string>();
+  missing.forEach((id, i) => {
+    const res = fetched[i];
+    if (res?.data) {
+      if (res.data.agentId === agentId) known.set(id, res.data);
+      else gone.add(id);
+    } else if (res?.error instanceof ApiError && res.error.status === 404) gone.add(id);
+  });
   const main = [...known.values()].find((t) => t.isDefault !== false && !t.archived);
-  const loaded = pages.isSuccess;
-  // An archived or deleted chat drops out of the strip once the list has loaded.
-  const tabs = ids
-    .map((id) => known.get(id) ?? (loaded ? undefined : ({ id, title: "…", isDefault: false } as Thread)))
+  // A tab stays, as "…", until its chat is read; it drops out once the chat is known to be
+  // archived, deleted or someone else's.
+  const tabs = (onScreen && !ids.includes(onScreen) ? [...ids, onScreen] : ids)
+    .map((id) =>
+      gone.has(id)
+        ? undefined
+        : (known.get(id) ?? ({ id, title: "…", isDefault: false } as Thread)),
+    )
     .filter((t): t is Thread => t != null && !t.archived && t.isDefault === false);
   const others = [...known.values()].filter((t) => t.isDefault === false && !t.archived);
 
   const open = (id: string) => void navigate(`/chat/${id}`);
+  // Saved before going anywhere: the next chat's strip reads the list as it mounts.
   const closeTab = (id: string) => {
+    const at = tabs.findIndex((t) => t.id === id);
+    close(id);
     if (id === threadId) {
-      const at = tabs.findIndex((t) => t.id === id);
       const next = tabs[at + 1] ?? tabs[at - 1];
       const to = next?.id ?? main?.id;
       if (to) open(to);
     }
-    close(id);
   };
   const newChat = () =>
     create.mutate(

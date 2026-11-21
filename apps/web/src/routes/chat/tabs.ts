@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 /** How many chats besides the main one stay open as tabs; opening one more drops the oldest. */
 export const MAX_TABS = 8;
@@ -38,26 +38,27 @@ export function withoutTab(ids: readonly string[], id: string): string[] {
 /**
  * The open tabs for an agent. `current` (the chat on screen, when it is not the main one) is
  * opened as a tab on its own, however you got to it: sidebar, link or notification.
+ *
+ * The strip is mounted once per chat (the chat screen is keyed by its id), so the agent and the
+ * chat on screen do not change while it lives. Every change is written to the device at once,
+ * not in an effect: closing the tab on screen goes to another chat, whose strip reads the list
+ * before this one would have run an effect.
  */
 export function useChatTabs(agentId: string, current: string | undefined) {
-  const opened = (ids: readonly string[]) => (current ? withTab(ids, current) : [...ids]);
-  const [tabs, setTabs] = useState(() => ({ agentId, current, ids: opened(readTabs(agentId)) }));
+  const [ids, setIds] = useState(() => {
+    const saved = readTabs(agentId);
+    return current ? withTab(saved, current) : saved;
+  });
 
-  // Adjusted while rendering, not in an effect: another agent reads its own tabs, and a chat that
-  // comes on screen joins them. Only a new `current` adds it, so closing the open tab sticks.
-  if (tabs.agentId !== agentId || tabs.current !== current) {
-    setTabs({
-      agentId,
-      current,
-      ids: opened(tabs.agentId === agentId ? tabs.ids : readTabs(agentId)),
-    });
-  }
+  // The chat on screen joins the saved list. Writing the same list again is harmless.
+  useEffect(() => {
+    if (current) writeTabs(agentId, withTab(readTabs(agentId), current));
+  }, [agentId, current]);
 
-  useEffect(() => writeTabs(tabs.agentId, tabs.ids), [tabs]);
-
-  const close = useCallback(
-    (id: string) => setTabs((now) => ({ ...now, ids: withoutTab(now.ids, id) })),
-    [],
-  );
-  return { ids: tabs.ids, close };
+  const close = (id: string) => {
+    const next = withoutTab(ids, id);
+    writeTabs(agentId, next);
+    setIds(next);
+  };
+  return { ids, close };
 }

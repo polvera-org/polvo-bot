@@ -14,7 +14,7 @@ import {
   type WorkDecision,
   unsavedWorkDetails,
 } from "@polvo/shared";
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 
 import { useActiveSpaceId } from "../state/activeSpace";
@@ -206,6 +206,17 @@ export function useKeepThreadsFresh(): void {
 
 export const useThread = (id: string) =>
   useSpaceQuery(["threads", id], () => getThread(id), id !== "");
+/** Several threads by id, in the order asked, each read and cached as `useThread` reads it. */
+export function useThreadsById(ids: readonly string[]) {
+  const spaceId = useActiveSpaceId();
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: spaceKey(spaceId, "threads", id),
+      queryFn: () => getThread(id),
+      enabled: spaceId !== null,
+    })),
+  });
+}
 /** The newest page of a thread. Earlier pages are fetched on demand with `getThreadTranscript`. */
 export const useThreadTranscript = (id: string) =>
   useSpaceQuery(["threads", id, "messages"], () => getThreadTranscript(id), id !== "");

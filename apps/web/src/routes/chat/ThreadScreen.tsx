@@ -924,8 +924,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
           agentId={thread.agentId}
           agentName={look.name}
           seed={look.seed}
-          threadId={threadId}
-          isMain={isMain}
+          current={thread}
         />
       )}
       <ChatEnvContext.Provider value={env}>
