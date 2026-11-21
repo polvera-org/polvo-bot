@@ -37,6 +37,7 @@ import {
   storedScopes,
   type ConnectionFacts,
 } from "./connection.js";
+import { githubQueue, type GithubQueueItem } from "./queue.js";
 import { seenOf } from "./review.js";
 import { hasToken, withApi, type PluginDeps, type Scope } from "./scope.js";
 import { dayOf, decodeCursor, encodeCursor, nextMidnight, runDto } from "./store.js";
@@ -108,6 +109,12 @@ export interface GitHubControlService {
    * call it a duplicate) and answers the trigger payload to fire. Null when the PR is not open.
    */
   prepareRerun(space: SpaceRef, fullName: string, prNumber: number): Promise<GithubPullRequestPayload | null>;
+  /**
+   * What the open PRs leave for the owner (github-autofix design §2.6), for the review queue: open
+   * questions, answers not started, ready to merge, fixes to merge or that failed their checks,
+   * rounds used. Read from the plugin's tables only; GitHub is not called.
+   */
+  queue(space: SpaceRef): Promise<GithubQueueItem[]>;
   /** `POLVO_ISOLATION=none`. */
   devMode(): boolean;
   /** The hosts the token may go to: the saved credential's allowed hosts. */
@@ -257,6 +264,9 @@ export function createControl(scopes: Map<string, Scope>, deps: Pick<PluginDeps,
         queued: counts.queued ?? 0,
         rateLimit: s.rate.current,
       };
+    },
+    queue(space) {
+      return githubQueue(scope(space));
     },
     async prepareRerun(space, fullName, prNumber) {
       const s = scope(space);
