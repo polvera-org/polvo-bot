@@ -25,6 +25,7 @@ import {
   minor,
   openTestDb,
   PATCH,
+  recordPolvoPr,
   REPO,
   sha,
   SKIP_MESSAGE,
@@ -66,7 +67,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
    * PR #1 at head `a`, reviewed. `own`: opened by the bot's account (by id). `ref`: its head branch.
    * `fork`: from another repository.
    */
-  async function setup(o: { own?: boolean; ref?: string; fork?: boolean; rubric?: "standard" | "autonomous"; findings?: string } = {}): Promise<GhRun> {
+  async function setup(o: { own?: boolean; recorded?: boolean; ref?: string; fork?: boolean; rubric?: "standard" | "autonomous"; findings?: string } = {}): Promise<GhRun> {
     w = await world(db);
     const ref = o.ref ?? OWN;
     w.gh.pull(REPO, {
@@ -79,6 +80,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     await w.scope.deps.store.run(w.space, (d) =>
       saveGhIdentity(d, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() }),
     );
+    if (o.own !== false && o.recorded !== false) await recordPolvoPr(w, 1);
     wirePublish();
     w.fakes.runs.respond(() => null);
     const tools = buildTools(() => w.scope);
@@ -202,6 +204,18 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(w.gh.openedPulls(REPO)).toHaveLength(1);
     expect(ownUpdates()).toEqual([]);
     expect(prHead()).toBe(sha("a"));
+    expect(await ledger(fixId(out))).toMatchObject({ delivered: "stacked" });
+  });
+
+  // Review m5: the token's account opening it is not enough; Polvo's own flow must have.
+  it("a pull request the token's owner opened by hand, not through Polvo, gets a stacked PR", async () => {
+    const r = await setup({ recorded: false });
+    checks();
+    const out = await fixAll(ctx({ reviewId: r.id }));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    expect(landed()).toHaveLength(0);
+    expect(w.workspaces.published[0]!.mode).toBeUndefined();
+    expect(ownUpdates()).toEqual([]);
     expect(await ledger(fixId(out))).toMatchObject({ delivered: "stacked" });
   });
 

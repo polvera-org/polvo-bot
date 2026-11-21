@@ -1,7 +1,8 @@
 // How a fix is delivered (github-autofix design §2.2, §2.4 loop limits): whether a checked fix lands
 // on the pull request's own branch or stays a stacked PR, what a fix row records of the findings it
 // acted on, and the one comment when "Review and fix issues" used its fix rounds. `fix.ts` drives.
-import { getGhIdentity, listGhRuns, type GhRun } from "@polvo/db/github";
+import { isProposalPr } from "@polvo/db";
+import { getGhIdentity, isGhFixPr, listGhRuns, type GhRun } from "@polvo/db/github";
 import type { NodeRunContext } from "@polvo/kernel";
 import { githubFindingsSchema, type GithubFinding, type GithubFindings, type GithubFixNodeConfig } from "@polvo/shared";
 
@@ -48,6 +49,15 @@ export async function cannotPush(s: Scope, repo: { permissions?: { push?: boolea
 const OWN_BRANCH_RE = /^(agent|polvo)\/[a-z0-9]+(-[a-z0-9]+)*$/;
 export const isOwnBranch = (ref: string) => OWN_BRANCH_RE.test(ref) && (ref.startsWith("agent/") || ref.length <= 60);
 
+/**
+ * The pull request was opened by Polvo's own flow, as recorded here (review m5): a proposal that
+ * published it, or a fix of this plugin that opened it. The bot account's id alone is not enough:
+ * with a person's token, every pull request that person opens has it.
+ */
+export async function openedByPolvo(s: Scope, fullName: string, pull: Pick<GhPull, "html_url">): Promise<boolean> {
+  return s.deps.store.run(s.space, async (db) => (await isGhFixPr(db, fullName, pull.html_url)) || (await isProposalPr(db, pull.html_url)));
+}
+
 /** Every step passed with the fix (a flaky one on its second run). Nothing else lands. */
 export const isGreen = (rows: CheckRow[]) => rows.every((r) => r.verdict === "fine" || r.verdict === "repaired" || r.verdict === "flaky");
 
@@ -56,8 +66,8 @@ export type Landing = { kind: "stacked" } | { kind: "land"; defaultBranch: strin
 /**
  * Whether this fix lands on the PR's own branch (design §2.2). All must hold: the "Review and fix
  * issues" scopes with `landFixes: "own_prs"`, every check green, the PR opened by the bot's account
- * (by id), from this repository, on an `agent/*` or `polvo/*` branch that is neither the default
- * nor protected now. A branch that became the default or protected since the gate refuses, as the
+ * (by id) through Polvo's own flow (`openedByPolvo`), from this repository, on an `agent/*` or
+ * `polvo/*` branch that is neither the default nor protected now. A branch that became the default or protected since the gate refuses, as the
  * gate does; any other miss is a stacked PR. The engine checks the branch, the one commit and the
  * head again when it pushes.
  */
@@ -67,6 +77,7 @@ export async function landing(f: FixScope, pull: GhPull, green: boolean): Promis
   const bot = await botUserId(s).catch(() => null);
   if (bot === null || pull.user?.id !== bot) return { kind: "stacked" };
   if (isFork(pull) || !isOwnBranch(pull.head.ref)) return { kind: "stacked" };
+  if (!(await openedByPolvo(s, review.fullName, pull))) return { kind: "stacked" };
   try {
     const repo = await withApi(s, (api) => api.repo(review.fullName));
     const branch = await withApi(s, (api) => api.branch(review.fullName, pull.head.ref));

@@ -25,7 +25,7 @@ import { finishReview, startReview, type ReviewRequest } from "../src/review.js"
 import { dayOf, nextMidnight } from "../src/store.js";
 import { buildTools } from "../src/tools.js";
 import { pollOnce } from "../src/trigger.js";
-import { BOT, databaseAvailable, findingsMessage, minor, openTestDb, PATCH, REPO, sha, SKIP_MESSAGE, TOKEN, world, type TestDb, type World } from "./support.js";
+import { BOT, databaseAvailable, findingsMessage, minor, openTestDb, PATCH, recordPolvoPr, REPO, sha, SKIP_MESSAGE, TOKEN, world, type TestDb, type World } from "./support.js";
 
 const available = databaseAvailable();
 if (!available) console.warn(SKIP_MESSAGE);
@@ -67,7 +67,7 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
   });
 
   /** PR #1 at head `a`: the bot's own on `polvo/chat-tabs`, or (`own: false`) a person's. */
-  async function setup(o: { own?: boolean } = {}): Promise<void> {
+  async function setup(o: { own?: boolean; recorded?: boolean } = {}): Promise<void> {
     w = await world(db);
     w.gh.pull(REPO, {
       number: 1,
@@ -79,6 +79,7 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     await w.scope.deps.store.run(w.space, (d) =>
       saveGhIdentity(d, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() }),
     );
+    if (o.own !== false && o.recorded !== false) await recordPolvoPr(w, 1);
     wirePublish();
     w.fakes.runs.respond(() => null);
     const tools = buildTools(() => w.scope);

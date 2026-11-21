@@ -12,6 +12,7 @@ import {
   user,
   withLandlordDb,
 } from "@polvo/db";
+import { insertGhRun } from "@polvo/db/github";
 import {
   BundledAgents,
   ManagedWorkspaces,
@@ -208,3 +209,26 @@ export const human = (o: Record<string, unknown> = {}) => ({
 });
 
 export const PATCH = "@@ -1,1 +1,3 @@\n a\n+b\n+c";
+
+/**
+ * Records PR `number` of REPO as opened by Polvo's own flow (review m5): an earlier fix of PR #900
+ * whose stacked fix PR it is. Landing needs this, not only the bot account's id.
+ */
+export async function recordPolvoPr(w: World, number: number): Promise<void> {
+  await w.scope.deps.store.run(w.space, (d) =>
+    insertGhRun(d, {
+      kind: "fix",
+      state: "fixed",
+      source: "manual",
+      harness: "claude",
+      fullName: REPO,
+      prNumber: 900,
+      prTitle: "Earlier work",
+      prUrl: `${w.gh.url}/${REPO}/pull/900`,
+      headSha: sha("9"),
+      fromFork: false,
+      fixPrUrl: `${w.gh.url}/${REPO}/pull/${number}`,
+      delivered: "stacked",
+    }),
+  );
+}

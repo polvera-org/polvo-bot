@@ -322,6 +322,16 @@ export async function countGhRunsByState(
   return Object.fromEntries(rows.map((r) => [r.state, r.n]));
 }
 
+/** True when a fix of this plugin opened the pull request at `prUrl` (a stacked fix PR). */
+export async function isGhFixPr(db: TenantDb, fullName: string, prUrl: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: ghRuns.id })
+    .from(ghRuns)
+    .where(and(eq(ghRuns.fullName, fullName), eq(ghRuns.kind, "fix"), sql`lower(${ghRuns.fixPrUrl}) = ${prUrl.toLowerCase()}`))
+    .limit(1);
+  return row !== undefined;
+}
+
 // ── check results ───────────────────────────────────────────────────────────
 
 /** The cached check results of a head for one command list, or null. */

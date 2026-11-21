@@ -20,6 +20,7 @@ import {
   getLiveProposal,
   getOrCreateDefaultThread,
   getProposal,
+  isProposalPr,
   isUniqueViolation,
   listProposals,
   pgErrorCode,
@@ -232,6 +233,9 @@ describe.skipIf(!reachable)("pull request proposals", () => {
       }),
     );
     expect(kept).toMatchObject({ prUrl: "https://github.com/o/r/pull/7", note: "x" });
+    // Polvo's own pull request, by its page (github-autofix review m5); any other is not.
+    expect(await withSpaceDb(S, (db) => isProposalPr(db, "https://github.com/O/R/pull/7"))).toBe(true);
+    expect(await withSpaceDb(S, (db) => isProposalPr(db, "https://github.com/o/r/pull/8"))).toBe(false);
 
     const merged = await withSpaceDb(S, (db) =>
       setProposalState(db, p.id, "merged", { from: ["open"] }),
