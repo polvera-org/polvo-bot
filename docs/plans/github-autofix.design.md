@@ -358,7 +358,7 @@ Entries close themselves from the poll (merged, closed, resolved, new head).
 - `githubRepoSettingsSchema` + `fixMode: "off" | "small" | "all"`, `answerers`.
 - Run reasons + `checks_baseline_red`, `attempts_used`, `rounds_used`; states unchanged.
 
-**DB** (`packages/db/src/schema/github.ts`, `packages/db/drizzle/tenant/0015_github_autofix.sql`)
+**DB** (`packages/db/src/schema/github.ts`, `packages/db/drizzle/tenant/0016_github_autofix.sql`)
 - `gh_questions`: id, full_name, pr_number, review_run_id, finding_index, thread_id, comment_id,
   state (`asked | answered | dropped | fixed | stale`), answer, answered_by, asked_at, answered_at.
 - `gh_checks`: full_name, head_sha, commands_hash, results (json: command, exit, timed out,
@@ -412,7 +412,7 @@ token); a database in the sandbox; per-test flake quarantine; webhooks.
 
 | Step | What | Depends on | Acceptance |
 | --- | --- | --- | --- |
-| **S1** | Shared schemas and DB migration 0015 (section 3, Shared and DB) | none | Schemas parse old and new shapes; version 1 findings still parse; migration applies to a tenant with rows; `pnpm --filter @polvo/shared test`, `--filter @polvo/db test` green |
+| **S1** | Shared schemas and DB migration 0016 (section 3, Shared and DB) | none | Schemas parse old and new shapes; version 1 findings still parse; migration applies to a tenant with rows; `pnpm --filter @polvo/shared test`, `--filter @polvo/db test` green |
 | **S2** | Checks: `checks.ts`, baseline cache, comparison table, flaky retry, attempts loop in `fix.ts`, draft when none declared | S1 | With the fake sandbox: each row of the 2.1 table gives the stated outcome for both presets; red-by-fix retries exactly `attempts` times then stops; baseline is run once per head; the PR body lists each command with both results; no output text reaches a GitHub call |
 | **S3** | Rubric and findings v2: `prompt.ts`, `findings.ts`, `review.ts` rubric switch, ledger lines in the prompt, Fixer agent | S1 | The autonomous prompt contains the 2.5 text; a `needs_human` without `question`, `options`, `recommended` is `invalid_output`; `major` findings require `decision`; standard rubric output is unchanged byte for byte |
 | **S4** | Questions and answers: `api.ts` additions, fake GitHub threads and GraphQL, `questions.ts`, `answered` event in `trigger.ts`, fix scope `answered` | S2, S3 | One thread per question, found again by bot id and marker; with a list: resolved by an answerer fires once, resolved by anyone else never fires, a non-answerer's comment never appears in a prompt; with an empty list: any resolver fires once and every comment after the question is given, inside the same markers and length cap; resolved with no comment drops the question and runs nothing; two threads resolved inside the debounce make one run; label added and removed |
