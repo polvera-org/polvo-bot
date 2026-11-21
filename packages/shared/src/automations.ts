@@ -426,6 +426,8 @@ export const bundledAutomationSchema = z.object({
   whenOn: z.string(),
   /** The installed copy's id, when there is one. */
   installedId: z.string().nullable(),
+  /** It has `{ "$param": name }` slots: it is set up per repository, not installed from here. */
+  needsSetup: z.boolean(),
   tags: z.array(z.string()).optional(),
   /** The graph as the plugin ships it; agents written by key (`core/juno`). */
   nodes: z.array(automationNodeSchema),

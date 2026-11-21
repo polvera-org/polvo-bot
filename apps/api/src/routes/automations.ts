@@ -1,7 +1,7 @@
 // Automations, through `@polvo/automations`, answering the shapes of `packages/shared/src/automations.ts`.
 // A graph with errors saves while switched off and is refused (400, `details.reason` `invalid_graph`
 // with the issues) when switched on, run, or saved while on.
-import { bundledAutomations } from "@polvo/automations";
+import { bundledAutomations, isParamSlot } from "@polvo/automations";
 import type { AutomationView, Automations } from "@polvo/automations";
 import { getThreadByAutomation, listActiveAutomationRuns, listAutomationRuns, listNodeRuns } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
@@ -106,6 +106,11 @@ export function automationRoutes(app: ZApp, ctx: RouteContext): void {
   }
 
   /** Ready-made automations of the plugins switched on here, with the graph they ship. */
+  /** Whether any config value in the graph is a `{ "$param": name }` slot. */
+  const hasParamSlot = (value: unknown): boolean =>
+    isParamSlot(value) ||
+    (value !== null && typeof value === "object" && Object.values(value).some(hasParamSlot));
+
   async function bundledOf(space: SpaceRef): Promise<BundledAutomationDto[]> {
     const kindOf = kindsOf(automations, space);
     const views = await automations.bundled(space);
@@ -121,6 +126,7 @@ export function automationRoutes(app: ZApp, ctx: RouteContext): void {
         summary: v.summary,
         whenOn: (v.pluginId === "bundles" ? market.listing(v.key)?.whenOn : undefined) ?? v.summary,
         installedId: v.installedId,
+        needsSetup: (entry?.graph.nodes ?? []).some((n) => hasParamSlot(n.config)),
         tags: v.tags,
         nodes: g.nodes,
         edges: g.edges,
@@ -173,6 +179,13 @@ export function automationRoutes(app: ZApp, ctx: RouteContext): void {
       );
       if (offered.length === 0) throw notFound("That ready-made automation");
       if (offered.length > 1) throw conflict("Two plugins offer an automation with that key. Say which plugin.", { reason: "ambiguous" });
+      const entry = bundledAutomations(kernel.registry(space.id).bundles()).find(
+        (e) => e.pluginId === offered[0]!.pluginId && e.entry.key === offered[0]!.key,
+      )?.entry;
+      if ((entry?.graph.nodes ?? []).some((n) => hasParamSlot(n.config)))
+        throw conflict("This one is set up per repository. Switch it on for a repository in the plugin's settings.", {
+          reason: "needs_setup",
+        });
       // Installs the agents and skills it needs too (`bundleDeps`), and the copy switched off.
       const v = await automations.install(space, offered[0]!.pluginId, offered[0]!.key);
       return reply.code(201).send(await dtoOf(space, v));

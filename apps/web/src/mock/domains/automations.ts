@@ -314,6 +314,7 @@ function bundledList(ctx: MockContext): BundledAutomationDto[] {
     summary: b.summary,
     whenOn: b.whenOn,
     installedId: idOf(b.key),
+    needsSetup: false,
     nodes: b.graph.nodes,
     edges: b.graph.edges,
   }));
@@ -328,8 +329,32 @@ function bundledList(ctx: MockContext): BundledAutomationDto[] {
       whenOn: researchDigestBundle.whenOn,
       installedId:
         idOf(researchDigestBundle.key) ?? (autos.has(AUTOMATION.digest) ? AUTOMATION.digest : null),
+      needsSetup: false,
       nodes: g.nodes,
       edges: g.edges,
+    });
+  }
+  if (enabledPlugins(ctx).has("github")) {
+    out.push({
+      pluginId: "github",
+      key: "github/review-resolve-prs",
+      version: 1,
+      name: "Review and fix issues",
+      summary: "Reads new issues on a repository and opens a fix for the small ones.",
+      whenOn: "When an issue is opened on the repository, the Fixer reads it and opens a pull request.",
+      installedId: null,
+      needsSetup: true,
+      nodes: [
+        {
+          id: "when",
+          type: "core.manual",
+          label: "Run",
+          config: { repo: { $param: "repo" } },
+          position: { x: 0, y: 0 },
+          kind: "trigger",
+        },
+      ],
+      edges: [],
     });
   }
   return out;
@@ -464,6 +489,11 @@ export const routes = [
       const entry = bundledList(ctx).find(
         (b) => b.key === key && (pluginId === undefined || b.pluginId === pluginId),
       );
+      if (entry?.needsSetup)
+        throw new HttpError(
+          "conflict",
+          "This one is set up per repository. Switch it on for a repository in the plugin's settings.",
+        );
       if (entry?.installedId) {
         const row = ctx.db.table<AutomationRow>(T.automations).get(entry.installedId);
         if (row) return view(ctx, row);
