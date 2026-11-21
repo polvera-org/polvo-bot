@@ -1,0 +1,61 @@
+/* The top bar of the stage (docs/plans/chat-shell.design.md, section 1). Tokens only.
+   It is the sunken tone of the rail, at the height of the chat list's bar, so the top of the
+   window is one band. The selected tab is paper and covers the band's hairline under it. */
+
+.shell__bar {
+  grid-area: bar;
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+  height: var(--shell-bar-h);
+  padding: var(--polvo-top-edge) var(--polvo-space-2) 0;
+  background-color: var(--polvo-surface-2);
+  border-bottom: 1px solid var(--polvo-border);
+}
+
+/* "+" and "⌄" follow the last tab and never scroll away with the tabs */
+.shell-bar__tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.shell-bar__gap {
+  flex: 1 1 0;
+  min-width: var(--polvo-space-2);
+}
+/* the chat on screen puts its own controls here; empty on any other screen */
+.shell-bar__context {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+}
+.shell-bar__context:empty {
+  display: none;
+}
+
+/* ---- the marks at the end of a tab: one shape per state, never colour alone ---- */
+
+.tab-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}
+.tab-mark--working {
+  color: var(--polvo-sky-text);
+}
+/* lime: your turn. The rim holds the fill on paper and on the band. */
+.tab-mark--needs {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: var(--polvo-on-lime);
+  background-color: var(--polvo-lime);
+  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+}
+.tab-mark--failed {
+  color: var(--polvo-danger);
+}

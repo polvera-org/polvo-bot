@@ -47,7 +47,7 @@ export function closeOthers(tabs: readonly Tab[], id: string): Tab[] {
 }
 
 /** The tab that takes over when `id` closes: the one to its right, else its left, else none. */
-export function afterClose(tabs: readonly Tab[], id: string): string | null {
+export function afterClose(tabs: readonly Pick<Tab, "id">[], id: string): string | null {
   const at = tabs.findIndex((t) => t.id === id);
   if (at < 0) return null;
   return tabs[at + 1]?.id ?? tabs[at - 1]?.id ?? null;
@@ -213,8 +213,11 @@ export interface OpenTabs {
   tabs: readonly Tab[];
   /** Changes when another window changed the set. */
   remoteRev: number;
-  /** Opens or focuses a chat's tab (its `at` becomes now). */
-  open: (id: string) => void;
+  /**
+   * Opens or focuses a chat's tab (its `at` becomes now). `touch: false` only adds it when it is
+   * missing: answering another window's change must not write back, or two windows would echo.
+   */
+  open: (id: string, touch?: boolean) => void;
   close: (id: string) => void;
   closeOthers: (id: string) => void;
   closeAll: () => void;
@@ -240,7 +243,8 @@ export function useOpenTabs(): OpenTabs {
       closed(before, after);
     };
     return {
-      open: (id: string) => change((t) => openTab(t, id, Date.now())),
+      open: (id: string, touch = true) =>
+        change((t) => (!touch && t.some((x) => x.id === id) ? t : openTab(t, id, Date.now()))),
       close: (id: string) => change((t) => (t.some((x) => x.id === id) ? closeTab(t, id) : t)),
       closeOthers: (id: string) => change((t) => closeOthers(t, id)),
       closeAll: () => change((t) => (t.length > 0 ? [] : t)),

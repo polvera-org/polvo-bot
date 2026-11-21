@@ -1,0 +1,70 @@
+import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
+import { AgentAvatar, CountBadge, Icon, TypingDots, WindowTab, WindowTabs } from "@polvo/ui";
+
+import { RoutineMark } from "../components/RoutineMark";
+import { useOpenChats, type OpenChat } from "./useTabThreads";
+
+/** A tab's 20px face: the agent's, a routine's bolt, nothing while the chat is read. */
+export function TabMedia({ chat }: { chat: OpenChat }) {
+  if (chat.kind === "loading") return null;
+  if (chat.kind === "routine") return <RoutineMark size="sm" />;
+  return <AgentAvatar seed={chat.seed} size={20} state={chat.face} />;
+}
+
+/**
+ * The state at the end of a tab. At 20px the face draws no glyph, so each state that matters has
+ * a mark of its own shape, never colour alone. The selected tab shows no unread count.
+ */
+export function TabMark({ chat, selected }: { chat: OpenChat; selected: boolean }) {
+  switch (chat.face) {
+    case "working":
+      return <TypingDots label="" className="tab-mark tab-mark--working" />;
+    case "needs-you":
+      return (
+        <span className="tab-mark tab-mark--needs">
+          <Icon icon={HandPalmIcon} size={10} weight="fill" />
+        </span>
+      );
+    case "failed":
+      return (
+        <span className="tab-mark tab-mark--failed">
+          <Icon icon={XIcon} size={12} />
+        </span>
+      );
+    case "done":
+      return selected ? null : <CountBadge count={chat.unread} tone="accent" />;
+    default:
+      return null;
+  }
+}
+
+/** The open chats as window tabs: one per chat, any agent, in the order they were opened. */
+export function TabStrip() {
+  const { chats, active, select, close } = useOpenChats();
+  const anySelected = chats.some((c) => c.id === active);
+  return (
+    <WindowTabs aria-label="Open chats" className="shell-tabs">
+      {chats.map((chat, i) => {
+        const selected = chat.id === active;
+        return (
+          <WindowTab
+            key={chat.id}
+            selected={selected}
+            tabStop={!anySelected && i === 0}
+            media={<TabMedia chat={chat} />}
+            label={chat.label}
+            detail={chat.detail ?? undefined}
+            mark={<TabMark chat={chat} selected={selected} />}
+            accessibleName={chat.spoken}
+            controls="shell-stage"
+            onSelect={() => select(chat.id)}
+            onClose={() => close(chat.id)}
+            closeLabel={`Close the tab "${chat.title}"`}
+            closeTitle={selected ? "Close tab (Alt+W)" : "Close tab"}
+          />
+        );
+      })}
+    </WindowTabs>
+  );
+}

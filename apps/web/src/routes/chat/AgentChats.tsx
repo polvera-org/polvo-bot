@@ -36,7 +36,6 @@ import { lookOf, UNKNOWN_AGENT } from "../../lib/agents";
 import { chatTime } from "../../lib/dates";
 import { markdownToPlain } from "../../lib/plainText";
 import { RenameChat } from "./RenameChat";
-import { forgetTab } from "./tabs";
 
 import "./children.css";
 
@@ -76,8 +75,7 @@ export function AgentChats() {
       { id: t.id, archived: on },
       {
         onSuccess: () => {
-          // An archived chat's tab closes, which frees its slot.
-          if (on) forgetTab(agentId, t.id);
+          // An archived chat's tab closes at the next read of the list (layout/tabs.ts).
           toast({
             title: on ? `Archived "${t.title}"` : `"${t.title}" is back`,
             variant: "success",
@@ -142,16 +140,16 @@ export function AgentChats() {
           <ListGroup aria-label={shown === "archived" ? "Archived chats" : "Chats"} sticky={false}>
             {list.map((t) => {
               const main = t.isDefault !== false;
-              const preview = t.lastMessage ? markdownToPlain(t.lastMessage.text) : "Nothing said yet";
+              const preview = t.lastMessage
+                ? markdownToPlain(t.lastMessage.text)
+                : "Nothing said yet";
               return (
                 <ListRow
                   key={t.id}
                   data-testid="agent-chat"
                   leading={<Icon icon={main ? StarIcon : ChatCircleIcon} />}
                   title={main ? `${t.title} (main chat)` : t.title}
-                  subtitle={
-                    t.lastMessage ? `${chatTime(t.lastMessage.at)} · ${preview}` : preview
-                  }
+                  subtitle={t.lastMessage ? `${chatTime(t.lastMessage.at)} · ${preview}` : preview}
                   onClick={() => void navigate(`/chat/${t.id}`)}
                   trailing={
                     main ? undefined : (
@@ -169,7 +167,10 @@ export function AgentChats() {
                       >
                         {/* An archived chat takes no changes (409 `archived`): bring it back first. */}
                         {t.archived ? null : (
-                          <MenuItem icon={<Icon icon={PencilSimpleIcon} />} onSelect={() => setRenaming(t)}>
+                          <MenuItem
+                            icon={<Icon icon={PencilSimpleIcon} />}
+                            onSelect={() => setRenaming(t)}
+                          >
                             Rename…
                           </MenuItem>
                         )}
@@ -181,7 +182,10 @@ export function AgentChats() {
                             Bring back
                           </MenuItem>
                         ) : (
-                          <MenuItem icon={<Icon icon={ArchiveIcon} />} onSelect={() => archive(t, true)}>
+                          <MenuItem
+                            icon={<Icon icon={ArchiveIcon} />}
+                            onSelect={() => archive(t, true)}
+                          >
                             Archive
                           </MenuItem>
                         )}

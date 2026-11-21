@@ -27,7 +27,7 @@ export function SpaceSwitcher() {
         aria-label="Spaces"
         placement="bottom-start"
         trigger={(p) => (
-          <Button {...p} variant="ghost" className="space-switch" title="Switch space">
+          <Button {...p} variant="ghost" className="space-switch on-band" title="Switch space">
             <Avatar initials={initialsOf(name)} size="sm" className="space-switch__avatar" />
             <span className="space-switch__name">
               <span className="sr-only">Space: </span>

@@ -12,6 +12,8 @@ import { MainDock, PlaceStrip } from "./MainDock";
 import { isRoot } from "./places";
 import { Roster } from "./Roster";
 import { SpaceSwitcher } from "./SpaceSwitcher";
+import { TopBar } from "./TopBar";
+import { useKeepTabs } from "./useTabThreads";
 
 /**
  * A route can ask for the whole width on a tablet by setting `handle: { focus: true }` in its
@@ -27,8 +29,9 @@ const wantsFocus = (handle: unknown): boolean =>
 
 /**
  * The app frame: a strip of the places on the far left, the chat list, and whatever you opened
- * (docs/design/ux.md, "Roster + stage"). On a phone the places are a dock at the bottom of the
- * root screens instead.
+ * (docs/design/ux.md, "Roster + stage"), under a bar with the open chats as tabs
+ * (docs/plans/chat-shell.design.md). On a phone the places are a dock at the bottom of the root
+ * screens instead, and there is no tab bar: a chat's own header lists the open chats.
  *
  * Which pane shows at which width is CSS only (`layout.css`): both are always rendered, so the
  * list keeps its scroll position and its live states while you are somewhere else.
@@ -44,6 +47,7 @@ export function Shell() {
   useKeepThreadsFresh();
   usePushPresence();
   useNotificationClicks();
+  useKeepTabs();
 
   // Ctrl/Cmd+K anywhere opens the jump sheet.
   useEffect(() => {
@@ -73,12 +77,18 @@ export function Shell() {
         <header className="roster__bar">
           <SpaceSwitcher />
           <IconButton
+            className="on-band"
             icon={<Icon icon={MagnifyingGlassIcon} />}
             aria-label="Search"
             onClick={() => setJumpAt(pathname)}
           />
           {phone ? null : (
-            <IconButton icon={<Icon icon={PlusIcon} />} aria-label="New agent" onClick={newAgent} />
+            <IconButton
+              className="on-band"
+              icon={<Icon icon={PlusIcon} />}
+              aria-label="New agent"
+              onClick={newAgent}
+            />
           )}
         </header>
         <div className="roster__scroll polvo-scroll">
@@ -91,7 +101,8 @@ export function Shell() {
         ) : null}
       </aside>
       {phone ? <MainDock className="shell__dock" /> : <PlaceStrip className="shell__strip" />}
-      <main className="shell__stage">
+      {phone ? null : <TopBar />}
+      <main className="shell__stage" id="shell-stage">
         <Outlet />
       </main>
       <JumpSheet open={jumping} onClose={() => setJumpAt(null)} />
