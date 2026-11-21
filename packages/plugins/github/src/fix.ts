@@ -3,8 +3,8 @@
 // `agent/fix-<pr>-<sha12>`. The agent can only read and edit files there. After it ends, the host
 // commits its edits as one commit with a `Polvo-Run:` trailer and runs the repo's declared checks
 // in the sandbox (no network, no secrets) on the reviewed head (the baseline, cached per head) and
-// on the fix commit (`checks.ts`). A check the fix broke sends the work back: a new edit run from
-// the reviewed head with the failing output as data, up to `attempts` runs. Then the host re-reads
+// on the fix commit (`fix-checks.ts`, `checks.ts`). A check the fix broke sends the work back: a
+// new edit run from the reviewed head with the failing output as data, up to `attempts` runs. Then the host re-reads
 // the PR and publishes a stacked PR into the PR's own branch through `publishFix`, or, for a fix
 // that still breaks a check, nothing (small fixes) or a draft (`all` and `answered` scopes, the
 // "Review and fix issues" preset). In development mode (no sandbox), or with no checks declared,
@@ -55,21 +55,17 @@ import {
   cachedBaseline,
   checkFailuresPrompt,
   checksOutcome,
-  compareChecks,
   failuresOf,
-  flakyRerunLength,
-  knownBaseline,
   ledgerChecks,
-  runBatch,
   saveBaseline,
   stepName,
   type CheckFailure,
-  type CheckResult,
   type CheckRow,
 } from "./checks.js";
 import { TOKEN_SLOT } from "./connection.js";
 import { actedOn, cannotPush, isGreen, landedText, landing, resolves, roundsText, sayLanded, sayRoundsUsed } from "./deliver.js";
 import { cloneUrlOf } from "./env.js";
+import { runChecks } from "./fix-checks.js";
 import { buildFixPr, buildFixReply, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixPrChecks } from "./markdown.js";
 import { fixPrompt } from "./prompt.js";
 import { answersFor, deferAnswers, settleAnswers, type AnsweredFinding } from "./questions.js";
@@ -675,67 +671,5 @@ async function nextAttempt(
   } catch (err) {
     const e = startError(err);
     return save({ state: e.state, reason: e.reason, message: e.message, finishedAt: s.deps.now() });
-  }
-}
-
-type Checks =
-  | { kind: "ran"; rows: CheckRow[] }
-  | { kind: "none" }
-  | { kind: "dev_mode" }
-  | { kind: "failed"; message: string };
-
-/**
- * The repo's declared checks (`config.checks`) on the reviewed head (cached per head) and on the
- * fix commit, with one fresh re-run of what passed before and failed with the fix.
- */
-async function runChecks(f: Fix, sessionId: string, fixSha: string): Promise<Checks> {
-  const { s, ctx, review } = f;
-  const commands = ctx.config.checks;
-  const sandbox = ctx.services.maybe(Sandbox);
-  const ready = sandbox ? sandbox.available() : null;
-  // Only a development install (isolation none) opens a draft without checks (R-07); an isolated
-  // install with no sandbox users is a setup fault and says so.
-  if (ready && !ready.ok && ready.kind === "development") return { kind: "dev_mode" };
-  if (commands.length === 0) return { kind: "none" };
-  if (!sandbox || !ready || !ready.ok)
-    return {
-      kind: "failed",
-      message: `The checks could not run: ${ready && !ready.ok ? ready.reason : "this install has no sandbox."} Nothing was pushed.`,
-    };
-  const redact = redactorOf(ctx.services);
-  const batch = (rev: string, cmds: readonly string[]) =>
-    runBatch(sandbox, s, { pluginId: PLUGIN_ID, sessionId, rev, commands: cmds, signal: ctx.signal, redact });
-  const stopped = { kind: "failed", message: "The checks were stopped before they finished; nothing was pushed." } as const;
-  try {
-    // The baseline: once per head and command list. One the 30-minute bound cut short, or whose
-    // install failed, is unknown (review M2): never cached, never compared. It runs once more;
-    // still unknown, nothing is pushed rather than calling a check "already failing".
-    let baseline = await cachedBaseline(s, { fullName: review.fullName, headSha: review.headSha, commands });
-    for (let i = 0; !baseline && i < 2; i++) {
-      const ran = await batch(review.headSha, commands);
-      if (ctx.signal.aborted) return stopped;
-      if (ran.aborted || !knownBaseline(ran.results)) continue;
-      baseline = ran.results;
-      await saveBaseline(s, { fullName: review.fullName, headSha: review.headSha, commands, results: baseline });
-    }
-    if (!baseline)
-      return {
-        kind: "failed",
-        message: "The checks could not run on the reviewed commit: the install failed or was cut short, twice. Without them a failure cannot be told apart from one the fix caused, so nothing was pushed.",
-      };
-    const fix = await batch(fixSha, commands);
-    if (ctx.signal.aborted || fix.aborted) return stopped;
-    // Flaky: what passed before and failed with the fix runs once more, in a fresh batch, with
-    // every step before it (an earlier check may build what it reads).
-    const rerun = flakyRerunLength(baseline, fix.results);
-    let second: CheckResult[] | null = null;
-    if (rerun > 0) {
-      const again = await batch(fixSha, commands.slice(0, rerun - 1));
-      if (ctx.signal.aborted || again.aborted) return stopped;
-      second = again.results;
-    }
-    return { kind: "ran", rows: compareChecks(baseline, fix.results, second) };
-  } catch (err) {
-    return { kind: "failed", message: `The checks could not run: ${errorText(err)} Nothing was pushed.` };
   }
 }
