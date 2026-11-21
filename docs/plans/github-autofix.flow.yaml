@@ -79,7 +79,7 @@ steps:
     agent: nebula
     title: S8 QA and security review, live run on the homelab with a real pull request
     depends_on: [s6, s7]
-    status: doing
+    status: done
 
   - id: docs
     phase: document
