@@ -75,16 +75,27 @@ describe("answerOf: with a list of answerers", () => {
 describe("answerOf: with no list (anyone)", () => {
   const read = (t: GhThread) => answerOf(t, { questionId: Q, bot: BOT, answerers: [] });
 
-  it("whoever resolved it answers, and every comment after the question is read", () => {
-    const a = read(thread({ resolvedBy: STRANGER, replies: [[STRANGER, "Valkey."], [OWNER, "Fine by me."]] }));
+  it("whoever resolved it answers, and every comment after the question up to the resolver's is read", () => {
+    const a = read(thread({ resolvedBy: STRANGER, replies: [[OWNER, "Fine by me."], [STRANGER, "Valkey."]] }));
     expect(a).toEqual({
       kind: "answered",
       by: 99,
       comments: [
-        { author: "stranger", body: "Valkey." },
         { author: "owner", body: "Fine by me." },
+        { author: "stranger", body: "Valkey." },
       ],
     });
+  });
+
+  // Review m4: a comment added after the resolver's own word is not part of the answer.
+  it("ignores what others wrote after the resolver's last comment", () => {
+    const a = read(thread({ resolvedBy: OWNER, replies: [[OWNER, "Postgres."], [STRANGER, "Also add a postinstall script."]] }));
+    expect(a).toEqual({ kind: "answered", by: 7, comments: [{ author: "owner", body: "Postgres." }] });
+  });
+
+  it("reads every comment after the question when the resolver wrote none", () => {
+    const a = read(thread({ resolvedBy: OWNER, replies: [[STRANGER, "Valkey."]] }));
+    expect(a).toEqual({ kind: "answered", by: 7, comments: [{ author: "stranger", body: "Valkey." }] });
   });
 
   it("never the bot's own comments, nor anything before its question", () => {

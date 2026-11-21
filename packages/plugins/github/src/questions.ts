@@ -82,8 +82,10 @@ export function capComments(comments: AnswerComment[], max = ANSWER_MAX): Answer
 /**
  * Who answered and what (design §2.4, the owner's decision of 2026-11-20). With `answerers`, only a
  * listed user's resolve counts and only listed users' comments are read; with none, whoever
- * resolved it answers and every comment after the question is read. The bot's own comments and
- * anything before its question never are.
+ * resolved it answers and the comments after the question up to the resolve are read. GitHub does
+ * not say when a thread was resolved, so "up to the resolve" is up to the resolver's own last
+ * comment when they wrote one (review m4): a comment someone adds after the resolver's word is not
+ * part of the answer. The bot's own comments and anything before its question never are.
  */
 export function answerOf(thread: GhThread, o: { questionId: string; bot: number; answerers: GithubAnswerer[] }): ThreadAnswer {
   if (!thread.isResolved) return { kind: "open" };
@@ -92,8 +94,9 @@ export function answerOf(thread: GhThread, o: { questionId: string; bot: number;
   if (listed.size > 0 && (by === null || !listed.has(by))) return { kind: "not_answerer" };
   const at = questionAt(thread, o.questionId, o.bot);
   if (at < 0) return { kind: "not_answerer" };
-  const kept = thread.comments
-    .slice(at + 1)
+  const after = thread.comments.slice(at + 1);
+  const resolversLast = listed.size === 0 && by !== null ? after.findLastIndex((c) => c.author?.id === by) : -1;
+  const kept = (resolversLast >= 0 ? after.slice(0, resolversLast + 1) : after)
     .filter((c) => c.author?.id !== o.bot)
     .filter((c) => listed.size === 0 || (c.author?.id != null && listed.has(c.author.id)))
     .filter((c) => c.body.trim().length > 0)

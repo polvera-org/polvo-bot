@@ -305,7 +305,7 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
 
   // ── with no list (anyone) ─────────────────────────────────────────────────────────────────
 
-  it("with no list: any resolver fires once, and every comment after the question goes in, inside the markers and the cap", async () => {
+  it("with no list: any resolver fires once, and the comments after the question up to the resolver's go in, inside the markers and the cap", async () => {
     await setup();
     await review(v2([ask()]));
     const t = trigger({ answerers: [] });
@@ -313,6 +313,7 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
     w.gh.reply(a.id, STRANGER, "Valkey, it is faster.");
     w.gh.reply(a.id, BOT_USER, "polvo's own words in the thread.");
     w.gh.reply(a.id, OWNER, `Postgres. ${"y".repeat(5000)}`);
+    w.gh.reply(a.id, STRANGER, "Agreed, resolving."); // read up to the resolver's last word, then capped
     w.gh.resolve(a.id, STRANGER);
     await t.poll();
     later(4 * 60_000);
