@@ -21,7 +21,8 @@
 //   packages   JSON array of affected package names; [] in full mode (no filter: everything)
 //   filter     turbo flags for the package checks: "--filter=a --filter=b", "" in full mode
 //   code       true when lint and typecheck run over packages (filter, or everything in full mode)
-//   groups     JSON array of test-matrix entries: { name, group, packages, filter, shard, db }
+//   groups     JSON array of test-matrix entries: { name, id, group, packages, filter, shard, db }
+//              (`id` is `name` made safe for a cache key: "engine-1", "api")
 //   lint_root  true when the root files' lint runs (`pnpm lint:root`)
 //   isolation  true when the isolation suites run
 //   scripts    true when the script tests run on Linux
@@ -48,6 +49,13 @@ export const FULL_FILES = [
 ];
 /** Folders whose change is a full run (D4): a ui test reads docs/design/. */
 export const FULL_PREFIXES = ["docs/design/"];
+/**
+ * A full run started only by these needs no macOS leg (unless MACOS_PATHS changed too): the script
+ * tests install nothing, so a dependency bump cannot change them. The scheduled full run covers it.
+ */
+export const FULL_WITHOUT_MACOS = ["pnpm-lock.yaml"];
+/** Agent instructions and packs: read by no build, test or lint (D5, extended). */
+const DOCS_PREFIXES = ["docs/", ".github/ISSUE_TEMPLATE/", ".claude/", ".ministack/"];
 
 /** The walls' code: the isolation suites run when one of these changed (ci.yml's PR filter). */
 export const ISOLATION_PATHS =
@@ -89,9 +97,8 @@ export function classify(file) {
 function isDocs(file) {
   return (
     /\.mdx?$/i.test(file) ||
-    file.startsWith("docs/") ||
+    DOCS_PREFIXES.some((p) => file.startsWith(p)) ||
     file === "LICENSE" ||
-    file.startsWith(".github/ISSUE_TEMPLATE/") ||
     file === ".github/PULL_REQUEST_TEMPLATE.md"
   );
 }
@@ -124,6 +131,7 @@ export function groupsFor(affected, { full = false } = {}) {
       const shard = g.shards > 1 ? `${i}/${g.shards}` : "";
       entries.push({
         name: shard ? `${g.name} ${shard}` : g.name,
+        id: shard ? `${g.name}-${i}` : g.name,
         group: g.name,
         packages: members ?? [],
         filter,
@@ -162,11 +170,17 @@ export function decide({ base, files, packages, affected }) {
   const byKind = { full: [], docs: [], package: [], side: [], unknown: [] };
   for (const f of files) byKind[classify(f).kind].push(f);
 
-  if (byKind.full.length > 0) {
-    return fullScope(base, [`full-run trigger changed: ${list(byKind.full)}`]);
-  }
   if (byKind.unknown.length > 0) {
     return fullScope(base, [`path outside the known layout: ${list(byKind.unknown)}`]);
+  }
+  if (byKind.full.length > 0) {
+    const s = fullScope(base, [`full-run trigger changed: ${list(byKind.full)}`]);
+    if (byKind.full.every((f) => FULL_WITHOUT_MACOS.includes(f))) {
+      s.macos = files.some((f) => MACOS_PATHS.test(f));
+      if (!s.macos)
+        s.reasons.push("macOS: not for a lockfile change alone (the scheduled run has it)");
+    }
+    return s;
   }
   if (byKind.package.length === 0 && byKind.side.length === 0) {
     return { ...fullScope(base, ["documentation only: no code check"]), ...SKIPPED };

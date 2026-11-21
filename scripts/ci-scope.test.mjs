@@ -74,6 +74,11 @@ describe("decide: skip", () => {
     for (const k of ["lint_root", "isolation", "scripts", "macos"]) assert.equal(s[k], false, k);
   });
 
+  test("agent instructions and packs (.claude/, .ministack/) are documentation", () => {
+    const files = [".claude/packs/sdlc/pack.yaml", ".claude/agents/ada.md", ".ministack/manual.md"];
+    assert.equal(decide({ base: "abc", files, packages: unused, affected: unused }).mode, "skip");
+  });
+
   test("issue and pull request templates are documentation", () => {
     const files = [".github/ISSUE_TEMPLATE/bug.yml", ".github/PULL_REQUEST_TEMPLATE.md"];
     assert.equal(decide({ base: "abc", files, packages: unused, affected: unused }).mode, "skip");
@@ -110,6 +115,10 @@ describe("decide: affected", () => {
         ["api", ""],
         ["rest", ""],
       ],
+    );
+    assert.deepEqual(
+      s.groups.map((g) => g.id),
+      ["engine-1", "engine-2", "api", "rest"],
     );
     const rest = s.groups.find((g) => g.group === "rest");
     assert.deepEqual(rest.packages, ["@polvo/automations", "@polvo/db", "@polvo/plugin-github"]);
@@ -184,10 +193,33 @@ describe("decide: full", () => {
       });
       assert.equal(s.mode, "full");
       assert.deepEqual(groupNames(s), ["engine", "api", "frontend", "rest"]);
-      for (const k of ["code", "lint_root", "isolation", "scripts", "macos"])
-        assert.equal(s[k], true, k);
+      for (const k of ["code", "lint_root", "isolation", "scripts"]) assert.equal(s[k], true, k);
+      assert.equal(s.macos, file !== "pnpm-lock.yaml", "macos");
     });
   }
+
+  test("a lockfile change alone: full, without macOS unless the installer's paths changed", () => {
+    const only = decide({
+      base: "abc",
+      files: ["pnpm-lock.yaml"],
+      packages: unused,
+      affected: unused,
+    });
+    assert.equal(only.mode, "full");
+    assert.equal(only.scripts, true);
+    assert.equal(only.macos, false);
+    assert.match(only.reasons.at(-1), /macOS: not for a lockfile change alone/);
+    const withInstaller = run(["pnpm-lock.yaml", "deploy/workspace/install.sh"]);
+    assert.equal(withInstaller.macos, true);
+  });
+
+  test("the lockfile with another full trigger or an unknown path: full with macOS", () => {
+    assert.equal(run(["pnpm-lock.yaml", "package.json"]).macos, true);
+    assert.equal(run(["pnpm-lock.yaml", ".nvmrc"]).macos, true);
+    const unknown = run(["pnpm-lock.yaml", "Makefile"]);
+    assert.equal(unknown.mode, "full");
+    assert.equal(unknown.macos, true);
+  });
 
   test("docs/design/ is a full run, Markdown included (a ui test reads it)", () => {
     assert.equal(run(["docs/design/moodboard-a/polvo-engine.js"]).mode, "full");
@@ -227,7 +259,9 @@ test("classify sorts each path into one kind", () => {
   assert.equal(classify("apps/api/src/main.ts").kind, "package");
   assert.equal(classify("scripts/README.md").kind, "docs");
   assert.equal(classify("deploy/homelab/backup.sh").kind, "side");
-  assert.equal(classify(".claude/packs/sdlc/pack.yaml").kind, "unknown");
+  assert.equal(classify(".claude/packs/sdlc/pack.yaml").kind, "docs");
+  assert.equal(classify(".ministack/manual.md").kind, "docs");
+  assert.equal(classify(".mystery/x.json").kind, "unknown");
 });
 
 describe("resolveBase", () => {
