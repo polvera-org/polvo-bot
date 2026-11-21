@@ -19,6 +19,7 @@ import { compose } from "../../../src/compose.js";
 import type { ComposeOptions, Composed, Listening } from "../../../src/compose.js";
 import { loadConfig } from "../../../src/config.js";
 import { reachableOrFail, skipOrFail } from "../../../../../vitest.shared.js";
+import { createTestDatabase } from "../../support/test-db.js";
 
 export const TEST_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 export const SKIP_MESSAGE =
@@ -46,12 +47,12 @@ export async function dbReachable(): Promise<boolean> {
   }, SKIP_MESSAGE);
 }
 
-/** A database of its own, empty (compose migrates it); dropped by `drop`. */
+/** A database of its own (a copy of the run's migrated template, or empty; compose migrates it either way); dropped by `drop`. */
 export async function throwawayDb(): Promise<{ url: string; drop(): Promise<void> }> {
   const name = `polvo_e2e_${randomBytes(6).toString("hex")}`;
   const admin = new pg.Client({ connectionString: TEST_URL });
   await admin.connect();
-  await admin.query(`create database ${name}`);
+  await createTestDatabase(admin, name);
   await admin.end();
   const url = new URL(TEST_URL!);
   url.pathname = `/${name}`;
