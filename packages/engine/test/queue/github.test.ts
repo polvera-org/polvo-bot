@@ -95,6 +95,10 @@ describe("github entries", () => {
     const other: QueueSource = { name: "x", entries: () => Promise.resolve([]) };
     const space = { id: randomUUID(), schemaName: "s", slug: "s", timezone: "UTC" };
     expect(await createReviewQueue([other, off]).list(space)).toEqual([]);
+    const throws = githubSource(() => {
+      throw new Error("Switch on the GitHub plugin first.");
+    });
+    expect(await createReviewQueue([other, throws]).list(space)).toEqual([]);
     expect(await githubSource(() => Promise.resolve([])).entries(space)).toEqual([]);
   });
 });

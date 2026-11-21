@@ -145,7 +145,10 @@ export function githubSource(load: (space: SpaceRef) => Promise<GithubQueueItem[
   return {
     name: "github",
     async entries(space) {
-      const items = await load(space).catch(() => []);
+      // Whether it refuses or throws (a plugin that is off in this space may do either).
+      const items = await Promise.resolve()
+        .then(() => load(space))
+        .catch(() => []);
       if (items.length === 0) return [];
       return inSpace(space, async (db) => {
         const names = new Map<string, string | null>();
