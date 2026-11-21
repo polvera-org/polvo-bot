@@ -21,14 +21,14 @@ steps:
     agent: ada
     title: S1 lint as a cached turbo task per package
     depends_on: [design]
-    status: doing
+    status: done
 
   - id: s2
     phase: implement
     agent: ada
     title: S2 change-detection script scripts/ci-scope.mjs with tests
     depends_on: [design]
-    status: doing
+    status: done
 
   - id: s3
     phase: implement
@@ -42,14 +42,14 @@ steps:
     agent: ada
     title: S4 ci.yml rewrite — scoped parallel jobs, caches, one "ci ok" job (workflow files)
     depends_on: [s1, s2]
-    status: todo
+    status: doing
 
   - id: s5
     phase: implement
     agent: ada
     title: S5 pnpm check:changed and AGENTS.md
     depends_on: [s1, s2]
-    status: todo
+    status: doing
 
   - id: s6
     phase: implement
