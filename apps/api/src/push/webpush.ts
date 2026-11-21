@@ -68,7 +68,11 @@ export const endpointFingerprint = (endpoint: string): string =>
 export function generateVapidKeys(): { publicKey: string; privateKey: string } {
   const ecdh = createECDH("prime256v1");
   ecdh.generateKeys();
-  return { publicKey: ecdh.getPublicKey("base64url"), privateKey: ecdh.getPrivateKey("base64url") };
+  // Node drops the private key's leading zero bytes (about 1 key in 256): pad it back to 32.
+  const privateKey = Buffer.alloc(32);
+  const raw = ecdh.getPrivateKey();
+  raw.copy(privateKey, 32 - raw.length);
+  return { publicKey: ecdh.getPublicKey("base64url"), privateKey: b64url.encode(privateKey) };
 }
 
 /** Problems with a VAPID key pair, in words; empty when it is usable. */

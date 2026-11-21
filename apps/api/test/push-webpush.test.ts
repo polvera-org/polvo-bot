@@ -113,6 +113,15 @@ describe("VAPID (RFC 8292)", () => {
     expect(ok).toBe(true);
   });
 
+  it("always makes a 32-byte private key, also when it starts with a zero byte", () => {
+    // About 1 key in 256 starts with 0x00; 4000 keys miss one with odds of about 1 in 10^7.
+    for (let i = 0; i < 4000; i++) {
+      const k = generateVapidKeys();
+      expect(b64url.decode(k.privateKey)).toHaveLength(32);
+      expect(checkVapidKeys(k.publicKey, k.privateKey)).toEqual([]);
+    }
+  });
+
   it("checks a key pair", () => {
     expect(checkVapidKeys(keys.publicKey, keys.privateKey)).toEqual([]);
     const other = generateVapidKeys();
