@@ -13,6 +13,7 @@ import { UNKNOWN_AGENT } from "../src/lib/agents";
 import { childNext, proposalStatus, proposalsSummary } from "../src/lib/children";
 import { SPACE } from "../src/mock/fixtures/ids";
 import { CHAT, CHILD_CHAT } from "../src/mock/fixtures/orchestration";
+import { PROPOSALS } from "../src/mock/domains/proposals";
 import { PROPOSAL, proposals } from "../src/mock/fixtures/proposals";
 import { ChangesCard } from "../src/routes/chat/cards";
 import { ChatEnvContext, type ChatEnv } from "../src/routes/chat/env";
@@ -172,6 +173,30 @@ describe("the stack in a lead's chat", () => {
     expect(ended).toHaveTextContent("Closed");
     expect(within(ended).queryAllByRole("button")).toHaveLength(0);
     expect(within(stack).getByRole("heading", { name: "Ended" })).toBeInTheDocument();
+  });
+});
+
+describe("a pull request whose branch moved on GitHub", () => {
+  it("says so on its card and offers Sync with GitHub instead of a push that would be refused", async () => {
+    const u = user();
+    const { server } = renderApp(`/chat/${CHAT.leadChecks}`, { ...polvera, resume: false });
+    // A fix landed on its branch on GitHub: the server's watcher marks it (github-autofix 2.2).
+    const note = "New commits landed on its branch on GitHub (a fix merged into it). Sync with GitHub so this chat has them, then the next update goes out on top of them.";
+    server.db
+      .table<ProposalDto & { id: string }>(PROPOSALS)
+      .update(PROPOSAL.citations, { remoteAhead: true, unpushed: false, note });
+    const stack = await screen.findByTestId("proposal-stack", {}, { timeout: 3000 });
+    await u.click(within(stack).getByRole("button", { expanded: false }));
+    const card = () =>
+      within(stack)
+        .getAllByTestId("proposal")
+        .find((c) => c.textContent?.includes("Citation style guide in the publisher's format"))!;
+    expect(card()).toHaveTextContent(note);
+    expect(within(card()).queryByRole("button", { name: "Send the new commits" })).toBeNull();
+    await u.click(within(card()).getByRole("button", { name: "Sync with GitHub" }));
+    expect(await screen.findByText("Synced with GitHub. This chat has what landed there.")).toBeInTheDocument();
+    await waitFor(() => expect(within(card()).queryByRole("button", { name: "Sync with GitHub" })).toBeNull());
+    expect(card()).not.toHaveTextContent(note);
   });
 });
 
