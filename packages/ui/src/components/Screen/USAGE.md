@@ -15,6 +15,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | Prop           | Type                             | Default     | Notes                                                              |
 | -------------- | -------------------------------- | ----------- | ------------------------------------------------------------------ |
 | `title`        | `ReactNode`                      | required    | the screen's `h1`, one line                                        |
+| `bar`          | `boolean`                        | `true`      | `false`: no bar; the title stays as a visually hidden `h1`         |
 | `subtitle`     | `ReactNode`                      | -           | one muted line under the title (a status, a count)                 |
 | `leading`      | `ReactNode`                      | -           | start of the bar: the back button on a screen that is not a root   |
 | `media`        | `ReactNode`                      | -           | before the title: an avatar or an icon                             |
@@ -87,6 +88,8 @@ Tokens: `--polvo-bg`, `--polvo-border`, `--polvo-text`, `--polvo-text-muted`, `-
 ## Accessibility
 
 - The root is a `<section>`; the title is the page's only `h1`.
+- `bar={false}` is for a screen whose controls the app puts in its own top bar (a chat on a wide
+  screen): the bar's slots are not drawn, and the title is kept as an `h1` with `polvo-sr-only`.
 - Focus order follows the bar: back, title (when it is a button), actions, then the body, then the footer.
 - `titleAction.label` is the button's whole name; say where it goes ("Researcher, open profile").
 - With `titleAction`, the heading's content lets pointer clicks through to that button. A link or
