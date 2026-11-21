@@ -69,6 +69,7 @@ export async function throwawayDb(): Promise<{ url: string; drop(): Promise<void
 
 export const tempDir = (prefix = "polvo-e2e-"): string => realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
 
+/** A port free right now. Another process can take it before it is used: see `retryOnPortClash`. */
 export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const s = createServer();
@@ -78,6 +79,27 @@ export function freePort(): Promise<number> {
       s.close(() => resolve(port));
     });
   });
+}
+
+/** An `EADDRINUSE` error, or an error whose message (a child process's output) reports one. */
+function isPortClash(err: unknown): boolean {
+  if ((err as NodeJS.ErrnoException | null)?.code === "EADDRINUSE") return true;
+  return err instanceof Error && err.message.includes("EADDRINUSE");
+}
+
+/**
+ * Runs `start` (which picks its ports with `freePort()` and cleans up after itself when it throws)
+ * again when a port it picked was taken in between, up to `tries` times. The pages port has to be
+ * known before compose (its URL is in the config), so it cannot simply listen on port 0.
+ */
+export async function retryOnPortClash<T>(start: () => Promise<T>, tries = 5): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await start();
+    } catch (err) {
+      if (attempt >= tries || !isPortClash(err)) throw err;
+    }
+  }
 }
 
 /** The env the composed process gets: no isolation (the unsafe option, acknowledged), loopback, random ports. */
@@ -181,7 +203,11 @@ export async function startStack(o: {
   /** Orchestration's configuration (e.g. `timer: manualTimer().timer`). */
   orchestration?: ComposeOptions["orchestration"];
 }): Promise<Stack> {
-  const pagesPort = o.pagesPort ?? (await freePort());
+  // A port the caller chose is kept (and fails as it would); a picked one is picked again on a clash.
+  return o.pagesPort !== undefined ? startStackOn(o, o.pagesPort) : retryOnPortClash(async () => startStackOn(o, await freePort()));
+}
+
+async function startStackOn(o: Parameters<typeof startStack>[0], pagesPort: number): Promise<Stack> {
   const env = {
     ...stackEnv({ dbUrl: o.dbUrl, dataDir: o.dataDir, pagesPort }),
     ...(o.logLevel ? { POLVO_LOG_LEVEL: o.logLevel } : {}),
@@ -208,7 +234,10 @@ export async function startStack(o: {
     sseHeartbeatMs: 200,
     version: "0.0.0-e2e",
   });
-  const urls = await composed.start();
+  const urls = await composed.start().catch(async (err: unknown) => {
+    await composed.stop().catch(() => undefined);
+    throw err;
+  });
   return { composed, urls, fake, dbUrl: o.dbUrl, dataDir: o.dataDir, pagesPort, stop: () => composed.stop() };
 }
 

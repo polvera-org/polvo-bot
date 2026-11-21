@@ -18,7 +18,7 @@ import { vi } from "vitest";
 import { compose } from "../../../src/compose.js";
 import type { PushSender } from "../../../src/push/index.js";
 import { loadConfig } from "../../../src/config.js";
-import { Client, FAST_ENGINE, ORIGIN, fakeHarnessPlugin, freePort, removeDir, setupOwner, stackEnv, tempDir, throwawayDb } from "../../e2e/support/stack.js";
+import { Client, FAST_ENGINE, ORIGIN, fakeHarnessPlugin, freePort, removeDir, retryOnPortClash, setupOwner, stackEnv, tempDir, throwawayDb } from "../../e2e/support/stack.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const WEB = path.resolve(here, "../../../../web/src");
@@ -62,9 +62,8 @@ export async function startManage(o: {
 }): Promise<Manage> {
   const db = await throwawayDb();
   const dataDir = tempDir();
-  const pagesPort = await freePort();
   const recordDir = path.join(dataDir, "claude-records");
-  const env: Record<string, string> = { ...stackEnv({ dbUrl: db.url, dataDir, pagesPort }), PATH: cleanPath(), ...o.env };
+  const harnessEnv: Record<string, string> = {};
   let fake: FakeHarness | null = null;
   let harnessPlugins: Plugin[] | undefined;
   if (o.mode === "fake") {
@@ -80,21 +79,30 @@ export async function startManage(o: {
     writeFileSync(wrapper, `#!/bin/sh\nPOLVO_RECORD_DIR="${recordDir}" exec "${process.execPath}" "${RECORDING_CLAUDE}" "$@"\n`);
     chmodSync(wrapper, 0o755);
     chmodSync(FAKE_CURSOR, 0o755);
-    env.POLVO_CLAUDE_BIN = wrapper;
-    env.POLVO_CURSOR_BIN = FAKE_CURSOR;
+    harnessEnv.POLVO_CLAUDE_BIN = wrapper;
+    harnessEnv.POLVO_CURSOR_BIN = FAKE_CURSOR;
   }
-  const composed = await compose(loadConfig(env), {
-    env,
-    ...(harnessPlugins ? { harnessPlugins } : {}),
-    ...(o.extraPlugins ? { extraPlugins: o.extraPlugins } : {}),
-    ...(o.pushSender ? { pushSender: o.pushSender } : {}),
-    engine: FAST_ENGINE,
-    harnessProbe: () =>
-      Promise.resolve([{ id: "claude", name: "Claude Code", installed: true, version: "0.0.0-fake", ready: true, hint: null }]),
-    sseHeartbeatMs: 200,
-    version: "0.0.0-contract",
+  // The pages port is picked again when another process took it before the listen.
+  const { composed, urls } = await retryOnPortClash(async () => {
+    const pagesPort = await freePort();
+    const env = { ...stackEnv({ dbUrl: db.url, dataDir, pagesPort }), PATH: cleanPath(), ...o.env, ...harnessEnv };
+    const composed = await compose(loadConfig(env), {
+      env,
+      ...(harnessPlugins ? { harnessPlugins } : {}),
+      ...(o.extraPlugins ? { extraPlugins: o.extraPlugins } : {}),
+      ...(o.pushSender ? { pushSender: o.pushSender } : {}),
+      engine: FAST_ENGINE,
+      harnessProbe: () =>
+        Promise.resolve([{ id: "claude", name: "Claude Code", installed: true, version: "0.0.0-fake", ready: true, hint: null }]),
+      sseHeartbeatMs: 200,
+      version: "0.0.0-contract",
+    });
+    const urls = await composed.start().catch(async (err: unknown) => {
+      await composed.stop().catch(() => undefined);
+      throw err;
+    });
+    return { composed, urls };
   });
-  const urls = await composed.start();
   const c = new Client(urls.api);
   const { spaceId } = await setupOwner(c);
 
