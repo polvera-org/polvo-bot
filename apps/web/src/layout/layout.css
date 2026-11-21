@@ -51,8 +51,9 @@ a.link {
    so the top of the window is one band. */
 
 .shell {
-  /* the top bar and the chat list's bar, from 768px */
-  --shell-bar-h: calc(44px + var(--polvo-top-edge));
+  /* the top bar and the chat list's bar, from 768px: a 44px row of controls, the top edge, and
+     the hairline under them (so a 44px control fits without spilling over it) */
+  --shell-bar-h: calc(45px + var(--polvo-top-edge));
   display: grid;
   grid-template:
     "strip roster bar" var(--shell-bar-h)
@@ -149,6 +150,7 @@ a.link {
   .roster__bar {
     height: var(--shell-bar-h);
     min-height: 0;
+    padding-bottom: 0;
     background-color: var(--polvo-surface-2);
   }
 }
