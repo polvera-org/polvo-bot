@@ -72,14 +72,14 @@ steps:
     agent: ada
     title: S7 Review page entries, "Ready to merge", proposal chats after the branch moved
     depends_on: [s4, s5]
-    status: doing
+    status: done
 
   - id: review
     phase: verify
     agent: nebula
     title: S8 QA and security review, live run on the homelab with a real pull request
     depends_on: [s6, s7]
-    status: todo
+    status: doing
 
   - id: docs
     phase: document
