@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 
 import type { RunAs } from "@polvo/kernel";
-import { dropPrivileges, SETPRIV_BIN } from "@polvo/kernel/harness";
+import { dropPrivileges, holdRunUser, SETPRIV_BIN } from "@polvo/kernel/harness";
 
 import { WorkspaceError } from "./errors.js";
 
@@ -56,9 +56,22 @@ export interface ExecOptions {
   onStderrLine?: (line: string) => void;
 }
 
-/** Spawn without a shell. Resolves on exit with the code; never rejects on a non-zero exit. */
-export function exec(bin: string, args: string[], o: ExecOptions): Promise<ExecResult> {
+/**
+ * Spawn without a shell. Resolves on exit with the code; never rejects on a non-zero exit. As a
+ * run user, it holds that user from before the spawn until the process has closed, so the
+ * engine's sweep of a space's run user never stops it (review N2).
+ */
+export async function exec(bin: string, args: string[], o: ExecOptions): Promise<ExecResult> {
   const cmd = privilegedCommand(bin, args, o.runAs ?? null, o.setprivBin);
+  const release = await holdRunUser(o.runAs);
+  try {
+    return await spawnExec(cmd, o);
+  } finally {
+    release();
+  }
+}
+
+function spawnExec(cmd: { bin: string; args: string[] }, o: ExecOptions): Promise<ExecResult> {
   return new Promise((resolve) => {
     const out: Buffer[] = [];
     const err: Buffer[] = [];

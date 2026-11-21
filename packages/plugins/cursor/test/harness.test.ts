@@ -513,3 +513,29 @@ describe("the process for recovery", () => {
     await collectRun(handle);
   });
 });
+
+// Owner's decision on D3 (2026-11-20): autonomy ships for Claude only. What `--force` does to the
+// deny rules and to polvo's tools was never seen in a run (spike S8), so Cursor stays fail-closed.
+describe("work without asking: never for Cursor", () => {
+  it("the capability is not declared, so the engine's gate never asks", () => {
+    expect(harness().capabilities.autonomy).toBeUndefined();
+  });
+
+  it("a request that asks anyway gets no --force, --yolo or --approve-mcps, and the same rules", async () => {
+    // No run user here (this test runs the fake CLI as itself); the adapter ignores the ask anyway.
+    const r1 = req({ network: true });
+    const r2 = req({ network: true, autonomy: true });
+    const plain = await echoRun(harness(), r1);
+    const asked = await echoRun(harness(), r2);
+    for (const argv of [plain.argv, asked.argv])
+      expect(argv.join(" ")).not.toMatch(/--force|--yolo|--approve-mcps|(^|\s)-f(\s|$)/);
+    expect(asked.argv).toEqual(plain.argv);
+    // The rules name each run's own folders: compared with those folders taken out.
+    const rules = (r: RunRequest, e: Echo) => {
+      const root = join(r.workdir, "..");
+      const norm = (l: string[]) => l.map((x) => x.split(root).join("<root>"));
+      return { allow: norm(e.config.permissions.allow), deny: norm(e.config.permissions.deny) };
+    };
+    expect(rules(r2, asked)).toEqual(rules(r1, plain));
+  });
+});

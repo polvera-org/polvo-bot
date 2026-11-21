@@ -5,6 +5,7 @@ import { getThread } from "@polvo/db";
 import type { Agent } from "@polvo/db";
 
 import {
+  AUTONOMOUS_NO_PROMPTS,
   assertRulePattern,
   createMemoryRuleStore,
   createPermissionTool,
@@ -14,7 +15,7 @@ import {
   ruleMatches,
   rulesAllow,
 } from "../../src/index.js";
-import type { PermissionRule } from "../../src/index.js";
+import type { EngineApprovals, PermissionRule, RunScope } from "../../src/index.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -156,6 +157,28 @@ describe("allow rules", () => {
   });
 });
 
+describe("the permission tool and a run that works without asking (m1)", () => {
+  it("refuses, plainly, before any card or rule is touched", async () => {
+    const untouched = new Proxy({} as EngineApprovals, {
+      get: (_t, name) => () => {
+        throw new Error(`approvals.${String(name)} was called`);
+      },
+    });
+    const store = createMemoryRuleStore();
+    const tool = createPermissionTool({ approvals: untouched, rules: store });
+    const scope = { autonomous: true } as unknown as RunScope;
+    const reply = await tool.ask(
+      scope,
+      { tool_name: "Bash", input: { command: "git push origin main" }, tool_use_id: "toolu_1" },
+      {},
+    );
+    expect(JSON.parse(reply.text)).toEqual({ behavior: "deny", message: AUTONOMOUS_NO_PROMPTS });
+    expect(AUTONOMOUS_NO_PROMPTS).toBe(
+      "This run works without asking, so it cannot ask the owner for permission. Do the work within what it may already do.",
+    );
+  });
+});
+
 describe.skipIf(!reachable)("the permission tool", () => {
   let db: TestDb;
   let t: TestEngine;
@@ -221,6 +244,27 @@ describe.skipIf(!reachable)("the permission tool", () => {
     expect(await listed(req2)).toEqual(["wait"]);
     await t.engine.runs.stop(t.space, b.runId, { userId: t.ownerId });
     await t.done(b.runId);
+  });
+
+  it("is not listed to a run that works without asking (m1)", async () => {
+    const a = await run(fakeScripts.hang());
+    const req = await until(() => fake.runs.find((r) => r.runId === a.runId), "request");
+    // The run's own scope, as the proxy sees it, with the gate's answer flipped.
+    const scope = {
+      space: t.space,
+      runId: req.runId,
+      agentId: agent.id,
+      parentRunId: null,
+      depth: 0,
+      grants: { tools: [], credentials: [] },
+      permissionTool: true,
+    } as unknown as RunScope;
+    expect(await t.engine.proxy.toolNames(scope)).toContain("permission");
+    expect(await t.engine.proxy.toolNames({ ...scope, autonomous: true })).not.toContain(
+      "permission",
+    );
+    await t.engine.runs.stop(t.space, a.runId, { userId: t.ownerId });
+    await t.done(a.runId);
   });
 
   it("holds the call until the owner allows it, and answers in the CLI's shape", async () => {

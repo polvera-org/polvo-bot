@@ -138,6 +138,7 @@ export function agentDto(
     perRunLimitUsd: usdOrNull(a.runCapMicrousd),
     weeklyLimitUsd: usdOrNull(a.weekCapMicrousd),
     canLead: a.canLead,
+    autonomy: a.autonomy,
     isBundled: bundled,
     bundledVersion: a.sourceVersion,
     updateAvailable: bundled && !isEdited && source.updateAvailable,

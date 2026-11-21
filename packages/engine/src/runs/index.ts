@@ -11,6 +11,23 @@ export type {
   RunnerDeps,
   SlotInfo,
 } from "./runner.js";
+export {
+  allUnder,
+  autonomyUnsupported,
+  decideAutonomy,
+  decideRunAutonomy,
+  hostAutonomy,
+} from "./autonomy.js";
+export type { AutonomyDecision, AutonomyInput } from "./autonomy.js";
+export {
+  RUN_PROCESS_LIMITS,
+  autonomyUnderLimits,
+  createDiskWatermark,
+  diskLowReason,
+  freeBytesOf,
+  processLimitsFor,
+} from "./limits.js";
+export type { DiskWatermark } from "./limits.js";
 export { makeRunTmp, removeRunDir, runTmpOf } from "./run-dir.js";
 export type { RunDirOps } from "./run-dir.js";
 export { PORT_BASE, PORTS_PER_SLOT, createSlots, portBaseOf } from "./slots.js";

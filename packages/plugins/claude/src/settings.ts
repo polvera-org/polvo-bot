@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import type { RunRequest } from "@polvo/kernel";
 
-import { extraDirsOf, memoryDirOf } from "./args.js";
+import { autonomousRun, extraDirsOf, memoryDirOf } from "./args.js";
 
 /**
  * Development on the owner's own machine (isolation `none`): runs are the owner, with the real
@@ -92,7 +92,9 @@ export function claudeSettings(req: RunRequest, sandbox: DevSandbox | null): obj
   const settings: Record<string, unknown> = {
     // Auto-memory writes notes under ~/.claude/projects and reads them into later runs.
     autoMemoryEnabled: false,
-    permissions: { disableBypassPermissionsMode: "disable" },
+    // No bypass mode, except on a run the engine's gate let work without asking (design 9.3):
+    // there the setting would stand against `--dangerously-skip-permissions`.
+    ...(autonomousRun(req) ? {} : { permissions: { disableBypassPermissionsMode: "disable" } }),
   };
   if (!sandbox) return settings;
   const workdir = resolve(req.workdir);

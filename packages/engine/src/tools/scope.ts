@@ -39,6 +39,13 @@ export interface RunScope {
   /** The harness sends its permission prompts to the `permission` tool. */
   permissionTool: boolean;
   /**
+   * The run works without asking (design 9.3), set from the gate's answer before the harness
+   * starts. Its harness asks nothing, so the `permission` tool is neither listed nor served: the
+   * model could otherwise raise approval cards of its own, and an "always allow" on one would
+   * become a rule for the agent's next runs.
+   */
+  autonomous?: boolean;
+  /**
    * Profile "untrusted" (unvetted content, design 6.1): the run gets no host tools. Its harness is
    * given no tool server; tools that act for the space also refuse a scope marked so.
    */

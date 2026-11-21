@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { lineDiff } from "../src/lib/diff";
 import {
+  autonomyBlock,
   blankForm,
   changeList,
   parseUsd,
@@ -120,5 +121,28 @@ describe("form", () => {
     const t = starterInstructions("Ada", "Writes lessons.", ["warm"]);
     expect(t).toMatch(/You are Ada, who writes lessons\./);
     expect(t).toContain(warm);
+  });
+});
+
+describe("work without asking", () => {
+  const server = { available: true, reason: null };
+  it("blocks with the reason: no harness picked, a harness that cannot, a server that does not allow", () => {
+    expect(autonomyBlock("", undefined, server)).toMatch(/^Pick Claude Code/);
+    expect(autonomyBlock("cursor", { autonomy: false, autonomyReason: "Cursor cannot." }, server)).toBe(
+      "Cursor cannot.",
+    );
+    expect(autonomyBlock("claude", { autonomy: true }, { available: false, reason: "No walls." })).toBe(
+      "No walls.",
+    );
+    expect(autonomyBlock("claude", { autonomy: true }, undefined)).toMatch(/always ask/);
+    expect(autonomyBlock("claude", { autonomy: true }, server)).toBeNull();
+  });
+
+  it("is off on a new agent, and a patch carries it only when it moved", () => {
+    const base = blankForm();
+    expect(base.autonomy).toBe(false);
+    expect(toCreateInput(base).autonomy).toBe(false);
+    expect(toPatch(base, { ...base, name: "x" })).not.toHaveProperty("autonomy");
+    expect(toPatch(base, { ...base, autonomy: true })).toEqual({ autonomy: true });
   });
 });

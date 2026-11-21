@@ -104,6 +104,73 @@ either way, because they start no process that could read the environment. On th
 check one chat prompt and the Claude plugin's "Run a test prompt" after each release. If either
 fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status failed.
 
+## Work without asking: one space, no secrets beside it
+
+Every run of a space runs as the same user, so a run that works without asking can read another
+run's environment (`/proc/<pid>/environ`) with nothing to ask first. Autonomy therefore relies on
+no harness credential being in any process of the space while such a run works. The engine keeps
+the two apart in time (`createRunEnvGuard` in `packages/engine/src/runs/autonomy.ts`):
+
+- A run carries a credential unless its request has a per-run model proxy grant
+  (`carriesRawCredential`). That covers a Cursor run with a stored key, a Claude run whose grant
+  failed, and any harness polvo knows nothing about.
+- While such a run is active in the space, a run that would work without asking asks as usual,
+  and the chat says why.
+- While a run that works without asking is active in the space, a run that would carry a
+  credential is not started. It ends failed with a line saying so; send it again once that run
+  ends. It never falls back to starting.
+- The check and the record are one synchronous step, taken when every start path (a turn, its
+  fresh-chat retry, a child or helper run, a short ask) builds its request, and released when the
+  process has ended. Two runs starting together cannot both pass.
+
+**Processes that outlive their run.** A run can leave a process behind: a `setsid` child escapes
+the harness's process group, which is all the runner stops at the end of a run. So the guard also
+counts every run of a space, from before its folders are made (`enter`) until its process has
+ended (`release`), and:
+
+- When the space's last run ends, polvo stops every process of the space's run user (SIGTERM,
+  then SIGKILL, `stopUidProcesses` in `packages/engine/src/sandbox/slot.ts`) and checks that none
+  is left. At boot it does the same for each space before any run of it starts
+  (`engine.openSpace`). Only a uid inside `POLVO_AGENT_POOL` is ever swept, never root, the API's
+  own uid or another space's uid (`sweepableUid`). Without a run user (`POLVO_ISOLATION=none`)
+  nothing is swept; autonomy is off there anyway.
+- A run that would work without asking does so only when the run user was confirmed empty the
+  last time no run was active, and no run with a credential has run since. Otherwise it asks as
+  usual, and the chat says why.
+- A run that would carry a credential is not started when a run that worked without asking has
+  run since the last confirmed sweep. It ends failed with a line saying so; send it again once
+  every run in the space has ended.
+- Anything unknown counts as the worst case: a sweep that failed, a space not yet swept since a
+  restart, a run user that changed.
+
+polvo's own tasks that run as a run user hold that user from before they spawn until they have
+exited (`holdRunUser` in `packages/kernel/src/harness/run-user-holds.ts`): every git and file
+call of `@polvo/workspaces` (`exec`), a folder's check command, the copy of a checkout into a
+sandbox slot, and the isolation self-test's probes. A sweep starts only when no run is counted
+and nothing holds the user; a task that starts while a sweep runs waits for it. So a sweep never
+stops polvo's own work, and a run that is starting waits for the sweep to finish. Holds change no
+claim. If a task still holds the user 2 minutes after the last run ended, the next run starts
+without that sweep, and the space counts as not swept (it fails closed as above). A process
+started outside these paths as a run user would not be held; the runs' harnesses are counted as
+runs instead.
+
+**What stays open.** Same-user processes can still read each other's memory and files in general.
+While another run of the same space is active, a run that works without asking can read three of
+that run's tokens:
+
+- its per-run model proxy token (`ANTHROPIC_AUTH_TOKEN`): it can call the model on the owner's
+  account through that run's grant;
+- its egress token (in `HTTPS_PROXY`): it gets that run's network setting, even when its own
+  folders have the network off;
+- its polvo tool token (in `claude-mcp.json` in that run's folder, mode 0600 but readable by the
+  same user): it can call polvo's tools as that run. Owner approvals still apply.
+
+Each token is per-run and revoked when its run ends, and none is the owner's long-lived
+credential. The sweep above is what bounds this to "while the other run is active": a process a
+run leaves behind lives only until the space next has no run active, so it cannot wait in an
+idle space for the next run's tokens. In a space that is never idle, that can be a long time. An
+OS user or PID namespace per run would close it. A space with one agent makes it moot.
+
 ## Other fixes this round
 
 | Finding | What changed |
@@ -209,6 +276,12 @@ stays here until someone checks it, then moves out with the date and the result.
   deny without its `Edit(...)` twin**, and check this again whenever the CLI pin moves.
 - **Claude with permissions skipped** must never get `IS_SANDBOX=1` (it lifts the CLI's refusal to
   run as root) and never be combined with `--restricted` (the two conflict).
+- **Work without asking, end to end.** The gate (`packages/engine/src/runs/autonomy.ts`) and the
+  Claude arguments are tested with fakes only. No Claude run with `--dangerously-skip-permissions`
+  has gone through polvo itself: the per-run `--settings` file (which leaves out
+  `disableBypassPermissionsMode` only on such a run), the model proxy, the firewall and the MCP
+  tools were not part of spike S8. One supervised run in the container closes this. Cursor never
+  gets the flag (`capabilities.autonomy` is false; the API refuses the setting for it).
 - **Pull request proposals against GitHub itself.** Tested against the fake GitHub only. Not yet
   seen end to end: a real push and pull request from an approval, a real Claude or Cursor run
   calling the proposal tools, the 60-second watcher moving a stacked pull request's base after

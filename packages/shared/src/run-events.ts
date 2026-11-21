@@ -77,6 +77,8 @@ export const NOTICE_CODES = [
   "delegation_interrupted",
   /** A run's own test database could not be made; it runs without one. */
   "test_db_unavailable",
+  /** The run works without asking (design 9.3), or the agent's setting is on and the gate said no, and why. */
+  "autonomy",
 ] as const;
 export type NoticeCode = (typeof NOTICE_CODES)[number];
 

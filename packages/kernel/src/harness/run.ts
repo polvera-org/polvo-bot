@@ -10,7 +10,13 @@ import type {
   RunRequest,
 } from "../points/harness.js";
 import { parseJsonLine } from "./jsonl.js";
-import { eventQueue, spawnHarness, type ProcExit, type SpawnFn } from "./proc.js";
+import {
+  describeLimitStop,
+  eventQueue,
+  spawnHarness,
+  type ProcExit,
+  type SpawnFn,
+} from "./proc.js";
 
 export interface ProcessRunOptions {
   req: RunRequest;
@@ -53,6 +59,8 @@ export function runHarnessProcess(o: ProcessRunOptions): RunHandle {
     cwd: req.workdir,
     env: prepared.env,
     runAs: req.runAs,
+    // W12: the engine's per-run limits, on every child of a run that has them.
+    limits: req.processLimits ?? null,
     ...(prepared.stdin !== undefined ? { stdin: prepared.stdin } : {}),
     ...(o.spawnFn ? { spawnFn: o.spawnFn } : {}),
     onLine(line) {
@@ -95,9 +103,11 @@ export function runHarnessProcess(o: ProcessRunOptions): RunHandle {
     if (r.spawnError) {
       q.put({ kind: "error", message: `could not start ${o.name}: ${r.spawnError}`, fatal: true });
     } else if (!gotResult && !proc.wasCancelled()) {
+      // Over a per-run limit, the kernel stopped it: said plainly, with the limit, not as a crash.
+      const limit = describeLimitStop(r, req.processLimits);
       q.put({
         kind: "error",
-        message: `${o.name} exited without a result (code ${r.code ?? "none"}, signal ${r.signal ?? "none"})`,
+        message: `${o.name} exited without a result (code ${r.code ?? "none"}, signal ${r.signal ?? "none"})${limit ? `. ${limit}` : ""}`,
         fatal: true,
       });
     }
