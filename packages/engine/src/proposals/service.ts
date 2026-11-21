@@ -1844,7 +1844,7 @@ export function createProposals(d: ProposalDeps) {
         });
       // Narrowed once: closures do not keep a `let`'s narrowing.
       const ok = res;
-      await db(space, (t) => updateSession(t, pin.session!.id, { tipSha: ok.tipSha }));
+      await db(space, (t) => updateSession(t, pin.session.id, { tipSha: ok.tipSha }));
       d.events.emit("session.changed", { spaceId: space.id, sessionId: pin.session.id, threadId: pin.session.threadId });
       const parent = row.parentId ? await db(space, (t) => getProposal(t, row.parentId!)) : null;
       const m = await measure(space, ref, baseOfRow(row, parent), ok.tipSha);
