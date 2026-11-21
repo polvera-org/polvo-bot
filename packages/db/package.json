@@ -25,6 +25,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint .",
     "test": "vitest run",
     "db:migrate": "tsx src/cli.ts",
     "db:generate": "pnpm db:generate:landlord && pnpm db:generate:tenant",

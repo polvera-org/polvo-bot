@@ -19,6 +19,7 @@ npm-debug.log*
 
 # test / e2e (playwright artifacts)
 coverage/
+.vitest/
 playwright-report/
 test-results/
 .playwright/

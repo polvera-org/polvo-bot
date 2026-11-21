@@ -44,6 +44,7 @@ import { createApiLogger } from "../../src/logger.js";
 import { createMarket } from "../../src/market/service.js";
 import { webKeys } from "../../src/web-keys.js";
 import { reachableOrFail, skipOrFail } from "../../../../vitest.shared.js";
+import { createTestDatabase } from "./test-db.js";
 
 /** What `search_web` and `ask_web` sent out (a fake fetch: never the real APIs). */
 export const webCalls: { url: string; authorization: string | null; body: unknown }[] = [];
@@ -84,17 +85,18 @@ export async function dbReachable(): Promise<boolean> {
   }, SKIP_MESSAGE);
 }
 
-/** A database of its own for one test file, migrated; dropped by the returned function. */
-async function throwawayDb(): Promise<{ url: string; drop(): Promise<void> }> {
+/** A database of its own for one test file (a copy of the run's template when there is one); dropped by `drop`. */
+async function throwawayDb(): Promise<{ url: string; migrated: boolean; drop(): Promise<void> }> {
   const name = `polvo_api_t_${randomBytes(6).toString("hex")}`;
   const admin = new pg.Client({ connectionString: TEST_URL });
   await admin.connect();
-  await admin.query(`create database ${name}`);
+  const { migrated } = await createTestDatabase(admin, name);
   await admin.end();
   const url = new URL(TEST_URL!);
   url.pathname = `/${name}`;
   return {
     url: url.toString(),
+    migrated,
     async drop() {
       const c = new pg.Client({ connectionString: TEST_URL });
       await c.connect();
@@ -234,7 +236,7 @@ const git = (cwd: string, ...args: string[]) =>
 
 export async function startWorld(o: WorldOptions = {}): Promise<World> {
   const db = await throwawayDb();
-  await migrateAll(db.url);
+  if (!db.migrated) await migrateAll(db.url);
   await closePool();
   const pool = createPool(db.url, { max: 8 });
   const dataDir = realpathSync(mkdtempSync(path.join(tmpdir(), "polvo-api-")));
