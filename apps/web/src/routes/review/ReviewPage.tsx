@@ -2,6 +2,7 @@ import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
 import { ArrowRightIcon } from "@phosphor-icons/react/dist/csr/ArrowRight";
 import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
+import { waitsOnOwner } from "@polvo/shared";
 import { AgentAvatar, Button, Icon, ScrollArea, SegmentedControl, StatusPill } from "@polvo/ui";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
@@ -20,9 +21,11 @@ import "./review.css";
  * Route `/review`: the one queue of everything that waits on the owner (design 2.9). An agent's
  * or an automation's approval, a child's merge past a limit, a lead's child that finished with
  * changes, an independent child's pull request, a pull request proposal (with the same card and
- * buttons as in its lead's chat), and a pull request to tick off. Each entry says
- * what it is, where it came from, what yes does, and carries its own decisions; they go to the
- * route of its kind. The server orders it: what holds a run first.
+ * buttons as in its lead's chat), a pull request to tick off, and what the GitHub plugin's review
+ * loop leaves on GitHub (a question in its thread, a pull request ready to merge, a fix to merge or
+ * that failed its checks; read-only, they link out). Each entry says what it is, where it came
+ * from, what yes does, and carries its own decisions; they go to the route of its kind. The server
+ * orders it: what holds a run first.
  *
  * Two ways to go through it: the list, and one by one (`?focus=<entry id>`), where deciding an
  * entry moves on to the next and Previous / Next (or the arrow keys) step through.
@@ -51,8 +54,8 @@ export function ReviewPage() {
   );
 }
 
-/** Waits on the owner, with something to decide (what `count` counts). */
-const decidable = (e: QueueEntry) => e.state === "waiting" && e.actions.some((a) => a !== "open");
+/** Waits on the owner (what `count` counts): something to decide, or to settle on GitHub. */
+const decidable = (e: QueueEntry) => waitsOnOwner(e);
 
 /** Typing in a field or answering a dialog: the arrow keys are theirs. */
 function keysBusy(target: EventTarget | null): boolean {
@@ -191,6 +194,7 @@ const KIND_WORDS: Record<QueueKind, string> = {
   child_pr: "Ready for a pull request",
   proposal: "Pull request proposal",
   pr_tick: "Pull request to tick off",
+  github: "On GitHub",
 };
 
 /** Where it came from, in words. */
@@ -223,13 +227,16 @@ function EntryState({ entry }: { entry: QueueEntry }) {
 /** A fact long enough to need lines of its own (a pull request's description, notes). */
 const isLong = (value: string) => value.includes("\n") || value.length > 240;
 
+/** Facts whose value is a page on GitHub: shown as a link out. */
+const LINKED = new Set(["Pull request", "Fix pull request"]);
+
 /** The entry's facts: hairline rows, a small label and the value. A long value scrolls in place. */
 function Facts({ details }: { details: QueueEntry["details"] }) {
   if (details.length === 0) return null;
   return (
     <dl className="review-facts">
       {details.map((d) => {
-        const href = d.label === "Pull request" ? safeHref(d.value) : undefined;
+        const href = LINKED.has(d.label) ? safeHref(d.value) : undefined;
         return (
           <div key={d.label}>
             <dt>{d.label}</dt>
@@ -308,14 +315,42 @@ function QueueItem({ entry, onDecided }: { entry: QueueEntry; onDecided?: () => 
           <Facts details={entry.details} />
         )}
         <p className="review-item__links">
-          <Link className="review-link" to={entry.link}>
-            {openWords(entry)} <Icon icon={ArrowUpRightIcon} size={14} />
-          </Link>
+          <EntryLinks entry={entry} />
         </p>
         <Actions entry={entry} onDecided={onDecided} />
       </div>
     </li>
   );
+}
+
+/**
+ * Where the entry opens. A `github` entry opens its page on GitHub (the thread, the fix pull
+ * request, the pull request), and its run in the app when it has one; anything else, its `link`.
+ */
+function EntryLinks({ entry }: { entry: QueueEntry }) {
+  const out = entry.kind === "github" ? safeHref(entry.url) : undefined;
+  const run = entry.link.startsWith("/automations/");
+  return (
+    <>
+      {out ? (
+        <a className="review-link" href={out} target="_blank" rel="noreferrer">
+          {githubWords(entry)} <Icon icon={ArrowUpRightIcon} size={14} />
+        </a>
+      ) : null}
+      {entry.kind !== "github" || run ? (
+        <Link className="review-link" to={entry.link}>
+          {entry.kind === "github" ? "Open the run" : openWords(entry)} <Icon icon={ArrowUpRightIcon} size={14} />
+        </Link>
+      ) : null}
+    </>
+  );
+}
+
+/** What a `github` entry opens on GitHub, in words. */
+function githubWords(entry: QueueEntry): string {
+  if (entry.url?.includes("#discussion_r")) return "Open the thread on GitHub";
+  if (entry.details.some((d) => d.label === "Fix pull request" && d.value === entry.url)) return "Open the fix on GitHub";
+  return "Open on GitHub";
 }
 
 /** Where `link` goes, in words. */

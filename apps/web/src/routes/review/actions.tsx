@@ -41,6 +41,9 @@ export function Actions({ entry, onDecided }: { entry: QueueEntry; onDecided?: (
     case "proposal":
       // Its card brings its own buttons: `ProposalEntry`.
       return null;
+    case "github":
+      // Read-only: settled on GitHub, where its link goes. Polvo never merges.
+      return null;
   }
 }
 
