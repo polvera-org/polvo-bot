@@ -27,7 +27,8 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,css}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,css}\"",
-    "check": "turbo run build && pnpm lint && pnpm typecheck && pnpm test"
+    "check": "turbo run build && pnpm lint && pnpm typecheck && pnpm test",
+    "check:changed": "node scripts/check-changed.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.0",

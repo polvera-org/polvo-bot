@@ -29,7 +29,10 @@ do not treat them as current instructions, and do not edit them.
   hand over the URL and say what you checked and what you did not. Never describe something as
   checked by a person unless a person looked at it.
 - Tests and builds that run without a browser are expected: `pnpm --filter <pkg> test`,
-  `pnpm --filter <pkg> build`, `pnpm --filter <pkg> typecheck`. Before you call a change done:
+  `pnpm --filter <pkg> build`, `pnpm --filter <pkg> typecheck`. Before each commit run
+  `pnpm check:changed`: the build, lint, typecheck and tests CI would run for what your branch
+  changed since `dev` (committed or not), and it says what it skipped and why (`--base <ref>` for
+  another base). The full check, before you hand a branch over or when unsure:
   `pnpm turbo run build`, `pnpm lint`, `pnpm typecheck`, `pnpm test`.
 - Never use a raw HTML control where `@polvo/ui` has a component: no bare `<select>`, unstyled
   inputs or default scrollbars. If a component is missing, add it to `@polvo/ui` and use it

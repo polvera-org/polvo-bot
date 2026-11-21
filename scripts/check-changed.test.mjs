@@ -1,0 +1,132 @@
+// node --test scripts/check-changed.test.mjs
+// pnpm check:changed (check-changed.mjs): the commands each scope decision turns into (the same
+// turbo tasks and filters as CI's jobs), what it skips and why, and that a working tree's
+// uncommitted and untracked files count.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, describe, test } from "node:test";
+import { commandLine, defaultBase, localRepo, plan } from "./check-changed.mjs";
+import { decide, fullScope } from "./ci-scope.mjs";
+
+const WORKSPACE = [
+  { name: "@polvo/web", path: "apps/web" },
+  { name: "@polvo/db", path: "packages/db" },
+];
+const decided = (files, affected = []) =>
+  decide({ base: "b", files, packages: WORKSPACE, affected });
+const lines = (p) => p.run.map(commandLine);
+const skippedNames = (p) => p.skipped.map((k) => k.name);
+
+describe("plan", () => {
+  test("apps/web only: build, lint, typecheck and test for web; scripts and isolation skipped", () => {
+    const p = plan(decided(["apps/web/src/App.tsx"], ["@polvo/web"]));
+    assert.deepEqual(lines(p), [
+      "pnpm turbo run build lint typecheck --filter=@polvo/web --continue",
+      "pnpm turbo run test --filter=@polvo/web --continue",
+    ]);
+    assert.deepEqual(skippedNames(p), ["script tests", "isolation"]);
+  });
+
+  test("full: every package, the root lint, the script tests and shellcheck", () => {
+    const p = plan(fullScope("b", ["turbo.json changed"]));
+    assert.deepEqual(lines(p), [
+      "pnpm turbo run build lint typecheck lint:root --continue",
+      "pnpm turbo run test --continue",
+      "pnpm test:scripts",
+      `shellcheck -S warning deploy/workspace/install.sh deploy/workspace/polvo deploy/workspace/release-assets.sh deploy/homelab/backup.sh deploy/homelab/restore.sh`,
+    ]);
+    assert.deepEqual(skippedNames(p), ["isolation", "script tests on macOS"]);
+  });
+
+  test("a script and a package: the root task gets its own filter next to the package's", () => {
+    const p = plan(decided(["scripts/dev-stack.mjs", "packages/db/src/a.ts"], ["@polvo/db"]));
+    assert.equal(
+      lines(p)[0],
+      "pnpm turbo run build lint typecheck lint:root --filter=@polvo/db --filter=// --continue",
+    );
+  });
+
+  test("a script alone: root lint and script tests, no package task, no test", () => {
+    const p = plan(decided(["scripts/dev-stack.mjs"]), { has: () => false });
+    assert.deepEqual(lines(p), [
+      "pnpm turbo run lint:root --filter=// --continue",
+      "pnpm test:scripts",
+    ]);
+    assert.deepEqual(skippedNames(p), ["test", "shellcheck", "isolation"]);
+    assert.match(p.skipped.find((k) => k.name === "shellcheck").why, /not installed/);
+  });
+
+  test("documentation only: nothing runs, every check says why it was skipped", () => {
+    const p = plan(decided(["docs/dev.md"]));
+    assert.deepEqual(p.run, []);
+    assert.deepEqual(skippedNames(p), [
+      "build, lint, typecheck",
+      "test",
+      "script tests",
+      "isolation",
+    ]);
+  });
+
+  test("the walls' code: isolation is named as CI's, with the local command", () => {
+    const p = plan(decided(["deploy/workspace/install.sh"]));
+    assert.match(p.skipped.find((k) => k.name === "isolation").why, /pnpm test:isolation/);
+  });
+});
+
+test("the base: --base, else dev, else origin/dev", () => {
+  assert.equal(
+    defaultBase("main", () => true),
+    "main",
+  );
+  assert.equal(
+    defaultBase(undefined, (r) => r === "dev"),
+    "dev",
+  );
+  assert.equal(
+    defaultBase(undefined, () => false),
+    "origin/dev",
+  );
+});
+
+describe("in a git repository", () => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "check-changed-"));
+  after(() => rmSync(tmp, { recursive: true, force: true }));
+
+  test("uncommitted and untracked files count; ignored ones do not", () => {
+    const dir = path.join(tmp, "r");
+    mkdirSync(dir);
+    const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+    const write = (f, body) => {
+      mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+      writeFileSync(path.join(dir, f), body);
+    };
+    git("init", "-q", "-b", "dev");
+    git("config", "user.email", "ci@example.invalid");
+    git("config", "user.name", "ci");
+    git("config", "commit.gpgsign", "false");
+    write(".gitignore", "out/\n");
+    write("apps/web/src/a.ts", "1");
+    write("packages/db/src/b.ts", "1");
+    git("add", "-A");
+    git("commit", "-q", "-m", "one");
+    const base = git("rev-parse", "HEAD");
+    git("checkout", "-q", "-b", "feat");
+    write("packages/db/src/b.ts", "2"); // committed on the branch
+    git("commit", "-qam", "two");
+    write("apps/web/src/a.ts", "2"); // uncommitted
+    write("apps/web/src/new.ts", "x"); // untracked
+    write("out/ignored.ts", "x"); // ignored
+
+    const r = localRepo(dir, { packages: () => WORKSPACE });
+    assert.deepEqual(r.changedFiles(base), [
+      "apps/web/src/a.ts",
+      "apps/web/src/new.ts",
+      "packages/db/src/b.ts",
+    ]);
+    // No node_modules here: asking turbo for the dependents throws (ci-scope turns that into full).
+    assert.throws(() => r.affected(base), /turbo is not installed/);
+  });
+});

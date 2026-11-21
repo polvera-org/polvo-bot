@@ -1,0 +1,192 @@
+// pnpm check:changed: the checks CI would run for this branch, before you commit
+// (docs/plans/ci-speed.design.md, S5). Same scope rules (ci-scope.mjs) and the same turbo tasks and
+// filters as CI's static and test jobs, run here. Says what it skipped and why.
+//
+//   pnpm check:changed                  compare with the merge base with dev (or origin/dev)
+//   pnpm check:changed --base main      compare with the merge base with another ref
+//   pnpm check:changed --dry-run        print the commands, run nothing
+//
+// Unlike CI it also sees what is not committed yet: changed and untracked files in the working
+// tree count. The full check stays `pnpm lint && pnpm typecheck && pnpm test`.
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { ownerOf, parseTurboLs, repo, scope } from "./ci-scope.mjs";
+
+/** The shell scripts CI runs shellcheck on (ci.yml, job scripts). */
+export const SHELLCHECKED = [
+  "deploy/workspace/install.sh",
+  "deploy/workspace/polvo",
+  "deploy/workspace/release-assets.sh",
+  "deploy/homelab/backup.sh",
+  "deploy/homelab/restore.sh",
+];
+
+/**
+ * The commands for a scope decision: { run: [{ name, cmd, args }], skipped: [{ name, why }] }.
+ * `has(tool)` says whether an optional tool (shellcheck) is installed.
+ */
+export function plan(s, { has = () => true } = {}) {
+  const run = [];
+  const skipped = [];
+  const filters = s.filter ? s.filter.split(" ").filter(Boolean) : [];
+
+  // CI job "static".
+  const tasks = [];
+  const staticFilters = [];
+  if (s.code) {
+    tasks.push("build", "lint", "typecheck");
+    staticFilters.push(...filters);
+  }
+  if (s.lint_root) {
+    tasks.push("lint:root");
+    if (!s.code || staticFilters.length > 0) staticFilters.push("--filter=//");
+  }
+  if (tasks.length > 0) {
+    run.push({
+      name: tasks.join(", "),
+      cmd: "pnpm",
+      args: ["turbo", "run", ...tasks, ...staticFilters, "--continue"],
+    });
+  } else {
+    skipped.push({ name: "build, lint, typecheck", why: "no package and no root file changed" });
+  }
+
+  // CI jobs "test (<group>)", as one turbo run over the same packages (no shards).
+  if (s.groups.length > 0) {
+    run.push({
+      name: "test",
+      cmd: "pnpm",
+      args: ["turbo", "run", "test", ...filters, "--continue"],
+    });
+  } else {
+    skipped.push({ name: "test", why: "no package changed" });
+  }
+
+  // CI jobs "scripts" and "scripts-macos", and "isolation".
+  if (s.scripts) {
+    run.push({ name: "script tests", cmd: "pnpm", args: ["test:scripts"] });
+    if (has("shellcheck")) {
+      run.push({ name: "shellcheck", cmd: "shellcheck", args: ["-S", "warning", ...SHELLCHECKED] });
+    } else {
+      skipped.push({ name: "shellcheck", why: "not installed here (CI runs it)" });
+    }
+  } else {
+    skipped.push({ name: "script tests", why: "nothing under scripts/ or deploy/ changed" });
+  }
+  if (s.isolation) {
+    skipped.push({
+      name: "isolation",
+      why: "the walls' code changed: CI runs it; locally `pnpm test:isolation` (needs Docker)",
+    });
+  } else {
+    skipped.push({ name: "isolation", why: "the walls' code did not change" });
+  }
+  if (s.macos) {
+    skipped.push({ name: "script tests on macOS", why: "CI runs them; here they ran on this OS" });
+  }
+  return { run, skipped };
+}
+
+/**
+ * ci-scope's git and turbo calls, changed for a working tree: files changed since the base
+ * include uncommitted and untracked ones, and the affected packages are their owners plus every
+ * package that depends on them (turbo `--filter=...<name>`, which needs no commit).
+ */
+export function localRepo(cwd, r = repo(cwd)) {
+  const git = (...args) =>
+    execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const changedFiles = (base) => {
+    const tracked = git("diff", "--name-only", "--no-renames", "-z", base).split("\0");
+    const untracked = git("ls-files", "--others", "--exclude-standard", "-z").split("\0");
+    return [...new Set([...tracked, ...untracked].filter(Boolean))].sort();
+  };
+  const turboLs = (args) => {
+    const bin = path.join(cwd, "node_modules", ".bin", "turbo");
+    if (!existsSync(bin)) throw new Error("turbo is not installed (node_modules/.bin/turbo)");
+    return parseTurboLs(
+      execFileSync(bin, ["ls", ...args, "--output=json"], {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
+      }),
+    );
+  };
+  return {
+    ...r,
+    changedFiles,
+    affected: (base) => {
+      const workspace = r.packages();
+      const owners = new Set();
+      for (const f of changedFiles(base)) {
+        const owner = ownerOf(f, workspace);
+        if (owner) owners.add(owner.name);
+      }
+      if (owners.size === 0) return [];
+      return turboLs([...owners].map((n) => `--filter=...${n}`)).map((p) => p.name);
+    },
+  };
+}
+
+/** The ref to compare with: --base, else dev, else origin/dev. */
+export function defaultBase(base, refExists) {
+  if (base) return base;
+  return refExists("dev") ? "dev" : "origin/dev";
+}
+
+const quote = (a) => (/^[\w@/.:=,+-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`);
+export const commandLine = (step) => [step.cmd, ...step.args].map(quote).join(" ");
+
+function main() {
+  const { values } = parseArgs({
+    args: process.argv.slice(2),
+    options: { base: { type: "string" }, "dry-run": { type: "boolean", default: false } },
+  });
+  const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+  const refExists = (ref) =>
+    spawnSync("git", ["rev-parse", "--verify", "-q", `${ref}^{commit}`], { cwd: root }).status ===
+    0;
+  const has = (tool) => spawnSync(tool, ["--version"], { stdio: "ignore" }).status === 0;
+
+  const out = (line = "") => process.stdout.write(`${line}\n`);
+  const baseRef = defaultBase(values.base, refExists);
+  const local = localRepo(root);
+  let files;
+  try {
+    files = local.changedFiles(local.mergeBase(baseRef));
+  } catch {
+    files = undefined; // scope says why, and runs everything
+  }
+  if (files?.length === 0) {
+    out(`check:changed: nothing changed since the merge base with ${baseRef}; nothing to check.`);
+    return;
+  }
+
+  const s = scope({ base: baseRef }, local);
+  const { run, skipped } = plan(s, { has });
+
+  out(`check:changed: ${s.mode}${s.base ? ` (base ${s.base.slice(0, 12)})` : ""}`);
+  for (const r of s.reasons) out(`  - ${r}`);
+  if (s.mode === "full")
+    out("  This is everything: the same as pnpm lint && pnpm typecheck && pnpm test.");
+  out();
+  for (const k of skipped) out(`skip  ${k.name}: ${k.why}`);
+  for (const step of run) out(`run   ${step.name}: ${commandLine(step)}`);
+  if (values["dry-run"] || run.length === 0) return;
+
+  const results = [];
+  for (const step of run) {
+    out(`\n── ${step.name} ──`);
+    const r = spawnSync(step.cmd, step.args, { cwd: root, stdio: "inherit" });
+    results.push({ step, ok: r.status === 0 });
+  }
+  out("\ncheck:changed results:");
+  for (const { step, ok } of results) out(`${ok ? "ok    " : "FAILED"} ${step.name}`);
+  for (const k of skipped) out(`skip   ${k.name}`);
+  process.exitCode = results.every((r) => r.ok) ? 0 : 1;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
