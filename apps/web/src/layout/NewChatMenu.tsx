@@ -37,13 +37,7 @@ export function newChatAgents(
  * "+" in the top bar: a menu of the agents, "New chat with …". Picking one starts a chat with it
  * and opens it as a new tab at the end. Always a menu, on any screen: one control, one behaviour.
  */
-export function NewChatMenu({
-  open,
-  onOpenChange,
-}: {
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-}) {
+export function NewChatMenu() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const create = useCreateThread();
@@ -69,8 +63,6 @@ export function NewChatMenu({
     <Menu
       aria-label="New chat with…"
       placement="bottom-start"
-      {...(open === undefined ? {} : { open })}
-      {...(onOpenChange ? { onOpenChange } : {})}
       trigger={(p) => (
         <IconButton
           {...p}
@@ -78,7 +70,7 @@ export function NewChatMenu({
           className="on-band"
           icon={<Icon icon={PlusIcon} />}
           aria-label="New chat"
-          title="New chat (Alt+N)"
+          title="New chat with…"
           disabled={create.isPending}
         />
       )}

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { seed } from "../src/mock/fixtures";
@@ -323,6 +323,64 @@ describe("the tab strip", () => {
     expect(path(router)).toBe(`/chat/${CHAT.zineGlossary}`);
     await u.keyboard("{Enter}");
     await waitFor(() => expect(path(router)).toBe(`/chat/${CHAT.zineCover}`));
+  });
+});
+
+describe("the keys for the tabs", () => {
+  const alt = (code: string, key: string) =>
+    fireEvent.keyDown(document.body, { key, code, altKey: true });
+
+  it("Alt+. and Alt+, go to the next and previous tab, and wrap", async () => {
+    save([CHAT.zineCover, CHAT.zineQuestions, CHAT.zineGlossary]);
+    const { router } = renderApp(`/chat/${CHAT.zineGlossary}`, polvera);
+    await (await strip()).findByRole("tab", { name: COVER });
+    alt("Period", "≥");
+    await waitFor(() => expect(path(router)).toBe(`/chat/${CHAT.zineCover}`));
+    expect(router.state.historyAction).toBe("PUSH");
+    alt("Comma", "≤");
+    await waitFor(() => expect(path(router)).toBe(`/chat/${CHAT.zineGlossary}`));
+    alt("Comma", "≤");
+    await waitFor(() => expect(path(router)).toBe(`/chat/${CHAT.zineQuestions}`));
+  });
+
+  it("from a screen that is not a chat, Alt+. goes to the chat looked at last", async () => {
+    save([CHAT.zineCover, CHAT.zineGlossary]);
+    const { router } = renderApp(`/chat/${CHAT.zineCover}`, polvera);
+    await (await strip()).findByRole("tab", { name: COVER });
+    await waitFor(() => expect(parseTabs(localStorage.getItem(KEY))[0]!.at).toBeGreaterThan(1));
+    void router.navigate("/review");
+    await screen.findByRole("heading", { level: 1, name: "Review" });
+    alt("Period", ".");
+    await waitFor(() => expect(path(router)).toBe(`/chat/${CHAT.zineCover}`));
+  });
+
+  it("Alt+W closes the selected tab", async () => {
+    save([CHAT.zineCover, CHAT.zineGlossary]);
+    const { router } = renderApp(`/chat/${CHAT.zineCover}`, polvera);
+    await (await strip()).findByRole("tab", { name: GLOSSARY });
+    alt("KeyW", "∑");
+    await waitFor(() => expect(path(router)).toBe(`/chat/${CHAT.zineGlossary}`));
+    expect(saved()).toEqual([CHAT.zineGlossary]);
+  });
+
+  it("does nothing with a sheet or a menu open, or with another modifier", async () => {
+    const u = user();
+    save([CHAT.zineCover, CHAT.zineGlossary]);
+    const { router } = renderApp(`/chat/${CHAT.zineGlossary}`, polvera);
+    await (await strip()).findByRole("tab", { name: COVER });
+    fireEvent.keyDown(document.body, { key: ".", code: "Period", altKey: true, ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: ".", code: "Period", altKey: true, shiftKey: true });
+    fireEvent.keyDown(document.body, { key: "k", code: "KeyK", ctrlKey: true });
+    await screen.findByRole("dialog");
+    alt("Period", ".");
+    alt("KeyW", "w");
+    fireEvent.keyDown(document.body, { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await u.click(within(bar()).getByRole("button", { name: "Open chats" }));
+    await screen.findByRole("menu", { name: "Open chats" });
+    alt("Period", ".");
+    expect(path(router)).toBe(`/chat/${CHAT.zineGlossary}`);
+    expect(saved()).toEqual([CHAT.zineCover, CHAT.zineGlossary]);
   });
 });
 

@@ -42,6 +42,8 @@ export function useTabThreads(ids: readonly string[]): {
 /** One open chat, as its tab and the "Open chats" menu show it. */
 export interface OpenChat {
   id: string;
+  /** When its tab was last on screen (ms); 0 when not known. */
+  at: number;
   thread: Thread | undefined;
   kind: "agent" | "routine" | "deleted" | "loading";
   /** The agent whose chat it is, for an agent's chat. */
@@ -67,10 +69,12 @@ export function describeTab(
   thread: Thread | undefined,
   agent: Agent | undefined,
   paused = false,
+  at = 0,
 ): OpenChat {
   if (!thread) {
     return {
       id,
+      at,
       thread,
       kind: "loading",
       agentId: null,
@@ -91,6 +95,7 @@ export function describeTab(
   const unread = thread.unreadCount;
   return {
     id,
+    at,
     thread,
     kind,
     agentId: kind === "agent" ? thread.agentId : null,
@@ -129,7 +134,8 @@ export function useOpenChats() {
     .map((t) => {
       const thread = threads.get(t.id);
       const agent = agents?.find((a) => a.id === thread?.agentId);
-      return describeTab(t.id, thread, agent, thread?.agentId ? paused.has(thread.agentId) : false);
+      const isPaused = thread?.agentId ? paused.has(thread.agentId) : false;
+      return describeTab(t.id, thread, agent, isPaused, t.at);
     });
   const activeChat = chats.find((c) => c.id === active);
 

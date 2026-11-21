@@ -4,6 +4,7 @@ import { Icon, IconButton } from "@polvo/ui";
 import { NewChatMenu } from "./NewChatMenu";
 import { OpenChatsMenu } from "./OpenChatsMenu";
 import { TabStrip } from "./TabStrip";
+import { useTabKeys } from "./useTabKeys";
 
 import "./topbar.css";
 
@@ -13,6 +14,7 @@ import "./topbar.css";
  * itself). On any other screen the tabs stay, with none selected.
  */
 export function TopBar({ contextRef }: { contextRef?: (el: HTMLElement | null) => void }) {
+  useTabKeys();
   return (
     <header className="shell__bar">
       <TabStrip />
