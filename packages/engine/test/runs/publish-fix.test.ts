@@ -55,7 +55,9 @@ describe("fixRefusal", () => {
   it("refuses agent instructions and settings", () => {
     for (const f of ["AGENTS.md", "pkg/CLAUDE.md", "CLAUDE.local.md", ".mcp.json", "a/.cursorrules", ".claude/settings.json", "web/.cursor/rules/x.mdc"])
       expect(fixRefusal(["src/a.ts", f], [], no)).toEqual({ reason: "agent_config", paths: [f] });
-    expect(fixRefusal(["docs/agents.md", "src/claude.ts"], [], no)).toBeNull();
+    for (const f of ["claude.md", ".Claude/settings.json", "Agents.md", "packages/x/GEMINI.md", ".vscode/tasks.json"])
+      expect(fixRefusal(["src/a.ts", f], [], no)).toEqual({ reason: "agent_config", paths: [f] });
+    expect(fixRefusal(["docs/claude-notes.md", "src/agents.ts", "src/claude.ts"], [], no)).toBeNull();
   });
 
   it("landRefusal: refuses dependency fields, lockfiles and manifests; not other files", () => {
