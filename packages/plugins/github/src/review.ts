@@ -6,7 +6,8 @@
 // A fix commit that landed on the PR's own branch (design §2.2) is polvo's own head, but the
 // autonomous rubric gives it one verifying review, counted against the caps like any other. The
 // autonomous rubric puts each question in a thread of its own (`questions.ts`, design §2.4), and
-// says once when the per-PR review cap stops it.
+// says once when the per-PR review cap stops it, and once when a clean review finds the PR ready
+// to merge (`ready.ts`).
 import {
   findGhRunForHead,
   findGhRunOfNode,
@@ -48,6 +49,7 @@ import { countFindings, parseFindings } from "./findings.js";
 import { buildReview, buildReviewsUsed, diffIndex, POLVO_MARKER_RE, REVIEWS_MARKER_RE } from "./markdown.js";
 import { LEDGER_LINES, reviewPrompt, type LedgerLine } from "./prompt.js";
 import { askQuestions } from "./questions.js";
+import { sayReady } from "./ready.js";
 import { botUserId, emitRun, ownCommit, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
 import { dayOf } from "./store.js";
 
@@ -570,6 +572,9 @@ async function post(
           : o.minor ? `${o.minor} small thing${o.minor === 1 ? "" : "s"}.` : "Looks good. Nothing to add.",
       reviewUrl: posted.html_url,
     });
+    // "Review and fix issues" with nothing left on this head: the one ready comment (design §2.6).
+    if (o.rubric === "autonomous" && !escalated && o.minor + o.major === 0)
+      await sayReady(s, result.row).catch((err: unknown) => s.ctx.log.warn({ err: errorText(err) }, "github: could not say the pull request is ready"));
     await services.maybe(Audit)?.write(s.space, {
       actor: row.automationId ? { kind: "automation", automationId: row.automationId } : { kind: "system" },
       action: "github.review.post",

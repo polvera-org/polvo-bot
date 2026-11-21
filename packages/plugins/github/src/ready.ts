@@ -1,0 +1,93 @@
+// "Ready to merge" (github-autofix design §2.6): the review loop of "Review and fix issues" stops
+// when a review of the PR's head finds nothing, no question is open or waiting for its fix, and the
+// last checks Polvo ran on the PR are green. Then the bot says so once on the PR, and `gh_prs`
+// keeps the head (`ready_sha`), which the Review page reads. A new head leaves it behind, so the
+// entry closes by itself. Polvo never merges.
+import { getGhPr, listGhQuestions, listGhRuns, setGhPrReady, type GhRun } from "@polvo/db/github";
+import { githubFindingsSchema } from "@polvo/shared";
+
+import { buildReady, READY_MARKER_RE } from "./markdown.js";
+import { botUserId, withApi, type Scope } from "./scope.js";
+
+/** One step of `gh_runs.checks`, as far as the Review page and the ready comment read it. */
+export interface StoredCheck {
+  command: string;
+  install: boolean;
+  verdict: string;
+}
+
+/** Verdicts that end green: it passed with the fix (a flaky one on its second run). */
+const GREEN = new Set(["fine", "repaired", "flaky"]);
+
+/** `gh_runs.checks` read back; anything else is no checks. */
+export function storedChecks(value: unknown): StoredCheck[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: StoredCheck[] = [];
+  for (const raw of value as unknown[]) {
+    const r = raw as Partial<StoredCheck> | null;
+    if (r && typeof r.command === "string" && typeof r.verdict === "string")
+      out.push({ command: r.command, install: r.install === true, verdict: r.verdict });
+  }
+  return out.length ? out : null;
+}
+
+export const checkPassed = (c: StoredCheck) => GREEN.has(c.verdict);
+
+/** The checks of the newest fix on the PR that ran them (`runs` newest first), or null. */
+export function lastChecks(runs: GhRun[]): StoredCheck[] | null {
+  for (const r of runs) {
+    if (r.kind !== "fix") continue;
+    const checks = storedChecks(r.checks);
+    if (checks) return checks;
+  }
+  return null;
+}
+
+/** What the PR's delivered fixes acted on: findings, and the decisions among them. */
+export function fixTally(runs: GhRun[]): { fixed: number; decisions: number } {
+  let fixed = 0;
+  let decisions = 0;
+  for (const r of runs) {
+    if (r.kind !== "fix" || r.state !== "fixed") continue;
+    const parsed = githubFindingsSchema.safeParse(r.findings);
+    if (!parsed.success) continue;
+    fixed += parsed.data.findings.length;
+    decisions += parsed.data.findings.filter((f) => "decision" in f && f.decision).length;
+  }
+  return { fixed, decisions };
+}
+
+/**
+ * After a clean review of `review.headSha` under the autonomous rubric: when nothing is open and
+ * the last checks are green, the one ready comment and `ready_sha`. Answers whether the head is
+ * ready. Never twice for one head: `ready_sha` is read first, and a comment of the bot's with the
+ * marker and the head's sha already there is not posted again (a retry after a crash).
+ */
+export async function sayReady(s: Scope, review: GhRun): Promise<boolean> {
+  if (review.fromFork) return false;
+  const { fullName, prNumber, headSha } = review;
+  const { pr, runs, waiting } = await s.deps.store.run(s.space, async (db) => ({
+    pr: await getGhPr(db, fullName, prNumber),
+    runs: await listGhRuns(db, { fullName, prNumber, limit: 100 }),
+    waiting: await listGhQuestions(db, { fullName, prNumber, states: ["asked", "answered"] }),
+  }));
+  if (!pr || pr.closedAt || pr.headSha !== headSha) return false;
+  if (pr.readySha === headSha) return true;
+  if (waiting.length) return false;
+  const checks = lastChecks(runs);
+  if (checks && !checks.every(checkPassed)) return false;
+  const bot = await botUserId(s).catch(() => null);
+  const said = await withApi(s, (api) => api.comments(fullName, prNumber));
+  const sha12 = headSha.slice(0, 12);
+  const already = said.some((k) => k.user?.id === bot && READY_MARKER_RE.test(k.body ?? "") && (k.body ?? "").includes(sha12));
+  if (!already) {
+    const body = buildReady({
+      ...fixTally(runs),
+      checks: checks?.map((c) => ({ command: c.command, install: c.install, passed: checkPassed(c) })) ?? null,
+      headSha,
+      ledgerId: review.id,
+    });
+    await withApi(s, (api) => api.comment(fullName, prNumber, body));
+  }
+  return s.deps.store.run(s.space, (db) => setGhPrReady(db, fullName, prNumber, headSha));
+}
