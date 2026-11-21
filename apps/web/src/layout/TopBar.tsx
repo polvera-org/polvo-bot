@@ -12,7 +12,7 @@ import "./topbar.css";
  * "⌄" right after them, and at the far end the controls of the chat on screen (it puts them there
  * itself). On any other screen the tabs stay, with none selected.
  */
-export function TopBar() {
+export function TopBar({ contextRef }: { contextRef?: (el: HTMLElement | null) => void }) {
   return (
     <header className="shell__bar">
       <TabStrip />
@@ -30,7 +30,7 @@ export function TopBar() {
         />
       </div>
       <div className="shell-bar__gap" />
-      <div className="shell-bar__context" />
+      <div className="shell-bar__context" ref={contextRef} />
     </header>
   );
 }

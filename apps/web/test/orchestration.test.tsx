@@ -133,8 +133,9 @@ describe("a lead's chat and its children", () => {
   it("a child's chat links back to the chat that started it, and a queued one says its place", async () => {
     renderApp(`/chat/${CHILD_CHAT.queued}`, polvera);
     const parent = await screen.findByTestId("parent-link", {}, { timeout: 3000 });
-    expect(parent).toHaveTextContent(/Started by .*Chapter 4 sprint/);
-    expect(within(parent).getByRole("link")).toHaveAttribute("href", `/chat/${CHAT.leadSprint}`);
+    // In the top bar, named after the lead's chat (child-chat-header.test.tsx clicks it).
+    expect(parent).toHaveTextContent("Chapter 4 sprint");
+    expect(parent).toHaveAccessibleName(/^Back to .*Chapter 4 sprint/);
     expect((await screen.findAllByText(/Queued, 2 ahead/)).length).toBeGreaterThan(0);
     // A child's chat has no children strip of its own.
     expect(screen.queryByTestId("children-strip")).toBeNull();

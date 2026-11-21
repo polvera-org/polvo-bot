@@ -1,6 +1,15 @@
 import { ListBulletsIcon } from "@phosphor-icons/react/dist/csr/ListBullets";
+import { TabsIcon } from "@phosphor-icons/react/dist/csr/Tabs";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
-import { Icon, Menu, MenuItem, MenuSeparator, type PopoverTriggerProps } from "@polvo/ui";
+import {
+  Button,
+  Icon,
+  IconButton,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  type PopoverTriggerProps,
+} from "@polvo/ui";
 import type { ReactElement } from "react";
 import { useNavigate } from "react-router";
 
@@ -61,5 +70,34 @@ export function OpenChatsMenu({
         </>
       ) : null}
     </Menu>
+  );
+}
+
+/**
+ * The phone's way to the open chats, in a chat's header: a tabs icon, with how many are open
+ * beside it when there are two or more. It opens the same menu as the top bar's "⌄".
+ */
+export function OpenChatsButton() {
+  const { chats } = useOpenChats();
+  const count = chats.length;
+  return (
+    <OpenChatsMenu
+      trigger={(p) =>
+        count >= 2 ? (
+          <Button
+            {...p}
+            variant="ghost"
+            className="open-chats"
+            leadingIcon={<Icon icon={TabsIcon} />}
+            aria-label={`Open chats, ${count}`}
+            title="Open chats"
+          >
+            {count}
+          </Button>
+        ) : (
+          <IconButton {...p} icon={<Icon icon={TabsIcon} />} aria-label="Open chats" />
+        )
+      }
+    />
   );
 }

@@ -222,15 +222,3 @@
   display: flex;
   justify-content: center;
 }
-
-/* a child's chat says whose it is, under the name */
-.thread-sub__parent {
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  border-radius: var(--polvo-radius-sm);
-}
-.thread-sub__parent:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
-  outline-offset: 2px;
-}

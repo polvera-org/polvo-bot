@@ -354,3 +354,43 @@ describe("the sidebar row on an agent's other chat", () => {
     ).toHaveAttribute("aria-selected", "true");
   });
 });
+
+describe("on a phone", () => {
+  const phone = { ...polvera, viewport: "phone" as const };
+  const header = () =>
+    within(screen.getByRole("main").querySelector<HTMLElement>(".polvo-screen__bar")!);
+
+  it("has no strip; the chat's header lists the open chats, and picking one replaces the entry", async () => {
+    const u = user();
+    save([CHAT.zineCover, CHAT.zineGlossary]);
+    const { router } = renderApp(`/chat/${CHAT.zineGlossary}`, phone);
+    await screen.findByTestId("thread-face", {}, { timeout: 3000 });
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(document.querySelector(".shell__bar")).toBeNull();
+    await u.click(await header().findByRole("button", { name: "Open chats, 2" }));
+    await u.click(
+      await screen.findByRole("menuitem", { name: "Zine Editor · Cover ideas for issue 3" }),
+    );
+    await waitFor(() => expect(path(router)).toBe(`/chat/${CHAT.zineCover}`));
+    expect(router.state.historyAction).toBe("REPLACE");
+  });
+
+  it("the header is one row: the agent's name, the chat's title and the status, never the description", async () => {
+    renderApp(`/chat/${CHAT.zineGlossary}`, phone);
+    await screen.findByTestId("thread-face", {}, { timeout: 3000 });
+    expect(header().getByRole("heading", { level: 1, name: "Zine Editor" })).toBeInTheDocument();
+    const sub = () => screen.getByRole("main").querySelector(".polvo-screen__subtitle");
+    expect(sub()).toHaveTextContent(/^Glossary for the zine$/);
+    // One open chat: the button has no count.
+    expect(header().getByRole("button", { name: "Open chats" })).toBeInTheDocument();
+    expect(header().queryByRole("button", { name: /^New chat/ })).toBeNull();
+  });
+
+  it("the main chat's sub-line is its status alone, and nothing while idle", async () => {
+    renderApp(`/chat/${threadOf(AGENT.polLesson)}`, { ...phone, resume: false });
+    await screen.findByTestId("thread-face", {}, { timeout: 3000 });
+    expect(header().getByRole("heading", { level: 1, name: "Lesson Writer" })).toBeInTheDocument();
+    const sub = () => screen.getByRole("main").querySelector(".polvo-screen__subtitle");
+    await waitFor(() => expect(sub()).toHaveTextContent(/^Needs your OK$/));
+  });
+});

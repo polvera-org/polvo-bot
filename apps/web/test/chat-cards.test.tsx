@@ -8,8 +8,8 @@ import { T } from "../src/mock/types";
 import { box, composer, idle, lastTurn, say, sendButton, user } from "./chat-helpers";
 import { renderApp } from "./helpers";
 
-const main = () => screen.getByRole("main");
-const bar = () => within(main().querySelector<HTMLElement>(".polvo-screen__bar")!);
+/** The chat's own controls: at the end of the shell's top bar on a wide screen. */
+const bar = () => within(document.querySelector<HTMLElement>(".shell-bar__context")!);
 
 /** The page a page card is about: its thumbnail links to the page's own screen. */
 const pageName = (card: HTMLElement) =>
@@ -196,7 +196,9 @@ describe("cards in the conversation", () => {
     await say(u, "Install the dependencies");
     const card = await screen.findByTestId("approval-card");
     const summary = card.querySelector(".chat-card__literal")!;
-    expect(summary.textContent).toBe(`${name} wants to run a command that reaches outside its folder.`);
+    expect(summary.textContent).toBe(
+      `${name} wants to run a command that reaches outside its folder.`,
+    );
     expect(summary.querySelector("strong, a")).toBeNull();
     expect(within(card).queryByRole("link")).toBeNull();
   });
@@ -514,8 +516,6 @@ describe("cards in the conversation", () => {
     await idle();
     const line = within(lastTurn()).getByRole("button", { name: "Conversation compacted here" });
     await u.click(line);
-    expect(
-      within(lastTurn()).getByText(/carries on from that summary/),
-    ).toBeInTheDocument();
+    expect(within(lastTurn()).getByText(/carries on from that summary/)).toBeInTheDocument();
   });
 });

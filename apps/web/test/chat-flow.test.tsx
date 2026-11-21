@@ -10,8 +10,10 @@ const caci = { spaceId: SPACE.caci };
 /** A short thread (one earlier exchange, no folder): quick to draw, so quick to test. */
 const copywriter = `/chat/${threadOf(AGENT.caciCopy)}`;
 const main = () => screen.getByRole("main");
-/** The thread's own bar: back, the agent, the "…" menu. */
-const bar = () => within(main().querySelector<HTMLElement>(".polvo-screen__bar")!);
+/** The chat's own controls (its status, folder, "…" menu): at the end of the shell's top bar. */
+const bar = () => within(document.querySelector<HTMLElement>(".shell-bar__context")!);
+/** The bar of a screen that is not a chat: back, the title, its actions. */
+const screenBar = () => within(main().querySelector<HTMLElement>(".polvo-screen__bar")!);
 
 /**
  * A thread end to end on the mock: open it from the chat list, send, watch the reply arrive with
@@ -71,12 +73,16 @@ describe("a thread on the mock", () => {
     expect(within(again).getByText("Tool")).toBeInTheDocument();
   });
 
-  it("the header says what the agent is doing and where; dividers explain themselves", async () => {
+  it("the top bar says what the agent is doing and where; dividers explain themselves", async () => {
     const u = user();
     renderApp(`/chat/${threadOf(AGENT.polLesson)}`, { ...polvera, resume: false });
     await screen.findByRole("heading", { level: 1, name: "Lesson Writer" });
-    const sub = main().querySelector(".polvo-screen__subtitle")!;
-    await waitFor(() => expect(sub).toHaveTextContent("Needs your OK · in book"));
+    // No header of its own on a wide screen: the status and the folder are in the top bar.
+    expect(main().querySelector(".polvo-screen__bar")).toBeNull();
+    await waitFor(() =>
+      expect(bar().getByTestId("thread-status")).toHaveTextContent("Needs your OK"),
+    );
+    expect(bar().getByRole("button", { name: "Works in book" })).toBeInTheDocument();
     expect(await screen.findByTestId("approval-card")).toHaveTextContent(/Needs your OK:/);
 
     // Two conversations in one scroll, with a quiet line between them that explains itself.
@@ -113,8 +119,9 @@ describe("a thread on the mock", () => {
     expect(names).not.toContain("/new");
     await u.clear(input);
 
-    // New chat makes another chat with the same agent; the main chat stays as it was.
-    await u.click(bar().getByRole("button", { name: "New chat with Copywriter" }));
+    // New chat (in the chat's "…") makes another chat with the same agent; the main chat stays.
+    await u.click(bar().getByRole("button", { name: "Chat options" }));
+    await u.click(await screen.findByRole("menuitem", { name: "New chat" }));
     await waitFor(() => expect(router.state.location.pathname).not.toBe(copywriter));
     expect(router.state.location.pathname).toMatch(/^\/chat\//);
     expect(await screen.findByText("Say hello to Copywriter")).toBeInTheDocument();
@@ -226,7 +233,9 @@ describe("a thread on the mock", () => {
     const { router } = renderApp(`/chat/${routineThread(AUTOMATION.digest)}`, polvera);
     const runs = await screen.findAllByTestId("routine-run");
     expect(runs).toHaveLength(4);
-    expect(bar().getByRole("heading", { level: 1 })).toHaveTextContent("Morning research digest");
+    expect(within(main()).getByRole("heading", { level: 1 })).toHaveTextContent(
+      "Morning research digest",
+    );
     expect(screen.queryByTestId("composer")).toBeNull();
     // Each card: how it went, what came of it, how long it took, and the way in.
     expect(runs.some((r) => /Couldn't finish/.test(r.textContent))).toBe(true);
@@ -253,7 +262,7 @@ describe("a thread on the mock", () => {
     await u.click(link);
     expect(router.state.location.pathname).toMatch(/\/work\//);
     await waitFor(() => expect(screen.getAllByTestId("turn").length).toBeGreaterThan(0));
-    expect(bar().getByRole("heading", { level: 1 })).toHaveTextContent("Researcher");
+    expect(screenBar().getByRole("heading", { level: 1 })).toHaveTextContent("Researcher");
     expect(screen.queryByTestId("composer")).toBeNull();
     // The task is shown as coming from the agent that asked; nothing here can be answered.
     expect(screen.getAllByTestId("message")[0]).toHaveTextContent("Lesson Writer asked");

@@ -7,6 +7,7 @@ import { Outlet, useLocation, useMatches, useNavigate } from "react-router";
 import { useKeepThreadsFresh, usePushPresence } from "../api";
 import { useNotificationClicks } from "../lib/push";
 import { useIsPhone } from "../lib/viewport";
+import { BarSlot } from "./barSlot";
 import { JumpSheet } from "./JumpSheet";
 import { MainDock, PlaceStrip } from "./MainDock";
 import { isRoot } from "./places";
@@ -44,6 +45,8 @@ export function Shell() {
   // The jump sheet is open "at" a path: arriving anywhere else closes it without an effect.
   const [jumpAt, setJumpAt] = useState<string | null>(null);
   const jumping = jumpAt === pathname;
+  // The end of the top bar, where the screen on stage portals its controls.
+  const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   useKeepThreadsFresh();
   usePushPresence();
   useNotificationClicks();
@@ -101,9 +104,11 @@ export function Shell() {
         ) : null}
       </aside>
       {phone ? <MainDock className="shell__dock" /> : <PlaceStrip className="shell__strip" />}
-      {phone ? null : <TopBar />}
+      {phone ? null : <TopBar contextRef={setBarSlot} />}
       <main className="shell__stage" id="shell-stage">
-        <Outlet />
+        <BarSlot.Provider value={phone ? null : barSlot}>
+          <Outlet />
+        </BarSlot.Provider>
       </main>
       <JumpSheet open={jumping} onClose={() => setJumpAt(null)} />
     </div>
