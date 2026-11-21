@@ -59,7 +59,8 @@ describe("one agent's chats", () => {
     await waitFor(() => expect(screen.getAllByTestId("agent-chat")).toHaveLength(1));
     expect(screen.getByTestId("agent-chat")).toHaveTextContent("Old tagline brainstorm");
 
-    await u.click(screen.getByRole("button", { name: "New chat" }));
+    // The page's own button (the top bar's "+" has the same name and opens a menu).
+    await u.click(within(screen.getByRole("main")).getByRole("button", { name: "New chat" }));
     await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/chat\//));
     expect(await screen.findByText("Say hello to Zine Editor")).toBeInTheDocument();
   });
@@ -71,7 +72,9 @@ describe("one agent's chats", () => {
       body: JSON.stringify({ archived: true }),
     });
     expect(res.status).toBe(409);
-    expect(((await res.json()) as { error: { details?: { reason?: string } } }).error.details?.reason).toBe("default_chat");
+    expect(
+      ((await res.json()) as { error: { details?: { reason?: string } } }).error.details?.reason,
+    ).toBe("default_chat");
   });
 });
 
@@ -121,15 +124,18 @@ describe("a lead's chat and its children", () => {
 
   it("prints the lead's news about its children in the conversation", async () => {
     renderApp(`/chat/${CHAT.leadSprint}`, polvera);
-    expect((await screen.findAllByTestId("child-note", {}, { timeout: 3000 })).length).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByTestId("child-note", {}, { timeout: 3000 })).length,
+    ).toBeGreaterThan(0);
     expect(screen.getAllByTestId("child-started-card").length).toBeGreaterThan(0);
   });
 
   it("a child's chat links back to the chat that started it, and a queued one says its place", async () => {
     renderApp(`/chat/${CHILD_CHAT.queued}`, polvera);
     const parent = await screen.findByTestId("parent-link", {}, { timeout: 3000 });
-    expect(parent).toHaveTextContent(/Started by .*Chapter 4 sprint/);
-    expect(within(parent).getByRole("link")).toHaveAttribute("href", `/chat/${CHAT.leadSprint}`);
+    // In the top bar, named after the lead's chat (child-chat-header.test.tsx clicks it).
+    expect(parent).toHaveTextContent("Chapter 4 sprint");
+    expect(parent).toHaveAccessibleName(/^Back to .*Chapter 4 sprint/);
     expect((await screen.findAllByText(/Queued, 2 ahead/)).length).toBeGreaterThan(0);
     // A child's chat has no children strip of its own.
     expect(screen.queryByTestId("children-strip")).toBeNull();
@@ -139,7 +145,9 @@ describe("a lead's chat and its children", () => {
     const { server } = renderApp("/", polvera);
     const res = await api(server, `/children/${CHILD.running}/merge`, { method: "POST" });
     expect(res.status).toBe(409);
-    expect(((await res.json()) as { error: { details?: { reason?: string } } }).error.details?.reason).toBe("child_busy");
+    expect(
+      ((await res.json()) as { error: { details?: { reason?: string } } }).error.details?.reason,
+    ).toBe("child_busy");
   });
 });
 
@@ -293,7 +301,9 @@ describe("settings for leads", () => {
     renderApp("/settings/leads", polvera);
     const helpers = await screen.findByLabelText("Helpers per lead chat");
     expect(helpers).toHaveValue("5");
-    expect(screen.getByLabelText("Most changed lines a lead merges on its own")).toHaveValue("1000");
+    expect(screen.getByLabelText("Most changed lines a lead merges on its own")).toHaveValue(
+      "1000",
+    );
     expect(screen.getByLabelText("Most changed files a lead merges on its own")).toHaveValue("25");
     expect(screen.getByLabelText("Most conflicted files a lead fixes itself")).toHaveValue("5");
     await u.clear(helpers);
@@ -309,9 +319,9 @@ describe("settings for leads", () => {
     const u = user();
     renderApp("/settings/workspaces", polvera);
     const lines = await screen.findAllByTestId("check-command");
-    expect(lines.some((l) => l.textContent === "Checks before merging: pnpm turbo run typecheck test")).toBe(
-      true,
-    );
+    expect(
+      lines.some((l) => l.textContent === "Checks before merging: pnpm turbo run typecheck test"),
+    ).toBe(true);
     await u.click(screen.getByRole("button", { name: "More for book" }));
     await u.click(await screen.findByRole("menuitem", { name: "Check command…" }));
     const dialog = await screen.findByRole("dialog", { name: "Checks for book" });
@@ -321,7 +331,9 @@ describe("settings for leads", () => {
     await u.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(
-        screen.getAllByTestId("check-command").filter((l) => l.textContent === "No checks before merging"),
+        screen
+          .getAllByTestId("check-command")
+          .filter((l) => l.textContent === "No checks before merging"),
       ).toHaveLength(screen.getAllByTestId("check-command").length),
     );
   });

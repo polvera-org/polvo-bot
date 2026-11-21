@@ -43,7 +43,22 @@
   z-index: 5;
 }
 
-/* the line under the name: what the agent is doing, in the colour that has that job */
+/* The chat's controls at the end of the shell's top bar (wide screens). The status pill and the
+   folder need room: under 1100px the tab's mark and the turn's live line say the same. */
+.thread-parent .thread-parent__name {
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 1099px) {
+  .thread-status,
+  .thread-folder {
+    display: none;
+  }
+}
+
+/* the phone's line under the name: the chat's title, then what the agent is doing, in the
+   colour that has that job */
 .thread-sub {
   display: flex;
   align-items: center;
@@ -53,9 +68,7 @@
   margin-right: var(--polvo-space-2);
 }
 .thread-sub__status {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: none;
   white-space: nowrap;
 }
 .thread-sub--working {
@@ -70,12 +83,21 @@
   color: var(--polvo-danger);
   font-weight: var(--polvo-weight-semibold);
 }
-/* where it works never gets cut: the status gives way first */
+/* the chat's title gives way first; the status is never cut */
 .thread-sub__where {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: var(--polvo-weight-regular);
   color: var(--polvo-text-muted);
-  white-space: pre;
+}
+.thread-sub__dot {
+  flex: none;
+  padding: 0 0.35em;
+  font-weight: var(--polvo-weight-regular);
+  color: var(--polvo-text-muted);
 }
 
 /* the agent is paused: printed once, right above the box, with the way to undo it */

@@ -22,13 +22,12 @@ import {
   MenuSeparator,
   SkeletonList,
   SuggestionChip,
-  TypingDots,
   useToast,
   type AgentAvatarState,
 } from "@polvo/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 
 import {
   COMMIT_MUTATION_KEY,
@@ -54,19 +53,20 @@ import {
   useSendThreadMessage,
   useSkills,
   useThread,
-  type Agent,
   type Approval,
   type Thread,
   type UnsavedWorkDetails,
 } from "../../api";
 import { isPausedRefusal, useAgentStatus, usePauseAgent } from "../../api/agentProfile";
 import { PageScaffold } from "../../components/PageScaffold";
+import { BarContext } from "../../layout/barSlot";
+import { OpenChatsButton } from "../../layout/OpenChatsMenu";
 import { RoutineMark } from "../../components/RoutineMark";
 import { lookOf, UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
 import { skillTitle } from "../../lib/skills";
+import { useIsPhone } from "../../lib/viewport";
 import { usePageVisible } from "../../lib/visible";
 import { ApprovalCard, DiscardChanges } from "./cards";
-import { ChatTabs } from "./ChatTabs";
 import { ChildrenStrip } from "./ChildrenStrip";
 import { ProposalStack } from "./ProposalStack";
 import { RenameChat } from "./RenameChat";
@@ -86,7 +86,7 @@ import {
   type ResetMode,
 } from "./sheets";
 import { startersFor } from "./starters";
-import { forgetTab } from "./tabs";
+import { barStatus, FolderButton, ParentLink, PhoneSubLine, ThreadStatus } from "./ThreadBar";
 import { useLiveRun } from "./useLiveRun";
 import { useThreadHistory } from "./useThreadHistory";
 import { useThreadScroll } from "./useThreadScroll";
@@ -95,26 +95,10 @@ import { thinksWith } from "./words";
 
 import "./chat.css";
 
-/** The line under the name in the header: what the other side is doing, else what it is for. */
-export function statusLine(thread: Thread, agent: Agent | undefined): string {
-  switch (thread.state) {
-    case "working":
-      return "Working…";
-    case "compacting":
-      return "Compacting the conversation…";
-    case "waiting_approval":
-      return "Needs your OK";
-    case "error":
-      return "Couldn't finish the last task";
-    case "idle":
-      return thread.kind === "routine" ? "Routine" : agent?.job || "Ready";
-  }
-}
-
 /** How the status line under the name reads: sky while it works, lime when it is your turn. */
 export type StatusTone = "plain" | "working" | "needs" | "failed";
 
-/** The colour of the header's status line, from the run being watched, else the thread. */
+/** The colour of the chat's status, from the run being watched, else the thread. */
 export function statusTone(a: {
   thread: Thread["state"];
   live: RunView | null;
@@ -230,6 +214,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const runNow = useRunAutomation();
   const { mutate: markRead, isPending: marking } = useMarkThreadRead();
   const navigate = useNavigate();
+  const phone = useIsPhone();
   const { toast } = useToast();
   const { live, running, lost, reconnecting, follow } = useLiveRun(tail.data?.activeRun, refresh);
 
@@ -274,6 +259,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const scroll = useThreadScroll({
     ids,
     revision: rows,
+    memoryKey: threadId,
     onNearTop: hasOlder && !loadingOlder && !olderFailed ? loadOlder : null,
   });
 
@@ -431,14 +417,14 @@ function ThreadFrame({ threadId }: { threadId: string }) {
 
   if (tail.isPending) {
     return (
-      <PageScaffold title="Chat" back="/" backOn="phone">
+      <PageScaffold title="Chat" back="/" backOn="phone" bar={phone}>
         <SkeletonList label="Loading chat" />
       </PageScaffold>
     );
   }
   if (tail.isError || !thread || !data || !history) {
     return (
-      <PageScaffold title="Chat" back="/" backOn="phone">
+      <PageScaffold title="Chat" back="/" backOn="phone" bar={phone}>
         <Banner
           tone="danger"
           title="Couldn't open this chat."
@@ -510,13 +496,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     if (mode !== "clear") return;
     setResetBusy(answer);
     try {
-      await resetThread(
-        threadId,
-        mode,
-        answer === "plain"
-          ? undefined
-          : { decision: answer },
-      );
+      await resetThread(threadId, mode, answer === "plain" ? undefined : { decision: answer });
       await refresh().catch(() => undefined);
       scroll.stick();
       setResetMode(null);
@@ -611,8 +591,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       { id: threadId, archived: on },
       {
         onSuccess: () => {
-          // An archived chat's tab closes, which frees its slot.
-          if (on && thread.agentId) forgetTab(thread.agentId, threadId);
+          // Its tab stays while it is on screen and closes once you leave it (layout/tabs.ts).
           toast({ title: on ? "Chat archived" : "Chat back in your list", variant: "success" });
           void refresh().catch(() => undefined);
         },
@@ -624,20 +603,21 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     ? `/automations/${thread.automationId ?? ""}`
     : `/agents/${thread.agentId ?? ""}`;
   const doing = live ? activityOf(live, (id) => agentLook(id).name) : null;
-  // The expression and the words under the name say the same thing, always.
+  // The expression and the words beside it say the same thing, always.
   const face: AgentAvatarState = gone
     ? "idle"
     : faceOf({ thread: thread.state, live, cheering, paused: pausedNow });
-  const status = gone
-    ? "Deleted"
-    : reconnecting
-      ? "Reconnecting…"
-      : (doing?.label ??
-        (face === "sleeping" ? "Paused" : face === "done" ? "Done" : statusLine(thread, agent)));
   const tone = statusTone({
     thread: thread.state,
     live,
     quiet: gone || reconnecting || (doing === null && face === "sleeping"),
+  });
+  const status = barStatus({
+    tone,
+    gone,
+    reconnecting,
+    paused: face === "sleeping",
+    compacting: compactingNow,
   });
   const starters =
     !routine && !gone && agent
@@ -652,52 +632,122 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         })
       : [];
   const waiting = data.approvals.filter((a) => a.runId === null);
+  // Who it is (the tab's label) and which of its chats (the tab's detail).
+  const name = routine ? thread.title : look.name;
+  const chatTitle = !isMain && !routine && !gone ? thread.title : null;
+  const toParent = () => void navigate(`/chat/${thread.parentThreadId ?? ""}`);
+
+  // The "…" menu, built once: in the top bar on wide screens, in the header on a phone.
+  const moreMenu =
+    routine || gone ? null : (
+      <Menu
+        aria-label="Chat options"
+        placement="bottom-end"
+        trigger={(p) => (
+          <IconButton
+            {...p}
+            className="on-band"
+            icon={<Icon icon={DotsThreeIcon} />}
+            aria-label="Chat options"
+          />
+        )}
+      >
+        <MenuItem icon={<Icon icon={NotePencilIcon} />} onSelect={newChat}>
+          New chat
+        </MenuItem>
+        <MenuItem
+          icon={<Icon icon={ListBulletsIcon} />}
+          onSelect={() => void navigate(`/chats/${thread.agentId ?? ""}`)}
+        >
+          All chats with {look.name}
+        </MenuItem>
+        {/* The server refuses a default chat (`default_chat`) and an archived one (`archived`). */}
+        {isMain || archived ? null : (
+          <MenuItem icon={<Icon icon={PencilSimpleIcon} />} onSelect={() => setRenaming(true)}>
+            Rename this chat…
+          </MenuItem>
+        )}
+        {isMain || isChild ? null : (
+          <MenuItem
+            icon={<Icon icon={ArchiveIcon} />}
+            onSelect={() =>
+              archived
+                ? setArchived(false)
+                : running
+                  ? toast({
+                      title: "Wait until the agent is done, or stop it first.",
+                      variant: "info",
+                    })
+                  : setArchived(true)
+            }
+          >
+            {archived ? "Bring back from the archive" : "Archive this chat"}
+          </MenuItem>
+        )}
+        <MenuSeparator />
+        {/* An archived chat is read-only on the server (409 `archived`): nothing to change. */}
+        {archived ? null : (
+          <MenuItem
+            icon={<Icon icon={EraserIcon} />}
+            onSelect={() =>
+              fromMenu("clear", blocked ?? (empty ? "Nothing to clear yet." : undefined))
+            }
+          >
+            Clear this chat…
+          </MenuItem>
+        )}
+        {archived ? null : (
+          <MenuItem
+            icon={<Icon icon={ArrowsInIcon} />}
+            onSelect={() =>
+              fromMenu(
+                "compact",
+                blocked ?? (commands.hasConversation ? undefined : "Nothing to compact yet."),
+              )
+            }
+          >
+            Compact the conversation
+          </MenuItem>
+        )}
+        {archived ? null : <MenuSeparator />}
+        {archived ? null : (
+          <MenuItem icon={<Icon icon={BrainIcon} />} onSelect={() => setModelOpen(true)}>
+            Thinks with…
+          </MenuItem>
+        )}
+        {archived ? null : (
+          <MenuItem icon={<Icon icon={FolderIcon} />} onSelect={() => setWorkspaceOpen(true)}>
+            Works in…
+          </MenuItem>
+        )}
+        {archived ? null : <MenuSeparator />}
+        <MenuItem icon={<Icon icon={UserIcon} />} onSelect={() => void navigate(profile)}>
+          View profile
+        </MenuItem>
+        <MenuItem
+          icon={<Icon icon={PencilSimpleIcon} />}
+          onSelect={() => void navigate(`${profile}/edit`)}
+        >
+          Edit {look.name}
+        </MenuItem>
+      </Menu>
+    );
 
   return (
     <PageScaffold
       className="thread-screen"
-      title={thread.title}
-      subtitle={
-        <span className={`thread-sub thread-sub--${tone}`} data-tone={tone}>
-          {isChild && parent ? (
-            <span className="thread-sub__where" data-testid="parent-link">
-              <Link className="thread-sub__parent" to={`/chat/${parent.id}`}>
-                Started by {parent.isDefault === false ? `${asker?.name ?? "the lead"} in ${parent.title}` : parent.title}
-              </Link>
-              {" · "}
-            </span>
-          ) : !isMain && !routine ? (
-            <span className="thread-sub__where">{look.name} · </span>
-          ) : null}
-          {tone === "working" ? <TypingDots label="" /> : null}
-          <span className="thread-sub__status">{status}</span>
-          {!routine && workspaceName ? (
-            <span
-              className="thread-sub__where"
-              title={
-                extraFolders.length > 0
-                  ? `Starts in ${workspaceName}. Can also use ${extraFolders.map((f) => f.name).join(", ")}.`
-                  : undefined
-              }
-            >
-              {" "}
-              · in {workspaceName}
-              {extraFolders.length > 0
-                ? ` +${extraFolders.length} ${extraFolders.length === 1 ? "folder" : "folders"}`
-                : ""}
-            </span>
-          ) : null}
-        </span>
-      }
+      // Wide screens: no header of its own. The tab says who it is; the h1 stays for screen
+      // readers, and the controls go to the end of the top bar (`BarContext`, below).
+      bar={phone}
+      title={phone ? name : chatTitle ? `${name} · ${chatTitle}` : name}
+      documentTitle={thread.title}
+      subtitle={<PhoneSubLine title={chatTitle} status={status} tone={tone} />}
       // A child's chat has one way back: its chevron to the lead's chat. The phone's arrow to the
       // chat list would be a second one, so it is left out there.
       {...(isChild && thread.parentThreadId ? {} : { back: "/", backOn: "phone" as const })}
       leading={
         isChild && thread.parentThreadId ? (
-          <ParentBack
-            name={parentName(parent, asker?.name)}
-            onClick={() => void navigate(`/chat/${thread.parentThreadId ?? ""}`)}
-          />
+          <ParentBack name={parentName(parent, asker?.name)} onClick={toParent} />
         ) : null
       }
       media={
@@ -715,105 +765,14 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         )
       }
       titleAction={{
-        label: routine ? `${thread.title}: open the automation` : `${thread.title}: open profile`,
+        label: routine ? `${thread.title}: open the automation` : `${name}: open profile`,
         onClick: () => void navigate(profile),
       }}
       actions={
-        routine || gone ? null : (
-          <>
-          <IconButton
-            icon={<Icon icon={NotePencilIcon} />}
-            aria-label={`New chat with ${look.name}`}
-            title="New chat"
-            disabled={createChat.isPending}
-            onClick={newChat}
-          />
-          <Menu
-            aria-label="Chat options"
-            placement="bottom-end"
-            trigger={(p) => (
-              <IconButton {...p} icon={<Icon icon={DotsThreeIcon} />} aria-label="Chat options" />
-            )}
-          >
-            <MenuItem icon={<Icon icon={NotePencilIcon} />} onSelect={newChat}>
-              New chat
-            </MenuItem>
-            <MenuItem
-              icon={<Icon icon={ListBulletsIcon} />}
-              onSelect={() => void navigate(`/chats/${thread.agentId ?? ""}`)}
-            >
-              All chats with {look.name}
-            </MenuItem>
-            {/* The server refuses a default chat (`default_chat`) and an archived one (`archived`). */}
-            {isMain || archived ? null : (
-              <MenuItem icon={<Icon icon={PencilSimpleIcon} />} onSelect={() => setRenaming(true)}>
-                Rename this chat…
-              </MenuItem>
-            )}
-            {isMain || isChild ? null : (
-              <MenuItem
-                icon={<Icon icon={ArchiveIcon} />}
-                onSelect={() =>
-                  archived
-                    ? setArchived(false)
-                    : running
-                      ? toast({ title: "Wait until the agent is done, or stop it first.", variant: "info" })
-                      : setArchived(true)
-                }
-              >
-                {archived ? "Bring back from the archive" : "Archive this chat"}
-              </MenuItem>
-            )}
-            <MenuSeparator />
-            {/* An archived chat is read-only on the server (409 `archived`): nothing to change. */}
-            {archived ? null : (
-              <MenuItem
-                icon={<Icon icon={EraserIcon} />}
-                onSelect={() =>
-                  fromMenu("clear", blocked ?? (empty ? "Nothing to clear yet." : undefined))
-                }
-              >
-                Clear this chat…
-              </MenuItem>
-            )}
-            {archived ? null : (
-              <MenuItem
-                icon={<Icon icon={ArrowsInIcon} />}
-                onSelect={() =>
-                  fromMenu(
-                    "compact",
-                    blocked ??
-                      (commands.hasConversation ? undefined : "Nothing to compact yet."),
-                  )
-                }
-              >
-                Compact the conversation
-              </MenuItem>
-            )}
-            {archived ? null : <MenuSeparator />}
-            {archived ? null : (
-              <MenuItem icon={<Icon icon={BrainIcon} />} onSelect={() => setModelOpen(true)}>
-                Thinks with…
-              </MenuItem>
-            )}
-            {archived ? null : (
-              <MenuItem icon={<Icon icon={FolderIcon} />} onSelect={() => setWorkspaceOpen(true)}>
-                Works in…
-              </MenuItem>
-            )}
-            {archived ? null : <MenuSeparator />}
-            <MenuItem icon={<Icon icon={UserIcon} />} onSelect={() => void navigate(profile)}>
-              View profile
-            </MenuItem>
-            <MenuItem
-              icon={<Icon icon={PencilSimpleIcon} />}
-              onSelect={() => void navigate(`${profile}/edit`)}
-            >
-              Edit {look.name}
-            </MenuItem>
-          </Menu>
-          </>
-        )
+        <>
+          <OpenChatsButton />
+          {moreMenu}
+        </>
       }
       padded={false}
       bodyRef={scroll.ref}
@@ -882,18 +841,15 @@ function ThreadFrame({ threadId }: { threadId: string }) {
                 // Printed above the box, not boxed: who is paused, what that means, the way back.
                 <div className="thread-paused" data-testid="thread-paused" role="status">
                   <p className="thread-paused__text">
-                    <b>{look.name} is paused.</b> It takes no new work until you resume it. What
-                    you wrote is still in the box.
+                    <b>{look.name} is paused.</b> It takes no new work until you resume it. What you
+                    wrote is still in the box.
                   </p>
                   <Button size="sm" variant="sky" loading={pause.isPending} onClick={resume}>
                     Resume
                   </Button>
                 </div>
               ) : null}
-              <FolderSync
-                sessionId={thread.segment.sessionId}
-                busy={running || compactingNow}
-              />
+              <FolderSync sessionId={thread.segment.sessionId} busy={running || compactingNow} />
               {/* A lead's chat (or a chat on its own): its pull request proposals, then its
                   children, one line each above the box. A child's proposals show on its lead. */}
               {isChild ? null : <ProposalStack threadId={threadId} />}
@@ -921,14 +877,21 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         </div>
       }
     >
-      {/* An agent's chats as tabs. Not on automations, children or a deleted agent's chats. */}
-      {routine || gone || isChild || !thread.agentId ? null : (
-        <ChatTabs
-          agentId={thread.agentId}
-          agentName={look.name}
-          seed={look.seed}
-          current={thread}
-        />
+      {routine ? null : (
+        <BarContext>
+          {isChild && thread.parentThreadId ? (
+            <ParentLink name={parentName(parent, asker?.name)} onClick={toParent} />
+          ) : null}
+          <ThreadStatus status={status} />
+          {workspaceName && !archived && !gone ? (
+            <FolderButton
+              name={workspaceName}
+              extra={extraFolders}
+              onClick={() => setWorkspaceOpen(true)}
+            />
+          ) : null}
+          {moreMenu}
+        </BarContext>
       )}
       <ChatEnvContext.Provider value={env}>
         <div className="thread-body">

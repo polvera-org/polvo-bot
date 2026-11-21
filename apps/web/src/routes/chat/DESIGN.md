@@ -23,7 +23,7 @@ The rules are in `packages/ui/DESIGN-A.md`. What they mean here:
   The page card's preview is a band of the card, flush inside it.
 - **Four colours, one job each.** Ink is consent (Approve, Keep, Publish). Sky is conversation and
   work in motion (Send, Run now, Try again, Resume, "Working", links). Lime is your turn (the
-  "Needs your OK" pill, the header line, the live line when it stopped at a question). Flame is
+  "Needs your OK" pill, the top bar's status, the live line when it stopped at a question). Flame is
   "it broke" ("Couldn't finish" in flame words with a cross, Stop). No lime on screen means
   nothing waits on you. Every status is the kit's `StatusPill`, the same in every screen.
 - **Never colour alone.** Every status is words with a small glyph; links are underlined.
@@ -38,14 +38,16 @@ The agent's face is the status, and one mapping feeds every place it shows:
 | working | a run is going | live run, else the thread's state |
 | talking | it is writing its answer to you | the live run's last part is unfinished text |
 | needs-you | it stopped at a question | a pending approval, else `waiting_approval` |
-| done | it just finished while you watched (header), or left something unread (lists) | run ended; `unreadCount` |
+| done | it just finished while you watched (phone header), or left something unread (lists, tabs) | run ended; `unreadCount` |
 | failed | the last task could not finish | the thread's `error` state |
 | sleeping | the owner paused it | agent status |
 | idle | nothing to report | everything else |
 
-- **Header:** the face (`faceOf`), and under the name one line in the matching colour
-  (`statusTone`): sky with moving dots while it works, lime "Needs your OK", flame "Couldn't
-  finish", plain ink otherwise.
+- **The chat's tab and the top bar:** the face (`faceOfThread`) on the tab with its mark, and at
+  the end of the bar the status in words (`statusTone`, the kit's `StatusPill`): sky "Working",
+  lime "Needs your OK", flame "Couldn't finish", plain words for Paused, Reconnecting and Deleted,
+  nothing while idle. On a phone the header keeps the live face (`faceOf`) and says the same in
+  its sub-line.
 - **Beside a turn:** the face at the top of the turn, staying in view through a long answer.
 - **Chat list, Home, jump sheet:** `faceOfThread` in `layout/status.ts`, so they never disagree.
 - **Who needs me:** a lime pill at the top of the chat list names the chat that waits on a yes or
@@ -58,26 +60,43 @@ The agent's face is the status, and one mapping feeds every place it shows:
 - The owner's pick of how an agent looks comes from its saved seed. Nothing here forces a look on
   an agent.
 
-## An agent's chats: tabs above the chat
+## The open chats: tabs in the top bar
 
-A strip above the conversation (`ChatTabs`) holds everything about one agent's chats, so
-switching is one click and never leaves the screen.
+The full design, with every transition, is `docs/plans/chat-shell.design.md`. What it means here:
 
-- **The agent pill** comes first and is the main chat. It cannot be closed, renamed or archived.
-- **One tab per open chat**, with a status dot from `faceOfThread` (working, needs you, failed,
-  unread), the same mapping as the chat list. A close `×` shows on hover and focus.
-- **`+`** starts a new chat and opens it as the active tab.
-- **`⌄`** lists the main chat and up to 10 other open chats, recent first, then a link to the
-  agent's "All chats" page, where the rest and the archived ones are. Opening one adds it as a tab.
-- **Closing only hides.** The chat is not archived; reopen it from `⌄` or All chats. Archiving
-  (in the chat's "…" menu or on All chats) also closes its tab and frees its slot.
-- **Per device:** which tabs are open, and their order, are kept in this browser, per agent. At
-  most 8; opening a ninth drops the least recent. Going to a chat from anywhere opens its tab,
-  also one too old for the lists the strip reads; such a tab is read on its own and shows "…"
-  until it is. A saved tab drops out only once its chat is known to be archived or deleted.
-- **Not on automation threads, children or a deleted agent's chats:** they keep their own header.
-- **Phone:** the strip scrolls sideways; `+` and `⌄` stay in view. `role="tablist"`, arrow keys
-  move between tabs.
+- **One bar at the top of the stage, owned by the shell** (`layout/TopBar.tsx`), in the rail's
+  sunken tone and at the chat list's bar's height, so the top of the window is one band. It holds
+  the open chats as window tabs (the kit's `WindowTabs`), then `+` and `⌄`, and at the far right
+  the controls of the chat on screen.
+- **A tab is a chat**, any agent's: main chats, other chats, children's chats and routine threads
+  alike. One tab per chat, in the order they were opened, at most 12 (the 13th closes the one
+  looked at longest ago, never the one on screen). The selected tab is paper with no line under
+  it, joined to the conversation.
+- **Label:** the agent's face (20px) and name; another chat adds its title, dim, after " · "; a
+  routine shows its bolt and its title. **Marks** at the end, one shape each, from `faceOfThread`:
+  sky dots while it works, a lime disc with a raised hand when it needs you, a flame cross when it
+  failed, the unread count (not on the selected tab). Hover or keyboard focus swaps the mark for
+  the close cross. The tab's accessible name says it all in words.
+- **Going to a chat opens or focuses its tab** and never replaces the one you were on: a sidebar
+  row, a link, a notification, Back and a reload all do the same. Switching pushes a history
+  entry; closing replaces it, so Back does not bring a closed tab straight back.
+- **Closing only takes the tab off the strip**; it never archives, stops or deletes. Closing the
+  selected tab goes to the tab on its right, else its left, else home. An archived chat keeps its
+  tab while it is on screen and loses it once you leave; a deleted one loses it at once.
+- **`+`** is a menu of the agents you can talk to (the selected tab's first) and starts a chat in a
+  new tab. **`⌄`** lists the open chats with their state in words, "Close this tab", "Close the
+  other tabs", "Close all tabs", and the agent's "All chats" page.
+- **Per browser, per space:** the set and its order are kept in `localStorage`
+  (`polvo.tabs.v1.<spaceId>`, `layout/tabs.ts`), shared by the browser's windows. The tab on
+  screen is the URL. A chat's scroll place is kept for the visit (`scrollMemory.ts`), unless
+  something new arrived.
+- **Keys:** the strip is one tab stop; arrows move, Enter opens, Delete closes. Alt+. and Alt+,
+  go to the next and previous tab (from a screen that is not a chat, to the chat looked at last);
+  Alt+W closes the selected one. Untested on real browsers and non-US layouts.
+- **Other screens** (Review, Settings, …) keep the bar with no tab selected, and their own bar
+  under it.
+- **Phone:** no strip. The chat keeps one header row: back, the face, the agent's name, a sub-line
+  (the chat's title and its status, never the description), "Open chats" with the count, and "…".
 
 **The sidebar is slimmer for it.** An agent is one row that opens its main chat. No caret, no
 folded list of other chats, no "New chat" or "All chats" under it. A small count on the row ("3
@@ -88,9 +107,9 @@ hides in a tab you are not looking at.
 
 ## What they see first
 
-- **Thread:** the newest messages, already at the bottom, with the agent's face and what it is
-  doing in the header ("Reading the brief · in shop-site"). No spinner in the middle: a skeleton,
-  then the conversation.
+- **Thread:** the newest messages, already at the bottom, right under the top bar: the agent's
+  face on its tab, what it is doing and where it works at the bar's end ("Working", "shop-site").
+  No spinner in the middle: a skeleton, then the conversation.
 - **A thread never used:** the agent, looking pleased, says hello in one line and offers two or
   three first messages made from its job, its skills and where it works. A tap puts one in the box.
 - **Home** (wide screens only; on a phone the chat list is home): the space's name, one line, and
@@ -138,8 +157,9 @@ Nothing on this screen is labelled Advanced; the less common things are one tap 
 
 - **"+" in the composer:** attach a picture, and every slash command with its plain name. Slash is
   a shortcut for people who type; nobody has to know it exists.
-- **"…" in the header:** New conversation, Clear this chat, Thinks with (program and model), Works
-  in (workspace), the agent's profile. These change the conversation, not the message.
+- **"…" at the end of the top bar** (in the header on a phone): New chat, All chats, Rename,
+  Archive, Clear this chat, Compact, Thinks with (program and model), Works in (workspace), the
+  agent's profile. These change the conversation, not the message.
 - **The work line:** steps, then tool names and raw inputs. Tool names appear only at the second
   tap.
 - **A quiet line on the first answer of a conversation** says which model was picked and where it
@@ -156,7 +176,7 @@ Nothing on this screen is labelled Advanced; the less common things are one tap 
 | Normal | Your bubbles on the right, the agent's words printed beside its face, day labels, one work line per turn |
 | A lot | Read in pages of 40, newest first; long messages fold with "Show all"; "Jump to latest" once scrolled away, "New messages" when something arrived |
 | Running | Sky live line, streamed answer, Stop; new messages wait their turn |
-| Waiting for the owner | Consent card in the turn, lime in the header and on the live line; an approval the owner started (a pull request) waits at the end of the conversation |
+| Waiting for the owner | Consent card in the turn, lime in the top bar, on the tab and on the live line; an approval the owner started (a pull request) waits at the end of the conversation |
 | Paused | A printed line above the box says so, with Resume; the face sleeps |
 | Automation thread | Run entries, no message box: "Run now" (sky) and "Open the automation" |
 | Phone, 360 px | Bubbles up to the full width less a gutter; the Send button sends, Enter makes a line; targets 44 px |

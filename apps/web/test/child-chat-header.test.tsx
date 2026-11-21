@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { screen, within } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
@@ -33,17 +33,19 @@ beforeAll(() => {
 afterAll(() => sheet.remove());
 
 describe("a child's chat header", () => {
-  it("“Started by …” opens the lead's chat, not the agent's profile", async () => {
+  it("the way back in the top bar opens the lead's chat, not the agent's profile", async () => {
     const u = user();
     const { router } = renderApp(`/chat/${CHILD_CHAT.queued}`, polvera);
     const where = await screen.findByTestId("parent-link", {}, { timeout: 3000 });
-    await u.click(within(where).getByRole("link"));
+    expect(where.closest(".shell__bar")).not.toBeNull();
+    expect(where).toHaveAccessibleName(/^Back to .*Chapter 4 sprint/);
+    await u.click(where);
     expect(router.state.location.pathname).toBe(`/chat/${CHAT.leadSprint}`);
   });
 
-  it("has a back chevron left of the avatar that returns to the lead's chat", async () => {
+  it("on a phone has a back chevron left of the avatar that returns to the lead's chat", async () => {
     const u = user();
-    const { router } = renderApp(`/chat/${CHILD_CHAT.queued}`, polvera);
+    const { router } = renderApp(`/chat/${CHILD_CHAT.queued}`, { ...polvera, viewport: "phone" });
     const back = await screen.findByRole(
       "button",
       { name: /^Back to .*Chapter 4 sprint/ },
@@ -84,7 +86,8 @@ describe("a child's chat header", () => {
 
   it("has no back chevron in a chat that is not a child's", async () => {
     renderApp(`/chat/${threadOf(AGENT.polZine)}`, polvera);
-    await screen.findByTestId("thread-face", {}, { timeout: 3000 });
+    await screen.findByRole("heading", { level: 1, name: "Zine Editor" }, { timeout: 3000 });
+    await screen.findByRole("button", { name: "Chat options" });
     expect(screen.queryByRole("button", { name: /^Back to / })).toBeNull();
   });
 });

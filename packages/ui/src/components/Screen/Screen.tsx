@@ -13,6 +13,11 @@ export type ScreenWidth = "reading" | "wide" | "full";
 export interface ScreenProps extends Omit<HTMLAttributes<HTMLElement>, "title"> {
   /** The screen's name, rendered as its `h1` in the bar. */
   title: ReactNode;
+  /**
+   * Draw the bar (default true). `false`: no bar at all, for a screen whose controls live in the
+   * app's own top bar; the title stays as a visually hidden `h1`, so the screen keeps its heading.
+   */
+  bar?: boolean;
   /** One short muted line under the title in the bar (a status, a count). */
   subtitle?: ReactNode;
   /** Start of the bar: the back button on any screen that is not a root. */
@@ -50,6 +55,7 @@ export interface ScreenProps extends Omit<HTMLAttributes<HTMLElement>, "title"> 
 export const Screen = forwardRef<HTMLElement, ScreenProps>(function Screen(
   {
     title,
+    bar = true,
     subtitle,
     leading,
     media,
@@ -79,30 +85,34 @@ export const Screen = forwardRef<HTMLElement, ScreenProps>(function Screen(
         className,
       )}
     >
-      <header className="polvo-screen__bar">
-        {leading != null ? <div className="polvo-screen__leading">{leading}</div> : null}
-        <div
-          className={cx(
-            "polvo-screen__heading",
-            titleAction && "polvo-screen__heading--interactive",
-          )}
-        >
-          {titleAction ? (
-            <button
-              type="button"
-              className="polvo-screen__heading-action"
-              aria-label={titleAction.label}
-              onClick={titleAction.onClick}
-            />
-          ) : null}
-          {media != null ? <span className="polvo-screen__media">{media}</span> : null}
-          <span className="polvo-screen__titles">
-            <h1 className="polvo-screen__title">{title}</h1>
-            {subtitle != null ? <span className="polvo-screen__subtitle">{subtitle}</span> : null}
-          </span>
-        </div>
-        {actions != null ? <div className="polvo-screen__actions">{actions}</div> : null}
-      </header>
+      {bar ? (
+        <header className="polvo-screen__bar">
+          {leading != null ? <div className="polvo-screen__leading">{leading}</div> : null}
+          <div
+            className={cx(
+              "polvo-screen__heading",
+              titleAction && "polvo-screen__heading--interactive",
+            )}
+          >
+            {titleAction ? (
+              <button
+                type="button"
+                className="polvo-screen__heading-action"
+                aria-label={titleAction.label}
+                onClick={titleAction.onClick}
+              />
+            ) : null}
+            {media != null ? <span className="polvo-screen__media">{media}</span> : null}
+            <span className="polvo-screen__titles">
+              <h1 className="polvo-screen__title">{title}</h1>
+              {subtitle != null ? <span className="polvo-screen__subtitle">{subtitle}</span> : null}
+            </span>
+          </div>
+          {actions != null ? <div className="polvo-screen__actions">{actions}</div> : null}
+        </header>
+      ) : (
+        <h1 className="polvo-sr-only">{title}</h1>
+      )}
       <div ref={bodyRef} className="polvo-screen__body polvo-scroll" onScroll={onBodyScroll}>
         <div className="polvo-screen__column">
           {description != null ? <p className="polvo-screen__description">{description}</p> : null}

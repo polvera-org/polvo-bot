@@ -1,0 +1,164 @@
+@layer polvo.components {
+  /* The strip: a row of tabs on its bar's bottom edge. It shrinks before it scrolls, and its
+     scrollbar is hidden on purpose: a bar would break the selected tab's join with the content,
+     and every tab is reachable by wheel, by keyboard and from the app's list of open tabs.
+     It overlaps its container's 1px bottom hairline, so the selected tab covers it. */
+  .polvo-window-tabs {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: flex-end;
+    align-self: stretch;
+    min-width: 0;
+    margin-bottom: -1px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .polvo-window-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* channels, as everywhere in the kit: hover and pressed are overlays (background-image),
+     selected is a fill (background-color). They compose, so a hovered selected tab keeps its
+     paper and only gains the tint. */
+  .polvo-window-tab {
+    position: relative;
+    display: flex;
+    flex: 1 1 220px;
+    align-items: center;
+    min-width: 112px;
+    max-width: 220px;
+    height: 40px;
+    font-family: var(--polvo-font-sans);
+    font-size: var(--polvo-text-sm);
+    line-height: var(--polvo-leading-tight);
+    color: var(--polvo-text-muted);
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-bottom: none;
+    border-radius: var(--polvo-radius-item) var(--polvo-radius-item) 0 0;
+    transition: color var(--polvo-duration-fast) var(--polvo-ease-standard);
+  }
+  .polvo-window-tab:hover {
+    color: var(--polvo-text);
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-window-tab:active {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+  /* declared after :hover with the same specificity: the selected tab keeps its fill and ink */
+  .polvo-window-tab[data-selected] {
+    color: var(--polvo-text);
+    background-color: var(--polvo-bg);
+    border-color: var(--polvo-border);
+  }
+
+  .polvo-window-tab__tab {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: var(--polvo-space-2);
+    min-width: 0;
+    height: 100%;
+    margin: 0;
+    padding: 0 var(--polvo-space-3);
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    background: transparent;
+    border: none;
+    border-radius: inherit;
+    cursor: pointer;
+  }
+  .polvo-window-tab__tab:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: -2px;
+  }
+  .polvo-window-tab[data-closable] .polvo-window-tab__tab {
+    padding-right: var(--polvo-space-2);
+  }
+
+  .polvo-window-tab__media {
+    display: flex;
+    flex: none;
+  }
+  /* the detail gives way first; the label keeps at least four characters */
+  .polvo-window-tab__text {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .polvo-window-tab__label {
+    flex: 0 1 auto;
+    min-width: 4ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .polvo-window-tab[data-selected] .polvo-window-tab__label {
+    font-weight: var(--polvo-weight-semibold);
+  }
+  .polvo-window-tab__detail {
+    flex: 0 1000 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--polvo-text-subtle);
+  }
+  .polvo-window-tab__detail::before {
+    content: "·";
+    padding: 0 0.4em;
+  }
+  .polvo-window-tab__mark {
+    display: flex;
+    flex: none;
+    align-items: center;
+  }
+
+  /* the cross: a pointer target only (keyboard closes with Delete) */
+  .polvo-window-tab__close {
+    display: none;
+    flex: none;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin: 0 var(--polvo-space-2) 0 0;
+    padding: 0;
+    color: var(--polvo-text-muted);
+    background: transparent;
+    border: none;
+    border-radius: var(--polvo-radius-sm);
+    cursor: pointer;
+  }
+  .polvo-window-tab__close:hover {
+    color: var(--polvo-text);
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-window-tab__close:active {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+
+  /* under the pointer or keyboard focus, the cross takes the mark's place */
+  @media (hover: hover) {
+    .polvo-window-tab:hover > .polvo-window-tab__close {
+      display: grid;
+    }
+    .polvo-window-tab:hover .polvo-window-tab__mark {
+      display: none;
+    }
+  }
+  .polvo-window-tab:has(> .polvo-window-tab__tab:focus-visible) > .polvo-window-tab__close {
+    display: grid;
+  }
+  .polvo-window-tab:has(> .polvo-window-tab__tab:focus-visible) .polvo-window-tab__mark {
+    display: none;
+  }
+  /* touch: no hover to reveal it, so the selected tab shows its cross, after the mark */
+  @media (hover: none) {
+    .polvo-window-tab[data-selected] > .polvo-window-tab__close {
+      display: grid;
+      width: 32px;
+      height: 32px;
+    }
+  }
+}

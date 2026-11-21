@@ -45,11 +45,20 @@ a.link {
      tablet  768 – 1099   strip 56px + list 304px + stage
      desktop >= 1100      strip 56px + list 320px + stage
    Both panes are always rendered; these rules only decide which one shows.
-   The list is a column of the page behind one hairline: same paper, no panel fill. */
+   The list is a column of the page behind one hairline: same paper, no panel fill.
+   From 768px the stage has the top bar over it (the open chats, `TopBar`); the rail and the chat
+   list span both rows, and the list's own bar is as tall as the top bar, in the same sunken tone,
+   so the top of the window is one band. */
 
 .shell {
+  /* the top bar and the chat list's bar, from 768px: a 44px row of controls, the top edge, and
+     the hairline under them (so a 44px control fits without spilling over it) */
+  --shell-bar-h: calc(45px + var(--polvo-top-edge));
   display: grid;
-  grid-template: "strip roster stage" minmax(0, 1fr) / 56px 304px minmax(0, 1fr);
+  grid-template:
+    "strip roster bar" var(--shell-bar-h)
+    "strip roster stage" minmax(0, 1fr)
+    / 56px 304px minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
   background-color: var(--polvo-bg);
@@ -88,7 +97,10 @@ a.link {
 /* tablet: a screen that asked for the whole width gets it (route handle `focus`) */
 @media (min-width: 768px) and (max-width: 1099px) {
   .shell--focus {
-    grid-template: "stage" minmax(0, 1fr) / minmax(0, 1fr);
+    grid-template:
+      "bar" var(--shell-bar-h)
+      "stage" minmax(0, 1fr)
+      / minmax(0, 1fr);
   }
   .shell--focus > .shell__roster,
   .shell--focus > .shell__strip {
@@ -133,6 +145,14 @@ a.link {
   padding: var(--polvo-space-1) var(--polvo-space-2);
   padding-top: var(--polvo-top-edge);
   border-bottom: 1px solid var(--polvo-border);
+}
+@media (min-width: 768px) {
+  .roster__bar {
+    height: var(--shell-bar-h);
+    min-height: 0;
+    padding-bottom: 0;
+    background-color: var(--polvo-surface-2);
+  }
 }
 .roster__scroll {
   flex: 1 1 auto;
@@ -211,6 +231,19 @@ a.link {
 .space-switch__chevron {
   flex: none;
   color: var(--polvo-text-subtle);
+}
+
+/* Kit buttons on the sunken band (the two top bars). The kit's ghost hover *is* the sunken tone,
+   so it would not show there: hover and pressed lay the overlays instead, as the rail does. */
+.on-band.polvo-button {
+  --_bg-hover: transparent;
+  --_bg-active: transparent;
+}
+.on-band.polvo-button:hover:not(:disabled) {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.on-band.polvo-button:active:not(:disabled) {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 
 /* ---- jump sheet ---- */
@@ -370,7 +403,7 @@ a.link {
   box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
 }
 
-/* ---- an agent, with a count of its other chats (they are tabs above the chat) ---- */
+/* ---- an agent, with a count of its other chats (opened, they are tabs in the top bar) ---- */
 
 .roster-agent {
   position: relative;

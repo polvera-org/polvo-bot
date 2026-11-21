@@ -9,6 +9,7 @@
 @import "./components/Table/Table.css";
 @import "./components/ScrollArea/ScrollArea.css";
 @import "./components/Tabs/Tabs.css";
+@import "./components/WindowTabs/WindowTabs.css";
 @import "./components/Textarea/Textarea.css";
 @import "./components/Checkbox/Checkbox.css";
 @import "./components/Badge/Badge.css";

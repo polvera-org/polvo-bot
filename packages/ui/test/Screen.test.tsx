@@ -61,6 +61,19 @@ describe("Screen", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Researcher" })).toBeInTheDocument();
   });
 
+  it("bar={false} draws no bar and keeps the title as a hidden h1", () => {
+    const { container } = render(
+      <Screen title="Zine Editor" bar={false} actions={<button type="button">More</button>}>
+        Body
+      </Screen>,
+    );
+    expect(container.querySelector(".polvo-screen__bar")).toBeNull();
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+    const h1 = screen.getByRole("heading", { level: 1, name: "Zine Editor" });
+    expect(h1).toHaveClass("polvo-sr-only");
+    expect(screen.getByText("Body")).toBeInTheDocument();
+  });
+
   it("omits empty slots", () => {
     const { container } = render(<Screen title="Bare" />);
     for (const part of ["leading", "actions", "footer", "fab", "description", "media"]) {

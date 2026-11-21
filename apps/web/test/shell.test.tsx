@@ -280,8 +280,9 @@ describe("shell: the chat list", () => {
     const lit = () => within(list).getByRole("link", { name: /^Zine Editor/ });
     expect(lit()).toHaveAttribute("aria-current", "page");
 
-    // From "I talk to this agent" to "I change how it is set up": header, then Edit.
-    await user.click(screen.getByRole("button", { name: "Zine Editor: open profile" }));
+    // From "I talk to this agent" to "I change how it is set up": the chat's "…", then Edit.
+    await user.click(await screen.findByRole("button", { name: "Chat options" }));
+    await user.click(await screen.findByRole("menuitem", { name: "View profile" }));
     expect(path(router)).toBe(`/agents/${AGENT.polZine}`);
     expect(lit()).toHaveAttribute("aria-current", "page");
     await user.click(await screen.findByRole("button", { name: "Edit" }));
