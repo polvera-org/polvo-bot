@@ -287,12 +287,14 @@ export interface ManagedWorkspaceService {
   remove(space: SpaceRef, q: { pluginId: string; key: string }): Promise<void>;
   /**
    * Contract G8. Refuses (EngineError "refused") on: non-agent/* branch, 0 commits, a change under
-   * .github/**, CI or package-manager hook files, sensitive paths; or head moved (expectHeadSha).
+   * .github/**, CI or package-manager hook files, sensitive paths, agent instructions or settings
+   * (reason `agent_config`); or head moved (expectHeadSha).
    * `stacked` (default): pushes the agent/* branch and opens a PR into `base`. `land`
    * (github-autofix design §2.2): pushes the fix commit onto `base` itself, opens no PR. Only when
    * `base` is an `agent/*` or `polvo/*` branch other than `defaultBranch`, the fix is exactly one
-   * commit on `expectHeadSha`, and `base` is still there when the push lands (reason
-   * `not_own_branch`, `not_one_commit` or `head_moved`). Never forced.
+   * commit on `expectHeadSha`, changes no dependency or lockfile (reason `dependencies`; publish
+   * it stacked instead), and `base` is still there when the push lands (reason `not_own_branch`,
+   * `not_one_commit` or `head_moved`). Never forced.
    */
   publishFix(
     space: SpaceRef,
