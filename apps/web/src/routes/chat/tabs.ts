@@ -36,6 +36,15 @@ export function withoutTab(ids: readonly string[], id: string): string[] {
 }
 
 /**
+ * Closes a chat's tab without the strip on screen: archiving a chat (from its "…" menu or the All
+ * chats page) frees its slot.
+ */
+export function forgetTab(agentId: string, id: string): void {
+  const ids = readTabs(agentId);
+  if (ids.includes(id)) writeTabs(agentId, withoutTab(ids, id));
+}
+
+/**
  * The open tabs for an agent. `current` (the chat on screen, when it is not the main one) is
  * opened as a tab on its own, however you got to it: sidebar, link or notification.
  *

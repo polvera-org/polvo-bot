@@ -36,6 +36,7 @@ import { lookOf, UNKNOWN_AGENT } from "../../lib/agents";
 import { chatTime } from "../../lib/dates";
 import { markdownToPlain } from "../../lib/plainText";
 import { RenameChat } from "./RenameChat";
+import { forgetTab } from "./tabs";
 
 import "./children.css";
 
@@ -74,8 +75,14 @@ export function AgentChats() {
     edit.mutate(
       { id: t.id, archived: on },
       {
-        onSuccess: () =>
-          toast({ title: on ? `Archived "${t.title}"` : `"${t.title}" is back`, variant: "success" }),
+        onSuccess: () => {
+          // An archived chat's tab closes, which frees its slot.
+          if (on) forgetTab(agentId, t.id);
+          toast({
+            title: on ? `Archived "${t.title}"` : `"${t.title}" is back`,
+            variant: "success",
+          });
+        },
         onError: (err) => fail(err, on ? "Couldn't archive it." : "Couldn't bring it back."),
       },
     );

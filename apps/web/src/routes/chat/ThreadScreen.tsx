@@ -86,6 +86,7 @@ import {
   type ResetMode,
 } from "./sheets";
 import { startersFor } from "./starters";
+import { forgetTab } from "./tabs";
 import { useLiveRun } from "./useLiveRun";
 import { useThreadHistory } from "./useThreadHistory";
 import { useThreadScroll } from "./useThreadScroll";
@@ -610,6 +611,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       { id: threadId, archived: on },
       {
         onSuccess: () => {
+          // An archived chat's tab closes, which frees its slot.
+          if (on && thread.agentId) forgetTab(thread.agentId, threadId);
           toast({ title: on ? "Chat archived" : "Chat back in your list", variant: "success" });
           void refresh().catch(() => undefined);
         },
