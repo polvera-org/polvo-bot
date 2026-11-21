@@ -594,6 +594,15 @@ async function finish(
   }
   if (land.kind === "land") {
     await f.audit("github.fix.land", row, { branch: pull.head.ref, pushedSha: published.pushedSha });
+    // The landed commit is the one the checks ran on: they are its head's checks (ready, review m2),
+    // and the next fix's baseline.
+    if (checks.kind === "ran")
+      await saveBaseline(s, {
+        fullName: review.fullName,
+        headSha: published.pushedSha.toLowerCase(),
+        commands: ctx.config.checks,
+        results: checks.rows.map((r) => r.secondRun ?? r.fix),
+      }).catch((err: unknown) => ctx.log.warn({ err: errorText(err) }, "github: could not record the landed head's checks"));
     await sayLanded(f, bodyOf({ sha: published.pushedSha, branch: pull.head.ref }));
     const repaired = checks.kind === "ran" ? names(checks.rows.filter((r) => r.verdict === "repaired")) : "";
     return settle("fixed", null, landedText(published.pushedSha, pull.head.ref, repaired), { attempts: attempt, delivered: "landed", ...ledger });

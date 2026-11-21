@@ -391,7 +391,7 @@ export function buildReady(o: {
   const ran = (o.checks ?? []).filter((c) => !c.install);
   const checks = ran.length
     ? ran.map((c) => `${code(c.command, 120)} ${c.passed ? "passed" : "failed"}`).join(", ")
-    : "none ran on this pull request";
+    : "not run on this head";
   return [
     "### Ready to merge",
     "",

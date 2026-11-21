@@ -16,7 +16,7 @@ import {
 import { githubFindingsSchema } from "@polvo/shared";
 
 import { DEFERRED_REFUSALS } from "./questions.js";
-import { checkPassed, fixTally, lastChecks, storedChecks } from "./ready.js";
+import { checkPassed, fixTally, headChecks, storedChecks } from "./ready.js";
 import { redactorOf, type Scope } from "./scope.js";
 
 /**
@@ -159,7 +159,7 @@ async function prItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
         id: review.id,
         url: f.pr.url,
         ...fixTally(f.runs),
-        checks: lastChecks(f.runs)?.map((c) => ({ command: c.command, install: c.install, passed: checkPassed(c) })) ?? null,
+        checks: await headChecks(s, f.pr.fullName, f.pr.headSha),
       });
   }
   out.push(...(await fixItems(s, f)));

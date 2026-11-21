@@ -342,6 +342,17 @@ export async function getGhChecks(
   return row ?? null;
 }
 
+/** The newest check results recorded for a head, for any command list, or null. */
+export async function latestGhChecksOfHead(db: TenantDb, fullName: string, headSha: string): Promise<GhChecks | null> {
+  const [row] = await db
+    .select()
+    .from(ghChecks)
+    .where(and(eq(ghChecks.fullName, fullName), eq(ghChecks.headSha, headSha)))
+    .orderBy(desc(ghChecks.ranAt))
+    .limit(1);
+  return row ?? null;
+}
+
 /** Records a head's check results; a later run of the same head and commands replaces them. */
 export async function saveGhChecks(
   db: TenantDb,

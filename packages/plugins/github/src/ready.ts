@@ -1,10 +1,13 @@
 // "Ready to merge" (github-autofix design §2.6): the review loop of "Review and fix issues" stops
 // when a review of the PR's head finds nothing, no question is open or waiting for its fix, and the
-// last checks Polvo ran on the PR are green. Then the bot says so once on the PR, and `gh_prs`
-// keeps the head (`ready_sha`), which the Review page reads. A new head leaves it behind, so the
-// entry closes by itself. Polvo never merges.
-import { getGhPr, listGhQuestions, listGhRuns, setGhPrReady, type GhRun } from "@polvo/db/github";
+// checks Polvo ran on that very head (`gh_checks`: a baseline, or the checks of the fix that landed
+// it) are green. Checks of an older head never count (review m2); with none on this head the
+// comment says they were not run. Then the bot says so once on the PR, and `gh_prs` keeps the head
+// (`ready_sha`), which the Review page reads. A new head leaves it behind, so the entry closes by
+// itself. Polvo never merges.
+import { getGhPr, latestGhChecksOfHead, listGhQuestions, listGhRuns, setGhPrReady, type GhRun } from "@polvo/db/github";
 import { githubFindingsSchema } from "@polvo/shared";
+import { z } from "zod";
 
 import { buildReady, READY_MARKER_RE } from "./markdown.js";
 import { botUserId, withApi, type Scope } from "./scope.js";
@@ -33,14 +36,21 @@ export function storedChecks(value: unknown): StoredCheck[] | null {
 
 export const checkPassed = (c: StoredCheck) => GREEN.has(c.verdict);
 
-/** The checks of the newest fix on the PR that ran them (`runs` newest first), or null. */
-export function lastChecks(runs: GhRun[]): StoredCheck[] | null {
-  for (const r of runs) {
-    if (r.kind !== "fix") continue;
-    const checks = storedChecks(r.checks);
-    if (checks) return checks;
-  }
-  return null;
+/** A check as the ready comment and the Review page show it. */
+export interface HeadCheck {
+  command: string;
+  install: boolean;
+  passed: boolean;
+}
+
+const headResults = z.array(z.object({ command: z.string(), status: z.string() })).min(1);
+
+/** The checks Polvo ran on `headSha` itself (step 0 is the install), or null: none on this head. */
+export async function headChecks(s: Scope, fullName: string, headSha: string): Promise<HeadCheck[] | null> {
+  const row = await s.deps.store.run(s.space, (db) => latestGhChecksOfHead(db, fullName, headSha));
+  const parsed = headResults.safeParse(row?.results);
+  if (!parsed.success) return null;
+  return parsed.data.map((r, i) => ({ command: r.command, install: i === 0, passed: r.status === "passed" }));
 }
 
 /** What the PR's delivered fixes acted on: findings, and the decisions among them. */
@@ -59,7 +69,8 @@ export function fixTally(runs: GhRun[]): { fixed: number; decisions: number } {
 
 /**
  * After a clean review of `review.headSha` under the autonomous rubric: when nothing is open and
- * the last checks are green, the one ready comment and `ready_sha`. Answers whether the head is
+ * the head's own checks are green (or none ran on it, which the comment says), the one ready
+ * comment and `ready_sha`. Answers whether the head is
  * ready. Never twice for one head: `ready_sha` is read first, and a comment of the bot's with the
  * marker and the head's sha already there is not posted again (a retry after a crash).
  */
@@ -74,8 +85,8 @@ export async function sayReady(s: Scope, review: GhRun): Promise<boolean> {
   if (!pr || pr.closedAt || pr.headSha !== headSha) return false;
   if (pr.readySha === headSha) return true;
   if (waiting.length) return false;
-  const checks = lastChecks(runs);
-  if (checks && !checks.every(checkPassed)) return false;
+  const checks = await headChecks(s, fullName, headSha);
+  if (checks && !checks.every((c) => c.passed)) return false;
   const bot = await botUserId(s).catch(() => null);
   const said = await withApi(s, (api) => api.comments(fullName, prNumber));
   const sha12 = headSha.slice(0, 12);
@@ -83,7 +94,7 @@ export async function sayReady(s: Scope, review: GhRun): Promise<boolean> {
   if (!already) {
     const body = buildReady({
       ...fixTally(runs),
-      checks: checks?.map((c) => ({ command: c.command, install: c.install, passed: checkPassed(c) })) ?? null,
+      checks,
       headSha,
       ledgerId: review.id,
     });

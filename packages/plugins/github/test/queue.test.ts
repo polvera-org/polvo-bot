@@ -5,7 +5,7 @@
 // show as "answered, not started" and fire again once the cap resets.
 import { randomUUID } from "node:crypto";
 
-import { getGhPr, listGhQuestions, saveGhIdentity, takeGhQuota, type GhRun } from "@polvo/db/github";
+import { getGhPr, listGhQuestions, saveGhChecks, saveGhIdentity, takeGhQuota, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType, TriggerContext } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import {
@@ -276,7 +276,8 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     expect(readyComments()).toEqual([]);
   });
 
-  it("not ready when the last fix's checks stayed red", async () => {
+  // Review m2: only checks of the head itself count; an older head's never do.
+  it("an older head's red checks do not count: a clean new head is ready and says its checks were not run", async () => {
     await setup({ own: false });
     checks({ fix: false });
     const first = await review(sha("a"), v2([minor()]));
@@ -284,11 +285,37 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "escalated", reason: "attempts_used" } });
     const items = await queue();
     expect(items).toEqual([expect.objectContaining({ kind: "fix_failed", draft: true, url: expect.stringMatching(/\/pull\/2$/) })]);
-    // The person pushes a new head, which a review finds clean: the old checks are still red.
+    // The person pushes a new head, which a review finds clean. Nothing ran on it.
     push(sha("b"));
     expect(await review(sha("b"), v2([]))).toMatchObject({ state: "posted" });
+    expect(readyComments()).toHaveLength(1);
+    expect(readyComments()[0]!.body).toContain("checks: not run on this head.");
+    expect(await queue()).toEqual([expect.objectContaining({ kind: "ready", checks: null })]);
+  });
+
+  it("a clean first review with no fix is ready, and never shows checks it did not run", async () => {
+    await setup({ own: false });
+    expect(await review(sha("a"), v2([]))).toMatchObject({ state: "posted" });
+    expect(readyComments()).toHaveLength(1);
+    expect(readyComments()[0]!.body).toContain("Reviewed. 0 findings fixed, 0 decisions, checks: not run on this head.");
+  });
+
+  it("not ready when the head's own checks are red", async () => {
+    await setup({ own: false });
+    await w.scope.deps.store.run(w.space, (d) =>
+      saveGhChecks(d, {
+        fullName: REPO,
+        headSha: sha("a"),
+        commandsHash: "h",
+        results: [
+          { command: "install", status: "passed", exit: 0, timedOut: false, durationMs: 1, tail: "" },
+          { command: "pnpm test", status: "failed", exit: 1, timedOut: false, durationMs: 1, tail: "red" },
+        ],
+      }),
+    );
+    expect(await review(sha("a"), v2([]))).toMatchObject({ state: "posted" });
     expect(readyComments()).toEqual([]);
-    expect(await kinds()).toEqual([]); // the draft was for the old head
+    expect(await kinds()).toEqual([]);
   });
 
   // ── Fix to merge, Fix did not pass its checks, Fix rounds used ────────────────────────────
