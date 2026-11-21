@@ -1,13 +1,15 @@
 // In-memory `Sandbox` (design §5.1, §6.9). Nothing is executed: `exec` records each step and
 // answers it from a handler, so a caller's check flow can be tested without running repository
-// code. Like the real one, a batch stops after the first step that fails or times out.
+// code. Like the real one, a batch stops after the first step that fails or times out, unless
+// the step says `continueOnFailure`. Each step records the batch's `rev` (absent: HEAD).
 import type { SpaceRef } from "../kernel.js";
 import type { SandboxService, SandboxStep, SandboxUnavailable } from "../services.js";
 
 type ExecQuery = Parameters<SandboxService["exec"]>[1];
 /** One step, as the handler sees it. */
-export type FakeSandboxStep = SandboxStep & Pick<ExecQuery, "pluginId" | "sessionId" | "signal">;
-type StepAnswer = { exitCode: number | null; timedOut: boolean; output: string };
+export type FakeSandboxStep = SandboxStep & Pick<ExecQuery, "pluginId" | "sessionId" | "signal" | "rev">;
+/** `durationMs` defaults to 0. */
+type StepAnswer = { exitCode: number | null; timedOut: boolean; output: string; durationMs?: number };
 type Availability = true | string | Omit<SandboxUnavailable, "ok">;
 
 export interface FakeSandbox extends SandboxService {
@@ -48,11 +50,17 @@ export function createFakeSandbox(
     async exec(space, q) {
       const steps = [];
       for (const s of q.steps) {
-        const step: FakeSandboxStep = { pluginId: q.pluginId, sessionId: q.sessionId, ...s };
+        if (q.signal?.aborted) break;
+        const step: FakeSandboxStep = {
+          pluginId: q.pluginId,
+          sessionId: q.sessionId,
+          ...(q.rev ? { rev: q.rev } : {}),
+          ...s,
+        };
         calls.push({ spaceId: space.id, ...step });
         const r = await handler(space, { ...step, ...(q.signal ? { signal: q.signal } : {}) });
-        steps.push({ command: s.command, ...r });
-        if (r.timedOut || r.exitCode !== 0) break;
+        steps.push({ command: s.command, durationMs: 0, ...r });
+        if ((r.timedOut || r.exitCode !== 0) && !s.continueOnFailure) break;
       }
       return { steps };
     },

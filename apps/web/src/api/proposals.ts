@@ -78,6 +78,8 @@ export const approveProposalStack = (id: string, body: ProposalStackInput) =>
   request<ProposalStackResult>(`${proposal(id)}/approve-stack`, { method: "POST", body });
 export const withdrawProposal = (id: string) =>
   request<Proposal>(`${proposal(id)}/withdraw`, { method: "POST" });
+/** "Sync with GitHub": what landed on an open pull request's branch comes into the chat. */
+export const syncProposal = (id: string) => request<Proposal>(`${proposal(id)}/sync`, { method: "POST" });
 
 /** Still in play: not merged, closed, rejected or withdrawn. */
 export const isLiveProposal = (p: Pick<Proposal, "state">) =>
@@ -185,3 +187,4 @@ export const useApproveProposalStack = () =>
     approveProposalStack(id, body),
   );
 export const useWithdrawProposal = () => useProposalMutation((id: string) => withdrawProposal(id));
+export const useSyncProposal = () => useProposalMutation((id: string) => syncProposal(id));

@@ -6,7 +6,7 @@ import {
   GITHUB_RUN_REASONS,
   GITHUB_RUN_STATES,
   githubTokenProblem,
-  type GithubFindings,
+  type GithubFindingV1,
 } from "@polvo/shared";
 import { describe, expect, it } from "vitest";
 
@@ -15,8 +15,10 @@ import { connectionDto, parseExpiry, tokenKindOf } from "../src/connection.js";
 import { githubEnv } from "../src/env.js";
 import { countFindings, parseFindings } from "../src/findings.js";
 import { isOwnCommit, markKeyOf, runMark } from "../src/mark.js";
+import { reviewOutput } from "../src/nodes.js";
 import {
   buildEscalation,
+  buildFixPr,
   buildReview,
   diffIndex,
   fixCommitMessage,
@@ -30,7 +32,44 @@ import { dayOf, nextMidnight, runDto } from "../src/store.js";
 const ZWSP = "​";
 const ID = "11111111-1111-4111-8111-111111111111";
 
-const finding = (o: Partial<GithubFindings["findings"][number]> = {}) => ({
+const ghRun = (o: Partial<GhRun> = {}): GhRun => ({
+  id: ID,
+  kind: "fix",
+  state: "skipped",
+  reason: "fork",
+  message: "fork",
+  source: "manual",
+  harness: "claude",
+  fullName: "acme/app",
+  prNumber: 1,
+  prTitle: "t",
+  prUrl: "https://github.com/acme/app/pull/1",
+  headSha: "a".repeat(40),
+  fromFork: true,
+  minor: 0,
+  needsHuman: 0,
+  reviewUrl: null,
+  fixPrUrl: null,
+  fixBranch: null,
+  sessionId: null,
+  runId: null,
+  approvalId: null,
+  automationId: null,
+  automationRunId: null,
+  nodeId: null,
+  reviewRunId: null,
+  findings: null,
+  attempts: 0,
+  checks: null,
+  delivered: null,
+  costUsd: null,
+  createdAt: new Date(),
+  startedAt: null,
+  finishedAt: null,
+  ...o,
+});
+
+const finding = (o: Partial<GithubFindingV1> = {}) => ({
   severity: "minor" as const,
   category: "typo" as const,
   path: "src/a.ts",
@@ -74,7 +113,7 @@ describe("parseFindings", () => {
   it("takes exactly one valid block", () => {
     const parsed = parseFindings(block(good));
     expect(parsed.ok).toBe(true);
-    if (parsed.ok) expect(countFindings(parsed.findings)).toEqual({ minor: 1, needsHuman: 1 });
+    if (parsed.ok) expect(countFindings(parsed.findings)).toEqual({ minor: 1, major: 0, needsHuman: 1 });
   });
 
   it.each([
@@ -82,10 +121,99 @@ describe("parseFindings", () => {
     ["two blocks", `${block(good)}\n${block(good)}`],
     ["invalid JSON", "```polvo-findings\n{ nope }\n```"],
     ["an extra key", block({ ...good, approve: true })],
-    ["a path that climbs", block({ ...good, findings: [finding({ path: "../etc/passwd" })] })],
-    ["too long a title", block({ ...good, findings: [finding({ title: "t".repeat(121) })] })],
+    ["a summary that is too long", block({ ...good, summary: "s".repeat(1501) })],
+    ["a block whose only finding is bad", block({ ...good, findings: [finding({ path: "../etc/passwd" })] })],
   ])("refuses %s", (_name, text) => {
     expect(parseFindings(text).ok).toBe(false);
+  });
+
+  // Review M1: one malformed finding no longer fails the whole review.
+  it("takes the live input with `fix` left out, as null", () => {
+    const { fix: _fix, ...noFix } = finding();
+    const parsed = parseFindings(block({ ...good, findings: [finding(), noFix] }));
+    expect(parsed).toMatchObject({ ok: true, dropped: [] });
+    if (parsed.ok) expect(parsed.findings.findings[1]).toMatchObject({ fix: null });
+  });
+
+  it("drops one bad finding among good ones and names the drop in the summary", () => {
+    const bad = finding({ path: "../etc/passwd" });
+    const parsed = parseFindings(block({ ...good, findings: [finding(), bad, finding({ fix: { code: 1 } as never }), finding({ title: "Kept" })] }));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.findings.findings.map((f) => f.title)).toEqual(["Typo in name", "Kept"]);
+    expect(parsed.dropped).toEqual([
+      { path: "findings.1.path", issue: expect.any(String) },
+      { path: "findings.2.fix", issue: expect.any(String) },
+    ]);
+    expect(parsed.findings.summary).toBe("Fine. 2 findings were dropped as malformed.");
+  });
+
+  it("keeps the summary within its cap when it names a drop", () => {
+    const parsed = parseFindings(block({ ...good, summary: "s".repeat(1500), findings: [finding(), "nope"] }));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.findings.summary.length).toBeLessThanOrEqual(1500);
+      expect(parsed.findings.summary).toMatch(/1 finding was dropped as malformed\.$/);
+    }
+  });
+
+  it("trims over-long text instead of failing", () => {
+    const parsed = parseFindings(block({ ...good, findings: [finding({ title: "t".repeat(121), body: "b".repeat(2500) })] }));
+    expect(parsed).toMatchObject({ ok: true, dropped: [] });
+    if (parsed.ok) expect(parsed.findings.findings[0]).toMatchObject({ title: "t".repeat(120), body: "b".repeat(2000) });
+  });
+
+  describe("version 2, the autonomous rubric (design §2.5)", () => {
+    const question = {
+      ...finding({ severity: "needs_human", category: "design", path: null, line: null, fix: null }),
+      question: "Should this be a new package?",
+      options: ["new package", "inside shared"],
+      recommended: "inside shared",
+    };
+    const major = { ...finding({ severity: "major" as never, category: "bug" }), decision: "Chose a guard over a throw because callers retry." };
+    const v2 = (findings: unknown[]) => block({ version: 2, summary: "Fine.", findings });
+    const without = (o: Record<string, unknown>, key: string) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
+
+    it("takes questions with question, options and recommendation, and majors with a decision", () => {
+      const parsed = parseFindings(v2([finding(), major, question]), "autonomous");
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) expect(countFindings(parsed.findings)).toEqual({ minor: 1, major: 1, needsHuman: 1 });
+    });
+
+    it("takes a recommendation that differs from an option only in space or case as that option", () => {
+      const parsed = parseFindings(v2([{ ...question, recommended: " Inside Shared " }]), "autonomous");
+      expect(parsed).toMatchObject({ ok: true, dropped: [] });
+      if (parsed.ok) expect(parsed.findings.findings[0]).toMatchObject({ recommended: "inside shared" });
+    });
+
+    it("drops a major without its decision and a question without options, and keeps the rest", () => {
+      const parsed = parseFindings(v2([finding(), without(major, "decision"), without(question, "options")]), "autonomous");
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      expect(countFindings(parsed.findings)).toEqual({ minor: 1, major: 0, needsHuman: 0 });
+      expect(parsed.dropped.map((d) => d.path)).toEqual(["findings.1.decision", "findings.2.options"]);
+    });
+
+    it.each(["question", "options", "recommended"])("refuses a needs_human without %s", (key) => {
+      const parsed = parseFindings(v2([without(question, key)]), "autonomous");
+      expect(parsed).toMatchObject({ ok: false, error: expect.stringContaining(key) });
+    });
+
+    it.each([
+      ["a question without a question mark", { ...question, question: "Should this be a new package." }],
+      ["one option", { ...question, options: ["inside shared"] }],
+      ["five options", { ...question, options: ["a", "b", "c", "d", "inside shared"] }],
+      ["a recommendation that is not an option", { ...question, recommended: "something else" }],
+      ["a major without its decision", without(major, "decision")],
+    ])("refuses %s", (_name, f) => {
+      expect(parseFindings(v2([f]), "autonomous").ok).toBe(false);
+    });
+
+    it("holds each rubric to its own version", () => {
+      expect(parseFindings(block(good), "autonomous")).toMatchObject({ ok: false, error: expect.stringContaining("version 2") });
+      expect(parseFindings(v2([finding()]))).toMatchObject({ ok: false, error: expect.stringContaining("version 1") });
+      expect(parseFindings(v2([finding()]), "standard").ok).toBe(false);
+    });
   });
 });
 
@@ -114,6 +242,56 @@ describe("buildReview", () => {
     expect(built.body).not.toMatch(/@[a-z]/);
     expect(built.body.trim().endsWith(`<!-- polvo:review run=${ID} -->`)).toBe(true);
     expect(POLVO_MARKER_RE.test(built.body)).toBe(true);
+  });
+
+  it("version 1 keeps its counts line; version 2 counts, lists and decides major findings, in the diff or not", () => {
+    const v1 = buildReview({ findings: { version: 1, summary: "s", findings: [finding()] }, diff, ledgerId: ID, redact: (s) => s });
+    expect(v1.body).toContain("\nMinor: 1 · Needs a person: 0\n");
+    expect(v1.body).not.toContain("Major");
+
+    const major = (o: Partial<GithubFindingV1> & { decision: string }) => ({ ...finding(o), severity: "major" as const, category: "bug" as const, question: null, options: null, recommended: null, decision: o.decision });
+    const built = buildReview({
+      findings: {
+        version: 2,
+        summary: "s",
+        findings: [
+          major({ title: "Off the diff", path: "src/z.ts", line: 40, decision: "Chose a guard over a rewrite because @dev said so" }),
+          major({ title: "On the diff", line: 2, decision: "Chose X over Y because Z" }),
+          major({ title: "Whole PR", path: null, line: null, decision: "Chose tests over docs" }),
+          { ...finding({ title: "Small" }), path: "src/q.ts", question: null, options: null, recommended: null, decision: null },
+        ],
+      },
+      diff,
+      ledgerId: ID,
+      redact: (s) => s.replace("SECRET", "[redacted]"),
+    });
+    expect(built.body).toContain("\nMajor: 3 · Minor: 1 · Needs a person: 0\n");
+    // Off-diff majors are in the body, under their own heading, before the minor ones, with their decision.
+    const body = built.body;
+    expect(body.indexOf("**Major**")).toBeGreaterThan(0);
+    expect(body.indexOf("**Major**")).toBeLessThan(body.indexOf("**Minor**"));
+    expect(body).toContain("Off the diff");
+    expect(body).toContain("Whole PR");
+    expect(body).toContain(`Decision: Chose a guard over a rewrite because @${ZWSP}dev said so`);
+    expect(body).toContain("Decision: Chose tests over docs");
+    // The in-diff one is inline, with its decision.
+    expect(built.comments).toHaveLength(1);
+    expect(built.comments[0]!.body).toMatch(/^\*\*Major · bug:\*\* On the diff/);
+    expect(built.comments[0]!.body).toContain("Decision: Chose X over Y because Z");
+    expect(body).not.toContain("On the diff");
+  });
+
+  it("puts the decisions in a fix's body, and says where a landed fix went", () => {
+    const f2 = { ...finding({ title: "Guard it" }), severity: "major" as const, question: null, options: null, recommended: null, decision: "Chose a guard over a rewrite because it is local" };
+    const base = { prNumber: 3, reviewUrl: null, findings: [f2, finding()], checks: { kind: "none" as const }, ledgerId: ID, redact: (s: string) => s };
+    const stacked = buildFixPr(base);
+    expect(stacked).toContain("**Decisions**\n- Guard it: Chose a guard over a rewrite because it is local");
+    expect(stacked).toContain("This pull request goes into the branch of #3");
+    expect(buildFixPr({ ...base, findings: [finding()] })).not.toContain("**Decisions**");
+    const landed = buildFixPr({ ...base, landed: { sha: "c".repeat(40), branch: "polvo/chat-tabs" } });
+    expect(landed).toContain("polvo added `cccccccccccc` to `polvo/chat-tabs`, a branch it opened, after its checks passed.");
+    expect(landed).not.toContain("This pull request goes into");
+    expect(landed).toContain(`<!-- polvo:fix run=${ID} -->`);
   });
 
   it("knows which head lines a patch shows", () => {
@@ -232,39 +410,35 @@ describe("store", () => {
   });
 
   it("shows a fork's refused fix row, and a manual re-run as an automation run", () => {
-    const row = {
-      id: ID,
-      kind: "fix",
-      state: "skipped",
-      reason: "fork",
-      message: "fork",
-      source: "manual",
-      harness: "claude",
-      fullName: "acme/app",
-      prNumber: 1,
-      prTitle: "t",
-      prUrl: "https://github.com/acme/app/pull/1",
-      headSha: "a".repeat(40),
-      fromFork: true,
-      minor: 0,
-      needsHuman: 0,
-      reviewUrl: null,
-      fixPrUrl: null,
-      fixBranch: null,
-      sessionId: null,
-      runId: null,
-      approvalId: null,
-      automationId: null,
-      automationRunId: null,
-      nodeId: null,
-      reviewRunId: null,
-      findings: null,
-      costUsd: null,
-      createdAt: new Date(),
-      startedAt: null,
-      finishedAt: null,
-    } satisfies GhRun;
+    const row = ghRun();
     expect(runDto(row)).toMatchObject({ kind: "fix", state: "skipped", reason: "fork", source: "automation" });
+  });
+});
+
+describe("the review node's output", () => {
+  it("counts major findings and what a fix of scope all acts on; version 1 has no major", () => {
+    const v2 = {
+      version: 2,
+      summary: "Read it.",
+      findings: [
+        finding(),
+        { ...finding(), severity: "major", category: "bug", decision: "Chose X over Y because Z" },
+        { ...finding(), severity: "major", category: "tests", decision: "Chose a test over none because the repo tests this" },
+        {
+          ...finding(),
+          severity: "needs_human",
+          category: "design",
+          question: "Should it live in Postgres?",
+          options: ["Postgres", "Valkey"],
+          recommended: "Postgres",
+        },
+      ],
+    };
+    const row = ghRun({ kind: "review", state: "escalated", reason: "needs_human", fromFork: false, minor: 1, needsHuman: 1, findings: v2 });
+    expect(reviewOutput(row)).toMatchObject({ minor: 1, major: 2, fixable: 3, needsHuman: 1 });
+    const v1 = ghRun({ kind: "review", state: "posted", reason: null, fromFork: false, minor: 2, findings: { version: 1, summary: "s", findings: [finding(), finding()] } });
+    expect(reviewOutput(v1)).toMatchObject({ minor: 2, major: 0, fixable: 2, needsHuman: 0 });
+    expect(reviewOutput(ghRun({ kind: "review", state: "skipped", fromFork: false }))).toMatchObject({ major: 0, fixable: 0 });
   });
 });
 

@@ -57,6 +57,7 @@ export const GH_RUN_REASONS = {
     "draft",
     "too_large",
     "nothing_to_fix",
+    "rounds_used",
   ],
   failed: [
     "checkout_failed",
@@ -66,8 +67,12 @@ export const GH_RUN_REASONS = {
     "push_failed",
     "token_problem",
   ],
-  escalated: ["needs_human", "checks_failed", "fix_refused"],
+  escalated: ["needs_human", "checks_failed", "fix_refused", "checks_baseline_red", "attempts_used"],
 } as const;
+/** How a fix reached GitHub: a stacked PR, a commit on the PR's own branch, or a draft PR. */
+export const GH_FIX_DELIVERIES = ["stacked", "landed", "draft"] as const;
+/** A `needs_human` finding posted as its own review thread (design §2.4). */
+export const GH_QUESTION_STATES = ["asked", "answered", "dropped", "fixed", "stale"] as const;
 export const GH_POLL_OUTCOMES = ["ok", "not_modified", "rate_limited", "error"] as const;
 
 /** One row per repository a GitHub trigger watches, shared by every automation on it. */
@@ -122,12 +127,19 @@ export const ghPrs = pgTable(
     fixPrs: integer("fix_prs").notNull().default(0),
     /** A manual re-run was asked for this head: the next review of it is not a duplicate. */
     rerunSha: text("rerun_sha"),
+    /** Questions in state `asked`: the trigger reads review threads only while this is above 0. */
+    openQuestions: integer("open_questions").notNull().default(0),
+    /** The head a review found clean with no open question and green checks. */
+    readySha: text("ready_sha"),
     closedAt: ts("closed_at"),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [
     primaryKey({ columns: [t.fullName, t.number] }),
-    check("gh_prs_counts_check", sql`${t.reviews} >= 0 and ${t.fixPrs} >= 0`),
+    check(
+      "gh_prs_counts_check",
+      sql`${t.reviews} >= 0 and ${t.fixPrs} >= 0 and ${t.openQuestions} >= 0`,
+    ),
   ],
 );
 
@@ -171,8 +183,17 @@ export const ghRuns = pgTable(
     automationRunId: uuid("automation_run_id"),
     nodeId: text("node_id"),
     reviewRunId: uuid("review_run_id"),
-    /** The parsed, validated findings of a review (`githubFindingsSchema`). */
+    /**
+     * The parsed, validated findings of a review (`githubFindingsSchema`, version 1 or 2). A fix:
+     * the findings of its review it acted on, in the same shape.
+     */
     findings: jsonb("findings"),
+    /** A fix: edit runs made so far (one per try after red checks). 0 for reviews. */
+    attempts: integer("attempts").notNull().default(0),
+    /** A fix: each check's baseline and fix result, `[{ command, baseline, fix, … }]`. */
+    checks: jsonb("checks"),
+    /** A fix that reached GitHub: how (`GH_FIX_DELIVERIES`). */
+    delivered: text("delivered"),
     costUsd: real("cost_usd"),
     createdAt: ts("created_at").notNull().defaultNow(),
     startedAt: ts("started_at"),
@@ -183,7 +204,14 @@ export const ghRuns = pgTable(
     check("gh_runs_state_check", oneOf(t.state, GH_RUN_STATES)),
     check("gh_runs_source_check", oneOf(t.source, GH_RUN_SOURCES)),
     check("gh_runs_reason_check", reasonCheck(t.state, t.reason)),
-    check("gh_runs_counts_check", sql`${t.minor} >= 0 and ${t.needsHuman} >= 0`),
+    check(
+      "gh_runs_counts_check",
+      sql`${t.minor} >= 0 and ${t.needsHuman} >= 0 and ${t.attempts} >= 0`,
+    ),
+    check(
+      "gh_runs_delivered_check",
+      sql`${t.delivered} is null or ${oneOf(t.delivered, GH_FIX_DELIVERIES)}`,
+    ),
     /**
      * One review per head per automation; skipped and failed rows and manual re-runs aside (a
      * refused harness or a failed run must not block the next try). Fixes are not covered: one
@@ -201,6 +229,63 @@ export const ghRuns = pgTable(
     index("gh_runs_created_idx").on(t.createdAt, t.id),
     index("gh_runs_pr_idx").on(t.fullName, t.prNumber),
   ],
+);
+
+/**
+ * The bot's questions on a PR (design §2.4), one per `needs_human` finding of a review, each its
+ * own review thread. The answer is the answerers' comments in the thread, as untrusted text.
+ */
+export const ghQuestions = pgTable(
+  "gh_questions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    fullName: text("full_name").notNull(),
+    prNumber: integer("pr_number").notNull(),
+    /** The `gh_runs` review the finding came from. */
+    reviewRunId: uuid("review_run_id").notNull(),
+    /** The finding's index in that review's `findings`. */
+    findingIndex: integer("finding_index").notNull(),
+    /** GitHub's GraphQL node id of the review thread. Null until posted. */
+    threadId: text("thread_id"),
+    /** The bot's review comment that opened the thread. Null until posted. */
+    commentId: bigint("comment_id", { mode: "number" }),
+    state: text("state").notNull().default("asked"),
+    /** The answerers' comments after the question, capped. Untrusted text. */
+    answer: text("answer"),
+    /** The numeric GitHub id of who resolved the thread. */
+    answeredBy: bigint("answered_by", { mode: "number" }),
+    askedAt: ts("asked_at").notNull().defaultNow(),
+    answeredAt: ts("answered_at"),
+    /**
+     * The `answered_at` (or `asked_at`) of the answer that last fired a fix. Equal to the current
+     * one: this answer fired already, so a restart does not fire it again (review m1).
+     */
+    firedAnswerAt: ts("fired_answer_at"),
+  },
+  (t) => [
+    check("gh_questions_state_check", oneOf(t.state, GH_QUESTION_STATES)),
+    check("gh_questions_finding_index_check", sql`${t.findingIndex} >= 0`),
+    /** A finding is asked once. */
+    uniqueIndex("gh_questions_finding_uq").on(t.reviewRunId, t.findingIndex),
+    index("gh_questions_pr_idx").on(t.fullName, t.prNumber, t.state),
+  ],
+);
+
+/**
+ * Check results cached per head and command list (design §2.1), so the baseline runs once per
+ * head. `results`: `[{ command, exit, timedOut, durationMs, tail }]`, `tail` already redacted.
+ */
+export const ghChecks = pgTable(
+  "gh_checks",
+  {
+    fullName: text("full_name").notNull(),
+    headSha: text("head_sha").notNull(),
+    /** A hash of the ordered command list. */
+    commandsHash: text("commands_hash").notNull(),
+    results: jsonb("results").notNull(),
+    ranAt: ts("ran_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.fullName, t.headSha, t.commandsHash] })],
 );
 
 /** Per-repo daily counters, shared by every automation and tool on the repo. */

@@ -3,6 +3,7 @@ import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
 import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 import { ListBulletsIcon } from "@phosphor-icons/react/dist/csr/ListBullets";
 import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
+import { waitsOnOwner } from "@polvo/shared";
 import {
   AgentAvatar,
   Banner,
@@ -338,12 +339,10 @@ function NeedsYou() {
   const queue = useReview().data;
   const count = queue?.count ?? 0;
   if (!queue || count === 0) return null;
-  // The one entry the count is about: waiting, with something to decide.
-  const only =
-    count === 1
-      ? queue.entries.find((e) => e.state === "waiting" && e.actions.some((a) => a !== "open"))
-      : undefined;
-  const to = only ? only.link : "/review";
+  // The one entry the count is about: it waits on the owner. One settled on GitHub is read on
+  // the Review page, where its link out is.
+  const only = count === 1 ? queue.entries.find(waitsOnOwner) : undefined;
+  const to = only && only.kind !== "github" ? only.link : "/review";
   if (to === pathname) return null;
   return (
     <div className="roster__needs">

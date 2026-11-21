@@ -388,20 +388,25 @@ describe("claude plugin", () => {
   });
 
   it("health reports a missing binary, and the probe never leaves its HOME behind", async () => {
-    const before = readdirSync(tmpdir()).filter((n: string) =>
-      n.startsWith("polvo-claude-probe-"),
-    ).length;
-    const host = await createTestHost({
-      plugins: [createClaudePlugin()],
-      config: { claude: { binaryPath: "/nonexistent/claude" } },
-    });
-    const health = await host.kernel.health(host.space.id, "claude");
-    expect(health.status).toBe("unavailable");
-    await host.dispose();
-    const after = readdirSync(tmpdir()).filter((n: string) =>
-      n.startsWith("polvo-claude-probe-"),
-    ).length;
-    expect(after).toBe(before);
+    // A TMPDIR of its own: under `turbo run test` other packages' suites probe Claude in the
+    // shared one at the same time, so counting there is a race.
+    const saved = process.env.TMPDIR;
+    const own = mkdtempSync(join(tmpdir(), "polvo-claude-health-"));
+    process.env.TMPDIR = own;
+    try {
+      const host = await createTestHost({
+        plugins: [createClaudePlugin()],
+        config: { claude: { binaryPath: "/nonexistent/claude" } },
+      });
+      const health = await host.kernel.health(host.space.id, "claude");
+      expect(health.status).toBe("unavailable");
+      await host.dispose();
+      expect(readdirSync(own).filter((n: string) => n.startsWith("polvo-claude-probe-"))).toEqual([]);
+    } finally {
+      if (saved === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = saved;
+      rmSync(own, { recursive: true, force: true });
+    }
   });
 
   it("test prompt without any sign-in says what to do", async () => {

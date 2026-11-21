@@ -17,6 +17,7 @@ import {
   GITHUB_REVIEW_PORTS,
   githubEscalateNodeConfig,
   githubEscalateNodeOutput,
+  githubFindingsSchema,
   githubFixNodeConfig,
   githubFixNodeOutput,
   githubPullRequestPayload,
@@ -28,6 +29,7 @@ import {
 } from "@polvo/shared";
 
 import { resumeEscalate, runEscalate } from "./escalate.js";
+import { countFindings } from "./findings.js";
 import { resumeFix, runFix } from "./fix.js";
 import { finishReview, startReview, type ReviewStep } from "./review.js";
 import type { Scope } from "./scope.js";
@@ -38,9 +40,23 @@ const MIN = 60_000;
 /** The scope of the space the node runs in; null when the plugin is off there. */
 export type ScopeOf = (spaceId: string) => Scope | null;
 
+const FIX_SUMMARY = {
+  minor: "Fix the small things",
+  approved: "Fix what I approved",
+  all: "Fix what the review found",
+  answered: "Fix what I answered",
+} as const;
+
 const off = { status: "failed", error: "The GitHub plugin is switched off in this space.", reason: "error" } as const;
 
+/** The review's `major` findings: version 2 only, read from the findings the row kept. */
+function majorOf(row: GhRun): number {
+  const parsed = githubFindingsSchema.safeParse(row.findings);
+  return parsed.success ? countFindings(parsed.data).major : 0;
+}
+
 export function reviewOutput(row: GhRun): GithubReviewNodeOutput {
+  const major = majorOf(row);
   return githubReviewNodeOutput.parse({
     reviewId: row.id,
     repo: row.fullName,
@@ -49,6 +65,8 @@ export function reviewOutput(row: GhRun): GithubReviewNodeOutput {
     fromFork: row.fromFork,
     skipReason: row.state === "skipped" ? row.reason : null,
     minor: row.minor,
+    major,
+    fixable: row.minor + major,
     needsHuman: row.needsHuman,
     reviewUrl: row.reviewUrl,
     sessionId: row.sessionId,
@@ -117,6 +135,7 @@ function reviewNode(scopeOf: ScopeOf): NodeType<GithubReviewNodeConfig, GithubRe
         idempotencyKey: ctx.idempotencyKey,
         // A trigger that fired on a draft had `includeDrafts` on.
         allowDraft: trigger.success && trigger.data.draft,
+        rubric: ctx.config.rubric,
       });
       return reviewResult(step);
     },
@@ -129,7 +148,7 @@ function reviewNode(scopeOf: ScopeOf): NodeType<GithubReviewNodeConfig, GithubRe
         findGhRunOfNode(db, { automationRunId: ctx.automationRunId, nodeId: ctx.nodeId, kind: "review" }),
       );
       if (!row) return { status: "failed", error: "The review's ledger row is gone.", reason: "error" };
-      return reviewResult(await finishReview(s, ctx.services, row.id));
+      return reviewResult(await finishReview(s, ctx.services, row.id, ctx.config.rubric));
     },
   });
 }
@@ -190,7 +209,7 @@ export function buildNodes(scopeOf: ScopeOf, tools: Map<string, ToolDef>): NodeT
       output: githubFixNodeOutput,
       ports: [...GITHUB_FIX_PORTS],
       policy: { ...DEFAULT_NODE_POLICY, retries: 0, timeoutMs: 60 * MIN },
-      summarize: (c) => (c.findings === "minor" ? "Fix the small things" : "Fix what I approved"),
+      summarize: (c) => FIX_SUMMARY[c.findings],
       run: (ctx) => {
         const s = scopeOf(ctx.space.id);
         return s ? runFix(s, ctx) : Promise.resolve(off);

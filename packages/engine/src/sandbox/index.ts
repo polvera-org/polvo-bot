@@ -48,6 +48,8 @@ export {
 } from "./slot.js";
 
 export const MAX_SANDBOX_STEPS = 20;
+/** `exec`'s `rev`: a full commit id only, never a ref name or anything git could read as an option. */
+const REV_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** What `exec` needs to know about the session. */
 export interface SandboxSession {
@@ -189,9 +191,16 @@ export function createSandbox(d: SandboxDeps): SandboxService {
       const proxy = d.egress.proxyUrl(token);
       Object.assign(stepEnv, { HTTPS_PROXY: proxy, HTTP_PROXY: proxy, https_proxy: proxy, http_proxy: proxy });
     }
+    const started = Date.now();
     try {
       const r = await runStep(ops, { p, uid, command: s.command, env: stepEnv, timeoutMs: s.timeoutMs, ...(signal ? { signal } : {}) });
-      return { command: s.command, exitCode: r.code, timedOut: r.timedOut, output: d.redactor.redact(r.output) };
+      return {
+        command: s.command,
+        exitCode: r.code,
+        timedOut: r.timedOut,
+        output: d.redactor.redact(r.output),
+        durationMs: Date.now() - started,
+      };
     } finally {
       d.egress?.revoke(token);
       // Nothing of a step survives into the next one (R-08).
@@ -206,6 +215,8 @@ export function createSandbox(d: SandboxDeps): SandboxService {
       const ok = available();
       if (!ok.ok) throw new EngineError("unavailable", ok.reason);
       checkSteps(q.steps);
+      if (q.rev !== undefined && !REV_RE.test(q.rev))
+        throw new EngineError("invalid", "A revision to copy is a full commit id.");
       const gitDir = await checkSession(space, q);
       const rt = await d.spaces.resolve(space);
       const signal = q.signal ? { signal: q.signal } : {};
@@ -216,13 +227,13 @@ export function createSandbox(d: SandboxDeps): SandboxService {
       try {
         await ensureShim(ops, config.dataDir);
         p = await prepareSlot(ops, config.dataDir, uid);
-        await copyCommitted(ops, { gitDir, rev: "HEAD", sourceAs: rt.runAs, p, uid, ...signal });
+        await copyCommitted(ops, { gitDir, rev: q.rev ?? "HEAD", sourceAs: rt.runAs, p, uid, ...signal });
         const env = sandboxEnv(config.dataDir, p);
         for (const s of q.steps) {
           if (q.signal?.aborted) break;
           const r = await step(p, uid, s, env, q.signal);
           results.push(r);
-          if (r.timedOut || r.exitCode !== 0) break;
+          if ((r.timedOut || r.exitCode !== 0) && !s.continueOnFailure) break;
         }
         return { steps: results };
       } catch (err) {

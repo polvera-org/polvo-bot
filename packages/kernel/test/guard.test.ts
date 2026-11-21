@@ -201,13 +201,22 @@ describe("kernel-api stubs", () => {
     const step = (command: string) => ({ command, timeoutMs: 1, network: "off" as const });
     await expect(
       sandbox.exec(space, { pluginId: "github", sessionId: "s1", steps: [step("pnpm test")] }),
-    ).resolves.toEqual({ steps: [{ command: "pnpm test", exitCode: 0, timedOut: false, output: "" }] });
+    ).resolves.toEqual({ steps: [{ command: "pnpm test", exitCode: 0, timedOut: false, output: "", durationMs: 0 }] });
     expect(sandbox.calls).toHaveLength(1);
-    // A batch stops at the first failing step.
+    // A batch stops at the first failing step, unless that step says to go on.
     sandbox.onExec((_s, q) => ({ exitCode: q.command === "b" ? 2 : 0, timedOut: false, output: "" }));
     const out = await sandbox.exec(space, { pluginId: "github", sessionId: "s1", steps: [step("a"), step("b"), step("c")] });
     expect(out.steps.map((s) => [s.command, s.exitCode])).toEqual([["a", 0], ["b", 2]]);
     expect(sandbox.calls.map((c) => c.command)).toEqual(["pnpm test", "a", "b"]);
+    const rev = "c".repeat(40);
+    const on = await sandbox.exec(space, {
+      pluginId: "github",
+      sessionId: "s1",
+      rev,
+      steps: [{ ...step("b"), continueOnFailure: true }, step("c")],
+    });
+    expect(on.steps.map((s) => [s.command, s.exitCode])).toEqual([["b", 2], ["c", 0]]);
+    expect(sandbox.calls.slice(-2).map((c) => c.rev)).toEqual([rev, rev]);
 
     const managed = createFakeManagedWorkspaces();
     const q = {

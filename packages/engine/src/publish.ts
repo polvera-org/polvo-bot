@@ -1,11 +1,21 @@
 // Contract G8, design §6.9: publishing an agent's fix of an unvetted change. Host-side only: the
 // push uses the workspace's push credential at command scope, never forced, and only after the
-// gate below passes and the target branch's head is still the commit the fix was made on.
+// gate below passes and the target branch's head is still the commit the fix was made on. `land`
+// (github-autofix design §2.2) pushes the one fix commit onto that branch instead of opening a PR:
+// only an agent/* or polvo/* branch, never the default one, leased on the head it was made on.
+// Agent configuration a harness would load as its own is refused in every mode; a dependency or
+// lockfile change is refused when landing (review M3), so it goes out as a PR a person merges.
 import path from "node:path";
 
 import type { ManagedWorkspaceService, SpaceRef } from "@polvo/kernel";
 import { getSession, getWorkspace, updateSession } from "@polvo/db";
-import { AGENT_BRANCH_RE, isWorkspaceError } from "@polvo/workspaces";
+import {
+  AGENT_BRANCH_RE,
+  assertRemoteBranch,
+  dependencyFilePaths,
+  isStrippedConfigPath,
+  isWorkspaceError,
+} from "@polvo/workspaces";
 import type { GitAuth, Workspaces } from "@polvo/workspaces";
 
 import { inSpace } from "./core/context.js";
@@ -37,7 +47,24 @@ export function fixRefusal(
   if (packageScriptsChanged.length) return { reason: "package_scripts", paths: packageScriptsChanged };
   const sensitive = files.filter((f) => isSensitivePath(f));
   if (sensitive.length) return { reason: "sensitive", paths: sensitive };
+  // A harness in a trusted checkout would read these as its own instructions or settings (M3).
+  const agentConfig = files.filter((f) => isStrippedConfigPath(f));
+  if (agentConfig.length) return { reason: "agent_config", paths: agentConfig };
   return null;
+}
+
+/**
+ * Why a fix may not land on the branch itself, or null (review M3): a change to what an install
+ * fetches (dependency fields of a `package.json`, a lockfile or another manifest). Landing skips
+ * the owner's merge, and the sandbox's `--ignore-scripts` install keeps such a change's checks
+ * green; as a PR a person merges it may go out.
+ */
+export function landRefusal(
+  files: string[],
+  packageDepsChanged: string[],
+): { reason: string; paths: string[] } | null {
+  const deps = [...new Set([...packageDepsChanged, ...dependencyFilePaths(files)])];
+  return deps.length ? { reason: "dependencies", paths: deps } : null;
 }
 
 const REFUSAL_TEXT: Record<string, string> = {
@@ -45,7 +72,13 @@ const REFUSAL_TEXT: Record<string, string> = {
   ci_or_hooks: "The fix changes CI, hook or package-manager configuration",
   package_scripts: "The fix changes package.json scripts",
   sensitive: "The fix changes sensitive files",
+  agent_config:
+    "The fix adds or changes agent instructions or settings (such as CLAUDE.md, AGENTS.md, .mcp.json, .claude/ or .cursor/), which an agent would follow as its own",
+  dependencies:
+    "The fix changes dependencies or a lockfile, which goes out only as a pull request a person merges",
   head_moved: "The pull request moved after the fix was made.",
+  not_own_branch: "A fix lands only on an agent/* or polvo/* branch, never the default branch.",
+  not_one_commit: "A fix lands only as one commit on the head it was made on.",
 };
 
 export interface PublishDeps {
@@ -164,6 +197,16 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
       throw new EngineError("no_checkout", "That session has no checkout.");
     if (!/^[0-9a-f]{40}$/.test(q.expectHeadSha))
       throw new EngineError("invalid", "expectHeadSha must be a full commit sha.");
+    const land = q.mode === "land";
+    if (land) {
+      if (!q.defaultBranch)
+        throw new EngineError("invalid", "Landing a fix needs the repository's default branch.");
+      try {
+        assertRemoteBranch(q.base, q.defaultBranch);
+      } catch {
+        refuse("not_own_branch", [q.base]);
+      }
+    }
     const workspace = await inSpace(space, (db) => getWorkspace(db, session.workspaceId!));
     if (!workspace?.remoteUrl)
       throw new EngineError("workspace_unavailable", "The workspace has no remote to push to.");
@@ -177,6 +220,8 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
       d.redactor.isSensitivePath(p),
     );
     if (why) refuse(why.reason, why.paths);
+    const landWhy = land ? landRefusal(changes.files, changes.packageDepsChanged) : null;
+    if (landWhy) refuse(landWhy.reason, landWhy.paths);
 
     const remoteUrl = workspace.remoteUrl;
     const mirrorPath = ref.mirrorPath;
@@ -188,6 +233,17 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
         ...(auth ? { auth } : {}),
       });
       if (head !== q.expectHeadSha) refuse("head_moved");
+      if (land) {
+        // One commit on the head, leased on it: a fast-forward of `base` or nothing.
+        const pushed = await d.workspaces.push(ref, {
+          remoteUrl,
+          baseBranch: q.defaultBranch!,
+          remoteBranch: q.base,
+          onto: q.expectHeadSha,
+          ...(auth ? { auth } : {}),
+        });
+        return { pushedSha: pushed.sha, prUrl: null, prNumber: null };
+      }
       const pushed = await d.workspaces.push(ref, {
         remoteUrl,
         baseBranch: q.base,
@@ -216,6 +272,8 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
         : await publish();
     } catch (err) {
       if (isWorkspaceError(err, "ci")) refuse("ci_or_hooks");
+      if (land && isWorkspaceError(err, "stale")) refuse("head_moved");
+      if (land && isWorkspaceError(err, "refused")) refuse("not_one_commit");
       if (isWorkspaceError(err, "busy"))
         throw new EngineError("busy", "A run holds the checkout; publish after it ends.");
       if (isWorkspaceError(err))

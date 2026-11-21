@@ -28,8 +28,10 @@ export {
   assertSlug,
   isBranchName,
   ciConfigPaths,
+  dependencyFilePaths,
   isSensitivePath,
   makeSlug,
+  PACKAGE_DEPENDENCY_KEYS,
   slugify,
 } from "./paths.js";
 

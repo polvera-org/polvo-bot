@@ -75,6 +75,19 @@ export type ProposalPatch = Partial<
 >;
 
 /**
+ * True when a proposal published the pull request at `prUrl` (its GitHub page): Polvo's own flow
+ * opened it. Compared without case. Any state counts: a merged or closed one was Polvo's too.
+ */
+export async function isProposalPr(db: TenantDb, prUrl: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: prProposals.id })
+    .from(prProposals)
+    .where(sql`lower(${prProposals.prUrl}) = ${prUrl.toLowerCase()}`)
+    .limit(1);
+  return row !== undefined;
+}
+
+/**
  * Inserts a row in state `proposed`. A second live row for the same chat and folder is a unique
  * violation (`PROPOSAL_LIVE_UQ`); read `getLiveProposal` first and update that one instead.
  */

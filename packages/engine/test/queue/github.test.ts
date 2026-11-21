@@ -1,0 +1,137 @@
+// The queue's `github` entries (github-autofix design 2.6): each kind of what the GitHub plugin's
+// loop leaves on GitHub in words, read-only (only `open`), linking out with `url`, and counted with
+// what waits on the owner, so the badge, the pill and the page agree. A plugin that is off gives
+// none; the rest of the queue still shows.
+import { randomUUID } from "node:crypto";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createAutomation, fireAutomation } from "@polvo/db";
+
+import { createReviewQueue, githubEntry, githubSource, waitingCount, waitsOnOwner } from "../../src/index.js";
+import type { GithubQueueItem, QueueSource } from "../../src/index.js";
+import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
+import type { TestDb } from "../support/safety-db.js";
+import { startCrew } from "../orchestration/support.js";
+import type { Crew } from "../orchestration/support.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(SKIP_MESSAGE);
+
+const PR = "https://github.com/acme/app/pull/4";
+const item = (over: Partial<GithubQueueItem> & Pick<GithubQueueItem, "kind">): GithubQueueItem => ({
+  id: randomUUID(),
+  repo: "acme/app",
+  prNumber: 4,
+  prTitle: "Add chat tabs",
+  prUrl: PR,
+  url: PR,
+  automationId: null,
+  automationRunId: null,
+  since: new Date(Date.UTC(2026, 10, 20, 9)),
+  ...over,
+});
+const checks = [
+  { command: "pnpm install --frozen-lockfile", install: true, passed: true },
+  { command: "pnpm lint", install: false, passed: true },
+  { command: "pnpm test", install: false, passed: true },
+];
+
+describe("github entries", () => {
+  it("each row of the table: read-only, linking out, counted", () => {
+    const rows = [
+      item({ kind: "question", url: `${PR}#discussion_r11`, question: { text: "Should sessions live in Postgres?", options: ["Postgres", "Valkey"], recommended: "Postgres" } }),
+      item({ kind: "answered", count: 2, reason: "daily_cap", message: "Today's 5 fix runs for this repo are used. More tomorrow." }),
+      item({ kind: "ready", fixed: 3, decisions: 1, checks }),
+      item({ kind: "fix", url: "https://github.com/acme/app/pull/5", checks }),
+      item({ kind: "fix_failed", url: "https://github.com/acme/app/pull/6", draft: true, message: "`pnpm test` passed before this fix and failed with it", checks: [{ command: "pnpm test", install: false, passed: false }] }),
+      item({ kind: "rounds", message: "This pull request used its 3 fix rounds with 2 findings left." }),
+    ];
+    const entries = rows.map((r) => githubEntry(r, "Review and fix issues · acme/app"));
+    expect(entries.map((e) => e.title)).toEqual([
+      "Question for you: Add chat tabs",
+      "Answered, not started: Add chat tabs",
+      "Ready to merge: Add chat tabs",
+      "Fix to merge: Add chat tabs",
+      "Fix did not pass its checks: Add chat tabs",
+      "Fix rounds used: Add chat tabs",
+    ]);
+    for (const [i, e] of entries.entries()) {
+      expect(e).toMatchObject({
+        id: `github:${rows[i]!.id}`,
+        kind: "github",
+        sourceId: rows[i]!.id,
+        actions: ["open"],
+        url: rows[i]!.url,
+        link: "/settings/github",
+        blocking: false,
+        state: "waiting",
+        from: { kind: "automation", threadId: null, agentId: null, label: "Review and fix issues · acme/app" },
+      });
+      expect(e.details).toContainEqual({ label: "Pull request", value: PR });
+      expect(waitsOnOwner(e)).toBe(true);
+    }
+    expect(waitingCount(entries)).toBe(6);
+    const [question, answered, ready, fix, failed] = entries;
+    expect(question!.details).toContainEqual({ label: "Options", value: "Postgres (polvo would pick this); Valkey" });
+    expect(answered!.problem).toBe("Answered, not started: Today's 5 fix runs for this repo are used. More tomorrow.");
+    expect(answered!.asks).toContain("starts it again by itself");
+    expect(ready!.asks).toContain("Polvo never merges");
+    expect(ready!.details).toContainEqual({ label: "Checks", value: "pnpm lint passed, pnpm test passed" });
+    expect(ready!.details).toContainEqual({ label: "Fixed", value: "3 findings, 1 decision" });
+    expect(fix!.details).toContainEqual({ label: "Fix pull request", value: "https://github.com/acme/app/pull/5" });
+    expect(failed!.problem).toBe("Its checks failed.");
+    // The rounds are used: the answers will not start by themselves.
+    expect(githubEntry(item({ kind: "answered", count: 1, reason: "rounds_used", message: "used" }), null).asks).toContain("will not start");
+    // No automation known: named after the repository.
+    expect(githubEntry(item({ kind: "ready" }), null).from.label).toBe("acme/app");
+    // Its run, when known, is the app's link.
+    const a = randomUUID();
+    const r = randomUUID();
+    expect(githubEntry(item({ kind: "rounds", automationId: a, automationRunId: r }), null).link).toBe(`/automations/${a}/runs/${r}`);
+  });
+
+  it("a plugin that is off gives no entries, and the rest of the queue still shows", async () => {
+    const off = githubSource(() => Promise.reject(new Error("Switch on the GitHub plugin first.")));
+    const other: QueueSource = { name: "x", entries: () => Promise.resolve([]) };
+    const space = { id: randomUUID(), schemaName: "s", slug: "s", timezone: "UTC" };
+    expect(await createReviewQueue([other, off]).list(space)).toEqual([]);
+    const throws = githubSource(() => {
+      throw new Error("Switch on the GitHub plugin first.");
+    });
+    expect(await createReviewQueue([other, throws]).list(space)).toEqual([]);
+    expect(await githubSource(() => Promise.resolve([])).entries(space)).toEqual([]);
+  });
+});
+
+describe.skipIf(!reachable)("github entries in a space", () => {
+  let db: TestDb;
+  let t: Crew;
+  beforeAll(async () => {
+    db = await openTestDb();
+    t = await startCrew({ space: await db.space() });
+  });
+  afterAll(async () => {
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  it("are named after their automation and linked to its run", async () => {
+    const { automation, run } = await t.db(async (d) => {
+      const a = await createAutomation(d, { name: "Review and fix issues · acme/app" });
+      const fired = await fireAutomation(d, { automationId: a.id, triggerType: "manual", triggerKey: "github-queue-test" });
+      return { automation: a, run: fired!.run };
+    });
+    const ready = item({ kind: "ready", automationId: automation.id, automationRunId: run.id, fixed: 1, decisions: 0, checks: null });
+    const list = await createReviewQueue([githubSource(() => Promise.resolve([ready]))]).list(t.space);
+    expect(list).toEqual([
+      expect.objectContaining({
+        id: `github:${ready.id}`,
+        from: expect.objectContaining({ kind: "automation", label: "Review and fix issues · acme/app" }),
+        link: `/automations/${automation.id}/runs/${run.id}`,
+        url: PR,
+        details: expect.arrayContaining([{ label: "Checks", value: "None ran on this pull request" }]),
+      }),
+    ]);
+    expect(waitingCount(list)).toBe(1);
+  });
+});

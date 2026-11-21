@@ -4,6 +4,7 @@
 import { startFakeGithub, type FakeGithub } from "@polvo/plugin-github/testing";
 import {
   automationSchema,
+  githubCheckSuggestionsSchema,
   githubConnectionSchema,
   githubLimitsSchema,
   githubOverviewSchema,
@@ -32,6 +33,7 @@ interface GithubClient {
   checkGithubConnection(): Promise<unknown>;
   disconnectGithub(): Promise<unknown>;
   updateGithubRepo(fullName: string, patch: GithubRepoPatch): Promise<unknown>;
+  getGithubCheckSuggestions(fullName: string): Promise<unknown>;
   pauseGithubRepo(fullName: string, body: GithubPauseInput): Promise<unknown>;
   pauseGithub(body: GithubPauseInput): Promise<unknown>;
   resetGithubAutomation(fullName: string): Promise<unknown>;
@@ -53,6 +55,7 @@ const UNKNOWN = `github_pat_${"u".repeat(40)}`;
 const APP = "acme/app";
 const DOCS = "acme/docs";
 const OLD = "acme/old";
+const RESOLVE = "acme/resolve";
 const day = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
 
 describe.skipIf(!reachable)("github contract (web client against the composed server, real plugin, fake GitHub)", () => {
@@ -162,6 +165,67 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     expect(githubRepoSchema.parse(await web.updateGithubRepo(OLD, { autoReview: false })).automation).toBeNull();
 
     expect((await refusal(web.updateGithubRepo("acme/nope", { autoReview: true }))).status).toBe(404);
+  });
+
+  it("fix modes: an existing small fix stays as it is; Everything it can needs a check, then switches over and back", async () => {
+    gh.repo(RESOLVE, {
+      files: { "package.json": JSON.stringify({ packageManager: "pnpm@10.0.0", scripts: { lint: "eslint .", test: "vitest", dev: "vite" } }) },
+    });
+    gh.state.users.push({ id: 7, login: "Owner" });
+    // An older client's switches: the small fix, as installs made before this change have it.
+    const small = githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { autoReview: true, autoFix: true }));
+    expect(small.settings).toMatchObject({ fixMode: "small", autoFix: true });
+    expect(small.automation).toMatchObject({ enabled: true, sourceKey: GITHUB_BUNDLE_KEYS.reviewFixPrs });
+    const smallId = small.automation!.automationId;
+    const installed = automationSchema.parse(await automations.getAutomation(smallId));
+    // Reading the screen again changes nothing about it.
+    await repos();
+    expect((await repoOf(RESOLVE)).settings.fixMode).toBe("small");
+    expect(automationSchema.parse(await automations.getAutomation(smallId))).toEqual(installed);
+
+    // Without a check: refused, with the reason, and nothing moves.
+    const refused = await refusal(web.updateGithubRepo(RESOLVE, { fixMode: "all" }));
+    expect(refused.status).toBe(409);
+    expect(refused.message).toMatch(/at least one check/);
+    expect((await repoOf(RESOLVE)).automation).toMatchObject({ automationId: smallId, enabled: true });
+
+    // Suggestions come from the default branch's package.json scripts.
+    const suggested = githubCheckSuggestionsSchema.parse(await web.getGithubCheckSuggestions(RESOLVE));
+    expect(suggested.commands).toEqual(["pnpm lint", "pnpm test"]);
+
+    const all = githubRepoSchema.parse(
+      await web.updateGithubRepo(RESOLVE, { fixMode: "all", checks: suggested.commands, answerers: ["owner"] }),
+    );
+    expect(all.settings).toMatchObject({ fixMode: "all", autoFix: true, checks: ["pnpm lint", "pnpm test"], answerers: [{ id: 7, login: "Owner" }] });
+    expect(all.automation).toMatchObject({ enabled: true, sourceKey: GITHUB_BUNDLE_KEYS.reviewResolvePrs, custom: false });
+    const resolveId = all.automation!.automationId;
+    expect(automationSchema.parse(await automations.getAutomation(smallId)).enabled).toBe(false);
+    const graph = automationSchema.parse(await automations.getAutomation(resolveId));
+    const node = (id: string) => graph.nodes.find((n) => n.id === id)!;
+    expect(node("when").config).toMatchObject({ repo: RESOLVE, answerers: [{ id: 7, login: "Owner" }] });
+    expect(node("fix_all").config).toMatchObject({ findings: "all", landFixes: "own_prs", noChecks: "refuse", checks: ["pnpm lint", "pnpm test"] });
+
+    // An unknown login is the field's error; a login saved before keeps its id without asking.
+    const lookups = () => gh.state.requests.filter((r) => r.path.startsWith("/users/")).length;
+    const asked = lookups();
+    const unknown = await refusal(web.updateGithubRepo(RESOLVE, { answerers: ["owner", "nobody-here"] }));
+    expect(unknown).toMatchObject({ status: 400, code: "validation_error" });
+    expect(unknown.details).toMatchObject({ issues: [{ key: "answerers", message: expect.stringMatching(/nobody-here/) }] });
+    expect(lookups()).toBe(asked + 1); // only the new login was asked
+    expect((await repoOf(RESOLVE)).settings.answerers).toEqual([{ id: 7, login: "Owner" }]);
+    // Empty: anyone who can resolve the thread.
+    expect(githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { answerers: [] })).settings.answerers).toEqual([]);
+    // Taking the checks away from Everything it can is refused too.
+    expect((await refusal(web.updateGithubRepo(RESOLVE, { checks: [] }))).status).toBe(409);
+
+    // Back to the small fix: the same instance as before comes back, and it does not land fixes.
+    const back = githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { fixMode: "small" }));
+    expect(back.automation).toMatchObject({ automationId: smallId, enabled: true, sourceKey: GITHUB_BUNDLE_KEYS.reviewFixPrs });
+    expect(automationSchema.parse(await automations.getAutomation(resolveId)).enabled).toBe(false);
+    const off = githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { fixMode: "off" }));
+    expect(off.settings).toMatchObject({ autoReview: true, fixMode: "off", autoFix: false });
+    expect(off.automation).toMatchObject({ enabled: true, sourceKey: GITHUB_BUNDLE_KEYS.reviewPrs });
+    expect(githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { autoReview: false })).automation).toBeNull();
   });
 
   it("custom: an edited automation shows as custom, refuses the switches, and resets", async () => {

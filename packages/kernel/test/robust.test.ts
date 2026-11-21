@@ -371,7 +371,7 @@ describe("scoped services (H-05, design §5.2)", () => {
     });
     expect(fake.calls).toHaveLength(0);
     await expect(sandbox.exec(host.space, { pluginId: "scoped", sessionId: "s", steps })).resolves.toEqual({
-      steps: [{ command: "true", exitCode: 0, timedOut: false, output: "" }],
+      steps: [{ command: "true", exitCode: 0, timedOut: false, output: "", durationMs: 0 }],
     });
   });
 

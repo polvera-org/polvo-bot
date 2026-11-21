@@ -1,4 +1,5 @@
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
+import { ArrowsClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowsClockwise";
 import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { CaretUpIcon } from "@phosphor-icons/react/dist/csr/CaretUp";
 import { GitDiffIcon } from "@phosphor-icons/react/dist/csr/GitDiff";
@@ -15,6 +16,7 @@ import {
   useApproveProposalStack,
   useDecideProposal,
   useProposeFromThread,
+  useSyncProposal,
   useThreadProposals,
   type Proposal,
   type ProposalStackResult,
@@ -433,11 +435,12 @@ function ProposalActions({
 }) {
   const decide = useDecideProposal();
   const propose = useProposeFromThread();
+  const sync = useSyncProposal();
   const { toast } = useToast();
   const [editing, setEditing] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [viewing, setViewing] = useState(false);
-  const busy = decide.isPending || propose.isPending;
+  const busy = decide.isPending || propose.isPending || sync.isPending;
   const fail = (err: unknown, fallback: string) =>
     toast({ title: errorMessage(err, fallback), variant: "danger" });
 
@@ -538,7 +541,32 @@ function ProposalActions({
       );
       break;
     case "open":
-      if (p.unpushed)
+      // Commits landed on its branch on GitHub: they come in first, or the next push is refused.
+      if (p.remoteAhead)
+        buttons = (
+          <Button
+            size="sm"
+            variant="primary"
+            leadingIcon={<Icon icon={ArrowsClockwiseIcon} size={14} />}
+            loading={sync.isPending}
+            disabled={busy}
+            onClick={() =>
+              sync.mutate(p.id, {
+                onSuccess: (now) =>
+                  toast({
+                    title: now.unpushed
+                      ? "Synced with GitHub. Send the new commits when you're ready."
+                      : "Synced with GitHub. This chat has what landed there.",
+                    variant: "success",
+                  }),
+                onError: (err) => fail(err, "Couldn't sync with GitHub. Try again."),
+              })
+            }
+          >
+            Sync with GitHub
+          </Button>
+        );
+      else if (p.unpushed)
         buttons = (
           <Button
             size="sm"

@@ -32,10 +32,16 @@ export const PRLIMIT = "/usr/bin/prlimit";
  * memory actually mapped, so it caps what a process really takes. `--nproc` is per uid, and the
  * slot's uid is leased to one batch at a time. A cgroup (MemoryMax for the whole batch) would be
  * better, but the API runs as an unprivileged user that cannot create systemd scopes.
+ *
+ * Sized for a monorepo's checks (docs/plans/github-autofix.spike.md): RLIMIT_DATA also counts the
+ * code range each V8 isolate reserves, so at 4 GiB Node starts at most ~6 worker threads (pnpm's
+ * install pool crashed on a 12-CPU host) and typed lint of a large repo (~6 GiB in one process)
+ * cannot fit; 8 GiB fits both. A test run with turbo and vitest workers reached ~512 tasks, so
+ * `--nproc` is 1024. The sandbox runs only a fix's checks, so these caps reach nothing else.
  */
 export const SLOT_LIMITS = [
-  "--nproc=512",
-  "--data=4294967296",
+  "--nproc=1024",
+  "--data=8589934592",
   "--fsize=1073741824",
   "--nofile=4096",
 ] as const;
@@ -184,6 +190,11 @@ export function sandboxEnv(dataDir: string, p: SlotPaths, nodeBin?: string): Rec
     NODE_OPTIONS: `--max-old-space-size=${NODE_HEAP_MB}`,
     // No node compile cache (dev-harness review M2); TMPDIR is the slot's own anyway.
     NODE_DISABLE_COMPILE_CACHE: "1",
+    // pnpm sizes its worker pool from the host's CPU count; each worker is a V8 isolate under
+    // RLIMIT_DATA, so a fixed pool keeps an install from depending on the host (spike §3.1).
+    PNPM_MAX_WORKERS: "4",
+    // turbo phones home on every run; with no network it only fails, but it should not try.
+    TURBO_TELEMETRY_DISABLED: "1",
   };
 }
 

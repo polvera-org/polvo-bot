@@ -1,12 +1,41 @@
-// The Reviewer's answer, parsed (contract §5): exactly one fenced `polvo-findings` JSON block,
-// strict schema, hard length caps. Anything else is `invalid_output` and nothing is posted.
-import { githubFindingsSchema, type GithubFindings } from "@polvo/shared";
+// The Reviewer's answer, parsed (contract §5): exactly one fenced `polvo-findings` JSON block.
+// The envelope is strict: no block, two blocks, bad JSON, a wrong `version` or `summary` is
+// `invalid_output` and nothing is posted. The rubric fixes the version (github-autofix design
+// §2.5): `standard` takes version 1, `autonomous` version 2. Findings are parsed one at a time
+// (review M1): what is safe to repair is repaired, a finding that still fails is dropped and
+// named, and the review fails only when the block had findings and every one was dropped.
+import {
+  githubFindingV1Schema,
+  githubFindingV2Schema,
+  type GithubFinding,
+  type GithubFindings,
+  type GithubReviewRubric,
+} from "@polvo/shared";
+import { z } from "zod";
 
 const BLOCK_RE = /```polvo-findings[^\S\n]*\n([\s\S]*?)\n[^\S\n]*```/g;
 
-export type ParsedFindings = { ok: true; findings: GithubFindings } | { ok: false; error: string };
+/** The findings version each rubric asks for in its prompt. */
+export const RUBRIC_VERSION = { standard: 1, autonomous: 2 } as const satisfies Record<GithubReviewRubric, GithubFindings["version"]>;
 
-export function parseFindings(text: string): ParsedFindings {
+/** The summary's cap, the same as `githubFindingsSchema`'s. */
+const SUMMARY_MAX = 1500;
+
+/** The envelope: everything but the findings themselves, which are parsed one at a time. */
+const envelopeSchema = z.strictObject({
+  version: z.union([z.literal(1), z.literal(2)]),
+  summary: z.string().max(SUMMARY_MAX),
+  findings: z.array(z.unknown()).max(50),
+});
+
+/** A finding that did not parse after repair: where (`findings.<i>.<key>`) and why. */
+export type DroppedFinding = { path: string; issue: string };
+
+export type ParsedFindings =
+  | { ok: true; findings: GithubFindings; dropped: DroppedFinding[] }
+  | { ok: false; error: string };
+
+export function parseFindings(text: string, rubric: GithubReviewRubric = "standard"): ParsedFindings {
   const blocks = [...text.matchAll(BLOCK_RE)].map((m) => m[1] ?? "");
   if (blocks.length === 0)
     return { ok: false, error: "The Reviewer's answer has no polvo-findings block." };
@@ -18,18 +47,84 @@ export function parseFindings(text: string): ParsedFindings {
   } catch {
     return { ok: false, error: "The Reviewer's polvo-findings block is not valid JSON." };
   }
-  const parsed = githubFindingsSchema.safeParse(json);
-  if (!parsed.success) {
-    const first = parsed.error.issues[0];
+  const envelope = envelopeSchema.safeParse(json);
+  if (!envelope.success) return { ok: false, error: `The Reviewer's findings do not match the format: ${issueText(envelope.error)}.` };
+  const { version, summary, findings: raw } = envelope.data;
+  const want = RUBRIC_VERSION[rubric];
+  if (version !== want)
+    return { ok: false, error: `The Reviewer's findings are version ${version}; this review asked for version ${want}.` };
+  const schema = version === 1 ? githubFindingV1Schema : githubFindingV2Schema;
+  const kept: GithubFinding[] = [];
+  const dropped: DroppedFinding[] = [];
+  raw.forEach((item, i) => {
+    const parsed = schema.safeParse(repair(item, version));
+    if (parsed.success) kept.push(parsed.data);
+    else {
+      const first = parsed.error.issues[0];
+      dropped.push({ path: ["findings", i, ...(first?.path ?? [])].join("."), issue: first?.message ?? "invalid" });
+    }
+  });
+  if (raw.length > 0 && kept.length === 0) {
+    const first = dropped[0]!;
     return {
       ok: false,
-      error: `The Reviewer's findings do not match the format: ${first ? `${first.path.join(".") || "block"}: ${first.message}` : "invalid"}.`,
+      error: `The Reviewer's findings do not match the format: all ${raw.length} were malformed (${first.path}: ${first.issue}).`,
     };
   }
-  return { ok: true, findings: parsed.data };
+  return {
+    ok: true,
+    findings: { version, summary: withDropNote(summary, dropped.length), findings: kept } as GithubFindings,
+    dropped,
+  };
+}
+
+/** "N findings were dropped as malformed." for the posted summary and the ledger message. */
+export const droppedText = (n: number) => `${n} finding${n === 1 ? " was" : "s were"} dropped as malformed.`;
+
+function withDropNote(summary: string, n: number): string {
+  if (n === 0) return summary;
+  const note = droppedText(n);
+  const room = SUMMARY_MAX - note.length - 1;
+  const head = summary.length > room ? `${summary.slice(0, room - 1)}…` : summary;
+  return head ? `${head} ${note}` : note;
+}
+
+/** Hard caps of a finding's free text; longer text is trimmed (a path never is). */
+const CAPS = { title: 120, body: 2000, fix: 1000, question: 300, recommended: 200, decision: 500 } as const;
+const OPTION_MAX = 200;
+
+/**
+ * The safe repairs (review M1): a missing `fix`, `decision` or `question` reads as null, over-long
+ * text is trimmed, and a `recommended` that is one of the `options` after trimming and case-folding
+ * becomes that option. Nothing else changes; the schema still decides.
+ */
+function repair(item: unknown, version: 1 | 2): unknown {
+  if (typeof item !== "object" || item === null || Array.isArray(item)) return item;
+  const f: Record<string, unknown> = { ...(item as Record<string, unknown>) };
+  if (!("fix" in f)) f.fix = null;
+  if (version === 2) for (const key of ["decision", "question"] as const) if (!(key in f)) f[key] = null;
+  for (const [key, max] of Object.entries(CAPS)) {
+    const v = f[key];
+    if (typeof v === "string" && v.length > max) f[key] = v.slice(0, max);
+  }
+  if (Array.isArray(f.options))
+    f.options = f.options.map((o: unknown) => (typeof o === "string" && o.length > OPTION_MAX ? o.slice(0, OPTION_MAX) : o));
+  if (Array.isArray(f.options) && typeof f.recommended === "string") {
+    const fold = (s: string) => s.trim().toLowerCase();
+    const want = fold(f.recommended);
+    const match = f.options.find((o: unknown) => typeof o === "string" && fold(o) === want);
+    if (match !== undefined) f.recommended = match;
+  }
+  return f;
+}
+
+function issueText(error: z.ZodError): string {
+  const first = error.issues[0];
+  return first ? `${first.path.join(".") || "block"}: ${first.message}` : "invalid";
 }
 
 export const countFindings = (f: GithubFindings) => ({
   minor: f.findings.filter((x) => x.severity === "minor").length,
+  major: f.findings.filter((x) => x.severity === "major").length,
   needsHuman: f.findings.filter((x) => x.severity === "needs_human").length,
 });

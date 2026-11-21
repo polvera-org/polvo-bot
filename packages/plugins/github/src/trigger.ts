@@ -1,13 +1,17 @@
 // `github.pull_request` (contract §2.1): polls a repo's open PRs through the kernel poller
 // (`ctx.jobs`, G4), with the stored ETag, and fires once per head commit per automation
 // (`<repo>#<n>@<sha>`, `overlap: "allow"`, G9). Polvo's own heads are skipped by the fix-branch
-// name, or by the bot's user id AND this install's mark on the `Polvo-Run:` trailer (`mark.ts`).
+// name, or by the bot's user id AND this install's mark on the `Polvo-Run:` trailer (`mark.ts`),
+// except a fix commit that landed on the PR's own branch: it fires once, for its verifying review.
 // Every tick (after a sleep too) at most `catchUp` PRs fire, newest head first; the rest fire on
-// later ticks.
+// later ticks. With `answered` in its events (github-autofix design §2.4), a PR with open questions
+// also has its review threads read each tick (`questions.ts`); answers that settled for the
+// debounce fire once, as one run, keyed by the questions they answer. Polling only, no webhook.
 import {
   closeGhPrsExcept,
   getGhRepo,
   listOpenGhPrs,
+  markGhQuestionsFired,
   seeGhPr,
   setGhPrHeadOwn,
   upsertGhRepo,
@@ -22,7 +26,8 @@ import {
 } from "@polvo/shared";
 
 import { isGithubError } from "./api.js";
-import { seenOf } from "./review.js";
+import { dueAnswers, readAnswers } from "./questions.js";
+import { landedHead, seenOf } from "./review.js";
 import { botUserId, hasToken, ownCommit, withApi, type Scope } from "./scope.js";
 
 type Outcome = "ok" | "not_modified" | "rate_limited" | "error";
@@ -34,6 +39,8 @@ interface Armed {
   /** The head each PR last fired with, for this automation (the trigger key makes it exactly-once anyway). */
   fired: Map<number, string>;
   ticks: number;
+  /** Answers fired (`<question id>@<answered at>`): not fired again in a bigger set. */
+  answered?: Set<string>;
 }
 
 async function note(
@@ -150,13 +157,47 @@ export async function pollOnce(
   const firing: GhPr[] = [];
   for (const pr of candidates) {
     if (firing.length >= config.catchUp) break;
-    if (!(await own(s, pr, bot))) firing.push(pr);
+    if (!(await own(s, pr, bot)) || (await landedHead(s, pr))) firing.push(pr);
   }
   for (const pr of firing) {
     await tctx.fire({ key: `${repo}#${pr.number}@${pr.headSha}`, payload: payloadOf(pr, now), overlap: "allow" });
     armed.fired.set(pr.number, pr.headSha);
   }
+  if ((config.events as readonly string[]).includes("answered")) await answers(s, tctx, armed, open, now);
   await note(s, repo, { outcome, message: null, openPrs: open.length, nextInMs: interval });
+}
+
+/**
+ * The `answered` event: threads are read only for PRs with open questions (never a fork's: it gets
+ * no answer loop), and answers fire once they settled for the debounce.
+ */
+async function answers(
+  s: Scope,
+  tctx: TriggerContext<GithubPullRequestTriggerConfig>,
+  armed: Armed,
+  open: GhPr[],
+  now: Date,
+): Promise<void> {
+  const { config } = tctx;
+  const skip = (armed.answered ??= new Set());
+  for (const pr of open) {
+    if (pr.fromFork || (config.baseBranch && pr.baseRef !== config.baseBranch)) continue;
+    if (pr.openQuestions > 0)
+      await readAnswers(s, pr, config.answerers).catch((err: unknown) =>
+        s.ctx.log.warn({ err: err instanceof Error ? err.message.slice(0, 300) : String(err), pr: pr.number }, "github: could not read the review threads"),
+      );
+    const due = await dueAnswers(s, pr, { settleMs: config.debounceMinutes * 60_000, now, skip });
+    if (!due) continue;
+    const payload = githubPullRequestPayload.parse({
+      ...payloadOf(pr, now),
+      event: "answered",
+      questionIds: due.questionIds,
+      reviewId: due.reviewId,
+    });
+    await tctx.fire({ key: due.key, payload, overlap: "allow" });
+    for (const f of due.firings) skip.add(f);
+    await s.deps.store.run(s.space, (db) => markGhQuestionsFired(db, due.fired));
+  }
 }
 
 /** `arm`: one kernel poller per automation, disposed by the trigger manager or the scope. */

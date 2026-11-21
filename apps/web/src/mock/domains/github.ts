@@ -13,7 +13,9 @@ import {
   presetOf,
   type AutomationEdge,
   type AutomationNode,
+  type GithubAnswerer,
   type GithubConnectionDto,
+  type GithubFixMode,
   type GithubLimitsDto,
   type GithubOverviewDto,
   type GithubRepoAutomation,
@@ -23,6 +25,9 @@ import {
 } from "@polvo/shared";
 
 import {
+  GITHUB_MOCK_SUGGESTIONS,
+  GITHUB_MOCK_USERS,
+  MANAGED_DESCRIPTION,
   MANAGED_KEY,
   MANAGED_NAME,
   buildScenario,
@@ -53,7 +58,8 @@ const SOURCES = "automationSources";
 const RUNTIME = "pluginRuntime";
 const BASE = "/plugins/github";
 
-const MANAGED_KINDS: ManagedKind[] = ["review_fix", "review"];
+const MANAGED_KINDS: ManagedKind[] = ["review_resolve", "review_fix", "review"];
+const FIX_MODE_OF: Record<ManagedKind, GithubFixMode> = { review: "off", review_fix: "small", review_resolve: "all" };
 
 function runtime(ctx: MockContext): PluginRuntimeRow {
   const table = ctx.db.table<PluginRuntimeRow>(RUNTIME);
@@ -190,7 +196,24 @@ function managedOf(ctx: MockContext, r: GhRepoRow): Managed {
 
 /** The switches as they really are: whichever managed automation is on, with the stored params. */
 function settingsOf(r: GhRepoRow, m: Managed): GithubRepoSettings {
-  return { ...r.settings, autoReview: m.on !== null, autoFix: m.on === "review_fix" };
+  const fixMode = m.on ? FIX_MODE_OF[m.on] : "off";
+  return { ...r.settings, autoReview: m.on !== null, autoFix: fixMode !== "off", fixMode };
+}
+
+/** As the real API: saved logins keep their id; new ones must be users GitHub (the mock) knows. */
+function answerersOf(saved: GithubAnswerer[], logins: string[]): GithubAnswerer[] {
+  const unique = [...new Map(logins.map((l) => [l.toLowerCase(), l])).values()];
+  const known = new Map(saved.map((a) => [a.login.toLowerCase(), a]));
+  const find = (l: string) =>
+    known.get(l.toLowerCase()) ?? GITHUB_MOCK_USERS.find((u) => u.login.toLowerCase() === l.toLowerCase());
+  const unknown = unique.filter((l) => !find(l));
+  if (unknown.length)
+    throw invalid("Check who may answer.", {
+      issues: [
+        { key: "answerers", message: `GitHub has no user called ${unknown.join(", ")}. Check the spelling.` },
+      ],
+    });
+  return [...new Map(unique.map((l) => find(l)!).map((a) => [a.id, a])).values()];
 }
 
 function automationDto(
@@ -322,10 +345,7 @@ function installOrUpdate(
     id: newId,
     spaceId: ctx.space(),
     name,
-    description:
-      kind === "review"
-        ? "Reviews each new commit on a pull request and asks you about anything that needs a person."
-        : "Reviews each new commit, opens a small PR with fixes for the minor findings, and asks you about the rest.",
+    description: MANAGED_DESCRIPTION[kind],
     enabled: false,
     nodes: g.nodes,
     edges: g.edges,
@@ -410,9 +430,14 @@ export const routes = [
     if (m.custom) throw conflict(CUSTOM);
     const patch = parse(githubRepoPatch, ctx.body);
     const next = applyGithubRepoPatch(settingsOf(r, m), patch);
+    if (patch.answerers !== undefined) next.answerers = answerersOf(r.settings.answerers, patch.answerers);
     // As the real API: switching off stays possible on an archived repo.
     if (r.archived && next.autoReview)
       throw conflict("This repository is archived on GitHub, so nothing can run on it.");
+    if (next.fixMode === "all" && next.checks.length === 0)
+      throw conflict(
+        "Review and fix issues needs at least one check: polvo runs the checks before a fix goes out. Add the commands under Checks first.",
+      );
     if (
       next.autoFix &&
       (!r.canPush || state.connection.missing.some((s) => s.permission === "contents"))
@@ -435,6 +460,12 @@ export const routes = [
     r.settings = { ...next, paused: r.settings.paused };
     save(ctx, state);
     return repoDto(ctx, r);
+  }),
+
+  route("GET", `${BASE}/repos/:owner/:repo/check-suggestions`, (ctx) => {
+    const state = load(ctx);
+    usable(state.connection);
+    return { commands: GITHUB_MOCK_SUGGESTIONS[repoOf(state, ctx).fullName] ?? [] };
   }),
 
   route("POST", `${BASE}/repos/:owner/:repo/pause`, (ctx) => {

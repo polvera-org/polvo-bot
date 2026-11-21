@@ -43,6 +43,7 @@ import {
   isSensitivePath as baseIsSensitive,
   literal,
   newPath,
+  PACKAGE_DEPENDENCY_KEYS,
   realDir,
   safeRepoRel,
 } from "./paths.js";
@@ -612,25 +613,31 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
   }
 
   /** The `package.json` files among `files` whose `scripts` differ between `from` and `to`. */
-  async function scriptsChanged(
+  const scriptsChanged = (mirror: string, from: string, to: string, files: string[]) =>
+    packageFieldsChanged(mirror, from, to, files, ["scripts"]);
+
+  /** The `package.json` files among `files` where any of `keys` differs between `from` and `to`. */
+  async function packageFieldsChanged(
     mirror: string,
     from: string,
     to: string,
     files: string[],
+    keys: readonly string[],
   ): Promise<string[]> {
-    const scriptsAt = async (rev: string, file: string): Promise<string> => {
+    const fieldsAt = async (rev: string, file: string): Promise<string> => {
       const r = await hostGit(mirror, ["cat-file", "blob", `${rev}:${file}`], { ok: [0, 128] });
       if (r.code !== 0) return "null";
       try {
-        const parsed = JSON.parse(r.stdout) as { scripts?: unknown };
-        return JSON.stringify(parsed?.scripts ?? null);
+        const parsed = JSON.parse(r.stdout) as Record<string, unknown> | null;
+        if (keys.length === 1) return JSON.stringify(parsed?.[keys[0]!] ?? null);
+        return JSON.stringify(keys.map((k) => parsed?.[k] ?? null));
       } catch {
         return "unparsable";
       }
     };
     const out: string[] = [];
     for (const f of files.filter((p) => p === "package.json" || p.endsWith("/package.json"))) {
-      const [before, after] = [await scriptsAt(from, f), await scriptsAt(to, f)];
+      const [before, after] = [await fieldsAt(from, f), await fieldsAt(to, f)];
       if (before !== after || after === "unparsable") out.push(f);
     }
     return out;
@@ -1762,6 +1769,92 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     },
 
     /**
+     * Brings commits that landed on the branch's remote copy (`remoteBranch` on `remoteUrl`: a fix
+     * GitHub merged into it, or one Polvo landed) into the local branch, so its next push is a
+     * fast-forward (github-autofix design 2.2). Fetched into the mirror's `refs/polvo/remote/*`,
+     * never over a local branch. The remote holds the local tip: a fast-forward; both moved: a merge
+     * commit by `author`, or `conflicts` and nothing changed. Unsaved changes: nothing done.
+     */
+    async syncToRemote(
+      c: CheckoutRef,
+      o: { remoteUrl: string; remoteBranch: string; auth?: GitAuth; author: { name: string; email: string } },
+    ): Promise<
+      | { status: "current" | "synced"; tipSha: string; remoteSha: string; merged?: boolean }
+      | { status: "conflicts"; remoteSha: string; conflicts: string[] }
+      | { status: "unsaved" }
+      | { status: "gone" }
+    > {
+      checkRef(c);
+      assertBranchName(o.remoteBranch);
+      classifyRemoteUrl(o.remoteUrl, { allowLocal, allowLoopbackHttp: allowHttp(o.remoteUrl) });
+      const ids = commitIdents({ message: "", author: o.author });
+      return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
+        const mirror = await mirrorOf(c.mirrorPath);
+        const s = await status(c);
+        if (!s.clean) return { status: "unsaved" as const };
+        const ref = `refs/polvo/remote/${o.remoteBranch}`;
+        const remote = await mirrorLocks.run(mirror, async () => {
+          await hostGit(mirror, ["update-ref", "-d", ref], { ok: [0, 1] });
+          await withRemoteEnv(o.remoteUrl, o.auth, remoteOpts(o.remoteUrl, allowLocal), (extraEnv, protocols) =>
+            hostGit(
+              mirror,
+              [
+                "fetch",
+                "--quiet",
+                "--no-write-fetch-head",
+                ...(protocols.includes("file") ? [uploadPackFor(localSourceDirs(o.remoteUrl))] : []),
+                "--",
+                o.remoteUrl,
+                `+refs/heads/${o.remoteBranch}:${ref}`,
+              ],
+              // 128: the branch is not on the remote (any more).
+              { protocols, extraEnv, timeoutMs: netTimeout, safeDirs: protocols.includes("file") ? [o.remoteUrl] : [], ok: [0, 128] },
+            ),
+          );
+          return (await hostGit(mirror, ["rev-parse", "--verify", "-q", `${ref}^{commit}`], { ok: [0, 1] })).stdout.trim();
+        });
+        if (!remote) return { status: "gone" as const };
+        const tip = s.tipSha;
+        const isAncestor = async (a: string, b: string) =>
+          (await hostGit(mirror, ["merge-base", "--is-ancestor", a, b], { ok: [0, 1] })).code === 0;
+        if (await isAncestor(remote, tip)) return { status: "current" as const, tipSha: tip, remoteSha: remote };
+        const { checkout, gitDir } = await checkoutGitDir(c);
+        if (await isAncestor(tip, remote)) {
+          await mirrorLocks.run(mirror, () => hostGit(mirror, ["update-ref", `refs/heads/${c.branch}`, remote, tip]));
+          const G = agentGit(c, gitDir, mirror);
+          // Two-tree read, as `syncToBase`: a clean tree has nothing to lose.
+          await G(["read-tree", "-m", "-u", tip, remote], { workTree: checkout, cwd: checkout });
+          await G(["update-ref", `refs/heads/${c.branch}`, remote]);
+          await G(["symbolic-ref", "HEAD", `refs/heads/${c.branch}`]);
+          return { status: "synced" as const, tipSha: remote, remoteSha: remote };
+        }
+        const m = await mergeTree(hostGit, mirror, tip, remote);
+        if (!m.clean) return { status: "conflicts" as const, remoteSha: remote, conflicts: m.conflicts };
+        await moveFiles(agentGit(c, gitDir, mirror), checkout, tip, m.tree);
+        const sha = await mirrorLocks.run(mirror, async () => {
+          const made = (
+            await hostGit(mirror, ["commit-tree", m.tree, "-p", tip, "-p", remote, "-F", "-"], {
+              input: `Merge ${o.remoteBranch} from the remote\n`,
+              extraEnv: {
+                GIT_AUTHOR_NAME: ids.author.name,
+                GIT_AUTHOR_EMAIL: ids.author.email,
+                GIT_COMMITTER_NAME: ids.committer.name,
+                GIT_COMMITTER_EMAIL: ids.committer.email,
+              },
+            })
+          ).stdout.trim();
+          const r = await hostGit(mirror, ["update-ref", "-m", "polvo: sync", `refs/heads/${c.branch}`, made, tip], {
+            ok: [0, 1, 128],
+          });
+          if (r.code !== 0) throw new WorkspaceError("conflict", "the branch moved while syncing; try again");
+          return made;
+        });
+        await syncCheckout(c, mirror, sha).catch(() => undefined);
+        return { status: "synced" as const, tipSha: sha, remoteSha: remote, merged: true };
+      });
+    },
+
+    /**
      * Threads: let the next segment continue in this checkout. Folds agent commits and reports
      * whether the tree is clean; the engine decides whether to carry it or start fresh.
      */
@@ -1808,6 +1901,13 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         guardBase?: string;
         /** The commit the owner approved. Any other tip is refused, nothing is pushed. */
         expectSha?: string;
+        /**
+         * Landing a fix on a pull request's own branch: the tip must be exactly one commit whose
+         * only parent is `onto`, and the remote branch must be at `onto` when the push lands (a
+         * lease on that value). With no `+` in the refspec and the tip a child of `onto`, the
+         * update can only be that fast-forward. Anything else is refused and nothing is pushed.
+         */
+        onto?: string;
       },
     ): Promise<{ sha: string; remoteBranch: string }> {
       checkRef(c);
@@ -1826,6 +1926,16 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           const sha = r.stdout.trim();
           if (o.expectSha && sha !== o.expectSha)
             throw new WorkspaceError("refused", "the branch moved after it was approved");
+          if (o.onto !== undefined) {
+            if (!SHA_RE.test(o.onto)) throw new WorkspaceError("config", "onto must be a full commit sha");
+            const line = (await hostGit(mirror, ["rev-list", "--parents", "-n", "1", sha])).stdout.trim();
+            const parents = line.split(" ").slice(1);
+            if (parents.length !== 1 || parents[0] !== o.onto)
+              throw new WorkspaceError(
+                "refused",
+                "refusing to land: the branch is not one commit on top of the expected head",
+              );
+          }
           if ((await appCommits(mirror, c.baseSha, sha)) === 0) {
             throw new WorkspaceError("empty", "nothing to push: commit first");
           }
@@ -1849,8 +1959,13 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
               "ci",
               `refusing to push CI configuration changes: ${ci.slice(0, 5).join(", ")}`,
             );
-          // The refspec has no `+`; the lease only ever allows creating the ref.
-          const lease = o.createOnly ? [`--force-with-lease=refs/heads/${remoteBranch}:`] : [];
+          // The refspec has no `+`. The lease only ever allows creating the ref, or (`onto`) moving
+          // it from `onto` to its one child.
+          const lease = o.createOnly
+            ? [`--force-with-lease=refs/heads/${remoteBranch}:`]
+            : o.onto
+              ? [`--force-with-lease=refs/heads/${remoteBranch}:${o.onto}`]
+              : [];
           const pushed = await withRemoteEnv(
             o.remoteUrl,
             o.auth,
@@ -1864,7 +1979,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
                   extraEnv,
                   timeoutMs: netTimeout,
                   safeDirs: protocols.includes("file") ? [o.remoteUrl] : [],
-                  ok: o.createOnly ? [0, 1] : [0],
+                  ok: o.createOnly || o.onto ? [0, 1] : [0],
                 },
               ),
           );
@@ -1872,7 +1987,9 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
             if (/\[rejected\] \(stale info\)/.test(pushed.stdout))
               throw new WorkspaceError(
                 "stale",
-                `the remote already has a branch named ${remoteBranch}`,
+                o.onto
+                  ? `${remoteBranch} moved: it is no longer at the expected head`
+                  : `the remote already has a branch named ${remoteBranch}`,
               );
             const detail = pushFailureDetail(pushed.stdout, pushed.stderr);
             const hint = pushFailureHint(`${pushed.stdout}\n${pushed.stderr}`);
@@ -1933,13 +2050,15 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     },
 
     /**
-     * What the branch changes against its base, for a publish gate (contract G8): the files, and
-     * the `package.json` files whose `scripts` differ (a script runs on install or test).
+     * What the branch changes against its base, for a publish gate (contract G8): the files, the
+     * `package.json` files whose `scripts` differ (a script runs on install or test), and those
+     * whose dependency fields differ (`PACKAGE_DEPENDENCY_KEYS`; a fix that lands may not).
      */
     async branchChanges(c: CheckoutRef): Promise<{
       tip: string;
       files: string[];
       packageScriptsChanged: string[];
+      packageDepsChanged: string[];
     }> {
       checkRef(c);
       const mirror = await mirrorOf(c.mirrorPath);
@@ -1958,7 +2077,8 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         .split("\0")
         .filter(Boolean);
       const packageScriptsChanged = await scriptsChanged(mirror, c.baseSha, tip, files);
-      return { tip, files, packageScriptsChanged };
+      const packageDepsChanged = await packageFieldsChanged(mirror, c.baseSha, tip, files, PACKAGE_DEPENDENCY_KEYS);
+      return { tip, files, packageScriptsChanged, packageDepsChanged };
     },
 
     /**

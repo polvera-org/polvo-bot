@@ -66,6 +66,11 @@ export function hasValidMark(key: Buffer | null, repo: string, commit: GhCommit)
   return got.length === want.length && timingSafeEqual(got, want);
 }
 
+/** The fix run's ledger id a commit's trailer names, or null. Says nothing about the mark's validity. */
+export function markedLedgerId(commit: GhCommit): string | null {
+  return MARK_RE.exec(commit.commit.message)?.[1] ?? null;
+}
+
 /** The bot's own commit: written by the bot's account AND marked by this install. */
 export function isOwnCommit(o: { key: Buffer | null; bot: number | null; repo: string; commit: GhCommit }): boolean {
   const { commit, bot } = o;

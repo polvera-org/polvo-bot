@@ -1,6 +1,6 @@
-// The owner's review queue (orchestration design 12.5, 12.6; one queue, pr-proposals design 2.9):
-// everything waiting for the owner, and the owner's decision on a review item. Behind the app's
-// sign-in guard like every /api route, the same as
+// The owner's review queue (orchestration design 12.5, 12.6; one queue, pr-proposals design 2.9;
+// GitHub's entries, github-autofix design 2.6): everything waiting for the owner, and the owner's
+// decision on a review item. Behind the app's sign-in guard like every /api route, the same as
 // `POST /api/approvals/:id/decision`: `by.userId` is the signed-in person, and only the space's
 // owner decides (`requireSpaceOwner`; a plain member gets 403, review m3). A harness cannot reach
 // the API (no session cookie, and the firewall rejects the port for pool users), so no agent
@@ -10,6 +10,7 @@ import {
   approvalSource,
   childSource,
   createReviewQueue,
+  githubSource,
   proposalSource,
   reviewItemSource,
   waitingCount,
@@ -21,6 +22,7 @@ import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
 import { childDto } from "./children.js";
+import { GitHubControl } from "../plugins/registry.js";
 import { requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
 import { ApiError } from "../http/errors.js";
 
@@ -67,11 +69,15 @@ export function reviewRoutes(app: ZApp, ctx: RouteContext): void {
     void items.catch(() => undefined);
     void waiting.catch(() => undefined);
     const proposals = ctx.deps.engine.proposals;
+    // What the GitHub plugin's review loop leaves on GitHub (github-autofix design 2.6). The
+    // plugin off in this space: none.
+    const github = ctx.deps.kernel.services.maybe(GitHubControl);
     const queue = createReviewQueue([
       approvalSource(ctx.deps.engine.approvals),
       reviewItemSource(orch.review, () => items),
       childSource(orch.review, () => waiting, proposals),
       proposalSource(proposals, ctx.deps.engine.approvals),
+      ...(github ? [githubSource((s) => github.queue(s))] : []),
     ]);
     const entries = await queue.list(space);
     const count = waitingCount(entries);

@@ -4,7 +4,8 @@
 // and pushes nothing; a closed one blocks the upper. No token: nothing is read. A refused token
 // puts the row off with its reason; a rate limit stops the round. GitHub here is a stand-in.
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -21,6 +22,7 @@ import type { GithubResult, PrRef, PrState, UpdatePrInput } from "@polvo/workspa
 import {
   MERGED_UNKNOWN_NOTE,
   NEEDS_SYNC_NOTE,
+  REMOTE_MOVED_NOTE,
   WATCH_AUTH_ERROR,
   createProposalWatcher,
 } from "../../src/index.js";
@@ -420,6 +422,69 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     failRead = new Map();
     await watcher.tick(t.space, { all: true });
     expect(await p().get(t.space, made.id)).toMatchObject({ state: "open", error: null });
+  });
+
+  /** A commit lands on `branch` of the remote from elsewhere (GitHub merging a fix into it). */
+  function landOn(remote: string, branch: string): string {
+    const dir = mkdtempSync(path.join(tmpdir(), "landed-"));
+    try {
+      const git = (...a: string[]) =>
+        execFileSync("git", ["-c", "protocol.file.allow=always", "-c", "user.name=Fixer", "-c", "user.email=fixer@example.com", ...a], { cwd: dir, stdio: "pipe" })
+          .toString()
+          .trim();
+      git("clone", "-q", "-b", branch, remote, "w");
+      writeFileSync(path.join(dir, "w", "fix.md"), "fixed on GitHub\n");
+      const w = (...a: string[]) => git("-C", path.join(dir, "w"), ...a);
+      w("add", "-A");
+      w("commit", "-q", "-m", "A fix landed");
+      w("push", "-q", "origin", branch);
+      return w("rev-parse", "HEAD");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("a commit landed on the branch on GitHub: the chat is told, the update waits for Sync with GitHub, then goes out", async () => {
+    const remote = await withRemote();
+    const { f, upperId } = await openStack();
+    const upper = (await p().get(t.space, upperId))!;
+    const landed = landOn(remote, upper.remoteBranch!);
+    prs.get(upper.prNumber!)!.headSha = landed;
+    const childMessages = () => leadMessages(f.child.childThreadId);
+
+    // The watcher sees a head Polvo did not push, checks the branch itself, and says so once.
+    await watcher.tick(t.space, { all: true });
+    expect(await p().get(t.space, upperId)).toMatchObject({ state: "open", note: REMOTE_MOVED_NOTE, remoteAhead: true });
+    const told = (await childMessages()).filter((m) => m.text.startsWith(`New commits landed on ${upper.remoteBranch}`));
+    expect(told).toHaveLength(1);
+    await watcher.tick(t.space, { all: true });
+    expect((await childMessages()).filter((m) => m.text.startsWith("New commits landed on"))).toHaveLength(1);
+    const audit = await t.db((d) => listAudit(d, { target: upperId, action: "proposal.remote_moved" }));
+    expect(audit).toHaveLength(1);
+
+    // An update approved before the sync is not a refused push: nothing goes out, the chat hears why.
+    put(f.childDir, "later.md", "later\n");
+    await p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "Upper", body: "", by: owner() });
+    await approve(upperId);
+    await t.settle();
+    expect(await p().get(t.space, upperId)).toMatchObject({ state: "open", unpushed: true, note: REMOTE_MOVED_NOTE, error: null });
+    expect(gitIn(remote, "rev-parse", `refs/heads/${upper.remoteBranch}`)).toBe(landed);
+    expect((await childMessages()).some((m) => m.text === `Nothing was pushed: ${REMOTE_MOVED_NOTE}`)).toBe(true);
+
+    // Sync with GitHub: what landed is merged into the chat's branch; the note is gone.
+    const synced = await p().syncRemote(t.space, upperId, { by: by() });
+    expect(synced).toMatchObject({ state: "open", unpushed: true, remoteAhead: false, note: null });
+    expect(gitIn(f.mirror, "merge-base", "--is-ancestor", landed, synced.tipSha)).toBe("");
+    expect(await t.db((d) => listAudit(d, { target: upperId, action: "proposal.sync" }))).toEqual([
+      expect.objectContaining({ detail: expect.objectContaining({ remoteSha: landed, merged: true }) }),
+    ]);
+
+    // The next update is a fast-forward of the branch on GitHub, not a refused push.
+    await approve(upperId);
+    await t.settle();
+    expect(await p().get(t.space, upperId)).toMatchObject({ state: "open", unpushed: false, error: null, note: null });
+    expect(gitIn(remote, "rev-parse", `refs/heads/${upper.remoteBranch}`)).toBe(synced.tipSha);
+    expect((await childMessages()).some((m) => m.text.startsWith("The push did not go through"))).toBe(false);
   });
 
   it("a rate limit stops the round and says when to come back; stop ends the watcher", async () => {

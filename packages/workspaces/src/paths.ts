@@ -117,6 +117,56 @@ export function ciConfigPaths(paths: string[]): string[] {
   return paths.filter((p) => CI_PATH_RES.some((re) => re.test(p.replaceAll("\\", "/"))));
 }
 
+// ---- dependencies: what an install fetches and runs -----------------------------------------------
+
+/** `package.json` fields that choose what an install fetches (a fix that lands may not change them). */
+export const PACKAGE_DEPENDENCY_KEYS = [
+  "dependencies",
+  "devDependencies",
+  "optionalDependencies",
+  "peerDependencies",
+  "bundleDependencies",
+  "bundledDependencies",
+  "overrides",
+  "resolutions",
+  "pnpm",
+  "packageManager",
+] as const;
+
+/** Lockfiles and dependency manifests, at any depth, other than `package.json` (read by field) and `requirements*.txt`. */
+const DEPENDENCY_FILES = new Set([
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  ".pnpmfile.cjs",
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+  "yarn.lock",
+  "bun.lock",
+  "bun.lockb",
+  "deno.lock",
+  "Pipfile",
+  "Pipfile.lock",
+  "poetry.lock",
+  "uv.lock",
+  "pyproject.toml",
+  "Gemfile",
+  "Gemfile.lock",
+  "go.mod",
+  "go.sum",
+  "Cargo.toml",
+  "Cargo.lock",
+  "composer.json",
+  "composer.lock",
+]);
+
+/** The lockfiles and non-`package.json` dependency manifests among `paths`. */
+export function dependencyFilePaths(paths: string[]): string[] {
+  return paths.filter((p) => {
+    const name = p.replaceAll("\\", "/").split("/").at(-1) ?? "";
+    return DEPENDENCY_FILES.has(name) || /^requirements[^/]*\.txt$/.test(name);
+  });
+}
+
 // ---- what the app keeps out of git ---------------------------------------------------------------
 
 /** Lines for `info/exclude`: the app's own files in a checkout. */
