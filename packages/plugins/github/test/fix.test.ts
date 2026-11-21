@@ -6,7 +6,7 @@
 // commit by the batch's `rev`.
 import { randomUUID } from "node:crypto";
 
-import { getGhChecks, getGhDaily, getGhRun, saveGhIdentity, type GhRun } from "@polvo/db/github";
+import { getGhChecks, getGhDaily, getGhRun, saveGhChecks, saveGhIdentity, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import { githubFixBranch, githubPullRequestTriggerConfig, type GithubFixNodeOutput } from "@polvo/shared";
@@ -605,6 +605,66 @@ describe.skipIf(!available)("github.fix", () => {
     expect(baselineBatches()).toBe(1);
     await fixAll(ctx({ reviewId: review.id, checks: ["pnpm lint"], fixPrsPerPr: 10 }));
     expect(baselineBatches()).toBe(2);
+  });
+
+  // Review M2: a baseline whose install failed is unknown, never red and never cached.
+  /** Like `checksSay`, but the baseline's install fails for its first `installFails` batches. */
+  function baselineInstallFails(installFails: number, pass: (command: string, before: boolean) => boolean) {
+    let installs = 0;
+    w.sandbox.onExec((_s, q) => {
+      const before = q.rev === sha("a");
+      const ok = q.command === INSTALL_COMMAND ? !(before && ++installs <= installFails) : pass(q.command, before);
+      return { exitCode: ok ? 0 : 1, timedOut: false, output: ok ? "ok" : "ERR_SOCKET_TIMEOUT", durationMs: 1500 };
+    });
+  }
+  const cachedRow = (checks: string[]) =>
+    w.scope.deps.store.run(w.space, (d) => getGhChecks(d, { fullName: REPO, headSha: sha("a"), commandsHash: commandsHash(checks) }));
+
+  it("runs a baseline whose install failed once more, so a check the fix breaks is broken, not already failing", async () => {
+    const review = await setup();
+    baselineInstallFails(1, (c, before) => before || c !== "pnpm test");
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test"], ...PRESETS.small }));
+    expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "attempts_used", fixPrUrl: null } });
+    expect((out as { summary: string }).summary).toContain("passed before this fix and failed with it");
+    expect(w.workspaces.published).toHaveLength(0);
+    expect(w.gh.openedPulls()).toHaveLength(0);
+    expect(baselineBatches()).toBe(2);
+    // Only the second, known baseline is cached.
+    expect(((await cachedRow(["pnpm test"]))!.results as { status: string }[]).map((r) => r.status)).toEqual(["passed", "passed"]);
+  });
+
+  it("pushes nothing and caches nothing when the baseline's install fails twice", async () => {
+    const review = await setup();
+    baselineInstallFails(2, (c, before) => before || c !== "pnpm test");
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test"], ...PRESETS.small }));
+    expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "checks_failed", fixPrUrl: null } });
+    expect((out as { summary: string }).summary).toContain("nothing was pushed");
+    expect((out as { summary: string }).summary).not.toContain("already failing");
+    expect(w.workspaces.published).toHaveLength(0);
+    expect(w.gh.openedPulls()).toHaveLength(0);
+    expect(baselineBatches()).toBe(2);
+    expect(await cachedRow(["pnpm test"])).toBeNull();
+  });
+
+  it("does not trust a cached baseline with a step that did not run", async () => {
+    const review = await setup();
+    const checks = ["pnpm test"];
+    await w.scope.deps.store.run(w.space, (d) =>
+      saveGhChecks(d, {
+        fullName: REPO,
+        headSha: sha("a"),
+        commandsHash: commandsHash(checks),
+        results: [
+          { command: INSTALL_COMMAND, status: "failed", exit: 1, timedOut: false, durationMs: 10, tail: "ERR_SOCKET_TIMEOUT" },
+          { command: "pnpm test", status: "not_run", exit: null, timedOut: false, durationMs: 0, tail: "" },
+        ],
+        ranAt: new Date(),
+      }),
+    );
+    checksSay((c, before) => before || c !== "pnpm test");
+    const out = await fixAll(ctx({ reviewId: review.id, checks, ...PRESETS.small }));
+    expect(out).toMatchObject({ output: { reason: "attempts_used" } });
+    expect(baselineBatches()).toBe(1);
   });
 
   it("runs a check that passed before and failed with the fix once more, and passes it the second time", async () => {

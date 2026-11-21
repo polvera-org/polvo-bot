@@ -58,6 +58,7 @@ import {
   compareChecks,
   failuresOf,
   flakyRerunLength,
+  knownBaseline,
   ledgerChecks,
   runBatch,
   saveBaseline,
@@ -680,24 +681,32 @@ async function runChecks(f: Fix, sessionId: string, fixSha: string): Promise<Che
     runBatch(sandbox, s, { pluginId: PLUGIN_ID, sessionId, rev, commands: cmds, signal: ctx.signal, redact });
   const stopped = { kind: "failed", message: "The checks were stopped before they finished; nothing was pushed." } as const;
   try {
-    // The baseline: once per head and command list.
+    // The baseline: once per head and command list. One the 30-minute bound cut short, or whose
+    // install failed, is unknown (review M2): never cached, never compared. It runs once more;
+    // still unknown, nothing is pushed rather than calling a check "already failing".
     let baseline = await cachedBaseline(s, { fullName: review.fullName, headSha: review.headSha, commands });
-    if (!baseline) {
+    for (let i = 0; !baseline && i < 2; i++) {
       const ran = await batch(review.headSha, commands);
       if (ctx.signal.aborted) return stopped;
+      if (ran.aborted || !knownBaseline(ran.results)) continue;
       baseline = ran.results;
-      // A batch the 30-minute bound cut short is not a fair record of the head: not cached.
-      if (!ran.aborted) await saveBaseline(s, { fullName: review.fullName, headSha: review.headSha, commands, results: baseline });
+      await saveBaseline(s, { fullName: review.fullName, headSha: review.headSha, commands, results: baseline });
     }
+    if (!baseline)
+      return {
+        kind: "failed",
+        message: "The checks could not run on the reviewed commit: the install failed or was cut short, twice. Without them a failure cannot be told apart from one the fix caused, so nothing was pushed.",
+      };
     const fix = await batch(fixSha, commands);
-    if (ctx.signal.aborted) return stopped;
+    if (ctx.signal.aborted || fix.aborted) return stopped;
     // Flaky: what passed before and failed with the fix runs once more, in a fresh batch, with
     // every step before it (an earlier check may build what it reads).
     const rerun = flakyRerunLength(baseline, fix.results);
     let second: CheckResult[] | null = null;
     if (rerun > 0) {
-      second = (await batch(fixSha, commands.slice(0, rerun - 1))).results;
-      if (ctx.signal.aborted) return stopped;
+      const again = await batch(fixSha, commands.slice(0, rerun - 1));
+      if (ctx.signal.aborted || again.aborted) return stopped;
+      second = again.results;
     }
     return { kind: "ran", rows: compareChecks(baseline, fix.results, second) };
   } catch (err) {

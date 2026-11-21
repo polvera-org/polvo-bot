@@ -4,7 +4,8 @@
 // commands) in `gh_checks`, so later tries and rounds on the same head do not pay for it again. A
 // command that passed before the fix and fails with it is run once more in a fresh batch before it
 // counts (flaky). Each command gets its own result: the install stops a batch when it fails, a
-// check does not. Check output is redacted (by the sandbox, then by the space's redactor), kept
+// check does not. A baseline whose install failed or was cut short is unknown: it runs once more,
+// and if it is still unknown nothing is pushed. Check output is redacted (by the sandbox, then by the space's redactor), kept
 // only as its last 8 KiB, and never posted on GitHub: it reaches the app's ledger and, as marked
 // data, the next try's prompt.
 import { createHash, randomBytes } from "node:crypto";
@@ -125,7 +126,15 @@ export async function runBatch(
   };
 }
 
-/** The cached baseline of a head for these commands, or null (none, or not in today's shape). */
+/**
+ * A baseline that says what the head does: the install passed and every step ran. One whose
+ * install failed or was cut short (a registry blip) has `not_run` checks: that is unknown, not
+ * red, and is never cached or compared (review M2).
+ */
+export const knownBaseline = (results: readonly CheckResult[]): boolean =>
+  results[0]?.status === "passed" && results.every((r) => r.status !== "not_run");
+
+/** The cached baseline of a head for these commands, or null (none, not in today's shape, or unknown). */
 export async function cachedBaseline(
   s: Scope,
   q: { fullName: string; headSha: string; commands: readonly string[] },
@@ -135,13 +144,15 @@ export async function cachedBaseline(
   );
   if (!row) return null;
   const parsed = storedResults.safeParse(row.results);
-  return parsed.success && parsed.data.length === q.commands.length + 1 ? parsed.data : null;
+  return parsed.success && parsed.data.length === q.commands.length + 1 && knownBaseline(parsed.data) ? parsed.data : null;
 }
 
+/** Stores a known baseline; an unknown one (`knownBaseline` false) is not stored. */
 export async function saveBaseline(
   s: Scope,
   q: { fullName: string; headSha: string; commands: readonly string[]; results: CheckResult[] },
 ): Promise<void> {
+  if (!knownBaseline(q.results)) return;
   await s.deps.store.run(s.space, (db) =>
     saveGhChecks(db, {
       fullName: q.fullName,

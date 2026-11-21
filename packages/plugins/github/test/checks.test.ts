@@ -16,6 +16,7 @@ import {
   failuresOf,
   flakyRerunLength,
   INSTALL_COMMAND,
+  knownBaseline,
   runBatch,
   tailBytes,
   type CheckResult,
@@ -103,6 +104,10 @@ describe("a batch of checks", () => {
     expect(cut.aborted).toBe(true);
     expect(cut.results[1]!.status).toBe("not_run");
     expect(BATCH_TIMEOUT_MS).toBe(30 * 60_000);
+    // Neither says what the head does (review M2); a red check after a passed install does.
+    expect(knownBaseline(failedInstall.results)).toBe(false);
+    expect(knownBaseline(cut.results)).toBe(false);
+    expect(knownBaseline([{ ...failedInstall.results[0]!, status: "passed" }, { ...failedInstall.results[1]!, status: "failed" }])).toBe(true);
   });
 
   it("keys the cache on the install and the ordered commands", () => {
