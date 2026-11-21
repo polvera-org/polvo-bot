@@ -176,3 +176,30 @@ land tests for each.
 - The full UI in light and dark (S6 screens).
 - M3's chain end to end. It is inferred from the code: `restoreToTip` restores only stripped
   files, and `REFUSED_PATHS` lacks agent config and dependency manifests. I did not run it.
+
+## Re-check (fixes since 0c38efb, HEAD 0acbef2)
+
+**Verdict: PASS WITH FIXES.** All findings closed; two new minors, neither blocking.
+
+| Finding | Commit | Status | Evidence |
+| --- | --- | --- | --- |
+| M1 | 339f84d | closed | Per-finding parse; a dropped finding is named in the posted summary, the ledger message and a warn log. Every kept finding counts as minor, major or needs_human, so `sayReady` (`review.ts`, `minor + major === 0 && !escalated`) fires only when nothing was kept. Nothing kept from a non-empty block is `invalid_output`. So a dropped `major` (no `decision`) cannot produce "Looks good" or "Ready to merge". |
+| M2 | 2cc1f21 | closed | `knownBaseline` requires install `passed` and no `not_run`. An unknown baseline is never cached, is not trusted from the cache (older rows filtered too), runs once more, then the fix fails `checks_failed` with nothing pushed. Aborted fix and re-run batches return `stopped`. No path turns unknown into "already failing" or green. |
+| M3 | b1d0d20 | closed | `agent_config` refused in every mode. `dependencies` refused in land mode (deps fields of any `package.json`, lockfiles and manifests at any depth). `--no-renames` lists both sides of a rename. Deletions are refused too. `.npmrc`, `.yarnrc*`, `.husky/` and `.github/` are refused in every mode, and so are scripts-only edits (`package_scripts`). The plugin falls back to a stacked PR, which leaves the owner's merge. |
+| m1 | 28e4cf1 | closed | Column added inside 0016, which is not on `main`. Snapshot is updated, journal unchanged. Any DB that already applied the old 0016 (dev or scratch) lacks the column and must be recreated. |
+| m2 | 82bf482 | closed, see N2 | Ready reads only the head's own `gh_checks`. Landing needs `isGreen`, so a fix whose checks did not run never lands. |
+| m4 | 369cdda | closed (residual is documented by the owner's decision) | See the note below. |
+| m5 | 1047987 | closed | Matched on GitHub's `html_url` against `pr_proposals.pr_url` or `gh_runs.fix_pr_url`. A branch name cannot spoof it. A re-open or retarget keeps the URL, and the bot-id, own-branch and default/protected checks still apply. |
+| 0acbef2 | - | pure move | Only the exports and the `Fix` to `FixScope` parameter type change. |
+
+Revert-in-place on the homelab copy: each fix's new tests fail without it (9 plugin, 2 engine), then pass again once restored.
+
+### New findings
+
+- **N1 (minor).** `packages/workspaces/src/pinned.ts:26-31`: `isStrippedConfigPath` is case-sensitive. `claude.md`, `.Claude/settings.json` and `Agents.md` pass the M3 gate, and Claude Code on the owner's macOS (case-insensitive) checkout loads them. `GEMINI.md`, `.windsurfrules`, `.clinerules` and `.vscode/` (tasks with `runOn: folderOpen`) are not listed at all. **Fix:** in `fixRefusal`, compare case-folded, and extend the list.
+- **N2 (minor).** `packages/plugins/github/src/ready.ts:88-89`: with `config.checks` declared and no `gh_checks` row for the head, ready still posts. Scenario: the owner merges a draft fix PR whose checks stayed broken, and the next clean review says "Ready to merge, checks: not run on this head". Before this fix, the red fix checks blocked ready. **Fix:** when checks are declared and none ran on the head, run a baseline on the head first, or hold ready back.
+- **m4 residual (note).** In anyone mode, when the resolver wrote nothing, a stranger's comment posted between the resolve and the poll is read as the answer and steers the fix. That fix can land on Polvo's own PR. **Fix:** in anyone mode, read only comments whose `authorAssociation` is OWNER, MEMBER or COLLABORATOR.
+
+### Verified (homelab gaf-s2)
+
+`@polvo/plugin-github`: 273 passed. Engine `publish-fix`: 8 passed. DB `proposals` (`POLVO_REQUIRE_TEST_DB=1`): 8 passed.
