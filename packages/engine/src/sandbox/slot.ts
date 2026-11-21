@@ -103,13 +103,16 @@ exit 1`;
 /**
  * The same, gently first (review N2: a space's run user once its last run has ended): SIGTERM to
  * every process of the uid, up to `$2` tenths of a second for them to go, then KILL_SCRIPT's loop.
+ * The grace loop only ever ends early, never the script: SIGKILL is always sent at least once. A
+ * process its own uid cannot see (not dumpable, under ProtectProc=invisible) would otherwise
+ * ignore SIGTERM, read as "nothing left" and survive a sweep reported as confirmed (re-check 3 M1).
  * Arguments: the uid, the grace in tenths of a second.
  */
-const STOP_SCRIPT = `${LEFT_FN}
+export const STOP_SCRIPT = `${LEFT_FN}
 kill -15 -1 2>/dev/null
 i=0
 while [ $i -lt "$2" ]; do
-  left "$1" || exit 0
+  left "$1" || break
   i=$((i+1)); sleep 0.1
 done
 i=0

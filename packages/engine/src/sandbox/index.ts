@@ -41,6 +41,7 @@ export {
   defaultSlotOps,
   killUidProcesses,
   slotPaths,
+  STOP_SCRIPT,
   stopUidProcesses,
   uidHasProcesses,
   type SlotOps,

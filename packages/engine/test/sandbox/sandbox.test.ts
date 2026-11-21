@@ -29,6 +29,7 @@ import {
   createSandbox,
   killUidProcesses,
   slotPaths,
+  STOP_SCRIPT,
   stopUidProcesses,
   uidHasProcesses,
   type SandboxSession,
@@ -370,5 +371,35 @@ describe("per-uid process control", () => {
     await expect(uidHasProcesses(61001)).rejects.toThrow(/could not tell/);
     expect(await killUidProcesses(61001)).toBe(false);
     expect(await stopUidProcesses(61001, { graceMs: 100 })).toBe(false);
+  });
+});
+
+describe("the sweep's script (re-check 3 M1)", () => {
+  it("always reaches SIGKILL: the grace loop ends early, the script never does before it", () => {
+    const [grace, kill] = STOP_SCRIPT.slice(STOP_SCRIPT.indexOf("kill -15 -1")).split("kill -9 -1");
+    expect(kill).toBeDefined();
+    // Before the first SIGKILL nothing may end the script: a process its own uid cannot see
+    // would read as "nothing left" and outlive a sweep reported as confirmed.
+    expect(grace).not.toMatch(/\bexit\b/);
+    expect(grace).toContain('left "$1" || break');
+  });
+
+  it("a process that ignores SIGTERM and is not seen as left is still killed", async () => {
+    const { spawn, execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    // A stand-in for the uid's processes: one shell that ignores TERM. `left` is replaced by one
+    // that always says "nothing left", as for a process the uid cannot see; `kill ... -1` by a
+    // kill of that one process only, so the test signals nothing it did not start.
+    const victim = spawn("/bin/sh", ["-c", "trap '' TERM; while :; do sleep 0.05; done"], {
+      stdio: "ignore",
+    });
+    const gone = new Promise<NodeJS.Signals | null>((r) => victim.on("exit", (_c, sig) => r(sig)));
+    await new Promise((r) => setTimeout(r, 150));
+    const body = STOP_SCRIPT.slice(STOP_SCRIPT.indexOf("kill -15 -1"))
+      .replaceAll("kill -15 -1", `kill -15 ${victim.pid}`)
+      .replaceAll("kill -9 -1", `kill -9 ${victim.pid}`);
+    const script = `left() { return 1; }\n${body}`;
+    await promisify(execFile)("/bin/sh", ["-c", script, "polvo-stop", "0", "2"]);
+    expect(await gone).toBe("SIGKILL");
   });
 });

@@ -2070,9 +2070,23 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
   // --- finalize -----------------------------------------------------------------------------
 
+  /**
+   * Ends a run once. Whatever goes wrong on the way (the database down, a folder that will not
+   * go), the run stops counting for its space: a run left counted would hold off the sweep and
+   * keep autonomy off until a restart, with nothing saying why (re-check 3 m1).
+   */
   async function finalize(a: Active): Promise<void> {
     if (a.finalizing) return;
     a.finalizing = true;
+    try {
+      await finalizeRun(a);
+    } finally {
+      // Its process has ended: the space's other runs no longer wait on it (review N1).
+      envGuard.release(a.space.id, a.run.id);
+    }
+  }
+
+  async function finalizeRun(a: Active): Promise<void> {
     const { space, run } = a;
     const fail = (what: string) => (err: unknown) =>
       log.error({ runId: run.id, err: redactor.redactError(err) }, what);
@@ -2293,8 +2307,6 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     if (a.runDir)
       await removeRunDir(a.runDir, a.rt.runAs, config.isolation === "users", runDirOps(run.id));
     hub.close(run.id);
-    // Its process has ended: the space's other runs no longer wait on it (review N1).
-    envGuard.release(space.id, run.id);
     active.delete(run.id);
     if (bySession.get(a.session.id) === run.id) bySession.delete(a.session.id);
 
