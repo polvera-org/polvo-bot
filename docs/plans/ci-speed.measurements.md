@@ -71,32 +71,44 @@ heavy import to cut. With `isolate: true` every file pays the whole 2.9 s again;
 | Both projects, base | 161 s (collect 187), load 3.9 | 161 s (collect 185), load 9.5 | |
 | `deps.optimizer.ssr` on better-auth, drizzle-orm, zod, fastify, pino | 166 s (collect 187), load 5.4 | 186 s (collect 204), load 6.6 | **Reverted**: no gain. The deps are external (loaded by Node), which the optimizer does not touch. |
 | `api` project only, base | 87 s (collect 121), load 5.8 | 99 s (collect 122), load 7.0 | |
-| `api` project only, `--no-isolate` | 54 s (collect 39), load 6.8 | 42 s (collect 23), load 7.3 | **-38 % / -58 %. Not yet kept**: the 3-green check could not run (the homelab went offline). |
+| `api` project only, `--no-isolate` | 54 s (collect 39), load 6.8 | 42 s (collect 23), load 7.3 | see below |
 
-The `--no-isolate` run 1 failure was `push-webpush.test.ts > checks a key pair`, which is not an
-isolation leak: `generateVapidKeys()` (`apps/api/src/push/webpush.ts:71`) returns
-`ecdh.getPrivateKey("base64url")`, which Node does not left-pad, so about 1 key in 256 is 31
-bytes and `checkVapidKeys` refuses it. It can fail in any mode. Both base runs failed on the known
-`children.test.ts` race, fixed on `feat/github-autofix`.
+`isolate: false` on the `api` project alone does nothing in a run of both projects: vitest 3.2
+reads `isolate` per pool (`poolOptions.forks.isolate`), not per project, so the forks pool shared
+with api-e2e stays isolated (full run 174 s, collect 206). Moving the `api` project to
+`pool: "threads"` with `poolOptions.threads.isolate: false` does take effect, but it adds a
+second pool of 3 workers next to the forks pool. Measured on the idle box, one run each:
 
-The candidate config, not committed: in `apps/api/vitest.config.ts`, project `api`,
-`isolate: false`. No api (non-e2e) test file mocks modules, stubs globals or env, or writes
-`process.env`; each file builds its own world (database, pool, data dir). `api-e2e` stays
-isolated (process-wide pool per file).
+| Full api suite | Duration |
+| --- | --- |
+| base, 3 workers | 162 s (collect 187) |
+| `api` on non-isolated threads (3 threads + 3 forks) | 96-104 s (collect 136-153) |
+| base, `--maxWorkers=6` | 86 s (collect 207) |
+
+With the same number of workers the gain is gone: the long files (contract chat, setup-race,
+proposals) set the wall, not collect. **Not kept: promising, unverified.** The 3-green check was
+not run. `--maxWorkers` for the api CI job (its own runner, `--concurrency=1`) is worth measuring
+on real runners; not tried.
+
+The `--no-isolate` run 1 failure was `push-webpush.test.ts > checks a key pair`:
+`generateVapidKeys()` returned an unpadded private key, about 1 in 256 of them 31 bytes. That is
+fixed in this branch (`fix(api): generated VAPID private keys are always 32 bytes`, with a test
+that failed before the fix). Both base runs failed on the `children.test.ts` race, fixed on `dev`
+and merged.
 
 ### engine
 
-| Variant | Run 1 | Run 2 | Verdict |
-| --- | --- | --- | --- |
-| base (`maxWorkers: 2`, forks, isolated) | 408 s (collect 150, tests 623), load 6.0 | not run | |
-| `--no-isolate` | not finished | | pending |
-| `--maxWorkers=3` | not run | | pending |
-| `--pool=threads` | not run | | pending |
+Idle box (load 2.7-2.9), one run each, back to back:
 
-### ui, web
+| Variant | Duration | Verdict |
+| --- | --- | --- |
+| base (`maxWorkers: 2`, forks, isolated) | 368 s (collect 132, tests 565) | |
+| `--no-isolate` | 294 s (collect 11, tests 576), green | -20 %. **Not kept: promising, unverified** (one run; no 2nd timing, no 3-green check) |
+| `--maxWorkers=3` | 253 s (collect 136, tests 584), green | -31 % on 12 cores. **Not kept: unverified**; the CI engine shards run on their own runners, measure there |
+| `--pool=threads` | not tried | |
 
-Not run (homelab offline).
+An earlier, loaded run of the base took 408 s (load 6.0).
 
-### engine/db spaces (D13 "measure first")
+ui, web: **not tried** (time-boxed out; full checks move to GitHub Actions).
 
-Not measured yet (homelab offline).
+engine/db spaces (D13 "measure first"): **not measured**.
