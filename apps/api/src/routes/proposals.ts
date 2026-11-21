@@ -1,5 +1,5 @@
 // Pull request proposals over HTTP (pr-proposals design 2.7): the stack a chat shows, the space's
-// live ones, and the owner's "Open a pull request", edit, decision, "Approve stack" and withdraw.
+// live ones, and the owner's "Open a pull request", edit, decision, "Approve stack", withdraw and sync.
 // Reading is open to a member of the space, like the review queue; every change is the owner's
 // (`requireSpaceOwner`, as `routes/review.ts`): a harness cannot reach the API, so no agent
 // approves a proposal, its own or another's. Refusals are `EngineError`s with `detail.reason` from
@@ -182,6 +182,18 @@ export function proposalRoutes(app: ZApp, ctx: RouteContext): void {
       return {
         items: results.map((r) => ({ proposal: proposalDto(r.proposal), outcome: r.outcome })),
       };
+    },
+  );
+
+  // "Sync with GitHub": commits that landed on an open pull request's branch on GitHub (a fix
+  // merged into it) come into the chat's branch, so its next update is not a refused push.
+  app.post(
+    "/api/proposals/:id/sync",
+    { schema: { params: idParam, response: { 200: proposalSchema } } },
+    async (req) => {
+      await requireSpaceOwner(req, "Only the space's owner can sync a pull request with GitHub.");
+      const view = await proposals().syncRemote(spaceOf(req), req.params.id, { by: { userId: userOf(req).id } });
+      return proposalDto(view);
     },
   );
 

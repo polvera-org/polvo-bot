@@ -372,6 +372,37 @@ export const buildFixReply = (o: { fixPrNumber: number | null; draft: boolean; l
     fixMarker(o.ledgerId),
   ].join("\n");
 
+export const readyMarker = (ledgerId: string) => `<!-- polvo:ready run=${ledgerId} -->`;
+export const READY_MARKER_RE = /<!-- polvo:ready run=[0-9a-f-]{36} -->/;
+
+/**
+ * The one "ready" comment (github-autofix design §2.6): what the loop fixed and decided, what the
+ * last checks said, and that the merge is the owner's. `checks` null: none ran on this PR. Host
+ * text only: counts, the owner's own commands and the head's sha.
+ */
+export function buildReady(o: {
+  fixed: number;
+  decisions: number;
+  checks: { command: string; install: boolean; passed: boolean }[] | null;
+  headSha: string;
+  ledgerId: string;
+}): string {
+  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  const ran = (o.checks ?? []).filter((c) => !c.install);
+  const checks = ran.length
+    ? ran.map((c) => `${code(c.command, 120)} ${c.passed ? "passed" : "failed"}`).join(", ")
+    : "none ran on this pull request";
+  return [
+    "### Ready to merge",
+    "",
+    `${o.fixed ? "Reviewed and fixed" : "Reviewed"}. ${plural(o.fixed, "finding")} fixed, ${plural(o.decisions, "decision")}, checks: ${checks}.`,
+    "",
+    `polvo found nothing more to fix on ${code(o.headSha.slice(0, 12))} and no question is open. It never merges: that is yours.`,
+    "",
+    readyMarker(o.ledgerId),
+  ].join("\n");
+}
+
 export const roundsMarker = (ledgerId: string) => `<!-- polvo:rounds run=${ledgerId} -->`;
 
 /** The one comment when "Review and fix issues" used its fix rounds on a PR: what is left. */

@@ -14,7 +14,8 @@
 // everywhere else it stays a stacked PR. The `answered` scope (design §2.4) fixes the questions
 // the trigger fired with, each with the owner's answer as marked data, on the PR's current head
 // (`headSha`), and marks them fixed only once the fix is delivered; a round that failed asks them
-// again (`settleAnswers`). The checkout is removed whatever happens. Every outcome is a ledger
+// again (`settleAnswers`); one refused before it started fires again later (`deferAnswers`). The
+// checkout is removed whatever happens. Every outcome is a ledger
 // row; a fix row keeps the findings it acted on, so the PR's history marks only those as fixed.
 import {
   findGhRunOfNode,
@@ -70,7 +71,7 @@ import { actedOn, cannotPush, isGreen, landedText, landing, resolves, roundsText
 import { cloneUrlOf } from "./env.js";
 import { buildFixPr, buildFixReply, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixPrChecks } from "./markdown.js";
 import { fixPrompt } from "./prompt.js";
-import { answersFor, settleAnswers, type AnsweredFinding } from "./questions.js";
+import { answersFor, deferAnswers, settleAnswers, type AnsweredFinding } from "./questions.js";
 import { CURSOR_REFUSED, errorText, isFork, PLUGIN_ID, UNTRUSTED_HARNESSES } from "./review.js";
 import { emitRun, markOf, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
 import { dayOf } from "./store.js";
@@ -174,6 +175,7 @@ class Fix {
     try {
       const row = await this.record({ ...this.base(fromFork), state, reason, message, finishedAt: this.s.deps.now() });
       await this.audit("github.run.skip", row, { reason });
+      await deferAnswers(this.s, row, this.answered.map((a) => a.question.id));
       return answer(row);
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
@@ -385,8 +387,8 @@ async function launch(f: Fix): Promise<Result> {
     );
     if (!done) throw new Error("The fix's ledger row is gone.");
     emitRun(s, done);
-    // Only a round that was taken gives its answers back: a refused quota fires nothing again.
-    if (took) await settleAnswers(s, done, f.answered.map((a) => a.question.id));
+    // A round that was taken gives its answers back; a refused quota puts them off (`deferAnswers`).
+    await (took ? settleAnswers : deferAnswers)(s, done, f.answered.map((a) => a.question.id));
     return answer(done);
   };
   const refused = await s.deps.store

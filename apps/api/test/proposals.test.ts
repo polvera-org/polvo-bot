@@ -188,6 +188,7 @@ describe.skipIf(!reachable)("proposal routes", () => {
       title: "Parser",
       files: 1,
       unpushed: false,
+      remoteAhead: false,
       prUrl: null,
     });
     // Made inert before it was stored.

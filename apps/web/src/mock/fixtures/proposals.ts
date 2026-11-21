@@ -55,6 +55,7 @@ const base = (
     proposedBy: "agent",
     textBy: "agent",
     unpushed: false,
+    remoteAhead: false,
     prUrl: null,
     prNumber: null,
     error: null,

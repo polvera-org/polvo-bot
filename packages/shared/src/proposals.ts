@@ -133,6 +133,11 @@ export const proposalSchema = z.object({
   textBy: z.enum(PROPOSERS),
   /** `open` with commits not pushed yet: sending them needs the owner's approval. */
   unpushed: z.boolean(),
+  /**
+   * `open`, and its branch on GitHub gained commits this chat does not have (a fix landed on it):
+   * its next update would be refused until the owner syncs (`POST /api/proposals/:id/sync`).
+   */
+  remoteAhead: z.boolean(),
   prUrl: z.string().nullable(),
   prNumber: z.number().int().positive().nullable(),
   error: z.string().nullable(),

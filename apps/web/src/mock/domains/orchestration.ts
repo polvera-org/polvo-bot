@@ -1,6 +1,7 @@
 import {
   childStopInput,
   reviewDecisionInput,
+  waitsOnOwner,
   type CapacityDto,
   type ChildDto,
   type ChildMergeResult,
@@ -14,6 +15,7 @@ import {
 } from "@polvo/shared";
 
 import { reasonWords, waitsForMerge } from "../../lib/children";
+import { GITHUB_QUEUE_SPACE, githubQueueEntries } from "../fixtures/githubQueue";
 import { QUEUE_APPROVALS, UNREADABLE_CHILDREN } from "../fixtures/orchestration";
 import { HttpError, notFound, parse, route, type MockContext } from "../http";
 import { APPROVALS, type ApprovalRow } from "../player";
@@ -211,9 +213,8 @@ function compareEntries(a: QueueEntryDto, b: QueueEntryDto): number {
   return a.since.localeCompare(b.since);
 }
 
-/** The badge and the pill: waiting entries the owner can decide (an action other than `open`). */
-const waitingCount = (entries: readonly QueueEntryDto[]) =>
-  entries.filter((e) => e.state === "waiting" && e.actions.some((a) => a !== "open")).length;
+/** The badge and the pill: the entries that wait on the owner (`waitsOnOwner`). */
+const waitingCount = (entries: readonly QueueEntryDto[]) => entries.filter(waitsOnOwner).length;
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const detail = (label: string, value?: string | null) => (value ? [{ label, value }] : []);
@@ -516,6 +517,8 @@ export const routes = [
       ...rows.map((r) => reviewEntry(ctx, reviewDto(ctx, r))),
       ...live.flatMap((c) => childEntry(ctx, c)),
       ...proposalEntries(ctx),
+      // What the GitHub plugin's review loop leaves on GitHub: read-only, it links out.
+      ...(ctx.space() === GITHUB_QUEUE_SPACE ? githubQueueEntries(new Date(ctx.now())) : []),
     ].sort(compareEntries);
     const count = waitingCount(entries);
     return { entries, count, items: rows.map((r) => reviewDto(ctx, r)), ready, open: count };

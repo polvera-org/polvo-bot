@@ -51,6 +51,7 @@ import type {
   CheckoutRef,
   CheckoutStatus,
   FileStat,
+  GitAuth,
   Release,
   Workspaces,
 } from "@polvo/workspaces";
@@ -170,6 +171,13 @@ export const NEEDS_SYNC_NOTE =
 /** The pull request under it merged, and how could not be read: look before approving again. */
 export const MERGED_UNKNOWN_NOTE =
   "The pull request under it merged, and Polvo could not read how. If it was squashed or rebased, this one still lists those commits: fetch and sync this chat, then approve it again.";
+/**
+ * Commits landed on its branch on GitHub after the last push (github-autofix design 2.2: a fix
+ * Polvo landed on it, or a fix pull request merged into it). The chat's branch does not hold them,
+ * so its next update would be refused as not a fast-forward: sync it with GitHub first.
+ */
+export const REMOTE_MOVED_NOTE =
+  "New commits landed on its branch on GitHub (a fix merged into it). Sync with GitHub so this chat has them, then the next update goes out on top of them.";
 const BLOCKED_NOTE = "The pull request under it will not land.";
 const INTERRUPTED = "A restart interrupted the push. Retry it.";
 
@@ -274,6 +282,8 @@ export interface ProposalView {
   textBy: "agent" | "owner";
   /** `open` with commits not pushed yet: sending them needs the owner's approval. */
   unpushed: boolean;
+  /** `open`, and its branch on GitHub has commits this chat does not: "Sync with GitHub". */
+  remoteAhead: boolean;
   prUrl: string | null;
   prNumber: number | null;
   error: string | null;
@@ -1407,6 +1417,19 @@ export function createProposals(d: ProposalDeps) {
         await say(space, pin.session.id, `Nothing was pushed: ${BASE_MOVED_NOTE}`).catch(() => undefined);
         return;
       }
+      // An update whose branch gained commits on GitHub (a fix landed on it) would be refused as not
+      // a fast-forward: nothing is pushed, the chat is told to sync first (design 2.2).
+      if (update && row.remoteBranch && (await remoteMovedOn(space, workspace, row))) {
+        await move(space, row, "open", {
+          from: ["publishing"],
+          note: REMOTE_MOVED_NOTE,
+          actor: { kind: "system" },
+          action: "proposal.remote_moved",
+          detail: { pushedSha: row.pushedSha },
+        });
+        await say(space, pin.session.id, `Nothing was pushed: ${REMOTE_MOVED_NOTE}`).catch(() => undefined);
+        return;
+      }
       const out = await publishBranch(d, space, {
         ref: pin.ref,
         pushCredentialId: workspace.pushCredentialId,
@@ -1460,7 +1483,10 @@ export function createProposals(d: ProposalDeps) {
           error: null,
         },
         // What the note asked for was done: the owner approved it as it is now.
-        ...(row.note === NEEDS_SYNC_NOTE || row.note === MERGED_UNKNOWN_NOTE || row.note === BASE_MOVED_NOTE
+        ...(row.note === NEEDS_SYNC_NOTE ||
+        row.note === MERGED_UNKNOWN_NOTE ||
+        row.note === BASE_MOVED_NOTE ||
+        row.note === REMOTE_MOVED_NOTE
           ? { note: null }
           : {}),
         actor: by,
@@ -1732,6 +1758,130 @@ export function createProposals(d: ProposalDeps) {
     });
   }
 
+  /** The sha of the row's branch on its remote, read with the folder's push credential. */
+  async function remoteHeadOf(space: SpaceRef, workspace: Workspace, row: Proposal): Promise<string | null> {
+    const pin = await pinOf(space, row);
+    if (!workspace.remoteUrl || !row.remoteBranch || !pin.ref) return null;
+    const read = (auth?: GitAuth) =>
+      workspaces.remoteHead({
+        mirrorPath: pin.ref!.mirrorPath,
+        remoteUrl: workspace.remoteUrl!,
+        branch: row.remoteBranch!,
+        ...(auth ? { auth } : {}),
+      });
+    return workspace.pushCredentialId ? d.credentials.withGitAuth(space, workspace.pushCredentialId, read) : read();
+  }
+
+  /** The row's remote branch holds a commit other than the one Polvo last pushed. */
+  async function remoteMovedOn(space: SpaceRef, workspace: Workspace, row: Proposal): Promise<boolean> {
+    const head = await remoteHeadOf(space, workspace, row).catch(() => null);
+    return head !== null && head !== row.pushedSha;
+  }
+
+  /**
+   * The watcher read an open pull request whose head is not what Polvo last pushed (design 2.2).
+   * Checked against the branch itself; then the row says so (`REMOTE_MOVED_NOTE`, once) and the
+   * source chat is told how to sync. True when the branch moved.
+   */
+  async function remoteMoved(space: SpaceRef, id: string, o: { headSha: string }): Promise<boolean> {
+    const row = await db(space, (t) => getProposal(t, id));
+    if (!row || row.state !== "open" || !row.pushedSha || !row.remoteBranch || o.headSha === row.pushedSha) return false;
+    if (row.note === REMOTE_MOVED_NOTE) return true;
+    const workspace = await db(space, (t) => getWorkspace(t, row.workspaceId));
+    if (!workspace || !(await remoteMovedOn(space, workspace, row))) return false;
+    const now = await db(space, (t) => updateProposal(t, row.id, { note: REMOTE_MOVED_NOTE }, { states: ["open"] }));
+    if (!now) return false;
+    await record(space, { kind: "system" }, "proposal.remote_moved", now, { pushedSha: row.pushedSha, headSha: o.headSha });
+    await changed(space, { proposal: now, from: "open", to: "open", actor: { kind: "system" } });
+    const pin = await pinOf(space, now);
+    if (pin.session)
+      await say(
+        space,
+        pin.session.id,
+        `New commits landed on ${row.remoteBranch} on GitHub${row.prNumber ? ` (pull request #${row.prNumber})` : ""}. Sync with GitHub from its card before the next update.`,
+      ).catch(() => undefined);
+    return true;
+  }
+
+  /**
+   * The owner's "Sync with GitHub" (design 2.2): what landed on the branch on GitHub comes into
+   * the chat's branch (a fast-forward, or a merge commit), so the next update is a fast-forward.
+   * The proposal follows: its commit is the new tip, `pushedSha` what GitHub has, the note gone.
+   */
+  async function syncRemote(space: SpaceRef, id: string, o: { by: { userId: string } }): Promise<ProposalView> {
+    await ready(space);
+    const found = await mustRow(space, id);
+    const row = await locks.run(found.leadThreadId, async () => {
+      const row = await mustRow(space, id);
+      if (row.state !== "open" || !row.remoteBranch || !row.pushedSha)
+        throw refused("not_proposed", "Only an open pull request can be synced with GitHub.");
+      const pin = await pinOf(space, row);
+      if (!pin.ref || !pin.session || !pin.rt) throw new EngineError("no_checkout", "This chat has no workspace folder.");
+      if (workspaces.isRunning(pin.ref.checkoutPath))
+        throw new EngineError("busy", "A run is active in this chat. Stop it or wait for it to finish.");
+      const workspace = await db(space, (t) => getWorkspace(t, row.workspaceId));
+      if (!workspace?.remoteUrl) throw new EngineError("refused", "This workspace has no remote.");
+      const ref = pin.ref;
+      const author = { name: pin.rt.owner.name, email: pin.rt.owner.email };
+      const run = (auth?: GitAuth) =>
+        workspaces.syncToRemote(ref, {
+          remoteUrl: workspace.remoteUrl!,
+          remoteBranch: row.remoteBranch!,
+          author,
+          ...(auth ? { auth } : {}),
+        });
+      let res: Awaited<ReturnType<Workspaces["syncToRemote"]>>;
+      try {
+        res = workspace.pushCredentialId ? await d.credentials.withGitAuth(space, workspace.pushCredentialId, run) : await run();
+      } catch (err) {
+        throw asEngineError(err, redactor);
+      }
+      if (res.status === "unsaved") throw new EngineError("unsaved_work", "Commit or discard the uncommitted changes first.");
+      if (res.status === "gone") throw new EngineError("conflict", `${row.remoteBranch} is not on GitHub any more.`);
+      if (res.status === "conflicts")
+        throw new EngineError("conflict", `What landed on GitHub conflicts with this chat's changes in ${res.conflicts.slice(0, 3).join(", ")}. Resolve them in the chat first.`, {
+          conflicts: res.conflicts,
+        });
+      // Narrowed once: closures do not keep a `let`'s narrowing.
+      const ok = res;
+      await db(space, (t) => updateSession(t, pin.session.id, { tipSha: ok.tipSha }));
+      d.events.emit("session.changed", { spaceId: space.id, sessionId: pin.session.id, threadId: pin.session.threadId });
+      const parent = row.parentId ? await db(space, (t) => getProposal(t, row.parentId!)) : null;
+      const m = await measure(space, ref, baseOfRow(row, parent), ok.tipSha);
+      const now = await db(space, (t) =>
+        updateProposal(
+          t,
+          row.id,
+          {
+            tipSha: ok.tipSha,
+            pushedSha: ok.remoteSha,
+            baseSha: m.baseSha,
+            files: m.files,
+            lines: m.lines,
+            reasons: m.reasons,
+            ...(row.note === REMOTE_MOVED_NOTE ? { note: null } : {}),
+          },
+          { states: ["open"] },
+        ),
+      );
+      if (!now) throw new EngineError("not_open", "Someone else changed this proposal first.");
+      const actor: AuditActor = { kind: "owner", ref: o.by.userId };
+      await record(space, actor, "proposal.sync", now, { status: ok.status, remoteSha: ok.remoteSha, previousSha: row.tipSha, ...(ok.status === "synced" && ok.merged ? { merged: true } : {}) });
+      await changed(space, { proposal: now, from: "open", to: "open", actor });
+      await say(
+        space,
+        pin.session.id,
+        ok.status === "current"
+          ? "This chat already has what is on GitHub."
+          : ok.tipSha === ok.remoteSha
+            ? `Synced with ${row.remoteBranch} on GitHub: this chat has what landed there.`
+            : `Synced with ${row.remoteBranch} on GitHub: what landed there is merged in. Approve the update to send this chat's commits on top.`,
+      ).catch(() => undefined);
+      return now;
+    });
+    return viewOf(space, row);
+  }
+
   async function checked(
     space: SpaceRef,
     id: string,
@@ -1913,6 +2063,8 @@ export function createProposals(d: ProposalDeps) {
     blockAbove: async (space: SpaceRef, id: string) => blockAbove(space, await mustRow(space, id)),
     recover,
     prBaseMoved,
+    remoteMoved,
+    syncRemote,
     list,
     forThread,
     waiting,
@@ -1968,6 +2120,7 @@ function viewOfRow(
     proposedBy: r.proposedBy as "agent" | "owner",
     textBy: r.textBy as "agent" | "owner",
     unpushed: r.state === "open" && r.pushedSha !== null && r.pushedSha !== r.tipSha,
+    remoteAhead: r.state === "open" && r.note === REMOTE_MOVED_NOTE,
     prUrl: r.prUrl,
     prNumber: r.prNumber,
     error: r.error,

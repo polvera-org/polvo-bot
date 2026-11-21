@@ -56,6 +56,7 @@ function proposal(n: number, o: Partial<ProposalDto> = {}): ProposalDto {
     proposedBy: "agent",
     textBy: "agent",
     unpushed: false,
+    remoteAhead: false,
     prUrl: null,
     prNumber: null,
     error: null,

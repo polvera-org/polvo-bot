@@ -93,6 +93,18 @@ export function listOpenGhPrs(db: TenantDb, fullName: string): Promise<GhPr[]> {
     .orderBy(desc(ghPrs.firstSeenHeadAt), desc(ghPrs.number));
 }
 
+/**
+ * Every open PR the plugin knows, across repos, for the Review page: those whose questions wait,
+ * whose head a review found ready, or that a fix or the loop's caps left something on.
+ */
+export function listOpenGhPrsAll(db: TenantDb): Promise<GhPr[]> {
+  return db
+    .select()
+    .from(ghPrs)
+    .where(isNull(ghPrs.closedAt))
+    .orderBy(ghPrs.fullName, ghPrs.number);
+}
+
 export interface GhPrSeen {
   fullName: string;
   number: number;
@@ -172,6 +184,19 @@ export async function setGhPrHeadOwn(
     .update(ghPrs)
     .set({ headOwn: own })
     .where(and(eq(ghPrs.fullName, fullName), eq(ghPrs.number, number), eq(ghPrs.headSha, headSha)));
+}
+
+/**
+ * Records that a review found `headSha` ready to merge (github-autofix design §2.6), only while the
+ * PR is still at that head. A later head leaves it behind, so the Review entry closes by itself.
+ */
+export async function setGhPrReady(db: TenantDb, fullName: string, number: number, headSha: string): Promise<boolean> {
+  const rows = await db
+    .update(ghPrs)
+    .set({ readySha: headSha })
+    .where(and(eq(ghPrs.fullName, fullName), eq(ghPrs.number, number), eq(ghPrs.headSha, headSha)))
+    .returning({ number: ghPrs.number });
+  return rows.length > 0;
 }
 
 export async function setGhPrRerun(

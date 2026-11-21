@@ -10,6 +10,7 @@ export const QUEUE_KINDS = [
   "child_pr",
   "proposal",
   "pr_tick",
+  "github",
 ] as const;
 export type QueueKind = (typeof QUEUE_KINDS)[number];
 
@@ -57,6 +58,11 @@ export interface QueueEntry {
   actions: QueueAction[];
   /** An app path: the chat, the lead's chat, or the automation run. */
   link: string;
+  /**
+   * A page outside the app the entry opens: a `github` entry's thread, fix pull request or pull
+   * request. Absent for every other kind.
+   */
+  url?: string;
   /** A run or an automation step is held until the owner answers. */
   blocking: boolean;
   /** Its run failed, or its copy could not be read. */

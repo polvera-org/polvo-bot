@@ -1762,6 +1762,92 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     },
 
     /**
+     * Brings commits that landed on the branch's remote copy (`remoteBranch` on `remoteUrl`: a fix
+     * GitHub merged into it, or one Polvo landed) into the local branch, so its next push is a
+     * fast-forward (github-autofix design 2.2). Fetched into the mirror's `refs/polvo/remote/*`,
+     * never over a local branch. The remote holds the local tip: a fast-forward; both moved: a merge
+     * commit by `author`, or `conflicts` and nothing changed. Unsaved changes: nothing done.
+     */
+    async syncToRemote(
+      c: CheckoutRef,
+      o: { remoteUrl: string; remoteBranch: string; auth?: GitAuth; author: { name: string; email: string } },
+    ): Promise<
+      | { status: "current" | "synced"; tipSha: string; remoteSha: string; merged?: boolean }
+      | { status: "conflicts"; remoteSha: string; conflicts: string[] }
+      | { status: "unsaved" }
+      | { status: "gone" }
+    > {
+      checkRef(c);
+      assertBranchName(o.remoteBranch);
+      classifyRemoteUrl(o.remoteUrl, { allowLocal, allowLoopbackHttp: allowHttp(o.remoteUrl) });
+      const ids = commitIdents({ message: "", author: o.author });
+      return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
+        const mirror = await mirrorOf(c.mirrorPath);
+        const s = await status(c);
+        if (!s.clean) return { status: "unsaved" as const };
+        const ref = `refs/polvo/remote/${o.remoteBranch}`;
+        const remote = await mirrorLocks.run(mirror, async () => {
+          await hostGit(mirror, ["update-ref", "-d", ref], { ok: [0, 1] });
+          await withRemoteEnv(o.remoteUrl, o.auth, remoteOpts(o.remoteUrl, allowLocal), (extraEnv, protocols) =>
+            hostGit(
+              mirror,
+              [
+                "fetch",
+                "--quiet",
+                "--no-write-fetch-head",
+                ...(protocols.includes("file") ? [uploadPackFor(localSourceDirs(o.remoteUrl))] : []),
+                "--",
+                o.remoteUrl,
+                `+refs/heads/${o.remoteBranch}:${ref}`,
+              ],
+              // 128: the branch is not on the remote (any more).
+              { protocols, extraEnv, timeoutMs: netTimeout, safeDirs: protocols.includes("file") ? [o.remoteUrl] : [], ok: [0, 128] },
+            ),
+          );
+          return (await hostGit(mirror, ["rev-parse", "--verify", "-q", `${ref}^{commit}`], { ok: [0, 1] })).stdout.trim();
+        });
+        if (!remote) return { status: "gone" as const };
+        const tip = s.tipSha;
+        const isAncestor = async (a: string, b: string) =>
+          (await hostGit(mirror, ["merge-base", "--is-ancestor", a, b], { ok: [0, 1] })).code === 0;
+        if (await isAncestor(remote, tip)) return { status: "current" as const, tipSha: tip, remoteSha: remote };
+        const { checkout, gitDir } = await checkoutGitDir(c);
+        if (await isAncestor(tip, remote)) {
+          await mirrorLocks.run(mirror, () => hostGit(mirror, ["update-ref", `refs/heads/${c.branch}`, remote, tip]));
+          const G = agentGit(c, gitDir, mirror);
+          // Two-tree read, as `syncToBase`: a clean tree has nothing to lose.
+          await G(["read-tree", "-m", "-u", tip, remote], { workTree: checkout, cwd: checkout });
+          await G(["update-ref", `refs/heads/${c.branch}`, remote]);
+          await G(["symbolic-ref", "HEAD", `refs/heads/${c.branch}`]);
+          return { status: "synced" as const, tipSha: remote, remoteSha: remote };
+        }
+        const m = await mergeTree(hostGit, mirror, tip, remote);
+        if (!m.clean) return { status: "conflicts" as const, remoteSha: remote, conflicts: m.conflicts };
+        await moveFiles(agentGit(c, gitDir, mirror), checkout, tip, m.tree);
+        const sha = await mirrorLocks.run(mirror, async () => {
+          const made = (
+            await hostGit(mirror, ["commit-tree", m.tree, "-p", tip, "-p", remote, "-F", "-"], {
+              input: `Merge ${o.remoteBranch} from the remote\n`,
+              extraEnv: {
+                GIT_AUTHOR_NAME: ids.author.name,
+                GIT_AUTHOR_EMAIL: ids.author.email,
+                GIT_COMMITTER_NAME: ids.committer.name,
+                GIT_COMMITTER_EMAIL: ids.committer.email,
+              },
+            })
+          ).stdout.trim();
+          const r = await hostGit(mirror, ["update-ref", "-m", "polvo: sync", `refs/heads/${c.branch}`, made, tip], {
+            ok: [0, 1, 128],
+          });
+          if (r.code !== 0) throw new WorkspaceError("conflict", "the branch moved while syncing; try again");
+          return made;
+        });
+        await syncCheckout(c, mirror, sha).catch(() => undefined);
+        return { status: "synced" as const, tipSha: sha, remoteSha: remote, merged: true };
+      });
+    },
+
+    /**
      * Threads: let the next segment continue in this checkout. Folds agent commits and reports
      * whether the tree is clean; the engine decides whether to carry it or start fresh.
      */

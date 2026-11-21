@@ -38,6 +38,7 @@ export function proposalDto(v: ProposalView): ProposalDto {
     proposedBy: v.proposedBy,
     textBy: v.textBy,
     unpushed: v.unpushed,
+    remoteAhead: v.remoteAhead,
     prUrl: v.prUrl,
     prNumber: v.prNumber,
     error: v.error,

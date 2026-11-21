@@ -17,6 +17,8 @@ export {
   type GithubSeenRepo,
   type GithubUsage,
 } from "./control.js";
+export { GITHUB_QUEUE_KINDS, githubQueue, type GithubQueueItem, type GithubQueueKind } from "./queue.js";
+export { sayReady, lastChecks, fixTally } from "./ready.js";
 export { createLookup, GitHubLookup, SUGGESTED_SCRIPTS, suggestChecks, type GitHubLookupService } from "./lookup.js";
 export {
   bundle,
@@ -62,6 +64,8 @@ export {
   answerOf,
   answeredFindings,
   askQuestions,
+  deferAnswers,
+  DEFERRED_REFUSALS,
   dueAnswers,
   findThread,
   QUESTION_LABEL,
@@ -91,6 +95,9 @@ export {
   inlineText,
   questionMarker,
   POLVO_MARKER_RE,
+  buildReady,
+  READY_MARKER_RE,
+  readyMarker,
   reviewMarker,
   reviewsMarker,
   rightLines,
