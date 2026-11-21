@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { commandLine, defaultBase, localRepo, plan } from "./check-changed.mjs";
+import { commandLine, defaultBase, localRepo, plan, testEnv } from "./check-changed.mjs";
 import { decide, fullScope } from "./ci-scope.mjs";
 
 const WORKSPACE = [
@@ -76,10 +76,14 @@ describe("plan", () => {
   });
 });
 
-test("the base: --base, else dev, else origin/dev", () => {
+test("the base: --base, else origin/dev, else dev", () => {
   assert.equal(
     defaultBase("main", () => true),
     "main",
+  );
+  assert.equal(
+    defaultBase(undefined, () => true),
+    "origin/dev",
   );
   assert.equal(
     defaultBase(undefined, (r) => r === "dev"),
@@ -89,6 +93,23 @@ test("the base: --base, else dev, else origin/dev", () => {
     defaultBase(undefined, () => false),
     "origin/dev",
   );
+});
+
+test("the tests run as in CI: database required when one is configured, else a note", () => {
+  const url = "postgres://u:p@127.0.0.1:5432/polvo_check";
+  assert.deepEqual(testEnv({ TEST_DATABASE_URL: url }), {
+    env: { POLVO_REQUIRE_TEST_DB: "1", TEST_DATABASE_URL: url },
+    note: null,
+  });
+  assert.equal(testEnv({ POLVO_TEST_DATABASE_URL: url }).env.POLVO_REQUIRE_TEST_DB, "1");
+  // An explicit choice stays.
+  assert.equal(
+    testEnv({ TEST_DATABASE_URL: url, POLVO_REQUIRE_TEST_DB: "0" }).env.POLVO_REQUIRE_TEST_DB,
+    "0",
+  );
+  const none = testEnv({ PATH: "/bin" });
+  assert.deepEqual(none.env, { PATH: "/bin" });
+  assert.match(none.note, /database suites skip here.*CI runs them/);
 });
 
 describe("in a git repository", () => {

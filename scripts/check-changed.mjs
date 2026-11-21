@@ -2,12 +2,17 @@
 // (docs/plans/ci-speed.design.md, S5). Same scope rules (ci-scope.mjs) and the same turbo tasks and
 // filters as CI's static and test jobs, run here. Says what it skipped and why.
 //
-//   pnpm check:changed                  compare with the merge base with dev (or origin/dev)
+//   pnpm check:changed                  compare with the merge base with origin/dev (fetched first;
+//                                       a local dev when there is no origin/dev)
 //   pnpm check:changed --base main      compare with the merge base with another ref
 //   pnpm check:changed --dry-run        print the commands, run nothing
 //
 // Unlike CI it also sees what is not committed yet: changed and untracked files in the working
 // tree count. The full check stays `pnpm lint && pnpm typecheck && pnpm test`.
+//
+// The database suites: with TEST_DATABASE_URL set, POLVO_REQUIRE_TEST_DB=1 as in CI (a database
+// that does not answer fails instead of skipping). Without it they skip here, and it says so: CI
+// runs them.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -131,10 +136,25 @@ export function localRepo(cwd, r = repo(cwd)) {
   };
 }
 
-/** The ref to compare with: --base, else dev, else origin/dev. */
+/** The ref to compare with: --base, else origin/dev (what CI compares with), else dev. */
 export function defaultBase(base, refExists) {
   if (base) return base;
-  return refExists("dev") ? "dev" : "origin/dev";
+  return refExists("origin/dev") || !refExists("dev") ? "origin/dev" : "dev";
+}
+
+/**
+ * The environment for the test run, as CI's test jobs set it: { env, note }. With a test database
+ * configured, POLVO_REQUIRE_TEST_DB=1 (unless already set). Without one, the database suites skip:
+ * `note` says so.
+ */
+export function testEnv(env) {
+  if (env.TEST_DATABASE_URL || env.POLVO_TEST_DATABASE_URL) {
+    return { env: { POLVO_REQUIRE_TEST_DB: "1", ...env }, note: null };
+  }
+  return {
+    env,
+    note: "no TEST_DATABASE_URL: the database suites skip here (CI runs them against Postgres)",
+  };
 }
 
 const quote = (a) => (/^[\w@/.:=,+-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`);
@@ -152,6 +172,10 @@ function main() {
   const has = (tool) => spawnSync(tool, ["--version"], { stdio: "ignore" }).status === 0;
 
   const out = (line = "") => process.stdout.write(`${line}\n`);
+  // The default base is CI's: origin/dev, as fresh as it can be had (offline: as it is).
+  if (!values.base && !values["dry-run"]) {
+    spawnSync("git", ["fetch", "--quiet", "origin", "dev"], { cwd: root, stdio: "ignore" });
+  }
   const baseRef = defaultBase(values.base, refExists);
   const local = localRepo(root);
   let files;
@@ -167,6 +191,10 @@ function main() {
 
   const s = scope({ base: baseRef }, local);
   const { run, skipped } = plan(s, { has });
+  const tests = testEnv(process.env);
+  if (tests.note && run.some((step) => step.name === "test")) {
+    skipped.push({ name: "database suites", why: tests.note });
+  }
 
   out(`check:changed: ${s.mode}${s.base ? ` (base ${s.base.slice(0, 12)})` : ""}`);
   for (const r of s.reasons) out(`  - ${r}`);
@@ -180,7 +208,8 @@ function main() {
   const results = [];
   for (const step of run) {
     out(`\n── ${step.name} ──`);
-    const r = spawnSync(step.cmd, step.args, { cwd: root, stdio: "inherit" });
+    const env = step.name === "test" ? tests.env : process.env;
+    const r = spawnSync(step.cmd, step.args, { cwd: root, stdio: "inherit", env });
     results.push({ step, ok: r.status === 0 });
   }
   out("\ncheck:changed results:");

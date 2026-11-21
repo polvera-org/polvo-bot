@@ -31,8 +31,8 @@ do not treat them as current instructions, and do not edit them.
 - Tests and builds that run without a browser are expected: `pnpm --filter <pkg> test`,
   `pnpm --filter <pkg> build`, `pnpm --filter <pkg> typecheck`. Before each commit run
   `pnpm check:changed`: the build, lint, typecheck and tests CI would run for what your branch
-  changed since `dev` (committed or not), and it says what it skipped and why (`--base <ref>` for
-  another base). The full check, before you hand a branch over or when unsure:
+  changed since `origin/dev` (committed or not), and it says what it skipped and why (`--base <ref>`
+  for another base). Without `TEST_DATABASE_URL` the database suites skip there; CI runs them. The full check, before you hand a branch over or when unsure:
   `pnpm turbo run build`, `pnpm lint`, `pnpm typecheck`, `pnpm test`.
 - A test that reads another package's files (a path into `apps/<x>` or `packages/<x>`, or an
   `@polvo/*` import) needs that package as a dependency in its `package.json`. Where that is wrong,
