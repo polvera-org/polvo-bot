@@ -33,6 +33,7 @@ import {
 import type { GhPrFile, GhThread } from "./api.js";
 import { buildQuestion, diffIndex, questionMarker } from "./markdown.js";
 import { botUserId, redactorOf, withApi, type Scope } from "./scope.js";
+import { nextMidnight } from "./store.js";
 
 /** The label on a PR while any of the bot's questions on it is open. */
 export const QUESTION_LABEL = "needs-human";
@@ -310,6 +311,8 @@ export const answersFor = (
  *   in a new round, bounded by `fixPrsPerPr` and the daily cap;
  * - escalated without delivery (refused, the Fixer changed nothing): left `answered`, not fired
  *   again by itself; the run says why.
+ *
+ * A round refused before it was taken is `deferAnswers`'s.
  */
 export async function settleAnswers(s: Scope, row: Pick<GhRun, "state" | "delivered" | "fullName" | "prNumber">, ids: string[]): Promise<void> {
   if (!ids.length) return;
@@ -318,5 +321,35 @@ export async function settleAnswers(s: Scope, row: Pick<GhRun, "state" | "delive
   await s.deps.store.run(s.space, async (db) => {
     for (const id of ids) await updateGhQuestion(db, id, { state: to }, ["answered"]);
     if (to === "asked") await syncGhPrOpenQuestions(db, row.fullName, row.prNumber);
+  });
+}
+
+/**
+ * Refusals of a fix of answers, before its round was taken, that pass by themselves, and when the
+ * answers may fire again: the next local midnight for the daily cap and the budget, at once (after
+ * the debounce) for a pause, which the trigger itself waits out, and for a PR that moved before
+ * the fix started, which fires again on the new head. The per-PR rounds do not come back.
+ */
+export const DEFERRED_REFUSALS: Readonly<Record<string, "midnight" | "now">> = {
+  daily_cap: "midnight",
+  budget: "midnight",
+  paused: "now",
+  stale_head: "now",
+};
+
+/**
+ * A fix of answers refused before it started (`row` its terminal ledger row): the answers stay
+ * `answered`, and their `answered_at` moves to when they may fire again (`DEFERRED_REFUSALS`).
+ * The trigger reads that as a new answer, so they fire once more, under a new key, once it has
+ * settled; until then the Review page shows them answered and not started. Any other refusal
+ * leaves them as they are.
+ */
+export async function deferAnswers(s: Scope, row: Pick<GhRun, "state" | "reason">, ids: string[]): Promise<void> {
+  const when = row.state === "skipped" && row.reason ? DEFERRED_REFUSALS[row.reason] : undefined;
+  if (!ids.length || !when) return;
+  const now = s.deps.now();
+  const at = when === "midnight" ? nextMidnight(now, s.space.timezone) : now;
+  await s.deps.store.run(s.space, async (db) => {
+    for (const id of ids) await updateGhQuestion(db, id, { answeredAt: at }, ["answered"]);
   });
 }
