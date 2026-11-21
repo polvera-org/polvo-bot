@@ -790,7 +790,8 @@ export const GITHUB_FINDING_CATEGORIES = [
 
 /**
  * One finding as the Reviewer agent must output it (inside a fenced `polvo-findings` JSON block,
- * see the contract). Lengths are hard caps: longer output is invalid, not truncated. Version 1.
+ * see the contract). Lengths are hard caps: the plugin trims over-long text before it parses a
+ * finding, and stored findings must fit. Version 1.
  */
 export const githubFindingV1Schema = z.strictObject({
   severity: z.enum(GITHUB_FINDING_SEVERITIES_V1),

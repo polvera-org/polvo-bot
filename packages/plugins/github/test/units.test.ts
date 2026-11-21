@@ -121,10 +121,46 @@ describe("parseFindings", () => {
     ["two blocks", `${block(good)}\n${block(good)}`],
     ["invalid JSON", "```polvo-findings\n{ nope }\n```"],
     ["an extra key", block({ ...good, approve: true })],
-    ["a path that climbs", block({ ...good, findings: [finding({ path: "../etc/passwd" })] })],
-    ["too long a title", block({ ...good, findings: [finding({ title: "t".repeat(121) })] })],
+    ["a summary that is too long", block({ ...good, summary: "s".repeat(1501) })],
+    ["a block whose only finding is bad", block({ ...good, findings: [finding({ path: "../etc/passwd" })] })],
   ])("refuses %s", (_name, text) => {
     expect(parseFindings(text).ok).toBe(false);
+  });
+
+  // Review M1: one malformed finding no longer fails the whole review.
+  it("takes the live input with `fix` left out, as null", () => {
+    const { fix: _fix, ...noFix } = finding();
+    const parsed = parseFindings(block({ ...good, findings: [finding(), noFix] }));
+    expect(parsed).toMatchObject({ ok: true, dropped: [] });
+    if (parsed.ok) expect(parsed.findings.findings[1]).toMatchObject({ fix: null });
+  });
+
+  it("drops one bad finding among good ones and names the drop in the summary", () => {
+    const bad = finding({ path: "../etc/passwd" });
+    const parsed = parseFindings(block({ ...good, findings: [finding(), bad, finding({ fix: { code: 1 } as never }), finding({ title: "Kept" })] }));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.findings.findings.map((f) => f.title)).toEqual(["Typo in name", "Kept"]);
+    expect(parsed.dropped).toEqual([
+      { path: "findings.1.path", issue: expect.any(String) },
+      { path: "findings.2.fix", issue: expect.any(String) },
+    ]);
+    expect(parsed.findings.summary).toBe("Fine. 2 findings were dropped as malformed.");
+  });
+
+  it("keeps the summary within its cap when it names a drop", () => {
+    const parsed = parseFindings(block({ ...good, summary: "s".repeat(1500), findings: [finding(), "nope"] }));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.findings.summary.length).toBeLessThanOrEqual(1500);
+      expect(parsed.findings.summary).toMatch(/1 finding was dropped as malformed\.$/);
+    }
+  });
+
+  it("trims over-long text instead of failing", () => {
+    const parsed = parseFindings(block({ ...good, findings: [finding({ title: "t".repeat(121), body: "b".repeat(2500) })] }));
+    expect(parsed).toMatchObject({ ok: true, dropped: [] });
+    if (parsed.ok) expect(parsed.findings.findings[0]).toMatchObject({ title: "t".repeat(120), body: "b".repeat(2000) });
   });
 
   describe("version 2, the autonomous rubric (design §2.5)", () => {
@@ -142,6 +178,20 @@ describe("parseFindings", () => {
       const parsed = parseFindings(v2([finding(), major, question]), "autonomous");
       expect(parsed.ok).toBe(true);
       if (parsed.ok) expect(countFindings(parsed.findings)).toEqual({ minor: 1, major: 1, needsHuman: 1 });
+    });
+
+    it("takes a recommendation that differs from an option only in space or case as that option", () => {
+      const parsed = parseFindings(v2([{ ...question, recommended: " Inside Shared " }]), "autonomous");
+      expect(parsed).toMatchObject({ ok: true, dropped: [] });
+      if (parsed.ok) expect(parsed.findings.findings[0]).toMatchObject({ recommended: "inside shared" });
+    });
+
+    it("drops a major without its decision and a question without options, and keeps the rest", () => {
+      const parsed = parseFindings(v2([finding(), without(major, "decision"), without(question, "options")]), "autonomous");
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      expect(countFindings(parsed.findings)).toEqual({ minor: 1, major: 0, needsHuman: 0 });
+      expect(parsed.dropped.map((d) => d.path)).toEqual(["findings.1.decision", "findings.2.options"]);
     });
 
     it.each(["question", "options", "recommended"])("refuses a needs_human without %s", (key) => {

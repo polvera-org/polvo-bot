@@ -45,7 +45,7 @@ import {
 import { isGithubError, type GhPull } from "./api.js";
 import { markedLedgerId } from "./mark.js";
 import { cloneUrlOf } from "./env.js";
-import { countFindings, parseFindings } from "./findings.js";
+import { countFindings, droppedText, parseFindings } from "./findings.js";
 import { buildReview, buildReviewsUsed, diffIndex, POLVO_MARKER_RE, REVIEWS_MARKER_RE } from "./markdown.js";
 import { LEDGER_LINES, reviewPrompt, type LedgerLine } from "./prompt.js";
 import { askQuestions } from "./questions.js";
@@ -508,10 +508,12 @@ export async function finishReview(
     return done({ state: "failed", reason: "harness_error", message: `The review run ended ${outcome.state}${outcome.endReason ? ` (${outcome.endReason})` : ""}.` });
   const parsed = parseFindings(outcome.summary, rubric);
   if (!parsed.ok) return done({ state: "failed", reason: "invalid_output", message: parsed.error });
+  for (const d of parsed.dropped)
+    s.ctx.log.warn({ ledgerId: row.id, path: d.path, issue: d.issue }, "github: dropped a malformed finding");
   const counts = countFindings(parsed.findings);
   const kept = { findings: parsed.findings, minor: counts.minor, needsHuman: counts.needsHuman };
   if (await pauseOf(s, row.fullName)) return done({ ...kept, state: "skipped", reason: "paused", message: "Paused before the review was posted." });
-  return post(c, row, { ...kept, major: counts.major, rubric, done });
+  return post(c, row, { ...kept, major: counts.major, dropped: parsed.dropped.length, rubric, done });
 }
 
 function requestOf(row: GhRun): ReviewRequest {
@@ -541,6 +543,8 @@ async function post(
     /** Version 2 only; 0 for the standard rubric. */
     major: number;
     needsHuman: number;
+    /** Findings dropped as malformed (review M1); named in the ledger message. */
+    dropped: number;
     rubric: GithubReviewRubric;
     done: (patch: Parameters<typeof updateGhRun>[2]) => Promise<ReviewStep>;
   },
@@ -561,15 +565,16 @@ async function post(
         s.ctx.log.warn({ err: errorText(err) }, "github: could not ask the review's questions"),
       );
     const escalated = o.needsHuman > 0;
+    const message = escalated
+      ? `${o.needsHuman} finding${o.needsHuman === 1 ? " needs" : "s need"} a person.`
+      : o.major
+        ? `${o.minor + o.major} thing${o.minor + o.major === 1 ? "" : "s"} to fix.`
+        : o.minor ? `${o.minor} small thing${o.minor === 1 ? "" : "s"}.` : "Looks good. Nothing to add.";
     const result = await o.done({
       ...kept,
       state: escalated ? "escalated" : "posted",
       reason: escalated ? "needs_human" : null,
-      message: escalated
-        ? `${o.needsHuman} finding${o.needsHuman === 1 ? " needs" : "s need"} a person.`
-        : o.major
-          ? `${o.minor + o.major} thing${o.minor + o.major === 1 ? "" : "s"} to fix.`
-          : o.minor ? `${o.minor} small thing${o.minor === 1 ? "" : "s"}.` : "Looks good. Nothing to add.",
+      message: o.dropped ? `${message} ${droppedText(o.dropped)}` : message,
       reviewUrl: posted.html_url,
     });
     // "Review and fix issues" with nothing left on this head: the one ready comment (design §2.6).

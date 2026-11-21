@@ -285,6 +285,16 @@ describe.skipIf(!available)("github.review", () => {
       expect(w.gh.reviews(REPO)).toHaveLength(0);
     });
 
+    // Review M1: one malformed finding among good ones no longer fails the review.
+    it("posts the good findings, drops a malformed one and says so", async () => {
+      await setup();
+      const row = await review({ rubric: "autonomous" }, v2([minor(), major({ decision: undefined }), minor({ fix: undefined, title: "No fix key" })]));
+      expect(row).toMatchObject({ state: "posted", minor: 2, message: "2 small things. 1 finding was dropped as malformed." });
+      const posts = w.gh.reviews(REPO);
+      expect(posts).toHaveLength(1);
+      expect((posts[0]!.body as { body: string }).body).toContain("1 finding was dropped as malformed");
+    });
+
     it("holds each rubric to its own version", async () => {
       await setup();
       expect(await review({ rubric: "autonomous" }, findingsMessage([minor()]))).toMatchObject({ state: "failed", reason: "invalid_output" });
