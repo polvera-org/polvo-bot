@@ -1,3 +1,6 @@
+> Superseded by [docs/plans/chat-shell.design.md](plans/chat-shell.design.md): the open chats are
+> window tabs in the shell's top bar, across agents. This document is kept as history.
+
 # PRD: Chat tabs (threads as tabs in the chat header)
 
 Status: draft · Owner: Nicolas · 2026-11-20

@@ -49,6 +49,14 @@ If it can be printed directly on the page without a border or a card, it should 
 - A confirm that cannot be undone (every hard delete) wears the flame edge: `Dialog tone="danger"` or `ConfirmDialog irreversible`. Nothing else does: archive, stop, take down and switch off can be taken back.
 - A card has to earn its place: an object you can pick up (`Card`), something floating over the page (menu, dialog, sheet, toast), or the one thing waiting on a yes or a no: `<Card variant="consent">`, the ink edge. Never a card inside a card.
 
+## Tabs: sections or open work
+
+`Tabs` switches sections of one page: an underline, panels, arrows that select at once.
+`WindowTabs` is the working set the owner opens and closes (the open chats in the top bar):
+browser-style tabs on a sunken band, the selected one paper and joined to the content under it,
+a state mark and a close cross on each, arrows that only move focus. Each tab is a route the app
+navigates to; there are no panels.
+
 ## Icons: Phosphor
 
 One set, `@phosphor-icons/react` (same exact version in the kit and the app). Import each glyph from its own file and draw it through `Icon`:

@@ -179,8 +179,8 @@ function ThreadRow({
 }
 
 /**
- * One agent in the list: its row opens its default chat. The other chats are tabs above the chat;
- * here a small badge counts them, and the row itself says when one is busy or needs you.
+ * One agent in the list: its row opens its default chat. Its other chats open as tabs in the top
+ * bar; here a small badge counts them, and the row itself says when one is busy or needs you.
  */
 function AgentGroup({
   main,
@@ -283,7 +283,7 @@ function useOpenAgentId(threads: readonly Thread[] | undefined, threadId: string
 /**
  * The chat list: one row per agent you can talk to, then the routines that report back. It is the
  * app's home and, on wide screens, always in view, so you see who is working while you do
- * something else. An agent's row opens its default chat; its other chats are tabs in the chat.
+ * something else. An agent's row opens its default chat; its other chats open as tabs in the top bar.
  */
 export function Roster() {
   const threads = useThreads();
