@@ -396,3 +396,78 @@ credential. A space with one agent makes this moot.
 5. Do not sign in a harness or add keys for that space during the night.
 6. The earlier checks still apply: disk use, "per-run limit" endings, and no approval card from
    the `permission` tool.
+
+## Re-check 3 (final): N2, commits 657635d..a41d792
+
+**Verdict: approved for merge to dev and the supervised overnight test (autonomy default off),
+with the conditions below. N2 is not fully closed: M1 must be fixed before any space runs
+autonomous and credential-carrying runs.**
+
+### N2 status
+
+The structure is sound:
+- Every run is counted from `enter` (`runner.ts:1538`, `runner.ts:2485`) to `release` (after the
+  process exits: `runner.ts:2297`, `runner.ts:2592`). The sweep starts only when the count is zero
+  and nothing holds the uid.
+- Unknown states fail closed: a restart, a failed sweep, the 2-minute hold timeout, or a new uid.
+  When an autonomous run has run since the last confirmed sweep, a credential claim is refused
+  (`autonomy.ts`, `claim`).
+- `sweepableUid` checks the pool, uid 0, the engine's uid and other spaces' uids. `harness_uid` is
+  unique in the DB, so two spaces never share a uid.
+- `kill -1` is atomic, so there is no pid-reuse window. NNP plus an empty bounding set means no
+  setuid escape.
+- The self-test probes hold both pool ends.
+
+One hole remains. That is M1.
+
+### M1. A non-dumpable leftover survives the sweep and is reported as swept (Major, security)
+
+`packages/engine/src/sandbox/slot.ts:108-113` (`STOP_SCRIPT`) sends SIGTERM, then exits 0 as soon
+as `left` sees nothing. It never sends SIGKILL. Under the homelab unit's `ProtectProc=invisible`,
+a non-dumpable process is invisible to its own uid. `apps/api/src/ops/harness-user.ts` already
+documents this (re-check R2).
+
+**Path.** An autonomous run copies `node` or `bash` to a file with mode `0111`. An exec-only
+binary is non-dumpable, so the copy is too. The run starts it with `setsid`, the process ignores
+SIGTERM, and it loops on builtins over `/proc/*/environ`. When the run ends, the sweep sends
+TERM. `left` sees nothing and the script exits 0, so the space is confirmed and the flags are
+cleared. The next Cursor run is allowed, and the watcher reads `CURSOR_API_KEY`. `KILL_SCRIPT` is
+immune because it always sends `kill -9 -1` first.
+
+**Fix.** In the grace loop, change `left "$1" || exit 0` to `left "$1" || break`, so the
+`kill -9 -1` loop always runs. Add a test that checks the script text sends `-9` even when `left`
+is empty from the start.
+
+### m1. A finalize error leaves the run counted (Minor, fail-closed)
+
+In `runner.ts:2297`, `release` is not in a `finally`. A throw before it (for example, the DB is
+down at `finishRun`) leaves the run counted. The space then never sweeps until a restart:
+credential runs are refused and autonomy stays off, and no log line says why. **Fix:** wrap
+`finalize`'s body and call `release` in a `finally`.
+
+### Notes
+
+- These spawns as a run user are not held: `cursor/src/permissions.ts:434` (`stat`) and
+  `kernel/harness/proc.ts:126` (`probeChildCaps`). Both happen only inside a counted run or a
+  held self-test, so they are safe today. Route them through `holdRunUser` anyway.
+- A hold taken on an idle, confirmed space does not re-sweep when it is released. It is safe
+  today because every idle-time spawn is polvo's own hardened git or coreutils.
+- Denial of service: a check that outlives its run delays the next run by up to 2 minutes. That
+  run starts with autonomy off, and the following release sweeps. This heals itself and is
+  visible in the chat ("Asks as usual: polvo has not confirmed ..."). Acceptable.
+
+### Verified (homelab, `wc-w11`)
+
+- The engine `autonomy*`, `autonomy-sweep` (19 tests) and `sandbox` tests, plus the workspaces
+  `run-user-hold` test: 84 passed.
+- `tsc` on the engine: clean.
+
+### Overnight conditions (in addition to re-check 2's)
+
+1. The space's only agent is Claude, through the model proxy. No Cursor, no keys, and no sign-in
+   during the night. With these, M1 has nothing to read.
+2. Watch the logs: `journalctl -u polvo-api | grep -E "could not confirm that the space's run user|not confirmed empty at boot|Not started:"`.
+   The first two must stay silent after boot. Any `Not started:` line means a credential run was
+   attempted.
+3. In the morning, check that the space uid has no processes: `ps -u <uid> -o pid,stat,cmd`. Run
+   it from a root shell, because hidepid does not apply outside the unit.
