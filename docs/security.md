@@ -249,6 +249,10 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
   GraphQL at `<api base>/graphql`, which is wrong on GitHub Enterprise Server (`/api/graphql`
   there), and only a pull request's first 250 threads are read: a question beyond them is never
   seen as answered (github-autofix review m3).
+- **A question's answer can include a late comment (github-autofix review m4).** With an empty
+  answerers list and a resolver who wrote no comment, a comment posted between the resolve and the
+  next poll is read as the answer (the owner chose "anyone may answer"). The fix still has to pass
+  its checks and the fix guard, and only lands on pull requests Polvo opened.
 - **Prompt injection still changes what the Reviewer says.** It can make a review wrong or
   noisy. It cannot make Polvo post anything but an escaped comment review, a marked escalation,
   or a fix PR into the PR's branch.

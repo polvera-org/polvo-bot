@@ -188,7 +188,7 @@ land tests for each.
 | M3 | b1d0d20 | closed | `agent_config` refused in every mode. `dependencies` refused in land mode (deps fields of any `package.json`, lockfiles and manifests at any depth). `--no-renames` lists both sides of a rename. Deletions are refused too. `.npmrc`, `.yarnrc*`, `.husky/` and `.github/` are refused in every mode, and so are scripts-only edits (`package_scripts`). The plugin falls back to a stacked PR, which leaves the owner's merge. |
 | m1 | 28e4cf1 | closed | Column added inside 0016, which is not on `main`. Snapshot is updated, journal unchanged. Any DB that already applied the old 0016 (dev or scratch) lacks the column and must be recreated. |
 | m2 | 82bf482 | closed, see N2 | Ready reads only the head's own `gh_checks`. Landing needs `isGreen`, so a fix whose checks did not run never lands. |
-| m4 | 369cdda | closed (residual is documented by the owner's decision) | See the note below. |
+| m4 | 369cdda | closed, residual documented | A late comment can still count as the answer when the resolver wrote none; kept by the owner's "anyone may answer" and listed in `docs/security.md` known limits. See the note below. |
 | m5 | 1047987 | closed | Matched on GitHub's `html_url` against `pr_proposals.pr_url` or `gh_runs.fix_pr_url`. A branch name cannot spoof it. A re-open or retarget keeps the URL, and the bot-id, own-branch and default/protected checks still apply. |
 | 0acbef2 | - | pure move | Only the exports and the `Fix` to `FixScope` parameter type change. |
 
