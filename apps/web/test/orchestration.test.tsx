@@ -18,24 +18,15 @@ function api(server: ReturnType<typeof renderApp>["server"], path: string, init:
 }
 
 describe("the chat list: chats grouped per agent", () => {
-  it("is collapsed by default; opening an agent shows its latest five chats, New chat and All chats", async () => {
-    const u = user();
-    const { router } = renderApp("/", polvera);
+  it("has no folded list; the agent's row shows the count of its other open chats", async () => {
+    renderApp("/", polvera);
     const list = await roster();
-    const toggle = await within(list).findByRole("button", { name: "Zine Editor: show other chats" });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const link = await within(list).findByRole("link", { name: /^Zine Editor/ });
+    expect(within(list).queryByRole("button", { name: /other chats/ })).toBeNull();
     expect(within(list).queryByRole("link", { name: /Cover ideas for issue 3/ })).toBeNull();
-
-    await u.click(toggle);
-    expect(
-      within(list).getByRole("button", { name: "Zine Editor: hide other chats" }),
-    ).toHaveAttribute("aria-expanded", "true");
-    const group = toggle.closest<HTMLElement>("[data-testid=roster-agent]")!;
-    // Six open chats besides the main one (and one archived): the newest five show.
-    expect(within(group).getAllByTestId("chat-row")).toHaveLength(5);
-    expect(within(group).getByRole("button", { name: "New chat" })).toBeInTheDocument();
-    await u.click(within(group).getByRole("button", { name: "All chats" }));
-    expect(router.state.location.pathname).toBe(`/chats/${AGENT.polZine}`);
+    const group = link.closest<HTMLElement>("[data-testid=roster-agent]")!;
+    // Six open chats besides the main one (and one archived).
+    expect(within(group).getByTestId("agent-chat-count")).toHaveTextContent("6 chats");
   });
 
   it("the agent's row opens its main chat", async () => {

@@ -277,47 +277,23 @@ function sidebarApi(extra: Handler = () => undefined): Call[] {
 }
 
 describe("the sidebar on the real API", () => {
-  it("is collapsed; the agent row opens the default chat; open, it lists the five and All chats", async () => {
+  it("has no folded list; each agent row shows how many other chats it has and opens the main chat", async () => {
     const u = user();
     sidebarApi();
     const router = mount("/");
-    const toggle = await screen.findByRole("button", { name: "Zine Editor: show other chats" });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryAllByTestId("chat-row")).toHaveLength(0);
-
-    await u.click(toggle);
-    const group = toggle.closest<HTMLElement>("[data-testid=roster-agent]")!;
-    expect(within(group).getAllByTestId("chat-row")).toHaveLength(5);
-    // Seven other chats, five shown: the rest are a click away.
-    expect(within(group).getByRole("button", { name: "All chats" })).toBeInTheDocument();
-
-    // All of the Copywriter's other chats are in the list: no All chats.
-    await u.click(screen.getByRole("button", { name: "Copywriter: show other chats" }));
+    const link = await screen.findByRole("link", { name: /^Zine Editor/ });
+    expect(screen.queryByRole("button", { name: /other chats/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "All chats" })).toBeNull();
+    const zine = link.closest<HTMLElement>("[data-testid=roster-agent]")!;
+    // The list carries the newest five; the count is the server's `otherChats`, all seven.
+    expect(within(zine).getByTestId("agent-chat-count")).toHaveTextContent("7 chats");
     const copy = screen
-      .getByRole("button", { name: "Copywriter: hide other chats" })
+      .getByRole("link", { name: /^Copywriter/ })
       .closest<HTMLElement>("[data-testid=roster-agent]")!;
-    expect(within(copy).getAllByTestId("chat-row")).toHaveLength(1);
-    expect(within(copy).queryByRole("button", { name: "All chats" })).toBeNull();
+    expect(within(copy).getByTestId("agent-chat-count")).toHaveTextContent("1 chat");
 
-    await u.click(within(group).getByRole("link", { name: /^Zine Editor/ }));
+    await u.click(link);
     expect(router.state.location.pathname).toBe(`/chat/${id(100)}`);
-  });
-
-  it("New chat posts to the agent and opens the chat the server made", async () => {
-    const u = user();
-    const calls = sidebarApi((c) =>
-      c.method === "POST" && c.path === `/api/agents/${A}/threads`
-        ? { status: 201, body: chat({ id: id(50), isDefault: false }) }
-        : undefined,
-    );
-    const router = mount("/");
-    await u.click(await screen.findByRole("button", { name: "Zine Editor: show other chats" }));
-    const group = screen
-      .getByRole("button", { name: "Zine Editor: hide other chats" })
-      .closest<HTMLElement>("[data-testid=roster-agent]")!;
-    await u.click(within(group).getByRole("button", { name: "New chat" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/chat/${id(50)}`));
-    expect(calls.find((c) => c.method === "POST")).toMatchObject({ body: {}, space: SPACE_ID });
   });
 
   it("the slot meter reads the host's capacity, with no space", async () => {

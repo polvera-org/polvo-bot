@@ -66,6 +66,7 @@ import { lookOf, UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
 import { skillTitle } from "../../lib/skills";
 import { usePageVisible } from "../../lib/visible";
 import { ApprovalCard, DiscardChanges } from "./cards";
+import { ChatTabs } from "./ChatTabs";
 import { ChildrenStrip } from "./ChildrenStrip";
 import { ProposalStack } from "./ProposalStack";
 import { RenameChat } from "./RenameChat";
@@ -85,6 +86,7 @@ import {
   type ResetMode,
 } from "./sheets";
 import { startersFor } from "./starters";
+import { forgetTab } from "./tabs";
 import { useLiveRun } from "./useLiveRun";
 import { useThreadHistory } from "./useThreadHistory";
 import { useThreadScroll } from "./useThreadScroll";
@@ -609,6 +611,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       { id: threadId, archived: on },
       {
         onSuccess: () => {
+          // An archived chat's tab closes, which frees its slot.
+          if (on && thread.agentId) forgetTab(thread.agentId, threadId);
           toast({ title: on ? "Chat archived" : "Chat back in your list", variant: "success" });
           void refresh().catch(() => undefined);
         },
@@ -917,6 +921,15 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         </div>
       }
     >
+      {/* An agent's chats as tabs. Not on automations, children or a deleted agent's chats. */}
+      {routine || gone || isChild || !thread.agentId ? null : (
+        <ChatTabs
+          agentId={thread.agentId}
+          agentName={look.name}
+          seed={look.seed}
+          current={thread}
+        />
+      )}
       <ChatEnvContext.Provider value={env}>
         <div className="thread-body">
           {empty ? (
