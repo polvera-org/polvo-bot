@@ -16,10 +16,11 @@ import {
   Textarea,
   useToast,
 } from "@polvo/ui";
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { useNavigate } from "react-router";
 
 import {
+  ApiError,
   useBundledAutomations,
   useInstallBundledAutomation,
   type Agent,
@@ -165,6 +166,12 @@ function ReadyMade() {
   const items = bundled.data ?? [];
   if (items.length === 0) return null;
 
+  // Entries with slots to fill are set up per repository, where the plugin's settings fill them.
+  const setupPlace = (pluginId: string): string | null =>
+    pluginId === "github" ? "/settings/github" : null;
+  const shown = items.filter((b) => !b.needsSetup || b.installedId || setupPlace(b.pluginId));
+  if (shown.length === 0) return null;
+
   const open = async (key: string, pluginId: string, installedId: string | null, name: string) => {
     if (installedId) {
       void navigate(`/automations/${installedId}/edit`);
@@ -174,10 +181,10 @@ function ReadyMade() {
     try {
       const made = await install.mutateAsync({ key, pluginId });
       void navigate(`/automations/${made.id}/edit`, { replace: true });
-    } catch {
+    } catch (err) {
       toast({
         title: `Couldn't add ${name}`,
-        description: "Try again in a moment.",
+        description: err instanceof ApiError ? err.message : "Try again in a moment.",
         variant: "danger",
       });
     } finally {
@@ -191,23 +198,34 @@ function ReadyMade() {
       note="It is added switched off. Change anything, then switch it on."
       headingLevel={2}
     >
-      {items.map((b) => (
-        <NavRow
-          key={b.key}
-          icon={<Icon icon={SparkleIcon} />}
-          label={b.name}
-          description={b.summary}
-          trailing={
-            b.installedId ? (
-              <Badge>Added</Badge>
-            ) : busy === b.key ? (
-              <Badge>Adding…</Badge>
-            ) : undefined
-          }
-          disabled={busy !== null}
-          onClick={() => void open(b.key, b.pluginId, b.installedId, b.name)}
-        />
-      ))}
+      {shown.map((b) => {
+        const setup = !b.installedId && b.needsSetup ? setupPlace(b.pluginId) : null;
+        return (
+          <NavRow
+            key={`${b.pluginId}/${b.key}`}
+            icon={<Icon icon={SparkleIcon} />}
+            label={b.name}
+            description={setup ? `${b.summary} Set up per repository in the settings.` : b.summary}
+            trailing={
+              b.installedId ? (
+                <Badge>Added</Badge>
+              ) : busy === b.key ? (
+                <Badge>Adding…</Badge>
+              ) : undefined
+            }
+            disabled={busy !== null}
+            {...(setup
+              ? {
+                  href: setup,
+                  onClick: (e: MouseEvent<HTMLElement>) => {
+                    e.preventDefault();
+                    void navigate(setup);
+                  },
+                }
+              : { onClick: () => void open(b.key, b.pluginId, b.installedId, b.name) })}
+          />
+        );
+      })}
     </RowGroup>
   );
 }

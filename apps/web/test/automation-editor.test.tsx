@@ -326,3 +326,23 @@ describe("automation editor: the flow on a wide screen", () => {
     expect(screen.getByRole("radio", { name: "List" })).toBeInTheDocument();
   });
 });
+
+describe("automation editor: ready-made ones that are set up per repository", () => {
+  it("the row points to the GitHub settings and the install is refused in words", async () => {
+    const user = userEvent.setup();
+    const { router, server } = renderApp("/automations/new", { ...polvera, viewport: "phone" });
+    const row = await screen.findByRole("link", { name: /Review and fix issues/i });
+    expect(row).toHaveAttribute("href", "/settings/github");
+
+    const res = await server.fetch("/api/automations/bundled/install", {
+      method: "POST",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ key: "github/review-and-fix-issues", pluginId: "github" }),
+    });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { message: string } }).error.message).toMatch(/set up per repository/);
+
+    await user.click(row);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/settings/github"));
+  });
+});
