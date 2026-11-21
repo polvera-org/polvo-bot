@@ -19,11 +19,16 @@ export function compareEntries(a: QueueEntry, b: QueueEntry): number {
 }
 
 /**
- * What the badge and the pill show: entries in state `waiting` that the owner can decide (an
- * action other than `open`).
+ * An entry that waits on the owner: in state `waiting`, with something to decide (an action other
+ * than `open`), or a `github` entry, which the owner settles on GitHub (answer a thread, merge).
+ * The same rule as `waitsOnOwner` in `packages/shared/src/review.ts`.
  */
+export const waitsOnOwner = (e: Pick<QueueEntry, "state" | "kind" | "actions">): boolean =>
+  e.state === "waiting" && (e.kind === "github" || e.actions.some((a) => a !== "open"));
+
+/** What the badge and the pill show: the entries that wait on the owner (`waitsOnOwner`). */
 export function waitingCount(entries: readonly QueueEntry[]): number {
-  return entries.filter((e) => e.state === "waiting" && e.actions.some((a) => a !== "open")).length;
+  return entries.filter(waitsOnOwner).length;
 }
 
 export function createReviewQueue(sources: readonly QueueSource[]): ReviewQueue {

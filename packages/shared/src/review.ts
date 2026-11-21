@@ -81,6 +81,11 @@ export type ReviewItemDto = z.infer<typeof reviewItemSchema>;
  * - `child_pr`: an independent child that ended with changes and has a remote (`POST
  *   /api/children/:sourceId/merge` asks for its pull request; `stop` closes).
  * - `proposal`: a pull request proposal (added with the proposals).
+ * - `github`: what the GitHub plugin's review loop leaves on GitHub (github-autofix design 2.6): a
+ *   question waiting in its thread, answers whose fix has not started, a pull request ready to
+ *   merge, a fix pull request to merge or that did not pass its checks, fix rounds used. Read-only:
+ *   its only action is `open`, and `url` is the page on GitHub. It closes by itself when GitHub
+ *   changes, and it counts (`waitsOnOwner`).
  */
 export const QUEUE_KINDS = [
   "approval",
@@ -89,6 +94,7 @@ export const QUEUE_KINDS = [
   "child_pr",
   "proposal",
   "pr_tick",
+  "github",
 ] as const;
 export type QueueKind = (typeof QUEUE_KINDS)[number];
 
@@ -135,6 +141,8 @@ export const queueEntrySchema = z.object({
   actions: z.array(z.enum(QUEUE_ACTIONS)),
   /** An app path: the chat, the lead's chat, or the automation run. */
   link: z.string(),
+  /** A page outside the app the entry opens (a `github` entry's page on GitHub). Absent otherwise. */
+  url: z.string().optional(),
   /** A run or an automation step is held until the owner answers. Listed first. */
   blocking: z.boolean(),
   /** Something went wrong with it: its run failed, or its copy could not be read. */
@@ -146,9 +154,17 @@ export const queueEntrySchema = z.object({
 export type QueueEntryDto = z.infer<typeof queueEntrySchema>;
 
 /**
+ * An entry that waits on the owner: `waiting`, with something to decide (an action other than
+ * `open`), or a `github` entry, which the owner settles on GitHub. `count` counts these; the
+ * badge, the sidebar's pill and the Review page all use this rule.
+ */
+export const waitsOnOwner = (e: Pick<QueueEntryDto, "state" | "kind" | "actions">): boolean =>
+  e.state === "waiting" && (e.kind === "github" || e.actions.some((a) => a !== "open"));
+
+/**
  * GET /api/review. `entries`: the one queue, blocking first, then by `expiresAt` (soonest first,
- * none last), then oldest first. `count`: entries in state `waiting` with an action other than
- * `open`; the dock's badge and the sidebar's pill both show it. `open`: the same number as
+ * none last), then oldest first. `count`: entries that wait on the owner (`waitsOnOwner`); the
+ * dock's badge and the sidebar's pill both show it. `open`: the same number as
  * `count`, for the web that reads it.
  *
  * Kept until the web reads `entries` only: `items` (review items open or approved, oldest first)
