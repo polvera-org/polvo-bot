@@ -13,7 +13,15 @@ import {
 } from "@polvo/ui";
 import { useHref, useLinkClickHandler, useLocation, useNavigate } from "react-router";
 
-import { useAgents, useAutomations, useReview, useThreads, type Agent, type Thread } from "../api";
+import {
+  useAgents,
+  useAutomations,
+  useReview,
+  useThread,
+  useThreads,
+  type Agent,
+  type Thread,
+} from "../api";
 import { useAgentStatus } from "../api/agentProfile";
 import { RoutineMark } from "../components/RoutineMark";
 import { agentSeed } from "../lib/agents";
@@ -262,6 +270,17 @@ export function routinesOn(
 }
 
 /**
+ * The agent whose chat is open, so its row stays lit on any of its chats. The list carries only
+ * the newest few per agent; an older one is read on its own.
+ */
+function useOpenAgentId(threads: readonly Thread[] | undefined, threadId: string | undefined) {
+  const listed = threads?.find((t) => t.id === threadId);
+  const read = useThread(listed ? "" : (threadId ?? "")).data;
+  const open = listed ?? read;
+  return open?.kind === "agent" ? open.agentId : null;
+}
+
+/**
  * The chat list: one row per agent you can talk to, then the routines that report back. It is the
  * app's home and, on wide screens, always in view, so you see who is working while you do
  * something else. An agent's row opens its default chat; its other chats are tabs in the chat.
@@ -274,6 +293,7 @@ export function Roster() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const subject = subjectOf(pathname);
+  const openAgentId = useOpenAgentId(threads.data, subject.threadId);
 
   if (threads.isPending) return <SkeletonList label="Loading chats" rows={5} />;
   if (threads.isError) {
@@ -338,7 +358,9 @@ export function Roster() {
                 agent={byId.get(agentId)}
                 paused={agentId !== "" && paused.has(agentId)}
                 selectedId={subject.threadId}
-                agentSelected={agentId !== "" && agentId === subject.agentId}
+                agentSelected={
+                  agentId !== "" && (agentId === subject.agentId || agentId === openAgentId)
+                }
               />
             );
           })}
