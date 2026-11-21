@@ -1,0 +1,16 @@
+// What each fake GitHub route needs of a fine-grained token: the permission and its level. The
+// first match wins, so a write rule comes before the read rule of the same path.
+export const NEEDS: { re: RegExp; method?: string; perm: "contents" | "pull_requests" | "issues" | "metadata"; access: "read" | "write" }[] = [
+  { re: /\/pulls\/\d+\/reviews$/, method: "POST", perm: "pull_requests", access: "write" },
+  { re: /\/pulls\/\d+\/comments$/, method: "POST", perm: "pull_requests", access: "write" },
+  { re: /^\/graphql$/, perm: "pull_requests", access: "read" },
+  { re: /\/pulls$/, method: "POST", perm: "pull_requests", access: "write" },
+  { re: /\/pulls\/\d+$/, method: "PATCH", perm: "pull_requests", access: "write" },
+  { re: /\/issues\/\d+\/(comments|labels)/, method: "POST", perm: "issues", access: "write" },
+  { re: /\/issues\/\d+\/labels\//, method: "DELETE", perm: "issues", access: "write" },
+  { re: /\/pulls/, perm: "pull_requests", access: "read" },
+  { re: /\/commits\//, perm: "contents", access: "read" },
+  { re: /\/contents\//, perm: "contents", access: "read" },
+  { re: /\/issues\/\d+\/comments$/, perm: "issues", access: "read" },
+];
+export const RANK = { none: 0, read: 1, write: 2 } as const;

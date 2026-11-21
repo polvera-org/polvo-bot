@@ -42,6 +42,7 @@ import {
   useCommitSession,
   useEdges,
   useHarnesses,
+  useInvalidateSpace,
   useMarkThreadRead,
   useRefreshThread,
   useRemoveQueuedMessage,
@@ -67,6 +68,7 @@ import { usePageVisible } from "../../lib/visible";
 import { ApprovalCard, DiscardChanges } from "./cards";
 import { ChatTabs } from "./ChatTabs";
 import { ChildrenStrip } from "./ChildrenStrip";
+import { ProposalStack } from "./ProposalStack";
 import { RenameChat } from "./RenameChat";
 import type { CommandContext, CommandId } from "./commands";
 import { Composer } from "./Composer";
@@ -237,6 +239,13 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     setWasRunning(running);
     if (!running && live?.status === "succeeded") setCheering(true);
   }
+  // A run that ended may have proposed a pull request (an agent's tool): read the stack again.
+  const invalidate = useInvalidateSpace();
+  const ranBefore = useRef(running);
+  useEffect(() => {
+    if (ranBefore.current && !running) void invalidate("proposals", "thread", threadId);
+    ranBefore.current = running;
+  }, [running, invalidate, threadId]);
   useEffect(() => {
     if (!cheering) return;
     const timer = setTimeout(() => setCheering(false), CHEER_MS);
@@ -284,6 +293,13 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     [parentAgentId, agents],
   );
   const workspaceName = thread?.segment.workspaceName ?? null;
+  // A child its lead merged: its work goes out with the lead's pull request.
+  const leadThreadId = thread?.child?.state === "merged" ? thread.parentThreadId : null;
+  const leadTitle = parentName(parent, asker?.name);
+  const mergedInto = useMemo(
+    () => (leadThreadId ? { threadId: leadThreadId, title: leadTitle } : null),
+    [leadThreadId, leadTitle],
+  );
   // The other folders the agent can reach besides the default one (its current directory).
   const extraFolders = thread?.segment.extraFolders ?? [];
   const waitingApprovals = data?.approvals;
@@ -391,6 +407,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       openChanges: () => setChangesOpen(true),
       say: (text) => void sendMessage(text).catch(() => undefined),
       requestPr: askPr,
+      mergedInto,
       approvalKind: (id) => waitingApprovals?.find((a) => a.id === id)?.kind,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -403,6 +420,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       harnesses,
       sendMessage,
       askPr,
+      mergedInto,
       agents,
       thread?.agentDeleted,
       waitingApprovals,
@@ -873,7 +891,9 @@ function ThreadFrame({ threadId }: { threadId: string }) {
                 sessionId={thread.segment.sessionId}
                 busy={running || compactingNow}
               />
-              {/* A lead's chat: its children, one line above the box. A child never has any. */}
+              {/* A lead's chat (or a chat on its own): its pull request proposals, then its
+                  children, one line each above the box. A child's proposals show on its lead. */}
+              {isChild ? null : <ProposalStack threadId={threadId} />}
               {isChild ? null : <ChildrenStrip threadId={threadId} />}
               <Composer
                 autoFocus

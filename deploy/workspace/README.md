@@ -15,7 +15,7 @@ child process dropped to a pool user. The design is
 | `compose.yaml` | The stack: `workspace` (this image), `db` (live Postgres), `test-db` (the runs' test Postgres). |
 | `compose.dev.yaml` | The development stack `pnpm dev:stack` runs (target `base`, the repository mounted read-only with its secret files covered, project `polvo-dev`). See docs/dev.md. |
 | `compose.isolation.yaml` | The stack `pnpm test:isolation` runs the isolation suites in (target `base`, the repository mounted read-only, project `polvo-isolation`). See CONTRIBUTING.md. |
-| `compose.homelab.yaml` | The homelab's shape on top of it: bind-mounted data, Postgres on loopback, journald. Not yet used for a cutover. |
+| `compose.homelab.yaml` | The homelab's shape on top of it: bind-mounted data, Postgres on loopback, journald. The homelab runs it since 2026-11-21 ([how](../../docs/research/workspace-container-homelab-cutover.md)). |
 | `install.sh` | The installer: finds or (with your yes) installs a runtime, writes the install dir, starts the stack, checks isolation. See [Install](#install). |
 | `polvo` | The command an install uses: start, stop, status, logs, verify, doctor, upgrade, rollback, backup, restore, uninstall. Installed as `<install dir>/bin/polvo`. |
 | `../homelab/backup.sh`, `../homelab/restore.sh` | Backups. Their `--volume` mode is what `polvo backup` and `polvo restore` run. |

@@ -28,8 +28,10 @@ export {
   assertSlug,
   isBranchName,
   ciConfigPaths,
+  dependencyFilePaths,
   isSensitivePath,
   makeSlug,
+  PACKAGE_DEPENDENCY_KEYS,
   slugify,
 } from "./paths.js";
 
@@ -38,6 +40,7 @@ export {
   assertRemoteBranch,
   classifyRemoteUrl,
   compareUrl,
+  getPr,
   isLoopbackHttpUrl,
   loopbackGitBaseFromEnv,
   parseGithubRemote,
@@ -45,8 +48,20 @@ export {
   pushFailureHint,
   pushRefspec,
   stripUserInfo,
+  updatePr,
 } from "./remote.js";
-export type { FetchLike, GitAuth, OpenPrInput, OpenPrResult } from "./remote.js";
+export type {
+  FetchLike,
+  GitAuth,
+  GithubCallOptions,
+  GithubFailure,
+  GithubResult,
+  OpenPrInput,
+  OpenPrResult,
+  PrRef,
+  PrState,
+  UpdatePrInput,
+} from "./remote.js";
 
 export { FETCH_REF_RE, isStrippedConfigPath, strippedNotice, strippedOf } from "./pinned.js";
 

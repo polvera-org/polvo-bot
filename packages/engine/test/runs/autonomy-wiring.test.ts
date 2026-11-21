@@ -1,0 +1,228 @@
+// "Work without asking" as the runner wires it (workspace container design 9.3, W11; review
+// M1, M2, m6): the agent's setting, read when the run starts, reaches the gate with the request the
+// harness gets, and the chat says what the gate answered. These engines run without isolation, so
+// the gate's answer is always no here, with the host's reason; that it says yes on a request with
+// everything in place is pinned in runs/autonomy.test.ts (`decideRunAutonomy`).
+import { createServer } from "node:net";
+import type { Server } from "node:net";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
+import type { FakeHarness } from "@polvo/kernel/testing";
+import type { RunEvent, RunRequest, UpstreamAuth } from "@polvo/kernel";
+import { getRun, updateAgent } from "@polvo/db";
+
+import type { EngineConfig } from "../../src/index.js";
+import { owner, startEngine, until } from "../support/engine.js";
+import type { TestEngine } from "../support/engine.js";
+import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
+import type { TestDb } from "../support/safety-db.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(SKIP_MESSAGE);
+
+/** The test engines' host answer: they run with POLVO_ISOLATION=none. */
+const HOST_NO =
+  "Asks as usual: This server runs agents without isolation (POLVO_ISOLATION=none), so they always ask.";
+
+/** A harness that can work without asking and lends an upstream credential to the model proxy. */
+function autonomous(id: string, lend: "ok" | "throws" = "ok"): FakeHarness {
+  const h = createFakeHarness({ id, capabilities: { autonomy: true } });
+  h.withUpstreamAuth = <T>(fn: (auth: UpstreamAuth) => T | Promise<T>): Promise<T | null> => {
+    if (lend === "throws") return Promise.reject(new Error("no upstream credential stored"));
+    return Promise.resolve(
+      fn({
+        baseUrl: "http://127.0.0.1:9",
+        headers: { "x-api-key": "not-a-real-credential" },
+        routes: ["POST /v1/messages"],
+      }),
+    );
+  };
+  return h;
+}
+
+const autonomyNotices = (events: RunEvent[]) =>
+  events.flatMap((e) => (e.type === "notice" && e.code === "autonomy" ? [e.message] : []));
+
+describe.skipIf(!reachable)("work without asking, as the runner wires it", () => {
+  let db: TestDb;
+  const engines: TestEngine[] = [];
+  let taken: Server | null = null;
+
+  beforeAll(async () => {
+    db = await openTestDb();
+  });
+  afterAll(async () => {
+    for (const t of engines) await t.dispose();
+    await new Promise<void>((r) => (taken ? taken.close(() => r()) : r()));
+    await db?.cleanup();
+  });
+
+  async function boot(harness: FakeHarness, config: Partial<EngineConfig> = {}) {
+    const t = await startEngine({ space: await db.space(), harnesses: [harness], config });
+    engines.push(t);
+    return t;
+  }
+
+  /** One run of an agent with the setting on; the request its harness got, and its notices. */
+  async function runOnce(t: TestEngine, harness: FakeHarness) {
+    const agent = await t.agent({ harness: harness.id, autonomy: true });
+    harness.script(fakeScripts.reply("ok"));
+    const started = await t.engine.runs.start(t.space, {
+      agentId: agent.id,
+      prompt: "Fix it.",
+      origin: owner(t.ownerId),
+    });
+    await t.done(started.runId);
+    const req: RunRequest = harness.calls.find((c) => c.req.runId === started.runId)!.req;
+    return { req, notices: autonomyNotices(await t.events(started.runId)) };
+  }
+
+  // m6: the agent's row reaches the gate, and the chat says the gate's answer only when asked.
+  it("the agent's setting reaches the gate: off says nothing, on says why not", async () => {
+    const h = autonomous("auto-setting");
+    const t = await boot(h);
+    for (const [autonomy, want] of [
+      [false, []],
+      [true, [HOST_NO]],
+    ] as const) {
+      const agent = await t.agent({ harness: h.id, autonomy });
+      h.script(fakeScripts.reply("ok"));
+      const started = await t.engine.runs.start(t.space, {
+        agentId: agent.id,
+        prompt: "Fix it.",
+        origin: owner(t.ownerId),
+      });
+      await t.done(started.runId);
+      const req = h.calls.find((c) => c.req.runId === started.runId)!.req;
+      expect(req.autonomy).toBeUndefined();
+      // Development has no run user: no limits, and so never the flag.
+      expect(req.processLimits ?? null).toBeNull();
+      expect(autonomyNotices(await t.events(started.runId))).toEqual(want);
+    }
+  });
+
+  // M1: the three ways a run has no per-run model proxy grant. In each, the request reaches the
+  // gate without `modelProxy`, which the gate (and the Claude adapter) refuse.
+  it("with the proxy working, the run gets its per-run grant (the baseline)", async () => {
+    const h = autonomous("auto-ok");
+    const t = await boot(h);
+    const { req, notices } = await runOnce(t, h);
+    expect(req.modelProxy?.token).toMatch(/^polvo-run-/);
+    expect(req.autonomy).toBeUndefined();
+    expect(notices).toEqual([HOST_NO]);
+  });
+
+  it("POLVO_MODEL_PROXY=off: no grant, so no autonomy", async () => {
+    const h = autonomous("auto-proxy-off");
+    const t = await boot(h, { modelProxyOff: true });
+    const { req, notices } = await runOnce(t, h);
+    expect(req.modelProxy ?? null).toBeNull();
+    expect(req.autonomy).toBeUndefined();
+    expect(notices).toHaveLength(1);
+  });
+
+  it("a model proxy that could not bind at boot: no grant, so no autonomy", async () => {
+    const server = createServer();
+    taken = server;
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as { port: number }).port;
+    const h = autonomous("auto-proxy-down");
+    const t = await boot(h, { modelProxyPort: port });
+    expect(t.log.entries.some((e) => /the model proxy could not start/.test(e.msg))).toBe(true);
+    const { req, notices } = await runOnce(t, h);
+    expect(req.modelProxy ?? null).toBeNull();
+    expect(req.autonomy).toBeUndefined();
+    expect(notices).toHaveLength(1);
+  });
+
+  it("a grant that fails (no upstream credential): no grant, so no autonomy", async () => {
+    const h = autonomous("auto-grant-fails", "throws");
+    const t = await boot(h);
+    const { req, notices } = await runOnce(t, h);
+    expect(req.modelProxy ?? null).toBeNull();
+    expect(req.autonomy).toBeUndefined();
+    expect(notices).toHaveLength(1);
+  });
+
+  // M2: the setting is read when the run starts, not when it was queued.
+  it("turning it off reaches a queued run: the second run of two with POLVO_MAX_RUNS=1", async () => {
+    const h = autonomous("auto-queued");
+    const t = await boot(h, { maxRuns: 1 });
+    const agent = await t.agent({ harness: h.id, autonomy: true });
+    const start = () =>
+      t.engine.runs.start(t.space, { agentId: agent.id, prompt: "Fix it.", origin: owner(t.ownerId) });
+    h.script(fakeScripts.hang());
+    const first = await start();
+    await until(() => h.calls.some((c) => c.req.runId === first.runId), "the first run to start");
+    h.script(fakeScripts.reply("ok"));
+    const second = await start();
+    expect(await t.db((d) => getRun(d, second.runId))).toMatchObject({ status: "queued" });
+
+    // The owner turns it off while the second run waits for the slot.
+    await t.db((d) => updateAgent(d, agent.id, { autonomy: false }));
+    await t.engine.runs.stop(t.space, first.runId, { userId: t.ownerId });
+    await t.done(first.runId);
+    await t.done(second.runId);
+
+    // The first run started with the setting on: the chat said what the gate answered.
+    expect(autonomyNotices(await t.events(first.runId))).toEqual([HOST_NO]);
+    // The second started after it was turned off: no flag, nothing to say.
+    const req = h.calls.find((c) => c.req.runId === second.runId)!.req;
+    expect(req.autonomy).toBeUndefined();
+    expect(autonomyNotices(await t.events(second.runId))).toEqual([]);
+  });
+
+  // m5: the fresh-chat retry is gated again; when its answer differs, the chat says so.
+  it("the fresh-chat retry repeats the notice when its answer differs from the first attempt's", async () => {
+    const h = autonomous("auto-retry");
+    const t = await boot(h);
+    const agent = await t.agent({ harness: h.id, autonomy: true });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const send = async (text: string) => {
+      const sent = await t.engine.threads.send(t.space, ref.threadId, { text, origin: owner(t.ownerId) });
+      if (sent.kind !== "started") throw new Error(`"${text}" was ${sent.kind}`);
+      await t.done(sent.runId);
+      return sent.runId;
+    };
+    h.script(fakeScripts.reply("It is 4."));
+    await send("what is 2+2?");
+
+    // The resume fails before any output, and the owner turned the setting off meanwhile.
+    const resume = h.resume.bind(h);
+    h.resume = async (req) => {
+      await t.db((d) => updateAgent(d, agent.id, { autonomy: false }));
+      return resume(req);
+    };
+    h.script([{ exit: { code: 1, signal: null, stderrTail: "chat not found" } }]);
+    h.script(fakeScripts.reply("Sunny."));
+    const runId = await send("and the weather?");
+    h.resume = resume;
+
+    expect(h.calls.filter((c) => c.req.runId === runId).map((c) => c.mode)).toEqual(["resume", "start"]);
+    expect(autonomyNotices(await t.events(runId))).toEqual([
+      HOST_NO,
+      "Asks as usual: work without asking was turned off for this agent.",
+    ]);
+  });
+
+  it("the retry says nothing more when its answer is the same", async () => {
+    const h = autonomous("auto-retry-same");
+    const t = await boot(h);
+    const agent = await t.agent({ harness: h.id, autonomy: true });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const send = async (text: string) => {
+      const sent = await t.engine.threads.send(t.space, ref.threadId, { text, origin: owner(t.ownerId) });
+      if (sent.kind !== "started") throw new Error(`"${text}" was ${sent.kind}`);
+      await t.done(sent.runId);
+      return sent.runId;
+    };
+    h.script(fakeScripts.reply("It is 4."));
+    await send("what is 2+2?");
+    h.script([{ exit: { code: 1, signal: null, stderrTail: "chat not found" } }]);
+    h.script(fakeScripts.reply("Sunny."));
+    const runId = await send("and the weather?");
+    expect(h.calls.filter((c) => c.req.runId === runId).map((c) => c.mode)).toEqual(["resume", "start"]);
+    expect(autonomyNotices(await t.events(runId))).toEqual([HOST_NO]);
+  });
+});

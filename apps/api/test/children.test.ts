@@ -60,9 +60,13 @@ describe.skipIf(!reachable)("children routes", () => {
     const sent = await call("POST", `/api/threads/${ref.threadId}/messages`, { text: "Split the work" });
     expect(sent.statusCode).toBe(201);
 
+    // Running in the list is not enough: the child's run is marked running before its harness
+    // takes a script. Stopped before that, the hang script stays queued and the lead's next run
+    // (the host note below) takes it and hangs until the test times out. Wait for the second run
+    // (the child's) to reach the harness, so the hang is the child's.
     const listed = await until(async () => {
       const r = childListSchema.parse((await call("GET", `/api/threads/${ref.threadId}/children`)).json());
-      return r.items.find((c) => c.state === "running") ? r : null;
+      return w.harness.runs.length >= 2 && r.items.find((c) => c.state === "running") ? r : null;
     }, "the child running");
     expect(listed.items).toHaveLength(1);
     const child = listed.items[0]!;

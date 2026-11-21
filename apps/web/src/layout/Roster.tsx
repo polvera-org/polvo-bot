@@ -1,4 +1,5 @@
 import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
+import { waitsOnOwner } from "@polvo/shared";
 import {
   AgentAvatar,
   Banner,
@@ -12,7 +13,14 @@ import {
 } from "@polvo/ui";
 import { useHref, useLinkClickHandler, useLocation, useNavigate } from "react-router";
 
-import { useAgents, useThreads, type Agent, type Thread } from "../api";
+import {
+  useAgents,
+  useAutomations,
+  useReview,
+  useThreads,
+  type Agent,
+  type Thread,
+} from "../api";
 import { useAgentStatus } from "../api/agentProfile";
 import { RoutineMark } from "../components/RoutineMark";
 import { agentSeed } from "../lib/agents";
@@ -20,7 +28,7 @@ import { chatTime } from "../lib/dates";
 import { markdownToPlain } from "../lib/plainText";
 import { subjectOf } from "./places";
 import { SlotMeter } from "./SlotMeter";
-import { askingElsewhere, faceOfThread } from "./status";
+import { faceOfThread } from "./status";
 
 /** What a thread's row says, from its state. One line: state replaces the last message. */
 export function rowStatus(
@@ -190,7 +198,10 @@ function AgentGroup({
 }) {
   const count = main.agentDeleted ? 0 : others.length;
   return (
-    <li className={`roster-agent${count > 0 ? " roster-agent--counted" : ""}`} data-testid="roster-agent">
+    <li
+      className={`roster-agent${count > 0 ? " roster-agent--counted" : ""}`}
+      data-testid="roster-agent"
+    >
       <ul className="roster-agent__rows" role="list">
         <ThreadRow
           thread={main}
@@ -210,26 +221,49 @@ function AgentGroup({
 }
 
 /**
- * Who needs me: one lime line at the top of the list while a chat other than the open one is
- * stopped at a question. It names the chat when there is one, counts them when there are more,
- * and goes to the first. No lime on screen means nobody is waiting on the owner.
+ * Who needs me: one lime line at the top of the list while anything waits on the owner. It reads
+ * the review queue's `count`, the same number as the strip's Review badge. One entry: it names
+ * where it comes from and goes there; more: it counts them and goes to Review. It steps aside on
+ * the page it would open. No lime on screen means nothing waits on the owner.
  */
-function NeedsYou({ asking }: { asking: readonly Thread[] }) {
+function NeedsYou() {
   const navigate = useNavigate();
-  const first = asking[0];
-  if (!first) return null;
+  const { pathname } = useLocation();
+  const queue = useReview().data;
+  const count = queue?.count ?? 0;
+  if (!queue || count === 0) return null;
+  // The one entry the count is about: it waits on the owner. One settled on GitHub is read on
+  // the Review page, where its link out is.
+  const only = count === 1 ? queue.entries.find(waitsOnOwner) : undefined;
+  const to = only && only.kind !== "github" ? only.link : "/review";
+  if (to === pathname) return null;
   return (
     <div className="roster__needs">
       <Button
         className="needs-you"
         size="sm"
         leadingIcon={<Icon icon={HandPalmIcon} size={16} />}
-        onClick={() => void navigate(`/chat/${first.id}`)}
+        onClick={() => void navigate(to)}
         data-testid="needs-you"
       >
-        {asking.length === 1 ? `${first.title} needs you` : `${asking.length} chats need you`}
+        {only ? `${only.from.label} needs you` : `${count} things need you`}
       </Button>
     </div>
+  );
+}
+
+/**
+ * The routines the list shows: those switched on. One that is switched off does not run, so it
+ * has nothing to report; it stays on the Automations page. Until the automations are known,
+ * every routine shows, so the list does not empty and fill again while it loads.
+ */
+export function routinesOn(
+  threads: readonly Thread[],
+  automations: readonly { id: string; enabled: boolean }[] | undefined,
+): Thread[] {
+  const off = new Set((automations ?? []).filter((a) => !a.enabled).map((a) => a.id));
+  return threads.filter(
+    (t) => t.kind === "routine" && !(t.automationId !== null && off.has(t.automationId)),
   );
 }
 
@@ -242,6 +276,7 @@ export function Roster() {
   const threads = useThreads();
   const agents = useAgents();
   const statuses = useAgentStatus();
+  const automations = useAutomations();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const subject = subjectOf(pathname);
@@ -272,7 +307,7 @@ export function Roster() {
     if (!visible(t) || t.isDefault !== false || t.archived || t.parentThreadId) continue;
     othersOf.set(t.agentId ?? "", [...(othersOf.get(t.agentId ?? "") ?? []), t]);
   }
-  const routines = threads.data.filter((t) => t.kind === "routine");
+  const routines = routinesOn(threads.data, automations.data);
   const isSelected = (t: Thread) =>
     t.id === subject.threadId ||
     (t.automationId !== null && t.automationId === subject.automationId);
@@ -293,11 +328,10 @@ export function Roster() {
     );
   }
 
-  const agentThreads = threads.data.filter(visible);
   return (
     <>
       <SlotMeter />
-      <NeedsYou asking={askingElsewhere([...agentThreads, ...routines], subject.threadId)} />
+      <NeedsYou />
       {people.length > 0 ? (
         <ChatList aria-label="Agents">
           {people.map((t) => {

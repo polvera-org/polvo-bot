@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Pull request proposals, stacked pull requests, one review queue (new)
+
+- **A chat's pull request is now a proposal the owner approves.** It shows on the lead chat, in a
+  "Pull requests" stack above the message box, with a View changes diff. Nothing is pushed until
+  the owner approves, and an approval holds for the commit and text the card showed. Keep changes
+  makes no proposal. [docs/orchestration.md](docs/orchestration.md#pull-request-proposals)
+- **Stacked pull requests.** A stacked child is proposed on top of its lead's proposal; "Approve
+  stack" approves bottom-up. A watcher (60 s) retargets the upper pull request when the lower one
+  merges, audited, and marks "needs sync" after a squash or rebase. It never force-pushes.
+  [docs/github.md](docs/github.md#the-watcher)
+- **Agent git tools:** `git_status`, `propose_pull_request`, `update_pull_request`,
+  `withdraw_pull_request`, `list_pull_requests`. The agent holds no credentials and names no branch.
+  [docs/github.md](docs/github.md#what-an-agent-can-do-with-git),
+  [docs/security.md](docs/security.md#pull-request-proposals)
+- **One review queue.** `/review` lists approvals, merges, ready children and proposals; the
+  strip badge and the sidebar pill read the same count. `GET /api/review` gains `entries` and
+  `count`. A one-by-one mode is at `/review?focus=<entry id>`.
+- **New routes:** `GET|POST /api/threads/:id/proposals`, `GET /api/proposals`,
+  `GET|PATCH /api/proposals/:id`, `GET /api/proposals/:id/diff`,
+  `POST /api/proposals/:id/decision|approve-stack|withdraw`. New table `pr_proposals`
+  (migrations 0013, 0014).
+- **Fixed:** a merged stacked child no longer offers "Open a pull request" (it said "no workspace
+  folder"); it says its work goes out with the lead's pull request.
+- **Known limits:** "Own pull request" for a stacked child is not built. A change of base sends an
+  approved child back for approval, even when its range shrank. Not yet tried against real GitHub
+  end to end.
+
 ### Fetch and sync works with kept changes
 
 - **Kept changes no longer block "Fetch and sync".** A chat's folder with committed changes that

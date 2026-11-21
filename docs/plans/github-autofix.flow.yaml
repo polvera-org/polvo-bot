@@ -1,0 +1,90 @@
+# ministack execution flow — the machine-readable DAG the orchestrator drives.
+# RULE: parallelism is the ABSENCE of a dependency edge.
+
+slug: github-autofix
+name: GitHub review and fix
+summary: >-
+  Fixes run the repo's checks before any pull request opens, a new "Review and fix issues"
+  option tackles complex fixes and asks the owner only about architecture and product, and an
+  answer on a resolved review thread restarts the work.
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: design
+    phase: plan
+    agent: turing
+    title: Root cause of the failed checks and the technical design
+    depends_on: []
+    artifacts: [docs/plans/github-autofix.design.md]
+    status: done
+
+  - id: s1
+    phase: implement
+    agent: ada
+    title: S1 shared schemas and DB migration 0016
+    depends_on: [design]
+    status: done
+
+  - id: spike
+    phase: implement
+    agent: ada
+    title: Spike — do this repo's build, lint and tests fit the sandbox limits
+    depends_on: [design]
+    status: done
+
+  - id: s2
+    phase: implement
+    agent: ada
+    title: S2 checks before a fix — baseline, comparison, flaky retry, attempts, draft
+    depends_on: [s1, spike]
+    status: done
+
+  - id: s3
+    phase: implement
+    agent: ada
+    title: S3 autonomous rubric, findings v2, Fixer agent
+    depends_on: [s1]
+    status: done
+
+  - id: s5
+    phase: implement
+    agent: ada
+    title: S5 landing fixes on Polvo-opened pull requests, verifying review, round caps
+    depends_on: [s2, s3]
+    status: done
+
+  - id: s4
+    phase: implement
+    agent: ada
+    title: S4 questions as review threads; an answer plus resolve restarts the fix
+    depends_on: [s2, s3]
+    status: done
+
+  - id: s6
+    phase: implement
+    agent: ada
+    title: S6 "Review and fix issues" install option, API, GitHub screen
+    depends_on: [s4, s5]
+    status: done
+
+  - id: s7
+    phase: implement
+    agent: ada
+    title: S7 Review page entries, "Ready to merge", proposal chats after the branch moved
+    depends_on: [s4, s5]
+    status: done
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: S8 QA and security review, live run on the homelab with a real pull request
+    depends_on: [s6, s7]
+    status: done
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: S9 docs
+    depends_on: [review]
+    artifacts: [docs/github.md, docs/security.md, CHANGELOG.md]
+    status: todo

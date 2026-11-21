@@ -20,6 +20,7 @@ import type { Stats } from "node:fs";
 import { chmod, lchown, lstat, mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { holdRunUser } from "@polvo/kernel/harness";
 import { buildGitEnv, privilegedCommand, type RunAs } from "@polvo/workspaces";
 
 export const SANDBOX_OUTPUT_BYTES = 64 * 1024;
@@ -31,10 +32,16 @@ export const PRLIMIT = "/usr/bin/prlimit";
  * memory actually mapped, so it caps what a process really takes. `--nproc` is per uid, and the
  * slot's uid is leased to one batch at a time. A cgroup (MemoryMax for the whole batch) would be
  * better, but the API runs as an unprivileged user that cannot create systemd scopes.
+ *
+ * Sized for a monorepo's checks (docs/plans/github-autofix.spike.md): RLIMIT_DATA also counts the
+ * code range each V8 isolate reserves, so at 4 GiB Node starts at most ~6 worker threads (pnpm's
+ * install pool crashed on a 12-CPU host) and typed lint of a large repo (~6 GiB in one process)
+ * cannot fit; 8 GiB fits both. A test run with turbo and vitest workers reached ~512 tasks, so
+ * `--nproc` is 1024. The sandbox runs only a fix's checks, so these caps reach nothing else.
  */
 export const SLOT_LIMITS = [
-  "--nproc=512",
-  "--data=4294967296",
+  "--nproc=1024",
+  "--data=8589934592",
   "--fsize=1073741824",
   "--nofile=4096",
 ] as const;
@@ -92,6 +99,28 @@ const LEFT_FN = [
  * while fixing foundation review M1), so `left` asks /proc. Argument: the uid.
  */
 const KILL_SCRIPT = `${LEFT_FN}
+i=0
+while [ $i -lt 20 ]; do
+  kill -9 -1 2>/dev/null
+  left "$1" || exit 0
+  i=$((i+1)); sleep 0.1
+done
+exit 1`;
+/**
+ * The same, gently first (review N2: a space's run user once its last run has ended): SIGTERM to
+ * every process of the uid, up to `$2` tenths of a second for them to go, then KILL_SCRIPT's loop.
+ * The grace loop only ever ends early, never the script: SIGKILL is always sent at least once. A
+ * process its own uid cannot see (not dumpable, under ProtectProc=invisible) would otherwise
+ * ignore SIGTERM, read as "nothing left" and survive a sweep reported as confirmed (re-check 3 M1).
+ * Arguments: the uid, the grace in tenths of a second.
+ */
+export const STOP_SCRIPT = `${LEFT_FN}
+kill -15 -1 2>/dev/null
+i=0
+while [ $i -lt "$2" ]; do
+  left "$1" || break
+  i=$((i+1)); sleep 0.1
+done
 i=0
 while [ $i -lt 20 ]; do
   kill -9 -1 2>/dev/null
@@ -161,6 +190,11 @@ export function sandboxEnv(dataDir: string, p: SlotPaths, nodeBin?: string): Rec
     NODE_OPTIONS: `--max-old-space-size=${NODE_HEAP_MB}`,
     // No node compile cache (dev-harness review M2); TMPDIR is the slot's own anyway.
     NODE_DISABLE_COMPILE_CACHE: "1",
+    // pnpm sizes its worker pool from the host's CPU count; each worker is a V8 isolate under
+    // RLIMIT_DATA, so a fixed pool keeps an install from depending on the host (spike §3.1).
+    PNPM_MAX_WORKERS: "4",
+    // turbo phones home on every run; with no network it only fails, but it should not try.
+    TURBO_TELEMETRY_DISABLED: "1",
   };
 }
 
@@ -220,6 +254,20 @@ export async function killUidProcesses(uid: number): Promise<boolean> {
   refuseOwnUid(uid);
   const cmd = privilegedCommand("/bin/sh", ["-c", KILL_SCRIPT, "polvo-kill", String(uid)], { uid, gid: uid });
   const r = await run(cmd, { cwd: "/", env: { PATH: BASE_PATH.join(":") }, timeoutMs: 30_000 });
+  return r.code === 0;
+}
+
+/**
+ * Stops every process of `uid`, as `uid` (STOP_SCRIPT): SIGTERM, `graceMs` for them to end, then
+ * SIGKILL until none is left. True only when none is; false when that could not be confirmed.
+ * Throws for uid 0 and the API's own uid. The engine's guard sweeps a space's run user with it
+ * (runs/autonomy.ts, review N2), and checks the uid is that space's pool uid first.
+ */
+export async function stopUidProcesses(uid: number, o: { graceMs: number }): Promise<boolean> {
+  refuseOwnUid(uid);
+  const tenths = String(Math.max(0, Math.min(600, Math.ceil(o.graceMs / 100))));
+  const cmd = privilegedCommand("/bin/sh", ["-c", STOP_SCRIPT, "polvo-stop", String(uid), tenths], { uid, gid: uid });
+  const r = await run(cmd, { cwd: "/", env: { PATH: BASE_PATH.join(":") }, timeoutMs: o.graceMs + 30_000 });
   return r.code === 0;
 }
 
@@ -407,6 +455,8 @@ export async function copyCommitted(
   const tarEnv = { PATH: BASE_PATH.join(":"), LC_ALL: "C", HOME: o.p.home };
 
   const errs = { git: tail(4096), tar: tail(4096) };
+  // Review N2: `git archive` runs as the space's run user, held until both sides have closed.
+  const releaseUser = await holdRunUser(o.sourceAs);
   const result = await new Promise<{ git: number | null; tar: number | null; timedOut: boolean }>((resolve) => {
     const g = spawn(archive.bin, archive.args, { cwd: "/", env: gitEnv, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     const t = spawn(extract.bin, extract.args, { cwd: o.p.dir, env: tarEnv, detached: true, stdio: ["pipe", "ignore", "pipe"] });
@@ -440,7 +490,7 @@ export async function copyCommitted(
     t.on("error", () => ((codes.tar = null), settle()));
     g.on("close", (c) => ((codes.git = c), settle()));
     t.on("close", (c) => ((codes.tar = c), settle()));
-  });
+  }).finally(releaseUser);
   if (result.timedOut) throw new SlotError("copying the checkout took longer than 5 minutes");
   if (o.signal?.aborted) throw new SlotError("aborted");
   if (result.git !== 0) throw new SlotError(`git archive failed (exit ${result.git}): ${errs.git.text().trim()}`);

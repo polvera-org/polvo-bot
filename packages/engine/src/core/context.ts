@@ -23,6 +23,7 @@ import type { IsolationSelfTest } from "../isolation/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { CredentialStore } from "../secrets/index.js";
 import type { RouterHook } from "../routing/index.js";
+import type { RunEnvGuard } from "../runs/autonomy.js";
 import { EngineError } from "./errors.js";
 
 export interface EngineConfig {
@@ -85,6 +86,12 @@ export interface EngineConfig {
   githubApiBase?: string | null;
   /** `POLVO_UNTRUSTED_POOL` (`first-last` uids): slots for untrusted runs and sandboxed checks. */
   untrustedPool?: { first: number; last: number } | null;
+  /**
+   * `POLVO_AGENT_POOL` (`first-last` uids, from the API's config): the spaces' run users. Only a
+   * uid inside it is ever swept when a space's last run ends (review N2). Absent: no run user is
+   * ever swept, so the guard cannot confirm one is clean and fails closed.
+   */
+  agentPool?: { first: number; last: number } | null;
   /** `POLVO_SANDBOX_REGISTRY`: hosts a sandboxed install may reach. Default registry.npmjs.org. */
   sandboxRegistry?: string[];
   /** The model proxy's port on 127.0.0.1 (S-01). Default 4423. 0: any free port (tests). */
@@ -96,6 +103,16 @@ export interface EngineConfig {
    * 10.1). Null: the feature is off and no run gets `POLVO_TEST_DATABASE_URL`.
    */
   testPgUrl: string | null;
+  /**
+   * `POLVO_AUTONOMY`: the instance-wide switch for "Work without asking" (design 9.3). Unset or
+   * `on`: each agent's own setting decides, behind the gate. Anything else (`off`, a typo) is off.
+   */
+  autonomyOff?: boolean;
+  /**
+   * `POLVO_MIN_FREE_GB` (default 5; 0 turns it off): a run is refused while `dataDir` has less
+   * free space than this (design 9.2, W12, `runs/limits.ts`). Absent: the default.
+   */
+  minFreeGb?: number;
 }
 
 /**
@@ -105,6 +122,24 @@ export interface EngineConfig {
  */
 export function isWorkspaceContainer(env: Readonly<Record<string, string | undefined>>): boolean {
   return env.POLVO_WORKSPACE?.trim() === "container";
+}
+
+/** `POLVO_AUTONOMY`: off unless unset, empty or `on`. A value nobody meant fails closed. */
+export function autonomyOffFrom(raw: string | undefined): boolean {
+  const v = (raw ?? "").trim().toLowerCase();
+  return !(v === "" || v === "on");
+}
+
+/** `POLVO_MIN_FREE_GB` when unset (design 9.2). */
+export const DEFAULT_MIN_FREE_GB = 5;
+
+/** `POLVO_MIN_FREE_GB`: a number of GB, 0 turns the watermark off. Throws on anything else. */
+export function minFreeGbFrom(raw: string | undefined): number {
+  const v = raw?.trim();
+  if (!v) return DEFAULT_MIN_FREE_GB;
+  if (!/^\d+(\.\d+)?$/.test(v))
+    throw new Error("POLVO_MIN_FREE_GB must be a number of GB, for example 5 (0 turns it off)");
+  return Number(v);
 }
 
 /** `first-last`, both positive integers, first <= last. Null for unset; throws on a bad value. */
@@ -166,6 +201,8 @@ export function engineConfigFromEnv(
       .filter(Boolean),
     modelProxyOff: env.POLVO_MODEL_PROXY?.trim().toLowerCase() === "off",
     testPgUrl: env.POLVO_TEST_PG_URL?.trim() || null,
+    autonomyOff: autonomyOffFrom(env.POLVO_AUTONOMY),
+    minFreeGb: minFreeGbFrom(env.POLVO_MIN_FREE_GB),
     ...(env.POLVO_MODEL_PROXY_PORT && Number.isInteger(Number(env.POLVO_MODEL_PROXY_PORT))
       ? { modelProxyPort: Number(env.POLVO_MODEL_PROXY_PORT) }
       : {}),
@@ -196,6 +233,13 @@ export interface EngineDeps {
    * `isolationProven(config, isolation)`. Absent: isolation is not proven.
    */
   isolation?: IsolationSelfTest | null;
+  /** Free bytes on the filesystem of a folder (the disk watermark). Default: `statfs`. Tests fake it. */
+  freeDisk?: (dir: string) => Promise<number>;
+  /**
+   * Who of a space's runs may start next to a run working without asking (review N1). Default: one
+   * of the engine's own. Tests pass one to stand in for a run working without asking.
+   */
+  runEnvGuard?: RunEnvGuard;
   now?: () => Date;
 }
 

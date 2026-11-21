@@ -1,0 +1,41 @@
+---
+slug: pr-proposals
+name: PR proposals and one review queue
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# PR proposals and one review queue — Execution Plan
+
+{/*
+This is the human-readable executive summary. The components below read the
+sibling flow.yaml (the source of truth) via `src`, so this view never drifts
+from the executable flow. Keep prose short — the components carry the structure.
+*/}
+
+Pull requests become **proposals**: the agent (or your button) proposes, they stack on the lead chat and in Review, and nothing leaves until you approve. Review becomes one queue of everything waiting on you, and agents get git tools proxied by the app (no keys). Full design: `docs/plans/pr-proposals.design.md`.
+
+<PhaseTimeline src="./pr-proposals.flow.yaml" />
+
+## Flow
+
+Steps sitting side-by-side run in parallel; arrows are real dependencies.
+
+<ExecutionFlowchart src="./pr-proposals.flow.yaml" />
+
+## Work
+
+<TodoList src="./pr-proposals.flow.yaml" />
+
+## Risks & open questions
+
+- **Bug found:** a merged child kept offering a PR (its folder is gone). Fixed in the first step.
+- **Latent bug:** a stacked child's PR button could push the lead's commits unchecked by the CI guard. Fixed with proposals.
+- **Open questions (default in bold):**
+  1. Who may propose? **Lead and root chats by tool; children through their lead or your button.**
+  2. Does "Keep changes" create a proposal by itself? **No.**
+  3. Switch an upper PR's base automatically when the lower one merges? **Yes, audited.**
+  4. Approve a whole stack in one click? **Yes, bottom-up.**
+  5. Tool permissions of running chats on the Review page? **Yes, listed first.**
+- **Later, not v1:** agent reads PR checks and comments, auto-sync after squash merge, splitting a branch, plugin agents (Reviewer) reachable from the sidebar.
+- Builds and tests run on the homelab; at most 2 implementers at once.

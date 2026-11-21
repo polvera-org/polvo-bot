@@ -2,7 +2,7 @@ import { CountBadge, Dock, DockItem, Icon } from "@polvo/ui";
 import { useRef, type KeyboardEvent } from "react";
 import { useHref, useLinkClickHandler, useLocation } from "react-router";
 
-import { useReview } from "../api";
+import { useReviewCount } from "../api";
 import { useWaitingElsewhere } from "../lib/waiting";
 import { DOCK_PLACES, placeOf, PLACES, type Place } from "./places";
 
@@ -29,7 +29,7 @@ function PlaceLink({
       current={current}
       badge={badge}
       badgeLabel={badgeLabel}
-      // Review's count is lime: every item in it waits on the owner.
+      // Review's count is lime: every entry it counts waits on the owner.
       {...(place.id === "review" ? { className: "dock-item--needs" } : {})}
     />
   );
@@ -41,7 +41,8 @@ function usePlaceCounts() {
   const here = placeOf(pathname);
   // Chats counts conversations with something new, not messages: "3 agents want you".
   const waiting = useWaitingElsewhere().count;
-  const review = useReview().data?.open ?? 0;
+  // What waits on the owner: the same number as the sidebar's "needs you" pill.
+  const review = useReviewCount();
   const badgeOf = (id: Place["id"]) =>
     id === "chats" && here !== "chats" ? waiting : id === "review" ? review : 0;
   return { here, badgeOf };

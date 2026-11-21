@@ -22,6 +22,7 @@ export type { EngineTools, RunToolCall, ToolPipelineDeps } from "./pipeline.js";
 export { Holds, PENDING_NOTE } from "./hold.js";
 export type { ToolReply } from "./hold.js";
 export {
+  AUTONOMOUS_NO_PROMPTS,
   MAX_APPROVAL_CHARS,
   PERMISSION_TOOL,
   createPermissionTool,

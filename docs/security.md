@@ -104,6 +104,73 @@ either way, because they start no process that could read the environment. On th
 check one chat prompt and the Claude plugin's "Run a test prompt" after each release. If either
 fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status failed.
 
+## Work without asking: one space, no secrets beside it
+
+Every run of a space runs as the same user, so a run that works without asking can read another
+run's environment (`/proc/<pid>/environ`) with nothing to ask first. Autonomy therefore relies on
+no harness credential being in any process of the space while such a run works. The engine keeps
+the two apart in time (`createRunEnvGuard` in `packages/engine/src/runs/autonomy.ts`):
+
+- A run carries a credential unless its request has a per-run model proxy grant
+  (`carriesRawCredential`). That covers a Cursor run with a stored key, a Claude run whose grant
+  failed, and any harness polvo knows nothing about.
+- While such a run is active in the space, a run that would work without asking asks as usual,
+  and the chat says why.
+- While a run that works without asking is active in the space, a run that would carry a
+  credential is not started. It ends failed with a line saying so; send it again once that run
+  ends. It never falls back to starting.
+- The check and the record are one synchronous step, taken when every start path (a turn, its
+  fresh-chat retry, a child or helper run, a short ask) builds its request, and released when the
+  process has ended. Two runs starting together cannot both pass.
+
+**Processes that outlive their run.** A run can leave a process behind: a `setsid` child escapes
+the harness's process group, which is all the runner stops at the end of a run. So the guard also
+counts every run of a space, from before its folders are made (`enter`) until its process has
+ended (`release`), and:
+
+- When the space's last run ends, polvo stops every process of the space's run user (SIGTERM,
+  then SIGKILL, `stopUidProcesses` in `packages/engine/src/sandbox/slot.ts`) and checks that none
+  is left. At boot it does the same for each space before any run of it starts
+  (`engine.openSpace`). Only a uid inside `POLVO_AGENT_POOL` is ever swept, never root, the API's
+  own uid or another space's uid (`sweepableUid`). Without a run user (`POLVO_ISOLATION=none`)
+  nothing is swept; autonomy is off there anyway.
+- A run that would work without asking does so only when the run user was confirmed empty the
+  last time no run was active, and no run with a credential has run since. Otherwise it asks as
+  usual, and the chat says why.
+- A run that would carry a credential is not started when a run that worked without asking has
+  run since the last confirmed sweep. It ends failed with a line saying so; send it again once
+  every run in the space has ended.
+- Anything unknown counts as the worst case: a sweep that failed, a space not yet swept since a
+  restart, a run user that changed.
+
+polvo's own tasks that run as a run user hold that user from before they spawn until they have
+exited (`holdRunUser` in `packages/kernel/src/harness/run-user-holds.ts`): every git and file
+call of `@polvo/workspaces` (`exec`), a folder's check command, the copy of a checkout into a
+sandbox slot, and the isolation self-test's probes. A sweep starts only when no run is counted
+and nothing holds the user; a task that starts while a sweep runs waits for it. So a sweep never
+stops polvo's own work, and a run that is starting waits for the sweep to finish. Holds change no
+claim. If a task still holds the user 2 minutes after the last run ended, the next run starts
+without that sweep, and the space counts as not swept (it fails closed as above). A process
+started outside these paths as a run user would not be held; the runs' harnesses are counted as
+runs instead.
+
+**What stays open.** Same-user processes can still read each other's memory and files in general.
+While another run of the same space is active, a run that works without asking can read three of
+that run's tokens:
+
+- its per-run model proxy token (`ANTHROPIC_AUTH_TOKEN`): it can call the model on the owner's
+  account through that run's grant;
+- its egress token (in `HTTPS_PROXY`): it gets that run's network setting, even when its own
+  folders have the network off;
+- its polvo tool token (in `claude-mcp.json` in that run's folder, mode 0600 but readable by the
+  same user): it can call polvo's tools as that run. Owner approvals still apply.
+
+Each token is per-run and revoked when its run ends, and none is the owner's long-lived
+credential. The sweep above is what bounds this to "while the other run is active": a process a
+run leaves behind lives only until the space next has no run active, so it cannot wait in an
+idle space for the next run's tokens. In a space that is never idle, that can be a long time. An
+OS user or PID namespace per run would close it. A space with one agent makes it moot.
+
 ## Other fixes this round
 
 | Finding | What changed |
@@ -174,8 +241,18 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
   untrusted profile alone, and fix checks are not run: fix PRs open as drafts that say so.
 - **The proxy's OAuth path** has not been checked against the real API at the time of writing
   (R-03). Hence the after-release check and the `POLVO_MODEL_PROXY=off` fallback above.
-- **No cgroup per sandboxed check.** Limits are per process (`prlimit`) under the service's own
-  `MemoryMax`.
+- **No cgroup per sandboxed check.** Limits are per process (`prlimit`, `SLOT_LIMITS` in
+  `packages/engine/src/sandbox/slot.ts`): 8 GiB of data memory per process and up to 1024
+  processes for the slot's uid, under the service's own `MemoryMax`. A check can still use far
+  more than 8 GiB of host memory across its processes (github-autofix review m6).
+- **GitHub questions on github.com only, up to 250 threads.** The review threads are read over
+  GraphQL at `<api base>/graphql`, which is wrong on GitHub Enterprise Server (`/api/graphql`
+  there), and only a pull request's first 250 threads are read: a question beyond them is never
+  seen as answered (github-autofix review m3).
+- **A question's answer can include a late comment (github-autofix review m4).** With an empty
+  answerers list and a resolver who wrote no comment, a comment posted between the resolve and the
+  next poll is read as the answer (the owner chose "anyone may answer"). The fix still has to pass
+  its checks and the fix guard, and only lands on pull requests Polvo opened.
 - **Prompt injection still changes what the Reviewer says.** It can make a review wrong or
   noisy. It cannot make Polvo post anything but an escaped comment review, a marked escalation,
   or a fix PR into the PR's branch.
@@ -187,6 +264,40 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
   may be older than GitHub's (R-19).
 - **Low findings S-10 to S-20** are in the security review's backlog. S-19 (CI security checks)
   is the most urgent now that agents open pull requests.
+
+## Not yet verified
+
+Things the code or a review assumes that nobody has yet seen work against the real service. Each
+stays here until someone checks it, then moves out with the date and the result.
+
+- **Cursor with permissions skipped.** `--force` (alias `--yolo`) exists on the pinned Cursor CLI
+  (2026.11.17). From reading its bundled code it also trusts the workspace and approves web fetch
+  and web search by itself. It was never run with the flag, so its effect on deny rules, on MCP
+  tools and as root is unknown. Decision (2026-11-20): autonomy ships for Claude only; Cursor
+  stays fail-closed until one supervised run with a throwaway key in a throwaway container
+  checks it.
+- **Claude sign-in with no browser, last step.** In the container, `setup-token` on the pinned
+  Claude CLI (2.1.322) prints the link and asks for the code, and Polvo reads that output
+  correctly. The code exchange needs a real account and was not tried. One sign-in through the
+  Claude plugin's page in a running container closes this.
+- **Claude `Write(...)` deny rules match nothing** on 2.1.322, with or without permissions
+  skipped. Bash, `Read(...)` and `Edit(...)` rules do block. The plugin sends an `Edit(...)` rule
+  beside every `Write(...)` one, so its deny list holds. **Invariant: never ship a `Write(...)`
+  deny without its `Edit(...)` twin**, and check this again whenever the CLI pin moves.
+- **Claude with permissions skipped** must never get `IS_SANDBOX=1` (it lifts the CLI's refusal to
+  run as root) and never be combined with `--restricted` (the two conflict).
+- **Work without asking, end to end.** The gate (`packages/engine/src/runs/autonomy.ts`) and the
+  Claude arguments are tested with fakes only. No Claude run with `--dangerously-skip-permissions`
+  has gone through polvo itself: the per-run `--settings` file (which leaves out
+  `disableBypassPermissionsMode` only on such a run), the model proxy, the firewall and the MCP
+  tools were not part of spike S8. One supervised run in the container closes this. Cursor never
+  gets the flag (`capabilities.autonomy` is false; the API refuses the setting for it).
+- **Pull request proposals against GitHub itself.** Tested against the fake GitHub only. Not yet
+  seen end to end: a real push and pull request from an approval, a real Claude or Cursor run
+  calling the proposal tools, the 60-second watcher moving a stacked pull request's base after
+  the lower one merges, and the proposal limits.
+
+Evidence for the first four: [the S7 and S8 spikes](research/workspace-container-spike-s7-s8.md).
 
 ## CI threat model
 
@@ -209,6 +320,44 @@ The workflow is `.github/workflows/ci.yml`. It assumes the author of a pull requ
   test helpers). CI lists those files in the job summary with a warning, before any PR code runs;
   the review, Polvo's and the owner's, is the control.
 - **No branch protection** on the Free plan: a red PR can still be merged.
+
+## Pull request proposals
+
+How they work: [orchestration.md](orchestration.md#pull-request-proposals). What holds:
+
+- **The agent never holds a key.** It proposes with a host tool; the engine pushes and opens the
+  pull request with the folder's credential inside `withGitAuth`. The token is in no tool result,
+  audit row or DTO.
+- **Branch names are made by the server** (`polvo/<slug>`, create-only, never forced). The agent
+  picks no branch and no base, only `stack: auto|none`. CI paths are refused at propose time and
+  again at push, measured against the real base.
+- **Only the owner approves.** Every write route calls `requireSpaceOwner`, and a harness cannot
+  reach the API.
+- **An approval is bound to what the owner saw.** The decision carries the commit (`tipSha`) and a
+  hash of the title, body and draft (`textVersion`). If the agent changed either since the card was
+  drawn, the answer is `changed` and nothing is pushed. "Approve stack" carries the pair for every
+  card, and stops at the first mismatch.
+- **The range is measured again before the push.** If the base moved (a lower one was reset,
+  amended or rebased) or the range grew, the proposal goes back to `proposed` with a note and
+  nothing is pushed. This is audited as `proposal.stale`.
+- **A stacked child waits for its lead's unsent commits.** While the lower pull request has commits
+  not pushed yet, the upper one stays `approved` and does not publish, so it never carries
+  commits the owner has not approved under its own approval.
+- **Agent text is labelled and cleaned.** Title and body are marked "Written by <agent>.
+  Unverified." when an agent wrote them. Invisible characters are stripped first, then mentions,
+  closing keywords, credit trailers, HTML and links are defused, then secrets are redacted, so a
+  token split by a zero-width character does not get through. The title is one line of at most 120
+  characters, the body at most 20,000. They show as plain text in the app.
+- **Untrusted runs get no pull request tools.** Children get only the read tools; their lead
+  proposes for them.
+- **Limits.** 10 live proposals per lead chat, 50 per space.
+- **Audit rows.** `proposal.propose`, `update`, `approve`, `reject`, `withdraw`, `publish`,
+  `merged`, `closed`, `blocked`, `retarget`, `stale`, and `proposal.pr_base` for every base change
+  the watcher sends to GitHub, with the result (also when the call fails or is cut off).
+
+Accepted: a retarget after a lower pull request merges needs no new approval. It moves no code,
+and the card says it will happen. Channel-origin runs (Slack, Telegram) can still reach the tools;
+every push still needs the owner's approval.
 
 ## Orchestration: accepted risks
 

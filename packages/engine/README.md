@@ -944,6 +944,16 @@ helper, the budget bound, approvals through three levels, the events the chat fo
 
 <!-- delegation:end -->
 
+## Pull request proposals and the review queue
+
+`src/proposals/` holds `engine.proposals` (`propose`, `update`, `withdraw`, `decide`,
+`approveStack`, `list`, `forThread`, `diff`), the publish step, stack rules, the watcher
+(`WATCH_INTERVAL_MS`, 60 s) and the agent tools (`git_status`, `propose_pull_request`,
+`update_pull_request`, `withdraw_pull_request`, `list_pull_requests`). `src/queue/` is the read
+model behind `GET /api/review`: sources for approvals, review items, children and proposals,
+and `waitingCount`, the one number the badge and the pill share. Guide:
+[docs/orchestration.md](../../docs/orchestration.md#pull-request-proposals).
+
 ## Orchestration
 
 `src/orchestration/`. A lead chat starts children with `spawn`; each child is a thread of its own

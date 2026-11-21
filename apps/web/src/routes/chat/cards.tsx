@@ -4,6 +4,7 @@ import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
 import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
+import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
 import { GitPullRequestIcon } from "@phosphor-icons/react/dist/csr/GitPullRequest";
 import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
@@ -32,6 +33,7 @@ import { Link } from "react-router";
 import {
   approvalAnsweredOf,
   errorMessage,
+  isLiveProposal,
   needsDiscardConfirm,
   useCommitSession,
   useDecideApproval,
@@ -39,6 +41,9 @@ import {
   useDiscardSession,
   useLiveAutomationRun,
   useRefreshThread,
+  useThread,
+  useThreadProposals,
+  type Proposal,
 } from "../../api";
 import { formatStamp } from "../../lib/dates";
 import { safeHref } from "../../lib/links";
@@ -355,6 +360,8 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
   const keeping = useSessionActionPending("commit");
   const prPending = useSessionActionPending("pr");
   const [confirming, setConfirming] = useState(false);
+  // A child's work proposed as a pull request on its lead: the lead's chat holds it now.
+  const proposed = useProposedOnLead(env.threadId, actionable && !env.readOnly);
   const files = run.report?.files ?? [];
   if (files.length === 0) return null;
   const session = env.session;
@@ -385,6 +392,28 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
   };
 
   const head = changesHeadline(files);
+  // A child its lead merged: the work is in the lead's branch, and its copy and branch are gone.
+  const merged = actionable ? env.mergedInto : null;
+  if (merged) {
+    return (
+      <ChatCard
+        testId="changes-card"
+        icon={<Icon icon={GitMergeIcon} size={16} />}
+        title={head}
+        actions={
+          <Link className="chat-link" to={`/chat/${merged.threadId}`}>
+            <span className="chat-link__words">Open {merged.title}</span>
+            <Icon icon={ArrowUpRightIcon} size={14} />
+          </Link>
+        }
+      >
+        <p className="chat-card__note">
+          Merged into {merged.title}. It goes out with that chat&apos;s pull request.
+        </p>
+      </ChatCard>
+    );
+  }
+  if (proposed && state !== "uncommitted") return <ProposedOnLead head={head} proposal={proposed} />;
   if (state === "none") {
     return (
       <ChatCard testId="changes-card" icon={<Icon icon={FileTextIcon} size={16} />} title={head}>
@@ -496,6 +525,62 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
       />
     </ChatCard>
   );
+}
+
+/**
+ * This chat's live pull request proposal when it shows on another chat (its lead's stack): the
+ * server answers a child's chat with its lead's proposals.
+ */
+function useProposedOnLead(threadId: string, enabled: boolean): Proposal | undefined {
+  const list = useThreadProposals(threadId, enabled).data;
+  // The stack may be cached for the chat's other cards: only the current one says so.
+  if (!enabled) return undefined;
+  return list?.find(
+    (p) => p.source.threadId === threadId && p.leadThreadId !== threadId && isLiveProposal(p),
+  );
+}
+
+/** A child's changes card once its work is proposed on its lead: where it went, and a link there. */
+function ProposedOnLead({ head, proposal }: { head: string; proposal: Proposal }) {
+  const leadTitle = useThread(proposal.leadThreadId).data?.title ?? "the lead's chat";
+  return (
+    <ChatCard
+      testId="changes-card"
+      icon={<Icon icon={GitPullRequestIcon} size={16} />}
+      title={head}
+      actions={
+        <Link className="chat-link" to={`/chat/${proposal.leadThreadId}?prs=open`}>
+          <span className="chat-link__words">Open the pull requests in {leadTitle}</span>
+          <Icon icon={ArrowUpRightIcon} size={14} />
+        </Link>
+      }
+    >
+      <p className="chat-card__note">
+        Proposed as a pull request in {leadTitle}. {proposedWords(proposal)}
+      </p>
+    </ChatCard>
+  );
+}
+
+/** Where a proposed child's pull request stands, said from the child's chat. */
+function proposedWords(p: Proposal): string {
+  switch (p.state) {
+    case "proposed":
+      return "It waits for your OK there.";
+    case "approved":
+    case "publishing":
+      return "It is approved and on its way out.";
+    case "open":
+      return p.unpushed
+        ? "Its pull request is open; new commits wait for your OK there."
+        : "Its pull request is open.";
+    case "failed":
+      return "It didn't go out. You can retry it there.";
+    case "blocked":
+      return "It is blocked: the pull request under it will not land. Decide it there.";
+    default:
+      return "";
+  }
 }
 
 export function DiscardDialog(props: {

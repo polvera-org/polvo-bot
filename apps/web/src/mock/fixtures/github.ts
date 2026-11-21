@@ -285,14 +285,36 @@ export const githubManifest: PluginManifest = {
 
 // ---------- the bundled graphs (contract §4), with the parameters filled in ----------
 
-export type ManagedKind = "review" | "review_fix";
+export type ManagedKind = "review" | "review_fix" | "review_resolve";
 export const MANAGED_KEY: Record<ManagedKind, string> = {
   review: GITHUB_BUNDLE_KEYS.reviewPrs,
   review_fix: GITHUB_BUNDLE_KEYS.reviewFixPrs,
+  review_resolve: GITHUB_BUNDLE_KEYS.reviewResolvePrs,
 };
 export const MANAGED_NAME: Record<ManagedKind, string> = {
   review: "Review new PRs",
   review_fix: "Review and fix PRs",
+  review_resolve: "Review and fix issues",
+};
+export const MANAGED_DESCRIPTION: Record<ManagedKind, string> = {
+  review: "Reviews each new commit on a pull request and asks you about anything that needs a person.",
+  review_fix:
+    "Reviews each new commit, opens a small PR with fixes for the minor findings, and asks you about the rest.",
+  review_resolve:
+    "Reviews each new commit and fixes what it finds, with tests and checks. Asks you only about architecture and product, on the pull request, and goes on when you answer.",
+};
+
+/** GitHub users the mock knows, for the answerers field: anyone else is "no such user". */
+export const GITHUB_MOCK_USERS = [
+  { id: 1001, login: "nicolas" },
+  { id: 1002, login: "ana-lima" },
+  { id: 1003, login: "polvo-bot" },
+];
+
+/** What the mock's repos' package.json scripts suggest as checks (`check-suggestions`). */
+export const GITHUB_MOCK_SUGGESTIONS: Record<string, string[]> = {
+  "polvera-org/polvo-bot": ["pnpm build", "pnpm lint", "pnpm typecheck", "pnpm test"],
+  "polvera-org/site": ["npm run build", "npm test"],
 };
 
 const gNode = (
@@ -311,12 +333,101 @@ const gNode = (
   position: { x, y },
 });
 
-/** "Review new PRs" or "Review and fix PRs" for one repo, as `installInstance` renders it. */
+/** "Review and fix issues" for one repo, as the plugin's bundle has it (`bundle.ts`). */
+function resolveGraph(
+  p: GithubAutomationParams,
+  agentId: string,
+): { nodes: AutomationNode[]; edges: AutomationEdge[] } {
+  const fix = {
+    agentId,
+    harness: p.harness,
+    fixesPerDay: p.fixesPerDay,
+    checks: p.checks,
+    attempts: 4,
+    landFixes: p.landFixes,
+    noChecks: "refuse",
+  };
+  return {
+    nodes: [
+      gNode(
+        "when",
+        GITHUB_NODE_TYPES.pullRequest,
+        "A pull request changes, or I answer",
+        {
+          repo: p.repo,
+          events: ["opened", "new_commit", "ready_for_review", "answered"],
+          answerers: p.answerers,
+        },
+        0,
+      ),
+      gNode(
+        "is_answer",
+        "core.branch",
+        "Did I answer a question?",
+        { left: "{{trigger.event}}", op: "eq", right: "answered" },
+        240,
+      ),
+      gNode(
+        "review",
+        GITHUB_NODE_TYPES.review,
+        "Review it",
+        {
+          repo: "{{trigger.repo}}",
+          prNumber: "{{trigger.prNumber}}",
+          headSha: "{{trigger.headSha}}",
+          agentId,
+          harness: p.harness,
+          reviewsPerDay: p.reviewsPerDay,
+          rubric: "autonomous",
+        },
+        480,
+      ),
+      gNode(
+        "has_fixable",
+        "core.branch",
+        "Anything to fix?",
+        { left: "{{nodes.review.output.fixable}}", op: "gt", right: "0" },
+        720,
+      ),
+      gNode(
+        "fix_all",
+        GITHUB_NODE_TYPES.fix,
+        "Fix what the review found",
+        { ...fix, reviewId: "{{nodes.review.output.reviewId}}", findings: "all" },
+        960,
+      ),
+      gNode(
+        "fix_answers",
+        GITHUB_NODE_TYPES.fix,
+        "Fix what I answered",
+        {
+          ...fix,
+          reviewId: "{{trigger.reviewId}}",
+          findings: "answered",
+          headSha: "{{trigger.headSha}}",
+          questionIds: "{{trigger.questionIds}}",
+        },
+        480,
+        160,
+      ),
+    ],
+    edges: [
+      { id: "e1", source: "when", target: "is_answer" },
+      { id: "e2", source: "is_answer", sourcePort: "false", target: "review" },
+      { id: "e3", source: "review", sourcePort: "reviewed", target: "has_fixable" },
+      { id: "e4", source: "has_fixable", sourcePort: "true", target: "fix_all" },
+      { id: "e5", source: "is_answer", sourcePort: "true", target: "fix_answers" },
+    ],
+  };
+}
+
+/** A managed automation for one repo, as `installInstance` renders it. */
 export function githubGraph(
   kind: ManagedKind,
   p: GithubAutomationParams,
   agentId: string,
 ): { nodes: AutomationNode[]; edges: AutomationEdge[] } {
+  if (kind === "review_resolve") return resolveGraph(p, agentId);
   const reviewId = "{{nodes.review.output.reviewId}}";
   const nodes: AutomationNode[] = [
     gNode("when", GITHUB_NODE_TYPES.pullRequest, "A pull request changes", { repo: p.repo }, 0),
@@ -685,10 +796,7 @@ export function buildScenario(
       id,
       spaceId,
       name,
-      description:
-        kind === "review"
-          ? "Reviews each new commit on a pull request and asks you about anything that needs a person."
-          : "Reviews each new commit, opens a small PR with fixes for the minor findings, and asks you about the rest.",
+      description: MANAGED_DESCRIPTION[kind],
       enabled,
       nodes: g.nodes,
       edges: g.edges,
@@ -713,6 +821,7 @@ export function buildScenario(
     const botSettings = settingsOf({
       autoReview: true,
       autoFix: true,
+      fixMode: "small",
       checks: ["pnpm turbo run build"],
     });
     const botAuto = install(1, "review_fix", "polvera-org/polvo-bot", botSettings, true);

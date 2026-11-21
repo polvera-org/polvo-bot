@@ -1,0 +1,689 @@
+// Pull request proposals (pr-proposals design 2.3 to 2.5, 5): propose, pin, approve, publish; a
+// moved tip is re-pinned and needs a fresh approval; stacks publish bottom-up on the lower branch;
+// a lower proposal that will not land blocks the upper; the CI guard reads the pull request's real
+// base; a row left publishing by a crash is recovered; text is made inert before it is stored.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  ensureCurrentSegment,
+  getProposal,
+  listAudit,
+  listSessionMessages,
+  setProposalState,
+  updateProposal,
+  updateWorkspace,
+} from "@polvo/db";
+import type { OpenPrInput } from "@polvo/workspaces";
+
+import {
+  BASE_MOVED_NOTE,
+  STALE_NOTE,
+  UNSAVED_NOTE,
+  cleanBody,
+  cleanTitle,
+  createReviewQueue,
+  createSecretRedactor,
+  proposalSource,
+  stackOrder,
+  waitingCount,
+} from "../../src/index.js";
+import type { Proposals } from "../../src/index.js";
+import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
+import type { TestDb } from "../support/safety-db.js";
+import { until } from "../support/engine.js";
+import {
+  family,
+  gitIn,
+  lastResult,
+  leadRun,
+  put,
+  refusalOf,
+  startCrew,
+  toolStep,
+} from "../orchestration/support.js";
+import type { Crew, Family } from "../orchestration/support.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(SKIP_MESSAGE);
+
+describe("proposal text", () => {
+  const redactor = { redact: (s: string) => s.replaceAll("hunter2-token", "[redacted]") };
+
+  it("is one line of at most 120 characters, inert, and redacted", () => {
+    const t = cleanTitle("Fix @octocat's bug\nCloses #12 with hunter2-token​", redactor);
+    expect(t).not.toContain("\n");
+    expect(t).not.toContain("hunter2-token");
+    expect(t).toContain("`@octocat`");
+    expect(t).toContain("`#12`");
+    const long = cleanTitle(`${"a".repeat(110)} @someone-with-a-long-name`, redactor);
+    expect(long.length).toBeLessThanOrEqual(120);
+    // A cut through a code span never leaves a live mention.
+    expect(long).not.toMatch(/(^|[^`])@some/);
+  });
+
+  it("a body keeps its lines, loses HTML, links and credit trailers, and is capped", () => {
+    const b = cleanBody(
+      "What\n\n<img src=https://x.example/b.png>Hi [here](https://evil.example)\nCo-authored-by: Mallory <m@x>\nhunter2-token",
+      redactor,
+    );
+    expect(b).toContain("What\n\nHi here");
+    expect(b).not.toContain("<img");
+    expect(b).not.toContain("evil.example");
+    expect(b).not.toContain("Co-authored-by");
+    expect(b).not.toContain("hunter2-token");
+    expect(cleanBody("x".repeat(25_000), redactor).length).toBeLessThanOrEqual(20_000);
+  });
+
+  it("strips invisible characters before redacting: a secret split by one is still caught", () => {
+    const zw = ["​", "‌", "‍", "⁠", "﻿", "­"];
+    for (const ch of zw) {
+      const t = cleanTitle(`Ship it hunter2${ch}-token`, redactor);
+      expect(t, JSON.stringify(ch)).not.toContain("hunter2-token");
+      expect(t).toContain("[redacted]");
+      const b = cleanBody(`Line one\nkey hunter2-${ch}token\n`, redactor);
+      expect(b, JSON.stringify(ch)).not.toContain("hunter2-token");
+      expect(b).toContain("Line one\n");
+    }
+    // With the real shapes: a GitHub token split by a zero-width joiner.
+    const real = createSecretRedactor();
+    const token = `ghp_${"a1".repeat(18)}`;
+    const split = `${token.slice(0, 10)}‍${token.slice(10)}`;
+    expect(cleanBody(`Use ${split} here`, real)).not.toContain(token);
+    expect(cleanTitle(`Use ${split} here`, real)).not.toContain(token);
+  });
+
+  it("orders a stack bottom-up, siblings oldest first", () => {
+    const at = (n: number) => new Date(2026, 0, 1, 0, 0, n);
+    const rows = [
+      { id: "c", parentId: "a", createdAt: at(3) },
+      { id: "b", parentId: null, createdAt: at(2) },
+      { id: "d", parentId: "c", createdAt: at(1) },
+      { id: "a", parentId: null, createdAt: at(1) },
+    ];
+    expect(stackOrder(rows).map((r) => r.id)).toEqual(["a", "c", "d", "b"]);
+  });
+});
+
+describe.skipIf(!reachable)("pull request proposals", () => {
+  let db: TestDb;
+  let t: Crew;
+  let opened: OpenPrInput[] = [];
+  let restore: () => void;
+  const p = (): Proposals => t.engine.internals.actions.proposals;
+  const by = () => ({ userId: t.ownerId });
+  /** What a card shows now: its commit and its text version. */
+  const seenOf = (v: { tipSha: string; textVersion: string }) => ({ tipSha: v.tipSha, textVersion: v.textVersion });
+  /** The owner approves the proposal as it is now (as the card in front of them shows it). */
+  const approve = async (id: string, decision: "approve" | "retry" = "approve") =>
+    p().decide(t.space, id, { decision, seen: seenOf((await p().get(t.space, id))!), by: by() });
+  /** Every live card of the space, as the owner sees them now. */
+  const seenAll = async () => new Map((await p().list(t.space)).map((v) => [v.id, seenOf(v)]));
+  const owner = () => ({ kind: "owner" as const, userId: t.ownerId });
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    t = await startCrew({ space: await db.space(), orchestration: { reportBatchMs: 50 } });
+    // A fake GitHub: the push goes to a bare repository on disk, the pull request is "opened".
+    const ws = t.engine.internals.deps.workspaces;
+    const real = ws.openPr.bind(ws);
+    let n = 0;
+    ws.openPr = (i) => {
+      opened.push(i);
+      n += 1;
+      return Promise.resolve({
+        url: `https://github.com/acme/repo/pull/${n}`,
+        compareUrl: null,
+        number: n,
+      });
+    };
+    restore = () => {
+      ws.openPr = real;
+    };
+  });
+  afterAll(async () => {
+    restore?.();
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  async function withRemote(): Promise<string> {
+    opened = [];
+    const remote = path.join(t.dataDir, "remotes", `${Math.random().toString(36).slice(2)}.git`);
+    mkdirSync(remote, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+    await t.db((d) => updateWorkspace(d, t.ws.id, { remoteUrl: remote }));
+    return remote;
+  }
+  const heads = (remote: string) =>
+    gitIn(remote, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads");
+  const copyOf = async (threadId: string) =>
+    (await t.db((d) => ensureCurrentSegment(d, threadId))).checkoutPath!;
+  const commit = async (threadId: string, file: string, content: string) => {
+    put(await copyOf(threadId), file, content);
+    const s = await t.db((d) => ensureCurrentSegment(d, threadId));
+    return (await t.engine.sessions.commit(t.space, s.id, { message: `docs: ${file}`, by: by() })).sha!;
+  };
+  /** A lead's default chat with one file of its own, kept. */
+  async function rootChat() {
+    const lead = await t.lead();
+    await leadRun(t, lead, [{ writeFile: { path: "root.md", content: "root\n" } }]);
+    const ref = await t.engine.threads.open(t.space, lead.id);
+    return { lead, threadId: ref.threadId };
+  }
+
+  it("pins the commit, re-pins a moved tip, and publishes only what the owner approved", async () => {
+    const remote = await withRemote();
+    const { threadId } = await rootChat();
+    const first = await p().propose(t.space, {
+      sourceThreadId: threadId,
+      title: "Add the root note",
+      body: "Why: @someone asked.",
+      by: owner(),
+    });
+    expect(first).toMatchObject({
+      state: "proposed",
+      leadThreadId: threadId,
+      baseKind: "folder",
+      baseBranch: "main",
+      remoteBranch: "polvo/add-the-root-note",
+      title: "Add the root note",
+      body: "Why: `@someone` asked.",
+      files: 1,
+      proposedBy: "owner",
+      // The owner gave the title and the body: the text is theirs.
+      textBy: "owner",
+      unpushed: false,
+    });
+    expect(await p().waiting(t.space)).toContainEqual(expect.objectContaining({ id: first.id }));
+
+    // The branch moves after it was proposed: approving is `changed`, re-pinned, nothing leaves.
+    const moved = await commit(threadId, "more.md", "more\n");
+    const stale = await approve(first.id);
+    expect(stale.outcome).toBe("changed");
+    expect(stale.proposal).toMatchObject({ state: "proposed", tipSha: moved, files: 2, note: STALE_NOTE });
+    expect(heads(remote)).toBe("");
+
+    // Approved as it is now: pushed at that commit, the pull request opened into main.
+    const ok = await approve(first.id);
+    expect(ok.outcome).toBe("publishing");
+    await p().idle();
+    const open = (await p().get(t.space, first.id))!;
+    expect(open).toMatchObject({ state: "open", prNumber: 1, unpushed: false });
+    expect(heads(remote)).toBe(`polvo/add-the-root-note ${moved}`);
+    expect(opened.at(-1)).toMatchObject({ base: "main", branch: "polvo/add-the-root-note" });
+    const row = await t.db((d) => getProposal(d, first.id));
+    expect(row!.pushedSha).toBe(moved);
+
+    // New commits on an open proposal wait for the owner, then go to the same branch.
+    const next = await commit(threadId, "next.md", "next\n");
+    const again = await p().propose(t.space, { sourceThreadId: threadId, by: owner() });
+    expect(again).toMatchObject({ id: first.id, state: "open", tipSha: next, unpushed: true });
+    expect(await p().waiting(t.space)).toContainEqual(expect.objectContaining({ id: first.id }));
+    await approve(first.id);
+    await p().idle();
+    expect(await p().get(t.space, first.id)).toMatchObject({ state: "open", unpushed: false });
+    expect(heads(remote)).toBe(`polvo/add-the-root-note ${next}`);
+
+    const actions = (await t.db((d) => listAudit(d, { target: first.id }))).map((a) => a.action);
+    for (const a of ["proposal.propose", "proposal.stale", "proposal.approve", "proposal.publish", "proposal.update"])
+      expect(actions).toContain(a);
+  });
+
+  it("an approval holds for the commit and text the owner saw: a later refresh or edit is changed", async () => {
+    const remote = await withRemote();
+    const { lead, threadId } = await rootChat();
+    const agent = { kind: "agent" as const, runId: crypto.randomUUID(), threadId, agentId: lead.id };
+    const shown = await p().propose(t.space, { sourceThreadId: threadId, title: "Seen", body: "As seen.", by: owner() });
+
+    // The agent re-pins a new commit after the owner's card was drawn: approving the card is
+    // `changed`, and nothing leaves.
+    const moved = await commit(threadId, "late.md", "late\n");
+    expect((await p().update(t.space, shown.id, { refresh: true, by: agent })).tipSha).toBe(moved);
+    const r1 = await p().decide(t.space, shown.id, { decision: "approve", seen: seenOf(shown), by: by() });
+    expect(r1.outcome).toBe("changed");
+    expect(r1.proposal).toMatchObject({ state: "proposed", tipSha: moved });
+    expect(heads(remote)).toBe("");
+
+    // The agent rewrites the text after the owner looked again: `changed` too.
+    const looked = (await p().get(t.space, shown.id))!;
+    await p().update(t.space, shown.id, { body: "Rewritten by the agent.", by: agent });
+    const r2 = await p().decide(t.space, shown.id, { decision: "approve", seen: seenOf(looked), by: by() });
+    expect(r2).toMatchObject({ outcome: "changed", proposal: { state: "proposed" } });
+    expect(heads(remote)).toBe("");
+    // Without what the card showed, nothing is approved.
+    await expect(p().decide(t.space, shown.id, { decision: "approve", by: by() })).rejects.toMatchObject({
+      code: "invalid",
+    });
+    expect(heads(remote)).toBe("");
+
+    // The card as it is now: it goes out, with that text.
+    const now = (await p().get(t.space, shown.id))!;
+    expect((await p().decide(t.space, shown.id, { decision: "approve", seen: seenOf(now), by: by() })).outcome).toBe(
+      "publishing",
+    );
+    await p().idle();
+    expect(heads(remote)).toBe(`polvo/seen ${moved}`);
+    expect(opened.at(-1)).toMatchObject({ body: "Rewritten by the agent." });
+
+    // An open pull request: "Send the new commits" holds for the commit and text shown too.
+    const next = await commit(threadId, "next.md", "next\n");
+    const pending = await p().propose(t.space, { sourceThreadId: threadId, title: "Seen", body: "Rewritten by the agent.", by: owner() });
+    expect(pending).toMatchObject({ state: "open", unpushed: true, tipSha: next });
+    await p().update(t.space, shown.id, { title: "Seen, retitled", by: agent });
+    const r3 = await p().decide(t.space, shown.id, { decision: "approve", seen: seenOf(pending), by: by() });
+    expect(r3).toMatchObject({ outcome: "changed", proposal: { state: "open", unpushed: true } });
+    expect(heads(remote)).toBe(`polvo/seen ${moved}`);
+    await approve(shown.id);
+    await p().idle();
+    expect(heads(remote)).toBe(`polvo/seen ${next}`);
+  });
+
+  it("approve stack stops at a card that changed since the owner saw it, or one not shown", async () => {
+    const remote = await withRemote();
+    const f = await stacked();
+    const child = await p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "Top", body: "", by: owner() });
+    const shown = await seenAll();
+    const lead = { kind: "agent" as const, runId: crypto.randomUUID(), threadId: f.leadThreadId, agentId: f.lead.id };
+    await p().update(t.space, child.parentId!, { title: "Lower, rewritten", by: lead });
+    const r1 = await p().approveStack(t.space, child.id, { seen: shown, by: by() });
+    expect(r1.map((x) => [x.proposal.id, x.outcome])).toEqual([[child.parentId, "changed"]]);
+    await t.settle();
+    expect(heads(remote)).toBe("");
+    expect((await p().forThread(t.space, f.leadThreadId)).map((x) => x.state)).toEqual(["proposed", "proposed"]);
+
+    // The top one was not on the owner's screen: the lower one goes, the top one is `changed`.
+    const partial = await seenAll();
+    partial.delete(child.id);
+    const r2 = await p().approveStack(t.space, child.id, { seen: partial, by: by() });
+    expect(r2.map((x) => x.outcome)).toEqual(["publishing", "changed"]);
+    await t.settle();
+    expect((await p().get(t.space, child.id))!.state).toBe("proposed");
+    expect(heads(remote).split("\n")).toHaveLength(1);
+  });
+
+  it("the legacy card holds for its title and description: text changed since sends nothing", async () => {
+    const remote = await withRemote();
+    const { lead, threadId } = await rootChat();
+    const s = await t.db((d) => ensureCurrentSegment(d, threadId));
+    await t.engine.sessions.commit(t.space, s.id, { message: "docs: root", by: by() });
+    const asked = await t.engine.sessions.requestPr(t.space, s.id, { title: "Card text", body: "Shown.", by: by() });
+    const card = await t.engine.approvals.get(t.space, asked.approvalId);
+    const proposalId = (card.binding as { proposalId: string }).proposalId;
+    const agent = { kind: "agent" as const, runId: crypto.randomUUID(), threadId, agentId: lead.id };
+    await p().update(t.space, proposalId, { body: "Swapped after the card.", by: agent });
+    await t.engine.approvals.decide(t.space, asked.approvalId, "approve", { userId: t.ownerId, via: "app" });
+    await until(
+      async () =>
+        (await t.db((d) => listSessionMessages(d, s.id))).find((m) =>
+          m.text.startsWith("Nothing was pushed: the branch or the pull request's text changed"),
+        ),
+      "the refusal",
+    );
+    expect(heads(remote)).toBe("");
+    expect(await p().get(t.space, proposalId)).toMatchObject({ state: "proposed", body: "Swapped after the card." });
+  });
+
+  it("labels the text by who wrote it: an agent's until the owner wrote every part", async () => {
+    await withRemote();
+    const { threadId } = await rootChat();
+    const made = await p().propose(t.space, { sourceThreadId: threadId, title: "Mine", body: "", by: owner() });
+    expect(made).toMatchObject({ proposedBy: "owner", textBy: "owner" });
+    // As if an agent had written it (a writeup): the owner's title alone leaves the body an agent's.
+    await t.db((d) => updateProposal(d, made.id, { body: "From a writeup.", textBy: "agent" }, { states: ["proposed"] }));
+    const titled = await p().update(t.space, made.id, { title: "Mine, renamed", by: owner() });
+    expect(titled).toMatchObject({ textBy: "agent" });
+    // Both parts now the owner's: no longer "Unverified".
+    const both = await p().update(t.space, made.id, { body: "Mine too.", by: owner() });
+    expect(both).toMatchObject({ textBy: "agent" });
+    const all = await p().update(t.space, made.id, { title: "Mine, again", body: "All mine.", by: owner() });
+    expect(all).toMatchObject({ textBy: "owner" });
+  });
+
+  it("view changes reads the pinned range, file by file, with secrets masked", async () => {
+    await withRemote();
+    const { threadId } = await rootChat();
+    const token = `ghp_${"d1ff".repeat(9)}`;
+    put(await copyOf(threadId), "config.md", `token ${token}\n`);
+    const made = await p().propose(t.space, { sourceThreadId: threadId, title: "Diff", body: "", by: owner() });
+    const r = (await p().diff(t.space, made.id))!;
+    expect(r.proposal).toMatchObject({ id: made.id, tipSha: made.tipSha });
+    expect(r.diff.stat.files.map((f) => f.path)).toEqual(expect.arrayContaining(["root.md", "config.md"]));
+    expect(r.diff.patches.find((x) => x.path === "root.md")!.patch).toContain("+root");
+    expect(JSON.stringify(r.diff)).not.toContain(token);
+    // A commit made since is not in it: the range stays the pinned one until it is re-pinned.
+    await commit(threadId, "later.md", "later\n");
+    expect((await p().diff(t.space, made.id))!.diff.stat.files.map((f) => f.path)).not.toContain("later.md");
+    expect(await p().diff(t.space, crypto.randomUUID())).toBeNull();
+  });
+
+  it("approving over unsaved changes sends nothing and says to keep or discard them", async () => {
+    const remote = await withRemote();
+    const { threadId } = await rootChat();
+    const made = await p().propose(t.space, { sourceThreadId: threadId, title: "Unsaved", body: "", by: owner() });
+    put(await copyOf(threadId), "draft.md", "not kept yet\n");
+    const r = await approve(made.id);
+    expect(r.outcome).toBe("changed");
+    expect(r.proposal).toMatchObject({ state: "proposed", tipSha: made.tipSha, note: UNSAVED_NOTE });
+    expect(UNSAVED_NOTE).not.toBe(STALE_NOTE);
+    expect(heads(remote)).toBe("");
+  });
+
+  it("the owner's button makes a proposal whose card is its approval; the queue lists the card only", async () => {
+    await withRemote();
+    const { threadId } = await rootChat();
+    const s = await t.db((d) => ensureCurrentSegment(d, threadId));
+    await t.engine.sessions.commit(t.space, s.id, { message: "docs: root", by: by() });
+    const asked = await t.engine.sessions.requestPr(t.space, s.id, { title: "Card", body: "", by: by() });
+    const card = await t.engine.approvals.get(t.space, asked.approvalId);
+    const proposalId = (card.binding as { proposalId: string }).proposalId;
+    expect(await p().get(t.space, proposalId)).toMatchObject({ state: "proposed", title: "Card" });
+    const queue = createReviewQueue([proposalSource(p(), t.engine.approvals)]);
+    expect((await queue.list(t.space)).find((e) => e.sourceId === proposalId)).toBeUndefined();
+
+    await t.engine.approvals.decide(t.space, asked.approvalId, "approve", { userId: t.ownerId, via: "app" });
+    await until(async () => (await p().get(t.space, proposalId))?.state === "open", "the publish");
+    const messages = await t.db((d) => listSessionMessages(d, s.id));
+    expect(messages.some((m) => m.text.startsWith("Opened a pull request for polvo/card"))).toBe(true);
+
+    // Denying the next card rejects its proposal.
+    await commit(threadId, "two.md", "two\n");
+    const next = await t.engine.sessions.requestPr(t.space, s.id, { title: "Card", body: "", by: by() });
+    await t.engine.approvals.decide(t.space, next.approvalId, "deny", { userId: t.ownerId, via: "app" });
+    // An open proposal is not rejected by a denied update: it stays open with its commits unpushed.
+    await t.settle();
+    expect(await p().get(t.space, proposalId)).toMatchObject({ state: "open", unpushed: true });
+  });
+
+  async function stacked(o: { leadFile?: [string, string] } = {}): Promise<Family> {
+    const [file, content] = o.leadFile ?? ["lead.md", "lead work\n"];
+    const f = await family(t, { leadSteps: [{ writeFile: { path: file, content } }] });
+    expect(f.child.kind).toBe("stacked");
+    put(f.childDir, "child.md", "child work\n");
+    return f;
+  }
+
+  it("a stacked child's proposal sits on its lead's and goes out after it, on its branch", async () => {
+    const remote = await withRemote();
+    const f = await stacked();
+    const child = await p().propose(t.space, {
+      sourceThreadId: f.child.childThreadId,
+      title: "Child part",
+      body: "",
+      by: owner(),
+    });
+    const stack = await p().forThread(t.space, f.child.childThreadId);
+    expect(stack.map((x) => x.id)).toEqual([child.parentId, child.id]);
+    const lower = stack[0]!;
+    expect(lower).toMatchObject({ leadThreadId: f.leadThreadId, baseKind: "folder", parentId: null });
+    expect(child).toMatchObject({
+      leadThreadId: f.leadThreadId,
+      childId: f.child.id,
+      baseKind: "stack",
+      baseBranch: lower.remoteBranch,
+      files: 1,
+    });
+
+    // The top first: approved, but it waits for the one under it.
+    const top = await approve(child.id);
+    expect(top.outcome).toBe("waiting_parent");
+    expect(heads(remote)).toBe("");
+    await approve(lower.id);
+    await t.settle();
+    expect(await p().get(t.space, lower.id)).toMatchObject({ state: "open" });
+    expect(await p().get(t.space, child.id)).toMatchObject({ state: "open" });
+    expect(opened.map((o) => [o.branch, o.base])).toEqual([
+      [lower.remoteBranch, "main"],
+      [child.remoteBranch, lower.remoteBranch],
+    ]);
+    expect(heads(remote).split("\n")).toHaveLength(2);
+  });
+
+  it("a stacked child waits while its lead's open pull request has commits not sent; then its numbers are GitHub's", async () => {
+    const remote = await withRemote();
+    const { lead, threadId } = await rootChat();
+    const own = await p().propose(t.space, { sourceThreadId: threadId, title: "Lead work", body: "", by: owner() });
+    await approve(own.id);
+    await t.settle();
+    const pushed = (await p().get(t.space, own.id))!;
+    expect(pushed.state).toBe("open");
+
+    // The lead commits more (the spawn keeps it), cuts a child from it, and re-pins its own pull
+    // request: that new commit waits for the owner.
+    const f = await family(t, { lead, leadSteps: [{ writeFile: { path: "lead2.md", content: "more\n" } }] });
+    expect(f.leadThreadId).toBe(threadId);
+    const agent = { kind: "agent" as const, runId: crypto.randomUUID(), threadId, agentId: lead.id };
+    expect(await p().update(t.space, own.id, { refresh: true, by: agent })).toMatchObject({
+      state: "open",
+      unpushed: true,
+    });
+    put(f.childDir, "child.md", "child work\n");
+    const child = await p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "On the new work", body: "", by: owner() });
+    expect(child).toMatchObject({ baseKind: "stack", parentId: own.id, files: 1 });
+
+    // Approved, it waits: pushing it now would carry the lead's unsent commit under its approval.
+    expect((await approve(child.id)).outcome).toBe("waiting_parent");
+    await t.settle();
+    expect(heads(remote)).toBe(`${pushed.remoteBranch} ${pushed.tipSha}`);
+    expect(await p().get(t.space, child.id)).toMatchObject({ state: "approved" });
+
+    // The lead's commits go out with the owner's approval; then the child, showing its own file.
+    await approve(own.id);
+    await t.settle();
+    expect(await p().get(t.space, child.id)).toMatchObject({ state: "open", files: 1 });
+    expect(heads(remote).split("\n")).toHaveLength(2);
+    expect(opened.at(-1)).toMatchObject({ branch: child.remoteBranch, base: pushed.remoteBranch });
+  });
+
+  /**
+   * The lead's pull request open at L1, then L2 committed and re-pinned (waiting), a child cut
+   * from L2 and approved: it waits on the lead.
+   */
+  async function childOnUnsentLead() {
+    const remote = await withRemote();
+    const { lead, threadId } = await rootChat();
+    const own = await p().propose(t.space, { sourceThreadId: threadId, title: "Lead work", body: "", by: owner() });
+    await approve(own.id);
+    await t.settle();
+    const pushed = (await p().get(t.space, own.id))!;
+    const f = await family(t, { lead, leadSteps: [{ writeFile: { path: "lead2.md", content: "more\n" } }] });
+    const agent = { kind: "agent" as const, runId: crypto.randomUUID(), threadId, agentId: lead.id };
+    await p().update(t.space, own.id, { refresh: true, by: agent });
+    put(f.childDir, "child.md", "child work\n");
+    const child = await p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "On L2", body: "", by: owner() });
+    expect((await approve(child.id)).outcome).toBe("waiting_parent");
+    await t.settle();
+    return { remote, own, pushed, child, agent, leadDir: await copyOf(threadId) };
+  }
+  /**
+   * Moves a chat's branch to `sha`, as a reset or an amend kept by the engine would: the branch in
+   * the folder's mirror (what the engine reads as the tip), and the working copy with it.
+   */
+  const moveBranch = (dir: string, sha: string) => {
+    const mirror = path.dirname(readFileSync(path.join(dir, ".git", "objects", "info", "alternates"), "utf8").trim());
+    const branch = execFileSync("git", ["-C", dir, "symbolic-ref", "--short", "HEAD"]).toString().trim();
+    execFileSync("git", ["--git-dir", mirror, "update-ref", `refs/heads/${branch}`, sha]);
+    execFileSync("git", ["-C", dir, "reset", "-q", "--hard", sha]);
+    return mirror;
+  };
+
+  it("a lead reset back to what it pushed does not let its child carry the dropped commit out", async () => {
+    const { remote, own, pushed, child, agent, leadDir } = await childOnUnsentLead();
+    // The lead drops L2 and re-pins: its tip is what it pushed, so its child looks ready.
+    moveBranch(leadDir, pushed.tipSha);
+    expect(await p().update(t.space, own.id, { refresh: true, by: agent })).toMatchObject({
+      state: "open",
+      unpushed: false,
+      tipSha: pushed.tipSha,
+    });
+    // A restart (or anything) sends the approved child: its base moved, so nothing goes out.
+    await p().recover(t.space);
+    await p().idle();
+    expect(heads(remote)).toBe(`${pushed.remoteBranch} ${pushed.tipSha}`);
+    expect(opened.some((o) => o.branch === child.remoteBranch)).toBe(false);
+    expect(await p().get(t.space, child.id)).toMatchObject({ state: "proposed", note: BASE_MOVED_NOTE });
+    const audit = await t.db((d) => listAudit(d, { target: child.id, action: "proposal.stale" }));
+    expect(audit.at(-1)!.detail).toMatchObject({ why: "base_moved", approvedBaseSha: child.baseSha });
+  });
+
+  it("a lead that amends its unsent commit does not let its child carry the old one out", async () => {
+    const { remote, own, pushed, child, agent, leadDir } = await childOnUnsentLead();
+    // L2 amended to L2': re-pinned, approved and sent by the owner. The child still holds L2.
+    const head = execFileSync("git", ["-C", leadDir, "rev-parse", "HEAD"]).toString().trim();
+    const mirror = moveBranch(leadDir, head);
+    const amended = execFileSync(
+      "git",
+      ["--git-dir", mirror, "-c", "user.name=Lead", "-c", "user.email=lead@example.com", "commit-tree", `${head}^{tree}`, "-p", pushed.tipSha, "-m", "docs: lead2, amended"],
+    )
+      .toString()
+      .trim();
+    moveBranch(leadDir, amended);
+    await p().update(t.space, own.id, { refresh: true, by: agent });
+    await approve(own.id);
+    await t.settle();
+    await p().idle();
+    expect(await p().get(t.space, own.id)).toMatchObject({ state: "open", unpushed: false, tipSha: amended });
+    expect(heads(remote)).toBe(`${pushed.remoteBranch} ${amended}`);
+    expect(opened.some((o) => o.branch === child.remoteBranch)).toBe(false);
+    expect(await p().get(t.space, child.id)).toMatchObject({ state: "proposed", note: BASE_MOVED_NOTE });
+  });
+
+  it("approve stack approves bottom-up, one approval per proposal", async () => {
+    await withRemote();
+    const f = await stacked();
+    const child = await p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "Top", body: "", by: owner() });
+    const results = await p().approveStack(t.space, child.id, { seen: await seenAll(), by: by() });
+    expect(results.map((r) => r.proposal.id)).toEqual([child.parentId, child.id]);
+    expect(results[0]!.outcome).toBe("publishing");
+    // The lower one may already be open by then: the upper goes out either way.
+    expect(["waiting_parent", "publishing"]).toContain(results[1]!.outcome);
+    await t.settle();
+    expect((await p().forThread(t.space, f.leadThreadId)).map((x) => x.state)).toEqual(["open", "open"]);
+    const approvals = (await t.db((d) => listAudit(d, { action: "proposal.approve" }))).filter(
+      (a) => a.target === child.id || a.target === child.parentId,
+    );
+    expect(approvals).toHaveLength(2);
+  });
+
+  it("a lower proposal rejected blocks the upper; it cannot be approved, and may go on the folder base", async () => {
+    await withRemote();
+    const f = await stacked();
+    const child = await p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "Upper", body: "", by: owner() });
+    await p().decide(t.space, child.parentId!, { decision: "reject", by: by() });
+    const blocked = (await p().get(t.space, child.id))!;
+    expect(blocked).toMatchObject({ state: "blocked" });
+    const q = createReviewQueue([proposalSource(p())]);
+    expect((await q.list(t.space)).find((e) => e.sourceId === child.id)).toMatchObject({
+      actions: ["reject", "open"],
+      state: "waiting",
+    });
+    await expect(
+      approve(child.id),
+    ).rejects.toMatchObject({ code: "conflict", detail: { reason: "blocked" } });
+    // "Publish on the base branch": proposed again without the stack, it includes the lead's work.
+    const flat = await p().propose(t.space, {
+      sourceThreadId: f.child.childThreadId,
+      stackOn: "none",
+      by: owner(),
+    });
+    expect(flat).toMatchObject({ id: child.id, state: "proposed", baseKind: "folder", baseBranch: "main", parentId: null, files: 2 });
+    expect(waitingCount(await q.list(t.space))).toBeGreaterThan(0);
+    const gone = await p().withdraw(t.space, child.id, { by: owner() });
+    expect(gone.state).toBe("withdrawn");
+  });
+
+  it("only the lead (or the owner) proposes for a child; a child's agent cannot", async () => {
+    await withRemote();
+    const f = await stacked();
+    await expect(
+      p().propose(t.space, {
+        sourceThreadId: f.child.childThreadId,
+        by: { kind: "agent", runId: crypto.randomUUID(), threadId: f.child.childThreadId, agentId: f.kid.id },
+      }),
+    ).rejects.toMatchObject({ detail: { reason: "not_allowed" } });
+  });
+
+  it("a stacked child with its own proposal is not merged into the lead too (has_proposal)", async () => {
+    await withRemote();
+    const f = await stacked();
+    await p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "Own", body: "", by: owner() });
+    await expect(t.orch.merge(t.space, f.child.id, { by: by() })).rejects.toMatchObject({
+      code: "conflict",
+      detail: { reason: "has_proposal" },
+    });
+    await leadRun(t, f.lead, [toolStep("merge_child", { child: f.child.id })]);
+    expect(refusalOf(lastResult(t, "merge_child", f.child.id)).reason).toBe("has_proposal");
+  });
+
+  it("a refused stacked child leaves no lead proposal behind", async () => {
+    await withRemote();
+    // Its own CI change: refused before a lead proposal is made for it.
+    const f = await stacked();
+    put(f.childDir, ".github/workflows/child.yml", "on: push\n");
+    await expect(
+      p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "X", body: "", by: owner() }),
+    ).rejects.toMatchObject({ detail: { reason: "ci_paths" } });
+    expect(await p().list(t.space, { leadThreadId: f.leadThreadId })).toEqual([]);
+
+    // Refused after the lead's was made (here: its measure against the lead's commit fails):
+    // the lead's is taken back, withdrawn and audited as a rollback.
+    const g = await stacked();
+    const ws = t.engine.internals.deps.workspaces;
+    const real = ws.rangeStat.bind(ws);
+    ws.rangeStat = (i) =>
+      /^[0-9a-f]{40}$/.test(i.base) ? Promise.reject(new Error("measure failed")) : real(i);
+    try {
+      await expect(
+        p().propose(t.space, { sourceThreadId: g.child.childThreadId, title: "Y", body: "", by: owner() }),
+      ).rejects.toThrow();
+    } finally {
+      ws.rangeStat = real;
+    }
+    expect(await p().list(t.space, { leadThreadId: g.leadThreadId })).toEqual([]);
+    const gone = await p().list(t.space, { leadThreadId: g.leadThreadId, states: ["withdrawn"] });
+    expect(gone.map((x) => x.source.threadId)).toEqual([g.leadThreadId]);
+    const audit = await t.db((d) => listAudit(d, { target: gone[0]!.id, action: "proposal.withdraw" }));
+    expect(audit[0]!.detail).toMatchObject({ rollback: true });
+  });
+
+  it("the lead's CI change cannot ride out in a stacked child's push into the folder base", async () => {
+    const remote = await withRemote();
+    const f = await stacked({ leadFile: [".github/workflows/lead.yml", "on: push\n"] });
+    // Into the folder base the lead's workflow is part of the diff: refused before anything.
+    await expect(
+      p().propose(t.space, { sourceThreadId: f.child.childThreadId, stackOn: "none", title: "X", body: "", by: owner() }),
+    ).rejects.toMatchObject({ detail: { reason: "ci_paths" } });
+    // The old "Push branch" card of the child's chat: the push itself is refused against main.
+    const s = await t.db((d) => ensureCurrentSegment(d, f.child.childThreadId));
+    await t.engine.sessions.commit(t.space, s.id, { message: "docs: child", by: by() });
+    const asked = await t.engine.sessions.requestPr(t.space, s.id, { pushOnly: true, by: by() });
+    await t.engine.approvals.decide(t.space, asked.approvalId, "approve", { userId: t.ownerId, via: "app" });
+    await until(
+      async () =>
+        (await t.db((d) => listSessionMessages(d, s.id))).find((m) =>
+          m.text.startsWith("The push did not go through"),
+        ),
+      "the refusal",
+    );
+    expect(heads(remote)).toBe("");
+  });
+
+  it("a row left publishing by a crash becomes failed, and a retry publishes it", async () => {
+    const remote = await withRemote();
+    const { threadId } = await rootChat();
+    const made = await p().propose(t.space, { sourceThreadId: threadId, title: "Crash", body: "", by: owner() });
+    await t.db((d) => setProposalState(d, made.id, "approved", { from: ["proposed"], by: t.ownerId }));
+    await t.db((d) => setProposalState(d, made.id, "publishing", { from: ["approved"] }));
+    expect(await p().recover(t.space)).toMatchObject({ failed: 1 });
+    const failed = (await p().get(t.space, made.id))!;
+    expect(failed).toMatchObject({ state: "failed" });
+    expect(failed.error).toContain("restart");
+    const r = await approve(made.id, "retry");
+    expect(r.outcome).toBe("publishing");
+    await p().idle();
+    expect(await p().get(t.space, made.id)).toMatchObject({ state: "open", error: null });
+    expect(heads(remote)).toContain("polvo/crash ");
+  });
+});

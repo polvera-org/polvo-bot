@@ -415,6 +415,10 @@ function requiredBy(ctx: MockContext, id: string): AutomationRow[] {
   );
 }
 
+/** As the engine's `autonomyUnsupported`: why a harness never works without asking. */
+export const autonomyUnsupported = (name: string): string =>
+  `${name} cannot work without asking in polvo. Only Claude Code can: for the others, what their skip-permissions mode does to the deny rules and to polvo's tools has not been checked. Its runs ask as usual.`;
+
 /** `GET /agent-editor/options` programs: every harness plugin, switched on or not, and why not ready. */
 export function programOptions(ctx: MockContext): AgentProgramOption[] {
   const out: AgentProgramOption[] = [];
@@ -439,6 +443,9 @@ export function programOptions(ctx: MockContext): AgentProgramOption[] {
         // folders (`--add-dir`), Cursor only on a 2026.x CLI. The mock plays an older Cursor CLI,
         // so the single-folder note has a harness to show on.
         manyFolders: h.id === "claude",
+        // As the real harnesses' `capabilities.autonomy`: Claude Code only (D3, 2026-11-20).
+        autonomy: h.id === "claude",
+        autonomyReason: h.id === "claude" ? null : autonomyUnsupported(h.name),
       });
   }
   return out;

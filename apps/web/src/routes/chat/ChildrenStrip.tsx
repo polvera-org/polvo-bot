@@ -16,11 +16,14 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 
 import {
+  isLiveProposal,
   useChildren,
   useMergeChild,
   useStopChild,
+  useThreadProposals,
   type Child,
   type ChildMergeResult,
+  type Proposal,
 } from "../../api";
 import { useAgentLook } from "../../lib/agents";
 import { safeHref } from "../../lib/links";
@@ -31,6 +34,7 @@ import {
   diffWords,
   filesWords,
   mergeOutcomeWords,
+  proposalStatus,
   refusalWords,
 } from "../../lib/children";
 import { formatCost } from "./run";
@@ -78,20 +82,23 @@ function ChildLinks({ child }: { child: Child }) {
   );
 }
 
-function ChildRow({ child }: { child: Child }) {
+function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null }) {
   const look = useAgentLook()(child.agentId);
   const navigate = useNavigate();
   const stop = useStopChild();
   const merge = useMergeChild();
   const { toast } = useToast();
   const [closing, setClosing] = useState(false);
-  const next = childNext(child);
+  const next = childNext(child, proposal);
+  const proposed = proposal ? proposalStatus(proposal) : null;
   // A finished child that changed nothing is done, whatever its row says (it may have reported
   // before the server read it that way).
   const status =
     next.report && child.state === "reported"
       ? { label: "Done", tone: "done" as const }
       : childStatus(child.state, { queueAhead: child.queueAhead, reviewItemId: child.reviewItemId });
+  // Its state only mirrors its pull request (in review, open): the proposal's pill says it once.
+  const mirrored = proposed !== null && (child.state === "in_review" || child.state === "pr_open");
   const checks =
     child.checks === "passed"
       ? "Checks passed"
@@ -131,7 +138,7 @@ function ChildRow({ child }: { child: Child }) {
       className={`child-row${child.closed ? " child-row--closed" : ""}`}
       data-testid="child-row"
       data-state={child.state}
-      aria-label={`${child.title}, ${look.name}, ${status.label}`}
+      aria-label={`${child.title}, ${look.name}, ${mirrored && proposed ? `pull request: ${proposed.label}` : status.label}`}
     >
       <AgentAvatar seed={look.seed} size={32} state={child.closed ? "idle" : (FACE[child.state] ?? "idle")} />
       <div className="child-row__main">
@@ -173,7 +180,12 @@ function ChildRow({ child }: { child: Child }) {
       </div>
       <span />
       <div className="child-row__status">
-        <StatusPill tone={status.tone}>{status.label}</StatusPill>
+        {mirrored ? null : <StatusPill tone={status.tone}>{status.label}</StatusPill>}
+        {proposed ? (
+          <StatusPill tone={proposed.tone} data-testid="child-proposal">
+            Pull request: {proposed.label}
+          </StatusPill>
+        ) : null}
         <ChildLinks child={child} />
         <div className="child-row__actions">
           <Button size="sm" variant="ghost" onClick={() => void navigate(`/chat/${child.threadId}`)}>
@@ -256,8 +268,16 @@ function ChildRow({ child }: { child: Child }) {
  */
 export function ChildrenStrip({ threadId }: { threadId: string }) {
   const children = useChildren(threadId);
+  const proposals = useThreadProposals(threadId, (children.data ?? []).length > 0);
   const [open, setOpen] = useState(false);
   const list = children.data ?? [];
+  // Each child's live pull request proposal on this chat, if it has one; else its last one.
+  const proposalOf = (c: Child): Proposal | null => {
+    const mine = (proposals.data ?? []).filter(
+      (p) => p.childId === c.id || p.source.threadId === c.threadId,
+    );
+    return mine.find(isLiveProposal) ?? mine[0] ?? null;
+  };
   if (list.length === 0) return null;
   const id = `children-${threadId}`;
   return (
@@ -276,7 +296,7 @@ export function ChildrenStrip({ threadId }: { threadId: string }) {
       {open ? (
         <ul className="children-strip__rows polvo-scroll" id={id} role="list">
           {list.map((c) => (
-            <ChildRow key={c.id} child={c} />
+            <ChildRow key={c.id} child={c} proposal={proposalOf(c)} />
           ))}
         </ul>
       ) : null}

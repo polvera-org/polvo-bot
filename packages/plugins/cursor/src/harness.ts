@@ -138,6 +138,8 @@ export function cursorCapabilities(
     // development) stays readable, and what it read could leave in the review text. Its rules are
     // read from its bundle, not seen in a run, and app tools (and so a model proxy) don't work.
     untrusted: false,
+    // No `autonomy` (absent = false): never works without asking (D3, 2026-11-20). `--force` with
+    // the deny rules and polvo's tools was never seen in a run, and the API key is in the run's env.
   };
   // The agent's other folders (`--add-dir`), when the CLI last probed has the flag. Read live, so
   // a health check after a CLI update turns it on without re-enabling the plugin.
@@ -234,7 +236,7 @@ export function parseVersion(stdout: string): string | null {
 }
 
 /**
- * Argv after the binary. No prompt (stdin), no key (env), never --force or --yolo.
+ * Argv after the binary. No prompt (stdin), no key (env), never --force or --yolo (nor for `autonomy`).
  *
  * `--trust`: 2026.11 print mode stops on a workspace-trust prompt and exits 1 unless the directory
  * is trusted. It trusts only the cwd, which is the run's own checkout or scratch folder, and

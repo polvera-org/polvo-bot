@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { describe, expect, it } from "vitest";
@@ -32,5 +35,19 @@ describe("StatusPill", () => {
     expect(ref.current).toHaveAttribute("title", "it broke");
     expect(ref.current!.querySelector("svg")).toBeNull();
     expect(screen.getByText("Didn't work")).toBeInTheDocument();
+  });
+
+  it("keeps its size on a narrow screen and never breaks a word", () => {
+    const css = readFileSync(
+      join(import.meta.dirname, "../src/components/StatusPill/StatusPill.css"),
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = (sel: string) =>
+      new RegExp(`${sel.replace(/[.]/g, "\\.")}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+    // Beside a long title the title gives way, not the pill.
+    expect(rule(".polvo-status")).toMatch(/flex-shrink:\s*0/);
+    // Words wrap between words only: `anywhere` would cut "Waits for your OK" mid-word.
+    expect(rule(".polvo-status__words")).toMatch(/overflow-wrap:\s*break-word/);
+    expect(css).not.toMatch(/overflow-wrap:\s*anywhere|word-break:\s*break-all/);
   });
 });

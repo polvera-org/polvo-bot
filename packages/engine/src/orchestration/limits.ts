@@ -48,8 +48,9 @@ export function mergeReasons(stat: MergeStat, limits: MergeLimits): MergeReason[
   if (stat.files > limits.maxFiles) out.push("files");
   if (ciConfigPaths(paths).length > 0) out.push("ci");
   // The publish guard's own paths (CI, hooks, package-manager config). Its sensitive-file rule is
-  // `sensitive_file` below, and its scripts rule is `package_scripts`: each reason is counted once.
-  if (paths.length > 0 && fixRefusal(paths, [], () => false) !== null) out.push("publish_guard");
+  // `sensitive_file` below, its scripts rule is `package_scripts` and its agent-config rule is
+  // `agent_config`: each reason is counted once.
+  if (paths.length > 0 && fixRefusal(paths, [], () => false)?.reason === "ci_or_hooks") out.push("publish_guard");
   if (stat.packageScriptsChanged) out.push("package_scripts");
   // A new symbolic link (review m2): a `.github` or `.husky` that points at another folder hides
   // the files under it from the path rules above.

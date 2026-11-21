@@ -1,0 +1,186 @@
+// What GitHub leaves for the owner (github-autofix design §2.6), for the one review queue: read
+// from the plugin's own tables, which the trigger's poll keeps current, so an entry closes by
+// itself when GitHub changes (the PR merged or closed, the thread resolved, a new head). Read
+// only: every entry links out, since Polvo never merges. The engine turns these into queue
+// entries (`packages/engine/src/queue/github.ts`); `GitHubControl.queue` serves them.
+import {
+  getGhPr,
+  getGhRun,
+  listGhQuestions,
+  listGhRuns,
+  listOpenGhPrsAll,
+  type GhPr,
+  type GhQuestion,
+  type GhRun,
+} from "@polvo/db/github";
+import { githubFindingsSchema } from "@polvo/shared";
+
+import { DEFERRED_REFUSALS } from "./questions.js";
+import { checkPassed, fixTally, headChecks, storedChecks } from "./ready.js";
+import { redactorOf, type Scope } from "./scope.js";
+
+/**
+ * - `question`: a `needs_human` thread is open ("Question for you").
+ * - `answered`: answered questions whose fix was refused before it started ("answered, not started").
+ * - `ready`: a review found the head clean, nothing open, the last checks green ("Ready to merge").
+ * - `fix`: a stacked fix PR on the PR's head is open ("Fix to merge").
+ * - `fix_failed`: a fix that did not pass its checks after its last try ("Fix did not pass its checks").
+ * - `rounds`: the fix rounds stopped the loop with findings left ("Fix rounds used").
+ */
+export const GITHUB_QUEUE_KINDS = ["question", "answered", "ready", "fix", "fix_failed", "rounds"] as const;
+export type GithubQueueKind = (typeof GITHUB_QUEUE_KINDS)[number];
+
+/** One thing GitHub leaves for the owner. The engine's `GithubQueueItem` has the same shape. */
+export interface GithubQueueItem {
+  kind: GithubQueueKind;
+  /** A uuid: the question (`question`), the review (`ready`), else the fix's ledger row. */
+  id: string;
+  repo: string;
+  prNumber: number;
+  /** Untrusted, as GitHub had it. */
+  prTitle: string;
+  prUrl: string;
+  /** Where it opens on GitHub: the thread, the fix PR, or the PR. */
+  url: string;
+  automationId: string | null;
+  automationRunId: string | null;
+  since: Date;
+  /** `question`: the question, its options and the one polvo would pick. Model text, redacted. */
+  question?: { text: string; options: string[]; recommended: string | null };
+  /** `answered`: how many answers wait, and the refusal's reason (`gh_runs.reason`). */
+  count?: number;
+  reason?: string | null;
+  /** `answered`, `fix_failed`, `rounds`: the ledger's words for why. */
+  message?: string | null;
+  /** `ready`: what the loop fixed and decided. */
+  fixed?: number;
+  decisions?: number;
+  /** `ready`, `fix`, `fix_failed`: the last checks, null when none ran. */
+  checks?: { command: string; install: boolean; passed: boolean }[] | null;
+  /** `fix_failed`: a draft fix PR is open (else nothing was pushed). */
+  draft?: boolean;
+}
+
+const pullNumber = (url: string | null) => Number(/\/pull\/(\d+)\/?$/.exec(url ?? "")?.[1] ?? 0);
+const checksOf = (value: unknown) =>
+  storedChecks(value)?.map((c) => ({ command: c.command, install: c.install, passed: checkPassed(c) })) ?? null;
+
+interface PrFacts {
+  pr: GhPr;
+  /** Newest first. */
+  runs: GhRun[];
+  questions: GhQuestion[];
+}
+
+function base(f: PrFacts, row: Pick<GhRun, "automationId" | "automationRunId"> | null, at: Date) {
+  return {
+    repo: f.pr.fullName,
+    prNumber: f.pr.number,
+    prTitle: f.pr.title,
+    prUrl: f.pr.url,
+    automationId: row?.automationId ?? null,
+    automationRunId: row?.automationRunId ?? null,
+    since: at,
+  };
+}
+
+/** Each open question, linked to its thread (the bot's comment that opened it). */
+async function questionItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
+  const redact = redactorOf(s.ctx.services);
+  const out: GithubQueueItem[] = [];
+  const reviews = new Map<string, GhRun | null>(f.runs.map((r) => [r.id, r]));
+  for (const q of f.questions) {
+    if (q.state !== "asked" || q.commentId === null) continue;
+    if (!reviews.has(q.reviewRunId))
+      reviews.set(q.reviewRunId, await s.deps.store.run(s.space, (db) => getGhRun(db, q.reviewRunId)));
+    const review = reviews.get(q.reviewRunId) ?? null;
+    const parsed = githubFindingsSchema.safeParse(review?.findings);
+    const finding = parsed.success ? parsed.data.findings[q.findingIndex] : undefined;
+    const asked = finding && "question" in finding && finding.question ? finding : null;
+    out.push({
+      ...base(f, review, q.askedAt),
+      kind: "question",
+      id: q.id,
+      url: `${f.pr.url}#discussion_r${q.commentId}`,
+      ...(asked
+        ? {
+            question: {
+              text: redact(asked.question!).slice(0, 300),
+              options: (asked.options ?? []).map((o) => redact(o).slice(0, 200)),
+              recommended: asked.recommended ? redact(asked.recommended).slice(0, 200) : null,
+            },
+          }
+        : {}),
+    });
+  }
+  return out;
+}
+
+/** A fix PR the poll knows to be closed or merged. One it has not seen yet counts as open. */
+async function fixPrOpen(s: Scope, repo: string, url: string | null): Promise<boolean> {
+  const n = pullNumber(url);
+  if (!n) return false;
+  const row = await s.deps.store.run(s.space, (db) => getGhPr(db, repo, n));
+  return !row?.closedAt;
+}
+
+/** The fixes made on the PR's current head that wait on the owner. */
+async function fixItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
+  const out: GithubQueueItem[] = [];
+  for (const r of f.runs) {
+    if (r.kind !== "fix" || r.headSha !== f.pr.headSha) continue;
+    const at = r.finishedAt ?? r.createdAt;
+    if (r.state === "fixed" && r.delivered === "stacked" && (await fixPrOpen(s, r.fullName, r.fixPrUrl)))
+      out.push({ ...base(f, r, at), kind: "fix", id: r.id, url: r.fixPrUrl!, checks: checksOf(r.checks) });
+    else if (r.state === "escalated" && r.reason === "attempts_used") {
+      const draft = r.delivered === "draft" && (await fixPrOpen(s, r.fullName, r.fixPrUrl));
+      // A draft that was closed or merged is the owner's answer already.
+      if (r.delivered === "draft" && !draft) continue;
+      out.push({ ...base(f, r, at), kind: "fix_failed", id: r.id, url: draft ? r.fixPrUrl! : f.pr.url, message: r.message, draft, checks: checksOf(r.checks) });
+    }
+  }
+  return out;
+}
+
+/** Everything one open PR leaves for the owner. */
+async function prItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
+  const out = await questionItems(s, f);
+  const newestFix = f.runs.find((r) => r.kind === "fix") ?? null;
+  const answered = f.questions.filter((q) => q.state === "answered");
+  const refused = newestFix?.state === "skipped" && !!newestFix.reason && (newestFix.reason in DEFERRED_REFUSALS || newestFix.reason === "rounds_used");
+  if (answered.length && newestFix && refused)
+    out.push({ ...base(f, newestFix, newestFix.createdAt), kind: "answered", id: newestFix.id, url: f.pr.url, count: answered.length, reason: newestFix.reason, message: newestFix.message });
+  if (f.pr.readySha && f.pr.readySha === f.pr.headSha) {
+    const review = f.runs.find((r) => r.kind === "review" && r.headSha === f.pr.headSha && r.state === "posted");
+    if (review)
+      out.push({
+        ...base(f, review, review.finishedAt ?? review.createdAt),
+        kind: "ready",
+        id: review.id,
+        url: f.pr.url,
+        ...fixTally(f.runs),
+        checks: await headChecks(s, f.pr.fullName, f.pr.headSha),
+      });
+  }
+  out.push(...(await fixItems(s, f)));
+  // The rounds stopped the loop on this head, and nothing above says it is done.
+  if (newestFix?.reason === "rounds_used" && newestFix.headSha === f.pr.headSha && !answered.length && f.pr.readySha !== f.pr.headSha)
+    out.push({ ...base(f, newestFix, newestFix.createdAt), kind: "rounds", id: newestFix.id, url: f.pr.url, message: newestFix.message });
+  return out;
+}
+
+/** What the plugin's open PRs leave for the owner, across repos. Forks get a review only. */
+export async function githubQueue(s: Scope): Promise<GithubQueueItem[]> {
+  const prs = (await s.deps.store.run(s.space, (db) => listOpenGhPrsAll(db))).filter((pr) => !pr.fromFork);
+  const out: GithubQueueItem[] = [];
+  for (const pr of prs) {
+    const facts = await s.deps.store.run(s.space, async (db) => ({
+      pr,
+      runs: await listGhRuns(db, { fullName: pr.fullName, prNumber: pr.number, limit: 100 }),
+      questions: await listGhQuestions(db, { fullName: pr.fullName, prNumber: pr.number, states: ["asked", "answered"] }),
+    }));
+    if (!facts.runs.length) continue;
+    out.push(...(await prItems(s, facts)));
+  }
+  return out;
+}

@@ -42,7 +42,13 @@ import type { MergeChildOutput } from "@polvo/engine";
 import type { SpaceRef } from "@polvo/kernel";
 import { fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeScript, FakeStep, FakeToolResult } from "@polvo/kernel/testing";
-import { childListSchema, reviewDecisionResult, reviewListSchema } from "@polvo/shared";
+import {
+  childListSchema,
+  proposalDecisionResult,
+  proposalSchema,
+  reviewDecisionResult,
+  reviewListSchema,
+} from "@polvo/shared";
 import type { ChildDto, ChildNoteCard } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -565,15 +571,26 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
     expect(decided).toMatchObject({ outcome: "merged", item: { id: gammaItemId, state: "done" } });
     expect(await child("gamma")).toMatchObject({ state: "merged", closed: true });
 
-    // Delta's pull request: the owner approves the push, then ticks the item off.
-    const approval = await until(async () => {
-      const list = await c.get<{ items: { id: string; summary: string }[] }>(
-        "/api/approvals?status=pending",
-      );
-      return list.json.items.find((a) => a.summary.includes("open a pull request"));
-    }, "the pull request approval");
-    const yes = await c.post(`/api/approvals/${approval.id}/decision`, { decision: "approve" });
+    // Delta's pull request: a proposal on the lead's chat, in the queue. The owner approves it
+    // at its route, then ticks the item off.
+    const entry = await until(async () => {
+      const r = reviewListSchema.parse((await c.get("/api/review")).json);
+      return r.entries.find((e) => e.kind === "proposal");
+    }, "the pull request proposal");
+    expect(entry).toMatchObject({
+      link: `/chat/${leadThreadId}`,
+      actions: ["approve", "reject", "open"],
+      state: "waiting",
+    });
+    // The approval names the commit and text of the card the owner looked at.
+    const shown = proposalSchema.parse((await c.get(`/api/proposals/${entry.sourceId}`)).json);
+    const yes = await c.post(`/api/proposals/${entry.sourceId}/decision`, {
+      decision: "approve",
+      tipSha: shown.tipSha,
+      textVersion: shown.textVersion,
+    });
     expect(yes.status, yes.text).toBe(200);
+    expect(proposalDecisionResult.parse(yes.json).outcome).toBe("publishing");
     const pr = await until(async () => {
       const r = reviewListSchema.parse((await c.get("/api/review")).json);
       return r.items.find((i) => i.kind === "pull_request" && i.child.id === kids.delta);
@@ -595,6 +612,8 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
       delta: ["pr_open", true],
     });
     expect(reviewListSchema.parse((await c.get("/api/review")).json)).toEqual({
+      entries: [],
+      count: 0,
       items: [],
       ready: [],
       open: 0,

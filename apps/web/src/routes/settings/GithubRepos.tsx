@@ -21,7 +21,7 @@ import {
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 
-import { errorMessage } from "../../api";
+import { errorMessage, pluginIssues } from "../../api";
 import {
   usePauseGithubRepo,
   useResetGithubAutomation,
@@ -32,10 +32,12 @@ import {
 } from "../../api/github";
 import { Disclosure } from "../../components/Disclosure";
 import { QueryView } from "../../components/QueryView";
+import { FixMode, FixSettings, ForRepo } from "./GithubFixSettings";
 import {
   SEARCH_FROM,
-  autoFixBlocked,
   checkLimit,
+  fixModesBlocked,
+  showsFixSettings,
   filterRepos,
   lastActivity,
   runFace,
@@ -143,7 +145,7 @@ function RepoRow({
       },
     );
 
-  const fixBlocked = autoFixBlocked(repo, connection);
+  const blocked = fixModesBlocked(repo, connection);
   const busy = update.isPending;
 
   return (
@@ -212,16 +214,7 @@ function RepoRow({
               disabled={busy || repo.archived}
               onCheckedChange={(v) => change({ autoReview: v })}
             />
-            <Switch
-              label={<ForRepo name="Auto fix" repo={repo.fullName} />}
-              description={
-                fixBlocked ??
-                "Opens a small pull request with fixes for the small things, and asks you about the rest. Pull requests from forks get a review only."
-              }
-              checked={s.autoFix}
-              disabled={busy || (fixBlocked !== null && !s.autoFix)}
-              onCheckedChange={(v) => change({ autoFix: v })}
-            />
+            <FixMode repo={repo} blocked={blocked} busy={busy} onChange={(fixMode) => change({ fixMode })} />
             {s.autoReview ? (
               <>
                 <div className="gh-repo__field">
@@ -238,6 +231,16 @@ function RepoRow({
                     }
                   />
                 </div>
+                {showsFixSettings(s, blocked) ? (
+                  <FixSettings
+                    // Saved values or a new mode start the fields again from what is stored.
+                    key={`${s.fixMode}|${s.checks.join("\n")}|${s.answerers.map((a) => a.id).join(",")}`}
+                    repo={repo}
+                    busy={busy}
+                    error={pluginIssues(update.error)}
+                    onSave={(p) => change(p, "Saved")}
+                  />
+                ) : null}
                 <Limits repo={repo} busy={busy} onSave={(p) => change(p, "Limits saved")} />
               </>
             ) : null}
@@ -258,19 +261,6 @@ function RepoRow({
         ) : null}
       </div>
     </div>
-  );
-}
-
-/**
- * A switch's label: the visible words, plus the repo for a screen reader, so "Auto review" in a
- * list of ten repos still says which one.
- */
-function ForRepo({ name, repo }: { name: string; repo: string }) {
-  return (
-    <>
-      {name}
-      <span className="polvo-sr-only"> for {repo}</span>
-    </>
   );
 }
 
@@ -314,7 +304,7 @@ function Limits({
           inputMode="numeric"
           min={0}
           label="Fixes a day"
-          hint={s.autoFix ? undefined : "Used once Auto fix is on."}
+          hint={s.fixMode !== "off" ? undefined : "Used once fixes are on."}
           value={fixes}
           error={"error" in f ? f.error : undefined}
           onChange={(e) => setFixes(e.target.value)}

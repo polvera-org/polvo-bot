@@ -25,6 +25,10 @@ import type { RunScope } from "./scope.js";
 
 export const PERMISSION_TOOL = "permission";
 
+/** The `permission` tool's answer to a run that works without asking. */
+export const AUTONOMOUS_NO_PROMPTS =
+  "This run works without asking, so it cannot ask the owner for permission. Do the work within what it may already do.";
+
 export interface PermissionBinding {
   toolName: string;
   input: Record<string, unknown>;
@@ -161,6 +165,9 @@ export function createPermissionTool(deps: PermissionDeps) {
 
   /** Serves one permission prompt. Resolves only when it is decided, expired, or the run ends. */
   async function ask(scope: RunScope, args: unknown, meta: unknown): Promise<ToolReply> {
+    // A run that works without asking has no prompts to route: whatever calls this is the model,
+    // and no card, and so no "always allow" rule, ever comes from it.
+    if (scope.autonomous) return deny(AUTONOMOUS_NO_PROMPTS);
     const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
     const toolName = str(a.tool_name);
     const input =

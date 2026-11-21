@@ -19,7 +19,7 @@ import {
   isTerminalRunState,
   summaryRequest,
 } from "@polvo/kernel";
-import { buildHarnessEnv, createRunWatchdog } from "@polvo/kernel/harness";
+import { addRunUserHold, buildHarnessEnv, createRunWatchdog } from "@polvo/kernel/harness";
 import type { RunNetworkService, RunWatchdog } from "@polvo/kernel/harness";
 import type {
   Disposable,
@@ -103,6 +103,10 @@ import type { Presence } from "../threads/presence.js";
 import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
+import { stopUidProcesses } from "../sandbox/index.js";
+import { createRunEnvGuard, decideRunAutonomy, hostAutonomy, refusedMessage } from "./autonomy.js";
+import type { AutonomyDecision } from "./autonomy.js";
+import { createDiskWatermark, processLimitsFor } from "./limits.js";
 import { runInstructions, untrustedInstructions } from "./instructions.js";
 import { recordBody, recordItems } from "./record.js";
 import { ensureHarnessState } from "./harness-state.js";
@@ -197,6 +201,11 @@ export interface EngineRuns extends RunService {
   /** What a host-side tool may ask about a live run (S-05), provided as `RunNetwork`. */
   runNetwork: RunNetworkService;
   activeRunIds(spaceId?: string): string[];
+  /**
+   * At boot, before any run of the space starts (review N2): stops whatever is left running as
+   * the space's run user. True when it is confirmed empty. Nothing to do without a run user.
+   */
+  sweepSpaceUser(space: SpaceRef): Promise<boolean>;
   /** The hand-over note of a session's conversation, for engine-driven compaction. */
   summarize(space: SpaceRef, sessionId: string): Promise<{ summary: string; fromHarness: boolean }>;
   /**
@@ -240,6 +249,11 @@ export interface EngineRuns extends RunService {
   capacity(): { max: number; running: number; queued: number };
   /** `ahead` of a queued run, or null when the run is not queued. */
   queueAhead(runId: string): number | null;
+  /**
+   * Whether this server may let a run work without asking (design 9.3, the host's half of the
+   * gate): null when it may, else why not, in a sentence. Each run still passes the whole gate.
+   */
+  autonomyHost(): string | null;
 }
 
 /** What an env provider is told about the run it adds variables to. */
@@ -474,6 +488,39 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   let hooks: RunHooks = {};
   let shuttingDown = false;
   let warnedDevUntrusted = false;
+  // Design 9.2 (W12): read before each run starts; under POLVO_MIN_FREE_GB the run is refused.
+  const disk = createDiskWatermark({
+    dataDir: config.dataDir,
+    ...(config.minFreeGb !== undefined ? { minFreeGb: config.minFreeGb } : {}),
+    log,
+    ...(deps.freeDisk ? { read: deps.freeDisk } : {}),
+  });
+  // Review N1: a run with a credential in its env never runs next to one working without asking
+  // in the same space. Claimed at the end of `buildRequest`, which every start path goes through.
+  // Review N2: every run is counted from `enter` to `release`; when a space's last run ends, its
+  // run user is swept. Only with a run user (users mode), and only a uid of the agent pool.
+  const envGuard =
+    deps.runEnvGuard ??
+    createRunEnvGuard({
+      sweep:
+        config.isolation === "users"
+          ? {
+              stop: (uid) => stopUidProcesses(uid, { graceMs: config.limits.killGraceMs }),
+              engineUid: process.getuid?.() ?? null,
+              pool: config.agentPool ?? null,
+            }
+          : null,
+      onUnswept: (spaceId, uid, err) =>
+        log.error(
+          { spaceId, uid, err: redactor.redactError(err) },
+          "could not confirm that the space's run user has no process left: its runs ask as usual, and a run with a credential after one working without asking is refused",
+        ),
+    });
+  // Review N2: every spawn as a run user (workspaces' git and file calls, checks, the copy into a
+  // sandbox slot, the isolation probes) holds that user here, so a sweep never stops polvo's own
+  // tasks. Only with run users; removed at shutdown.
+  const dropRunUserHold =
+    config.isolation === "users" ? addRunUserHold((runAs) => envGuard.hold(runAs)) : () => {};
 
   // --- starting -----------------------------------------------------------------------------
 
@@ -1202,8 +1249,16 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       extraEnv?: Record<string, string> | null;
       /** Extensions' `guide` texts, appended to the instructions (not for untrusted runs). */
       guides?: string[];
+      /** A short ask (`summaryRequest`): it never works without asking. */
+      summary?: boolean;
     },
-  ): Promise<{ req: RunRequest; closeNetwork: () => void }> {
+  ): Promise<{
+    req: RunRequest;
+    closeNetwork: () => void;
+    autonomy: AutonomyDecision;
+    /** Set when the run may not start (review N1): why, for the chat. Its network is closed. */
+    refused: string | null;
+  }> {
     const { space, rt } = a;
     const untrusted = x.untrusted ?? null;
     // S-03: an untrusted run (users mode) gets a HOME of its own, empty, removed at its end: no
@@ -1378,8 +1433,59 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       priorCostMicrousd: x.priorCostMicrousd,
       runAs: rt.runAs,
     };
-    return { req, closeNetwork };
+    // W12: prlimit caps on every run with a run user (design 9.1), autonomous or not.
+    const processLimits = processLimitsFor(config, rt.runAs);
+    if (processLimits) req.processLimits = processLimits;
+    // Work without asking (design 9.3): the engine's gate, never the plugin's. Fails closed, and
+    // never without the model proxy's grant or the limits. The setting is read now, not from the
+    // row loaded when the run was queued: turning it off reaches every run that has not started
+    // yet, and the fresh-chat retry. A run already working keeps it until it ends.
+    const agentSetting = x.summary
+      ? false
+      : await inSpace(space, (db) => getAgent(db, a.agent.id)).then(
+          (row) => row?.autonomy === true && !row.deletedAt,
+          (err: unknown) => {
+            log.warn(
+              { runId: x.runId, err: redactor.redactError(err) },
+              "could not read the agent's work-without-asking setting; it asks as usual",
+            );
+            return false;
+          },
+        );
+    const gate = await decideRunAutonomy({
+      config,
+      selfTest: deps.isolation,
+      agentSetting,
+      harness: x.harness,
+      engineUid: process.getuid?.() ?? null,
+      req,
+    });
+    // Review N1: checked against the space's other runs and recorded in one synchronous call, with
+    // no await after it here, so two runs starting together cannot both pass. Released in
+    // `finalize`, or by `askSession`, once the process has ended. N2: the run entered the guard
+    // before its folders were made, so what earlier runs left is already swept or known unswept.
+    const claimed = envGuard.claim(space.id, x.runId, req, gate);
+    if (!claimed.ok) {
+      closeNetwork();
+      return {
+        req,
+        closeNetwork: () => {},
+        autonomy: gate,
+        refused: refusedMessage(claimed.why, x.harness.name),
+      };
+    }
+    const autonomy = claimed.autonomy;
+    if (autonomy.on) req.autonomy = true;
+    return { req, closeNetwork, autonomy, refused: null };
   }
+
+  /** The chat's line for the gate's answer: on, or why not; null when the agent did not ask. */
+  const autonomyNotice = (d: AutonomyDecision): string | null =>
+    d.on
+      ? "Working without asking. It stays inside this space's files and its folders' network setting, and polvo's approvals and spending limits still apply. Its deny list now stops only its file tools, not shell commands."
+      : d.reason
+        ? `Asks as usual: ${d.reason}`
+        : null;
 
   /** " Also reaches api and web.", or nothing without extra folders. */
   const alsoIn = (w: Workdir): string =>
@@ -1398,6 +1504,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     a.harness = harness;
     a.billing = billingOf(harness);
     a.limits = runLimitsFor(config.limits, a.billing);
+
+    // Design 9.2 (W12): no run starts on a nearly full disk. Before the checkout is made.
+    const diskLow = await disk.check();
+    if (diskLow) return end(a, { state: "failed", endReason: "error", error: diskLow });
 
     const parent = a.internal.parent;
     const plan = await budget.planRun(space, {
@@ -1423,6 +1533,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         endReason: "error",
         error: "This harness cannot run on unvetted content safely.",
       });
+    // Review N2: counted in its space from before its folders are made, as the space's run user,
+    // so a sweep for an earlier run never stops them. Released in `finalize`.
+    await envGuard.enter(space.id, run.id, rt.runAs);
+    if (a.ending) return;
     try {
       if (untrusted) {
         // The pinned folder `start` made: no memory link, no workdir reuse (§6.1.3).
@@ -1524,6 +1638,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       // The harness says; one that does not is inferred from the configuration.
       permissionTool:
         harness.capabilities.permissionPrompt ?? config.permissionHarnesses.includes(harness.id),
+      ...(untrusted ? { untrusted: true } : {}),
       log: a.log,
       meter: a.meter,
       watchdog: { pause: () => watchdog.pause(), resume: () => watchdog.resume() },
@@ -1571,8 +1686,13 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     // it is forgotten; resuming it later would skip them, instructions and record both.
     if (!untrusted && !harness.capabilities.resume && a.session.conversationId !== null)
       await forgetConversation(a);
-    let { req, closeNetwork } = await requestOf();
+    const built = await requestOf();
+    let { req, closeNetwork, autonomy } = built;
     a.runDir = req.runDir;
+    // Review N1: never started next to a run working without asking; its harness never ran.
+    if (built.refused) return end(a, { state: "failed", endReason: "error", error: built.refused });
+    // Before the harness starts: an autonomous run is never served the `permission` tool.
+    scope.autonomous = autonomy.on;
     a.env = req.env;
     a.network = req.network ? "on" : "off";
     const revokeScope = a.revoke;
@@ -1587,6 +1707,9 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
     await inSpace(space, (db) => markRunRunning(db, run.id));
     a.log.append({ type: "run.status", status: "running" });
+    // Said on every run the agent asked it for: on, or why not.
+    const said = autonomyNotice(autonomy);
+    if (said) a.log.append({ type: "notice", code: "autonomy", message: said });
     if (a.firstOfSession)
       a.log.append({
         type: "notice",
@@ -1632,7 +1755,26 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       a.session = { ...a.session, conversationId: null };
       a.holdConversation = true;
       closeNetwork();
-      ({ req, closeNetwork } = await requestOf());
+      const first = autonomy;
+      const again = await requestOf();
+      // Review N1: the retry is claimed again; refused, it does not start, and the stored chat stays.
+      if (again.refused) {
+        a.holdConversation = false;
+        a.session = { ...a.session, conversationId: earlier };
+        return end(a, { state: "failed", endReason: "error", error: again.refused });
+      }
+      ({ req, closeNetwork, autonomy } = again);
+      scope.autonomous = autonomy.on;
+      // The retry is gated again, with the setting as it is now: when the answer changed, the chat
+      // says what this attempt does.
+      if (autonomy.on !== first.on || autonomy.reason !== first.reason)
+        a.log.append({
+          type: "notice",
+          code: "autonomy",
+          message:
+            autonomyNotice(autonomy) ??
+            "Asks as usual: work without asking was turned off for this agent.",
+        });
       a.env = req.env;
       // The run costs both attempts: a harness that reports totals restarts them.
       a.estimator = afterAttempt(a.estimator.snapshot(), estimatorOf(a, run.model));
@@ -1928,9 +2070,23 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
   // --- finalize -----------------------------------------------------------------------------
 
+  /**
+   * Ends a run once. Whatever goes wrong on the way (the database down, a folder that will not
+   * go), the run stops counting for its space: a run left counted would hold off the sweep and
+   * keep autonomy off until a restart, with nothing saying why (re-check 3 m1).
+   */
   async function finalize(a: Active): Promise<void> {
     if (a.finalizing) return;
     a.finalizing = true;
+    try {
+      await finalizeRun(a);
+    } finally {
+      // Its process has ended: the space's other runs no longer wait on it (review N1).
+      envGuard.release(a.space.id, a.run.id);
+    }
+  }
+
+  async function finalizeRun(a: Active): Promise<void> {
     const { space, run } = a;
     const fail = (what: string) => (err: unknown) =>
       log.error({ runId: run.id, err: redactor.redactError(err) }, what);
@@ -2331,10 +2487,14 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     let lease: (() => void) | null = null;
     let closeNetwork = () => {};
     let runDir: string | null = null;
+    // Review N1: the ask's claim on its space goes once its process has ended, not before.
+    let exited: Promise<unknown> | null = null;
     try {
       const billing = billingOf(harness);
       const plan = await budget.planRun(space, { agentId: agent.id, billing: billing.mode });
       if (!plan.ok) return null;
+      // Review N2: counted before its folder is touched as the run user; released in `finally`.
+      await envGuard.enter(space.id, runId, rt.runAs);
       const workdir = await workdirs.ensure(space, rt, session, agent);
       if (!o.fork) lease = await workspaces.acquireRun(workdir.path);
       // The CLI reports the conversation's cumulative cost; what the session's runs cost is not
@@ -2354,10 +2514,19 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           mcp: null,
           token,
           priorCostMicrousd: priorCostOf(prior),
+          summary: true,
         },
       );
       closeNetwork = built.closeNetwork;
       runDir = built.req.runDir;
+      if (built.refused) {
+        // The caller has its own fallback; there is no chat line to write for an ask.
+        log.warn(
+          { sessionId, ref: o.ref, refused: built.refused },
+          "a short ask was not started: a run in this space works without asking, or did and was not swept",
+        );
+        return null;
+      }
       const asked = summaryRequest(built.req);
       const cap = (ms: number) => (o.timeoutMs ? Math.min(ms, o.timeoutMs) : ms);
       const req: RunRequest = {
@@ -2395,6 +2564,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         await handle.exit;
         return true;
       })();
+      exited = consume;
       try {
         // A capped ask also stops waiting for a harness that ignores its cancel, so the network
         // grant and the run folder are given up below and not held for as long as it hangs.
@@ -2425,8 +2595,16 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     } finally {
       closeNetwork();
       lease?.();
-      if (runDir)
-        await removeRunDir(runDir, rt.runAs, config.isolation === "users", runDirOps(runId));
+      try {
+        if (runDir)
+          await removeRunDir(runDir, rt.runAs, config.isolation === "users", runDirOps(runId));
+      } finally {
+        // After the run folder is gone (removed as the run user): the space's last run releasing
+        // sweeps that user (review N2).
+        const release = () => envGuard.release(space.id, runId);
+        if (exited) void exited.then(release, release);
+        else release();
+      }
     }
   }
 
@@ -2484,6 +2662,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     isActive: (sessionId) => bySession.has(sessionId),
     activeRunIds: (spaceId) =>
       [...active.values()].filter((a) => !spaceId || a.space.id === spaceId).map((a) => a.run.id),
+    async sweepSpaceUser(space) {
+      const rt = await spaces.resolve(space);
+      return envGuard.sweepIdle(space.id, rt.runAs);
+    },
     summarize,
     handOver,
     ask: askSession,
@@ -2499,6 +2681,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     },
     async shutdown() {
       shuttingDown = true;
+      dropRunUserHold();
       const all = [...active.values()];
       for (const a of all) end(a, { state: "cancelled", endReason: "shutdown" });
       await raceTimeout(Promise.all(all.map((a) => a.done.promise)), config.shutdownWaitMs, null);
@@ -2529,6 +2712,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       running: slots.running(),
       queued: queues.first.length + queues.background.length,
     }),
+    autonomyHost: () => hostAutonomy(config, deps.isolation),
     queueAhead(runId) {
       const a = active.get(runId);
       if (!a || a.started) return null;

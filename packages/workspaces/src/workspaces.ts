@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import { WorkspaceError } from "./errors.js";
 import { CheckoutLocks, KeyedMutex, type LeaseOption, type Release } from "./locks.js";
 import { assertGit, createMergeOps, mergeTree, moveFiles, pendingMergeFile } from "./merge.js";
+import type { MergeStat } from "./merge.js";
 import {
   AGENT_BRANCH_RE,
   POLVO_EXCLUDES,
@@ -42,6 +43,7 @@ import {
   isSensitivePath as baseIsSensitive,
   literal,
   newPath,
+  PACKAGE_DEPENDENCY_KEYS,
   realDir,
   safeRepoRel,
 } from "./paths.js";
@@ -50,7 +52,9 @@ import { git, uploadPackFor, util, type GitCall, type RunAs } from "./proc.js";
 import {
   classifyRemoteUrl,
   isLoopbackHttpUrl,
+  getPr as getPrRequest,
   openPr as openPrRequest,
+  updatePr as updatePrRequest,
   pushFailureDetail,
   pushFailureHint,
   pushRefspec,
@@ -58,8 +62,12 @@ import {
   withRemoteEnv,
   type FetchLike,
   type GitAuth,
+  type GithubResult,
   type OpenPrInput,
   type OpenPrResult,
+  type PrRef,
+  type PrState,
+  type UpdatePrInput,
 } from "./remote.js";
 import { sniffImage, type ImageType } from "./attachments.js";
 
@@ -605,28 +613,56 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
   }
 
   /** The `package.json` files among `files` whose `scripts` differ between `from` and `to`. */
-  async function scriptsChanged(
+  const scriptsChanged = (mirror: string, from: string, to: string, files: string[]) =>
+    packageFieldsChanged(mirror, from, to, files, ["scripts"]);
+
+  /** The `package.json` files among `files` where any of `keys` differs between `from` and `to`. */
+  async function packageFieldsChanged(
     mirror: string,
     from: string,
     to: string,
     files: string[],
+    keys: readonly string[],
   ): Promise<string[]> {
-    const scriptsAt = async (rev: string, file: string): Promise<string> => {
+    const fieldsAt = async (rev: string, file: string): Promise<string> => {
       const r = await hostGit(mirror, ["cat-file", "blob", `${rev}:${file}`], { ok: [0, 128] });
       if (r.code !== 0) return "null";
       try {
-        const parsed = JSON.parse(r.stdout) as { scripts?: unknown };
-        return JSON.stringify(parsed?.scripts ?? null);
+        const parsed = JSON.parse(r.stdout) as Record<string, unknown> | null;
+        if (keys.length === 1) return JSON.stringify(parsed?.[keys[0]!] ?? null);
+        return JSON.stringify(keys.map((k) => parsed?.[k] ?? null));
       } catch {
         return "unparsable";
       }
     };
     const out: string[] = [];
     for (const f of files.filter((p) => p === "package.json" || p.endsWith("/package.json"))) {
-      const [before, after] = [await scriptsAt(from, f), await scriptsAt(to, f)];
+      const [before, after] = [await fieldsAt(from, f), await fieldsAt(to, f)];
       if (before !== after || after === "unparsable") out.push(f);
     }
     return out;
+  }
+
+  /**
+   * The commit a PR's base names in the mirror: a full sha as it is, else `refs/heads/<name>` (the
+   * folder's base branch, or another branch the mirror has). Throws `base` when it is not there.
+   */
+  async function baseCommit(mirror: string, base: string): Promise<string> {
+    if (!SHA_RE.test(base)) assertBranchName(base);
+    const rev = SHA_RE.test(base) ? base : `refs/heads/${base}`;
+    const r = await hostGit(mirror, ["rev-parse", "--verify", "-q", `${rev}^{commit}`], {
+      ok: [0, 1],
+    });
+    if (r.code !== 0) throw new WorkspaceError("base", `the base ${base} is not in the mirror`);
+    return r.stdout.trim();
+  }
+
+  /** Where `tip` left `base`: their merge base. Throws `git` when they share no history. */
+  async function forkPoint(mirror: string, base: string, tip: string): Promise<string> {
+    const at = await baseCommit(mirror, base);
+    const mb = await hostGit(mirror, ["merge-base", at, tip], { ok: [0, 1] });
+    if (mb.code !== 0) throw new WorkspaceError("git", `the branch and ${base} share no history`);
+    return mb.stdout.trim();
   }
 
   async function appCommits(mirror: string, base: string, tip: string): Promise<number> {
@@ -1733,6 +1769,92 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     },
 
     /**
+     * Brings commits that landed on the branch's remote copy (`remoteBranch` on `remoteUrl`: a fix
+     * GitHub merged into it, or one Polvo landed) into the local branch, so its next push is a
+     * fast-forward (github-autofix design 2.2). Fetched into the mirror's `refs/polvo/remote/*`,
+     * never over a local branch. The remote holds the local tip: a fast-forward; both moved: a merge
+     * commit by `author`, or `conflicts` and nothing changed. Unsaved changes: nothing done.
+     */
+    async syncToRemote(
+      c: CheckoutRef,
+      o: { remoteUrl: string; remoteBranch: string; auth?: GitAuth; author: { name: string; email: string } },
+    ): Promise<
+      | { status: "current" | "synced"; tipSha: string; remoteSha: string; merged?: boolean }
+      | { status: "conflicts"; remoteSha: string; conflicts: string[] }
+      | { status: "unsaved" }
+      | { status: "gone" }
+    > {
+      checkRef(c);
+      assertBranchName(o.remoteBranch);
+      classifyRemoteUrl(o.remoteUrl, { allowLocal, allowLoopbackHttp: allowHttp(o.remoteUrl) });
+      const ids = commitIdents({ message: "", author: o.author });
+      return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
+        const mirror = await mirrorOf(c.mirrorPath);
+        const s = await status(c);
+        if (!s.clean) return { status: "unsaved" as const };
+        const ref = `refs/polvo/remote/${o.remoteBranch}`;
+        const remote = await mirrorLocks.run(mirror, async () => {
+          await hostGit(mirror, ["update-ref", "-d", ref], { ok: [0, 1] });
+          await withRemoteEnv(o.remoteUrl, o.auth, remoteOpts(o.remoteUrl, allowLocal), (extraEnv, protocols) =>
+            hostGit(
+              mirror,
+              [
+                "fetch",
+                "--quiet",
+                "--no-write-fetch-head",
+                ...(protocols.includes("file") ? [uploadPackFor(localSourceDirs(o.remoteUrl))] : []),
+                "--",
+                o.remoteUrl,
+                `+refs/heads/${o.remoteBranch}:${ref}`,
+              ],
+              // 128: the branch is not on the remote (any more).
+              { protocols, extraEnv, timeoutMs: netTimeout, safeDirs: protocols.includes("file") ? [o.remoteUrl] : [], ok: [0, 128] },
+            ),
+          );
+          return (await hostGit(mirror, ["rev-parse", "--verify", "-q", `${ref}^{commit}`], { ok: [0, 1] })).stdout.trim();
+        });
+        if (!remote) return { status: "gone" as const };
+        const tip = s.tipSha;
+        const isAncestor = async (a: string, b: string) =>
+          (await hostGit(mirror, ["merge-base", "--is-ancestor", a, b], { ok: [0, 1] })).code === 0;
+        if (await isAncestor(remote, tip)) return { status: "current" as const, tipSha: tip, remoteSha: remote };
+        const { checkout, gitDir } = await checkoutGitDir(c);
+        if (await isAncestor(tip, remote)) {
+          await mirrorLocks.run(mirror, () => hostGit(mirror, ["update-ref", `refs/heads/${c.branch}`, remote, tip]));
+          const G = agentGit(c, gitDir, mirror);
+          // Two-tree read, as `syncToBase`: a clean tree has nothing to lose.
+          await G(["read-tree", "-m", "-u", tip, remote], { workTree: checkout, cwd: checkout });
+          await G(["update-ref", `refs/heads/${c.branch}`, remote]);
+          await G(["symbolic-ref", "HEAD", `refs/heads/${c.branch}`]);
+          return { status: "synced" as const, tipSha: remote, remoteSha: remote };
+        }
+        const m = await mergeTree(hostGit, mirror, tip, remote);
+        if (!m.clean) return { status: "conflicts" as const, remoteSha: remote, conflicts: m.conflicts };
+        await moveFiles(agentGit(c, gitDir, mirror), checkout, tip, m.tree);
+        const sha = await mirrorLocks.run(mirror, async () => {
+          const made = (
+            await hostGit(mirror, ["commit-tree", m.tree, "-p", tip, "-p", remote, "-F", "-"], {
+              input: `Merge ${o.remoteBranch} from the remote\n`,
+              extraEnv: {
+                GIT_AUTHOR_NAME: ids.author.name,
+                GIT_AUTHOR_EMAIL: ids.author.email,
+                GIT_COMMITTER_NAME: ids.committer.name,
+                GIT_COMMITTER_EMAIL: ids.committer.email,
+              },
+            })
+          ).stdout.trim();
+          const r = await hostGit(mirror, ["update-ref", "-m", "polvo: sync", `refs/heads/${c.branch}`, made, tip], {
+            ok: [0, 1, 128],
+          });
+          if (r.code !== 0) throw new WorkspaceError("conflict", "the branch moved while syncing; try again");
+          return made;
+        });
+        await syncCheckout(c, mirror, sha).catch(() => undefined);
+        return { status: "synced" as const, tipSha: sha, remoteSha: remote, merged: true };
+      });
+    },
+
+    /**
      * Threads: let the next segment continue in this checkout. Folds agent commits and reports
      * whether the tree is clean; the engine decides whether to carry it or start fresh.
      */
@@ -1771,6 +1893,21 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         baseBranch?: string;
         remoteBranch?: string;
         createOnly?: boolean;
+        /**
+         * What the pull request goes into: a branch of the mirror or a commit. The CI guard diffs
+         * from where the branch left it (`merge-base(guardBase, tip)..tip`), so commits a stacked
+         * branch carries from the lead are checked too. Absent: from `c.baseSha`.
+         */
+        guardBase?: string;
+        /** The commit the owner approved. Any other tip is refused, nothing is pushed. */
+        expectSha?: string;
+        /**
+         * Landing a fix on a pull request's own branch: the tip must be exactly one commit whose
+         * only parent is `onto`, and the remote branch must be at `onto` when the push lands (a
+         * lease on that value). With no `+` in the refspec and the tip a child of `onto`, the
+         * update can only be that fast-forward. Anything else is refused and nothing is pushed.
+         */
+        onto?: string;
       },
     ): Promise<{ sha: string; remoteBranch: string }> {
       checkRef(c);
@@ -1787,9 +1924,22 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           );
           if (r.code !== 0) throw new WorkspaceError("notfound", "the branch does not exist");
           const sha = r.stdout.trim();
+          if (o.expectSha && sha !== o.expectSha)
+            throw new WorkspaceError("refused", "the branch moved after it was approved");
+          if (o.onto !== undefined) {
+            if (!SHA_RE.test(o.onto)) throw new WorkspaceError("config", "onto must be a full commit sha");
+            const line = (await hostGit(mirror, ["rev-list", "--parents", "-n", "1", sha])).stdout.trim();
+            const parents = line.split(" ").slice(1);
+            if (parents.length !== 1 || parents[0] !== o.onto)
+              throw new WorkspaceError(
+                "refused",
+                "refusing to land: the branch is not one commit on top of the expected head",
+              );
+          }
           if ((await appCommits(mirror, c.baseSha, sha)) === 0) {
             throw new WorkspaceError("empty", "nothing to push: commit first");
           }
+          const from = o.guardBase ? await forkPoint(mirror, o.guardBase, sha) : c.baseSha;
           const changed = (
             await hostGit(mirror, [
               "diff",
@@ -1797,7 +1947,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
               "-z",
               "--no-renames",
               "--no-ext-diff",
-              c.baseSha,
+              from,
               sha,
             ])
           ).stdout
@@ -1809,8 +1959,13 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
               "ci",
               `refusing to push CI configuration changes: ${ci.slice(0, 5).join(", ")}`,
             );
-          // The refspec has no `+`; the lease only ever allows creating the ref.
-          const lease = o.createOnly ? [`--force-with-lease=refs/heads/${remoteBranch}:`] : [];
+          // The refspec has no `+`. The lease only ever allows creating the ref, or (`onto`) moving
+          // it from `onto` to its one child.
+          const lease = o.createOnly
+            ? [`--force-with-lease=refs/heads/${remoteBranch}:`]
+            : o.onto
+              ? [`--force-with-lease=refs/heads/${remoteBranch}:${o.onto}`]
+              : [];
           const pushed = await withRemoteEnv(
             o.remoteUrl,
             o.auth,
@@ -1824,7 +1979,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
                   extraEnv,
                   timeoutMs: netTimeout,
                   safeDirs: protocols.includes("file") ? [o.remoteUrl] : [],
-                  ok: o.createOnly ? [0, 1] : [0],
+                  ok: o.createOnly || o.onto ? [0, 1] : [0],
                 },
               ),
           );
@@ -1832,7 +1987,9 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
             if (/\[rejected\] \(stale info\)/.test(pushed.stdout))
               throw new WorkspaceError(
                 "stale",
-                `the remote already has a branch named ${remoteBranch}`,
+                o.onto
+                  ? `${remoteBranch} moved: it is no longer at the expected head`
+                  : `the remote already has a branch named ${remoteBranch}`,
               );
             const detail = pushFailureDetail(pushed.stdout, pushed.stderr);
             const hint = pushFailureHint(`${pushed.stdout}\n${pushed.stderr}`);
@@ -1868,14 +2025,40 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       return openPrRequest(i, { apiBase: o.apiBase ?? apiBase, fetch: fetchImpl });
     },
 
+    /** Reads a pull request's state on GitHub (the proposals watcher). Never throws for GitHub's answer. */
+    async getPr(
+      i: PrRef,
+      o: { apiBase?: string | null; signal?: AbortSignal } = {},
+    ): Promise<GithubResult<PrState>> {
+      return getPrRequest(i, {
+        apiBase: o.apiBase ?? apiBase,
+        fetch: fetchImpl,
+        ...(o.signal ? { signal: o.signal } : {}),
+      });
+    },
+
+    /** Changes a pull request's base, title or body on GitHub. Never throws for GitHub's answer. */
+    async updatePr(
+      i: UpdatePrInput,
+      o: { apiBase?: string | null; signal?: AbortSignal } = {},
+    ): Promise<GithubResult<PrState>> {
+      return updatePrRequest(i, {
+        apiBase: o.apiBase ?? apiBase,
+        fetch: fetchImpl,
+        ...(o.signal ? { signal: o.signal } : {}),
+      });
+    },
+
     /**
-     * What the branch changes against its base, for a publish gate (contract G8): the files, and
-     * the `package.json` files whose `scripts` differ (a script runs on install or test).
+     * What the branch changes against its base, for a publish gate (contract G8): the files, the
+     * `package.json` files whose `scripts` differ (a script runs on install or test), and those
+     * whose dependency fields differ (`PACKAGE_DEPENDENCY_KEYS`; a fix that lands may not).
      */
     async branchChanges(c: CheckoutRef): Promise<{
       tip: string;
       files: string[];
       packageScriptsChanged: string[];
+      packageDepsChanged: string[];
     }> {
       checkRef(c);
       const mirror = await mirrorOf(c.mirrorPath);
@@ -1894,7 +2077,158 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         .split("\0")
         .filter(Boolean);
       const packageScriptsChanged = await scriptsChanged(mirror, c.baseSha, tip, files);
-      return { tip, files, packageScriptsChanged };
+      const packageDepsChanged = await packageFieldsChanged(mirror, c.baseSha, tip, files, PACKAGE_DEPENDENCY_KEYS);
+      return { tip, files, packageScriptsChanged, packageDepsChanged };
+    },
+
+    /**
+     * What `tip` (a sha or an `agent/*` branch) changes against `base` (a branch of the mirror or a
+     * sha), measured from their merge base (`baseSha`): the numbers a pull request proposal shows
+     * and the paths its warnings and the CI guard read. No rename detection.
+     */
+    async rangeStat(o: {
+      mirrorPath: string;
+      base: string;
+      tip: string;
+    }): Promise<{ baseSha: string; tipSha: string; stat: MergeStat }> {
+      const mirror = await mirrorOf(o.mirrorPath);
+      let tipSha: string;
+      if (SHA_RE.test(o.tip)) tipSha = o.tip;
+      else {
+        if (!AGENT_BRANCH_RE.test(o.tip))
+          throw new WorkspaceError("refused", "not an agent branch");
+        const r = await hostGit(
+          mirror,
+          ["rev-parse", "--verify", "-q", `refs/heads/${o.tip}^{commit}`],
+          {
+            ok: [0, 1],
+          },
+        );
+        if (r.code !== 0) throw new WorkspaceError("notfound", "the branch does not exist");
+        tipSha = r.stdout.trim();
+      }
+      const baseSha = await forkPoint(mirror, o.base, tipSha);
+      const num = (
+        await hostGit(mirror, [
+          "diff",
+          "--numstat",
+          "-z",
+          "--no-renames",
+          "--no-ext-diff",
+          "--no-textconv",
+          baseSha,
+          tipSha,
+        ])
+      ).stdout;
+      let additions = 0;
+      let deletions = 0;
+      const seen = new Set<string>();
+      for (const entry of num.split("\0").filter(Boolean)) {
+        const [ins, del, ...rest] = entry.split("\t");
+        const file = rest.join("\t");
+        if (!file) continue;
+        seen.add(file);
+        // A binary file shows `-`: a changed file with 0 lines.
+        if (ins !== "-") additions += Number(ins) || 0;
+        if (del !== "-") deletions += Number(del) || 0;
+      }
+      const paths = [...seen].sort();
+      const symlinks: string[] = [];
+      if (paths.length > 0) {
+        // -z: ":<old mode> <new mode> <old sha> <new sha> <status>\0<path>\0" per file.
+        const parts = (
+          await hostGit(mirror, [
+            "diff",
+            "--raw",
+            "-z",
+            "--no-renames",
+            "--no-abbrev",
+            "--no-ext-diff",
+            baseSha,
+            tipSha,
+          ])
+        ).stdout.split("\0");
+        for (let i = 0; i + 1 < parts.length; i += 2) {
+          const meta = parts[i]!;
+          const file = parts[i + 1]!;
+          if (meta.startsWith(":") && file && meta.slice(1).split(" ")[1] === "120000")
+            symlinks.push(file);
+        }
+        symlinks.sort();
+      }
+      const scripts = await scriptsChanged(mirror, baseSha, tipSha, paths);
+      return {
+        baseSha,
+        tipSha,
+        stat: {
+          files: paths.length,
+          additions,
+          deletions,
+          paths,
+          packageScriptsChanged: scripts.length > 0,
+          symlinks,
+        },
+      };
+    },
+
+    /**
+     * What `tip` changes against `base`, both commits of the mirror (full shas): the numbers per
+     * file and one patch per file, capped as `diff` is. A pull request proposal's "View changes"
+     * reads its pinned `base..tip` with it. Sensitive files are listed, never shown; binary files
+     * have no patch. Reads the host-owned mirror only.
+     */
+    async rangeDiff(o: { mirrorPath: string; base: string; tip: string }): Promise<{
+      stat: DiffStat;
+      patches: FilePatch[];
+      truncated: boolean;
+    }> {
+      if (!SHA_RE.test(o.base) || !SHA_RE.test(o.tip))
+        throw new WorkspaceError("refused", "a range diff is between two commits");
+      const mirror = await mirrorOf(o.mirrorPath);
+      const range = ["--no-renames", "--no-ext-diff", "--no-textconv", "-z", o.base, o.tip];
+      const num = (await hostGit(mirror, ["diff", "--numstat", ...range])).stdout;
+      const names = (await hostGit(mirror, ["diff", "--name-status", ...range])).stdout;
+      const files = parseStat(num, names, isHidden);
+      const visible = files.filter((f) => !f.hidden && !f.binary);
+      const wanted = visible.slice(0, maxPatchFiles);
+      const flags = [
+        "diff",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        o.base,
+        o.tip,
+        "--",
+      ];
+      const patchOf = new Map<string, string>();
+      if (wanted.length) {
+        const out = (await hostGit(mirror, [...flags, ...wanted.map((f) => literal(f.path))]))
+          .stdout;
+        const parts = out.split(/^(?=diff --git )/m).filter((x) => x.startsWith("diff --git "));
+        if (parts.length === wanted.length)
+          wanted.forEach((f, i) => patchOf.set(f.path, parts[i]!));
+        else
+          for (const f of wanted)
+            patchOf.set(f.path, (await hostGit(mirror, [...flags, literal(f.path)])).stdout);
+      }
+      let total = 0;
+      let truncated = visible.length > wanted.length;
+      const patches: FilePatch[] = files.map((f) => {
+        const p = patchOf.get(f.path);
+        if (f.hidden || p === undefined)
+          return { path: f.path, patch: null, hidden: f.hidden, truncated: !f.hidden && !f.binary };
+        const bytes = Buffer.byteLength(p);
+        if (bytes > maxPatchBytes || total + bytes > maxDiffBytes) {
+          truncated = true;
+          return { path: f.path, patch: null, hidden: false, truncated: true };
+        }
+        total += bytes;
+        return { path: f.path, patch: p, hidden: false, truncated: false };
+      });
+      return { stat: statOf(files), patches, truncated };
     },
 
     /** The sha of `refs/heads/<branch>` on the remote, or null when it does not exist. */

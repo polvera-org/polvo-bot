@@ -88,6 +88,11 @@ export interface HarnessCapabilities {
    * the conversation so far, and whatever it adds is not part of the original. Absent = false.
    */
   fork?: boolean;
+  /**
+   * Implements `RunRequest.autonomy` (design 9.3): skips its own permission prompts while its deny
+   * list still holds, checked on the pinned CLI. Absent = false, and the engine never asks.
+   */
+  autonomy?: boolean;
 }
 
 /** The credential the engine's model proxy adds on the host side (S-01). */
@@ -136,6 +141,21 @@ export const DEFAULT_RUN_LIMITS: Omit<RunLimits, "maxCostMicrousd"> = {
   maxTurns: 80,
   killGraceMs: 10_000,
 };
+
+/**
+ * Per-process limits on a harness child and everything it starts (workspace container design 9.1,
+ * W12), applied with `prlimit` after the privilege drop, so as the run user. Linux only.
+ */
+export interface ProcessLimits {
+  /** RLIMIT_NPROC: processes and threads of the run user, every run of its space together. */
+  processes: number;
+  /** RLIMIT_DATA, bytes: private writable memory one process may map. */
+  dataBytes: number;
+  /** RLIMIT_FSIZE, bytes: the largest file one process may write. */
+  fileBytes: number;
+  /** RLIMIT_NOFILE: files one process may hold open. */
+  openFiles: number;
+}
 
 /**
  * How the owner pays for a harness. `metered`: per token, so the run's cost is real money and the
@@ -235,6 +255,19 @@ export interface RunRequest {
   profile?: RunProfile;
   /** Set when the engine proxies the model API for this run: the adapter points the CLI at it. */
   modelProxy?: { url: string; token: string } | null;
+  /**
+   * Work without asking (design 9.3): the harness skips its own permission prompts. The uid wall,
+   * the firewall, the model proxy and the engine's tool checks still hold; its deny list holds
+   * only for its own file tools, since a shell command gets past it. Set only by the
+   * engine's fail-closed gate, never by a plugin, and only for a harness with
+   * `capabilities.autonomy`. Absent or false: the run is built exactly as before.
+   */
+  autonomy?: boolean;
+  /**
+   * The child's process limits (W12). Set by the engine for every run that has a run user;
+   * `runHarnessProcess` applies them, so an adapter built on it needs to do nothing. Absent: none.
+   */
+  processLimits?: ProcessLimits | null;
 }
 
 export interface PreparedRun {
@@ -391,6 +424,7 @@ export function summaryRequest(req: RunRequest): RunRequest {
   return {
     ...req,
     purpose: "summary",
+    autonomy: false,
     prompt: SUMMARY_PROMPT,
     attachments: [],
     skills: [],
@@ -484,6 +518,7 @@ export const harnessCapabilitiesSchema = z.strictObject({
   untrusted: z.boolean().optional(),
   extraDirs: z.boolean().optional(),
   fork: z.boolean().optional(),
+  autonomy: z.boolean().optional(),
 });
 
 export const harnessModelSchema = z.strictObject({

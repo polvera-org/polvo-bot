@@ -1,0 +1,1 @@
+ALTER TABLE "agents" ADD COLUMN "autonomy" boolean DEFAULT false NOT NULL;

@@ -61,7 +61,10 @@ export const sessionSchema = z.object({
   changes: sessionChanges,
   /** Set once a PR was opened. */
   prUrl: z.string().nullable(),
-  /** The workspace has a remote the app may push to, so "Open a pull request" can be offered. */
+  /**
+   * The workspace has a remote the app may push to and the session still has its checkout to push
+   * from, so "Open a pull request" can be offered. False for a merged child: its copy is gone.
+   */
   canOpenPr: z.boolean(),
   /**
    * The session's checkouts of its agent's extra folders, beside the default one (`workspaceId`).

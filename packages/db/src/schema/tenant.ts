@@ -207,6 +207,47 @@ export type ReviewKind = (typeof REVIEW_KINDS)[number];
 export const REVIEW_STATES = ["open", "approved", "rejected", "sent_back", "done"] as const;
 export type ReviewState = (typeof REVIEW_STATES)[number];
 
+/**
+ * A pull request proposal's life: `proposed` → `approved` → `publishing` → `open` → `merged` or
+ * `closed`. Side exits: `failed` (the push or the open failed; retryable), `rejected` (owner),
+ * `withdrawn` (whoever proposed it), `blocked` (a stacked one whose lower half will not land).
+ */
+export const PROPOSAL_STATES = [
+  "proposed",
+  "approved",
+  "publishing",
+  "open",
+  "merged",
+  "closed",
+  "failed",
+  "rejected",
+  "withdrawn",
+  "blocked",
+] as const;
+export type ProposalState = (typeof PROPOSAL_STATES)[number];
+/** At most one row in these states per chat and folder (`pr_proposals_live_uq`). */
+export const LIVE_PROPOSAL_STATES = [
+  "proposed",
+  "approved",
+  "publishing",
+  "open",
+  "blocked",
+  "failed",
+] as const satisfies readonly ProposalState[];
+/** Wait on the owner. (An `open` row with commits not pushed yet waits too; the repo counts it.) */
+export const WAITING_PROPOSAL_STATES = [
+  "proposed",
+  "failed",
+  "blocked",
+] as const satisfies readonly ProposalState[];
+
+/** `folder`: into the folder's base branch. `stack`: into the parent proposal's remote branch. */
+export const PROPOSAL_BASE_KINDS = ["folder", "stack"] as const;
+export type ProposalBaseKind = (typeof PROPOSAL_BASE_KINDS)[number];
+
+export const PROPOSERS = ["agent", "owner"] as const;
+export type Proposer = (typeof PROPOSERS)[number];
+
 /** `bytea`: credential ciphertext, IV, tag. Round-trips as a Node Buffer through pg. */
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType: () => "bytea",
@@ -368,6 +409,10 @@ export const agents = pgTable(
     pausedAt: timestamp("paused_at", { withTimezone: true }),
     // May start child chats (`spawn`). Set by setup and the owner only, never by a bundle.
     canLead: boolean("can_lead").notNull().default(false),
+    // "Work without asking" (workspace container design 9.3): the harness may skip its own
+    // permission prompts, behind the engine's fail-closed gate. Off on every install. Set by the
+    // owner's routes only (audited), never by a bundle or setup.
+    autonomy: boolean("autonomy").notNull().default(false),
     ...sourceColumns(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps(),
@@ -720,6 +765,107 @@ export const reviewItems = pgTable(
     uniqueIndex("review_items_live_uq")
       .on(t.childId, t.kind)
       .where(sql`${t.state} in ('open', 'approved')`),
+  ],
+);
+
+// ── Pull request proposals ─────────────────────────────────────────────────
+
+/**
+ * A pull request proposal: this chat's branch, at `tip_sha`, should become a pull request into
+ * `base_branch`. It shows on the lead chat (`lead_thread_id`; the chat itself when it is not a
+ * child). Nothing is pushed until the owner approves it, and an approval holds for `tip_sha` only.
+ * A `stack` proposal sits on `parent_id`: its base is the parent's remote branch.
+ */
+export const prProposals = pgTable(
+  "pr_proposals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadThreadId: uuid("lead_thread_id")
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    // The chat whose branch goes out.
+    sourceThreadId: uuid("source_thread_id")
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    // The segment the branch was read from.
+    sessionId: uuid("session_id").references((): AnyPgColumn => sessions.id, {
+      onDelete: "set null",
+    }),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    // Set when the source chat is a child.
+    childId: uuid("child_id").references(() => children.id, { onDelete: "set null" }),
+    // A stacked proposal: the one it sits on.
+    parentId: uuid("parent_id").references((): AnyPgColumn => prProposals.id, {
+      onDelete: "set null",
+    }),
+    // The local `agent/*` branch.
+    branch: text("branch").notNull(),
+    // `polvo/*` on the remote: chosen when proposed, fixed when published.
+    remoteBranch: text("remote_branch"),
+    baseKind: text("base_kind").notNull().default("folder"),
+    // Resolved: the folder's base branch, or the parent's `remote_branch`.
+    baseBranch: text("base_branch").notNull(),
+    // What the owner approves. Any other tip makes the approval stale.
+    tipSha: text("tip_sha").notNull(),
+    // The merge base the numbers and the CI guard were measured from.
+    baseSha: text("base_sha").notNull(),
+    // The commit last pushed. An `open` row whose `tip_sha` differs has commits to send.
+    pushedSha: text("pushed_sha"),
+    // Already defused and redacted.
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    files: integer("files").notNull().default(0),
+    // Additions plus deletions.
+    lines: integer("lines").notNull().default(0),
+    // Merge reason codes, shown as warnings.
+    reasons: text("reasons")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    draft: boolean("draft").notNull().default(false),
+    state: text("state").notNull().default("proposed"),
+    proposedBy: text("proposed_by").notNull(),
+    // Who wrote the title and body now on it: an agent (its writeup, or text it gave), or the
+    // owner (typed or edited). The card labels agent text "Unverified".
+    textBy: text("text_by").notNull().default("agent"),
+    // The agent's run that proposed it. No foreign key: runs are pruned.
+    runId: uuid("run_id"),
+    prUrl: text("pr_url"),
+    prNumber: integer("pr_number"),
+    // The last failure, redacted.
+    error: text("error"),
+    // The owner's note, or the host's (for example why it went back to `proposed`).
+    note: text("note"),
+    // A user id from `public`. Plain text, no foreign key.
+    decidedBy: text("decided_by"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    // The last read of the pull request on GitHub.
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    check("pr_proposals_state_check", oneOf(t.state, PROPOSAL_STATES)),
+    check("pr_proposals_base_kind_check", oneOf(t.baseKind, PROPOSAL_BASE_KINDS)),
+    check("pr_proposals_proposed_by_check", oneOf(t.proposedBy, PROPOSERS)),
+    check("pr_proposals_text_by_check", oneOf(t.textBy, PROPOSERS)),
+    check("pr_proposals_counts_check", sql`${t.files} >= 0 and ${t.lines} >= 0`),
+    check("pr_proposals_branch_check", sql`${t.branch} ~ '^agent/[a-z0-9-]+$'`),
+    check(
+      "pr_proposals_remote_branch_check",
+      sql`${t.remoteBranch} is null or ${t.remoteBranch} ~ '^(agent|polvo)/'`,
+    ),
+    check("pr_proposals_pr_number_check", sql`${t.prNumber} is null or ${t.prNumber} > 0`),
+    check("pr_proposals_self_check", sql`${t.parentId} is null or ${t.parentId} <> ${t.id}`),
+    index("pr_proposals_lead_idx").on(t.leadThreadId, t.createdAt),
+    index("pr_proposals_parent_idx").on(t.parentId),
+    index("pr_proposals_open_idx")
+      .on(t.checkedAt)
+      .where(sql`${t.state} = 'open'`),
+    uniqueIndex("pr_proposals_live_uq")
+      .on(t.sourceThreadId, t.workspaceId)
+      .where(oneOf(t.state, LIVE_PROPOSAL_STATES)),
   ],
 );
 

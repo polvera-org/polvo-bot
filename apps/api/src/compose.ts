@@ -444,6 +444,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       mcpPort: ports.mcp,
       egressAllow: config.egressAllow,
       toolTimeoutMs: TOOL_TIMEOUT_MS,
+      agentPool: config.agentPool,
       ...opts.engine,
     },
   );

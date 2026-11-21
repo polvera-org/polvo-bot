@@ -3,18 +3,24 @@
 // the checkout before any run starts. The diff in `.polvo/pr/diff.patch` still carries their changes
 // as data.
 
-/** Folders, at any depth, a harness reads as its own settings, skills, hooks or MCP servers. */
-const STRIPPED_DIRS = new Set([".claude", ".cursor", ".polvo"]);
+/** Folders, at any depth, a harness reads as its own settings, skills, hooks, tasks or MCP servers. */
+const STRIPPED_DIRS = new Set([".claude", ".cursor", ".polvo", ".gemini", ".windsurf", ".cline", ".vscode", ".codex", ".clinerules"]);
 
 /** Files, at any depth, a harness loads as instructions or configuration. */
 const STRIPPED_FILES = new Set([
-  "CLAUDE.md",
-  "CLAUDE.local.md",
-  "AGENTS.md",
+  "claude.md",
+  "claude.local.md",
+  "agents.md",
+  "gemini.md",
   ".mcp.json",
   ".cursorrules",
   ".cursorignore",
+  ".windsurfrules",
+  ".clinerules",
 ]);
+
+// Names are compared case-folded: a case-insensitive checkout (macOS, Windows) loads `claude.md` as CLAUDE.md.
+const isDir = (name: string) => STRIPPED_DIRS.has(name.toLowerCase());
 
 /** A rough cap on the stripped list kept for one checkout. */
 export const MAX_STRIPPED = 5000;
@@ -25,9 +31,9 @@ export const FETCH_REF_RE = /^refs\/(?!.*\.\.)(?!.*@\{)(?!.*\/\/)[A-Za-z0-9._\-/
 /** True for a repository path that is (or is inside) agent configuration stripped from pins. */
 export function isStrippedConfigPath(rel: string): boolean {
   const parts = rel.split("/");
-  if (parts.slice(0, -1).some((p) => STRIPPED_DIRS.has(p))) return true;
+  if (parts.slice(0, -1).some(isDir)) return true;
   const last = parts.at(-1) ?? "";
-  return STRIPPED_FILES.has(last) || STRIPPED_DIRS.has(last);
+  return STRIPPED_FILES.has(last.toLowerCase()) || isDir(last);
 }
 
 /**
@@ -41,7 +47,7 @@ export function strippedOf(treeFiles: string[]): { roots: string[]; files: strin
     if (!rel || !isStrippedConfigPath(rel)) continue;
     files.push(rel);
     const parts = rel.split("/");
-    const dirAt = parts.findIndex((p, i) => i < parts.length - 1 && STRIPPED_DIRS.has(p));
+    const dirAt = parts.findIndex((p, i) => i < parts.length - 1 && isDir(p));
     roots.add(dirAt >= 0 ? parts.slice(0, dirAt + 1).join("/") : rel);
   }
   return { roots: [...roots].sort(), files: files.sort() };

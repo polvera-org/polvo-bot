@@ -199,6 +199,20 @@ and the lead has no way past them.
 **The review queue** is `/review` in the app, with a count badge on its place (the strip, or the dock on a phone) and a notification
 ("Review needed"). It shows each item's reasons, files and lines.
 
+The page is **one queue** for everything that waits on the owner, not only review items:
+
+- tool permissions and other approvals (a run that waits on one is listed first, as blocking);
+- merges and pull-request ticks (the items below);
+- finished children that wait to be merged, or that are independent and have changes but no pull
+  request yet;
+- [pull request proposals](#pull-request-proposals) that wait for a decision.
+
+The badge and the sidebar's "needs you" pill read the same count (`count` in `GET /api/review`),
+so they agree with the page. The page also has a one-by-one mode (`/review?focus=<entry id>`):
+one entry at full width, then Skip or Next. A decision goes to the entry's own route; the queue
+only reads. A child whose copy cannot be read is listed with "Couldn't read its copy" instead of
+being left out.
+
 | Item | Decision | What happens |
 | --- | --- | --- |
 | A merge (`child_merge`) | Approve | Merged at once when the lead is idle; while the lead runs it stays `approved` and is merged when the lead goes idle (also after a restart). If the child changed since the request, or the merge now conflicts, nothing is merged and the lead is told |
@@ -228,9 +242,9 @@ what happens next, in the owner's words:
 | Independent, with changes, no remote | "… has no remote to push to, so no pull request: its work stays on agent/…" | Close |
 | Didn't finish | "Didn't finish · open its chat to see why" | Close |
 
-"Stopped" replaces "Finished" for a child that was stopped. Open pull request is the owner's merge
-route: it asks for the pull request with the same approval card as the lead's `merge_child`, in
-the child's chat. Close asks first, then drops the child (`stop` with `discard: true`): its chat is
+"Stopped" replaces "Finished" for a child that was stopped. Open pull request
+does not push: it proposes the child's pull request on the lead chat (see
+[Pull request proposals](#pull-request-proposals)), where the owner approves it. Close asks first, then drops the child (`stop` with `discard: true`): its chat is
 archived, its copy removed, its branch kept. Every row also opens the child's chat.
 
 ## The check command
@@ -373,6 +387,85 @@ The stored chat is kept until a fresh attempt says or does something.
 full, and the next run starts a new segment from a summary instead. Harnesses that report context
 use are not counted this way.
 
+## Pull request proposals
+
+A **proposal** says: this chat's branch, at this commit, should become a pull request with this
+title and description. Nothing leaves the machine until the owner approves it. Approving pushes the
+branch to `polvo/<name>` and opens the pull request, as a chat's "Open a pull request" always did.
+
+**Where they show.** On the **lead chat**, in a "Pull requests" stack above the message box: one
+row per proposal with its title, source chat, `branch → base`, files and lines, warnings (the merge
+reasons), its state and its buttons (Approve, Reject, View changes, Edit). A chat that is not a
+child shows its own. The text is labelled "Written by <agent>. Unverified." when an agent wrote any
+of it.
+
+**Who proposes.**
+
+- A lead or a root chat's agent, with the tool `propose_pull_request`
+  ([the tools](github.md#what-an-agent-can-do-with-git)).
+- The owner, with "Open a pull request" in a chat, or "Open pull request" on a helper row.
+- A child does not propose for itself: its lead does, or the owner presses the button in the
+  child's chat. Either way the proposal lands on the lead.
+- **Keep changes makes no proposal.** It only saves the work in the chat.
+
+**States.**
+
+| State | Meaning |
+| --- | --- |
+| `proposed` | Waits for the owner |
+| `approved` | The owner said yes. A stacked one waits here until the proposal under it is open |
+| `publishing` | Being pushed and opened |
+| `open` | The pull request exists. New commits on the branch show as unpushed and need an approval to send |
+| `merged`, `closed` | GitHub says so (the watcher reads it) |
+| `failed` | The push or the open failed; the owner may retry |
+| `rejected`, `withdrawn` | The owner said no; the proposer took it back (only before it is approved) |
+| `blocked` | Stacked, and the pull request under it was closed or withdrawn without merging |
+
+Waiting on the owner: `proposed`, `failed`, `blocked`, and `open` with unpushed commits. A chat has
+one live proposal per folder; proposing again updates it. A lead chat may have 10 live proposals,
+a space 50. Only the chat's main folder is proposed: another folder keeps the old button.
+
+**Stacks.** A stacked child that is still open and has changes is proposed **on top of** its
+lead's proposal: its pull request targets the lead's `polvo/<name>` branch, so GitHub shows only
+the child's changes. If the lead has no proposal yet, one is made for the lead first.
+
+- The upper pull request is published only after the lower one is open.
+- It also waits while the lower one has commits not sent yet.
+- **Approve stack** approves from the bottom up to the row you pressed. Each proposal is still
+  approved for its own commit and text.
+- When the lower pull request is merged, the upper one is retargeted to the next base down. The
+  move is automatic and audited, because it moves no code. See [GitHub](github.md#the-watcher).
+- When the lower one is closed unmerged or withdrawn, the ones on it become `blocked`. Withdraw
+  and propose again with `stack: "none"` to send the work into the base branch, including the lower
+  half's changes.
+- A stacked child with a live proposal cannot also be merged into its lead (`has_proposal`).
+- A merged child cannot be proposed (`merged_into_lead`): its work goes out with the lead's pull
+  request.
+
+**Approving.** The owner's approval holds for the commit and the text the owner saw. The route
+needs `tipSha` and `textVersion` from the card; if the branch or the text moved since, the answer
+is `changed` and nothing goes out. Just before the push the range is measured again: if the base
+moved or the range grew, the proposal goes back to `proposed` with a note and nothing is pushed.
+The reasons are in [security.md](security.md#pull-request-proposals).
+
+**Routes.** All writes are the owner's; reads are for any member.
+
+| Route | What |
+| --- | --- |
+| `GET /api/threads/:id/proposals` | The chat's stack, bottom first: its lead's when it is a child, else its own. Live ones, then the last ten that ended |
+| `POST /api/threads/:id/proposals` | The owner's "Open a pull request". `{ workspaceId?, title?, body?, draft?, stack?: "auto" \| "none" }`. Title and body default to the agent's writeup. Answers 201 |
+| `GET /api/proposals` | Every live proposal of the space |
+| `GET /api/proposals/:id` | One proposal |
+| `PATCH /api/proposals/:id` | `{ title?, body?, draft?, refresh? }`. `refresh` re-reads the branch tip; a moved tip needs a new approval. On an open pull request the change waits for approval |
+| `GET /api/proposals/:id/diff` | "View changes": the diff the owner approves (`baseSha..tipSha`), patches redacted and capped, `truncated` when some are left out |
+| `POST /api/proposals/:id/decision` | `{ decision: "approve" \| "reject" \| "retry", note?, tipSha, textVersion }`. `tipSha` and `textVersion` are required for approve and retry. Answers `{ proposal, outcome }`: `publishing`, `waiting_parent`, `changed` or `rejected` |
+| `POST /api/proposals/:id/approve-stack` | `{ items: [{ id, tipSha, textVersion }] }`, the cards the owner saw. Approves bottom-up and stops at the first that changed |
+| `POST /api/proposals/:id/withdraw` | Takes it back before it is approved. Proposals stacked on it become `blocked` |
+
+A refused request answers `409` with `{ error: { code: "conflict", message, details: { reason } } }`.
+`reason` is a stable code (`no_remote`, `nothing_to_propose`, `merged_into_lead`, `ci_paths`,
+`limit`, `exists`, `blocked` and others); `message` is the sentence the app shows.
+
 ## Commit and pull request text
 
 When the owner presses Keep changes, or opens a pull request from a chat, the text that goes out
@@ -446,7 +539,8 @@ a deleted agent are never listed as an asker.
 | `GET /api/threads/:id/children` | The lead chat's open children and its ten most recently closed. Each has `files` (unsaved), `commits` (past where it started) and `canOpenPr` (its folder has a remote) |
 | `POST /api/children/:id/merge` | The owner's merge. Answers `{ child, outcome }`: `merged`, `queued`, `conflicts`, `changed`, `waiting` or `in_review`. Owner only. Refuses `nothing_to_merge` for a `done` child |
 | `POST /api/children/:id/stop` | The owner's stop, `{ discard? }`. Owner only |
-| `GET /api/review` | Open and approved items, oldest first, and the open count |
+| `GET /api/review` | The one queue: `entries` (approvals, merges, ready children, proposals) with the shared `count`, plus the older `items` and `ready` lists. `open` is the same number as `count` |
+| `/api/threads/:id/proposals`, `/api/proposals/…` | Pull request proposals: [the table above](#pull-request-proposals) |
 | `POST /api/review/:id/decision` | `{ decision: "approve" \| "reject" \| "send_back" \| "done", note? }`. Owner only |
 | `GET /api/agents/:id/threads` | One agent's chats, a page at a time (`archived`, `children`, `before`, `limit`) |
 | `POST /api/agents/:id/threads` | New chat |
@@ -464,8 +558,10 @@ a deleted agent are never listed as an asker.
 | Run slots and queue classes | `packages/engine/src/runs/slots.ts`, `runner.ts` |
 | Test databases | `packages/engine/src/testdb/` |
 | Trial merges, merges into a copy, conflicts, the lease | `packages/workspaces/src/merge.ts`, `locks.ts` ([README](../packages/workspaces/README.md#merges-between-chats-orchestration-design-7)) |
-| Tables `children`, `review_items` | `packages/db/src/schema/tenant.ts`, `src/repos/orchestration.ts`, `src/repos/review.ts` |
-| Routes | `apps/api/src/routes/children.ts`, `review.ts`, `threads.ts`, `office.ts` |
+| Pull request proposals: service, publish, stacks, watcher, agent tools | `packages/engine/src/proposals/` |
+| The one review queue | `packages/engine/src/queue/` |
+| Tables `children`, `review_items`, `pr_proposals` | `packages/db/src/schema/tenant.ts`, `src/repos/orchestration.ts`, `src/repos/review.ts`, `src/repos/proposals.ts` |
+| Routes | `apps/api/src/routes/children.ts`, `review.ts`, `proposals.ts`, `threads.ts`, `office.ts` |
 | The office page, the sidebar line | `apps/web/src/routes/office/`, `apps/web/src/layout/SlotMeter.tsx` |
 
 ## Known limits
@@ -475,3 +571,14 @@ copy on disk directly; the merge limits bind the host's merge, not that. A repor
 hostile content can still steer the lead within the limits. These and the homelab firewall's
 exposures are listed, with the planned fix (an OS user and a network namespace per run), in
 [security.md, "Orchestration: accepted risks"](security.md#orchestration-accepted-risks).
+
+Pull request proposals:
+
+- **"Own pull request" for a stacked child is not built.** The helper row offers Merge, not a
+  second button. To send a stacked child as its own pull request, press "Open a pull request" in
+  the child's chat, or have the lead call `propose_pull_request` for it.
+- **A change of base sends an approved child back.** When a lower pull request merges and an
+  approved upper one is moved onto the next base, it goes back to `proposed` for a new approval,
+  even when its range got smaller.
+- **Not yet tried against real GitHub, end to end.** The tests use a stand-in GitHub that knows
+  `GET` and `PATCH /pulls/:n`. Read the first stack you send before you merge it.

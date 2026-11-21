@@ -141,6 +141,7 @@ describe.skipIf(!reachable)("migrations from an empty database", () => {
         "pages",
         "permission_rules",
         "plugin_state",
+        "pr_proposals",
         "review_items",
         "run_events",
         "runs",
@@ -172,10 +173,12 @@ describe.skipIf(!reachable)("migrations from an empty database", () => {
         "rs_story_items",
         "rs_story_sources",
         "rs_story_tickers",
-        // github (gh_*, tenant 0005)
+        // github (gh_*, tenant 0005 and 0016)
+        "gh_checks",
         "gh_daily",
         "gh_identity",
         "gh_prs",
+        "gh_questions",
         "gh_repos",
         "gh_runs",
       ].sort(),

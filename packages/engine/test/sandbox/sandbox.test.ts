@@ -28,7 +28,10 @@ import type { RunAs } from "@polvo/workspaces";
 import {
   createSandbox,
   killUidProcesses,
+  SLOT_LIMITS,
   slotPaths,
+  STOP_SCRIPT,
+  stopUidProcesses,
   uidHasProcesses,
   type SandboxSession,
   type SlotOps,
@@ -297,6 +300,34 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     expect(out.steps[0]!.exitCode).toBe(0);
   });
 
+  it("goes on past a failing step that says so, times each step, and copies the commit asked for", async () => {
+    const first = git(checkout, "rev-parse", "HEAD").trim();
+    writeFileSync(path.join(checkout, "package.json"), '{"name":"second"}\n');
+    git(checkout, "commit", "-q", "-am", "second");
+    const sb = sandbox();
+    const out = await sb.exec(SPACE, {
+      pluginId: "github",
+      sessionId: "s",
+      rev: first,
+      steps: [
+        { ...step("exit 4"), continueOnFailure: true },
+        step('grep -q \'"x"\' package.json'),
+        step("exit 5"),
+        step("echo never"),
+      ],
+    });
+    expect(out.steps.map((x) => x.exitCode)).toEqual([4, 0, 5]);
+    expect(out.steps.every((x) => Number.isInteger(x.durationMs) && x.durationMs >= 0)).toBe(true);
+    // Without `rev`: HEAD, the second commit.
+    const head = await sb.exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step('grep -q \'"second"\' package.json')] });
+    expect(head.steps[0]!.exitCode).toBe(0);
+    // Only a full commit id: never a ref name, never an option.
+    for (const rev of ["HEAD", "--output=/tmp/x", first.slice(0, 12), `${first}\n`])
+      await expect(sb.exec(SPACE, { pluginId: "github", sessionId: "s", rev, steps: [step("true")] })).rejects.toMatchObject({
+        code: "invalid",
+      });
+  });
+
   it("kills a step that runs past its timeout", async () => {
     const out = await sandbox().exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step("sleep 30", "off", 1000)] });
     expect(out.steps[0]).toMatchObject({ timedOut: true });
@@ -348,6 +379,12 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     // Review M2: no node compile cache, and TMPDIR is the slot's own.
     expect(env.NODE_DISABLE_COMPILE_CACHE).toBe("1");
     expect(env.TMPDIR).toBe(slotPaths(dataDir, SLOT).tmp);
+    // A monorepo's checks fit (github-autofix spike): pnpm's pool does not follow the host's CPUs,
+    // turbo does not phone home, and the per-process caps leave room for typed lint and test workers.
+    expect(env.PNPM_MAX_WORKERS).toBe("4");
+    expect(env.TURBO_TELEMETRY_DISABLED).toBe("1");
+    expect(env.NODE_OPTIONS).toBe("--max-old-space-size=3072");
+    expect(SLOT_LIMITS).toEqual(["--nproc=1024", "--data=8589934592", "--fsize=1073741824", "--nofile=4096"]);
     expect(Object.keys(env).some((k) => k.startsWith("COREPACK_"))).toBe(false);
     expect(Object.keys(env).some((k) => /TOKEN|KEY|SECRET|DATABASE/.test(k))).toBe(false);
   });
@@ -358,6 +395,7 @@ describe("per-uid process control", () => {
     for (const uid of [0, -1, 1.5, process.getuid!()]) {
       await expect(killUidProcesses(uid)).rejects.toThrow(/refusing/);
       await expect(uidHasProcesses(uid)).rejects.toThrow(/refusing/);
+      await expect(stopUidProcesses(uid, { graceMs: 100 })).rejects.toThrow(/refusing/);
     }
   });
 
@@ -367,5 +405,36 @@ describe("per-uid process control", () => {
     // answer is "cannot tell" or "not clean", never "no process left".
     await expect(uidHasProcesses(61001)).rejects.toThrow(/could not tell/);
     expect(await killUidProcesses(61001)).toBe(false);
+    expect(await stopUidProcesses(61001, { graceMs: 100 })).toBe(false);
+  });
+});
+
+describe("the sweep's script (re-check 3 M1)", () => {
+  it("always reaches SIGKILL: the grace loop ends early, the script never does before it", () => {
+    const [grace, kill] = STOP_SCRIPT.slice(STOP_SCRIPT.indexOf("kill -15 -1")).split("kill -9 -1");
+    expect(kill).toBeDefined();
+    // Before the first SIGKILL nothing may end the script: a process its own uid cannot see
+    // would read as "nothing left" and outlive a sweep reported as confirmed.
+    expect(grace).not.toMatch(/\bexit\b/);
+    expect(grace).toContain('left "$1" || break');
+  });
+
+  it("a process that ignores SIGTERM and is not seen as left is still killed", async () => {
+    const { spawn, execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    // A stand-in for the uid's processes: one shell that ignores TERM. `left` is replaced by one
+    // that always says "nothing left", as for a process the uid cannot see; `kill ... -1` by a
+    // kill of that one process only, so the test signals nothing it did not start.
+    const victim = spawn("/bin/sh", ["-c", "trap '' TERM; while :; do sleep 0.05; done"], {
+      stdio: "ignore",
+    });
+    const gone = new Promise<NodeJS.Signals | null>((r) => victim.on("exit", (_c, sig) => r(sig)));
+    await new Promise((r) => setTimeout(r, 150));
+    const body = STOP_SCRIPT.slice(STOP_SCRIPT.indexOf("kill -15 -1"))
+      .replaceAll("kill -15 -1", `kill -15 ${victim.pid}`)
+      .replaceAll("kill -9 -1", `kill -9 ${victim.pid}`);
+    const script = `left() { return 1; }\n${body}`;
+    await promisify(execFile)("/bin/sh", ["-c", script, "polvo-stop", "0", "2"]);
+    expect(await gone).toBe("SIGKILL");
   });
 });

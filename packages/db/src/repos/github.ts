@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 
 import type { TenantDb } from "../pool.js";
-import { ghDaily, ghIdentity, ghPrs, ghRepos, ghRuns } from "../schema/github.js";
+import { ghChecks, ghDaily, ghIdentity, ghPrs, ghQuestions, ghRepos, ghRuns } from "../schema/github.js";
 import { defined, one } from "./util.js";
 
 /**
@@ -15,6 +15,9 @@ export type GhRun = typeof ghRuns.$inferSelect;
 export type GhNewRun = typeof ghRuns.$inferInsert;
 export type GhDaily = typeof ghDaily.$inferSelect;
 export type GhIdentity = typeof ghIdentity.$inferSelect;
+export type GhChecks = typeof ghChecks.$inferSelect;
+export type GhQuestion = typeof ghQuestions.$inferSelect;
+export type GhNewQuestion = typeof ghQuestions.$inferInsert;
 
 const TERMINAL = ["posted", "fixed", "escalated", "skipped", "failed"];
 
@@ -88,6 +91,18 @@ export function listOpenGhPrs(db: TenantDb, fullName: string): Promise<GhPr[]> {
     .from(ghPrs)
     .where(and(eq(ghPrs.fullName, fullName), isNull(ghPrs.closedAt)))
     .orderBy(desc(ghPrs.firstSeenHeadAt), desc(ghPrs.number));
+}
+
+/**
+ * Every open PR the plugin knows, across repos, for the Review page: those whose questions wait,
+ * whose head a review found ready, or that a fix or the loop's caps left something on.
+ */
+export function listOpenGhPrsAll(db: TenantDb): Promise<GhPr[]> {
+  return db
+    .select()
+    .from(ghPrs)
+    .where(isNull(ghPrs.closedAt))
+    .orderBy(ghPrs.fullName, ghPrs.number);
 }
 
 export interface GhPrSeen {
@@ -169,6 +184,19 @@ export async function setGhPrHeadOwn(
     .update(ghPrs)
     .set({ headOwn: own })
     .where(and(eq(ghPrs.fullName, fullName), eq(ghPrs.number, number), eq(ghPrs.headSha, headSha)));
+}
+
+/**
+ * Records that a review found `headSha` ready to merge (github-autofix design §2.6), only while the
+ * PR is still at that head. A later head leaves it behind, so the Review entry closes by itself.
+ */
+export async function setGhPrReady(db: TenantDb, fullName: string, number: number, headSha: string): Promise<boolean> {
+  const rows = await db
+    .update(ghPrs)
+    .set({ readySha: headSha })
+    .where(and(eq(ghPrs.fullName, fullName), eq(ghPrs.number, number), eq(ghPrs.headSha, headSha)))
+    .returning({ number: ghPrs.number });
+  return rows.length > 0;
 }
 
 export async function setGhPrRerun(
@@ -292,6 +320,151 @@ export async function countGhRunsByState(
     .where(inArray(ghRuns.state, states))
     .groupBy(ghRuns.state);
   return Object.fromEntries(rows.map((r) => [r.state, r.n]));
+}
+
+/** True when a fix of this plugin opened the pull request at `prUrl` (a stacked fix PR). */
+export async function isGhFixPr(db: TenantDb, fullName: string, prUrl: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: ghRuns.id })
+    .from(ghRuns)
+    .where(and(eq(ghRuns.fullName, fullName), eq(ghRuns.kind, "fix"), sql`lower(${ghRuns.fixPrUrl}) = ${prUrl.toLowerCase()}`))
+    .limit(1);
+  return row !== undefined;
+}
+
+// ── check results ───────────────────────────────────────────────────────────
+
+/** The cached check results of a head for one command list, or null. */
+export async function getGhChecks(
+  db: TenantDb,
+  q: { fullName: string; headSha: string; commandsHash: string },
+): Promise<GhChecks | null> {
+  const [row] = await db
+    .select()
+    .from(ghChecks)
+    .where(
+      and(
+        eq(ghChecks.fullName, q.fullName),
+        eq(ghChecks.headSha, q.headSha),
+        eq(ghChecks.commandsHash, q.commandsHash),
+      ),
+    );
+  return row ?? null;
+}
+
+/** The newest check results recorded for a head, for any command list, or null. */
+export async function latestGhChecksOfHead(db: TenantDb, fullName: string, headSha: string): Promise<GhChecks | null> {
+  const [row] = await db
+    .select()
+    .from(ghChecks)
+    .where(and(eq(ghChecks.fullName, fullName), eq(ghChecks.headSha, headSha)))
+    .orderBy(desc(ghChecks.ranAt))
+    .limit(1);
+  return row ?? null;
+}
+
+/** Records a head's check results; a later run of the same head and commands replaces them. */
+export async function saveGhChecks(
+  db: TenantDb,
+  v: { fullName: string; headSha: string; commandsHash: string; results: unknown; ranAt?: Date },
+): Promise<GhChecks> {
+  const set = { results: v.results, ranAt: v.ranAt ?? new Date() };
+  return one(
+    await db
+      .insert(ghChecks)
+      .values({ ...v, ...set })
+      .onConflictDoUpdate({
+        target: [ghChecks.fullName, ghChecks.headSha, ghChecks.commandsHash],
+        set,
+      })
+      .returning(),
+    "upsert gh_checks",
+  );
+}
+
+// ── questions ───────────────────────────────────────────────────────────────
+
+/**
+ * Records a review's questions, one per finding; a finding already asked keeps its row. Answers
+ * every row of those findings, new or not, by finding index.
+ */
+export async function insertGhQuestions(db: TenantDb, rows: GhNewQuestion[]): Promise<GhQuestion[]> {
+  if (!rows.length) return [];
+  await db.insert(ghQuestions).values(rows).onConflictDoNothing();
+  const reviews = [...new Set(rows.map((r) => r.reviewRunId))];
+  return db
+    .select()
+    .from(ghQuestions)
+    .where(inArray(ghQuestions.reviewRunId, reviews))
+    .orderBy(ghQuestions.reviewRunId, ghQuestions.findingIndex);
+}
+
+/** A PR's questions, oldest first; `states` narrows them. */
+export function listGhQuestions(
+  db: TenantDb,
+  q: { fullName: string; prNumber: number; states?: string[] },
+): Promise<GhQuestion[]> {
+  return db
+    .select()
+    .from(ghQuestions)
+    .where(
+      and(
+        eq(ghQuestions.fullName, q.fullName),
+        eq(ghQuestions.prNumber, q.prNumber),
+        q.states ? inArray(ghQuestions.state, q.states) : undefined,
+      ),
+    )
+    .orderBy(ghQuestions.askedAt, ghQuestions.findingIndex);
+}
+
+export function getGhQuestions(db: TenantDb, ids: string[]): Promise<GhQuestion[]> {
+  if (!ids.length) return Promise.resolve([]);
+  return db
+    .select()
+    .from(ghQuestions)
+    .where(inArray(ghQuestions.id, ids))
+    .orderBy(ghQuestions.askedAt, ghQuestions.findingIndex);
+}
+
+/**
+ * Updates a question. With `from`, only while its state is one of them (a state change happens
+ * once). Null: nothing changed.
+ */
+export async function updateGhQuestion(
+  db: TenantDb,
+  id: string,
+  patch: Partial<Omit<GhQuestion, "id" | "fullName" | "prNumber" | "reviewRunId" | "findingIndex">>,
+  from?: string[],
+): Promise<GhQuestion | null> {
+  const [row] = await db
+    .update(ghQuestions)
+    .set(defined(patch))
+    .where(and(eq(ghQuestions.id, id), from ? inArray(ghQuestions.state, from) : undefined))
+    .returning();
+  return row ?? null;
+}
+
+/**
+ * Records that an answer fired a fix (review m1): `at` is the answer's time as the trigger read
+ * it (`answered_at`, else `asked_at`). Only a newer answer, or a deferred one, fires again.
+ */
+export async function markGhQuestionsFired(db: TenantDb, fired: { id: string; at: Date }[]): Promise<void> {
+  for (const f of fired)
+    await db.update(ghQuestions).set({ firedAnswerAt: f.at }).where(eq(ghQuestions.id, f.id));
+}
+
+/** Sets the PR's `open_questions` to its questions still `asked`, and answers that count. */
+export async function syncGhPrOpenQuestions(db: TenantDb, fullName: string, prNumber: number): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(ghQuestions)
+    .where(and(eq(ghQuestions.fullName, fullName), eq(ghQuestions.prNumber, prNumber), eq(ghQuestions.state, "asked")));
+  const n = row?.n ?? 0;
+  await db
+    .update(ghPrs)
+    .set({ openQuestions: n })
+    .where(and(eq(ghPrs.fullName, fullName), eq(ghPrs.number, prNumber)));
+  return n;
 }
 
 // ── counters ────────────────────────────────────────────────────────────────

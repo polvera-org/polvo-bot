@@ -1,0 +1,182 @@
+// The proposals watcher's GitHub calls: `getPr` reads a pull request's state (and, once merged,
+// whether its merge commit has the head as a parent); `updatePr` changes its base, title or body.
+// Both answer a failure instead of throwing, and keep the token out of the result.
+import { describe, expect, test } from "vitest";
+
+import { createWorkspaces } from "../src/index.js";
+import type { FetchLike } from "../src/index.js";
+
+const API = "http://127.0.0.1:4555";
+const HEAD = "a".repeat(40);
+const MERGE = "b".repeat(40);
+
+type Reply = { status: number; body?: unknown; headers?: Record<string, string> };
+
+function stub(replies: Record<string, Reply | ((body: unknown) => Reply)>) {
+  const calls: { method: string; url: string; body: unknown; auth: string | undefined }[] = [];
+  const fetch: FetchLike = (url, init) => {
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(init.body) : null;
+    calls.push({ method, url, body, auth: init?.headers?.Authorization });
+    const r = replies[`${method} ${url.slice(API.length)}`];
+    const reply = typeof r === "function" ? r(body) : (r ?? { status: 404, body: {} });
+    return Promise.resolve(
+      new Response(JSON.stringify(reply.body ?? {}), {
+        status: reply.status,
+        headers: reply.headers ?? {},
+      }),
+    );
+  };
+  return { calls, ws: createWorkspaces({ fetch, githubApiBase: API }) };
+}
+
+const pr = (o: Record<string, unknown> = {}) => ({
+  number: 12,
+  state: "open",
+  merged: false,
+  merge_commit_sha: null,
+  title: "Lower",
+  body: "Body",
+  base: { ref: "main" },
+  head: { ref: "polvo/lower", sha: HEAD },
+  ...o,
+});
+
+const ref = { remoteUrl: "git@github.com:acme/app.git", number: 12, token: "ghp_secret" };
+
+describe("getPr", () => {
+  test("an open pull request", async () => {
+    const { ws, calls } = stub({ "GET /repos/acme/app/pulls/12": { status: 200, body: pr() } });
+    const r = await ws.getPr(ref);
+    expect(r).toEqual({
+      ok: true,
+      value: {
+        number: 12,
+        state: "open",
+        merged: false,
+        base: "main",
+        headRef: "polvo/lower",
+        headSha: HEAD,
+        title: "Lower",
+        body: "Body",
+        mergeCommitSha: null,
+        mergeParents: null,
+      },
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.auth).toBe("Bearer ghp_secret");
+    expect(JSON.stringify(r)).not.toContain("ghp_secret");
+  });
+
+  test("a merged one reads its merge commit's parents", async () => {
+    const { ws } = stub({
+      "GET /repos/acme/app/pulls/12": {
+        status: 200,
+        body: pr({ state: "closed", merged: true, merge_commit_sha: MERGE }),
+      },
+      [`GET /repos/acme/app/commits/${MERGE}`]: {
+        status: 200,
+        body: { sha: MERGE, parents: [{ sha: "c".repeat(40) }, { sha: HEAD }] },
+      },
+    });
+    const r = await ws.getPr(ref);
+    expect(r).toMatchObject({
+      ok: true,
+      value: { state: "closed", merged: true, mergeCommitSha: MERGE, mergeParents: ["c".repeat(40), HEAD] },
+    });
+  });
+
+  test("a merge commit that cannot be read leaves the parents unknown", async () => {
+    const { ws } = stub({
+      "GET /repos/acme/app/pulls/12": {
+        status: 200,
+        body: pr({ state: "closed", merged_at: "2026-11-20T00:00:00Z", merge_commit_sha: MERGE }),
+      },
+    });
+    expect(await ws.getPr(ref)).toMatchObject({ ok: true, value: { merged: true, mergeParents: null } });
+  });
+
+  test("failures are answers: no token, not GitHub, auth, not found, rate limits, errors", async () => {
+    const reset = Math.floor(Date.now() / 1000) + 600;
+    const { ws, calls } = stub({
+      "GET /repos/acme/app/pulls/1": { status: 401, body: { message: "Bad credentials" } },
+      "GET /repos/acme/app/pulls/2": { status: 403, body: { message: "Resource not accessible" } },
+      "GET /repos/acme/app/pulls/3": { status: 404, body: {} },
+      "GET /repos/acme/app/pulls/4": {
+        status: 403,
+        body: { message: "API rate limit exceeded" },
+        headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) },
+      },
+      "GET /repos/acme/app/pulls/5": { status: 429, body: {}, headers: { "retry-after": "30" } },
+      "GET /repos/acme/app/pulls/6": { status: 502, body: {} },
+      "GET /repos/acme/app/pulls/7": { status: 200, body: { message: "not a pull request" } },
+    });
+    expect(await ws.getPr({ ...ref, token: null })).toMatchObject({ ok: false, reason: "no_token" });
+    expect(await ws.getPr({ ...ref, remoteUrl: "https://gitlab.com/a/b.git" })).toMatchObject({
+      ok: false,
+      reason: "not_github",
+    });
+    expect(calls).toHaveLength(0);
+    const at = (n: number) => ws.getPr({ ...ref, number: n });
+    expect(await at(1)).toMatchObject({ ok: false, reason: "auth", status: 401 });
+    expect(await at(2)).toMatchObject({ ok: false, reason: "auth", status: 403 });
+    expect(await at(3)).toMatchObject({ ok: false, reason: "not_found" });
+    expect(await at(4)).toMatchObject({ ok: false, reason: "rate_limited", retryAt: reset * 1000 });
+    const before = Date.now();
+    const r5 = await at(5);
+    expect(r5).toMatchObject({ ok: false, reason: "rate_limited" });
+    expect(r5.ok ? 0 : r5.retryAt!).toBeGreaterThanOrEqual(before + 30_000);
+    expect(await at(6)).toMatchObject({ ok: false, reason: "failed", status: 502 });
+    expect(await at(7)).toMatchObject({ ok: false, reason: "failed" });
+    for (const n of [1, 2, 4, 5])
+      expect(JSON.stringify(await at(n))).not.toContain("ghp_secret");
+  });
+
+  test("a network failure is an answer too, and a bad number is refused", async () => {
+    const ws = createWorkspaces({ fetch: () => Promise.reject(new Error("ECONNRESET")), githubApiBase: API });
+    expect(await ws.getPr(ref)).toMatchObject({ ok: false, reason: "failed", status: null });
+    await expect(ws.getPr({ ...ref, number: 0 })).rejects.toMatchObject({ code: "config" });
+  });
+
+  test("an explicit repository names a GitHub API stand-in", async () => {
+    const { ws, calls } = stub({ "GET /repos/o/r/pulls/12": { status: 200, body: pr() } });
+    const r = await ws.getPr({ ...ref, remoteUrl: "/srv/fake/o/r.git", repo: { owner: "o", repo: "r" } });
+    expect(r.ok).toBe(true);
+    expect(calls[0]!.url).toBe(`${API}/repos/o/r/pulls/12`);
+  });
+});
+
+describe("updatePr", () => {
+  test("retargets the base and sends only what changes", async () => {
+    const { ws, calls } = stub({
+      "PATCH /repos/acme/app/pulls/12": (body) => ({
+        status: 200,
+        body: pr({ base: { ref: (body as { base: string }).base } }),
+      }),
+    });
+    const r = await ws.updatePr({ ...ref, base: "main" });
+    expect(r).toMatchObject({ ok: true, value: { base: "main" } });
+    expect(calls[0]).toMatchObject({ method: "PATCH", body: { base: "main" }, auth: "Bearer ghp_secret" });
+  });
+
+  test("caps the title and body as openPr does", async () => {
+    const { ws, calls } = stub({ "PATCH /repos/acme/app/pulls/12": { status: 200, body: pr() } });
+    await ws.updatePr({ ...ref, title: "t".repeat(300), body: "b".repeat(70_000) });
+    const sent = calls[0]!.body as { title: string; body: string; base?: string };
+    expect(sent.title).toHaveLength(256);
+    expect(sent.body).toHaveLength(60_000);
+    expect(sent.base).toBeUndefined();
+  });
+
+  test("refuses a bad base name and an empty change; a refused token is an answer", async () => {
+    const { ws, calls } = stub({ "PATCH /repos/acme/app/pulls/12": { status: 403, body: {} } });
+    await expect(ws.updatePr({ ...ref, base: "-x" })).rejects.toBeTruthy();
+    await expect(ws.updatePr({ ...ref })).rejects.toMatchObject({ code: "config" });
+    expect(calls).toHaveLength(0);
+    expect(await ws.updatePr({ ...ref, base: "main" })).toMatchObject({ ok: false, reason: "auth" });
+    expect(await ws.updatePr({ ...ref, base: "main", token: null })).toMatchObject({
+      ok: false,
+      reason: "no_token",
+    });
+  });
+});

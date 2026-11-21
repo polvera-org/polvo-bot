@@ -12,6 +12,7 @@ import {
 import { Disclosure } from "../../../components/Disclosure";
 import { LinkRow } from "../../../components/LinkRow";
 import { FolderPicker } from "./FolderPicker";
+import { AUTONOMY_GUARANTEE, autonomyBlock } from "./form";
 import type { EditorForm, FormErrors } from "./form";
 
 const AUTO = "Let polvo choose";
@@ -50,6 +51,11 @@ export function AdvancedSection({
       ? options.programs.filter((p) => p.enabled || p.id === form.harness)
       : harnesses.map((h) => ({ ...h, enabled: true, ready: true, reason: null }));
   const harness = programs.find((h) => h.id === form.harness);
+  const autonomyBlocked = autonomyBlock(
+    form.harness,
+    options?.programs.find((p) => p.id === form.harness),
+    options?.autonomy,
+  );
   const toggle = (list: string[], id: string, on: boolean) =>
     on ? [...list, id] : list.filter((x) => x !== id);
   const spaceLimit = (n: number | null | undefined) =>
@@ -98,7 +104,16 @@ export function AdvancedSection({
                 aria-label="Harness"
                 aria-describedby={ids.describedBy}
                 value={form.harness}
-                onChange={(v) => onChange({ harness: v, model: "" })}
+                onChange={(v) => {
+                  // A harness that cannot work without asking takes the setting off with it;
+                  // the row below says why, and "What changed" lists it.
+                  const next = options?.programs.find((p) => p.id === v);
+                  onChange({
+                    harness: v,
+                    model: "",
+                    ...(form.autonomy && (!v || next?.autonomy !== true) ? { autonomy: false } : {}),
+                  });
+                }}
                 options={[
                   { value: "", label: AUTO },
                   ...programs.map((h) => ({
@@ -194,6 +209,28 @@ export function AdvancedSection({
               Add a key
             </Button>
           </div>
+        </RowGroup>
+
+        <RowGroup
+          title="Asking first"
+          note={
+            autonomyBlocked && !form.autonomy
+              ? `Not available. ${autonomyBlocked}`
+              : autonomyBlocked
+                ? `On, but its runs ask as usual for now. ${autonomyBlocked}`
+                : form.autonomy
+                  ? "Each run says in the chat whether it worked without asking."
+                  : "Off: it asks before commands and edits that its harness would ask about."
+          }
+        >
+          <Switch
+            label="Work without asking"
+            description={AUTONOMY_GUARANTEE}
+            checked={form.autonomy}
+            // Off is always allowed; on only where the harness and this server can.
+            disabled={!form.autonomy && autonomyBlocked !== null}
+            onCheckedChange={(on) => onChange({ autonomy: on })}
+          />
         </RowGroup>
 
         <RowGroup title="Who it works with">

@@ -1,6 +1,7 @@
 // The fake GitHub's git side (design §8.2): real PRs in bare repositories, clones over smart HTTP,
 // pushes only with a token that has Contents write, and the open-PR endpoint reading the pushed
-// branch. Nothing here reaches github.com.
+// branch. Review threads and the GraphQL read of them (github-autofix design §2.4). Nothing here
+// reaches github.com.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +9,8 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { createGithubApi } from "../src/api.js";
+import { githubEnv } from "../src/env.js";
 import { startFakeGithub, type FakeGithub } from "../src/testing/index.js";
 
 const hasGit = spawnSync("git", ["--version"]).status === 0;
@@ -102,11 +105,147 @@ describe.skipIf(!hasGit)("fake GitHub over git", () => {
     expect(refused.status).toBe(403);
   });
 
+  it("records every ref a push asks for, and tells a fast-forward from a forced update", async () => {
+    const url = `${gh.gitUrl}/acme/app.git`;
+    const authed = url.replace("http://", `http://x-access-token:${TOKEN}@`);
+    const c = join(work, "c");
+    const from = gh.state.refUpdates.length;
+    expect((await git(c, "checkout", "-q", "-b", "polvo/landing", "FETCH_HEAD")).status).toBe(0);
+    expect((await git(c, "push", "-q", authed, "HEAD:refs/heads/polvo/landing")).status).toBe(0);
+    writeFileSync(join(c, "src", "a.ts"), "export const a = 3;\n");
+    expect((await git(c, "commit", "-qam", "fix")).status).toBe(0);
+    expect((await git(c, "push", "-q", authed, "HEAD:refs/heads/polvo/landing")).status).toBe(0);
+    expect((await git(c, "reset", "-q", "--hard", "HEAD~1")).status).toBe(0);
+    writeFileSync(join(c, "src", "a.ts"), "export const a = 4;\n");
+    expect((await git(c, "commit", "-qam", "rewrite")).status).toBe(0);
+    // Not a fast-forward: git refuses it without force; with force the fake records it as forced.
+    expect((await git(c, "push", "-q", authed, "HEAD:refs/heads/polvo/landing")).status).not.toBe(0);
+    expect((await git(c, "push", "-q", "-f", authed, "HEAD:refs/heads/polvo/landing")).status).toBe(0);
+    const got = gh.state.refUpdates.slice(from);
+    expect(got.map((u) => [u.ref, u.before === null, u.forced, u.applied])).toEqual([
+      ["refs/heads/polvo/landing", true, false, true],
+      ["refs/heads/polvo/landing", false, false, true],
+      ["refs/heads/polvo/landing", false, true, true],
+    ]);
+  });
+
   it("moves a PR's head when the author pushes again", () => {
     const before = gh.state.repos["acme/app"]!.pulls.find((p) => p.number === 1)!.head.sha;
     const after = gh.pushToHead("acme/app", 1, { "src/b.ts": "b\n" });
     expect(after.head.sha).not.toBe(before);
     const r = spawnSync("git", ["--git-dir", join(root, "acme/app.git"), "rev-parse", "refs/pull/1/head"], { encoding: "utf8" });
     expect(r.stdout.trim()).toBe(after.head.sha);
+  });
+});
+
+describe("fake GitHub receiving a push without a bare repository", () => {
+  let gh: FakeGithub;
+  beforeAll(async () => {
+    gh = await startFakeGithub();
+  });
+  afterAll(async () => {
+    await gh?.close();
+  });
+
+  it("moves a branch and its open PR's head only by a fast-forward, and records each update", () => {
+    const a = "a".repeat(40);
+    const b = "b".repeat(40);
+    const c = "c".repeat(40);
+    gh.pull("acme/app", { number: 1, sha: a, head: { ref: "polvo/work", sha: a, repo: { full_name: "acme/app" } } });
+    expect(gh.receive("acme/app", "polvo/work", { sha: b, message: "fix", parents: [a] })).toMatchObject({ before: a, after: b, forced: false, applied: true });
+    expect(gh.state.repos["acme/app"]!.pulls[0]!.head.sha).toBe(b);
+    expect(() => gh.receive("acme/app", "polvo/work", { sha: c, message: "rewrite", parents: [a] })).toThrow(/not a fast-forward/);
+    expect(gh.state.repos["acme/app"]!.pulls[0]!.head.sha).toBe(b);
+    expect(gh.state.refUpdates.at(-1)).toMatchObject({ before: b, after: c, forced: true, applied: false });
+    expect(gh.receive("acme/app", "polvo/work", { sha: c, message: "rewrite", parents: [a] }, { force: true })).toMatchObject({ forced: true, applied: true });
+  });
+});
+
+describe("fake GitHub pull request state", () => {
+  let gh: FakeGithub;
+  beforeAll(async () => {
+    gh = await startFakeGithub();
+    gh.state.tokens[TOKEN] = { user: { id: 4242, login: "polvo-bot" } };
+    gh.state.tokens[READ_ONLY] = { user: { id: 4242, login: "polvo-bot" }, permissions: { pull_requests: "read" } };
+  });
+  afterAll(async () => {
+    await gh?.close();
+  });
+  const patch = (token: string, n: number, body: unknown) =>
+    fetch(`${gh.url}/repos/acme/app/pulls/${n}`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("reads merged state, and PATCH retargets an open PR's base and text with pull requests write", async () => {
+    gh.pull("acme/app", { number: 3, sha: "a".repeat(40), base: { ref: "polvo/lower" } });
+    gh.pull("acme/app", { number: 2, sha: "b".repeat(40), state: "closed", merged: true, merge_commit_sha: "c".repeat(40) });
+    const read = async (n: number) =>
+      (await (await fetch(`${gh.url}/repos/acme/app/pulls/${n}`, { headers: { authorization: `Bearer ${TOKEN}` } })).json()) as Record<string, unknown>;
+    expect(await read(2)).toMatchObject({ state: "closed", merged: true, merge_commit_sha: "c".repeat(40) });
+    expect((await read(2)).merged_at).toEqual(expect.any(String));
+    expect(await read(3)).toMatchObject({ state: "open", merged: false, merged_at: null, base: { ref: "polvo/lower" } });
+
+    expect((await patch(READ_ONLY, 3, { base: "main" })).status).toBe(403);
+    const res = await patch(TOKEN, 3, { base: "main", title: "New title", body: "New body" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ base: { ref: "main" }, title: "New title", body: "New body" });
+    expect(gh.state.writes.at(-1)).toMatchObject({ method: "PATCH", path: "/repos/acme/app/pulls/3", body: { base: "main" } });
+    // A closed PR's base does not move; a PR that is not there is 404.
+    expect((await patch(TOKEN, 2, { base: "main" })).status).toBe(422);
+    expect((await patch(TOKEN, 9, { title: "x" })).status).toBe(404);
+  });
+});
+
+describe("fake GitHub's review threads, through the client", () => {
+  let gh: FakeGithub;
+  const api = (token: string) =>
+    createGithubApi({ env: githubEnv({ POLVO_GITHUB_API_BASE: gh.url, POLVO_GITHUB_GIT_BASE: `${gh.url}/git` }), token });
+  beforeAll(async () => {
+    gh = await startFakeGithub();
+    gh.state.tokens[TOKEN] = { user: { id: 4242, login: "polvo-bot" } };
+    gh.state.tokens[READ_ONLY] = { user: { id: 4242, login: "polvo-bot" }, permissions: { pull_requests: "none" } };
+    gh.state.users.push({ id: 7, login: "Owner" });
+    gh.pull("acme/app", { number: 1, sha: "a".repeat(40), files: [{ filename: "src/a.ts", patch: "@@ -1 +1 @@\n-a\n+b" }] });
+  });
+  afterAll(async () => {
+    await gh?.close();
+  });
+
+  it("opens a thread per review comment, on a line or a file, and reads them back over GraphQL, every page", async () => {
+    const c = api(TOKEN);
+    const onLine = await c.reviewComment("acme/app", 1, { commitId: "a".repeat(40), path: "src/a.ts", line: 1, body: "On the line." });
+    await c.reviewComment("acme/app", 1, { commitId: "a".repeat(40), path: "src/a.ts", line: null, body: "On the file." });
+    await expect(c.reviewComment("acme/app", 1, { commitId: "a".repeat(40), path: "nope.ts", line: null, body: "x" })).rejects.toMatchObject({ kind: "invalid" });
+    const sent = gh.state.writes.filter((w) => w.path.endsWith("/pulls/1/comments")).map((w) => w.body);
+    expect(sent[0]).toEqual({ body: "On the line.", commit_id: "a".repeat(40), path: "src/a.ts", line: 1, side: "RIGHT" });
+    expect(sent[1]).toEqual({ body: "On the file.", commit_id: "a".repeat(40), path: "src/a.ts", subject_type: "file" });
+    for (let i = 0; i < 60; i++) gh.openThread("acme/app", 1, { id: 9, login: "someone" }, `thread ${i}`);
+    const first = gh.threads("acme/app", 1)[0]!;
+    gh.reply(first.id, { id: 7, login: "Owner" }, "Yes.");
+    gh.resolve(first.id, { id: 7, login: "Owner" });
+    const read = await c.reviewThreads("acme/app", 1);
+    expect(read.truncated).toBe(false);
+    expect(read.threads).toHaveLength(62);
+    expect(read.threads[0]).toEqual({
+      id: first.id,
+      isResolved: true,
+      resolvedBy: { id: 7, login: "Owner" },
+      comments: [
+        { id: onLine.id, body: "On the line.", author: { id: 4242, login: "polvo-bot" } },
+        { id: expect.any(Number) as number, body: "Yes.", author: { id: 7, login: "Owner" } },
+      ],
+    });
+    expect(gh.state.requests.filter((r) => r.path === "/graphql")).toHaveLength(2); // 50 a page
+  });
+
+  it("needs Pull requests: read for threads and write for a comment; finds a user by login", async () => {
+    const c = api(READ_ONLY);
+    await expect(c.reviewThreads("acme/app", 1)).rejects.toMatchObject({ kind: "forbidden", acceptedPermissions: "pull_requests=read" });
+    await expect(c.reviewComment("acme/app", 1, { commitId: "a".repeat(40), path: "src/a.ts", line: null, body: "x" })).rejects.toMatchObject({ kind: "forbidden" });
+    await expect(api(TOKEN).reviewThreads("acme/nope", 1)).rejects.toMatchObject({ kind: "other" });
+    expect(await api(TOKEN).userByLogin("owner")).toMatchObject({ id: 7, login: "Owner" });
+    await expect(api(TOKEN).userByLogin("ghost")).rejects.toMatchObject({ kind: "not_found" });
   });
 });

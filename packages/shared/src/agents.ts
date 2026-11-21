@@ -57,6 +57,12 @@ const agentFields = {
   weeklyLimitUsd: z.number().nonnegative().max(100_000).nullable(),
   /** May start child chats (`spawn`) and lead them. Owner-written only. */
   canLead: z.boolean(),
+  /**
+   * Work without asking (workspace container design 9.3): its harness skips its own permission
+   * prompts, when the server's gate allows. Off by default. The space owner's only, audited;
+   * refused for a harness that cannot (only Claude Code can).
+   */
+  autonomy: z.boolean(),
 };
 
 export const agentInputSchema = z.object({
@@ -79,6 +85,7 @@ export const agentInputSchema = z.object({
   perRunLimitUsd: agentFields.perRunLimitUsd.default(null),
   weeklyLimitUsd: agentFields.weeklyLimitUsd.default(null),
   canLead: agentFields.canLead.optional(),
+  autonomy: agentFields.autonomy.optional(),
 });
 export type AgentInput = z.infer<typeof agentInputSchema>;
 /** What a client sends on create (before server defaults). */
@@ -114,6 +121,8 @@ export const agentSchema = z.object({
   weeklyLimitUsd: z.number().nullable().optional(),
   /** May start child chats. Optional in the type so older rows (the web mock) compile; the API sends it. */
   canLead: z.boolean().default(false),
+  /** Work without asking. Optional in the type, like `canLead`; the API sends it. */
+  autonomy: z.boolean().default(false),
   isBundled: z.boolean(),
   bundledVersion: z.string().nullable(),
   /** Bundled copy is unedited and a newer bundled version exists. */
@@ -125,8 +134,9 @@ export const agentSchema = z.object({
   createdAt: isoDate,
   updatedAt: isoDate,
 });
-export type AgentDto = Omit<z.infer<typeof agentSchema>, "canLead"> & {
+export type AgentDto = Omit<z.infer<typeof agentSchema>, "canLead" | "autonomy"> & {
   canLead?: boolean | undefined;
+  autonomy?: boolean | undefined;
 };
 /** What the API serves: every field present. */
 export type AgentDtoOutput = z.infer<typeof agentSchema>;
@@ -190,6 +200,10 @@ export const agentProgramOption = z.object({
   models: z.array(z.object({ id: z.string(), name: z.string() })),
   /** It can be given more than one folder (Claude `--add-dir`). False or absent: the default only. */
   manyFolders: z.boolean().optional(),
+  /** Can work without asking (only Claude Code). False or absent: its runs always ask. */
+  autonomy: z.boolean().optional(),
+  /** Why it cannot, in plain words, when `autonomy` is not true. */
+  autonomyReason: z.string().nullable().optional(),
 });
 export type AgentProgramOption = z.infer<typeof agentProgramOption>;
 
@@ -197,5 +211,16 @@ export type AgentProgramOption = z.infer<typeof agentProgramOption>;
 export const agentEditorOptions = z.object({
   tools: z.array(agentToolOption),
   programs: z.array(agentProgramOption).default([]),
+  /**
+   * Whether this server lets any agent work without asking (the host's half of the gate). Absent
+   * on older servers: treat as unavailable.
+   */
+  autonomy: z
+    .object({
+      available: z.boolean(),
+      /** Why not, in a sentence. Null when available. */
+      reason: z.string().nullable(),
+    })
+    .optional(),
 });
 export type AgentEditorOptions = z.infer<typeof agentEditorOptions>;

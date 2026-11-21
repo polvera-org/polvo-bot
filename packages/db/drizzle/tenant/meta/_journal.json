@@ -92,6 +92,34 @@
       "when": 1795010935012,
       "tag": "0012_subscription_billing",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795189758109,
+      "tag": "0013_pr_proposals",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795200144223,
+      "tag": "0014_pr_proposal_text_by",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1795208349442,
+      "tag": "0015_agent_autonomy",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1795225442909,
+      "tag": "0016_github_autofix",
+      "breakpoints": true
     }
   ]
 }

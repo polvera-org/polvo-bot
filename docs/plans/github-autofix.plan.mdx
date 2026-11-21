@@ -1,0 +1,83 @@
+---
+slug: github-autofix
+name: GitHub review and fix
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# GitHub review and fix — Execution Plan
+
+{/*
+This is the human-readable executive summary. The components below read the
+sibling flow.yaml (the source of truth) via `src`, so this view never drifts
+from the executable flow. Keep prose short — the components carry the structure.
+*/}
+
+Fixes run your declared checks before any pull request opens, and a new **Review and fix issues**
+option takes on complex fixes, asking you only about architecture and product. You answer on the
+pull request and resolve the thread; the work continues. Full design:
+`docs/plans/github-autofix.design.md`.
+
+## Why the fix into `polvo/chat-tabs` failed its checks
+
+- The fix (#4) did not break anything. #3 was already red before it: the same 286 error lines
+  before and after the merge.
+- One test fails (`apps/web/test/orchestration.test.tsx:29` expects 6 chats, gets 5); #4 only
+  touched `ChatTabs.tsx`.
+- 284 lint errors come from pull request CI building only affected packages and then linting the
+  whole repo. This is inferred from the logs, not proven. Pushes to `dev` are green.
+- No check ran on the fix at all: none were declared for the repo, and CI only covers pull
+  requests into `dev` or `main`, so a stacked fix never gets a run.
+- Not determined: whether the failing test comes from #3's own change or from its merge of `dev`.
+
+## What changes
+
+- **Checks first.** You declare the commands per repo in the app. They run in the sandbox on the
+  reviewed commit (baseline) and on the fix. Only green-to-red blames the fix.
+- **On red.** The agent retries with a new edit: 2 attempts for the small fix, 4 for the new
+  option. After that the small fix pushes nothing; the new option opens a draft that states the
+  failure. One re-run before a failure counts, for flaky checks.
+- **Review and fix issues.** A new install option with its own Fixer agent. The small autofix
+  stays, and an existing install is untouched.
+- **needs-human.** Only architecture, product, or guarded files, and only when nothing in the repo
+  settles it. It must carry the question, options and a recommendation. Everything else is fixed
+  and the decision is written on the pull request.
+- **Your answer.** Each question is a review thread. When someone on your answerer list resolves
+  it, the fix continues, reading only that person's comments.
+- **Loop limits.** One verifying review per landed fix; stops at 3 rounds or 10 reviews per pull
+  request, plus the budget.
+- **Review page.** Read-only entries for questions and "Ready to merge". Polvo never merges.
+
+<PhaseTimeline src="./github-autofix.flow.yaml" />
+
+## Flow
+
+Steps sitting side-by-side run in parallel; arrows are real dependencies.
+
+<ExecutionFlowchart src="./github-autofix.flow.yaml" />
+
+## Work
+
+<TodoList src="./github-autofix.flow.yaml" />
+
+## Risks & open questions
+
+Decided with the owner (2026-11-20):
+
+1. Fixes land directly on pull requests Polvo opened itself: new option only, fast-forward, green
+   checks, bot-opened `polvo/*` and `agent/*` branches.
+2. Who may answer: a list of GitHub logins typed on the GitHub screen. **An empty list means
+   anyone**: whoever resolves the thread answers, and every comment in it is read.
+3. A small fix with no checks declared opens as a draft.
+4. After the last failed attempt the new option opens a draft.
+5. Answering inside the app comes later; v1 links from the Review page to the thread.
+
+Risks:
+
+- **Sandbox fit.** This repo's build, lint and tests may not fit 4 GiB and 10 minutes. The spike
+  step checks this before the checks work starts.
+- **Cost.** Up to four attempts with two check batches each, on up to 3 rounds per pull request.
+- **Not tried:** GitHub's GraphQL API with a fine-grained token; proposal chats after the remote
+  branch moves.
+- **Separate small fixes, outside this flow:** the CI lint scope and the failing chat-count test
+  on #3.

@@ -360,8 +360,12 @@ describe.skipIf(!reachable)("an independent child", () => {
     await leadRun(t, f.lead, [merge(f)]);
     return { f, remote };
   }
-  const pendingOf = (f: Family) =>
-    t.engine.approvals.list(t.space, { status: "pending", threadId: f.child.childThreadId });
+  const proposals = () => t.engine.internals.actions.proposals;
+  /** The child's pull request proposal, on its lead's chat. */
+  const proposalOf = async (f: Family) =>
+    (await proposals().forThread(t.space, f.leadThreadId)).find(
+      (p) => p.source.threadId === f.child.childThreadId,
+    );
 
   it("asks for a pull request, is pr_open once approved, and closes when ticked off", async () => {
     const { f, remote } = await independent();
@@ -373,12 +377,26 @@ describe.skipIf(!reachable)("an independent child", () => {
     await leadRun(t, f.lead, [merge(f)]);
     expect(refusalOf(lastResult(t, "merge_child", f.child.id)).reason).toBe("in_review");
 
-    const [approval] = await pendingOf(f);
-    expect(approval).toBeDefined();
-    await t.engine.approvals.decide(t.space, approval!.id, "approve", {
-      userId: t.ownerId,
-      via: "app",
+    // A proposal on the lead's chat, not a card in the child's: nothing waits in the child's chat.
+    expect(
+      await t.engine.approvals.list(t.space, { status: "pending", threadId: f.child.childThreadId }),
+    ).toEqual([]);
+    const proposal = await proposalOf(f);
+    expect(proposal).toMatchObject({
+      state: "proposed",
+      leadThreadId: f.leadThreadId,
+      childId: f.child.id,
+      baseKind: "folder",
+      baseBranch: "main",
+      proposedBy: "agent",
+      textBy: "agent",
     });
+    const decided = await proposals().decide(t.space, proposal!.id, {
+      decision: "approve",
+      seen: { tipSha: proposal!.tipSha, textVersion: proposal!.textVersion },
+      by: by(t),
+    });
+    expect(decided.outcome).toBe("publishing");
     const row = await until(async () => {
       const c = await childRow(t, f.child.id);
       return c?.state === "pr_open" ? c : null;
@@ -407,20 +425,24 @@ describe.skipIf(!reachable)("an independent child", () => {
     expect(existsSync(f.childDir)).toBe(false);
   });
 
-  it("goes back to reported when the owner denies the pull request", async () => {
+  it("goes back to reported when the owner rejects the pull request", async () => {
     const { f } = await independent();
-    const [approval] = await pendingOf(f);
-    await t.engine.approvals.decide(t.space, approval!.id, "deny", {
-      userId: t.ownerId,
-      via: "app",
+    const proposal = await proposalOf(f);
+    await proposals().decide(t.space, proposal!.id, {
+      decision: "reject",
+      note: "Not this one.",
+      by: by(t),
     });
     const row = await until(async () => {
       const c = await childRow(t, f.child.id);
       return c?.state === "reported" ? c : null;
-    }, "the denial");
+    }, "the rejection");
     await t.settle();
-    expect((await childRow(t, f.child.id))!.report).toContain("the owner denied it");
+    const report = (await childRow(t, f.child.id))!.report;
+    expect(report).toContain("the owner rejected it");
+    expect(report).toContain("Not this one.");
     expect(row.closedAt).toBeNull();
+    expect((await proposals().get(t.space, proposal!.id))!.state).toBe("rejected");
   });
 
   it("tells the owner whether a pull request can be opened, and whether the child changed anything", async () => {

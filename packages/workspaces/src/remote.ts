@@ -339,7 +339,27 @@ export function compareUrl(owner: string, repo: string, base: string, branch: st
 export type FetchLike = (
   url: string,
   init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
-) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+) => Promise<{
+  ok: boolean;
+  status: number;
+  json: () => Promise<unknown>;
+  /** Read for the rate-limit headers when present (the global `fetch` has them). */
+  headers?: { get(name: string): string | null };
+}>;
+
+/** The headers of every GitHub API call. The token goes in the header only. */
+function githubHeaders(token: string): Record<string, string> {
+  return {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "polvo",
+    "Content-Type": "application/json",
+  };
+}
+
+const repoPathOf = (gh: { owner: string; repo: string }) =>
+  `/repos/${encodeURIComponent(gh.owner)}/${encodeURIComponent(gh.repo)}`;
 
 export interface OpenPrInput {
   remoteUrl: string;
@@ -380,14 +400,8 @@ export async function openPr(
     number: null,
   };
   if (!i.token) return fallback;
-  const headers = {
-    Authorization: `Bearer ${i.token}`,
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-    "User-Agent": "polvo",
-    "Content-Type": "application/json",
-  };
-  const repoPath = `/repos/${encodeURIComponent(gh.owner)}/${encodeURIComponent(gh.repo)}`;
+  const headers = githubHeaders(i.token);
+  const repoPath = repoPathOf(gh);
   const signal = AbortSignal.timeout(o.timeoutMs ?? 20_000);
   const asPr = (v: unknown): { url: string; number: number | null } | null => {
     const r = v as { html_url?: unknown; number?: unknown } | null;
@@ -427,4 +441,226 @@ export async function openPr(
     // network or parse failure: the compare URL still lets the owner open the PR by hand
   }
   return fallback;
+}
+
+/** One pull request on GitHub, as the proposals watcher reads it. */
+export interface PrRef {
+  remoteUrl: string;
+  number: number;
+  /** GitHub token with pull-request access. Null: the call is skipped (`no_token`). */
+  token: string | null;
+  /** The repository, when the remote URL is not a github.com one (a GitHub API stand-in). */
+  repo?: { owner: string; repo: string };
+}
+
+export interface UpdatePrInput extends PrRef {
+  /** The new base branch (a retarget). */
+  base?: string;
+  title?: string;
+  body?: string;
+}
+
+export interface PrState {
+  number: number;
+  state: "open" | "closed";
+  merged: boolean;
+  /** The base branch's name. */
+  base: string;
+  headRef: string;
+  headSha: string;
+  title: string;
+  body: string;
+  /** A merged pull request's merge, squash or rebase commit. */
+  mergeCommitSha: string | null;
+  /**
+   * The parents of `mergeCommitSha`. A merge commit has the head among them; a squash or rebase
+   * merge does not. Null when not merged or not known (`getPr` only).
+   */
+  mergeParents: string[] | null;
+}
+
+/**
+ * Why a GitHub read or write did not happen: no token, not a GitHub remote, the token was refused
+ * (401, or 403 without a rate limit), the pull request is not there, a rate limit (with when to
+ * try again, when GitHub said), or anything else (network, 5xx, a body that is not a pull request).
+ * Never carries the token or GitHub's text.
+ */
+export type GithubFailure = {
+  ok: false;
+  reason: "no_token" | "not_github" | "auth" | "not_found" | "rate_limited" | "failed";
+  status: number | null;
+  /** Epoch milliseconds: the earliest time to call again, when GitHub said. */
+  retryAt: number | null;
+};
+export type GithubResult<T> = { ok: true; value: T } | GithubFailure;
+
+const failure = (
+  reason: GithubFailure["reason"],
+  status: number | null = null,
+  retryAt: number | null = null,
+): GithubFailure => ({ ok: false, reason, status, retryAt });
+
+/** 429, or 403 with no rate left (GitHub's primary and secondary limits); when to call again. */
+function rateLimitOf(
+  res: { status: number; headers?: { get(name: string): string | null } },
+  now: number,
+): { limited: boolean; retryAt: number | null } {
+  const h = (n: string) => res.headers?.get(n) ?? null;
+  const after = Number(h("retry-after"));
+  const remaining = h("x-ratelimit-remaining");
+  const reset = Number(h("x-ratelimit-reset"));
+  const limited =
+    res.status === 429 || (res.status === 403 && (remaining === "0" || h("retry-after") !== null));
+  if (!limited) return { limited: false, retryAt: null };
+  if (Number.isFinite(after) && after > 0) return { limited, retryAt: now + after * 1000 };
+  if (Number.isFinite(reset) && reset > 0) return { limited, retryAt: reset * 1000 };
+  return { limited, retryAt: null };
+}
+
+function failureOf(
+  res: { status: number; headers?: { get(name: string): string | null } },
+  now: number,
+): GithubFailure {
+  const rate = rateLimitOf(res, now);
+  if (rate.limited) return failure("rate_limited", res.status, rate.retryAt);
+  if (res.status === 401 || res.status === 403) return failure("auth", res.status);
+  if (res.status === 404) return failure("not_found", res.status);
+  return failure("failed", res.status);
+}
+
+function prStateOf(v: unknown): PrState | null {
+  const r = v as {
+    number?: unknown;
+    state?: unknown;
+    merged?: unknown;
+    merged_at?: unknown;
+    merge_commit_sha?: unknown;
+    title?: unknown;
+    body?: unknown;
+    base?: { ref?: unknown } | null;
+    head?: { ref?: unknown; sha?: unknown } | null;
+  } | null;
+  if (!r || typeof r.number !== "number" || (r.state !== "open" && r.state !== "closed")) return null;
+  if (typeof r.base?.ref !== "string" || typeof r.head?.sha !== "string") return null;
+  const merged = r.merged === true || (typeof r.merged_at === "string" && r.merged_at !== "");
+  return {
+    number: r.number,
+    state: r.state,
+    merged,
+    base: r.base.ref,
+    headRef: typeof r.head.ref === "string" ? r.head.ref : "",
+    headSha: r.head.sha,
+    title: typeof r.title === "string" ? r.title : "",
+    body: typeof r.body === "string" ? r.body : "",
+    mergeCommitSha: merged && typeof r.merge_commit_sha === "string" ? r.merge_commit_sha : null,
+    mergeParents: null,
+  };
+}
+
+export interface GithubCallOptions {
+  apiBase: string;
+  fetch: FetchLike;
+  /** For the whole call (both reads of `getPr`). Default 20 s. */
+  timeoutMs?: number;
+  /** Aborts the call early (a shutdown). An aborted call answers `failed`. */
+  signal?: AbortSignal;
+  now?: () => number;
+}
+
+const signalOf = (o: GithubCallOptions): AbortSignal => {
+  const timeout = AbortSignal.timeout(o.timeoutMs ?? 20_000);
+  return o.signal ? AbortSignal.any([timeout, o.signal]) : timeout;
+};
+
+function prTarget(i: PrRef): { owner: string; repo: string } | GithubFailure {
+  if (!Number.isSafeInteger(i.number) || i.number <= 0)
+    throw new WorkspaceError("config", "invalid pull request number");
+  const gh = i.repo ?? parseGithubRemote(i.remoteUrl);
+  if (!gh) return failure("not_github");
+  if (!i.token) return failure("no_token");
+  return gh;
+}
+
+/** A commit's parent shas (`GET /commits/:sha`), or null when they cannot be read. */
+async function parentsOf(
+  url: string,
+  o: { fetch: FetchLike; headers: Record<string, string>; signal: AbortSignal },
+): Promise<string[] | null> {
+  try {
+    const res = await o.fetch(url, { headers: o.headers, signal: o.signal });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { parents?: unknown } | null;
+    if (!Array.isArray(body?.parents)) return null;
+    return body.parents
+      .map((p) => (p as { sha?: unknown } | null)?.sha)
+      .filter((sha): sha is string => typeof sha === "string");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads a pull request: open or closed, merged or not, its base and head. For a merged one, the
+ * merge commit's parents too (a second read), so a caller can tell a merge commit from a squash or
+ * rebase merge. Never throws for a GitHub or network failure; the token never appears in the result.
+ */
+export async function getPr(
+  i: PrRef,
+  o: GithubCallOptions,
+): Promise<GithubResult<PrState>> {
+  const gh = prTarget(i);
+  if ("ok" in gh) return gh;
+  const now = o.now ?? Date.now;
+  const headers = githubHeaders(i.token!);
+  const repoPath = repoPathOf(gh);
+  const signal = signalOf(o);
+  try {
+    const res = await o.fetch(`${o.apiBase}${repoPath}/pulls/${i.number}`, { headers, signal });
+    if (!res.ok) return failureOf(res, now());
+    const pr = prStateOf(await res.json());
+    if (!pr) return failure("failed", res.status);
+    if (pr.mergeCommitSha && /^[0-9a-f]{40,64}$/i.test(pr.mergeCommitSha))
+      pr.mergeParents = await parentsOf(`${o.apiBase}${repoPath}/commits/${pr.mergeCommitSha}`, {
+        fetch: o.fetch,
+        headers,
+        signal,
+      });
+    return { ok: true, value: pr };
+  } catch {
+    return failure("failed");
+  }
+}
+
+/**
+ * Changes a pull request's base, title or body (`PATCH /pulls/:n`). A base is checked as a branch
+ * name; title and body are capped as in `openPr`. Never throws for a GitHub or network failure.
+ */
+export async function updatePr(
+  i: UpdatePrInput,
+  o: GithubCallOptions,
+): Promise<GithubResult<PrState>> {
+  if (i.base !== undefined) assertBranchName(i.base);
+  const gh = prTarget(i);
+  if ("ok" in gh) return gh;
+  const patch = {
+    ...(i.base !== undefined ? { base: i.base } : {}),
+    ...(i.title !== undefined ? { title: i.title.slice(0, 256) } : {}),
+    ...(i.body !== undefined ? { body: i.body.slice(0, 60_000) } : {}),
+  };
+  if (Object.keys(patch).length === 0)
+    throw new WorkspaceError("config", "nothing to change in the pull request");
+  const now = o.now ?? Date.now;
+  try {
+    const res = await o.fetch(`${o.apiBase}${repoPathOf(gh)}/pulls/${i.number}`, {
+      method: "PATCH",
+      headers: githubHeaders(i.token!),
+      body: JSON.stringify(patch),
+      signal: signalOf(o),
+    });
+    if (!res.ok) return failureOf(res, now());
+    const pr = prStateOf(await res.json());
+    return pr ? { ok: true, value: pr } : failure("failed", res.status);
+  } catch {
+    return failure("failed");
+  }
 }

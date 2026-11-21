@@ -37,6 +37,11 @@ export interface ChildView {
   deletions: number;
   /** Commits beyond where the child started. With `files` (uncommitted only) 0, nothing changed. */
   commits: number;
+  /**
+   * Its copy's status could not be read: `files`, `additions`, `deletions` and `commits` are 0
+   * because nothing is known, not because nothing changed. The review queue says so.
+   */
+  statusError: boolean;
   /** The child's folder has a remote the app may push to: a pull request can be opened. */
   canOpenPr: boolean;
   /** Commits on the lead's branch (stacked) or the base branch (independent) that the child lacks. */
@@ -101,6 +106,7 @@ export async function viewOf(ctx: Ctx, space: SpaceRef, child: Child): Promise<C
   let additions = 0;
   let deletions = 0;
   let commits = 0;
+  let statusError = false;
   let tip = childSession.tipSha ?? childSession.baseSha ?? null;
   if (!closed && childRef) {
     try {
@@ -113,7 +119,8 @@ export async function viewOf(ctx: Ctx, space: SpaceRef, child: Child): Promise<C
         tip = s.status.tipSha;
       }
     } catch {
-      // The numbers the chat header shows; zeros when they cannot be read.
+      // The numbers the chat header shows; zeros when they cannot be read, and said so.
+      statusError = true;
     }
   }
 
@@ -151,6 +158,7 @@ export async function viewOf(ctx: Ctx, space: SpaceRef, child: Child): Promise<C
     additions,
     deletions,
     commits,
+    statusError,
     // The same rule as the session's own pull request (`requestPr` refuses without a remote).
     canOpenPr: !isScratch(child) && !!facts.workspace?.remoteUrl,
     behind,

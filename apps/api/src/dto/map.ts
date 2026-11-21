@@ -138,6 +138,7 @@ export function agentDto(
     perRunLimitUsd: usdOrNull(a.runCapMicrousd),
     weeklyLimitUsd: usdOrNull(a.weekCapMicrousd),
     canLead: a.canLead,
+    autonomy: a.autonomy,
     isBundled: bundled,
     bundledVersion: a.sourceVersion,
     updateAvailable: bundled && !isEdited && source.updateAvailable,
@@ -276,7 +277,8 @@ export function sessionDto(
     status,
     changes: s.changes as SessionDto["changes"],
     prUrl: s.prUrl,
-    canOpenPr: Boolean(o.workspace?.remoteUrl ?? o.workspace?.cloneUrl),
+    // A remote to push to, and a copy to push from: a merged child's copy and branch are gone.
+    canOpenPr: Boolean(o.workspace?.remoteUrl ?? o.workspace?.cloneUrl) && s.checkoutPath !== null,
     ...(o.folders && o.folders.length > 0
       ? {
           folders: o.folders.map(({ row, name }) => ({

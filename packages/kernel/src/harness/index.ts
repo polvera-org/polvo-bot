@@ -3,12 +3,15 @@
 
 export { buildHarnessEnv, type HarnessEnvOptions } from "./env.js";
 export {
+  PRLIMIT_BIN,
   SETPRIV_BIN,
+  describeLimitStop,
   dropPrivileges,
   eventQueue,
   execCapture,
   probeChildCaps,
   spawnHarness,
+  withProcessLimits,
   type EventQueue,
   type ExecResult,
   type ProcExit,
@@ -20,6 +23,7 @@ export { createJsonLineParser, parseJsonLine } from "./jsonl.js";
 export { failedHandle, runHarnessProcess, type ProcessRunOptions } from "./run.js";
 export { createRunWatchdog, type RunWatchdog } from "./watchdog.js";
 export { RunNetwork, type RunNetworkService } from "./run-network.js";
+export { addRunUserHold, holdRunUser, withRunUser, type RunUserHold } from "./run-user-holds.js";
 export {
   BILLING_KEY,
   DEFAULT_SUBSCRIPTION_MAX_TURNS,
