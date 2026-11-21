@@ -547,8 +547,10 @@ async function finish(
   // 5. Deliver. Landing first (design §2.2): only "Review and fix issues" with `landFixes` on, all
   // checks green, the bot's own PR on a branch Polvo's server named; anything else is a stacked
   // PR into the PR's own branch (G8), a draft when no check ran or a broken check stayed broken.
-  const land = await landing(f, pull, checks.kind === "ran" && isGreen(checks.rows));
+  let land = await landing(f, pull, checks.kind === "ran" && isGreen(checks.rows));
   if (land.kind === "refuse") return settle("escalated", "fix_refused", land.message, { attempts: attempt, ...ledger });
+  /** Set when the engine would not land the fix (review M3) and it went out as a stacked PR. */
+  let notLanded: string | null = null;
   const draft = checks.kind !== "ran" || brokenAfterTries;
   const prChecks: FixPrChecks =
     checks.kind === "ran" ? { kind: "ran", rows: checks.rows, tries: attempt, brokenAfterTries } : { kind: checks.kind };
@@ -562,9 +564,8 @@ async function finish(
       redact: redactorOf(ctx.services),
       ...(landed ? { landed } : {}),
     });
-  let published: { prUrl: string | null; prNumber: number | null; pushedSha: string };
-  try {
-    published = await managed.publishFix(s.space, {
+  const publish = () =>
+    managed.publishFix(s.space, {
       sessionId,
       base: pull.head.ref,
       title: fixTitle(review.prNumber),
@@ -572,6 +573,18 @@ async function finish(
       expectHeadSha: review.headSha,
       ...(land.kind === "land" ? { mode: "land" as const, defaultBranch: land.defaultBranch } : draft ? { draft: true } : {}),
     });
+  let published: { prUrl: string | null; prNumber: number | null; pushedSha: string };
+  try {
+    try {
+      published = await publish();
+    } catch (err) {
+      // A dependency or lockfile change never lands (review M3): it goes out as a stacked PR the
+      // owner merges, which is the gate landing would skip.
+      if (land.kind !== "land" || (err as { detail?: { reason?: string } }).detail?.reason !== "dependencies") throw err;
+      notLanded = NOT_LANDED_DEPENDENCIES;
+      land = { kind: "stacked" };
+      published = await publish();
+    }
   } catch (err) {
     const e = err as { code?: string; detail?: { reason?: string } };
     if (e.detail?.reason === "head_moved")
@@ -590,9 +603,9 @@ async function finish(
   await withApi(s, (api) =>
     api.comment(review.fullName, review.prNumber, buildFixReply({ fixPrNumber: published.prNumber, draft, ledgerId: row.id })),
   ).catch((err: unknown) => ctx.log.warn({ err: errorText(err) }, "github: could not link the fix PR on the review"));
-  const opened = published.prUrl
+  const opened = `${published.prUrl
     ? `Opened ${draft ? "a draft " : ""}fix PR${published.prNumber ? ` #${published.prNumber}` : ""}.`
-    : `Pushed ${row.fixBranch ?? "the fix branch"}; the pull request could not be opened.`;
+    : `Pushed ${row.fixBranch ?? "the fix branch"}; the pull request could not be opened.`}${notLanded ? ` ${notLanded}` : ""}`;
   const patch: Patch = { fixPrUrl: published.prUrl, attempts: attempt, delivered: draft ? "draft" : "stacked", ...ledger };
   if (checks.kind === "dev_mode") return settle("fixed", null, `${opened} ${DEV_MODE_CHECKS}`, patch);
   if (checks.kind === "none") return settle("fixed", null, `${opened} ${NO_CHECKS}`, patch);
@@ -603,6 +616,10 @@ async function finish(
   if (already.length) return settle("fixed", null, `${opened} Already failing before this fix: ${names(already)}.`, patch);
   return settle("fixed", null, `${opened} Its checks passed.`, patch);
 }
+
+/** Why a fix that could have landed went out as a PR instead (review M3). */
+export const NOT_LANDED_DEPENDENCIES =
+  "It changes dependencies or a lockfile, so it was not added to the branch: an install could run code nobody checked. Merge the fix PR yourself if it is right.";
 
 /** The fix gate at `fixPrsPerPr` for "Review and fix issues": the loop stops, and says so once. */
 async function roundsUsed(f: Fix): Promise<Result> {

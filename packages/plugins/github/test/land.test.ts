@@ -317,6 +317,47 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(prHead()).toBe(sha("a"));
   });
 
+  // Review M3: the engine refuses to land a dependency or lockfile change; it goes out as a PR.
+  it("a fix the engine will not land because it changes dependencies goes out as a stacked PR, and says why", async () => {
+    const r = await setup({ rubric: "autonomous", findings: v2([minor()]) });
+    checks();
+    w.workspaces.refuseNext(
+      Object.assign(new Error("The fix changes dependencies or a lockfile: package.json, pnpm-lock.yaml."), {
+        code: "refused",
+        detail: { reason: "dependencies" },
+      }),
+    );
+    const out = await fixAll(ctx({ reviewId: r.id }));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    // The land was asked and refused; the second publish is a stacked PR into the PR's branch.
+    expect(landed()).toHaveLength(0);
+    expect(w.workspaces.published).toEqual([expect.objectContaining({ base: OWN, expectHeadSha: sha("a") })]);
+    expect(w.workspaces.published[0]!.mode).toBeUndefined();
+    expect(w.workspaces.published[0]!.body).toContain("polvo");
+    expect(w.gh.openedPulls(REPO)).toHaveLength(1);
+    expect(ownUpdates()).toEqual([]);
+    expect(prHead()).toBe(sha("a"));
+    expect(await ledger(fixId(out))).toMatchObject({ delivered: "stacked" });
+    expect((out as { summary: string }).summary).toContain("It changes dependencies or a lockfile, so it was not added to the branch");
+  });
+
+  it("a fix that adds agent instructions is refused in land mode, and nothing is pushed", async () => {
+    const r = await setup({ rubric: "autonomous", findings: v2([minor()]) });
+    checks();
+    w.workspaces.refuseNext(
+      Object.assign(new Error("The fix adds or changes agent instructions or settings: AGENTS.md."), {
+        code: "refused",
+        detail: { reason: "agent_config" },
+      }),
+    );
+    const out = await fixAll(ctx({ reviewId: r.id }));
+    expect(out).toMatchObject({ output: { state: "escalated", reason: "fix_refused" } });
+    expect((out as { summary: string }).summary).toContain("AGENTS.md");
+    expect(w.workspaces.published).toHaveLength(0);
+    expect(w.gh.state.refUpdates).toEqual([]);
+    expect(w.gh.openedPulls()).toHaveLength(0);
+  });
+
   // ── landing ────────────────────────────────────────────────────────────────────────────────
 
   it("lands one fix commit on the bot's own PR as a fast-forward of the reviewed head, and says so on the PR", async () => {

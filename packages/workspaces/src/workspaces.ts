@@ -43,6 +43,7 @@ import {
   isSensitivePath as baseIsSensitive,
   literal,
   newPath,
+  PACKAGE_DEPENDENCY_KEYS,
   realDir,
   safeRepoRel,
 } from "./paths.js";
@@ -612,25 +613,31 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
   }
 
   /** The `package.json` files among `files` whose `scripts` differ between `from` and `to`. */
-  async function scriptsChanged(
+  const scriptsChanged = (mirror: string, from: string, to: string, files: string[]) =>
+    packageFieldsChanged(mirror, from, to, files, ["scripts"]);
+
+  /** The `package.json` files among `files` where any of `keys` differs between `from` and `to`. */
+  async function packageFieldsChanged(
     mirror: string,
     from: string,
     to: string,
     files: string[],
+    keys: readonly string[],
   ): Promise<string[]> {
-    const scriptsAt = async (rev: string, file: string): Promise<string> => {
+    const fieldsAt = async (rev: string, file: string): Promise<string> => {
       const r = await hostGit(mirror, ["cat-file", "blob", `${rev}:${file}`], { ok: [0, 128] });
       if (r.code !== 0) return "null";
       try {
-        const parsed = JSON.parse(r.stdout) as { scripts?: unknown };
-        return JSON.stringify(parsed?.scripts ?? null);
+        const parsed = JSON.parse(r.stdout) as Record<string, unknown> | null;
+        if (keys.length === 1) return JSON.stringify(parsed?.[keys[0]!] ?? null);
+        return JSON.stringify(keys.map((k) => parsed?.[k] ?? null));
       } catch {
         return "unparsable";
       }
     };
     const out: string[] = [];
     for (const f of files.filter((p) => p === "package.json" || p.endsWith("/package.json"))) {
-      const [before, after] = [await scriptsAt(from, f), await scriptsAt(to, f)];
+      const [before, after] = [await fieldsAt(from, f), await fieldsAt(to, f)];
       if (before !== after || after === "unparsable") out.push(f);
     }
     return out;
@@ -2043,13 +2050,15 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     },
 
     /**
-     * What the branch changes against its base, for a publish gate (contract G8): the files, and
-     * the `package.json` files whose `scripts` differ (a script runs on install or test).
+     * What the branch changes against its base, for a publish gate (contract G8): the files, the
+     * `package.json` files whose `scripts` differ (a script runs on install or test), and those
+     * whose dependency fields differ (`PACKAGE_DEPENDENCY_KEYS`; a fix that lands may not).
      */
     async branchChanges(c: CheckoutRef): Promise<{
       tip: string;
       files: string[];
       packageScriptsChanged: string[];
+      packageDepsChanged: string[];
     }> {
       checkRef(c);
       const mirror = await mirrorOf(c.mirrorPath);
@@ -2068,7 +2077,8 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         .split("\0")
         .filter(Boolean);
       const packageScriptsChanged = await scriptsChanged(mirror, c.baseSha, tip, files);
-      return { tip, files, packageScriptsChanged };
+      const packageDepsChanged = await packageFieldsChanged(mirror, c.baseSha, tip, files, PACKAGE_DEPENDENCY_KEYS);
+      return { tip, files, packageScriptsChanged, packageDepsChanged };
     },
 
     /**
