@@ -171,6 +171,11 @@ jobs:
         timeout-minutes: 10
         run: pnpm install --frozen-lockfile
 
+      # A test reading a package it does not depend on would be out of every scope: each such read
+      # must be a dependency or in ci-scope.mjs EXTRA_DEPENDENTS. Before the build (no dist/ yet).
+      - name: Cross-package reads in tests
+        run: node scripts/cross-reads.mjs
+
       - name: Runner
         run: |
           {

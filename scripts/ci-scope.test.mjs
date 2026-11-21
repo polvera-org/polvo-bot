@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import {
+  EXTRA_DEPENDENTS,
   FULL_FILES,
   classify,
   decide,
@@ -20,6 +21,7 @@ import {
   repo,
   resolveBase,
   scope,
+  withExtraDependents,
 } from "./ci-scope.mjs";
 
 /** The workspace as `turbo ls` lists it, trimmed to what the cases need. */
@@ -92,14 +94,15 @@ describe("decide: skip", () => {
 });
 
 describe("decide: affected", () => {
-  test("apps/web only: web, the frontend group, no isolation and no macOS", () => {
+  test("apps/web only: web and api (its contract tests), no isolation and no macOS", () => {
     const s = run(["apps/web/src/App.tsx", "apps/web/test/app.test.tsx"]);
     assert.equal(s.mode, "affected");
-    assert.deepEqual(s.packages, ["@polvo/web"]);
-    assert.equal(s.filter, "--filter=@polvo/web");
-    assert.deepEqual(groupNames(s), ["frontend"]);
-    assert.deepEqual(s.groups[0].packages, ["@polvo/web"]);
-    assert.equal(s.groups[0].db, false);
+    assert.deepEqual(s.packages, ["@polvo/api", "@polvo/web"]);
+    assert.equal(s.filter, "--filter=@polvo/api --filter=@polvo/web");
+    assert.deepEqual(groupNames(s), ["api", "frontend"]);
+    const frontend = s.groups.find((g) => g.group === "frontend");
+    assert.deepEqual(frontend.packages, ["@polvo/web"]);
+    assert.equal(frontend.db, false);
     assert.equal(s.code, true);
     for (const k of ["lint_root", "isolation", "scripts", "macos"]) assert.equal(s[k], false, k);
   });
@@ -138,11 +141,11 @@ describe("decide: affected", () => {
   test("a package owner turbo missed is added back", () => {
     const s = decide({
       base: "abc",
-      files: ["apps/web/src/a.ts"],
+      files: ["apps/www/src/a.ts"],
       packages: WORKSPACE,
       affected: [],
     });
-    assert.deepEqual(s.packages, ["@polvo/web"]);
+    assert.deepEqual(s.packages, ["@polvo/www"]);
   });
 
   test("deploy/workspace/install.sh: scripts, macOS and isolation, no test group, no package check", () => {
@@ -176,9 +179,53 @@ describe("decide: affected", () => {
   });
 
   test("docs next to code do not change the code's scope", () => {
-    const s = run(["apps/web/src/App.tsx", "docs/dev.md"]);
+    const s = run(["apps/www/src/App.tsx", "docs/dev.md"]);
     assert.equal(s.mode, "affected");
-    assert.deepEqual(s.packages, ["@polvo/web"]);
+    assert.deepEqual(s.packages, ["@polvo/www"]);
+  });
+});
+
+describe("decide: extra dependents (tests reading a package they do not depend on)", () => {
+  const WS = [
+    ...WORKSPACE,
+    { name: "@polvo/bundles", path: "packages/bundles" },
+    { name: "@polvo/site-kit", path: "packages/site-kit" },
+  ];
+  // Turbo's dependents only: api depends on bundles and site-kit, nothing depends on web.
+  const only = (names) => () => names;
+  const decideOn = (file, affected) =>
+    decide({ base: "abc", files: [file], packages: WS, affected: only(affected) });
+
+  test("every entry names known packages, and none lists itself", () => {
+    for (const [changed, readers] of Object.entries(EXTRA_DEPENDENTS)) {
+      assert.match(changed, /^@polvo\//);
+      assert.ok(readers.length > 0, changed);
+      assert.ok(!readers.includes(changed), changed);
+    }
+  });
+
+  test("@polvo/web: the api group runs (its contract tests load apps/web/src)", () => {
+    const s = decideOn("apps/web/src/api/automations.ts", ["@polvo/web"]);
+    assert.deepEqual(s.packages, ["@polvo/api", "@polvo/web"]);
+    assert.deepEqual(groupNames(s), ["api", "frontend"]);
+  });
+
+  test("@polvo/bundles: web's tests run (they read its dist and content)", () => {
+    const s = decideOn("packages/bundles/content/team.json", ["@polvo/bundles", "@polvo/api"]);
+    assert.deepEqual(s.packages, ["@polvo/api", "@polvo/bundles", "@polvo/web"]);
+    assert.deepEqual(groupNames(s), ["api", "frontend", "rest"]);
+  });
+
+  test("@polvo/site-kit: bundles' tests run, and through bundles web's", () => {
+    const s = decideOn("packages/site-kit/AGENT_GUIDE.md", ["@polvo/site-kit", "@polvo/api"]);
+    assert.deepEqual(s.packages, ["@polvo/api", "@polvo/bundles", "@polvo/site-kit", "@polvo/web"]);
+  });
+
+  test("withExtraDependents follows chains, stops on cycles, and sorts", () => {
+    const extra = { a: ["b"], b: ["c", "a"], c: [] };
+    assert.deepEqual(withExtraDependents(["a"], extra), ["a", "b", "c"]);
+    assert.deepEqual(withExtraDependents(["z"], extra), ["z"]);
+    assert.deepEqual(withExtraDependents([], extra), []);
   });
 });
 
@@ -400,8 +447,11 @@ describe("inputs and outputs", () => {
       lines.map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
     );
     assert.equal(out.mode, "affected");
-    assert.deepEqual(JSON.parse(out.packages), ["@polvo/web"]);
-    assert.equal(JSON.parse(out.groups)[0].name, "frontend");
+    assert.deepEqual(JSON.parse(out.packages), ["@polvo/api", "@polvo/web"]);
+    assert.deepEqual(
+      JSON.parse(out.groups).map((g) => g.name),
+      ["api", "frontend"],
+    );
     assert.equal(out.macos, "false");
     assert.ok(Array.isArray(JSON.parse(out.reasons)));
   });
@@ -441,7 +491,7 @@ describe("in a git repository", () => {
     const s = scope({ event: "push", ref: "refs/heads/dev", before }, r);
     assert.equal(s.mode, "affected");
     assert.equal(s.base, before);
-    assert.deepEqual(s.packages, ["@polvo/web"]);
+    assert.deepEqual(s.packages, ["@polvo/api", "@polvo/web"]);
   });
 
   test("a docs-only push skips; a renamed file counts at both paths", () => {

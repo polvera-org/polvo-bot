@@ -21,11 +21,11 @@ const lines = (p) => p.run.map(commandLine);
 const skippedNames = (p) => p.skipped.map((k) => k.name);
 
 describe("plan", () => {
-  test("apps/web only: build, lint, typecheck and test for web; scripts and isolation skipped", () => {
+  test("apps/web only: build, lint, typecheck and test for web (and api, its contract tests); scripts and isolation skipped", () => {
     const p = plan(decided(["apps/web/src/App.tsx"], ["@polvo/web"]));
     assert.deepEqual(lines(p), [
-      "pnpm turbo run build lint typecheck --filter=@polvo/web --continue",
-      "pnpm turbo run test --filter=@polvo/web --continue",
+      "pnpm turbo run build lint typecheck --filter=@polvo/api --filter=@polvo/web --continue",
+      "pnpm turbo run test --filter=@polvo/api --filter=@polvo/web --continue",
     ]);
     assert.deepEqual(skippedNames(p), ["script tests", "isolation"]);
   });

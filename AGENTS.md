@@ -34,6 +34,11 @@ do not treat them as current instructions, and do not edit them.
   changed since `dev` (committed or not), and it says what it skipped and why (`--base <ref>` for
   another base). The full check, before you hand a branch over or when unsure:
   `pnpm turbo run build`, `pnpm lint`, `pnpm typecheck`, `pnpm test`.
+- A test that reads another package's files (a path into `apps/<x>` or `packages/<x>`, or an
+  `@polvo/*` import) needs that package as a dependency in its `package.json`. Where that is wrong,
+  list it in `EXTRA_DEPENDENTS` in `scripts/ci-scope.mjs` and add the path to the test task's
+  `inputs` in `turbo.json`; otherwise CI does not run the test when that package changes.
+  `node scripts/cross-reads.mjs` (CI's static job) fails on a read that is neither.
 - Never use a raw HTML control where `@polvo/ui` has a component: no bare `<select>`, unstyled
   inputs or default scrollbars. If a component is missing, add it to `@polvo/ui` and use it
   everywhere.

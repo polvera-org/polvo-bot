@@ -75,6 +75,23 @@ export const GROUPS = [
   { name: "rest", packages: null, shards: 1, db: true },
 ];
 
+/**
+ * Packages whose tests read another package's files without depending on it, so turbo does not
+ * list them as its dependents: `{ changed: [whose tests read it] }`. Applied after turbo's
+ * affected list, until nothing more is added. Each entry has a matching `inputs` (or `dependsOn`)
+ * in turbo.json, so a cached test result cannot outlive a change it read. scripts/cross-reads.mjs
+ * fails CI when a test reads a package that is neither a dependency nor listed here.
+ */
+export const EXTRA_DEPENDENTS = {
+  // apps/api/test/contract loads the web client (apps/web/src/api) and drives the API with it.
+  "@polvo/web": ["@polvo/api"],
+  // apps/web/test: market-mock.test.ts imports packages/bundles/dist, team-rules.test.ts reads
+  // packages/bundles/content/team.json.
+  "@polvo/bundles": ["@polvo/web"],
+  // packages/bundles/test/content.test.ts reads packages/site-kit/AGENT_GUIDE.md.
+  "@polvo/site-kit": ["@polvo/bundles"],
+};
+
 const PACKAGE_AREAS = ["apps/", "packages/"];
 const ZERO_SHA = /^0+$/;
 
@@ -201,7 +218,7 @@ export function decide({ base, files, packages, affected }) {
     }
     const fromTurbo = typeof affected === "function" ? affected() : affected;
     // Turbo adds the dependents; the owners are added again in case it ever missed one.
-    names = [...new Set([...fromTurbo, ...owned])].sort();
+    names = withExtraDependents([...fromTurbo, ...owned]);
   }
 
   const side = byKind.side;
@@ -222,6 +239,21 @@ export function decide({ base, files, packages, affected }) {
     scripts: side.length > 0,
     macos: side.some((f) => MACOS_PATHS.test(f)),
   };
+}
+
+/** The names plus their EXTRA_DEPENDENTS, transitively; sorted, without duplicates. */
+export function withExtraDependents(names, extra = EXTRA_DEPENDENTS) {
+  const out = new Set(names);
+  const queue = [...out];
+  while (queue.length > 0) {
+    for (const d of extra[queue.shift()] ?? []) {
+      if (!out.has(d)) {
+        out.add(d);
+        queue.push(d);
+      }
+    }
+  }
+  return [...out].sort();
 }
 
 const SKIPPED = {
