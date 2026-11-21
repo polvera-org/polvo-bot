@@ -337,7 +337,7 @@ describe("automation editor: ready-made ones that are set up per repository", ()
     const res = await server.fetch("/api/automations/bundled/install", {
       method: "POST",
       headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
-      body: JSON.stringify({ key: "github/review-and-fix-issues", pluginId: "github" }),
+      body: JSON.stringify({ key: "github/review-resolve-prs", pluginId: "github" }),
     });
     expect(res.status).toBe(409);
     expect(((await res.json()) as { error: { message: string } }).error.message).toMatch(/set up per repository/);

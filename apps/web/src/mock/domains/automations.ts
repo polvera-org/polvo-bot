@@ -337,7 +337,7 @@ function bundledList(ctx: MockContext): BundledAutomationDto[] {
   if (enabledPlugins(ctx).has("github")) {
     out.push({
       pluginId: "github",
-      key: "github/review-and-fix-issues",
+      key: "github/review-resolve-prs",
       version: 1,
       name: "Review and fix issues",
       summary: "Reads new issues on a repository and opens a fix for the small ones.",

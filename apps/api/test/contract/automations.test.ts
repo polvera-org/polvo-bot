@@ -389,6 +389,22 @@ describe.skipIf(!reachable)("automations contract (web client against the compos
     expect(again.filter((b) => b.pluginId === "bundles").every((b) => b.installedId !== null)).toBe(true);
   });
 
+  it("a ready-made one with slots to fill says so, and is not installed from here", async () => {
+    expect((await c.call("PATCH", "/api/plugins/github", { enabled: true })).status).toBe(200);
+    const bundled = z.array(bundledAutomationSchema).parse(await web.listBundledAutomations());
+    const github = bundled.filter((b) => b.pluginId === "github");
+    expect(github.map((b) => b.key).sort()).toEqual(["github/review-fix-prs", "github/review-prs", "github/review-resolve-prs"]);
+    expect(github.every((b) => b.needsSetup)).toBe(true);
+    expect(bundled.filter((b) => b.pluginId === "bundles").every((b) => !b.needsSetup)).toBe(true);
+
+    const res = await c.call<{ error: { code: string; message: string } }>("POST", "/api/automations/bundled/install", {
+      key: "github/review-resolve-prs",
+      pluginId: "github",
+    });
+    expect(res.status).toBe(409);
+    expect(res.json.error.message).toMatch(/set up per repository/);
+  });
+
   it("getAutomationUpdatePreview and applyAutomationUpdate: the plugin's version, and an edited copy needs force", async () => {
     const list = z.array(automationSchema).parse(await web.listAutomations());
     const a = list.find((x) => x.marketEntryId === "core/plan-my-day")!;
