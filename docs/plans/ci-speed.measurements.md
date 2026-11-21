@@ -1,4 +1,4 @@
-# ci-speed: S3 and S6 measurements
+# ci-speed: S3, S6 and S7 measurements
 
 Every number is from the homelab (12 cores, 46 GB, Node 26, Postgres 17.6 in `polvo-check-db`),
 `POLVO_REQUIRE_TEST_DB=1`, vitest 3.2.7 run straight in the package (`npx vitest run`, no turbo
@@ -112,3 +112,41 @@ An earlier, loaded run of the base took 408 s (load 6.0).
 ui, web: **not tried** (time-boxed out; full checks move to GitHub Actions).
 
 engine/db spaces (D13 "measure first"): **not measured**.
+
+## S7: GitHub Actions, before and after
+
+Before: the single `check` job (design section 1.2), plus isolation and the macOS script leg.
+After: PR #5, both runs full scope (the branch changes `ci.yml` and `turbo.json`), ubuntu-24.04
+(2 vCPU, 8 GB) and macos-15. Run 44869712308 (head 4469306) started with no turbo cache for the
+new keys; run 44871545114 (head 62e97e7, the review fixes) restored the first run's caches by
+prefix (`turbo-v2-<job>-Linux-`). Job times are from `gh run view <id> --json jobs`.
+
+| Job | Before (dev, full) | After, run 1 (cold) | After, run 2 (warm) | Turbo tasks cached, run 2 |
+| --- | --- | --- | --- | --- |
+| scope | (in check) | 39 s | 26 s | n/a |
+| check (build, lint, typecheck, test) | 808-1220 s | | | |
+| static (build, lint, typecheck) | (in check: 158-324 s) | 310 s | 151 s | 54 of 61 |
+| test (engine 1/2) | (in check: test 525-854 s) | 174 s | 50 s | 1 of 1 |
+| test (engine 2/2) | | 164 s | 52 s | 1 of 1 |
+| test (api) | | 268 s | 190 s | 17 of 19 |
+| test (frontend) | | 289 s | 161 s | 2 of 5 |
+| test (rest) | | 206 s | 57 s | 18 of 19 |
+| isolation | 157-208 s | 167 s | 169 s | 0 of 18 (not cached by design) |
+| scripts (ubuntu-24.04) | 60 s (approx.) | 60 s | 70 s | n/a |
+| scripts (macos-15) | 69-99 s | 74 s | 71 s | n/a |
+| ci ok | n/a | 12 s | 13 s | n/a |
+| **Wall, whole run** | **13.5-20 min** (check + queue) | **6 min 12 s** | **3 min 58 s** | |
+
+Read off the table:
+
+- **Cache hits:** every turbo job restored its cache in run 2 (`Cache restored from key:
+  turbo-v2-<job>-Linux-<sha of run 1>`), and the engine shards were fully cached. The tasks that
+  still ran were the ones run 2 changed: api's and web's tests and bundles' build (the M1 and M2
+  inputs), and the static tasks over the touched packages.
+- **Cold full run:** 6.2 min wall against 13.5-20 min before, from the parallel groups. The
+  slowest legs are frontend (289 s, of which `@polvo/bundles#build` is now part since M2) and api
+  (268 s).
+- **Engine shards** are balanced (174 s and 164 s).
+- **Not measured here:** a docs-only run and an affected-only run on real PRs (both runs were
+  full); billed minutes (from wall times and rounding only: run 2 is about 12 Linux jobs of 1-4
+  min plus 2 min on macOS at 10x).
