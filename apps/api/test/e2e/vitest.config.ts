@@ -13,6 +13,8 @@ export default defineConfig({
     root: new URL("../..", import.meta.url).pathname,
     include: ["test/e2e/**/*.test.ts", "test/contract/**/*.test.ts"],
     pool: "forks",
+    // The run's migrated template database (also listed by ../../vitest.config.ts; created once).
+    globalSetup: ["./test/support/global-db.ts"],
     // `turbo run test` runs 4 packages at once (turbo.json); each file here boots a whole server.
     maxWorkers: 3,
     testTimeout: 60_000,

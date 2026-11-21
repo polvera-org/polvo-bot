@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { Client, SKIP_MESSAGE, dbReachable, finished, freePort, removeDir, runOf, send, setupOwner, signIn, stackEnv, tempDir, threadOf, throwawayDb, until } from "./support/stack.js";
+import { Client, SKIP_MESSAGE, dbReachable, finished, freePort, removeDir, retryOnPortClash, runOf, send, setupOwner, signIn, stackEnv, tempDir, threadOf, throwawayDb, until } from "./support/stack.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MAIN = path.resolve(here, "../../dist/main.js");
@@ -72,19 +72,23 @@ describe.skipIf(!reachable)("the built process", () => {
     db = await throwawayDb();
     dataDir = tempDir();
     pidDir = tempDir("polvo-e2e-pids-");
-    const apiPort = await freePort();
-    env = {
-      ...stackEnv({ dbUrl: db.url, dataDir, pagesPort: await freePort() }),
-      POLVO_PORT: String(apiPort),
-      POLVO_CLAUDE_BIN: FAKE_CLAUDE,
-      POLVO_CURSOR_BIN: path.join(pidDir, "no-cursor-agent"),
-      // No real CLI reachable by name, so a fallback to "claude" fails instead of spending.
-      PATH: (process.env.PATH ?? "")
-        .split(path.delimiter)
-        .filter((d) => !existsSync(path.join(d, "claude")) && !existsSync(path.join(d, "cursor-agent")))
-        .join(path.delimiter),
-    };
-    server = await boot(env);
+    // Both ports are picked again when another process took one before the server listened.
+    let apiPort = 0;
+    server = await retryOnPortClash(async () => {
+      apiPort = await freePort();
+      env = {
+        ...stackEnv({ dbUrl: db.url, dataDir, pagesPort: await freePort() }),
+        POLVO_PORT: String(apiPort),
+        POLVO_CLAUDE_BIN: FAKE_CLAUDE,
+        POLVO_CURSOR_BIN: path.join(pidDir, "no-cursor-agent"),
+        // No real CLI reachable by name, so a fallback to "claude" fails instead of spending.
+        PATH: (process.env.PATH ?? "")
+          .split(path.delimiter)
+          .filter((d) => !existsSync(path.join(d, "claude")) && !existsSync(path.join(d, "cursor-agent")))
+          .join(path.delimiter),
+      };
+      return boot(env);
+    });
     c = new Client(`http://127.0.0.1:${apiPort}`);
   }, 120_000);
   afterAll(async () => {

@@ -17,6 +17,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint .",
     "test": "vitest run",
     "lock": "UPDATE_LOCK=1 vitest run test/versions.test.ts"
   },

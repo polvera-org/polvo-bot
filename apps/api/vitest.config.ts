@@ -7,7 +7,10 @@ import { workspaceSource } from "../../vitest.shared.js";
 // alone with `pnpm test:e2e`). One pool keeps the workers busy across both instead of running
 // one after the other.
 export default defineConfig({
+  resolve: { alias: workspaceSource },
   test: {
+    // One migrated template database for the run; each file copies it (test/support/global-db.ts).
+    globalSetup: ["./test/support/global-db.ts"],
     // `turbo run test` runs 4 packages at once (turbo.json); the API is the heaviest, so 3 here.
     maxWorkers: 3,
     projects: [
@@ -17,7 +20,7 @@ export default defineConfig({
           name: "api",
           include: ["test/**/*.test.ts"],
           exclude: ["test/e2e/**", "test/contract/**", "node_modules/**"],
-          // Each file migrates its own throwaway database; under load that needs room.
+          // Each file builds the whole API over its own database; under load that needs room.
           testTimeout: 30_000,
           hookTimeout: 60_000,
         },

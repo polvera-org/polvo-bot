@@ -1,66 +1,97 @@
-# CI: one job, `check`. Install, build, lint, typecheck and test against Postgres 17 + pgvector.
-# Design: docs/plans/ci.design.md, section 4. Review and fixes: docs/reviews/ci-review.md.
+# CI: check only what a change affects, in parallel jobs, from a warm turbo cache.
+# Design: docs/plans/ci-speed.design.md (section 3.2), on top of docs/plans/ci.design.md.
 #
-# - PRs into dev and main run only what the PR affects (turbo --affected), from a warm turbo cache,
-#   unless the PR touches anything outside apps/ and packages/ (root configs, lockfile, .nvmrc,
-#   .github/, docs/design/, scripts/): then they run everything.
-# - Pushes to dev and main run everything, cached. main moves rarely; its runs are never cancelled.
+#   scope ──┬─ static          build, lint, typecheck of the affected packages (+ root lint)
+#           ├─ test (<group>)  one job per test group: engine 1/2, engine 2/2, api, frontend, rest
+#           ├─ isolation       the walls inside the workspace container
+#           ├─ scripts         script tests + shellcheck on Linux
+#           ├─ scripts-macos   script tests on macOS (install.sh runs there too)
+#           └─ audit           pushes only, report only
+#   ci ok ← all of them: the one status to read and to require.
+#
+# - `scope` runs scripts/ci-scope.mjs once; every other job reads its outputs. PR: the merge base
+#   with the base branch. Push to dev: the commit before the push. Push to main, schedule, manual
+#   run: everything. Documentation only: no code job runs, `ci ok` still reports.
+# - `ci ok` is green only when `scope` succeeded and every other job succeeded or was skipped
+#   because the scope did not ask for it (scripts/ci-ok.mjs). Failed or cancelled anywhere: red.
+# - Guardrails: nightly a full run on dev with the cache (catches scope mistakes); Sunday a full run
+#   with --force (catches inputs turbo does not know about). Schedules run from the default
+#   branch's copy of this file and check out dev.
 # - Nothing here names a secret or asks for an identity token: a PR's run holds a read-only token for
 #   this repo and nothing else. No pull_request_target, workflow_run or issue_comment.
 # - Every action is pinned by full commit SHA (Dependabot proposes updates monthly).
-#
-# Known limits, accepted: GitHub's path filter looks at the first 300 changed files only (a larger
-# PR whose first 300 are docs may not run), and Dependabot reads its config from main only.
 name: CI
 
 on:
   pull_request:
     branches: [dev, main]
+    # No `edited`: a retargeted PR keeps the scope of its old base until the next push, or a close
+    # and reopen. A skipped run on every title edit would post a `skipped` "ci ok" (which counts as
+    # passing) over a red one (ci-speed.design.md, section 6).
     types: [opened, synchronize, reopened, ready_for_review]
-    # Markdown at the root and everything under docs/ skip CI. docs/design/** stays in: a UI test
-    # reads a file from it. Markdown under apps/ and packages/ always runs: skills, agents, USAGE.md
-    # and AGENT_GUIDE.md ship and have tests.
-    paths: ["**", "!*.md", "!*.mdx", "!LICENSE", "!docs/**", "docs/design/**"]
   push:
     branches: [dev, main]
-    paths: ["**", "!*.md", "!*.mdx", "!LICENSE", "!docs/**", "docs/design/**"]
+  schedule:
+    - cron: "17 3 * * 1-6" # nightly: full, with the cache
+    - cron: "17 3 * * 0" # Sunday: full, cache ignored (--force)
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Check everything (off = only what differs from dev)
+        type: boolean
+        default: true
+      force:
+        description: Ignore the turbo cache (every task runs)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  # A new commit on a PR replaces the PR's run before it. Pushes get a group of their own, so a run
-  # on dev or main is never cancelled (nor dropped while waiting) by a later push.
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('push-{0}', github.run_id) }}
+  # A new commit on a PR replaces the PR's run before it. Everything else gets a group of its own,
+  # so a run on dev or main is never cancelled (nor dropped while waiting) by a later push.
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    # Explicit bash: -e and -o pipefail in every step.
+    shell: bash
+
+env:
+  CI: "true"
+  TURBO_TELEMETRY_DISABLED: "1"
+
 jobs:
-  check:
-    # A PR's run is named apart from a push's; the job summary says whether it ran affected or full.
-    name: ${{ github.event_name == 'pull_request' && 'check (affected)' || 'check' }}
+  scope:
+    name: scope
     # Not drafts. Not the dev → main PR: its head commit already carries dev's push run.
     if: >-
       github.event_name != 'pull_request' ||
       (github.event.pull_request.draft == false && github.head_ref != 'dev')
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 10
     permissions:
       contents: read
-    defaults:
-      run:
-        # Explicit bash: -e and -o pipefail in every step.
-        shell: bash
-    env:
-      CI: "true"
-      TURBO_TELEMETRY_DISABLED: "1"
-      TEST_DATABASE_URL: postgres://polvo:polvo@127.0.0.1:5440/polvo_ci
-      # Database suites fail instead of skipping when Postgres does not answer (design 4.3).
-      POLVO_REQUIRE_TEST_DB: "1"
-      TURBO_SCM_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+      packages: ${{ steps.scope.outputs.packages }}
+      filter: ${{ steps.scope.outputs.filter }}
+      code: ${{ steps.scope.outputs.code }}
+      groups: ${{ steps.scope.outputs.groups }}
+      lint_root: ${{ steps.scope.outputs.lint_root }}
+      isolation: ${{ steps.scope.outputs.isolation }}
+      scripts: ${{ steps.scope.outputs.scripts }}
+      macos: ${{ steps.scope.outputs.macos }}
+      sha: ${{ steps.scope.outputs.sha }}
+      force: ${{ steps.scope.outputs.force }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # --affected and the diffs below need the merge base
+          # A schedule runs on the default branch; the guardrail checks dev.
+          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+          fetch-depth: 0 # the merge base and the push's previous commit
           persist-credentials: false # the token never sits in .git/config beside PR code
 
       # Before anything runs the PR's code (install scripts, builds, tests), so the PR cannot
@@ -87,46 +118,7 @@ jobs:
             echo "::warning::This PR changes build, test, deploy or CI configuration. Read those files before merging."
           fi
 
-      # Affected or full. A PR runs full when it touches anything outside apps/ and packages/ other
-      # than the Markdown and docs the path filter skips: turbo's --affected does not see root
-      # package.json, .nvmrc or docs/design/ changes as affecting the packages. If the diff cannot
-      # be computed, full.
-      - name: Scope
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          affected=""
-          reason="push: everything"
-          if [ "$EVENT" = pull_request ]; then
-            if changed=$(git diff --name-only "origin/${BASE_REF}...HEAD"); then
-              outside=$(printf '%s\n' "$changed" | awk '
-                /^$/ { next }
-                /^(apps|packages)\// { next }
-                /^docs\/design\// { print; next }
-                /^docs\// { next }
-                /^[^\/]+\.mdx?$/ { next }
-                $0 == "LICENSE" { next }
-                { print }')
-              if [ -z "$outside" ]; then
-                affected="--affected"
-                reason="PR: only apps/ and packages/ changed, affected packages only"
-              else
-                reason="PR: files outside apps/ and packages/ changed, everything"
-                printf '%s\n' "$outside" | sed 's/^/- /' > "$RUNNER_TEMP/outside.txt"
-              fi
-            else
-              reason="PR: diff against origin/${BASE_REF} failed, everything"
-            fi
-          fi
-          echo "AFFECTED=$affected" >> "$GITHUB_ENV"
-          echo "Scope: $reason"
-          {
-            echo "### Scope"
-            echo "$reason"
-            if [ -s "$RUNNER_TEMP/outside.txt" ]; then head -n 20 "$RUNNER_TEMP/outside.txt"; fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
+      # turbo (for `turbo ls --affected`) is a dev dependency.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (reads packageManager)
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -136,8 +128,58 @@ jobs:
         timeout-minutes: 10
         run: pnpm install --frozen-lockfile
 
+      - name: Scope
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
+          FULL_INPUT: ${{ inputs.full }}
+          FORCE_INPUT: ${{ inputs.force }}
+        run: |
+          args=()
+          if [ "$EVENT" = workflow_dispatch ] && [ "$FULL_INPUT" = false ]; then args=(--base origin/dev); fi
+          # Writes mode, packages, filter, code, groups, lint_root, isolation, scripts, macos to
+          # GITHUB_OUTPUT and the decision to the job summary. Anything it cannot decide is "full".
+          node scripts/ci-scope.mjs "${args[@]}"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          force=false
+          if { [ "$EVENT" = schedule ] && [ "$CRON" = "17 3 * * 0" ]; } ||
+            { [ "$EVENT" = workflow_dispatch ] && [ "$FORCE_INPUT" = true ]; }; then
+            force=true
+          fi
+          echo "force=$force" >> "$GITHUB_OUTPUT"
+          if [ "$force" = true ]; then echo "- Turbo cache: ignored (--force)" >> "$GITHUB_STEP_SUMMARY"; fi
+
+  # Build, lint and typecheck of the affected packages (each package's deps are built first), and
+  # the root files' lint when scripts or root configs changed. No Postgres.
+  static:
+    name: static
+    needs: scope
+    if: needs.scope.outputs.code == 'true' || needs.scope.outputs.lint_root == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (reads packageManager)
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install
+        timeout-minutes: 10
+        run: pnpm install --frozen-lockfile
+
+      # A test reading a package it does not depend on would be out of every scope: each such read
+      # must be a dependency or in ci-scope.mjs EXTRA_DEPENDENTS. Before the build (no dist/ yet).
+      - name: Cross-package reads in tests
+        run: node scripts/cross-reads.mjs
+
       - name: Runner
-        # For the minutes table in the design (section 4.6).
         run: |
           {
             echo "### Runner"
@@ -146,13 +188,103 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Restore turbo cache
+        if: needs.scope.outputs.force != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
-          key: turbo-${{ runner.os }}-${{ github.sha }}
-          restore-keys: turbo-${{ runner.os }}-
+          key: turbo-v2-static-${{ runner.os }}-${{ needs.scope.outputs.sha }}
+          restore-keys: turbo-v2-static-${{ runner.os }}-
+
+      # One turbo run, so every failure shows in one round (--continue).
+      - name: Build, lint, typecheck
+        id: turbo
+        env:
+          CODE: ${{ needs.scope.outputs.code }}
+          LINT_ROOT: ${{ needs.scope.outputs.lint_root }}
+          FILTER: ${{ needs.scope.outputs.filter }}
+          FORCE: ${{ needs.scope.outputs.force }}
+        run: |
+          tasks=()
+          filters=()
+          if [ "$CODE" = true ]; then
+            tasks+=(build lint typecheck)
+            # "--filter=a --filter=b", or empty for everything; split on spaces, never globbed.
+            read -ra filters <<< "$FILTER"
+          fi
+          if [ "$LINT_ROOT" = true ]; then
+            tasks+=(lint:root)
+            # With a package filter (or none of the package tasks), the root needs its own filter.
+            if [ "$CODE" != true ] || [ "${#filters[@]}" -gt 0 ]; then filters+=(--filter=//); fi
+          fi
+          force=()
+          if [ "$FORCE" = true ]; then force=(--force); fi
+          pnpm turbo run "${tasks[@]}" "${filters[@]}" "${force[@]}" --continue --concurrency=2 --summarize
+      - name: Turbo summary
+        if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' }}
+        continue-on-error: true
+        run: node scripts/ci-report.mjs turbo
+
+      - name: Prune turbo cache
+        # Each save carries what it restored, so without this the cache only grows. Entries keep the
+        # time they were first written (the cache archive preserves it): anything older than 7 days
+        # goes, and a task that is still hit after that is rebuilt once a week.
+        if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' }}
+        run: |
+          if [ -d .turbo/cache ]; then
+            find .turbo/cache -type f -mtime +7 -delete
+            echo "- Turbo cache: $(du -sh .turbo/cache | cut -f1) after pruning" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Save turbo cache
+        # Saved even when a check failed: turbo only caches tasks that passed.
+        if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-v2-static-${{ runner.os }}-${{ needs.scope.outputs.sha }}
+
+  # One job per test group (ci-scope.mjs GROUPS), started only when one of its packages is
+  # affected. Postgres only for the groups that need it. One package at a time inside a job:
+  # timing tests see less load. No retries, anywhere.
+  test:
+    name: test (${{ matrix.name }})
+    needs: scope
+    if: needs.scope.outputs.groups != '[]' && needs.scope.outputs.groups != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.scope.outputs.groups) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      TEST_DATABASE_URL: postgres://polvo:polvo@127.0.0.1:5440/polvo_ci
+      # Database suites fail instead of skipping when Postgres does not answer (ci.design 4.3).
+      POLVO_REQUIRE_TEST_DB: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (reads packageManager)
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install
+        timeout-minutes: 10
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore turbo cache
+        if: needs.scope.outputs.force != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-v2-test-${{ matrix.id }}-${{ runner.os }}-${{ needs.scope.outputs.sha }}
+          restore-keys: turbo-v2-test-${{ matrix.id }}-${{ runner.os }}-
 
       - name: Postgres 17 with pgvector
+        if: matrix.db
         # Not a `services:` container: those cannot pass server flags, and the suites want the
         # same flags as the homelab's test database (its compose file, service test-db).
         timeout-minutes: 5
@@ -177,160 +309,74 @@ jobs:
           docker exec -e PGPASSWORD=polvo polvo-ci-pg psql -h 127.0.0.1 -U polvo -d polvo_ci \
             -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS vector' -c 'SELECT extversion FROM pg_extension WHERE extname = $$vector$$'
 
-      # Lint, typecheck and test all run when one of them fails, so one round shows every failure.
-      - name: Build
-        id: build
-        run: pnpm turbo run build --concurrency=2 ${AFFECTED:+"$AFFECTED"}
-      - name: Lint
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          # The runner has 8 GB shared with Postgres; the laptop default (8192) would let lint take
-          # all of it. Peak memory goes to the job summary to size this from real numbers.
-          LINT_HEAP_MB: "6144"
-        run: |
-          status=0
-          if [ -x /usr/bin/time ]; then
-            /usr/bin/time -v -o "$RUNNER_TEMP/lint-time.txt" pnpm lint || status=$?
-            rss_kb=$(awk -F': ' '/Maximum resident set size/ {print $2}' "$RUNNER_TEMP/lint-time.txt" || true)
-            peak="$(( ${rss_kb:-0} / 1024 )) MiB"
-          else
-            pnpm lint || status=$?
-            peak="not recorded (/usr/bin/time is missing)"
-          fi
-          {
-            echo "### Lint memory"
-            echo "- Peak RSS: $peak (heap cap ${LINT_HEAP_MB} MiB)"
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
-      - name: Typecheck
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm turbo run typecheck --concurrency=2 ${AFFECTED:+"$AFFECTED"}
       - name: Test
-        # One package at a time: timing tests see less load. No retries, anywhere.
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm turbo run test --continue --concurrency=1 ${AFFECTED:+"$AFFECTED"}
+        id: turbo
+        env:
+          FILTER: ${{ matrix.filter }}
+          SHARD: ${{ matrix.shard }}
+          FORCE: ${{ needs.scope.outputs.force }}
+        run: |
+          # The group's packages as "--filter=a --filter=b"; split on spaces, never globbed.
+          read -ra filters <<< "$FILTER"
+          shard=()
+          if [ -n "$SHARD" ]; then shard=("--shard=$SHARD"); fi
+          force=()
+          if [ "$FORCE" = true ]; then force=(--force); fi
+          pnpm turbo run test "${filters[@]}" "${force[@]}" --continue --concurrency=1 --summarize -- \
+            "${shard[@]}" --reporter=default --reporter=json --outputFile.json=.vitest/report.json
+      - name: Turbo summary
+        if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' }}
+        continue-on-error: true
+        run: node scripts/ci-report.mjs turbo
+      - name: Slowest test files
+        if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' }}
+        continue-on-error: true
+        run: node scripts/ci-report.mjs slowest
 
       - name: Prune turbo cache
-        # Each save carries what it restored, so without this the cache only grows. Entries keep the
-        # time they were first written (the cache archive preserves it): anything older than 7 days
-        # goes, and a task that is still hit after that is rebuilt once a week.
-        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' }}
         run: |
           if [ -d .turbo/cache ]; then
             find .turbo/cache -type f -mtime +7 -delete
             echo "- Turbo cache: $(du -sh .turbo/cache | cut -f1) after pruning" >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Save turbo cache
-        # Saved even when a check failed: turbo only caches tasks that passed.
-        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
-          key: turbo-${{ runner.os }}-${{ github.sha }}
-
-      - name: Known vulnerabilities (report only, never fails the run)
-        if: ${{ !cancelled() && github.event_name == 'push' }}
-        continue-on-error: true
-        run: pnpm audit --prod --audit-level=high
-
-  # The script tests (scripts/*.test.mjs): the container installer, its polvo command and the
-  # volume backup and restore against stubbed runtimes (no Docker, no network, no sudo), the dev
-  # stack's mount allowlist and the firewall renderers. On Linux and macOS, because install.sh
-  # runs on both (bash 3.2 and BSD tools on a Mac). Plus shellcheck of the shell scripts they cover.
-  scripts:
-    name: scripts (${{ matrix.os }})
-    if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.pull_request.draft == false && github.head_ref != 'dev')
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-      - name: Script tests
-        run: node --test scripts/*.test.mjs
-      - name: shellcheck
-        if: runner.os == 'Linux'
-        run: |
-          shellcheck --version | head -n 2
-          shellcheck -S warning deploy/workspace/install.sh deploy/workspace/polvo \
-            deploy/workspace/release-assets.sh deploy/homelab/backup.sh deploy/homelab/restore.sh
+          key: turbo-v2-test-${{ matrix.id }}-${{ runner.os }}-${{ needs.scope.outputs.sha }}
 
   # The isolation suites inside the workspace container (design 7.4, step W6): the real privilege
-  # drop, per-uid firewall and folder modes, which every job above only stubs. Not a required
-  # check yet: the first runs measure its time (design R11), and it is the first run of the walls
-  # on Linux Docker and on amd64. Pushes to dev and main always run it; a PR only when it changes
-  # the walls' code (the design's four paths, plus the firewall template, the self-test and the
-  # suites themselves), to stay inside the free minutes.
+  # drop, per-uid firewall and folder modes, which every job above only stubs. Runs when the walls'
+  # code changed (ci-scope.mjs ISOLATION_PATHS) and on every full run.
   isolation:
     name: isolation
-    if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.pull_request.draft == false && github.head_ref != 'dev')
+    needs: scope
+    if: needs.scope.outputs.isolation == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
       contents: read
-    defaults:
-      run:
-        shell: bash
     env:
-      CI: "true"
-      TURBO_TELEMETRY_DISABLED: "1"
-      # The same Postgres image as the check job, pinned.
+      # The same Postgres image as the test jobs, pinned.
       POLVO_PG_IMAGE: pgvector/pgvector:0.8.0-pg17@sha256:40b404964359299eefdd5f8518facf1886c562848cf4de13b6eaf91cb70c2b87
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # the PR path filter below needs the merge base
+          ref: ${{ needs.scope.outputs.sha }}
           persist-credentials: false
 
-      - name: Paths
-        id: paths
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          run=true
-          if [ "$EVENT" = pull_request ]; then
-            if changed=$(git diff --name-only "origin/${BASE_REF}...HEAD"); then
-              if ! printf '%s\n' "$changed" | grep -qE '^(deploy/workspace/|deploy/homelab/polvo\.nft$|packages/kernel/src/harness/|packages/workspaces/|packages/engine/src/(runs|egress|sandbox|isolation)/|packages/engine/test/isolation/|packages/plugins/cursor/test/isolation/|apps/api/test/isolation/|scripts/test-isolation\.mjs$|\.github/workflows/ci\.yml$)'; then
-                run=false
-              fi
-            fi
-          fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "### Isolation" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$run" = true ]; then echo "Runs: the walls' code changed, or a push." >> "$GITHUB_STEP_SUMMARY"
-          else echo "Skipped: this PR does not touch the walls' code." >> "$GITHUB_STEP_SUMMARY"; fi
-
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (reads packageManager)
-        if: steps.paths.outputs.run == 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.paths.outputs.run == 'true'
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - name: Install
-        if: steps.paths.outputs.run == 'true'
         timeout-minutes: 10
         run: pnpm install --frozen-lockfile
 
       - name: Runner
-        if: steps.paths.outputs.run == 'true'
         # What the log needs to debug a first failure: kernel, Docker, Compose, nftables support.
         run: |
           uname -a
@@ -340,14 +386,12 @@ jobs:
           echo "nf_tables: $(grep -c nf_tables /proc/modules || true) module line(s); protected_hardlinks=$(cat /proc/sys/fs/protected_hardlinks)"
 
       - name: Restore image layer cache
-        if: steps.paths.outputs.run == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/buildx-cache
           key: isolation-base-${{ runner.os }}-${{ hashFiles('deploy/workspace/Dockerfile', 'deploy/workspace/entrypoint.sh', 'deploy/homelab/polvo.nft') }}
           restore-keys: isolation-base-${{ runner.os }}-
       - name: Image (target base)
-        if: steps.paths.outputs.run == 'true'
         timeout-minutes: 15
         run: |
           docker buildx create --name polvo-isolation --driver docker-container --use >/dev/null
@@ -358,14 +402,13 @@ jobs:
           # Replace the cache instead of growing it.
           rm -rf "$RUNNER_TEMP/buildx-cache" && mv "$RUNNER_TEMP/buildx-cache-new" "$RUNNER_TEMP/buildx-cache"
       - name: Save image layer cache
-        if: steps.paths.outputs.run == 'true' && github.event_name == 'push'
+        if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/buildx-cache
           key: isolation-base-${{ runner.os }}-${{ hashFiles('deploy/workspace/Dockerfile', 'deploy/workspace/entrypoint.sh', 'deploy/homelab/polvo.nft') }}
 
       - name: Isolation suites
-        if: steps.paths.outputs.run == 'true'
         timeout-minutes: 20
         # Builds the API on the runner, starts the project polvo-isolation, checks the entrypoint,
         # runs the suites in the workspace container, prints the ruleset, ids, capabilities and logs
@@ -376,3 +419,103 @@ jobs:
           node scripts/test-isolation.mjs --no-image-build || status=$?
           echo "- Isolation suites: exit $status in $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+
+  # The script tests (scripts/*.test.mjs): the container installer, its polvo command and the
+  # volume backup and restore against stubbed runtimes (no Docker, no network, no sudo), the dev
+  # stack's mount allowlist, the firewall renderers and the CI scripts. Plus shellcheck of the
+  # shell scripts they cover. When scripts/ or deploy/ changed, and on every full run.
+  scripts:
+    name: scripts (ubuntu-24.04)
+    needs: scope
+    if: needs.scope.outputs.scripts == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Script tests
+        run: node --test scripts/*.test.mjs
+      - name: shellcheck
+        run: |
+          shellcheck --version | head -n 2
+          shellcheck -S warning deploy/workspace/install.sh deploy/workspace/polvo \
+            deploy/workspace/release-assets.sh deploy/homelab/backup.sh deploy/homelab/restore.sh
+
+  # The same script tests on macOS, because install.sh runs there (bash 3.2 and BSD tools). Billed
+  # at 10x: only when the installer's files changed (ci-scope.mjs MACOS_PATHS) and on full runs
+  # other than a lockfile change alone.
+  scripts-macos:
+    name: scripts (macos-15)
+    needs: scope
+    if: needs.scope.outputs.macos == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Script tests
+        run: node --test scripts/*.test.mjs
+
+  # Known vulnerabilities in production dependencies. Pushes only; never fails the run.
+  audit:
+    name: audit
+    needs: scope
+    if: github.event_name == 'push' && needs.scope.outputs.mode != 'skip'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (reads packageManager)
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Known vulnerabilities (report only, never fails the run)
+        continue-on-error: true
+        run: pnpm audit --prod --audit-level=high
+
+  # The one status: green only when scope succeeded and every job above succeeded or was skipped
+  # because the scope did not ask for it. Runs whatever happened above (always()), except where
+  # scope itself is not meant to run (drafts, the dev → main PR).
+  ci-ok:
+    name: ci ok
+    needs: [scope, static, test, isolation, scripts, scripts-macos, audit]
+    if: >-
+      always() &&
+      (github.event_name != 'pull_request' ||
+      (github.event.pull_request.draft == false && github.head_ref != 'dev'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Verdict
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/ci-ok.mjs

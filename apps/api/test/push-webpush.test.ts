@@ -113,6 +113,34 @@ describe("VAPID (RFC 8292)", () => {
     expect(ok).toBe(true);
   });
 
+  it("always makes a 32-byte private key, also when it starts with a zero byte", () => {
+    // About 1 key in 256 starts with 0x00; 4000 keys miss one with odds of about 1 in 10^7.
+    for (let i = 0; i < 4000; i++) {
+      const k = generateVapidKeys();
+      expect(b64url.decode(k.privateKey)).toHaveLength(32);
+      expect(checkVapidKeys(k.publicKey, k.privateKey)).toEqual([]);
+    }
+  });
+
+  it("still takes a private key stored without its leading zero byte (made before the padding)", () => {
+    let k = generateVapidKeys();
+    for (let i = 0; i < 20_000 && b64url.decode(k.privateKey)[0] !== 0; i++) k = generateVapidKeys();
+    const raw = b64url.decode(k.privateKey);
+    expect(raw[0]).toBe(0);
+    const old = { publicKey: k.publicKey, privateKey: b64url.encode(raw.subarray(1)), subject: "mailto:o@example.com" };
+    expect(b64url.decode(old.privateKey)).toHaveLength(31);
+    expect(checkVapidKeys(old.publicKey, old.privateKey)).toEqual([]);
+
+    const header = vapidAuthorization("https://fcm.googleapis.com/fcm/send/abc", old, 1_800_000_000);
+    const [, h, c, sig] = /^vapid t=([^.]+)\.([^.]+)\.([^,]+), k=/.exec(header)!;
+    const pub = b64url.decode(old.publicKey);
+    const key = createPublicKey({
+      key: { kty: "EC", crv: "P-256", x: b64url.encode(pub.subarray(1, 33)), y: b64url.encode(pub.subarray(33)) },
+      format: "jwk",
+    });
+    expect(verify("sha256", Buffer.from(`${h}.${c}`), { key, dsaEncoding: "ieee-p1363" }, b64url.decode(sig!))).toBe(true);
+  });
+
   it("checks a key pair", () => {
     expect(checkVapidKeys(keys.publicKey, keys.privateKey)).toEqual([]);
     const other = generateVapidKeys();

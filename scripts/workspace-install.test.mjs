@@ -402,6 +402,11 @@ async function freePort() {
 async function ports() {
   return [await freePort(), await freePort()];
 }
+/** `--port` and `--pages-port` on free ports: the defaults (4420, 4430) may be a running Polvo's. */
+async function portArgs() {
+  const [p1, p2] = await ports();
+  return ["--port", String(p1), "--pages-port", String(p2)];
+}
 
 /** Calls that change a runtime or the machine; none may appear in a dry run. */
 const MUTATING =
@@ -992,7 +997,7 @@ test("m2: a quote in the install dir's path cannot inject a command through a tr
   );
 });
 
-test("m8: refuses to run as root unless --allow-root", () => {
+test("m8: refuses to run as root unless --allow-root", async () => {
   const w = world();
   writeFileSync(
     path.join(w.bin, "id"),
@@ -1003,7 +1008,7 @@ test("m8: refuses to run as root unless --allow-root", () => {
   assert.equal(r.code, 2, r.all);
   assert.match(r.all, /do not run this as root or with sudo/);
   assert.ok(!existsSync(w.dir));
-  const dry = run(w, ["--dry-run", "--allow-root"]);
+  const dry = run(w, ["--dry-run", "--allow-root", ...(await portArgs())]);
   assert.equal(dry.code, 0, dry.all);
 });
 
@@ -1084,10 +1089,11 @@ function fakeClone(root, installSh = INSTALL) {
   return root;
 }
 
-test("N2: piped, an install.sh never installs from a clone planted two folders above the current one", () => {
+test("N2: piped, an install.sh never installs from a clone planted two folders above the current one", async () => {
   const w = world();
+  const pa = await portArgs();
   const planted = fakeClone(path.join(w.base, "shared"));
-  const r = run(w, ["--dry-run", "--allow-unpinned", "--project", "n2x"], {
+  const r = run(w, ["--dry-run", "--allow-unpinned", "--project", "n2x", ...pa], {
     piped: true,
     cwd: path.join(planted, "a/b"),
   });
@@ -1100,17 +1106,21 @@ test("N2: piped, an install.sh never installs from a clone planted two folders a
   assert.doesNotMatch(log(w), MUTATING);
 });
 
-test("N2: a downloaded install.sh ignores a clone two folders above it; inside a clone, only that clone's own file uses it", () => {
+test("N2: a downloaded install.sh ignores a clone two folders above it; inside a clone, only that clone's own file uses it", async () => {
   const w = world();
+  const pa = await portArgs();
   const planted = fakeClone(path.join(w.base, "shared"));
   const dl = path.join(planted, "a/b/install.sh");
   writeFileSync(dl, readFileSync(INSTALL));
-  let r = run(w, ["--dry-run", "--allow-unpinned"], { cmd: dl, cwd: path.join(planted, "a/b") });
+  let r = run(w, ["--dry-run", "--allow-unpinned", ...pa], {
+    cmd: dl,
+    cwd: path.join(planted, "a/b"),
+  });
   assert.equal(r.code, 0, r.all);
   assert.match(r.all, /Fetching the files of polvo 0\.1\.0/);
   assert.doesNotMatch(r.all, /6\.6\.6/);
   // The clone's own file: that clone, and it says so.
-  r = run(w, ["--dry-run"], { cmd: path.join(planted, "deploy/workspace/install.sh") });
+  r = run(w, ["--dry-run", ...pa], { cmd: path.join(planted, "deploy/workspace/install.sh") });
   assert.equal(r.code, 0, r.all);
   assert.match(
     r.all,
@@ -1119,16 +1129,16 @@ test("N2: a downloaded install.sh ignores a clone two folders above it; inside a
     ),
   );
   // --source <clone> still works from anywhere, and is named as the reason.
-  r = run(w, ["--dry-run", "--source", planted], { piped: true, cwd: w.base });
+  r = run(w, ["--dry-run", "--source", planted, ...pa], { piped: true, cwd: w.base });
   assert.equal(r.code, 0, r.all);
   assert.match(r.all, /Copying the files of polvo 6\.6\.6 .*\(source: --source /);
 });
 
-test("N2: a release's own install.sh, even inside a clone, installs the release", () => {
+test("N2: a release's own install.sh, even inside a clone, installs the release", async () => {
   const w = world();
   const rel = release(w);
   const clone = fakeClone(path.join(w.base, "clone"), path.join(rel, "install.sh"));
-  const r = run(w, ["--dry-run"], {
+  const r = run(w, ["--dry-run", ...(await portArgs())], {
     cmd: path.join(clone, "deploy/workspace/install.sh"),
     extraEnv: RELEASE_ENV,
   });
