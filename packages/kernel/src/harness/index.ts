@@ -23,6 +23,7 @@ export { createJsonLineParser, parseJsonLine } from "./jsonl.js";
 export { failedHandle, runHarnessProcess, type ProcessRunOptions } from "./run.js";
 export { createRunWatchdog, type RunWatchdog } from "./watchdog.js";
 export { RunNetwork, type RunNetworkService } from "./run-network.js";
+export { addRunUserHold, holdRunUser, withRunUser, type RunUserHold } from "./run-user-holds.js";
 export {
   BILLING_KEY,
   DEFAULT_SUBSCRIPTION_MAX_TURNS,

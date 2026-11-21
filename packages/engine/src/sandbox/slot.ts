@@ -20,6 +20,7 @@ import type { Stats } from "node:fs";
 import { chmod, lchown, lstat, mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { holdRunUser } from "@polvo/kernel/harness";
 import { buildGitEnv, privilegedCommand, type RunAs } from "@polvo/workspaces";
 
 export const SANDBOX_OUTPUT_BYTES = 64 * 1024;
@@ -440,6 +441,8 @@ export async function copyCommitted(
   const tarEnv = { PATH: BASE_PATH.join(":"), LC_ALL: "C", HOME: o.p.home };
 
   const errs = { git: tail(4096), tar: tail(4096) };
+  // Review N2: `git archive` runs as the space's run user, held until both sides have closed.
+  const releaseUser = await holdRunUser(o.sourceAs);
   const result = await new Promise<{ git: number | null; tar: number | null; timedOut: boolean }>((resolve) => {
     const g = spawn(archive.bin, archive.args, { cwd: "/", env: gitEnv, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     const t = spawn(extract.bin, extract.args, { cwd: o.p.dir, env: tarEnv, detached: true, stdio: ["pipe", "ignore", "pipe"] });
@@ -473,7 +476,7 @@ export async function copyCommitted(
     t.on("error", () => ((codes.tar = null), settle()));
     g.on("close", (c) => ((codes.git = c), settle()));
     t.on("close", (c) => ((codes.tar = c), settle()));
-  });
+  }).finally(releaseUser);
   if (result.timedOut) throw new SlotError("copying the checkout took longer than 5 minutes");
   if (o.signal?.aborted) throw new SlotError("aborted");
   if (result.git !== 0) throw new SlotError(`git archive failed (exit ${result.git}): ${errs.git.text().trim()}`);

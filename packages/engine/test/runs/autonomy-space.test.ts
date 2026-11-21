@@ -77,6 +77,10 @@ describe.skipIf(!reachable)("a credential and work without asking, one space at 
       order.push(`release ${runId}`);
       inner.release(spaceId, runId);
     },
+    sweepIdle: (spaceId, runAs) => {
+      order.push(`sweepIdle ${spaceId}`);
+      return inner.sweepIdle(spaceId, runAs);
+    },
   };
   // No `withUpstreamAuth`: its credential would be in the run's environment, as with Cursor.
   const keyed = createFakeHarness({ id: "keyed", name: "Keyed" });
@@ -228,5 +232,19 @@ describe.skipIf(!reachable)("a credential and work without asking, one space at 
     expect(swept).toEqual([]);
     expect(await t.engine.runs.sweepSpaceUser(t.space)).toBe(false);
     expect(swept).toEqual([]);
+  });
+
+  it("openSpace sweeps the space's run user before any extension's recovery or task (N2)", async () => {
+    t.engine.extend({
+      name: "order-probe",
+      recoverSpace: () => {
+        order.push("extension recoverSpace");
+        return Promise.resolve();
+      },
+    });
+    order.length = 0;
+    await t.engine.openSpace(t.space);
+    expect(order[0]).toBe(`sweepIdle ${t.space.id}`);
+    expect(order.indexOf("extension recoverSpace")).toBeGreaterThan(0);
   });
 });

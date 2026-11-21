@@ -4,8 +4,9 @@
 // run user, and a claim that would mix the two kinds in time needs that sweep to have confirmed an
 // empty user. These tests never signal a process they did not start: the "run user's processes"
 // are a fake process table, and on Linux the real `setsid` process in it is one the test spawned.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
+import { addRunUserHold, withRunUser } from "@polvo/kernel/harness";
 
 import {
   AUTONOMY_UNSWEPT,
@@ -398,5 +399,163 @@ describe("the sweep of a space's run user (review N2)", () => {
     await g.settled("s1");
     expect(await g.sweepIdle("s1", null)).toBe(false);
     expect(t.calls).toEqual([]);
+  });
+});
+
+// polvo's own tasks as the run user (a git call, a folder removed as the run user, a check, a
+// probe) hold that user, so the sweep waits for them; they never change a claim.
+describe("polvo's own tasks as the run user hold off the sweep (review N2)", () => {
+  it("a helper task running as the space user is not stopped when the last run ends, and the sweep runs once it exits", async () => {
+    const t = processTable();
+    const g = createRunEnvGuard({ sweep: t.sweep });
+    // As the runner registers it; every spawn site holds through `holdRunUser`/`withRunUser`.
+    const drop = addRunUserHold((runAs) => g.hold(runAs));
+    try {
+      await g.enter("s1", "r1", S1);
+      g.claim("s1", "r1", { ...GRANT, runAs: S1 }, NOT_ASKED);
+      const before = t.calls.length;
+      // A real process the test starts, held as the space's run user from before it spawns.
+      let exited = false;
+      const helper = withRunUser(
+        S1,
+        () =>
+          new Promise<void>((resolve, reject) =>
+            execFile("/bin/sleep", ["0.4"], (err) =>
+              err ? reject(new Error(err.message)) : resolve(),
+            ),
+          ),
+      ).then(() => {
+        exited = true;
+      });
+      await new Promise((r) => setTimeout(r, 100));
+      g.release("s1", "r1");
+      await new Promise((r) => setTimeout(r, 50));
+      // The last run ended while the helper ran: no sweep yet.
+      expect(t.calls.length).toBe(before);
+      expect(exited).toBe(false);
+      await helper;
+      await g.settled("s1");
+      // It exited on its own, and then the sweep ran, once.
+      expect(t.calls.slice(before)).toEqual([S1.uid]);
+    } finally {
+      drop();
+    }
+  });
+
+  it("a hold taken while a sweep runs waits for the sweep, so the sweep never stops it", async () => {
+    const t = processTable({ slowMs: 150 });
+    const g = createRunEnvGuard({ sweep: t.sweep });
+    await g.enter("s1", "r1", S1);
+    g.release("s1", "r1");
+    let held = false;
+    const holding = g.hold(S1).then((release) => {
+      held = true;
+      return release;
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(held).toBe(false);
+    const release = await holding;
+    expect(held).toBe(true);
+    release();
+    release();
+  });
+
+  it("a helper task does not block or downgrade an autonomous claim", async () => {
+    const t = processTable();
+    const g = createRunEnvGuard({ sweep: t.sweep, holdWaitMs: 5_000 });
+    expect(await g.sweepIdle("s1", S1)).toBe(true);
+    const release = await g.hold(S1);
+    try {
+      const started = Date.now();
+      await g.enter("s1", "auto", S1);
+      expect(Date.now() - started).toBeLessThan(1_000);
+      expect(g.claim("s1", "auto", { ...GRANT, runAs: S1 }, ON)).toEqual({
+        ok: true,
+        autonomy: ON,
+      });
+      // Nor a credential run's refusal or start: holds change no claim.
+      g.release("s1", "auto");
+    } finally {
+      release();
+    }
+    await g.settled("s1");
+    const g2 = createRunEnvGuard({ sweep: processTable().sweep });
+    expect(await g2.sweepIdle("s1", S1)).toBe(true);
+    const r2 = await g2.hold(S1);
+    await g2.enter("s1", "cursor", S1);
+    expect(g2.claim("s1", "cursor", { ...NO_GRANT, runAs: S1 }, NOT_ASKED)).toEqual({
+      ok: true,
+      autonomy: NOT_ASKED,
+    });
+    r2();
+  });
+
+  it("a run that starts while the due sweep waits on a helper waits for it, then the sweep", async () => {
+    const t = processTable();
+    const g = createRunEnvGuard({ sweep: t.sweep, holdWaitMs: 5_000 });
+    await g.enter("s1", "r1", S1);
+    const release = await g.hold(S1);
+    g.release("s1", "r1");
+    const before = t.calls.length;
+    let entered = false;
+    const entering = g.enter("s1", "r2", S1).then(() => {
+      entered = true;
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(entered).toBe(false);
+    expect(t.calls.length).toBe(before);
+    release();
+    await entering;
+    expect(t.calls.slice(before)).toEqual([S1.uid]);
+    expect(g.claim("s1", "r2", { ...GRANT, runAs: S1 }, ON)).toEqual({ ok: true, autonomy: ON });
+  });
+
+  it("a helper that outlasts the wait: the run starts without the sweep, and fails closed", async () => {
+    const t = processTable();
+    const g = createRunEnvGuard({ sweep: t.sweep, holdWaitMs: 50 });
+    await g.enter("s1", "r1", S1);
+    g.claim("s1", "r1", { ...GRANT, runAs: S1 }, ON);
+    const release = await g.hold(S1);
+    g.release("s1", "r1");
+    const before = t.calls.length;
+    await g.enter("s1", "r2", S1);
+    expect(t.calls.length).toBe(before);
+    expect(g.claim("s1", "r2", { ...GRANT, runAs: S1 }, ON)).toEqual({
+      ok: true,
+      autonomy: UNSWEPT,
+    });
+    release();
+  });
+
+  it("boot: the sweep comes before the first helper task, and never under one already holding", async () => {
+    const t = processTable();
+    const order: string[] = [];
+    const g = createRunEnvGuard({
+      sweep: {
+        ...t.sweep,
+        stop: async (uid) => {
+          order.push("sweep");
+          await new Promise((r) => setTimeout(r, 50));
+          return t.sweep.stop(uid);
+        },
+      },
+    });
+    // The boot sweep starts; a task scheduled meanwhile waits for it.
+    const boot = g.sweepIdle("s1", S1);
+    const task = g.hold(S1).then((release) => {
+      order.push("task");
+      release();
+    });
+    expect(await boot).toBe(true);
+    await task;
+    expect(order).toEqual(["sweep", "task"]);
+
+    // A space whose user is already held at boot: not swept under the task, swept after it.
+    const release = await g.hold(S2);
+    expect(await g.sweepIdle("s2", S2)).toBe(false);
+    expect(order).toEqual(["sweep", "task"]);
+    release();
+    await g.settled("s2");
+    expect(order).toEqual(["sweep", "task", "sweep"]);
   });
 });

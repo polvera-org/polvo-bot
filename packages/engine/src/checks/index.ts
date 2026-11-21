@@ -10,6 +10,7 @@ import type { Readable } from "node:stream";
 
 import type { SpaceRef } from "@polvo/kernel";
 import { getSession, getWorkspace } from "@polvo/db";
+import { holdRunUser } from "@polvo/kernel/harness";
 import { privilegedCommand } from "@polvo/workspaces";
 import type { Release } from "@polvo/workspaces";
 
@@ -211,6 +212,9 @@ export function createChecks(d: ChecksDeps): Checks {
     // 3. The command, as the harness user, leading its own process group, with exactly `o.env`.
     const cmd = privilegedCommand("/bin/sh", ["-c", command], rt.runAs);
     const tail = new TailBuffer(CHECK_TAIL_LINES);
+    // Review N2: the run user is held from before the spawn until the command's group is gone, so
+    // the sweep of the space's run user never stops it.
+    const releaseUser = await holdRunUser(rt.runAs);
     const ended = await new Promise<{
       code: number | null;
       sig: NodeJS.Signals | null;
@@ -265,7 +269,7 @@ export function createChecks(d: ChecksDeps): Checks {
       child.once("error", (err) =>
         finish({ code: null, sig: null, error: d.redactor.redactError(err) }),
       );
-    });
+    }).finally(releaseUser);
 
     // 4, 5, 7.
     const durationMs = Date.now() - startedAt;

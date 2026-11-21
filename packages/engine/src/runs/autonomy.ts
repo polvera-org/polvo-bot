@@ -244,8 +244,9 @@ export interface SpaceUserSweep {
 export interface RunEnvGuard {
   /**
    * A run is about to touch its space's files as the space's run user: it is counted from now on,
-   * so no sweep can start under it. Waits for a sweep in progress; when the space has no run and
-   * its user has not been confirmed empty since its last run (a failed sweep, a restart), sweeps
+   * so no sweep can start under it. Waits for a sweep in progress, and for one that is due (the
+   * last run ended while polvo's own tasks still held the user). When the space has no run and its
+   * user has not been confirmed empty since its last run (a failed sweep, a restart), sweeps
    * first. Never rejects. Pair with `release`.
    */
   enter(spaceId: string, runId: string, runAs: RunAs | null): Promise<void>;
@@ -261,14 +262,22 @@ export interface RunEnvGuard {
     gate: AutonomyDecision,
   ): EnvClaim;
   /**
-   * The run's process has ended. When it was the space's last run, the space's run user is swept.
-   * Safe to call more than once, or for a run never claimed.
+   * The run's process has ended. When it was the space's last run, the space's run user is swept,
+   * once nothing of polvo's own holds it. Safe to call more than once, or for a run never claimed.
    */
   release(spaceId: string, runId: string): void;
   /**
+   * One of polvo's own tasks is about to run as `runAs` (a git call, a folder removed as the run
+   * user, a check command, a probe). Waits for a sweep of that uid in progress; from then until
+   * the returned function is called, no sweep of that uid starts. It changes no claim. Never
+   * rejects. Registered for every spawn site through `addRunUserHold` (`@polvo/kernel/harness`).
+   */
+  hold(runAs: RunAs): Promise<() => void>;
+  /**
    * At boot, before any run of the space (engine `openSpace`): sweeps the space's run user when no
-   * run of the space is counted. True when the user was confirmed empty; false when it was not, or
-   * when there is nothing to sweep (no run user, or runs are active).
+   * run of the space is counted and nothing holds it. True when the user was confirmed empty; false
+   * when it was not, or when there is nothing to sweep (no run user, runs active, or held: then
+   * the sweep runs once the holds end).
    */
   sweepIdle(spaceId: string, runAs: RunAs | null): Promise<boolean>;
   /** Resolves when no sweep of the space is in progress. */
@@ -283,6 +292,8 @@ interface SpaceState {
   /** The space's run user, from its runs; null in development. */
   uid: number | null;
   sweeping: Promise<void> | null;
+  /** The space's last run ended and its sweep waits for polvo's own tasks to let go of the user. */
+  due: boolean;
   /** Not confirmed that the run user had no process at the space's last zero. */
   unconfirmed: boolean;
   /** A run that worked without asking was recorded since the last confirmed sweep. */
@@ -306,14 +317,39 @@ export function sweepableUid(
   return !otherSpaceUids.has(uid);
 }
 
+/** How long a starting run waits for polvo's own tasks to let go of a due sweep. */
+const HOLD_WAIT_MS = 120_000;
+
 export function createRunEnvGuard(
   o: {
     sweep?: SpaceUserSweep | null;
     /** Told why a sweep could not confirm an empty run user. */
     onUnswept?: (spaceId: string, uid: number, err: unknown) => void;
+    /** Default HOLD_WAIT_MS. Past it, the run starts without the sweep and the space is unconfirmed. */
+    holdWaitMs?: number;
   } = {},
 ): RunEnvGuard {
+  const holdWaitMs = o.holdWaitMs ?? HOLD_WAIT_MS;
   const spaces = new Map<string, SpaceState>();
+  /** Per uid: polvo's own tasks running as it now. */
+  const holds = new Map<number, number>();
+  const heldCount = (uid: number) => holds.get(uid) ?? 0;
+  /** Woken on every change a waiter may care about: a hold let go, a sweep ended. */
+  const waiters = new Set<() => void>();
+  const notify = () => {
+    for (const w of [...waiters]) w();
+  };
+  const changed = (until: number): Promise<void> =>
+    new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        waiters.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, Math.max(0, until - Date.now()));
+      waiters.add(done);
+    });
+
   const stateOf = (spaceId: string): SpaceState => {
     let s = spaces.get(spaceId);
     if (!s) {
@@ -322,6 +358,7 @@ export function createRunEnvGuard(
         runs: new Map(),
         uid: null,
         sweeping: null,
+        due: false,
         unconfirmed: true,
         autonomousSince: true,
         credentialSince: true,
@@ -336,6 +373,11 @@ export function createRunEnvGuard(
     for (const [id, s] of spaces) if (id !== spaceId && s.uid !== null) out.add(s.uid);
     return out;
   };
+  const taint = (s: SpaceState): void => {
+    s.unconfirmed = true;
+    s.autonomousSince = true;
+    s.credentialSince = true;
+  };
   /**
    * Learns the space's run user. A different one later (the space was given another) is unknown
    * territory: everything counts as unswept. It replaces the old one only while nothing runs.
@@ -345,16 +387,18 @@ export function createRunEnvGuard(
     if (s.uid !== null) taint(s);
     if (s.uid === null || (s.runs.size === 0 && !s.sweeping)) s.uid = runAs.uid;
   };
-  const taint = (s: SpaceState): void => {
-    s.unconfirmed = true;
-    s.autonomousSince = true;
-    s.credentialSince = true;
+  /** A sweep in progress of any space whose run user is `uid`. */
+  const sweepOf = (uid: number): Promise<void> | null => {
+    for (const s of spaces.values()) if (s.uid === uid && s.sweeping) return s.sweeping;
+    return null;
   };
 
+  /** Starts the sweep. Callers check first that no run is counted and nothing holds the uid. */
   const sweep = (spaceId: string, s: SpaceState): Promise<void> => {
     if (s.sweeping) return s.sweeping;
     const uid = s.uid;
     if (uid === null) return Promise.resolve();
+    s.due = false;
     const run = async () => {
       let ok = false;
       let why: unknown = null;
@@ -365,7 +409,7 @@ export function createRunEnvGuard(
       } catch (err) {
         why = err;
       }
-      // No run can have entered while the sweep ran; checked anyway, so a bug fails closed.
+      // No run or hold can have started while the sweep ran; checked anyway, so a bug fails closed.
       if (ok && s.runs.size === 0) {
         s.unconfirmed = false;
         s.autonomousSince = false;
@@ -377,13 +421,22 @@ export function createRunEnvGuard(
     };
     s.sweeping = run().finally(() => {
       s.sweeping = null;
+      notify();
     });
     return s.sweeping;
+  };
+  /** Sweeps now when the space is idle and unheld; else leaves it due. */
+  const sweepWhenFree = (spaceId: string, s: SpaceState): void => {
+    if (s.uid === null || s.runs.size > 0) return;
+    s.due = true;
+    if (s.sweeping || heldCount(s.uid) > 0) return;
+    void sweep(spaceId, s);
   };
 
   return {
     async enter(spaceId, runId, runAs) {
       const s = stateOf(spaceId);
+      const until = Date.now() + holdWaitMs;
       let tried = false;
       for (;;) {
         if (s.sweeping) {
@@ -391,11 +444,22 @@ export function createRunEnvGuard(
           continue;
         }
         learnUid(s, runAs);
-        // Once per run: a sweep that fails stays recorded, and the claim fails closed on it.
-        if (!tried && s.runs.size === 0 && s.unconfirmed && s.uid !== null) {
-          tried = true;
-          await sweep(spaceId, s);
-          continue;
+        // Once per run for an unconfirmed user: a sweep that fails stays recorded, and the claim
+        // fails closed on it. A due sweep (the last run ended under a hold) always runs first.
+        const wanted = s.runs.size === 0 && s.uid !== null && (s.due || (!tried && s.unconfirmed));
+        if (wanted && s.uid !== null) {
+          if (heldCount(s.uid) === 0) {
+            tried = true;
+            await sweep(spaceId, s);
+            continue;
+          }
+          if (Date.now() < until) {
+            await changed(until);
+            continue;
+          }
+          // polvo's own tasks still hold the user: no sweep under them, so nothing is confirmed.
+          s.due = false;
+          s.unconfirmed = true;
         }
         // Checked and recorded with nothing awaited in between: no sweep can start under it.
         if (!s.runs.has(runId)) s.runs.set(runId, "other");
@@ -438,13 +502,36 @@ export function createRunEnvGuard(
     release(spaceId, runId) {
       const s = spaces.get(spaceId);
       if (!s || !s.runs.delete(runId)) return;
-      if (s.runs.size === 0 && s.uid !== null) void sweep(spaceId, s);
+      sweepWhenFree(spaceId, s);
+    },
+    async hold(runAs) {
+      const uid = runAs.uid;
+      for (let sw = sweepOf(uid); sw; sw = sweepOf(uid)) await sw;
+      // Counted with nothing awaited since the check: no sweep of this uid can start under it.
+      holds.set(uid, heldCount(uid) + 1);
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true;
+        const n = heldCount(uid) - 1;
+        if (n > 0) holds.set(uid, n);
+        else {
+          holds.delete(uid);
+          for (const [id, s] of spaces) if (s.uid === uid && s.due) sweepWhenFree(id, s);
+        }
+        notify();
+      };
     },
     async sweepIdle(spaceId, runAs) {
       const s = stateOf(spaceId);
       if (s.sweeping) await s.sweeping;
       learnUid(s, runAs);
       if (s.runs.size > 0 || s.uid === null) return false;
+      if (heldCount(s.uid) > 0) {
+        // Never under polvo's own tasks: it runs once they let go.
+        sweepWhenFree(spaceId, s);
+        return false;
+      }
       await sweep(spaceId, s);
       return !s.unconfirmed;
     },

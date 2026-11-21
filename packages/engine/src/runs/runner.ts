@@ -19,7 +19,7 @@ import {
   isTerminalRunState,
   summaryRequest,
 } from "@polvo/kernel";
-import { buildHarnessEnv, createRunWatchdog } from "@polvo/kernel/harness";
+import { addRunUserHold, buildHarnessEnv, createRunWatchdog } from "@polvo/kernel/harness";
 import type { RunNetworkService, RunWatchdog } from "@polvo/kernel/harness";
 import type {
   Disposable,
@@ -516,6 +516,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           "could not confirm that the space's run user has no process left: its runs ask as usual, and a run with a credential after one working without asking is refused",
         ),
     });
+  // Review N2: every spawn as a run user (workspaces' git and file calls, checks, the copy into a
+  // sandbox slot, the isolation probes) holds that user here, so a sweep never stops polvo's own
+  // tasks. Only with run users; removed at shutdown.
+  const dropRunUserHold =
+    config.isolation === "users" ? addRunUserHold((runAs) => envGuard.hold(runAs)) : () => {};
 
   // --- starting -----------------------------------------------------------------------------
 
@@ -2664,6 +2669,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     },
     async shutdown() {
       shuttingDown = true;
+      dropRunUserHold();
       const all = [...active.values()];
       for (const a of all) end(a, { state: "cancelled", endReason: "shutdown" });
       await raceTimeout(Promise.all(all.map((a) => a.done.promise)), config.shutdownWaitMs, null);
