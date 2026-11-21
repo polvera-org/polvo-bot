@@ -25,6 +25,7 @@ import {
   useAgents,
   useCreateThread,
   useReview,
+  useAutomations,
   useThreads,
   type Agent,
   type Thread,
@@ -258,12 +259,16 @@ function AgentGroup({
       { agentId },
       {
         onSuccess: (t) => void navigate(`/chat/${t.id}`),
-        onError: (err) => toast({ title: errorMessage(err, "Couldn't start a chat."), variant: "danger" }),
+        onError: (err) =>
+          toast({ title: errorMessage(err, "Couldn't start a chat."), variant: "danger" }),
       },
     );
   const canExpand = !main.agentDeleted && agentId !== "";
   return (
-    <li className={`roster-agent${canExpand ? " roster-agent--expandable" : ""}`} data-testid="roster-agent">
+    <li
+      className={`roster-agent${canExpand ? " roster-agent--expandable" : ""}`}
+      data-testid="roster-agent"
+    >
       <ul className="roster-agent__rows" role="list">
         <ThreadRow
           thread={main}
@@ -355,6 +360,21 @@ function NeedsYou() {
 }
 
 /**
+ * The routines the list shows: those switched on. One that is switched off does not run, so it
+ * has nothing to report; it stays on the Automations page. Until the automations are known,
+ * every routine shows, so the list does not empty and fill again while it loads.
+ */
+export function routinesOn(
+  threads: readonly Thread[],
+  automations: readonly { id: string; enabled: boolean }[] | undefined,
+): Thread[] {
+  const off = new Set((automations ?? []).filter((a) => !a.enabled).map((a) => a.id));
+  return threads.filter(
+    (t) => t.kind === "routine" && !(t.automationId !== null && off.has(t.automationId)),
+  );
+}
+
+/**
  * The chat list: one row per agent you can talk to, then the routines that report back. It is the
  * app's home and, on wide screens, always in view, so you see who is working while you do
  * something else. An agent's row opens its default chat; its other chats fold under it.
@@ -363,6 +383,7 @@ export function Roster() {
   const threads = useThreads();
   const agents = useAgents();
   const statuses = useAgentStatus();
+  const automations = useAutomations();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const subject = subjectOf(pathname);
@@ -394,7 +415,7 @@ export function Roster() {
     if (!visible(t) || t.isDefault !== false || t.archived || t.parentThreadId) continue;
     othersOf.set(t.agentId ?? "", [...(othersOf.get(t.agentId ?? "") ?? []), t]);
   }
-  const routines = threads.data.filter((t) => t.kind === "routine");
+  const routines = routinesOn(threads.data, automations.data);
   const isSelected = (t: Thread) =>
     t.id === subject.threadId ||
     (t.automationId !== null && t.automationId === subject.automationId);

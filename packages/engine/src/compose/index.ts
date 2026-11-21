@@ -346,6 +346,12 @@ export function createEngine(o: EngineOptions): Engine {
     },
     async openSpace(space) {
       await spaces.resolve(space);
+      // Review N2: what outlived the last process (a `setsid` child, a crash) is stopped first,
+      // before the extensions' recovery, the engine's own, or any run or task of the space can
+      // start. A task already holding the run user is never stopped: the sweep then waits for it.
+      // Unconfirmed, the space's runs fail closed (runs/autonomy.ts).
+      if (!(await runner.sweepSpaceUser(space).catch(() => false)) && config.isolation === "users")
+        log.warn({ spaceId: space.id }, "the space's run user was not confirmed empty at boot");
       if (deps.credentials.configured)
         await deps.credentials
           .loadSpace(space)

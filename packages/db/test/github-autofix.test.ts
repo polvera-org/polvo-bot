@@ -39,11 +39,11 @@ const V1_FINDINGS = {
 };
 
 /**
- * Tenant 0015 (github-autofix design §3): a space at 0014 with a PR and its runs is migrated;
+ * Tenant 0016 (github-autofix design §3): a space at 0015 with a PR and its runs is migrated;
  * the rows keep their data and read the new columns' defaults. Then the new tables, reasons and
  * checks.
  */
-describe.skipIf(!reachable)("tenant 0015: github autofix", () => {
+describe.skipIf(!reachable)("tenant 0016: github autofix", () => {
   const schemaName = schemaNameForSpace(randomUUID());
   const client = new pg.Client({ connectionString: BASE_URL });
   let db: TenantDb;
@@ -51,14 +51,14 @@ describe.skipIf(!reachable)("tenant 0015: github autofix", () => {
   let reviewId: string;
   let fixId: string;
 
-  const upTo0014 = (): string => {
-    tmp = mkdtempSync(join(tmpdir(), "polvo-0015-"));
+  const upTo0015 = (): string => {
+    tmp = mkdtempSync(join(tmpdir(), "polvo-0016-"));
     mkdirSync(join(tmp, "meta"));
     const journal = JSON.parse(
       readFileSync(join(TENANT_MIGRATIONS, "meta/_journal.json"), "utf8"),
     ) as { entries: { idx: number; tag: string }[] };
-    journal.entries = journal.entries.filter((e) => e.idx <= 14);
-    expect(journal.entries.map((e) => e.tag).at(-1)).toBe("0014_pr_proposal_text_by");
+    journal.entries = journal.entries.filter((e) => e.idx <= 15);
+    expect(journal.entries.map((e) => e.tag).at(-1)).toBe("0015_agent_autonomy");
     writeFileSync(join(tmp, "meta/_journal.json"), JSON.stringify(journal));
     for (const e of journal.entries)
       copyFileSync(join(TENANT_MIGRATIONS, `${e.tag}.sql`), join(tmp, `${e.tag}.sql`));
@@ -82,7 +82,7 @@ describe.skipIf(!reachable)("tenant 0015: github autofix", () => {
     await client.connect();
     await client.query(`CREATE SCHEMA "${schemaName}"`);
     await client.query(`SET search_path TO "${schemaName}", public`);
-    await migrate(drizzle(client), { migrationsFolder: upTo0014(), migrationsSchema: schemaName });
+    await migrate(drizzle(client), { migrationsFolder: upTo0015(), migrationsSchema: schemaName });
     await client.query(
       `insert into gh_prs (full_name, number, head_sha, head_ref, base_ref, from_fork, draft, title, url,
          author_login, event, first_seen_head_at, reviews, fix_prs)

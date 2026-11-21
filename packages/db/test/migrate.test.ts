@@ -173,7 +173,7 @@ describe.skipIf(!reachable)("migrations from an empty database", () => {
         "rs_story_items",
         "rs_story_sources",
         "rs_story_tickers",
-        // github (gh_*, tenant 0005 and 0015)
+        // github (gh_*, tenant 0005 and 0016)
         "gh_checks",
         "gh_daily",
         "gh_identity",

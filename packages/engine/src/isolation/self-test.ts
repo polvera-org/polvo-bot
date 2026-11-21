@@ -18,6 +18,7 @@
 // (or with isolation `none`) nothing privileged runs and the answer is "not applicable", never a
 // pass. `isolationProven` is the one predicate later steps (autonomy, W11) read.
 import type { Logger, RunAs } from "@polvo/kernel";
+import { holdRunUser } from "@polvo/kernel/harness";
 
 import type { EngineConfig } from "../core/context.js";
 import { PORT_BASE, PORTS_PER_SLOT } from "../runs/slots.js";
@@ -698,9 +699,24 @@ export function createIsolationSelfTest(o: IsolationSelfTestOptions): IsolationS
     };
   }
 
+  /**
+   * Review N2: the probes run as the first and last pool uids, which may be spaces' run users. Both
+   * are held for the whole test, so a sweep of a space's run user never stops a probe.
+   */
+  async function heldTest(): Promise<IsolationReport> {
+    const first = await holdRunUser(o.probeAs);
+    const last = await holdRunUser(o.lastPoolAs);
+    try {
+      return await test();
+    } finally {
+      first();
+      last();
+    }
+  }
+
   return {
     run() {
-      inFlight ??= test()
+      inFlight ??= heldTest()
         .catch((err: unknown): IsolationReport => ({
           status: "failed",
           ran: true,

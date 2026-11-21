@@ -29,6 +29,8 @@ export interface EditorForm {
   directChat: boolean;
   /** May start helper chats (children) and merge their work. */
   canLead: boolean;
+  /** Work without asking: its harness skips its own permission prompts (Claude Code only). */
+  autonomy: boolean;
 }
 
 /** What a new agent may use unless the owner says otherwise: look and search, nothing that writes. */
@@ -51,6 +53,7 @@ export const blankForm = (): EditorForm => ({
   credentialIds: [],
   directChat: true,
   canLead: false,
+  autonomy: false,
 });
 
 const usd = (n: number | null | undefined) => (n == null ? "" : String(n));
@@ -72,6 +75,7 @@ export const formFromAgent = (a: Agent): EditorForm => ({
   credentialIds: a.credentialIds ?? [],
   directChat: a.directChat,
   canLead: a.canLead ?? false,
+  autonomy: a.autonomy ?? false,
 });
 
 /** The seed the avatar is drawn from, and the one saved. */
@@ -98,8 +102,34 @@ export function sameForm(a: EditorForm, b: EditorForm): boolean {
     sameList(a.tools, b.tools) &&
     sameList(a.credentialIds, b.credentialIds) &&
     a.directChat === b.directChat &&
-    a.canLead === b.canLead
+    a.canLead === b.canLead &&
+    a.autonomy === b.autonomy
   );
+}
+
+/**
+ * What still holds and what does not (design 9.3), and when turning it on or off takes effect. Shown
+ * beside the switch, on or off.
+ */
+export const AUTONOMY_GUARANTEE =
+  "It runs commands and changes files without asking you first. Damage stays inside this space's files on this server, plus whatever its folders' network setting lets out; the nightly backup is how you get them back. Spending limits and polvo's own approvals still apply. Its deny list holds only in part: it still stops the harness's own file tools, but a shell command gets past it. While one of its runs works, a run of this space that would hold a sign-in or key, such as a Cursor run with a stored key, is not started. Turning it on or off reaches every run that has not started yet, including runs still waiting; a run already working keeps it until it ends.";
+
+/**
+ * Why "Work without asking" cannot be turned on for this form, or null when it can. Turning it
+ * off is always allowed. The API refuses the same cases with the same words.
+ */
+export function autonomyBlock(
+  harnessId: string,
+  program: { autonomy?: boolean; autonomyReason?: string | null } | undefined,
+  server: { available: boolean; reason: string | null } | undefined,
+): string | null {
+  if (!harnessId)
+    return "Pick Claude Code as its harness first. Only Claude Code can work without asking, and letting polvo choose could pick another.";
+  if (program && program.autonomy !== true)
+    return program.autonomyReason ?? "This harness cannot work without asking.";
+  if (!server) return "This server does not say whether it allows it, so agents always ask.";
+  if (!server.available) return server.reason ?? "This server does not allow it, so agents always ask.";
+  return null;
 }
 
 /** "12", "12.5", "$12" → number; "" → null; anything else → undefined (not a number we accept). */
@@ -156,6 +186,7 @@ function fields(f: EditorForm) {
     avatarSeed: seedOf(f),
     directChat: f.directChat,
     canLead: f.canLead,
+    autonomy: f.autonomy,
     traits: f.traits,
     credentialIds: f.credentialIds,
     perRunLimitUsd: parseUsd(f.perRunLimit) ?? null,
@@ -282,6 +313,12 @@ export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[
     "Can lead",
     base.canLead ? "Yes, starts helpers and merges their work" : "No",
     f.canLead ? "Yes, starts helpers and merges their work" : "No",
+  );
+  add(
+    "autonomy",
+    "Works without asking",
+    base.autonomy ? "Yes, where this server allows it" : "No, it asks",
+    f.autonomy ? "Yes, where this server allows it" : "No, it asks",
   );
   return out;
 }

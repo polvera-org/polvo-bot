@@ -35,6 +35,8 @@ export interface AgentCreate {
   weekCapMicrousd?: number | null;
   /** May start child chats. Set by setup and the owner's routes only, never by a bundle. */
   canLead?: boolean;
+  /** Work without asking. Written by the owner's agent routes only (audited), never by a bundle. */
+  autonomy?: boolean;
   sourcePlugin?: string | null;
   sourceKey?: string | null;
   sourceVersion?: string | null;

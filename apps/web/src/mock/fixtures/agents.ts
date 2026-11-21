@@ -19,6 +19,7 @@ const agent = (a: AgentFixture): AgentRow => ({
   perRunLimitUsd: null,
   weeklyLimitUsd: null,
   canLead: false,
+  autonomy: false,
   isBundled: false,
   bundledVersion: null,
   createdByKind: "user",

@@ -386,3 +386,40 @@ describe("agent editor: editing", () => {
     expect(await screen.findByRole("button", { name: "Save changes" })).toBeInTheDocument();
   });
 });
+
+describe("agent editor: work without asking", () => {
+  it("is off and unavailable on a Cursor agent, and says why", async () => {
+    const user = userEvent.setup();
+    renderApp(`/agents/${AGENT.museBuilder}/edit`, { spaceId: SPACE.muse });
+    await screen.findByRole("heading", { level: 1, name: "Edit Builder" });
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    const toggle = await screen.findByRole("switch", { name: /Work without asking/ });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(toggle).toBeDisabled();
+    expect(
+      screen.getByText(/^Not available\. Cursor cannot work without asking in polvo\./),
+    ).toBeInTheDocument();
+  });
+
+  it("a Claude Code agent can turn it on; the change is listed and saved", async () => {
+    const user = userEvent.setup();
+    const { router, server } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
+    await screen.findByRole("heading", { level: 1, name: "Edit Zine Editor" });
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    const toggle = await screen.findByRole("switch", { name: /Work without asking/ });
+    expect(toggle).toBeEnabled();
+    expect(screen.getByText(/Damage stays inside this space's files on this server/)).toBeInTheDocument();
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    await user.click(await screen.findByRole("button", { name: /1 change/ }));
+    const sheet = await screen.findByRole("dialog", { name: "What you changed" });
+    expect(within(sheet).getByText("Works without asking")).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "Back to editing" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/agents/${AGENT.polZine}`));
+    const res = await server.fetch(`/api/agents/${AGENT.polZine}`, {
+      headers: { "x-space-id": SPACE.polvera },
+    });
+    expect(((await res.json()) as { autonomy: boolean }).autonomy).toBe(true);
+  });
+});

@@ -20,7 +20,7 @@ import {
   type WorkspaceRow,
 } from "../types";
 import { draftInstructions, isHelperAvailable, reviseInstructions } from "./agentHelp";
-import { programOptions } from "./plugins";
+import { autonomyUnsupported, programOptions } from "./plugins";
 import { getInSpace, inSpace, items, slugify } from "./util";
 
 /** Writing help takes a moment, and may be off (no key set): the editor must cope with both. */
@@ -49,10 +49,23 @@ function checkRefs(
     getInSpace<WorkspaceRow>(ctx, T.workspaces, id, "Workspace");
 }
 
+/** As the API: "Work without asking" is refused, with why, for any harness but Claude Code. */
+function checkAutonomy(ctx: Parameters<typeof inSpace>[0], on: boolean, harness: string | null) {
+  if (!on) return;
+  if (!harness)
+    throw invalid(
+      "Pick Claude Code as its harness first. Only Claude Code can work without asking, and letting polvo choose could pick another.",
+    );
+  const p = programOptions(ctx).find((x) => x.id === harness);
+  if (!p?.autonomy) throw invalid(p?.autonomyReason ?? autonomyUnsupported(harness));
+}
+
 export const routes = [
   route("GET", "/agent-editor/options", (ctx) => ({
     tools: agentTools(),
     programs: programOptions(ctx),
+    // The mock plays a server inside the workspace container whose self-test passed.
+    autonomy: { available: true, reason: null },
   })),
 
   route("POST", "/agent-editor/draft", async (ctx) => {
@@ -84,6 +97,7 @@ export const routes = [
     (ctx) => {
       const v = parse(agentInputSchema, ctx.body);
       checkRefs(ctx, v);
+      checkAutonomy(ctx, v.autonomy ?? false, v.harness);
       const slug = v.slug ?? slugify(v.name);
       if (inSpace<AgentRow>(ctx, T.agents).some((a) => a.slug === slug))
         throw conflict(`An agent called "${slug}" already exists`);
@@ -94,6 +108,7 @@ export const routes = [
         defaultWorkspaceId:
           v.defaultWorkspaceId === undefined ? (v.workspaceIds?.[0] ?? null) : v.defaultWorkspaceId,
         canLead: v.canLead ?? false,
+        autonomy: v.autonomy ?? false,
         id: ctx.uuid(),
         spaceId: ctx.space(),
         slug,
@@ -113,6 +128,9 @@ export const routes = [
     const agent = getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent");
     const v = parse(agentPatchSchema, ctx.body);
     checkRefs(ctx, v);
+    const autonomy = v.autonomy ?? agent.autonomy ?? false;
+    const harness = v.harness !== undefined ? v.harness : agent.harness;
+    if (v.autonomy !== undefined || v.harness !== undefined) checkAutonomy(ctx, autonomy, harness);
     const next = ctx.db.table<AgentRow>(T.agents).update(agent.id, {
       ...v,
       ...(agent.isBundled ? { editedSinceInstall: true } : {}),

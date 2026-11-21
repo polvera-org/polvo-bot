@@ -1,5 +1,5 @@
 {
-  "id": "3f912170-c7f8-4dd4-a322-703de31bb0b8",
+  "id": "0a4b688a-a03c-43e7-902a-64f4bfe8ab6d",
   "prevId": "1372b6f7-72fd-4e99-aaac-bf9174aff188",
   "version": "7",
   "dialect": "postgresql",
@@ -362,6 +362,13 @@
         },
         "can_lead": {
           "name": "can_lead",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "autonomy": {
+          "name": "autonomy",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
@@ -7009,59 +7016,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.gh_checks": {
-      "name": "gh_checks",
-      "schema": "",
-      "columns": {
-        "full_name": {
-          "name": "full_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "head_sha": {
-          "name": "head_sha",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "commands_hash": {
-          "name": "commands_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "results": {
-          "name": "results",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "ran_at": {
-          "name": "ran_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "gh_checks_full_name_head_sha_commands_hash_pk": {
-          "name": "gh_checks_full_name_head_sha_commands_hash_pk",
-          "columns": [
-            "full_name",
-            "head_sha",
-            "commands_hash"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.gh_daily": {
       "name": "gh_daily",
       "schema": "",
@@ -7296,19 +7250,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "open_questions": {
-          "name": "open_questions",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "ready_sha": {
-          "name": "ready_sha",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "closed_at": {
           "name": "closed_at",
           "type": "timestamp with time zone",
@@ -7339,153 +7280,7 @@
       "checkConstraints": {
         "gh_prs_counts_check": {
           "name": "gh_prs_counts_check",
-          "value": "\"gh_prs\".\"reviews\" >= 0 and \"gh_prs\".\"fix_prs\" >= 0 and \"gh_prs\".\"open_questions\" >= 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.gh_questions": {
-      "name": "gh_questions",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "full_name": {
-          "name": "full_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "pr_number": {
-          "name": "pr_number",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "review_run_id": {
-          "name": "review_run_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "finding_index": {
-          "name": "finding_index",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "thread_id": {
-          "name": "thread_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "comment_id": {
-          "name": "comment_id",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'asked'"
-        },
-        "answer": {
-          "name": "answer",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "answered_by": {
-          "name": "answered_by",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "asked_at": {
-          "name": "asked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "answered_at": {
-          "name": "answered_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "gh_questions_finding_uq": {
-          "name": "gh_questions_finding_uq",
-          "columns": [
-            {
-              "expression": "review_run_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "finding_index",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "gh_questions_pr_idx": {
-          "name": "gh_questions_pr_idx",
-          "columns": [
-            {
-              "expression": "full_name",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "pr_number",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "state",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "gh_questions_state_check": {
-          "name": "gh_questions_state_check",
-          "value": "\"gh_questions\".\"state\" in ('asked', 'answered', 'dropped', 'fixed', 'stale')"
-        },
-        "gh_questions_finding_index_check": {
-          "name": "gh_questions_finding_index_check",
-          "value": "\"gh_questions\".\"finding_index\" >= 0"
+          "value": "\"gh_prs\".\"reviews\" >= 0 and \"gh_prs\".\"fix_prs\" >= 0"
         }
       },
       "isRLSEnabled": false
@@ -7733,25 +7528,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "attempts": {
-          "name": "attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "checks": {
-          "name": "checks",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "delivered": {
-          "name": "delivered",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "cost_usd": {
           "name": "cost_usd",
           "type": "real",
@@ -7909,15 +7685,11 @@
         },
         "gh_runs_reason_check": {
           "name": "gh_runs_reason_check",
-          "value": "\"gh_runs\".\"reason\" is null or (\"gh_runs\".\"state\" = 'skipped' and \"gh_runs\".\"reason\" in ('own_commit', 'fork', 'duplicate', 'stale_head', 'paused', 'daily_cap', 'pr_cap', 'budget', 'draft', 'too_large', 'nothing_to_fix', 'rounds_used')) or (\"gh_runs\".\"state\" = 'failed' and \"gh_runs\".\"reason\" in ('checkout_failed', 'harness_error', 'invalid_output', 'post_failed', 'push_failed', 'token_problem')) or (\"gh_runs\".\"state\" = 'escalated' and \"gh_runs\".\"reason\" in ('needs_human', 'checks_failed', 'fix_refused', 'checks_baseline_red', 'attempts_used'))"
+          "value": "\"gh_runs\".\"reason\" is null or (\"gh_runs\".\"state\" = 'skipped' and \"gh_runs\".\"reason\" in ('own_commit', 'fork', 'duplicate', 'stale_head', 'paused', 'daily_cap', 'pr_cap', 'budget', 'draft', 'too_large', 'nothing_to_fix')) or (\"gh_runs\".\"state\" = 'failed' and \"gh_runs\".\"reason\" in ('checkout_failed', 'harness_error', 'invalid_output', 'post_failed', 'push_failed', 'token_problem')) or (\"gh_runs\".\"state\" = 'escalated' and \"gh_runs\".\"reason\" in ('needs_human', 'checks_failed', 'fix_refused'))"
         },
         "gh_runs_counts_check": {
           "name": "gh_runs_counts_check",
-          "value": "\"gh_runs\".\"minor\" >= 0 and \"gh_runs\".\"needs_human\" >= 0 and \"gh_runs\".\"attempts\" >= 0"
-        },
-        "gh_runs_delivered_check": {
-          "name": "gh_runs_delivered_check",
-          "value": "\"gh_runs\".\"delivered\" is null or \"gh_runs\".\"delivered\" in ('stacked', 'landed', 'draft')"
+          "value": "\"gh_runs\".\"minor\" >= 0 and \"gh_runs\".\"needs_human\" >= 0"
         }
       },
       "isRLSEnabled": false

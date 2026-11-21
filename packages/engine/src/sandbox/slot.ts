@@ -20,6 +20,7 @@ import type { Stats } from "node:fs";
 import { chmod, lchown, lstat, mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { holdRunUser } from "@polvo/kernel/harness";
 import { buildGitEnv, privilegedCommand, type RunAs } from "@polvo/workspaces";
 
 export const SANDBOX_OUTPUT_BYTES = 64 * 1024;
@@ -98,6 +99,28 @@ const LEFT_FN = [
  * while fixing foundation review M1), so `left` asks /proc. Argument: the uid.
  */
 const KILL_SCRIPT = `${LEFT_FN}
+i=0
+while [ $i -lt 20 ]; do
+  kill -9 -1 2>/dev/null
+  left "$1" || exit 0
+  i=$((i+1)); sleep 0.1
+done
+exit 1`;
+/**
+ * The same, gently first (review N2: a space's run user once its last run has ended): SIGTERM to
+ * every process of the uid, up to `$2` tenths of a second for them to go, then KILL_SCRIPT's loop.
+ * The grace loop only ever ends early, never the script: SIGKILL is always sent at least once. A
+ * process its own uid cannot see (not dumpable, under ProtectProc=invisible) would otherwise
+ * ignore SIGTERM, read as "nothing left" and survive a sweep reported as confirmed (re-check 3 M1).
+ * Arguments: the uid, the grace in tenths of a second.
+ */
+export const STOP_SCRIPT = `${LEFT_FN}
+kill -15 -1 2>/dev/null
+i=0
+while [ $i -lt "$2" ]; do
+  left "$1" || break
+  i=$((i+1)); sleep 0.1
+done
 i=0
 while [ $i -lt 20 ]; do
   kill -9 -1 2>/dev/null
@@ -231,6 +254,20 @@ export async function killUidProcesses(uid: number): Promise<boolean> {
   refuseOwnUid(uid);
   const cmd = privilegedCommand("/bin/sh", ["-c", KILL_SCRIPT, "polvo-kill", String(uid)], { uid, gid: uid });
   const r = await run(cmd, { cwd: "/", env: { PATH: BASE_PATH.join(":") }, timeoutMs: 30_000 });
+  return r.code === 0;
+}
+
+/**
+ * Stops every process of `uid`, as `uid` (STOP_SCRIPT): SIGTERM, `graceMs` for them to end, then
+ * SIGKILL until none is left. True only when none is; false when that could not be confirmed.
+ * Throws for uid 0 and the API's own uid. The engine's guard sweeps a space's run user with it
+ * (runs/autonomy.ts, review N2), and checks the uid is that space's pool uid first.
+ */
+export async function stopUidProcesses(uid: number, o: { graceMs: number }): Promise<boolean> {
+  refuseOwnUid(uid);
+  const tenths = String(Math.max(0, Math.min(600, Math.ceil(o.graceMs / 100))));
+  const cmd = privilegedCommand("/bin/sh", ["-c", STOP_SCRIPT, "polvo-stop", String(uid), tenths], { uid, gid: uid });
+  const r = await run(cmd, { cwd: "/", env: { PATH: BASE_PATH.join(":") }, timeoutMs: o.graceMs + 30_000 });
   return r.code === 0;
 }
 
@@ -418,6 +455,8 @@ export async function copyCommitted(
   const tarEnv = { PATH: BASE_PATH.join(":"), LC_ALL: "C", HOME: o.p.home };
 
   const errs = { git: tail(4096), tar: tail(4096) };
+  // Review N2: `git archive` runs as the space's run user, held until both sides have closed.
+  const releaseUser = await holdRunUser(o.sourceAs);
   const result = await new Promise<{ git: number | null; tar: number | null; timedOut: boolean }>((resolve) => {
     const g = spawn(archive.bin, archive.args, { cwd: "/", env: gitEnv, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     const t = spawn(extract.bin, extract.args, { cwd: o.p.dir, env: tarEnv, detached: true, stdio: ["pipe", "ignore", "pipe"] });
@@ -451,7 +490,7 @@ export async function copyCommitted(
     t.on("error", () => ((codes.tar = null), settle()));
     g.on("close", (c) => ((codes.git = c), settle()));
     t.on("close", (c) => ((codes.tar = c), settle()));
-  });
+  }).finally(releaseUser);
   if (result.timedOut) throw new SlotError("copying the checkout took longer than 5 minutes");
   if (o.signal?.aborted) throw new SlotError("aborted");
   if (result.git !== 0) throw new SlotError(`git archive failed (exit ${result.git}): ${errs.git.text().trim()}`);

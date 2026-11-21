@@ -110,8 +110,15 @@
     {
       "idx": 15,
       "version": "7",
-      "when": 1795205469203,
-      "tag": "0015_github_autofix",
+      "when": 1795208349442,
+      "tag": "0015_agent_autonomy",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1795225442909,
+      "tag": "0016_github_autofix",
       "breakpoints": true
     }
   ]
