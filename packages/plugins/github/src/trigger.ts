@@ -11,6 +11,7 @@ import {
   closeGhPrsExcept,
   getGhRepo,
   listOpenGhPrs,
+  markGhQuestionsFired,
   seeGhPr,
   setGhPrHeadOwn,
   upsertGhRepo,
@@ -195,6 +196,7 @@ async function answers(
     });
     await tctx.fire({ key: due.key, payload, overlap: "allow" });
     for (const f of due.firings) skip.add(f);
+    await s.deps.store.run(s.space, (db) => markGhQuestionsFired(db, due.fired));
   }
 }
 

@@ -230,22 +230,28 @@ export async function readAnswers(s: Scope, pr: GhPr, answerers: GithubAnswerer[
  * One answer of one question: its id and when it was recorded. A question whose fix failed is
  * asked again and answered anew (`settleAnswers`), so its next answer is a new firing.
  */
-const firingOf = (q: Pick<GhQuestion, "id" | "answeredAt" | "askedAt">) => `${q.id}@${(q.answeredAt ?? q.askedAt).getTime()}`;
+const firingOf = (q: Pick<GhQuestion, "id" | "answeredAt" | "askedAt">) => `${q.id}@${answerAt(q).getTime()}`;
+const answerAt = (q: Pick<GhQuestion, "answeredAt" | "askedAt">) => q.answeredAt ?? q.askedAt;
+/** This answer fired a fix already, as recorded in the table (review m1: a restart keeps it). */
+const firedAlready = (q: Pick<GhQuestion, "answeredAt" | "askedAt" | "firedAnswerAt">) =>
+  q.firedAnswerAt !== null && q.firedAnswerAt.getTime() === answerAt(q).getTime();
 
 /**
  * The answers ready to fire on a PR: every answered question not handed to a fix yet, once the
  * newest answer is `settleMs` old (several threads resolved in a row make one run). The review
  * is the newest one the questions came from. `skip` and `firings` are `firingOf` marks: the same
- * answer fires once, a fresh answer of the same question again. Null: nothing to fire yet.
+ * answer fires once, a fresh answer of the same question again. `fired` is what the caller
+ * records with `markGhQuestionsFired` once it fired, so a restart does not fire it again. Null:
+ * nothing to fire yet.
  */
 export async function dueAnswers(
   s: Scope,
   pr: Pick<GhPr, "fullName" | "number">,
   o: { settleMs: number; now: Date; skip?: ReadonlySet<string> },
-): Promise<{ questionIds: string[]; reviewId: string; key: string; firings: string[] } | null> {
+): Promise<{ questionIds: string[]; reviewId: string; key: string; firings: string[]; fired: { id: string; at: Date }[] } | null> {
   const answered = (
     await s.deps.store.run(s.space, (db) => listGhQuestions(db, { fullName: pr.fullName, prNumber: pr.number, states: ["answered"] }))
-  ).filter((q) => !o.skip?.has(firingOf(q)));
+  ).filter((q) => !firedAlready(q) && !o.skip?.has(firingOf(q)));
   if (!answered.length) return null;
   const newest = Math.max(...answered.map((q) => (q.answeredAt ?? q.askedAt).getTime()));
   if (o.now.getTime() - newest < o.settleMs) return null;
@@ -255,7 +261,8 @@ export async function dueAnswers(
   const latest = taken.reduce((a, b) => (b.askedAt.getTime() > a.askedAt.getTime() ? b : a));
   const firings = taken.map(firingOf);
   const hash = createHash("sha256").update(firings.join(",")).digest("hex").slice(0, 16);
-  return { questionIds, reviewId: latest.reviewRunId, key: `${pr.fullName}#${pr.number}@answers:${hash}`, firings };
+  const fired = taken.map((q) => ({ id: q.id, at: answerAt(q) }));
+  return { questionIds, reviewId: latest.reviewRunId, key: `${pr.fullName}#${pr.number}@answers:${hash}`, firings, fired };
 }
 
 /** A question the owner answered, with the finding it asks about and the head it was asked on. */

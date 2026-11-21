@@ -256,6 +256,11 @@ export const ghQuestions = pgTable(
     answeredBy: bigint("answered_by", { mode: "number" }),
     askedAt: ts("asked_at").notNull().defaultNow(),
     answeredAt: ts("answered_at"),
+    /**
+     * The `answered_at` (or `asked_at`) of the answer that last fired a fix. Equal to the current
+     * one: this answer fired already, so a restart does not fire it again (review m1).
+     */
+    firedAnswerAt: ts("fired_answer_at"),
   },
   (t) => [
     check("gh_questions_state_check", oneOf(t.state, GH_QUESTION_STATES)),

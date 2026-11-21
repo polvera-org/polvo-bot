@@ -20,6 +20,7 @@ CREATE TABLE "gh_questions" (
 	"answered_by" bigint,
 	"asked_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"answered_at" timestamp with time zone,
+	"fired_answer_at" timestamp with time zone,
 	CONSTRAINT "gh_questions_state_check" CHECK ("gh_questions"."state" in ('asked', 'answered', 'dropped', 'fixed', 'stale')),
 	CONSTRAINT "gh_questions_finding_index_check" CHECK ("gh_questions"."finding_index" >= 0)
 );

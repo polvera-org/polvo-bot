@@ -398,6 +398,35 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
     expect(labels()).toEqual([]);
   });
 
+  // Review m1: the answer that fired is recorded in the table, not only in the poller's memory.
+  it("after a restart, an answer that fired already is not fired again with a newer one", async () => {
+    await setup();
+    await review(v2([ask(), wholePr()]));
+    const [a, b] = [await threadOf(0), await threadOf(1)];
+    const before = trigger({ answerers: [OWNER] });
+    w.gh.reply(a.id, OWNER, "Postgres.");
+    w.gh.resolve(a.id, OWNER);
+    await before.poll();
+    later(4 * 60_000);
+    await before.poll();
+    expect(before.answered()).toHaveLength(1);
+    const qa = (await questions()).find((q) => q.findingIndex === 0)!;
+    expect(before.answered()[0]!.payload.questionIds).toEqual([qa.id]);
+    expect(qa).toMatchObject({ state: "answered", firedAnswerAt: qa.answeredAt });
+
+    // A restart (a new poller, nothing in memory) while A's fix still runs, then B is answered.
+    const after = trigger({ answerers: [OWNER] });
+    w.gh.reply(b.id, OWNER, "Owners.");
+    w.gh.resolve(b.id, OWNER);
+    await after.poll();
+    later(4 * 60_000);
+    await after.poll();
+    await after.poll();
+    const qb = (await questions()).find((q) => q.findingIndex === 1)!;
+    expect(after.answered()).toHaveLength(1);
+    expect(after.answered()[0]!.payload.questionIds).toEqual([qb.id]);
+  });
+
   // ── the fix of the answers ────────────────────────────────────────────────────────────────
 
   it("fixes the answers on the PR's current head, marks them fixed once delivered, and the history shows them answered", async () => {

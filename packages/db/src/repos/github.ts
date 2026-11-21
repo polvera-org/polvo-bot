@@ -423,6 +423,15 @@ export async function updateGhQuestion(
   return row ?? null;
 }
 
+/**
+ * Records that an answer fired a fix (review m1): `at` is the answer's time as the trigger read
+ * it (`answered_at`, else `asked_at`). Only a newer answer, or a deferred one, fires again.
+ */
+export async function markGhQuestionsFired(db: TenantDb, fired: { id: string; at: Date }[]): Promise<void> {
+  for (const f of fired)
+    await db.update(ghQuestions).set({ firedAnswerAt: f.at }).where(eq(ghQuestions.id, f.id));
+}
+
 /** Sets the PR's `open_questions` to its questions still `asked`, and answers that count. */
 export async function syncGhPrOpenQuestions(db: TenantDb, fullName: string, prNumber: number): Promise<number> {
   const [row] = await db
