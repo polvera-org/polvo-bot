@@ -75,10 +75,23 @@ export function generateVapidKeys(): { publicKey: string; privateKey: string } {
   return { publicKey: ecdh.getPublicKey("base64url"), privateKey: b64url.encode(privateKey) };
 }
 
+/**
+ * The private key's 32 bytes. Keys made before generateVapidKeys() padded them lost their leading
+ * zero bytes (31 bytes, about 1 key in 256; 30 bytes, 1 in 65536): padded back here, so a server
+ * configured with one keeps working. Anything shorter is left alone (and refused).
+ */
+function privateKeyBytes(privateKey: string): Buffer {
+  const raw = b64url.decode(privateKey);
+  if (raw.length < 30 || raw.length >= 32) return raw;
+  const padded = Buffer.alloc(32);
+  raw.copy(padded, 32 - raw.length);
+  return padded;
+}
+
 /** Problems with a VAPID key pair, in words; empty when it is usable. */
 export function checkVapidKeys(publicKey: string, privateKey: string): string[] {
   const pub = b64url.decode(publicKey);
-  const priv = b64url.decode(privateKey);
+  const priv = privateKeyBytes(privateKey);
   if (pub.length !== 65 || pub[0] !== 0x04)
     return ["POLVO_VAPID_PUBLIC_KEY must be an uncompressed P-256 public key in base64url (87 characters)."];
   if (priv.length !== 32) return ["POLVO_VAPID_PRIVATE_KEY must be a P-256 private key in base64url (43 characters)."];
@@ -151,7 +164,7 @@ export function vapidAuthorization(
     key: {
       kty: "EC",
       crv: "P-256",
-      d: keys.privateKey,
+      d: b64url.encode(privateKeyBytes(keys.privateKey)),
       x: b64url.encode(pub.subarray(1, 33)),
       y: b64url.encode(pub.subarray(33, 65)),
     },
