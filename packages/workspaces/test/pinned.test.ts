@@ -54,6 +54,27 @@ describe("strip list", () => {
       "CLAUDE.md",
     ]);
   });
+
+  test("names are compared case-folded, and other harnesses' configuration is listed too", () => {
+    for (const p of [
+      "claude.md",
+      ".Claude/settings.json",
+      "Agents.md",
+      "packages/x/GEMINI.md",
+      ".vscode/tasks.json",
+      "a/.Gemini/x.json",
+      ".windsurfrules",
+      ".windsurf/rules/a.md",
+      ".clinerules",
+      ".cline/x.json",
+      ".codex/config.toml",
+      ".CursorRules",
+      ".cursorignore",
+    ])
+      expect(isStrippedConfigPath(p)).toBe(true);
+    for (const p of ["docs/claude-notes.md", "src/agents.ts", "vscode/a.json"]) expect(isStrippedConfigPath(p)).toBe(false);
+    expect(strippedOf([".Claude/a.json", ".Claude/b.json", "Claude.md"]).roots).toEqual([".Claude", "Claude.md"]);
+  });
 });
 
 describe("createPinnedCheckout", () => {
