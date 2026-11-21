@@ -278,7 +278,7 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
   });
 
   // Review m2: only checks of the head itself count; an older head's never do.
-  it("an older head's red checks do not count: a clean new head is ready and says its checks were not run", async () => {
+  it("an older head's red checks do not count: a clean new head with declared checks that did not run on it is held back", async () => {
     await setup({ own: false });
     checks({ fix: false });
     const first = await review(sha("a"), v2([minor()]));
@@ -286,12 +286,13 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "escalated", reason: "attempts_used" } });
     const items = await queue();
     expect(items).toEqual([expect.objectContaining({ kind: "fix_failed", draft: true, url: expect.stringMatching(/\/pull\/2$/) })]);
-    // The person pushes a new head, which a review finds clean. Nothing ran on it.
+    // The person pushes a new head, which a review finds clean. The repo declares checks and none ran
+    // on it: no "Ready to merge" (review N2).
     push(sha("b"));
     expect(await review(sha("b"), v2([]))).toMatchObject({ state: "posted" });
-    expect(readyComments()).toHaveLength(1);
-    expect(readyComments()[0]!.body).toContain("checks: not run on this head.");
-    expect(await queue()).toEqual([expect.objectContaining({ kind: "ready", checks: null })]);
+    expect(readyComments()).toEqual([]);
+    expect((await w.scope.deps.store.run(w.space, (d) => getGhPr(d, REPO, 1)))?.readySha).toBeNull();
+    expect((await queue()).map((e) => e.kind)).not.toContain("ready");
   });
 
   it("a clean first review with no fix is ready, and never shows checks it did not run", async () => {

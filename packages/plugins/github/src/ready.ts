@@ -1,8 +1,8 @@
 // "Ready to merge" (github-autofix design §2.6): the review loop of "Review and fix issues" stops
 // when a review of the PR's head finds nothing, no question is open or waiting for its fix, and the
 // checks Polvo ran on that very head (`gh_checks`: a baseline, or the checks of the fix that landed
-// it) are green. Checks of an older head never count (review m2); with none on this head the
-// comment says they were not run. Then the bot says so once on the PR, and `gh_prs` keeps the head
+// it) are green. Checks of an older head never count (review m2); where none were ever declared the
+// comment says they were not run, and where they were declared but none ran on this head it holds back (N2). Then the bot says so once on the PR, and `gh_prs` keeps the head
 // (`ready_sha`), which the Review page reads. A new head leaves it behind, so the entry closes by
 // itself. Polvo never merges.
 import { getGhPr, latestGhChecksOfHead, listGhQuestions, listGhRuns, setGhPrReady, type GhRun } from "@polvo/db/github";
@@ -69,7 +69,7 @@ export function fixTally(runs: GhRun[]): { fixed: number; decisions: number } {
 
 /**
  * After a clean review of `review.headSha` under the autonomous rubric: when nothing is open and
- * the head's own checks are green (or none ran on it, which the comment says), the one ready
+ * the head's own checks are green (or none were ever declared, which the comment says), the one ready
  * comment and `ready_sha`. Answers whether the head is
  * ready. Never twice for one head: `ready_sha` is read first, and a comment of the bot's with the
  * marker and the head's sha already there is not posted again (a retry after a crash).
@@ -87,6 +87,12 @@ export async function sayReady(s: Scope, review: GhRun): Promise<boolean> {
   if (waiting.length) return false;
   const checks = await headChecks(s, fullName, headSha);
   if (checks && !checks.every((c) => c.passed)) return false;
+  // Checks were declared for this repo (a fix of this PR recorded them) but none ran on this head,
+  // for example after the owner merged a draft whose checks stayed red: not ready until they do (review N2).
+  if (!checks && runs.some((r) => r.kind === "fix" && storedChecks(r.checks))) {
+    s.ctx.log.info({ fullName, prNumber, headSha }, "github: not ready, the repo's checks have not run on this head");
+    return false;
+  }
   const bot = await botUserId(s).catch(() => null);
   const said = await withApi(s, (api) => api.comments(fullName, prNumber));
   const sha12 = headSha.slice(0, 12);
