@@ -161,7 +161,7 @@ export function timeAgo(iso: string, now = Date.now()): string {
 }
 
 /**
- * Why Auto fix cannot be switched on, or null when it can. The order is what the owner has to do
+ * Why no fix mode can be chosen, or null when one can. The order is what the owner has to do
  * first: review must be on before fix, and the bot must be able to push.
  */
 export function autoFixBlocked(

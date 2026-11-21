@@ -68,7 +68,7 @@ export const GITHUB_SETUP_GUIDE: PluginSetupGuide = {
     { scope: "Issues: read and write", why: "Add the needs-human comment and label." },
     {
       scope: "Contents: read and write",
-      why: "Read the code. Write is needed only for Auto fix, which pushes fixes to a new branch, never to yours.",
+      why: "Read the code. Write is needed only for fixes, which go to a new branch, or onto a branch polvo made itself, never to yours.",
     },
   ],
   events: [],
@@ -169,7 +169,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
       icon: "github-logo",
       summary: "Reviews your pull requests as a bot account and asks you about what needs a person.",
       description:
-        "Connects a GitHub bot account. Switch on Auto review for a repository and the Reviewer reads each new commit on its pull requests, in a read-only sandbox, and posts one comment review. It never approves, requests changes or merges. With Auto fix on, the small findings are fixed in a separate pull request into the PR's own branch, never a fork's. Findings that need a person come to you as an approval and a needs-human label. The switches are ready-made automations you can open and edit. Set it up on the GitHub screen at /settings/github.",
+        "Connects a GitHub bot account. Switch on Auto review for a repository and the Reviewer reads each new commit on its pull requests, in a read-only sandbox, and posts one comment review. It never approves, requests changes or merges. With Fixes on Small things, the small findings are fixed in a separate pull request into the PR's own branch, and what needs a person comes to you as an approval and a needs-human label. With Everything it can, every finding is fixed with tests and the repository's checks, and only architecture and product questions are asked, in threads on the pull request. Never a fork's. The switches are ready-made automations you can open and edit. Set it up on the GitHub screen at /settings/github.",
       provides: ["tool_provider", "automation_node", "bundled_content", "ui"],
       defaultEnabled: false,
       uses: {
