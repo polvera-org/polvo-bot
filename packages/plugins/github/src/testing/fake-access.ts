@@ -10,6 +10,7 @@ export const NEEDS: { re: RegExp; method?: string; perm: "contents" | "pull_requ
   { re: /\/issues\/\d+\/labels\//, method: "DELETE", perm: "issues", access: "write" },
   { re: /\/pulls/, perm: "pull_requests", access: "read" },
   { re: /\/commits\//, perm: "contents", access: "read" },
+  { re: /\/contents\//, perm: "contents", access: "read" },
   { re: /\/issues\/\d+\/comments$/, perm: "issues", access: "read" },
 ];
 export const RANK = { none: 0, read: 1, write: 2 } as const;

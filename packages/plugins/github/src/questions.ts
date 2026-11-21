@@ -226,28 +226,35 @@ export async function readAnswers(s: Scope, pr: GhPr, answerers: GithubAnswerer[
 }
 
 /**
+ * One answer of one question: its id and when it was recorded. A question whose fix failed is
+ * asked again and answered anew (`settleAnswers`), so its next answer is a new firing.
+ */
+const firingOf = (q: Pick<GhQuestion, "id" | "answeredAt" | "askedAt">) => `${q.id}@${(q.answeredAt ?? q.askedAt).getTime()}`;
+
+/**
  * The answers ready to fire on a PR: every answered question not handed to a fix yet, once the
  * newest answer is `settleMs` old (several threads resolved in a row make one run). The review
- * is the newest one the questions came from. Null: nothing to fire yet.
+ * is the newest one the questions came from. `skip` and `firings` are `firingOf` marks: the same
+ * answer fires once, a fresh answer of the same question again. Null: nothing to fire yet.
  */
 export async function dueAnswers(
   s: Scope,
   pr: Pick<GhPr, "fullName" | "number">,
   o: { settleMs: number; now: Date; skip?: ReadonlySet<string> },
-): Promise<{ questionIds: string[]; reviewId: string; key: string } | null> {
+): Promise<{ questionIds: string[]; reviewId: string; key: string; firings: string[] } | null> {
   const answered = (
     await s.deps.store.run(s.space, (db) => listGhQuestions(db, { fullName: pr.fullName, prNumber: pr.number, states: ["answered"] }))
-  ).filter((q) => !o.skip?.has(q.id));
+  ).filter((q) => !o.skip?.has(firingOf(q)));
   if (!answered.length) return null;
   const newest = Math.max(...answered.map((q) => (q.answeredAt ?? q.askedAt).getTime()));
   if (o.now.getTime() - newest < o.settleMs) return null;
   // At most 50 a run (the payload's bound); the rest fire on a later tick.
-  const questionIds = answered.map((q) => q.id).sort().slice(0, 50);
-  const latest = answered
-    .filter((q) => questionIds.includes(q.id))
-    .reduce((a, b) => (b.askedAt.getTime() > a.askedAt.getTime() ? b : a));
-  const hash = createHash("sha256").update(questionIds.join(",")).digest("hex").slice(0, 16);
-  return { questionIds, reviewId: latest.reviewRunId, key: `${pr.fullName}#${pr.number}@answers:${hash}` };
+  const taken = [...answered].sort((a, b) => a.id.localeCompare(b.id)).slice(0, 50);
+  const questionIds = taken.map((q) => q.id);
+  const latest = taken.reduce((a, b) => (b.askedAt.getTime() > a.askedAt.getTime() ? b : a));
+  const firings = taken.map(firingOf);
+  const hash = createHash("sha256").update(firings.join(",")).digest("hex").slice(0, 16);
+  return { questionIds, reviewId: latest.reviewRunId, key: `${pr.fullName}#${pr.number}@answers:${hash}`, firings };
 }
 
 /** A question the owner answered, with the finding it asks about and the head it was asked on. */
@@ -294,9 +301,22 @@ export const answersFor = (
 ): Promise<AnsweredFinding[]> =>
   cfg.findings === "answered" ? answeredFindings(s, review, cfg.questionIds ?? [], states) : Promise.resolve([]);
 
-/** The answered questions a fix round took: `fixed`, so they are not fired again. */
-export async function markFixed(s: Scope, ids: string[]): Promise<void> {
+/**
+ * The answered questions of a fix round, once the round ended (`row` is its terminal ledger row):
+ *
+ * - delivered (a stacked PR, a draft, or a commit landed on the branch): `fixed`;
+ * - failed or skipped after the round was taken (the run broke, the push failed, the PR moved):
+ *   asked again, so the next poll reads the resolved thread, records the answer anew and fires it
+ *   in a new round, bounded by `fixPrsPerPr` and the daily cap;
+ * - escalated without delivery (refused, the Fixer changed nothing): left `answered`, not fired
+ *   again by itself; the run says why.
+ */
+export async function settleAnswers(s: Scope, row: Pick<GhRun, "state" | "delivered" | "fullName" | "prNumber">, ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  const to = row.delivered ? "fixed" : row.state === "failed" || row.state === "skipped" ? "asked" : null;
+  if (!to) return;
   await s.deps.store.run(s.space, async (db) => {
-    for (const id of ids) await updateGhQuestion(db, id, { state: "fixed" }, ["answered"]);
+    for (const id of ids) await updateGhQuestion(db, id, { state: to }, ["answered"]);
+    if (to === "asked") await syncGhPrOpenQuestions(db, row.fullName, row.prNumber);
   });
 }

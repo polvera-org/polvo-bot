@@ -15,6 +15,7 @@ import { connectionDto, parseExpiry, tokenKindOf } from "../src/connection.js";
 import { githubEnv } from "../src/env.js";
 import { countFindings, parseFindings } from "../src/findings.js";
 import { isOwnCommit, markKeyOf, runMark } from "../src/mark.js";
+import { reviewOutput } from "../src/nodes.js";
 import {
   buildEscalation,
   buildFixPr,
@@ -30,6 +31,43 @@ import { dayOf, nextMidnight, runDto } from "../src/store.js";
 
 const ZWSP = "​";
 const ID = "11111111-1111-4111-8111-111111111111";
+
+const ghRun = (o: Partial<GhRun> = {}): GhRun => ({
+  id: ID,
+  kind: "fix",
+  state: "skipped",
+  reason: "fork",
+  message: "fork",
+  source: "manual",
+  harness: "claude",
+  fullName: "acme/app",
+  prNumber: 1,
+  prTitle: "t",
+  prUrl: "https://github.com/acme/app/pull/1",
+  headSha: "a".repeat(40),
+  fromFork: true,
+  minor: 0,
+  needsHuman: 0,
+  reviewUrl: null,
+  fixPrUrl: null,
+  fixBranch: null,
+  sessionId: null,
+  runId: null,
+  approvalId: null,
+  automationId: null,
+  automationRunId: null,
+  nodeId: null,
+  reviewRunId: null,
+  findings: null,
+  attempts: 0,
+  checks: null,
+  delivered: null,
+  costUsd: null,
+  createdAt: new Date(),
+  startedAt: null,
+  finishedAt: null,
+  ...o,
+});
 
 const finding = (o: Partial<GithubFindingV1> = {}) => ({
   severity: "minor" as const,
@@ -322,42 +360,35 @@ describe("store", () => {
   });
 
   it("shows a fork's refused fix row, and a manual re-run as an automation run", () => {
-    const row = {
-      id: ID,
-      kind: "fix",
-      state: "skipped",
-      reason: "fork",
-      message: "fork",
-      source: "manual",
-      harness: "claude",
-      fullName: "acme/app",
-      prNumber: 1,
-      prTitle: "t",
-      prUrl: "https://github.com/acme/app/pull/1",
-      headSha: "a".repeat(40),
-      fromFork: true,
-      minor: 0,
-      needsHuman: 0,
-      reviewUrl: null,
-      fixPrUrl: null,
-      fixBranch: null,
-      sessionId: null,
-      runId: null,
-      approvalId: null,
-      automationId: null,
-      automationRunId: null,
-      nodeId: null,
-      reviewRunId: null,
-      findings: null,
-      attempts: 0,
-      checks: null,
-      delivered: null,
-      costUsd: null,
-      createdAt: new Date(),
-      startedAt: null,
-      finishedAt: null,
-    } satisfies GhRun;
+    const row = ghRun();
     expect(runDto(row)).toMatchObject({ kind: "fix", state: "skipped", reason: "fork", source: "automation" });
+  });
+});
+
+describe("the review node's output", () => {
+  it("counts major findings and what a fix of scope all acts on; version 1 has no major", () => {
+    const v2 = {
+      version: 2,
+      summary: "Read it.",
+      findings: [
+        finding(),
+        { ...finding(), severity: "major", category: "bug", decision: "Chose X over Y because Z" },
+        { ...finding(), severity: "major", category: "tests", decision: "Chose a test over none because the repo tests this" },
+        {
+          ...finding(),
+          severity: "needs_human",
+          category: "design",
+          question: "Should it live in Postgres?",
+          options: ["Postgres", "Valkey"],
+          recommended: "Postgres",
+        },
+      ],
+    };
+    const row = ghRun({ kind: "review", state: "escalated", reason: "needs_human", fromFork: false, minor: 1, needsHuman: 1, findings: v2 });
+    expect(reviewOutput(row)).toMatchObject({ minor: 1, major: 2, fixable: 3, needsHuman: 1 });
+    const v1 = ghRun({ kind: "review", state: "posted", reason: null, fromFork: false, minor: 2, findings: { version: 1, summary: "s", findings: [finding(), finding()] } });
+    expect(reviewOutput(v1)).toMatchObject({ minor: 2, major: 0, fixable: 2, needsHuman: 0 });
+    expect(reviewOutput(ghRun({ kind: "review", state: "skipped", fromFork: false }))).toMatchObject({ major: 0, fixable: 0 });
   });
 });
 

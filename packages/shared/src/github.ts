@@ -358,6 +358,10 @@ export const githubReviewNodeOutput = z.strictObject({
   /** `skipped` port only: why. */
   skipReason: z.string().nullable(),
   minor: z.number().int().nonnegative(),
+  /** Findings version 2 only (the autonomous rubric): real problems the fixer decides on its own. */
+  major: z.number().int().nonnegative(),
+  /** `minor + major`: what a fix of scope `all` would act on. */
+  fixable: z.number().int().nonnegative(),
   needsHuman: z.number().int().nonnegative(),
   reviewUrl: z.url().nullable(),
   sessionId: z.string().nullable(),
@@ -712,6 +716,14 @@ export const githubRepoPatch = githubRepoSettingsSchema
     { message: "Auto fix and the fix mode disagree.", path: ["autoFix"] },
   );
 export type GithubRepoPatch = z.input<typeof githubRepoPatch>;
+
+/**
+ * `GET /api/plugins/github/repos/:owner/:repo/check-suggestions`: check commands the screen may
+ * offer, named after the default branch's root `package.json` scripts. The owner confirms them;
+ * nothing is run because it was suggested.
+ */
+export const githubCheckSuggestionsSchema = z.object({ commands: z.array(githubCheckCommand).max(5) });
+export type GithubCheckSuggestionsDto = z.infer<typeof githubCheckSuggestionsSchema>;
 
 /** `POST /api/plugins/github/repos/:owner/:repo/pause` and `POST /api/plugins/github/pause` (all repos). */
 export const githubPauseInput = z.object({ paused: z.boolean() });

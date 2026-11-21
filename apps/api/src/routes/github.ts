@@ -1,7 +1,10 @@
 // The GitHub screen's routes (contract §1, `docs/plans/health-github.contract.md`). What only the
 // plugin knows (the token's account, GitHub's repo list, poll state, the ledger, the counters)
 // comes through `GitHubControl`; the per-repo switches are a view onto the managed automations,
-// installed per repo through `deps.automations` (G10).
+// installed per repo through `deps.automations` (G10). Three managed automations, one per fix mode:
+// review only, "Fix small things" and "Review and fix issues" (github-autofix design §2.3); at most
+// one is enabled per repo. What the settings must ask GitHub (answerers' ids, check suggestions)
+// comes through `GitHubLookup`.
 import type { Automations, AutomationView, InstanceView } from "@polvo/automations";
 import { getPluginState } from "@polvo/db";
 import { Audit, type SpaceRef } from "@polvo/kernel";
@@ -13,6 +16,7 @@ import {
   GITHUB_PLUGIN_ID,
   GITHUB_REPO_RE,
   githubAutomationResetInput,
+  githubCheckSuggestionsSchema,
   githubConnectInput,
   githubConnectionSchema,
   githubLimitsSchema,
@@ -30,7 +34,10 @@ import {
   githubTokenProblem,
   paramsOf,
   presetOf,
+  type GithubAnswerer,
+  type GithubFixMode,
   type GithubLimitsDto,
+  type GithubPreset,
   type GithubRepoAutomation,
   type GithubRepoDto,
   type GithubRepoSettings,
@@ -45,22 +52,41 @@ import { inSpace, spaceOf, userOf } from "../http/context.js";
 import { ApiError, conflict, notFound } from "../http/errors.js";
 import {
   GitHubControl,
+  GitHubLookup,
   GitHubOff,
   NoToken,
   isGithubError,
   type GitHubControlService,
+  type GitHubLookupService,
   type GithubSeenRepo,
 } from "../plugins/registry.js";
 
 const PLUGIN = GITHUB_PLUGIN_ID;
-const KEYS = [GITHUB_BUNDLE_KEYS.reviewPrs, GITHUB_BUNDLE_KEYS.reviewFixPrs] as const;
+const KEYS = [GITHUB_BUNDLE_KEYS.reviewPrs, GITHUB_BUNDLE_KEYS.reviewFixPrs, GITHUB_BUNDLE_KEYS.reviewResolvePrs] as const;
 type ManagedKey = (typeof KEYS)[number];
+/** The fix mode each managed automation is. */
+const FIX_MODE_OF: Record<ManagedKey, GithubFixMode> = {
+  [GITHUB_BUNDLE_KEYS.reviewPrs]: "off",
+  [GITHUB_BUNDLE_KEYS.reviewFixPrs]: "small",
+  [GITHUB_BUNDLE_KEYS.reviewResolvePrs]: "all",
+};
+/** The managed automation a preset enables. `none`: none. */
+const KEY_OF: Record<GithubPreset, ManagedKey | null> = {
+  none: null,
+  review: GITHUB_BUNDLE_KEYS.reviewPrs,
+  review_fix: GITHUB_BUNDLE_KEYS.reviewFixPrs,
+  review_resolve: GITHUB_BUNDLE_KEYS.reviewResolvePrs,
+};
+/** The automations that may open fix PRs, so the token needs Contents: write. */
+const FIXERS: readonly ManagedKey[] = [GITHUB_BUNDLE_KEYS.reviewFixPrs, GITHUB_BUNDLE_KEYS.reviewResolvePrs];
 const CUSTOM =
   "This repository runs a custom automation. Edit it in Automations, or reset it.";
 const ARCHIVED = "This repository is archived on GitHub, so nothing can run on it.";
 const NO_PUSH =
   "polvo-bot can't push to this repository, so it can't open fix PRs. On GitHub, give the token Contents: Read and write, and the bot write access to the repository.";
 const NO_EDITS = "This repository's automation has no edits to reset.";
+const NO_CHECKS =
+  "Review and fix issues needs at least one check: polvo runs the checks before a fix goes out. Add the commands under Checks first.";
 const WRITE_CONTENTS: GithubScope[] = [{ permission: "contents", access: "write" }];
 
 const repoParams = z.object({ owner: z.string().regex(GITHUB_OWNER_RE), repo: z.string().regex(GITHUB_REPO_RE) });
@@ -91,6 +117,36 @@ function controlOf(deps: ApiDeps): GitHubControlService {
   const c = deps.kernel.services.maybe(GitHubControl);
   if (!c) throw new ApiError("service_unavailable", "The GitHub plugin is not loaded.");
   return c;
+}
+
+function lookupOf(deps: ApiDeps): GitHubLookupService {
+  const l = deps.kernel.services.maybe(GitHubLookup);
+  if (!l) throw new ApiError("service_unavailable", "The GitHub plugin is not loaded.");
+  return l;
+}
+
+/**
+ * The answerers' logins as saved: numeric ids from GitHub. A login already saved keeps its id (it
+ * was resolved when first saved, and is matched by id since); the others are asked of GitHub. One
+ * GitHub does not know is a field error and nothing is saved.
+ */
+async function answerersOf(deps: ApiDeps, space: SpaceRef, saved: GithubAnswerer[], logins: string[]): Promise<GithubAnswerer[]> {
+  const unique = [...new Map(logins.map((l) => [l.toLowerCase(), l])).values()];
+  const known = new Map(saved.map((a) => [a.login.toLowerCase(), a]));
+  const ask = unique.filter((l) => !known.has(l.toLowerCase()));
+  const found = ask.length ? await guarded(() => lookupOf(deps).users(space, ask)) : new Map<string, GithubAnswerer | null>();
+  const unknown = ask.filter((l) => !found.get(l));
+  if (unknown.length)
+    throw new ApiError("validation_error", "Check who may answer.", {
+      issues: [
+        {
+          key: "answerers",
+          message: `GitHub has no user called ${unknown.join(", ")}. Check the spelling.`,
+        },
+      ],
+    });
+  const out = unique.map((l) => known.get(l.toLowerCase()) ?? found.get(l)!);
+  return [...new Map(out.map((a) => [a.id, a])).values()];
 }
 
 const fullNameOf = (p: { owner: string; repo: string }) => `${p.owner}/${p.repo}`;
@@ -127,12 +183,13 @@ function settingsOf(list: InstanceView[], paused: boolean): GithubRepoSettings {
   const rel = relevantOf(list);
   const stored = githubRepoSettingsSchema.partial().safeParse(rel?.params ?? {});
   const on = list.find((v) => v.automation.enabled);
+  const fixMode = on && isManagedKey(on.automation.sourceKey) ? FIX_MODE_OF[on.automation.sourceKey] : "off";
   return {
     ...githubRepoSettingsDefaults,
     ...(stored.success ? stored.data : {}),
     autoReview: !!on,
-    autoFix: on?.automation.sourceKey === GITHUB_BUNDLE_KEYS.reviewFixPrs,
-    fixMode: on?.automation.sourceKey === GITHUB_BUNDLE_KEYS.reviewFixPrs ? "small" : "off",
+    autoFix: fixMode !== "off",
+    fixMode,
     paused,
   };
 }
@@ -181,8 +238,9 @@ async function repoContext(deps: ApiDeps, space: SpaceRef): Promise<RepoContext>
 
 /** What enabled automations need of the token: `contents: write` once a fix is possible. */
 async function needsOf(deps: ApiDeps, space: SpaceRef): Promise<GithubScope[]> {
-  const fixers = await deps.automations.listInstances(space, { pluginId: PLUGIN, key: GITHUB_BUNDLE_KEYS.reviewFixPrs });
-  return fixers.some((v) => v.automation.enabled) ? WRITE_CONTENTS : [];
+  const all = await deps.automations.listInstances(space, { pluginId: PLUGIN });
+  const fixing = all.some((v) => v.automation.enabled && FIXERS.includes(v.automation.sourceKey as ManagedKey));
+  return fixing ? WRITE_CONTENTS : [];
 }
 
 async function limitsOf(deps: ApiDeps, space: SpaceRef): Promise<GithubLimitsDto> {
@@ -216,8 +274,7 @@ async function audit(deps: ApiDeps, req: FastifyRequest, action: string, target:
 async function applySwitches(deps: ApiDeps, space: SpaceRef, fullName: string, next: GithubRepoSettings): Promise<void> {
   const a = deps.automations;
   const params = paramsOf(fullName, next);
-  const preset = presetOf(next);
-  const want: ManagedKey | null = preset === "review" ? GITHUB_BUNDLE_KEYS.reviewPrs : preset === "review_fix" ? GITHUB_BUNDLE_KEYS.reviewFixPrs : null;
+  const want = KEY_OF[presetOf(next)];
   const list = (await managedByRepo(a, space)).get(fullName) ?? [];
   for (const v of list.filter((x) => x.automation.enabled && x.automation.sourceKey !== want))
     await a.setEnabled(space, v.automation.id, false);
@@ -304,8 +361,12 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     const current = await oneRepo(deps, space, fullName);
     if (current.view === "custom") throw conflict(CUSTOM);
     const next = applyGithubRepoPatch(current.settings, req.body);
+    if (req.body.answerers !== undefined) next.answerers = await answerersOf(deps, space, current.settings.answerers, req.body.answerers);
     // Switching off stays possible on an archived repo; switching on is not.
     if (current.archived && next.autoReview) throw conflict(ARCHIVED);
+    // "Review and fix issues" fixes only with checks declared (the owner's decision); in development
+    // mode they are declared but do not run, and its fixes open as drafts.
+    if (next.fixMode === "all" && next.checks.length === 0) throw conflict(NO_CHECKS);
     if (next.autoFix) {
       if (!current.canPush) throw conflict(NO_PUSH);
       const conn = await guarded(() => controlOf(deps).connection(space, { needs: WRITE_CONTENTS }));
@@ -315,6 +376,12 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     await audit(deps, req, "github.repo.update", fullName, { preset: presetOf(next), patch: req.body });
     return oneRepo(deps, space, fullName);
   });
+
+  app.get(
+    `${base}/repos/:owner/:repo/check-suggestions`,
+    { schema: { params: repoParams, response: { 200: githubCheckSuggestionsSchema } } },
+    async (req) => ({ commands: await guarded(() => lookupOf(deps).checkSuggestions(spaceOf(req), fullNameOf(req.params))) }),
+  );
 
   app.post(`${base}/repos/:owner/:repo/pause`, { schema: { params: repoParams, body: githubPauseInput, response: { 200: githubRepoSchema } } }, async (req) => {
     const space = spaceOf(req);

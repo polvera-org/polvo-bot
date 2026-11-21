@@ -83,6 +83,8 @@ export interface FakeRepo {
   branches?: Record<string, { sha: string; message: string; parents?: string[] }>;
   /** Branches GitHub reports as protected. */
   protectedBranches?: string[];
+  /** Files on the default branch, by path, for `GET /contents/:path`. */
+  files?: Record<string, string>;
 }
 
 export interface FakeWrite {
@@ -293,6 +295,12 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
         archived: repo.archived ?? false,
         permissions: { push: canPush(repo, t) },
       }, h);
+    const cm = /^\/contents\/(.+)$/.exec(rest);
+    if (cm && method === "GET") {
+      const file = repo.files?.[decodeURIComponent(cm[1]!)];
+      if (file === undefined) return send(res, 404, { message: "Not Found" }, h);
+      return send(res, 200, { type: "file", encoding: "base64", content: Buffer.from(file).toString("base64") }, h);
+    }
     const bm = /^\/branches\/(.+)$/.exec(rest);
     if (bm && method === "GET") {
       const name = decodeURIComponent(bm[1]!);

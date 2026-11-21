@@ -400,7 +400,7 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
 
   // ── the fix of the answers ────────────────────────────────────────────────────────────────
 
-  it("fixes the answers on the PR's current head, marks them fixed, and the history shows them answered", async () => {
+  it("fixes the answers on the PR's current head, marks them fixed once delivered, and the history shows them answered", async () => {
     await setup();
     await review(v2([ask(), wholePr()]));
     const t = trigger({ answerers: [OWNER] });
@@ -438,6 +438,51 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
       ["Where sessions live", "answered"],
       ["Who may merge", "answered"],
     ]);
+  });
+
+  it("a fix of the answers that fails marks nothing fixed: the question is asked again and fires in a new round", async () => {
+    await setup();
+    await review(v2([ask()]));
+    const t = trigger({ answerers: [OWNER] });
+    const a = await threadOf(0);
+    w.gh.reply(a.id, OWNER, "Postgres.");
+    w.gh.resolve(a.id, OWNER);
+    await t.poll();
+    later(4 * 60_000);
+    await t.poll();
+    expect(t.answered()).toHaveLength(1);
+    const first = t.answered()[0]!;
+
+    // The round is taken, then the Fixer's run breaks: nothing was delivered.
+    const node = nodes.get("github.fix")!;
+    const c = fixCtx(first.payload);
+    const waiting = (await node.run!(c)) as NodeResult<GithubFixNodeOutput>;
+    expect(waiting.status).toBe("waiting");
+    if (waiting.status !== "waiting") return;
+    expect((await questions()).map((q) => q.state)).toEqual(["answered"]); // not fixed while it runs
+    w.fakes.runs.finish(waiting.wait.ref, { state: "failed", endReason: "error" });
+    const failed = await node.resume!(c, waiting.wait);
+    expect(failed).toMatchObject({ status: "succeeded", port: "not_fixed", output: { state: "failed", reason: "harness_error" } });
+    expect((await questions()).map((q) => q.state)).toEqual(["asked"]);
+    expect(w.workspaces.published).toHaveLength(0);
+
+    // The thread is still resolved: the next poll takes the answer again, and it fires anew.
+    await t.poll();
+    expect((await questions()).map((q) => q.state)).toEqual(["answered"]);
+    later(4 * 60_000);
+    await t.poll();
+    expect(t.answered()).toHaveLength(2);
+    const second = t.answered()[1]!;
+    expect(second.key).not.toBe(first.key);
+    expect(second.payload.questionIds).toEqual(first.payload.questionIds);
+
+    const out = await fix(second.payload);
+    expect(out).toMatchObject({ status: "succeeded", port: "fixed", output: { state: "fixed" } });
+    expect((await questions()).map((q) => q.state)).toEqual(["fixed"]);
+    await t.poll();
+    later(4 * 60_000);
+    await t.poll();
+    expect(t.answered()).toHaveLength(2); // delivered: never fired again
   });
 
   it("a question still open reads as asked in the history", async () => {

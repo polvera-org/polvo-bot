@@ -1,4 +1,5 @@
 import {
+  githubCheckSuggestionsSchema,
   githubConnectionSchema,
   githubLimitsSchema,
   githubOverviewSchema,
@@ -18,11 +19,16 @@ import { GITHUB_SCENARIOS } from "../src/mock/fixtures/github";
 import { SPACE } from "../src/mock/fixtures/ids";
 import { GITHUB_DEMO_STATES } from "../src/routes/settings/GithubSettings";
 import {
+  ANYONE_MAY_ANSWER,
+  NEEDS_CHECKS,
   approvalHref,
   autoFixBlocked,
   checkLimit,
   filterRepos,
   findingsText,
+  fixModesBlocked,
+  parseChecks,
+  parseLogins,
   runFace,
   runLabel,
   runTone,
@@ -46,6 +52,8 @@ const post = (server: MockServer, path: string, body: unknown, method = "POST") 
   api(server, path, { method, body: JSON.stringify(body) });
 const pretend = (server: MockServer, scenario: string) => post(server, "/demo", { scenario });
 
+const errorOf = async (r: Response) =>
+  ((await r.json()) as { error: { message: string; details?: { issues: { key: string }[] } } }).error;
 const faces = (el: ParentNode) => el.querySelectorAll(".polvo-agent-avatar, .polvo-character");
 const repoGroup = (name: string) => screen.findByRole("group", { name });
 
@@ -111,6 +119,33 @@ describe("github settings: the rules and the words", () => {
     ).toMatch(/Contents: Read and write/);
     expect(autoFixBlocked(repo({ autoReview: true }, { archived: true }))).toMatch(/archived/);
     expect(autoFixBlocked(repo({ autoReview: true }))).toBeNull();
+  });
+
+  it("greys out each fix mode with its reason: Everything it can also needs a check", () => {
+    expect(fixModesBlocked(repo({ autoReview: false }))).toEqual({
+      off: null,
+      small: "Turn on Auto review first.",
+      all: "Turn on Auto review first.",
+    });
+    expect(fixModesBlocked(repo({ autoReview: true }))).toEqual({ off: null, small: null, all: NEEDS_CHECKS });
+    expect(fixModesBlocked(repo({ autoReview: true, checks: ["pnpm test"] }))).toEqual({
+      off: null,
+      small: null,
+      all: null,
+    });
+    expect(fixModesBlocked(repo({ autoReview: true, checks: ["pnpm test"] }, { canPush: false })).all).toMatch(
+      /only read/,
+    );
+  });
+
+  it("reads the Checks and answerers fields as typed", () => {
+    expect(parseChecks("  pnpm lint \n\n pnpm test\n")).toEqual({ value: ["pnpm lint", "pnpm test"] });
+    expect(parseChecks("")).toEqual({ value: [] });
+    expect(parseChecks("a\nb\nc\nd\ne\nf")).toHaveProperty("error");
+    expect(parseChecks("x".repeat(201))).toHaveProperty("error");
+    expect(parseLogins("@nicolas, ana-lima\nbob")).toEqual({ value: ["nicolas", "ana-lima", "bob"] });
+    expect(parseLogins("  ")).toEqual({ value: [] });
+    expect(parseLogins("not a/login")).toEqual({ error: "“a/login” isn't a GitHub login." });
   });
 
   it("maps a run's state to the Reviewer's face, a tone and words", () => {
@@ -193,6 +228,37 @@ describe("github settings: the mock speaks the contract", () => {
     expect(reset.view).toBe("switches");
   });
 
+  it("switches fix modes as the real API does: a check first, then the other automation goes off", async () => {
+    const { server } = renderApp("/", polvera);
+    const patch = (body: unknown) => post(server, `/repos/${BOT}`, body, "PATCH");
+    const list = githubRepoListSchema.parse(await (await api(server, "/repos")).json());
+    const before = list.items.find((r) => r.fullName === BOT)!;
+    expect(before.settings).toMatchObject({ fixMode: "small", autoFix: true });
+    expect(before.automation?.sourceKey).toBe("github/review-fix-prs");
+
+    expect((await patch({ checks: [] })).status).toBe(200);
+    const refused = await patch({ fixMode: "all" });
+    expect(refused.status).toBe(409);
+    expect((await errorOf(refused)).message).toMatch(/at least one check/);
+
+    const all = githubRepoSchema.parse(await (await patch({ fixMode: "all", checks: ["pnpm test"], answerers: ["nicolas"] })).json());
+    expect(all.settings).toMatchObject({ fixMode: "all", autoFix: true, answerers: [{ id: 1001, login: "nicolas" }] });
+    expect(all.automation).toMatchObject({ enabled: true, sourceKey: "github/review-resolve-prs" });
+    const smallId = before.automation!.automationId;
+    const small = (await (await server.fetch(`/api/automations/${smallId}`, { headers: { "x-space-id": SPACE.polvera } })).json()) as { enabled: boolean };
+    expect(small.enabled).toBe(false);
+
+    const unknown = await patch({ answerers: ["nobody-x"] });
+    expect(unknown.status).toBe(400);
+    expect((await errorOf(unknown)).details?.issues[0]).toMatchObject({ key: "answerers" });
+
+    const suggested = githubCheckSuggestionsSchema.parse(await (await api(server, `/repos/${BOT}/check-suggestions`)).json());
+    expect(suggested.commands).toContain("pnpm lint");
+
+    const back = githubRepoSchema.parse(await (await patch({ fixMode: "small" })).json());
+    expect(back.automation).toMatchObject({ automationId: smallId, enabled: true });
+  });
+
   it("checks a token before saving it", async () => {
     const { server } = renderApp("/", polvera);
     await pretend(server, "no_token");
@@ -224,12 +290,14 @@ describe("github settings: the screen", () => {
     expect(await screen.findByText("polvo-bot")).toBeInTheDocument();
     const bot = await repoGroup(BOT);
     expect(within(bot).getByRole("switch", { name: `Auto review for ${BOT}` })).toBeChecked();
-    expect(within(bot).getByRole("switch", { name: `Auto fix for ${BOT}` })).toBeChecked();
+    expect(within(bot).getByRole("combobox", { name: new RegExp(`^Fixes for ${BOT}`) })).toHaveTextContent(
+      "Small things",
+    );
     expect(within(bot).getByLabelText("Private")).toBeInTheDocument();
     expect(within(bot).getByText(/forks get a review only/)).toBeInTheDocument();
 
     const dot = await repoGroup(DOTFILES);
-    const fix = within(dot).getByRole("switch", { name: `Auto fix for ${DOTFILES}` });
+    const fix = within(dot).getByRole("combobox", { name: new RegExp(`^Fixes for ${DOTFILES}`) });
     expect(fix).toBeDisabled();
     expect(within(dot).getByText("Turn on Auto review first.")).toBeInTheDocument();
     await user.click(within(dot).getByRole("switch", { name: `Auto review for ${DOTFILES}` }));
@@ -238,11 +306,58 @@ describe("github settings: the screen", () => {
         within(dot).getByRole("switch", { name: `Auto review for ${DOTFILES}` }),
       ).toBeChecked(),
     );
-    // Review is on now, but the bot can only read this repo.
+    // Review is on now, but the bot can only read this repo: both fix modes stay greyed, saying why.
     expect(await within(dot).findByText(/can only read this repository/)).toBeInTheDocument();
-    expect(within(dot).getByRole("switch", { name: `Auto fix for ${DOTFILES}` })).toBeDisabled();
+    await user.click(within(dot).getByRole("combobox", { name: new RegExp(`^Fixes for ${DOTFILES}`) }));
+    expect(await screen.findByRole("option", { name: "Small things" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("option", { name: "Everything it can" })).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Escape}");
     // The program picker is the kit's, never a native select.
     expect(within(dot).getByRole("combobox", { name: `Runs on for ${DOTFILES}` })).toBeInTheDocument();
+    expect(document.querySelector("select")).toBeNull();
+  });
+
+  it("picks Everything it can only with a check, adds suggested checks, and names who may answer", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/github", polvera);
+    const bot = await repoGroup(BOT);
+    const checks = within(bot).getByRole("textbox", { name: new RegExp(`^Checks for ${BOT}`) });
+    expect(checks).toHaveValue("pnpm turbo run build");
+
+    // Without a check, Everything it can is greyed out and the reason is written.
+    await user.clear(checks);
+    await user.click(within(bot).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(within(bot).getByText(/Everything it can: Add at least one check first/)).toBeInTheDocument());
+    await user.click(within(bot).getByRole("combobox", { name: new RegExp(`^Fixes for ${BOT}`) }));
+    expect(await screen.findByRole("option", { name: "Everything it can" })).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Escape}");
+
+    // The repo's own scripts are offered; a pick fills the field, saving adds it.
+    await user.click(await within(bot).findByRole("button", { name: "Add pnpm lint" }));
+    await user.click(within(bot).getByRole("button", { name: "Add pnpm test" }));
+    expect(within(bot).getByRole("textbox", { name: new RegExp(`^Checks for ${BOT}`) })).toHaveValue("pnpm lint\npnpm test");
+    await user.click(within(bot).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(within(bot).queryByText(/Everything it can: /)).toBeNull());
+
+    await user.click(within(bot).getByRole("combobox", { name: new RegExp(`^Fixes for ${BOT}`) }));
+    await user.click(await screen.findByRole("option", { name: "Everything it can" }));
+    expect(await within(bot).findByText(/answer there and resolve the thread/)).toBeInTheDocument();
+
+    // Empty answerers: anyone, said plainly, with the stricter option named.
+    const who = await within(bot).findByRole("textbox", { name: new RegExp(`^Who may answer for ${BOT}`) });
+    expect(within(bot).getByText(ANYONE_MAY_ANSWER)).toBeInTheDocument();
+    expect(within(bot).getByText(/For a stricter rule, list the GitHub accounts/)).toBeInTheDocument();
+    await user.type(who, "nobody-x");
+    expect(within(bot).queryByText(ANYONE_MAY_ANSWER)).toBeNull();
+    await user.click(within(bot).getByRole("button", { name: "Save" }));
+    expect(await within(bot).findByText(/GitHub has no user called nobody-x/)).toBeInTheDocument();
+    await user.clear(who);
+    await user.type(who, "@nicolas");
+    await user.click(within(bot).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(within(bot).getByRole("textbox", { name: new RegExp(`^Who may answer for ${BOT}`) })).toHaveValue("nicolas"),
+    );
+    expect(within(bot).queryByText(/GitHub has no user called/)).toBeNull();
     expect(document.querySelector("select")).toBeNull();
   });
 

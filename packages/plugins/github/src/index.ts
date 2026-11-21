@@ -17,7 +17,19 @@ export {
   type GithubSeenRepo,
   type GithubUsage,
 } from "./control.js";
-export { bundle, fixer, KEYS, reviewer, reviewFixPrs, reviewFixPrsGraph, reviewPrs, reviewPrsGraph } from "./bundle.js";
+export { createLookup, GitHubLookup, SUGGESTED_SCRIPTS, suggestChecks, type GitHubLookupService } from "./lookup.js";
+export {
+  bundle,
+  fixer,
+  KEYS,
+  reviewer,
+  reviewFixPrs,
+  reviewFixPrsGraph,
+  reviewPrs,
+  reviewPrsGraph,
+  reviewResolvePrs,
+  reviewResolvePrsGraph,
+} from "./bundle.js";
 export { buildNodes, reviewOutput, reviewResult, type ScopeOf } from "./nodes.js";
 export { buildTools, REVIEW_TOOL_WAIT_MS } from "./tools.js";
 export {

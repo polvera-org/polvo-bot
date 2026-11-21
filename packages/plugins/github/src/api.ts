@@ -128,6 +128,7 @@ const threadsPage = z.object({
   errors: z.array(z.object({ message: z.string() })).optional(),
 });
 const branch = z.object({ name: z.string(), protected: z.boolean().default(false) });
+const fileContent = z.object({ type: z.string(), encoding: z.string().optional(), content: z.string().optional() });
 const label = z.object({ name: z.string() });
 
 export type GhUser = z.infer<typeof user>;
@@ -432,6 +433,20 @@ export function createGithubApi(o: GithubApiOptions) {
         cursor = list.pageInfo.endCursor;
       }
       return { threads, truncated: true };
+    },
+    /**
+     * A file's text at `ref` (the default branch when absent), at most 1 MB as GitHub serves it.
+     * Null when there is no such file. Untrusted text.
+     */
+    async fileText(fullName: string, path: string, ref?: string): Promise<string | null> {
+      const what = `${path} in ${fullName}`;
+      const q = ref ? `?ref=${enc(ref)}` : "";
+      const a = await call("GET", `${repoPath(fullName)}/contents/${path.split("/").map(enc).join("/")}${q}`, { what });
+      if (a.status === 404) return null;
+      if (a.status !== 200) throw failure(a, what);
+      const parsed = fileContent.safeParse(a.body);
+      if (!parsed.success || parsed.data.type !== "file" || parsed.data.encoding !== "base64") return null;
+      return Buffer.from(parsed.data.content ?? "", "base64").toString("utf8");
     },
     /** A user by login: its numeric id, which never changes when the login does. */
     userByLogin: async (login: string) =>

@@ -38,7 +38,7 @@ interface Armed {
   /** The head each PR last fired with, for this automation (the trigger key makes it exactly-once anyway). */
   fired: Map<number, string>;
   ticks: number;
-  /** Questions fired as answered, until the fix takes them: not fired again in a bigger set. */
+  /** Answers fired (`<question id>@<answered at>`): not fired again in a bigger set. */
   answered?: Set<string>;
 }
 
@@ -194,7 +194,7 @@ async function answers(
       reviewId: due.reviewId,
     });
     await tctx.fire({ key: due.key, payload, overlap: "allow" });
-    for (const id of due.questionIds) skip.add(id);
+    for (const f of due.firings) skip.add(f);
   }
 }
 

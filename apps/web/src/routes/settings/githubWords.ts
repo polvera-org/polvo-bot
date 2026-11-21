@@ -1,7 +1,11 @@
 import type { AgentAvatarState, StatusTone } from "@polvo/ui";
 import {
+  GITHUB_MAX_ANSWERERS,
   GITHUB_MAX_CAPS,
+  githubCheckCommand,
+  githubLogin,
   type GithubConnectionDto,
+  type GithubFixMode,
   type GithubRepoDto,
   type GithubRepoUsage,
   type GithubRunDto,
@@ -157,7 +161,7 @@ export function timeAgo(iso: string, now = Date.now()): string {
 }
 
 /**
- * Why Auto fix cannot be switched on, or null when it can. The order is what the owner has to do
+ * Why no fix mode can be chosen, or null when one can. The order is what the owner has to do
  * first: review must be on before fix, and the bot must be able to push.
  */
 export function autoFixBlocked(
@@ -170,6 +174,80 @@ export function autoFixBlocked(
   if (c?.missing.some((m) => m.permission === "contents"))
     return "The token can only read code. Give it Contents: Read and write to open fix PRs.";
   return null;
+}
+
+/** The fix select's choices, in order. */
+export const FIX_MODES: { value: GithubFixMode; label: string }[] = [
+  { value: "off", label: "Off" },
+  { value: "small", label: "Small things" },
+  { value: "all", label: "Everything it can" },
+];
+
+/** What each fix mode does, in a sentence or three. */
+export const FIX_MODE_TEXT: Record<GithubFixMode, string> = {
+  off: "Reviews only. What needs a person comes to you.",
+  small:
+    "Opens a small pull request with fixes for the small things, and asks you about the rest. Pull requests from forks get a review only.",
+  all: "Fixes every problem the review finds, with tests, and runs your checks before a fix goes out. It asks you only about architecture and product, in a thread on the pull request: answer there and resolve the thread, and the work goes on. On pull requests polvo opened, a fix that passes its checks goes straight onto the branch. Pull requests from forks get a review only.",
+};
+
+/** Why `Everything it can` cannot be chosen yet, past what stops any fix. */
+export const NEEDS_CHECKS = "Add at least one check first: polvo runs them before a fix goes out.";
+
+/**
+ * Why each fix mode is greyed out, or null when it can be chosen. Off always can; the others need
+ * what any fix needs (`autoFixBlocked`), and Everything it can also needs a check.
+ */
+export function fixModesBlocked(
+  repo: Pick<GithubRepoDto, "settings" | "canPush" | "archived">,
+  c?: Pick<GithubConnectionDto, "missing">,
+): Record<GithubFixMode, string | null> {
+  const any = autoFixBlocked(repo, c);
+  return {
+    off: null,
+    small: any,
+    all: any ?? (repo.settings.checks.length === 0 ? NEEDS_CHECKS : null),
+  };
+}
+
+/** The Checks field shows once a fix mode can be chosen, or while one is on. */
+export const showsFixSettings = (
+  s: Pick<GithubRepoDto["settings"], "fixMode">,
+  blocked: Record<GithubFixMode, string | null>,
+): boolean => blocked.small === null || s.fixMode !== "off";
+
+/** Said next to an empty answerers field (the owner's decision, design §2.4). */
+export const ANYONE_MAY_ANSWER =
+  "Anyone who can resolve a thread can answer; anyone's comment in it is read.";
+export const STRICTER_ANSWERERS =
+  "For a stricter rule, list the GitHub accounts whose answers count. Then only they can answer, and only their comments are read.";
+
+/** Lines typed into a list field: trimmed, blank lines dropped. */
+const linesOf = (raw: string) =>
+  raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+/** The Checks field as typed: one command per line, at most 5, else what is wrong. */
+export function parseChecks(raw: string): { value: string[] } | { error: string } {
+  const lines = linesOf(raw);
+  if (lines.length > 5) return { error: "At most 5 commands." };
+  const bad = lines.find((l) => !githubCheckCommand.safeParse(l).success);
+  if (bad !== undefined) return { error: "A command is one line of at most 200 characters." };
+  return { value: lines };
+}
+
+/** The answerers field as typed: GitHub logins, by line, comma or space; an @ is dropped. */
+export function parseLogins(raw: string): { value: string[] } | { error: string } {
+  const logins = raw
+    .split(/[\s,]+/)
+    .map((l) => l.replace(/^@/, ""))
+    .filter(Boolean);
+  if (logins.length > GITHUB_MAX_ANSWERERS) return { error: `At most ${GITHUB_MAX_ANSWERERS} people.` };
+  const bad = logins.find((l) => !githubLogin.safeParse(l).success);
+  if (bad !== undefined) return { error: `“${bad}” isn't a GitHub login.` };
+  return { value: logins };
 }
 
 /** The repos whose name has every word of the search. */

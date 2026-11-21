@@ -96,6 +96,32 @@
   max-width: 280px;
   min-width: 0;
 }
+.gh-repo__field--wide {
+  max-width: 480px;
+}
+/* a field's hint with more than one sentence to say: what the mode does, then why others are greyed */
+.gh-fix-hint {
+  display: grid;
+  gap: var(--polvo-space-1);
+}
+.gh-fixset {
+  display: grid;
+  gap: var(--polvo-space-3);
+  max-width: 480px;
+  min-width: 0;
+}
+.gh-fixset__field {
+  display: grid;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.gh-fixset__chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  font-size: var(--polvo-text-sm);
+}
 .gh-repo__others {
   margin: 0;
 }
@@ -159,7 +185,8 @@
   .gh-repo__body {
     padding: 0 var(--polvo-space-3) var(--polvo-space-4);
   }
-  .gh-repo__field {
+  .gh-repo__field,
+  .gh-fixset {
     max-width: none;
   }
   .gh-limits {
