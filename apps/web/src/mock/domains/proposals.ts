@@ -392,6 +392,7 @@ function newRow(
     proposedBy: "owner",
     textBy: "agent",
     unpushed: false,
+    remoteAhead: false,
     prUrl: null,
     prNumber: null,
     error: null,
@@ -608,6 +609,14 @@ export const routes = [
       if (r.outcome === "changed") break;
     }
     return { items };
+  }),
+
+  // "Sync with GitHub": what landed on the branch on GitHub comes in. The mock's chat has no
+  // commits of its own past the last push: a fast-forward, nothing left to send.
+  route("POST", "/proposals/:id/sync", (ctx) => {
+    const row = one(ctx, ctx.params.id ?? "");
+    if (row.state !== "open") throw refuse("not_proposed", "Only an open pull request can be synced with GitHub.");
+    return strip(move(ctx, row, { remoteAhead: false, note: null }));
   }),
 
   route("POST", "/proposals/:id/withdraw", (ctx) => {

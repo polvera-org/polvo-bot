@@ -3,6 +3,7 @@
 // proposals stacked on it move onto the next base down (the open ones' pull requests retargeted
 // with `PATCH /pulls/:n`, audited, the lead chat told; after a squash or rebase merge they are
 // marked "needs sync", never rewritten). Closed unmerged → `closed`, which blocks the ones on it.
+// Open with a head Polvo did not push (a fix landed on its branch) → the chat is told to sync.
 //
 // Limits: a row is read at most once a minute (`checked_at`, oldest first), at most `batch` rows
 // per space per round, rounds never overlap, a space backs off after a rate limit (until GitHub's
@@ -36,7 +37,7 @@ export const WATCH_GONE_ERROR =
 const READ_ERRORS = new Set([WATCH_AUTH_ERROR, WATCH_GONE_ERROR]);
 
 export interface ProposalWatcherDeps {
-  proposals: Pick<Proposals, "settle" | "retarget" | "checked" | "prBaseMoved">;
+  proposals: Pick<Proposals, "settle" | "retarget" | "checked" | "prBaseMoved" | "remoteMoved">;
   workspaces: Pick<Workspaces, "getPr" | "updatePr">;
   credentials: Pick<CredentialStore, "withGitAuth">;
   redactor: Pick<SecretRedactor, "redactError">;
@@ -283,7 +284,13 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
       if (await d.proposals.settle(space, row.id, { merged: false })) report.closed++;
       return;
     }
-    // Still open. Its lower one merged in an earlier round and its retarget did not finish: again.
+    // Still open, its head not what Polvo pushed: a commit landed on its branch on GitHub (a fix
+    // merged into it). The chat is told to sync before its next update (github-autofix 2.2).
+    if (row.pushedSha && pr.headSha !== row.pushedSha)
+      await d.proposals.remoteMoved(space, row.id, { headSha: pr.headSha }).catch((err: unknown) =>
+        log.warn({ proposalId: row.id, err: d.redactor.redactError(err) }, "could not check the pull request's branch"),
+      );
+    // Its lower one merged in an earlier round and its retarget did not finish: again.
     if (row.baseKind === "stack" && row.parentId) {
       const lower = await inSpace(space, (t) => getProposal(t, row.parentId!));
       if (lower?.state !== "merged" || !lower.prNumber) return;
