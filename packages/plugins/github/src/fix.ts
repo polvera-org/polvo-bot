@@ -68,15 +68,7 @@ import {
 import { TOKEN_SLOT } from "./connection.js";
 import { actedOn, cannotPush, isGreen, landedText, landing, resolves, roundsText, sayLanded, sayRoundsUsed } from "./deliver.js";
 import { cloneUrlOf } from "./env.js";
-import {
-  buildFixPr,
-  buildFixReply,
-  DEV_MODE_CHECKS,
-  fixCommitMessage,
-  fixTitle,
-  NO_CHECKS,
-  type FixPrChecks,
-} from "./markdown.js";
+import { buildFixPr, buildFixReply, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixPrChecks } from "./markdown.js";
 import { fixPrompt } from "./prompt.js";
 import { answersFor, settleAnswers, type AnsweredFinding } from "./questions.js";
 import { CURSOR_REFUSED, errorText, isFork, PLUGIN_ID, UNTRUSTED_HARNESSES } from "./review.js";
