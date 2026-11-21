@@ -52,6 +52,8 @@ const post = (server: MockServer, path: string, body: unknown, method = "POST") 
   api(server, path, { method, body: JSON.stringify(body) });
 const pretend = (server: MockServer, scenario: string) => post(server, "/demo", { scenario });
 
+const errorOf = async (r: Response) =>
+  ((await r.json()) as { error: { message: string; details?: { issues: { key: string }[] } } }).error;
 const faces = (el: ParentNode) => el.querySelectorAll(".polvo-agent-avatar, .polvo-character");
 const repoGroup = (name: string) => screen.findByRole("group", { name });
 
@@ -237,7 +239,7 @@ describe("github settings: the mock speaks the contract", () => {
     expect((await patch({ checks: [] })).status).toBe(200);
     const refused = await patch({ fixMode: "all" });
     expect(refused.status).toBe(409);
-    expect((await refused.json()).error.message).toMatch(/at least one check/);
+    expect((await errorOf(refused)).message).toMatch(/at least one check/);
 
     const all = githubRepoSchema.parse(await (await patch({ fixMode: "all", checks: ["pnpm test"], answerers: ["nicolas"] })).json());
     expect(all.settings).toMatchObject({ fixMode: "all", autoFix: true, answerers: [{ id: 1001, login: "nicolas" }] });
@@ -248,7 +250,7 @@ describe("github settings: the mock speaks the contract", () => {
 
     const unknown = await patch({ answerers: ["nobody-x"] });
     expect(unknown.status).toBe(400);
-    expect((await unknown.json()).error.details.issues[0]).toMatchObject({ key: "answerers" });
+    expect((await errorOf(unknown)).details?.issues[0]).toMatchObject({ key: "answerers" });
 
     const suggested = githubCheckSuggestionsSchema.parse(await (await api(server, `/repos/${BOT}/check-suggestions`)).json());
     expect(suggested.commands).toContain("pnpm lint");
