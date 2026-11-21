@@ -259,6 +259,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const scroll = useThreadScroll({
     ids,
     revision: rows,
+    memoryKey: threadId,
     onNearTop: hasOlder && !loadingOlder && !olderFailed ? loadOlder : null,
   });
 

@@ -1,5 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 
+import { forgetScroll } from "../routes/chat/scrollMemory";
 import { useActiveSpaceId } from "../state/activeSpace";
 
 /**
@@ -192,19 +193,10 @@ function subscribe(cb: () => void): () => void {
 
 const getRemoteRev = () => remoteRev;
 
-/** Listeners that want to know a tab closed (the chat's scroll memory). */
-const onCloseHooks = new Set<(id: string) => void>();
-
-/** Runs `fn` with the id of every tab that closes. Returns the way to stop. */
-export function onTabClose(fn: (id: string) => void): () => void {
-  onCloseHooks.add(fn);
-  return () => onCloseHooks.delete(fn);
-}
-
+/** A chat whose tab closed forgets where it was scrolled to. */
 function closed(before: readonly Tab[], after: readonly Tab[]): void {
-  if (onCloseHooks.size === 0) return;
   const kept = new Set(after.map((t) => t.id));
-  for (const t of before) if (!kept.has(t.id)) onCloseHooks.forEach((fn) => fn(t.id));
+  for (const t of before) if (!kept.has(t.id)) forgetScroll(t.id);
 }
 
 export interface OpenTabs {

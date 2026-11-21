@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type UIEvent } from "react";
 
+import { recallScroll, rememberScroll } from "./scrollMemory";
 import {
   bottomOf,
+  distanceFromBottom,
   isAtBottom,
   isAway,
   isNearTop,
@@ -23,6 +25,11 @@ export interface ThreadScrollOptions {
   revision: unknown;
   /** Called when the owner gets near the top and there is more above. */
   onNearTop: (() => void) | null;
+  /**
+   * Remember where the owner was under this key (the thread id), so the chat opens there again
+   * after a switch, while nothing new has arrived. Omit to always open at the end.
+   */
+  memoryKey?: string;
 }
 
 export interface ThreadScroll {
@@ -43,12 +50,20 @@ export interface ThreadScroll {
  * when earlier messages are added above. The decisions are in `scrollLogic.ts`; this wires them
  * to the element.
  */
-export function useThreadScroll({ ids, revision, onNearTop }: ThreadScrollOptions): ThreadScroll {
+export function useThreadScroll({
+  ids,
+  revision,
+  onNearTop,
+  memoryKey,
+}: ThreadScrollOptions): ThreadScroll {
   const ref = useRef<HTMLDivElement | null>(null);
+  const memory = useRef(memoryKey);
   const stuck = useRef(true);
-  const seen = useRef<{ firstId: string | null; lastId: string | null; metrics: ScrollMetrics } | null>(
-    null,
-  );
+  const seen = useRef<{
+    firstId: string | null;
+    lastId: string | null;
+    metrics: ScrollMetrics;
+  } | null>(null);
   const [away, setAway] = useState(false);
   const [unseen, setUnseen] = useState(false);
   const nearTop = useRef(onNearTop);
@@ -64,7 +79,13 @@ export function useThreadScroll({ ids, revision, onNearTop }: ThreadScrollOption
     const lastId = ids.at(-1) ?? null;
     const before = seen.current;
     if (!before) {
-      el.scrollTop = bottomOf(el);
+      // Opened again after a switch, with nothing new since: where the owner left it, not
+      // following the end. The scroll event that follows sets `away`.
+      const fromBottom = memory.current ? recallScroll(memory.current, lastId) : null;
+      if (fromBottom !== null) {
+        stuck.current = false;
+        el.scrollTop = Math.max(0, bottomOf(el) - fromBottom);
+      } else el.scrollTop = bottomOf(el);
     } else {
       const top = scrollTopAfter({
         before: before.metrics,
@@ -98,6 +119,13 @@ export function useThreadScroll({ ids, revision, onNearTop }: ThreadScrollOption
     const m = measure(e.currentTarget);
     if (seen.current) seen.current.metrics = m;
     stuck.current = isAtBottom(m);
+    if (memory.current) {
+      const lastId = seen.current?.lastId ?? null;
+      rememberScroll(
+        memory.current,
+        stuck.current || !lastId ? null : { fromBottom: distanceFromBottom(m), lastId },
+      );
+    }
     setAway(isAway(m));
     if (stuck.current) setUnseen(false);
     if (isNearTop(m)) nearTop.current?.();
