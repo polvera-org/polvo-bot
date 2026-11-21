@@ -9,7 +9,7 @@
 // Nothing here is a fake. Tests inject fakes through `ComposeOptions` (a harness plugin in place of
 // Claude and Cursor, the Slack plugin pointed at its fake, a clock for the scheduler).
 import { createHmac, hkdfSync } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -248,6 +248,11 @@ function siteKitPaths(dataDir: string): { wrapperBin: string; readable: string[]
     `#!/bin/sh\nexec "${process.execPath}" "${cli}" "$@"\n`,
     { mode: 0o755 },
   );
+  // Each run has its own OS user in the workspace container, outside the service's group. The
+  // service's umask (and a file made by an older build) would shut those users out, so the modes
+  // are set here on every start. The wrapper holds two paths and no secret.
+  for (const p of [path.join(dataDir, "tools"), path.dirname(wrapperBin), wrapperBin, path.join(wrapperBin, "polvo-site")])
+    chmodSync(p, 0o755);
   const readable = [path.join(root, "bin")];
   const ui = path.join(root, "node_modules", "@polvo", "ui");
   if (existsSync(ui)) readable.push(realDir(ui));
