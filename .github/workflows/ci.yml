@@ -25,6 +25,9 @@ name: CI
 on:
   pull_request:
     branches: [dev, main]
+    # No `edited`: a retargeted PR keeps the scope of its old base until the next push, or a close
+    # and reopen. A skipped run on every title edit would post a `skipped` "ci ok" (which counts as
+    # passing) over a red one (ci-speed.design.md, section 6).
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [dev, main]

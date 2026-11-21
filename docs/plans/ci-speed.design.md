@@ -271,6 +271,16 @@ still needs the spike's `--nproc 1024` or `--concurrency=2`.
 - **Push to dev compared with `event.before`.** A failed or cancelled dev run is not rechecked by
   the next push (it only checks its own diff). The nightly full run is the backstop; a red dev run
   still needs a person to look.
+- **Undeclared cross-package reads (review M1).** A test reading another package it does not
+  depend on is now listed in `EXTRA_DEPENDENTS` (scripts/ci-scope.mjs) with a matching turbo
+  input, and `scripts/cross-reads.mjs` (static job) fails on a new one that is neither.
+- **Retargeting a pull request does not re-run CI (review m3).** `edited` is not in the
+  `pull_request` types. Running only when the base changed would need a job-level `if:` on
+  `github.event.changes.base`; but an edit that is skipped still produces a `ci ok` check run
+  with conclusion `skipped`, which GitHub counts as passing for a required check and which
+  replaces a red `ci ok` on the same commit. It would also need its own concurrency group, or a
+  title edit cancels the running CI. Not worth that: after a retarget, push a commit or close and
+  reopen the pull request (`reopened` runs CI) so the scope is computed against the new base.
 - **Workflow credentials.** S4 cannot be pushed by a token without `workflow` scope; the owner
   pushes it.
 
