@@ -317,7 +317,7 @@ steps:
     title: "Review W11 and W12: try to turn autonomy on outside the container; try to escape a space with permissions skipped"
     depends_on: ["w12"]
     artifacts: ["docs/reviews/workspace-container-autonomy.md"]
-    status: doing
+    status: done
 
   - id: live-overnight
     phase: verify
@@ -325,7 +325,7 @@ steps:
     title: "Owner runs a long unattended task with permissions skipped and inspects the damage radius (human)"
     depends_on: ["review-autonomy"]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: w14
     phase: implement
