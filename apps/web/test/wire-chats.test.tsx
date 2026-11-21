@@ -285,7 +285,8 @@ describe("the sidebar on the real API", () => {
     expect(screen.queryByRole("button", { name: /other chats/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "All chats" })).toBeNull();
     const zine = link.closest<HTMLElement>("[data-testid=roster-agent]")!;
-    expect(within(zine).getByTestId("agent-chat-count")).toHaveTextContent("5 chats");
+    // The list carries the newest five; the count is the server's `otherChats`, all seven.
+    expect(within(zine).getByTestId("agent-chat-count")).toHaveTextContent("7 chats");
     const copy = screen
       .getByRole("link", { name: /^Copywriter/ })
       .closest<HTMLElement>("[data-testid=roster-agent]")!;

@@ -13,14 +13,7 @@ import {
 } from "@polvo/ui";
 import { useHref, useLinkClickHandler, useLocation, useNavigate } from "react-router";
 
-import {
-  useAgents,
-  useAutomations,
-  useReview,
-  useThreads,
-  type Agent,
-  type Thread,
-} from "../api";
+import { useAgents, useAutomations, useReview, useThreads, type Agent, type Thread } from "../api";
 import { useAgentStatus } from "../api/agentProfile";
 import { RoutineMark } from "../components/RoutineMark";
 import { agentSeed } from "../lib/agents";
@@ -196,7 +189,8 @@ function AgentGroup({
   selectedId: string | undefined;
   agentSelected: boolean;
 }) {
-  const count = main.agentDeleted ? 0 : others.length;
+  // The list carries only the newest few other chats; the default chat's `otherChats` counts them all.
+  const count = main.agentDeleted ? 0 : Math.max(main.otherChats ?? 0, others.length);
   return (
     <li
       className={`roster-agent${count > 0 ? " roster-agent--counted" : ""}`}
