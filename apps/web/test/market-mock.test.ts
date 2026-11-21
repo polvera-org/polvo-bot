@@ -122,7 +122,13 @@ describe("market mock: the catalog", () => {
 
   it("mirrors packages/bundles (ids, titles, pitches, addsText, team, starters)", async () => {
     const dist = resolve(__dirname, "../../../packages/bundles/dist/index.js");
-    if (!existsSync(dist)) return; // the bundles package is not built here
+    if (!existsSync(dist)) {
+      // CI builds it first (turbo.json: @polvo/web#test depends on @polvo/bundles#build), so a
+      // missing build there is a broken pipeline, not a reason to pass. Locally: skipped.
+      if (process.env.CI)
+        throw new Error(`packages/bundles is not built (${dist}); CI must build it`);
+      return;
+    }
     // Read the catalog in a plain node process: it loads its content from disk.
     const json = execFileSync(
       process.execPath,
