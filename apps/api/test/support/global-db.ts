@@ -51,8 +51,27 @@ async function dropStale(c: pg.Client): Promise<void> {
   }
 }
 
+/**
+ * Whether the database TEST_DATABASE_URL names may hold this run's templates. Creating and dropping
+ * `polvo_tpl_*` databases is only for a test server: the name must say so (`test`, `ci` or
+ * `check`, as `polvo_ci` in CI and `polvo_check_*` on the homelab), and the live database's name,
+ * `polvo`, is refused outright. Refused: no template, and every file migrates its own database.
+ */
+export function templateAllowed(database: string): boolean {
+  const name = database.toLowerCase();
+  if (name === "polvo") return false;
+  return /test|ci|check/.test(name);
+}
+
 async function createTemplate(): Promise<string | null> {
-  if (!TEST_URL || new URL(TEST_URL).pathname.slice(1) === "polvo") return null;
+  if (!TEST_URL) return null;
+  const database = decodeURIComponent(new URL(TEST_URL).pathname.slice(1));
+  if (!templateAllowed(database)) {
+    console.warn(
+      `[api tests] no template database: "${database}" does not look like a test database (its name needs test, ci or check); each file migrates its own`,
+    );
+    return null;
+  }
   const name = `polvo_tpl_${Math.floor(Date.now() / 1000)}_${randomBytes(4).toString("hex")}`;
   const started = Date.now();
   try {
