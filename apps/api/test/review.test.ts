@@ -35,6 +35,7 @@ import {
 import type { ChildDto } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { GitHubControl, type GitHubControlService } from "../src/plugins/registry.js";
 import { createNoticeSource, reviewNotice, runNotice } from "../src/push/notices.js";
 import { withOrchestration } from "./support/orchestration.js";
 import { SKIP_MESSAGE, dbReachable, startWorld, until } from "./support/world.js";
@@ -155,6 +156,33 @@ describe.skipIf(!reachable)("review routes", () => {
       ready: [],
       open: 0,
     });
+  });
+
+  it("lists what GitHub leaves for the owner, read-only and linking out, and counts it", async () => {
+    const pr = "https://github.com/acme/app/pull/4";
+    const at = new Date(Date.UTC(2026, 10, 20, 9));
+    const base = { repo: "acme/app", prNumber: 4, prTitle: "Add chat tabs", prUrl: pr, automationId: null, automationRunId: null, since: at };
+    const items: Awaited<ReturnType<GitHubControlService["queue"]>> = [
+      { ...base, kind: "question", id: "11111111-1111-4111-8111-111111111111", url: `${pr}#discussion_r9`, question: { text: "Should sessions live in Postgres?", options: ["Postgres", "Valkey"], recommended: "Postgres" } },
+      { ...base, kind: "ready", id: "22222222-2222-4222-8222-222222222222", url: pr, fixed: 2, decisions: 1, checks: null },
+    ];
+    let off = false;
+    const fake = { queue: () => (off ? Promise.reject(new Error("Switch on the GitHub plugin first.")) : Promise.resolve(items)) };
+    const provided = w.kernel.services.provide(GitHubControl, fake as unknown as GitHubControlService);
+    try {
+      const listed = reviewListSchema.parse((await call("GET", "/api/review")).json());
+      expect(listed.entries.map((e) => [e.kind, e.title, e.actions, e.url])).toEqual([
+        ["github", "Question for you: Add chat tabs", ["open"], `${pr}#discussion_r9`],
+        ["github", "Ready to merge: Add chat tabs", ["open"], pr],
+      ]);
+      // The badge and the pill read `count`: GitHub's entries are in it.
+      expect(listed).toMatchObject({ count: 2, open: 2 });
+      // The plugin off in this space: none, and the queue still answers.
+      off = true;
+      expect(reviewListSchema.parse((await call("GET", "/api/review")).json())).toMatchObject({ entries: [], count: 0 });
+    } finally {
+      await provided.dispose();
+    }
   });
 
   it("the merge button sends a child over a limit to the queue; approving it merges", async () => {
