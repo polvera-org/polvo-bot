@@ -143,10 +143,16 @@ ended (`release`), and:
 - Anything unknown counts as the worst case: a sweep that failed, a space not yet swept since a
   restart, a run user that changed.
 
-A sweep can also stop polvo's own short-lived work as the run user if it lands at that moment:
-for example a folder being removed when a chat is archived, or a pinned checkout being made for
-a run that is still queued.
-The runs themselves are never stopped: a run that is starting waits for the sweep to finish.
+polvo's own tasks that run as a run user hold that user from before they spawn until they have
+exited (`holdRunUser` in `packages/kernel/src/harness/run-user-holds.ts`): every git and file
+call of `@polvo/workspaces` (`exec`), a folder's check command, the copy of a checkout into a
+sandbox slot, and the isolation self-test's probes. A sweep starts only when no run is counted
+and nothing holds the user; a task that starts while a sweep runs waits for it. So a sweep never
+stops polvo's own work, and a run that is starting waits for the sweep to finish. Holds change no
+claim. If a task still holds the user 2 minutes after the last run ended, the next run starts
+without that sweep, and the space counts as not swept (it fails closed as above). A process
+started outside these paths as a run user would not be held; the runs' harnesses are counted as
+runs instead.
 
 **What stays open.** Same-user processes can still read each other's memory and files in general.
 While another run of the same space is active, a run that works without asking can read three of
