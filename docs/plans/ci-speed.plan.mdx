@@ -1,0 +1,35 @@
+---
+slug: ci-speed
+name: CI and test speed
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# CI and test speed — Execution Plan
+
+{/*
+This is the human-readable executive summary. The components below read the
+sibling flow.yaml (the source of truth) via `src`, so this view never drifts
+from the executable flow. Keep prose short — the components carry the structure.
+*/}
+
+CI runs only what a change affects, with caches, and the slow and flaky tests are fixed. Design and measured baseline: `docs/plans/ci-speed.design.md`. Approved in advance by the owner (2026-11-21): build, review, push to dev and deploy without asking.
+
+<PhaseTimeline src="./ci-speed.flow.yaml" />
+
+## Flow
+
+Steps sitting side-by-side run in parallel; arrows are real dependencies.
+
+<ExecutionFlowchart src="./ci-speed.flow.yaml" />
+
+## Work
+
+<TodoList src="./ci-speed.flow.yaml" />
+
+## Risks & open questions
+
+- A test that reads files outside its package is invisible to change detection; a weekly full run without cache covers it.
+- Per-package lint must report exactly what whole-repo lint does.
+- The `ci ok` job must never go green when a job failed or was cancelled.
+- Pushing workflow files needs credentials with the `workflow` scope.

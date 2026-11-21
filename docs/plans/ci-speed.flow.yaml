@@ -1,0 +1,80 @@
+# ministack execution flow. RULE: parallelism is the ABSENCE of a dependency edge.
+
+slug: ci-speed
+name: CI and test speed
+summary: >-
+  CI runs only what a change affects, lint becomes a cached per-package task, tests run as
+  parallel jobs with caches, and the slow and flaky api tests are fixed.
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: design
+    phase: plan
+    agent: turing
+    title: Baseline from real runs and the design
+    depends_on: []
+    artifacts: [docs/plans/ci-speed.design.md]
+    status: done
+
+  - id: s1
+    phase: implement
+    agent: ada
+    title: S1 lint as a cached turbo task per package
+    depends_on: [design]
+    status: doing
+
+  - id: s2
+    phase: implement
+    agent: ada
+    title: S2 change-detection script scripts/ci-scope.mjs with tests
+    depends_on: [design]
+    status: doing
+
+  - id: s3
+    phase: implement
+    agent: ada
+    title: S3 api tests — template database, the port race, the 30 s timeout
+    depends_on: [design]
+    status: todo
+
+  - id: s4
+    phase: implement
+    agent: ada
+    title: S4 ci.yml rewrite — scoped parallel jobs, caches, one "ci ok" job (workflow files)
+    depends_on: [s1, s2]
+    status: todo
+
+  - id: s5
+    phase: implement
+    agent: ada
+    title: S5 pnpm check:changed and AGENTS.md
+    depends_on: [s1, s2]
+    status: todo
+
+  - id: s6
+    phase: implement
+    agent: ada
+    title: S6 vitest experiments, kept only when measured faster
+    depends_on: [s3]
+    status: todo
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: Review — a skipped check is safe to skip; "ci ok" cannot go green wrongly
+    depends_on: [s4, s5, s6]
+    status: todo
+
+  - id: measure
+    phase: verify
+    agent: nova
+    title: Before and after from real runs on dev
+    depends_on: [review]
+    status: todo
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: Docs — CONTRIBUTING, dev guide, changelog
+    depends_on: [measure]
+    status: todo
