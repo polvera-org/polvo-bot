@@ -242,9 +242,9 @@ describe("defusing what goes to GitHub and git (M1)", () => {
     expect(defuse(once)).toBe(once);
   });
 
-  it("drops HTML comments, tags, images, link targets and credit trailers", () => {
+  it("drops HTML comments, images, link targets and credit trailers, and escapes raw HTML", () => {
     expect(defuse("Shown<!-- hidden @x Fixes #1 -->. <img src=x onerror=y>Text<b>bold</b>")).toBe(
-      "Shown. Textbold",
+      "Shown. \\<img src=x onerror=y>Text\\<b>bold\\</b>",
     );
     expect(defuse("See ![chart](https://evil.example/?q=1) and [the docs](https://evil.example/d).")).toBe(
       "See chart and the docs.",
@@ -253,6 +253,39 @@ describe("defusing what goes to GitHub and git (M1)", () => {
       "Read this.\n\nhttps://evil.example/x",
     );
     expect(defuse("Body.\nCo-authored-by: Mallory <m@x.io>\nSigned-off-by: M <m@x.io>")).toBe("Body.");
+  });
+
+  it("keeps words in angle brackets as text: escaped in Markdown, as written in plain text", () => {
+    // Live run: "is now named "New chat with <agent name>"" reached GitHub as "…with "".
+    const text = 'The button is now named "New chat with <agent name>".';
+    expect(defuse(text)).toBe('The button is now named "New chat with \\<agent name>".');
+    expect(defuse(text, { plain: true })).toBe(text);
+    // Every way Markdown opens raw HTML is escaped; a `<` that opens nothing is left alone.
+    expect(defuse("</div> <!DOCTYPE html> <?php x ?> <![CDATA[x]]> a < b <3 <-")).toBe(
+      "\\</div> \\<!DOCTYPE html> \\<?php x ?> \\<![CDATA[x]]> a < b <3 <-",
+    );
+    // An escaped `<` stays escaped; an escaped backslash does not escape the `<` after it.
+    expect(defuse("\\<kbd>")).toBe("\\<kbd>");
+    expect(defuse("\\\\<kbd>")).toBe("\\\\\\<kbd>");
+    // Code is left alone, and it is idempotent in both modes.
+    expect(defuse("`<T>` and <T>")).toBe("`<T>` and \\<T>");
+    for (const plain of [false, true]) {
+      const once = defuse("<b>x</b> \\\\<i> <agent name>", { plain });
+      expect(defuse(once, { plain })).toBe(once);
+    }
+    // The PR body escapes; the commit message and title are plain text and keep the words.
+    const w = parseWriteup(
+      JSON.stringify({
+        ...GOOD,
+        commit: { subject: "fix(web): name the <agent> button", body: "Uses <agent name>." },
+        prTitle: "Name the <agent> button",
+        summary: text,
+      }),
+    )!;
+    expect(commitMessageOf(w)).toBe("fix(web): name the <agent> button\n\nUses <agent name>.");
+    const body = composePrBody(w, { checks: null, tipSha: "a", chatTitle: "Rename <x>", agentName: "Quill" });
+    expect(body).toContain('"New chat with \\<agent name>"');
+    expect(body).toContain('chat "Rename \\<x>"');
   });
 
   it("drops a trailing block of trailers from the commit body", () => {

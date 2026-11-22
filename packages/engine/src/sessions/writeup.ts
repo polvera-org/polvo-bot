@@ -241,31 +241,43 @@ function inlineProse(text: string, fn: (prose: string) => string): string {
   return out + fn(text.slice(at));
 }
 
-function defuseProse(text: string): string {
-  return (
-    text
-      // Images become their alt text; links become their text (no external target, no beacon).
-      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/!?\[([^\]]+)\]\([^)]*\)/g, "$1")
-      .replace(/!?\[([^\]]+)\]\[[^\]]*\]/g, "$1")
-      .replace(/^ {0,3}\[[^\]]+\]:[ \t]*\S.*$/gm, "")
-      .replace(/<((?:https?|mailto):[^>\s]+)>/gi, "$1")
-      // Raw HTML tags are dropped; their text stays.
-      .replace(/<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/g, "")
-      .replace(CLOSING_RE, (_m, word: string, gap: string, refs: string) =>
-        `${word}${gap}${refs.replace(ONE_REF_RE, (r) => `\`${r}\``)}`,
-      )
-      .replace(MENTION_RE, (_m, before: string, name: string) => `${before}\`@${name}\``)
-  );
+/**
+ * A `<` that GitHub's Markdown would read as the start of raw HTML (a tag, a closing tag, a
+ * declaration or a processing instruction), with the backslashes before it. An odd number of
+ * backslashes already escapes it.
+ */
+const HTML_OPEN_RE = /(\\*)<(?=[A-Za-z/!?])/g;
+
+/** `<` escaped where it would open raw HTML: `<agent name>` stays text, `\<agent name>`. Idempotent. */
+const escapeHtml = (text: string) =>
+  text.replace(HTML_OPEN_RE, (m, slashes: string) => (slashes.length % 2 ? m : `${slashes}\\<`));
+
+function defuseProse(text: string, plain: boolean): string {
+  const out = text
+    // Images become their alt text; links become their text (no external target, no beacon).
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/!?\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/!?\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+    .replace(/^ {0,3}\[[^\]]+\]:[ \t]*\S.*$/gm, "")
+    .replace(/<((?:https?|mailto):[^>\s]+)>/gi, "$1")
+    .replace(CLOSING_RE, (_m, word: string, gap: string, refs: string) =>
+      `${word}${gap}${refs.replace(ONE_REF_RE, (r) => `\`${r}\``)}`,
+    )
+    .replace(MENTION_RE, (_m, before: string, name: string) => `${before}\`@${name}\``);
+  // Raw HTML is escaped, never dropped: the words in angle brackets are the writer's text
+  // ("named <agent name>"). Plain text (a title, a commit message) renders no HTML.
+  return plain ? out : escapeHtml(out);
 }
 
 /**
  * Model text made safe for GitHub and git: no mentions that ping, no closing keywords that close,
- * no credit trailers, no HTML comments or tags, no images or link targets. Idempotent.
+ * no credit trailers, no HTML comments, no images or link targets, and raw HTML escaped so it
+ * shows as text. `plain`: the text is shown as plain text (a pull request title, a commit
+ * message), never as Markdown, so angle brackets are left as written. Idempotent.
  */
-export function defuse(text: string): string {
+export function defuse(text: string, o: { plain?: boolean } = {}): string {
   const noComments = text.replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(CREDIT_TRAILER_RE, "");
-  return inProse(noComments, defuseProse)
+  return inProse(noComments, (prose) => defuseProse(prose, o.plain ?? false))
     .replace(/[ \t]+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -276,7 +288,7 @@ const TRAILER_LINE_RE = /^[A-Za-z][A-Za-z0-9-]*:[ \t]+\S/;
 
 /** The commit body, defused, without a trailing block of trailer-shaped lines (repeatedly). */
 export function defuseCommitBody(body: string): string {
-  const paragraphs = defuse(body).split(/\n{2,}/);
+  const paragraphs = defuse(body, { plain: true }).split(/\n{2,}/);
   while (paragraphs.length) {
     const lines = paragraphs[paragraphs.length - 1]!.split("\n").filter((l) => l.trim());
     if (lines.length && lines.every((l) => TRAILER_LINE_RE.test(l))) paragraphs.pop();
@@ -452,7 +464,7 @@ export function fallbackWriteup(f: Pick<WriteupFacts, "files" | "chatTitle" | "a
 
 /** The commit message: subject and body defused (no mentions, closing keywords or trailers). */
 export function commitMessageOf(w: Writeup): string {
-  const subject = oneLine(defuse(w.commit.subject));
+  const subject = oneLine(defuse(w.commit.subject, { plain: true }));
   const body = defuseCommitBody(w.commit.body);
   return body ? `${subject}\n\n${body}` : subject;
 }
@@ -531,10 +543,10 @@ function cleaned(w: Writeup, r: SecretRedactor): Writeup {
   return {
     ...w,
     commit: {
-      subject: oneLine(defuse(r.redact(w.commit.subject))),
+      subject: oneLine(defuse(r.redact(w.commit.subject), { plain: true })),
       body: defuseCommitBody(r.redact(w.commit.body)),
     },
-    prTitle: oneLine(defuse(r.redact(w.prTitle))),
+    prTitle: oneLine(defuse(r.redact(w.prTitle), { plain: true })),
     summary: defuse(r.redact(w.summary)),
     context: defuse(r.redact(w.context)),
     testsRun: w.testsRun.map((t) => r.redact(t)),

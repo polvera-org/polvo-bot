@@ -407,8 +407,9 @@ From the office review (`docs/reviews/office-review.md`), after its fixes:
 
 - **PR text is the agent's words (M1).** The commit message, the PR title and body are written by
   the chat's agent. The host defuses them before they reach git or GitHub (no mentions that ping,
-  no closing keywords, no credit trailers, no HTML comments or tags, no images or link targets;
-  code spans and fenced code are left as they are) and the approval card shows the whole body.
+  no closing keywords, no credit trailers, no HTML comments, raw HTML escaped in the body so it
+  shows as text, no images or link targets; code spans and fenced code are left as they are) and
+  the approval card shows the whole body.
   A hostile page the agent read can still steer what the description says, within what the owner
   approves. Holds while the owner reads the card.
 - **Writeup asks sit outside run slots (M4).** A Keep or a pull request request asks the agent

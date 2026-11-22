@@ -277,7 +277,7 @@ export function createReviewService(ctx: Ctx): ReviewService {
           const closed = await closeChild(ctx, space, now, {
             state: "rejected",
             by: o.by,
-            message: `chore: save the work of ${defuse(now.title)} before the owner rejected it`,
+            message: `chore: save the work of ${defuse(now.title, { plain: true })} before the owner rejected it`,
           });
           const row = closed.ok ? closed.child : now;
           if (!closed.ok)
@@ -315,7 +315,7 @@ export function createReviewService(ctx: Ctx): ReviewService {
           const closed = await closeChild(ctx, space, now, {
             state: "pr_open",
             by: o.by,
-            message: `chore: save the work of ${defuse(now.title)}`,
+            message: `chore: save the work of ${defuse(now.title, { plain: true })}`,
           });
           if (!closed.ok)
             ctx.log.warn(

@@ -424,7 +424,7 @@ export async function stopChild(
   const closed = await closeChild(ctx, space, now, {
     state: "stopped",
     by: o.by,
-    message: `chore: save the work of ${defuse(child.title)} before it was dropped`,
+    message: `chore: save the work of ${defuse(child.title, { plain: true })} before it was dropped`,
   });
   if (!closed.ok) return closed;
   now = closed.child;

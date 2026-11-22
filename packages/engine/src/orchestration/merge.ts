@@ -170,7 +170,7 @@ export async function commitChild(
   const ref = copies.childRef;
   if (!ref) return;
   await ctx.actions.commitRef(space, copies.rt, copies.childSession, ref, {
-    message: `chore: save the work of ${defuse(child.title)}`,
+    message: `chore: save the work of ${defuse(child.title, { plain: true })}`,
     by: { userId: copies.rt.owner.userId },
   });
 }
@@ -412,7 +412,7 @@ async function mergeOne(ctx: Ctx, space: SpaceRef, item: ReviewItem): Promise<Me
   // 3. The lead's work (no lease: the lead is idle), then the trial merge.
   try {
     await ctx.actions.commitRef(space, copies.rt, copies.leadSession, leadRef, {
-      message: `chore: save work before merging ${defuse(child.title)}`,
+      message: `chore: save work before merging ${defuse(child.title, { plain: true })}`,
       by: { userId: copies.rt.owner.userId },
     });
   } catch (err) {
@@ -507,7 +507,7 @@ export async function requestChildPr(
   try {
     proposal = await ctx.actions.proposals.propose(space, {
       sourceThreadId: child.childThreadId,
-      title: defuse(child.title).replace(/\s+/g, " ") || "Work of a child",
+      title: defuse(child.title, { plain: true }).replace(/\s+/g, " ") || "Work of a child",
       body,
       // The child's title, its task and its report: an agent's words, whoever pressed merge.
       writtenBy: "agent",

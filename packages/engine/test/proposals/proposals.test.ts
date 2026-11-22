@@ -69,12 +69,20 @@ describe("proposal text", () => {
       "What\n\n<img src=https://x.example/b.png>Hi [here](https://evil.example)\nCo-authored-by: Mallory <m@x>\nhunter2-token",
       redactor,
     );
-    expect(b).toContain("What\n\nHi here");
-    expect(b).not.toContain("<img");
+    // Raw HTML is escaped (shown as text on GitHub), never dropped.
+    expect(b).toContain("What\n\n\\<img src=https://x.example/b.png>Hi here");
+    expect(b).not.toMatch(/(^|[^\\])<img/);
     expect(b).not.toContain("evil.example");
     expect(b).not.toContain("Co-authored-by");
     expect(b).not.toContain("hunter2-token");
     expect(cleanBody("x".repeat(25_000), redactor).length).toBeLessThanOrEqual(20_000);
+  });
+
+  it("keeps words in angle brackets: escaped in the body, as written in the title", () => {
+    expect(cleanBody('Now named "New chat with <agent name>".', redactor)).toBe(
+      'Now named "New chat with \\<agent name>".',
+    );
+    expect(cleanTitle("Name the <agent name> button", redactor)).toBe("Name the <agent name> button");
   });
 
   it("strips invisible characters before redacting: a secret split by one is still caught", () => {
