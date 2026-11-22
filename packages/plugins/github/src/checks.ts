@@ -68,9 +68,15 @@ export function tailBytes(text: string, max = CHECK_OUTPUT_BYTES): string {
   return buf.subarray(start).toString("utf8");
 }
 
-/** The cache key: the install command and the checks, in order. */
+/**
+ * What the sandbox's copy holds, as part of the cache key: results from a copy without the
+ * change's git history (a check that needs git failed there for want of it) are not reused.
+ */
+const COPY_KIND = "git-history-1";
+
+/** The cache key: what the copy holds, the install command and the checks, in order. */
 export const commandsHash = (commands: readonly string[]): string =>
-  createHash("sha256").update(JSON.stringify([INSTALL_COMMAND, ...commands])).digest("hex");
+  createHash("sha256").update(JSON.stringify([COPY_KIND, INSTALL_COMMAND, ...commands])).digest("hex");
 
 /** The install (registry, stops the batch when it fails), then each check (no network, goes on). */
 export function checkSteps(commands: readonly string[]): SandboxStep[] {
@@ -93,6 +99,34 @@ function resultOf(command: string, r: SandboxStepResult | undefined, redact: (s:
   };
 }
 
+/** A pull request's base as the sandbox takes it: a full commit id, and its branch name or null. */
+export interface CheckBase {
+  sha: string;
+  ref: string | null;
+}
+
+/**
+ * GitHub's base of a pull request as a `CheckBase`, or null when its commit is not a full id. A
+ * branch name the sandbox would refuse is left out (the merge base still goes in).
+ */
+export function checkBaseOf(base: { sha: string; ref: string }): CheckBase | null {
+  const sha = base.sha.toLowerCase();
+  if (!/^[0-9a-f]{40}$/.test(sha)) return null;
+  const ok = /^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$/.test(base.ref) && !/\.\.|\/\/|\.lock$|\/$/.test(base.ref);
+  return { sha, ref: ok ? base.ref : null };
+}
+
+/**
+ * The same check failing the same way before and after a try: the same exit, the same output.
+ * Most often the command cannot run at all here (a tool or a file it needs is missing), which no
+ * edit of the change fixes; another try would only fail the same way again.
+ */
+export const failsTheSame = (r: Pick<CheckRow, "baseline" | "fix">) =>
+  r.baseline.status === "failed" &&
+  r.fix.status === "failed" &&
+  r.baseline.exit === r.fix.exit &&
+  r.baseline.tail.trim() === r.fix.tail.trim();
+
 export interface Batch {
   /** One per step of `checkSteps(commands)`, in order; steps that did not run are `not_run`. */
   results: CheckResult[];
@@ -111,6 +145,8 @@ export async function runBatch(
     pluginId: string;
     sessionId: string;
     rev: string;
+    /** The pull request's base: its commit and branch, so a check can tell what the change changed. */
+    base?: CheckBase | null;
     commands: readonly string[];
     signal: AbortSignal;
     redact: (text: string) => string;
@@ -119,7 +155,8 @@ export async function runBatch(
   const steps = checkSteps(q.commands);
   const bound = AbortSignal.timeout(BATCH_TIMEOUT_MS);
   const signal = AbortSignal.any([q.signal, bound]);
-  const out = await sandbox.exec(s.space, { pluginId: q.pluginId, sessionId: q.sessionId, rev: q.rev, steps, signal });
+  const base = q.base ? { base: q.base.sha, ...(q.base.ref ? { baseRef: q.base.ref } : {}) } : {};
+  const out = await sandbox.exec(s.space, { pluginId: q.pluginId, sessionId: q.sessionId, rev: q.rev, ...base, steps, signal });
   return {
     results: steps.map((step, i) => resultOf(step.command, out.steps[i], q.redact)),
     aborted: signal.aborted,
@@ -147,6 +184,17 @@ export async function cachedBaseline(
   return parsed.success && parsed.data.length === q.commands.length + 1 && knownBaseline(parsed.data) ? parsed.data : null;
 }
 
+/** When the cached baseline of a head for these commands ran, or null when there is none. */
+export async function baselineRanAt(
+  s: Scope,
+  q: { fullName: string; headSha: string; commands: readonly string[] },
+): Promise<Date | null> {
+  const row = await s.deps.store.run(s.space, (db) =>
+    getGhChecks(db, { fullName: q.fullName, headSha: q.headSha, commandsHash: commandsHash(q.commands) }),
+  );
+  return row?.ranAt ?? null;
+}
+
 /** Stores a known baseline; an unknown one (`knownBaseline` false) is not stored. */
 export async function saveBaseline(
   s: Scope,
@@ -159,7 +207,7 @@ export async function saveBaseline(
       headSha: q.headSha,
       commandsHash: commandsHash(q.commands),
       results: q.results,
-      ranAt: new Date(),
+      ranAt: s.deps.now(),
     }),
   );
 }

@@ -29,8 +29,12 @@ export const GITHUB_REPO_RE = /^[A-Za-z0-9._-]{1,100}$/;
 export const GITHUB_FULL_NAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 /** A full commit id, lowercase. */
 export const GIT_SHA_RE = /^[0-9a-f]{40}$/;
-/** The stacked fix branch: `agent/fix-<pr>-<first 12 of the head sha>`. Matches the push guard. */
-export const GITHUB_FIX_BRANCH_RE = /^agent\/fix-[1-9][0-9]*-[0-9a-f]{12}$/;
+/**
+ * A stacked fix branch on GitHub: `polvo/fix-<pr>-<first 12 of the head sha>`, the prefix chat
+ * proposals use too. `agent/fix-…`, the name before, is still recognised as polvo's own, so the
+ * fix pull requests already open are never reviewed or fixed again.
+ */
+export const GITHUB_FIX_BRANCH_RE = /^(?:polvo|agent)\/fix-[1-9][0-9]*-[0-9a-f]{12}$/;
 
 export const githubFullName = z
   .string()
@@ -38,9 +42,16 @@ export const githubFullName = z
   .refine((s) => !/\/\.{1,2}$/.test(s), "Not a repository name.");
 export const gitSha = z.string().regex(GIT_SHA_RE);
 
-/** The fix branch for a PR and its pinned head. */
-export const githubFixBranch = (prNumber: number, headSha: string): string =>
-  `agent/fix-${prNumber}-${headSha.slice(0, 12).toLowerCase()}`;
+const fixSlug = (prNumber: number, headSha: string) => `fix-${prNumber}-${headSha.slice(0, 12).toLowerCase()}`;
+
+/** The fix branch for a PR and its pinned head, as GitHub has it: `polvo/fix-<pr>-<sha12>`. */
+export const githubFixBranch = (prNumber: number, headSha: string): string => `polvo/${fixSlug(prNumber, headSha)}`;
+
+/**
+ * The fix's local branch in the edit checkout, `agent/fix-<pr>-<sha12>`: every local branch is
+ * `agent/*` (the workspace guards). Publishing pushes it as `githubFixBranch`.
+ */
+export const githubFixCheckoutBranch = (prNumber: number, headSha: string): string => `agent/${fixSlug(prNumber, headSha)}`;
 
 // --- connection ----------------------------------------------------------------------------------
 
@@ -995,7 +1006,7 @@ export const githubRunSchema = z
     }),
     /** A fix run: the review it fixes. */
     reviewRunId: z.uuid().nullable(),
-    /** A fix run: `agent/fix-<pr>-<sha12>`. */
+    /** A fix run: `polvo/fix-<pr>-<sha12>` (`agent/fix-…` on rows from before the rename). */
     fixBranch: z.string().regex(GITHUB_FIX_BRANCH_RE).nullable(),
     costUsd: z.number().nonnegative().nullable(),
     createdAt: isoDate,

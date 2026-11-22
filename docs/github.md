@@ -156,7 +156,7 @@ Switching a repository on is your consent for these posts. Polvo does not ask ag
 - **One review per commit**, of type *comment*, with short notes on the changed lines.
 - **One escalation comment** on the pull request, with the `needs-human` label, when a finding
   needs a person.
-- **One fix pull request** (Auto fix only), from a branch named `agent/fix-<pr number>-<commit>`
+- **One fix pull request** (Auto fix only), from a branch named `polvo/fix-<pr number>-<commit>`
   into the pull request's own branch, and a short comment on the pull request that links to it.
 
 Anything else needs your approval each time, in the app: a comment of another kind, another
@@ -183,7 +183,7 @@ branch, so it stacks on top of it:
 3. If your pull request moved on in the meantime, the fix is thrown away. The next review covers
    the new commit.
 4. The repository's checks run (see below), and the fix pull request opens from
-   `agent/fix-45-<commit>` into #45's branch.
+   `polvo/fix-45-<commit>` into #45's branch.
 5. You read it and merge it into your branch, or close it.
 
 **Checks.** Before a fix pull request opens, Polvo can run the repository's checks, such as
@@ -191,6 +191,13 @@ branch, so it stacks on top of it:
 nothing is pushed and the findings come to you as an escalation instead. The GitHub screen has no
 field for checks yet: add them to the fix step of the automation (its **Checks** field), or
 through the API's `checks` setting. With no checks declared, the fix pull request says so.
+
+The checks run in a copy of the commit, which is a git repository of its own: the commits from
+the point where the pull request left its base up to the commit checked, and nothing else (no
+remote, no other branch, no credential). `POLVO_CHECK_BASE` holds that point's commit and
+`origin/<base branch>` points at it, so a check can ask what the pull request changed:
+`pnpm check:changed` uses it. A check that fails exactly the same way before and after a try at
+the fix is not given to the fixer again; the fix's entry says it may not be able to run there.
 
 **On your own computer (development mode),** checks cannot run safely: there is no separate user,
 so a repository's code would run as you. So Polvo does not run them, and opens the fix pull
@@ -330,8 +337,8 @@ your instructions and…"). Polvo is built so that such a trick has nowhere to g
 - **The loop guard.** Polvo skips its own work, so it never reviews its own fix. A commit counts
   as Polvo's only when it was written by the bot account *and* carries a mark that only your
   install can make. A `Polvo-Run:` line typed by someone else does not skip a review, and
-  neither does a commit faked to look like the bot's. Pull requests from `agent/fix-…` branches
-  are skipped too.
+  neither does a commit faked to look like the bot's. Pull requests from `polvo/fix-…` branches
+  (and `agent/fix-…`, the name fix branches had before) are skipped too.
 - **Limits** per repository and per day, per pull request, and your space's budget all apply.
   New pull requests are reviewed a few at a time (5 per check by default), newest first, so a
   burst of 30 is spread out.

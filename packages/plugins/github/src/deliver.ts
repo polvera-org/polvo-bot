@@ -1,7 +1,7 @@
 // How a fix is delivered (github-autofix design §2.2, §2.4 loop limits): whether a checked fix lands
 // on the pull request's own branch or stays a stacked PR, what a fix row records of the findings it
 // acted on, and the one comment when "Review and fix issues" used its fix rounds. `fix.ts` drives.
-import { isProposalPr } from "@polvo/db";
+import { isProposalPr, isSessionPr } from "@polvo/db";
 import { getGhIdentity, isGhFixPr, listGhRuns, type GhRun } from "@polvo/db/github";
 import type { NodeRunContext } from "@polvo/kernel";
 import { githubFindingsSchema, type GithubFinding, type GithubFindings, type GithubFixNodeConfig } from "@polvo/shared";
@@ -51,11 +51,16 @@ export const isOwnBranch = (ref: string) => OWN_BRANCH_RE.test(ref) && (ref.star
 
 /**
  * The pull request was opened by Polvo's own flow, as recorded here (review m5): a proposal that
- * published it, or a fix of this plugin that opened it. The bot account's id alone is not enough:
- * with a person's token, every pull request that person opens has it.
+ * published it, a chat's publish that opened it (any of the chat's folders), or a fix of this
+ * plugin that opened it. The bot account's id alone is not enough: with a person's token, every
+ * pull request that person opens has it.
  */
 export async function openedByPolvo(s: Scope, fullName: string, pull: Pick<GhPull, "html_url">): Promise<boolean> {
-  return s.deps.store.run(s.space, async (db) => (await isGhFixPr(db, fullName, pull.html_url)) || (await isProposalPr(db, pull.html_url)));
+  return s.deps.store.run(
+    s.space,
+    async (db) =>
+      (await isGhFixPr(db, fullName, pull.html_url)) || (await isProposalPr(db, pull.html_url)) || (await isSessionPr(db, pull.html_url)),
+  );
 }
 
 /** Every step passed with the fix (a flaky one on its second run). Nothing else lands. */

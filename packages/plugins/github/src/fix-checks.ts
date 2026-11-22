@@ -1,22 +1,36 @@
 // A fix's checks run (github-autofix design §2.1): the repo's declared commands in the sandbox on
 // the reviewed head (the baseline, cached per head in `gh_checks`) and on the fix commit, with one
 // fresh re-run of what passed before and failed with it. `fix.ts` drives; the pure parts (steps,
-// comparison, cache) are in `checks.ts`.
+// comparison, cache) are in `checks.ts`. The sandbox gets the pull request's base, so the copy's
+// git can say what the change changed (a check such as `pnpm check:changed` needs that).
 import { Sandbox } from "@polvo/kernel";
 
 import {
   cachedBaseline,
+  checkBaseOf,
   compareChecks,
   flakyRerunLength,
   knownBaseline,
   runBatch,
   saveBaseline,
+  type CheckBase,
   type CheckResult,
   type CheckRow,
 } from "./checks.js";
 import type { FixScope } from "./deliver.js";
 import { errorText, PLUGIN_ID } from "./review.js";
-import { redactorOf } from "./scope.js";
+import { redactorOf, withApi } from "./scope.js";
+
+/** The pull request's base as GitHub has it now, or null (logged) when it cannot be read. */
+async function baseOf(f: FixScope): Promise<CheckBase | null> {
+  try {
+    const pull = await withApi(f.s, (api) => api.pull(f.review.fullName, f.review.prNumber));
+    return checkBaseOf(pull.base);
+  } catch (err) {
+    f.ctx.log.warn({ err: errorText(err) }, "github: could not read the pull request's base; the checks run without it");
+    return null;
+  }
+}
 
 export type Checks =
   | { kind: "ran"; rows: CheckRow[] }
@@ -43,8 +57,9 @@ export async function runChecks(f: FixScope, sessionId: string, fixSha: string):
       message: `The checks could not run: ${ready && !ready.ok ? ready.reason : "this install has no sandbox."} Nothing was pushed.`,
     };
   const redact = redactorOf(ctx.services);
+  const base = await baseOf(f);
   const batch = (rev: string, cmds: readonly string[]) =>
-    runBatch(sandbox, s, { pluginId: PLUGIN_ID, sessionId, rev, commands: cmds, signal: ctx.signal, redact });
+    runBatch(sandbox, s, { pluginId: PLUGIN_ID, sessionId, rev, base, commands: cmds, signal: ctx.signal, redact });
   const stopped = { kind: "failed", message: "The checks were stopped before they finished; nothing was pushed." } as const;
   try {
     // The baseline: once per head and command list. One the 30-minute bound cut short, or whose

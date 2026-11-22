@@ -15,6 +15,16 @@
 // The copy: `git archive <HEAD>` of the session's checkout, run as the SPACE's uid (who may read
 // it), piped into `tar -x` run as the SLOT uid. No chown of the checkout, no walk, no link
 // followed by a privileged process; the checkout that gets committed is never written.
+//
+// The copy's git: a check such as "what changed against the base" needs a repository. The slot
+// gets one of its own, never the checkout's `.git`: `git pack-objects` of the change's commits
+// (merge base to head, each with its whole tree), run as the space's uid, piped into
+// `git index-pack` in a fresh `git init` as the slot (`copyHistory`). Objects only: no config, no
+// remote, no credential, no hook, no ref but a detached HEAD and, when the base branch is named,
+// `refs/remotes/origin/<base>` at the merge base. History before the merge base is cut
+// (`.git/shallow`). The walk reads the checkout's `.git`, which the fixer can write: `buildGitEnv`
+// turns off grafts, replace refs and the commit-graph file, each of which could give the head
+// another branch's commit as a parent and so ship that commit's tree.
 import { spawn } from "node:child_process";
 import type { Stats } from "node:fs";
 import { chmod, lchown, lstat, mkdir, rename, writeFile } from "node:fs/promises";
@@ -49,10 +59,56 @@ export const SLOT_LIMITS = [
 const NODE_HEAP_MB = 3072;
 const BASE_PATH = ["/usr/local/bin", "/usr/bin", "/bin"];
 const COPY_TIMEOUT_MS = 5 * 60_000;
+/** At most this many commits between the merge base and the head go into the copy's history. */
+export const MAX_HISTORY_COMMITS = 1000;
 const HOUSEKEEPING_TIMEOUT_MS = 2 * 60_000;
 
 /** `cd` to the copy and make TMPDIR as the slot, then the command. Fixed text; the command is $3. */
 const STEP_SCRIPT = 'cd -- "$1" || exit 125; mkdir -p -- "$2" || exit 125; exec /bin/sh -c "$3"';
+/**
+ * As the space's uid, in the checkout's git dir ($1): `base <merge base of $3 and $2>` (empty when
+ * there is no base or none in common), then, when at most $4 commits lie between them, every
+ * commit of `<merge base>..$2` and the boundary commits (`-<sha>`), from `rev-list --boundary`.
+ * Arguments are full commit ids and a number; it reads, never writes.
+ */
+const HISTORY_PLAN_SCRIPT = [
+  'd=$1; rev=$2; base=$3; max=$4',
+  'G() { git --no-pager --git-dir="$d" "$@"; }',
+  "mb=",
+  'if [ -n "$base" ]; then mb=$(G merge-base "$base" "$rev" 2>/dev/null) || mb=; fi',
+  'echo "base $mb"',
+  '[ -n "$mb" ] || exit 0',
+  'n=$(G rev-list --count "$rev" "^$mb") || exit 1',
+  '[ "$n" -le "$max" ] || exit 0',
+  'exec git --no-pager --git-dir="$d" rev-list --boundary "$rev" "^$mb"',
+].join("\n");
+/**
+ * As the space's uid: a pack of the commits on stdin, each with every object of its tree (no
+ * object is left out because an older commit has it: the slot has no older commit).
+ */
+const HISTORY_PACK_SCRIPT = [
+  "set -e",
+  'objects=$(git --no-pager --git-dir="$1" rev-list --objects --no-object-names --no-walk=unsorted --stdin)',
+  'printf \'%s\\n\' "$objects" | git --no-pager --git-dir="$1" pack-objects --stdout -q',
+].join("\n");
+/**
+ * As the slot, in its copy ($1): a repository of its own from the pack on stdin. HEAD detached at
+ * $2; with a base ($3) and its branch name ($4), `refs/remotes/origin/$4` at the base; the
+ * boundary commits (the rest) shallow. The index is the head's tree, refreshed against the copy;
+ * a file `git archive` left out (`export-ignore`) is marked skip-worktree, not deleted.
+ */
+const HISTORY_INIT_SCRIPT = [
+  "set -e",
+  'cd -- "$1"; rev=$2; base=$3; ref=$4; shift 4',
+  "git init -q --template=",
+  "git index-pack --stdin >/dev/null",
+  'for c in "$@"; do echo "$c"; done > .git/shallow',
+  'git update-ref --no-deref HEAD "$rev"',
+  'if [ -n "$base" ] && [ -n "$ref" ]; then git update-ref "refs/remotes/origin/$ref" "$base"; fi',
+  'git read-tree "$rev"',
+  "git ls-files -z --deleted | git update-index -z --skip-worktree --stdin",
+  "git update-index -q --refresh >/dev/null || true",
+].join("\n");
 /**
  * Empties the slot's folders, as the slot. `chmod -R` and `find` never follow a link met in the
  * walk, and each folder itself must be a real directory. A folder the slot cannot empty fails
@@ -436,6 +492,61 @@ export async function prepareSlot(ops: SlotOps, dataDir: string, uid: number): P
   return p;
 }
 
+interface PipeEnd {
+  cmd: { bin: string; args: string[] };
+  cwd: string;
+  env: Record<string, string>;
+}
+
+/**
+ * `from`'s stdout into `to`'s stdin, each in its own process group, both killed on the timeout or
+ * the signal. `input`: written to `from`'s stdin. The tail of each side's stderr is kept.
+ */
+function pipeline(
+  from: PipeEnd & { input?: string },
+  to: PipeEnd,
+  o: { timeoutMs: number; signal?: AbortSignal },
+): Promise<{ from: number | null; to: number | null; timedOut: boolean; errs: { from: string; to: string } }> {
+  const errs = { from: tail(4096), to: tail(4096) };
+  return new Promise((resolve) => {
+    const a = spawn(from.cmd.bin, from.cmd.args, { cwd: from.cwd, env: from.env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    const b = spawn(to.cmd.bin, to.cmd.args, { cwd: to.cwd, env: to.env, detached: true, stdio: ["pipe", "ignore", "pipe"] });
+    let timedOut = false;
+    const codes: { from?: number | null; to?: number | null } = {};
+    const kill = () => {
+      for (const c of [a, b])
+        try {
+          if (c.pid) process.kill(-c.pid, "SIGKILL");
+        } catch {
+          // gone
+        }
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      kill();
+    }, o.timeoutMs);
+    const onAbort = () => kill();
+    o.signal?.addEventListener("abort", onAbort, { once: true });
+    const settle = () => {
+      if (!("from" in codes) || !("to" in codes)) return;
+      clearTimeout(timer);
+      o.signal?.removeEventListener("abort", onAbort);
+      resolve({ from: codes.from ?? null, to: codes.to ?? null, timedOut, errs: { from: errs.from.text(), to: errs.to.text() } });
+    };
+    // No input: an empty stdin, as `ignore` would give.
+    a.stdin.on("error", () => undefined);
+    a.stdin.end(from.input ?? "");
+    a.stderr.on("data", (x: Buffer) => errs.from.push(x));
+    b.stderr.on("data", (x: Buffer) => errs.to.push(x));
+    b.stdin.on("error", () => undefined); // `to` gone: `from` sees EPIPE and fails too
+    a.stdout.pipe(b.stdin);
+    a.on("error", () => ((codes.from = null), b.stdin.end(), settle()));
+    b.on("error", () => ((codes.to = null), settle()));
+    a.on("close", (c) => ((codes.from = c), settle()));
+    b.on("close", (c) => ((codes.to = c), settle()));
+  });
+}
+
 /**
  * `git archive` of `rev` from `gitDir`, as `sourceAs`, extracted into the slot's work folder as
  * the slot. Throws SlotError with the tail of either side's output.
@@ -454,47 +565,122 @@ export async function copyCommitted(
   const gitEnv = buildGitEnv({ safeDirs: [o.gitDir, path.dirname(o.gitDir)] });
   const tarEnv = { PATH: BASE_PATH.join(":"), LC_ALL: "C", HOME: o.p.home };
 
-  const errs = { git: tail(4096), tar: tail(4096) };
   // Review N2: `git archive` runs as the space's run user, held until both sides have closed.
   const releaseUser = await holdRunUser(o.sourceAs);
-  const result = await new Promise<{ git: number | null; tar: number | null; timedOut: boolean }>((resolve) => {
-    const g = spawn(archive.bin, archive.args, { cwd: "/", env: gitEnv, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-    const t = spawn(extract.bin, extract.args, { cwd: o.p.dir, env: tarEnv, detached: true, stdio: ["pipe", "ignore", "pipe"] });
-    let timedOut = false;
-    const codes: { git?: number | null; tar?: number | null } = {};
-    const kill = () => {
-      for (const c of [g, t])
-        try {
-          if (c.pid) process.kill(-c.pid, "SIGKILL");
-        } catch {
-          // gone
-        }
-    };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      kill();
-    }, COPY_TIMEOUT_MS);
-    const onAbort = () => kill();
-    o.signal?.addEventListener("abort", onAbort, { once: true });
-    const settle = () => {
-      if (!("git" in codes) || !("tar" in codes)) return;
-      clearTimeout(timer);
-      o.signal?.removeEventListener("abort", onAbort);
-      resolve({ git: codes.git ?? null, tar: codes.tar ?? null, timedOut });
-    };
-    g.stderr.on("data", (b: Buffer) => errs.git.push(b));
-    t.stderr.on("data", (b: Buffer) => errs.tar.push(b));
-    t.stdin.on("error", () => undefined); // tar gone: git sees EPIPE and fails too
-    g.stdout.pipe(t.stdin);
-    g.on("error", () => ((codes.git = null), t.stdin.end(), settle()));
-    t.on("error", () => ((codes.tar = null), settle()));
-    g.on("close", (c) => ((codes.git = c), settle()));
-    t.on("close", (c) => ((codes.tar = c), settle()));
-  }).finally(releaseUser);
+  const result = await pipeline(
+    { cmd: archive, cwd: "/", env: gitEnv },
+    { cmd: extract, cwd: o.p.dir, env: tarEnv },
+    { timeoutMs: COPY_TIMEOUT_MS, ...(o.signal ? { signal: o.signal } : {}) },
+  ).finally(releaseUser);
   if (result.timedOut) throw new SlotError("copying the checkout took longer than 5 minutes");
   if (o.signal?.aborted) throw new SlotError("aborted");
-  if (result.git !== 0) throw new SlotError(`git archive failed (exit ${result.git}): ${errs.git.text().trim()}`);
-  if (result.tar !== 0) throw new SlotError(`extracting the copy failed (exit ${result.tar}): ${errs.tar.text().trim()}`);
+  if (result.from !== 0) throw new SlotError(`git archive failed (exit ${result.from}): ${result.errs.from.trim()}`);
+  if (result.to !== 0) throw new SlotError(`extracting the copy failed (exit ${result.to}): ${result.errs.to.trim()}`);
+}
+
+/** The commit `HEAD` of `gitDir` is, read as `sourceAs`. Throws SlotError. */
+export async function resolveHead(ops: SlotOps, o: { gitDir: string; sourceAs: RunAs | null }): Promise<string> {
+  const releaseUser = await holdRunUser(o.sourceAs);
+  const r = await run(
+    ops.command(["git", "--no-pager", `--git-dir=${o.gitDir}`, "rev-parse", "--verify", "-q", "HEAD^{commit}"], o.sourceAs, false),
+    { cwd: "/", env: buildGitEnv({ safeDirs: [o.gitDir, path.dirname(o.gitDir)] }), timeoutMs: HOUSEKEEPING_TIMEOUT_MS },
+  ).finally(releaseUser);
+  const sha = r.output.trim();
+  if (r.code !== 0 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) throw new SlotError("the checkout has no commit to copy");
+  return sha;
+}
+
+/** What `copyHistory` put in the copy. `base`: the merge base, or null when there is none. */
+export interface CopiedHistory {
+  base: string | null;
+}
+
+/** `HISTORY_PLAN_SCRIPT`'s answer: the merge base, the commits to copy and the shallow ones. */
+export function historyPlan(out: string, rev: string): { base: string | null; commits: string[]; shallow: string[] } {
+  const lines = out.split("\n").map((l) => l.trim()).filter(Boolean);
+  const head = /^base ?([0-9a-f]{40}|[0-9a-f]{64})?$/.exec(lines[0] ?? "");
+  if (!head) throw new SlotError("could not read the change's history");
+  const base = head[1] ?? null;
+  const commits = new Set<string>([rev]);
+  const shallow = new Set<string>();
+  for (const l of lines.slice(1)) {
+    const m = /^(-?)([0-9a-f]{40}|[0-9a-f]{64})$/.exec(l);
+    if (!m) throw new SlotError("could not read the change's history");
+    commits.add(m[2]!);
+    if (m[1]) shallow.add(m[2]!);
+  }
+  // No range listed (no base, the head is the base, or too many commits between): only the two
+  // ends, each without parents. A diff of the two still works; a walk between them does not.
+  if (lines.length === 1) {
+    if (base) commits.add(base);
+    for (const c of commits) shallow.add(c);
+  }
+  return { base, commits: [...commits], shallow: [...shallow] };
+}
+
+/**
+ * The copy's git (see the header): run after `copyCommitted`. `base`: a full commit id the change
+ * is measured against (a pull request's base); its merge base with `rev` and the commits between
+ * go in. `baseRef`: the base's branch name, for `refs/remotes/origin/<baseRef>`. Throws SlotError.
+ */
+export async function copyHistory(
+  ops: SlotOps,
+  o: {
+    gitDir: string;
+    rev: string;
+    base?: string;
+    baseRef?: string;
+    sourceAs: RunAs | null;
+    p: SlotPaths;
+    uid: number;
+    signal?: AbortSignal;
+  },
+): Promise<CopiedHistory> {
+  const slot: RunAs = { uid: o.uid, gid: o.uid };
+  const gitEnv = buildGitEnv({ safeDirs: [o.gitDir, path.dirname(o.gitDir)] });
+  const signal = o.signal ? { signal: o.signal } : {};
+  const releaseUser = await holdRunUser(o.sourceAs);
+  try {
+    const planned = await run(
+      ops.command(
+        ["/bin/sh", "-c", HISTORY_PLAN_SCRIPT, "polvo-history", o.gitDir, o.rev, o.base ?? "", String(MAX_HISTORY_COMMITS)],
+        o.sourceAs,
+        false,
+      ),
+      { cwd: "/", env: gitEnv, timeoutMs: COPY_TIMEOUT_MS, max: 256 * 1024, ...signal },
+    );
+    if (planned.timedOut || o.signal?.aborted) throw new SlotError("reading the change's history was cut short");
+    if (planned.code !== 0) throw new SlotError(`reading the change's history failed (exit ${planned.code}): ${planned.output.trim().slice(-400)}`);
+    const plan = historyPlan(planned.output, o.rev);
+    const pack = ops.command(["/bin/sh", "-c", HISTORY_PACK_SCRIPT, "polvo-pack", o.gitDir], o.sourceAs, false);
+    const init = ops.command(
+      [
+        "/bin/sh",
+        "-c",
+        HISTORY_INIT_SCRIPT,
+        "polvo-git",
+        o.p.work,
+        o.rev,
+        plan.base ?? "",
+        plan.base && o.baseRef ? o.baseRef : "",
+        ...plan.shallow,
+      ],
+      slot,
+      true,
+    );
+    const result = await pipeline(
+      { cmd: pack, cwd: "/", env: gitEnv, input: `${plan.commits.join("\n")}\n` },
+      { cmd: init, cwd: o.p.dir, env: buildGitEnv({ home: o.p.home }) },
+      { timeoutMs: COPY_TIMEOUT_MS, ...signal },
+    );
+    if (result.timedOut) throw new SlotError("copying the change's history took longer than 5 minutes");
+    if (o.signal?.aborted) throw new SlotError("aborted");
+    if (result.from !== 0) throw new SlotError(`packing the change's history failed (exit ${result.from}): ${result.errs.from.trim()}`);
+    if (result.to !== 0) throw new SlotError(`making the copy's repository failed (exit ${result.to}): ${result.errs.to.trim()}`);
+    return { base: plan.base };
+  } finally {
+    releaseUser();
+  }
 }
 
 /** One step, as the slot, in the copy, under SLOT_LIMITS. */

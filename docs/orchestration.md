@@ -485,9 +485,11 @@ is written for reviewers by the chat's own agent, not copied from its reply to t
 - **Defusing.** The text is the agent's words, and the agent may have read hostile text. Before it
   reaches git or GitHub, the host puts `@mentions` in backticks, puts the references after a
   closing keyword ("Fixes #12", issue and PR URLs) in backticks, drops `Co-authored-by:`,
-  `Signed-off-by:` and other credit trailers, drops HTML comments and tags, and turns images into
-  their alt text and links into their text. Code spans and fenced code are left alone. A trailing
-  block of `Key: value` lines is dropped from the commit body.
+  `Signed-off-by:` and other credit trailers, drops HTML comments, escapes raw HTML in the pull
+  request body (`<agent name>` is sent as `\<agent name>`, which GitHub shows as text), and turns
+  images into their alt text and links into their text. The title and the commit message are
+  plain text on GitHub and in git, so angle brackets stay as written there. Code spans and fenced
+  code are left alone. A trailing block of `Key: value` lines is dropped from the commit body.
 - **The remote branch** is `polvo/<slug>`, from the writeup. A new name is pushed create-only (a
   lease that expects the branch not to exist), never forced. If someone made that name since, the
   push goes to `-2`, `-3`, `-4`, then the short commit sha, and the chat says which. A branch

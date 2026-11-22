@@ -388,7 +388,7 @@ function capped(text: string, max: number, clean: (s: string) => string): string
 
 export function cleanTitle(raw: string, redactor: Pick<SecretRedactor, "redact">): string {
   return capped(redactor.redact(stripControl(raw)), PROPOSAL_TITLE_MAX, (s) =>
-    redactor.redact(defuse(stripControl(s)).replace(/\s+/g, " ").trim()),
+    redactor.redact(defuse(stripControl(s), { plain: true }).replace(/\s+/g, " ").trim()),
   );
 }
 

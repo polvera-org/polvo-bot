@@ -175,6 +175,11 @@ export function hardenedConfig(safeDirs: string[], protocols: Protocol[]): Array
     ["core.askPass", ""],
     ["core.sshCommand", "false"],
     ["core.alternateRefsCommand", "true"],
+    // A commit-graph file is trusted for parents and trees without reading the commit: a forged
+    // one in a checkout's `.git` would add commits (another branch's) to a walk.
+    ["core.commitGraph", "false"],
+    // GIT_GRAFT_FILE is /dev/null (see buildGitEnv); git would warn about it on every call.
+    ["advice.graftFileDeprecated", "false"],
     ["credential.helper", ""],
     ["commit.gpgSign", "false"],
     ["tag.gpgSign", "false"],
@@ -239,6 +244,9 @@ export function buildGitEnv(o: {
     GIT_EDITOR: "false",
     GIT_OPTIONAL_LOCKS: "0",
     GIT_NO_REPLACE_OBJECTS: "1",
+    // Not `.git/info/grafts`: a planted graft gives a commit any parents, so a walk from it (the
+    // sandbox copy's history) would reach another branch's commits.
+    GIT_GRAFT_FILE: "/dev/null",
     GIT_NO_LAZY_FETCH: "1",
     GIT_PROTOCOL_FROM_USER: "0",
     GIT_CONFIG_COUNT: String(config.length),

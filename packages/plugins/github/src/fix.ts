@@ -1,6 +1,6 @@
 // `github.fix` (contract §2.3, §3; design §6.9; github-autofix design §2.1). The gate, in the
 // contract's order, then an untrusted Claude run on a pinned EDIT checkout of the reviewed head, on
-// `agent/fix-<pr>-<sha12>`. The agent can only read and edit files there. After it ends, the host
+// `agent/fix-<pr>-<sha12>` (pushed as `polvo/fix-<pr>-<sha12>`). The agent can only read and edit files there. After it ends, the host
 // commits its edits as one commit with a `Polvo-Run:` trailer and runs the repo's declared checks
 // in the sandbox (no network, no secrets) on the reviewed head (the baseline, cached per head) and
 // on the fix commit (`fix-checks.ts`, `checks.ts`). A check the fix broke sends the work back: a
@@ -43,6 +43,7 @@ import {
 import {
   githubFindingsSchema,
   githubFixBranch,
+  githubFixCheckoutBranch,
   type GithubFinding,
   type GithubFixNodeConfig,
   type GithubFixNodeOutput,
@@ -52,10 +53,12 @@ import {
 import { isGithubError, type GhPull } from "./api.js";
 import {
   baselineFailures,
+  baselineRanAt,
   cachedBaseline,
   checkFailuresPrompt,
   checksOutcome,
   failuresOf,
+  failsTheSame,
   ledgerChecks,
   saveBaseline,
   stepName,
@@ -313,7 +316,10 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
 async function startAttempt(f: Fix, o: { workspaceId: string; attempt: number; failures: CheckFailure[] }) {
   const { s, ctx, review } = f;
   const cfg = ctx.config;
-  const branch = githubFixBranch(review.prNumber, review.headSha);
+  const branch = githubFixCheckoutBranch(review.prNumber, review.headSha);
+  // The pull request's own base, fetched with the pin: its diff is against it, and the checks'
+  // copy finds the base's commit (`fix-checks.ts`).
+  const pr = await s.deps.store.run(s.space, (db) => getGhPr(db, review.fullName, review.prNumber));
   const prompt = fixPrompt({
     repo: review.fullName,
     prNumber: review.prNumber,
@@ -333,7 +339,14 @@ async function startAttempt(f: Fix, o: { workspaceId: string; attempt: number; f
     title: o.attempt === 1 ? `Fix ${review.fullName}#${review.prNumber}` : `Fix ${review.fullName}#${review.prNumber}, try ${o.attempt}`,
     // A new run per try (an untrusted session takes no second run); the first keeps its old key.
     idempotencyKey: o.attempt === 1 ? `${ctx.idempotencyKey}:github-fix` : `${ctx.idempotencyKey}:github-fix:${o.attempt}`,
-    checkout: { workspaceId: o.workspaceId, fetchRef: `refs/pull/${review.prNumber}/head`, sha: review.headSha, mode: "edit", branch },
+    checkout: {
+      workspaceId: o.workspaceId,
+      fetchRef: `refs/pull/${review.prNumber}/head`,
+      sha: review.headSha,
+      mode: "edit",
+      branch,
+      ...(pr?.baseRef ? { baseRef: pr.baseRef } : {}),
+    },
     profile: "untrusted",
   });
 }
@@ -515,8 +528,12 @@ async function finish(
   const ledger = checks.kind === "ran" ? { checks: ledgerChecks(checks.rows) } : {};
 
   // 3. A check the fix broke (or, for "Review and fix issues", one still failing): another try.
-  if (verdict?.toFix.length && attempt < cfg.attempts) {
-    const next = await nextAttempt(f, { row, attempt: attempt + 1, failures: failuresOf(verdict.toFix), costUsd, ledger, discard });
+  // One that failed exactly the same way before and after a try that was shown it is not handed
+  // on again: most often it cannot run here at all, and no edit makes it pass.
+  const stuck = verdict ? await stuckChecks(f, row, attempt, verdict.alreadyFailing) : [];
+  const toFix = verdict ? verdict.toFix.filter((r) => !stuck.includes(r)) : [];
+  if (toFix.length && attempt < cfg.attempts) {
+    const next = await nextAttempt(f, { row, attempt: attempt + 1, failures: failuresOf(toFix), costUsd, ledger, discard });
     if (next) return next;
   }
   const brokenAfterTries = (verdict?.broken.length ?? 0) > 0;
@@ -616,10 +633,26 @@ async function finish(
   if (checks.kind === "none") return settle("fixed", null, `${opened} ${NO_CHECKS}`, patch);
   if (brokenAfterTries) return settle("escalated", "attempts_used", `${opened} ${capitalize(brokenText)}.`, patch);
   const already = verdict!.alreadyFailing;
+  const stuckText = stuck.length
+    ? ` ${names(stuck)} failed the same way before and after the fix, so ${stuck.length === 1 ? "it was" : "they were"} not tried again: ${stuck.length === 1 ? "it" : "they"} may not be able to run in the sandbox.`
+    : "";
   if (already.length && resolve)
-    return settle("escalated", "checks_baseline_red", `${opened} Already failing before this fix, and still after ${tries}: ${names(already)}.`, patch);
+    return settle("escalated", "checks_baseline_red", `${opened} Already failing before this fix, and still after ${tries}: ${names(already)}.${stuckText}`, patch);
   if (already.length) return settle("fixed", null, `${opened} Already failing before this fix: ${names(already)}.`, patch);
   return settle("fixed", null, `${opened} Its checks passed.`, patch);
+}
+
+/**
+ * The already failing checks that failed the same way before and after the last try (`failsTheSame`),
+ * when that try was shown them: every try after the first is, and the first one is when the head's
+ * baseline was known before it started.
+ */
+async function stuckChecks(f: Fix, row: GhRun, attempt: number, alreadyFailing: CheckRow[]): Promise<CheckRow[]> {
+  const same = alreadyFailing.filter(failsTheSame);
+  if (!same.length || attempt > 1) return same;
+  const { review, ctx } = f;
+  const ranAt = await baselineRanAt(f.s, { fullName: review.fullName, headSha: review.headSha, commands: ctx.config.checks }).catch(() => null);
+  return ranAt && row.startedAt && ranAt.getTime() < row.startedAt.getTime() ? same : [];
 }
 
 /** Why a fix that could have landed went out as a PR instead (review M3). */

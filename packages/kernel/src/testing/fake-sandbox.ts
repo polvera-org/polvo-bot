@@ -1,13 +1,14 @@
 // In-memory `Sandbox` (design §5.1, §6.9). Nothing is executed: `exec` records each step and
 // answers it from a handler, so a caller's check flow can be tested without running repository
 // code. Like the real one, a batch stops after the first step that fails or times out, unless
-// the step says `continueOnFailure`. Each step records the batch's `rev` (absent: HEAD).
+// the step says `continueOnFailure`. Each step records the batch's `rev` (absent: HEAD), `base`
+// and `baseRef`.
 import type { SpaceRef } from "../kernel.js";
 import type { SandboxService, SandboxStep, SandboxUnavailable } from "../services.js";
 
 type ExecQuery = Parameters<SandboxService["exec"]>[1];
 /** One step, as the handler sees it. */
-export type FakeSandboxStep = SandboxStep & Pick<ExecQuery, "pluginId" | "sessionId" | "signal" | "rev">;
+export type FakeSandboxStep = SandboxStep & Pick<ExecQuery, "pluginId" | "sessionId" | "signal" | "rev" | "base" | "baseRef">;
 /** `durationMs` defaults to 0. */
 type StepAnswer = { exitCode: number | null; timedOut: boolean; output: string; durationMs?: number };
 type Availability = true | string | Omit<SandboxUnavailable, "ok">;
@@ -55,6 +56,8 @@ export function createFakeSandbox(
           pluginId: q.pluginId,
           sessionId: q.sessionId,
           ...(q.rev ? { rev: q.rev } : {}),
+          ...(q.base ? { base: q.base } : {}),
+          ...(q.baseRef ? { baseRef: q.baseRef } : {}),
           ...s,
         };
         calls.push({ spaceId: space.id, ...step });

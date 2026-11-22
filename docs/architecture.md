@@ -409,8 +409,8 @@ requests. They use a separate path through the engine. The threat model and limi
   no memory, never resumed. The harness must declare `capabilities.untrusted`; Claude Code does,
   Cursor does not.
 - **Committing and publishing.** The agent of an edit run cannot commit, so the host does
-  (`ManagedWorkspaces.commitFix`), with sensitive files left out. `publishFix` pushes the
-  `agent/*` branch, never forced, and refuses CI, hook and package-manager files, `package.json`
+  (`ManagedWorkspaces.commitFix`), with sensitive files left out. `publishFix` pushes the local
+  `agent/<slug>` branch as `polvo/<slug>`, never forced, and refuses CI, hook and package-manager files, `package.json`
   script changes, sensitive paths, or a head that moved. Then it opens the pull request.
 - **`Sandbox.exec`.** Runs repository commands (a fix's checks) in users mode only: as a slot
   user from `POLVO_UNTRUSTED_POOL`, in a copy of the committed tree in the slot's own folder, with

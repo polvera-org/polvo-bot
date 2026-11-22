@@ -197,15 +197,24 @@ export async function mergeTree(
 }
 
 /**
+ * Re-stats the copy's index, as the harness user, before a two-tree read moves its files. After a
+ * host commit the index entries carry no stat data (`syncCheckout` reads the new tree without
+ * touching files), and a file whose inode data changed since it was written (a chown or chmod, a
+ * rewrite with the same content) has stale stat data too: `read-tree -m -u` calls every such file
+ * "not uptodate" and refuses. The refresh compares content where the stat data differs; a file
+ * that really differs stays different, and read-tree still refuses over it. Internal.
+ */
+export async function refreshIndex(G: AgentGit, checkout: string): Promise<void> {
+  await G(["update-index", "-q", "--refresh"], { workTree: checkout, cwd: checkout, ...LONG, ok: [0, 1] });
+}
+
+/**
  * Move a copy's files from `from` to `tree` (a two-tree read), as the harness user. Git refuses,
  * and changes nothing, when a file it must update has unsaved edits. Internal.
  */
 export async function moveFiles(G: AgentGit, checkout: string, from: string, tree: string) {
   const inCopy = { workTree: checkout, cwd: checkout, ...LONG };
-  // After a host commit the copy's index entries carry no stat data (`syncCheckout` reads the
-  // new tree without touching files), and read-tree would call every such file "not uptodate".
-  // A refresh re-stats them; a file that really differs stays different and read-tree refuses.
-  await G(["update-index", "-q", "--refresh"], { ...inCopy, ok: [0, 1] });
+  await refreshIndex(G, checkout);
   try {
     await G(["read-tree", "-m", "-u", from, tree], inCopy);
   } catch (e) {

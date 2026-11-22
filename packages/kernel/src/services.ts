@@ -289,7 +289,9 @@ export interface ManagedWorkspaceService {
    * Contract G8. Refuses (EngineError "refused") on: non-agent/* branch, 0 commits, a change under
    * .github/**, CI or package-manager hook files, sensitive paths, agent instructions or settings
    * (reason `agent_config`); or head moved (expectHeadSha).
-   * `stacked` (default): pushes the agent/* branch and opens a PR into `base`. `land`
+   * `stacked` (default): pushes the local agent/<slug> branch as polvo/<slug> (the local name when
+   * that is too long) and opens a PR into `base`. A polvo/<slug> name Polvo did not push before is
+   * created only: when the remote has it already, refused (reason `branch_taken`). `land`
    * (github-autofix design §2.2): pushes the fix commit onto `base` itself, opens no PR. Only when
    * `base` is an `agent/*` or `polvo/*` branch other than `defaultBranch`, the fix is exactly one
    * commit on `expectHeadSha`, changes no dependency or lockfile (reason `dependencies`; publish
@@ -377,6 +379,13 @@ export interface SandboxService {
    * that step says `continueOnFailure`; `steps` holds the results of the steps that ran. The
    * session's workspace must be managed by `pluginId`. `rev`: copy this commit of the checkout
    * instead of HEAD (a full hex sha, so a fix's checks run on exactly the commit they judge).
+   *
+   * The copy is a git repository of its own, made from objects only (no config, remote,
+   * credential, hook or other ref of the checkout): HEAD detached at the copied commit, shallow.
+   * `base` (a full hex sha, e.g. a pull request's base): the merge base of it and the copied
+   * commit, and every commit between them, go in too, and each step gets `POLVO_CHECK_BASE=<merge
+   * base>`, so "what changed against the base" can be answered. `baseRef` (the base's branch
+   * name): `refs/remotes/origin/<baseRef>` points at that merge base.
    */
   exec(
     space: SpaceRef,
@@ -385,6 +394,8 @@ export interface SandboxService {
       sessionId: string;
       steps: SandboxStep[];
       rev?: string;
+      base?: string;
+      baseRef?: string;
       signal?: AbortSignal;
     },
   ): Promise<{ steps: SandboxStepResult[] }>;

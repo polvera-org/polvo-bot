@@ -6,6 +6,8 @@
 // registry, rlimits, and a timeout that kills the process group. Before and after each batch,
 // every process of the slot uid is killed and its folders are emptied, as the slot (R-08); a slot
 // that cannot be cleaned is never leased again. Output is redacted and only its last 64 KiB kept.
+// The copy is a git repository of its own with the change's commits only (`copyHistory`), so a
+// check can ask what changed; with a `base`, POLVO_CHECK_BASE names the merge base.
 // In development (`isolation=none`) there is no second uid, so `available()` says no and nothing
 // runs. See `slot.ts` for the folder layout and the reasons.
 import { randomBytes } from "node:crypto";
@@ -13,7 +15,7 @@ import path from "node:path";
 
 import type { Logger, SandboxService, SandboxStep, SandboxStepResult, SpaceRef } from "@polvo/kernel";
 import { getSession, getWorkspace } from "@polvo/db";
-import type { Workspaces } from "@polvo/workspaces";
+import { isBranchName, type Workspaces } from "@polvo/workspaces";
 
 import { inSpace } from "../core/context.js";
 import type { EngineConfig, SpaceRuntime } from "../core/context.js";
@@ -24,9 +26,11 @@ import type { SecretRedactor } from "../redact/index.js";
 import {
   cleanSlot,
   copyCommitted,
+  copyHistory,
   defaultSlotOps,
   ensureShim,
   prepareSlot,
+  resolveHead,
   runStep,
   sandboxEnv,
   slotPaths,
@@ -50,6 +54,10 @@ export {
 export const MAX_SANDBOX_STEPS = 20;
 /** `exec`'s `rev`: a full commit id only, never a ref name or anything git could read as an option. */
 const REV_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/** `exec`'s `baseRef`: a plain branch name, which becomes `refs/remotes/origin/<baseRef>` in the copy. */
+const BASE_REF_RE = /^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$/;
+/** The step env variable that names the merge base of the copy's head with `exec`'s `base`. */
+export const CHECK_BASE_ENV = "POLVO_CHECK_BASE";
 
 /** What `exec` needs to know about the session. */
 export interface SandboxSession {
@@ -217,6 +225,10 @@ export function createSandbox(d: SandboxDeps): SandboxService {
       checkSteps(q.steps);
       if (q.rev !== undefined && !REV_RE.test(q.rev))
         throw new EngineError("invalid", "A revision to copy is a full commit id.");
+      if (q.base !== undefined && !REV_RE.test(q.base))
+        throw new EngineError("invalid", "A base is a full commit id.");
+      if (q.baseRef !== undefined && (!BASE_REF_RE.test(q.baseRef) || !isBranchName(q.baseRef)))
+        throw new EngineError("invalid", "A base branch is a plain branch name.");
       const gitDir = await checkSession(space, q);
       const rt = await d.spaces.resolve(space);
       const signal = q.signal ? { signal: q.signal } : {};
@@ -227,8 +239,19 @@ export function createSandbox(d: SandboxDeps): SandboxService {
       try {
         await ensureShim(ops, config.dataDir);
         p = await prepareSlot(ops, config.dataDir, uid);
-        await copyCommitted(ops, { gitDir, rev: q.rev ?? "HEAD", sourceAs: rt.runAs, p, uid, ...signal });
-        const env = sandboxEnv(config.dataDir, p);
+        const rev = q.rev ?? (await resolveHead(ops, { gitDir, sourceAs: rt.runAs }));
+        await copyCommitted(ops, { gitDir, rev, sourceAs: rt.runAs, p, uid, ...signal });
+        const history = await copyHistory(ops, {
+          gitDir,
+          rev,
+          ...(q.base ? { base: q.base } : {}),
+          ...(q.baseRef ? { baseRef: q.baseRef } : {}),
+          sourceAs: rt.runAs,
+          p,
+          uid,
+          ...signal,
+        });
+        const env = { ...sandboxEnv(config.dataDir, p), ...(history.base ? { [CHECK_BASE_ENV]: history.base } : {}) };
         for (const s of q.steps) {
           if (q.signal?.aborted) break;
           const r = await step(p, uid, s, env, q.signal);

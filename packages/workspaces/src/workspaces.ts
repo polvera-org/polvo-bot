@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 
 import { WorkspaceError } from "./errors.js";
 import { CheckoutLocks, KeyedMutex, type LeaseOption, type Release } from "./locks.js";
-import { assertGit, createMergeOps, mergeTree, moveFiles, pendingMergeFile } from "./merge.js";
+import { assertGit, createMergeOps, mergeTree, moveFiles, pendingMergeFile, refreshIndex } from "./merge.js";
 import type { MergeStat } from "./merge.js";
 import {
   AGENT_BRANCH_RE,
@@ -1423,6 +1423,8 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       if (o.branch) {
         await rm(indexFile(mirror, o.branch), { force: true });
         await rm(strippedFile(mirror, o.branch), { force: true });
+        // A fix pushed under its `polvo/*` name: the branch is gone, so is the name it went out as.
+        await rm(remoteNameFile(mirror, o.branch), { force: true });
       }
     },
 
@@ -1753,7 +1755,9 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         );
         const { checkout, gitDir } = await checkoutGitDir(c);
         const G = agentGit(c, gitDir, mirror);
-        // Two-tree read: the files move from the old tip to the new one; a clean tree has nothing to lose.
+        // Two-tree read: the files move from the old tip to the new one; a clean tree has nothing to
+        // lose. Its index is refreshed first, or a file with stale stat data reads as "not uptodate".
+        await refreshIndex(G, checkout);
         await G(["read-tree", "-m", "-u", tip, next], { workTree: checkout, cwd: checkout });
         await G(["update-ref", `refs/heads/${c.branch}`, next]);
         await G(["symbolic-ref", "HEAD", `refs/heads/${c.branch}`]);
@@ -1822,7 +1826,9 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         if (await isAncestor(tip, remote)) {
           await mirrorLocks.run(mirror, () => hostGit(mirror, ["update-ref", `refs/heads/${c.branch}`, remote, tip]));
           const G = agentGit(c, gitDir, mirror);
-          // Two-tree read, as `syncToBase`: a clean tree has nothing to lose.
+          // Two-tree read, as `syncToBase`: a clean tree has nothing to lose, once its index is
+          // refreshed (after a host commit it has no stat data at all).
+          await refreshIndex(G, checkout);
           await G(["read-tree", "-m", "-u", tip, remote], { workTree: checkout, cwd: checkout });
           await G(["update-ref", `refs/heads/${c.branch}`, remote]);
           await G(["symbolic-ref", "HEAD", `refs/heads/${c.branch}`]);

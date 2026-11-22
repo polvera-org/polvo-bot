@@ -7,6 +7,7 @@
 // which records every ref update: after each test, none may have been forced.
 import { randomUUID } from "node:crypto";
 
+import { createAgent, createSession, updateSession } from "@polvo/db";
 import { getGhRun, saveGhIdentity, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
@@ -410,6 +411,21 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(landed()).toHaveLength(1);
     expect((out as { summary: string }).summary).toContain("Its checks passed, `pnpm test` for the first time.");
     expect(ownUpdates("agent/chat-tabs")).toHaveLength(1);
+  });
+
+  it("a pull request a chat opened without a proposal is Polvo's own too: the fix lands on it", async () => {
+    // Live run: a chat's pull request, which no proposal or earlier fix recorded.
+    const r = await setup({ recorded: false });
+    await w.scope.deps.store.run(w.space, async (d) => {
+      const agent = await createAgent(d, { name: "Chat", slug: "chat" });
+      const chat = await createSession(d, { agentId: agent.id });
+      await updateSession(d, chat.id, { prUrl: `${w.gh.url}/${REPO}/pull/1`, changes: "pr_open" });
+    });
+    checks();
+    const out = await fixAll(ctx({ reviewId: r.id }));
+    expect(out).toMatchObject({ output: { state: "fixed", fixPrUrl: null } });
+    expect(landed()).toHaveLength(1);
+    expect(await ledger(fixId(out))).toMatchObject({ delivered: "landed" });
   });
 
   it("records the findings a fix acted on, and the PR's history marks only those as fixed", async () => {

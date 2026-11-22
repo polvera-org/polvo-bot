@@ -74,6 +74,29 @@ export async function updateSession(
   return row ?? null;
 }
 
+/**
+ * True when a chat's publish opened the pull request at `prUrl` (its GitHub page) and still
+ * records it: on the chat's default folder (`sessions.pr_url`) or on one of its other folders
+ * (`session_workspaces.pr_url`). Compared without case. These are the pull requests a chat opens
+ * without a proposal (an extra folder, a push-only publish, a session outside a thread); with
+ * `isProposalPr`, every pull request Polvo's own flow opened, whichever folder it came from.
+ */
+export async function isSessionPr(db: TenantDb, prUrl: string): Promise<boolean> {
+  const url = prUrl.toLowerCase();
+  const [own] = await db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(sql`lower(${sessions.prUrl}) = ${url}`)
+    .limit(1);
+  if (own) return true;
+  const [extra] = await db
+    .select({ id: sessionWorkspaces.sessionId })
+    .from(sessionWorkspaces)
+    .where(sql`lower(${sessionWorkspaces.prUrl}) = ${url}`)
+    .limit(1);
+  return extra !== undefined;
+}
+
 /** Bumps `last_activity_at` (stale listing, WS-8). */
 export async function touchSession(db: TenantDb, id: string): Promise<void> {
   await db
