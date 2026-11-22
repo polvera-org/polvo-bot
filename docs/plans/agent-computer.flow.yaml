@@ -24,7 +24,7 @@ steps:
     title: "A0 spike on the homelab and GitHub, no product code: token with gh, push through the proxy, pnpm as a run user, choom, deny rules"
     depends_on: [design]
     artifacts: [docs/research/agent-computer-spike.md]
-    status: doing
+    status: done
 
   - id: a1
     phase: implement
@@ -38,84 +38,84 @@ steps:
     agent: ada
     title: "A3 workspaces: adopt agent commits, real GitHub remote, attack tests"
     depends_on: [design]
-    status: doing
+    status: done
 
   - id: a4
     phase: implement
     agent: ada
     title: "A4 image: gh pinned by checksum, credential helper, gh shim, pre-push hook"
     depends_on: [design]
-    status: todo
+    status: done
 
   - id: a10
     phase: implement
     agent: ada
     title: "A10 GitHub screen: token permission list and the branch-protection sentence"
     depends_on: [design]
-    status: todo
+    status: done
 
   - id: a11
     phase: implement
     agent: ada
     title: "A11 self-test: a run user cannot read the app's env, reach the database or read others' files"
     depends_on: [design]
-    status: todo
+    status: done
 
   - id: a2
     phase: implement
     agent: ada
     title: "A2 launcher: stdin kept open (for ACP later), OOM score, the computer env"
     depends_on: [a1]
-    status: todo
+    status: done
 
   - id: a5
     phase: implement
     agent: ada
     title: "A5 credential broker: lends the GitHub token per command, never in env or files"
     depends_on: [a1]
-    status: todo
+    status: done
 
   - id: a7
     phase: implement
     agent: ada
     title: "A7 Claude adapter arguments for a computer run"
     depends_on: [a1, a2]
-    status: todo
+    status: done
 
   - id: a6
     phase: implement
     agent: ada
     title: "A6 runner: trust decision, network on, adopt, network log, fewer tools, the 'your computer' prompt"
     depends_on: [a0, a1, a2, a3, a5, a11]
-    status: todo
+    status: done
 
   - id: a14
     phase: implement
     agent: ada
     title: "A14 sender allowlist for messaging plugins (Slack, Telegram, others): only listed senders get a computer run"
     depends_on: [a6]
-    status: todo
+    status: done
 
   - id: a8
     phase: implement
     agent: ada
     title: "A8 adopt before the host reads a branch during a run"
     depends_on: [a3]
-    status: todo
+    status: done
 
   - id: a9a
     phase: implement
     agent: ada
     title: "A9a work watcher and API routes: branch, commits, pull request, checks, network log"
     depends_on: [a1, a3, a8]
-    status: todo
+    status: done
 
   - id: a9b
     phase: implement
     agent: ada
     title: "A9b web: the Work strip, the run's Network section, Settings > Security list"
     depends_on: [a9a, a10]
-    status: todo
+    status: done
 
   - id: a-review
     phase: verify
