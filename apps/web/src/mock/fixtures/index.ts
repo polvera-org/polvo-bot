@@ -17,6 +17,8 @@ import { skills } from "./skills";
 import { spaces } from "./spaces";
 import { edges } from "./team";
 import { threads } from "./threads";
+import { WORK } from "../domains/work";
+import { runEgress, work } from "./work";
 
 /**
  * Every table, freshly built (timestamps relative to now).
@@ -51,6 +53,8 @@ export function seed(): Seed {
     [ORCH.notes]: o.notes,
     [ORCH.capacity]: o.capacity,
     [PROPOSALS]: proposals(),
+    [WORK.sessions]: work(o.threads, o.children),
+    [WORK.egress]: runEgress(c.runs, o.threads),
     [OFFICE]: office(),
     [T.sessions]: c.sessions,
     [T.messages]: c.messages,

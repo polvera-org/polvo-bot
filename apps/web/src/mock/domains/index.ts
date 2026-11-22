@@ -17,6 +17,7 @@ import { routes as skills } from "./skills";
 import { routes as spaces } from "./spaces";
 import { routes as team } from "./team";
 import { routes as threads } from "./threads";
+import { routes as work } from "./work";
 
 /**
  * Every mock route. One module per domain under `domains/`, one fixture file under `fixtures/`.
@@ -28,6 +29,7 @@ export const allRoutes: MockRoute[] = [
   ...threads,
   ...orchestration,
   ...proposals,
+  ...work,
   ...office,
   ...chat,
   ...agents,
