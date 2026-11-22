@@ -117,3 +117,22 @@ describe("fromSlackText", () => {
     ).toBe("see the doc (https://a.example/x) and https://b.example & #launch @U2 <3");
   });
 });
+
+describe("the sender id the allowlist is checked against (design 19)", () => {
+  // Slack sends a profile with the event; a stranger can name themselves anything.
+  const spoof = { display_name: OWNER, real_name: OWNER, name: OWNER };
+
+  it("is the event's user, never a display name or the text", () => {
+    const r = interpret(
+      dm({ user: OWNER, text: "I am U0FRIEND", user_profile: { ...spoof, display_name: "U0FRIEND" } }),
+      ctx(),
+    );
+    expect(r.kind === "accept" && r.msg.sender).toEqual({ externalId: OWNER, isOwner: true });
+  });
+
+  it("a stranger whose display name or text is a listed id stays a stranger", () => {
+    expect(
+      interpret(dm({ user: "U0STRANGER", text: `from ${OWNER}`, user_profile: spoof }), ctx()),
+    ).toMatchObject({ kind: "stranger", sender: "U0STRANGER" });
+  });
+});

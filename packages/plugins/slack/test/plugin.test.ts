@@ -523,3 +523,26 @@ describe("plugin object", () => {
     await fake.waitFor(() => fake.connections(app.id) === 1);
   });
 });
+
+describe("sender allowlist (design 19)", () => {
+  it("empty by default: nobody", async () => {
+    env = await connected();
+    expect(channelOf(env).trustedSenders?.()).toEqual([]);
+  });
+
+  it("the owner's list of member IDs, trimmed and without duplicates", async () => {
+    env = await connected({ config: { trustedSenders: ` ${OWNER}, U0FRIEND\n${OWNER},, ` } });
+    expect(channelOf(env).trustedSenders?.()).toEqual([OWNER, "U0FRIEND"]);
+  });
+
+  it("is a field on the settings form that says what it hands out", () => {
+    const field = createSlackPlugin().manifest.settings!.fields.find(
+      (f) => f.key === "trustedSenders",
+    )!;
+    expect(field).toMatchObject({ kind: "text", label: "Who gets the agent's computer" });
+    expect(field.required).toBeFalsy();
+    expect(field.help).toMatch(/git push and gh/);
+    expect(field.help).toMatch(/empty and no Slack message does/);
+    expect(field.help).toMatch(/Only the space's owner/);
+  });
+});

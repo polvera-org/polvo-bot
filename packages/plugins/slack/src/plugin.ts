@@ -11,7 +11,9 @@ import {
   definePlugin,
   Intake,
   nodeFromTool,
+  parseTrustedSenders,
   Redact,
+  TRUSTED_SENDERS_KEY,
   type Channel,
   type NodeType,
   type Plugin,
@@ -300,6 +302,8 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
           text: splitText(toMrkdwn(redact(msg.text)))[0] ?? "",
         });
       },
+      // Compared with `sender.externalId`, the `user` field of the Socket Mode event (design 19).
+      trustedSenders: () => parseTrustedSenders(ctx.config[TRUSTED_SENDERS_KEY]),
     };
   }
 
@@ -363,6 +367,12 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
             kind: "text",
             label: "Channels to watch",
             help: "Optional. Channel IDs, separated by commas, where the bot reads every message you write, so a Slack message there can start an automation. Elsewhere it reads only direct messages and messages that mention it. Invite the bot to each channel first.",
+          },
+          {
+            key: TRUSTED_SENDERS_KEY,
+            kind: "text",
+            label: "Who gets the agent's computer",
+            help: "Optional. Slack member IDs, separated by commas. A message from someone listed here runs with the agent's computer: a shell with open internet, git push and gh with your GitHub token. Leave it empty and no Slack message does. polvo checks the member ID Slack sends with the message, never a name. Only the space's owner can change this list.",
           },
         ],
         actions: [
