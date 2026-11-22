@@ -15,7 +15,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { isWorkspaceError } from "../src/index.js";
-import { makeFixture, mirrorOf, newCheckout, sh, type Fixture } from "./helpers.js";
+import { makeFixture, mirrorOf, newCheckout, onFirstMove, sh, type Fixture } from "./helpers.js";
 
 let f: Fixture;
 beforeAll(() => {
@@ -171,6 +171,31 @@ describe("fetch and sync", () => {
     expect(await f.ws.syncToBase({ ...c }, "main")).toEqual({ status: "synced", baseSha: next });
     expect(readFileSync(file, "utf8")).toBe("two\n");
   });
+
+  test.skipIf(process.platform === "win32")(
+    "files that cannot move leave the branch where it was, and the next sync goes through",
+    async () => {
+      const c = await newCheckout(f);
+      const tip = sh(c.mirrorPath, "rev-parse", c.branch);
+      writeFileSync(path.join(f.owner, "BLOCK.md"), "base\n");
+      sh(f.owner, "add", "-A");
+      sh(f.owner, "commit", "-q", "-m", "block");
+      await f.ws.updateBase({ mirrorPath: c.mirrorPath });
+      const next = sh(f.owner, "rev-parse", "main");
+      const { ws, ref, cleanup } = onFirstMove(f, c, "fail");
+      try {
+        await expect(ws.syncToBase(ref, "main")).rejects.toThrow();
+      } finally {
+        cleanup();
+      }
+      expect(sh(c.mirrorPath, "rev-parse", c.branch)).toBe(tip);
+      expect(existsSync(path.join(c.checkoutPath, "BLOCK.md"))).toBe(false);
+      expect(await f.ws.isClean(c)).toBe(true);
+      expect(await f.ws.syncToBase({ ...c }, "main")).toEqual({ status: "synced", baseSha: next });
+      expect(readFileSync(path.join(c.checkoutPath, "BLOCK.md"), "utf8")).toBe("base\n");
+      expect(sh(c.mirrorPath, "rev-parse", c.branch)).toBe(next);
+    },
+  );
 });
 
 describe("checkouts", () => {
