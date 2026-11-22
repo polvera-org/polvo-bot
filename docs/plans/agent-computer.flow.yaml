@@ -24,21 +24,21 @@ steps:
     title: "A0 spike on the homelab and GitHub, no product code: token with gh, push through the proxy, pnpm as a run user, choom, deny rules"
     depends_on: [design]
     artifacts: [docs/research/agent-computer-spike.md]
-    status: todo
+    status: doing
 
   - id: a1
     phase: implement
     agent: ada
     title: "A1 schema 0017 (run_egress, session_work), shared types, the POLVO_COMPUTER switch"
     depends_on: [design]
-    status: todo
+    status: done
 
   - id: a3
     phase: implement
     agent: ada
     title: "A3 workspaces: adopt agent commits, real GitHub remote, attack tests"
     depends_on: [design]
-    status: todo
+    status: doing
 
   - id: a4
     phase: implement

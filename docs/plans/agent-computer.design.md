@@ -276,7 +276,7 @@ and a computer run:
 | `DATABASE_URL` and its password | the API process's env (`env_file`, uid polvo) | `/proc/<pid>/environ` needs the same uid. The `db` service is on the bridge network; `harness_out` rejects everything but six loopback rules, so `db:5432` is unreachable | `compose.yaml`, `polvo.nft` |
 | `CREDENTIALS_MASTER_KEY`, `BETTER_AUTH_SECRET`, VAPID, OpenRouter and Tavily keys | the API's env | same uid rule. Not on the data volume (`env.example` says so) | `env.example` |
 | Sealed credentials (GitHub, Slack, git, the Claude setup token) | database rows, encrypted | no route to the database; no key | `secrets/store.ts` |
-| Slack tokens in use | the API's memory, inside callbacks | another uid cannot ptrace: seccomp bans `ptrace`, caps are dropped, `no-new-privileges` | `deploy/workspace/README.md`, `proc.ts` |
+| Slack tokens in use | the API's memory, inside callbacks | another uid cannot ptrace: different uid, no `CAP_SYS_PTRACE`, Yama `ptrace_scope=1` on the host (seccomp allows `ptrace` from kernel 4.8), `no-new-privileges` | `deploy/workspace/README.md`, `proc.ts` |
 | The Claude sign-in | lent to the model proxy grant only; the run gets a per-run token for `127.0.0.1:4423` | S-01. The proxy forwards two routes and drops client credentials | `egress/model-proxy.ts`, `runner.ts` |
 | A Cursor API key | the env of a Cursor run | the run-env guard never lets such a run overlap or follow an autonomous run of the space without a confirmed sweep | `runs/autonomy.ts` |
 | The API itself (4420) and pages (4430) | listening on 0.0.0.0 in the container | not in `harness_out`'s port list | `polvo.nft` |
@@ -980,3 +980,19 @@ Slice 1 changes nothing for development mode, Cursor, untrusted runs or the auto
   step A14, after A6: a generic `trustedSenders` field on the channel plugin contract, the check
   in `runs/computer.ts`, the settings field in the web app, and tests for a spoofed display
   name, an unlisted sender and an empty list.
+
+## 20. Spike results that change the steps (A0, 2026-11-22)
+
+Notes: `docs/research/agent-computer-spike.md`.
+
+- A2 env: set `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy`, and
+  `no_proxy=127.0.0.1,localhost` so the broker and model proxy are not sent through the egress
+  proxy.
+- A2 launcher: `choom -n 800` goes inside the drop: `setpriv … prlimit … choom -n 800 -- bin`.
+- A6 (G6): `npm_config_minimum_release_age=1440` in the run env. Hygiene, not a boundary.
+- 7.1 prompt: dependency build scripts are off by default; `pnpm approve-builds` is the agent's
+  call.
+- A13: `docs/security.md` says `Bash(...)` denies match the literal command prefix only.
+- A12: run the live `find` for G2 from the notes; the live data folder predates the container and
+  its modes were never reset.
+- Token tests remain, once the owner creates the token (permissions listed in the notes).
