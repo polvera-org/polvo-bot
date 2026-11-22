@@ -585,6 +585,8 @@ export function connectionFor(scenario: GithubScenario, now: number): GithubConn
       { permission: "contents" as const, access: "write" as const },
       { permission: "pull_requests" as const, access: "write" as const },
       { permission: "issues" as const, access: "write" as const },
+      { permission: "statuses" as const, access: "read" as const },
+      { permission: "actions" as const, access: "read" as const },
     ],
     missing: [],
     expiresAt: at(now, 60 * 24 * 60),
