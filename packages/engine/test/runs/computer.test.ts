@@ -23,6 +23,7 @@ import {
   commitsAtRunEnd,
   decideComputer,
   lendBrokerToken,
+  senderOnAllowlist,
 } from "../../src/runs/computer.js";
 import type { ComputerInput } from "../../src/runs/computer.js";
 
@@ -79,13 +80,46 @@ describe("the trust table (design 2)", () => {
     ).toBeNull();
   });
 
-  it("a channel message: no until the plugin vouches for the sender (A14)", () => {
+  it("a channel message: only a sender on the plugin's allowlist (design 19)", () => {
     expect(
       decideComputer(ok({ origin: { kind: "channel", senderTrusted: false } })).computer,
     ).toBeNull();
     expect(decideComputer(ok({ origin: { kind: "channel", senderTrusted: true } })).computer).toEqual(
       BOTH,
     );
+  });
+
+  describe("the channel sender allowlist (design 19)", () => {
+    const LIST = ["U0OWNER", "U0FRIEND"];
+
+    it("a listed sender: yes", () => {
+      expect(senderOnAllowlist("U0OWNER", LIST)).toBe(true);
+      expect(senderOnAllowlist("U0FRIEND", LIST)).toBe(true);
+    });
+
+    it("an unlisted sender: no, and the run says why", () => {
+      expect(senderOnAllowlist("U0STRANGER", LIST)).toBe(false);
+      const d = decideComputer(ok({ origin: { kind: "channel", senderTrusted: false } }));
+      expect(d.computer).toBeNull();
+      expect(d.reason).toMatch(/not on the channel's list of trusted senders/);
+    });
+
+    it("an empty or missing list: nobody", () => {
+      expect(senderOnAllowlist("U0OWNER", [])).toBe(false);
+      expect(senderOnAllowlist("U0OWNER", undefined)).toBe(false);
+    });
+
+    it("a spoofed display name or a near match is not the id", () => {
+      // A stranger who named themselves after a listed id still carries their own id.
+      expect(senderOnAllowlist("U0STRANGER", ["U0OWNER"])).toBe(false);
+      for (const fake of ["u0owner", " U0OWNER", "U0OWNER ", "U0OWNER2", "U0OWN", "@U0OWNER"])
+        expect(senderOnAllowlist(fake, LIST)).toBe(false);
+    });
+
+    it("no sender id (a queued message after a restart): no", () => {
+      expect(senderOnAllowlist(undefined, LIST)).toBe(false);
+      expect(senderOnAllowlist("", ["", ...LIST])).toBe(false);
+    });
   });
 
   it("an untrusted run (a GitHub review or a fix on someone's pull request): never", () => {

@@ -37,6 +37,7 @@ import { createFixCheckout, createPublishFix } from "../publish.js";
 import { createSandbox } from "../sandbox/index.js";
 import { DEFAULT_MODEL_PROXY_PORT, createModelProxy } from "../egress/model-proxy.js";
 import type { RecoveryReport } from "../recovery/index.js";
+import { senderOnAllowlist } from "../runs/computer.js";
 import { createRunner } from "../runs/index.js";
 import { createTestDatabases, startTestDatabases, testDatabaseEnv } from "../testdb/index.js";
 import type { TestDatabases, TestDatabasesStarter } from "../testdb/index.js";
@@ -215,8 +216,17 @@ export function createEngine(o: EngineOptions): Engine {
       revoke: (token) => modelProxy.revoke(token),
     },
     broker,
-    // TODO(A14): the channel plugins' sender allowlist. Until then no channel message is a
-    // computer run (design 19).
+    // Design 19: the channel plugin's owner-only sender allowlist. A channel not registered in
+    // the space, or without a list: no.
+    channelSenderTrusted: (space, origin) =>
+      senderOnAllowlist(
+        origin.senderId,
+        deps
+          .registry(space.id)
+          .channels()
+          .find((c) => c.value.id === origin.channelId)
+          ?.value.trustedSenders?.(),
+      ),
   }) as ReturnType<typeof createRunner> & {
     setThreadStarter(fn: EngineThreads["startRun"]): void;
   };

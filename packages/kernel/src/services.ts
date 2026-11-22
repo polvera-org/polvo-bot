@@ -22,7 +22,11 @@ export const Sandbox = serviceKey<SandboxService>("sandbox");
 /** Where a run, a tool call or an approval came from. */
 export type Origin =
   | { kind: "owner"; userId: string }
-  | { kind: "channel"; channelId: string; conversationKey: string }
+  /**
+   * `senderId`: the inbound message's `sender.externalId`, for the channel's sender allowlist.
+   * Absent (a queued message after a restart): not on any list.
+   */
+  | { kind: "channel"; channelId: string; conversationKey: string; senderId?: string }
   | { kind: "automation"; automationId: string; automationRunId: string; nodeId: string }
   | { kind: "delegation"; parentRunId: string };
 

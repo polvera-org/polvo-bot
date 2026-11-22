@@ -12,7 +12,8 @@
 //   4. The computer self-test lines passed in this process (G1, G2: `computerSelfTestPassed`).
 //   5. Who started it: the space's owner in the app; a child, helper or report wake-up of a
 //      computer run (it inherits its grants); a schedule routine the owner enabled and wrote; a
-//      channel message only when the plugin vouches for the sender (A14; false until then).
+//      channel message only when the sender id, from the platform's verified event, is on the
+//      channel plugin's owner-only sender allowlist (design 19; `senderOnAllowlist`).
 //   Never in development mode (`POLVO_ISOLATION=none`); the gate refuses that too.
 import { rm } from "node:fs/promises";
 import path from "node:path";
@@ -33,7 +34,7 @@ export type ComputerOrigin =
   | { kind: "inherited"; parent: RunComputer | null }
   /** A routine. `ownerRoutine`: a schedule trigger the owner enabled, with a prompt they wrote. */
   | { kind: "routine"; ownerRoutine: boolean }
-  /** A channel message. `senderTrusted`: the plugin attests the sender (A14). Default false. */
+  /** A channel message. `senderTrusted`: the sender is on the plugin's allowlist (`senderOnAllowlist`). */
   | { kind: "channel"; senderTrusted: boolean };
 
 export interface ComputerInput {
@@ -76,8 +77,21 @@ function originGrants(o: ComputerOrigin): RunComputer | string {
     case "routine":
       return o.ownerRoutine ? BOTH : "it is not a schedule routine the owner wrote and enabled";
     case "channel":
-      return o.senderTrusted ? BOTH : "a channel message is not vouched for as the owner's";
+      return o.senderTrusted ? BOTH : "its sender is not on the channel's list of trusted senders";
   }
+}
+
+/**
+ * Whether a channel message's sender may start a computer run (design 19): its id, as the plugin
+ * read it from the platform's verified event, is on the plugin's owner-only allowlist. No id, or
+ * an empty or missing list: no. Exact match only; a display name is never an id.
+ */
+export function senderOnAllowlist(
+  senderId: string | undefined,
+  trustedSenders: readonly string[] | undefined,
+): boolean {
+  if (typeof senderId !== "string" || !senderId) return false;
+  return Array.isArray(trustedSenders) && trustedSenders.includes(senderId);
 }
 
 /** The whole decision for one run. Pure; never throws. */

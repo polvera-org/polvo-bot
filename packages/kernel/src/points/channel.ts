@@ -12,6 +12,23 @@ export interface Channel {
   send(msg: OutboundMessage): Promise<{ externalId: string }>;
   /** Progress-line edits. Present exactly when `capabilities.edit`. */
   update?(externalId: string, msg: OutboundMessage): Promise<void>;
+  /**
+   * The sender allowlist (agent's computer design 19): the sender ids whose messages may start a
+   * computer run, read from the plugin's owner-only `trustedSenders` setting
+   * (`parseTrustedSenders`). Absent or empty: nobody. The ids are compared with
+   * `InboundMessage.sender.externalId`, which the plugin must take from the platform's verified
+   * event, never from message text or a display name.
+   */
+  trustedSenders?(): readonly string[];
+}
+
+/** The settings key of a channel plugin's sender allowlist. Only the space's owner may change it. */
+export const TRUSTED_SENDERS_KEY = "trustedSenders";
+
+/** The allowlist setting as ids: separated by commas or white space, trimmed, no duplicates. */
+export function parseTrustedSenders(value: unknown): string[] {
+  if (typeof value !== "string") return [];
+  return [...new Set(value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))];
 }
 
 /** A channel's invariants, as sentences (H-08): `update` exists exactly when `capabilities.edit`. */
@@ -46,7 +63,11 @@ export const inboundMessageSchema = z.strictObject({
     kind: z.enum(["dm", "channel"]),
     name: z.string().optional(),
   }),
-  /** `isOwner`: the plugin compares the sender against its owner setting (SLK-2). */
+  /**
+   * `isOwner`: the plugin compares the sender against its owner setting (SLK-2). `externalId` comes
+   * from the platform's verified event, never from the text or a display name: the sender
+   * allowlist (`Channel.trustedSenders`) is checked against it.
+   */
   sender: z.strictObject({
     externalId: z.string().min(1),
     name: z.string().optional(),

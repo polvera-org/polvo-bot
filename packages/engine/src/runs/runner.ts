@@ -329,7 +329,7 @@ export interface RunnerDeps {
    */
   broker?: CredentialBroker | null;
   /**
-   * Whether a channel message's sender is on the plugin's allowlist (design 19, step A14). Absent:
+   * Whether a channel message's sender is on the plugin's allowlist (design 19). Absent:
    * never, so no channel message starts a computer run.
    */
   channelSenderTrusted?: (
@@ -604,7 +604,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         };
       }
       case "channel": {
-        // TODO(A14): the plugin's sender allowlist answers here; until then, never.
+        // The channel plugin's sender allowlist (design 19). No answer or an error: no.
         let trusted = false;
         try {
           trusted = (await r.channelSenderTrusted?.(a.space, o)) === true;

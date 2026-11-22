@@ -305,7 +305,12 @@ export function createIntake(d: {
     try {
       const sent = await threads.send(space, chat, {
         text: msg.text,
-        origin: { kind: "channel", channelId: msg.channelId, conversationKey: msg.conversationKey },
+        origin: {
+          kind: "channel",
+          channelId: msg.channelId,
+          conversationKey: msg.conversationKey,
+          senderId: msg.sender.externalId,
+        },
         idempotencyKey: `channel:${msg.channelId}:${msg.externalId}`,
       });
       if (sent.kind === "queued") await answer("Queued. It starts when the current run ends.");
