@@ -90,6 +90,18 @@ export interface CheckoutRef {
   runAs: RunAs | null;
 }
 
+/** What `adoptAgentCommits` did. */
+export interface AdoptResult {
+  /** The mirror's branch moved to the checkout's HEAD. */
+  adopted: boolean;
+  /** Commits on the new tip that the old tip did not have. */
+  commits: number;
+  /** The new tip does not descend from the old one; the old tip is kept under `refs/polvo/prev/`. */
+  rewritten: boolean;
+  /** The mirror's branch tip after the call. */
+  tipSha: string;
+}
+
 export interface FileStat {
   path: string;
   /** A added, M modified, D deleted, T type changed (file <-> symlink). */
@@ -178,6 +190,8 @@ export interface WorkspacesOptions {
   tmpDir?: string;
   /** Clone, fetch and push timeout. Default 10 minutes. */
   networkTimeoutMs?: number;
+  /** The pack `adoptAgentCommits` takes from a checkout. Default 64 MB. */
+  maxAdoptBytes?: number;
 }
 
 const MB = 1024 * 1024;
@@ -285,6 +299,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
   const maxPatchBytes = opts.maxPatchBytes ?? 256 * 1024;
   const maxDiffBytes = opts.maxDiffBytes ?? 2 * MB;
   const maxPatchFiles = opts.maxPatchFiles ?? 300;
+  const maxAdoptBytes = opts.maxAdoptBytes ?? 64 * MB;
   const netTimeout = opts.networkTimeoutMs ?? 600_000;
   const allowLocal = Boolean(opts.allowLocalRemotes);
   // Loopback http: an explicit base, never in production, and only a loopback literal.
@@ -910,6 +925,193 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     await G(["symbolic-ref", "HEAD", `refs/heads/${c.branch}`]);
     await G(["update-ref", `refs/heads/${c.branch}`, tip]);
     return { folded: head !== tip, commits };
+  }
+
+  /**
+   * The checkout's object store must borrow from its own mirror and nothing else. A planted
+   * alternates line (another space's mirror, a host folder) would let the pack below carry objects
+   * the run user can read but this branch never had. The uid boundary is the real guard; this one
+   * also holds without a run user (development). Read without following a link.
+   */
+  async function checkAlternates(gitDir: string, mirror: string): Promise<void> {
+    for (const dir of [path.join(gitDir, "objects"), path.join(gitDir, "objects", "info")]) {
+      const st = await lstat(dir).catch(() => null);
+      if (!st || st.isSymbolicLink() || !st.isDirectory())
+        throw new WorkspaceError("confinement", "the checkout's object store is not a directory");
+    }
+    const file = path.join(gitDir, "objects", "info", "alternates");
+    const fh = await open(file, fsc.O_RDONLY | fsc.O_NOFOLLOW).catch(() => null);
+    if (!fh) throw new WorkspaceError("confinement", "the checkout's alternates file is missing");
+    let text: string;
+    try {
+      const st = await fh.stat();
+      if (!st.isFile() || st.size > 64 * 1024)
+        throw new WorkspaceError("confinement", "the checkout's alternates file is not a file");
+      text = await fh.readFile("utf8");
+    } finally {
+      await fh.close();
+    }
+    const lines = text
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length !== 1 || lines[0] !== path.join(mirror, "objects"))
+      throw new WorkspaceError("confinement", "the checkout borrows objects from elsewhere");
+  }
+
+  /**
+   * Bring the agent's own commits into the mirror (design 8.2, computer runs). Steps:
+   * 1. as the run user, plumbing only: read HEAD and the branch it names;
+   * 2. HEAD at the mirror's tip: nothing to take;
+   * 3. as the run user: `pack-objects --revs` for HEAD minus the tip and the base, capped at
+   *    `maxAdoptBytes`; as the host: `index-pack --stdin --strict` into the mirror, with
+   *    `--max-input-size` too. The host never runs git in the agent's `.git` as itself;
+   * 4. HEAD must descend from the run's base, else `refused` and the branch stays;
+   * 5. host: the branch moves to HEAD, guarded by the old tip. A HEAD that does not descend from
+   *    the old tip (a rebase or reset) keeps the old tip as `refs/polvo/prev/<slug>/<n>`;
+   * 6. as the run user: HEAD back on `agent/<slug>` at that commit when the agent left it elsewhere.
+   * Index and files are never touched. Only HEAD is taken: other local branches, tags and loose
+   * objects in the checkout stay there.
+   */
+  async function adoptIn(c: CheckoutRef): Promise<AdoptResult> {
+    const mirror = await mirrorOf(c.mirrorPath);
+    const { gitDir } = await checkoutGitDir(c);
+    const G = agentGit(c, gitDir, mirror);
+    const ref = `refs/heads/${c.branch}`;
+    const tipRead = await hostGit(mirror, ["rev-parse", "--verify", "-q", `${ref}^{commit}`], {
+      ok: [0, 1],
+    });
+    if (tipRead.code !== 0)
+      throw new WorkspaceError("notfound", `branch ${c.branch} is not in the mirror`);
+    const tip = tipRead.stdout.trim();
+    const head = (
+      await G(["rev-parse", "--verify", "-q", "HEAD^{commit}"], { ok: [0, 1, 128] })
+    ).stdout.trim();
+    const sym = (await G(["symbolic-ref", "-q", "HEAD"], { ok: [0, 1, 128] })).stdout.trim();
+    const pointBack = async (at: string) => {
+      if (sym === ref) return;
+      await G(["update-ref", ref, at]);
+      await G(["symbolic-ref", "HEAD", ref]);
+    };
+    const none: AdoptResult = { adopted: false, commits: 0, rewritten: false, tipSha: tip };
+    // No commit on HEAD (an orphan branch): the files become uncommitted changes on the tip.
+    if (!SHA_RE.test(head) || head === tip) {
+      await pointBack(tip);
+      return none;
+    }
+    const have = await hostGit(mirror, ["cat-file", "-e", `${head}^{commit}`], { ok: [0, 1, 128] });
+    if (have.code !== 0) {
+      await checkAlternates(gitDir, mirror);
+      const pack = await G(["pack-objects", "--revs", "--stdout", "--quiet"], {
+        input: `${head}\n^${tip}\n^${c.baseSha}\n`,
+        timeoutMs: 300_000,
+        maxOutputBytes: maxAdoptBytes,
+        ok: [0, -1],
+      });
+      if (pack.overflow)
+        throw new WorkspaceError(
+          "toolarge",
+          `the agent's commits are over ${Math.round(maxAdoptBytes / MB)} MB packed`,
+        );
+      if (pack.code !== 0)
+        throw new WorkspaceError("git", "git pack-objects failed in the checkout");
+      await mirrorLocks.run(mirror, () =>
+        hostGit(
+          mirror,
+          [
+            "index-pack",
+            "--stdin",
+            "--strict",
+            "--fsck-objects",
+            `--max-input-size=${maxAdoptBytes}`,
+          ],
+          { input: pack.raw, timeoutMs: 300_000 },
+        ),
+      );
+      const now = await hostGit(mirror, ["cat-file", "-e", `${head}^{commit}`], {
+        ok: [0, 1, 128],
+      });
+      if (now.code !== 0)
+        throw new WorkspaceError("git", "the checkout's HEAD did not arrive in the mirror");
+    }
+    const isAnc = async (a: string, b: string) =>
+      (await hostGit(mirror, ["merge-base", "--is-ancestor", a, b], { ok: [0, 1, 128] })).code ===
+      0;
+    if (!(await isAnc(c.baseSha, head)))
+      throw new WorkspaceError(
+        "refused",
+        "the checkout's HEAD does not descend from the run's base",
+      );
+    const rewritten = !(await isAnc(tip, head));
+    await mirrorLocks.run(mirror, async () => {
+      let tx = `update ${ref} ${head} ${tip}\n`;
+      if (rewritten) {
+        const prefix = `refs/polvo/prev/${slugOf(c.branch)}/`;
+        const listed = (await hostGit(mirror, ["for-each-ref", "--format=%(refname)", prefix]))
+          .stdout;
+        const used = listed
+          .split("\n")
+          .map((r) => Number(r.slice(prefix.length)))
+          .filter((x) => Number.isInteger(x) && x > 0);
+        tx += `create ${prefix}${Math.max(0, ...used) + 1} ${tip}\n`;
+      }
+      const r = await hostGit(mirror, ["update-ref", "-m", "polvo: adopt", "--stdin"], {
+        input: tx,
+        ok: [0, 1, 128],
+      });
+      if (r.code !== 0)
+        throw new WorkspaceError("conflict", "the branch moved while adopting; try again");
+    });
+    const count = await hostGit(mirror, ["rev-list", "--count", `${tip}..${head}`], {
+      ok: [0, 128],
+    });
+    await pointBack(head);
+    return {
+      adopted: true,
+      commits: count.code === 0 ? Number(count.stdout.trim()) || 0 : 0,
+      rewritten,
+      tipSha: head,
+    };
+  }
+
+  async function adoptAgentCommits(c: CheckoutRef, o: LeaseOption = {}): Promise<AdoptResult> {
+    checkRef(c);
+    const key = lockKey(c.checkoutPath);
+    if (o.lease) return checkoutLocks.action(key, () => adoptIn(c), o);
+    // Like the fold: never while a leased action (a merge) is moving the copy's files.
+    await checkoutLocks.settle(key);
+    return adoptIn(c);
+  }
+
+  /**
+   * Point the checkout's `origin` at the folder's real remote, as the run user (design 3.4).
+   * Idempotent. The URL carries no credential (the run's credential helper supplies one); a
+   * `pushurl`, `uploadpack` or `receivepack` the agent set is removed. The branch tracks
+   * `polvo/<slug>` there, so a plain `git push` creates it.
+   */
+  async function configureRemote(c: CheckoutRef, o: { remoteUrl: string }): Promise<void> {
+    checkRef(c);
+    const kind = classifyRemoteUrl(o.remoteUrl, {
+      allowLocal,
+      allowLoopbackHttp: allowHttp(o.remoteUrl),
+    });
+    // classifyRemoteUrl already refuses a credential in an https or loopback http URL.
+    if (kind === "ssh")
+      throw new WorkspaceError("config", "the checkout's origin must be an https URL");
+    const mirror = await mirrorOf(c.mirrorPath);
+    const { gitDir } = await checkoutGitDir(c);
+    const G = agentGit(c, gitDir, mirror);
+    const set = (k: string, v: string) => G(["config", "--replace-all", k, v]);
+    for (const k of [
+      "remote.origin.pushurl",
+      "remote.origin.uploadpack",
+      "remote.origin.receivepack",
+    ])
+      await G(["config", "--unset-all", k], { ok: [0, 5] });
+    await set("remote.origin.url", o.remoteUrl);
+    await set("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+    await set(`branch.${c.branch}.remote`, "origin");
+    await set(`branch.${c.branch}.merge`, `refs/heads/polvo/${slugOf(c.branch)}`);
   }
 
   // ---- merges between chats (orchestration design 7, merge.ts) -----------------------------------
@@ -1692,6 +1894,17 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
      * actions on the checkout (a merge moving its files).
      */
     foldAgentCommits,
+
+    /**
+     * Computer runs, in place of the fold (design 8.2): take the agent's commits into the mirror and
+     * move `agent/<slug>` to its HEAD. With `lease`, a leased action during the run; without, call
+     * it while holding the run lease at the run's end. `refused` when HEAD does not descend from the
+     * base, `toolarge` over `maxAdoptBytes`, `confinement` for a planted alternates file.
+     */
+    adoptAgentCommits,
+
+    /** Computer runs: the checkout's `origin` becomes the folder's remote URL (design 3.4). */
+    configureRemote,
 
     /**
      * Remove the checkout and delete its branch in the mirror. Without `force`, returns
