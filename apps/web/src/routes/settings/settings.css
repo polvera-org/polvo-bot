@@ -278,3 +278,9 @@
     transition: width var(--polvo-duration-base, 180ms) var(--polvo-ease-emphasized, ease);
   }
 }
+
+/* ---- Security: the space's network log ---- */
+.set-mono {
+  font-family: var(--polvo-font-mono);
+  overflow-wrap: anywhere;
+}
