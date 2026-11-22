@@ -3,6 +3,7 @@
 
 export { createWorkspaces } from "./workspaces.js";
 export type {
+  AdoptResult,
   CheckoutRef,
   CheckoutStatus,
   CommitInput,

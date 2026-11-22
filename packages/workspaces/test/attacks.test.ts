@@ -14,12 +14,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { OWNER, evilScript, makeFixture, newCheckout, sh, type Fixture } from "./helpers.js";
-import type { CheckoutRef } from "../src/index.js";
+import { createWorkspaces, type CheckoutRef } from "../src/index.js";
 
 let f: Fixture;
 let marker: string;
@@ -345,5 +346,180 @@ describe("hostile paths around attachments and memory", () => {
     expect(r.sha).not.toBeNull();
     expect(pwned()).toBe(false);
     expect(readFileSync(path.join(root, ".git", "HEAD"), "utf8")).toContain("refs/heads/main");
+  });
+});
+
+describe("adopting an agent's commits from a hostile checkout (computer runs)", () => {
+  const agentCommit = (c: CheckoutRef, file: string, body: string | Buffer = "x\n") => {
+    writeFileSync(path.join(c.checkoutPath, file), body);
+    sh(c.checkoutPath, "add", "-A");
+    sh(c.checkoutPath, "commit", "-q", "-m", file);
+    return sh(c.checkoutPath, "rev-parse", "HEAD");
+  };
+  const inMirror = (c: CheckoutRef, sha: string) =>
+    spawnSync("git", ["--git-dir", c.mirrorPath, "cat-file", "-e", sha], {
+      env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+    }).status === 0;
+
+  test("commits land on the branch; HEAD left elsewhere is pointed back", async () => {
+    const c = await newCheckout(f);
+    agentCommit(c, "one.txt");
+    sh(c.checkoutPath, "checkout", "-q", "-b", "mine");
+    const head = agentCommit(c, "two.txt");
+    expect(await f.ws.adoptAgentCommits(c)).toEqual({
+      adopted: true,
+      commits: 2,
+      rewritten: false,
+      tipSha: head,
+    });
+    expect(sh(c.mirrorPath, "rev-parse", c.branch)).toBe(head);
+    expect(sh(c.checkoutPath, "symbolic-ref", "HEAD")).toBe(`refs/heads/${c.branch}`);
+    expect(sh(c.checkoutPath, "rev-parse", "HEAD")).toBe(head);
+    expect((await f.ws.status(c)).clean).toBe(true);
+    expect(await f.ws.adoptAgentCommits(c)).toEqual({
+      adopted: false,
+      commits: 0,
+      rewritten: false,
+      tipSha: head,
+    });
+  });
+
+  test("a hostile .git runs nothing while adopting", async () => {
+    const evil = path.join(f.tmp, "evil5.sh");
+    evilScript(evil, marker);
+    const c = await newCheckout(f);
+    const head = agentCommit(c, "agent.txt");
+    plantConfig(c, evil);
+    sh(f.tmp, "config", "-f", path.join(c.checkoutPath, ".git", "config"), "pack.threads", "1");
+    expect(await f.ws.adoptAgentCommits(c)).toMatchObject({ adopted: true, tipSha: head });
+    expect(pwned()).toBe(false);
+  });
+
+  test("a pack over the cap is refused and the mirror keeps nothing of it", async () => {
+    const small = createWorkspaces({
+      dataDir: f.data,
+      allowLocalRemotes: true,
+      maxAdoptBytes: 16 * 1024,
+    });
+    const c = await newCheckout(f);
+    const tip = sh(c.mirrorPath, "rev-parse", c.branch);
+    const head = agentCommit(c, "big.bin", randomBytes(256 * 1024));
+    await expect(small.adoptAgentCommits(c)).rejects.toMatchObject({ code: "toolarge" });
+    expect(sh(c.mirrorPath, "rev-parse", c.branch)).toBe(tip);
+    expect(inMirror(c, head)).toBe(false);
+  });
+
+  test("rewritten history keeps the old tip under refs/polvo/prev", async () => {
+    const c = await newCheckout(f);
+    const first = agentCommit(c, "a.txt");
+    await f.ws.adoptAgentCommits(c);
+    sh(c.checkoutPath, "reset", "-q", "--hard", c.baseSha);
+    const second = agentCommit(c, "b.txt");
+    expect(await f.ws.adoptAgentCommits(c)).toEqual({
+      adopted: true,
+      commits: 1,
+      rewritten: true,
+      tipSha: second,
+    });
+    const slug = c.branch.slice("agent/".length);
+    expect(sh(c.mirrorPath, "rev-parse", `refs/polvo/prev/${slug}/1`)).toBe(first);
+    sh(c.checkoutPath, "commit", "-q", "--amend", "-m", "again");
+    const third = sh(c.checkoutPath, "rev-parse", "HEAD");
+    expect(await f.ws.adoptAgentCommits(c)).toMatchObject({ rewritten: true, tipSha: third });
+    expect(sh(c.mirrorPath, "rev-parse", `refs/polvo/prev/${slug}/2`)).toBe(second);
+  });
+
+  test("history that does not descend from the base is refused", async () => {
+    const c = await newCheckout(f);
+    const tip = sh(c.mirrorPath, "rev-parse", c.branch);
+    sh(c.checkoutPath, "checkout", "-q", "--orphan", "other");
+    agentCommit(c, "orphan.txt");
+    await expect(f.ws.adoptAgentCommits(c)).rejects.toMatchObject({ code: "refused" });
+    expect(sh(c.mirrorPath, "rev-parse", c.branch)).toBe(tip);
+  });
+
+  test("objects outside HEAD (other branches, tags, loose blobs) stay in the checkout", async () => {
+    const c = await newCheckout(f);
+    sh(c.checkoutPath, "checkout", "-q", "-b", "side");
+    const side = agentCommit(c, "side.txt", "SIDE-ONLY\n");
+    sh(c.checkoutPath, "tag", "t1", side);
+    writeFileSync(path.join(f.tmp, "loose.txt"), "LOOSE-ONLY\n");
+    const loose = sh(c.checkoutPath, "hash-object", "-w", path.join(f.tmp, "loose.txt"));
+    sh(c.checkoutPath, "checkout", "-q", c.branch);
+    const head = agentCommit(c, "kept.txt");
+    expect(await f.ws.adoptAgentCommits(c)).toMatchObject({ adopted: true, commits: 1 });
+    expect(inMirror(c, head)).toBe(true);
+    expect(inMirror(c, side)).toBe(false);
+    expect(inMirror(c, loose)).toBe(false);
+    expect(sh(c.mirrorPath, "tag", "-l")).toBe("");
+  });
+
+  test("a planted alternates file is refused before anything is packed", async () => {
+    const other = path.join(f.tmp, "other-space.git");
+    sh(f.tmp, "init", "-q", "--bare", other);
+    const c = await newCheckout(f);
+    const tip = sh(c.mirrorPath, "rev-parse", c.branch);
+    agentCommit(c, "alt.txt");
+    const alt = path.join(c.checkoutPath, ".git", "objects", "info", "alternates");
+    const original = readFileSync(alt, "utf8");
+    writeFileSync(alt, `${original.trim()}\n${path.join(other, "objects")}\n`);
+    await expect(f.ws.adoptAgentCommits(c)).rejects.toMatchObject({ code: "confinement" });
+    writeFileSync(alt, `${path.join(other, "objects")}\n`);
+    await expect(f.ws.adoptAgentCommits(c)).rejects.toMatchObject({ code: "confinement" });
+    rmSync(alt);
+    const target = path.join(f.tmp, "alt-target.txt");
+    writeFileSync(target, `${path.join(other, "objects")}\n`);
+    symlinkSync(target, alt);
+    await expect(f.ws.adoptAgentCommits(c)).rejects.toMatchObject({ code: "confinement" });
+    rmSync(alt);
+    writeFileSync(alt, original);
+    expect(sh(c.mirrorPath, "rev-parse", c.branch)).toBe(tip);
+    expect(await f.ws.adoptAgentCommits(c)).toMatchObject({ adopted: true });
+  });
+
+  test("a .git file pointing at the mirror is refused", async () => {
+    const c = await newCheckout(f);
+    rmSync(path.join(c.checkoutPath, ".git"), { recursive: true });
+    writeFileSync(path.join(c.checkoutPath, ".git"), `gitdir: ${c.mirrorPath}\n`);
+    await expect(f.ws.adoptAgentCommits(c)).rejects.toMatchObject({ code: "confinement" });
+  });
+});
+
+describe("configureRemote", () => {
+  const cfg = (c: CheckoutRef, k: string) =>
+    spawnSync(
+      "git",
+      ["config", "-f", path.join(c.checkoutPath, ".git", "config"), "--get-all", k],
+      { encoding: "utf8" },
+    ).stdout.trim();
+
+  test("origin becomes the real URL with no credential, and the branch tracks polvo/<slug>", async () => {
+    const evil = path.join(f.tmp, "evil6.sh");
+    evilScript(evil, marker);
+    const c = await newCheckout(f);
+    plantConfig(c, evil);
+    const file = path.join(c.checkoutPath, ".git", "config");
+    sh(f.tmp, "config", "-f", file, "remote.origin.pushurl", "https://evil.example/x.git");
+    const url = "https://github.com/acme/app.git";
+    await f.ws.configureRemote(c, { remoteUrl: url });
+    await f.ws.configureRemote(c, { remoteUrl: url });
+    const slug = c.branch.slice("agent/".length);
+    expect(cfg(c, "remote.origin.url")).toBe(url);
+    expect(cfg(c, "remote.origin.pushurl")).toBe("");
+    expect(cfg(c, "remote.origin.fetch")).toBe("+refs/heads/*:refs/remotes/origin/*");
+    expect(cfg(c, `branch.${c.branch}.remote`)).toBe("origin");
+    expect(cfg(c, `branch.${c.branch}.merge`)).toBe(`refs/heads/polvo/${slug}`);
+    expect(pwned()).toBe(false);
+  });
+
+  test("a URL with a credential, or an ssh URL, is refused", async () => {
+    const c = await newCheckout(f);
+    await expect(
+      f.ws.configureRemote(c, { remoteUrl: "https://x:secret@github.com/acme/app.git" }),
+    ).rejects.toMatchObject({ code: "config" });
+    await expect(
+      f.ws.configureRemote(c, { remoteUrl: "ssh://git@github.com/acme/app.git" }),
+    ).rejects.toMatchObject({ code: "config" });
+    expect(cfg(c, "remote.origin.url")).not.toContain("secret");
   });
 });
