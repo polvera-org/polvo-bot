@@ -1,0 +1,186 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+// `shared` does not import `db`, and `db` has no dependency on `shared`: read the source.
+import * as shared from "../../shared/src/work.js";
+import {
+  EGRESS_REFUSALS,
+  WORK_CHECKS_STATES,
+  WORK_PR_STATES,
+  addRunEgress,
+  createAgent,
+  createRun,
+  createSession,
+  createWorkspace,
+  deleteRunEgressBefore,
+  getSessionWork,
+  listRunEgress,
+  listSessionWork,
+  listSpaceEgress,
+  upsertSessionWork,
+  withSpaceDb,
+} from "../src/index.js";
+import type { RunEgressCount, Session, TenantContext, Workspace } from "../src/index.js";
+import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+import type { TestSpaces } from "./helpers.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
+
+describe("agent computer closed sets match @polvo/shared", () => {
+  it("has the same values in both packages", () => {
+    expect([...WORK_PR_STATES]).toEqual([...shared.WORK_PR_STATES]);
+    expect([...WORK_CHECKS_STATES]).toEqual([...shared.WORK_CHECKS_STATES]);
+    expect([...EGRESS_REFUSALS]).toEqual([...shared.EGRESS_REFUSALS]);
+  });
+});
+
+describe.skipIf(!reachable)("session_work and run_egress (tenant 0017)", () => {
+  let t: TestSpaces;
+  let S: TenantContext;
+  let agentId: string;
+  let folder: Workspace;
+  let session: Session;
+
+  /** A run on a fresh session (one live run per session). */
+  const newRun = async (): Promise<string> =>
+    withSpaceDb(S, async (db) => {
+      const s = await createSession(db, { agentId });
+      const created = await createRun(db, { sessionId: s.id, agentId, harness: "fake" });
+      if (!created.ok) throw new Error("not created");
+      return created.run.id;
+    });
+
+  const count = (o: Partial<RunEgressCount> & { runId: string }): RunEgressCount => ({
+    host: "github.com",
+    port: 443,
+    allowed: true,
+    reason: null,
+    connects: 1,
+    firstAt: new Date("2026-11-22T10:00:00Z"),
+    lastAt: new Date("2026-11-22T10:00:00Z"),
+    ...o,
+  });
+
+  beforeAll(async () => {
+    t = await openTestDb({ max: 4 });
+    S = (await t.space("cmp")).ctx;
+    [agentId, folder, session] = await withSpaceDb(S, async (db) => {
+      const agent = await createAgent(db, { name: "Ada", slug: "ada" });
+      return [
+        agent.id,
+        await createWorkspace(db, { name: "api", sourceKind: "path", sourcePath: "/x" }),
+        await createSession(db, { agentId: agent.id }),
+      ] as const;
+    });
+  });
+  afterAll(async () => {
+    await t.cleanup();
+  });
+
+  it("creates a work row with defaults, then updates only the named columns", async () => {
+    const first = await withSpaceDb(S, (db) =>
+      upsertSessionWork(db, session.id, folder.id, { remoteBranch: "polvo/x", unpushed: 2 }),
+    );
+    expect(first).toMatchObject({
+      remoteBranch: "polvo/x",
+      unpushed: 2,
+      prNumber: null,
+      prDraft: false,
+      checksState: "unknown",
+      rewrittenAt: null,
+    });
+    const next = await withSpaceDb(S, (db) =>
+      upsertSessionWork(db, session.id, folder.id, {
+        prNumber: 42,
+        prState: "open",
+        prDraft: true,
+        checksState: "passing",
+      }),
+    );
+    expect(next).toMatchObject({ remoteBranch: "polvo/x", unpushed: 2, prNumber: 42, prDraft: true });
+    expect(await withSpaceDb(S, (db) => getSessionWork(db, session.id, folder.id))).toMatchObject({
+      prState: "open",
+      checksState: "passing",
+    });
+    expect(await withSpaceDb(S, (db) => listSessionWork(db, [session.id]))).toHaveLength(1);
+    expect(await withSpaceDb(S, (db) => listSessionWork(db, []))).toEqual([]);
+  });
+
+  it("refuses values outside the closed sets", async () => {
+    await expect(
+      withSpaceDb(S, (db) => upsertSessionWork(db, session.id, folder.id, { unpushed: -1 })),
+    ).rejects.toThrow();
+    await expect(
+      withSpaceDb(S, (db) => upsertSessionWork(db, session.id, folder.id, { prState: "draft" })),
+    ).rejects.toThrow();
+    await expect(
+      withSpaceDb(S, (db) => upsertSessionWork(db, session.id, folder.id, { prNumber: 0 })),
+    ).rejects.toThrow();
+  });
+
+  it("adds egress counts, lower-cases hosts and widens the times", async () => {
+    const runId = await newRun();
+    await withSpaceDb(S, (db) =>
+      addRunEgress(db, [
+        count({ runId, host: "GitHub.com", connects: 3 }),
+        count({ runId, host: "10.0.0.5", allowed: false, reason: "private_address" }),
+      ]),
+    );
+    await withSpaceDb(S, (db) =>
+      addRunEgress(db, [
+        count({
+          runId,
+          connects: 2,
+          firstAt: new Date("2026-11-22T09:00:00Z"),
+          lastAt: new Date("2026-11-22T11:00:00Z"),
+        }),
+      ]),
+    );
+    const rows = await withSpaceDb(S, (db) => listRunEgress(db, runId));
+    expect(rows.map((r) => [r.host, r.allowed, r.reason, r.connects])).toEqual([
+      ["github.com", true, null, 5],
+      ["10.0.0.5", false, "private_address", 1],
+    ]);
+    expect(rows[0]!.firstAt.toISOString()).toBe("2026-11-22T09:00:00.000Z");
+    expect(rows[0]!.lastAt.toISOString()).toBe("2026-11-22T11:00:00.000Z");
+  });
+
+  it("refuses a refusal without a reason and an allowed row with one", async () => {
+    const runId = await newRun();
+    await expect(
+      withSpaceDb(S, (db) => addRunEgress(db, [count({ runId, allowed: false, reason: null })])),
+    ).rejects.toThrow();
+    await expect(
+      withSpaceDb(S, (db) => addRunEgress(db, [count({ runId, allowed: true, reason: "port" })])),
+    ).rejects.toThrow();
+  });
+
+  it("sums the space's hosts across runs, filters refusals, and sweeps old rows", async () => {
+    const [a, b] = [await newRun(), await newRun()];
+    const at = new Date("2026-11-21T00:00:00Z");
+    const old = new Date("2026-10-01T00:00:00Z");
+    await withSpaceDb(S, (db) =>
+      addRunEgress(db, [
+        count({ runId: a, host: "registry.npmjs.org", connects: 4, firstAt: at, lastAt: at }),
+        count({ runId: b, host: "registry.npmjs.org", connects: 6, firstAt: at, lastAt: at }),
+        count({
+          runId: b,
+          host: "nas.local",
+          allowed: false,
+          reason: "local_name",
+          firstAt: at,
+          lastAt: at,
+        }),
+        count({ runId: b, host: "old.example", firstAt: old, lastAt: old }),
+      ]),
+    );
+    const since = new Date("2026-11-15T00:00:00Z");
+    const all = await withSpaceDb(S, (db) => listSpaceEgress(db, { since }));
+    expect(all.find((r) => r.host === "registry.npmjs.org")).toMatchObject({ connects: 10, runs: 2 });
+    expect(all.some((r) => r.host === "old.example")).toBe(false);
+    const refused = await withSpaceDb(S, (db) => listSpaceEgress(db, { since, refusedOnly: true }));
+    expect(refused.every((r) => !r.allowed)).toBe(true);
+    expect(refused.map((r) => [r.host, r.reason])).toContainEqual(["nas.local", "local_name"]);
+    expect(await withSpaceDb(S, (db) => deleteRunEgressBefore(db, since))).toBe(1);
+  });
+});

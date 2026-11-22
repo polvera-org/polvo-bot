@@ -79,3 +79,5 @@ export * from "./repos/permission-rules.js";
 export * from "./repos/orchestration.js";
 export * from "./repos/review.js";
 export * from "./repos/proposals.js";
+export * from "./repos/work.js";
+export * from "./repos/egress.js";
