@@ -2557,6 +2557,54 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       return line ? line.split("\t")[0]!.trim() : null;
     },
 
+    // -- the work watcher (agent-computer design 8.4) --
+
+    /**
+     * The branch name the checkout's branch tracks on `origin` (`branch.<agent/slug>.merge`), read
+     * as the run user: a hint only, the agent can change it. Null when unset or not a branch name.
+     */
+    async upstreamOf(c: CheckoutRef): Promise<string | null> {
+      checkRef(c);
+      const mirror = await mirrorOf(c.mirrorPath);
+      const { gitDir } = await checkoutGitDir(c);
+      const r = await agentGit(c, gitDir, mirror)(["config", "--get", `branch.${c.branch}.merge`], {
+        ok: [0, 1],
+      });
+      const raw = r.code === 0 ? r.stdout.trim() : "";
+      const name = raw.startsWith("refs/heads/") ? raw.slice("refs/heads/".length) : "";
+      try {
+        assertBranchName(name);
+        return name;
+      } catch {
+        return null;
+      }
+    },
+
+    /**
+     * Commits of `tip` that `remoteSha` does not have, as the mirror knows them. Null when the
+     * mirror lacks either commit (GitHub has commits the host never adopted).
+     */
+    async aheadOf(o: { mirrorPath: string; tip: string; remoteSha: string }): Promise<number | null> {
+      if (!SHA_RE.test(o.tip) || !SHA_RE.test(o.remoteSha)) return null;
+      const mirror = await mirrorOf(o.mirrorPath);
+      const r = await hostGit(mirror, ["rev-list", "--count", o.tip, "--not", o.remoteSha], {
+        ok: [0, 128],
+      });
+      if (r.code !== 0) return null;
+      const n = Number(r.stdout.trim());
+      return Number.isFinite(n) ? n : null;
+    },
+
+    /** Whether `sha` is `tip` or one of its ancestors in the mirror. False when either is unknown. */
+    async inHistory(o: { mirrorPath: string; sha: string; tip: string }): Promise<boolean> {
+      if (!SHA_RE.test(o.sha) || !SHA_RE.test(o.tip)) return false;
+      const mirror = await mirrorOf(o.mirrorPath);
+      const r = await hostGit(mirror, ["merge-base", "--is-ancestor", o.sha, o.tip], {
+        ok: [0, 1, 128],
+      });
+      return r.code === 0;
+    },
+
     // -- concurrency (6.6) --
 
     /** Hold a checkout for one harness process. Session actions refuse with `busy` meanwhile. */
