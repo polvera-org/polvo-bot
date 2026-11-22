@@ -301,3 +301,51 @@ test("pre-push: lets an own branch, and a branch named like a protected one else
     assert.ok(!r.stderr.includes("polvo:"), ref);
   }
 });
+
+test("pre-push: refuses deleting or rewriting a branch polvo did not make, not its own", () => {
+  const dir = repoWithRemote("hook-c", "main");
+  for (const ref of ["HEAD:feature/x", "HEAD:polvo/x"]) {
+    const r = push(dir, ref);
+    assert.equal(r.status, 0, `${ref}: ${r.stderr}`);
+  }
+  git(dir, "commit", "-q", "--amend", "--allow-empty", "-m", "two, amended");
+  for (const [ref, ok] of [
+    ["+HEAD:feature/x", false],
+    [":feature/x", false],
+    ["+HEAD:polvo/x", true],
+    [":polvo/x", true],
+  ]) {
+    const r = push(dir, ref);
+    if (ok) assert.equal(r.status, 0, `${ref}: ${r.stderr}`);
+    else {
+      assert.notEqual(r.status, 0, ref);
+      assert.match(r.stderr, /polvo: 'feature\/x' is not a branch polvo made/, ref);
+      assert.match(r.stderr, /Rules: .*\/README\.md/, ref);
+    }
+  }
+});
+
+test("pre-push: refuses a push that changes .github/workflows/", () => {
+  const dir = repoWithRemote("hook-d", "main");
+  mkdirSync(path.join(dir, ".github/workflows"), { recursive: true });
+  writeFileSync(path.join(dir, ".github/workflows/ci.yml"), "on: push\n");
+  git(dir, "add", ".github/workflows/ci.yml");
+  git(dir, "commit", "-q", "-m", "ci");
+  const r = push(dir, "HEAD:polvo/ci");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /polvo: this push changes workflow files \(\.github\/workflows\/ci\.yml\)/);
+  assert.match(r.stderr, /gh issue create --label needs-human/);
+  // Already on the remote (pushed past the hook): a later push of other files goes through.
+  git(dir, "push", "-q", "--no-verify", "origin", "HEAD:polvo/ci");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "three");
+  const later = push(dir, "HEAD:polvo/ci");
+  assert.equal(later.status, 0, later.stderr);
+});
+
+test("pre-push: refuses tags", () => {
+  const dir = repoWithRemote("hook-e", "main");
+  git(dir, "tag", "v1");
+  const r = push(dir, "refs/tags/v1");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /polvo: agents do not push tags\. Ask the owner\./);
+});
