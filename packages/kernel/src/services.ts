@@ -290,7 +290,8 @@ export interface ManagedWorkspaceService {
    * .github/**, CI or package-manager hook files, sensitive paths, agent instructions or settings
    * (reason `agent_config`); or head moved (expectHeadSha).
    * `stacked` (default): pushes the local agent/<slug> branch as polvo/<slug> (the local name when
-   * that is too long) and opens a PR into `base`. `land`
+   * that is too long) and opens a PR into `base`. A polvo/<slug> name Polvo did not push before is
+   * created only: when the remote has it already, refused (reason `branch_taken`). `land`
    * (github-autofix design §2.2): pushes the fix commit onto `base` itself, opens no PR. Only when
    * `base` is an `agent/*` or `polvo/*` branch other than `defaultBranch`, the fix is exactly one
    * commit on `expectHeadSha`, changes no dependency or lockfile (reason `dependencies`; publish

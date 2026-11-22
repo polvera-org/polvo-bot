@@ -353,6 +353,40 @@ describe.skipIf(!reachable)("publishFix", () => {
     await expect(svc.publishFix(t.space, q)).rejects.toMatchObject({ detail: { reason: "head_moved" } });
   });
 
+  // Review of PR #12 (as m1 for proposals): `polvo/fix-<pr>-<sha12>` is public. A branch of that
+  // name someone else made (at the PR head, with a PR of their own) is never fast-forwarded and
+  // its PR never adopted; a branch Polvo pushed itself is updated as before.
+  it("stacked: refuses a fix branch name someone else took, and updates its own", async () => {
+    const svc = t.kernel.services.get(ManagedWorkspaces);
+    const q = { title: "Fix", body: "b", expectHeadSha: prSha, base: "pr" };
+    git(remote, "update-ref", "refs/heads/polvo/fix-1-taken", prSha);
+    const taken = await fixSession("agent/fix-1-taken");
+    writeFileSync(path.join(taken.checkoutPath!, "fixed.txt"), "fixed\n");
+    await svc.commitFix(t.space, { pluginId: "github", sessionId: taken.id, message: "polvo: fix findings in #1" });
+    await expect(svc.publishFix(t.space, { ...q, sessionId: taken.id })).rejects.toMatchObject({
+      code: "refused",
+      detail: { reason: "branch_taken", paths: ["polvo/fix-1-taken"] },
+    });
+    expect(git(remote, "rev-parse", "refs/heads/polvo/fix-1-taken")).toBe(prSha);
+    expect(remoteHas("refs/heads/agent/fix-1-taken")).toBe(false);
+    expect((await t.db((d) => getSession(d, taken.id)))!.prUrl).toBeNull();
+
+    // Polvo's own branch: created on the first publish, updated on the next one.
+    const own = await fixSession("agent/fix-1-own");
+    writeFileSync(path.join(own.checkoutPath!, "fixed.txt"), "fixed\n");
+    await svc.commitFix(t.space, { pluginId: "github", sessionId: own.id, message: "polvo: fix findings in #1" });
+    const first = await svc.publishFix(t.space, { ...q, sessionId: own.id });
+    expect(git(remote, "rev-parse", "refs/heads/polvo/fix-1-own")).toBe(first.pushedSha);
+    // The same publish again (a retry): the name is Polvo's now, so it is not "taken".
+    expect((await svc.publishFix(t.space, { ...q, sessionId: own.id })).pushedSha).toBe(first.pushedSha);
+    writeFileSync(path.join(own.checkoutPath!, "more.txt"), "more\n");
+    const second = await svc.commitFix(t.space, { pluginId: "github", sessionId: own.id, message: "polvo: more" });
+    expect(second.sha).not.toBe(first.pushedSha);
+    const again = await svc.publishFix(t.space, { ...q, sessionId: own.id });
+    expect(again.pushedSha).toBe(second.sha);
+    expect(git(remote, "rev-parse", "refs/heads/polvo/fix-1-own")).toBe(second.sha);
+  });
+
   it("Sandbox is not available in development mode, and refuses to run", async () => {
     const sb = t.kernel.services.get(Sandbox);
     expect(sb.available()).toMatchObject({ ok: false, kind: "development" });

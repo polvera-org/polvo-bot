@@ -4,7 +4,7 @@
 // (github-autofix design §2.2) pushes the one fix commit onto that branch instead of opening a PR:
 // only an agent/* or polvo/* branch, never the default one, leased on the head it was made on. A
 // stacked fix's local `agent/<slug>` branch goes out as `polvo/<slug>`, the prefix of every branch
-// polvo pushes (`fixRemoteBranch`).
+// polvo pushes (`fixRemoteBranch`), created, never updated, unless Polvo pushed it there before.
 // Agent configuration a harness would load as its own is refused in every mode; a dependency or
 // lockfile change is refused when landing (review M3), so it goes out as a PR a person merges.
 import path from "node:path";
@@ -82,6 +82,8 @@ const REFUSAL_TEXT: Record<string, string> = {
   head_moved: "The pull request moved after the fix was made.",
   not_own_branch: "A fix lands only on an agent/* or polvo/* branch, never the default branch.",
   not_one_commit: "A fix lands only as one commit on the head it was made on.",
+  branch_taken:
+    "The remote already has a branch of the fix's name that Polvo did not push; nothing was pushed or adopted",
 };
 
 export interface PublishDeps {
@@ -237,6 +239,12 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
 
     const remoteUrl = workspace.remoteUrl;
     const mirrorPath = ref.mirrorPath;
+    // As a proposal's (review m1): a `polvo/*` name this branch was not pushed to before is
+    // created, never updated. The name is public (`polvo/fix-<pr>-<sha12>`): someone could make it
+    // at the head first, and a fast-forward of theirs would adopt their pull request as Polvo's.
+    const fixBranch = fixRemoteBranch(ref.branch);
+    const recorded = land ? null : await d.workspaces.remoteBranchOf(ref).catch(() => null);
+    const createOnly = !land && POLVO_REMOTE_BRANCH_RE.test(fixBranch) && fixBranch !== recorded;
     const publish = async (auth?: GitAuth) => {
       const head = await d.workspaces.remoteHead({
         mirrorPath,
@@ -259,7 +267,8 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
       const pushed = await d.workspaces.push(ref, {
         remoteUrl,
         baseBranch: q.base,
-        remoteBranch: fixRemoteBranch(ref.branch),
+        remoteBranch: fixBranch,
+        ...(createOnly ? { createOnly: true } : {}),
         ...(auth ? { auth } : {}),
       });
       const repo = repoOf(workspace.managedKey);
@@ -287,6 +296,7 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
       if (isWorkspaceError(err, "ci")) refuse("ci_or_hooks");
       if (land && isWorkspaceError(err, "stale")) refuse("head_moved");
       if (land && isWorkspaceError(err, "refused")) refuse("not_one_commit");
+      if (createOnly && isWorkspaceError(err, "stale")) refuse("branch_taken", [fixBranch]);
       if (isWorkspaceError(err, "busy"))
         throw new EngineError("busy", "A run holds the checkout; publish after it ends.");
       if (isWorkspaceError(err))
