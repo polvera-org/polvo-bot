@@ -59,8 +59,17 @@ describe("one agent's chats", () => {
     await waitFor(() => expect(screen.getAllByTestId("agent-chat")).toHaveLength(1));
     expect(screen.getByTestId("agent-chat")).toHaveTextContent("Old tagline brainstorm");
 
-    // The page's own button (the top bar's "+" has the same name and opens a menu).
-    await u.click(within(screen.getByRole("main")).getByRole("button", { name: "New chat" }));
+    // The page's own button names the agent; the top bar's "+" is "New chat" and opens a menu.
+    expect(screen.getAllByRole("button", { name: "New chat" })).toHaveLength(1);
+    // A long agent name must not stretch the bar: the label can end in an ellipsis
+    // (page-scaffold.css), and the full text stays in the name and the title.
+    const start = screen.getByRole("button", { name: "New chat with Zine Editor" });
+    expect(start).toHaveClass("page-primary");
+    expect(start).toHaveAttribute("title", "New chat with Zine Editor");
+    expect(start.querySelector(".page-primary__label")).toHaveTextContent(
+      "New chat with Zine Editor",
+    );
+    await u.click(start);
     await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/chat\//));
     expect(await screen.findByText("Say hello to Zine Editor")).toBeInTheDocument();
   });
