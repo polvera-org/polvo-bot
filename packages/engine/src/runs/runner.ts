@@ -2521,13 +2521,6 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         fail(`could not read the extra folder ${x.workspace.name}`)(err);
       }
     }
-    // The work watcher reads the branch and its pull request now, not at the next round (design
-    // 8.4). Not awaited: GitHub's answer does not hold the run's end.
-    if (checkout && !shared && commitsAtRunEnd(a.computer) === "adopt")
-      deps.services
-        .maybe(WorkWatcherService)
-        ?.observe(space, a.session.id)
-        .catch(fail("the work watcher could not read the chat's work"));
     if (a.workdir && a.workdir.memoryDir !== null) {
       await workspaces
         .commitMemory({
@@ -2605,6 +2598,14 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       fail("could not store the run's end")(err);
       return run;
     });
+    // The work watcher reads the branch and its pull request now, not at the next round (design
+    // 8.4), after the new tip is saved above so it reads the adopted commits (review m4). Not
+    // awaited: GitHub's answer does not hold the run's end.
+    if (checkout && !shared && commitsAtRunEnd(a.computer) === "adopt")
+      deps.services
+        .maybe(WorkWatcherService)
+        ?.observe(space, a.session.id)
+        .catch(fail("the work watcher could not read the chat's work"));
     // Untrusted: the session takes no second run, and a read checkout goes now. An edit checkout
     // stays for the caller's checks and `publishFix` (design §6.9); discarding it removes it.
     const pinned = a.internal.untrusted?.pinned ?? null;
