@@ -206,7 +206,8 @@ describe("the Work strip", () => {
     await u.click(within(own).getByRole("button", { name: "View changes" }));
     const sheet = await screen.findByRole("dialog", { name: "Changes in polvo/chapter-4-sprint" });
     // Pushed: the branch base to tip, from the host's mirror.
-    expect(await within(sheet).findByText(/part-1\.md/)).toBeInTheDocument();
+    // The file's name shows in its header and in the patch lines.
+    expect((await within(sheet).findAllByText(/part-1\.md/)).length).toBeGreaterThan(0);
   });
 });
 
