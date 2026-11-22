@@ -422,8 +422,9 @@ jobs:
 
   # The script tests (scripts/*.test.mjs): the container installer, its polvo command and the
   # volume backup and restore against stubbed runtimes (no Docker, no network, no sudo), the dev
-  # stack's mount allowlist, the firewall renderers and the CI scripts. Plus shellcheck of the
-  # shell scripts they cover. When scripts/ or deploy/ changed, and on every full run.
+  # stack's mount allowlist, the firewall renderers, the agent's computer tools (deploy/agent) and
+  # the CI scripts. Plus shellcheck of the shell scripts they cover. When scripts/ or deploy/
+  # changed, and on every full run.
   scripts:
     name: scripts (ubuntu-24.04)
     needs: scope
@@ -446,7 +447,8 @@ jobs:
         run: |
           shellcheck --version | head -n 2
           shellcheck -S warning deploy/workspace/install.sh deploy/workspace/polvo \
-            deploy/workspace/release-assets.sh deploy/homelab/backup.sh deploy/homelab/restore.sh
+            deploy/workspace/release-assets.sh deploy/homelab/backup.sh deploy/homelab/restore.sh \
+            deploy/agent/bin/gh deploy/agent/libexec/git-credential-polvo deploy/agent/hooks/pre-push
 
   # The same script tests on macOS, because install.sh runs there (bash 3.2 and BSD tools). Billed
   # at 10x: only when the installer's files changed (ci-scope.mjs MACOS_PATHS) and on full runs

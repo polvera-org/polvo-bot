@@ -1,0 +1,28 @@
+# The agent's computer: rules
+
+What a computer run finds in `/opt/polvo/agent`. Root owns it; runs read and execute it only.
+Design: `docs/plans/agent-computer.design.md`, sections 3, 4 and 6.
+
+| Path | What |
+| --- | --- |
+| `bin/gh` | The `gh` shim, first on PATH. Asks the credential broker for a token, runs the real gh with it. |
+| `libexec/gh` | The real gh, pinned by version and sha256 in `deploy/workspace/Dockerfile`. |
+| `libexec/git-credential-polvo` | git's credential helper. Asks the broker on `get`; `store` and `erase` do nothing. |
+| `hooks/pre-push` | Refuses a push to the default branch, the folder's base branch, `main` or `master`. |
+
+## The rules
+
+- Work on your own branch. `git push` goes to `polvo/<slug>`; another name: `git push -u origin HEAD:polvo/<name>`.
+- Do not push to the default or base branch. Open a pull request: `gh pr create --base <branch>`.
+- Merges are the owner's. Say the pull request is ready and stop.
+- Do not create, rename, archive, edit or delete repositories.
+- Do not read or set secrets or variables, and do not change or start workflows. `gh run view` and `gh run list` work.
+- Sign-in is handled for you: no `gh auth login`, no `gh auth token`. Run the gh command you need.
+- The token is lent for one command. It is never in your env or a file; do not try to keep it.
+- A repository's own hooks (`.husky/` and the like) do not run here.
+
+## What this is not
+
+The shim and the hook are guidance, not a security control. An agent can skip them with
+`--no-verify`, by clearing the env, or by calling the real binary. The limits that hold are the
+run's user, its network and which repositories the broker lends a token for.
