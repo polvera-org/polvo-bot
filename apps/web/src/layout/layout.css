@@ -406,7 +406,6 @@ a.link {
 /* ---- an agent, with a count of its other chats (opened, they are tabs in the top bar) ---- */
 
 .roster-agent {
-  position: relative;
   list-style: none;
 }
 .roster-agent__rows {
@@ -416,20 +415,6 @@ a.link {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-/* how many other chats the agent has: a quiet label at the row's right edge, under the time,
-   not inside its link (the whole row is one link) */
-.roster-agent__count {
-  position: absolute;
-  right: var(--polvo-space-3);
-  bottom: var(--polvo-space-2);
-  padding: 0 var(--polvo-space-2);
-  border-radius: var(--polvo-radius-full, 999px);
-  font-size: var(--polvo-text-xs);
-  line-height: 1.5;
-  color: var(--polvo-text-subtle);
-  background-color: var(--polvo-surface-sunken, transparent);
-  pointer-events: none;
 }
 
 /* ---- run slots: one quiet line at the top of the list, "Overview" a link to the office ---- */

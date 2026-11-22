@@ -30,6 +30,25 @@ const ORDER: Record<Thread["state"], number> = {
 };
 
 /**
+ * One face per agent, however many chats it has: the chat that most needs a look (the order of
+ * `ORDER`), and its main chat when they are level. Sorted the same way.
+ */
+export function teamOf<T extends Pick<Thread, "kind" | "agentId" | "state" | "isDefault">, A extends { id: string; directChat?: boolean }>(
+  threads: T[],
+  agents: A[],
+): { thread: T; agent: A }[] {
+  const byAgent = new Map<string, { thread: T; agent: A }>();
+  for (const t of threads) {
+    const agent = agents.find((a) => a.id === t.agentId);
+    if (t.kind !== "agent" || !agent || !agent.directChat) continue;
+    const had = byAgent.get(agent.id);
+    const rank = (x: T) => ORDER[x.state] * 2 + (x.isDefault === false ? 1 : 0);
+    if (!had || rank(t) < rank(had.thread)) byAgent.set(agent.id, { thread: t, agent });
+  }
+  return [...byAgent.values()].sort((a, b) => ORDER[a.thread.state] - ORDER[b.thread.state]);
+}
+
+/**
  * Route `/`. On a phone this route *is* the chat list (the shell shows the list and hides this).
  * On wider screens the list sits beside it and this is the quiet side: your team, standing by,
  * each one a tap away. Not a dashboard: no numbers, no feed. Each face says how its agent is
@@ -43,12 +62,7 @@ export function Home() {
   const statuses = useAgentStatus().data ?? [];
   const paused = new Set(statuses.filter((s) => s.paused).map((s) => s.agentId));
   useTabTitle("Chats");
-  const team = (threads.data ?? [])
-    .flatMap((t) => {
-      const agent = agents.find((a) => a.id === t.agentId);
-      return t.kind === "agent" && agent && agent.directChat ? [{ thread: t, agent }] : [];
-    })
-    .sort((a, b) => ORDER[a.thread.state] - ORDER[b.thread.state]);
+  const team = teamOf(threads.data ?? [], agents);
   const waiting = team.filter((m) => m.thread.state === "waiting_approval").length;
   const loaded = threads.isSuccess;
 
