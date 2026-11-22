@@ -1,0 +1,79 @@
+---
+slug: agent-computer
+name: The agent's computer
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# The agent's computer — Execution Plan
+
+Agents you start get a real computer: `git`, `gh`, open internet with every host logged, and tools
+that stay installed. The pull request is where you review and the merge is yours. Full design:
+`docs/plans/agent-computer.design.md`.
+
+<PhaseTimeline src="./agent-computer.flow.yaml" />
+
+## What you decided, and how it is built
+
+- **Write access on GitHub Free, no limit from Polvo.** Branch protection is yours to set up on
+  GitHub. The setup screen says so in one sentence. A pre-push hook and a `gh` wrapper only guide
+  the agent (no push to the default branch, no `gh pr merge`); they are not a wall.
+- **Same container first, split later.** Slice 1 runs in today's container behind a switch,
+  `POLVO_COMPUTER`, off by default.
+- **Open internet, hosts logged.** Your LAN and tailnet stay blocked. Each run shows the hosts it
+  reached.
+
+## The four slices
+
+| Slice | What you get | Ends with |
+| --- | --- | --- |
+| 1 (A) | A Claude chat you start commits, pushes a branch, opens a pull request with `gh`, installs tools that stay, runs tests. A read-only **Work** strip replaces the proposal card | Live on the homelab behind the switch |
+| 2 (B) | The agents' box becomes its own container. The app's secrets and the database leave it | Upgrade in place, with rollback |
+| 3 (C) | Review and fix run on real git. The proposal engine (about 3,600 lines) and three GitHub tools are deleted | Tools go from 26 to 18 |
+| 4 (D) | An agent asks for a system package, you approve, the image is rebuilt from the approved list | Packages survive upgrades |
+
+## Who gets a computer
+
+- **Yes:** a message you send in the app, the children of that run, a routine you enabled.
+- **Box but no GitHub token:** a fix on a pull request Polvo opened. The app runs your declared
+  checks and does the push, so "green before it lands" stays a rule.
+- **No:** reviews, fixes on other people's pull requests, forks, Cursor chats, development mode.
+
+## The GitHub token
+
+It stays encrypted in the database. A small broker inside the app lends it to `git` and `gh` for
+one command at a time. It is never in the run's environment, home folder or checkout.
+
+## Flow
+
+<ExecutionFlowchart src="./agent-computer.flow.yaml" />
+
+## Work
+
+<TodoList src="./agent-computer.flow.yaml" />
+
+## Risks
+
+- **Slice 1 has open internet next to the app's secrets**, separated by operating-system user
+  only. Seven gaps are closed first (new self-test lines, among others), and the switch stays off
+  outside your own test chats until slice 2 ships. The architect recommends slice 2 before
+  slice 3 for this reason. You asked to decide the box layout when we get there; the flow has a
+  step for that decision.
+- **A computer run uses "Work without asking"**, which has never run end to end through Polvo.
+  The first run is supervised, as part of the live check.
+- **Text an agent writes goes to GitHub as written.** The approval step that cleaned it is gone.
+- **New code on the most attacked seam**: taking the agent's commits into the app's copy of the
+  repo. It gets attack tests (hostile `.git`, huge pack, rewritten history).
+- **Six facts are unproven** until the spike (A0): for example whether `gh pr checks` works with
+  a fine-grained token.
+
+## Open questions
+
+The plan assumes the default unless you say otherwise.
+
+| # | Question | Default |
+| --- | --- | --- |
+| 1 | Do Slack and Telegram messages get a computer? | No, until the plugin can prove the sender is you |
+| 2 | Which pull requests get the fix in the box? | Only ones Polvo opened. Add your GitHub login to include yours |
+| 3 | One bot token for reviews and the box, or two? | One |
+| 4 | Does a computer run ignore a folder's "network off"? | Yes. That switch keeps its meaning for other runs |
