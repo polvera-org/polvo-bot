@@ -575,6 +575,8 @@ export function createProposalExtension(
     name: "proposals",
     hostTools: proposalTools(engine, o),
     async guide(scope) {
+      // A computer run is not offered these tools (agent's computer design 7): no guide either.
+      if (scope.computer?.box) return null;
       const chat = await chatOf(scope);
       return chat && !chat.child ? GUIDE : null;
     },
