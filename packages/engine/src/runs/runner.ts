@@ -57,7 +57,6 @@ import {
   getAgent,
   getAutomation,
   getCredentialBySlot,
-  getGhIdentity,
   getRun,
   getRunByIdempotencyKey,
   getSession,
@@ -79,6 +78,8 @@ import {
   upsertSessionWork,
 } from "@polvo/db";
 import type { Agent, Run, Session, SessionChanges } from "@polvo/db";
+// The GitHub plugin's identity row, for the computer run's commit author (design 3.4).
+import { getGhIdentity } from "@polvo/db/github";
 import { attachmentPromptLine, parseGithubRemote, strippedNotice } from "@polvo/workspaces";
 import type { CheckoutRef, Release } from "@polvo/workspaces";
 
