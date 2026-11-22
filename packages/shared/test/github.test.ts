@@ -7,6 +7,7 @@ import {
   githubEscalateNodeConfig,
   githubFindingsSchema,
   githubFixBranch,
+  githubFixCheckoutBranch,
   githubFixNodeConfig,
   GITHUB_FIX_BRANCH_RE,
   githubFullName,
@@ -67,11 +68,18 @@ describe("github names", () => {
     expect(githubFullName.safeParse("a/b/c").success).toBe(false);
   });
 
-  it("the fix branch passes the push guard's shape", () => {
+  it("the fix branch is polvo/ on GitHub and agent/ in the checkout; both, and the old name, are polvo's", () => {
     const b = githubFixBranch(42, SHA.toUpperCase());
-    expect(b).toBe("agent/fix-42-0123456789ab");
-    expect(GITHUB_FIX_BRANCH_RE.test(b)).toBe(true);
-    expect(/^agent\/[a-z0-9]+(-[a-z0-9]+)*$/.test(b)).toBe(true);
+    expect(b).toBe("polvo/fix-42-0123456789ab");
+    expect(/^polvo\/[a-z0-9]+(-[a-z0-9]+)*$/.test(b)).toBe(true);
+    const local = githubFixCheckoutBranch(42, SHA.toUpperCase());
+    expect(local).toBe("agent/fix-42-0123456789ab");
+    // The local branch passes the workspace guard's shape.
+    expect(/^agent\/[a-z0-9]+(-[a-z0-9]+)*$/.test(local)).toBe(true);
+    // Fix PRs opened before the rename (`agent/fix-…`) are still recognised as polvo's own.
+    for (const name of [b, local]) expect(GITHUB_FIX_BRANCH_RE.test(name)).toBe(true);
+    for (const name of ["polvo/fix-all-chats-new-chat-button-name", "polvo/fix-42-0123", "feature/fix-42-0123456789ab"])
+      expect(GITHUB_FIX_BRANCH_RE.test(name)).toBe(false);
   });
 });
 

@@ -2,7 +2,9 @@
 // push uses the workspace's push credential at command scope, never forced, and only after the
 // gate below passes and the target branch's head is still the commit the fix was made on. `land`
 // (github-autofix design §2.2) pushes the one fix commit onto that branch instead of opening a PR:
-// only an agent/* or polvo/* branch, never the default one, leased on the head it was made on.
+// only an agent/* or polvo/* branch, never the default one, leased on the head it was made on. A
+// stacked fix's local `agent/<slug>` branch goes out as `polvo/<slug>`, the prefix of every branch
+// polvo pushes (`fixRemoteBranch`).
 // Agent configuration a harness would load as its own is refused in every mode; a dependency or
 // lockfile change is refused when landing (review M3), so it goes out as a PR a person merges.
 import path from "node:path";
@@ -11,6 +13,7 @@ import type { ManagedWorkspaceService, SpaceRef } from "@polvo/kernel";
 import { getSession, getWorkspace, updateSession } from "@polvo/db";
 import {
   AGENT_BRANCH_RE,
+  POLVO_REMOTE_BRANCH_RE,
   assertRemoteBranch,
   dependencyFilePaths,
   isStrippedConfigPath,
@@ -94,6 +97,15 @@ const repoOf = (key: string | null): { owner: string; repo: string } | undefined
   const m = key ? /^([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/.exec(key) : null;
   return m ? { owner: m[1]!, repo: m[2]! } : undefined;
 };
+
+/**
+ * The name a stacked fix's local `agent/<slug>` branch gets on the remote: `polvo/<slug>`, as a
+ * chat proposal's does. A slug too long for a remote name keeps the local name.
+ */
+export function fixRemoteBranch(local: string): string {
+  const name = `polvo/${local.slice("agent/".length)}`;
+  return AGENT_BRANCH_RE.test(local) && POLVO_REMOTE_BRANCH_RE.test(name) && name.length <= 60 ? name : local;
+}
 
 /** The pin ref `createPinnedCheckout` made for a checkout folder (named after the folder). */
 export const pinRefOf = (checkoutPath: string) =>
@@ -247,6 +259,7 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
       const pushed = await d.workspaces.push(ref, {
         remoteUrl,
         baseBranch: q.base,
+        remoteBranch: fixRemoteBranch(ref.branch),
         ...(auth ? { auth } : {}),
       });
       const repo = repoOf(workspace.managedKey);
@@ -254,7 +267,7 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
         {
           remoteUrl,
           base: q.base,
-          branch: ref.branch,
+          branch: pushed.remoteBranch,
           title: q.title,
           body: q.body,
           token: auth?.kind === "token" ? auth.token : null,

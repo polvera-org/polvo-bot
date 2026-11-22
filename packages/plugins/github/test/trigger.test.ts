@@ -96,8 +96,9 @@ describe.skipIf(!available)("github.pull_request", () => {
     w.gh.pull(REPO, { number: 2, sha: sha("2") }, { message: "Fix typo\n\nPolvo-Run: 1234" });
     // The token's own account wrote it, with no mark (an owner's token on the owner's commit): reviewed.
     w.gh.pull(REPO, { number: 3, sha: sha("3") }, { authorId: BOT.id, committerId: BOT.id });
-    // The fix branch: polvo's own by name.
+    // The fix branch: polvo's own by name, under the old prefix (#4) and the new one (#9).
     w.gh.pull(REPO, { number: 4, sha: sha("4"), head: { ref: "agent/fix-1-abcdef123456", sha: sha("4"), repo: { full_name: REPO } } });
+    w.gh.pull(REPO, { number: 9, sha: sha("9"), head: { ref: "polvo/fix-1-abcdef123456", sha: sha("9"), repo: { full_name: REPO } } });
     // A fork: reviewed.
     w.gh.pull(REPO, { number: 5, sha: sha("5"), head: { ref: "patch-1", sha: sha("5"), repo: { full_name: "stranger/app" } } });
     // The bot's account AND a valid mark on its parent: polvo's own.
@@ -116,7 +117,7 @@ describe.skipIf(!available)("github.pull_request", () => {
     later(61_000);
     await t.poll();
     const commitReads = w.gh.state.requests.filter((r) => r.path.includes("/commits/"));
-    expect(commitReads).toHaveLength(6); // every PR but #4, known by its branch name
+    expect(commitReads).toHaveLength(6); // every PR but #4 and #9, known by their branch names
   });
 
   it("leaves drafts and other base branches alone unless asked", async () => {

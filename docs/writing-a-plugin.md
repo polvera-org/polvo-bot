@@ -390,7 +390,8 @@ host's untrusted path instead of building your own. The GitHub review (`startRev
      skills, no memory and no resume. The engine refuses the run if the harness lacks
      `capabilities.untrusted`.
 3. For a fix: `ManagedWorkspaces.commitFix`, then `Sandbox.exec` for the checks, then
-   `ManagedWorkspaces.publishFix` (refuses a non-`agent/*` branch, CI files, hook files,
+   `ManagedWorkspaces.publishFix` (refuses a local branch that is not `agent/*`, pushes it as
+   `polvo/<slug>`; refuses CI files, hook files,
    `package.json` script changes, sensitive paths, or a head that moved), then `discardFix`.
 
 The rules and their limits are in [Security notes](security.md).

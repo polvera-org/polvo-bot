@@ -1423,6 +1423,8 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       if (o.branch) {
         await rm(indexFile(mirror, o.branch), { force: true });
         await rm(strippedFile(mirror, o.branch), { force: true });
+        // A fix pushed under its `polvo/*` name: the branch is gone, so is the name it went out as.
+        await rm(remoteNameFile(mirror, o.branch), { force: true });
       }
     },
 

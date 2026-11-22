@@ -13,7 +13,7 @@ import { getSession, updateWorkspace } from "@polvo/db";
 import type { Workspace } from "@polvo/db";
 import { createWorkspaces, type CheckoutRef } from "@polvo/workspaces";
 
-import { fixRefusal, landRefusal } from "../../src/publish.js";
+import { fixRefusal, fixRemoteBranch, landRefusal } from "../../src/publish.js";
 import { owner, startEngine } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -58,6 +58,14 @@ describe("fixRefusal", () => {
     for (const f of ["claude.md", ".Claude/settings.json", "Agents.md", "packages/x/GEMINI.md", ".vscode/tasks.json"])
       expect(fixRefusal(["src/a.ts", f], [], no)).toEqual({ reason: "agent_config", paths: [f] });
     expect(fixRefusal(["docs/claude-notes.md", "src/agents.ts", "src/claude.ts"], [], no)).toBeNull();
+  });
+
+  it("fixRemoteBranch: a stacked fix goes out under polvo/, the prefix every pushed branch has", () => {
+    expect(fixRemoteBranch("agent/fix-9-79df62582f53")).toBe("polvo/fix-9-79df62582f53");
+    // Too long for a remote name, or not an agent branch: the local name, which the push guard judges.
+    const long = `agent/${"a".repeat(60)}`;
+    expect(fixRemoteBranch(long)).toBe(long);
+    expect(fixRemoteBranch("feature")).toBe("feature");
   });
 
   it("landRefusal: refuses dependency fields, lockfiles and manifests; not other files", () => {
@@ -146,11 +154,13 @@ describe.skipIf(!reachable)("publishFix", () => {
     await expect(
       svc.publishFix(t.space, { ...q, expectHeadSha: "0".repeat(40) }),
     ).rejects.toMatchObject({ detail: { reason: "head_moved" } });
-    expect(spawnSync("git", ["--git-dir", remote, "rev-parse", "--verify", "-q", "refs/heads/agent/fix-1-abc"]).status).not.toBe(0);
+    expect(spawnSync("git", ["--git-dir", remote, "rev-parse", "--verify", "-q", "refs/heads/polvo/fix-1-abc"]).status).not.toBe(0);
 
     const out = await svc.publishFix(t.space, q);
     expect(out.pushedSha).toMatch(/^[0-9a-f]{40}$/);
-    expect(git(remote, "rev-parse", "refs/heads/agent/fix-1-abc")).toBe(out.pushedSha);
+    // The local agent/* branch goes out under polvo/, the prefix of every branch polvo pushes.
+    expect(git(remote, "rev-parse", "refs/heads/polvo/fix-1-abc")).toBe(out.pushedSha);
+    expect(remoteHas("refs/heads/agent/fix-1-abc")).toBe(false);
     expect(git(remote, "rev-parse", "refs/heads/pr")).toBe(prSha);
     // Not a github.com remote and no API: no PR link, nothing invented.
     expect(out.prUrl).toBeNull();
@@ -191,10 +201,10 @@ describe.skipIf(!reachable)("publishFix", () => {
     expect(await svc.commitFix(t.space, { ...q, message: "again" })).toEqual({ sha: out.sha, files: 1 });
     const pub = await svc.publishFix(t.space, { sessionId: started.sessionId, base: "pr", title: "Fix", body: "b", expectHeadSha: prSha });
     expect(pub.pushedSha).toBe(out.sha);
-    const msg = git(remote, "log", "-1", "--format=%B%n%ae", "refs/heads/agent/fix-1-def");
+    const msg = git(remote, "log", "-1", "--format=%B%n%ae", "refs/heads/polvo/fix-1-def");
     expect(msg).toContain("Polvo-Run: 11111111-1111-4111-8111-111111111111");
     expect(msg).toContain("4242+polvo-bot@users.noreply.github.com");
-    expect(git(remote, "rev-list", "--count", `${prSha}..refs/heads/agent/fix-1-def`)).toBe("1");
+    expect(git(remote, "rev-list", "--count", `${prSha}..refs/heads/polvo/fix-1-def`)).toBe("1");
 
     await svc.discardFix(t.space, q);
     expect(existsSync(session.checkoutPath!)).toBe(false);
@@ -305,12 +315,16 @@ describe.skipIf(!reachable)("publishFix", () => {
       detail: { reason: "dependencies", paths: ["pnpm-lock.yaml"] },
     });
     // Nothing moved on the remote, and no fix branch went out.
-    expect(remoteHas("refs/heads/agent/fix-1-agents")).toBe(false);
-    expect(remoteHas("refs/heads/agent/fix-1-deps")).toBe(false);
+    for (const name of ["agents", "deps"]) {
+      expect(remoteHas(`refs/heads/agent/fix-1-${name}`)).toBe(false);
+      expect(remoteHas(`refs/heads/polvo/fix-1-${name}`)).toBe(false);
+    }
     expect(git(remote, "rev-parse", "refs/heads/polvo/refused-work")).toBe(prSha);
     expect(git(remote, "rev-parse", "refs/heads/pr")).toBe(prSha);
-    expect(remoteHas("refs/heads/agent/fix-1-refuse")).toBe(false);
-    expect(remoteHas("refs/heads/agent/fix-1-ci")).toBe(false);
+    for (const name of ["refuse", "ci"]) {
+      expect(remoteHas(`refs/heads/agent/fix-1-${name}`)).toBe(false);
+      expect(remoteHas(`refs/heads/polvo/fix-1-${name}`)).toBe(false);
+    }
   });
 
   it("land: one commit onto the PR's own branch as a fast-forward, no PR, then never again on the moved head", async () => {
@@ -334,6 +348,7 @@ describe.skipIf(!reachable)("publishFix", () => {
     // A fast-forward by one commit: the old head is the new one's only parent.
     expect(git(remote, "rev-list", "--parents", "-n", "1", out.sha!)).toBe(`${out.sha} ${prSha}`);
     expect(remoteHas("refs/heads/agent/fix-1-land")).toBe(false);
+    expect(remoteHas("refs/heads/polvo/fix-1-land")).toBe(false);
     // The branch's head is the fix now: the same publish is a moved head.
     await expect(svc.publishFix(t.space, q)).rejects.toMatchObject({ detail: { reason: "head_moved" } });
   });

@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { getGhChecks, getGhDaily, getGhRun, saveGhChecks, saveGhIdentity, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
-import { githubFixBranch, githubPullRequestTriggerConfig, type GithubFixNodeOutput } from "@polvo/shared";
+import { githubFixBranch, githubFixCheckoutBranch, githubPullRequestTriggerConfig, type GithubFixNodeOutput } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { commandsHash, INSTALL_COMMAND } from "../src/checks.js";
@@ -42,7 +42,9 @@ if (!available) console.warn(SKIP_MESSAGE);
 
 const ZWSP = "​";
 const AUTOMATION = "77777777-7777-4777-8777-777777777777";
+/** The fix branch on GitHub (`polvo/fix-…`), and the edit checkout's local one (`agent/fix-…`). */
 const BRANCH = githubFixBranch(1, sha("a"));
+const LOCAL_BRANCH = githubFixCheckoutBranch(1, sha("a"));
 
 type Out = NodeResult<GithubFixNodeOutput>;
 
@@ -103,7 +105,8 @@ describe.skipIf(!available)("github.fix", () => {
     const record = ws.publishFix.bind(ws);
     const publish: ManagedWorkspaceService["publishFix"] = async (space, q) => {
       const run = w.fakes.runs.started.find((r) => r.run.sessionId === q.sessionId)!;
-      const branch = run.input.checkout!.branch!;
+      // As the engine's: the local agent/* branch goes out under polvo/.
+      const branch = run.input.checkout!.branch!.replace(/^agent\//, "polvo/");
       const pr = w.gh.state.repos[REPO]!.pulls.find((p) => p.head.ref === q.base)!;
       if (pr.head.sha !== q.expectHeadSha)
         throw Object.assign(new Error("The pull request moved after the fix was made."), { code: "refused", detail: { reason: "head_moved" } });
@@ -166,7 +169,7 @@ describe.skipIf(!available)("github.fix", () => {
     expect(started).toMatchObject({
       harness: "claude",
       profile: "untrusted",
-      checkout: { fetchRef: "refs/pull/1/head", sha: sha("a"), mode: "edit", branch: BRANCH },
+      checkout: { fetchRef: "refs/pull/1/head", sha: sha("a"), mode: "edit", branch: LOCAL_BRANCH },
     });
     expect(started.prompt).toContain("Ask @maintainer");
     expect(started.prompt).not.toContain("Rewrite the auth layer"); // needs_human is not in scope

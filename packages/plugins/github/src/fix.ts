@@ -1,6 +1,6 @@
 // `github.fix` (contract §2.3, §3; design §6.9; github-autofix design §2.1). The gate, in the
 // contract's order, then an untrusted Claude run on a pinned EDIT checkout of the reviewed head, on
-// `agent/fix-<pr>-<sha12>`. The agent can only read and edit files there. After it ends, the host
+// `agent/fix-<pr>-<sha12>` (pushed as `polvo/fix-<pr>-<sha12>`). The agent can only read and edit files there. After it ends, the host
 // commits its edits as one commit with a `Polvo-Run:` trailer and runs the repo's declared checks
 // in the sandbox (no network, no secrets) on the reviewed head (the baseline, cached per head) and
 // on the fix commit (`fix-checks.ts`, `checks.ts`). A check the fix broke sends the work back: a
@@ -43,6 +43,7 @@ import {
 import {
   githubFindingsSchema,
   githubFixBranch,
+  githubFixCheckoutBranch,
   type GithubFinding,
   type GithubFixNodeConfig,
   type GithubFixNodeOutput,
@@ -313,7 +314,7 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
 async function startAttempt(f: Fix, o: { workspaceId: string; attempt: number; failures: CheckFailure[] }) {
   const { s, ctx, review } = f;
   const cfg = ctx.config;
-  const branch = githubFixBranch(review.prNumber, review.headSha);
+  const branch = githubFixCheckoutBranch(review.prNumber, review.headSha);
   const prompt = fixPrompt({
     repo: review.fullName,
     prNumber: review.prNumber,

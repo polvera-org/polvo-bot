@@ -12,14 +12,16 @@ limits are in [docs/security.md](../../../docs/security.md).
   GitHub before it is saved (`GitHubControl.checkCandidate`).
 - **Trigger** `github.pull_request`: polls a repo's open PRs on the kernel poller with ETags, waits
   for pushes to settle, fires once per head commit (`<repo>#<n>@<sha>`, `overlap: "allow"`), at
-  most `catchUp` PRs per tick. It skips polvo's own heads: `agent/fix-*` branches, or a commit
+  most `catchUp` PRs per tick. It skips polvo's own heads: `polvo/fix-*` branches (and the older
+  `agent/fix-*`), or a commit
   written by the bot's account **and** carrying this install's HMAC mark in its `Polvo-Run:`
   trailer (`src/mark.ts`; the key is `POLVO_GITHUB_MARK_KEY`, which the host derives from
   `CREDENTIALS_MASTER_KEY`). A trailer alone, or the bot's id alone, never skips.
 - **Actions:** `github.review` (one COMMENT review from an untrusted, read-only run on the pinned
   head; Claude only), `github.escalate` (needs-human comment, label and an approval; approve
   means "fix it"), `github.fix` (an untrusted edit run on `agent/fix-<pr>-<sha12>`, committed by
-  the host, checked in `Sandbox.exec`, published as a stacked PR into the PR's own branch; a draft
+  the host, checked in `Sandbox.exec`, published as a stacked PR from `polvo/fix-<pr>-<sha12>`
+  into the PR's own branch; a draft
   without checks in development mode; never for forks), `github.comment`, `github.label`,
   `github.list_prs`.
 - **Tools:** `github_list_prs`, `github_comment`, `github_label`, `github_review_pr`.

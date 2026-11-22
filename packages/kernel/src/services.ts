@@ -289,7 +289,8 @@ export interface ManagedWorkspaceService {
    * Contract G8. Refuses (EngineError "refused") on: non-agent/* branch, 0 commits, a change under
    * .github/**, CI or package-manager hook files, sensitive paths, agent instructions or settings
    * (reason `agent_config`); or head moved (expectHeadSha).
-   * `stacked` (default): pushes the agent/* branch and opens a PR into `base`. `land`
+   * `stacked` (default): pushes the local agent/<slug> branch as polvo/<slug> (the local name when
+   * that is too long) and opens a PR into `base`. `land`
    * (github-autofix design §2.2): pushes the fix commit onto `base` itself, opens no PR. Only when
    * `base` is an `agent/*` or `polvo/*` branch other than `defaultBranch`, the fix is exactly one
    * commit on `expectHeadSha`, changes no dependency or lockfile (reason `dependencies`; publish
