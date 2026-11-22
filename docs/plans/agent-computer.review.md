@@ -130,3 +130,20 @@ Read only, no builds or tests run (CI covers them). Reviewed `git diff e3d2ea6..
 ### Overall
 
 Do not turn on `POLVO_COMPUTER` yet. N1 and N2 are small, local fixes in `computerOriginOf` plus a field on the automation run. Re-review covers only those diffs. Everything else from the first review is closed.
+
+## Final re-check (e29dd87..4542f21)
+
+Read-only diff review; no builds or tests run (per instruction).
+
+| Finding | Verdict | Evidence |
+| --- | --- | --- |
+| N1 | **closed** | `fireAutomation` (`packages/db/src/repos/automations.ts:225-244`) copies `graph`, `updatedBy`, `enabledBy`, `contentHash` from the same `automation` object in one insert, so the facts describe exactly the copied graph. They live on the `automation_runs` row, so resume (which re-reads the run) keeps them. `isOwnerRoutineRun` (`packages/engine/src/runs/computer.ts:75-108`) requires recorded editors = owner, `routineHash` non-null and equal to the current `row.contentHash`, and the current row still an owner routine. The member-snapshot-then-owner-resave scenario: recorded `routineUpdatedBy` = member, so no. `runner.ts:598-605` also rejects a run whose `automationId` differs from the origin. |
+| N2 | **closed** | `firedBy` set only by `runNow` (`automations.ts:717`) and `retryRun` (`:800`), both from the authenticated user in `apps/api/src/routes/automations.ts:288,346`. Grant: `core.schedule` with `retryOf` null and `firedBy` null, or `firedBy` = owner. Every other fire path (webhooks, channel/plugin triggers, `core.manual` without a user) records `firedBy` null and a non-schedule trigger type, so no. A member's Run now of a schedule routine records `triggerType` of the routine but `firedBy` = member, so no. Retry of a schedule run is decided by the retrier. |
+| Migration 0020 | **ok** | Four nullable `text` columns, no default. Old and in-flight runs have nulls → `routineUpdatedBy`/`routineHash` checks fail → no computer (fail closed). |
+| UX stamp (4542f21) | **ok** | A named save with the routine on re-stamps `enabledBy` to the saver. Owner save restores the computer; a member save now stamps the member as switcher-on too, which removes it (fail closed, stricter than before). Saves with no `by` unchanged. |
+
+New findings: none.
+
+Note (not blocking): an owner's Run now also gets the computer with the owner's own note in the payload; that is the owner's own text, consistent with design 2.
+
+**Verdict: approved. N1 and N2 closed; `POLVO_COMPUTER` may be turned on**, subject to the CI run of the new `computer.test.ts` / `routine-editors.test.ts` cases passing (not executed in this review) and migration 0020 applied before the flag flips.
