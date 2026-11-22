@@ -342,6 +342,31 @@ test("pre-push: refuses a push that changes .github/workflows/", () => {
   assert.equal(later.status, 0, later.stderr);
 });
 
+test("pre-push: refuses a push that adds a secret-looking file, not a look-alike", () => {
+  const dir = repoWithRemote("hook-f", "main");
+  for (const f of [".env", "config/.env.local", "certs/server.pem", "deploy/tls.key", ".ssh/id_rsa", ".netrc"]) {
+    mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    writeFileSync(path.join(dir, f), "x\n");
+    git(dir, "add", "-f", f);
+    git(dir, "commit", "-q", "-m", `add ${f}`);
+    const r = push(dir, "HEAD:polvo/secret");
+    assert.notEqual(r.status, 0, f);
+    assert.match(
+      r.stderr,
+      new RegExp(`polvo: this push adds ${f.replaceAll(".", "\\.")}, which looks like a secret\\. Remove it from the commit \\(git rm --cached\\)`),
+      f,
+    );
+    git(dir, "rm", "-q", "--cached", f);
+    git(dir, "commit", "-q", "--amend", "--allow-empty", "-m", "dropped");
+  }
+  // Names that only contain the words: not refused.
+  for (const f of ["keys.md", "environment.ts"]) writeFileSync(path.join(dir, f), "x\n");
+  git(dir, "add", "keys.md", "environment.ts");
+  git(dir, "commit", "-q", "-m", "look-alikes");
+  const ok = push(dir, "HEAD:polvo/secret");
+  assert.equal(ok.status, 0, ok.stderr);
+});
+
 test("pre-push: refuses tags", () => {
   const dir = repoWithRemote("hook-e", "main");
   git(dir, "tag", "v1");

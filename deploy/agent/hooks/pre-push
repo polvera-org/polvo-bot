@@ -2,7 +2,8 @@
 # pre-push in a computer run (agent's computer design 6.1): refuses the whole push when one ref
 # updates or deletes the remote's default branch, the folder's base branch ($POLVO_BASE_BRANCH),
 # main or master; deletes or rewrites a branch not under polvo/ or agent/; changes files under
-# .github/workflows/; or is a tag.
+# .github/workflows/; adds a secret-looking file (.env*, *.pem, *.key, id_rsa*, .netrc); or is a
+# tag.
 # Installed root-owned, 0755, as /opt/polvo/agent/hooks/pre-push; the run's env points
 # core.hooksPath here (packages/kernel/src/harness/env.ts), so a repository's config cannot turn it
 # off. Guidance, not a security boundary: `git push --no-verify` skips it.
@@ -25,6 +26,14 @@ say() {
 }
 is_zero() { [[ $1 =~ ^0+$ ]]; }
 known() { git cat-file -e "$1^{commit}" 2>/dev/null; }
+# A file name that looks like a secret (design 6.1, the redactor's isSensitivePath list).
+sensitive() {
+  local base=${1##*/}
+  case $base in
+    .env | .env.* | *.pem | *.key | id_rsa* | id_ed25519* | id_ecdsa* | id_dsa* | .netrc | _netrc) return 0 ;;
+  esac
+  return 1
+}
 
 status=0
 while read -r _local_ref local_sha remote_ref remote_sha; do
@@ -56,6 +65,10 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
   if ! is_zero "$remote_sha" && known "$remote_sha"; then not+=("$remote_sha"); fi
   workflows=$(git log --format= --name-only --no-renames "$local_sha" "${not[@]}" -- .github/workflows/ 2>/dev/null |
     sed '/^$/d' | sort -u | paste -sd, - | sed 's/,/, /g')
+  while IFS= read -r added; do
+    [[ -n $added ]] && sensitive "$added" &&
+      say "polvo: this push adds $added, which looks like a secret. Remove it from the commit (git rm --cached) and push again."
+  done < <(git log --format= --name-only --no-renames --diff-filter=A "$local_sha" "${not[@]}" 2>/dev/null | sed '/^$/d' | sort -u)
   if [[ -n $workflows ]]; then
     say "polvo: this push changes workflow files ($workflows). GitHub refuses that for this account. Leave the workflow change out and open an issue with the diff you propose: gh issue create --label needs-human."
   fi
