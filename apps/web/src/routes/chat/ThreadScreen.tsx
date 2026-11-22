@@ -69,6 +69,7 @@ import { usePageVisible } from "../../lib/visible";
 import { ApprovalCard, DiscardChanges } from "./cards";
 import { ChildrenStrip } from "./ChildrenStrip";
 import { ProposalStack } from "./ProposalStack";
+import { WorkStrip } from "./WorkStrip";
 import { RenameChat } from "./RenameChat";
 import type { CommandContext, CommandId } from "./commands";
 import { Composer } from "./Composer";
@@ -852,6 +853,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
               <FolderSync sessionId={thread.segment.sessionId} busy={running || compactingNow} />
               {/* A lead's chat (or a chat on its own): its pull request proposals, then its
                   children, one line each above the box. A child's proposals show on its lead. */}
+              {/* Its work as GitHub has it, read-only: its own folders, then its helpers'. */}
+              <WorkStrip threadId={threadId} />
               {isChild ? null : <ProposalStack threadId={threadId} />}
               {isChild ? null : <ChildrenStrip threadId={threadId} />}
               <Composer

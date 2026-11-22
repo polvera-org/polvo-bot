@@ -6,6 +6,8 @@ import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { Button, Icon, TypingDots } from "@polvo/ui";
 import { useEffect, useId, useState } from "react";
 
+import { useRunEgress } from "../../api";
+import { connectsWords, hostPort, networkSummary, refusalWords } from "../../lib/work";
 import { useChatEnv } from "./env";
 import {
   activityOf,
@@ -19,6 +21,8 @@ import {
   type WorkStep,
 } from "./run";
 import { clock, plural } from "./words";
+
+import "./work.css";
 
 /** The clock, once a second, only while someone is looking at a running timer. */
 function useNow(active: boolean): number {
@@ -101,6 +105,36 @@ function StepRow({ step }: { step: WorkStep }) {
   );
 }
 
+/**
+ * Where the run's network went (agent-computer design 10): the hosts it reached with how often,
+ * the refused ones with why. Host names only; the proxy never sees a path or a body. Nothing when
+ * the run made no connection through it (a run without a computer).
+ */
+export function NetworkSection({ runId }: { runId: string }) {
+  const egress = useRunEgress(runId);
+  const items = egress.data ?? [];
+  if (egress.isError)
+    return <p className="work__empty">Couldn&apos;t read where this run&apos;s network went.</p>;
+  if (items.length === 0) return null;
+  return (
+    <section className="work-net" aria-label="Network" data-testid="work-network">
+      <h4 className="work-net__head">Network · {networkSummary(items)}</h4>
+      <ul className="work-net__list" role="list">
+        {items.map((h) => (
+          <li
+            key={`${h.host}:${h.port}:${h.allowed}`}
+            className={`work-net__host${h.allowed ? "" : " work-net__host--refused"}`}
+          >
+            <span className="work-net__name">{hostPort(h)}</span>
+            <span>{connectsWords(h.connects)}</span>
+            {h.allowed ? null : <span className="work-net__why">Refused: {refusalWords(h.reason)}</span>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** Every step of a run, one row each. The second level of detail, only ever opened by hand. */
 function WorkDetails({ run, id }: { run: RunView; id: string }) {
   const running = isRunning(run);
@@ -123,6 +157,7 @@ function WorkDetails({ run, id }: { run: RunView; id: string }) {
         </ol>
       )}
       {facts.length > 0 ? <p className="work__facts">{facts.join(" · ")}</p> : null}
+      <NetworkSection runId={run.runId} />
     </div>
   );
 }
