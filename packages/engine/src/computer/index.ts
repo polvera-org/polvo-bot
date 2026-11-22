@@ -1,5 +1,5 @@
 // The agent's computer (design docs/plans/agent-computer.design.md): the credential broker, the
-// tools a computer run is not offered.
+// tools a computer run is not offered, and the egress log.
 export {
   BROKER_AUDIT_ACTION,
   BROKER_HOSTS,
@@ -22,3 +22,5 @@ export {
   computerToolNames,
   hiddenFromComputer,
 } from "./tools.js";
+export { EGRESS_FLUSH_MS, createEgressLog } from "./egress-log.js";
+export type { EgressLog, EgressLogDeps } from "./egress-log.js";
