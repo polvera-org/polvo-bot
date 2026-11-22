@@ -18,7 +18,7 @@
 import { rm } from "node:fs/promises";
 import path from "node:path";
 
-import type { Workspace } from "@polvo/db";
+import type { Automation, Workspace } from "@polvo/db";
 import type { RunAs, RunComputer, RunProfile } from "@polvo/kernel";
 import { isWorkspaceError, parseGithubRemote } from "@polvo/workspaces";
 import type { AdoptResult, CheckoutRef, Workspaces } from "@polvo/workspaces";
@@ -36,6 +36,29 @@ export type ComputerOrigin =
   | { kind: "routine"; ownerRoutine: boolean }
   /** A channel message. `senderTrusted`: the sender is on the plugin's allowlist (`senderOnAllowlist`). */
   | { kind: "channel"; senderTrusted: boolean };
+
+/**
+ * A routine the owner wrote and switched on (design 2): on, not deleted, a schedule trigger, not a
+ * plugin's, and whoever last saved it and whoever last switched it on are both the space's owner
+ * (review M1). A member's create, edit, copy or switch-on, or a save by the system, gives no.
+ */
+export function isOwnerRoutine(
+  row: Pick<
+    Automation,
+    "enabled" | "deletedAt" | "triggerType" | "sourcePlugin" | "updatedBy" | "enabledBy"
+  > | null,
+  ownerUserId: string,
+): boolean {
+  return (
+    !!row &&
+    row.enabled &&
+    !row.deletedAt &&
+    row.triggerType === "core.schedule" &&
+    row.sourcePlugin === null &&
+    row.updatedBy === ownerUserId &&
+    row.enabledBy === ownerUserId
+  );
+}
 
 export interface ComputerInput {
   /** `POLVO_COMPUTER=on`. */

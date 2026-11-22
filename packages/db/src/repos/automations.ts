@@ -44,6 +44,10 @@ export interface AutomationCreate {
   sourceInstance?: string | null;
   /** The params the instance's `$param` slots were filled from. */
   sourceParams?: Record<string, unknown> | null;
+  /** The user who saved it. Null: the system. */
+  updatedBy?: string | null;
+  /** The user who switched it on. Null: the system, or it is off. */
+  enabledBy?: string | null;
 }
 export type AutomationPatch = Partial<Omit<AutomationCreate, "enabled">>;
 
@@ -139,16 +143,25 @@ export async function updateAutomation(
   return row ?? null;
 }
 
-/** Switching on clears `disabled_reason`; switching off may record one. */
+/**
+ * Switching on clears `disabled_reason` and records who did it (`enabledBy`, null: the system);
+ * switching off may record a reason.
+ */
 export async function setAutomationEnabled(
   db: TenantDb,
   id: string,
   enabled: boolean,
   disabledReason: string | null = null,
+  enabledBy: string | null = null,
 ): Promise<Automation | null> {
   const [row] = await db
     .update(automations)
-    .set({ enabled, disabledReason: enabled ? null : disabledReason, updatedAt: new Date() })
+    .set({
+      enabled,
+      disabledReason: enabled ? null : disabledReason,
+      ...(enabled ? { enabledBy } : {}),
+      updatedAt: new Date(),
+    })
     .where(and(eq(automations.id, id), isNull(automations.deletedAt)))
     .returning();
   return row ?? null;

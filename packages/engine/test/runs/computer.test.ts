@@ -22,6 +22,7 @@ import {
   brokerReposOf,
   commitsAtRunEnd,
   decideComputer,
+  isOwnerRoutine,
   lendBrokerToken,
   senderOnAllowlist,
 } from "../../src/runs/computer.js";
@@ -78,6 +79,53 @@ describe("the trust table (design 2)", () => {
     expect(
       decideComputer(ok({ origin: { kind: "routine", ownerRoutine: false } })).computer,
     ).toBeNull();
+  });
+
+  describe("whose routine it is (review M1)", () => {
+    const OWNER = "user-owner";
+    const MEMBER = "user-member";
+    const routine = (o: Partial<Parameters<typeof isOwnerRoutine>[0] & object> = {}) => ({
+      enabled: true,
+      deletedAt: null,
+      triggerType: "core.schedule",
+      sourcePlugin: null,
+      updatedBy: OWNER,
+      enabledBy: OWNER,
+      ...o,
+    });
+
+    it("written and switched on by the owner: yes", () => {
+      expect(isOwnerRoutine(routine(), OWNER)).toBe(true);
+    });
+
+    it("created by a member (saved and switched on by them): no", () => {
+      expect(isOwnerRoutine(routine({ updatedBy: MEMBER, enabledBy: MEMBER }), OWNER)).toBe(false);
+    });
+
+    it("the owner's routine, edited by a member while on: no", () => {
+      expect(isOwnerRoutine(routine({ updatedBy: MEMBER }), OWNER)).toBe(false);
+    });
+
+    it("the owner's routine, switched on by a member: no", () => {
+      expect(isOwnerRoutine(routine({ enabledBy: MEMBER }), OWNER)).toBe(false);
+    });
+
+    it("a member's copy, later switched on by the owner: no until the owner saves it", () => {
+      expect(isOwnerRoutine(routine({ updatedBy: MEMBER }), OWNER)).toBe(false);
+    });
+
+    it("saved or switched on by the system (no one recorded): no", () => {
+      expect(isOwnerRoutine(routine({ updatedBy: null }), OWNER)).toBe(false);
+      expect(isOwnerRoutine(routine({ enabledBy: null }), OWNER)).toBe(false);
+    });
+
+    it("off, deleted, not a schedule, a plugin's, or missing: no", () => {
+      expect(isOwnerRoutine(routine({ enabled: false }), OWNER)).toBe(false);
+      expect(isOwnerRoutine(routine({ deletedAt: new Date() }), OWNER)).toBe(false);
+      expect(isOwnerRoutine(routine({ triggerType: "core.manual" }), OWNER)).toBe(false);
+      expect(isOwnerRoutine(routine({ sourcePlugin: "github" }), OWNER)).toBe(false);
+      expect(isOwnerRoutine(null, OWNER)).toBe(false);
+    });
   });
 
   it("a channel message: only a sender on the plugin's allowlist (design 19)", () => {

@@ -140,6 +140,11 @@ export interface AutomationInput {
   enabled?: boolean;
   /** Micro-USD per day. Null: the space's default. */
   dailyCapMicrousd?: number | null;
+  /**
+   * The person saving it. Recorded as `updatedBy` (and `enabledBy` when it switches on); none
+   * records null, so a routine saved without one never gets the agent's computer.
+   */
+  by?: { userId: string };
 }
 export type AutomationPatch = Partial<AutomationInput>;
 
@@ -590,6 +595,8 @@ export function createAutomations(deps: AutomationsDeps): Automations {
         requiresPlugins: facts.requiresPlugins,
         dailyCapMicrousd: input.dailyCapMicrousd ?? null,
         contentHash: automationHash({ name, description, graph }),
+        updatedBy: input.by?.userId ?? null,
+        enabledBy: input.enabled ? (input.by?.userId ?? null) : null,
       }),
     );
     if (automation.enabled) await ensureThread(space, automation.id);
@@ -630,9 +637,10 @@ export function createAutomations(deps: AutomationsDeps): Automations {
           ? { dailyCapMicrousd: patch.dailyCapMicrousd }
           : {}),
         contentHash: automationHash({ name, description, graph: stored }),
+        updatedBy: patch.by?.userId ?? null,
       });
       if (row && enabled !== current.enabled)
-        row = await setAutomationEnabled(db, automationId, enabled);
+        row = await setAutomationEnabled(db, automationId, enabled, null, patch.by?.userId ?? null);
       return row;
     });
     if (!saved)

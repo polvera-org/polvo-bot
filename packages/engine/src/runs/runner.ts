@@ -125,6 +125,7 @@ import {
   brokerReposOf,
   commitsAtRunEnd,
   decideComputer,
+  isOwnerRoutine,
   lendBrokerToken,
 } from "./computer.js";
 import type { ComputerOrigin } from "./computer.js";
@@ -595,15 +596,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         const row = await inSpace(a.space, (db) => getAutomation(db, o.automationId)).catch(
           () => null,
         );
-        return {
-          kind: "routine",
-          ownerRoutine:
-            !!row &&
-            row.enabled &&
-            !row.deletedAt &&
-            row.triggerType === "core.schedule" &&
-            row.sourcePlugin === null,
-        };
+        return { kind: "routine", ownerRoutine: isOwnerRoutine(row, a.rt.owner.userId) };
       }
       case "channel": {
         // The channel plugin's sender allowlist (design 19). No answer or an error: no.

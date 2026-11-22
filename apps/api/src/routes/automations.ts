@@ -201,6 +201,7 @@ export function automationRoutes(app: ZApp, ctx: RouteContext): void {
       graph: graphFromDto({ nodes: b.nodes, edges: b.edges }),
       enabled: b.enabled,
       ...(b.dailyCapMicrousd !== undefined ? { dailyCapMicrousd: b.dailyCapMicrousd } : {}),
+      by: { userId: userOf(req).id },
     });
     return reply.code(201).send(await dtoOf(space, v));
   });
@@ -223,6 +224,7 @@ export function automationRoutes(app: ZApp, ctx: RouteContext): void {
       ...(b.enabled !== undefined ? { enabled: b.enabled } : {}),
       ...(graph ? { graph } : {}),
       ...(b.dailyCapMicrousd !== undefined ? { dailyCapMicrousd: b.dailyCapMicrousd } : {}),
+      by: { userId: userOf(req).id },
     });
     return dtoOf(space, v);
   });
@@ -245,6 +247,7 @@ export function automationRoutes(app: ZApp, ctx: RouteContext): void {
       graph: a.graph,
       enabled: false,
       dailyCapMicrousd: a.dailyCapMicrousd,
+      by: { userId: userOf(req).id },
     });
     return reply.code(201).send(await dtoOf(space, v));
   });

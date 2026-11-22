@@ -1291,6 +1291,10 @@ export const automations = pgTable(
     sourceParams: jsonb("source_params"),
     lastRunAt: timestamp("last_run_at", { withTimezone: true }),
     lastRunStatus: text("last_run_status"),
+    // Who last saved it and who last switched it on (landlord user ids). Null: the system or
+    // nobody known. A routine gets the agent's computer only when both are the space's owner.
+    updatedBy: text("updated_by"),
+    enabledBy: text("enabled_by"),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps(),
   },
