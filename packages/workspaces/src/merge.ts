@@ -224,6 +224,18 @@ export async function moveFiles(G: AgentGit, checkout: string, from: string, tre
   }
 }
 
+/**
+ * Put a copy's files back from `tree` to `from`, after a move whose branch update lost (the branch
+ * moved meanwhile): the copy is not left holding files its branch does not. Best effort; the
+ * caller throws its own error either way. Internal.
+ */
+export async function moveBack(G: AgentGit, checkout: string, tree: string, from: string) {
+  await refreshIndex(G, checkout).catch(() => undefined);
+  await G(["read-tree", "-m", "-u", tree, from], { workTree: checkout, cwd: checkout, ...LONG }).catch(
+    () => undefined,
+  );
+}
+
 /** What `createWorkspaces` lends the merge code. Internal. */
 export interface MergeDeps {
   setprivBin?: string;
@@ -513,6 +525,9 @@ export function createMergeOps(d: MergeDeps) {
             if (r.code !== 0)
               throw new WorkspaceError("stale", "the branch moved during the merge");
             return made;
+          }).catch(async (e: unknown) => {
+            await moveBack(G, checkout, t.tree, t.intoTip);
+            throw e;
           });
           let checkoutSynced = true;
           try {

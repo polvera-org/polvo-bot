@@ -28,7 +28,15 @@ import { fileURLToPath } from "node:url";
 
 import { WorkspaceError } from "./errors.js";
 import { CheckoutLocks, KeyedMutex, type LeaseOption, type Release } from "./locks.js";
-import { assertGit, createMergeOps, mergeTree, moveFiles, pendingMergeFile, refreshIndex } from "./merge.js";
+import {
+  assertGit,
+  createMergeOps,
+  mergeTree,
+  moveBack,
+  moveFiles,
+  pendingMergeFile,
+  refreshIndex,
+} from "./merge.js";
 import type { MergeStat } from "./merge.js";
 import {
   AGENT_BRANCH_RE,
@@ -691,7 +699,10 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
   }
 
   async function status(c: CheckoutRef): Promise<CheckoutStatus> {
-    const s = await snapshot(c);
+    return statusOf(c, await snapshot(c));
+  }
+
+  async function statusOf(c: CheckoutRef, s: Snap): Promise<CheckoutStatus> {
     return {
       clean: s.tree === s.tipTree && s.skipped.length === 0,
       tipSha: s.tip,
@@ -733,6 +744,63 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     await G(["symbolic-ref", "HEAD", `refs/heads/${c.branch}`]);
     await G(["update-ref", `refs/heads/${c.branch}`, sha]);
     await G(["read-tree", sha]);
+  }
+
+  /**
+   * Point the mirror's branch at `next`, only if it is still at `tip`. Called under the mirror lock,
+   * after the copy's files moved: a sync moves files first, then the branch, so a move that fails
+   * leaves the branch where it was. `conflict` when the branch moved meanwhile.
+   */
+  async function swapTip(mirror: string, branch: string, next: string, tip: string): Promise<void> {
+    const r = await hostGit(
+      mirror,
+      ["update-ref", "-m", "polvo: sync", `refs/heads/${branch}`, next, tip],
+      { ok: [0, 1, 128] },
+    );
+    if (r.code !== 0)
+      throw new WorkspaceError("conflict", "the branch moved while syncing; try again");
+  }
+
+  /**
+   * Bring a copy whose files are behind its own branch tip up to it, and say whether it did. That
+   * copy's files equal the checkout's own `HEAD`, a strict ancestor of the mirror's branch tip: a
+   * sync moved the branch and then failed to move the files (before syncs moved files first). To
+   * `status` it looks like unsaved changes that undo everything since `HEAD`. Only that exact state
+   * is touched: any file that differs from `HEAD`, or one the snapshot left out, is the owner's,
+   * and nothing happens. `HEAD` is read from the agent's `.git` but checked against the mirror.
+   * Call it under the checkout lock, with a snapshot taken under it.
+   */
+  async function healBehind(c: CheckoutRef, s: Snap): Promise<boolean> {
+    if (s.tree === s.tipTree || s.skipped.length) return false;
+    const { checkout, gitDir } = await checkoutGitDir(c);
+    const G = agentGit(c, gitDir, s.mirror);
+    const sym = (await G(["symbolic-ref", "-q", "HEAD"], { ok: [0, 1, 128] })).stdout.trim();
+    if (sym !== `refs/heads/${c.branch}`) return false;
+    const head = (
+      await G(["rev-parse", "--verify", "-q", "HEAD^{commit}"], { ok: [0, 1, 128] })
+    ).stdout.trim();
+    if (!SHA_RE.test(head) || head === s.tip) return false;
+    const headTree = await hostGit(s.mirror, ["rev-parse", "--verify", "-q", `${head}^{tree}`], {
+      ok: [0, 1, 128],
+    });
+    if (headTree.code !== 0 || headTree.stdout.trim() !== s.tree) return false;
+    const anc = await hostGit(s.mirror, ["merge-base", "--is-ancestor", head, s.tip], {
+      ok: [0, 1, 128],
+    });
+    if (anc.code !== 0) return false;
+    const inCopy = { workTree: checkout, cwd: checkout, timeoutMs: 300_000 };
+    // The index back on HEAD first (the files equal it), so the two-tree read starts from it.
+    await G(["read-tree", head], inCopy);
+    await refreshIndex(G, checkout);
+    await G(["read-tree", "-m", "-u", head, s.tip], inCopy);
+    await G(["update-ref", `refs/heads/${c.branch}`, s.tip, head]);
+    return true;
+  }
+
+  /** `status` for a sync, under the checkout lock: a copy behind its own tip is brought up first. */
+  async function syncStatus(c: CheckoutRef): Promise<CheckoutStatus> {
+    const s = await snapshot(c);
+    return statusOf(c, (await healBehind(c, s)) ? await snapshot(c) : s);
   }
 
   type Ident = { name: string; email: string };
@@ -1687,7 +1755,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       const ids = o.author ? commitIdents({ message: "", author: o.author }) : null;
       return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
         const mirror = await mirrorOf(c.mirrorPath);
-        const s = await status(c);
+        const s = await syncStatus(c);
         if (!s.clean) return { status: "unsaved" as const, baseSha: c.baseSha };
         const next = (
           await hostGit(
@@ -1718,29 +1786,29 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           if (!m.clean)
             return { status: "conflicts" as const, baseSha: c.baseSha, conflicts: m.conflicts };
           const { checkout, gitDir } = await checkoutGitDir(c);
+          const G = agentGit(c, gitDir, mirror);
           // Files first, as the harness user: git refuses, and changes nothing, over an unsaved edit.
-          await moveFiles(agentGit(c, gitDir, mirror), checkout, tip, m.tree);
-          const sha = await mirrorLocks.run(mirror, async () => {
-            const made = (
-              await hostGit(mirror, ["commit-tree", m.tree, "-p", tip, "-p", next, "-F", "-"], {
-                input: `Merge branch '${baseBranch}'\n`,
-                extraEnv: {
-                  GIT_AUTHOR_NAME: ids.author.name,
-                  GIT_AUTHOR_EMAIL: ids.author.email,
-                  GIT_COMMITTER_NAME: ids.committer.name,
-                  GIT_COMMITTER_EMAIL: ids.committer.email,
-                },
-              })
-            ).stdout.trim();
-            const r = await hostGit(
-              mirror,
-              ["update-ref", "-m", "polvo: sync", `refs/heads/${c.branch}`, made, tip],
-              { ok: [0, 1, 128] },
-            );
-            if (r.code !== 0)
-              throw new WorkspaceError("conflict", "the branch moved while syncing; try again");
-            return made;
-          });
+          await moveFiles(G, checkout, tip, m.tree);
+          const sha = await mirrorLocks
+            .run(mirror, async () => {
+              const made = (
+                await hostGit(mirror, ["commit-tree", m.tree, "-p", tip, "-p", next, "-F", "-"], {
+                  input: `Merge branch '${baseBranch}'\n`,
+                  extraEnv: {
+                    GIT_AUTHOR_NAME: ids.author.name,
+                    GIT_AUTHOR_EMAIL: ids.author.email,
+                    GIT_COMMITTER_NAME: ids.committer.name,
+                    GIT_COMMITTER_EMAIL: ids.committer.email,
+                  },
+                })
+              ).stdout.trim();
+              await swapTip(mirror, c.branch, made, tip);
+              return made;
+            })
+            .catch(async (e: unknown) => {
+              await moveBack(G, checkout, m.tree, tip);
+              throw e;
+            });
           // As after a commit: a copy whose `.git` the agent broke still has the merged files.
           await syncCheckout(c, mirror, sha).catch(() => undefined);
           return { status: "synced" as const, baseSha: next, tipSha: sha, merged: true };
@@ -1750,15 +1818,19 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         // Kept work that landed by squash or rebase is not an ancestor; the copy's base must be.
         if (!(await isAncestor(landed ? c.baseSha : tip, next)))
           return { status: "diverged" as const, baseSha: c.baseSha };
-        await mirrorLocks.run(mirror, () =>
-          hostGit(mirror, ["update-ref", `refs/heads/${c.branch}`, next, tip]),
-        );
         const { checkout, gitDir } = await checkoutGitDir(c);
         const G = agentGit(c, gitDir, mirror);
         // Two-tree read: the files move from the old tip to the new one; a clean tree has nothing to
         // lose. Its index is refreshed first, or a file with stale stat data reads as "not uptodate".
+        // Files first, then the branch: a read that fails leaves the branch at the files' tip.
         await refreshIndex(G, checkout);
         await G(["read-tree", "-m", "-u", tip, next], { workTree: checkout, cwd: checkout });
+        await mirrorLocks
+          .run(mirror, () => swapTip(mirror, c.branch, next, tip))
+          .catch(async (e: unknown) => {
+            await moveBack(G, checkout, next, tip);
+            throw e;
+          });
         await G(["update-ref", `refs/heads/${c.branch}`, next]);
         await G(["symbolic-ref", "HEAD", `refs/heads/${c.branch}`]);
         if (landed) {
@@ -1794,7 +1866,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       const ids = commitIdents({ message: "", author: o.author });
       return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
         const mirror = await mirrorOf(c.mirrorPath);
-        const s = await status(c);
+        const s = await syncStatus(c);
         if (!s.clean) return { status: "unsaved" as const };
         const ref = `refs/polvo/remote/${o.remoteBranch}`;
         const remote = await mirrorLocks.run(mirror, async () => {
@@ -1824,37 +1896,46 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         if (await isAncestor(remote, tip)) return { status: "current" as const, tipSha: tip, remoteSha: remote };
         const { checkout, gitDir } = await checkoutGitDir(c);
         if (await isAncestor(tip, remote)) {
-          await mirrorLocks.run(mirror, () => hostGit(mirror, ["update-ref", `refs/heads/${c.branch}`, remote, tip]));
           const G = agentGit(c, gitDir, mirror);
           // Two-tree read, as `syncToBase`: a clean tree has nothing to lose, once its index is
-          // refreshed (after a host commit it has no stat data at all).
+          // refreshed (after a host commit it has no stat data at all). Files first, then the
+          // branch: a read that fails leaves the branch at the files' tip.
           await refreshIndex(G, checkout);
           await G(["read-tree", "-m", "-u", tip, remote], { workTree: checkout, cwd: checkout });
+          await mirrorLocks
+            .run(mirror, () => swapTip(mirror, c.branch, remote, tip))
+            .catch(async (e: unknown) => {
+              await moveBack(G, checkout, remote, tip);
+              throw e;
+            });
           await G(["update-ref", `refs/heads/${c.branch}`, remote]);
           await G(["symbolic-ref", "HEAD", `refs/heads/${c.branch}`]);
           return { status: "synced" as const, tipSha: remote, remoteSha: remote };
         }
         const m = await mergeTree(hostGit, mirror, tip, remote);
         if (!m.clean) return { status: "conflicts" as const, remoteSha: remote, conflicts: m.conflicts };
-        await moveFiles(agentGit(c, gitDir, mirror), checkout, tip, m.tree);
-        const sha = await mirrorLocks.run(mirror, async () => {
-          const made = (
-            await hostGit(mirror, ["commit-tree", m.tree, "-p", tip, "-p", remote, "-F", "-"], {
-              input: `Merge ${o.remoteBranch} from the remote\n`,
-              extraEnv: {
-                GIT_AUTHOR_NAME: ids.author.name,
-                GIT_AUTHOR_EMAIL: ids.author.email,
-                GIT_COMMITTER_NAME: ids.committer.name,
-                GIT_COMMITTER_EMAIL: ids.committer.email,
-              },
-            })
-          ).stdout.trim();
-          const r = await hostGit(mirror, ["update-ref", "-m", "polvo: sync", `refs/heads/${c.branch}`, made, tip], {
-            ok: [0, 1, 128],
+        const G = agentGit(c, gitDir, mirror);
+        await moveFiles(G, checkout, tip, m.tree);
+        const sha = await mirrorLocks
+          .run(mirror, async () => {
+            const made = (
+              await hostGit(mirror, ["commit-tree", m.tree, "-p", tip, "-p", remote, "-F", "-"], {
+                input: `Merge ${o.remoteBranch} from the remote\n`,
+                extraEnv: {
+                  GIT_AUTHOR_NAME: ids.author.name,
+                  GIT_AUTHOR_EMAIL: ids.author.email,
+                  GIT_COMMITTER_NAME: ids.committer.name,
+                  GIT_COMMITTER_EMAIL: ids.committer.email,
+                },
+              })
+            ).stdout.trim();
+            await swapTip(mirror, c.branch, made, tip);
+            return made;
+          })
+          .catch(async (e: unknown) => {
+            await moveBack(G, checkout, m.tree, tip);
+            throw e;
           });
-          if (r.code !== 0) throw new WorkspaceError("conflict", "the branch moved while syncing; try again");
-          return made;
-        });
         await syncCheckout(c, mirror, sha).catch(() => undefined);
         return { status: "synced" as const, tipSha: sha, remoteSha: remote, merged: true };
       });

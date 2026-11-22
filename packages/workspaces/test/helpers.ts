@@ -116,3 +116,52 @@ export function evilScript(file: string, marker: string): void {
 }
 
 export const OWNER = { name: "Owner", email: "owner@example.com" };
+
+/**
+ * A stand-in for setpriv that drops nothing: it runs what follows `--` as the test's own user. The
+ * first time a run-user git call moves a copy's files (`read-tree -m -u`), it runs `first` before:
+ * a shell snippet that may fail the call (`exit 1`) or change something meanwhile.
+ */
+function setprivOnFirstMove(dir: string, first: string): string {
+  const bin = path.join(dir, "setpriv");
+  const mark = path.join(dir, "moved");
+  writeFileSync(
+    bin,
+    [
+      "#!/bin/sh",
+      'while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done',
+      "shift",
+      'case " $* " in',
+      `  *" read-tree -m -u "*) if [ ! -e '${mark}' ]; then : > '${mark}'; ${first}; fi ;;`,
+      "esac",
+      'exec "$@"',
+      "",
+    ].join("\n"),
+  );
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
+/**
+ * `c` as the test's own user, through a setpriv stand-in that acts on the first file move: `fail`
+ * makes it fail, `{ moveBranchTo }` points the copy's branch in the mirror at that commit first
+ * (another writer moving the branch while a sync moves files).
+ */
+export function onFirstMove(
+  f: Fixture,
+  c: CheckoutRef,
+  what: "fail" | { moveBranchTo: string },
+): { ws: Workspaces; ref: CheckoutRef; cleanup: () => void } {
+  const dir = mkdtempSync(path.join(tmpdir(), "polvo-setpriv-"));
+  const first =
+    what === "fail"
+      ? "exit 1"
+      : `env -i PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir='${c.mirrorPath}' update-ref 'refs/heads/${c.branch}' '${what.moveBranchTo}' || exit 99`;
+  const ws = createWorkspaces({
+    dataDir: f.data,
+    allowLocalRemotes: true,
+    setprivBin: setprivOnFirstMove(dir, first),
+  });
+  const runAs = { uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0 };
+  return { ws, ref: { ...c, runAs }, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}

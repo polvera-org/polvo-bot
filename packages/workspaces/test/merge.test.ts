@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { assertGit, checkGitVersion, type CheckoutRef } from "../src/index.js";
-import { OWNER, makeFixture, mirrorOf, newCheckout, sh, type Fixture } from "./helpers.js";
+import { OWNER, makeFixture, mirrorOf, newCheckout, onFirstMove, sh, type Fixture } from "./helpers.js";
 
 let f: Fixture;
 beforeAll(() => {
@@ -322,6 +322,27 @@ describe("mergeInto", () => {
     expect(s.tipSha).toBe(m.sha);
     expect(s.stat.files.map((x) => x.path)).toEqual(["README.md"]);
   });
+
+  test.skipIf(process.platform === "win32")(
+    "the branch moved while the files did: files back, stale, the copy is clean",
+    async () => {
+      const lead = await newCheckout(f);
+      const child = await childOf(lead);
+      write(child.checkoutPath, "raced.txt", "child\n");
+      await save(child);
+      const leadTip = tipOf(lead);
+      // The lead has no commit of its own: its tip is its base. Another commit stands in.
+      const { ws, ref, cleanup } = onFirstMove(f, lead, { moveBranchTo: tipOf(child) });
+      await expect(
+        ws
+          .mergeInto({ from: child.branch, into: ref, message: "m", author: OWNER })
+          .finally(cleanup),
+      ).rejects.toMatchObject({ code: "stale" });
+      expect(existsSync(path.join(lead.checkoutPath, "raced.txt"))).toBe(false);
+      sh(lead.mirrorPath, "update-ref", `refs/heads/${lead.branch}`, leadTip);
+      expect((await f.ws.status(lead)).clean).toBe(true);
+    },
+  );
 
   test("refuses a copy whose HEAD is not its branch tip", async () => {
     const lead = await newCheckout(f);
