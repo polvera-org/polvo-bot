@@ -2,14 +2,18 @@
 // result with shared's zod schemas, so a drift here fails a test instead of reaching the web app.
 import { createHash } from "node:crypto";
 
+import { isPolvoBranch } from "@polvo/engine";
 import type { ApprovalView, HarnessInstallStatus, LoginStatus } from "@polvo/engine";
 import type {
   Agent,
   CredentialMeta,
   Message,
   Run,
+  RunEgress,
   Session,
+  SessionWork,
   SessionWorkspace,
+  SpaceEgressRow,
   Skill,
   Space,
   SpaceSettings,
@@ -25,7 +29,10 @@ import type {
   HarnessSignInDto,
   MessageDto,
   RunDto,
+  RunEgressDto,
   SessionDto,
+  SessionWorkDto,
+  SpaceEgressDto,
   SkillDto,
   SpaceDto,
   SpaceSettingsDtoOutput,
@@ -458,5 +465,62 @@ export function harnessSignInDto(s: LoginStatus, slot: string): HarnessSignInDto
           error: s.session.error,
         }
       : null,
+  };
+}
+
+/**
+ * A chat folder's row of the Work strip (agent-computer design 8.5), as the work watcher last read
+ * it from GitHub. `outsidePrefix`: pushed under a name other than Polvo's own `polvo/` (or `agent/`).
+ */
+export function sessionWorkDto(w: SessionWork, workspaceName: string | null): SessionWorkDto {
+  return {
+    sessionId: w.sessionId,
+    workspaceId: w.workspaceId,
+    workspaceName,
+    remoteBranch: w.remoteBranch,
+    remoteSha: w.remoteSha,
+    tipSha: w.tipSha,
+    unpushed: w.unpushed,
+    outsidePrefix: w.remoteBranch !== null && !isPolvoBranch(w.remoteBranch),
+    pr:
+      w.prNumber !== null && w.prState !== null
+        ? {
+            number: w.prNumber,
+            url: w.prUrl ?? "",
+            state: w.prState as NonNullable<SessionWorkDto["pr"]>["state"],
+            draft: w.prDraft,
+            title: w.prTitle ?? "",
+            base: w.prBase ?? "",
+          }
+        : null,
+    checks: { state: w.checksState as SessionWorkDto["checks"]["state"], url: w.checksUrl },
+    rewrittenAt: isoOrNull(w.rewrittenAt),
+    seenAt: isoOrNull(w.seenAt),
+  };
+}
+
+/** One host a run reached or was refused (design 10). Host names only. */
+export function runEgressDto(e: RunEgress): RunEgressDto {
+  return {
+    host: e.host,
+    port: e.port,
+    allowed: e.allowed,
+    reason: e.allowed ? null : (e.reason as RunEgressDto["reason"]),
+    connects: e.connects,
+    firstAt: iso(e.firstAt),
+    lastAt: iso(e.lastAt),
+  };
+}
+
+/** One host across the space's runs (Settings › Security). */
+export function spaceEgressDto(e: SpaceEgressRow): SpaceEgressDto {
+  return {
+    host: e.host,
+    port: e.port,
+    allowed: e.allowed,
+    reason: e.allowed ? null : e.reason,
+    connects: e.connects,
+    runs: e.runs,
+    lastAt: iso(e.lastAt),
   };
 }

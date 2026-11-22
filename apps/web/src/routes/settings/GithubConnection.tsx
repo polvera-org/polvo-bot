@@ -25,17 +25,33 @@ import { Section } from "../../components/Section";
 import { safeHref } from "../../lib/links";
 import { needsNewToken, tokenState } from "./githubWords";
 
-/** What to tick on GitHub's token page, and why, in the order GitHub lists them. */
+/**
+ * What to tick on GitHub's token page, and why. Repository permissions only. The same token serves
+ * reviews and the agent's computer.
+ */
 export const TOKEN_PERMISSIONS = [
   { name: "Metadata", access: "Read-only", why: "GitHub ticks this one for you." },
   {
     name: "Contents",
     access: "Read and write",
-    why: "To open fix PRs. Read-only is enough for reviews.",
+    why: "To clone, fetch and push branches. Read-only is enough for reviews.",
   },
-  { name: "Issues", access: "Read and write", why: "To add a label when something needs you." },
-  { name: "Pull requests", access: "Read and write", why: "To post reviews." },
+  {
+    name: "Pull requests",
+    access: "Read and write",
+    why: "To open, comment on, review and edit pull requests.",
+  },
+  { name: "Issues", access: "Read and write", why: "For issues, labels and comments." },
+  { name: "Commit statuses", access: "Read-only", why: "To show whether checks pass." },
+  { name: "Actions", access: "Read-only", why: "So an agent can read why CI failed." },
 ] as const;
+
+/** What the token must never have, said once under the list. */
+export const TOKEN_NEVER = "Give it no account permissions, and never Workflows or Administration.";
+
+/** Polvo does not guard the default branch; the owner does, on GitHub (design 4.5). */
+export const BRANCH_PROTECTION =
+  "polvo does not protect your default branch. If you want that, turn on branch protection on GitHub (private repositories need a paid plan).";
 
 /**
  * The connection: the setup guide and the paste field before a token, then the bot account, the
@@ -74,8 +90,9 @@ function SetupGuide({ connection }: { connection: GithubConnection }) {
         <li className="gh-step">
           <span className="gh-step__title">Make a token for the bot</span>
           <span className="gh-step__body">
-            Signed in as the bot, open GitHub&apos;s token page and make a fine-grained token. Pick
-            the repositories, then set these permissions:
+            Signed in as the bot, open GitHub&apos;s token page and make a fine-grained token. For
+            Repository access, choose Only select repositories, and pick only ones you would accept
+            leaking. Set an expiry, for example 90 days. Then set these permissions:
           </span>
           <ul className="gh-perms" aria-label="Permissions to set">
             {TOKEN_PERMISSIONS.map((p) => (
@@ -84,6 +101,7 @@ function SetupGuide({ connection }: { connection: GithubConnection }) {
               </li>
             ))}
           </ul>
+          <span className="gh-step__body">{TOKEN_NEVER}</span>
           {tokenPage ? (
             <a className="polvo-link gh-out" href={tokenPage} target="_blank" rel="noreferrer">
               Open GitHub&apos;s token page
@@ -100,6 +118,7 @@ function SetupGuide({ connection }: { connection: GithubConnection }) {
         The token is stored encrypted and is never shown again. polvo only comments and opens its
         own small pull requests: it never approves, merges or pushes to yours.
       </p>
+      <p className="set-lede">{BRANCH_PROTECTION}</p>
     </Section>
   );
 }
@@ -219,6 +238,7 @@ function Connected({ connection: c }: { connection: GithubConnection }) {
         </div>
       </div>
       <div className="set-pad gh-conn__more">
+        <p className="set-row__line gh-conn__note">{BRANCH_PROTECTION}</p>
         {broken ? (
           <TokenForm label="Save the new token" />
         ) : (

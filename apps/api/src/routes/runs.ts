@@ -1,14 +1,14 @@
 // Runs and approvals. Approvals are a resource of their own: not every approval has a run (a pull
 // request, a page publish). The first decision wins; a second one answers 409.
 import type { Engine } from "@polvo/engine";
-import { getRun } from "@polvo/db";
-import { APPROVAL_STATUSES, approvalDecisionInput, approvalSchema, runSchema } from "@polvo/shared";
+import { getRun, listRunEgress } from "@polvo/db";
+import { APPROVAL_STATUSES, approvalDecisionInput, approvalSchema, runEgressListSchema, runSchema } from "@polvo/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
 import { isVisibleEvent } from "../dto/load.js";
-import { approvalDto, runDto } from "../dto/map.js";
+import { approvalDto, runDto, runEgressDto } from "../dto/map.js";
 import { inSpace, spaceOf, userOf } from "../http/context.js";
 import { conflict, notFound } from "../http/errors.js";
 import { cursorOf, streamRun } from "../http/sse.js";
@@ -41,6 +41,13 @@ export function runRoutes(app: ZApp, ctx: RouteContext): void {
   app.get("/api/runs/:id", { schema: { params: idParam, response: { 200: runSchema } } }, async (req) =>
     runDto(await mustRun(req, req.params.id)),
   );
+
+  // The run's "Network" section (agent-computer design 10): the hosts it reached or was refused,
+  // most connections first. Host names only; the proxy never sees a path.
+  app.get("/api/runs/:id/egress", { schema: { params: idParam, response: { 200: runEgressListSchema } } }, async (req) => {
+    const run = await mustRun(req, req.params.id);
+    return { items: (await inSpace(req, (db) => listRunEgress(db, run.id))).map(runEgressDto) };
+  });
 
   app.post("/api/runs/:id/cancel", { schema: { params: idParam, response: { 200: runSchema } } }, async (req) => {
     const run = await mustRun(req, req.params.id);

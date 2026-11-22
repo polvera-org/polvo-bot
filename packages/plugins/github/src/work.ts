@@ -1,0 +1,114 @@
+// `GitHubWork` (agent's computer design 8.4): what the host's work watcher asks GitHub about a
+// chat's branch, through the plugin's own connection (the bot account's token, `withApi`), never
+// the run's broker. Reads only. The token stays inside `withApi`; what comes back is GitHub's
+// untrusted text, cut to the fields the Work strip shows.
+import { serviceKey, type SpaceRef } from "@polvo/kernel";
+
+import { isGithubError, type GhPull } from "./api.js";
+import { GitHubOff } from "./control.js";
+import { botUserId, withApi, type Scope } from "./scope.js";
+
+/** A pull request as the Work strip shows it. */
+export interface WorkPull {
+  number: number;
+  url: string;
+  state: "open" | "merged" | "closed";
+  draft: boolean;
+  title: string;
+  base: string;
+  headSha: string;
+  /** The author's numeric id; null when GitHub did not say. */
+  authorId: number | null;
+}
+
+/** The checks on one commit. `unknown`: the token may not read them. */
+export interface WorkChecks {
+  state: "passing" | "failing" | "running" | "none" | "unknown";
+  /** A failing check's page, when there is one. */
+  url: string | null;
+}
+
+export interface GitHubWorkService {
+  /** The bot account's numeric id, or null before the token was ever checked. */
+  botId(space: SpaceRef): Promise<number | null>;
+  /** The branch's head on GitHub, or null when it has no such branch. */
+  branchHead(space: SpaceRef, fullName: string, branch: string): Promise<string | null>;
+  /** Pull requests from this branch of this repository, any state, newest first (at most 10). */
+  pullsByHead(space: SpaceRef, fullName: string, branch: string): Promise<WorkPull[]>;
+  /** The check runs and commit statuses on `sha`, as one state. Never throws for a 403 or 404. */
+  checks(space: SpaceRef, fullName: string, sha: string): Promise<WorkChecks>;
+}
+
+export const GitHubWork = serviceKey<GitHubWorkService>("github-work");
+
+/** Conclusions that make a finished check run red. */
+const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure"]);
+
+/** A list read the token may not make: 403 (no checks permission) or 404 (no access). */
+const unreadable = (err: unknown) =>
+  isGithubError(err) && (err.kind === "forbidden" || err.kind === "not_found" || err.kind === "unauthorized");
+
+export function workPullOf(p: GhPull): WorkPull {
+  const merged = p.merged === true || (typeof p.merged_at === "string" && p.merged_at !== "");
+  return {
+    number: p.number,
+    url: p.html_url,
+    state: merged ? "merged" : p.state === "open" ? "open" : "closed",
+    draft: p.draft,
+    title: p.title.slice(0, 256),
+    base: p.base.ref,
+    headSha: p.head.sha,
+    authorId: p.user?.id ?? null,
+  };
+}
+
+/**
+ * One state from check runs and statuses, `null` for a list that could not be read. Red wins; a
+ * list that could not be read makes the rest `unknown` (it may hide a failure); then anything
+ * still going is `running`; nothing at all is `none`.
+ */
+export function checksStateOf(
+  runs: { status: string; conclusion?: string | null | undefined; html_url?: string | null | undefined }[] | null,
+  statuses: { state: string; target_url?: string | null | undefined }[] | null,
+): WorkChecks {
+  const failedRun = runs?.find((r) => r.status === "completed" && FAILED.has(r.conclusion ?? ""));
+  const failedStatus = statuses?.find((s) => s.state === "failure" || s.state === "error");
+  if (failedRun || failedStatus)
+    return { state: "failing", url: failedRun?.html_url ?? failedStatus?.target_url ?? null };
+  if (runs === null || statuses === null) return { state: "unknown", url: null };
+  if (runs.some((r) => r.status !== "completed") || statuses.some((s) => s.state === "pending"))
+    return { state: "running", url: null };
+  return { state: runs.length + statuses.length > 0 ? "passing" : "none", url: null };
+}
+
+export function createWork(scopes: Map<string, Scope>): GitHubWorkService {
+  const scope = (space: SpaceRef): Scope => {
+    const s = scopes.get(space.id);
+    if (!s) throw new GitHubOff();
+    return s;
+  };
+  const orNull = async <T>(p: Promise<T>): Promise<T | null> => {
+    try {
+      return await p;
+    } catch (err) {
+      if (unreadable(err)) return null;
+      throw err;
+    }
+  };
+  return {
+    botId: (space) => botUserId(scope(space)),
+    branchHead: (space, fullName, branch) => withApi(scope(space), (api) => api.branchHead(fullName, branch)),
+    async pullsByHead(space, fullName, branch) {
+      const pulls = await withApi(scope(space), (api) => api.pullsByHead(fullName, branch));
+      // `head` filters by owner and branch; a fork's branch of the same name is not this one.
+      const same = (name: string | undefined) => (name ?? fullName).toLowerCase() === fullName.toLowerCase();
+      return pulls.filter((p) => p.head.ref === branch && same(p.head.repo?.full_name)).map(workPullOf);
+    },
+    async checks(space, fullName, sha) {
+      const s = scope(space);
+      const runs = await orNull(withApi(s, (api) => api.checkRuns(fullName, sha)));
+      const statuses = await orNull(withApi(s, (api) => api.statuses(fullName, sha)));
+      return checksStateOf(runs, statuses);
+    },
+  };
+}

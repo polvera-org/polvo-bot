@@ -17,6 +17,7 @@ import {
 import { useState } from "react";
 
 import {
+  ApiError,
   errorMessage,
   unsavedWorkOf,
   useHarnesses,
@@ -27,6 +28,7 @@ import {
   type Approval,
   type Proposal,
   type Session,
+  type SessionWork,
   type Thread,
   type UnsavedWorkDetails,
   type WorkDecision,
@@ -232,6 +234,62 @@ export function ProposalChangesSheet({
             </ul>
           )}
         </>
+      )}
+    </Sheet>
+  );
+}
+
+/**
+ * "View changes" of a row of the Work strip: the folder's changes, read-only, with the same rows
+ * as the chat's changes. The strip holds no buttons that change anything.
+ */
+export function WorkChangesSheet({
+  open,
+  onClose,
+  work,
+  branch,
+}: {
+  open: boolean;
+  onClose: () => void;
+  work: Pick<SessionWork, "sessionId" | "workspaceId" | "workspaceName">;
+  branch: string;
+}) {
+  const diff = useSessionDiff(work.sessionId, open, work.workspaceId);
+  // The API answers 404 when the folder has nothing waiting: that is an empty list, not an error.
+  const nothing = diff.error instanceof ApiError && diff.error.status === 404;
+  const files = diff.data?.files ?? [];
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      size="lg"
+      title={`Changes in ${branch}`}
+      description={
+        diff.data
+          ? `${plural(files.length, "file")}${work.workspaceName ? ` in ${work.workspaceName}` : ""}. Lines with + were added, lines with − were removed.`
+          : undefined
+      }
+    >
+      {diff.isPending && !nothing ? (
+        <SkeletonList label="Loading the changes" rows={4} />
+      ) : diff.isError && !nothing ? (
+        <Banner
+          tone="danger"
+          title="Couldn't load the changes."
+          action={
+            <Button size="sm" onClick={() => void diff.refetch()}>
+              Try again
+            </Button>
+          }
+        />
+      ) : files.length === 0 ? (
+        <p className="sheet-note">No changes waiting in this folder.</p>
+      ) : (
+        <ul className="diff-files" role="list">
+          {files.map((f, i) => (
+            <DiffFileView key={f.path} file={f} startOpen={i === 0 && !f.hidden} />
+          ))}
+        </ul>
       )}
     </Sheet>
   );

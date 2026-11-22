@@ -68,6 +68,7 @@ const pull = z.object({
   state: z.string(),
   draft: z.boolean().default(false),
   merged: z.boolean().optional(),
+  merged_at: z.string().nullable().optional(),
   user: z.object({ login: z.string(), id: z.number().optional() }).nullable(),
   head: branchRef,
   base: branchRef,
@@ -130,6 +131,15 @@ const threadsPage = z.object({
 const branch = z.object({ name: z.string(), protected: z.boolean().default(false) });
 const fileContent = z.object({ type: z.string(), encoding: z.string().optional(), content: z.string().optional() });
 const label = z.object({ name: z.string() });
+const branchTip = z.object({ commit: z.object({ sha: z.string() }).optional() });
+const checkRun = z.object({
+  status: z.string(),
+  conclusion: z.string().nullable().optional(),
+  html_url: z.string().nullable().optional(),
+});
+const checkRuns = z.object({ check_runs: z.array(checkRun) });
+const commitStatus = z.object({ state: z.string(), target_url: z.string().nullable().optional() });
+const combinedStatus = z.object({ statuses: z.array(commitStatus) });
 
 export type GhUser = z.infer<typeof user>;
 export type GhRepoInfo = z.infer<typeof repo>;
@@ -465,6 +475,37 @@ export function createGithubApi(o: GithubApiOptions) {
           what: `labels on ${fullName}#${n}`,
         })
       ).data.map((l) => l.name),
+    /** A branch's head commit, or null when GitHub has no such branch. */
+    async branchHead(fullName: string, name: string): Promise<string | null> {
+      const what = `the branch ${name} of ${fullName}`;
+      const a = await call("GET", `${repoPath(fullName)}/branches/${enc(name)}`, { what });
+      if (a.status === 404) return null;
+      if (a.status !== 200) throw failure(a, what);
+      const parsed = branchTip.safeParse(a.body);
+      return parsed.success ? (parsed.data.commit?.sha ?? null) : null;
+    },
+    /** Pull requests whose head is `owner:branch` in this repository, any state, newest first. */
+    pullsByHead: (fullName: string, branch: string) =>
+      json(
+        "GET",
+        `${repoPath(fullName)}/pulls?state=all&head=${enc(`${fullName.split("/")[0] ?? ""}:${branch}`)}&per_page=10&sort=created&direction=desc`,
+        z.array(pull),
+        { what: `the pull requests of ${branch} in ${fullName}` },
+      ).then((r) => r.data),
+    /** The check runs on a commit (at most 100). Needs the token's checks read permission. */
+    checkRuns: async (fullName: string, sha: string) =>
+      (
+        await json("GET", `${repoPath(fullName)}/commits/${enc(sha)}/check-runs?per_page=100`, checkRuns, {
+          what: `the check runs of ${sha.slice(0, 12)}`,
+        })
+      ).data.check_runs,
+    /** The commit statuses on a commit (the legacy status API), latest per context. */
+    statuses: async (fullName: string, sha: string) =>
+      (
+        await json("GET", `${repoPath(fullName)}/commits/${enc(sha)}/status?per_page=100`, combinedStatus, {
+          what: `the statuses of ${sha.slice(0, 12)}`,
+        })
+      ).data.statuses,
     async removeLabel(fullName: string, n: number, name: string): Promise<string[]> {
       const a = await call("DELETE", `${repoPath(fullName)}/issues/${n}/labels/${enc(name)}`, {
         what: `a label on ${fullName}#${n}`,

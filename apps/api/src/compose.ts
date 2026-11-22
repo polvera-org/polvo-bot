@@ -36,6 +36,8 @@ import {
   createEgressProxy,
   createEngine,
   createOrchestration,
+  createWorkWatcher,
+  WorkWatcherService,
   createIsolationSelfTest,
   createHarnessInstaller,
   createHarnessLogin,
@@ -87,7 +89,7 @@ import { createApiLogger } from "./logger.js";
 import { createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
 import { ensureHarnessUser } from "./ops/harness-user.js";
 import { checkIsolationAtBoot, createOpsSocket, opsSocketPath } from "./ops/isolation.js";
-import { firstPartyPlugins, harnessLoginRecipes, harnessRecipes, harnessesForProbe } from "./plugins/registry.js";
+import { GitHubWork, firstPartyPlugins, harnessLoginRecipes, harnessRecipes, harnessesForProbe } from "./plugins/registry.js";
 import { createHostNotifier } from "./push/index.js";
 import type { PushSender } from "./push/index.js";
 import { spaceRefOf } from "./routes/instance.js";
@@ -607,6 +609,16 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   const orchestration = createOrchestration(engine, opts.orchestration);
   engine.extend(orchestration.extension);
   kernel.services.provide(OrchestrationService, orchestration);
+  // The Work strip's rows (agent-computer design 8.4): read from GitHub through the GitHub
+  // plugin's connection after each computer run (the runner calls `observe`) and once a minute.
+  const work = createWorkWatcher({
+    github: () => kernel.services.maybe(GitHubWork) ?? null,
+    workspaces,
+    spaces: engine.internals.spaces,
+    redactor,
+    log: log.child({ area: "work" }),
+  });
+  kernel.services.provide(WorkWatcherService, work);
   engine.provide();
   // `engine.provide()` may or may not register these (a parallel step adds Budget): never twice.
   if (!kernel.services.maybe(Budget)) kernel.services.provide(Budget, budget);
@@ -626,6 +638,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     ...(opts.extraPlugins ?? []),
   ]);
   const { mcpUrl } = await engine.start();
+  work.start();
 
   const auth = createAuth(pool, config);
   const opened = new Set<string>();
@@ -781,6 +794,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
         await automations.stop();
         // No report is delivered while the engine shuts down: the next start delivers it.
         orchestration.dispose();
+        await work.stop();
         await engine.shutdown();
         push.dispose();
         await push.idle();
