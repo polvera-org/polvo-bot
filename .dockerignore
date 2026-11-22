@@ -8,7 +8,8 @@
 #          workspace, so every package.json under apps/ and packages/; turbo build of @polvo/api...
 #          and @polvo/web, which read turbo.json, tsconfig.base.json and vitest.shared.ts, the
 #          last one imported by apps/web/vite.config.ts)
-#   base   COPY deploy/homelab/polvo.nft, deploy/workspace/entrypoint.sh
+#   base   COPY deploy/homelab/polvo.nft, deploy/workspace/entrypoint.sh, and deploy/agent's
+#          gh shim, credential helper, pre-push hook and README (not its tests)
 # Adding a COPY of anything else means adding it here too; the build fails loudly when it is
 # missing.
 
@@ -27,6 +28,10 @@
 !packages
 !deploy/homelab/polvo.nft
 !deploy/workspace/entrypoint.sh
+!deploy/agent/bin/gh
+!deploy/agent/libexec/git-credential-polvo
+!deploy/agent/hooks/pre-push
+!deploy/agent/README.md
 
 # Out again, from inside apps/ and packages/.
 # Every dotfile and dot folder: .env files, .npmrc, .netrc, .mcp.json, .aws, .config (gh's token),

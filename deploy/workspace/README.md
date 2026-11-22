@@ -56,6 +56,13 @@ everyone else. No harness CLI is in the image: they are installed at run time, a
 `/opt/polvo-harness` (owned by `polvo`, mode 0755, so pool users can run but not change them); see
 [Harness CLIs](#harness-clis-install-then-sign-in).
 
+The agent's computer has its own folder, `/opt/polvo/agent`, root-owned, read and execute only for
+every run user: the GitHub CLI pinned by version and sha256 per architecture (`GH_VERSION`,
+`GH_SHA256_AMD64`, `GH_SHA256_ARM64` in the Dockerfile) at `libexec/gh`, and from
+[`../agent/`](../agent/README.md) the `gh` shim (`bin/gh`), git's credential helper
+(`libexec/git-credential-polvo`), the `pre-push` hook (`hooks/`) and the rules (`README.md`). The
+shim and the hook are guidance, not a security control.
+
 Node is 26 (`node:26-bookworm-slim`), which has no corepack. pnpm is installed at build time with
 `npm install -g`, at the version `package.json`'s `packageManager` pins (read from the file, so a
 pin change rebuilds it), into `/usr/local/lib/node_modules` with `/usr/local/bin/pnpm`: root-owned,
@@ -717,7 +724,9 @@ polvo restore ~/polvo-backup.tar --force       # onto one in use; a backup of it
 The archive is one file, mode 0600, made by `../homelab/backup.sh --volume`: the database
 (`pg_dump -Fc` through `compose exec db`), the data volume (GNU tar with numeric owners, ACLs and
 xattrs, run in a throwaway `pgvector/pgvector` container and streamed out, so it works the same on
-every runtime; `runs/` and `tmp/` left out, as on the homelab), and a manifest. The harness volume
+every runtime; `runs/` and `tmp/` left out, as on the homelab, and the tool homes under
+`agent-home/*/`: `.local`, `.cargo/bin`, `.cargo/registry`, `.cargo/git`, `go` and `tool-cache`,
+which are reinstallable), and a manifest. The harness volume
 is not in it: the CLIs are installed again from the plugin's page.
 
 **The key and the known sign-in files are left out by default.** The dump holds every saved

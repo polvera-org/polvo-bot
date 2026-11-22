@@ -174,6 +174,35 @@ RUN set -eu; \
     printf 'IMAGE_POLVO_UID=%s\nIMAGE_POLVO_GID=%s\nIMAGE_AGENT_UIDS=%s\nIMAGE_UNTRUSTED_UIDS=%s\nIMAGE_CHECK_UID=%s\nIMAGE_LOGIN_UID=%s\n' \
       "$POLVO_UID" "$POLVO_GID" "$AGENT_UIDS" "$UNTRUSTED_UIDS" "$CHECK_UID" "$LOGIN_UID" >/opt/polvo/workspace/image.env
 
+# The agent's computer (docs/plans/agent-computer.design.md 4.2, 6): /opt/polvo/agent, root-owned,
+# read and execute only for every run user. The real gh goes to libexec (the shim in bin, first on
+# a computer run's PATH, execs it with a lent token); pinned by version and the sha256 of each
+# architecture's tarball, from the release's gh_<version>_checksums.txt. A new GH_VERSION without
+# new sums fails the build, on purpose.
+ARG GH_VERSION=2.105.0
+ARG GH_SHA256_AMD64=79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
+ARG GH_SHA256_ARM64=b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02
+RUN set -eu; \
+    arch=$(dpkg --print-architecture); \
+    case "$arch" in \
+      amd64) sum=$GH_SHA256_AMD64 ;; \
+      arm64) sum=$GH_SHA256_ARM64 ;; \
+      *) echo "no gh checksum for $arch" >&2; exit 1 ;; \
+    esac; \
+    tgz=/tmp/gh.tar.gz; \
+    curl -fsSL --proto '=https' -o "$tgz" \
+      "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${arch}.tar.gz"; \
+    echo "$sum  $tgz" | sha256sum -c -; \
+    install -d -o root -g root -m 0755 /opt/polvo/agent /opt/polvo/agent/bin /opt/polvo/agent/libexec /opt/polvo/agent/hooks; \
+    tar -xzf "$tgz" -C /tmp "gh_${GH_VERSION}_linux_${arch}/bin/gh"; \
+    install -o root -g root -m 0755 "/tmp/gh_${GH_VERSION}_linux_${arch}/bin/gh" /opt/polvo/agent/libexec/gh; \
+    rm -rf "$tgz" "/tmp/gh_${GH_VERSION}_linux_${arch}"; \
+    /opt/polvo/agent/libexec/gh --version
+COPY --chmod=0755 deploy/agent/bin/gh /opt/polvo/agent/bin/gh
+COPY --chmod=0755 deploy/agent/libexec/git-credential-polvo /opt/polvo/agent/libexec/git-credential-polvo
+COPY --chmod=0755 deploy/agent/hooks/pre-push /opt/polvo/agent/hooks/pre-push
+COPY --chmod=0644 deploy/agent/README.md /opt/polvo/agent/README.md
+
 # The firewall template stays where it is (deploy/homelab/polvo.nft); the entrypoint renders it.
 COPY --chmod=0644 deploy/homelab/polvo.nft /opt/polvo/workspace/polvo.nft
 COPY --chmod=0755 deploy/workspace/entrypoint.sh /opt/polvo/workspace/entrypoint.sh
