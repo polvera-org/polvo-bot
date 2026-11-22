@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -150,6 +151,25 @@ describe("fetch and sync", () => {
     const after = { ...fresh, baseSha: next };
     expect(await f.ws.isClean(after)).toBe(true);
     expect(await f.ws.syncToBase(after, "main")).toEqual({ status: "current", baseSha: next });
+  });
+
+  test("moves a clean copy whose files have new stat data (a chmod, a touch) to the base's tip", async () => {
+    writeFileSync(path.join(f.owner, "STAT.md"), "one\n");
+    sh(f.owner, "add", "-A");
+    sh(f.owner, "commit", "-q", "-m", "stat one");
+    await f.ws.updateBase({ mirrorPath: await mirrorOf(f) });
+    const c = await newCheckout(f);
+    const file = path.join(c.checkoutPath, "STAT.md");
+    const mode = statSync(file).mode & 0o777;
+    chmodSync(file, 0o600);
+    chmodSync(file, mode);
+    utimesSync(file, new Date("2020-01-01T00:00:00Z"), new Date("2020-01-01T00:00:00Z"));
+    writeFileSync(path.join(f.owner, "STAT.md"), "two\n");
+    sh(f.owner, "commit", "-q", "-am", "stat two");
+    await f.ws.updateBase({ mirrorPath: c.mirrorPath });
+    const next = sh(f.owner, "rev-parse", "main");
+    expect(await f.ws.syncToBase({ ...c }, "main")).toEqual({ status: "synced", baseSha: next });
+    expect(readFileSync(file, "utf8")).toBe("two\n");
   });
 });
 

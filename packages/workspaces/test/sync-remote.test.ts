@@ -1,7 +1,7 @@
 // Commits that landed on a pushed branch's remote copy (a fix merged into it, or one Polvo landed):
 // `syncToRemote` brings them into the local branch, so the next push is a fast-forward and not a
 // refused one (github-autofix design 2.2). Conflicts and unsaved changes change nothing.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -68,6 +68,38 @@ describe("sync with the remote branch", () => {
       tipSha: next,
       remoteSha: next,
     });
+  });
+
+  test("a file the copy holds that the remote changed moves too, whatever its stat data says", async () => {
+    // Live run: GitHub merged a fix into the chat's branch, and "Sync with GitHub" failed with
+    // "Entry '<file>' not uptodate. Cannot merge." on a clean copy. After the host's commit the
+    // copy's index has no stat data for the committed files, and a chown, chmod or rewrite of a
+    // file changes its ctime: either way read-tree refused until the index was refreshed.
+    const { c, branch } = await pushedCopy("kept.md");
+    const first = landOnRemote(branch, "kept.md", "fixed on the remote\n");
+    expect(await f.ws.syncToRemote(c, { remoteUrl: f.remote, remoteBranch: branch, author: OWNER })).toEqual({
+      status: "synced",
+      tipSha: first,
+      remoteSha: first,
+    });
+    expect(readFileSync(path.join(c.checkoutPath, "kept.md"), "utf8")).toBe("fixed on the remote\n");
+
+    // Same content, new stat data: mode changed and back (ctime), an older mtime.
+    const file = path.join(c.checkoutPath, "kept.md");
+    const mode = statSync(file).mode & 0o777;
+    chmodSync(file, 0o600);
+    chmodSync(file, mode);
+    utimesSync(file, new Date("2020-01-01T00:00:00Z"), new Date("2020-01-01T00:00:00Z"));
+    writeFileSync(path.join(c.checkoutPath, "README.md"), readFileSync(path.join(c.checkoutPath, "README.md")));
+    expect(await f.ws.isClean(c)).toBe(true);
+    const second = landOnRemote(branch, "kept.md", "fixed again\n");
+    landOnRemote(branch, "README.md", "readme from the remote\n");
+    const res = await f.ws.syncToRemote(c, { remoteUrl: f.remote, remoteBranch: branch, author: OWNER });
+    expect(res).toMatchObject({ status: "synced" });
+    expect(sh(c.mirrorPath, "merge-base", "--is-ancestor", second, (res as { tipSha: string }).tipSha)).toBe("");
+    expect(readFileSync(file, "utf8")).toBe("fixed again\n");
+    expect(readFileSync(path.join(c.checkoutPath, "README.md"), "utf8")).toBe("readme from the remote\n");
+    expect(await f.ws.isClean(c)).toBe(true);
   });
 
   test("both moved: a merge commit, and the next push is a fast-forward", async () => {
