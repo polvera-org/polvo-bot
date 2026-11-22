@@ -1,8 +1,10 @@
 // The real probes behind the boot self-test. Every child runs through the kernel's one privilege
 // drop (`dropPrivileges`, `probeChildCaps`): this file builds no setpriv line of its own.
 // Tests swap `setprivBin` for a stub, or replace a probe outright.
+import { lookup } from "node:dns/promises";
 import { readFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
+import { networkInterfaces } from "node:os";
 
 import type { RunAs } from "@polvo/kernel";
 import { dropPrivileges, execCapture, probeChildCaps } from "@polvo/kernel/harness";
@@ -57,7 +59,52 @@ export interface IsolationProbes {
   ownStatus(): Promise<Record<string, string>>;
   /** `unshare --user` as `runAs`, through the privilege drop: whether it made a user namespace. */
   userNamespaceAs(runAs: RunAs, timeoutMs: number): Promise<UserNamespaceOutcome>;
+  /**
+   * Whether a child running as `runAs` can open `file` and read one byte of it. What it read is
+   * never printed: the child answers `read` or `error <CODE>` only. Never rejects.
+   */
+  readAs(runAs: RunAs, file: string, timeoutMs: number): Promise<ReadOutcome>;
+  /**
+   * As `runAs`, the regular files two levels under each root (`<root>/<a>` and `<root>/<a>/<b>`)
+   * that the child can open for reading and does not own. `names[root]` adds first-level names
+   * to try when the root itself cannot be listed (a 0711 directory). Paths, owners and modes only:
+   * no file is read. Rejects when the probe did not run to an answer.
+   */
+  readableFilesAs(
+    runAs: RunAs,
+    roots: string[],
+    names: Record<string, string[]>,
+    timeoutMs: number,
+  ): Promise<ReadableFiles>;
+  /** Every IPv4 address of this process's network interfaces, loopback included. */
+  localAddresses(): Promise<string[]>;
+  /** The addresses a host name resolves to, for this process. A literal address is itself. */
+  resolveHost(host: string): Promise<string[]>;
 }
+
+/** How a read attempt as a run user ended. */
+export type ReadOutcome =
+  | { kind: "read" }
+  | { kind: "error"; code: string }
+  /** The probe itself did not run: proves nothing either way. */
+  | { kind: "failed"; reason: string };
+
+/** A file a run user could open that it does not own. */
+export interface ReadableFile {
+  path: string;
+  uid: number;
+  /** The permission bits, octal. */
+  mode: string;
+}
+
+export interface ReadableFiles {
+  found: ReadableFile[];
+  /** More were found than the child reports (it stops at READABLE_LIMIT). */
+  truncated: boolean;
+}
+
+/** The most readable files the walking child reports. One is enough to fail. */
+export const READABLE_LIMIT = 200;
 
 /** How `unshare --user /bin/true` as a run user ended. */
 export type UserNamespaceOutcome =
@@ -103,6 +150,80 @@ const DATAGRAM_SCRIPT = [
   "s.on('error',(e)=>done('error '+(e.code||'UNKNOWN')));",
   "s.send(q,Number(p),h,(e)=>{if(e)done('error '+(e.code||'UNKNOWN'));});",
 ].join("");
+
+/**
+ * The reading child: opens the file named by the last argument, reads one byte into a buffer it
+ * drops, and prints `read` or `error <CODE>`. The byte is never written anywhere.
+ */
+const READ_SCRIPT = [
+  "const f=process.argv[process.argv.length-1];const fs=require('node:fs');",
+  "try{const d=fs.openSync(f,'r');try{fs.readSync(d,Buffer.alloc(1),0,1,null);}finally{fs.closeSync(d);}",
+  "process.stdout.write('read\\n');}catch(e){process.stdout.write('error '+(e.code||'UNKNOWN')+'\\n');}",
+].join("");
+
+/**
+ * The walking child: the last argument is JSON `{roots, names, limit}`. For each root it lists
+ * two levels (adding `names[root]` at the first), skips symlinks and anything not a regular
+ * file, and opens each file it does not own read-only and non-blocking, then closes it. Nothing
+ * is read. Prints one JSON line `{found, truncated}`.
+ */
+const WALK_SCRIPT = [
+  "const fs=require('node:fs'),p=require('node:path');",
+  "const {roots,names,limit}=JSON.parse(process.argv[process.argv.length-1]);",
+  "const me=process.getuid();const found=[];let truncated=false;",
+  "const ls=(d)=>{try{return fs.readdirSync(d);}catch{return [];}};",
+  "const st=(f)=>{try{return fs.lstatSync(f);}catch{return null;}};",
+  "const check=(f,s)=>{if(!s.isFile()||s.uid===me)return;",
+  "try{fs.closeSync(fs.openSync(f,fs.constants.O_RDONLY|fs.constants.O_NONBLOCK));}catch{return;}",
+  "if(found.length>=limit){truncated=true;return;}",
+  "found.push({path:f,uid:s.uid,mode:(s.mode&0o7777).toString(8)});};",
+  "for(const r of roots){const first=[...new Set([...ls(r),...(names[r]||[])])];",
+  "for(const a of first){const fa=p.join(r,a);const sa=st(fa);if(!sa||sa.isSymbolicLink())continue;",
+  "if(sa.isDirectory()){for(const b of ls(fa)){const fb=p.join(fa,b);const sb=st(fb);if(sb)check(fb,sb);}}",
+  "else check(fa,sa);}}",
+  "process.stdout.write(JSON.stringify({found,truncated})+'\\n');",
+].join("");
+
+export function parseReadLine(stdout: string): ReadOutcome {
+  const last = stdout.trim().split("\n").pop()?.trim() ?? "";
+  if (last === "read") return { kind: "read" };
+  const m = /^error ([A-Z0-9_]+)$/.exec(last);
+  if (m) return { kind: "error", code: m[1]! };
+  // Never echo the output: a child that printed something else may have printed what it read.
+  return { kind: "failed", reason: last ? "unexpected output" : "no output" };
+}
+
+/** The walking child's JSON line. Throws on anything else. */
+export function parseReadableFiles(stdout: string): ReadableFiles {
+  const last = stdout.trim().split("\n").pop() ?? "";
+  const v = JSON.parse(last) as Partial<ReadableFiles>;
+  if (!Array.isArray(v.found) || typeof v.truncated !== "boolean")
+    throw new Error("the walk printed no file list");
+  return {
+    found: v.found.map((f) => ({ path: String(f.path), uid: Number(f.uid), mode: String(f.mode) })),
+    truncated: v.truncated,
+  };
+}
+
+/**
+ * The host and port of a Postgres URL, nothing else: the user, password and database never leave
+ * this function, and a parse error says only that it failed. Null for a URL that names no TCP
+ * host (a Unix socket in `?host=/…`, or nothing to parse).
+ */
+export function databaseEndpoint(url: string): { host: string; port: number } | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  const socket = u.searchParams.get("host");
+  if (socket?.startsWith("/")) return null;
+  const host = (socket ?? u.hostname).replace(/^\[|\]$/g, "");
+  if (!host) return null;
+  const port = Number(u.port || "5432");
+  return Number.isInteger(port) && port > 0 && port < 65536 ? { host, port } : null;
+}
 
 export function parseConnectLine(stdout: string, ms: number): ConnectOutcome {
   const last = stdout.trim().split("\n").pop()?.trim() ?? "";
@@ -196,6 +317,16 @@ export function parseStatus(text: string): Record<string, string> {
 export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
   const nodeBin = o.nodeBin ?? process.execPath;
   const slack = o.startSlackMs ?? 4000;
+
+  /** A node child as `runAs`, through the kernel's privilege drop. */
+  async function runChild(script: string, args: string[], runAs: RunAs, timeoutMs: number) {
+    const cmd = dropPrivileges(nodeBin, ["-e", script, ...args], runAs, o.setprivBin);
+    return execCapture(cmd.bin, cmd.args, {
+      env: { PATH: "/usr/bin:/bin" },
+      cwd: "/",
+      timeoutMs: timeoutMs + slack,
+    });
+  }
 
   /** One node child as `runAs`, through the kernel's privilege drop, printing one outcome line. */
   async function childProbe(
@@ -331,6 +462,38 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
           reason: `${res.error ?? "no exit code"}${detail ? `: ${detail}` : ""}`,
         };
       return { kind: "refused", detail: detail || `exit ${res.code}` };
+    },
+
+    async readAs(runAs, file, timeoutMs) {
+      const res = await runChild(READ_SCRIPT, [file], runAs, timeoutMs);
+      if (!res.ok)
+        return {
+          kind: "failed",
+          reason: `${res.error}${res.stderr.trim() ? `: ${res.stderr.trim().slice(0, 160)}` : ""}`,
+        };
+      return parseReadLine(res.stdout);
+    },
+
+    async readableFilesAs(runAs, roots, names, timeoutMs) {
+      const arg = JSON.stringify({ roots, names, limit: READABLE_LIMIT });
+      const res = await runChild(WALK_SCRIPT, [arg], runAs, timeoutMs);
+      if (!res.ok)
+        throw new Error(
+          `${res.error}${res.stderr.trim() ? `: ${res.stderr.trim().slice(0, 160)}` : ""}`,
+        );
+      return parseReadableFiles(res.stdout);
+    },
+
+    async localAddresses() {
+      return Object.values(networkInterfaces())
+        .flatMap((xs) => xs ?? [])
+        .filter((a) => a.family === "IPv4")
+        .map((a) => a.address);
+    },
+
+    async resolveHost(host) {
+      const all = await lookup(host, { all: true });
+      return [...new Set(all.map((a) => a.address))];
     },
   };
 }

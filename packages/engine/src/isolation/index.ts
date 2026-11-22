@@ -1,14 +1,22 @@
 // The boot self-test of the walls and the predicate later steps read (design 9.3). See self-test.ts.
 export {
+  API_PORTS,
+  COMPUTER_CHECK_IDS,
+  DATA_DIR_NAMES,
   ISOLATION_CHECK_IDS,
   REFUSED_PORT_CANDIDATES,
   allowedBy,
   allowedPorts,
+  computerSelfTestPassed,
   createIsolationSelfTest,
   isolationProven,
+  publicReadable,
 } from "./self-test.js";
 export type {
   AllowedPorts,
+  ComputerCheckId,
+  ComputerSelfTestOptions,
+  ComputerSelfTestResult,
   IsolationCheckId,
   IsolationLine,
   IsolationReport,
@@ -17,9 +25,13 @@ export type {
   IsolationStatus,
 } from "./self-test.js";
 export {
+  READABLE_LIMIT,
   canonicalAddress,
+  databaseEndpoint,
   defaultIsolationProbes,
   parseConnectLine,
+  parseReadLine,
+  parseReadableFiles,
   parseDefaultGateway,
   parseProcNetListeners,
   parseResolvConf,
@@ -31,5 +43,8 @@ export type {
   IsolationProbes,
   ProbeListener,
   ProbeOptions,
+  ReadOutcome,
+  ReadableFile,
+  ReadableFiles,
   UserNamespaceOutcome,
 } from "./probes.js";
