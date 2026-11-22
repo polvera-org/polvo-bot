@@ -46,6 +46,7 @@ import {
   killUidProcesses,
 } from "@polvo/engine";
 import type {
+  EgressDecision,
   EgressProxy,
   Engine,
   EngineConfig,
@@ -438,8 +439,15 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   });
   let egress: EgressProxy | null = null;
   let egressPort: number | null = null;
+  // Each CONNECT's decision goes to the engine's egress log (`run_egress`, agent's computer design
+  // 10) once the engine exists; host names only, never the token.
+  let onEgressDecision: ((d: EgressDecision) => void) | null = null;
   if (config.isolation === "users") {
-    egress = createEgressProxy({ port: ports.egress, log: log.child({ area: "egress" }) });
+    egress = createEgressProxy({
+      port: ports.egress,
+      log: log.child({ area: "egress" }),
+      onDecision: (d) => onEgressDecision?.(d),
+    });
     egressPort = (await egress.listen()).port;
   }
 
@@ -468,6 +476,9 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       : null,
     loginAs: config.harnessLoginUid != null ? { uid: config.harnessLoginUid, gid: config.harnessLoginUid } : null,
     egressPort,
+    // The computer gate's lines (design 5.1, G1 and G2): only with POLVO_COMPUTER on, since
+    // nothing else reads them and the data walk adds to the boot.
+    computer: engineConfig.computerOn ? { databaseUrl: config.databaseUrl, dataDir } : null,
     log: log.child({ area: "isolation" }),
     ...(opts.isolationProbes ? { probes: opts.isolationProbes } : {}),
   });
@@ -588,6 +599,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     router: routerHook(createRouter({ ...routerCfg, redact })),
   };
   const engine = createEngine(engineOptions);
+  onEgressDecision = (d) => engine.runs.recordEgress(d);
   const delegation = createDelegation(engine, engineOptions);
   engine.extend(delegation);
   // Merging children uses `git merge-tree --write-tree`: below git 2.38 the API does not start.
