@@ -1,4 +1,5 @@
-// The agent's computer (design docs/plans/agent-computer.design.md): the credential broker.
+// The agent's computer (design docs/plans/agent-computer.design.md): the credential broker, the
+// tools a computer run is not offered.
 export {
   BROKER_AUDIT_ACTION,
   BROKER_HOSTS,
@@ -15,3 +16,9 @@ export type {
   CredentialBrokerDeps,
   IssuedBrokerToken,
 } from "./broker.js";
+export {
+  COMPUTER_HIDDEN_TOOLS,
+  HIDDEN_TOOL_MESSAGE,
+  computerToolNames,
+  hiddenFromComputer,
+} from "./tools.js";
