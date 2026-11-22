@@ -189,6 +189,12 @@ export interface RunSkill {
   files?: { path: string; content: string }[];
 }
 
+/** The two grants of a computer run, decided separately (agent's computer design, section 2). */
+export interface RunComputer {
+  box: boolean;
+  credential: boolean;
+}
+
 export interface RunRequest {
   runId: string;
   /** Sent on stdin where the CLI allows, never on argv if avoidable. */
@@ -263,6 +269,13 @@ export interface RunRequest {
    * `capabilities.autonomy`. Absent or false: the run is built exactly as before.
    */
   autonomy?: boolean;
+  /**
+   * A computer run (agent's computer design, section 2): set only by the engine's fail-closed
+   * gate, on top of `autonomy`, never by a plugin. `box`: shell, network on, tool homes, test
+   * database. `credential`: the broker lends the run the GitHub token, per command; the token is
+   * never in `env`, HOME or the checkout. Absent or null: a standard run, built exactly as before.
+   */
+  computer?: RunComputer | null;
   /**
    * The child's process limits (W12). Set by the engine for every run that has a run user;
    * `runHarnessProcess` applies them, so an adapter built on it needs to do nothing. Absent: none.
