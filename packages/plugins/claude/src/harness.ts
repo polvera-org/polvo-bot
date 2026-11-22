@@ -224,6 +224,21 @@ export function promptWithAttachments(req: RunRequest): string {
   return `${req.prompt}\n\nAttached files, relative to the working directory. Open them with the Read tool:\n${list}`;
 }
 
+/**
+ * The child's env before PATH: through the model proxy (S-01) the run's env without credentials
+ * plus the proxy's per-run token, else the run's env plus the sign-in.
+ */
+function childEnv(
+  req: RunRequest,
+  cacheEnv: Record<string, string>,
+  auth: ClaudeAuth,
+): Record<string, string> {
+  const proxied = req.modelProxy ?? null;
+  return proxied
+    ? { ...CLAUDE_ADAPTER_ENV, ...withoutCredentials(req.env), ...cacheEnv, ...proxyEnv(proxied) }
+    : { ...CLAUDE_ADAPTER_ENV, ...req.env, ...cacheEnv, ...authEnv(auth) };
+}
+
 export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
   const binName = o.bin ?? "claude";
   const uuid = o.uuid ?? randomUUID;
@@ -258,8 +273,6 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
   ): Promise<PreparedRun> {
     const summary = req.purpose === "summary";
     const mode = req.conversationId ? "resume" : "start";
-    // S-01: through the model proxy the child holds a per-run token only, never the credential.
-    const proxied = req.modelProxy ?? null;
     const computer = computerRun(req);
     const bin = computer
       ? computerBin(binName, o.searchPath)
@@ -291,17 +304,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     return {
       argv: [bin, ...args],
       stdin: promptWithAttachments(req),
-      env: withPath(
-        proxied
-          ? {
-              ...CLAUDE_ADAPTER_ENV,
-              ...withoutCredentials(req.env),
-              ...cacheEnv,
-              ...proxyEnv(proxied),
-            }
-          : { ...CLAUDE_ADAPTER_ENV, ...req.env, ...cacheEnv, ...authEnv(auth) },
-        computer,
-      ),
+      env: withPath(childEnv(req, cacheEnv, auth), computer),
       cleanup: () => removeRunFiles(files),
     };
   }
