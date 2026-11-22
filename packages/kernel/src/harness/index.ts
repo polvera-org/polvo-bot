@@ -3,14 +3,18 @@
 
 export { buildHarnessEnv, type HarnessEnvOptions } from "./env.js";
 export {
+  CHOOM_BIN,
   PRLIMIT_BIN,
+  RUN_OOM_SCORE,
   SETPRIV_BIN,
+  binOutsideHomeError,
   describeLimitStop,
   dropPrivileges,
   eventQueue,
   execCapture,
   probeChildCaps,
   spawnHarness,
+  withOomScore,
   withProcessLimits,
   type EventQueue,
   type ExecResult,

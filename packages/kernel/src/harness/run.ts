@@ -11,6 +11,8 @@ import type {
 } from "../points/harness.js";
 import { parseJsonLine } from "./jsonl.js";
 import {
+  RUN_OOM_SCORE,
+  binOutsideHomeError,
   describeLimitStop,
   eventQueue,
   spawnHarness,
@@ -51,6 +53,8 @@ export function runHarnessProcess(o: ProcessRunOptions): RunHandle {
   };
   const [bin, ...args] = prepared.argv;
   if (!bin) return failedHandle(`${o.name}: prepare returned an empty command line`, prepared);
+  const unsafe = binOutsideHomeError(bin, prepared.env);
+  if (unsafe) return failedHandle(`${o.name}: ${unsafe}`, prepared);
 
   emit(o.initial ?? []);
   const proc = spawnHarness({
@@ -61,6 +65,8 @@ export function runHarnessProcess(o: ProcessRunOptions): RunHandle {
     runAs: req.runAs,
     // W12: the engine's per-run limits, on every child of a run that has them.
     limits: req.processLimits ?? null,
+    // G3: a run user's child is the first the kernel kills when the container runs out of memory.
+    oomScore: req.runAs ? RUN_OOM_SCORE : null,
     ...(prepared.stdin !== undefined ? { stdin: prepared.stdin } : {}),
     ...(o.spawnFn ? { spawnFn: o.spawnFn } : {}),
     onLine(line) {
