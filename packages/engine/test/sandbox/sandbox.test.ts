@@ -5,6 +5,7 @@
 // follows a link out of the slot: the files outside, and the checkout itself, are left as they were.
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -111,6 +112,25 @@ function snapshot(root: string): Record<string, string> {
   };
   walk(root);
   return out;
+}
+
+/**
+ * Rewrites the commit-graph file of `gitDir` so `child`'s first parent is `parent`: what an agent
+ * can do to its checkout's `.git`. Git takes parents from the graph without reading the commit.
+ */
+function forgeCommitGraph(gitDir: string, child: string, parent: string): void {
+  const file = path.join(gitDir, "objects", "info", "commit-graph");
+  const b = readFileSync(file);
+  expect(b.subarray(0, 4).toString()).toBe("CGPH");
+  const chunks = new Map<string, number>();
+  for (let i = 0; i <= b[6]!; i++) chunks.set(b.subarray(8 + i * 12, 12 + i * 12).toString(), Number(b.readBigUInt64BE(12 + i * 12)));
+  const count = b.readUInt32BE(chunks.get("OIDF")! + 255 * 4);
+  const oids = Array.from({ length: count }, (_, i) => b.subarray(chunks.get("OIDL")! + i * 20, chunks.get("OIDL")! + i * 20 + 20).toString("hex"));
+  const [c, p] = [oids.indexOf(child), oids.indexOf(parent)];
+  expect(c >= 0 && p >= 0).toBe(true);
+  b.writeUInt32BE(p, chunks.get("CDAT")! + c * 36 + 20);
+  chmodSync(file, 0o644);
+  writeFileSync(file, b);
 }
 
 let root: string;
@@ -393,6 +413,53 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     expect(said).not.toContain("hunter2");
     // The checkout itself was only read.
     expect(snapshot(checkout)).toEqual(before);
+  });
+
+  it("keeps another branch's commit out of the copy when the checkout plants grafts or a forged commit-graph", async () => {
+    // Review of PR #12: the history is walked in the checkout's `.git`, which the fixer can write.
+    // `.git/info/grafts` (or a commit-graph file) can give the head any parent, so a walk from the
+    // head would reach another chat's commit and ship its tree to the slot.
+    const base = git(checkout, "rev-parse", "HEAD").trim();
+    git(checkout, "checkout", "-q", "-b", "other-chat");
+    writeFileSync(path.join(checkout, "other.txt"), "another chat's work\n");
+    git(checkout, "add", "-A");
+    git(checkout, "commit", "-q", "-m", "other chat");
+    const other = git(checkout, "rev-parse", "HEAD").trim();
+    const otherBlob = git(checkout, "rev-parse", "HEAD:other.txt").trim();
+    git(checkout, "checkout", "-q", "agent/fix-1");
+    writeFileSync(path.join(checkout, "package.json"), '{"name":"changed"}\n');
+    git(checkout, "commit", "-q", "-am", "change");
+    const head = git(checkout, "rev-parse", "HEAD").trim();
+    const gitDir = path.join(checkout, ".git");
+    const probe = step(
+      [
+        'echo "log: $(git log --format=%s | tr "\\n" ",")"',
+        `if git cat-file -e ${other} 2>/dev/null; then echo "commit: present"; else echo "commit: absent"; fi`,
+        `if git cat-file -e ${otherBlob} 2>/dev/null; then echo "file: present"; else echo "file: absent"; fi`,
+      ].join(" && "),
+    );
+    const copy = () => sandbox().exec(SPACE, { pluginId: "github", sessionId: "s", rev: head, base, steps: [probe] });
+
+    mkdirSync(path.join(gitDir, "info"), { recursive: true });
+    writeFileSync(path.join(gitDir, "info", "grafts"), `${head} ${other}\n`);
+    // The plant works under plain git: the walk from the head now goes through the other chat.
+    expect(git(checkout, "rev-list", head, `^${base}`)).toContain(other);
+    const grafted = await copy();
+    expect(grafted.steps[0]).toMatchObject({ exitCode: 0 });
+    expect(grafted.steps[0]!.output).toContain("log: change,pr,");
+    expect(grafted.steps[0]!.output).toContain("commit: absent");
+    expect(grafted.steps[0]!.output).toContain("file: absent");
+
+    // Git ignores the commit-graph while grafts exist, so the forged graph goes in on its own.
+    rmSync(path.join(gitDir, "info", "grafts"));
+    git(checkout, "commit-graph", "write", "--reachable");
+    forgeCommitGraph(gitDir, head, other);
+    expect(git(checkout, "rev-list", head, `^${base}`)).toContain(other);
+    const forged = await copy();
+    expect(forged.steps[0]).toMatchObject({ exitCode: 0 });
+    expect(forged.steps[0]!.output).toContain("log: change,pr,");
+    expect(forged.steps[0]!.output).toContain("commit: absent");
+    expect(forged.steps[0]!.output).toContain("file: absent");
   });
 
   it("without a base, or with one the checkout lacks, the copy still has git: its head, no POLVO_CHECK_BASE", async () => {

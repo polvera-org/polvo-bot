@@ -22,7 +22,9 @@
 // `git index-pack` in a fresh `git init` as the slot (`copyHistory`). Objects only: no config, no
 // remote, no credential, no hook, no ref but a detached HEAD and, when the base branch is named,
 // `refs/remotes/origin/<base>` at the merge base. History before the merge base is cut
-// (`.git/shallow`).
+// (`.git/shallow`). The walk reads the checkout's `.git`, which the fixer can write: `buildGitEnv`
+// turns off grafts, replace refs and the commit-graph file, each of which could give the head
+// another branch's commit as a parent and so ship that commit's tree.
 import { spawn } from "node:child_process";
 import type { Stats } from "node:fs";
 import { chmod, lchown, lstat, mkdir, rename, writeFile } from "node:fs/promises";

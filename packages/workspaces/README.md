@@ -135,10 +135,12 @@ Pure helpers: `slugify`, `isSensitivePath`, `ciConfigPaths`, `assertPushable`, `
 - Every git child gets an env built from scratch (never `process.env`): `GIT_CONFIG_GLOBAL=/dev/null`,
   `GIT_CONFIG_NOSYSTEM`, `GIT_ATTR_NOSYSTEM`, no prompts, `GIT_ASKPASS`/`GIT_SSH_COMMAND` set to
   `false` unless a credential is in use, `GIT_PAGER=cat`, `GIT_EDITOR=false`,
-  `GIT_NO_REPLACE_OBJECTS`, `GIT_NO_LAZY_FETCH`. Command-scope config (it beats repository config)
+  `GIT_NO_REPLACE_OBJECTS`, `GIT_GRAFT_FILE=/dev/null` (a planted `.git/info/grafts` is never
+  read), `GIT_NO_LAZY_FETCH`. Command-scope config (it beats repository config)
   sets `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `core.pager`, `core.editor`,
   `core.sshCommand`, `core.askPass`, `credential.helper=` (empty: clears helpers),
-  `core.alternateRefsCommand`, `gpg.program`, no signing, `gc.auto=0`, no submodule recursion,
+  `core.alternateRefsCommand`, `core.commitGraph=false` (a forged commit-graph file would set a
+  commit's parents), `gpg.program`, no signing, `gc.auto=0`, no submodule recursion,
   `protocol.allow=never` with only the protocols the call needs, and `safe.directory` for exactly the
   paths involved. Diffs use `--no-ext-diff --no-textconv`; paths go to git as `:(literal)` pathspecs
   or NUL-separated stdin, never as options.
