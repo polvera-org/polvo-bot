@@ -639,7 +639,9 @@ export function createAutomations(deps: AutomationsDeps): Automations {
         contentHash: automationHash({ name, description, graph: stored }),
         updatedBy: patch.by?.userId ?? null,
       });
-      if (row && enabled !== current.enabled)
+      // A save by a named person with the routine on stamps them as its switcher-on too, so an
+      // owner's save of an existing routine restores its computer without an off/on toggle.
+      if (row && (enabled !== current.enabled || (enabled && patch.by)))
         row = await setAutomationEnabled(db, automationId, enabled, null, patch.by?.userId ?? null);
       return row;
     });

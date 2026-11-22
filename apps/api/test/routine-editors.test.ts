@@ -3,7 +3,7 @@
 // owner. The routes record the signed-in person on create, edit, copy and switch-on; the service
 // records null when nobody is named (the system). The engine's `isOwnerRoutine` (tested in
 // packages/engine/test/runs/computer.test.ts) compares both columns with the space's owner.
-import { getAutomation, getAutomationRun, withSpaceDb } from "@polvo/db";
+import { getAutomation, getAutomationRun, setAutomationEnabled, withSpaceDb } from "@polvo/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
@@ -69,7 +69,21 @@ describe.skipIf(!reachable)("who saved and who switched on a routine", () => {
     const ref = await w.spaceRef(space);
     await w.automations.update(ref, id, { name: "Hourly (edited)", by: { userId: "member-1" } });
     const a = await row(id);
-    expect(a).toMatchObject({ updatedBy: "member-1", enabledBy: userId });
+    // A named save of a routine that is on also stamps the saver as its switcher-on.
+    expect(a).toMatchObject({ updatedBy: "member-1", enabledBy: "member-1" });
+  });
+
+  it("the owner's save of a routine already on stamps them as its switcher-on (no off/on)", async () => {
+    const id = await create(true);
+    const ref = await w.spaceRef(space);
+    // An existing routine from before the column: on, nobody recorded as its switcher-on.
+    await withSpaceDb({ spaceId: ref.id, schemaName: ref.schemaName }, (db) =>
+      setAutomationEnabled(db, id, true, null, null),
+    );
+    expect(await row(id)).toMatchObject({ enabled: true, enabledBy: null });
+    const r = await w.call("PATCH", `/api/automations/${id}`, { cookie, space, body: { name: "Hourly (saved)" } });
+    expect(r.statusCode).toBe(200);
+    expect(await row(id)).toMatchObject({ updatedBy: userId, enabledBy: userId });
   });
 
   const run = async (id: string) => {
