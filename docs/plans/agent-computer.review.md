@@ -99,3 +99,34 @@ A computer run with the credential can CONNECT to `<token>.attacker.example`, an
 ## Path back to green
 
 Ada fixes M1 and M2, with tests: a member-created or member-edited routine gives no computer, and a host outside `allowedHosts` gets 403. m2 should land in the same round because it is small and on a port every pool uid reaches. m1, m3 and m4 can land in the same round or be tracked as follow-ups. Re-review covers only those diffs.
+
+## Re-review (fixes e3d2ea6..d42c0dd)
+
+### Verdict: changes required (two small authz gaps around M1); everything else closed
+
+Read only, no builds or tests run (CI covers them). Reviewed `git diff e3d2ea6..HEAD`.
+
+| Finding | Verdict | Evidence |
+| --- | --- | --- |
+| M1 | **closed for the row; two gaps left (N1, N2)** | `isOwnerRoutine` (`packages/engine/src/runs/computer.ts:45`) requires `updatedBy === owner && enabledBy === owner`. Every path that writes the row fails closed: create/patch/duplicate stamp the caller; a patch by anyone re-stamps `updatedBy`, so a member edit of an owner routine removes the computer; `setEnabled` (github route, `automations.ts:1316`) passes no `by`, so it records null; `setAutomationEnabled` defaults `enabledBy` to null; market/bundle installs, `installInstance`, `replaceWithSource`, `resetInstance` all set `sourcePlugin`, which is already excluded; market "keep my copy" creates without `by`, so null; migration 0018 adds nullable columns, so every existing routine loses the computer until the owner saves and switches it on (fail closed). Skipping the owner-only route gate is acceptable: the stored editors are the stronger check because they bind the decision to the row, not the route. UX note: an owner of an existing routine must switch it off and on (a patch with `enabled: true` on an already-on row does not call `setAutomationEnabled`, so `enabledBy` stays null). |
+| M2 | closed | `lendToken` reads metadata first and refuses `basic` and a host outside `allowedHosts` (empty list allows nothing) before decrypting; `hostAllowed` wildcard matching is correct (`*.x.com` does not match `x.com`); broker maps both to 403. |
+| m2 | closed | Method and bearer checked before the body; 4 KiB cap and 5 s timeout stop reading; `refuse` sends `connection: close` and destroys the socket. |
+| m3 | closed | pre-push `sensitive()` over `--diff-filter=A` of the pushed range. Guidance only, as documented. |
+| m4 | closed | `observe` moved after the run-end save in `runner.ts`. |
+| CI commits | no weakening | `getGhIdentity` from `@polvo/db/github`: import path only. 0019 tightens the `run_egress` check (null reason now refused). `buildHarnessEnv` split keeps the order proxy, computer vars, then `extra`, and `addExtra` still refuses names already set and `GIT_CONFIG_*`; standard runs get the same vars. Credential-helper reset and `withPath` untouched. `childEnv` is a verbatim move. github `work.ts` async wrappers and the Slack field move change no behaviour. |
+
+### N1 (major, security/authz): an in-flight run executes its own graph snapshot, but the computer is decided on the current row
+
+- Where: `packages/engine/src/runs/runner.ts:596-600` (`computerOriginOf`, case `automation`) reads the row at agent-step time; the automation runner executes `run.graph` (`packages/automations/src/runner/runner.ts:324`, `resume.ts:77`, `:136`).
+- Scenario: an owner routine is on (`enabledBy` = owner). A member patches its prompt and adds a wait or delay step before the agent step, then clicks Run now (`updatedBy` = member, the run snapshots the member's graph). While it waits, the owner saves anything, even the original prompt back (`updatedBy` = owner). The agent step then runs the member's snapshot prompt with the computer and the credential. Resumed waits after a restart follow the same path.
+- Fix: decide on the run, not the row. At fire time record on the automation run whether the row was an owner routine and the `contentHash` of the snapshot, and in `computerOriginOf` require that flag (or require `row.contentHash` to equal the run's snapshot hash, plus the owner stamps). Test: a member-edited snapshot gets `computer: null` after the owner re-saves.
+
+### N2 (major, security/authz): a member's Run now (or retry) of an owner routine gets the computer, with member text in the payload
+
+- Where: same function; it ignores who fired the run and with which trigger. `runNow` (`packages/automations/src/automations.ts` ~`:688`) puts the member's `note` into `payload.text`/`note`, which a prompt can read through `{{trigger.text}}` (`graph/templates.ts`). Retry (`/api/automation-runs/:id/retry`) has the same shape.
+- Scenario: the owner wrote a routine whose prompt uses `{{trigger.text}}` (typical for one meant to be run by hand). A member clicks Run now with a note carrying shell instructions; the run is a computer run with the GitHub token. Even with no template, a member can start computer runs of the owner's routine on demand, which design 2 does not grant ("a routine the owner enabled", fired by its schedule).
+- Fix: in `computerOriginOf`, grant only when the automation run's trigger is `core.schedule`, or it is `core.manual`/retry with `payload.by` (or the retry's actor) equal to the owner. Test: a member's Run now gives `computer: null`; the owner's gives the computer.
+
+### Overall
+
+Do not turn on `POLVO_COMPUTER` yet. N1 and N2 are small, local fixes in `computerOriginOf` plus a field on the automation run. Re-review covers only those diffs. Everything else from the first review is closed.
