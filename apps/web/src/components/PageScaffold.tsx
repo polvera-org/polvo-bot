@@ -8,6 +8,8 @@ import { useTabTitle } from "../lib/title";
 import { useIsPhone } from "../lib/viewport";
 import { BackButton } from "./BackButton";
 
+import "./page-scaffold.css";
+
 /** The one thing you can add or start on this screen. */
 export interface PrimaryAction {
   /** Verb + noun: "New agent". */
@@ -101,11 +103,15 @@ export function PageScaffold({
               <Button
                 variant="primary"
                 size="sm"
+                className="page-primary"
+                // The label may be cut short with an ellipsis (page-scaffold.css): the full text
+                // shows on hover.
+                title={primaryAction.label}
                 leadingIcon={primaryAction.icon ?? <Icon icon={PlusIcon} />}
                 disabled={primaryAction.disabled}
                 onClick={runPrimary}
               >
-                {primaryAction.label}
+                <span className="page-primary__label">{primaryAction.label}</span>
               </Button>
             ) : null}
           </>

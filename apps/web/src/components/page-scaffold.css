@@ -1,0 +1,14 @@
+/* The screen's primary action as a bar button (wider screens). Its label can carry a name (an
+   agent's runs to 80 characters), so the button stops at a width of its own and the label ends in
+   an ellipsis: the title beside it keeps its room. The full label stays in `title`. */
+
+.page-primary {
+  max-width: 20rem;
+  min-width: 0;
+}
+.page-primary__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
