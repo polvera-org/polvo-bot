@@ -76,6 +76,7 @@ import {
   touchSession,
   updateSession,
   updateSessionWorkspace,
+  upsertSessionWork,
 } from "@polvo/db";
 import type { Agent, Run, Session, SessionChanges } from "@polvo/db";
 import { attachmentPromptLine, parseGithubRemote, strippedNotice } from "@polvo/workspaces";
@@ -115,6 +116,7 @@ import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
 import { stopUidProcesses } from "../sandbox/index.js";
+import { WorkWatcherService } from "../work/watcher.js";
 import { createRunEnvGuard, decideRunAutonomy, hostAutonomy, refusedMessage } from "./autonomy.js";
 import type { AutonomyDecision } from "./autonomy.js";
 import {
@@ -2370,8 +2372,13 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   }
 
   /** A computer run's commits into the mirror (design 8.2). `name`: an extra folder's. */
-  async function adoptAtEnd(a: Active, ref: CheckoutRef, name: string | null): Promise<void> {
-    await adoptAtRunEnd(
+  async function adoptAtEnd(
+    a: Active,
+    ref: CheckoutRef,
+    name: string | null,
+    workspaceId: string | null,
+  ): Promise<void> {
+    const adopted = await adoptAtRunEnd(
       workspaces,
       ref,
       (message) =>
@@ -2386,6 +2393,16 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           "could not adopt the agent's commits",
         ),
     );
+    // A rewritten branch is shown on the Work strip until GitHub has the new tip (design 8.4).
+    if (adopted?.rewritten && workspaceId)
+      await inSpace(a.space, (db) =>
+        upsertSessionWork(db, a.session.id, workspaceId, { rewrittenAt: now() }),
+      ).catch((err: unknown) =>
+        log.error(
+          { runId: a.run.id, err: redactor.redactError(err) },
+          "could not record the rewritten branch",
+        ),
+      );
   }
 
   async function finalizeRun(a: Active): Promise<void> {
@@ -2443,7 +2460,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     const checkout = a.workdir?.checkout ?? null;
     const shared = !!(a.internal.parent && a.internal.shareParentWorkdir);
     if (checkout) {
-      if (!shared && commitsAtRunEnd(a.computer) === "adopt") await adoptAtEnd(a, checkout, null);
+      if (!shared && commitsAtRunEnd(a.computer) === "adopt")
+        await adoptAtEnd(a, checkout, null, a.workdir?.workspace?.id ?? null);
       else if (!shared) {
         try {
           const folded = await workspaces.foldAgentCommits(checkout);
@@ -2488,7 +2506,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     for (const x of a.workdir?.extras ?? []) {
       try {
         if (commitsAtRunEnd(a.computer) === "adopt")
-          await adoptAtEnd(a, x.checkout, x.workspace.name);
+          await adoptAtEnd(a, x.checkout, x.workspace.name, x.workspace.id);
         else await workspaces.foldAgentCommits(x.checkout);
         const st = await workspaces.status(x.checkout);
         const row = await inSpace(space, (db) =>
@@ -2510,6 +2528,13 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         fail(`could not read the extra folder ${x.workspace.name}`)(err);
       }
     }
+    // The work watcher reads the branch and its pull request now, not at the next round (design
+    // 8.4). Not awaited: GitHub's answer does not hold the run's end.
+    if (checkout && !shared && commitsAtRunEnd(a.computer) === "adopt")
+      deps.services
+        .maybe(WorkWatcherService)
+        ?.observe(space, a.session.id)
+        .catch(fail("the work watcher could not read the chat's work"));
     if (a.workdir && a.workdir.memoryDir !== null) {
       await workspaces
         .commitMemory({
