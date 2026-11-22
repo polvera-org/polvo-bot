@@ -262,14 +262,21 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     const label = (c: Recorded) => (c.argv.includes("archive") ? "archive" : c.argv[0] === "tar" ? "extract" : c.argv[3]);
     const who = rec.commands.map((c) => [path.basename(c.argv[0]!), label(c), c.as?.uid ?? null, c.limits]);
     expect(who[0]).toEqual(["sh", "polvo-wipe", SLOT, false]); // prepare: wipe as the slot
-    expect(who[1]).toEqual(["git", "archive", SPACE_UID.uid, false]);
-    expect(who[2]).toEqual(["tar", "extract", SLOT, true]);
-    expect(who.slice(3, 6).map((w) => [w[1], w[2], w[3]])).toEqual([
+    expect(who[1]).toEqual(["git", "rev-parse", SPACE_UID.uid, false]); // which commit HEAD is
+    expect(who[2]).toEqual(["git", "archive", SPACE_UID.uid, false]);
+    expect(who[3]).toEqual(["tar", "extract", SLOT, true]);
+    // The copy's git: read and packed as the space, unpacked into a repository of its own as the slot.
+    expect(who.slice(4, 7)).toEqual([
+      ["sh", "polvo-history", SPACE_UID.uid, false],
+      ["sh", "polvo-pack", SPACE_UID.uid, false],
+      ["sh", "polvo-git", SLOT, true],
+    ]);
+    expect(who.slice(7, 10).map((w) => [w[1], w[2], w[3]])).toEqual([
       ["polvo-sandbox", SLOT, true],
       ["polvo-sandbox", SLOT, true],
       ["polvo-sandbox", SLOT, true],
     ]);
-    expect(who[6]).toEqual(["sh", "polvo-wipe", SLOT, false]);
+    expect(who[10]).toEqual(["sh", "polvo-wipe", SLOT, false]);
     expect(rec.commands.every((c) => c.as !== null)).toBe(true);
     // R-08: every process of the slot is killed before, after each step, and at the end.
     expect(rec.kills).toEqual([SLOT, SLOT, SLOT, SLOT, SLOT]);
@@ -324,6 +331,80 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     // Only a full commit id: never a ref name, never an option.
     for (const rev of ["HEAD", "--output=/tmp/x", first.slice(0, 12), `${first}\n`])
       await expect(sb.exec(SPACE, { pluginId: "github", sessionId: "s", rev, steps: [step("true")] })).rejects.toMatchObject({
+        code: "invalid",
+      });
+  });
+
+  it("gives the copy a git repository of its own: the change's commits, nothing else of the checkout", async () => {
+    // Live run: `pnpm check:changed` failed "not a git repository" in every fix's checks.
+    const base = git(checkout, "rev-parse", "HEAD").trim();
+    // What the checkout has and the copy must not: a remote with a token, a credential helper,
+    // another chat's branch and its commit.
+    git(checkout, "config", "remote.origin.url", "https://x:hunter2@github.com/acme/app.git");
+    git(checkout, "config", "credential.helper", "store");
+    git(checkout, "checkout", "-q", "-b", "other-chat");
+    writeFileSync(path.join(checkout, "other.txt"), "another chat's work\n");
+    git(checkout, "add", "-A");
+    git(checkout, "commit", "-q", "-m", "other chat");
+    const other = git(checkout, "rev-parse", "HEAD").trim();
+    git(checkout, "checkout", "-q", "agent/fix-1");
+    writeFileSync(path.join(checkout, "package.json"), '{"name":"changed"}\n');
+    git(checkout, "commit", "-q", "-am", "change one");
+    mkdirSync(path.join(checkout, "src"));
+    writeFileSync(path.join(checkout, "src", "new.ts"), "export {};\n");
+    git(checkout, "add", "-A");
+    git(checkout, "commit", "-q", "-m", "change two");
+    const head = git(checkout, "rev-parse", "HEAD").trim();
+    const before = snapshot(checkout);
+
+    const p = slotPaths(dataDir, SLOT);
+    const out = await sandbox().exec(SPACE, {
+      pluginId: "github",
+      sessionId: "s",
+      rev: head,
+      base,
+      baseRef: "dev",
+      steps: [
+        step(
+          [
+            `test "$(git rev-parse --show-toplevel)" = "${p.work}"`,
+            `test "$(git rev-parse HEAD)" = "${head}"`,
+            `test "$POLVO_CHECK_BASE" = "${base}"`,
+            'echo "changed: $(git diff --name-only "$POLVO_CHECK_BASE" HEAD | tr "\\n" " ")"',
+            `test "$(git merge-base origin/dev HEAD)" = "${base}"`,
+            'echo "status: [$(git status --porcelain)]"',
+            'echo "log: $(git log --format=%s | tr "\\n" ",")"',
+            'echo "refs: $(git for-each-ref --format="%(refname)" | tr "\\n" " ")"',
+            'echo "remotes: [$(git remote)] config: [$(git config --local --get-regexp "credential|url|remote" || true)]"',
+            `if git cat-file -e ${other} 2>/dev/null; then echo "other chat: present"; else echo "other chat: absent"; fi`,
+          ].join(" && "),
+        ),
+      ],
+    });
+    expect(out.steps[0]).toMatchObject({ exitCode: 0 });
+    const said = out.steps[0]!.output;
+    expect(said).toContain("changed: package.json src/new.ts ");
+    expect(said).toContain("status: []");
+    // Only the change's commits: history stops at the merge base.
+    expect(said).toContain("log: change two,change one,pr,");
+    expect(said).toContain("refs: refs/remotes/origin/dev ");
+    expect(said).toContain("remotes: [] config: []");
+    expect(said).toContain("other chat: absent");
+    expect(said).not.toContain("hunter2");
+    // The checkout itself was only read.
+    expect(snapshot(checkout)).toEqual(before);
+  });
+
+  it("without a base, or with one the checkout lacks, the copy still has git: its head, no POLVO_CHECK_BASE", async () => {
+    const head = git(checkout, "rev-parse", "HEAD").trim();
+    const probe = step('echo "head=$(git rev-parse HEAD) base=${POLVO_CHECK_BASE:-none} commits=$(git rev-list --count HEAD)"');
+    const plain = await sandbox().exec(SPACE, { pluginId: "github", sessionId: "s", steps: [probe] });
+    expect(plain.steps[0]!.output).toContain(`head=${head} base=none commits=1`);
+    const unknown = await sandbox().exec(SPACE, { pluginId: "github", sessionId: "s", base: "f".repeat(40), steps: [probe] });
+    expect(unknown.steps[0]!.output).toContain(`head=${head} base=none commits=1`);
+    // A base is a full commit id; its branch name a plain one.
+    for (const q of [{ base: "HEAD" }, { base: `--output=/tmp/x` }, { baseRef: "../x" }, { baseRef: "-x" }, { baseRef: "a b" }])
+      await expect(sandbox().exec(SPACE, { pluginId: "github", sessionId: "s", ...q, steps: [step("true")] })).rejects.toMatchObject({
         code: "invalid",
       });
   });

@@ -192,6 +192,13 @@ nothing is pushed and the findings come to you as an escalation instead. The Git
 field for checks yet: add them to the fix step of the automation (its **Checks** field), or
 through the API's `checks` setting. With no checks declared, the fix pull request says so.
 
+The checks run in a copy of the commit, which is a git repository of its own: the commits from
+the point where the pull request left its base up to the commit checked, and nothing else (no
+remote, no other branch, no credential). `POLVO_CHECK_BASE` holds that point's commit and
+`origin/<base branch>` points at it, so a check can ask what the pull request changed:
+`pnpm check:changed` uses it. A check that fails exactly the same way before and after a try at
+the fix is not given to the fixer again; the fix's entry says it may not be able to run there.
+
 **On your own computer (development mode),** checks cannot run safely: there is no separate user,
 so a repository's code would run as you. So Polvo does not run them, and opens the fix pull
 request as a **draft** that says: "Checks were not run: this install runs in development mode,

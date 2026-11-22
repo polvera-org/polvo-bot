@@ -378,6 +378,13 @@ export interface SandboxService {
    * that step says `continueOnFailure`; `steps` holds the results of the steps that ran. The
    * session's workspace must be managed by `pluginId`. `rev`: copy this commit of the checkout
    * instead of HEAD (a full hex sha, so a fix's checks run on exactly the commit they judge).
+   *
+   * The copy is a git repository of its own, made from objects only (no config, remote,
+   * credential, hook or other ref of the checkout): HEAD detached at the copied commit, shallow.
+   * `base` (a full hex sha, e.g. a pull request's base): the merge base of it and the copied
+   * commit, and every commit between them, go in too, and each step gets `POLVO_CHECK_BASE=<merge
+   * base>`, so "what changed against the base" can be answered. `baseRef` (the base's branch
+   * name): `refs/remotes/origin/<baseRef>` points at that merge base.
    */
   exec(
     space: SpaceRef,
@@ -386,6 +393,8 @@ export interface SandboxService {
       sessionId: string;
       steps: SandboxStep[];
       rev?: string;
+      base?: string;
+      baseRef?: string;
       signal?: AbortSignal;
     },
   ): Promise<{ steps: SandboxStepResult[] }>;

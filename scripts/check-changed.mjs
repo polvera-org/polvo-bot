@@ -7,6 +7,9 @@
 //   pnpm check:changed --base main      compare with the merge base with another ref
 //   pnpm check:changed --dry-run        print the commands, run nothing
 //
+// In polvo's check sandbox (a fix's checks) the copy has no origin: POLVO_CHECK_BASE names the
+// merge base of the pull request's base and its head, and is the default base there (no fetch).
+//
 // Unlike CI it also sees what is not committed yet: changed and untracked files in the working
 // tree count. The full check stays `pnpm lint && pnpm typecheck && pnpm test`.
 //
@@ -136,10 +139,30 @@ export function localRepo(cwd, r = repo(cwd)) {
   };
 }
 
-/** The ref to compare with: --base, else origin/dev (what CI compares with), else dev. */
-export function defaultBase(base, refExists) {
+/** The sandbox's merge base (POLVO_CHECK_BASE), when it is a full commit id; else null. */
+export function sandboxBase(env) {
+  const v = env.POLVO_CHECK_BASE;
+  return typeof v === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v) ? v : null;
+}
+
+/**
+ * The ref to compare with: --base, else the sandbox's merge base, else origin/dev (what CI
+ * compares with), else dev.
+ */
+export function defaultBase(base, refExists, env = {}) {
   if (base) return base;
+  const sandbox = sandboxBase(env);
+  if (sandbox) return sandbox;
   return refExists("origin/dev") || !refExists("dev") ? "origin/dev" : "dev";
+}
+
+/**
+ * `r` with the sandbox's merge base taken as its own merge base: it already is one, and the copy's
+ * history may stop at it (a shallow copy where the walk between the two ends is cut).
+ */
+export function withKnownMergeBase(r, mergeBase) {
+  if (!mergeBase) return r;
+  return { ...r, mergeBase: (ref) => (ref === mergeBase ? mergeBase : r.mergeBase(ref)) };
 }
 
 /**
@@ -172,12 +195,14 @@ function main() {
   const has = (tool) => spawnSync(tool, ["--version"], { stdio: "ignore" }).status === 0;
 
   const out = (line = "") => process.stdout.write(`${line}\n`);
-  // The default base is CI's: origin/dev, as fresh as it can be had (offline: as it is).
-  if (!values.base && !values["dry-run"]) {
+  // The default base is CI's: origin/dev, as fresh as it can be had (offline: as it is). In the
+  // sandbox it is the merge base polvo gives, and there is nothing to fetch from.
+  const known = values.base ? null : sandboxBase(process.env);
+  if (!values.base && !known && !values["dry-run"]) {
     spawnSync("git", ["fetch", "--quiet", "origin", "dev"], { cwd: root, stdio: "ignore" });
   }
-  const baseRef = defaultBase(values.base, refExists);
-  const local = localRepo(root);
+  const baseRef = defaultBase(values.base, refExists, process.env);
+  const local = withKnownMergeBase(localRepo(root), known);
   let files;
   try {
     files = local.changedFiles(local.mergeBase(baseRef));

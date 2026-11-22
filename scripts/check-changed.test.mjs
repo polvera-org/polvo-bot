@@ -8,7 +8,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { commandLine, defaultBase, localRepo, plan, testEnv } from "./check-changed.mjs";
+import {
+  commandLine,
+  defaultBase,
+  localRepo,
+  plan,
+  sandboxBase,
+  testEnv,
+  withKnownMergeBase,
+} from "./check-changed.mjs";
 import { decide, fullScope } from "./ci-scope.mjs";
 
 const WORKSPACE = [
@@ -93,6 +101,32 @@ test("the base: --base, else origin/dev, else dev", () => {
     defaultBase(undefined, () => false),
     "origin/dev",
   );
+});
+
+test("in polvo's check sandbox the base is POLVO_CHECK_BASE, unless --base says otherwise", () => {
+  const sha = "a".repeat(40);
+  const env = { POLVO_CHECK_BASE: sha };
+  assert.equal(sandboxBase(env), sha);
+  assert.equal(sandboxBase({ POLVO_CHECK_BASE: "origin/dev" }), null);
+  assert.equal(sandboxBase({ POLVO_CHECK_BASE: "--output=x" }), null);
+  assert.equal(sandboxBase({}), null);
+  assert.equal(
+    defaultBase(undefined, () => false, env),
+    sha,
+  );
+  assert.equal(
+    defaultBase("main", () => true, env),
+    "main",
+  );
+  assert.equal(
+    defaultBase(undefined, () => true, { POLVO_CHECK_BASE: "nope" }),
+    "origin/dev",
+  );
+  // The merge base it names is its own merge base, even where the copy's history stops at it.
+  const r = withKnownMergeBase({ mergeBase: () => { throw new Error("shallow"); } }, sha);
+  assert.equal(r.mergeBase(sha), sha);
+  assert.throws(() => r.mergeBase("origin/dev"), /shallow/);
+  assert.equal(withKnownMergeBase(r, null), r);
 });
 
 test("the tests run as in CI: database required when one is configured, else a note", () => {
