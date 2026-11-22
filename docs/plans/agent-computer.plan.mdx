@@ -67,13 +67,11 @@ one command at a time. It is never in the run's environment, home folder or chec
 - **Six facts are unproven** until the spike (A0): for example whether `gh pr checks` works with
   a fine-grained token.
 
-## Open questions
+## Answered
 
-The plan assumes the default unless you say otherwise.
-
-| # | Question | Default |
+| # | Question | Your answer |
 | --- | --- | --- |
-| 1 | Do Slack and Telegram messages get a computer? | No, until the plugin can prove the sender is you |
+| 1 | Do Slack and Telegram messages get a computer? | Only senders on an allowlist you set per messaging plugin (step A14). Empty list: nobody |
 | 2 | Which pull requests get the fix in the box? | Only ones Polvo opened. Add your GitHub login to include yours |
 | 3 | One bot token for reviews and the box, or two? | One |
 | 4 | Does a computer run ignore a folder's "network off"? | Yes. That switch keeps its meaning for other runs |

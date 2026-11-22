@@ -966,3 +966,17 @@ Changes to `docs/security.md`:
 | 4 | Empty list means no derived image | Landlord table `system_packages` | Remove the rows and apply; or `polvo rollback` |
 
 Slice 1 changes nothing for development mode, Cursor, untrusted runs or the automations.
+
+---
+
+## 19. Owner's answers (2026-11-22)
+
+- Open questions 2, 4 and 5: the defaults stand. Question 4: one token for reviews and the box.
+- Question 1, changed: each messaging plugin (Slack, Telegram and any later one) gets a **sender
+  allowlist** in its settings. A channel message starts a computer run only when the plugin
+  reports a sender id that is on the list, the id comes from the platform's signed event (never
+  from message text), and every other line of section 2 holds. An empty list means no channel
+  message is a computer run. The list is owner-only config; an agent cannot edit it. This is
+  step A14, after A6: a generic `trustedSenders` field on the channel plugin contract, the check
+  in `runs/computer.ts`, the settings field in the web app, and tests for a spoofed display
+  name, an unlisted sender and an empty list.

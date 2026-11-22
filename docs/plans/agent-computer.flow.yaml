@@ -89,6 +89,13 @@ steps:
     depends_on: [a0, a1, a2, a3, a5, a11]
     status: todo
 
+  - id: a14
+    phase: implement
+    agent: ada
+    title: "A14 sender allowlist for messaging plugins (Slack, Telegram, others): only listed senders get a computer run"
+    depends_on: [a6]
+    status: todo
+
   - id: a8
     phase: implement
     agent: ada
@@ -114,7 +121,7 @@ steps:
     phase: verify
     agent: nebula
     title: "A12 review of slice 1 against the security checklist"
-    depends_on: [a4, a6, a7, a9b]
+    depends_on: [a4, a6, a7, a9b, a14]
     status: todo
 
   - id: a-ship
