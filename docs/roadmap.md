@@ -1,0 +1,56 @@
+# Roadmap
+
+What comes next, in rough order. Nothing here is a promise or a date. Open an issue to propose a
+change.
+
+## Near term
+
+### One-command install
+
+One line, copied from the landing page, installs Polvo on your own computer or server:
+
+```sh
+curl -fsSL https://<landing page>/install.sh | bash
+```
+
+The script does the whole job and says what it is doing at each step:
+
+1. **Detects the system**: operating system and processor (for example `darwin_arm64`).
+2. **Finds the newest release** on GitHub.
+3. **Downloads it and checks the checksum** before anything is unpacked.
+4. **Checks what Polvo needs.** Docker is required. If it is missing, the script says so, asks
+   `Y/N`, and installs it only on a yes. Nothing is installed without that answer.
+5. **Installs Polvo and starts it** as background services, so the web app is ready to open.
+6. **Prints the result**: where it was installed, the address of the web app and the next command
+   to run.
+
+Rules for the script:
+
+- It installs a published release with a checked checksum, never an unreleased build.
+- It asks before it installs anything that is not Polvo, and before any step that needs
+  administrator rights.
+- Running it again is safe: it upgrades or repairs, and does not touch your data.
+- It ends with one clear line, either success with the address or the step that failed and why.
+
+For now the result is background services used through the web app. A desktop app may start here
+later.
+
+This builds on the split of the app from the agent's box (below), which already needs an install
+script and `polvo upgrade` / `polvo rollback` commands.
+
+### The agent's computer
+
+Agents work in their own computer with real `git` and `gh`, in place of a long list of special
+tools. A pull request is the place where you review; the merge is yours. Later steps move the
+agents into a box of their own, apart from the app and its secrets, and let you approve the
+system packages an agent asks for.
+
+### More coding agents
+
+Codex and Gemini, joined through the Agent Client Protocol, so each new agent is a small adapter
+on a shared base.
+
+## Later
+
+- A desktop app.
+- Linux and Windows as tested platforms.
