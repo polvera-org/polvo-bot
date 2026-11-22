@@ -2,7 +2,7 @@
 // agent's computer from a channel message, so only the space's owner may change it. A plain member
 // gets 403 and nothing is stored; anything else in the plugin's settings a member may still save.
 // (An agent cannot reach the API at all: a harness has no session cookie.)
-import { addMember, listPluginStates, withLandlordDb, withSpaceDb } from "@polvo/db";
+import { addMember, listAudit, listPluginStates, withLandlordDb, withSpaceDb } from "@polvo/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
@@ -32,6 +32,12 @@ describe.skipIf(!reachable)("a channel's trusted senders are the owner's to chan
     const rows = await withSpaceDb({ spaceId: ref.id, schemaName: ref.schemaName }, (db) => listPluginStates(db));
     return (rows.find((r) => r.pluginId === "echo")?.config ?? {}) as Record<string, unknown>;
   };
+  const audits = async () => {
+    const ref = await w.spaceRef(space);
+    return withSpaceDb({ spaceId: ref.id, schemaName: ref.schemaName }, (db) =>
+      listAudit(db, { action: "plugin.trusted_senders", target: "echo" }),
+    );
+  };
   const asMember = async (fn: () => Promise<void>) => {
     await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "member" }));
     try {
@@ -45,6 +51,10 @@ describe.skipIf(!reachable)("a channel's trusted senders are the owner's to chan
     const r = await patch({ channel: "#general", trustedSenders: "U0OWNER" });
     expect(r.statusCode).toBe(200);
     expect((await stored()).trustedSenders).toBe("U0OWNER");
+    // Audited like an agent's autonomy switch: who, and the ids before and after.
+    const rows = await audits();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ actorKind: "owner", actorRef: userId, detail: { before: [], after: ["U0OWNER"] } });
   });
 
   it("a non-owner cannot add, remove or clear anyone (403), and nothing changes", async () => {
@@ -67,5 +77,7 @@ describe.skipIf(!reachable)("a channel's trusted senders are the owner's to chan
       expect(r.statusCode).toBe(200);
     });
     expect((await stored()).channel).toBe("#random");
+    // Neither the refusals nor an unchanged list wrote a row.
+    expect(await audits()).toHaveLength(1);
   });
 });
