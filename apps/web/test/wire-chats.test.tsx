@@ -291,6 +291,13 @@ describe("the sidebar on the real API", () => {
       .getByRole("link", { name: /^Copywriter/ })
       .closest<HTMLElement>("[data-testid=roster-agent]")!;
     expect(within(copy).getByTestId("agent-chat-count")).toHaveTextContent("1 chat");
+    // jsdom has no layout: assert the structure instead. The count sits in the row's meta slot on
+    // the top line, in flow, so it cannot be drawn over the preview or the unread badge.
+    const count = within(copy).getByTestId("agent-chat-count");
+    const meta = count.closest(".polvo-chat-row__meta")!;
+    expect(meta.parentElement).toHaveClass("polvo-chat-row__top");
+    expect(count.closest(".polvo-chat-row__bottom")).toBeNull();
+    expect(count.closest(".roster-agent")!.querySelector(".roster-agent__count")).toBeNull();
 
     await u.click(link);
     expect(router.state.location.pathname).toBe(`/chat/${id(100)}`);

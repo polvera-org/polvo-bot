@@ -23,6 +23,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | `tone`          | `"default" \| "accent" \| "warning" \| "danger"` | `"default"` | busy / needs you / went wrong                         |
 | `typing`        | `boolean`                                        | `false`     | animated dots before the preview                      |
 | `time`          | `ReactNode`                                      | -           | "14:05", "Tue", "Oct 25"                              |
+| `meta`          | `ReactNode`                                      | -           | quiet word before the time: "3 chats"                 |
 | `unread`        | `number`                                         | `0`         | 0 hides the badge                                     |
 | `attention`     | `boolean`                                        | `false`     | a warning dot instead of the count                    |
 | `selected`      | `boolean`                                        | `false`     | the open conversation (`aria-current="page"`)         |

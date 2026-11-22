@@ -95,12 +95,17 @@
     font-weight: var(--polvo-weight-bold);
     line-height: var(--polvo-leading-tight);
   }
+  .polvo-chat-row__meta,
   .polvo-chat-row__time {
     flex: none;
     font-family: var(--polvo-font-mono);
     font-size: var(--polvo-text-xs);
     font-variant-numeric: var(--polvo-numeric);
     color: var(--polvo-text-subtle);
+  }
+  .polvo-chat-row__meta {
+    font-family: var(--polvo-font-sans);
+    font-variant-numeric: normal;
   }
   .polvo-chat-row__preview {
     flex: 1 1 auto;
