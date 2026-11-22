@@ -43,7 +43,12 @@ import { createHub, type Hub, type HubState, type SocketFactory, type SocketLike
 import { interpret, SLACK_CHANNEL_ID, splitKey } from "./inbound.js";
 import { splitText, toMrkdwn } from "./markdown.js";
 import { memorySentLogs, type SentLogFactory } from "./sent-log.js";
-import { slackAppManifest, slackSetupGuide, SLACK_APP_TOKEN_SCOPE } from "./setup.js";
+import {
+  slackAppManifest,
+  slackSetupGuide,
+  SLACK_APP_TOKEN_SCOPE,
+  SLACK_TRUSTED_SENDERS_FIELD,
+} from "./setup.js";
 import { createSlackPostTool, SLACK_POST_MAX } from "./tool.js";
 
 export const SLACK_PLUGIN_ID = "slack";
@@ -368,12 +373,7 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
             label: "Channels to watch",
             help: "Optional. Channel IDs, separated by commas, where the bot reads every message you write, so a Slack message there can start an automation. Elsewhere it reads only direct messages and messages that mention it. Invite the bot to each channel first.",
           },
-          {
-            key: TRUSTED_SENDERS_KEY,
-            kind: "text",
-            label: "Who gets the agent's computer",
-            help: "Optional. Slack member IDs, separated by commas. A message from someone listed here runs with the agent's computer: a shell with open internet, git push and gh with your GitHub token. Leave it empty and no Slack message does. polvo checks the member ID Slack sends with the message, never a name. Only the space's owner can change this list.",
-          },
+          SLACK_TRUSTED_SENDERS_FIELD,
         ],
         actions: [
           { id: "test", label: "Test connection" },

@@ -1,5 +1,14 @@
 // What the owner does in Slack, as data: the settings screen renders it, the README repeats it.
 // Nothing here has been tried against a real Slack workspace (see the README).
+import { TRUSTED_SENDERS_KEY, type SettingsField } from "@polvo/kernel";
+
+/** The settings field of the channel's sender allowlist (agent's computer design 19). */
+export const SLACK_TRUSTED_SENDERS_FIELD: SettingsField = {
+  key: TRUSTED_SENDERS_KEY,
+  kind: "text",
+  label: "Who gets the agent's computer",
+  help: "Optional. Slack member IDs, separated by commas. A message from someone listed here runs with the agent's computer: a shell with open internet, git push and gh with your GitHub token. Leave it empty and no Slack message does. polvo checks the member ID Slack sends with the message, never a name. Only the space's owner can change this list.",
+};
 
 /** Bot token scopes, each with why polvo needs it. */
 export const SLACK_BOT_SCOPES = [
