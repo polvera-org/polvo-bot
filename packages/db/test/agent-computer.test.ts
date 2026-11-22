@@ -13,6 +13,7 @@ import {
   createWorkspace,
   deleteRunEgressBefore,
   getSessionWork,
+  listDueSessionWork,
   listRunEgress,
   listSessionWork,
   listSpaceEgress,
@@ -104,6 +105,33 @@ describe.skipIf(!reachable)("session_work and run_egress (tenant 0017)", () => {
     });
     expect(await withSpaceDb(S, (db) => listSessionWork(db, [session.id]))).toHaveLength(1);
     expect(await withSpaceDb(S, (db) => listSessionWork(db, []))).toEqual([]);
+  });
+
+  it("lists pushed rows with no pull request or an open one, not read lately, oldest read first", async () => {
+    const at = new Date("2026-11-22T10:00:00Z");
+    const ids = await withSpaceDb(S, async (db) => {
+      const mk = () => createSession(db, { agentId }).then((s) => s.id);
+      const [never, old, fresh, merged, local] = [await mk(), await mk(), await mk(), await mk(), await mk()];
+      await upsertSessionWork(db, never, folder.id, { remoteBranch: "polvo/a" });
+      await upsertSessionWork(db, old, folder.id, {
+        remoteBranch: "polvo/b",
+        prNumber: 1,
+        prState: "open",
+        seenAt: new Date(at.getTime() - 120_000),
+      });
+      await upsertSessionWork(db, fresh, folder.id, { remoteBranch: "polvo/c", seenAt: at });
+      await upsertSessionWork(db, merged, folder.id, { remoteBranch: "polvo/d", prNumber: 2, prState: "merged" });
+      await upsertSessionWork(db, local, folder.id, { unpushed: 3 });
+      return { never, old };
+    });
+    const due = await withSpaceDb(S, (db) =>
+      listDueSessionWork(db, { seenBefore: new Date(at.getTime() - 60_000), limit: 10 }),
+    );
+    const mine = due.filter((r) => r.sessionId === ids.never || r.sessionId === ids.old);
+    expect(mine.map((r) => r.sessionId)).toEqual([ids.never, ids.old]);
+    expect(due.map((r) => r.remoteBranch)).not.toContain("polvo/c");
+    expect(due.map((r) => r.remoteBranch)).not.toContain("polvo/d");
+    expect(due.every((r) => r.remoteBranch !== null)).toBe(true);
   });
 
   it("refuses values outside the closed sets", async () => {

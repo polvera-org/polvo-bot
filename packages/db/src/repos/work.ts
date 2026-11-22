@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 
 import type { TenantDb } from "../pool.js";
 import { sessionWork } from "../schema/tenant.js";
@@ -55,4 +55,26 @@ export async function listSessionWork(db: TenantDb, sessionIds: string[]): Promi
     .from(sessionWork)
     .where(inArray(sessionWork.sessionId, sessionIds))
     .orderBy(asc(sessionWork.createdAt), asc(sessionWork.workspaceId));
+}
+
+/**
+ * Rows the work watcher reads again on its own: pushed, with no pull request or an open one, not
+ * read since `seenBefore`; least recently read first.
+ */
+export async function listDueSessionWork(
+  db: TenantDb,
+  o: { seenBefore: Date; limit: number },
+): Promise<SessionWork[]> {
+  return db
+    .select()
+    .from(sessionWork)
+    .where(
+      and(
+        isNotNull(sessionWork.remoteBranch),
+        or(isNull(sessionWork.prState), eq(sessionWork.prState, "open")),
+        or(isNull(sessionWork.seenAt), lte(sessionWork.seenAt, o.seenBefore)),
+      ),
+    )
+    .orderBy(sql`${sessionWork.seenAt} asc nulls first`, asc(sessionWork.sessionId))
+    .limit(o.limit);
 }
