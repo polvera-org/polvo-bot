@@ -152,35 +152,59 @@ export function buildHarnessEnv(o: HarnessEnvOptions): Record<string, string> {
     env.USER = o.user;
     env.LOGNAME = o.user;
   }
-  if (o.proxyUrl) {
-    // A computer run's default leaves out ::1: the broker and the model proxy listen on 127.0.0.1.
-    const noProxy = (
-      o.noProxy ?? (computer ? ["127.0.0.1", "localhost"] : ["127.0.0.1", "localhost", "::1"])
-    ).join(",");
-    Object.assign(env, {
-      HTTPS_PROXY: o.proxyUrl,
-      HTTP_PROXY: o.proxyUrl,
-      https_proxy: o.proxyUrl,
-      http_proxy: o.proxyUrl,
-      NO_PROXY: noProxy,
-      no_proxy: noProxy,
-    });
+  if (o.proxyUrl) Object.assign(env, proxyVars(o.proxyUrl, o.noProxy, computer !== null));
+  if (computer && homes) Object.assign(env, computerVars(computer, homes.vars));
+  addExtra(env, o.extra);
+  return env;
+}
+
+/**
+ * The proxy variables, both cases. A computer run's default leaves out ::1: the broker and the
+ * model proxy listen on 127.0.0.1.
+ */
+function proxyVars(
+  proxyUrl: string,
+  noProxyList: string[] | undefined,
+  computer: boolean,
+): Record<string, string> {
+  const noProxy = (
+    noProxyList ?? (computer ? ["127.0.0.1", "localhost"] : ["127.0.0.1", "localhost", "::1"])
+  ).join(",");
+  return {
+    HTTPS_PROXY: proxyUrl,
+    HTTP_PROXY: proxyUrl,
+    https_proxy: proxyUrl,
+    http_proxy: proxyUrl,
+    NO_PROXY: noProxy,
+    no_proxy: noProxy,
+  };
+}
+
+/** A computer run's tool homes, release-age delay and broker variables (design 3.3, 4.2, G6). */
+function computerVars(
+  computer: ComputerEnvOptions,
+  homeVars: Record<string, string>,
+): Record<string, string> {
+  const out: Record<string, string> = {
+    ...homeVars,
+    npm_config_minimum_release_age: MINIMUM_RELEASE_AGE_MIN,
+  };
+  if (computer.broker) {
+    if (!computer.broker.url || !computer.broker.tokenFile.startsWith("/"))
+      throw new Error("harness env: the broker needs a URL and an absolute token file path");
+    out.POLVO_BROKER_URL = computer.broker.url;
+    out.POLVO_BROKER_TOKEN_FILE = computer.broker.tokenFile;
   }
-  if (computer && homes) {
-    Object.assign(env, homes.vars, { npm_config_minimum_release_age: MINIMUM_RELEASE_AGE_MIN });
-    if (computer.broker) {
-      if (!computer.broker.url || !computer.broker.tokenFile.startsWith("/"))
-        throw new Error("harness env: the broker needs a URL and an absolute token file path");
-      env.POLVO_BROKER_URL = computer.broker.url;
-      env.POLVO_BROKER_TOKEN_FILE = computer.broker.tokenFile;
-    }
-  }
-  for (const [name, value] of Object.entries(o.extra ?? {})) {
+  return out;
+}
+
+/** Explicit additions: valid names, none the builder set, strings only. */
+function addExtra(env: Record<string, string>, extra: Record<string, string> | undefined): void {
+  for (const [name, value] of Object.entries(extra ?? {})) {
     if (!NAME_RE.test(name)) throw new Error(`harness env: invalid name "${name}"`);
     if (name in env || name.startsWith("GIT_CONFIG_"))
       throw new Error(`harness env: "${name}" is set by the builder and cannot be overridden`);
     if (typeof value !== "string") throw new Error(`harness env: "${name}" must be a string`);
     env[name] = value;
   }
-  return env;
 }
