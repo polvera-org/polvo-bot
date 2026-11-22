@@ -140,6 +140,11 @@ export interface AutomationInput {
   enabled?: boolean;
   /** Micro-USD per day. Null: the space's default. */
   dailyCapMicrousd?: number | null;
+  /**
+   * The person saving it. Recorded as `updatedBy` (and `enabledBy` when it switches on); none
+   * records null, so a routine saved without one never gets the agent's computer.
+   */
+  by?: { userId: string };
 }
 export type AutomationPatch = Partial<AutomationInput>;
 
@@ -590,6 +595,8 @@ export function createAutomations(deps: AutomationsDeps): Automations {
         requiresPlugins: facts.requiresPlugins,
         dailyCapMicrousd: input.dailyCapMicrousd ?? null,
         contentHash: automationHash({ name, description, graph }),
+        updatedBy: input.by?.userId ?? null,
+        enabledBy: input.enabled ? (input.by?.userId ?? null) : null,
       }),
     );
     if (automation.enabled) await ensureThread(space, automation.id);
@@ -630,9 +637,12 @@ export function createAutomations(deps: AutomationsDeps): Automations {
           ? { dailyCapMicrousd: patch.dailyCapMicrousd }
           : {}),
         contentHash: automationHash({ name, description, graph: stored }),
+        updatedBy: patch.by?.userId ?? null,
       });
-      if (row && enabled !== current.enabled)
-        row = await setAutomationEnabled(db, automationId, enabled);
+      // A save by a named person with the routine on stamps them as its switcher-on too, so an
+      // owner's save of an existing routine restores its computer without an off/on toggle.
+      if (row && (enabled !== current.enabled || (enabled && patch.by)))
+        row = await setAutomationEnabled(db, automationId, enabled, null, patch.by?.userId ?? null);
       return row;
     });
     if (!saved)
@@ -704,6 +714,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
       payload,
       onBusy: "refuse",
       evenIfDisabled: true,
+      firedBy: by.userId,
     });
     if (!fired)
       throw new AutomationError("not_found", "That automation does not exist in this space.");
@@ -736,7 +747,11 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     };
   }
 
-  async function retryRun(space: SpaceRef, automationRunId: string): Promise<AutomationRun> {
+  async function retryRun(
+    space: SpaceRef,
+    automationRunId: string,
+    by: { userId: string },
+  ): Promise<AutomationRun> {
     const old = await withSpaceDb(tenantOf(space), async (db) => {
       const run = await getAutomationRun(db, automationRunId);
       return run ? { run, nodes: await listNodeRuns(db, automationRunId) } : null;
@@ -781,6 +796,8 @@ export function createAutomations(deps: AutomationsDeps): Automations {
       onBusy: "refuse",
       evenIfDisabled: true,
       retryOf: old.run.id,
+      // The retrier, not whoever started the first run (its payload's `by`), is recorded.
+      firedBy: by.userId,
       async seed(db, run) {
         // The new run executes the automation as it is now. A step keeps its earlier result
         // when it succeeded, it is unchanged, and so is everything that leads into it.
@@ -1277,7 +1294,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
       withSpaceDb(tenantOf(space), (db) => listAutomationRuns(db, automationId, limit)),
     getRun,
     cancelRun: (space, automationRunId, by) => runner.cancel(space, automationRunId, by),
-    retryRun: (space, automationRunId) => retryRun(space, automationRunId),
+    retryRun: (space, automationRunId, by) => retryRun(space, automationRunId, by),
 
     async bundled(space) {
       const installed = await withSpaceDb(tenantOf(space), (db) => listAutomations(db));

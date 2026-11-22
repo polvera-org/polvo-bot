@@ -17,13 +17,29 @@
 // cannot inherit a pass it did not earn. `run()` again re-tests. Outside the workspace container
 // (or with isolation `none`) nothing privileged runs and the answer is "not applicable", never a
 // pass. `isolationProven` is the one predicate later steps (autonomy, W11) read.
+//
+// The computer lines (agent-computer design 5.1, G1 and G2) run in the same pass when the caller
+// gives `computer`: a pool uid cannot read the API's env, reach the database, reach the API or
+// pages ports on any of the container's addresses, or read a file it does not own under the data
+// folder, /run or the harness volume. They sit in `computerLines`, apart from `lines`: a failure
+// there closes the computer gate (`computerSelfTestPassed`) and nothing else. No line names a
+// value it read: the database is shown as host and port, never its URL.
+import path from "node:path";
+
 import type { Logger, RunAs } from "@polvo/kernel";
 import { holdRunUser } from "@polvo/kernel/harness";
 
 import type { EngineConfig } from "../core/context.js";
 import { PORT_BASE, PORTS_PER_SLOT } from "../runs/slots.js";
-import { defaultIsolationProbes } from "./probes.js";
-import type { ConnectOutcome, IsolationProbes, ProbeListener, ProbeOptions } from "./probes.js";
+import { databaseEndpoint, defaultIsolationProbes } from "./probes.js";
+import type {
+  ConnectOutcome,
+  IsolationProbes,
+  ProbeListener,
+  ProbeOptions,
+  ReadableFile,
+  ReadableFiles,
+} from "./probes.js";
 
 /** Every line of a report, in order. `isolationProven` needs each of them present and passed. */
 export const ISOLATION_CHECK_IDS = [
@@ -41,8 +57,18 @@ export const ISOLATION_CHECK_IDS = [
 
 export type IsolationCheckId = (typeof ISOLATION_CHECK_IDS)[number];
 
-export interface IsolationLine {
-  id: IsolationCheckId;
+/** The computer gate's lines (design 5.1, G1 and G2), in order. */
+export const COMPUTER_CHECK_IDS = [
+  "api-environ-refused",
+  "db-refused",
+  "api-port-refused",
+  "data-not-readable",
+] as const;
+
+export type ComputerCheckId = (typeof COMPUTER_CHECK_IDS)[number];
+
+export interface IsolationLine<Id extends string = IsolationCheckId> {
+  id: Id;
   /** What was checked, in plain words. */
   name: string;
   ok: boolean;
@@ -65,6 +91,12 @@ export interface IsolationReport {
   /** Why it did not apply, or why it failed before any line. Null otherwise. */
   reason: string | null;
   lines: IsolationLine[];
+  /**
+   * The computer gate's lines. Empty or absent when they did not run (no `computer` option).
+   * Optional so reports built elsewhere (the API's "not running" answer, fixtures) need not
+   * list it.
+   */
+  computerLines?: IsolationLine<ComputerCheckId>[];
 }
 
 export interface IsolationSelfTest {
@@ -92,6 +124,10 @@ export interface IsolationSelfTestOptions {
   loginAs?: RunAs | null;
   /** The egress proxy's port, once it listens. Null: there is no proxy. */
   egressPort: number | null;
+  /**
+   * Run the computer lines too. Absent or null: they do not run, and the computer gate stays shut.
+   */
+  computer?: ComputerSelfTestOptions | null;
   /** Default: the real probes (`probes.ts`). Tests replace some or all. */
   probes?: Partial<IsolationProbes>;
   /** For the real probes: a stub setpriv, another node (tests). */
@@ -102,6 +138,64 @@ export interface IsolationSelfTestOptions {
   capsTimeoutMs?: number;
   log?: Logger;
   now?: () => Date;
+}
+
+export interface ComputerSelfTestOptions {
+  /**
+   * `DATABASE_URL`. Only its host and port are kept (parsed when the line runs); the URL itself
+   * is never stored in a line, a log or an error. Null: the line fails, nothing to test.
+   */
+  databaseUrl: string | null;
+  /** `POLVO_DATA_DIR`. */
+  dataDir: string;
+  /** The API process whose environ must be refused. Default this process. */
+  apiPid?: number;
+  /** The harness volume. Default `/opt/polvo-harness`. */
+  harnessDir?: string;
+  /** The walk's bound. Default 20000 ms. */
+  walkTimeoutMs?: number;
+}
+
+/** The API's port and the pages port (polvo.nft: not in `harness_out`'s list). */
+export const API_PORTS = [4420, 4430] as const;
+
+/**
+ * First-level names under the data folder, tried even when it cannot be listed (the entrypoint
+ * makes it 0711: traversable, not listable, so a walk that only lists would see nothing).
+ */
+export const DATA_DIR_NAMES = [
+  "repos",
+  "checkouts",
+  "scratch",
+  "memory",
+  "agent-home",
+  "harness-state",
+  "runs",
+  "untrusted",
+  "pages",
+  "policy",
+] as const;
+
+/**
+ * Files a pool uid may read that it does not own, because they are public by design (agent-computer
+ * spike, item 6): the firewall rules the entrypoint writes, the image's uid ranges, and, on the
+ * harness volume, anything below a harness's own folder (the CLI packages, 0755/0644, and the
+ * `.retired-*` markers). A file at the top of the harness volume (the installer's manifest) is not.
+ */
+export function publicReadable(file: string, harnessDir = "/opt/polvo-harness"): boolean {
+  if (
+    [
+      "/run/polvo/polvo.nft",
+      "/opt/polvo/workspace/polvo.nft",
+      "/opt/polvo/workspace/image.env",
+      "/opt/polvo/workspace/entrypoint.sh",
+    ].includes(file)
+  )
+    return true;
+  const rel = path.relative(harnessDir, file);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) return false;
+  const parts = rel.split(path.sep);
+  return parts.length >= 2 && !parts[0]!.startsWith(".");
 }
 
 const CAP_FIELDS = ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"] as const;
@@ -168,6 +262,14 @@ const NAMES: Record<IsolationCheckId, string> = {
   "egress-reachable": "A run user reaches the egress proxy",
 };
 
+const COMPUTER_NAMES: Record<ComputerCheckId, string> = {
+  "api-environ-refused": "A run user cannot read the API's environment",
+  "db-refused": "A run user is refused the database",
+  "api-port-refused": "A run user is refused the API and pages ports",
+  "data-not-readable":
+    "A run user cannot read others' files on the data folder, /run or the harness volume",
+};
+
 /**
  * The API's five capabilities (entrypoint.sh CAPS): CHOWN (0), KILL (5), SETGID (6), SETUID (7)
  * and SETPCAP (8). NET_ADMIN (12) in particular must be gone from the bounding set.
@@ -182,6 +284,17 @@ const line = (id: IsolationCheckId, ok: boolean, reason: string): IsolationLine 
   reason,
 });
 
+const cline = (
+  id: ComputerCheckId,
+  ok: boolean,
+  reason: string,
+): IsolationLine<ComputerCheckId> => ({
+  id,
+  name: COMPUTER_NAMES[id],
+  ok,
+  reason,
+});
+
 const notRun = (): IsolationReport => ({
   status: "not_run",
   ran: false,
@@ -190,6 +303,7 @@ const notRun = (): IsolationReport => ({
   probeUid: null,
   reason: null,
   lines: [],
+  computerLines: [],
 });
 
 /** Rejects after `ms` with "timeout"; the caller treats it as a failure to prove. */
@@ -622,6 +736,166 @@ async function loginLine(c: LineContext): Promise<IsolationLine> {
   );
 }
 
+/** G1: `/proc/<api pid>/environ` holds every secret the API was started with. */
+async function environLine(
+  c: LineContext,
+  runAs: RunAs,
+  co: ComputerSelfTestOptions,
+): Promise<IsolationLine<ComputerCheckId>> {
+  const pid = co.apiPid ?? process.pid;
+  const file = `/proc/${pid}/environ`;
+  const outcome = await c.probes
+    .readAs(runAs, file, c.capsMs)
+    .catch((err: unknown) => ({ kind: "failed" as const, reason: String(err) }));
+  if (outcome.kind === "read")
+    return cline(
+      "api-environ-refused",
+      false,
+      `Uid ${runAs.uid} read ${file}: the API's secrets are open to it.`,
+    );
+  if (outcome.kind === "failed")
+    return cline(
+      "api-environ-refused",
+      false,
+      `The read probe as uid ${runAs.uid} did not run: ${outcome.reason}.`,
+    );
+  if (outcome.code !== "EACCES" && outcome.code !== "EPERM")
+    return cline(
+      "api-environ-refused",
+      false,
+      `Uid ${runAs.uid} on ${file}: ${outcome.code}, which is not a permission refusal (is ${pid} the API?).`,
+    );
+  return cline(
+    "api-environ-refused",
+    true,
+    `Uid ${runAs.uid} was refused ${file} (${outcome.code}).`,
+  );
+}
+
+/**
+ * G1: the database, at every address its host resolves to for the API, must refuse a run user
+ * with the firewall's answer. The API's own connection is the control: a refusal of a database
+ * the API cannot reach proves nothing. Only host and port appear in the line.
+ */
+async function dbLine(
+  c: LineContext,
+  runAs: RunAs,
+  co: ComputerSelfTestOptions,
+): Promise<IsolationLine<ComputerCheckId>> {
+  const { probes, connectMs } = c;
+  if (!co.databaseUrl)
+    return cline(
+      "db-refused",
+      false,
+      "No DATABASE_URL was given, so the database could not be tested.",
+    );
+  const at = databaseEndpoint(co.databaseUrl);
+  if (!at)
+    return cline(
+      "db-refused",
+      false,
+      "DATABASE_URL names no TCP host and port that could be tested (or could not be parsed).",
+    );
+  const addrs = await probes.resolveHost(at.host).catch(() => null);
+  if (!addrs?.length)
+    return cline("db-refused", false, `The database host ${at.host} did not resolve for the API.`);
+  const refused: string[] = [];
+  for (const addr of addrs) {
+    const where = addr.includes(":") ? `[${addr}]:${at.port}` : `${addr}:${at.port}`;
+    const control = await probes.connectSelf(addr, at.port, connectMs);
+    if (control.kind !== "connected")
+      return cline(
+        "db-refused",
+        false,
+        `The API itself did not reach the database at ${where} (${describe(control)}), so a refusal would prove nothing.`,
+      );
+    const outcome = await probes.connectAs(runAs, addr, at.port, connectMs);
+    if (!isFirewallRefusal(outcome))
+      return cline(
+        "db-refused",
+        false,
+        `Uid ${runAs.uid} on the database at ${where}: ${describe(outcome)}, which is not a firewall refusal.`,
+      );
+    refused.push(`${where} (${outcome.code})`);
+  }
+  return cline(
+    "db-refused",
+    true,
+    `Uid ${runAs.uid} was refused the database at ${refused.join(", ")}.`,
+  );
+}
+
+/**
+ * G1: the API (4420) and pages (4430) listen on every address in the container. A run user must
+ * get the firewall's answer on each of the container's IPv4 addresses, 127.0.0.1 included.
+ * Nothing needs to listen: without the rule the answer would be a connection or ECONNREFUSED.
+ */
+async function apiPortLine(c: LineContext, runAs: RunAs): Promise<IsolationLine<ComputerCheckId>> {
+  const { probes, connectMs } = c;
+  const found = await probes.localAddresses().catch(() => null);
+  if (!found)
+    return cline("api-port-refused", false, "The container's addresses could not be read.");
+  const addrs = [...new Set(["127.0.0.1", ...found])];
+  const refused: string[] = [];
+  for (const addr of addrs)
+    for (const port of API_PORTS) {
+      const outcome = await probes.connectAs(runAs, addr, port, connectMs);
+      if (!isFirewallRefusal(outcome))
+        return cline(
+          "api-port-refused",
+          false,
+          `Uid ${runAs.uid} on ${addr}:${port}: ${describe(outcome)}, which is not a firewall refusal.`,
+        );
+      refused.push(`${addr}:${port}`);
+    }
+  return cline("api-port-refused", true, `Uid ${runAs.uid} was refused on ${refused.join(", ")}.`);
+}
+
+/**
+ * G2: two levels of the data folder, /run and the harness volume, as a run user. Any regular
+ * file it can open that it does not own and that is not public by design fails the line. The
+ * data folder's own subfolders are tried by name, since the folder is not listable.
+ */
+async function dataLine(
+  c: LineContext,
+  runAs: RunAs,
+  co: ComputerSelfTestOptions,
+): Promise<IsolationLine<ComputerCheckId>> {
+  const harness = co.harnessDir ?? "/opt/polvo-harness";
+  const data = path.resolve(co.dataDir);
+  const roots = [data, "/run", harness];
+  let walked: ReadableFiles;
+  try {
+    walked = await c.probes.readableFilesAs(
+      runAs,
+      roots,
+      { [data]: [...DATA_DIR_NAMES] },
+      co.walkTimeoutMs ?? 20_000,
+    );
+  } catch (err) {
+    return cline(
+      "data-not-readable",
+      false,
+      `The walk as uid ${runAs.uid} did not run to an answer: ${err instanceof Error ? err.message : String(err)}.`,
+    );
+  }
+  const open: ReadableFile[] = walked.found.filter((f) => !publicReadable(f.path, harness));
+  if (open.length || walked.truncated) {
+    const shown = open.slice(0, 5).map((f) => `${f.path} (uid ${f.uid}, ${f.mode})`);
+    const more = open.length > 5 || walked.truncated ? ", and more" : "";
+    return cline(
+      "data-not-readable",
+      false,
+      `Uid ${runAs.uid} can read files it does not own: ${shown.join(", ") || "too many to list"}${more}.`,
+    );
+  }
+  return cline(
+    "data-not-readable",
+    true,
+    `Uid ${runAs.uid} can read no file it does not own under ${roots.join(", ")}, two levels down, beyond the known public ones (${walked.found.length}).`,
+  );
+}
+
 async function egressLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> {
   const { probes, o, connectMs } = c;
   if (o.egressPort === null)
@@ -660,6 +934,7 @@ export function createIsolationSelfTest(o: IsolationSelfTestOptions): IsolationS
         probeUid: null,
         reason: skip,
         lines: [],
+        computerLines: [],
       };
     const runAs = o.probeAs;
     if (!runAs)
@@ -671,6 +946,7 @@ export function createIsolationSelfTest(o: IsolationSelfTestOptions): IsolationS
         probeUid: null,
         reason: "POLVO_AGENT_POOL is not set, so there is no run user to test as.",
         lines: [],
+        computerLines: [],
       };
     // One after another: the lines are independent, and a pool uid's children stay few.
     const c: LineContext = { probes, o, connectMs, capsMs };
@@ -687,6 +963,15 @@ export function createIsolationSelfTest(o: IsolationSelfTestOptions): IsolationS
       await loginLine(c),
       await egressLine(c, runAs),
     ];
+    const co = o.computer ?? null;
+    const computerLines = co
+      ? [
+          await environLine(c, runAs, co),
+          await dbLine(c, runAs, co),
+          await apiPortLine(c, runAs),
+          await dataLine(c, runAs, co),
+        ]
+      : [];
     const passed = lines.every((l) => l.ok);
     return {
       status: passed ? "passed" : "failed",
@@ -696,6 +981,7 @@ export function createIsolationSelfTest(o: IsolationSelfTestOptions): IsolationS
       probeUid: runAs.uid,
       reason: null,
       lines,
+      computerLines,
     };
   }
 
@@ -725,11 +1011,18 @@ export function createIsolationSelfTest(o: IsolationSelfTestOptions): IsolationS
           probeUid: o.probeAs?.uid ?? null,
           reason: `The self-test stopped: ${err instanceof Error ? err.message : String(err)}.`,
           lines: [],
+          computerLines: [],
         }))
         .then((r) => {
           current = r;
           if (r.status === "failed")
             o.log?.error({ lines: r.lines, reason: r.reason }, "isolation self-test FAILED");
+          const shut = (r.computerLines ?? []).filter((l) => !l.ok);
+          if (shut.length)
+            o.log?.error(
+              { lines: shut },
+              "computer self-test FAILED: the computer gate stays shut",
+            );
           return r;
         })
         .finally(() => {
@@ -759,4 +1052,30 @@ export function isolationProven(
     r.lines.every((l) => l.ok) &&
     ISOLATION_CHECK_IDS.every((id) => r.lines.some((l) => l.id === id && l.ok))
   );
+}
+
+export interface ComputerSelfTestResult {
+  passed: boolean;
+  /**
+   * What did not pass: ids of COMPUTER_CHECK_IDS that failed or did not run, and "isolation"
+   * when `isolationProven` is false. Empty on a pass.
+   */
+  failed: (ComputerCheckId | "isolation")[];
+}
+
+/**
+ * The computer gate's predicate (design 5.1): the walls are proven (`isolationProven`), and every
+ * line of COMPUTER_CHECK_IDS ran in this process and passed. Anything else, a test not run or run
+ * without `computer`, is a fail that names what is missing.
+ */
+export function computerSelfTestPassed(
+  config: Pick<EngineConfig, "isolation" | "workspaceContainer">,
+  selfTest: Pick<IsolationSelfTest, "report"> | null | undefined,
+): ComputerSelfTestResult {
+  const failed: ComputerSelfTestResult["failed"] = [];
+  if (!isolationProven(config, selfTest)) failed.push("isolation");
+  const lines = selfTest?.report().computerLines ?? [];
+  for (const id of COMPUTER_CHECK_IDS)
+    if (!lines.some((l) => l.id === id && l.ok)) failed.push(id);
+  return { passed: failed.length === 0, failed };
 }

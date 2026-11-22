@@ -7,8 +7,10 @@ import { getCredentialSecret, updateCredential, withSpaceDb, withSpaceTx } from 
 
 import {
   CredentialDecryptError,
+  CredentialHostError,
   CredentialNotFoundError,
   CredentialNotGrantedError,
+  CredentialTypeError,
   CredentialsNotConfiguredError,
   REDACTED,
   SecretLeakError,
@@ -252,6 +254,66 @@ describe.skipIf(!reachable)("credential store", () => {
       Promise.resolve(a.kind === "token" ? a.username : "?"),
     );
     expect(kind).toBe("polvo-bot");
+  });
+
+  it("lends an https token for one callback, and refuses an SSH key or a kept token", async () => {
+    const value = `fake-lend-${randomBytes(6).toString("hex")}`;
+    const meta = await store.create(space, {
+      label: "Lend",
+      secret: { type: "token", value },
+    });
+    let seen = "";
+    await store.lendToken(space, meta.id, "github.com", (lent) => {
+      seen = `${lent.username}:${lent.token === value}`;
+      return Promise.resolve();
+    });
+    expect(seen).toBe("x-access-token:true");
+    // A callback that tries to hand the token back is refused like any other.
+    await expect(
+      store.lendToken(space, meta.id, "github.com", (lent) => Promise.resolve(lent.token as unknown as void)),
+    ).rejects.toBeInstanceOf(SecretLeakError);
+    const ssh = await store.create(space, {
+      label: "Lend ssh",
+      secret: { type: "ssh_key", privateKey: `fake-key-${randomBytes(6).toString("hex")}` },
+    });
+    await expect(store.lendToken(space, ssh.id, "github.com", () => Promise.resolve())).rejects.toBeInstanceOf(
+      CredentialTypeError,
+    );
+  });
+
+  it("lends only for a host on the credential's list, and never a basic credential (M2)", async () => {
+    const value = `fake-lend-${randomBytes(6).toString("hex")}`;
+    const scoped = await store.create(space, {
+      label: "Lend scoped",
+      secret: { type: "token", value },
+      allowedHosts: ["github.com", "*.ghe.example"],
+    });
+    const ok = (host: string) => store.lendToken(space, scoped.id, host, () => Promise.resolve());
+    await expect(ok("github.com")).resolves.toBeUndefined();
+    await expect(ok("GitHub.com")).resolves.toBeUndefined();
+    await expect(ok("api.ghe.example")).resolves.toBeUndefined();
+    await expect(ok("api.github.com")).rejects.toBeInstanceOf(CredentialHostError);
+    await expect(ok("ghe.example")).rejects.toBeInstanceOf(CredentialHostError);
+    const empty = await store.create(space, {
+      label: "Lend none",
+      secret: { type: "token", value: `fake-lend-${randomBytes(6).toString("hex")}` },
+      allowedHosts: [],
+    });
+    await expect(
+      store.lendToken(space, empty.id, "github.com", () => Promise.resolve()),
+    ).rejects.toBeInstanceOf(CredentialHostError);
+    const basic = await store.create(space, {
+      label: "Lend basic",
+      secret: { type: "basic", username: "someone", password: `fake-pw-${randomBytes(6).toString("hex")}` },
+    });
+    let called = false;
+    await expect(
+      store.lendToken(space, basic.id, "github.com", () => {
+        called = true;
+        return Promise.resolve();
+      }),
+    ).rejects.toBeInstanceOf(CredentialTypeError);
+    expect(called).toBe(false);
   });
 
   it("updates metadata without touching the secret, and refuses a type change", async () => {

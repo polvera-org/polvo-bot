@@ -59,6 +59,8 @@ export interface FireInput extends FireEvent {
   /** A run started by hand also starts when the automation is switched off. */
   evenIfDisabled?: boolean;
   retryOf?: string;
+  /** Who pressed Run now or Retry; recorded on the run (review N2). None: a trigger. */
+  firedBy?: string;
   /** Runs in the firing's transaction when the run was created (a retry seeds node rows). */
   seed?: (db: TenantDb, run: AutomationRun) => Promise<void>;
 }
@@ -269,6 +271,7 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
           triggerPayload: payload,
           ...(skip ? { skip } : {}),
           ...(e.retryOf ? { retryOf: e.retryOf } : {}),
+          ...(e.firedBy ? { firedBy: e.firedBy } : {}),
         });
         if (!fired) return null;
         if (fired.created && !skip && e.seed) await e.seed(db, fired.run);

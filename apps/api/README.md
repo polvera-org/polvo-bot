@@ -62,7 +62,8 @@ shows server errors while debugging.
 | Spaces | `GET/POST /api/spaces`, `PATCH /api/spaces/:id`, `POST /api/spaces/:id/archive`, `DELETE /api/spaces/:id` (hard delete), `GET/PATCH /api/space/settings` |
 | Threads | `GET /api/threads`, `GET/PATCH /api/threads/:id`, `GET/POST /api/threads/:id/messages`, `DELETE /api/threads/:id/messages/:messageId`, `POST /api/threads/:id/attachments`, `GET /api/threads/:id/attachments/:attachmentId`, `POST /api/threads/:id/reset`, `POST /api/threads/:id/read` |
 | Sessions | `GET/POST /api/sessions`, `GET/PATCH /api/sessions/:id`, `POST /api/sessions/:id/messages`, `GET /api/sessions/:id/diff`, `POST /api/sessions/:id/commit`, `POST /api/sessions/:id/discard`, `POST /api/sessions/:id/pr` |
-| Runs | `GET /api/runs/:id`, `POST /api/runs/:id/cancel`, `GET /api/runs/:id/events` (SSE) |
+| Runs | `GET /api/runs/:id`, `POST /api/runs/:id/cancel`, `GET /api/runs/:id/events` (SSE), `GET /api/runs/:id/egress` (the run's hosts) |
+| Work | `GET /api/threads/:id/work` (the chat's Work strip, its children's rows after), `GET /api/space/egress?days=7&refused=false` (the space's hosts, 30 days at most) |
 | Approvals | `GET /api/approvals`, `GET /api/approvals/:id`, `POST /api/approvals/:id/decision`, alias `POST /api/runs/:id/approvals/:approvalId` |
 | Agents | `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/:id`, `GET /api/agents/:id/profile`, `POST /api/agents/:id/pause`, `GET /api/agent-status`, `GET /api/agent-editor/options`, `POST /api/agent-editor/draft`, `POST /api/agent-editor/revise` |
 | Skills | `GET/POST /api/skills`, `GET/PATCH/DELETE /api/skills/:id`, `POST /api/skill-editor/draft` |

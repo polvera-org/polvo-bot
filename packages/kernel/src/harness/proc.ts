@@ -1,7 +1,9 @@
 // Process plumbing shared by harness adapters: privilege drop, own process group, line reader,
 // tree kill. No knowledge of any CLI. Ported from cib:apps/agentd/src/harness/proc.ts.
 import { spawn, type ChildProcess } from "node:child_process";
+import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
+import type { Writable } from "node:stream";
 
 import type { ProcessLimits, RunAs } from "../points/harness.js";
 
@@ -14,6 +16,13 @@ const HARD_STOP_MS = 5000;
 export const SETPRIV_BIN = "/usr/bin/setpriv";
 /** util-linux, next to setpriv (workspace container design 4.1). */
 export const PRLIMIT_BIN = "/usr/bin/prlimit";
+/** util-linux too. Sets the child's `oom_score_adj` (agent's computer design 3.5, G3). */
+export const CHOOM_BIN = "/usr/bin/choom";
+/**
+ * The OOM score of every run child: the container shares one memory limit with the API, so under
+ * pressure the kernel kills a run's process first. A run user may raise it, never lower it (spike 3).
+ */
+export const RUN_OOM_SCORE = 800;
 
 /**
  * The one setpriv command line for running `bin args` as `runAs`. Every child that runs as a run
@@ -83,6 +92,41 @@ export function withProcessLimits(
       ...args,
     ],
   };
+}
+
+/**
+ * `bin args` with `oom_score_adj` at `score`, through `choom`, which every process the child starts
+ * inherits. Goes innermost: `setpriv … -- prlimit … -- choom -n 800 -- bin`, so it runs as the run
+ * user and adds no step on the root side (spike 3).
+ */
+export function withOomScore(
+  bin: string,
+  args: string[],
+  score: number | null | undefined,
+  choomBin: string = CHOOM_BIN,
+): { bin: string; args: string[] } {
+  if (score === null || score === undefined) return { bin, args };
+  if (!Number.isInteger(score) || score < -1000 || score > 1000)
+    throw new Error(`oom score must be an integer from -1000 to 1000, got ${score}`);
+  return { bin: choomBin, args: ["-n", String(score), "--", bin, ...args] };
+}
+
+/**
+ * Refuses a bare binary name when the child's PATH has a folder inside its HOME (G4). A computer
+ * run puts tool homes on PATH, and HOME is shared with the space's untrusted runs, so a name looked
+ * up there could be a program a run planted. Harness CLIs come from `/opt/polvo-harness` by
+ * absolute path. Returns the reason, or null when `bin` is safe to start.
+ */
+export function binOutsideHomeError(bin: string, env: Record<string, string>): string | null {
+  if (isAbsolute(bin)) return null;
+  const home = env.HOME;
+  if (!home) return null;
+  const inHome = (env.PATH ?? "")
+    .split(":")
+    .some((dir) => dir === home || dir.startsWith(home.endsWith("/") ? home : `${home}/`));
+  return inHome
+    ? `"${bin}" is not an absolute path and the child's PATH reaches into its HOME`
+    : null;
 }
 
 const GIB = 1024 ** 3;
@@ -213,11 +257,18 @@ export interface SpawnHarnessOptions {
   cwd?: string;
   /** The EXACT child env. Never merged with `process.env`. */
   env: Record<string, string>;
-  /** Written to stdin, which is then closed. */
+  /** Written to stdin, which is then closed. Ignored when `stdinMode` is `"open"`. */
   stdin?: string;
+  /**
+   * `"end"` (default): `stdin` is written and stdin closed. `"open"`: stdin stays open and is
+   * returned as `SpawnedHarness.stdin`, for a CLI that talks over stdin for its whole life (ACP).
+   */
+  stdinMode?: "end" | "open";
   runAs?: RunAs | null;
   /** Applied with prlimit inside the privilege drop (`withProcessLimits`). Absent: none. */
   limits?: ProcessLimits | null;
+  /** Applied with choom inside prlimit (`withOomScore`). Absent: none. */
+  oomScore?: number | null;
   /** Each stdout line, without its newline. */
   onLine?: (line: string) => void;
   spawnFn?: SpawnFn;
@@ -239,11 +290,15 @@ export interface SpawnedHarness {
   /** Resolves after the process closed and stdout was fully read. Never rejects. */
   exit: Promise<ProcExit>;
   wasCancelled: () => boolean;
+  /** The child's stdin with `stdinMode: "open"`; the caller writes and ends it. Otherwise null. */
+  stdin: Writable | null;
 }
 
 /**
  * Spawns `bin args` with exactly `env` in its own process group, dropping to `runAs` through
- * setpriv when given, under `limits` when given. The prompt goes through stdin.
+ * setpriv when given, under `limits` and `oomScore` when given. The prompt goes through stdin,
+ * which is closed after it unless `stdinMode` is `"open"`. Throws when `bin` is a bare name and
+ * the child's PATH reaches into its HOME (`binOutsideHomeError`).
  */
 export function spawnHarness({
   bin,
@@ -251,12 +306,17 @@ export function spawnHarness({
   cwd,
   env,
   stdin = "",
+  stdinMode = "end",
   runAs = null,
   limits = null,
+  oomScore = null,
   onLine,
   spawnFn = spawn,
 }: SpawnHarnessOptions): SpawnedHarness {
-  const limited = withProcessLimits(bin, args, limits);
+  const unsafe = binOutsideHomeError(bin, env);
+  if (unsafe) throw new Error(`harness spawn: ${unsafe}`);
+  const scored = withOomScore(bin, args, oomScore);
+  const limited = withProcessLimits(scored.bin, scored.args, limits);
   const cmd = dropPrivileges(limited.bin, limited.args, runAs);
   const child = spawnFn(cmd.bin, cmd.args, {
     cwd,
@@ -299,7 +359,7 @@ export function spawnHarness({
     stderrTail = (stderrTail + chunk.toString("utf8")).slice(-STDERR_TAIL_CHARS);
   });
   child.stdin!.on("error", () => {});
-  child.stdin!.end(stdin);
+  if (stdinMode !== "open") child.stdin!.end(stdin);
 
   const pid = child.pid;
   const signalGroup = (sig: NodeJS.Signals) => {
@@ -338,7 +398,13 @@ export function spawnHarness({
     return cancelPromise;
   }
 
-  return { pid, cancel, exit, wasCancelled: () => cancelled };
+  return {
+    pid,
+    cancel,
+    exit,
+    wasCancelled: () => cancelled,
+    stdin: stdinMode === "open" ? child.stdin! : null,
+  };
 }
 
 export interface ExecResult {

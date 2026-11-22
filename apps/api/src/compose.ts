@@ -36,6 +36,8 @@ import {
   createEgressProxy,
   createEngine,
   createOrchestration,
+  createWorkWatcher,
+  WorkWatcherService,
   createIsolationSelfTest,
   createHarnessInstaller,
   createHarnessLogin,
@@ -46,6 +48,7 @@ import {
   killUidProcesses,
 } from "@polvo/engine";
 import type {
+  EgressDecision,
   EgressProxy,
   Engine,
   EngineConfig,
@@ -86,7 +89,7 @@ import { createApiLogger } from "./logger.js";
 import { createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
 import { ensureHarnessUser } from "./ops/harness-user.js";
 import { checkIsolationAtBoot, createOpsSocket, opsSocketPath } from "./ops/isolation.js";
-import { firstPartyPlugins, harnessLoginRecipes, harnessRecipes, harnessesForProbe } from "./plugins/registry.js";
+import { GitHubWork, firstPartyPlugins, harnessLoginRecipes, harnessRecipes, harnessesForProbe } from "./plugins/registry.js";
 import { createHostNotifier } from "./push/index.js";
 import type { PushSender } from "./push/index.js";
 import { spaceRefOf } from "./routes/instance.js";
@@ -438,8 +441,15 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   });
   let egress: EgressProxy | null = null;
   let egressPort: number | null = null;
+  // Each CONNECT's decision goes to the engine's egress log (`run_egress`, agent's computer design
+  // 10) once the engine exists; host names only, never the token.
+  let onEgressDecision: ((d: EgressDecision) => void) | null = null;
   if (config.isolation === "users") {
-    egress = createEgressProxy({ port: ports.egress, log: log.child({ area: "egress" }) });
+    egress = createEgressProxy({
+      port: ports.egress,
+      log: log.child({ area: "egress" }),
+      onDecision: (d) => onEgressDecision?.(d),
+    });
     egressPort = (await egress.listen()).port;
   }
 
@@ -468,6 +478,9 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       : null,
     loginAs: config.harnessLoginUid != null ? { uid: config.harnessLoginUid, gid: config.harnessLoginUid } : null,
     egressPort,
+    // The computer gate's lines (design 5.1, G1 and G2): only with POLVO_COMPUTER on, since
+    // nothing else reads them and the data walk adds to the boot.
+    computer: engineConfig.computerOn ? { databaseUrl: config.databaseUrl, dataDir } : null,
     log: log.child({ area: "isolation" }),
     ...(opts.isolationProbes ? { probes: opts.isolationProbes } : {}),
   });
@@ -588,6 +601,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     router: routerHook(createRouter({ ...routerCfg, redact })),
   };
   const engine = createEngine(engineOptions);
+  onEgressDecision = (d) => engine.runs.recordEgress(d);
   const delegation = createDelegation(engine, engineOptions);
   engine.extend(delegation);
   // Merging children uses `git merge-tree --write-tree`: below git 2.38 the API does not start.
@@ -595,6 +609,16 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   const orchestration = createOrchestration(engine, opts.orchestration);
   engine.extend(orchestration.extension);
   kernel.services.provide(OrchestrationService, orchestration);
+  // The Work strip's rows (agent-computer design 8.4): read from GitHub through the GitHub
+  // plugin's connection after each computer run (the runner calls `observe`) and once a minute.
+  const work = createWorkWatcher({
+    github: () => kernel.services.maybe(GitHubWork) ?? null,
+    workspaces,
+    spaces: engine.internals.spaces,
+    redactor,
+    log: log.child({ area: "work" }),
+  });
+  kernel.services.provide(WorkWatcherService, work);
   engine.provide();
   // `engine.provide()` may or may not register these (a parallel step adds Budget): never twice.
   if (!kernel.services.maybe(Budget)) kernel.services.provide(Budget, budget);
@@ -614,6 +638,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     ...(opts.extraPlugins ?? []),
   ]);
   const { mcpUrl } = await engine.start();
+  work.start();
 
   const auth = createAuth(pool, config);
   const opened = new Set<string>();
@@ -769,6 +794,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
         await automations.stop();
         // No report is delivered while the engine shuts down: the next start delivers it.
         orchestration.dispose();
+        await work.stop();
         await engine.shutdown();
         push.dispose();
         await push.idle();

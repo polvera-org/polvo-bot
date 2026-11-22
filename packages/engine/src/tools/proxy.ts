@@ -3,7 +3,8 @@
 // MCP SDK). The bearer token is the run: it selects the scope, and with it the grants, the
 // origin, the budget meter and the event log. A harness sees only the tools its run was granted.
 //
-//   POST /mcp   initialize | ping | tools/list | tools/call | notifications/*
+//   POST /mcp                     initialize | ping | tools/list | tools/call | notifications/*
+//   POST /broker/git-credential   the credential broker, when one is mounted (computer/broker.ts)
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -13,6 +14,8 @@ import type { Logger, ToolOutcome } from "@polvo/kernel";
 import { z } from "zod";
 
 import type { EngineApprovals } from "../approvals/index.js";
+import { BROKER_PATH, HIDDEN_TOOL_MESSAGE, hiddenFromComputer } from "../computer/index.js";
+import type { CredentialBroker } from "../computer/index.js";
 import { clip } from "../core/util.js";
 import type { Extensions, HostTool } from "../extension/index.js";
 import type { SecretRedactor } from "../redact/index.js";
@@ -56,6 +59,11 @@ export interface ToolProxyDeps {
   extensions: Extensions;
   redactor: SecretRedactor;
   log: Logger;
+  /**
+   * The credential broker (agent's computer design 4.2), served on this listener because pool
+   * uids already reach it. Absent: its path answers 404 like any other.
+   */
+  broker?: Pick<CredentialBroker, "handle"> | null;
 }
 
 export interface ToolProxy {
@@ -106,6 +114,8 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
   async function hostToolsFor(scope: RunScope): Promise<HostTool[]> {
     const out: HostTool[] = [];
     for (const tool of deps.extensions.hostTools()) {
+      // A computer run is not offered the proposal tools (design 7); hidden, not deleted.
+      if (hiddenFromComputer(scope.computer, tool.name)) continue;
       try {
         if (!tool.available || (await tool.available(scope))) out.push(tool);
       } catch (err) {
@@ -123,7 +133,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
     const taken = new Set([WAIT_TOOL, PERMISSION_TOOL, ...host.map((t) => t.name)]);
     const list: { name: string; description: string; inputSchema: unknown }[] = [];
     for (const tool of tools.offered(scope.space.id, scope.grants)) {
-      if (taken.has(tool.name)) continue;
+      if (taken.has(tool.name) || hiddenFromComputer(scope.computer, tool.name)) continue;
       taken.add(tool.name);
       list.push({
         name: tool.name,
@@ -306,6 +316,13 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
         };
       }
     }
+    // Not listed for a computer run, and not served either when asked by name.
+    if (hiddenFromComputer(scope.computer, name))
+      return refusedReply({
+        status: "refused",
+        reason: "unavailable",
+        message: HIDDEN_TOOL_MESSAGE,
+      });
     const host = (await hostToolsFor(scope)).find((t) => t.name === name);
     if (host) return holds.hold(scope, hostToolWork(scope, host, args));
     return holds.hold(scope, appToolWork(scope, name, args));
@@ -354,6 +371,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = (req.url ?? "").split("?")[0];
+    if (url === BROKER_PATH && deps.broker) return deps.broker.handle(req, res);
     if (url !== "/mcp") return send(res, 404, { error: "not found" });
     if (req.method !== "POST") return send(res, 405, { error: "POST only" });
     const token = BEARER.exec(req.headers.authorization ?? "")?.[1];

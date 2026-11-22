@@ -4,8 +4,8 @@
 // would give (abilities, needs, contributions) comes from `../plugins/facts.ts`. A harness
 // plugin's CLI install (the workspace container's one-click install) is `/install`, and signing
 // that CLI in from the page ("Log in with your Claude account") is `/sign-in`.
-import { getBootstrap, listPluginStates, withLandlordDb } from "@polvo/db";
-import { guard, validatePluginConfig } from "@polvo/kernel";
+import { getBootstrap, listPluginStates, withLandlordDb, writeAudit } from "@polvo/db";
+import { TRUSTED_SENDERS_KEY, guard, parseTrustedSenders, validatePluginConfig } from "@polvo/kernel";
 import type { PluginHealth as KernelHealth, PluginManifest as KernelManifest, SecretValue, SpaceRef } from "@polvo/kernel";
 import {
   harnessInstallSchema,
@@ -237,6 +237,19 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
     const fields = fieldsOf(manifest);
     const b = req.body;
 
+    // A channel's sender allowlist hands the agent's computer to whoever is on it (design 19): the
+    // space's owner alone changes it. A harness cannot reach the API, so no agent can either.
+    let senders: { before: string[]; after: string[] } | null = null;
+    if (b.config !== undefined) {
+      const stored = (await stateMap(req)).get(id)?.config as Record<string, unknown> | undefined;
+      const before = parseTrustedSenders(stored?.[TRUSTED_SENDERS_KEY]).sort();
+      const after = parseTrustedSenders(b.config[TRUSTED_SENDERS_KEY]).sort();
+      if (before.join(",") !== after.join(",")) {
+        await requireSpaceOwner(req, "Only the space's owner can change who gets the agent's computer.");
+        senders = { before, after };
+      }
+    }
+
     // Check everything before saving anything, so a bad field leaves the settings as they were.
     const issues: { key: string; message: string }[] = [];
     if (b.config !== undefined) {
@@ -265,6 +278,19 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
       else await deps.credentials.setSlot(space, { pluginId: id, slot: key, secret, label: `${manifest.name}: ${label}` });
     }
     if (b.config !== undefined) await deps.kernel.reconfigure(space.id, id, b.config);
+    // Who gets the agent's computer is in the space's audit log, like an agent's autonomy switch:
+    // who changed it, on which plugin, the member ids before and after.
+    if (senders) {
+      const change = senders;
+      await inSpace(req, (db) =>
+        writeAudit(db, {
+          actor: { kind: "owner", ref: userOf(req).id },
+          action: "plugin.trusted_senders",
+          target: id,
+          detail: deps.redactor.redactJson(change),
+        }),
+      );
+    }
     if (b.enabled === true) await deps.kernel.enable(space.id, id);
     if (b.enabled === false) await deps.kernel.disable(space.id, id);
     // A switch or a settings save changes what the check would say: check again while it is on.

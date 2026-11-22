@@ -35,6 +35,9 @@ import {
   proposalStackInput,
   proposalPatchInput,
   proposalSchema,
+  runEgressSchema,
+  sessionWorkSchema,
+  spaceEgressQuery,
 } from "../src/index.js";
 
 const A = "00000000-0000-4000-8000-000000000001";
@@ -357,5 +360,47 @@ describe("pull request proposals", () => {
       decidedAt: null,
     });
     expect(p.state).toBe("proposed");
+  });
+});
+
+describe("the agent's computer: work and egress", () => {
+  const now = "2026-11-22T12:00:00.000Z";
+
+  it("reads a work row with and without a pull request", () => {
+    const row = {
+      sessionId: A,
+      threadId: A,
+      workspaceId: B,
+      workspaceName: "api",
+      remoteBranch: "polvo/login-timeout",
+      remoteSha: "a".repeat(40),
+      tipSha: "b".repeat(40),
+      unpushed: 1,
+      outsidePrefix: false,
+      pr: null,
+      checks: { state: "unknown", url: null },
+      rewrittenAt: null,
+      seenAt: now,
+    };
+    expect(sessionWorkSchema.safeParse(row).success).toBe(true);
+    const pr = { number: 42, url: "https://github.com/o/r/pull/42", state: "open", draft: true, title: "Fix", base: "main" };
+    expect(sessionWorkSchema.safeParse({ ...row, pr }).success).toBe(true);
+    expect(sessionWorkSchema.safeParse({ ...row, pr: { ...pr, state: "draft" } }).success).toBe(false);
+    expect(sessionWorkSchema.safeParse({ ...row, unpushed: -1 }).success).toBe(false);
+    expect(sessionWorkSchema.safeParse({ ...row, checks: { state: "green", url: null } }).success).toBe(false);
+  });
+
+  it("takes only the proxy's refusal reasons", () => {
+    const row = { host: "github.com", port: 443, allowed: false, reason: "private_address", connects: 2, firstAt: now, lastAt: now };
+    expect(runEgressSchema.safeParse(row).success).toBe(true);
+    expect(runEgressSchema.safeParse({ ...row, reason: "nope" }).success).toBe(false);
+    expect(runEgressSchema.safeParse({ ...row, port: 70000 }).success).toBe(false);
+  });
+
+  it("defaults the space query to 7 days, all hosts, and caps it at 30", () => {
+    expect(spaceEgressQuery.parse({})).toEqual({ days: 7, refused: false });
+    expect(spaceEgressQuery.parse({ days: "3", refused: "true" })).toEqual({ days: 3, refused: true });
+    expect(spaceEgressQuery.safeParse({ days: "31" }).success).toBe(false);
+    expect(spaceEgressQuery.safeParse({ days: "0" }).success).toBe(false);
   });
 });

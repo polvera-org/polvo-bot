@@ -8,7 +8,9 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 import {
+  AGENT_BIN_DIR,
   SETPRIV_BIN,
+  binOutsideHomeError,
   buildHarnessEnv,
   createJsonLineParser,
   createRunWatchdog,
@@ -117,6 +119,116 @@ describe("buildHarnessEnv", () => {
     expect(buildHarnessEnv({ home: "/h" }).HTTPS_PROXY).toBeUndefined();
   });
 
+  const gitPairs = (env: Record<string, string>) =>
+    Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i): [string, string] => [
+      env[`GIT_CONFIG_KEY_${i}`]!,
+      env[`GIT_CONFIG_VALUE_${i}`]!,
+    ]);
+  const PROXY = "http://run:tok@127.0.0.1:4422";
+  const computerEnv = (computer = {}) =>
+    buildHarnessEnv({ home: "/h", path: "/usr/local/bin:/usr/bin:/bin", proxyUrl: PROXY, computer });
+
+  it("a computer run: https-only git with the agent's hooks, and its own .gitconfig read again", () => {
+    const env = computerEnv({ gitUser: { name: "polvo-bot", email: "1+polvo-bot@users.noreply.github.com" } });
+    const pairs = gitPairs(env);
+    expect(pairs).toEqual(
+      expect.arrayContaining([
+        ["protocol.allow", "never"],
+        ["protocol.https.allow", "always"],
+        ["core.hooksPath", "/opt/polvo/agent/hooks"],
+        ["url.https://github.com/.insteadOf", "git@github.com:"],
+        ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
+        ["push.default", "upstream"],
+        ["user.name", "polvo-bot"],
+        ["user.email", "1+polvo-bot@users.noreply.github.com"],
+      ]),
+    );
+    // protocol.allow=never comes before the https exception.
+    expect(pairs.findIndex(([k]) => k === "protocol.allow")).toBeLessThan(
+      pairs.findIndex(([k]) => k === "protocol.https.allow"),
+    );
+    for (const p of ["file", "http", "ssh", "git", "ext"])
+      expect(pairs.some(([k, v]) => k === `protocol.${p}.allow` && v !== "never")).toBe(false);
+    expect(env.GIT_CONFIG_GLOBAL).toBeUndefined();
+    expect(env).toMatchObject({ GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "/bin/false" });
+    // No broker: no credential helper.
+    expect(pairs.some(([k]) => k.startsWith("credential."))).toBe(false);
+    expect(env.POLVO_BROKER_URL).toBeUndefined();
+  });
+
+  it("a computer run: the shim folder first, system next, tool homes last, and their variables", () => {
+    const env = computerEnv();
+    expect(env.PATH).toBe(
+      [
+        AGENT_BIN_DIR,
+        "/usr/local/bin:/usr/bin:/bin",
+        "/h/.local/bin",
+        "/h/.local/share/pnpm",
+        "/h/.cargo/bin",
+        "/h/go/bin",
+        "/h/.local/share/mise/shims",
+      ].join(":"),
+    );
+    expect(AGENT_BIN_DIR).toBe("/opt/polvo/agent/bin");
+    expect(env).toMatchObject({
+      npm_config_prefix: "/h/.local",
+      PNPM_HOME: "/h/.local/share/pnpm",
+      PIPX_HOME: "/h/.local/share/pipx",
+      PIPX_BIN_DIR: "/h/.local/bin",
+      UV_TOOL_DIR: "/h/.local/share/uv/tools",
+      UV_TOOL_BIN_DIR: "/h/.local/bin",
+      MISE_DATA_DIR: "/h/.local/share/mise",
+      CARGO_HOME: "/h/.cargo",
+      RUSTUP_HOME: "/h/.rustup",
+      GOPATH: "/h/go",
+      npm_config_minimum_release_age: "1440",
+    });
+  });
+
+  it("a computer run: the egress proxy in all four spellings, loopback direct", () => {
+    const env = computerEnv();
+    for (const k of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]) expect(env[k]).toBe(PROXY);
+    expect(env.no_proxy).toBe("127.0.0.1,localhost");
+    expect(env.NO_PROXY).toBe("127.0.0.1,localhost");
+    expect(() => buildHarnessEnv({ home: "/h", computer: {} })).toThrow(/proxyUrl/);
+  });
+
+  it("a computer run with the credential grant: broker URL and token file only, never a token", () => {
+    const env = computerEnv({
+      broker: { url: "http://127.0.0.1:4421/broker", tokenFile: "/data/runs/r1/broker-token" },
+    });
+    expect(env.POLVO_BROKER_URL).toBe("http://127.0.0.1:4421/broker");
+    expect(env.POLVO_BROKER_TOKEN_FILE).toBe("/data/runs/r1/broker-token");
+    expect(Object.keys(env).some((k) => /TOKEN$|^GH_|^GITHUB_/.test(k) && k !== "POLVO_BROKER_TOKEN_FILE")).toBe(false);
+    const helpers = gitPairs(env).filter(([k]) => k === "credential.helper").map(([, v]) => v);
+    // The empty value resets helpers from config files (an agent's own `store`) before ours.
+    expect(helpers).toEqual(["", "/opt/polvo/agent/libexec/git-credential-polvo"]);
+    expect(gitPairs(env)).toContainEqual(["credential.useHttpPath", "true"]);
+    expect(() => computerEnv({ broker: { url: "http://127.0.0.1:4421", tokenFile: "rel" } })).toThrow(/absolute/);
+  });
+
+  it("a standard run keeps today's env exactly: no tool homes, no shim folder, no broker", () => {
+    const standard = buildHarnessEnv({ home: "/h", proxyUrl: PROXY });
+    expect(buildHarnessEnv({ home: "/h", proxyUrl: PROXY, computer: null })).toEqual(standard);
+    // No PATH entry inside HOME (the host's own PATH may hold "/h..." names, e.g. hostedtoolcache).
+    expect((standard.PATH ?? "").split(":").filter((d) => d === "/h" || d.startsWith("/h/"))).toEqual([]);
+    expect(standard.PATH).not.toContain(AGENT_BIN_DIR);
+    expect(standard.GIT_CONFIG_GLOBAL).toBe("/dev/null");
+    expect(standard.npm_config_prefix).toBeUndefined();
+    expect(standard.npm_config_minimum_release_age).toBeUndefined();
+    expect(standard.NO_PROXY).toContain("::1");
+  });
+
+  it("G4: a bare binary name is refused once the child's PATH reaches into HOME", () => {
+    const env = computerEnv();
+    expect(binOutsideHomeError("claude", env)).toMatch(/not an absolute path/);
+    expect(binOutsideHomeError("/opt/polvo-harness/claude/current/claude", env)).toBeNull();
+    expect(binOutsideHomeError("claude", buildHarnessEnv({ home: "/h", path: "/usr/bin" }))).toBeNull();
+    // A sibling of HOME is not inside it.
+    expect(binOutsideHomeError("claude", { HOME: "/h", PATH: "/hx/bin" })).toBeNull();
+    expect(() => spawnHarness({ bin: "claude", args: [], env })).toThrow(/absolute path/);
+  });
+
   it("refuses bad names and overrides of what it sets itself", () => {
     expect(() => buildHarnessEnv({ home: "" })).toThrow(/home/);
     expect(() => buildHarnessEnv({ home: "/h", extra: { "BAD-NAME": "x" } })).toThrow(
@@ -208,6 +320,28 @@ describe("spawnHarness", () => {
     expect(exit.code).toBe(3);
     expect(exit.stderrTail).toContain("kaboom");
     expect(proc.wasCancelled()).toBe(false);
+  });
+
+  it("stdinMode open: stdin stays open and is handed back to the caller", async () => {
+    const echo = join(WORK, "echo-open.json");
+    const proc = spawnHarness({
+      bin: FAKE_CLI_PATH,
+      args: [],
+      cwd: WORK,
+      stdin: "ignored",
+      stdinMode: "open",
+      env: cliEnv({ FAKE_CLI_SCENARIO: "echo", FAKE_CLI_ECHO_FILE: echo }),
+    });
+    expect(proc.stdin).not.toBeNull();
+    proc.stdin!.write("first ");
+    await new Promise((r) => setTimeout(r, 50));
+    proc.stdin!.end("second");
+    expect(await proc.exit).toMatchObject({ code: 0 });
+    expect((JSON.parse(readFileSync(echo, "utf8")) as { stdin: string }).stdin).toBe("first second");
+
+    const closed = spawnHarness({ bin: FAKE_CLI_PATH, args: [], cwd: WORK, env: cliEnv({ FAKE_CLI_SCENARIO: "echo", FAKE_CLI_ECHO_FILE: echo }) });
+    expect(closed.stdin).toBeNull();
+    await closed.exit;
   });
 
   it("reports a missing binary without throwing", async () => {

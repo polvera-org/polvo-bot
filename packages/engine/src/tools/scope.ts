@@ -2,7 +2,7 @@
 // scope per run, reachable only through the run's bearer token (architecture 7.1).
 import { randomBytes } from "node:crypto";
 
-import type { Grants, Origin, SpaceRef } from "@polvo/kernel";
+import type { Grants, Origin, RunComputer, SpaceRef } from "@polvo/kernel";
 
 import type { RunMeter } from "../budget/index.js";
 import type { SpaceRuntime } from "../core/context.js";
@@ -45,6 +45,12 @@ export interface RunScope {
    * become a rule for the agent's next runs.
    */
   autonomous?: boolean;
+  /**
+   * A computer run (agent's computer design 2), set from the engine's decision before the harness
+   * starts. With `box`, the proposal and GitHub chat tools are neither listed nor served (design
+   * 7): the run does that work with git and gh. Absent or null: a standard run.
+   */
+  computer?: RunComputer | null;
   /**
    * Profile "untrusted" (unvetted content, design 6.1): the run gets no host tools. Its harness is
    * given no tool server; tools that act for the space also refuse a scope marked so.

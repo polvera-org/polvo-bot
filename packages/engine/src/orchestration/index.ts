@@ -130,7 +130,7 @@ export function createOrchestration(
       };
     },
     async guide(scope) {
-      return (await leadOf(scope)) ? leadGuide() : null;
+      return (await leadOf(scope)) ? leadGuide({ computer: scope.computer?.box === true }) : null;
     },
   };
 

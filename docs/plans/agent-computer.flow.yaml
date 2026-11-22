@@ -1,0 +1,322 @@
+# ministack execution flow — the machine-readable DAG the orchestrator drives.
+# RULE: parallelism is the ABSENCE of a dependency edge.
+
+slug: agent-computer
+name: The agent's computer
+summary: >-
+  Agents the owner starts work in their own computer with real git and gh, open internet with
+  every host logged, and tools that stay installed. The proposal tools are deleted, the app's
+  secrets move out of the agents' box, and system packages are added by an approved list.
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: design
+    phase: plan
+    agent: turing
+    title: "Technical design of the agent's computer"
+    depends_on: []
+    artifacts: [docs/plans/agent-computer.design.md]
+    status: done
+
+  - id: a0
+    phase: implement
+    agent: ada
+    title: "A0 spike on the homelab and GitHub, no product code: token with gh, push through the proxy, pnpm as a run user, choom, deny rules"
+    depends_on: [design]
+    artifacts: [docs/research/agent-computer-spike.md]
+    status: done
+
+  - id: a1
+    phase: implement
+    agent: ada
+    title: "A1 schema 0017 (run_egress, session_work), shared types, the POLVO_COMPUTER switch"
+    depends_on: [design]
+    status: done
+
+  - id: a3
+    phase: implement
+    agent: ada
+    title: "A3 workspaces: adopt agent commits, real GitHub remote, attack tests"
+    depends_on: [design]
+    status: done
+
+  - id: a4
+    phase: implement
+    agent: ada
+    title: "A4 image: gh pinned by checksum, credential helper, gh shim, pre-push hook"
+    depends_on: [design]
+    status: done
+
+  - id: a10
+    phase: implement
+    agent: ada
+    title: "A10 GitHub screen: token permission list and the branch-protection sentence"
+    depends_on: [design]
+    status: done
+
+  - id: a11
+    phase: implement
+    agent: ada
+    title: "A11 self-test: a run user cannot read the app's env, reach the database or read others' files"
+    depends_on: [design]
+    status: done
+
+  - id: a2
+    phase: implement
+    agent: ada
+    title: "A2 launcher: stdin kept open (for ACP later), OOM score, the computer env"
+    depends_on: [a1]
+    status: done
+
+  - id: a5
+    phase: implement
+    agent: ada
+    title: "A5 credential broker: lends the GitHub token per command, never in env or files"
+    depends_on: [a1]
+    status: done
+
+  - id: a7
+    phase: implement
+    agent: ada
+    title: "A7 Claude adapter arguments for a computer run"
+    depends_on: [a1, a2]
+    status: done
+
+  - id: a6
+    phase: implement
+    agent: ada
+    title: "A6 runner: trust decision, network on, adopt, network log, fewer tools, the 'your computer' prompt"
+    depends_on: [a0, a1, a2, a3, a5, a11]
+    status: done
+
+  - id: a14
+    phase: implement
+    agent: ada
+    title: "A14 sender allowlist for messaging plugins (Slack, Telegram, others): only listed senders get a computer run"
+    depends_on: [a6]
+    status: done
+
+  - id: a8
+    phase: implement
+    agent: ada
+    title: "A8 adopt before the host reads a branch during a run"
+    depends_on: [a3]
+    status: done
+
+  - id: a9a
+    phase: implement
+    agent: ada
+    title: "A9a work watcher and API routes: branch, commits, pull request, checks, network log"
+    depends_on: [a1, a3, a8]
+    status: done
+
+  - id: a9b
+    phase: implement
+    agent: ada
+    title: "A9b web: the Work strip, the run's Network section, Settings > Security list"
+    depends_on: [a9a, a10]
+    status: done
+
+  - id: a-review
+    phase: verify
+    agent: nebula
+    title: "A12 review of slice 1 against the security checklist"
+    depends_on: [a4, a6, a7, a9b, a14]
+    status: todo
+
+  - id: a-ship
+    phase: verify
+    agent: nova
+    title: "Slice 1: pull request into dev, CI green, merge on your go, deploy on the homelab with the switch off"
+    depends_on: [a-review]
+    status: todo
+
+  - id: a-live
+    phase: verify
+    agent: nova
+    title: "A12 live check on the homelab with the switch on, including a supervised first run and rollback by switching off"
+    depends_on: [a-ship]
+    status: todo
+
+  - id: a-docs
+    phase: document
+    agent: rosetta
+    title: "A13 docs for slice 1: security, GitHub, orchestration, sandbox, env.example, changelog"
+    depends_on: [a-live]
+    status: todo
+
+  - id: b-gate
+    phase: plan
+    agent: nova
+    title: "Your decision when we get here: the box layout (two containers or app on the host) and its order against slice 3"
+    depends_on: [a-live]
+    status: todo
+
+  - id: b1
+    phase: implement
+    agent: ada
+    title: "B1 one launcher interface with the local implementation"
+    depends_on: [b-gate]
+    status: todo
+
+  - id: b2
+    phase: implement
+    agent: ada
+    title: "B2 the box runner daemon and its socket protocol"
+    depends_on: [b1]
+    status: todo
+
+  - id: b4
+    phase: implement
+    agent: ada
+    title: "B4 proxies and broker bind to a configured address"
+    depends_on: [b1]
+    status: todo
+
+  - id: b3
+    phase: implement
+    agent: ada
+    title: "B3 the daemon client as a second launcher"
+    depends_on: [b2, b4]
+    status: todo
+
+  - id: b5
+    phase: implement
+    agent: ada
+    title: "B5 deploy: box image, two services, internal network, split mounts"
+    depends_on: [b2]
+    status: todo
+
+  - id: b6
+    phase: implement
+    agent: ada
+    title: "B6 install.sh, polvo upgrade and rollback for two images, split self-test"
+    depends_on: [b3, b5]
+    status: todo
+
+  - id: b-review
+    phase: verify
+    agent: nebula
+    title: "B7 review of the split"
+    depends_on: [b6]
+    status: todo
+
+  - id: b-live
+    phase: verify
+    agent: nova
+    title: "B7 ship and live check: upgrade in place, a run works, the box holds no secret, rollback to one container"
+    depends_on: [b-review]
+    status: todo
+
+  - id: b-docs
+    phase: document
+    agent: rosetta
+    title: "B8 docs for the split"
+    depends_on: [b-live]
+    status: todo
+
+  - id: c1
+    phase: implement
+    agent: ada
+    title: "C1 autofix in the box on trusted pull requests: no credential for the fixer, host checks and push"
+    depends_on: [a-live]
+    status: todo
+
+  - id: c2
+    phase: implement
+    agent: ada
+    title: "C2 the owner's 'Open a pull request' as a direct host push"
+    depends_on: [a-live]
+    status: todo
+
+  - id: c4
+    phase: implement
+    agent: ada
+    title: "C4 deletion only: github_list_prs, github_comment, github_label"
+    depends_on: [c1]
+    status: todo
+
+  - id: c3
+    phase: implement
+    agent: ada
+    title: "C3 deletion only: the proposals engine, routes, web and schemas (about 3,600 lines)"
+    depends_on: [c2, c4]
+    status: todo
+
+  - id: c5
+    phase: implement
+    agent: ada
+    title: "C5 migration 0018: copy live proposals, then drop the table"
+    depends_on: [c3]
+    status: todo
+
+  - id: c6
+    phase: implement
+    agent: ada
+    title: "C6 Review page entry for a pull request that is ready"
+    depends_on: [c3]
+    status: todo
+
+  - id: c-review
+    phase: verify
+    agent: nebula
+    title: "C7 review of the deletion and the box fix"
+    depends_on: [c5, c6]
+    status: todo
+
+  - id: c-live
+    phase: verify
+    agent: nova
+    title: "C7 ship and live check: agent pull request reviewed, fixed, checked, ready to merge; a person's and a fork's pull request as today"
+    depends_on: [c-review]
+    status: todo
+
+  - id: c-docs
+    phase: document
+    agent: rosetta
+    title: "C8 docs for slice 3"
+    depends_on: [c-live]
+    status: todo
+
+  - id: d1
+    phase: implement
+    agent: ada
+    title: "D1 system packages: the approved list, owner routes, the agent's request command"
+    depends_on: [b-live]
+    status: todo
+
+  - id: d2
+    phase: implement
+    agent: ada
+    title: "D2 web: the package list and your approval"
+    depends_on: [d1]
+    status: todo
+
+  - id: d3
+    phase: implement
+    agent: ada
+    title: "D3 derived image rebuilt from the approved list on upgrade and rollback"
+    depends_on: [d1]
+    status: todo
+
+  - id: d-review
+    phase: verify
+    agent: nebula
+    title: "D4 review: an agent cannot approve, bad names refused"
+    depends_on: [d2, d3]
+    status: todo
+
+  - id: d-live
+    phase: verify
+    agent: nova
+    title: "D4 ship and live check: packages survive upgrade and rollback"
+    depends_on: [d-review]
+    status: todo
+
+  - id: d-docs
+    phase: document
+    agent: rosetta
+    title: "D5 docs for system packages"
+    depends_on: [d-live]
+    status: todo
+

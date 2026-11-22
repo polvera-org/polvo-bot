@@ -43,6 +43,10 @@ export interface ExecResult {
   code: number;
   stdout: string;
   stderr: string;
+  /** Stdout as bytes (a pack), the same output as `stdout`. */
+  raw: Buffer;
+  /** Stdout went over its cap: the child was killed and `code` is -1. */
+  overflow: boolean;
 }
 
 export interface ExecOptions {
@@ -54,6 +58,8 @@ export interface ExecOptions {
   setprivBin?: string;
   /** Called with each stderr line (clone progress). */
   onStderrLine?: (line: string) => void;
+  /** Kill the child once stdout passes this many bytes. Default 64 MB. */
+  maxOutputBytes?: number;
 }
 
 /**
@@ -78,14 +84,19 @@ function spawnExec(cmd: { bin: string; args: string[] }, o: ExecOptions): Promis
     let size = 0;
     let settled = false;
     let lineBuf = "";
+    let overflow = false;
+    const maxOut = o.maxOutputBytes ?? MAX_OUTPUT_BYTES;
     const finish = (code: number, extra = "") => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      const raw = Buffer.concat(out);
       resolve({
         code,
-        stdout: Buffer.concat(out).toString("utf8"),
+        stdout: raw.toString("utf8"),
         stderr: Buffer.concat(err).toString("utf8") + extra,
+        raw,
+        overflow,
       });
     };
     const child = spawn(cmd.bin, cmd.args, {
@@ -99,7 +110,8 @@ function spawnExec(cmd: { bin: string; args: string[] }, o: ExecOptions): Promis
     }, o.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     child.stdout!.on("data", (b: Buffer) => {
       size += b.length;
-      if (size > MAX_OUTPUT_BYTES) {
+      if (size > maxOut) {
+        overflow = true;
         child.kill("SIGKILL");
         finish(-1, "\noutput too large");
         return;
@@ -273,6 +285,7 @@ export interface GitCall {
   ok?: number[];
   setprivBin?: string;
   onStderrLine?: (line: string) => void;
+  maxOutputBytes?: number;
 }
 
 /** Run git with the hardened env. A non-zero exit not in `ok` throws WorkspaceError('git'). */
@@ -291,6 +304,7 @@ export async function git(args: string[], c: GitCall = {}): Promise<ExecResult> 
     timeoutMs: c.timeoutMs,
     setprivBin: c.setprivBin,
     onStderrLine: c.onStderrLine,
+    maxOutputBytes: c.maxOutputBytes,
   });
   if (!(c.ok ?? [0]).includes(res.code)) {
     const detail = (res.stderr || res.stdout).trim().split("\n").slice(-3).join(" ").slice(0, 400);

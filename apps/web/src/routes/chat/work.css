@@ -1,0 +1,150 @@
+/* ---- the Work strip above the message box (agent-computer design 8.5) ---- */
+
+/* Same shape as the helpers' strip: a line that opens into printed rows, no cards. */
+.work-strip {
+  display: grid;
+  border-top: 1px solid var(--polvo-border);
+}
+.work-strip__summary.polvo-button {
+  justify-content: flex-start;
+  gap: var(--polvo-space-2);
+  width: 100%;
+  min-height: 44px;
+  height: auto;
+  padding: var(--polvo-space-2) var(--polvo-page-gutter);
+  font-weight: var(--polvo-weight-semibold);
+  white-space: normal;
+  text-align: left;
+  border-radius: 0;
+}
+.work-strip__words {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.work-strip__caret {
+  flex: none;
+  color: var(--polvo-text-subtle);
+}
+.work-strip__summary[aria-expanded="true"] .work-strip__caret {
+  transform: rotate(180deg);
+}
+.work-strip__rows {
+  display: grid;
+  max-height: min(40dvh, 22rem);
+  margin: 0;
+  padding: 0 var(--polvo-page-gutter) var(--polvo-space-2);
+  overflow-y: auto;
+  list-style: none;
+}
+
+.work-row {
+  display: grid;
+  gap: var(--polvo-space-1);
+  padding: var(--polvo-space-2) 0;
+  border-top: 1px solid var(--polvo-border);
+}
+.work-row:first-child {
+  border-top: none;
+}
+.work-row__main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.work-row__branch {
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-semibold);
+  overflow-wrap: anywhere;
+}
+.work-row__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--polvo-space-3);
+  margin: 0;
+  font-size: var(--polvo-text-xs);
+  font-variant-numeric: var(--polvo-numeric);
+  color: var(--polvo-text-muted);
+}
+.work-row__facts > span {
+  overflow-wrap: anywhere;
+}
+.work-row__flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-1);
+  margin: 0;
+}
+.work-row__pr {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  overflow-wrap: anywhere;
+}
+.work-row__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-1) var(--polvo-space-2);
+}
+.work-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  margin-left: auto;
+}
+.work-row__link {
+  color: var(--polvo-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  border-radius: var(--polvo-radius-sm);
+}
+.work-row__link:has(.polvo-status) {
+  text-decoration: none;
+}
+.work-row__link:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.work-row__out {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  font-size: var(--polvo-text-sm);
+}
+
+/* ---- a run's Network section, under its steps (design 10) ---- */
+.work-net {
+  display: grid;
+  gap: var(--polvo-space-1);
+  margin-top: var(--polvo-space-2);
+}
+.work-net__head {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-semibold);
+}
+.work-net__list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--polvo-text-xs);
+  font-variant-numeric: var(--polvo-numeric);
+}
+.work-net__host {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--polvo-space-2);
+  padding: 2px 0;
+  color: var(--polvo-text-muted);
+}
+.work-net__name {
+  font-family: var(--polvo-font-mono);
+  color: var(--polvo-text);
+  overflow-wrap: anywhere;
+}
+.work-net__host--refused .work-net__why {
+  color: var(--polvo-danger);
+  font-weight: var(--polvo-weight-semibold);
+}

@@ -61,11 +61,18 @@ export const SENSITIVE_HOME = [
 // One string on purpose, as agentd: these are deny entries, not calls.
 const DENIED_GIT =
   "commit reset checkout switch branch worktree config remote rebase merge push".split(" ");
-const DENIED_ALWAYS = [
+/**
+ * Shell prefixes denied to a standard run. A computer run (agent's computer design 3, 7) drops
+ * them: it has git, gh and the internet on purpose, and a prefix rule is no boundary anyway (it
+ * matches the literal command only, spike A0 item 5).
+ */
+export const DENIED_SHELL = [
   ...DENIED_GIT.map((v) => `Bash(git ${v}:*)`),
   "Bash(git * --output*)", // `git diff --output=<file>` writes anywhere
   "Bash(curl:*)",
   "Bash(wget:*)",
+];
+const DENIED_ALWAYS = [
   "Read(**/.env*)",
   "Read(**/*.pem)",
   "Read(**/id_*)",
@@ -182,6 +189,14 @@ export interface ClaudeArgsInput {
 
 const unique = <T>(list: T[]): T[] => [...new Set(list)];
 
+/**
+ * A computer run (agent's computer design 2): the engine's gate set `computer.box`. Never for an
+ * untrusted or summary run, whatever the request says.
+ */
+export function computerRun(req: Pick<RunRequest, "computer" | "profile" | "purpose">): boolean {
+  return req.computer?.box === true && req.profile !== "untrusted" && req.purpose !== "summary";
+}
+
 /** The run's memory folder, resolved, when it lies outside the workdir (else the workdir rules cover it). */
 export function memoryDirOf(req: Pick<RunRequest, "workdir" | "memoryDir">): string | null {
   if (!req.memoryDir) return null;
@@ -212,7 +227,9 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
     throw new Error("an untrusted run never resumes a conversation");
   const summary = req.purpose === "summary";
   const edit = req.permission === "edit" && !summary;
-  const web = req.network && !summary && !untrusted;
+  // A computer run has the internet (design 7): the web tools are offered with it.
+  const computer = computerRun(req);
+  const web = (req.network || computer) && !summary && !untrusted;
   const skills = o.pluginDir !== null && !untrusted;
   const mcpConfigFile = untrusted ? null : o.mcpConfigFile;
 
@@ -245,6 +262,7 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
     ...(edit && !untrusted ? (o.extraAllowedTools ?? []) : []),
   ]);
   const deny = unique([
+    ...(computer ? [] : DENIED_SHELL),
     ...DENIED_ALWAYS,
     ...(web ? [] : WEB_TOOLS),
     ...(untrusted ? UNTRUSTED_DENIED : []),

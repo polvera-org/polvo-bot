@@ -8,11 +8,14 @@ import { PassThrough } from "node:stream";
 import { afterAll, describe, expect, it } from "vitest";
 
 import {
+  CHOOM_BIN,
   PRLIMIT_BIN,
+  RUN_OOM_SCORE,
   SETPRIV_BIN,
   describeLimitStop,
   runHarnessProcess,
   spawnHarness,
+  withOomScore,
   withProcessLimits,
   type SpawnFn,
 } from "../src/harness/index.js";
@@ -81,6 +84,55 @@ describe("process limits on a harness child", () => {
     const dash = args.indexOf("--");
     expect(args.slice(0, dash)).toContain("--reuid=61000");
     expect(args.slice(dash + 1)).toEqual([PRLIMIT_BIN, ...withProcessLimits("claude", ["-p"], LIMITS).args]);
+  });
+
+  it("choom goes innermost: setpriv, then prlimit, then choom -n 800, then the CLI (G3)", () => {
+    expect(CHOOM_BIN).toBe("/usr/bin/choom");
+    expect(RUN_OOM_SCORE).toBe(800);
+    expect(withOomScore("claude", ["-p"], null)).toEqual({ bin: "claude", args: ["-p"] });
+    expect(withOomScore("claude", ["-p"], 800)).toEqual({
+      bin: CHOOM_BIN,
+      args: ["-n", "800", "--", "claude", "-p"],
+    });
+    expect(() => withOomScore("claude", [], 2000)).toThrow(/oom score/);
+
+    const { spawnFn, spawned } = fakeSpawn({ code: 0, signal: null });
+    spawnHarness({ bin: "claude", args: ["-p"], env: {}, runAs: { uid: 61000, gid: 61000 }, limits: LIMITS, oomScore: 800, spawnFn });
+    const args = spawned[0]!.args;
+    expect(spawned[0]!.bin).toBe(SETPRIV_BIN);
+    const afterDrop = args.slice(args.indexOf("--") + 1);
+    expect(afterDrop[0]).toBe(PRLIMIT_BIN);
+    const afterLimits = afterDrop.slice(afterDrop.indexOf("--") + 1);
+    expect(afterLimits).toEqual([CHOOM_BIN, "-n", "800", "--", "claude", "-p"]);
+  });
+
+  it("runHarnessProcess puts a run user's child under choom, and a child with no run user not", async () => {
+    const dropped = fakeSpawn({ code: 0, signal: null });
+    await collectRun(
+      runHarnessProcess({
+        req: request({ runAs: { uid: 61000, gid: 61000 } }),
+        prepared: prepared(["claude", "-p"]),
+        name: "claude",
+        map: () => [],
+        spawnFn: dropped.spawnFn,
+      }),
+    );
+    expect(dropped.spawned[0]!.args).toEqual(expect.arrayContaining([CHOOM_BIN, "-n", "800"]));
+  });
+
+  it("runHarnessProcess fails the run, without spawning, for a bare binary when PATH reaches into HOME", async () => {
+    const { spawnFn, spawned } = fakeSpawn({ code: 0, signal: null });
+    const events = await collectRun(
+      runHarnessProcess({
+        req: request(),
+        prepared: prepared(["claude", "-p"], { HOME: "/h", PATH: "/usr/bin:/h/.local/bin" }),
+        name: "claude",
+        map: () => [],
+        spawnFn,
+      }),
+    );
+    expect(spawned).toEqual([]);
+    expect(JSON.stringify(events)).toMatch(/absolute path/);
   });
 
   it("runHarnessProcess applies req.processLimits to the child, and nothing without them", async () => {

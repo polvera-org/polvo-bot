@@ -20,7 +20,7 @@ export const TOKEN_SLOT = "token";
 
 /** GitHub's new fine-grained token page, prefilled where GitHub takes URL parameters. */
 export const TOKEN_PAGE_URL =
-  "https://github.com/settings/personal-access-tokens/new?name=polvo-bot&description=polvo+reviews+and+fixes&contents=write&pull_requests=write&issues=write&metadata=read";
+  "https://github.com/settings/personal-access-tokens/new?name=polvo-bot&description=polvo+reviews+and+fixes&contents=write&pull_requests=write&issues=write&metadata=read&statuses=read&actions=read";
 
 /** Cached checks are this fresh at most (contract §1.1). */
 export const RECHECK_MS = 10 * 60_000;
@@ -44,6 +44,26 @@ export function parseExpiry(h: string | null | undefined): Date | null {
   const d = new Date(`${m[1]}T${m[2]}${zone}`);
   return Number.isNaN(d.getTime()) ? null : d;
 }
+
+/** GitHub's names for the permissions, as its token page lists them. */
+export const PERMISSION_NAMES: Record<GithubPermission, string> = {
+  metadata: "Metadata",
+  contents: "Contents",
+  pull_requests: "Pull requests",
+  issues: "Issues",
+  statuses: "Commit statuses",
+  actions: "Actions",
+};
+
+/** Wanted, not required (design 4.5): their lack is named, but the token still counts as working. */
+export const WANTED: readonly GithubScope[] = [
+  { permission: "statuses", access: "read" },
+  { permission: "actions", access: "read" },
+];
+
+const accessWords = (a: GithubScope["access"]) => (a === "write" ? "Read and write" : "Read");
+const permissionList = (scopes: GithubScope[]) =>
+  scopes.map((s) => `${PERMISSION_NAMES[s.permission]}: ${accessWords(s.access)}`).join(", ");
 
 /** What a 403's `x-accepted-github-permissions` says the token lacks. */
 export function learnFromForbidden(header: string | null): GithubScope[] {
@@ -135,11 +155,17 @@ export function connectionDto(f: Facts, o: { now: Date; needs: GithubScope[]; de
     fix = "Make a new token and paste it here.";
   } else if (missing.length) {
     status = "insufficient_scopes";
-    message = `${who} The token lacks ${missing.map((m) => `${m.permission.replace("_", " ")}: ${m.access}`).join(", ")}.`;
-    fix = "On GitHub, give the token Contents: Read and write, then check again.";
+    message = `${who} The token lacks ${permissionList(missing)}.`;
+    fix = `On GitHub, give the token ${permissionList(missing)}, then check again.`;
   } else if (left !== null && left <= GITHUB_EXPIRING_DAYS * 86_400_000) {
     status = "expiring";
     fix = "Make a new token before then and paste it here.";
+  }
+  const wanted = status === "ok" || status === "expiring" ? missingOf(f.scopes, [...WANTED]) : [];
+  if (wanted.length) {
+    const names = wanted.map((w) => PERMISSION_NAMES[w.permission]).join(" or ");
+    message += ` It can't read ${names}, so polvo can't read CI results.`;
+    fix ??= `On GitHub, give the token ${permissionList(wanted)}, then check again.`;
   }
   if (!fix && o.devMode) fix = DEV_MODE_NOTE;
   return githubConnectionSchema.parse({ ...base, status, message, ...(fix ? { fix } : {}), missing });

@@ -14,6 +14,7 @@ export type EngineSessions = SessionService &
     | "status"
     | "diff"
     | "diffFile"
+    | "rangeDiff"
     | "commit"
     | "discard"
     | "requestPr"
@@ -78,6 +79,7 @@ export function createSessions(d: {
     status: actions.status,
     diff: actions.diff,
     diffFile: actions.diffFile,
+    rangeDiff: actions.rangeDiff,
     commit: actions.commit,
     discard: actions.discard,
     requestPr: actions.requestPr,

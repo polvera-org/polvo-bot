@@ -73,7 +73,19 @@ export type GithubTokenStatus = z.infer<typeof githubTokenStatus>;
 export const GITHUB_EXPIRING_DAYS = 7;
 
 /** Fine-grained token permissions the plugin uses. */
-export const GITHUB_PERMISSIONS = ["metadata", "contents", "pull_requests", "issues"] as const;
+/**
+ * The repository permissions the bot's token is checked for. `statuses` (Commit statuses) and
+ * `actions` are wanted, not required: without them the Work strip's checks line says "not
+ * readable" and an agent cannot read why CI failed.
+ */
+export const GITHUB_PERMISSIONS = [
+  "metadata",
+  "contents",
+  "pull_requests",
+  "issues",
+  "statuses",
+  "actions",
+] as const;
 export const githubPermission = z.enum(GITHUB_PERMISSIONS);
 export type GithubPermission = z.infer<typeof githubPermission>;
 

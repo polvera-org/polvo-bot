@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { accessSync, constants } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 
 import type {
   Harness,
@@ -17,7 +17,7 @@ import type {
 } from "@polvo/kernel";
 import { execCapture, failedHandle, runHarnessProcess } from "@polvo/kernel/harness";
 
-import { buildClaudeArgs } from "./args.js";
+import { buildClaudeArgs, computerRun } from "./args.js";
 import {
   API_KEY_ENV,
   authEnv,
@@ -194,6 +194,22 @@ export function resolveBin(bin: string, paths: (string | undefined)[]): string {
   return bin;
 }
 
+/** Where the image installs harness CLIs (deploy/workspace/README.md, "Harness CLIs"). */
+export const HARNESS_DIR = "/opt/polvo-harness";
+
+/**
+ * A computer run's binary (agent's computer design 12, G4): its PATH reaches tool homes inside
+ * HOME, which the space's untrusted runs share, so the name is never looked up there. Only the
+ * host's PATH is searched, and the result must be an absolute path under `HARNESS_DIR`.
+ */
+export function computerBin(bin: string, searchPath: string | undefined): string {
+  const found = resolveBin(bin, [searchPath]);
+  // resolve() folds `..`, so `/opt/polvo-harness/../home/x/claude` is refused.
+  if (!isAbsolute(found) || !resolve(found).startsWith(`${HARNESS_DIR}/`))
+    throw new Error(`a computer run starts the CLI from ${HARNESS_DIR} only, not "${bin}"`);
+  return resolve(found);
+}
+
 /** `buildPath` first, then the run's own PATH; duplicates and empty entries dropped. */
 export function runPath(buildPath: string[], runPathValue: string | undefined): string | undefined {
   if (buildPath.length === 0) return runPathValue;
@@ -208,6 +224,21 @@ export function promptWithAttachments(req: RunRequest): string {
   return `${req.prompt}\n\nAttached files, relative to the working directory. Open them with the Read tool:\n${list}`;
 }
 
+/**
+ * The child's env before PATH: through the model proxy (S-01) the run's env without credentials
+ * plus the proxy's per-run token, else the run's env plus the sign-in.
+ */
+function childEnv(
+  req: RunRequest,
+  cacheEnv: Record<string, string>,
+  auth: ClaudeAuth,
+): Record<string, string> {
+  const proxied = req.modelProxy ?? null;
+  return proxied
+    ? { ...CLAUDE_ADAPTER_ENV, ...withoutCredentials(req.env), ...cacheEnv, ...proxyEnv(proxied) }
+    : { ...CLAUDE_ADAPTER_ENV, ...req.env, ...cacheEnv, ...authEnv(auth) };
+}
+
 export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
   const binName = o.bin ?? "claude";
   const uuid = o.uuid ?? randomUUID;
@@ -216,8 +247,9 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
   const observe = (auth: ClaudeAuth) => observeCredential(credential, auth);
 
   // Every run's env ends here: IS_SANDBOX is taken out whatever put it in (spike S8).
-  const withPath = (env: Record<string, string>): Record<string, string> => {
-    const path = runPath(o.buildPath ?? [], env.PATH);
+  // A computer run's PATH is the engine's, unchanged: the agent's shims first (design 3.3).
+  const withPath = (env: Record<string, string>, computer = false): Record<string, string> => {
+    const path = computer ? env.PATH : runPath(o.buildPath ?? [], env.PATH);
     return withoutForbidden(path === undefined ? env : { ...env, PATH: path });
   };
 
@@ -241,9 +273,10 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
   ): Promise<PreparedRun> {
     const summary = req.purpose === "summary";
     const mode = req.conversationId ? "resume" : "start";
-    // S-01: through the model proxy the child holds a per-run token only, never the credential.
-    const proxied = req.modelProxy ?? null;
-    const bin = resolveBin(binName, [req.env.PATH, o.searchPath]);
+    const computer = computerRun(req);
+    const bin = computer
+      ? computerBin(binName, o.searchPath)
+      : resolveBin(binName, [req.env.PATH, o.searchPath]);
     // Development: the space's own package caches, the only writable place besides the checkout.
     const cacheEnv = o.sandbox ? sandboxCacheEnv(req) : {};
     if (o.sandbox)
@@ -271,16 +304,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     return {
       argv: [bin, ...args],
       stdin: promptWithAttachments(req),
-      env: withPath(
-        proxied
-          ? {
-              ...CLAUDE_ADAPTER_ENV,
-              ...withoutCredentials(req.env),
-              ...cacheEnv,
-              ...proxyEnv(proxied),
-            }
-          : { ...CLAUDE_ADAPTER_ENV, ...req.env, ...cacheEnv, ...authEnv(auth) },
-      ),
+      env: withPath(childEnv(req, cacheEnv, auth), computer),
       cleanup: () => removeRunFiles(files),
     };
   }

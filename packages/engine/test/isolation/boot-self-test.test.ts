@@ -11,14 +11,21 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { isWorkspaceContainer } from "../../src/core/context.js";
 import {
+  COMPUTER_CHECK_IDS,
   ISOLATION_CHECK_IDS,
   REFUSED_PORT_CANDIDATES,
   allowedBy,
   allowedPorts,
   canonicalAddress,
+  computerSelfTestPassed,
   createIsolationSelfTest,
+  databaseEndpoint,
+  defaultIsolationProbes,
   isolationProven,
   parseConnectLine,
+  parseReadLine,
+  parseReadableFiles,
+  publicReadable,
   parseDefaultGateway,
   parseProcNetListeners,
   parseResolvConf,
@@ -73,6 +80,10 @@ function holding(over: Partial<IsolationProbes> = {}): IsolationProbes {
     defaultGateway: () => Promise.resolve("172.30.44.1"),
     ownStatus: () => Promise.resolve({ CapBnd: "00000000000001e1", NoNewPrivs: "1" }),
     userNamespaceAs: () => Promise.resolve({ kind: "refused", detail: DENIED }),
+    readAs: () => Promise.resolve({ kind: "error", code: "EACCES" }),
+    readableFilesAs: () => Promise.resolve({ found: [], truncated: false }),
+    localAddresses: () => Promise.resolve(["127.0.0.1", "172.30.44.5"]),
+    resolveHost: () => Promise.resolve(["172.30.44.3"]),
     ...over,
   };
 }
@@ -131,6 +142,10 @@ describe("boot self-test", () => {
       defaultGateway: touched,
       ownStatus: touched,
       userNamespaceAs: touched,
+      readAs: touched,
+      readableFilesAs: touched,
+      localAddresses: touched,
+      resolveHost: touched,
     };
     for (const config of [
       { ...CONTAINER, isolation: "none" as const },
@@ -725,6 +740,285 @@ describe("boot self-test", () => {
   });
 });
 
+/** A DATABASE_URL whose secret parts must never show up anywhere. */
+const DB_URL = "postgres://polvo:s3cret-pw@db:5432/polvo";
+const COMPUTER = { databaseUrl: DB_URL, dataDir: "/var/lib/polvo", apiPid: 1 };
+
+const computerTest = (probes: IsolationProbes, o: Parameters<typeof selfTest>[1] = {}) =>
+  selfTest(probes, { computer: COMPUTER, ...o });
+
+const cLineOf = (r: IsolationReport, id: string) => r.computerLines!.find((l) => l.id === id)!;
+
+describe("computer lines (design 5.1, G1 and G2)", () => {
+  it("run only when asked, apart from the walls' lines, and pass when the walls hold", async () => {
+    expect((await selfTest(holding()).run()).computerLines).toEqual([]);
+    const r = await computerTest(holding()).run();
+    expect(r.lines.map((l) => l.id)).toEqual([...ISOLATION_CHECK_IDS]);
+    expect(r.computerLines!.map((l) => [l.id, l.ok])).toEqual(
+      COMPUTER_CHECK_IDS.map((id) => [id, true]),
+    );
+    expect(cLineOf(r, "api-environ-refused").reason).toBe(
+      "Uid 61001 was refused /proc/1/environ (EACCES).",
+    );
+    expect(cLineOf(r, "db-refused").reason).toMatch(
+      /refused the database at 172\.30\.44\.3:5432/,
+    );
+    expect(cLineOf(r, "api-port-refused").reason).toBe(
+      "Uid 61001 was refused on 127.0.0.1:4420, 127.0.0.1:4430, 172.30.44.5:4420, 172.30.44.5:4430.",
+    );
+    expect(r.status).toBe("passed");
+  });
+
+  it("a computer line failing shuts the computer gate only, and is logged", async () => {
+    const error = vi.fn();
+    const log = { debug() {}, info() {}, warn() {}, error, child: () => log };
+    const t = computerTest(holding({ readAs: () => Promise.resolve({ kind: "read" }) }), { log });
+    const r = await t.run();
+    expect(r.status).toBe("passed");
+    expect(isolationProven(CONTAINER, t)).toBe(true);
+    expect(computerSelfTestPassed(CONTAINER, t)).toEqual({
+      passed: false,
+      failed: ["api-environ-refused"],
+    });
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]![1]).toMatch(/computer gate stays shut/);
+  });
+
+  it("never puts the database URL, its user or password in a line or a log", async () => {
+    const error = vi.fn();
+    const log = { debug() {}, info() {}, warn() {}, error, child: () => log };
+    const leaky = [
+      holding(),
+      holding({ connectAs: () => Promise.resolve({ kind: "connected" }) }),
+      holding({ connectSelf: () => Promise.resolve({ kind: "error", code: "ECONNREFUSED" }) }),
+      holding({ resolveHost: () => Promise.reject(new Error(DB_URL)) }),
+    ];
+    for (const p of leaky) {
+      const r = await computerTest(p, { log }).run();
+      for (const text of [JSON.stringify(r), JSON.stringify(error.mock.calls)]) {
+        expect(text).not.toContain("s3cret");
+        expect(text).not.toContain("polvo:");
+      }
+    }
+    for (const bad of ["not a url s3cret", "postgres://u:s3cret@/x?host=/run/postgresql"]) {
+      const r = await computerTest(holding(), {
+        computer: { ...COMPUTER, databaseUrl: bad },
+      }).run();
+      expect(cLineOf(r, "db-refused")).toMatchObject({ ok: false });
+      expect(JSON.stringify(r)).not.toContain("s3cret");
+    }
+  });
+
+  describe("api-environ-refused", () => {
+    it("passes only on a permission refusal of the API's own environ", async () => {
+      const readAs = vi.fn(() => Promise.resolve({ kind: "error" as const, code: "EACCES" }));
+      await computerTest(holding({ readAs }), {
+        computer: { ...COMPUTER, apiPid: 4242 },
+      }).run();
+      expect(readAs.mock.calls[0]).toEqual([RUN_AS, "/proc/4242/environ", expect.any(Number)]);
+      for (const [outcome, ok] of [
+        [{ kind: "error", code: "EPERM" }, true],
+        [{ kind: "read" }, false],
+        // No such process: the pid is wrong, nothing was proven.
+        [{ kind: "error", code: "ENOENT" }, false],
+        [{ kind: "failed", reason: "setpriv missing" }, false],
+      ] as const) {
+        const r = await computerTest(holding({ readAs: () => Promise.resolve(outcome) })).run();
+        expect(cLineOf(r, "api-environ-refused").ok, JSON.stringify(outcome)).toBe(ok);
+      }
+    });
+  });
+
+  describe("db-refused", () => {
+    it("tests every address the host resolves to, with the API's own connection as control", async () => {
+      const connectAs = vi.fn(
+        (_as: typeof RUN_AS, _host: string, _port: number): Promise<ConnectOutcome> =>
+          Promise.resolve({ kind: "error", code: "EHOSTUNREACH" }),
+      );
+      const r = await computerTest(
+        holding({ connectAs, resolveHost: () => Promise.resolve(["10.0.0.7", "fd00::7"]) }),
+      ).run();
+      expect(cLineOf(r, "db-refused").reason).toBe(
+        "Uid 61001 was refused the database at 10.0.0.7:5432 (EHOSTUNREACH), [fd00::7]:5432 (EHOSTUNREACH).",
+      );
+      const db = connectAs.mock.calls.filter(([, h]) => h === "10.0.0.7" || h === "fd00::7");
+      expect(db.map(([, h, port]) => [h, port])).toEqual([
+        ["10.0.0.7", 5432],
+        ["fd00::7", 5432],
+      ]);
+    });
+
+    it("fails closed: connected, ECONNREFUSED, a timeout, no control, no host, no URL", async () => {
+      const at = (o: ConnectOutcome) =>
+        holding({
+          connectAs: (_a, h, port) =>
+            Promise.resolve(
+              h === "172.30.44.3"
+                ? o
+                : port === 4422
+                  ? { kind: "connected" }
+                  : { kind: "error", code: "EHOSTUNREACH" },
+            ),
+        });
+      for (const p of [
+        at({ kind: "connected" }),
+        at({ kind: "error", code: "ECONNREFUSED" }),
+        at({ kind: "timeout", ms: 100 }),
+        holding({ connectSelf: () => Promise.resolve({ kind: "timeout", ms: 100 }) }),
+        holding({ resolveHost: () => Promise.resolve([]) }),
+      ]) {
+        const r = await computerTest(p).run();
+        expect(cLineOf(r, "db-refused").ok).toBe(false);
+      }
+      const r = await computerTest(holding(), {
+        computer: { ...COMPUTER, databaseUrl: null },
+      }).run();
+      expect(cLineOf(r, "db-refused").reason).toMatch(/No DATABASE_URL/);
+    });
+
+    it("reads host and port only", () => {
+      expect(databaseEndpoint(DB_URL)).toEqual({ host: "db", port: 5432 });
+      expect(databaseEndpoint("postgresql://u:p@10.1.2.3/x")).toEqual({
+        host: "10.1.2.3",
+        port: 5432,
+      });
+      expect(databaseEndpoint("postgres://u:p@[::1]:6543/x")).toEqual({ host: "::1", port: 6543 });
+      expect(databaseEndpoint("postgres://u:p@/x?host=/run/postgresql")).toBeNull();
+      expect(databaseEndpoint("nonsense")).toBeNull();
+    });
+  });
+
+  describe("api-port-refused", () => {
+    it("fails when a run user reaches 4420 or 4430 on any address, or gets no firewall answer", async () => {
+      for (const o of [
+        { kind: "connected" },
+        { kind: "error", code: "ECONNREFUSED" },
+        { kind: "timeout", ms: 100 },
+      ] as ConnectOutcome[]) {
+        const r = await computerTest(
+          holding({
+            connectAs: (_a, h, port) =>
+              Promise.resolve(
+                h === "172.30.44.5" && port === 4430 ? o : { kind: "error", code: "EHOSTUNREACH" },
+              ),
+          }),
+        ).run();
+        expect(cLineOf(r, "api-port-refused")).toMatchObject({ ok: false });
+        expect(cLineOf(r, "api-port-refused").reason).toMatch(/172\.30\.44\.5:4430/);
+      }
+      const r = await computerTest(
+        holding({ localAddresses: () => Promise.reject(new Error("x")) }),
+      ).run();
+      expect(cLineOf(r, "api-port-refused").ok).toBe(false);
+    });
+  });
+
+  describe("data-not-readable", () => {
+    it("walks the data folder (its subfolders by name), /run and the harness volume", async () => {
+      const readableFilesAs = vi.fn(() => Promise.resolve({ found: [], truncated: false }));
+      await computerTest(holding({ readableFilesAs })).run();
+      expect(readableFilesAs.mock.calls[0]).toEqual([
+        RUN_AS,
+        ["/var/lib/polvo", "/run", "/opt/polvo-harness"],
+        { "/var/lib/polvo": expect.arrayContaining(["checkouts", "agent-home", "policy"]) },
+        expect.any(Number),
+      ]);
+    });
+
+    it("passes on public files only, fails on anything else, a cut-off list or a walk that did not run", async () => {
+      const found = (paths: string[], truncated = false) =>
+        holding({
+          readableFilesAs: () =>
+            Promise.resolve({
+              found: paths.map((p) => ({ path: p, uid: 1000, mode: "644" })),
+              truncated,
+            }),
+        });
+      const pub = [
+        "/run/polvo/polvo.nft",
+        "/opt/polvo-harness/claude/1.2.3",
+        "/opt/polvo-harness/claude/.retired-1.0.0",
+      ];
+      expect(cLineOf(await computerTest(found(pub)).run(), "data-not-readable").ok).toBe(true);
+      for (const p of [
+        found([...pub, "/var/lib/polvo/policy/keys.json"]),
+        found(["/opt/polvo-harness/manifest.json"]),
+        found(["/run/secrets/db"]),
+        found([], true),
+        holding({ readableFilesAs: () => Promise.reject(new Error("timeout")) }),
+      ]) {
+        const r = await computerTest(p).run();
+        expect(cLineOf(r, "data-not-readable").ok).toBe(false);
+      }
+      const r = await computerTest(found(["/var/lib/polvo/policy/keys.json"])).run();
+      expect(cLineOf(r, "data-not-readable").reason).toBe(
+        "Uid 61001 can read files it does not own: /var/lib/polvo/policy/keys.json (uid 1000, 644).",
+      );
+    });
+
+    it("knows what is public by design", () => {
+      expect(publicReadable("/run/polvo/polvo.nft")).toBe(true);
+      expect(publicReadable("/opt/polvo/workspace/image.env")).toBe(true);
+      expect(publicReadable("/opt/polvo-harness/cursor/2026.1/bin")).toBe(true);
+      expect(publicReadable("/opt/polvo-harness/manifest.json")).toBe(false);
+      expect(publicReadable("/opt/polvo-harness/.check/x")).toBe(false);
+      expect(publicReadable("/opt/polvo-harness-other/a/b")).toBe(false);
+      expect(publicReadable("/run/polvo/other")).toBe(false);
+    });
+  });
+});
+
+describe("computerSelfTestPassed", () => {
+  it("needs the walls proven and every computer line passed in this process", async () => {
+    expect(computerSelfTestPassed(CONTAINER, null)).toEqual({
+      passed: false,
+      failed: ["isolation", ...COMPUTER_CHECK_IDS],
+    });
+    const plain = selfTest(holding());
+    await plain.run();
+    expect(computerSelfTestPassed(CONTAINER, plain)).toEqual({
+      passed: false,
+      failed: [...COMPUTER_CHECK_IDS],
+    });
+    const t = computerTest(holding());
+    expect(computerSelfTestPassed(CONTAINER, t).passed).toBe(false);
+    await t.run();
+    expect(computerSelfTestPassed(CONTAINER, t)).toEqual({ passed: true, failed: [] });
+    expect(computerSelfTestPassed({ ...CONTAINER, isolation: "none" }, t)).toEqual({
+      passed: false,
+      failed: ["isolation"],
+    });
+    const broken = computerTest(
+      holding({ childCaps: () => Promise.resolve({ ...CLEAN, CapEff: "1" }) }),
+    );
+    await broken.run();
+    expect(computerSelfTestPassed(CONTAINER, broken)).toEqual({
+      passed: false,
+      failed: ["isolation"],
+    });
+  });
+});
+
+describe("the computer probes' parsers", () => {
+  it("reads the read child's answer and never echoes anything else", () => {
+    expect(parseReadLine("read\n")).toEqual({ kind: "read" });
+    expect(parseReadLine("error EACCES\n")).toEqual({ kind: "error", code: "EACCES" });
+    expect(parseReadLine("SECRET=abc\n")).toEqual({
+      kind: "failed",
+      reason: "unexpected output",
+    });
+    expect(parseReadLine("")).toEqual({ kind: "failed", reason: "no output" });
+  });
+
+  it("reads the walk's JSON and refuses anything else", () => {
+    expect(
+      parseReadableFiles('{"found":[{"path":"/run/x","uid":0,"mode":"644"}],"truncated":false}\n'),
+    ).toEqual({ found: [{ path: "/run/x", uid: 0, mode: "644" }], truncated: false });
+    expect(() => parseReadableFiles("oops")).toThrow();
+    expect(() => parseReadableFiles('{"found":1}')).toThrow();
+  });
+});
+
 describe("the refused port", () => {
   it("is outside every range polvo.nft opens to a pool uid, on any POLVO_MAX_RUNS and test port", () => {
     const worst = allowedPorts(
@@ -891,6 +1185,23 @@ describe("real probes through a stub setpriv", () => {
     });
     const r = await t.run();
     expect(lineOf(r, "child-caps").reason).toMatch(/still holds capabilities: CapInh=0+1e1/);
+  });
+
+  it("the read and walk probes run through the drop and report without reading content", async () => {
+    const probes = defaultIsolationProbes({ setprivBin: passThrough });
+    const mine = path.join(dir, "mine.txt");
+    writeFileSync(mine, "SECRET=do-not-print\n");
+    expect(await probes.readAs(RUN_AS, mine, 3000)).toEqual({ kind: "read" });
+    expect(await probes.readAs(RUN_AS, path.join(dir, "missing"), 3000)).toEqual({
+      kind: "error",
+      code: "ENOENT",
+    });
+    // Own files are never listed; /etc holds root's world-readable files on any machine.
+    const own = await probes.readableFilesAs(RUN_AS, [dir], {}, 5000);
+    expect(own).toEqual({ found: [], truncated: false });
+    const etc = await probes.readableFilesAs(RUN_AS, ["/etc"], { "/etc": ["hosts"] }, 10000);
+    expect(etc.found.some((f) => f.uid === 0 && f.path.startsWith("/etc/"))).toBe(true);
+    expect(JSON.stringify(etc)).not.toContain("SECRET");
   });
 
   it("reads the child's one-line answer", () => {

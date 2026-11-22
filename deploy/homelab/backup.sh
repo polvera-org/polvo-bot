@@ -17,7 +17,9 @@
 # The data archive holds repos/, memory/, pages/, agent-home/, harness-state/, checkouts/, scratch/
 # and policy/, with numeric owners kept. runs/ is left out: per-run files, removed when a run ends.
 # tmp/ is left out too: an older install kept polvo's TMPDIR there (git keys, probe HOMEs); it is
-# /run/polvo now, and `deploy.sh install` removes the old folder.
+# /run/polvo now, and `deploy.sh install` removes the old folder. The tool homes under each
+# agent-home/<hex>/ (TOOL_HOMES below: npm globals, mise, cargo, go, the tool caches) are left out
+# in both modes: they are reinstallable (agent's computer design 3.2).
 # Neither file holds /etc/polvo/polvo.env: CREDENTIALS_MASTER_KEY must be kept elsewhere, or the
 # saved secrets in the dump cannot be decrypted after a restore.
 #
@@ -111,6 +113,16 @@ master_key_fingerprint() {
   printf 'polvo-master-key:%s' "$key" | sha256_stdin | cut -c1-16
 }
 
+# The tool homes of a computer run's HOME (agent's computer design 3.2), left out of every backup:
+# what an agent installed, reinstallable. `.local` holds `.local/share/mise` and `.local/bin`. Of
+# `.cargo` only what cargo downloads and builds: its config and credentials.toml (a sign-in file,
+# kept with --include-secrets) stay.
+TOOL_HOMES=".local .cargo/bin .cargo/registry .cargo/git go tool-cache"
+tool_home_excludes() {
+  local p
+  for p in $TOOL_HOMES; do printf -- '--exclude=./agent-home/*/%s\n' "$p"; done
+}
+
 # ── Volume mode ───────────────────────────────────────────────────────────────────────────
 # Sign-in files under a HOME, left out of a volume backup without --include-secrets. Cursor's list
 # is packages/plugins/cursor/src/files.ts SIGN_IN_PATHS.
@@ -126,6 +138,7 @@ volume_backup() {
   local docker=${POLVO_DOCKER_BIN:-docker} file=$out work rc members secrets_in=no fp p root
   local sign_ins=left-out
   local -a vcompose excl=()
+  while IFS= read -r p; do excl+=("$p"); done < <(tool_home_excludes)
   read -r -a vcompose <<<"${POLVO_COMPOSE_BIN:-docker compose}"
   [[ -n $file ]] || die "--volume needs --out <file>"
   [[ -r $compose_file ]] || die "POLVO_COMPOSE_FILE must name the install's compose.yaml (run it as: polvo backup)"
@@ -281,10 +294,12 @@ log "archiving $DATA_DIR to $data_file"
 # Runs may be writing while this reads: GNU tar exits 1 when a file changed while it was read.
 # That archive is still usable (the changed file may be partial), so 1 is a warning, not a failure.
 rc=0
+mapfile -t tool_excl < <(tool_home_excludes)
 tar --create --gzip --file "$tmp" \
   --numeric-owner --acls --xattrs \
   --exclude=./runs \
   --exclude=./tmp \
+  "${tool_excl[@]}" \
   --warning=no-file-changed --warning=no-file-removed \
   -C "$DATA_DIR" . || rc=$?
 case $rc in

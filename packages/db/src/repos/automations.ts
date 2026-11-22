@@ -44,6 +44,10 @@ export interface AutomationCreate {
   sourceInstance?: string | null;
   /** The params the instance's `$param` slots were filled from. */
   sourceParams?: Record<string, unknown> | null;
+  /** The user who saved it. Null: the system. */
+  updatedBy?: string | null;
+  /** The user who switched it on. Null: the system, or it is off. */
+  enabledBy?: string | null;
 }
 export type AutomationPatch = Partial<Omit<AutomationCreate, "enabled">>;
 
@@ -139,16 +143,25 @@ export async function updateAutomation(
   return row ?? null;
 }
 
-/** Switching on clears `disabled_reason`; switching off may record one. */
+/**
+ * Switching on clears `disabled_reason` and records who did it (`enabledBy`, null: the system);
+ * switching off may record a reason.
+ */
 export async function setAutomationEnabled(
   db: TenantDb,
   id: string,
   enabled: boolean,
   disabledReason: string | null = null,
+  enabledBy: string | null = null,
 ): Promise<Automation | null> {
   const [row] = await db
     .update(automations)
-    .set({ enabled, disabledReason: enabled ? null : disabledReason, updatedAt: new Date() })
+    .set({
+      enabled,
+      disabledReason: enabled ? null : disabledReason,
+      ...(enabled ? { enabledBy } : {}),
+      updatedAt: new Date(),
+    })
     .where(and(eq(automations.id, id), isNull(automations.deletedAt)))
     .returning();
   return row ?? null;
@@ -194,12 +207,15 @@ export interface FireInput {
   /** Record the firing as skipped (missed slot, overlap, over budget) instead of queued. */
   skip?: SkipReason;
   retryOf?: string | null;
+  /** Who started it by hand (Run now, Retry). None: a trigger fired it. */
+  firedBy?: string | null;
 }
 
 /**
  * A trigger fired (9.5). One insert with `on conflict (automation_id, trigger_key) do
  * nothing`, so a firing happens exactly once however often it is reported (AUTO-6). The
- * run snapshots the automation's graph and version. `created: false` returns the first run.
+ * run snapshots the automation's graph and version, and who had last saved and switched it on
+ * (review N1). `created: false` returns the first run.
  * Null when the automation does not exist.
  */
 export async function fireAutomation(
@@ -221,6 +237,11 @@ export async function fireAutomation(
       triggerKey: input.triggerKey,
       triggerPayload: input.triggerPayload ?? {},
       retryOf: input.retryOf ?? null,
+      firedBy: input.firedBy ?? null,
+      // Read in the same statement's snapshot as `graph`, so they describe exactly that copy.
+      routineUpdatedBy: automation.updatedBy,
+      routineEnabledBy: automation.enabledBy,
+      routineHash: automation.contentHash,
       ...(skipped ? { finishedAt: new Date() } : {}),
     })
     .onConflictDoNothing({ target: [automationRuns.automationId, automationRuns.triggerKey] })

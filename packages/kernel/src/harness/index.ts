@@ -1,16 +1,25 @@
 // @polvo/kernel/harness: process helpers for harness adapters. An adapter's `start` and `resume`
 // call its own `prepare`, then `runHarnessProcess`.
 
-export { buildHarnessEnv, type HarnessEnvOptions } from "./env.js";
 export {
+  AGENT_BIN_DIR,
+  buildHarnessEnv,
+  type ComputerEnvOptions,
+  type HarnessEnvOptions,
+} from "./env.js";
+export {
+  CHOOM_BIN,
   PRLIMIT_BIN,
+  RUN_OOM_SCORE,
   SETPRIV_BIN,
+  binOutsideHomeError,
   describeLimitStop,
   dropPrivileges,
   eventQueue,
   execCapture,
   probeChildCaps,
   spawnHarness,
+  withOomScore,
   withProcessLimits,
   type EventQueue,
   type ExecResult,

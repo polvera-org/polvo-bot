@@ -42,6 +42,8 @@ import { createProposals } from "../proposals/service.js";
 import type { Proposals } from "../proposals/service.js";
 import { checkoutRefOf, extraCheckoutRefOf } from "./workdir.js";
 import type { Workdirs } from "./workdir.js";
+import { adoptBeforeRead, neverComputerRun } from "./adopt.js";
+import type { IsComputerRun } from "./adopt.js";
 import {
   branchSlug,
   commitMessageOf,
@@ -114,6 +116,11 @@ export interface SessionActionsDeps {
    * changed files.
    */
   ask?: WriteupDeps["ask"];
+  /**
+   * Whether the session's active run is a computer run (agent-computer design 8.2): a leased
+   * `commitRef` then adopts the agent's commits first. Absent: never (standard runs).
+   */
+  isComputerRun?: IsComputerRun;
 }
 
 /** One folder of a chat, against its base branch (`GET /sessions/:id/freshness`). */
@@ -217,6 +224,7 @@ export { nextRemoteNames, remoteNameCandidates } from "../proposals/publish.js";
 
 export function createSessionActions(d: SessionActionsDeps) {
   const { spaces, workspaces, approvals, audit, redactor } = d;
+  const isComputerRun = d.isComputerRun ?? neverComputerRun;
   const writeups = createWriteups({ ...(d.ask ? { ask: d.ask } : {}), redactor });
   /** workspace id → when its base was last fetched. */
   const fetchedAt = new Map<string, number>();
@@ -481,6 +489,22 @@ export function createSessionActions(d: SessionActionsDeps) {
     const folder = o.folder ?? null;
     let message = (o.message ?? "").trim();
     let result: Awaited<ReturnType<Workspaces["commit"]>>;
+    // A computer run's own commits come into the mirror before anything reads the branch (8.2).
+    // An adopt refusal stops the action: it throws, nothing is folded.
+    let adopted: Awaited<ReturnType<typeof adoptBeforeRead>> = null;
+    try {
+      adopted = await adoptBeforeRead(workspaces, isComputerRun, session.id, ref, o.lease);
+    } catch (err) {
+      throw asEngineError(err, redactor);
+    }
+    if (adopted?.adopted) {
+      const patch = { tipSha: adopted.tipSha };
+      await inSpace<unknown>(space, (db) =>
+        folder
+          ? updateSessionWorkspace(db, session.id, folder.workspaceId, patch)
+          : updateSession(db, session.id, patch),
+      );
+    }
     try {
       if (!message) {
         const st = await workspaces.status(ref);
@@ -1205,8 +1229,10 @@ export function createSessionActions(d: SessionActionsDeps) {
     gitCredentialFor,
     diff,
     diffFile,
+    rangeDiff,
     commit,
     commitRef,
+    isComputerRun,
     discard,
     discardRef,
     requestPr,

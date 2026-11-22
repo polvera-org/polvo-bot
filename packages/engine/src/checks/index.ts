@@ -19,6 +19,8 @@ import { inSpace } from "../core/context.js";
 import type { EngineDeps, Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
+import { adoptBeforeRead, neverComputerRun } from "../sessions/adopt.js";
+import type { IsComputerRun } from "../sessions/adopt.js";
 
 export interface CheckOutcome {
   result: "passed" | "failed" | "not_run";
@@ -54,6 +56,11 @@ export interface ChecksDeps {
   log: EngineDeps["log"];
   /** `engine.runs.isActive`. */
   isActive(sessionId: string): boolean;
+  /**
+   * Whether the session's active run is a computer run: a leased check adopts the agent's commits
+   * first, so `sha` is what the agent committed (agent-computer design 8.2). Absent: never.
+   */
+  isComputerRun?: IsComputerRun;
   /** Default: `POLVO_CHECK_TIMEOUT_MS` from the environment, else 20 minutes. */
   timeoutMs?: number;
   /** Where a result that ran is recorded (`session.checks`). Absent: not recorded. */
@@ -195,7 +202,17 @@ export function createChecks(d: ChecksDeps): Checks {
       );
     if (o.signal?.aborted) return notRun("Stopped before it started.", startedAt);
 
-    // 2. The commit it runs on, and whether there is unsaved work beside it.
+    // 2. The commit it runs on, and whether there is unsaved work beside it. A computer run's
+    // commits come into the mirror first (8.2); a refusal is said, never folded.
+    try {
+      const isComputerRun = d.isComputerRun ?? neverComputerRun;
+      await adoptBeforeRead(d.workspaces, isComputerRun, sessionId, ref, o.lease);
+    } catch (err) {
+      if (err instanceof EngineError) return notRun(err.message, startedAt);
+      d.log.warn({ sessionId, err: d.redactor.redactError(err) }, "check: adopt failed");
+      return notRun("polvo could not take this chat's commits before the check.", startedAt);
+    }
+
     let sha: string;
     let dirty: boolean;
     try {

@@ -13,6 +13,78 @@ const GIT_CONFIG: [string, string][] = [
   ["core.hooksPath", "/dev/null"],
 ];
 
+/** Root-owned, in the image (agent's computer design 3.3, 4.2, 6). */
+export const AGENT_BIN_DIR = "/opt/polvo/agent/bin";
+const AGENT_HOOKS_DIR = "/opt/polvo/agent/hooks";
+const AGENT_CREDENTIAL_HELPER = "/opt/polvo/agent/libexec/git-credential-polvo";
+/** pnpm's release-age delay, in minutes (spike 4, G6). Hygiene, not a boundary. */
+const MINIMUM_RELEASE_AGE_MIN = "1440";
+
+/**
+ * A computer run's git settings (design 3.4). Command scope, so they beat the run's own
+ * `~/.gitconfig`, which is read again. Only https leaves; an ssh URL is rewritten to https.
+ */
+function computerGitConfig(c: ComputerEnvOptions): [string, string][] {
+  const config: [string, string][] = [
+    ["protocol.allow", "never"],
+    ["protocol.https.allow", "always"],
+    ["core.hooksPath", AGENT_HOOKS_DIR],
+    ["url.https://github.com/.insteadOf", "git@github.com:"],
+    ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
+    ["push.default", "upstream"],
+  ];
+  if (c.gitUser) config.push(["user.name", c.gitUser.name], ["user.email", c.gitUser.email]);
+  if (c.broker) {
+    // The empty value first clears every helper from config files, so a helper the agent set in
+    // its own ~/.gitconfig (`store`) is never handed the lent token to keep.
+    config.push(
+      ["credential.helper", ""],
+      ["credential.helper", AGENT_CREDENTIAL_HELPER],
+      ["credential.useHttpPath", "true"],
+    );
+  }
+  return config;
+}
+
+/** Tool homes under HOME (design 3.2), in PATH order after the system folders. */
+function toolHomes(home: string) {
+  return {
+    vars: {
+      npm_config_prefix: `${home}/.local`,
+      PNPM_HOME: `${home}/.local/share/pnpm`,
+      PIPX_HOME: `${home}/.local/share/pipx`,
+      PIPX_BIN_DIR: `${home}/.local/bin`,
+      UV_TOOL_DIR: `${home}/.local/share/uv/tools`,
+      UV_TOOL_BIN_DIR: `${home}/.local/bin`,
+      MISE_DATA_DIR: `${home}/.local/share/mise`,
+      CARGO_HOME: `${home}/.cargo`,
+      RUSTUP_HOME: `${home}/.rustup`,
+      GOPATH: `${home}/go`,
+    },
+    path: [
+      `${home}/.local/bin`,
+      `${home}/.local/share/pnpm`,
+      `${home}/.cargo/bin`,
+      `${home}/go/bin`,
+      `${home}/.local/share/mise/shims`,
+    ],
+  };
+}
+
+/**
+ * A computer run's additions (agent's computer design 3). Set only for a run whose
+ * `RunRequest.computer?.box` is true; a standard or untrusted run never gets them.
+ */
+export interface ComputerEnvOptions {
+  /** `user.name` and `user.email` for commits. Absent: git's own lookup (the agent's .gitconfig). */
+  gitUser?: { name: string; email: string } | null;
+  /**
+   * The credential broker (design 4.2). Only with the run's `credential` grant. The env carries
+   * the URL and the path of the run's token file, never a GitHub token.
+   */
+  broker?: { url: string; tokenFile: string } | null;
+}
+
 export interface HarnessEnvOptions {
   /** The space's harness HOME (architecture 6.5). */
   home: string;
@@ -29,6 +101,12 @@ export interface HarnessEnvOptions {
   proxyUrl?: string;
   /** Hosts that bypass the proxy. Default: loopback, where the MCP proxy listens. */
   noProxy?: string[];
+  /**
+   * A computer run (design 3): git over https with the agent's hooks and the broker's helper, the
+   * run's own ~/.gitconfig read again, `/opt/polvo/agent/bin` first on PATH and the tool homes
+   * after the system folders, tool-home and broker variables. Needs `proxyUrl`. Absent: today's env.
+   */
+  computer?: ComputerEnvOptions | null;
   /** Explicit additions by name. A name the builder sets itself is refused, PATH included. */
   extra?: Record<string, string>;
 }
@@ -36,9 +114,16 @@ export interface HarnessEnvOptions {
 /** The complete env of a harness child. The engine puts the result in `RunRequest.env`. */
 export function buildHarnessEnv(o: HarnessEnvOptions): Record<string, string> {
   if (!o.home) throw new Error("harness env: home is required");
+  const computer = o.computer ?? null;
+  if (computer && !o.proxyUrl) throw new Error("harness env: a computer run needs proxyUrl");
+  const gitConfig = computer ? computerGitConfig(computer) : GIT_CONFIG;
+  const basePath = o.path ?? `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`;
+  const homes = computer ? toolHomes(o.home) : null;
 
   const env: Record<string, string> = {
-    PATH: o.path ?? `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`,
+    // Computer: the agent's shim folder first, the system next, tool homes last, so nothing an
+    // agent installs can shadow git, gh, node or pnpm for the next run (design 3.3).
+    PATH: homes ? [AGENT_BIN_DIR, basePath, ...homes.path].join(":") : basePath,
     HOME: o.home,
     LANG: "C.UTF-8",
     TERM: "dumb",
@@ -49,14 +134,16 @@ export function buildHarnessEnv(o: HarnessEnvOptions): Record<string, string> {
     GIT_TERMINAL_PROMPT: "0",
     GIT_ASKPASS: "/bin/false",
     GIT_SSH_COMMAND: "/bin/false",
-    GIT_CONFIG_COUNT: String(GIT_CONFIG.length),
+    GIT_CONFIG_COUNT: String(gitConfig.length),
     // Node keeps a compile cache in $TMPDIR/node-compile-cache/<version>-<uid>/ when a tool turns
     // it on (pnpm does). Whoever made that folder first decides what other uids' node load as code
     // cache (dev-harness review M2), so a run never reads or writes one.
     NODE_DISABLE_COMPILE_CACHE: "1",
   };
+  // A computer run reads its own ~/.gitconfig again (design 3.4); the system file stays off.
+  if (computer) delete env.GIT_CONFIG_GLOBAL;
   if (o.tmpdir) env.TMPDIR = o.tmpdir;
-  GIT_CONFIG.forEach(([key, value], i) => {
+  gitConfig.forEach(([key, value], i) => {
     env[`GIT_CONFIG_KEY_${i}`] = key;
     env[`GIT_CONFIG_VALUE_${i}`] = value;
   });
@@ -65,23 +152,59 @@ export function buildHarnessEnv(o: HarnessEnvOptions): Record<string, string> {
     env.USER = o.user;
     env.LOGNAME = o.user;
   }
-  if (o.proxyUrl) {
-    const noProxy = (o.noProxy ?? ["127.0.0.1", "localhost", "::1"]).join(",");
-    Object.assign(env, {
-      HTTPS_PROXY: o.proxyUrl,
-      HTTP_PROXY: o.proxyUrl,
-      https_proxy: o.proxyUrl,
-      http_proxy: o.proxyUrl,
-      NO_PROXY: noProxy,
-      no_proxy: noProxy,
-    });
+  if (o.proxyUrl) Object.assign(env, proxyVars(o.proxyUrl, o.noProxy, computer !== null));
+  if (computer && homes) Object.assign(env, computerVars(computer, homes.vars));
+  addExtra(env, o.extra);
+  return env;
+}
+
+/**
+ * The proxy variables, both cases. A computer run's default leaves out ::1: the broker and the
+ * model proxy listen on 127.0.0.1.
+ */
+function proxyVars(
+  proxyUrl: string,
+  noProxyList: string[] | undefined,
+  computer: boolean,
+): Record<string, string> {
+  const noProxy = (
+    noProxyList ?? (computer ? ["127.0.0.1", "localhost"] : ["127.0.0.1", "localhost", "::1"])
+  ).join(",");
+  return {
+    HTTPS_PROXY: proxyUrl,
+    HTTP_PROXY: proxyUrl,
+    https_proxy: proxyUrl,
+    http_proxy: proxyUrl,
+    NO_PROXY: noProxy,
+    no_proxy: noProxy,
+  };
+}
+
+/** A computer run's tool homes, release-age delay and broker variables (design 3.3, 4.2, G6). */
+function computerVars(
+  computer: ComputerEnvOptions,
+  homeVars: Record<string, string>,
+): Record<string, string> {
+  const out: Record<string, string> = {
+    ...homeVars,
+    npm_config_minimum_release_age: MINIMUM_RELEASE_AGE_MIN,
+  };
+  if (computer.broker) {
+    if (!computer.broker.url || !computer.broker.tokenFile.startsWith("/"))
+      throw new Error("harness env: the broker needs a URL and an absolute token file path");
+    out.POLVO_BROKER_URL = computer.broker.url;
+    out.POLVO_BROKER_TOKEN_FILE = computer.broker.tokenFile;
   }
-  for (const [name, value] of Object.entries(o.extra ?? {})) {
+  return out;
+}
+
+/** Explicit additions: valid names, none the builder set, strings only. */
+function addExtra(env: Record<string, string>, extra: Record<string, string> | undefined): void {
+  for (const [name, value] of Object.entries(extra ?? {})) {
     if (!NAME_RE.test(name)) throw new Error(`harness env: invalid name "${name}"`);
     if (name in env || name.startsWith("GIT_CONFIG_"))
       throw new Error(`harness env: "${name}" is set by the builder and cannot be overridden`);
     if (typeof value !== "string") throw new Error(`harness env: "${name}" must be a string`);
     env[name] = value;
   }
-  return env;
 }

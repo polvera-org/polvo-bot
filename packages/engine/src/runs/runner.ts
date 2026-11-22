@@ -4,7 +4,8 @@
 // (the owner's stop, a watchdog, the budget meter, the harness's own result). Everything after
 // that is `finalize`, which always runs and always in the same order: stop the child, cancel
 // what was waiting, fold the agent's commits under the checkout lease, write the report and the
-// terminal status, store the cost, release everything.
+// terminal status, store the cost, release everything. A computer run (agent's computer design,
+// `computer.ts`) has its commits adopted into the mirror instead of folded.
 //
 // A run that resumes the session's conversation and fails before it said or did anything starts
 // over once, as a fresh conversation that carries the record of the turns (`freshRetryAllowed`).
@@ -31,6 +32,7 @@ import type {
   HarnessEvent,
   HarnessModel,
   Origin,
+  RunComputer,
   RunHandle,
   RunOutcome,
   RunProfile,
@@ -44,6 +46,7 @@ import type {
 } from "@polvo/kernel";
 import {
   addDelegatedCost,
+  addRunEgress,
   appendMessage,
   appendRunEvents,
   checkpointRunUsage,
@@ -52,6 +55,9 @@ import {
   finishRun,
   getActiveRun,
   getAgent,
+  getAutomation,
+  getAutomationRun,
+  getCredentialBySlot,
   getRun,
   getRunByIdempotencyKey,
   getSession,
@@ -70,10 +76,13 @@ import {
   touchSession,
   updateSession,
   updateSessionWorkspace,
+  upsertSessionWork,
 } from "@polvo/db";
 import type { Agent, Run, Session, SessionChanges } from "@polvo/db";
-import { attachmentPromptLine, strippedNotice } from "@polvo/workspaces";
-import type { Release } from "@polvo/workspaces";
+// The GitHub plugin's identity row, for the computer run's commit author (design 3.4).
+import { getGhIdentity } from "@polvo/db/github";
+import { attachmentPromptLine, parseGithubRemote, strippedNotice } from "@polvo/workspaces";
+import type { CheckoutRef, Release } from "@polvo/workspaces";
 
 import type { EngineApprovals } from "../approvals/index.js";
 import type { EngineAudit } from "../audit/index.js";
@@ -93,10 +102,15 @@ import type { EngineDeps, SpaceRuntime, Spaces } from "../core/context.js";
 import { EngineError, pausedError } from "../core/errors.js";
 import { Tasks, clip, deferred, firstLine, raceTimeout } from "../core/util.js";
 import type { Deferred } from "../core/util.js";
+import { computerToolNames, createEgressLog } from "../computer/index.js";
+import type { CredentialBroker } from "../computer/index.js";
 import { egressPolicy } from "../egress/index.js";
+import type { EgressDecision } from "../egress/index.js";
 import { RunLog } from "../events/index.js";
 import type { EventHub } from "../events/index.js";
 import type { Extensions, ExtensionRunPlan } from "../extension/index.js";
+import { computerSelfTestPassed } from "../isolation/index.js";
+import { GITHUB_PLUGIN_ID, GITHUB_TOKEN_SLOT } from "../sessions/actions.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
 import type { PinnedWorkdir, Workdir, Workdirs } from "../sessions/workdir.js";
 import type { Presence } from "../threads/presence.js";
@@ -104,8 +118,19 @@ import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
 import { stopUidProcesses } from "../sandbox/index.js";
+import { WorkWatcherService } from "../work/watcher.js";
 import { createRunEnvGuard, decideRunAutonomy, hostAutonomy, refusedMessage } from "./autonomy.js";
 import type { AutonomyDecision } from "./autonomy.js";
+import {
+  ComputerRuns,
+  adoptAtRunEnd,
+  brokerReposOf,
+  commitsAtRunEnd,
+  decideComputer,
+  isOwnerRoutineRun,
+  lendBrokerToken,
+} from "./computer.js";
+import type { ComputerOrigin } from "./computer.js";
 import { createDiskWatermark, processLimitsFor } from "./limits.js";
 import { runInstructions, untrustedInstructions } from "./instructions.js";
 import { recordBody, recordItems } from "./record.js";
@@ -254,6 +279,13 @@ export interface EngineRuns extends RunService {
    * gate): null when it may, else why not, in a sentence. Each run still passes the whole gate.
    */
   autonomyHost(): string | null;
+  /**
+   * Whether the session's active run is a computer run (agent's computer design 2): host actions
+   * that read the branch adopt the agent's commits first (`sessions/adopt.ts`).
+   */
+  isComputerRun(sessionId: string): boolean;
+  /** One egress proxy decision (design 10): counted for its run, written to `run_egress`. */
+  recordEgress(d: EgressDecision): void;
 }
 
 /** What an env provider is told about the run it adds variables to. */
@@ -296,6 +328,19 @@ export interface RunnerDeps {
     grant(auth: UpstreamAuth, label?: string): string;
     revoke(token: string): void;
   };
+  /**
+   * The credential broker (agent's computer design 4.2), mounted on the tool proxy's listener.
+   * Absent: no computer run gets the `credential` grant's token, so git and gh have no credential.
+   */
+  broker?: CredentialBroker | null;
+  /**
+   * Whether a channel message's sender is on the plugin's allowlist (design 19). Absent:
+   * never, so no channel message starts a computer run.
+   */
+  channelSenderTrusted?: (
+    space: SpaceRef,
+    origin: Extract<Origin, { kind: "channel" }>,
+  ) => Promise<boolean> | boolean;
 }
 
 interface Active {
@@ -361,6 +406,8 @@ interface Active {
   /** The run's network policy, once its request is built (S-05: host-side tools ask). */
   network: "on" | "off" | null;
   profile: RunProfile;
+  /** A computer run's grants (design 2), once its request is built. Null: a standard run. */
+  computer: RunComputer | null;
   /** This attempt continues the session's harness conversation (`harness.resume`). */
   resumed: boolean;
   /** A resumed attempt's fatal error, held back while a fresh start may still replace it. */
@@ -399,6 +446,10 @@ const STATE_OF_REASON: Record<EndReason, RunState> = {
 };
 
 const MAX_SUMMARY = 8000;
+
+/** The chat's line for a computer run. */
+export const COMPUTER_NOTICE =
+  "Working on its own computer: a shell, the internet over https, git and gh, without asking. It commits and pushes its own branch; it never merges. polvo's spending limits still apply.";
 
 /**
  * The bound on a resumed chat whose harness cannot say how full it is (`contextUsage: false`):
@@ -521,6 +572,50 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   // tasks. Only with run users; removed at shutdown.
   const dropRunUserHold =
     config.isolation === "users" ? addRunUserHold((runAs) => envGuard.hold(runAs)) : () => {};
+  // The agent's computer (design 2): which runs are computer runs, so their children inherit.
+  const computerRuns = new ComputerRuns();
+  // Design 10: the egress proxy's decisions, counted per run and written to `run_egress`.
+  const egressLog = createEgressLog({
+    spaceOf: (runId) => active.get(runId)?.space ?? null,
+    write: (space, counts) => inSpace(space, (db) => addRunEgress(db, counts)),
+    log,
+    ...(deps.now ? { now: deps.now } : {}),
+  });
+  egressLog.start();
+
+  /** Who started the run, for the computer decision (design 2). Asked only with the switch on. */
+  async function computerOriginOf(
+    a: Pick<Active, "space" | "rt" | "origin">,
+  ): Promise<ComputerOrigin> {
+    const o = a.origin;
+    switch (o.kind) {
+      case "owner":
+        return { kind: "owner", spaceOwner: o.userId === a.rt.owner.userId };
+      case "delegation":
+        // A child, a helper, a report wake-up: what the run it came from was.
+        return { kind: "inherited", parent: computerRuns.of(o.parentRunId) };
+      case "automation": {
+        // Review N1, N2: the run's own record (who fired it, the editors of the copy it runs),
+        // checked against the row. A run of another routine, or a missing one: no.
+        const [row, run] = await inSpace(a.space, async (db) => [
+          await getAutomation(db, o.automationId),
+          await getAutomationRun(db, o.automationRunId),
+        ] as const).catch(() => [null, null] as const);
+        const own = run !== null && run.automationId === o.automationId ? run : null;
+        return { kind: "routine", ownerRoutine: isOwnerRoutineRun(row, own, a.rt.owner.userId) };
+      }
+      case "channel": {
+        // The channel plugin's sender allowlist (design 19). No answer or an error: no.
+        let trusted = false;
+        try {
+          trusted = (await r.channelSenderTrusted?.(a.space, o)) === true;
+        } catch (err) {
+          log.warn({ err: redactor.redactError(err) }, "could not check a channel sender");
+        }
+        return { kind: "channel", senderTrusted: trusted };
+      }
+    }
+  }
 
   // --- starting -----------------------------------------------------------------------------
 
@@ -925,6 +1020,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       rolled: 0,
       network: null,
       profile: untrusted ? "untrusted" : "standard",
+      computer: null,
       resumed: false,
       heldFatal: null,
       refused: false,
@@ -1251,6 +1347,18 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       guides?: string[];
       /** A short ask (`summaryRequest`): it never works without asking. */
       summary?: boolean;
+      /**
+       * Who started the run, for the computer decision (`computer.ts`). Absent or null: never a
+       * computer run (a short ask, or the switch is off).
+       */
+      computerOrigin?: ComputerOrigin | null;
+      /** A helper in its caller's folder: the folder's remote is its caller's to set. */
+      sharedWorkdir?: boolean;
+      /**
+       * Called once the run is a computer run, before its instructions are written: the scope
+       * learns its grants, and the extensions' guides are asked again for it.
+       */
+      onComputer?: (computer: RunComputer) => Promise<string[]>;
     },
   ): Promise<{
     req: RunRequest;
@@ -1258,6 +1366,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     autonomy: AutonomyDecision;
     /** Set when the run may not start (review N1): why, for the chat. Its network is closed. */
     refused: string | null;
+    /** Why the run is not a computer run though it works without asking; null otherwise. */
+    computerReason: string | null;
   }> {
     const { space, rt } = a;
     const untrusted = x.untrusted ?? null;
@@ -1294,8 +1404,9 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     // that can be given them, never for an untrusted run.
     const extras = !untrusted && x.harness.capabilities.extraDirs === true ? x.workdir.extras : [];
     // Untrusted: network off whatever the workspace says (§6.1.4). One process reaches every
-    // folder it is given, so the network is on only when each of them allows it.
-    const network: "on" | "off" = untrusted
+    // folder it is given, so the network is on only when each of them allows it. A computer run
+    // has it on whatever the folders say (design 3.6); decided below.
+    const folderNetwork: "on" | "off" = untrusted
       ? "off"
       : extras.some((e) => e.workspace.network !== "on")
         ? "off"
@@ -1324,28 +1435,6 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         closeModel = () => mp.revoke(token);
       }
     }
-    let proxyUrl: string | undefined;
-    let closeNetwork = closeModel;
-    if (deps.egress && config.isolation !== "none") {
-      const egress = deps.egress;
-      egress.grant(
-        x.token,
-        egressPolicy({
-          runId: x.runId,
-          network,
-          // Through the model proxy, a network-off run needs no model host: a key of the
-          // agent's own then has no route out.
-          modelHosts: modelProxy && network === "off" ? [] : x.harness.modelHosts,
-          extraAllow: config.egressAllow,
-        }),
-      );
-      proxyUrl = egress.proxyUrl(x.token);
-      closeNetwork = () => {
-        egress.revoke(x.token);
-        closeModel();
-      };
-    }
-
     // Untrusted: nothing carried in (no skills, memory or earlier conversation) and no app tools.
     const skills = untrusted ? [] : await inSpace(space, (db) => listAgentSkills(db, a.agent.id));
     const mcp = untrusted ? null : x.mcp;
@@ -1362,17 +1451,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       x.attachments.length > 0
         ? `${x.prompt}\n\n${attachmentPromptLine(x.attachments.map((f) => f.path))}`
         : x.prompt;
-    const instructions = untrusted
-      ? untrustedInstructions({
-          agent: a.agent,
-          ownerName: rt.owner.name,
-          timezone: space.timezone,
-          now: now(),
-          mode: untrusted.mode,
-          hiddenLine: strippedNotice(untrusted.stripped),
-        })
-      : null;
-    const guides = untrusted ? [] : (x.guides ?? []);
+    // The instructions, the network and the env are filled in once the gate and the computer
+    // decision are known: neither reads them.
     const req: RunRequest = {
       runId: x.runId,
       prompt,
@@ -1385,26 +1465,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       ...(stateDir ? { stateDir } : {}),
       conversationId,
       model: x.model,
-      instructions:
-        instructions ??
-        [
-          runInstructions({
-            agent: a.agent,
-            ownerName: rt.owner.name,
-            session: a.session,
-            workspace: x.workdir.workspace,
-            workdir: x.workdir.path,
-            extras: extras.map((e) => ({ name: e.workspace.name, path: e.path, branch: e.branch })),
-            timezone: space.timezone,
-            now: now(),
-            hasTools: mcp !== null,
-            memoryDir,
-            tools: mcp?.tools ?? [],
-            carrySummary: conversationId === null,
-            record,
-          }),
-          ...guides,
-        ].join("\n\n"),
+      instructions: "",
       skills: skills.map((s) => ({
         name: s.name,
         description: s.description,
@@ -1417,15 +1478,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       permission: untrusted ? untrusted.mode : "edit",
       ...(untrusted ? { profile: "untrusted" as const } : {}),
       ...(modelProxy ? { modelProxy } : {}),
-      network: network === "on",
-      env: buildHarnessEnv({
-        home,
-        ...(tmpdir ? { tmpdir } : {}),
-        ...(config.harnessPath ? { path: config.harnessPath } : {}),
-        ...(config.harnessUser ? { user: config.harnessUser } : {}),
-        ...(proxyUrl ? { proxyUrl } : {}),
-        ...(x.extraEnv ? { extra: x.extraEnv } : {}),
-      }),
+      network: false,
+      env: {},
       limits: {
         ...(x.limits ?? config.limits),
         maxCostMicrousd: harnessCostCap(x.billing ?? { mode: "metered" }, x.capMicrousd),
@@ -1461,22 +1515,238 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       req,
     });
     // Review N1: checked against the space's other runs and recorded in one synchronous call, with
-    // no await after it here, so two runs starting together cannot both pass. Released in
-    // `finalize`, or by `askSession`, once the process has ended. N2: the run entered the guard
-    // before its folders were made, so what earlier runs left is already swept or known unswept.
+    // no await between the check and the record, so two runs starting together cannot both pass.
+    // Released in `finalize`, or by `askSession`, once the process has ended. N2: the run entered
+    // the guard before its folders were made, so what earlier runs left is already swept or known
+    // unswept. A computer run is an autonomous run here (G5): it is decided from this claim's
+    // answer, never around it.
     const claimed = envGuard.claim(space.id, x.runId, req, gate);
     if (!claimed.ok) {
-      closeNetwork();
+      closeModel();
       return {
         req,
         closeNetwork: () => {},
         autonomy: gate,
         refused: refusedMessage(claimed.why, x.harness.name),
+        computerReason: null,
       };
     }
     const autonomy = claimed.autonomy;
     if (autonomy.on) req.autonomy = true;
-    return { req, closeNetwork, autonomy, refused: null };
+
+    let closeNetwork = closeModel;
+    try {
+      // The agent's computer (design 2): on top of the gate's yes, never in its place.
+      const decided = decideComputer({
+        computerOn: config.computerOn === true,
+        isolation: config.isolation,
+        profile: req.profile ?? "standard",
+        summary: x.summary === true,
+        autonomyOn: autonomy.on,
+        selfTestPassed:
+          config.computerOn === true && computerSelfTestPassed(config, deps.isolation).passed,
+        origin: x.computerOrigin ?? null,
+      });
+      let computer = decided.computer;
+      let computerReason = decided.reason;
+      // Its network goes through the egress proxy; without one there is no computer.
+      if (computer && !deps.egress) {
+        computer = null;
+        computerReason = "No computer for this run: the egress proxy is not running.";
+      }
+      let tools = mcp?.tools ?? [];
+      let guides = untrusted ? [] : (x.guides ?? []);
+      if (computer) {
+        req.computer = computer;
+        // Design 7: the proposal and GitHub chat tools are not offered; git and gh do that work.
+        tools = computerToolNames(computer, tools);
+        if (mcp) req.mcp = { ...mcp, tools };
+        if (x.onComputer) guides = await x.onComputer(computer);
+        if (!x.sharedWorkdir) await configureRemotes(x.runId, x.workdir, extras);
+      }
+      const network: "on" | "off" = computer ? "on" : folderNetwork;
+
+      let proxyUrl: string | undefined;
+      if (deps.egress && config.isolation !== "none") {
+        const egress = deps.egress;
+        egress.grant(
+          x.token,
+          egressPolicy({
+            runId: x.runId,
+            network,
+            // Through the model proxy, a network-off run needs no model host: a key of the
+            // agent's own then has no route out.
+            modelHosts: modelProxy && network === "off" ? [] : x.harness.modelHosts,
+            extraAllow: config.egressAllow,
+          }),
+        );
+        proxyUrl = egress.proxyUrl(x.token);
+        closeNetwork = () => {
+          egress.revoke(x.token);
+          closeModel();
+        };
+      }
+
+      // The broker's token (design 4.2): only with the `credential` grant, in a 0600 file of the
+      // run user's in the run folder. The env names the file, never a GitHub token.
+      let broker: { url: string; tokenFile: string } | null = null;
+      if (computer?.credential && r.broker) {
+        const lent = await issueBrokerToken({
+          a,
+          runId: x.runId,
+          runDir,
+          workdir: x.workdir,
+          extras,
+          computer,
+        });
+        if (lent) {
+          broker = lent.env;
+          const before = closeNetwork;
+          closeNetwork = () => {
+            lent.close();
+            before();
+          };
+        }
+      }
+
+      req.network = network === "on";
+      req.env = buildHarnessEnv({
+        home,
+        ...(tmpdir ? { tmpdir } : {}),
+        ...(config.harnessPath ? { path: config.harnessPath } : {}),
+        ...(config.harnessUser ? { user: config.harnessUser } : {}),
+        ...(proxyUrl ? { proxyUrl } : {}),
+        ...(computer
+          ? { computer: { gitUser: await gitUserOf(space, a.agent), broker } }
+          : {}),
+        ...(x.extraEnv ? { extra: x.extraEnv } : {}),
+      });
+      req.instructions =
+        (untrusted
+          ? untrustedInstructions({
+              agent: a.agent,
+              ownerName: rt.owner.name,
+              timezone: space.timezone,
+              now: now(),
+              mode: untrusted.mode,
+              hiddenLine: strippedNotice(untrusted.stripped),
+            })
+          : null) ??
+        [
+          runInstructions({
+            agent: a.agent,
+            ownerName: rt.owner.name,
+            session: a.session,
+            workspace: x.workdir.workspace,
+            workdir: x.workdir.path,
+            extras: extras.map((e) => ({ name: e.workspace.name, path: e.path, branch: e.branch })),
+            timezone: space.timezone,
+            now: now(),
+            hasTools: mcp !== null,
+            memoryDir,
+            tools,
+            carrySummary: conversationId === null,
+            record,
+            ...(computer ? { computer: true } : {}),
+          }),
+          ...guides,
+        ].join("\n\n");
+      return { req, closeNetwork, autonomy, refused: null, computerReason };
+    } catch (err) {
+      closeNetwork();
+      throw err;
+    }
+  }
+
+  /** The broker's endpoint, on the tool proxy's listener (design 4.2). */
+  const brokerUrl = (): string => new URL(proxy.url()).origin;
+
+  /** The run's broker token (design 4.2), for its folders' GitHub repositories. */
+  async function issueBrokerToken(o: {
+    a: Pick<Active, "space" | "rt" | "agent">;
+    runId: string;
+    runDir: string;
+    workdir: Workdir;
+    extras: Workdir["extras"];
+    computer: RunComputer;
+  }): Promise<{ env: { url: string; tokenFile: string }; close: () => void } | null> {
+    const { a, runId, runDir, workdir, extras, computer } = o;
+    const broker = r.broker;
+    if (!broker) return null;
+    const slot = await inSpace(a.space, (db) =>
+      getCredentialBySlot(db, GITHUB_PLUGIN_ID, GITHUB_TOKEN_SLOT),
+    ).then(
+      (c) => c?.id ?? null,
+      () => null,
+    );
+    return lendBrokerToken({
+      broker,
+      grant: {
+        space: a.space,
+        runId,
+        agentId: a.agent.id,
+        computer,
+        untrusted: false,
+        repos: brokerReposOf([workdir.workspace, ...extras.map((e) => e.workspace)], slot),
+        // gh names no repository (the shim asks for the host only): the space's GitHub token.
+        defaultCredentialId: slot,
+      },
+      runDir,
+      runAs: a.rt.runAs,
+      url: brokerUrl(),
+    });
+  }
+
+  /**
+   * Commits as the bot account when one is connected (design 3.4), else as the agent. The email
+   * of the agent's fallback is in a reserved domain, so it never reaches anyone.
+   */
+  async function gitUserOf(
+    space: SpaceRef,
+    agent: Pick<Agent, "name" | "slug">,
+  ): Promise<{ name: string; email: string }> {
+    const id = await inSpace(space, (db) => getGhIdentity(db)).catch(() => null);
+    if (id?.login && id.userId)
+      return { name: id.login, email: `${id.userId}+${id.login}@users.noreply.github.com` };
+    return { name: agent.name, email: `${agent.slug}@agents.polvo.invalid` };
+  }
+
+  /**
+   * Points each checkout's `origin` at its folder's real remote, as the run user (design 3.4). A
+   * folder with no remote is left alone; one that cannot be set is logged, and the run goes on
+   * without a working push there.
+   */
+  async function configureRemotes(
+    runId: string,
+    workdir: Workdir,
+    extras: Workdir["extras"],
+  ): Promise<void> {
+    const folders: { checkout: CheckoutRef | null; remoteUrl: string | null }[] = [
+      { checkout: workdir.checkout, remoteUrl: workdir.workspace?.remoteUrl ?? null },
+      ...extras.map((e) => ({ checkout: e.checkout, remoteUrl: e.workspace.remoteUrl })),
+    ];
+    for (const f of folders) {
+      if (!f.checkout || !f.remoteUrl) continue;
+      // An ssh remote on GitHub becomes https: only https leaves a computer run.
+      const gh = parseGithubRemote(f.remoteUrl);
+      const remoteUrl = gh ? `https://github.com/${gh.owner}/${gh.repo}.git` : f.remoteUrl;
+      try {
+        await workspaces.configureRemote(f.checkout, { remoteUrl });
+      } catch (err) {
+        log.warn(
+          { runId, err: redactor.redactError(err) },
+          "could not point a computer run's checkout at its remote",
+        );
+      }
+    }
+  }
+
+  /** The run's computer grants, from its built request: kept on the run and for its children. */
+  function noteComputer(a: Active, req: RunRequest): void {
+    a.computer = req.computer?.box ? { ...req.computer } : null;
+    if (a.scope) a.scope.computer = a.computer;
+    if (a.computer) computerRuns.remember(a.run.id, a.computer);
+    else computerRuns.forget(a.run.id);
   }
 
   /** The chat's line for the gate's answer: on, or why not; null when the agent did not ask. */
@@ -1659,10 +1929,21 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     a.extraEnv = extraEnv;
     if (a.ending) return;
     const guides = untrusted ? [] : await guidesOf(scope);
-    const requestOf = () =>
-      buildRequest(a, {
+    // The agent's computer (design 2): who started the run, asked only with the switch on.
+    const computerOrigin =
+      config.computerOn === true && !untrusted ? await computerOriginOf(a) : null;
+    const requestOf = () => {
+      // Each attempt is decided again; until then the scope is a standard run's.
+      scope.computer = null;
+      return buildRequest(a, {
         extraEnv,
         guides,
+        computerOrigin,
+        sharedWorkdir: shared,
+        onComputer: (computer) => {
+          scope.computer = computer;
+          return guidesOf(scope);
+        },
         runId: run.id,
         harness,
         workdir,
@@ -1680,6 +1961,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         token: issued.token,
         priorCostMicrousd: priorCostOf(prior.filter((p) => p.id !== run.id)),
       });
+    };
     a.chat = { runs: prior.filter((p) => p.id !== run.id).length };
     // Resume is off (a restart or a CLI update in between): this run starts fresh and carries
     // the record, and its own chat is not reported. The stored chat ends before these turns, so
@@ -1687,12 +1969,13 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     if (!untrusted && !harness.capabilities.resume && a.session.conversationId !== null)
       await forgetConversation(a);
     const built = await requestOf();
-    let { req, closeNetwork, autonomy } = built;
+    let { req, closeNetwork, autonomy, computerReason } = built;
     a.runDir = req.runDir;
     // Review N1: never started next to a run working without asking; its harness never ran.
     if (built.refused) return end(a, { state: "failed", endReason: "error", error: built.refused });
     // Before the harness starts: an autonomous run is never served the `permission` tool.
     scope.autonomous = autonomy.on;
+    noteComputer(a, req);
     a.env = req.env;
     a.network = req.network ? "on" : "off";
     const revokeScope = a.revoke;
@@ -1707,9 +1990,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
     await inSpace(space, (db) => markRunRunning(db, run.id));
     a.log.append({ type: "run.status", status: "running" });
-    // Said on every run the agent asked it for: on, or why not.
-    const said = autonomyNotice(autonomy);
+    // Said on every run the agent asked it for: on, or why not. A computer run says what it has.
+    const said = a.computer ? COMPUTER_NOTICE : autonomyNotice(autonomy);
     if (said) a.log.append({ type: "notice", code: "autonomy", message: said });
+    if (computerReason) a.log.append({ type: "notice", code: "autonomy", message: computerReason });
     if (a.firstOfSession)
       a.log.append({
         type: "notice",
@@ -1763,8 +2047,16 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         a.session = { ...a.session, conversationId: earlier };
         return end(a, { state: "failed", endReason: "error", error: again.refused });
       }
-      ({ req, closeNetwork, autonomy } = again);
+      const wasComputer = a.computer !== null;
+      ({ req, closeNetwork, autonomy, computerReason } = again);
       scope.autonomous = autonomy.on;
+      noteComputer(a, req);
+      if (wasComputer !== (a.computer !== null))
+        a.log.append({
+          type: "notice",
+          code: "autonomy",
+          message: a.computer ? COMPUTER_NOTICE : (computerReason ?? "This attempt asks as usual."),
+        });
       // The retry is gated again, with the setting as it is now: when the answer changed, the chat
       // says what this attempt does.
       if (autonomy.on !== first.on || autonomy.reason !== first.reason)
@@ -2086,6 +2378,40 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     }
   }
 
+  /** A computer run's commits into the mirror (design 8.2). `name`: an extra folder's. */
+  async function adoptAtEnd(
+    a: Active,
+    ref: CheckoutRef,
+    name: string | null,
+    workspaceId: string | null,
+  ): Promise<void> {
+    const adopted = await adoptAtRunEnd(
+      workspaces,
+      ref,
+      (message) =>
+        a.log.append({
+          type: "notice",
+          code: "workspace",
+          message: name ? `${name}: ${message}` : message,
+        }),
+      (err) =>
+        log.error(
+          { runId: a.run.id, err: redactor.redactError(err) },
+          "could not adopt the agent's commits",
+        ),
+    );
+    // A rewritten branch is shown on the Work strip until GitHub has the new tip (design 8.4).
+    if (adopted?.rewritten && workspaceId)
+      await inSpace(a.space, (db) =>
+        upsertSessionWork(db, a.session.id, workspaceId, { rewrittenAt: now() }),
+      ).catch((err: unknown) =>
+        log.error(
+          { runId: a.run.id, err: redactor.redactError(err) },
+          "could not record the rewritten branch",
+        ),
+      );
+  }
+
   async function finalizeRun(a: Active): Promise<void> {
     const { space, run } = a;
     const fail = (what: string) => (err: unknown) =>
@@ -2118,9 +2444,12 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       await a.handle.cancel(config.limits.killGraceMs).catch(() => undefined);
       await a.handle.exit.catch(() => undefined);
     }
-    // No more tool calls: the token is gone before anything that was waiting is cancelled.
+    // No more tool calls: the token is gone before anything that was waiting is cancelled. The
+    // run's network (egress, model proxy, broker) closes with it.
     a.revoke?.();
+    r.broker?.revokeRun(run.id);
     proxy.holds.dropRun(run.id);
+    await egressLog.flushRun(run.id);
     const cancelled = await approvals.cancelForRuns(space, [run.id]).catch((err: unknown) => {
       fail("could not cancel the run's approvals")(err);
       return [];
@@ -2128,7 +2457,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     for (const approval of cancelled)
       a.log.append({ type: "approval.resolved", approvalId: approval.id, status: "cancelled" });
 
-    // The checkout: fold what the agent committed, then read what changed (CHAT-25, CHAT-15).
+    // The checkout: fold what the agent committed, then read what changed (CHAT-25, CHAT-15). A
+    // computer run's commits are adopted instead (design 8.2): they may be on GitHub already.
     const files: FinalReport["files"] = [];
     let additions = 0;
     let deletions = 0;
@@ -2137,7 +2467,9 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     const checkout = a.workdir?.checkout ?? null;
     const shared = !!(a.internal.parent && a.internal.shareParentWorkdir);
     if (checkout) {
-      if (!shared) {
+      if (!shared && commitsAtRunEnd(a.computer) === "adopt")
+        await adoptAtEnd(a, checkout, null, a.workdir?.workspace?.id ?? null);
+      else if (!shared) {
         try {
           const folded = await workspaces.foldAgentCommits(checkout);
           if (folded.folded)
@@ -2180,7 +2512,9 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     // The extra folders, under the same lease: fold the agent's commits, record what changed.
     for (const x of a.workdir?.extras ?? []) {
       try {
-        await workspaces.foldAgentCommits(x.checkout);
+        if (commitsAtRunEnd(a.computer) === "adopt")
+          await adoptAtEnd(a, x.checkout, x.workspace.name, x.workspace.id);
+        else await workspaces.foldAgentCommits(x.checkout);
         const st = await workspaces.status(x.checkout);
         const row = await inSpace(space, (db) =>
           getSessionWorkspace(db, a.session.id, x.workspace.id),
@@ -2278,6 +2612,14 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       fail("could not store the run's end")(err);
       return run;
     });
+    // The work watcher reads the branch and its pull request now, not at the next round (design
+    // 8.4), after the new tip is saved above so it reads the adopted commits (review m4). Not
+    // awaited: GitHub's answer does not hold the run's end.
+    if (checkout && !shared && commitsAtRunEnd(a.computer) === "adopt")
+      deps.services
+        .maybe(WorkWatcherService)
+        ?.observe(space, a.session.id)
+        .catch(fail("the work watcher could not read the chat's work"));
     // Untrusted: the session takes no second run, and a read checkout goes now. An edit checkout
     // stays for the caller's checks and `publishFix` (design §6.9); discarding it removes it.
     const pinned = a.internal.untrusted?.pinned ?? null;
@@ -2685,6 +3027,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       const all = [...active.values()];
       for (const a of all) end(a, { state: "cancelled", endReason: "shutdown" });
       await raceTimeout(Promise.all(all.map((a) => a.done.promise)), config.shutdownWaitMs, null);
+      await egressLog.stop();
     },
     async idle() {
       while (active.size > 0 || tasks.size > 0) {
@@ -2713,6 +3056,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       queued: queues.first.length + queues.background.length,
     }),
     autonomyHost: () => hostAutonomy(config, deps.isolation),
+    isComputerRun(sessionId) {
+      const runId = bySession.get(sessionId);
+      return !!(runId && active.get(runId)?.computer?.box);
+    },
+    recordEgress: (d) => egressLog.record(d),
     queueAhead(runId) {
       const a = active.get(runId);
       if (!a || a.started) return null;

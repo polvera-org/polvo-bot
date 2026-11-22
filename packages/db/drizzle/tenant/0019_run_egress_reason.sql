@@ -1,0 +1,2 @@
+ALTER TABLE "run_egress" DROP CONSTRAINT "run_egress_reason_check";--> statement-breakpoint
+ALTER TABLE "run_egress" ADD CONSTRAINT "run_egress_reason_check" CHECK (("run_egress"."allowed" and "run_egress"."reason" is null) or (not "run_egress"."allowed" and "run_egress"."reason" is not null and "run_egress"."reason" in ('auth', 'method', 'bad_target', 'port', 'local_name', 'not_allowlisted', 'dns', 'private_address', 'limit', 'connect')));

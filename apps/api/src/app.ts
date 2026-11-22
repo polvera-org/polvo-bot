@@ -46,6 +46,7 @@ import { skillRoutes } from "./routes/skills.js";
 import { spaceRoutes } from "./routes/spaces.js";
 import { teamRoutes } from "./routes/team.js";
 import { threadRoutes } from "./routes/threads.js";
+import { workRoutes } from "./routes/work.js";
 import { registerStatic } from "./static.js";
 import { SSE_HEARTBEAT_MS } from "./http/sse.js";
 
@@ -159,6 +160,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   proposalRoutes(z, ctx);
   sessionRoutes(z, ctx);
   runRoutes(z, ctx);
+  workRoutes(z, ctx);
   agentRoutes(z, ctx);
   agentProfileRoutes(z, ctx);
   skillRoutes(z, ctx);

@@ -306,6 +306,12 @@ export const pluginManifests: PluginManifest[] = [
           required: true,
         },
         {
+          key: "trustedSenders",
+          kind: "text",
+          label: "Who gets the agent's computer",
+          help: "Optional. Slack member IDs, separated by commas. A message from someone listed here runs with the agent's computer: a shell with open internet, git push and gh with your GitHub token. Leave it empty and no Slack message does. polvo checks the member ID Slack sends with the message, never a name. Only the space's owner can change this list.",
+        },
+        {
           key: "defaultAgent",
           kind: "select",
           label: "Who answers a direct message",

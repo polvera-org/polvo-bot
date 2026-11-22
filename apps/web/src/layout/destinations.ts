@@ -4,6 +4,7 @@ import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
 import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
 import { KeyIcon } from "@phosphor-icons/react/dist/csr/Key";
 import { PuzzlePieceIcon } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
+import { ShieldCheckIcon } from "@phosphor-icons/react/dist/csr/ShieldCheck";
 import { SlidersHorizontalIcon } from "@phosphor-icons/react/dist/csr/SlidersHorizontal";
 import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
 import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
@@ -111,6 +112,13 @@ export const SETTINGS_GROUPS: readonly DestinationGroup[] = [
         gloss: "How much agents may spend before they stop and ask",
         icon: house(WalletIcon),
         keywords: "budget cost money limit spend",
+      },
+      {
+        to: "/settings/security",
+        label: "Security",
+        gloss: "Where your agents' network went, and what was refused",
+        icon: house(ShieldCheckIcon),
+        keywords: "security network egress hosts refused proxy firewall",
       },
     ],
   },

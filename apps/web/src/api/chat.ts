@@ -58,7 +58,11 @@ export const sendMessage = (sessionId: string, text: string) =>
 export const cancelRun = (runId: string) =>
   request<RunDto>(`/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
 
-export const getSessionDiff = (id: string) => request<SessionDiff>(`${s(id)}/diff`);
+/** Absent `workspaceId`: the chat's default folder; else one of its extra folders. */
+export const getSessionDiff = (id: string, workspaceId?: string) =>
+  request<SessionDiff>(
+    `${s(id)}/diff${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ""}`,
+  );
 /** Each git folder of the chat against its base branch (the server fetches at most once a minute). */
 export const getSessionFreshness = (id: string) => request<SessionFreshness>(`${s(id)}/freshness`);
 /** Fetch the base and move a clean copy of one folder to it. Absent `workspaceId`: the default folder. */
@@ -125,8 +129,12 @@ export function approvalAnsweredOf(err: unknown): Approval["status"] | null {
 export const useSessions = () => useSpaceQuery(["sessions"], listSessions);
 export const useSession = (id: string) =>
   useSpaceQuery(["sessions", id], () => getSession(id), id !== "");
-export const useSessionDiff = (id: string, enabled = true) =>
-  useSpaceQuery(["sessions", id, "diff"], () => getSessionDiff(id), id !== "" && enabled);
+export const useSessionDiff = (id: string, enabled = true, workspaceId?: string) =>
+  useSpaceQuery(
+    ["sessions", id, "diff", ...(workspaceId ? [workspaceId] : [])],
+    () => getSessionDiff(id, workspaceId),
+    id !== "" && enabled,
+  );
 export const useApproval = (id: string, enabled = true) =>
   useSpaceQuery(["approvals", id], () => getApproval(id), id !== "" && enabled);
 

@@ -40,11 +40,13 @@ export {
   GitHubControl,
   GitHubLookup,
   GitHubOff,
+  GitHubWork,
   NoToken,
   isGithubError,
   missingConnection,
   type GitHubControlService,
   type GitHubLookupService,
+  type GitHubWorkService,
   type GithubSeenRepo,
 } from "@polvo/plugin-github";
 

@@ -109,6 +109,11 @@ export interface EngineConfig {
    */
   autonomyOff?: boolean;
   /**
+   * `POLVO_COMPUTER`: the instance switch for computer runs (agent's computer design, section 2).
+   * Only `on` turns it on; unset, empty, `off` or a typo leave it off. Absent: off.
+   */
+  computerOn?: boolean;
+  /**
    * `POLVO_MIN_FREE_GB` (default 5; 0 turns it off): a run is refused while `dataDir` has less
    * free space than this (design 9.2, W12, `runs/limits.ts`). Absent: the default.
    */
@@ -128,6 +133,11 @@ export function isWorkspaceContainer(env: Readonly<Record<string, string | undef
 export function autonomyOffFrom(raw: string | undefined): boolean {
   const v = (raw ?? "").trim().toLowerCase();
   return !(v === "" || v === "on");
+}
+
+/** `POLVO_COMPUTER`: on only for `on`. Off by default, and a value nobody meant fails closed. */
+export function computerOnFrom(raw: string | undefined): boolean {
+  return (raw ?? "").trim().toLowerCase() === "on";
 }
 
 /** `POLVO_MIN_FREE_GB` when unset (design 9.2). */
@@ -202,6 +212,7 @@ export function engineConfigFromEnv(
     modelProxyOff: env.POLVO_MODEL_PROXY?.trim().toLowerCase() === "off",
     testPgUrl: env.POLVO_TEST_PG_URL?.trim() || null,
     autonomyOff: autonomyOffFrom(env.POLVO_AUTONOMY),
+    computerOn: computerOnFrom(env.POLVO_COMPUTER),
     minFreeGb: minFreeGbFrom(env.POLVO_MIN_FREE_GB),
     ...(env.POLVO_MODEL_PROXY_PORT && Number.isInteger(Number(env.POLVO_MODEL_PROXY_PORT))
       ? { modelProxyPort: Number(env.POLVO_MODEL_PROXY_PORT) }

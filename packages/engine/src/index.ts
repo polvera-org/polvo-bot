@@ -32,5 +32,7 @@ export * from "./proposals/index.js";
 export * from "./isolation/index.js";
 export * from "./harness-install/index.js";
 export * from "./harness-login/index.js";
+export * from "./computer/index.js";
+export * from "./work/index.js";
 // Per-uid process control from the sandbox area, for deleting a space's run user (apps/api).
 export { killUidProcesses, uidHasProcesses } from "./sandbox/index.js";

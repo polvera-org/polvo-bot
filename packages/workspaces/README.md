@@ -51,6 +51,8 @@ set. Errors are `WorkspaceError` with a `code` (`confinement`, `notfound`, `busy
 | `diffFile(ref, path)` | One file's patch. Sensitive paths are refused. |
 | `commit(ref, { message, author, committer? }, { lease? })` | Commits the tree minus sensitive files onto the branch in the mirror, as the owner, then moves the checkout to the new commit as the harness user. `{ sha \| null, stat, skipped, skippedFiles, checkoutSynced }`. With the holding run's `lease` it runs during that run. |
 | `foldAgentCommits(ref)` | At run end: HEAD back on the app's tip, the agent's commits become uncommitted changes (CHAT-25). Waits first for leased actions on the checkout. `{ folded, commits }`. |
+| `adoptAgentCommits(ref, { lease? })` | Computer runs, in place of the fold (agent-computer design 8.2): the agent's commits go into the mirror and `agent/<slug>` moves to the checkout's HEAD. `{ adopted, commits, rewritten, tipSha }`. A HEAD that does not descend from the old tip keeps the old tip as `refs/polvo/prev/<slug>/<n>` (`rewritten: true`). HEAD left on another branch is pointed back at `agent/<slug>`. Throws `refused` when HEAD does not descend from `baseSha`, `toolarge` over `maxAdoptBytes` (default 64 MB packed), `confinement` for a planted alternates file. With `lease` it runs as a leased action during the run; without, call it at run end while holding the lease. |
+| `configureRemote(ref, { remoteUrl })` | Computer runs (design 3.4), as the harness user, idempotent: `origin` becomes `remoteUrl` (https, no credential; ssh is refused) with the normal fetch refspec, an agent-set `pushurl`, `uploadpack` or `receivepack` is removed, and `branch.agent/<slug>.merge` is `refs/heads/polvo/<slug>`. Skip it for a folder with no remote. |
 | `discard(ref, { force? })` | Without `force`, `{ needsConfirm: true }` when there is unsaved work. Otherwise removes the checkout, the mirror branch and a pending merge. |
 | `push(ref, { remoteUrl, auth?, baseBranch?, remoteBranch?, createOnly? })` | Push `agent/<slug>` from the mirror: no `+`, never the base, nothing when there are no app commits, never CI configuration. `remoteBranch` (an `agent/*` or `polvo/<slug>` name, at most 60 characters, checked by `assertRemoteBranch`) is where it lands; a name other than the branch's own is remembered (`remoteBranchOf(ref)`) so a later push updates the same pull request. `createOnly` pushes with `--force-with-lease=refs/heads/<name>:` (the ref must not exist); a taken name throws `stale`. Answers `{ sha, remoteBranch }`. |
 | `openPr({ remoteUrl, base, branch, title, body, token })` | GitHub REST PR, or the existing one on 422, or the compare URL. `compareUrl` is null for non-GitHub remotes. |
@@ -155,8 +157,20 @@ Pure helpers: `slugify`, `isSensitivePath`, `ciConfigPaths`, `assertPushable`, `
   the child's env (not argv, not the script). An ssh key goes to a 0600 temp file, `ssh -F /dev/null
   -o IdentitiesOnly=yes -o BatchMode=yes`, host keys from the credential (`StrictHostKeyChecking=yes`)
   or a TOFU `knownHostsFile`. Both are removed after the call. URLs with user-info are refused;
-  stored remote URLs have it stripped. Nothing in a checkout can push: it holds no credential, and
-  the mirror is not writable by the harness user.
+  stored remote URLs have it stripped. The mirror is not writable by the harness user. A standard
+  run's checkout holds no credential; a computer run's `origin` is the real remote, with no
+  credential in the URL (the run's credential helper lends one, outside this package).
+- Adopt (computer runs) takes objects out of the agent's `.git` without trusting it. As the harness
+  user, with the hardened env: `pack-objects --revs --stdout` for HEAD minus the mirror tip and the
+  base, killed past `maxAdoptBytes`. Before that the checkout's `objects/info/alternates` must name
+  exactly the mirror's `objects` (read with `O_NOFOLLOW`; `objects` and `objects/info` must be real
+  folders), so a planted line cannot pull in another repository's objects. As the host:
+  `index-pack --stdin --strict --fsck-objects --max-input-size` into the mirror, so a malformed or
+  dangling pack is refused there. Only HEAD's history is packed: other local branches, tags and
+  loose objects stay in the checkout. HEAD must descend from the run's base; the branch moves with
+  a guarded `update-ref --stdin` transaction that also records the old tip on a rewrite. A HEAD the
+  mirror already has (another chat's branch of the same mirror) is adopted without a pack; those
+  objects were readable to the agent already through alternates.
 - Push: only `agent/<slug>` (to its own name or a `polvo/<slug>` one), refspec without `+`, never the base branch, refused when the branch
   changes CI configuration (`.github/`, `.gitlab-ci.yml`, ...).
 - Tests in `test/attacks.test.ts` plant hooks (default dir and `core.hooksPath`), `core.fsmonitor`,
@@ -166,7 +180,10 @@ Pure helpers: `slugify`, `isSensitivePath`, `ciConfigPaths`, `assertPushable`, `
   `GIT_CONFIG_GLOBAL`), nested repos with hostile config, a `.git` file or symlink pointing at the
   mirror, a checkout replaced by a symlink, symlinks to host files, hard links, option-like and
   pathspec-magic file names, and symlinked attachment folders. A control test shows the planted
-  config does run under plain git.
+  config does run under plain git. For adopt and `configureRemote`: the same hostile `.git`, a pack
+  over the cap, a rewritten history (reset, amend), a HEAD that does not descend from the base (an
+  orphan branch), other branches, tags and loose objects left out, a planted, replaced or symlinked
+  alternates file, a `.git` file, a URL with a credential, an ssh URL, an agent's `pushurl`.
 
 ## Verified on this machine (macOS, git 2.50.1)
 
@@ -204,7 +221,10 @@ Not verifiable here (one OS user, no `setpriv`), to check on the homelab:
 
 - Never `git gc --prune=now` a mirror with live checkouts. Objects checkouts borrow are reachable
   from mirror refs (`agent/<slug>` is created at the base tip), so default gc is safe; `gc.auto` is 0.
-- Call `foldAgentCommits` at the end of every run, while holding the run lease.
+- Call `foldAgentCommits` at the end of every standard run, while holding the run lease. A
+  computer run calls `adoptAgentCommits` there instead, and with the run's lease before any host
+  action that reads the branch during the run; `configureRemote` at the start of each computer run.
+  On `refused` (HEAD does not descend from the base) the branch stays where it was.
 - `commit` may return `checkoutSynced: false` (the agent broke its `.git`): the commit is in the
   mirror; tell the owner the checkout is out of step.
 - `discard` defaults to asking: pass `force: true` after the owner confirms.

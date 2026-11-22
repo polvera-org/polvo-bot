@@ -1503,12 +1503,21 @@ test("M2: a default backup leaves out the agents' sign-in files; --include-secre
     "agent-home/a1/.codex/auth.json",
     "untrusted/r1/home/.gemini/oauth_creds.json",
   ];
+  // Tool homes (agent's computer design 3.2): reinstallable, left out with or without secrets.
+  const toolHomes = [
+    "agent-home/a1/.local/bin/tsx",
+    "agent-home/a1/.local/share/mise/installs/node/x",
+    "agent-home/a1/.cargo/bin/rg",
+    "agent-home/a1/go/bin/gopls",
+    "agent-home/a1/tool-cache/npm/x",
+  ];
   const kept = [
+    "agent-home/a1/.localrc",
     "agent-home/a1/.claude/projects/x.jsonl",
     "agent-home/a1/notes.txt",
     "repos/s/w.git/HEAD",
   ];
-  for (const f of [...signIns, ...kept]) {
+  for (const f of [...signIns, ...toolHomes, ...kept]) {
     mkdirSync(path.dirname(path.join(vol, f)), { recursive: true });
     writeFileSync(path.join(vol, f), "x");
   }
@@ -1522,7 +1531,8 @@ test("M2: a default backup leaves out the agents' sign-in files; --include-secre
   let r = polvo(w, ["backup", a]);
   assert.equal(r.code, 0, r.all);
   let names = inside(a);
-  for (const f of signIns) assert.ok(!names.includes(f), `${f} is in a default backup`);
+  for (const f of [...signIns, ...toolHomes])
+    assert.ok(!names.includes(f), `${f} is in a default backup`);
   for (const f of kept) assert.ok(names.includes(f), `${f} is missing`);
   const manifest = spawnSync("tar", ["-xOf", a, "manifest"], { encoding: "utf8" }).stdout;
   assert.match(manifest, /^agent_sign_ins=left-out$/m);
@@ -1532,6 +1542,8 @@ test("M2: a default backup leaves out the agents' sign-in files; --include-secre
   assert.equal(r.code, 0, r.all);
   names = inside(b);
   for (const f of signIns) assert.ok(names.includes(f), `${f} is missing with --include-secrets`);
+  for (const f of toolHomes)
+    assert.ok(!names.includes(f), `${f} is in a backup with --include-secrets`);
   // No predictable file beside the target, and the temp dir is gone.
   assert.deepEqual(
     spawnSync("/bin/sh", ["-c", `ls -A "$1"`, "sh", w.base], { encoding: "utf8" })
