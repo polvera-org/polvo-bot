@@ -34,6 +34,7 @@ import type { GitAuth } from "@polvo/workspaces";
 import { forget, openSecrets, parseMasterKey, sealSecrets, secretFieldsOf } from "./crypto.js";
 import type { SealedSecrets, SecretBag } from "./crypto.js";
 import {
+  CredentialHostError,
   CredentialNotFoundError,
   CredentialNotGrantedError,
   CredentialsNotConfiguredError,
@@ -116,9 +117,16 @@ export interface CredentialStore {
   /**
    * The broker's lend (agent's computer design 4.2): an https token credential as user name and
    * token, for `fn` to write into one answer. `fn` returns nothing, so the token cannot be kept
-   * past the callback. An SSH key is refused with `wrong_type`.
+   * past the callback. An SSH key or a `basic` credential (a user's password) is refused with
+   * `wrong_type`; a `host` outside the credential's `allowedHosts`, when it has a list, with
+   * `host_not_allowed`. Both are checked before anything is decrypted.
    */
-  lendToken(space: SpaceKey, id: string, fn: (lent: LentToken) => Promise<void>): Promise<void>;
+  lendToken(
+    space: SpaceKey,
+    id: string,
+    host: string,
+    fn: (lent: LentToken) => Promise<void>,
+  ): Promise<void>;
 
   /** Secret settings of one (space, plugin), by slot. What `createKernel({ secrets })` takes. */
   pluginSecrets(space: SpaceKey, pluginId: string): PluginSecrets;
@@ -145,6 +153,20 @@ export interface CredentialStoreOptions {
   redactor?: RedactorSink;
   /** Strings at least this long are checked for in what a callback returns. Default 6. */
   leakCheckMinLength?: number;
+}
+
+/**
+ * `host` is on a credential's `allowedHosts`: the same name (any case), or under a `*.` pattern
+ * (`*.example.com` covers `api.example.com`, not `example.com`). An empty list allows nothing.
+ */
+export function hostAllowed(patterns: readonly string[], host: string): boolean {
+  const h = host.trim().toLowerCase().replace(/\.$/, "");
+  if (!h) return false;
+  return patterns.some((raw) => {
+    const p = raw.trim().toLowerCase();
+    if (p.startsWith("*.")) return h.endsWith(p.slice(1)) && h.length > p.length - 1;
+    return p === h;
+  });
 }
 
 const ctxOf = (space: SpaceKey): TenantContext => ({
@@ -239,7 +261,12 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
       const meta = await getCredential(db, id);
       await touchCredentialUsed(db, id);
       const bag = openSecrets(k, { spaceId: space.id, credentialId: id }, sealedOf(row));
-      return { type: row.type, config: (meta?.config ?? {}) as Record<string, unknown>, bag };
+      return {
+        type: row.type,
+        config: (meta?.config ?? {}) as Record<string, unknown>,
+        allowedHosts: meta?.allowedHosts ?? null,
+        bag,
+      };
     });
     if (!opened) throw new CredentialNotFoundError();
     return opened;
@@ -280,11 +307,21 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
   async function lendToken(
     space: SpaceKey,
     id: string,
+    host: string,
     fn: (lent: LentToken) => Promise<void>,
   ): Promise<void> {
+    const meta = await withSpaceDb(ctxOf(space), (db) => getCredential(db, id));
+    if (!meta) throw new CredentialNotFoundError();
+    // Review M2: a user name and password is never handed to an agent, and the owner's host list
+    // binds the broker as it binds `withGitAuth`'s callers.
+    if (meta.type === "basic")
+      throw new CredentialTypeError("a user name and password cannot be lent to an agent");
+    if (meta.allowedHosts && !hostAllowed(meta.allowedHosts, host)) throw new CredentialHostError();
     const { type, config, bag } = await open(space, id);
     const strings = secretStrings(bag);
     try {
+      if (type === "basic")
+        throw new CredentialTypeError("a user name and password cannot be lent to an agent");
       const auth = gitAuthOf(secretOf(type, bag), config);
       if (auth.kind !== "token")
         throw new CredentialTypeError("an SSH key cannot be lent as an https token");

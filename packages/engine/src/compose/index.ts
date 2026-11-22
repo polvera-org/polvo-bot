@@ -150,7 +150,7 @@ export function createEngine(o: EngineOptions): Engine {
   // The agent's computer (design 4.2): lends the space's GitHub token to a computer run's git and
   // gh, per command, on the tool proxy's listener. Lends only to a run the runner issued a token.
   const broker = createCredentialBroker({
-    lend: (space, id, fn) => deps.credentials.lendToken(space, id, fn),
+    lend: (space, id, host, fn) => deps.credentials.lendToken(space, id, host, fn),
     audit,
     redactor,
     log: log.child({ area: "broker" }),

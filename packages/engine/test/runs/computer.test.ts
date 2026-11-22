@@ -259,7 +259,7 @@ describe("the broker token's life for one run (design 4.2)", () => {
   const FAKE = `fake-gh-${randomBytes(8).toString("hex")}`;
   const log = createMemoryLogger();
   const broker = createCredentialBroker({
-    lend: (_space, _id, fn) => fn({ username: "x-access-token", token: FAKE }),
+    lend: (_space, _id, _host, fn) => fn({ username: "x-access-token", token: FAKE }),
     audit: { record: () => Promise.resolve() },
     redactor: { redactError: (e) => String(e) },
     log,

@@ -70,3 +70,12 @@ export class SecretLeakError extends Error {
     this.name = "SecretLeakError";
   }
 }
+
+/** The credential's `allowedHosts` does not cover the host it was asked for (computer design 4.2). */
+export class CredentialHostError extends Error {
+  readonly code = "host_not_allowed";
+  constructor() {
+    super("the credential is not allowed for that host");
+    this.name = "CredentialHostError";
+  }
+}

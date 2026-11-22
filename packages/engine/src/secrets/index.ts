@@ -11,6 +11,7 @@ export {
 export type { SealBinding, SealedSecrets, SecretBag, SecretFieldName } from "./crypto.js";
 export {
   CredentialDecryptError,
+  CredentialHostError,
   CredentialNotFoundError,
   CredentialNotGrantedError,
   CredentialTypeError,

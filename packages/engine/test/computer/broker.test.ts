@@ -29,9 +29,14 @@ const SPACE_B = { id: "space-b", schemaName: "space_b" } as SpaceRef;
 const FAKE_A = `fake-gh-a-${randomBytes(8).toString("hex")}`;
 const FAKE_B = `fake-gh-b-${randomBytes(8).toString("hex")}`;
 const FAKES: Record<string, Record<string, string>> = {
-  [SPACE_A.id]: { "cred-a": FAKE_A },
+  [SPACE_A.id]: { "cred-a": FAKE_A, "cred-a-web": FAKE_A, "cred-a-basic": FAKE_A },
   [SPACE_B.id]: { "cred-b": FAKE_B },
 };
+/** A credential's `allowedHosts` (none: any), as the store reads it. */
+const HOSTS: Record<string, string[]> = { "cred-a-web": ["github.com"] };
+/** `basic` credentials: the store refuses them for the broker. */
+const BASIC = new Set(["cred-a-basic"]);
+const coded = (code: string) => Object.assign(new Error(code), { code });
 
 const log = createMemoryLogger();
 const audits: { space: string; row: AuditRow }[] = [];
@@ -40,15 +45,18 @@ let failLend = false;
 const lend = async (
   space: Pick<SpaceRef, "id">,
   id: string,
+  host: string,
   fn: (l: LentToken) => Promise<void>,
 ): Promise<void> => {
   // Like the store: only the space's own rows exist.
   const token = FAKES[space.id]?.[id];
   if (!token || failLend) throw new Error(`no credential ${id} (${token ?? "none"})`);
+  if (BASIC.has(id)) throw coded("wrong_type");
+  if (HOSTS[id] && !HOSTS[id].includes(host)) throw coded("host_not_allowed");
   await fn({ username: "x-access-token", token });
 };
 
-function makeBroker(maxLendsPerRun?: number): CredentialBroker {
+function makeBroker(maxLendsPerRun?: number, bodyTimeoutMs?: number): CredentialBroker {
   return createCredentialBroker({
     lend,
     audit: {
@@ -65,6 +73,7 @@ function makeBroker(maxLendsPerRun?: number): CredentialBroker {
     },
     log,
     ...(maxLendsPerRun ? { maxLendsPerRun } : {}),
+    ...(bodyTimeoutMs ? { bodyTimeoutMs } : {}),
   });
 }
 
@@ -235,9 +244,55 @@ describe("credential broker", () => {
     expect((await ask(t.token, "protocol=https\n")).status).toBe(400);
     expect((await ask(t.token, git("../etc/passwd"))).status).toBe(400);
     expect((await ask(t.token, git("a/b/c"))).status).toBe(400);
-    expect((await ask(t.token, "x".repeat(5000))).status).toBe(400);
     expect((await ask(t.token, git("polvera/polvo"), { method: "GET" })).status).toBe(405);
     t.revoke();
+  });
+
+  it("honours the credential's own host list, and never lends a user name and password (M2)", async () => {
+    broker = makeBroker();
+    const t = broker.issue(
+      grantA({
+        repos: [
+          { repo: "polvera/web", credentialId: "cred-a-web" },
+          { repo: "polvera/basic", credentialId: "cred-a-basic" },
+        ],
+      }),
+    )!;
+    expect((await ask(t.token, git("polvera/web", "github.com"))).status).toBe(200);
+    const off = await ask(t.token, git("polvera/web", "api.github.com"));
+    expect(off).toEqual({ status: 403, body: "error=the credential is not allowed for this host\n" });
+    const basic = await ask(t.token, git("polvera/basic"));
+    expect(basic).toEqual({ status: 403, body: "error=this credential cannot be lent\n" });
+    expect(log.entries.some((e) => e.msg === "broker refused a credential")).toBe(true);
+    t.revoke();
+  });
+
+  it("an oversized body: 413 and the connection closed; a slow one: 408 (m2)", async () => {
+    broker = makeBroker(undefined, 200);
+    const t = broker.issue(grantA())!;
+    const big = await ask(t.token, "x".repeat(5000));
+    expect(big.status).toBe(413);
+    // A body that never ends: answered when the timeout passes, not held open.
+    const slow = await new Promise<number>((resolve, reject) => {
+      const req = request(`${base}${BROKER_PATH}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${t.token}`, "content-length": "100" },
+      }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      req.on("error", reject);
+      req.write("protocol=https\n");
+    });
+    expect(slow).toBe(408);
+    t.revoke();
+  });
+
+  it("checks the bearer before reading the body (m2)", async () => {
+    broker = makeBroker();
+    // An unknown bearer with an oversized body: 401 on the header alone, not 413.
+    const res = await ask("0".repeat(64), "x".repeat(5000));
+    expect(res.status).toBe(401);
   });
 
   it("caps lends per run", async () => {
