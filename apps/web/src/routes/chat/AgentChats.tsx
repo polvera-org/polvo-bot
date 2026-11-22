@@ -91,7 +91,8 @@ export function AgentChats() {
       back="/"
       media={<AgentAvatar seed={look.seed} size={40} />}
       primaryAction={{
-        label: "New chat",
+        // Not plain "New chat": the top bar's "+" has that name and opens a menu of agents.
+        label: agent ? `New chat with ${agent.name}` : "New chat",
         disabled: create.isPending || !agent,
         onClick: () =>
           create.mutate(
