@@ -134,6 +134,7 @@ function ThreadRow({
   selected,
   paused = false,
   others = [],
+  chats = 0,
 }: {
   thread: Thread;
   agent: Agent | undefined;
@@ -142,6 +143,8 @@ function ThreadRow({
   paused?: boolean;
   /** The agent's other chats in the list: their state shows on its row. */
   others?: readonly Thread[];
+  /** How many other chats the agent has: a quiet word in the row's meta line, by the time. */
+  chats?: number;
 }) {
   const to = `/chat/${thread.id}`;
   const href = useHref(to);
@@ -169,6 +172,11 @@ function ThreadRow({
         )
       }
       time={thread.lastMessage ? chatTime(thread.lastMessage.at) : undefined}
+      meta={
+        chats > 0 ? (
+          <span data-testid="agent-chat-count">{chats === 1 ? "1 chat" : `${chats} chats`}</span>
+        ) : undefined
+      }
       unread={unread}
       selected={selected}
       href={href}
@@ -200,10 +208,7 @@ function AgentGroup({
   // The list carries only the newest few other chats; the default chat's `otherChats` counts them all.
   const count = main.agentDeleted ? 0 : Math.max(main.otherChats ?? 0, others.length);
   return (
-    <li
-      className={`roster-agent${count > 0 ? " roster-agent--counted" : ""}`}
-      data-testid="roster-agent"
-    >
+    <li className="roster-agent" data-testid="roster-agent">
       <ul className="roster-agent__rows" role="list">
         <ThreadRow
           thread={main}
@@ -211,13 +216,9 @@ function AgentGroup({
           selected={main.id === selectedId || agentSelected}
           paused={paused}
           others={others}
+          chats={count}
         />
       </ul>
-      {count > 0 ? (
-        <span className="roster-agent__count" data-testid="agent-chat-count">
-          {count === 1 ? "1 chat" : `${count} chats`}
-        </span>
-      ) : null}
     </li>
   );
 }

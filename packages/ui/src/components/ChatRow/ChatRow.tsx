@@ -21,6 +21,8 @@ export interface ChatRowProps extends Omit<HTMLAttributes<HTMLLIElement>, "title
   typing?: boolean;
   /** Short time of the last activity: "14:05", "Tue", "Oct 25". */
   time?: ReactNode;
+  /** Quiet word before the time on the top line: "3 chats". It never takes room from the preview. */
+  meta?: ReactNode;
   /** Unread count. 0 hides the badge. */
   unread?: number;
   /** A "needs you" mark instead of the count (an approval is waiting). */
@@ -47,6 +49,7 @@ export const ChatRow = forwardRef<HTMLLIElement, ChatRowProps>(function ChatRow(
     tone = "default",
     typing = false,
     time,
+    meta,
     unread = 0,
     attention = false,
     selected = false,
@@ -91,6 +94,7 @@ export const ChatRow = forwardRef<HTMLLIElement, ChatRowProps>(function ChatRow(
           <span id={nameId} className="polvo-chat-row__name">
             {name}
           </span>
+          {meta != null ? <span className="polvo-chat-row__meta">{meta}</span> : null}
           {time != null ? <span className="polvo-chat-row__time">{time}</span> : null}
         </span>
         <span className="polvo-chat-row__bottom">
