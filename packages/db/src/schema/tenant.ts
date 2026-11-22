@@ -1337,6 +1337,14 @@ export const automationRuns = pgTable(
       onDelete: "set null",
     }),
     cardMessageId: uuid("card_message_id").references(() => messages.id, { onDelete: "set null" }),
+    // Who pressed Run now or Retry (null: a trigger fired it). The agent's computer (design 2)
+    // is lent to a hand-started run only when this is the space's owner (review N2).
+    firedBy: text("fired_by"),
+    // The routine's editors and content hash when this run snapshotted its graph (review N1):
+    // the computer decision reads these, not the row as it is when the agent step starts.
+    routineUpdatedBy: text("routine_updated_by"),
+    routineEnabledBy: text("routine_enabled_by"),
+    routineHash: text("routine_hash"),
     startedAt: timestamp("started_at", { withTimezone: true }),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
     ...timestamps(),

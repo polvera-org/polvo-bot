@@ -23,6 +23,7 @@ import {
   commitsAtRunEnd,
   decideComputer,
   isOwnerRoutine,
+  isOwnerRoutineRun,
   lendBrokerToken,
   senderOnAllowlist,
 } from "../../src/runs/computer.js";
@@ -125,6 +126,81 @@ describe("the trust table (design 2)", () => {
       expect(isOwnerRoutine(routine({ triggerType: "core.manual" }), OWNER)).toBe(false);
       expect(isOwnerRoutine(routine({ sourcePlugin: "github" }), OWNER)).toBe(false);
       expect(isOwnerRoutine(null, OWNER)).toBe(false);
+    });
+  });
+
+  describe("which run of the owner's routine (review N1, N2)", () => {
+    const OWNER = "user-owner";
+    const MEMBER = "user-member";
+    const row = (o: Record<string, unknown> = {}) => ({
+      enabled: true,
+      deletedAt: null,
+      triggerType: "core.schedule",
+      sourcePlugin: null,
+      updatedBy: OWNER,
+      enabledBy: OWNER,
+      contentHash: "h-owner",
+      ...o,
+    });
+    const run = (o: Record<string, unknown> = {}) => ({
+      automationId: "a1",
+      triggerType: "core.schedule",
+      retryOf: null,
+      firedBy: null,
+      routineUpdatedBy: OWNER,
+      routineEnabledBy: OWNER,
+      routineHash: "h-owner",
+      ...o,
+    });
+
+    it("fired by its schedule, copied from the owner's routine: yes", () => {
+      expect(isOwnerRoutineRun(row(), run(), OWNER)).toBe(true);
+    });
+
+    it("a member's Run now or Retry: no; the owner's: yes", () => {
+      const manual = { triggerType: "core.manual" };
+      expect(isOwnerRoutineRun(row(), run({ ...manual, firedBy: MEMBER }), OWNER)).toBe(false);
+      expect(isOwnerRoutineRun(row(), run({ ...manual, firedBy: OWNER }), OWNER)).toBe(true);
+      // A retry of a schedule run keeps the schedule's trigger type; the retrier decides.
+      const retry = { retryOf: "r0" };
+      expect(isOwnerRoutineRun(row(), run({ ...retry, firedBy: MEMBER }), OWNER)).toBe(false);
+      expect(isOwnerRoutineRun(row(), run({ ...retry, firedBy: null }), OWNER)).toBe(false);
+      expect(isOwnerRoutineRun(row(), run({ ...retry, firedBy: OWNER }), OWNER)).toBe(true);
+      // A hand start with nobody recorded (a run from before the column): no.
+      expect(isOwnerRoutineRun(row(), run({ ...manual, firedBy: null }), OWNER)).toBe(false);
+    });
+
+    it("a member's snapshot, waiting while the owner saves the routine again: no", () => {
+      // The member edited and pressed Run now; the run copied their graph. The owner then saved,
+      // so the row is the owner's again, but the run still executes the member's copy.
+      const fired = run({
+        triggerType: "core.manual",
+        firedBy: OWNER,
+        routineUpdatedBy: MEMBER,
+        routineHash: "h-member",
+      });
+      expect(isOwnerRoutineRun(row(), fired, OWNER)).toBe(false);
+      // Same with only the hash telling the copies apart.
+      expect(isOwnerRoutineRun(row(), run({ routineHash: "h-member" }), OWNER)).toBe(false);
+    });
+
+    it("a run resumed after a restart keeps its recorded facts", () => {
+      // Resuming reads the same run row; nothing is recorded again from the routine.
+      const waited = run({ routineUpdatedBy: MEMBER });
+      expect(isOwnerRoutineRun(row(), waited, OWNER)).toBe(false);
+      expect(isOwnerRoutineRun(row(), run(), OWNER)).toBe(true);
+    });
+
+    it("nothing recorded, no run, or the routine is no longer the owner's: no", () => {
+      expect(isOwnerRoutineRun(row(), run({ routineHash: null }), OWNER)).toBe(false);
+      expect(isOwnerRoutineRun(row({ contentHash: null }), run({ routineHash: null }), OWNER)).toBe(
+        false,
+      );
+      expect(isOwnerRoutineRun(row(), run({ routineEnabledBy: null }), OWNER)).toBe(false);
+      expect(isOwnerRoutineRun(row(), null, OWNER)).toBe(false);
+      expect(isOwnerRoutineRun(null, run(), OWNER)).toBe(false);
+      expect(isOwnerRoutineRun(row({ updatedBy: MEMBER }), run(), OWNER)).toBe(false);
+      expect(isOwnerRoutineRun(row({ enabled: false }), run(), OWNER)).toBe(false);
     });
   });
 

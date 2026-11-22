@@ -56,6 +56,7 @@ import {
   getActiveRun,
   getAgent,
   getAutomation,
+  getAutomationRun,
   getCredentialBySlot,
   getRun,
   getRunByIdempotencyKey,
@@ -126,7 +127,7 @@ import {
   brokerReposOf,
   commitsAtRunEnd,
   decideComputer,
-  isOwnerRoutine,
+  isOwnerRoutineRun,
   lendBrokerToken,
 } from "./computer.js";
 import type { ComputerOrigin } from "./computer.js";
@@ -594,10 +595,14 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         // A child, a helper, a report wake-up: what the run it came from was.
         return { kind: "inherited", parent: computerRuns.of(o.parentRunId) };
       case "automation": {
-        const row = await inSpace(a.space, (db) => getAutomation(db, o.automationId)).catch(
-          () => null,
-        );
-        return { kind: "routine", ownerRoutine: isOwnerRoutine(row, a.rt.owner.userId) };
+        // Review N1, N2: the run's own record (who fired it, the editors of the copy it runs),
+        // checked against the row. A run of another routine, or a missing one: no.
+        const [row, run] = await inSpace(a.space, async (db) => [
+          await getAutomation(db, o.automationId),
+          await getAutomationRun(db, o.automationRunId),
+        ] as const).catch(() => [null, null] as const);
+        const own = run !== null && run.automationId === o.automationId ? run : null;
+        return { kind: "routine", ownerRoutine: isOwnerRoutineRun(row, own, a.rt.owner.userId) };
       }
       case "channel": {
         // The channel plugin's sender allowlist (design 19). No answer or an error: no.

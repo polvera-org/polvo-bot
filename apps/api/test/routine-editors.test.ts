@@ -3,7 +3,7 @@
 // owner. The routes record the signed-in person on create, edit, copy and switch-on; the service
 // records null when nobody is named (the system). The engine's `isOwnerRoutine` (tested in
 // packages/engine/test/runs/computer.test.ts) compares both columns with the space's owner.
-import { getAutomation, withSpaceDb } from "@polvo/db";
+import { getAutomation, getAutomationRun, withSpaceDb } from "@polvo/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
@@ -70,6 +70,38 @@ describe.skipIf(!reachable)("who saved and who switched on a routine", () => {
     await w.automations.update(ref, id, { name: "Hourly (edited)", by: { userId: "member-1" } });
     const a = await row(id);
     expect(a).toMatchObject({ updatedBy: "member-1", enabledBy: userId });
+  });
+
+  const run = async (id: string) => {
+    const ref = await w.spaceRef(space);
+    return withSpaceDb({ spaceId: ref.id, schemaName: ref.schemaName }, (db) => getAutomationRun(db, id));
+  };
+
+  it("a run records who pressed Run now (review N2)", async () => {
+    const ref = await w.spaceRef(space);
+    const mine = await w.automations.runNow(ref, await create(true), { userId });
+    expect(await run(mine.id)).toMatchObject({ triggerType: "core.manual", firedBy: userId });
+    const theirs = await w.automations.runNow(ref, await create(true), { userId: "member-1", note: "x" });
+    expect(await run(theirs.id)).toMatchObject({ triggerType: "core.manual", firedBy: "member-1" });
+  });
+
+  it("a run keeps the editors of the copy it runs after the owner saves again (review N1)", async () => {
+    const id = await create(true);
+    const ref = await w.spaceRef(space);
+    const owners = await row(id);
+    // A member edits the routine, then a run snapshots the member's graph.
+    await w.automations.update(ref, id, { name: "Hourly (member)", by: { userId: "member-1" } });
+    const fired = await w.automations.runNow(ref, id, { userId });
+    const atFire = await row(id);
+    // The owner saves the routine back, so the row is theirs again.
+    const r = await w.call("PATCH", `/api/automations/${id}`, { cookie, space, body: { name: "Hourly" } });
+    expect(r.statusCode).toBe(200);
+    expect(await row(id)).toMatchObject({ updatedBy: userId, enabledBy: userId, contentHash: owners?.contentHash });
+    expect(await run(fired.id)).toMatchObject({
+      routineUpdatedBy: "member-1",
+      routineHash: atFire?.contentHash,
+    });
+    expect(atFire?.contentHash).not.toBe(owners?.contentHash);
   });
 
   it("a save by the system (nobody named) records null: never the owner's", async () => {

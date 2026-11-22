@@ -11,14 +11,16 @@
 //      run is an autonomous run for `createRunEnvGuard`, through the one `claim`, no second path).
 //   4. The computer self-test lines passed in this process (G1, G2: `computerSelfTestPassed`).
 //   5. Who started it: the space's owner in the app; a child, helper or report wake-up of a
-//      computer run (it inherits its grants); a schedule routine the owner enabled and wrote; a
+//      computer run (it inherits its grants); a schedule routine the owner enabled and wrote, in a
+//      run fired by its schedule or by the owner's Run now or Retry, decided on the editors the
+//      run recorded when it copied the graph (review N1, N2); a
 //      channel message only when the sender id, from the platform's verified event, is on the
 //      channel plugin's owner-only sender allowlist (design 19; `senderOnAllowlist`).
 //   Never in development mode (`POLVO_ISOLATION=none`); the gate refuses that too.
 import { rm } from "node:fs/promises";
 import path from "node:path";
 
-import type { Automation, Workspace } from "@polvo/db";
+import type { Automation, AutomationRun, Workspace } from "@polvo/db";
 import type { RunAs, RunComputer, RunProfile } from "@polvo/kernel";
 import { isWorkspaceError, parseGithubRemote } from "@polvo/workspaces";
 import type { AdoptResult, CheckoutRef, Workspaces } from "@polvo/workspaces";
@@ -57,6 +59,51 @@ export function isOwnerRoutine(
     row.sourcePlugin === null &&
     row.updatedBy === ownerUserId &&
     row.enabledBy === ownerUserId
+  );
+}
+
+/**
+ * A run of a routine that gets the computer (design 2, review N1 and N2). Decided on the run, not
+ * only on the row: the run executes the graph it copied when it fired, so the editors recorded
+ * then must be the owner (N1: a member's snapshot stays a member's after the owner saves again),
+ * and the row must still hold that same content (its hash) and be an owner routine now. And it
+ * must have been fired by the routine's schedule, or by the owner's own Run now or Retry (N2: a
+ * member's Run now or Retry, whose note reaches the prompt, gives no). A retry of a schedule run
+ * counts as a hand start: its retrier decides.
+ */
+export function isOwnerRoutineRun(
+  row: Pick<
+    Automation,
+    | "enabled"
+    | "deletedAt"
+    | "triggerType"
+    | "sourcePlugin"
+    | "updatedBy"
+    | "enabledBy"
+    | "contentHash"
+  > | null,
+  run: Pick<
+    AutomationRun,
+    | "automationId"
+    | "triggerType"
+    | "retryOf"
+    | "firedBy"
+    | "routineUpdatedBy"
+    | "routineEnabledBy"
+    | "routineHash"
+  > | null,
+  ownerUserId: string,
+): boolean {
+  if (!row || !run || !isOwnerRoutine(row, ownerUserId)) return false;
+  const firedOk =
+    (run.triggerType === "core.schedule" && run.retryOf === null && run.firedBy === null) ||
+    run.firedBy === ownerUserId;
+  return (
+    firedOk &&
+    run.routineUpdatedBy === ownerUserId &&
+    run.routineEnabledBy === ownerUserId &&
+    run.routineHash !== null &&
+    run.routineHash === row.contentHash
   );
 }
 

@@ -207,12 +207,15 @@ export interface FireInput {
   /** Record the firing as skipped (missed slot, overlap, over budget) instead of queued. */
   skip?: SkipReason;
   retryOf?: string | null;
+  /** Who started it by hand (Run now, Retry). None: a trigger fired it. */
+  firedBy?: string | null;
 }
 
 /**
  * A trigger fired (9.5). One insert with `on conflict (automation_id, trigger_key) do
  * nothing`, so a firing happens exactly once however often it is reported (AUTO-6). The
- * run snapshots the automation's graph and version. `created: false` returns the first run.
+ * run snapshots the automation's graph and version, and who had last saved and switched it on
+ * (review N1). `created: false` returns the first run.
  * Null when the automation does not exist.
  */
 export async function fireAutomation(
@@ -234,6 +237,11 @@ export async function fireAutomation(
       triggerKey: input.triggerKey,
       triggerPayload: input.triggerPayload ?? {},
       retryOf: input.retryOf ?? null,
+      firedBy: input.firedBy ?? null,
+      // Read in the same statement's snapshot as `graph`, so they describe exactly that copy.
+      routineUpdatedBy: automation.updatedBy,
+      routineEnabledBy: automation.enabledBy,
+      routineHash: automation.contentHash,
       ...(skipped ? { finishedAt: new Date() } : {}),
     })
     .onConflictDoNothing({ target: [automationRuns.automationId, automationRuns.triggerKey] })

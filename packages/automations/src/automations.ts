@@ -712,6 +712,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
       payload,
       onBusy: "refuse",
       evenIfDisabled: true,
+      firedBy: by.userId,
     });
     if (!fired)
       throw new AutomationError("not_found", "That automation does not exist in this space.");
@@ -744,7 +745,11 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     };
   }
 
-  async function retryRun(space: SpaceRef, automationRunId: string): Promise<AutomationRun> {
+  async function retryRun(
+    space: SpaceRef,
+    automationRunId: string,
+    by: { userId: string },
+  ): Promise<AutomationRun> {
     const old = await withSpaceDb(tenantOf(space), async (db) => {
       const run = await getAutomationRun(db, automationRunId);
       return run ? { run, nodes: await listNodeRuns(db, automationRunId) } : null;
@@ -789,6 +794,8 @@ export function createAutomations(deps: AutomationsDeps): Automations {
       onBusy: "refuse",
       evenIfDisabled: true,
       retryOf: old.run.id,
+      // The retrier, not whoever started the first run (its payload's `by`), is recorded.
+      firedBy: by.userId,
       async seed(db, run) {
         // The new run executes the automation as it is now. A step keeps its earlier result
         // when it succeeded, it is unchanged, and so is everything that leads into it.
@@ -1285,7 +1292,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
       withSpaceDb(tenantOf(space), (db) => listAutomationRuns(db, automationId, limit)),
     getRun,
     cancelRun: (space, automationRunId, by) => runner.cancel(space, automationRunId, by),
-    retryRun: (space, automationRunId) => retryRun(space, automationRunId),
+    retryRun: (space, automationRunId, by) => retryRun(space, automationRunId, by),
 
     async bundled(space) {
       const installed = await withSpaceDb(tenantOf(space), (db) => listAutomations(db));
