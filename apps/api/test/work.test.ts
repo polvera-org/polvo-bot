@@ -34,6 +34,8 @@ describe.skipIf(!reachable)("work and egress routes", () => {
   let ref: SpaceRef;
   let threadId: string;
   let runId: string;
+  let sessionId: string;
+  let folderId: string;
 
   const call = (url: string) => w.call("GET", url, { cookie, space });
   const tenant = () => ({ spaceId: ref.id, schemaName: ref.schemaName });
@@ -45,7 +47,7 @@ describe.skipIf(!reachable)("work and egress routes", () => {
     space = s.spaceId;
     userId = s.userId;
     ref = await w.spaceRef(space);
-    ({ threadId, runId } = await withSpaceDb(tenant(), async (db) => {
+    ({ threadId, runId, sessionId, folderId } = await withSpaceDb(tenant(), async (db) => {
       const agent = await createAgent(db, { name: "Worker", slug: "worker" });
       const thread = await getOrCreateDefaultThread(db, agent.id);
       const session = await ensureCurrentSegment(db, thread.id);
@@ -81,7 +83,7 @@ describe.skipIf(!reachable)("work and egress routes", () => {
         { runId: created.run.id, host: "10.0.0.5", port: 443, allowed: false, reason: "private_address", connects: 2, firstAt: now, lastAt: now },
         { runId: created.run.id, host: "old.example", port: 443, allowed: true, reason: null, connects: 1, firstAt: old, lastAt: old },
       ]);
-      return { threadId: thread.id, runId: created.run.id };
+      return { threadId: thread.id, runId: created.run.id, sessionId: session.id, folderId: folder.id };
     }));
   });
   afterAll(async () => {
@@ -104,6 +106,13 @@ describe.skipIf(!reachable)("work and egress routes", () => {
       rewrittenAt: null,
     });
     expect((await call(`/api/threads/${NONE}/work`)).statusCode).toBe(404);
+  });
+
+  it("refuses a work diff for a folder that is not the chat's, or without one named", async () => {
+    // The row exists, but the session is not on that folder: nothing to read from a mirror.
+    expect((await call(`/api/sessions/${sessionId}/work/diff?workspaceId=${folderId}`)).statusCode).toBe(404);
+    expect((await call(`/api/sessions/${NONE}/work/diff?workspaceId=${folderId}`)).statusCode).toBe(404);
+    expect((await call(`/api/sessions/${sessionId}/work/diff`)).statusCode).toBe(400);
   });
 
   it("lists a run's hosts, most connections first", async () => {

@@ -204,9 +204,9 @@ describe("the Work strip", () => {
     await u.click(within(strip).getByRole("button", { expanded: false }));
     const own = within(strip).getAllByTestId("work-row")[0]!;
     await u.click(within(own).getByRole("button", { name: "View changes" }));
-    expect(
-      await screen.findByRole("dialog", { name: "Changes in polvo/chapter-4-sprint" }),
-    ).toBeInTheDocument();
+    const sheet = await screen.findByRole("dialog", { name: "Changes in polvo/chapter-4-sprint" });
+    // Pushed: the branch base to tip, from the host's mirror.
+    expect(await within(sheet).findByText(/part-1\.md/)).toBeInTheDocument();
   });
 });
 

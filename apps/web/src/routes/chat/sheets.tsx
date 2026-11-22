@@ -24,6 +24,7 @@ import {
   useProposalDiff,
   useSessionDiff,
   useUpdateThreadSettings,
+  useWorkDiff,
   useWorkspaces,
   type Approval,
   type Proposal,
@@ -251,10 +252,15 @@ export function WorkChangesSheet({
 }: {
   open: boolean;
   onClose: () => void;
-  work: Pick<SessionWork, "sessionId" | "workspaceId" | "workspaceName">;
+  work: Pick<SessionWork, "sessionId" | "workspaceId" | "workspaceName" | "remoteBranch">;
   branch: string;
 }) {
-  const diff = useSessionDiff(work.sessionId, open, work.workspaceId);
+  // Pushed: the branch as the host's mirror has it, base to tip. Not pushed yet: the folder's
+  // changes still waiting in the chat.
+  const pushed = work.remoteBranch !== null;
+  const branchDiff = useWorkDiff(work.sessionId, work.workspaceId, open && pushed);
+  const waiting = useSessionDiff(work.sessionId, open && !pushed, work.workspaceId);
+  const diff = pushed ? branchDiff : waiting;
   // The API answers 404 when the folder has nothing waiting: that is an empty list, not an error.
   const nothing = diff.error instanceof ApiError && diff.error.status === 404;
   const files = diff.data?.files ?? [];

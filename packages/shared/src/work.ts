@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { isoDate } from "./common.js";
+import { diffFileSchema } from "./sessions.js";
 
 /**
  * The agent's computer (docs/plans/agent-computer.design.md): a chat folder's work as GitHub has
@@ -64,6 +65,30 @@ export const sessionWorkSchema = z.object({
   seenAt: isoDate.nullable(),
 });
 export type SessionWorkDto = z.infer<typeof sessionWorkSchema>;
+
+/** `GET /api/sessions/:id/work/diff?workspaceId=`: what the folder's branch changes, base to tip. */
+export const workDiffQuery = z.object({ workspaceId: z.uuid() });
+export type WorkDiffQuery = z.infer<typeof workDiffQuery>;
+
+/**
+ * A Work row's "View changes": the folder's branch as the host's mirror has it, from the chat's
+ * base commit to the tip the host recorded. Committed work only; patches are redacted and capped.
+ */
+export const workDiffSchema = z.object({
+  sessionId: z.uuid(),
+  workspaceId: z.uuid(),
+  /** The branch on GitHub when pushed, else the chat's own branch. */
+  branch: z.string(),
+  base: z.string(),
+  baseSha: z.string(),
+  tipSha: z.string(),
+  files: z.array(diffFileSchema),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  /** Some patches were left out: too many files, or too large. */
+  truncated: z.boolean(),
+});
+export type WorkDiff = z.infer<typeof workDiffSchema>;
 
 /** A chat's Work strip: its own rows, then its children's. */
 export const sessionWorkListSchema = z.object({ items: z.array(sessionWorkSchema) });

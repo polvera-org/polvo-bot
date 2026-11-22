@@ -3,9 +3,10 @@ import {
   type RunEgressDto,
   type SessionWorkDto,
   type SpaceEgressDto,
+  type WorkDiff,
 } from "@polvo/shared";
 
-import { invalid, route } from "../http";
+import { invalid, notFound, route } from "../http";
 import type { MockContext } from "../http";
 import { strip, T, type RunRow, type Scoped, type ThreadRow } from "../types";
 import { ORCH, type ChildRow } from "./orchestration";
@@ -93,7 +94,56 @@ export function spaceEgress(
     .map(({ runIds: _ids, ...dto }) => dto);
 }
 
+/** A pushed folder's branch, base to tip: a made-up patch per commit the row stands for. */
+function workDiff(r: SessionWorkRow): WorkDiff {
+  const slug = (r.remoteBranch ?? "work").replace(/^[^/]+\//, "");
+  const n = Math.max(1, Math.min(r.unpushed + 1, 3));
+  const files = Array.from({ length: n }, (_, i) => {
+    const path = `${slug}/part-${i + 1}.md`;
+    return {
+      path,
+      status: "modified" as const,
+      additions: 2,
+      deletions: 1,
+      hidden: false,
+      patch: [
+        `diff --git a/${path} b/${path}`,
+        `--- a/${path}`,
+        `+++ b/${path}`,
+        "@@ -1,2 +1,3 @@",
+        ` # Part ${i + 1}`,
+        "-An older line.",
+        "+A new line.",
+        "+Another new line.",
+        "",
+      ].join("\n"),
+    };
+  });
+  return {
+    sessionId: r.sessionId,
+    workspaceId: r.workspaceId,
+    branch: r.remoteBranch ?? "",
+    base: r.pr?.base ?? "main",
+    baseSha: "0".repeat(40),
+    tipSha: r.tipSha ?? "0".repeat(40),
+    files,
+    additions: files.length * 2,
+    deletions: files.length,
+    truncated: false,
+  };
+}
+
 export const routes = [
+  route("GET", "/sessions/:id/work/diff", (ctx) => {
+    const workspaceId = ctx.query.get("workspaceId");
+    if (!workspaceId) throw invalid("workspaceId is required");
+    const row = inSpace<SessionWorkRow>(ctx, WORK.sessions).find(
+      (r) => r.sessionId === ctx.params.id && r.workspaceId === workspaceId,
+    );
+    if (!row) throw notFound("That folder's work");
+    return workDiff(row);
+  }),
+
   route("GET", "/threads/:id/work", (ctx) => {
     const thread = getInSpace<ThreadRow>(ctx, T.threads, ctx.params.id ?? "", "That chat");
     return { items: threadWork(ctx, thread) };

@@ -7,6 +7,7 @@ import type {
   SpaceEgressDto,
   SpaceEgressList,
   WorkChecksState,
+  WorkDiff,
   WorkPrState,
 } from "@polvo/shared";
 
@@ -28,11 +29,13 @@ import { spaceKey } from "./queryClient";
  *   connections first. Host names only. The run's Network section.
  * - `GET /api/space/egress?days=7&refused=false` → `{ items }`: the same across the space's runs,
  *   the last `days` days (1 to 30). Settings › Security.
+ * - `GET /api/sessions/:id/work/diff?workspaceId=` → what a pushed folder's branch changes, base
+ *   to the tip the host recorded, from the host's mirror. A Work row's "View changes".
  */
 export type SessionWork = SessionWorkDto;
 export type RunEgress = RunEgressDto;
 export type SpaceEgress = SpaceEgressDto;
-export type { EgressRefusal, WorkChecksState, WorkPrState };
+export type { EgressRefusal, WorkChecksState, WorkDiff, WorkPrState };
 
 /**
  * How often a chat's Work strip is read again. The work watcher reads GitHub on its own rounds;
@@ -50,6 +53,10 @@ export const listSpaceEgress = async (o: { days: number; refused: boolean }) =>
       `/space/egress?days=${encodeURIComponent(String(o.days))}&refused=${o.refused ? "true" : "false"}`,
     )
   ).items;
+export const getWorkDiff = (sessionId: string, workspaceId: string) =>
+  request<WorkDiff>(
+    `/sessions/${encodeURIComponent(sessionId)}/work/diff?workspaceId=${encodeURIComponent(workspaceId)}`,
+  );
 
 export function useThreadWork(threadId: string) {
   const spaceId = useActiveSpaceId();
@@ -60,6 +67,13 @@ export function useThreadWork(threadId: string) {
     refetchInterval: WORK_REFRESH_MS,
   });
 }
+
+export const useWorkDiff = (sessionId: string, workspaceId: string, enabled = true) =>
+  useSpaceQuery(
+    ["work", "diff", sessionId, workspaceId],
+    () => getWorkDiff(sessionId, workspaceId),
+    sessionId !== "" && enabled,
+  );
 
 export const useRunEgress = (runId: string, enabled = true) =>
   useSpaceQuery(["work", "egress", "run", runId], () => listRunEgress(runId), runId !== "" && enabled);

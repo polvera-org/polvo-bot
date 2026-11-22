@@ -2,19 +2,39 @@
 // of what the host recorded: `session_work` as the work watcher last read it from GitHub, and
 // `run_egress` as the egress proxy counted it (host names only). Open to any member of the
 // space, like the proposals list; nothing here changes anything, so nothing is the owner's.
-import { getThread, getWorkspace, listChildren, listSessionWork, listSpaceEgress, listThreadSegments } from "@polvo/db";
-import { sessionWorkListSchema, spaceEgressListSchema, spaceEgressQuery } from "@polvo/shared";
+import {
+  getSession,
+  getSessionWork,
+  getSessionWorkspace,
+  getThread,
+  getWorkspace,
+  listChildren,
+  listSessionWork,
+  listSpaceEgress,
+  listThreadSegments,
+} from "@polvo/db";
+import {
+  sessionWorkListSchema,
+  spaceEgressListSchema,
+  spaceEgressQuery,
+  workDiffQuery,
+  workDiffSchema,
+} from "@polvo/shared";
+import type { DiffFile } from "@polvo/shared";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
 import { sessionWorkDto, spaceEgressDto } from "../dto/map.js";
-import { inSpace } from "../http/context.js";
+import { inSpace, spaceOf } from "../http/context.js";
 import { notFound } from "../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
 const DAY_MS = 24 * 60 * 60_000;
+const STATUS: Record<string, DiffFile["status"]> = { A: "added", M: "modified", D: "deleted", T: "modified" };
 
-export function workRoutes(app: ZApp, _ctx: RouteContext): void {
+export function workRoutes(app: ZApp, ctx: RouteContext): void {
+  const { engine } = ctx.deps;
+
   // The chat's rows, then its children's (a lead's strip lists them too): every segment's folders
   // with something pushed, something to push, or a pull request.
   app.get(
@@ -43,6 +63,56 @@ export function workRoutes(app: ZApp, _ctx: RouteContext): void {
             sessionWorkDto(w, threadOf.get(w.sessionId) ?? thread.id, names.get(w.workspaceId) ?? null),
           ) };
       }),
+  );
+
+  // A Work row's "View changes": the folder's branch base..tip, read from the host's mirror (not
+  // the agent's checkout), redacted and capped like a proposal's diff. Committed work only.
+  app.get(
+    "/api/sessions/:id/work/diff",
+    { schema: { params: idParam, querystring: workDiffQuery, response: { 200: workDiffSchema } } },
+    async (req) => {
+      const wsId = req.query.workspaceId;
+      const found = await inSpace(req, async (db) => {
+        const s = await getSession(db, req.params.id);
+        if (!s) return null;
+        const work = await getSessionWork(db, s.id, wsId);
+        const extra = s.workspaceId === wsId ? null : await getSessionWorkspace(db, s.id, wsId);
+        if (!work || (s.workspaceId !== wsId && !extra)) return null;
+        const folder = extra ?? s;
+        return { s, work, folder, workspace: await getWorkspace(db, wsId) };
+      });
+      if (!found) throw notFound("That folder's work");
+      const { s, work, folder, workspace } = found;
+      const base = folder.baseSha;
+      const tip = work.tipSha ?? folder.tipSha;
+      if (!base || !tip) throw notFound("That folder's work");
+      const d = await engine.sessions.rangeDiff(spaceOf(req), {
+        workspaceId: wsId,
+        base,
+        tip,
+        checkoutPath: folder.checkoutPath,
+      });
+      const patches = new Map(d.patches.map((x) => [x.path, x.patch]));
+      return {
+        sessionId: s.id,
+        workspaceId: wsId,
+        branch: work.remoteBranch ?? folder.branch ?? "",
+        base: workspace?.baseBranch ?? "main",
+        baseSha: base,
+        tipSha: tip,
+        files: d.stat.files.map((f) => ({
+          path: f.path,
+          status: STATUS[f.status] ?? "modified",
+          additions: f.ins,
+          deletions: f.del,
+          hidden: f.hidden,
+          patch: f.hidden ? "" : (patches.get(f.path) ?? ""),
+        })),
+        additions: d.stat.ins,
+        deletions: d.stat.del,
+        truncated: d.truncated,
+      };
+    },
   );
 
   // Settings › Security: the hosts the space's runs reached or were refused, the last `days` days
