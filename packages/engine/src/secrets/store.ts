@@ -3,8 +3,8 @@
 // and `PluginSecrets`, and around the repositories of `@polvo/db`.
 //
 // Rules this file keeps:
-// - Plaintext exists only inside a callback (`withSecret`, `PluginSecrets.use`, `withGitAuth`).
-//   Nothing here returns a secret, and a callback that returns its own secret is refused.
+// - Plaintext exists only inside a callback (`withSecret`, `PluginSecrets.use`, `withGitAuth`,
+//   `lendToken`). Nothing here returns a secret, and a callback that returns its own secret is refused.
 // - Metadata reads never select ciphertext (the db repos guarantee it).
 // - Every write refreshes the redactor's copy of the space's secret values.
 import {
@@ -37,6 +37,7 @@ import {
   CredentialNotFoundError,
   CredentialNotGrantedError,
   CredentialsNotConfiguredError,
+  CredentialTypeError,
   SecretLeakError,
   SlotEmptyError,
 } from "./errors.js";
@@ -69,6 +70,12 @@ export interface SlotInput {
   secret: SecretValue;
   /** Default `<pluginId>: <slot>`. Labels are unique per space. */
   label?: string;
+}
+
+/** An https token lent to the credential broker for one command (agent's computer design 4.2). */
+export interface LentToken {
+  username: string;
+  token: string;
 }
 
 /** Result of checking a tool's credential slots against a caller's grant (pipeline step 2). */
@@ -106,6 +113,12 @@ export interface CredentialStore {
   withSecret<T>(space: SpaceKey, id: string, fn: (secret: SecretValue) => Promise<T>): Promise<T>;
   /** A workspace's clone or push credential as git auth, for one host action. */
   withGitAuth<T>(space: SpaceKey, id: string, fn: (auth: GitAuth) => Promise<T>): Promise<T>;
+  /**
+   * The broker's lend (agent's computer design 4.2): an https token credential as user name and
+   * token, for `fn` to write into one answer. `fn` returns nothing, so the token cannot be kept
+   * past the callback. An SSH key is refused with `wrong_type`.
+   */
+  lendToken(space: SpaceKey, id: string, fn: (lent: LentToken) => Promise<void>): Promise<void>;
 
   /** Secret settings of one (space, plugin), by slot. What `createKernel({ secrets })` takes. */
   pluginSecrets(space: SpaceKey, pluginId: string): PluginSecrets;
@@ -264,6 +277,24 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
     }
   }
 
+  async function lendToken(
+    space: SpaceKey,
+    id: string,
+    fn: (lent: LentToken) => Promise<void>,
+  ): Promise<void> {
+    const { type, config, bag } = await open(space, id);
+    const strings = secretStrings(bag);
+    try {
+      const auth = gitAuthOf(secretOf(type, bag), config);
+      if (auth.kind !== "token")
+        throw new CredentialTypeError("an SSH key cannot be lent as an https token");
+      guard(await fn(Object.freeze({ username: auth.username, token: auth.token })), strings);
+    } finally {
+      forget(bag);
+      strings.length = 0;
+    }
+  }
+
   const slotId = (space: SpaceKey, pluginId: string, slot: string) =>
     withSpaceDb(
       ctxOf(space),
@@ -355,6 +386,7 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
 
     withSecret,
     withGitAuth,
+    lendToken,
 
     pluginSecrets(space, pluginId) {
       return store.toolSecrets(space, pluginId, "plugin_slots");

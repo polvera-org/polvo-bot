@@ -34,6 +34,7 @@ export type {
   CredentialStore,
   CredentialStoreOptions,
   GrantCheck,
+  LentToken,
   RedactorSink,
   SlotInput,
   SpaceKey,

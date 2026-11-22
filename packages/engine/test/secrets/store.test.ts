@@ -9,6 +9,7 @@ import {
   CredentialDecryptError,
   CredentialNotFoundError,
   CredentialNotGrantedError,
+  CredentialTypeError,
   CredentialsNotConfiguredError,
   REDACTED,
   SecretLeakError,
@@ -252,6 +253,31 @@ describe.skipIf(!reachable)("credential store", () => {
       Promise.resolve(a.kind === "token" ? a.username : "?"),
     );
     expect(kind).toBe("polvo-bot");
+  });
+
+  it("lends an https token for one callback, and refuses an SSH key or a kept token", async () => {
+    const value = `fake-lend-${randomBytes(6).toString("hex")}`;
+    const meta = await store.create(space, {
+      label: "Lend",
+      secret: { type: "token", value },
+    });
+    let seen = "";
+    await store.lendToken(space, meta.id, (lent) => {
+      seen = `${lent.username}:${lent.token === value}`;
+      return Promise.resolve();
+    });
+    expect(seen).toBe("x-access-token:true");
+    // A callback that tries to hand the token back is refused like any other.
+    await expect(
+      store.lendToken(space, meta.id, (lent) => Promise.resolve(lent.token as unknown as void)),
+    ).rejects.toBeInstanceOf(SecretLeakError);
+    const ssh = await store.create(space, {
+      label: "Lend ssh",
+      secret: { type: "ssh_key", privateKey: `fake-key-${randomBytes(6).toString("hex")}` },
+    });
+    await expect(store.lendToken(space, ssh.id, () => Promise.resolve())).rejects.toBeInstanceOf(
+      CredentialTypeError,
+    );
   });
 
   it("updates metadata without touching the secret, and refuses a type change", async () => {
