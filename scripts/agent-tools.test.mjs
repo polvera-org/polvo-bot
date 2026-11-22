@@ -84,6 +84,10 @@ function run(cmd, args, { env = baseEnv(), input = "", cwd = TMP } = {}) {
     child.stdout.on("data", (c) => (stdout += c));
     child.stderr.on("data", (c) => (stderr += c));
     child.on("close", (code) => resolve({ code, stdout, stderr }));
+    // A script that exits without reading its input (a refusal) closes the pipe: not an error.
+    child.stdin.on("error", (e) => {
+      if (e.code !== "EPIPE") throw e;
+    });
     child.stdin.end(input);
   });
 }
