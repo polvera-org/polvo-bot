@@ -19,6 +19,15 @@ export {
 } from "./control.js";
 export { GITHUB_QUEUE_KINDS, githubQueue, type GithubQueueItem, type GithubQueueKind } from "./queue.js";
 export { sayReady, headChecks, fixTally } from "./ready.js";
+export {
+  checksStateOf,
+  createWork,
+  GitHubWork,
+  workPullOf,
+  type GitHubWorkService,
+  type WorkChecks,
+  type WorkPull,
+} from "./work.js";
 export { createLookup, GitHubLookup, SUGGESTED_SCRIPTS, suggestChecks, type GitHubLookupService } from "./lookup.js";
 export {
   bundle,

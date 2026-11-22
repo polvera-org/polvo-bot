@@ -85,6 +85,18 @@ export interface FakeRepo {
   protectedBranches?: string[];
   /** Files on the default branch, by path, for `GET /contents/:path`. */
   files?: Record<string, string>;
+  /**
+   * Checks on a commit, by sha, for `GET /commits/:sha/check-runs` and `/status`. `denied` lists
+   * the reads that answer 403 (a token without the checks or statuses permission).
+   */
+  checks?: Record<
+    string,
+    {
+      runs?: { status: string; conclusion?: string | null; html_url?: string }[];
+      statuses?: { state: string; target_url?: string | null }[];
+      denied?: ("runs" | "statuses")[];
+    }
+  >;
 }
 
 export interface FakeWrite {
@@ -304,7 +316,24 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
     const bm = /^\/branches\/(.+)$/.exec(rest);
     if (bm && method === "GET") {
       const name = decodeURIComponent(bm[1]!);
-      return send(res, 200, { name, protected: (repo.protectedBranches ?? []).includes(name) }, h);
+      const tip = branchTip(repo, name);
+      return send(res, 200, {
+        name,
+        protected: (repo.protectedBranches ?? []).includes(name),
+        ...(tip ? { commit: { sha: tip.sha } } : {}),
+      }, h);
+    }
+    const ck = /^\/commits\/([^/]+)\/(check-runs|status)$/.exec(rest);
+    if (ck && method === "GET") {
+      const c = repo.checks?.[decodeURIComponent(ck[1]!)] ?? {};
+      if (ck[2] === "check-runs") {
+        if (c.denied?.includes("runs")) return send(res, 403, { message: "Resource not accessible by personal access token" }, h);
+        const runs = c.runs ?? [];
+        return send(res, 200, { total_count: runs.length, check_runs: runs }, h);
+      }
+      if (c.denied?.includes("statuses")) return send(res, 403, { message: "Resource not accessible by personal access token" }, h);
+      const statuses = c.statuses ?? [];
+      return send(res, 200, { state: statuses.length ? statuses[0]!.state : "pending", total_count: statuses.length, statuses }, h);
     }
     if (rest === "/pulls" && method === "POST") {
       const b = (body ?? {}) as { title?: unknown; head?: unknown; base?: unknown; body?: unknown; draft?: unknown };
