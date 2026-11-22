@@ -61,7 +61,15 @@ describe("one agent's chats", () => {
 
     // The page's own button names the agent; the top bar's "+" is "New chat" and opens a menu.
     expect(screen.getAllByRole("button", { name: "New chat" })).toHaveLength(1);
-    await u.click(screen.getByRole("button", { name: "New chat with Zine Editor" }));
+    // A long agent name must not stretch the bar: the label can end in an ellipsis
+    // (page-scaffold.css), and the full text stays in the name and the title.
+    const start = screen.getByRole("button", { name: "New chat with Zine Editor" });
+    expect(start).toHaveClass("page-primary");
+    expect(start).toHaveAttribute("title", "New chat with Zine Editor");
+    expect(start.querySelector(".page-primary__label")).toHaveTextContent(
+      "New chat with Zine Editor",
+    );
+    await u.click(start);
     await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/chat\//));
     expect(await screen.findByText("Say hello to Zine Editor")).toBeInTheDocument();
   });
