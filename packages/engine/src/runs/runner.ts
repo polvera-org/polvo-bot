@@ -1591,7 +1591,14 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       // run user's in the run folder. The env names the file, never a GitHub token.
       let broker: { url: string; tokenFile: string } | null = null;
       if (computer?.credential && r.broker) {
-        const lent = await issueBrokerToken(a, x.runId, runDir, x.workdir, extras, computer);
+        const lent = await issueBrokerToken({
+          a,
+          runId: x.runId,
+          runDir,
+          workdir: x.workdir,
+          extras,
+          computer,
+        });
         if (lent) {
           broker = lent.env;
           const before = closeNetwork;
@@ -1655,14 +1662,15 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   const brokerUrl = (): string => new URL(proxy.url()).origin;
 
   /** The run's broker token (design 4.2), for its folders' GitHub repositories. */
-  async function issueBrokerToken(
-    a: Pick<Active, "space" | "rt" | "agent">,
-    runId: string,
-    runDir: string,
-    workdir: Workdir,
-    extras: Workdir["extras"],
-    computer: RunComputer,
-  ): Promise<{ env: { url: string; tokenFile: string }; close: () => void } | null> {
+  async function issueBrokerToken(o: {
+    a: Pick<Active, "space" | "rt" | "agent">;
+    runId: string;
+    runDir: string;
+    workdir: Workdir;
+    extras: Workdir["extras"];
+    computer: RunComputer;
+  }): Promise<{ env: { url: string; tokenFile: string }; close: () => void } | null> {
+    const { a, runId, runDir, workdir, extras, computer } = o;
     const broker = r.broker;
     if (!broker) return null;
     const slot = await inSpace(a.space, (db) =>

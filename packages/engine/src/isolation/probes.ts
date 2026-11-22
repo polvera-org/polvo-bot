@@ -484,11 +484,14 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
       return parseReadableFiles(res.stdout);
     },
 
-    async localAddresses() {
-      return Object.values(networkInterfaces())
-        .flatMap((xs) => xs ?? [])
-        .filter((a) => a.family === "IPv4")
-        .map((a) => a.address);
+    localAddresses() {
+      // Inside `then` so a throw still surfaces as a rejection, as it did when this was async.
+      return Promise.resolve().then(() =>
+        Object.values(networkInterfaces())
+          .flatMap((xs) => xs ?? [])
+          .filter((a) => a.family === "IPv4")
+          .map((a) => a.address),
+      );
     },
 
     async resolveHost(host) {

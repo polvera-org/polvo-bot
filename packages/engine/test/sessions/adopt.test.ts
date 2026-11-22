@@ -18,7 +18,7 @@ const REF = {
   branch: "agent/x",
   slug: "x",
 } as unknown as CheckoutRef;
-const LEASE = (() => {}) as unknown as Release;
+const LEASE: Release = () => {};
 const DONE: AdoptResult = { adopted: true, commits: 2, rewritten: false, tipSha: "a".repeat(40) };
 
 function fakeWorkspaces(answer: () => Promise<AdoptResult>) {
@@ -36,14 +36,14 @@ function fakeWorkspaces(answer: () => Promise<AdoptResult>) {
 
 describe("adoptBeforeRead", () => {
   it("adopts with the lease during a computer run", async () => {
-    const f = fakeWorkspaces(async () => DONE);
+    const f = fakeWorkspaces(() => Promise.resolve(DONE));
     const out = await adoptBeforeRead(f.workspaces, (id) => id === "s1", "s1", REF, LEASE);
     expect(out).toEqual(DONE);
     expect(f.calls).toEqual([{ ref: REF, lease: LEASE }]);
   });
 
   it("does nothing for a standard run, or without a lease", async () => {
-    const f = fakeWorkspaces(async () => DONE);
+    const f = fakeWorkspaces(() => Promise.resolve(DONE));
     expect(await adoptBeforeRead(f.workspaces, neverComputerRun, "s1", REF, LEASE)).toBeNull();
     expect(await adoptBeforeRead(f.workspaces, () => true, "s1", REF, undefined)).toBeNull();
     expect(f.calls).toEqual([]);
@@ -52,9 +52,9 @@ describe("adoptBeforeRead", () => {
   it.each(["refused", "toolarge", "confinement"] as const)(
     "turns %s into a clear refusal",
     async (code) => {
-      const f = fakeWorkspaces(async () => {
-        throw new WorkspaceError(code, `raw ${code} from /srv/secret/path`);
-      });
+      const f = fakeWorkspaces(() =>
+        Promise.reject(new WorkspaceError(code, `raw ${code} from /srv/secret/path`)),
+      );
       const err = await adoptBeforeRead(f.workspaces, () => true, "s1", REF, LEASE).catch(
         (e: unknown) => e,
       );
@@ -69,9 +69,7 @@ describe("adoptBeforeRead", () => {
 
   it("passes other errors through", async () => {
     const busy = new WorkspaceError("busy", "busy");
-    const f = fakeWorkspaces(async () => {
-      throw busy;
-    });
+    const f = fakeWorkspaces(() => Promise.reject(busy));
     await expect(adoptBeforeRead(f.workspaces, () => true, "s1", REF, LEASE)).rejects.toBe(busy);
   });
 });

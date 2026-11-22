@@ -220,7 +220,7 @@ describe("credential broker", () => {
     expect((await ask(null, git("polvera/polvo"))).status).toBe(401);
   });
 
-  it("issues nothing to an untrusted run or a run without the credential grant", async () => {
+  it("issues nothing to an untrusted run or a run without the credential grant", () => {
     broker = makeBroker();
     expect(broker.issue(grantA({ untrusted: true }))).toBeNull();
     expect(broker.issue(grantA({ computer: { box: true, credential: false } }))).toBeNull();

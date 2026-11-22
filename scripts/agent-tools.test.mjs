@@ -19,7 +19,6 @@ const TMP = mkdtempSync(path.join(tmpdir(), "polvo-agent-tools-"));
 const AGENT = path.join(TMP, "agent");
 const HELPER = path.join(AGENT, "libexec/git-credential-polvo");
 const SHIM = path.join(AGENT, "bin/gh");
-const HOOK = path.join(AGENT, "hooks/pre-push");
 const TOKEN = "ab".repeat(32);
 const SECRET = "ghs_fakeSecretForTests000000000000000000";
 const TOKEN_FILE = path.join(TMP, "broker-token");
