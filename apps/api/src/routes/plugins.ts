@@ -5,7 +5,7 @@
 // plugin's CLI install (the workspace container's one-click install) is `/install`, and signing
 // that CLI in from the page ("Log in with your Claude account") is `/sign-in`.
 import { getBootstrap, listPluginStates, withLandlordDb } from "@polvo/db";
-import { guard, validatePluginConfig } from "@polvo/kernel";
+import { TRUSTED_SENDERS_KEY, guard, parseTrustedSenders, validatePluginConfig } from "@polvo/kernel";
 import type { PluginHealth as KernelHealth, PluginManifest as KernelManifest, SecretValue, SpaceRef } from "@polvo/kernel";
 import {
   harnessInstallSchema,
@@ -236,6 +236,15 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
     if (!manifest) throw notFound("That plugin");
     const fields = fieldsOf(manifest);
     const b = req.body;
+
+    // A channel's sender allowlist hands the agent's computer to whoever is on it (design 19): the
+    // space's owner alone changes it. A harness cannot reach the API, so no agent can either.
+    if (b.config !== undefined) {
+      const stored = (await stateMap(req)).get(id)?.config as Record<string, unknown> | undefined;
+      const before = parseTrustedSenders(stored?.[TRUSTED_SENDERS_KEY]).sort().join(",");
+      const after = parseTrustedSenders(b.config[TRUSTED_SENDERS_KEY]).sort().join(",");
+      if (before !== after) await requireSpaceOwner(req, "Only the space's owner can change who gets the agent's computer.");
+    }
 
     // Check everything before saving anything, so a bad field leaves the settings as they were.
     const issues: { key: string; message: string }[] = [];

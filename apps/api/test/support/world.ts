@@ -160,6 +160,8 @@ const echoPlugin = definePlugin({
         { key: "limit", kind: "number", label: "Limit" },
         { key: "token", kind: "secret", label: "Token", credentialType: "api_key" },
         { key: "loud", kind: "toggle", label: "Loud" },
+        // A channel plugin's sender allowlist (design 19): owner-only, whatever the plugin.
+        { key: "trustedSenders", kind: "text", label: "Trusted senders" },
       ],
       actions: [
         { id: "ping", label: "Try it" },
