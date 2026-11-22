@@ -64,8 +64,10 @@ describe("args by run type", () => {
   });
 
   it("untrusted: a computer grant changes nothing", () => {
-    const plain = args({ profile: "untrusted" });
-    const boxed = args({ profile: "untrusted", ...BOX });
+    // One request, so both carry the same run folder paths; only the grant differs.
+    const r = req({ profile: "untrusted" });
+    const plain = buildClaudeArgs({ ...base, req: r });
+    const boxed = buildClaudeArgs({ ...base, req: { ...r, ...BOX } });
     expect(boxed.slice(boxed.indexOf("--disallowedTools"))).toEqual(
       plain.slice(plain.indexOf("--disallowedTools")),
     );
@@ -104,7 +106,7 @@ describe("the binary of a computer run", () => {
     expect(p.argv[0]).toBe(BIN);
     // No buildPath in front: the agent's shims stay first.
     expect(p.env.PATH).toBe(r.env.PATH);
-    expect(p.env.PATH.split(":")[0]).toBe(AGENT_BIN_DIR);
+    expect((p.env.PATH ?? "").split(":")[0]).toBe(AGENT_BIN_DIR);
     for (const [k, v] of Object.entries(r.env)) expect(p.env[k]).toBe(v);
     await p.cleanup();
 
@@ -116,7 +118,7 @@ describe("the binary of a computer run", () => {
   it("a standard run still gets buildPath first", async () => {
     const r = req();
     const p = await createClaudeHarness({ bin: BIN, buildPath: ["/build/bin"] }).prepare(r);
-    expect(p.env.PATH.split(":")[0]).toBe("/build/bin");
+    expect((p.env.PATH ?? "").split(":")[0]).toBe("/build/bin");
     await p.cleanup();
   });
 });
