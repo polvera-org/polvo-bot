@@ -96,8 +96,10 @@ export function createWork(scopes: Map<string, Scope>): GitHubWorkService {
     }
   };
   return {
-    botId: (space) => botUserId(scope(space)),
-    branchHead: (space, fullName, branch) => withApi(scope(space), (api) => api.branchHead(fullName, branch)),
+    // Async, so a space with the plugin off rejects with GitHubOff rather than throwing.
+    botId: async (space) => botUserId(scope(space)),
+    branchHead: async (space, fullName, branch) =>
+      withApi(scope(space), (api) => api.branchHead(fullName, branch)),
     async pullsByHead(space, fullName, branch) {
       const pulls = await withApi(scope(space), (api) => api.pullsByHead(fullName, branch));
       // `head` filters by owner and branch; a fork's branch of the same name is not this one.
