@@ -21,6 +21,7 @@ import { createApprovals } from "../approvals/index.js";
 import type { EngineApprovals } from "../approvals/index.js";
 import { createAudit } from "../audit/index.js";
 import type { EngineAudit } from "../audit/index.js";
+import { createCredentialBroker } from "../computer/index.js";
 import { Spaces, enginePaths } from "../core/context.js";
 import type { EngineDeps } from "../core/context.js";
 import { Tasks } from "../core/util.js";
@@ -145,6 +146,14 @@ export function createEngine(o: EngineOptions): Engine {
     toolTimeoutMs: config.toolTimeoutMs,
   });
   const permission = createPermissionTool({ approvals, rules });
+  // The agent's computer (design 4.2): lends the space's GitHub token to a computer run's git and
+  // gh, per command, on the tool proxy's listener. Lends only to a run the runner issued a token.
+  const broker = createCredentialBroker({
+    lend: (space, id, fn) => deps.credentials.lendToken(space, id, fn),
+    audit,
+    redactor,
+    log: log.child({ area: "broker" }),
+  });
   const proxy = createToolProxy({
     host: config.mcpHost,
     port: config.mcpPort,
@@ -155,6 +164,7 @@ export function createEngine(o: EngineOptions): Engine {
     extensions,
     redactor,
     log,
+    broker,
   });
   const modelProxy = createModelProxy({
     host: "127.0.0.1",
@@ -183,6 +193,8 @@ export function createEngine(o: EngineOptions): Engine {
     githubGitBase: config.githubGitBase ?? null,
     // Writeups ask the chat's own agent (decision 11). The runner is made below; asked later.
     ask: (space, sessionId, o) => runner.ask(space, sessionId, o),
+    // Design 8.2: a host read of a computer run's branch adopts its commits first.
+    isComputerRun: (sessionId) => runner.isComputerRun(sessionId),
   });
   const runner = createRunner({
     deps,
@@ -202,6 +214,9 @@ export function createEngine(o: EngineOptions): Engine {
       grant: (auth, label) => modelProxy.grant(auth, label),
       revoke: (token) => modelProxy.revoke(token),
     },
+    broker,
+    // TODO(A14): the channel plugins' sender allowlist. Until then no channel message is a
+    // computer run (design 19).
   }) as ReturnType<typeof createRunner> & {
     setThreadStarter(fn: EngineThreads["startRun"]): void;
   };
