@@ -1,0 +1,204 @@
+// The work watcher (agent-computer design 8.4, 10): a chat folder's row is what GitHub answers,
+// not what the checkout says. The pull request counts only when the bot opened it and its head is
+// in the chat's adopted history; checks are read on the open pull request's head. A rate limit
+// backs the space off; a space without the GitHub plugin reads nothing. The rounds re-read pushed
+// rows and sweep `run_egress` older than 30 days. GitHub and git are stand-ins here.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  addRunEgress,
+  createAgent,
+  createRun,
+  createSession,
+  createWorkspace,
+  getSession,
+  getSessionWork,
+  listRunEgress,
+  updateSession,
+  upsertSessionWork,
+} from "@polvo/db";
+import type { SpaceRef } from "@polvo/kernel";
+import { createMemoryLogger } from "@polvo/kernel/testing";
+
+import { inSpace } from "../../src/core/context.js";
+import { createWorkWatcher } from "../../src/index.js";
+import type { SpaceRuntime, WorkGithub, WorkPull } from "../../src/index.js";
+import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
+import type { TestDb } from "../support/safety-db.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(SKIP_MESSAGE);
+
+const sha = (c: string) => c.repeat(40);
+const BOT = 4242;
+const REPO = "acme/app";
+
+describe.skipIf(!reachable)("work watcher", () => {
+  let db: TestDb;
+  let space: SpaceRef;
+  let agentId: string;
+  let folderId: string;
+
+  /** GitHub's side. */
+  const heads = new Map<string, string>();
+  let pulls: WorkPull[] = [];
+  let checks: Record<string, { state: "passing" | "failing" | "running" | "none" | "unknown"; url: string | null }> = {};
+  let calls: string[] = [];
+  let limitedOnce = false;
+  const github: WorkGithub = {
+    botId: () => Promise.resolve(BOT),
+    branchHead: (_s, fullName, branch) => {
+      calls.push(`head ${fullName} ${branch}`);
+      if (limitedOnce) {
+        limitedOnce = false;
+        return Promise.reject(Object.assign(new Error("limited"), { kind: "rate_limited", resetAt: null }));
+      }
+      return Promise.resolve(heads.get(branch) ?? null);
+    },
+    pullsByHead: (_s, _f, branch) => Promise.resolve(pulls.filter((p) => p.url.includes(`#${branch}`))),
+    checks: (_s, _f, s) => {
+      calls.push(`checks ${s}`);
+      return Promise.resolve(checks[s] ?? { state: "none", url: null });
+    },
+  };
+  /** git's side: the adopted history, and commits not on GitHub. */
+  let history = new Set<string>();
+  let ahead = 0;
+  const workspaces = {
+    upstreamOf: () => Promise.resolve(null),
+    remoteBranchOf: () => Promise.resolve(null),
+    aheadOf: () => Promise.resolve(ahead),
+    inHistory: (o: { sha: string }) => Promise.resolve(history.has(o.sha)),
+  };
+  const rt = (): SpaceRuntime => ({
+    space,
+    hex: space.id.replaceAll("-", ""),
+    runAs: null,
+    gid: null,
+    owner: { userId: "u", name: "o", email: "o@x" },
+  });
+  const make = (o: { github?: WorkGithub | null; now?: () => number } = {}) =>
+    createWorkWatcher({
+      github: () => (o.github === undefined ? github : o.github),
+      workspaces,
+      spaces: { all: () => [rt()], get: () => rt(), paths: () => ({ mirror: (id: string) => `/m/${id}` }) },
+      redactor: { redactError: (e: unknown) => String(e) },
+      log: createMemoryLogger(),
+      ...(o.now ? { now: o.now } : {}),
+    });
+  const pull = (o: Partial<WorkPull> & { number: number; branch: string }): WorkPull => ({
+    url: `https://github.com/${REPO}/pull/${o.number}#${o.branch}`,
+    state: "open",
+    draft: false,
+    title: `PR ${o.number}`,
+    base: "main",
+    headSha: sha("b"),
+    authorId: BOT,
+    ...o,
+  });
+  /** A chat on the folder, on `agent/<slug>`, at `tip`. */
+  const chat = async (slug: string, tip: string) =>
+    inSpace(space, async (d) => {
+      const s = await createSession(d, { agentId, workspaceId: folderId });
+      await updateSession(d, s.id, { branch: `agent/${slug}`, baseSha: sha("0"), tipSha: tip, slug });
+      return s.id;
+    });
+  const row = (sessionId: string) => inSpace(space, (d) => getSessionWork(d, sessionId, folderId));
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    space = await db.space();
+    [agentId, folderId] = await inSpace(space, async (d) => [
+      (await createAgent(d, { name: "Ada", slug: "ada" })).id,
+      (await createWorkspace(d, { name: "app", sourceKind: "path", sourcePath: "/x", remoteUrl: `https://github.com/${REPO}.git` })).id,
+    ] as const);
+  });
+  afterAll(async () => {
+    await db?.cleanup();
+  });
+
+  it("records the branch, the bot's pull request with its head in the chat's history, and its checks", async () => {
+    calls = [];
+    const id = await chat("login", sha("b"));
+    heads.set("polvo/login", sha("b"));
+    history = new Set([sha("b"), sha("a")]);
+    ahead = 1;
+    pulls = [
+      // Someone else's pull request from the same branch, and one whose head the chat never had.
+      pull({ number: 7, branch: "polvo/login", authorId: 99 }),
+      pull({ number: 8, branch: "polvo/login", headSha: sha("f") }),
+      pull({ number: 9, branch: "polvo/login", draft: true }),
+    ];
+    checks = { [sha("b")]: { state: "failing", url: "https://ci/red" } };
+    const report = await make().observe(space, id);
+    expect(report).toMatchObject({ read: 1, failed: 0 });
+    expect(await row(id)).toMatchObject({
+      remoteBranch: "polvo/login",
+      remoteSha: sha("b"),
+      tipSha: sha("b"),
+      unpushed: 1,
+      prNumber: 9,
+      prState: "open",
+      prDraft: true,
+      checksState: "failing",
+      checksUrl: "https://ci/red",
+    });
+    expect(calls).toContain(`head ${REPO} polvo/login`);
+    // `isSessionPr` keeps holding: the chat's own pr_url is written too.
+    expect((await inSpace(space, (d) => getSession(d, id)))?.prUrl).toBe(pulls[2]!.url);
+  });
+
+  it("writes nothing for a chat with nothing pushed and nothing to push", async () => {
+    const id = await chat("idle", sha("0"));
+    ahead = 0;
+    expect(await make().observe(space, id)).toMatchObject({ read: 0, skipped: 1 });
+    expect(await row(id)).toBeNull();
+  });
+
+  it("counts commits not pushed yet when GitHub has no branch, with no pull request and no checks", async () => {
+    const id = await chat("local", sha("c"));
+    ahead = 2;
+    await make().observe(space, id);
+    expect(await row(id)).toMatchObject({ remoteBranch: null, unpushed: 2, prNumber: null, checksState: "none" });
+  });
+
+  it("reads nothing without the GitHub plugin, and backs off after a rate limit", async () => {
+    const id = await chat("limited", sha("d"));
+    expect(await make({ github: null }).observe(space, id)).toMatchObject({ read: 0, skipped: 1 });
+    let t = 1_000_000;
+    const w = make({ now: () => t });
+    limitedOnce = true;
+    const first = await w.observe(space, id);
+    expect(first.limitedUntil).toBe(t + 60_000);
+    calls = [];
+    expect(await w.observe(space, id)).toMatchObject({ read: 0, skipped: 1 });
+    expect(calls).toEqual([]);
+    t += 61_000;
+    heads.set("polvo/limited", sha("d"));
+    expect((await w.observe(space, id)).read).toBe(1);
+  });
+
+  it("re-reads pushed rows in its rounds and sweeps network rows older than 30 days", async () => {
+    const id = await chat("round", sha("e"));
+    heads.set("polvo/round", sha("e"));
+    await inSpace(space, (d) => upsertSessionWork(d, id, folderId, { remoteBranch: "polvo/round" }));
+    const runId = await inSpace(space, async (d) => {
+      const s = await createSession(d, { agentId });
+      const r = await createRun(d, { sessionId: s.id, agentId, harness: "fake" });
+      if (!r.ok) throw new Error("no run");
+      return r.run.id;
+    });
+    const at = Date.now();
+    const old = new Date(at - 31 * 24 * 60 * 60_000);
+    await inSpace(space, (d) =>
+      addRunEgress(d, [
+        { runId, host: "old.example", port: 443, allowed: true, reason: null, connects: 1, firstAt: old, lastAt: old },
+        { runId, host: "new.example", port: 443, allowed: true, reason: null, connects: 1, firstAt: new Date(at), lastAt: new Date(at) },
+      ]),
+    );
+    const report = await make().tick(space, { all: true });
+    expect(report.swept).toBe(1);
+    expect((await inSpace(space, (d) => listRunEgress(d, runId))).map((e) => e.host)).toEqual(["new.example"]);
+    expect((await row(id))?.remoteSha).toBe(sha("e"));
+    expect((await row(id))?.seenAt).not.toBeNull();
+  });
+});
