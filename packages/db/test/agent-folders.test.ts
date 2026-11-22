@@ -13,6 +13,7 @@ import {
   dropSpaceSchema,
   getAgentWithGrants,
   getSessionWorkspace,
+  isSessionPr,
   listAgentWorkspaceIds,
   listSessionWorkspaces,
   migrateLandlord,
@@ -125,6 +126,25 @@ describe.skipIf(!reachable)("tenant 0006: agent folders", () => {
     expect(await listSessionWorkspaces(db, first)).toEqual([]);
     const moved = await getSessionWorkspace(db, second, ws[1]!);
     expect(moved).toMatchObject({ changes: "uncommitted", branch: "agent/fix-dates" });
+  });
+
+  it("knows a pull request a chat opened, from its default folder or another one", async () => {
+    // Live run: PR #9, opened from a chat, was not taken for Polvo's own by the GitHub fixer.
+    const s = await session();
+    await upsertSessionWorkspace(db, {
+      sessionId: s,
+      workspaceId: ws[2]!,
+      slug: "extra",
+      branch: "agent/extra",
+      baseSha: "c".repeat(40),
+      checkoutPath: "/x",
+    });
+    await updateSessionWorkspace(db, s, ws[2]!, { prUrl: "https://github.com/o/r/pull/9" });
+    await client.query(`update sessions set pr_url = $1 where id = $2`, ["https://github.com/o/r/pull/11", s]);
+    expect(await isSessionPr(db, "https://github.com/O/R/pull/9")).toBe(true);
+    expect(await isSessionPr(db, "https://github.com/o/r/pull/11")).toBe(true);
+    expect(await isSessionPr(db, "https://github.com/o/r/pull/10")).toBe(false);
+    expect(await isSessionPr(db, "https://github.com/o/r/pull/1")).toBe(false);
   });
 
   it("refuses a branch outside agent/*", async () => {
