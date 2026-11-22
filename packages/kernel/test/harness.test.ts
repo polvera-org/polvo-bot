@@ -210,7 +210,8 @@ describe("buildHarnessEnv", () => {
   it("a standard run keeps today's env exactly: no tool homes, no shim folder, no broker", () => {
     const standard = buildHarnessEnv({ home: "/h", proxyUrl: PROXY });
     expect(buildHarnessEnv({ home: "/h", proxyUrl: PROXY, computer: null })).toEqual(standard);
-    expect(standard.PATH).not.toContain("/h");
+    // No PATH entry inside HOME (the host's own PATH may hold "/h..." names, e.g. hostedtoolcache).
+    expect((standard.PATH ?? "").split(":").filter((d) => d === "/h" || d.startsWith("/h/"))).toEqual([]);
     expect(standard.PATH).not.toContain(AGENT_BIN_DIR);
     expect(standard.GIT_CONFIG_GLOBAL).toBe("/dev/null");
     expect(standard.npm_config_prefix).toBeUndefined();
