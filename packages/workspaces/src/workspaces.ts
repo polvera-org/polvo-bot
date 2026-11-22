@@ -699,7 +699,10 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
   }
 
   async function status(c: CheckoutRef): Promise<CheckoutStatus> {
-    const s = await snapshot(c);
+    return statusOf(c, await snapshot(c));
+  }
+
+  async function statusOf(c: CheckoutRef, s: Snap): Promise<CheckoutStatus> {
     return {
       clean: s.tree === s.tipTree && s.skipped.length === 0,
       tipSha: s.tip,
@@ -756,6 +759,48 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     );
     if (r.code !== 0)
       throw new WorkspaceError("conflict", "the branch moved while syncing; try again");
+  }
+
+  /**
+   * Bring a copy whose files are behind its own branch tip up to it, and say whether it did. That
+   * copy's files equal the checkout's own `HEAD`, a strict ancestor of the mirror's branch tip: a
+   * sync moved the branch and then failed to move the files (before syncs moved files first). To
+   * `status` it looks like unsaved changes that undo everything since `HEAD`. Only that exact state
+   * is touched: any file that differs from `HEAD`, or one the snapshot left out, is the owner's,
+   * and nothing happens. `HEAD` is read from the agent's `.git` but checked against the mirror.
+   * Call it under the checkout lock, with a snapshot taken under it.
+   */
+  async function healBehind(c: CheckoutRef, s: Snap): Promise<boolean> {
+    if (s.tree === s.tipTree || s.skipped.length) return false;
+    const { checkout, gitDir } = await checkoutGitDir(c);
+    const G = agentGit(c, gitDir, s.mirror);
+    const sym = (await G(["symbolic-ref", "-q", "HEAD"], { ok: [0, 1, 128] })).stdout.trim();
+    if (sym !== `refs/heads/${c.branch}`) return false;
+    const head = (
+      await G(["rev-parse", "--verify", "-q", "HEAD^{commit}"], { ok: [0, 1, 128] })
+    ).stdout.trim();
+    if (!SHA_RE.test(head) || head === s.tip) return false;
+    const headTree = await hostGit(s.mirror, ["rev-parse", "--verify", "-q", `${head}^{tree}`], {
+      ok: [0, 1, 128],
+    });
+    if (headTree.code !== 0 || headTree.stdout.trim() !== s.tree) return false;
+    const anc = await hostGit(s.mirror, ["merge-base", "--is-ancestor", head, s.tip], {
+      ok: [0, 1, 128],
+    });
+    if (anc.code !== 0) return false;
+    const inCopy = { workTree: checkout, cwd: checkout, timeoutMs: 300_000 };
+    // The index back on HEAD first (the files equal it), so the two-tree read starts from it.
+    await G(["read-tree", head], inCopy);
+    await refreshIndex(G, checkout);
+    await G(["read-tree", "-m", "-u", head, s.tip], inCopy);
+    await G(["update-ref", `refs/heads/${c.branch}`, s.tip, head]);
+    return true;
+  }
+
+  /** `status` for a sync, under the checkout lock: a copy behind its own tip is brought up first. */
+  async function syncStatus(c: CheckoutRef): Promise<CheckoutStatus> {
+    const s = await snapshot(c);
+    return statusOf(c, (await healBehind(c, s)) ? await snapshot(c) : s);
   }
 
   type Ident = { name: string; email: string };
@@ -1710,7 +1755,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       const ids = o.author ? commitIdents({ message: "", author: o.author }) : null;
       return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
         const mirror = await mirrorOf(c.mirrorPath);
-        const s = await status(c);
+        const s = await syncStatus(c);
         if (!s.clean) return { status: "unsaved" as const, baseSha: c.baseSha };
         const next = (
           await hostGit(
@@ -1821,7 +1866,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       const ids = commitIdents({ message: "", author: o.author });
       return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
         const mirror = await mirrorOf(c.mirrorPath);
-        const s = await status(c);
+        const s = await syncStatus(c);
         if (!s.clean) return { status: "unsaved" as const };
         const ref = `refs/polvo/remote/${o.remoteBranch}`;
         const remote = await mirrorLocks.run(mirror, async () => {
