@@ -1202,7 +1202,8 @@ export const runEgress = pgTable(
     check("run_egress_connects_check", sql`${t.connects} >= 0`),
     check(
       "run_egress_reason_check",
-      sql`(${t.allowed} and ${t.reason} is null) or (not ${t.allowed} and ${oneOf(t.reason, EGRESS_REFUSALS)})`,
+      // `reason is not null` first: `null in (...)` is null, which a check lets through.
+      sql`(${t.allowed} and ${t.reason} is null) or (not ${t.allowed} and ${t.reason} is not null and ${oneOf(t.reason, EGRESS_REFUSALS)})`,
     ),
     index("run_egress_last_idx").on(t.lastAt),
   ],
