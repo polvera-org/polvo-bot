@@ -1229,6 +1229,7 @@ export function createSessionActions(d: SessionActionsDeps) {
     gitCredentialFor,
     diff,
     diffFile,
+    rangeDiff,
     commit,
     commitRef,
     isComputerRun,
