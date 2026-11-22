@@ -60,6 +60,11 @@ const holding = (over: Partial<IsolationProbes> = {}): IsolationProbes => ({
       kind: "refused",
       detail: "unshare: unshare failed: Operation not permitted",
     }),
+  // The computer self-test's probes (G1, G2): nothing readable, the database elsewhere.
+  readAs: () => Promise.resolve({ kind: "error", code: "EACCES" }),
+  readableFilesAs: () => Promise.resolve({ found: [], truncated: false }),
+  localAddresses: () => Promise.resolve(["127.0.0.1", "172.30.44.5"]),
+  resolveHost: () => Promise.resolve(["172.30.44.3"]),
   ...over,
 });
 const failing = holding({ connectAs: () => Promise.resolve({ kind: "timeout", ms: 3000 }) });
@@ -136,6 +141,10 @@ describe("the boot verdict", () => {
             defaultGateway: probe,
             ownStatus: probe,
             userNamespaceAs: probe,
+            readAs: probe,
+            readableFilesAs: probe,
+            localAddresses: probe,
+            resolveHost: probe,
           },
           config,
         ),
