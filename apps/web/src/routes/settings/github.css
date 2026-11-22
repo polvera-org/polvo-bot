@@ -71,6 +71,9 @@
 .gh-conn__more {
   padding-top: 0;
 }
+.gh-conn__note {
+  margin: 0;
+}
 
 /* ---- repositories ---- */
 .gh-search {
