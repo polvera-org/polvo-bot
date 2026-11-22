@@ -35,6 +35,7 @@ export function work(threads: readonly ThreadRow[], children: readonly ChildRow[
       id: sessionId,
       spaceId: SPACE.polvera,
       sessionId,
+      threadId,
       workspaceId: WORKSPACE.polBook,
       workspaceName: "book",
       remoteSha: o.remoteBranch ? sha("5d2a") : null,

@@ -26,7 +26,12 @@ export function workRoutes(app: ZApp, _ctx: RouteContext): void {
         if (!thread) throw notFound("That chat");
         const threadIds = [thread.id, ...(await listChildren(db, thread.id)).map((c) => c.childThreadId)];
         const sessionIds: string[] = [];
-        for (const id of threadIds) sessionIds.push(...(await listThreadSegments(db, id)).map((s) => s.id));
+        const threadOf = new Map<string, string>();
+        for (const id of threadIds)
+          for (const s of await listThreadSegments(db, id)) {
+            sessionIds.push(s.id);
+            threadOf.set(s.id, id);
+          }
         const order = new Map(sessionIds.map((id, i) => [id, i]));
         const rows = (await listSessionWork(db, sessionIds))
           .filter((w) => w.remoteBranch !== null || w.unpushed > 0 || w.prNumber !== null)
@@ -34,7 +39,9 @@ export function workRoutes(app: ZApp, _ctx: RouteContext): void {
         const names = new Map<string, string | null>();
         for (const w of rows)
           if (!names.has(w.workspaceId)) names.set(w.workspaceId, (await getWorkspace(db, w.workspaceId))?.name ?? null);
-        return { items: rows.map((w) => sessionWorkDto(w, names.get(w.workspaceId) ?? null)) };
+        return { items: rows.map((w) =>
+            sessionWorkDto(w, threadOf.get(w.sessionId) ?? thread.id, names.get(w.workspaceId) ?? null),
+          ) };
       }),
   );
 

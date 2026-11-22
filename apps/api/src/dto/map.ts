@@ -472,9 +472,14 @@ export function harnessSignInDto(s: LoginStatus, slot: string): HarnessSignInDto
  * A chat folder's row of the Work strip (agent-computer design 8.5), as the work watcher last read
  * it from GitHub. `outsidePrefix`: pushed under a name other than Polvo's own `polvo/` (or `agent/`).
  */
-export function sessionWorkDto(w: SessionWork, workspaceName: string | null): SessionWorkDto {
+export function sessionWorkDto(
+  w: SessionWork,
+  threadId: string,
+  workspaceName: string | null,
+): SessionWorkDto {
   return {
     sessionId: w.sessionId,
+    threadId,
     workspaceId: w.workspaceId,
     workspaceName,
     remoteBranch: w.remoteBranch,

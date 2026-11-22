@@ -34,6 +34,8 @@ export type EgressRefusal = (typeof EGRESS_REFUSALS)[number];
 /** One row of a chat's Work strip: one chat folder with pushed or unpushed work. */
 export const sessionWorkSchema = z.object({
   sessionId: z.uuid(),
+  /** The chat the session is a segment of: the lead's own, or one of its helpers'. */
+  threadId: z.uuid(),
   workspaceId: z.uuid(),
   workspaceName: z.string().nullable(),
   /** The branch on GitHub, `polvo/<slug>` by default. Null: nothing pushed yet. */

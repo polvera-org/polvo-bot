@@ -369,6 +369,7 @@ describe("the agent's computer: work and egress", () => {
   it("reads a work row with and without a pull request", () => {
     const row = {
       sessionId: A,
+      threadId: A,
       workspaceId: B,
       workspaceName: "api",
       remoteBranch: "polvo/login-timeout",

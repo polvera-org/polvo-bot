@@ -94,6 +94,7 @@ describe.skipIf(!reachable)("work and egress routes", () => {
     const { items } = sessionWorkListSchema.parse(r.json());
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({
+      threadId,
       workspaceName: "app",
       remoteBranch: "feature/login",
       unpushed: 1,

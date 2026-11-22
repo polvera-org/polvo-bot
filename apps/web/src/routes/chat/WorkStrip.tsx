@@ -11,16 +11,9 @@ import { WorkChangesSheet } from "./sheets";
 
 import "./work.css";
 
-/**
- * The helper a row belongs to, when its branch is the helper's under the `polvo/` name the push
- * gives it. The API's rows carry the folder's session, not its chat, so a helper that pushed under
- * another name, or has not pushed yet, shows without one.
- */
+/** The helper a row belongs to: the child whose chat the row's session is a segment of. */
 function helperOf(w: SessionWork, children: readonly Child[]): Child | null {
-  if (!w.remoteBranch) return null;
-  return (
-    children.find((c) => c.branch?.replace(/^agent\//, "polvo/") === w.remoteBranch) ?? null
-  );
+  return children.find((c) => c.threadId === w.threadId) ?? null;
 }
 
 function WorkRow({ work: w, helper }: { work: SessionWork; helper: Child | null }) {
