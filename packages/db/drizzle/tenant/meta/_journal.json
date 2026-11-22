@@ -120,6 +120,13 @@
       "when": 1795225442909,
       "tag": "0016_github_autofix",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795374809480,
+      "tag": "0017_agent_computer",
+      "breakpoints": true
     }
   ]
 }

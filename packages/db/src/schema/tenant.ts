@@ -248,6 +248,29 @@ export type ProposalBaseKind = (typeof PROPOSAL_BASE_KINDS)[number];
 export const PROPOSERS = ["agent", "owner"] as const;
 export type Proposer = (typeof PROPOSERS)[number];
 
+/** A chat folder's pull request on GitHub (`session_work.pr_state`). Draft is its own column. */
+export const WORK_PR_STATES = ["open", "merged", "closed"] as const;
+export type WorkPrState = (typeof WORK_PR_STATES)[number];
+
+/** The checks on a chat folder's head (`session_work.checks_state`). `unknown`: not readable. */
+export const WORK_CHECKS_STATES = ["passing", "failing", "running", "none", "unknown"] as const;
+export type WorkChecksState = (typeof WORK_CHECKS_STATES)[number];
+
+/** Why the egress proxy refused a connection (`run_egress.reason`), as `egress/proxy.ts` says. */
+export const EGRESS_REFUSALS = [
+  "auth",
+  "method",
+  "bad_target",
+  "port",
+  "local_name",
+  "not_allowlisted",
+  "dns",
+  "private_address",
+  "limit",
+  "connect",
+] as const;
+export type EgressRefusal = (typeof EGRESS_REFUSALS)[number];
+
 /** `bytea`: credential ciphertext, IV, tag. Round-trips as a Node Buffer through pg. */
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType: () => "bytea",
@@ -977,6 +1000,52 @@ export const sessionWorkspaces = pgTable(
 );
 
 /**
+ * What GitHub has of a chat folder's work, as the host's work watcher last read it with the host's
+ * token (agent's computer design 8.4): the branch, the pull request and its checks. One row per
+ * chat and folder. The checkout's own config is only a hint; nothing here comes from the run.
+ */
+export const sessionWork = pgTable(
+  "session_work",
+  {
+    sessionId: uuid("session_id")
+      .notNull()
+      .references((): AnyPgColumn => sessions.id, { onDelete: "cascade" }),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    remoteBranch: text("remote_branch"),
+    remoteSha: text("remote_sha"),
+    // The mirror's tip, and how many of its commits GitHub does not have yet.
+    tipSha: text("tip_sha"),
+    unpushed: integer("unpushed").notNull().default(0),
+    prNumber: integer("pr_number"),
+    prUrl: text("pr_url"),
+    prState: text("pr_state"),
+    prDraft: boolean("pr_draft").notNull().default(false),
+    prTitle: text("pr_title"),
+    prBase: text("pr_base"),
+    checksState: text("checks_state").notNull().default("unknown"),
+    checksUrl: text("checks_url"),
+    // Set when an adopt saw the agent rewrite history.
+    rewrittenAt: timestamp("rewritten_at", { withTimezone: true }),
+    // The watcher's last read of GitHub.
+    seenAt: timestamp("seen_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.workspaceId] }),
+    check("session_work_unpushed_check", sql`${t.unpushed} >= 0`),
+    check("session_work_pr_number_check", sql`${t.prNumber} is null or ${t.prNumber} > 0`),
+    check(
+      "session_work_pr_state_check",
+      sql`${t.prState} is null or ${oneOf(t.prState, WORK_PR_STATES)}`,
+    ),
+    check("session_work_checks_state_check", oneOf(t.checksState, WORK_CHECKS_STATES)),
+    index("session_work_workspace_idx").on(t.workspaceId),
+  ],
+);
+
+/**
  * What someone other than a harness said: the owner, an automation, the system, a channel.
  * `thread_id` is copied from the session at insert so a thread pages by `(thread_id, seq)`.
  */
@@ -1104,6 +1173,38 @@ export const runEvents = pgTable(
   (t) => [
     primaryKey({ columns: [t.runId, t.seq] }),
     check("run_events_seq_check", sql`${t.seq} > 0`),
+  ],
+);
+
+/**
+ * Where a run's network went (agent's computer design, section 10): the egress proxy's decisions,
+ * counted per host, port and verdict. Host names only: the proxy sees no path, query or body.
+ * `reason` is null exactly when the connection was allowed.
+ */
+export const runEgress = pgTable(
+  "run_egress",
+  {
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "cascade" }),
+    host: text("host").notNull(),
+    port: integer("port").notNull(),
+    allowed: boolean("allowed").notNull(),
+    reason: text("reason"),
+    connects: integer("connects").notNull().default(0),
+    firstAt: timestamp("first_at", { withTimezone: true }).notNull().defaultNow(),
+    lastAt: timestamp("last_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.host, t.port, t.allowed] }),
+    check("run_egress_host_check", sql`${t.host} = lower(${t.host})`),
+    check("run_egress_port_check", sql`${t.port} >= 0 and ${t.port} <= 65535`),
+    check("run_egress_connects_check", sql`${t.connects} >= 0`),
+    check(
+      "run_egress_reason_check",
+      sql`(${t.allowed} and ${t.reason} is null) or (not ${t.allowed} and ${oneOf(t.reason, EGRESS_REFUSALS)})`,
+    ),
+    index("run_egress_last_idx").on(t.lastAt),
   ],
 );
 
