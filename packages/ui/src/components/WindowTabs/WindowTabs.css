@@ -75,10 +75,15 @@
     outline-offset: -2px;
   }
   /* a closable tab keeps one trailing spot (24px + its margin) that the mark and the cross share,
-     so swapping them never resizes the tab or leaves a gap */
+     so swapping them never resizes the tab or leaves a gap. Without a mark the padding is the
+     spot; with one, the mark is the spot (in flow, at least 24px), so a wide mark such as a
+     CountBadge "99+" pushes the label instead of drawing over it. */
   .polvo-window-tab[data-closable] .polvo-window-tab__tab {
     position: relative;
     padding-right: calc(24px + var(--polvo-space-2) * 2);
+  }
+  .polvo-window-tab[data-closable] .polvo-window-tab__tab:has(> .polvo-window-tab__mark) {
+    padding-right: var(--polvo-space-2);
   }
   /* room for the media, four characters of label and the shared spot: no overflow at the minimum */
   .polvo-window-tab[data-closable] {
@@ -121,12 +126,9 @@
     flex: none;
     align-items: center;
   }
-  /* in the shared trailing spot, exactly where the cross shows */
+  /* the shared trailing spot: it ends where the cross ends and is at least as wide; a wider mark
+     grows to the left and the label shrinks for it */
   .polvo-window-tab[data-closable] .polvo-window-tab__mark {
-    position: absolute;
-    top: 0;
-    right: var(--polvo-space-2);
-    bottom: 0;
     justify-content: center;
     min-width: 24px;
   }
@@ -175,7 +177,8 @@
     visibility: hidden;
   }
   /* touch: no hover to reveal it, so the selected tab shows its cross, after the mark. The mark
-     steps left by the cross and its margin, and the tab reserves room for both. */
+     stays in flow and ends a space-2 before the 32px cross; without a mark the padding is the
+     cross's room. */
   @media (hover: none) {
     .polvo-window-tab[data-selected] > .polvo-window-tab__close {
       visibility: visible;
@@ -183,10 +186,14 @@
       height: 32px;
     }
     .polvo-window-tab[data-closable][data-selected] .polvo-window-tab__tab {
-      padding-right: calc(32px + 24px + var(--polvo-space-2) * 3);
+      padding-right: calc(32px + var(--polvo-space-2) * 2);
+    }
+    .polvo-window-tab[data-closable][data-selected]
+      .polvo-window-tab__tab:has(> .polvo-window-tab__mark) {
+      padding-right: var(--polvo-space-2);
     }
     .polvo-window-tab[data-closable][data-selected] .polvo-window-tab__mark {
-      right: calc(32px + var(--polvo-space-2) * 2);
+      margin-right: calc(32px + var(--polvo-space-2));
     }
     /* the mark, the 32px cross and the label's floor all fit, so nothing draws under another */
     .polvo-window-tab[data-closable][data-selected] {
