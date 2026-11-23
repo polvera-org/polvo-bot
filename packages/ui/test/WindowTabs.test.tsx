@@ -214,6 +214,7 @@ describe("WindowTabs", () => {
     const tabBox = decls(base, ".polvo-window-tab[data-closable] .polvo-window-tab__tab");
     expect(tabBox.get("position")).toBe("relative");
     expect(tabBox.get("padding-right")).toBe("calc(24px + var(--polvo-space-2) * 2)");
+    expect(decls(base, ".polvo-window-tab[data-closable]").get("min-width")).toBe("120px");
     const mark = decls(base, ".polvo-window-tab[data-closable] .polvo-window-tab__mark");
     expect(mark.get("position")).toBe("absolute");
     expect(mark.get("min-width")).toBe("24px");
@@ -229,10 +230,12 @@ describe("WindowTabs", () => {
     // Touch: the selected tab keeps its mark visible, moved left of the 32px cross.
     expect(touch).not.toMatch(/__mark\s*\{[^}]*visibility:\s*hidden/);
     const selected = ".polvo-window-tab[data-closable][data-selected]";
+    const touchSelected = decls(touch, selected);
     const touchMark = decls(touch, `${selected} .polvo-window-tab__mark`);
     expect(touchMark.get("right")).toBe("calc(32px + var(--polvo-space-2) * 2)");
     const touchTab = decls(touch, `${selected} .polvo-window-tab__tab`);
     expect(touchTab.get("padding-right")).toBe("calc(32px + 24px + var(--polvo-space-2) * 3)");
+    expect(touchSelected.get("min-width")).toBe("160px");
     const touchCross = decls(touch, ".polvo-window-tab[data-selected] > .polvo-window-tab__close");
     expect(touchCross.get("width")).toBe("32px");
   });

@@ -80,6 +80,10 @@
     position: relative;
     padding-right: calc(24px + var(--polvo-space-2) * 2);
   }
+  /* room for the media, four characters of label and the shared spot: no overflow at the minimum */
+  .polvo-window-tab[data-closable] {
+    min-width: 120px;
+  }
 
   .polvo-window-tab__media {
     display: flex;
@@ -159,14 +163,15 @@
     .polvo-window-tab:hover > .polvo-window-tab__close {
       visibility: visible;
     }
-    .polvo-window-tab:hover .polvo-window-tab__mark {
+    .polvo-window-tab[data-closable]:hover .polvo-window-tab__mark {
       visibility: hidden;
     }
   }
   .polvo-window-tab:has(> .polvo-window-tab__tab:focus-visible) > .polvo-window-tab__close {
     visibility: visible;
   }
-  .polvo-window-tab:has(> .polvo-window-tab__tab:focus-visible) .polvo-window-tab__mark {
+  .polvo-window-tab[data-closable]:has(> .polvo-window-tab__tab:focus-visible)
+    .polvo-window-tab__mark {
     visibility: hidden;
   }
   /* touch: no hover to reveal it, so the selected tab shows its cross, after the mark. The mark
@@ -182,6 +187,10 @@
     }
     .polvo-window-tab[data-closable][data-selected] .polvo-window-tab__mark {
       right: calc(32px + var(--polvo-space-2) * 2);
+    }
+    /* the mark, the 32px cross and the label's floor all fit, so nothing draws under another */
+    .polvo-window-tab[data-closable][data-selected] {
+      min-width: 160px;
     }
   }
 }
