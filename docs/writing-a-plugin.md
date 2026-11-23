@@ -396,6 +396,23 @@ host's untrusted path instead of building your own. The GitHub review (`startRev
 
 The rules and their limits are in [Security notes](security.md).
 
+### Channels: who may start a computer run
+
+A message from a channel (Slack, or any later messaging plugin) starts a run with the agent's
+computer ([security.md](security.md#the-agents-computer)) only when its sender is on the channel's
+own allowlist. To take part, a channel plugin:
+
+1. Adds a settings field with the key `TRUSTED_SENDERS_KEY` (`"trustedSenders"`, from
+   `@polvo/kernel`), kind `text`: the platform's user ids, separated by commas or white space. The
+   Slack plugin's is `SLACK_TRUSTED_SENDERS_FIELD` in `packages/plugins/slack/src/setup.ts`.
+2. Implements `Channel.trustedSenders()`, returning `parseTrustedSenders(ctx.config[TRUSTED_SENDERS_KEY])`.
+3. Sets `InboundMessage.sender.externalId` from the platform's verified event (the signed payload),
+   never from message text or a display name. The engine compares that id, exactly, with the list.
+
+Absent, empty or unparsable: nobody. The API lets only the space's owner change the list
+(`PATCH /api/plugins/:id`), and writes an audit row `plugin.trusted_senders` with the ids before
+and after. A channel that does none of this never starts a computer run.
+
 ## 10. Tables
 
 Plugins do not own migrations. Their tables go in the tenant schema in `packages/db`, one
