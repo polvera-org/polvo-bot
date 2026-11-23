@@ -53,7 +53,6 @@ import {
 import { isGithubError, type GhPull } from "./api.js";
 import {
   baselineFailures,
-  baselineRanAt,
   cachedBaseline,
   checkFailuresPrompt,
   checksOutcome,
@@ -528,9 +527,9 @@ async function finish(
   const ledger = checks.kind === "ran" ? { checks: ledgerChecks(checks.rows) } : {};
 
   // 3. A check the fix broke (or, for "Review and fix issues", one still failing): another try.
-  // One that failed exactly the same way before and after a try that was shown it is not handed
-  // on again: most often it cannot run here at all, and no edit makes it pass.
-  const stuck = verdict ? await stuckChecks(f, row, attempt, verdict.alreadyFailing) : [];
+  // One that failed the same way before and after a try is not handed on again: most often it
+  // cannot run here at all, and no edit makes it pass.
+  const stuck = verdict ? stuckChecks(verdict.alreadyFailing) : [];
   const toFix = verdict ? verdict.toFix.filter((r) => !stuck.includes(r)) : [];
   if (toFix.length && attempt < cfg.attempts) {
     const next = await nextAttempt(f, { row, attempt: attempt + 1, failures: failuresOf(toFix), costUsd, ledger, discard });
@@ -634,7 +633,7 @@ async function finish(
   if (brokenAfterTries) return settle("escalated", "attempts_used", `${opened} ${capitalize(brokenText)}.`, patch);
   const already = verdict!.alreadyFailing;
   const stuckText = stuck.length
-    ? ` ${names(stuck)} failed the same way before and after the fix, so ${stuck.length === 1 ? "it was" : "they were"} not tried again: ${stuck.length === 1 ? "it" : "they"} may not be able to run in the sandbox.`
+    ? ` ${names(stuck)} failed the same way before and after the fix, so ${stuck.length === 1 ? "it was" : "they were"} not tried again: the check environment looks broken (${stuck.length === 1 ? "it" : "they"} may not be able to run in the sandbox).`
     : "";
   if (already.length && resolve)
     return settle("escalated", "checks_baseline_red", `${opened} Already failing before this fix, and still after ${tries}: ${names(already)}.${stuckText}`, patch);
@@ -643,16 +642,13 @@ async function finish(
 }
 
 /**
- * The already failing checks that failed the same way before and after the last try (`failsTheSame`),
- * when that try was shown them: every try after the first is, and the first one is when the head's
- * baseline was known before it started.
+ * The already failing checks that failed the same way before and after the last try
+ * (`failsTheSame`). The first try counts too, shown the failure or not: a check red on the reviewed
+ * head that fails the same way with the fix most often cannot run in the sandbox, and three more
+ * tries would only spend the budget on it (a live run did exactly that).
  */
-async function stuckChecks(f: Fix, row: GhRun, attempt: number, alreadyFailing: CheckRow[]): Promise<CheckRow[]> {
-  const same = alreadyFailing.filter(failsTheSame);
-  if (!same.length || attempt > 1) return same;
-  const { review, ctx } = f;
-  const ranAt = await baselineRanAt(f.s, { fullName: review.fullName, headSha: review.headSha, commands: ctx.config.checks }).catch(() => null);
-  return ranAt && row.startedAt && ranAt.getTime() < row.startedAt.getTime() ? same : [];
+function stuckChecks(alreadyFailing: CheckRow[]): CheckRow[] {
+  return alreadyFailing.filter(failsTheSame);
 }
 
 /** Why a fix that could have landed went out as a PR instead (review M3). */

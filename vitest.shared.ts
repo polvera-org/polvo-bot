@@ -10,6 +10,7 @@
 // Node itself (apps/api's `dist/main.js`, the site-kit bundler resolving `@polvo/ui`). Those
 // packages' `test` tasks keep `dependsOn: ["^build"]` in turbo.json.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { connect, createServer } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -135,6 +136,51 @@ export async function reachableOrFail(probe: () => Promise<void>, skipMessage: s
     }
     await new Promise((resolve) => setTimeout(resolve, RETRY_EVERY_MS));
   }
+}
+
+// --- Loopback suites: skip, or fail ---------------------------------------------------------------
+//
+// Some suites start a server on 127.0.0.1 and talk to it (the pages listener, a fake GitHub's git
+// over HTTP). The fixer's check sandbox allows its uid no connection at all, loopback included (the
+// egress filter's `untrusted_out` chain), so there they cannot pass whatever the change. They skip
+// when a loopback connection is refused, and fail instead under `POLVO_REQUIRE_TEST_DB`, as the
+// database suites do: CI sets it and always has loopback.
+
+export const LOOPBACK_SKIP_MESSAGE =
+  "Loopback TCP refused: this process may not connect to 127.0.0.1 (a sandbox with no network). Loopback tests skipped.";
+
+/** Listen on 127.0.0.1, connect to it once; throws when the connection is refused or hangs. */
+function probeLoopback(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const server = createServer((s) => s.destroy());
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      const socket = connect({ host: "127.0.0.1", port });
+      const done = (err?: Error) => {
+        clearTimeout(timer);
+        socket.destroy();
+        server.close();
+        if (err) reject(err);
+        else resolve();
+      };
+      const timer = setTimeout(() => done(new Error("loopback connect timed out")), 2_000);
+      socket.on("connect", () => done());
+      socket.on("error", done);
+    });
+  });
+}
+
+let loopback: Promise<boolean> | null = null;
+
+/** Whether this process may connect to 127.0.0.1: `false` (skip, said once), or a throw when required. */
+export function loopbackReachable(): Promise<boolean> {
+  loopback ??= reachableOrFail(probeLoopback, LOOPBACK_SKIP_MESSAGE).then((ok) => {
+    if (!ok) console.warn(LOOPBACK_SKIP_MESSAGE);
+    return ok;
+  });
+  return loopback;
 }
 
 // --- Isolation suites: skip, or fail ---------------------------------------------------------------

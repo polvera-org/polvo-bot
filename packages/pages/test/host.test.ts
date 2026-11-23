@@ -5,6 +5,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createPagesServer, hostNameOf, isAllowedHost, type PagesServer } from "../src/index.js";
 import { createTestPages, type TestPages } from "../src/testing.js";
+import { loopbackReachable } from "../../../vitest.shared.js";
+
+const LOOPBACK = await loopbackReachable();
 
 function statusFor(port: number, host: string): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -36,7 +39,7 @@ describe("isAllowedHost", () => {
   });
 });
 
-describe("the pages listener", () => {
+describe.skipIf(!LOOPBACK)("the pages listener", () => {
   let pages: TestPages;
   let server: PagesServer;
   let port: number;

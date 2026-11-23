@@ -117,15 +117,34 @@ export function checkBaseOf(base: { sha: string; ref: string }): CheckBase | nul
 }
 
 /**
- * The same check failing the same way before and after a try: the same exit, the same output.
- * Most often the command cannot run at all here (a tool or a file it needs is missing), which no
- * edit of the change fixes; another try would only fail the same way again.
+ * What a failure says, without what changes from run to run. A turbo run's `Failed:` line names the
+ * failing tasks (`@polvo/api#test, @polvo/pages#test`): those, sorted, are the failure. Otherwise
+ * the output with durations, clock times and the slot's paths taken out, so the same failure
+ * reads the same twice (a live run differed only in "Duration 41.2s" and was tried 4 times).
+ */
+export function failureSignature(tail: string): string {
+  const tasks = [...tail.matchAll(/^\s*Failed:\s+(.+)$/gm)].flatMap((m) => m[1]!.split(",").map((t) => t.trim()));
+  if (tasks.length) return `tasks:${[...new Set(tasks.filter(Boolean))].sort().join(",")}`;
+  return tail
+    .replace(/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?/g, "<time>")
+    .replace(/\b\d{2}:\d{2}:\d{2}(?:\.\d+)?\b/g, "<time>")
+    .replace(/\b\d+(?:\.\d+)?\s?(?:ms|s|m|min)\b/g, "<dur>")
+    .replace(/\/slot-\d+\//g, "/slot-N/")
+    .replace(/[ \t]+$/gm, "")
+    .trim();
+}
+
+/**
+ * The same check failing the same way before and after a try: the same exit, and the same
+ * `failureSignature` (the same failing tasks, or the same output but for timings). Most often the
+ * command cannot run at all here (a tool, a file or a service it needs is missing), which no edit
+ * of the change fixes; another try would only fail the same way again.
  */
 export const failsTheSame = (r: Pick<CheckRow, "baseline" | "fix">) =>
   r.baseline.status === "failed" &&
   r.fix.status === "failed" &&
   r.baseline.exit === r.fix.exit &&
-  r.baseline.tail.trim() === r.fix.tail.trim();
+  failureSignature(r.baseline.tail) === failureSignature(r.fix.tail);
 
 export interface Batch {
   /** One per step of `checkSteps(commands)`, in order; steps that did not run are `not_run`. */
@@ -182,17 +201,6 @@ export async function cachedBaseline(
   if (!row) return null;
   const parsed = storedResults.safeParse(row.results);
   return parsed.success && parsed.data.length === q.commands.length + 1 && knownBaseline(parsed.data) ? parsed.data : null;
-}
-
-/** When the cached baseline of a head for these commands ran, or null when there is none. */
-export async function baselineRanAt(
-  s: Scope,
-  q: { fullName: string; headSha: string; commands: readonly string[] },
-): Promise<Date | null> {
-  const row = await s.deps.store.run(s.space, (db) =>
-    getGhChecks(db, { fullName: q.fullName, headSha: q.headSha, commandsHash: commandsHash(q.commands) }),
-  );
-  return row?.ranAt ?? null;
 }
 
 /** Stores a known baseline; an unknown one (`knownBaseline` false) is not stored. */
