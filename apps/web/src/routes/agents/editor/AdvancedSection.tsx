@@ -111,7 +111,7 @@ export function AdvancedSection({
                   onChange({
                     harness: v,
                     model: "",
-                    ...(form.autonomy && (!v || next?.autonomy !== true) ? { autonomy: false } : {}),
+                    ...(form.autonomy && v && next?.autonomy !== true ? { autonomy: false } : {}),
                   });
                 }}
                 options={[
@@ -218,9 +218,11 @@ export function AdvancedSection({
               ? `Not available. ${autonomyBlocked}`
               : autonomyBlocked
                 ? `On, but its runs ask as usual for now. ${autonomyBlocked}`
-                : form.autonomy
-                  ? "Each run says in the chat whether it worked without asking."
-                  : "Off: it asks before commands and edits that its harness would ask about."
+                : form.autonomy && !form.harness
+                  ? "Each run decides once polvo picks its harness: on Claude Code it works without asking, on a harness that cannot it asks as usual and says so in the chat."
+                  : form.autonomy
+                    ? "Each run says in the chat whether it worked without asking."
+                    : "Off: it asks before commands and edits that its harness would ask about."
           }
         >
           <Switch

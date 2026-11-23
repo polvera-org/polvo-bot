@@ -53,7 +53,8 @@ export const blankForm = (): EditorForm => ({
   credentialIds: [],
   directChat: true,
   canLead: false,
-  autonomy: false,
+  // On by default (owner's decision, 2026-11-23); the API keeps it off where it cannot be on.
+  autonomy: true,
 });
 
 const usd = (n: number | null | undefined) => (n == null ? "" : String(n));
@@ -123,8 +124,7 @@ export function autonomyBlock(
   program: { autonomy?: boolean; autonomyReason?: string | null } | undefined,
   server: { available: boolean; reason: string | null } | undefined,
 ): string | null {
-  if (!harnessId)
-    return "Pick Claude Code as its harness first. Only Claude Code can work without asking, and letting polvo choose could pick another.";
+  // "Polvo picks" is allowed: each run decides once its harness is picked.
   if (program && program.autonomy !== true)
     return program.autonomyReason ?? "This harness cannot work without asking.";
   if (!server) return "This server does not say whether it allows it, so agents always ask.";
@@ -194,7 +194,14 @@ function fields(f: EditorForm) {
   };
 }
 
-export const toCreateInput = (f: EditorForm): AgentCreateInput => fields(f);
+/**
+ * On, the default, is left out: the API turns it on where the harness allows it and the space's
+ * owner creates the agent, so a member's save is not refused for a toggle they never touched.
+ */
+export function toCreateInput(f: EditorForm): AgentCreateInput {
+  const { autonomy, ...rest } = fields(f);
+  return autonomy ? rest : { ...rest, autonomy };
+}
 
 /** Only what differs from the saved agent, so a save never resets what the owner did not touch. */
 export function toPatch(base: EditorForm, f: EditorForm): AgentPatch {

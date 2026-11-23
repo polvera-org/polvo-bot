@@ -388,6 +388,17 @@ describe("agent editor: editing", () => {
 });
 
 describe("agent editor: work without asking", () => {
+  it("is on by default on a new agent that lets polvo pick, and says each run decides", async () => {
+    const user = userEvent.setup();
+    renderApp("/agents/new", polvera);
+    await screen.findByRole("textbox", { name: "Name" });
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    const toggle = await screen.findByRole("switch", { name: /Work without asking/ });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle).toBeEnabled();
+    expect(screen.getByText(/^Each run decides once polvo picks its harness/)).toBeInTheDocument();
+  });
+
   it("is off and unavailable on a Cursor agent, and says why", async () => {
     const user = userEvent.setup();
     renderApp(`/agents/${AGENT.museBuilder}/edit`, { spaceId: SPACE.muse });

@@ -50,7 +50,7 @@ export function readDraft(key: string): StoredDraft | null {
       credentialIds: strs(f.credentialIds),
       directChat: typeof f.directChat === "boolean" ? f.directChat : true,
       canLead: typeof f.canLead === "boolean" ? f.canLead : false,
-      autonomy: typeof f.autonomy === "boolean" ? f.autonomy : false,
+      autonomy: typeof f.autonomy === "boolean" ? f.autonomy : d.autonomy,
     };
     return {
       form,

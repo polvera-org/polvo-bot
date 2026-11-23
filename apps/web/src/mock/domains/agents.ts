@@ -49,13 +49,12 @@ function checkRefs(
     getInSpace<WorkspaceRow>(ctx, T.workspaces, id, "Workspace");
 }
 
-/** As the API: "Work without asking" is refused, with why, for any harness but Claude Code. */
+/**
+ * As the API: "Work without asking" is refused, with why, for a harness that cannot. "Polvo
+ * picks" is allowed; each run decides once its harness is picked.
+ */
 function checkAutonomy(ctx: Parameters<typeof inSpace>[0], on: boolean, harness: string | null) {
-  if (!on) return;
-  if (!harness)
-    throw invalid(
-      "Pick Claude Code as its harness first. Only Claude Code can work without asking, and letting polvo choose could pick another.",
-    );
+  if (!on || !harness) return;
   const p = programOptions(ctx).find((x) => x.id === harness);
   if (!p?.autonomy) throw invalid(p?.autonomyReason ?? autonomyUnsupported(harness));
 }
@@ -97,7 +96,10 @@ export const routes = [
     (ctx) => {
       const v = parse(agentInputSchema, ctx.body);
       checkRefs(ctx, v);
-      checkAutonomy(ctx, v.autonomy ?? false, v.harness);
+      // As the API: left out means on where the harness allows it (the mock plays the owner).
+      const autonomy =
+        v.autonomy ?? (!v.harness || programOptions(ctx).find((x) => x.id === v.harness)?.autonomy === true);
+      checkAutonomy(ctx, autonomy, v.harness);
       const slug = v.slug ?? slugify(v.name);
       if (inSpace<AgentRow>(ctx, T.agents).some((a) => a.slug === slug))
         throw conflict(`An agent called "${slug}" already exists`);
@@ -108,7 +110,7 @@ export const routes = [
         defaultWorkspaceId:
           v.defaultWorkspaceId === undefined ? (v.workspaceIds?.[0] ?? null) : v.defaultWorkspaceId,
         canLead: v.canLead ?? false,
-        autonomy: v.autonomy ?? false,
+        autonomy,
         id: ctx.uuid(),
         spaceId: ctx.space(),
         slug,
