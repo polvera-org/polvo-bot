@@ -173,6 +173,25 @@ Polvo **never**:
 
 Everything it posts is written to the audit log.
 
+### Review rounds on one pull request
+
+Under "Review and fix issues" (the autonomous rubric), the rounds on one pull request are meant to
+end, usually after one or two:
+
+- **The first review** of a pull request is one complete pass: correctness and edge cases, error
+  handling, security, tests, the docs the change makes wrong or leaves out, and, for UI,
+  accessibility and the light and dark themes. Later rounds do not look for more.
+- **A re-review** (any later commit of the same pull request, such as a landed fix) gets the earlier
+  findings still open and checks each one: still there, or resolved. It adds a new finding only if
+  it blocks the merge: a bug (including one the fix introduced, a broken build, data loss) or a
+  security problem. Polvo enforces this too: a new finding that matches no earlier one (by path and
+  title, or path and line) and is not a `security` finding or a `bug` above minor is held back, not
+  posted, and the review run's message says how many were.
+- A re-review with every earlier finding resolved and nothing new that blocks is a clean review,
+  so no fix runs and the ready-to-merge comment follows, once the checks on that commit are green.
+
+The per-pull-request review limit is unchanged.
+
 ## Fix pull requests, stacked on yours
 
 A fix never goes into your branch directly. It is a pull request **into** your pull request's
