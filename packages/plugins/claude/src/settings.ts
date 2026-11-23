@@ -92,6 +92,11 @@ export function claudeSettings(req: RunRequest, sandbox: DevSandbox | null): obj
   const settings: Record<string, unknown> = {
     // Auto-memory writes notes under ~/.claude/projects and reads them into later runs.
     autoMemoryEnabled: false,
+    // The CLI appends "Generated with Claude Code" and a `Co-Authored-By: Claude` trailer to the
+    // commits and PR bodies it writes. The owner's history carries no such lines: empty strings
+    // turn them off (`includeCoAuthoredBy` is the same switch on older CLIs).
+    attribution: { commit: "", pr: "" },
+    includeCoAuthoredBy: false,
     // No bypass mode, except on a run the engine's gate let work without asking (design 9.3):
     // there the setting would stand against `--dangerously-skip-permissions`.
     ...(autonomousRun(req) ? {} : { permissions: { disableBypassPermissionsMode: "disable" } }),
