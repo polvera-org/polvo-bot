@@ -75,7 +75,8 @@
     outline-offset: -2px;
   }
   .polvo-window-tab[data-closable] .polvo-window-tab__tab {
-    padding-right: var(--polvo-space-2);
+    /* room for the cross (24px + its margin) is always reserved, so showing it never resizes the tab */
+    padding-right: calc(24px + var(--polvo-space-2) * 2);
   }
 
   .polvo-window-tab__media {
@@ -117,8 +118,12 @@
 
   /* the cross: a pointer target only (keyboard closes with Delete) */
   .polvo-window-tab__close {
-    display: none;
-    flex: none;
+    position: absolute;
+    top: 50%;
+    right: 0;
+    display: grid;
+    visibility: hidden;
+    transform: translateY(-50%);
     place-items: center;
     width: 24px;
     height: 24px;
@@ -141,24 +146,30 @@
   /* under the pointer or keyboard focus, the cross takes the mark's place */
   @media (hover: hover) {
     .polvo-window-tab:hover > .polvo-window-tab__close {
-      display: grid;
+      visibility: visible;
     }
     .polvo-window-tab:hover .polvo-window-tab__mark {
-      display: none;
+      visibility: hidden;
     }
   }
   .polvo-window-tab:has(> .polvo-window-tab__tab:focus-visible) > .polvo-window-tab__close {
-    display: grid;
+    visibility: visible;
   }
   .polvo-window-tab:has(> .polvo-window-tab__tab:focus-visible) .polvo-window-tab__mark {
-    display: none;
+    visibility: hidden;
   }
-  /* touch: no hover to reveal it, so the selected tab shows its cross, after the mark */
+  /* touch: no hover to reveal it, so the selected tab shows its cross */
   @media (hover: none) {
     .polvo-window-tab[data-selected] > .polvo-window-tab__close {
-      display: grid;
+      visibility: visible;
       width: 32px;
       height: 32px;
+    }
+    .polvo-window-tab[data-closable][data-selected] .polvo-window-tab__tab {
+      padding-right: calc(32px + var(--polvo-space-2) * 2);
+    }
+    .polvo-window-tab[data-selected] .polvo-window-tab__mark {
+      visibility: hidden;
     }
   }
 }
