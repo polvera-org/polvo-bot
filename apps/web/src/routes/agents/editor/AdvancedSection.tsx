@@ -52,7 +52,6 @@ export function AdvancedSection({
       : harnesses.map((h) => ({ ...h, enabled: true, ready: true, reason: null }));
   const harness = programs.find((h) => h.id === form.harness);
   const autonomyBlocked = autonomyBlock(
-    form.harness,
     options?.programs.find((p) => p.id === form.harness),
     options?.autonomy,
   );

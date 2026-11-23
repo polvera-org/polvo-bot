@@ -128,16 +128,16 @@ describe("work without asking", () => {
   const server = { available: true, reason: null };
   it("blocks with the reason: a harness that cannot, a server that does not allow", () => {
     // "Polvo picks" is allowed: each run decides once its harness is picked.
-    expect(autonomyBlock("", undefined, server)).toBeNull();
-    expect(autonomyBlock("", undefined, { available: false, reason: "No walls." })).toBe("No walls.");
-    expect(autonomyBlock("cursor", { autonomy: false, autonomyReason: "Cursor cannot." }, server)).toBe(
+    expect(autonomyBlock(undefined, server)).toBeNull();
+    expect(autonomyBlock(undefined, { available: false, reason: "No walls." })).toBe("No walls.");
+    expect(autonomyBlock({ autonomy: false, autonomyReason: "Cursor cannot." }, server)).toBe(
       "Cursor cannot.",
     );
-    expect(autonomyBlock("claude", { autonomy: true }, { available: false, reason: "No walls." })).toBe(
+    expect(autonomyBlock({ autonomy: true }, { available: false, reason: "No walls." })).toBe(
       "No walls.",
     );
-    expect(autonomyBlock("claude", { autonomy: true }, undefined)).toMatch(/always ask/);
-    expect(autonomyBlock("claude", { autonomy: true }, server)).toBeNull();
+    expect(autonomyBlock({ autonomy: true }, undefined)).toMatch(/always ask/);
+    expect(autonomyBlock({ autonomy: true }, server)).toBeNull();
   });
 
   it("is on by default on a new agent, left to the API; off is sent; a patch carries it only when it moved", () => {

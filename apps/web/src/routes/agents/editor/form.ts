@@ -120,11 +120,10 @@ export const AUTONOMY_GUARANTEE =
  * off is always allowed. The API refuses the same cases with the same words.
  */
 export function autonomyBlock(
-  harnessId: string,
   program: { autonomy?: boolean; autonomyReason?: string | null } | undefined,
   server: { available: boolean; reason: string | null } | undefined,
 ): string | null {
-  // "Polvo picks" is allowed: each run decides once its harness is picked.
+  // No `program` is "polvo picks", which is allowed: each run decides once its harness is picked.
   if (program && program.autonomy !== true)
     return program.autonomyReason ?? "This harness cannot work without asking.";
   if (!server) return "This server does not say whether it allows it, so agents always ask.";
