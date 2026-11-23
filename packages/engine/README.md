@@ -629,22 +629,26 @@ limit (`intakePerMinute`); listeners registered with `listen` see it first and o
 `new` or `/new` is answered with a sentence that points to New chat in the app, and starts
 nothing. Otherwise `threads.send` into the thread `threadFor` picks:
 
-1. A top-level direct message (`place.kind === "dm"`, not `isThreadReply`): the default agent's
-   default thread.
-2. Else the thread whose `origin_key` is `<channelId>:<conversationKey>` (a Slack thread, in a
-   channel or under a direct message), unarchived first if it was archived.
-3. Else a new thread of the default agent with that `origin_key`, titled with the first 60
-   characters of the message. Two first messages racing on `threads_origin_key_uq` end in the
+1. The `origin_key`: for a top-level direct message (`place.kind === "dm"`, not
+   `isThreadReply`) it is `<channelId>:dm:<placeId>`, one chat per direct message; otherwise
+   `<channelId>:<conversationKey>` (a Slack thread, in a channel or under a direct message).
+2. The thread with that `origin_key`, unarchived first if it was archived. It keeps its agent: a
+   later change of the answering agent applies to new chats only.
+3. Else a new thread of the default agent with that `origin_key` (origin `channel`), titled
+   `<channel name> DM` (for example "Slack DM") for a direct message, or with the first 60
+   characters of the message otherwise. Two first messages racing on `threads_origin_key_uq` end in the
    same thread.
 
 The binding (`channel_bindings`) is still written for every message; it no longer picks the
 thread. The run's final summary is sent back to the same conversation, redacted and cut to the
-channel's length; for a top-level direct message the answer is top-level too. Where to send it (the
+channel's length; for a top-level direct message the answer is top-level too. A run in a direct
+message's own chat (`origin_key` starting `<channelId>:dm:`) answers top-level, as does a default
+chat, which older bindings from before DM chats still point at. Where to send it (the
 place id) is stored on the channel binding and updated when the conversation moves, so a reply
 after a restart still finds it. A run the host started in a thread that is not a child's
 (origin `delegation`, for example a lead woken by reports) answers in Slack only when the thread's
 newest message written by a person came from a channel: top-level in the direct message for a
-default thread, in its Slack thread otherwise.
+direct message's own thread or a default thread, in its Slack thread otherwise.
 
 ### Audit (`src/audit/`): the `Audit` key
 
