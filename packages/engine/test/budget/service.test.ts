@@ -152,7 +152,7 @@ describe.skipIf(!reachable)("budget service", () => {
     });
 
     const space2 = await db.space();
-    const spent = await agentWithRunCost(space2, 10_000_000);
+    const spent = await agentWithRunCost(space2, 60_000_000);
     expect(await budget.planRun(space2, { agentId: spent.id })).toMatchObject({
       ok: false,
       cap: "agent_week",
@@ -192,7 +192,7 @@ describe.skipIf(!reachable)("budget service", () => {
 
     // The agent's week used up, and a parent with nothing left: still not refused.
     const space2 = await db.space();
-    const spent = await agentWithRunCost(space2, 10_000_000);
+    const spent = await agentWithRunCost(space2, 60_000_000);
     expect(
       await budget.planRun(space2, {
         agentId: spent.id,
