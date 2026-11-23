@@ -170,9 +170,17 @@ commit is pushed straight onto the pull request's branch instead:
   refuses it (`expectHeadSha`, as today).
 
 Everywhere else (a person's pull request, a red or missing check) the fix stays a stacked pull
-request. `landFixes: "own_prs" | "never"` is a parameter; "never" gives stacked pull requests
+request. `landFixes: "own_prs" | "same_repo" | "never"` is a parameter; "never" gives stacked pull requests
 always. This changes one sentence in `docs/github.md`: Polvo never pushes to *your* branch; it may
 add a checked fix commit to a branch it made itself.
+
+Later addition: `landFixes: "same_repo"` ("yolo mode", the owner's choice on the GitHub screen
+under "Review and fix issues"). It drops the bot-account, branch-name and `openedByPolvo` rules:
+a green fix lands on any same-repository pull request. Still required: green checks, not a fork,
+not the default or a protected branch, `expectHeadSha`, one commit, no dependency or lockfile
+change (stacked instead). The engine takes `anyBranch: true` on `publishFix` (land mode only) to
+push to a branch outside `agent/*`/`polvo/*`. Risk: Polvo pushes onto people's branches; they must
+pull before pushing again.
 
 Risk to settle in the build (not verified here): a proposal's chat keeps the local branch as the
 source of truth. After a commit lands on the remote branch (by this, or by merging a stacked fix
