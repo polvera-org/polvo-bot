@@ -18,6 +18,15 @@ agent or changes its look. Your main agent keeps the name and face you gave it a
 any agent you renamed or redressed. After the update the agent counts as unedited, so the next
 update is offered cleanly.
 
+## Work without asking on a bundled agent
+
+A core agent you chat with (Polvo, Juno, Quill, Scout, Pixel and the rest of the core catalog) is
+added with **Work without asking** on. An agent from a plugin's bundle, such as GitHub's Reviewer
+and Fixer, is added with it off. The setting is written only when the agent is first added: an
+update never changes it, so an agent you turned off stays off. Agents already in a space are not
+changed. Whether a run really works without asking is decided per run; see
+[security.md](security.md#who-has-it-on).
+
 ## Routes
 
 `GET /api/market`, `GET /api/market/:id`, `POST /api/market/:id/install`, `POST /api/market/:id/update`

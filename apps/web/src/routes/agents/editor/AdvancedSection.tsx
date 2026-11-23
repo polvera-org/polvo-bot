@@ -52,7 +52,6 @@ export function AdvancedSection({
       : harnesses.map((h) => ({ ...h, enabled: true, ready: true, reason: null }));
   const harness = programs.find((h) => h.id === form.harness);
   const autonomyBlocked = autonomyBlock(
-    form.harness,
     options?.programs.find((p) => p.id === form.harness),
     options?.autonomy,
   );
@@ -111,7 +110,7 @@ export function AdvancedSection({
                   onChange({
                     harness: v,
                     model: "",
-                    ...(form.autonomy && (!v || next?.autonomy !== true) ? { autonomy: false } : {}),
+                    ...(form.autonomy && v && next?.autonomy !== true ? { autonomy: false } : {}),
                   });
                 }}
                 options={[
@@ -218,9 +217,11 @@ export function AdvancedSection({
               ? `Not available. ${autonomyBlocked}`
               : autonomyBlocked
                 ? `On, but its runs ask as usual for now. ${autonomyBlocked}`
-                : form.autonomy
-                  ? "Each run says in the chat whether it worked without asking."
-                  : "Off: it asks before commands and edits that its harness would ask about."
+                : form.autonomy && !form.harness
+                  ? "Each run decides once polvo picks its harness: on Claude Code it works without asking, on a harness that cannot it asks as usual and says so in the chat."
+                  : form.autonomy
+                    ? "Each run says in the chat whether it worked without asking."
+                    : "Off: it asks before commands and edits that its harness would ask about."
           }
         >
           <Switch

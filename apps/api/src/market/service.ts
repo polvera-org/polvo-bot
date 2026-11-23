@@ -358,6 +358,10 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
           allowedTools: e.tools,
           avatarSeed: e.avatarSeed,
           directChat: e.directChat,
+          // A core agent you chat with works without asking by default (owner's decision,
+          // 2026-11-23). Only on its first install: an update never writes the setting, so an
+          // agent the owner turned off stays off. A plugin's agents (GitHub's) stay off.
+          ...(src.plugin === MARKET_PLUGIN && e.directChat ? { autonomy: true } : {}),
           runCapMicrousd: suggested?.runCapMicrousd ?? null,
           weekCapMicrousd: suggested?.weeklyCapMicrousd ?? null,
           sourcePlugin: src.plugin,

@@ -12,6 +12,7 @@ import type { FakeHarness } from "@polvo/kernel/testing";
 import type { RunEvent, RunRequest, UpstreamAuth } from "@polvo/kernel";
 import { getRun, updateAgent } from "@polvo/db";
 
+import { autonomyUnsupported } from "../../src/index.js";
 import type { EngineConfig } from "../../src/index.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
@@ -100,6 +101,30 @@ describe.skipIf(!reachable)("work without asking, as the runner wires it", () =>
       expect(req.processLimits ?? null).toBeNull();
       expect(autonomyNotices(await t.events(started.runId))).toEqual(want);
     }
+  });
+
+  // "Polvo picks" (no harness on the agent): the gate runs on the harness the run was given, never
+  // before it is picked. A picked harness that cannot asks as usual and says why; a capable one
+  // goes on to the host's conditions.
+  it("with polvo picking, the gate decides on the picked harness", async () => {
+    const plain = createFakeHarness({ id: "auto-picked-plain", name: "Plain harness" });
+    const t1 = await boot(plain);
+    const a1 = await t1.agent({ harness: null, autonomy: true });
+    plain.script(fakeScripts.reply("ok"));
+    const r1 = await t1.engine.runs.start(t1.space, { agentId: a1.id, prompt: "Fix it.", origin: owner(t1.ownerId) });
+    await t1.done(r1.runId);
+    expect(plain.calls.find((c) => c.req.runId === r1.runId)!.req.autonomy).toBeUndefined();
+    expect(autonomyNotices(await t1.events(r1.runId))).toEqual([
+      `Asks as usual: ${autonomyUnsupported("Plain harness")}`,
+    ]);
+
+    const able = autonomous("auto-picked-able");
+    const t2 = await boot(able);
+    const a2 = await t2.agent({ harness: null, autonomy: true });
+    able.script(fakeScripts.reply("ok"));
+    const r2 = await t2.engine.runs.start(t2.space, { agentId: a2.id, prompt: "Fix it.", origin: owner(t2.ownerId) });
+    await t2.done(r2.runId);
+    expect(autonomyNotices(await t2.events(r2.runId))).toEqual([HOST_NO]);
   });
 
   // M1: the three ways a run has no per-run model proxy grant. In each, the request reaches the
