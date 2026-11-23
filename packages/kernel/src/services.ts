@@ -314,6 +314,11 @@ export interface ManagedWorkspaceService {
       mode?: "stacked" | "land";
       /** `land`: the repository's default branch, which is never landed on. Required there. */
       defaultBranch?: string;
+      /**
+       * `land` only (`landFixes: "same_repo"`): `base` may be any branch but `defaultBranch`, not
+       * just agent/* or polvo/*. The one-commit, head and dependency rules still hold.
+       */
+      anyBranch?: boolean;
     },
   ): Promise<{ prUrl: string | null; prNumber: number | null; pushedSha: string }>;
   /**

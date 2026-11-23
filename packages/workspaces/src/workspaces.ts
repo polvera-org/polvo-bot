@@ -2208,11 +2208,18 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
          * update can only be that fast-forward. Anything else is refused and nothing is pushed.
          */
         onto?: string;
+        /**
+         * With `onto` only: the remote branch may be any name but `baseBranch`, not just an
+         * agent/* or polvo/* one (`landFixes: "same_repo"`).
+         */
+        anyBranch?: boolean;
       },
     ): Promise<{ sha: string; remoteBranch: string }> {
       checkRef(c);
       const remoteBranch = o.remoteBranch ?? c.branch;
-      const refspec = pushRefspec(c.branch, o.baseBranch, remoteBranch);
+      if (o.anyBranch && o.onto === undefined)
+        throw new WorkspaceError("config", "anyBranch needs onto");
+      const refspec = pushRefspec(c.branch, o.baseBranch, remoteBranch, o.anyBranch === true);
       classifyRemoteUrl(o.remoteUrl, { allowLocal, allowLoopbackHttp: allowHttp(o.remoteUrl) });
       return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
         const mirror = await mirrorOf(c.mirrorPath);

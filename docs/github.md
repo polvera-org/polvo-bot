@@ -252,10 +252,31 @@ hold: every check passed with the fix; the pull request was opened by the bot ac
 Polvo's own flow (a fix pull request, a proposal, or a chat's pull request, including one a
 computer run opened and the work watcher recorded); it is from this repository, on a `polvo/` or
 `agent/` branch that is not the default branch and not protected. Anything else is a stacked pull
-request as above. The pull request gets a comment saying which commit was added.
+request as above. The pull request gets a comment saying which commit was added. To land on
+people's pull requests too, see the next section.
 
 The fix itself is still an untrusted edit run: the fixer has no shell and no credential, and Polvo
 runs the checks and pushes.
+
+### Fixes on any pull request in the repository ("yolo mode")
+
+Under "Review and fix issues", the **Fixes go onto** select on the repository's row has a second
+choice: **Any PR in this repo (commits fixes to the PR branch)** (`landFixes: "same_repo"`). A fix
+that passes every check is then pushed as one commit straight onto the branch of *any* pull request
+from this repository, whoever opened it and whatever the branch is called. The bot-account, branch
+name and "opened through Polvo" rules above no longer apply. These still do:
+
+- every check passed with the fix; with no checks run, or a check still broken, it stays a stacked
+  or draft pull request;
+- the pull request is from this repository, not a fork;
+- its branch is not the default branch and not protected;
+- the branch has not moved since the review (otherwise the fix is thrown away);
+- the push is exactly one commit on top of the reviewed head, never forced;
+- a fix that changes dependencies or a lockfile goes out as a stacked pull request.
+
+**Risk:** Polvo pushes onto branches people are working on. Pull before you push again, or your
+next push is rejected as not a fast-forward. Leave the select on "Pull requests polvo opened" (the
+default) if that is not what you want. Switching the repository to "Small things" turns landing off.
 
 ## Escalations
 

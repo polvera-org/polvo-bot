@@ -183,6 +183,21 @@ export const FIX_MODES: { value: GithubFixMode; label: string }[] = [
   { value: "all", label: "Everything it can" },
 ];
 
+/**
+ * Where a green fix of Everything it can goes. Stored `never` shows as the preset's own (polvo's
+ * pull requests): only `same_repo` changes what lands.
+ */
+export const LAND_FIXES: { value: "own_prs" | "same_repo"; label: string }[] = [
+  { value: "own_prs", label: "Pull requests polvo opened" },
+  { value: "same_repo", label: "Any PR in this repo (commits fixes to the PR branch)" },
+];
+
+export const LAND_FIXES_TEXT: Record<"own_prs" | "same_repo", string> = {
+  own_prs: "A fix that passes its checks goes onto the branch of pull requests polvo opened. Everywhere else it opens a small pull request into the branch.",
+  same_repo:
+    "A fix that passes its checks is committed straight onto the branch of any pull request from this repository, yours too. Pull before you push again. Default and protected branches, forks and dependency changes still get a pull request.",
+};
+
 /** What each fix mode does, in a sentence or three. */
 export const FIX_MODE_TEXT: Record<GithubFixMode, string> = {
   off: "Reviews only. What needs a person comes to you.",

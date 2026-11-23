@@ -1,6 +1,6 @@
 // A repo row's fix controls on the GitHub screen (github-autofix design §2.3): the fix mode, the
 // checks a fix must pass, and who may answer polvo's questions. Kit components only.
-import type { GithubFixMode, GithubRepoPatch } from "@polvo/shared";
+import type { GithubFixMode, GithubLandFixes, GithubRepoPatch } from "@polvo/shared";
 import { Button, Select, SuggestionChip, Textarea } from "@polvo/ui";
 import { useState, type FormEvent } from "react";
 
@@ -9,6 +9,8 @@ import {
   ANYONE_MAY_ANSWER,
   FIX_MODES,
   FIX_MODE_TEXT,
+  LAND_FIXES,
+  LAND_FIXES_TEXT,
   STRICTER_ANSWERERS,
   parseChecks,
   parseLogins,
@@ -73,6 +75,37 @@ export function FixMode({
         onChange={(v) => {
           const mode = FIX_MODES.find((m) => m.value === v)?.value;
           if (mode && mode !== s.fixMode) onChange(mode);
+        }}
+      />
+    </div>
+  );
+}
+
+/**
+ * Everything it can only: where a fix that passes its checks goes. The kit's select, never a
+ * native one.
+ */
+export function LandFixes({
+  repo,
+  busy,
+  onChange,
+}: {
+  repo: GithubRepo;
+  busy: boolean;
+  onChange: (landFixes: GithubLandFixes) => void;
+}) {
+  const value = repo.settings.landFixes === "same_repo" ? "same_repo" : "own_prs";
+  return (
+    <div className="gh-repo__field gh-repo__field--wide">
+      <Select
+        label={<ForRepo name="Fixes go onto" repo={repo.fullName} />}
+        hint={LAND_FIXES_TEXT[value]}
+        options={LAND_FIXES}
+        value={value}
+        disabled={busy}
+        onChange={(v) => {
+          const next = LAND_FIXES.find((m) => m.value === v)?.value;
+          if (next && next !== value) onChange(next);
         }}
       />
     </div>

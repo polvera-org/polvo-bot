@@ -373,6 +373,87 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(w.gh.openedPulls()).toHaveLength(0);
   });
 
+  // ── landFixes: "same_repo" ────────────────────────────────────────────────────────────────
+
+  it("same_repo lands on a person's pull request on any branch name, and asks the engine for anyBranch", async () => {
+    for (const [i, ref] of ["feature-1", "release/x", OWN].entries()) {
+      if (i) await w.close();
+      const r = await setup({ own: false, ref });
+      checks();
+      const out = await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }));
+      expect(out).toMatchObject({ port: "fixed", output: { state: "fixed", fixPrUrl: null } });
+      expect(w.workspaces.published).toEqual([
+        expect.objectContaining({ mode: "land", base: ref, defaultBranch: "main", expectHeadSha: sha("a"), anyBranch: true }),
+      ]);
+      expect(ownUpdates(ref)).toEqual([
+        { repo: REPO, ref: `refs/heads/${ref}`, before: sha("a"), after: prHead(), forced: false, applied: true },
+      ]);
+      expect(w.gh.openedPulls()).toHaveLength(0);
+      expect(await ledger(fixId(out))).toMatchObject({ delivered: "landed" });
+    }
+  });
+
+  it("same_repo still needs green checks: red or none keeps the stacked or draft PR", async () => {
+    const cases: [string, Record<string, unknown>, Parameters<typeof checks>[0] | null, string][] = [
+      ["no checks declared", { checks: [] }, null, "draft"],
+      ["red before and after", {}, { head: false, fix: false }, "stacked"],
+      ["broken by the fix", {}, { fix: false }, "draft"],
+    ];
+    for (const [i, [name, config, said, delivered]] of cases.entries()) {
+      if (i) await w.close();
+      const r = await setup({ own: false, ref: "feature-1" });
+      if (said) checks(said);
+      const out = await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo", ...config }));
+      expect({ name, landed: landed().length, own: ownUpdates("feature-1").length }).toEqual({ name, landed: 0, own: 0 });
+      expect({ name, delivered: (await ledger(fixId(out)))!.delivered }).toEqual({ name, delivered });
+    }
+  });
+
+  it("same_repo refuses a protected or default branch and never fixes a fork", async () => {
+    let r = await setup({ own: false, ref: "feature-1" });
+    w.gh.state.repos[REPO]!.protectedBranches = ["feature-1"];
+    expect(await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }))).toMatchObject({ output: { state: "escalated", reason: "fix_refused" } });
+    expect(w.gh.state.refUpdates).toEqual([]);
+    await w.close();
+
+    r = await setup({ own: false, ref: "feature-1" });
+    checks();
+    const out = await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }), () => {
+      w.gh.state.repos[REPO]!.default_branch = "feature-1";
+    });
+    expect((out as { summary: string }).summary).toContain("is the default branch now.");
+    expect(w.gh.state.refUpdates).toEqual([]);
+    await w.close();
+
+    r = await setup({ own: false, ref: "feature-1", fork: true });
+    checks();
+    expect(await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }))).toMatchObject({ output: { state: "skipped", reason: "fork" } });
+    expect(w.gh.state.refUpdates).toEqual([]);
+  });
+
+  it("same_repo: a moved head throws the fix away; a dependency change goes out stacked", async () => {
+    let r = await setup({ own: false, ref: "feature-1" });
+    checks();
+    const ws = w.workspaces;
+    const publish = ws.publishFix.bind(ws);
+    ws.publishFix = (space, q) => publish(space, { ...q, expectHeadSha: sha("f") });
+    expect(await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }))).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
+    expect(ownUpdates("feature-1")).toEqual([]);
+    await w.close();
+
+    r = await setup({ own: false, ref: "feature-1" });
+    checks();
+    w.workspaces.refuseNext(
+      Object.assign(new Error("The fix changes dependencies or a lockfile: package.json."), { code: "refused", detail: { reason: "dependencies" } }),
+    );
+    const out = await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }));
+    expect(out).toMatchObject({ output: { state: "fixed" } });
+    expect(landed()).toHaveLength(0);
+    expect(w.gh.openedPulls(REPO)).toHaveLength(1);
+    expect(ownUpdates("feature-1")).toEqual([]);
+    expect(await ledger(fixId(out))).toMatchObject({ delivered: "stacked" });
+  });
+
   // ── landing ────────────────────────────────────────────────────────────────────────────────
 
   it("lands one fix commit on the bot's own PR as a fast-forward of the reviewed head, and says so on the PR", async () => {
