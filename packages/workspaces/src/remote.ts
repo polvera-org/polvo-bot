@@ -247,11 +247,12 @@ export function assertPushable(branch: string, baseBranch?: string): void {
 
 /**
  * The guard on the name a push lands on: the agent branch's own name, or a `polvo/<slug>` name
- * (at most 60 characters), and never the base branch.
+ * (at most 60 characters), and never the base branch. `anyBranch` (landing a fix with
+ * `landFixes: "same_repo"`): any valid name but the base branch.
  */
-export function assertRemoteBranch(name: string, baseBranch?: string): void {
+export function assertRemoteBranch(name: string, baseBranch?: string, anyBranch = false): void {
   const ok =
-    (AGENT_BRANCH_RE.test(name) || (POLVO_REMOTE_BRANCH_RE.test(name) && name.length <= 60)) &&
+    (anyBranch || AGENT_BRANCH_RE.test(name) || (POLVO_REMOTE_BRANCH_RE.test(name) && name.length <= 60)) &&
     name !== baseBranch;
   if (!ok)
     throw new WorkspaceError(
@@ -265,10 +266,15 @@ export function assertRemoteBranch(name: string, baseBranch?: string): void {
  * Refspec for one push: the local agent branch onto the same name, or onto `remoteBranch`. No `+`,
  * so never a force push.
  */
-export function pushRefspec(branch: string, baseBranch?: string, remoteBranch?: string): string {
+export function pushRefspec(
+  branch: string,
+  baseBranch?: string,
+  remoteBranch?: string,
+  anyBranch = false,
+): string {
   assertPushable(branch, baseBranch);
   const to = remoteBranch ?? branch;
-  assertRemoteBranch(to, baseBranch);
+  assertRemoteBranch(to, baseBranch, anyBranch);
   return `refs/heads/${branch}:refs/heads/${to}`;
 }
 

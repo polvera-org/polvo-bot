@@ -92,4 +92,17 @@ describe("push onto a head (landing)", () => {
     await f.ws.push(a, { remoteUrl: f.remote, baseBranch: "main", remoteBranch: "agent/own-work", onto: a.baseSha });
     expect(tipOf("agent/own-work")).toBe(aTip);
   });
+
+  test("anyBranch lands on any name but the base branch, and only with onto", async () => {
+    const { c, tip } = await landing("feature-x");
+    await expect(
+      f.ws.push(c, { remoteUrl: f.remote, baseBranch: "main", remoteBranch: "feature-x", anyBranch: true }),
+    ).rejects.toMatchObject({ code: "config" });
+    await expect(
+      f.ws.push(c, { remoteUrl: f.remote, baseBranch: "main", remoteBranch: "main", onto: c.baseSha, anyBranch: true }),
+    ).rejects.toMatchObject({ code: "refused" });
+    const out = await f.ws.push(c, { remoteUrl: f.remote, baseBranch: "main", remoteBranch: "feature-x", onto: c.baseSha, anyBranch: true });
+    expect(out).toEqual({ sha: tip, remoteBranch: "feature-x" });
+    expect(tipOf("feature-x")).toBe(tip);
+  });
 });

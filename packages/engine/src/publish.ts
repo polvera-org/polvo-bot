@@ -216,7 +216,7 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
       if (!q.defaultBranch)
         throw new EngineError("invalid", "Landing a fix needs the repository's default branch.");
       try {
-        assertRemoteBranch(q.base, q.defaultBranch);
+        assertRemoteBranch(q.base, q.defaultBranch, q.anyBranch === true);
       } catch {
         refuse("not_own_branch", [q.base]);
       }
@@ -260,6 +260,7 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
           baseBranch: q.defaultBranch!,
           remoteBranch: q.base,
           onto: q.expectHeadSha,
+          ...(q.anyBranch ? { anyBranch: true } : {}),
           ...(auth ? { auth } : {}),
         });
         return { pushedSha: pushed.sha, prUrl: null, prNumber: null };

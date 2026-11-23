@@ -353,6 +353,32 @@ describe.skipIf(!reachable)("publishFix", () => {
     await expect(svc.publishFix(t.space, q)).rejects.toMatchObject({ detail: { reason: "head_moved" } });
   });
 
+  it("land with anyBranch (landFixes same_repo): a person's branch takes one commit; the default branch and a moved head never", async () => {
+    const svc = t.kernel.services.get(ManagedWorkspaces);
+    git(remote, "update-ref", "refs/heads/feature/people-work", prSha);
+    const session = await fixSession("agent/fix-1-any");
+    writeFileSync(path.join(session.checkoutPath!, "any.txt"), "any\n");
+    const out = await svc.commitFix(t.space, { pluginId: "github", sessionId: session.id, message: "polvo: fix findings in #1" });
+    const q = {
+      sessionId: session.id,
+      base: "feature/people-work",
+      title: "Fix",
+      body: "b",
+      expectHeadSha: prSha,
+      mode: "land" as const,
+      defaultBranch: "main",
+      anyBranch: true,
+    };
+    // Without the flag it is not Polvo's branch.
+    await expect(svc.publishFix(t.space, { ...q, anyBranch: false })).rejects.toMatchObject({ detail: { reason: "not_own_branch" } });
+    await expect(svc.publishFix(t.space, { ...q, base: "main" })).rejects.toMatchObject({ detail: { reason: "not_own_branch" } });
+    await expect(svc.publishFix(t.space, { ...q, expectHeadSha: "0".repeat(40) })).rejects.toMatchObject({ detail: { reason: "head_moved" } });
+    const pub = await svc.publishFix(t.space, q);
+    expect(pub).toEqual({ pushedSha: out.sha, prUrl: null, prNumber: null });
+    expect(git(remote, "rev-list", "--parents", "-n", "1", out.sha!)).toBe(`${out.sha} ${prSha}`);
+    expect(git(remote, "rev-parse", "refs/heads/main")).not.toBe(out.sha);
+  });
+
   // Review of PR #12 (as m1 for proposals): `polvo/fix-<pr>-<sha12>` is public. A branch of that
   // name someone else made (at the PR head, with a PR of their own) is never fast-forwarded and
   // its PR never adopted; a branch Polvo pushed itself is updated as before.
