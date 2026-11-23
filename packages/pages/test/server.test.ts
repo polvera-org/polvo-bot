@@ -5,8 +5,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createPagesServer, SECURITY_HEADERS, type DeployResult, type PagesServer } from "../src/index.js";
 import { createTestPages, type TestPages } from "../src/testing.js";
+import { loopbackReachable } from "../../../vitest.shared.js";
 import { checkoutWithSite, removeDir, siteFiles } from "./helpers.js";
 
+const LOOPBACK = await loopbackReachable();
 const space = testSpace();
 let pages: TestPages;
 let server: PagesServer;
@@ -50,6 +52,7 @@ async function enter(): Promise<string> {
 }
 
 beforeAll(async () => {
+  if (!LOOPBACK) return;
   pages = await createTestPages({ spaces: [space] });
   server = createPagesServer({ service: pages.service, verifySession: (req) => Promise.resolve(req.headers.cookie === "session=ok"), appUrl: "http://127.0.0.1:4410" });
   const port = await server.listen(0);
@@ -59,12 +62,12 @@ beforeAll(async () => {
   await publish(1);
 });
 afterAll(async () => {
-  await server.close();
+  await server?.close();
   for (const d of checkouts) await removeDir(d);
-  await pages.cleanup();
+  await pages?.cleanup();
 });
 
-describe("pages listener", () => {
+describe.skipIf(!LOOPBACK)("pages listener", () => {
   it("needs the owner's session at the live entry", async () => {
     const r = await get(`/${space.slug}/site/`);
     expect(r.status).toBe(401);

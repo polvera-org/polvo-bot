@@ -9,13 +9,17 @@ import { startFakeGithub, type FakeGithub } from "@polvo/plugin-github/testing";
 import { createWorkspaces, loopbackGitBaseFromEnv } from "@polvo/workspaces";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { loopbackReachable } from "../../../vitest.shared.js";
+
 const TOKEN = "ghp_loopback_live_check";
 const REPO = "acme/app";
 
+const LOOPBACK = await loopbackReachable();
 let tmp = "";
 let gh: FakeGithub;
 
 beforeAll(async () => {
+  if (!LOOPBACK) return;
   tmp = realpathSync(mkdtempSync(path.join(tmpdir(), "polvo-loopback-git-")));
   gh = await startFakeGithub({ gitRoot: path.join(tmp, "git") });
   gh.state.tokens[TOKEN] = { user: { id: 1, login: "polvo-bot" } };
@@ -32,7 +36,7 @@ const workspacesFor = (env: Record<string, string | undefined>, dataDir: string)
   return createWorkspaces({ dataDir, ...(base ? { allowLoopbackHttp: { base } } : {}) });
 };
 
-describe("managed workspaces over a loopback fake GitHub", () => {
+describe.skipIf(!LOOPBACK)("managed workspaces over a loopback fake GitHub", () => {
   it("clones and pushes over loopback http when POLVO_GITHUB_GIT_BASE is the fake", async () => {
     const data = path.join(tmp, "data-ok");
     mkdirSync(path.join(data, "repos", "s"), { recursive: true });

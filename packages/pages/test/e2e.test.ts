@@ -21,9 +21,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createPagesServer, pageTools, PAGE_TOOL_NAMES, type PagesServer } from "../src/index.js";
 import { createTestPages, type TestPages } from "../src/testing.js";
+import { loopbackReachable } from "../../../vitest.shared.js";
 import { removeDir, tempDir } from "./helpers.js";
 
 const run = promisify(execFile);
+const LOOPBACK = await loopbackReachable();
 const BIN = join(dirname(createRequire(import.meta.url).resolve("@polvo/site-kit")), "../bin/polvo-site.mjs");
 
 let space: SpaceRef;
@@ -65,7 +67,7 @@ describe("site to live page", () => {
     expect(packed.bytes).toBeGreaterThan(0);
   }, 120_000);
 
-  it("deploys with the tool, publishes through an approval and serves it", async () => {
+  it.skipIf(!LOOPBACK)("deploys with the tool, publishes through an approval and serves it", async () => {
     const fakes = createFakeServices();
     for (const t of pageTools(pages.service)) fakes.tools.add(t);
     const runRef = { runId: randomUUID(), sessionId: randomUUID(), agentId: randomUUID(), checkoutPath: checkout };
