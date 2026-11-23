@@ -74,8 +74,14 @@ are transparent with muted text. Hover and pressed are overlays (`background-ima
 a fill (`background-color`), declared after `:hover` with the same specificity, so a hovered
 selected tab still reads as selected.
 
-Tabs shrink from 220px to 112px, then the strip scrolls sideways. Its scrollbar is hidden on
-purpose (a bar would break the join); keep another way to reach every tab, such as a menu.
+Tabs shrink from 220px to 112px, or to 120px when they have a cross, then the strip scrolls
+sideways. On touch screens the selected tab stops at 160px, so its mark and its larger cross both
+fit. The strip's scrollbar is hidden on purpose (a bar would break the join); keep another way to reach
+every tab, such as a menu.
+
+On a tab with a cross, the mark and the cross share one spot at the end: the cross shows in the
+mark's place, which is at least 24px wide. A wider mark, such as a `CountBadge` reading "99+",
+takes the room it needs and the label shrinks for it.
 
 ## Do / Don't
 
