@@ -1,0 +1,85 @@
+# ministack execution flow — closing the review → fix → green loop on real PRs.
+# RULE: parallelism is the ABSENCE of a dependency edge.
+# Validate with: node scripts/validate-flow.mjs docs/plans/github-loop.flow.yaml
+
+slug: github-loop
+name: Close the review → fix → green loop
+summary: >-
+  The autofix loop exists (review, needs_human rubric, fix, land, ready). It only trusts checks Polvo
+  runs in its sandbox, ignores the PR's real GitHub CI, stalls on conflicts with the base, and makes
+  the owner answer questions on GitHub. Close those gaps so a PR reaches "Ready to merge" with no
+  babysitting, proven on a real polvo-bot PR.
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: soak0
+    phase: plan
+    agent: nebula
+    title: Baseline soak — run today's loop on a real polvo-bot PR on the VPS, log every stall
+    depends_on: []
+    artifacts: [docs/plans/github-loop.soak.md]
+    status: doing
+
+  - id: design
+    phase: plan
+    agent: turing
+    title: Design CI signal, base sync, in-app answers, round/budget caps (fold soak findings in)
+    depends_on: [soak0]
+    artifacts: [docs/plans/github-loop.design.md]
+    status: todo
+
+  - id: s1-ci
+    phase: implement
+    agent: ada
+    title: GitHub CI as input — wait for check runs on the head, red jobs + log tail → fixer, ready needs CI green
+    depends_on: [design]
+    artifacts: [packages/plugins/github/src/ci.ts, packages/plugins/github/src/ready.ts, packages/plugins/github/src/trigger.ts]
+    status: todo
+
+  - id: s2-base
+    phase: implement
+    agent: ada
+    title: Base sync — PR behind or conflicted → merge base in sandbox, agent resolves, land under same rules
+    depends_on: [design]
+    artifacts: [packages/plugins/github/src/sync.ts, packages/plugins/github/src/fix.ts]
+    status: todo
+
+  - id: s3-answers
+    phase: implement
+    agent: ada
+    title: Answer needs_human in the Review page — bot posts the choice, resolves thread, loop resumes
+    depends_on: [s1-ci]
+    artifacts: [apps/web/src/routes/review/, packages/plugins/github/src/questions.ts]
+    status: todo
+
+  - id: s4-status
+    phase: implement
+    agent: ada
+    title: Loop state per PR in the app — round n/cap, waiting on (CI | answer | fix), last stop reason
+    depends_on: [s2-base]
+    artifacts: [apps/web/src/routes/review/, packages/db/src/github.ts]
+    status: todo
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: QA + security review (land rules, CI log injection, answer auth) — light and dark theme
+    depends_on: [s3-answers, s4-status]
+    artifacts: [docs/plans/github-loop.review.md]
+    status: todo
+
+  - id: soak1
+    phase: verify
+    agent: nebula
+    title: Live soak on VPS — 3 real PRs (clean, red CI, conflict) reach Ready to merge unattended
+    depends_on: [review]
+    artifacts: [docs/plans/github-loop.soak.md]
+    status: todo
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: docs/github.md loop section, CHANGELOG
+    depends_on: [soak1]
+    artifacts: [docs/github.md, CHANGELOG.md]
+    status: todo
