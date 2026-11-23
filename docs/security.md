@@ -441,6 +441,10 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
 - **Low findings S-10 to S-20** are in the security review's backlog. S-19 (CI security checks)
   is the most urgent now that agents open pull requests.
 
+## Verified live
+
+- **Work without asking, end to end** (2026-11-23, homelab, image `9188ee3ffa3f` and earlier `7ecd5bc35fea`). The owner turned on Work without asking on a Claude Code agent with `POLVO_COMPUTER=on`. The run got the computer (the four computer self-test lines passed), edited a file, committed, pushed `polvo/fix-tab-size-on-hover` with real `git` through the credential broker and opened pull request #15 with `gh`. With the setting off, the same request fell back to a pull request proposal, as designed.
+
 ## Not yet verified
 
 Things the code or a review assumes that nobody has yet seen work against the real service. Each
@@ -464,12 +468,6 @@ stays here until someone checks it, then moves out with the date and the result.
   script get past `Bash(git push:*)`): enforced, but not a boundary.
 - **Claude with permissions skipped** must never get `IS_SANDBOX=1` (it lifts the CLI's refusal to
   run as root) and never be combined with `--restricted` (the two conflict).
-- **Work without asking, end to end.** The gate (`packages/engine/src/runs/autonomy.ts`) and the
-  Claude arguments are tested with fakes only. No Claude run with `--dangerously-skip-permissions`
-  has gone through polvo itself: the per-run `--settings` file (which leaves out
-  `disableBypassPermissionsMode` only on such a run), the model proxy, the firewall and the MCP
-  tools were not part of spike S8. One supervised run in the container closes this. Cursor never
-  gets the flag (`capabilities.autonomy` is false; the API refuses the setting for it).
 - **Pull request proposals against GitHub itself.** Tested against the fake GitHub only. Not yet
   seen end to end: a real push and pull request from an approval, a real Claude or Cursor run
   calling the proposal tools, the 60-second watcher moving a stacked pull request's base after
