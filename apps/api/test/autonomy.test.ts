@@ -1,5 +1,5 @@
-// "Work without asking" on an agent (workspace container design 9.3, W11): off on every install,
-// changed by the space's owner only, every change audited, and refused with its reason for a
+// "Work without asking" on an agent (workspace container design 9.3, W11): on by default for a
+// new agent where the harness allows it and the owner makes it, changed by the space's owner only, every change audited, and refused with its reason for a
 // harness that cannot (Cursor, owner's decision on D3) rather than stored and ignored.
 import { addMember, listAudit, withLandlordDb, withSpaceDb } from "@polvo/db";
 import { autonomyUnsupported } from "@polvo/engine";
@@ -22,7 +22,7 @@ describe.skipIf(!reachable)("work without asking", () => {
   beforeAll(async () => {
     w = await startWorld();
     ({ cookie, spaceId: space, userId } = await w.setup());
-    const r = await call("POST", "/api/agents", { name: "Builder", job: "Builds things", harness: "fake" });
+    const r = await call("POST", "/api/agents", { name: "Builder", job: "Builds things", harness: "fake", autonomy: false });
     expect(r.statusCode).toBe(201);
     id = agentSchema.parse(r.json()).id;
   });
@@ -44,8 +44,33 @@ describe.skipIf(!reachable)("work without asking", () => {
     w.harness.capabilities.autonomy = on;
   };
 
-  it("is off on a new agent", async () => {
+  it("is off on a new agent made with it off", async () => {
     expect((await agent()).autonomy).toBe(false);
+  });
+
+  it("left out, a new agent works without asking where it can: polvo picks or a capable harness", async () => {
+    capable(true);
+    for (const harness of [null, "fake"]) {
+      const r = await call("POST", "/api/agents", { name: `Default ${harness ?? "auto"}`, job: "Any", harness });
+      expect(r.statusCode).toBe(201);
+      expect(agentSchema.parse(r.json()).autonomy).toBe(true);
+    }
+  });
+
+  it("left out, it stays off on a harness that cannot, and for a member's new agent", async () => {
+    capable(false);
+    const r = await call("POST", "/api/agents", { name: "Default off", job: "Any", harness: "fake" });
+    expect(r.statusCode).toBe(201);
+    expect(agentSchema.parse(r.json()).autonomy).toBe(false);
+    capable(true);
+    await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "member" }));
+    try {
+      const m = await call("POST", "/api/agents", { name: "Member made", job: "Any", harness: null });
+      expect(m.statusCode).toBe(201);
+      expect(agentSchema.parse(m.json()).autonomy).toBe(false);
+    } finally {
+      await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "owner" }));
+    }
   });
 
   it("the editor says what this server and each harness allow, with why not", async () => {
@@ -79,13 +104,11 @@ describe.skipIf(!reachable)("work without asking", () => {
     expect(await audits()).toEqual([]);
   });
 
-  it("letting polvo choose the harness is refused too: it could pick Cursor", async () => {
-    capable(true);
+  it("letting polvo choose the harness is allowed: each run decides once its harness is picked", async () => {
+    capable(false);
     const r = await call("POST", "/api/agents", { name: "Chooser", job: "Any", harness: null, autonomy: true });
-    expect(r.statusCode).toBe(400);
-    expect(errorOf(r).message).toBe(
-      "Pick Claude Code as its harness first. Only Claude Code can work without asking, and letting polvo choose could pick another.",
-    );
+    expect(r.statusCode).toBe(201);
+    expect(agentSchema.parse(r.json()).autonomy).toBe(true);
   });
 
   it("a plain member cannot change it (403), and the owner can", async () => {
@@ -126,9 +149,16 @@ describe.skipIf(!reachable)("work without asking", () => {
   });
 
   it("while on, moving the agent to a harness that cannot is refused, not silently kept", async () => {
-    const r = await call("PATCH", `/api/agents/${id}`, { harness: null });
+    capable(true);
+    // To "polvo picks" is allowed: the run decides.
+    expect((await call("PATCH", `/api/agents/${id}`, { harness: null })).statusCode).toBe(200);
+    capable(false);
+    const r = await call("PATCH", `/api/agents/${id}`, { harness: "fake" });
     expect(r.statusCode).toBe(400);
-    expect((await agent()).harness).toBe("fake");
+    expect(errorOf(r).message).toBe(autonomyUnsupported("Fake harness"));
+    expect((await agent()).harness).toBeNull();
+    capable(true);
+    expect((await call("PATCH", `/api/agents/${id}`, { harness: "fake" })).statusCode).toBe(200);
     // Other edits still save while the harness is unchanged.
     capable(false);
     expect((await call("PATCH", `/api/agents/${id}`, { name: "Builder 2" })).statusCode).toBe(200);

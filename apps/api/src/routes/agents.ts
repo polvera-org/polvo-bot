@@ -95,10 +95,14 @@ async function grantsOrInvalid<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Why "Work without asking" cannot be on with this program, or null when it can (design 9.3). */
+/**
+ * Why "Work without asking" cannot be on with this program, or null when it can (design 9.3).
+ * "Polvo picks" (no harness) is allowed: the run's gate decides after the harness is picked, so a
+ * run on Claude Code works without asking and a run on a harness without the capability asks as
+ * usual and says so in the chat.
+ */
 export function autonomyRefusal(deps: ApiDeps, space: SpaceRef, harnessId: string | null): string | null {
-  if (!harnessId)
-    return "Pick Claude Code as its harness first. Only Claude Code can work without asking, and letting polvo choose could pick another.";
+  if (!harnessId) return null;
   const h = deps.kernel.registry(space.id).harnesses().find((x) => x.value.id === harnessId)?.value;
   if (!h) return `The harness "${harnessId}" is switched off in this space. Switch it on in Plugins first.`;
   return h.capabilities.autonomy === true ? null : autonomyUnsupported(h.name);
@@ -120,6 +124,18 @@ async function checkAutonomy(
   if (!o.want || (o.want === o.current && !o.harnessChanged)) return;
   const why = autonomyRefusal(deps, spaceOf(req), o.harness);
   if (why) throw invalid(why, { reason: "autonomy_unavailable" });
+}
+
+/** The setting of a new agent whose body leaves it out: on unless refused or not the owner's act. */
+async function autonomyByDefault(req: FastifyRequest, deps: ApiDeps, harness: string | null): Promise<boolean> {
+  if (autonomyRefusal(deps, spaceOf(req), harness)) return false;
+  return requireSpaceOwner(req, "").then(
+    () => true,
+    (err: unknown) => {
+      if (err instanceof ApiError && err.code === "forbidden") return false;
+      throw err;
+    },
+  );
 }
 
 /**
@@ -223,7 +239,9 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
       ? syncTraits(b.instructions, traitsInInstructions(b.instructions), b.traits)
       : b.instructions;
     const folders = foldersOf(b) ?? { defaultWorkspaceId: null, extras: [] };
-    const autonomy = b.autonomy ?? false;
+    // On by default (owner's decision, 2026-11-23) where the harness allows it and the space's
+    // owner is the one creating it; a member's new agent asks until the owner turns it on.
+    const autonomy = b.autonomy ?? (await autonomyByDefault(req, deps, b.harness));
     await checkAutonomy(req, deps, { want: autonomy, current: false, harness: b.harness, harnessChanged: false });
     const id = await grantsOrInvalid(() =>
       inSpaceTx(req, async (db) => {
