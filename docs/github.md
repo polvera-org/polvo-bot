@@ -19,7 +19,9 @@ internals in [the plugin's README](../packages/plugins/github/README.md) and in
   with a `needs-human` label on the pull request, and as a notification on your phone if you
   turned those on.
 
-Polvo **never approves, requests changes, merges, or pushes to your branch.**
+Polvo **never approves, requests changes, merges, or pushes to your branch.** With the
+[agent's computer](#the-agents-computer-real-git-and-gh) on, your own agents also push their own
+branches and open pull requests with this account; they still do not merge.
 
 ## 1. Switch the plugin on
 
@@ -46,21 +48,29 @@ It takes about five minutes.
    link on the GitHub screen fills in the name and the permissions for you. Then:
    - **Resource owner:** the account that owns the repositories. For an organization's
      repositories, pick the **organization**, not the bot's own account.
-   - **Repository access:** only the repositories you want reviewed.
-   - **Permissions** (repository permissions):
+   - **Repository access:** Only select repositories. Pick only ones you would accept leaking:
+     with the agent's computer on, agents use this token too.
+   - **Permissions** (repository permissions only, no account permission):
 
      | Permission | Access | Why |
      | --- | --- | --- |
      | Metadata | Read-only | GitHub ticks this one for you. Lists the repositories |
-     | Contents | Read and write | Reads the code. Write is needed only for Auto fix, which pushes to a new branch, never to yours |
-     | Pull requests | Read and write | Reads pull requests and posts the review |
-     | Issues | Read and write | Adds the `needs-human` comment and label |
+     | Contents | Read and write | Clone, fetch and push branches. Read-only is enough for reviews |
+     | Pull requests | Read and write | Open, comment on, review and edit pull requests |
+     | Issues | Read and write | Issues, labels and comments, such as `needs-human` |
+     | Commit statuses | Read-only | Whether checks pass. Wanted, not required |
+     | Actions | Read-only | So an agent can read why CI failed. Wanted, not required |
 
-   - **Never give it Workflows.** Polvo refuses to push any change under `.github/` anyway, but
-     a token that cannot change workflows is one less thing to trust. One effect: GitHub refuses
+     Without the last two the token still works; the Connection section says Polvo can't read CI
+     results.
+
+   - **Never give it Workflows or Administration**, nor Secrets, Environments, Webhooks, Pages or
+     Deployments. One effect of no Workflows: GitHub refuses
      to push a chat's branch that was made on an older base whose workflow files differ from the
      current ones. The failed push says so; choose **Fetch and sync** above the chat's composer,
-     which merges the current base into the chat's kept changes, then send again.
+     which merges the current base into the chat's kept changes, then send again. Polvo refuses
+     to push any change under `.github/` itself, but a token that cannot change workflows is one
+     less thing to trust.
    - Pick an expiry date. The GitHub screen shows when the token expires and warns you before
      it does.
 4. **If the repositories belong to an organization,** the organization may have to approve the
@@ -71,7 +81,12 @@ It takes about five minutes.
    first, and only saves it if GitHub accepts it. It starts with `github_pat_`.
 
 The token is stored encrypted and is never shown again. It is sent only to GitHub. It never
-reaches an agent, a prompt or a checkout.
+reaches a prompt, a checkout or an agent's environment. With the agent's computer on, git and gh in
+a computer run get it lent for one command at a time
+([below](#the-agents-computer-real-git-and-gh)).
+
+**Polvo does not protect your default branch.** If you want that, turn on branch protection on
+GitHub (private repositories need a paid plan). The GitHub screen says so too.
 
 The **Connection** section then shows the bot account, the token's state (connected, expires
 soon, missing a permission, expired, not accepted), **Check again**, a field to save a new token,
@@ -165,7 +180,9 @@ label, or a review an agent asks for in a chat.
 Polvo **never**:
 
 - approves a pull request, requests changes, merges, or closes it;
-- pushes to your branch, or to any branch that does not start with `agent/`;
+- pushes to your branch. The automations push only `polvo/fix-…` branches, and, under "Review
+  and fix issues", a checked fix onto a pull request Polvo itself opened
+  ([below](#fixes-on-pull-requests-polvo-opened));
 - force-pushes or deletes anything;
 - fixes a pull request from a fork, or runs a fork's code;
 - pushes a change to `.github/`, other CI settings, `.npmrc` or `.yarnrc`, `.husky/` git hooks,
@@ -227,6 +244,19 @@ On a server set up with `POLVO_ISOLATION=users` but without the locked-down user
 fixes do not open drafts. They stop and escalate with the reason. The admin's guide is
 [deploy/homelab/README.md](../deploy/homelab/README.md#sandboxed-checks-github-auto-fix).
 
+### Fixes on pull requests Polvo opened
+
+Under "Review and fix issues" (the automation's **Land fixes** setting, `landFixes: "own_prs"`), a
+fix goes onto the pull request's own branch instead of a stacked pull request, when all of these
+hold: every check passed with the fix; the pull request was opened by the bot account through
+Polvo's own flow (a fix pull request, a proposal, or a chat's pull request, including one a
+computer run opened and the work watcher recorded); it is from this repository, on a `polvo/` or
+`agent/` branch that is not the default branch and not protected. Anything else is a stacked pull
+request as above. The pull request gets a comment saying which commit was added.
+
+The fix itself is still an untrusted edit run: the fixer has no shell and no credential, and Polvo
+runs the checks and pushes.
+
 ## Escalations
 
 When a review has findings that need a person, three things happen:
@@ -286,6 +316,44 @@ Agents can use GitHub too, in a chat: list pull requests freely, and comment, la
 Reviewer for a review after you approve each one.
 
 ## What an agent can do with git
+
+Two cases. With the [agent's computer](#the-agents-computer-real-git-and-gh) on, a computer run
+uses real git and gh. Every other run (computer off, an agent that asks before acting, Cursor, a
+member's message) uses the proposal tools below.
+
+### The agent's computer: real git and gh
+
+A computer run's folder has `origin` set to the GitHub repository (https, no credential in the
+URL). The agent runs `git fetch`, `git push`, `gh pr create`, `gh pr list`, `gh pr comment`, `gh
+run view` and the rest itself, with the bot's token lent per command. `git push` on the chat's
+branch goes to `polvo/<slug>`. Who gets a computer run, and how to turn it on and off:
+[security.md](security.md#the-agents-computer).
+
+What the token allows is what you gave it in [section 2](#2-connect-a-bot-account). Inside that,
+two pieces ask the agent to stay on its side; they are guidance, not a wall:
+
+- **A pre-push hook** refuses a push to `main`, `master`, the folder's base branch or the default
+  branch, a delete or rewrite of a branch not under `polvo/` or `agent/`, workflow changes, a
+  secret-looking file, and tags.
+- **The `gh` command** refuses `gh pr merge` ("agents do not merge. The owner merges on GitHub"),
+  repository changes, secrets and variables, workflows, sign-in and gists.
+
+An agent can step around both. If the default branch must not move without you, turn on branch
+protection on GitHub. You merge.
+
+A computer run is not offered `git_status`, the four proposal tools, `github_list_prs`,
+`github_comment` or `github_label`. Its commits are taken into the chat's branch at the end of the
+run (and before a merge or check reads the branch), not undone into unsaved changes.
+
+**The Work strip.** Above the message box, a computer run's chat shows one row per folder with
+pushed or unpushed work, and its helpers' rows: the branch, pushed and unpushed commits, the pull
+request and its state, the checks on its head, **View changes** and **Open on GitHub**. Nothing
+there needs approval. Polvo reads it from GitHub with this connection after each computer run and
+about once a minute (`GET /api/threads/:id/work`). A pull request counts as the chat's when its head
+commit is in the chat's history and the bot account opened it. Flags: "Pushed outside polvo/" and
+"History was rewritten".
+
+### Without the computer: proposal tools
 
 An agent in a chat has no git credentials and cannot push. It can do five things, through tools
 that Polvo itself runs, so the token stays in Polvo:
@@ -350,8 +418,10 @@ your instructions and…"). Polvo is built so that such a trick has nowhere to g
   links, HTML and GitHub "suggestion" blocks are turned into plain text, so a review cannot ping
   people or smuggle in a one-click change. Notes are placed only on lines the pull request
   changed.
-- **The token stays with Polvo.** Only Polvo's own process uses it, to talk to GitHub. It is
-  never in an agent's environment, folder or prompt, and it is only ever sent to GitHub.
+- **The token stays with Polvo** for reviews and fixes. Only Polvo's own process uses it, to talk
+  to GitHub. It is never in an agent's environment, folder or prompt, and it is only ever sent to
+  GitHub. A computer run, which the owner starts, gets it lent per command (see
+  [above](#the-agents-computer-real-git-and-gh)).
 - **Forks** are reviewed only. They are never fixed, and their code never runs.
 - **The loop guard.** Polvo skips its own work, so it never reviews its own fix. A commit counts
   as Polvo's only when it was written by the bot account *and* carries a mark that only your
