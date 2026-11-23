@@ -653,9 +653,16 @@ error: failed to push some refs to 'fork'</pre>
   document.getElementById('prev').addEventListener('click', function(){ go(-1); });
   document.getElementById('next').addEventListener('click', function(){ go(1); });
   document.addEventListener('keydown', function(e){
-    if (e.target && /input|textarea|select/i.test(e.target.tagName)) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); go(1); }
-    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); go(-1); }
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    var t = e.target;
+    if (t && (t.isContentEditable || /^(input|textarea|select|button|a|summary)$/i.test(t.tagName))) return;
+    var i = cur(), r = s[i].getBoundingClientRect();
+    var fwd = e.key === 'ArrowRight' ||
+      ((e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') && r.bottom <= window.innerHeight + 2);
+    var back = e.key === 'ArrowLeft' ||
+      ((e.key === 'ArrowUp' || e.key === 'PageUp') && r.top >= -2);
+    if (fwd) { e.preventDefault(); go(1); }
+    else if (back) { e.preventDefault(); go(-1); }
   });
   window.addEventListener('scroll', upd, {passive:true});
   upd();
