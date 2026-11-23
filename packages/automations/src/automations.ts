@@ -1231,7 +1231,9 @@ export function createAutomations(deps: AutomationsDeps): Automations {
       spaces.set(space.id, space);
       wire();
       // Recovery before arming (9.4): open runs are settled before a trigger can add a new one.
-      await runner.tick(space);
+      // Waiting nodes resume in the background: one can be a fix running its checks for minutes,
+      // and boot (compose → spaces.open → here) must not hold the API's listen on it.
+      await runner.recover(space);
       await triggers.openSpace(space);
     },
     async closeSpace(spaceId) {

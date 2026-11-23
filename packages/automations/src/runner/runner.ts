@@ -114,6 +114,12 @@ export interface Runner {
    * open run is advanced.
    */
   tick(space: SpaceRef): Promise<void>;
+  /**
+   * `tick()` for boot: the same recovery, but waiting nodes are re-checked in the background.
+   * Resuming one can run a step's long tail (a fix's repository checks take minutes), and the
+   * process must not wait on that before it serves requests. `idle()` still covers them.
+   */
+  recover(space: SpaceRef): Promise<void>;
   /** Cancels a run in progress (AUTO-10). */
   cancel(space: SpaceRef, runId: string, by: { userId: string }): Promise<AutomationRun>;
   /** Resolves when nothing is executing and nothing is queued. For tests and for shutdown. */
@@ -405,7 +411,7 @@ export function createRunner(deps: RunnerDeps): Runner {
     return [...touched];
   }
 
-  async function tick(space: SpaceRef): Promise<void> {
+  async function tick(space: SpaceRef, opts: { wakeInBackground?: boolean } = {}): Promise<void> {
     if (!alive) return;
     await failOrphans(space);
     if (!alive) return;
@@ -414,7 +420,9 @@ export function createRunner(deps: RunnerDeps): Runner {
       active: await listActiveAutomationRuns(db),
     }));
     // A decision taken while the app was down is picked up here; events are only a shortcut.
-    await Promise.all(waiting.map((r) => wake(space, r.automationRunId, r.nodeId)));
+    if (opts.wakeInBackground)
+      for (const r of waiting) background("a wake-up", wake(space, r.automationRunId, r.nodeId));
+    else await Promise.all(waiting.map((r) => wake(space, r.automationRunId, r.nodeId)));
     for (const run of active) await advance(space, run.id);
   }
 
@@ -487,6 +495,7 @@ export function createRunner(deps: RunnerDeps): Runner {
     wake: (space, runId, nodeId) => track(wake(space, runId, nodeId)),
     wakeBy: (space, kind, ref) => track(wakeBy(space, kind, ref)),
     tick: (space) => track(tick(space)),
+    recover: (space) => track(tick(space, { wakeInBackground: true })),
     cancel: (space, runId, by) => track(cancel(space, runId, by)),
     async idle() {
       for (;;) {

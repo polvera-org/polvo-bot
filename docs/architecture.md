@@ -121,7 +121,8 @@ then `compose()` builds the process in this order:
    Push notifier starts listening, when VAPID keys are set.
 9. Each existing space is opened in the kernel, then the engine, then automations. A space that
    fails to open is logged, marked degraded and retried on its next request; the other spaces
-   boot. Pages are reconciled with the database. The scheduler tick starts.
+   boot. Opening a space never waits on long work: automation steps left waiting (a GitHub fix
+   about to run its checks) resume in the background. Pages are reconciled with the database. The scheduler tick starts.
 10. `createApp(deps)` builds the Fastify app, and `start()` makes the API and the pages listener
     listen.
 

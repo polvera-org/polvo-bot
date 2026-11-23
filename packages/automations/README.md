@@ -236,6 +236,9 @@ same three things, so the tick makes events a shortcut, not a dependency:
 - **A step left `waiting`** is checked again against what it waits for, with the same attempt
   and the same key. An approval decided or an agent run finished while the app was down is
   picked up here. An approved outward action is carried out once: the approval is used once.
+  In `openSpace` this check runs in the background (`runner.recover`): resuming a step can run
+  its long tail (a GitHub fix's repository checks take minutes), and boot must not wait on it
+  before the API listens. The tick awaits it.
 - **Every run `queued` or `running`** is advanced.
 
 What this guarantees, and the test that shows it (`test/recovery.test.ts`, which kills the
