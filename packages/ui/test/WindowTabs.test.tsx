@@ -1,8 +1,11 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { WindowTab, WindowTabs } from "../src/index.js";
+import { CountBadge, WindowTab, WindowTabs } from "../src/index.js";
 
 interface Item {
   id: string;
@@ -173,6 +176,112 @@ describe("WindowTabs", () => {
       "title",
       "Close tab (Alt+W)",
     );
+  });
+
+  it("the mark and the cross share one trailing spot, and touch shows the cross after the mark", () => {
+    const css = readFileSync(
+      join(import.meta.dirname, "../src/components/WindowTabs/WindowTabs.css"),
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//g, "");
+    // The body of the block that opens at `start`, matching braces.
+    const block = (source: string, start: number) => {
+      const open = source.indexOf("{", start);
+      let depth = 0;
+      for (let i = open; i < source.length; i++) {
+        if (source[i] === "{") depth++;
+        else if (source[i] === "}" && --depth === 0) return source.slice(open + 1, i);
+      }
+      return "";
+    };
+    const decls = (source: string, sel: string) => {
+      const out = new Map<string, string>();
+      for (const m of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (m[1]!.trim().replace(/\s+/g, " ") !== sel) continue;
+        for (const d of m[2]!.split(";")) {
+          const i = d.indexOf(":");
+          if (i > 0) out.set(d.slice(0, i).trim(), d.slice(i + 1).trim());
+        }
+      }
+      return out;
+    };
+    const touchAt = css.indexOf("@media (hover: none)");
+    expect(touchAt).toBeGreaterThan(-1);
+    const touch = block(css, touchAt);
+    const touchEnd = css.indexOf("{", touchAt) + touch.length + 2;
+    const base = css.slice(0, touchAt) + css.slice(touchEnd);
+
+    // At rest, no mark: the padding is one 24px spot plus its margins, room for the cross.
+    const tabBox = decls(base, ".polvo-window-tab[data-closable] .polvo-window-tab__tab");
+    expect(tabBox.get("position")).toBe("relative");
+    expect(tabBox.get("padding-right")).toBe("calc(24px + var(--polvo-space-2) * 2)");
+    expect(decls(base, ".polvo-window-tab[data-closable]").get("min-width")).toBe("120px");
+    // With a mark: the mark is the spot, in flow, so a mark wider than 24px pushes the label.
+    const withMark = decls(
+      base,
+      ".polvo-window-tab[data-closable] .polvo-window-tab__tab:has(> .polvo-window-tab__mark)",
+    );
+    expect(withMark.get("padding-right")).toBe("var(--polvo-space-2)");
+    const mark = decls(base, ".polvo-window-tab[data-closable] .polvo-window-tab__mark");
+    expect(mark.get("min-width")).toBe("24px");
+    expect(mark.get("justify-content")).toBe("center");
+    expect(mark.has("position")).toBe(false);
+    expect(mark.has("right")).toBe(false);
+    expect(mark.has("width")).toBe(false);
+    expect(base).not.toMatch(/__mark[^{]*\{[^}]*position:\s*absolute/);
+    // The cross sits at right 0 with a space-2 margin: where the mark ends.
+    const cross = decls(base, ".polvo-window-tab__close");
+    expect(cross.get("position")).toBe("absolute");
+    expect(cross.get("right")).toBe("0");
+    expect(cross.get("width")).toBe("24px");
+    expect(cross.get("margin")).toBe("0 var(--polvo-space-2) 0 0");
+    // Hidden by visibility, so swapping the mark for the cross never resizes the tab.
+    expect(base).not.toMatch(/__mark\s*\{[^}]*display:\s*none/);
+    expect(base).toMatch(/:hover \.polvo-window-tab__mark\s*\{\s*visibility:\s*hidden/);
+
+    // Touch: the selected tab keeps its mark visible, in flow, ending a space-2 before the
+    // 32px cross (which has its own space-2 margin).
+    expect(touch).not.toMatch(/__mark\s*\{[^}]*visibility:\s*hidden/);
+    const selected = ".polvo-window-tab[data-closable][data-selected]";
+    const touchSelected = decls(touch, selected);
+    const touchMark = decls(touch, `${selected} .polvo-window-tab__mark`);
+    expect(touchMark.get("margin-right")).toBe("calc(32px + var(--polvo-space-2))");
+    expect(touchMark.has("right")).toBe(false);
+    const touchTab = decls(touch, `${selected} .polvo-window-tab__tab`);
+    expect(touchTab.get("padding-right")).toBe("calc(32px + var(--polvo-space-2) * 2)");
+    const touchWithMark = decls(
+      touch,
+      `${selected} .polvo-window-tab__tab:has(> .polvo-window-tab__mark)`,
+    );
+    expect(touchWithMark.get("padding-right")).toBe("var(--polvo-space-2)");
+    expect(touchSelected.get("min-width")).toBe("160px");
+    const touchCross = decls(touch, ".polvo-window-tab[data-selected] > .polvo-window-tab__close");
+    expect(touchCross.get("width")).toBe("32px");
+  });
+
+  it("a mark wider than 24px (a CountBadge 99+) sits in the tab's own row, after the label", () => {
+    render(
+      <WindowTabs aria-label="Open chats">
+        <WindowTab
+          selected
+          label="Pulse"
+          mark={<CountBadge count={120} />}
+          accessibleName="Pulse, 120 unread"
+          onSelect={() => {}}
+          onClose={() => {}}
+        />
+        <WindowTab label="Polvo" accessibleName="Polvo" onSelect={() => {}} onClose={() => {}} />
+      </WindowTabs>,
+    );
+    const marked = tab("Pulse, 120 unread");
+    // A direct child of the tab, so `:has(> .polvo-window-tab__mark)` hands it the spot and it
+    // takes part in the flex row: the label shrinks for it instead of being drawn over.
+    const mark = marked.querySelector(":scope > .polvo-window-tab__mark");
+    expect(mark).not.toBeNull();
+    expect(mark).toHaveTextContent("99+");
+    expect(marked.lastElementChild).toBe(mark);
+    expect(marked.querySelector(":scope > .polvo-window-tab__text")!.nextElementSibling).toBe(mark);
+    // A tab without a mark has none, so it keeps the padding that is the cross's spot.
+    expect(tab("Polvo").querySelector(":scope > .polvo-window-tab__mark")).toBeNull();
   });
 
   it("scrolls a tab into view when it becomes selected", () => {

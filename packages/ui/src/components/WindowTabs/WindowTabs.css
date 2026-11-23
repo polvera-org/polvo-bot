@@ -74,8 +74,20 @@
     outline: 2px solid var(--polvo-focus-ring);
     outline-offset: -2px;
   }
+  /* a closable tab keeps one trailing spot (24px + its margin) that the mark and the cross share,
+     so swapping them never resizes the tab or leaves a gap. Without a mark the padding is the
+     spot; with one, the mark is the spot (in flow, at least 24px), so a wide mark such as a
+     CountBadge "99+" pushes the label instead of drawing over it. */
   .polvo-window-tab[data-closable] .polvo-window-tab__tab {
+    position: relative;
+    padding-right: calc(24px + var(--polvo-space-2) * 2);
+  }
+  .polvo-window-tab[data-closable] .polvo-window-tab__tab:has(> .polvo-window-tab__mark) {
     padding-right: var(--polvo-space-2);
+  }
+  /* room for the media, four characters of label and the shared spot: no overflow at the minimum */
+  .polvo-window-tab[data-closable] {
+    min-width: 120px;
   }
 
   .polvo-window-tab__media {
@@ -114,11 +126,21 @@
     flex: none;
     align-items: center;
   }
+  /* the shared trailing spot: it ends where the cross ends and is at least as wide; a wider mark
+     grows to the left and the label shrinks for it */
+  .polvo-window-tab[data-closable] .polvo-window-tab__mark {
+    justify-content: center;
+    min-width: 24px;
+  }
 
   /* the cross: a pointer target only (keyboard closes with Delete) */
   .polvo-window-tab__close {
-    display: none;
-    flex: none;
+    position: absolute;
+    top: 50%;
+    right: 0;
+    display: grid;
+    visibility: hidden;
+    transform: translateY(-50%);
     place-items: center;
     width: 24px;
     height: 24px;
@@ -141,24 +163,41 @@
   /* under the pointer or keyboard focus, the cross takes the mark's place */
   @media (hover: hover) {
     .polvo-window-tab:hover > .polvo-window-tab__close {
-      display: grid;
+      visibility: visible;
     }
-    .polvo-window-tab:hover .polvo-window-tab__mark {
-      display: none;
+    .polvo-window-tab[data-closable]:hover .polvo-window-tab__mark {
+      visibility: hidden;
     }
   }
   .polvo-window-tab:has(> .polvo-window-tab__tab:focus-visible) > .polvo-window-tab__close {
-    display: grid;
+    visibility: visible;
   }
-  .polvo-window-tab:has(> .polvo-window-tab__tab:focus-visible) .polvo-window-tab__mark {
-    display: none;
+  .polvo-window-tab[data-closable]:has(> .polvo-window-tab__tab:focus-visible)
+    .polvo-window-tab__mark {
+    visibility: hidden;
   }
-  /* touch: no hover to reveal it, so the selected tab shows its cross, after the mark */
+  /* touch: no hover to reveal it, so the selected tab shows its cross, after the mark. The mark
+     stays in flow and ends a space-2 before the 32px cross; without a mark the padding is the
+     cross's room. */
   @media (hover: none) {
     .polvo-window-tab[data-selected] > .polvo-window-tab__close {
-      display: grid;
+      visibility: visible;
       width: 32px;
       height: 32px;
+    }
+    .polvo-window-tab[data-closable][data-selected] .polvo-window-tab__tab {
+      padding-right: calc(32px + var(--polvo-space-2) * 2);
+    }
+    .polvo-window-tab[data-closable][data-selected]
+      .polvo-window-tab__tab:has(> .polvo-window-tab__mark) {
+      padding-right: var(--polvo-space-2);
+    }
+    .polvo-window-tab[data-closable][data-selected] .polvo-window-tab__mark {
+      margin-right: calc(32px + var(--polvo-space-2));
+    }
+    /* the mark, the 32px cross and the label's floor all fit, so nothing draws under another */
+    .polvo-window-tab[data-closable][data-selected] {
+      min-width: 160px;
     }
   }
 }
