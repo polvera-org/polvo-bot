@@ -3,7 +3,7 @@
 // `run` that throws before it returns a promise.
 import { PluginFailures, defineNode } from "@polvo/kernel";
 import { createFakePluginFailures } from "@polvo/kernel/testing";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { databaseAvailable, openTestDb, SKIP_MESSAGE, type TestDb } from "./support/db.js";
@@ -29,6 +29,25 @@ const waiter = defineNode({
       return Promise.reject(new Error("resume broke: hunter2-secret"));
     if (ctx.config.then === "again") return Promise.resolve({ status: "waiting", wait });
     return Promise.resolve({ status: "succeeded", output: { resumed: wait.ref } });
+  },
+});
+
+/** Waits on a time; its resume is slow (a fix running its checks) until the test lets it go. */
+const slowResume: { release: () => void; started: boolean } = { release: () => undefined, started: false };
+const slow = defineNode({
+  type: "sample.slow",
+  kind: "action",
+  label: "Slow",
+  description: "Resumes slowly.",
+  config: z.strictObject({ at: z.string() }),
+  output: z.unknown(),
+  policy: { retries: 0, backoffMs: 0, timeoutMs: 60_000, onFailure: "stop" },
+  run: (ctx) => Promise.resolve({ status: "waiting", wait: { kind: "until", ref: ctx.config.at } }),
+  resume() {
+    slowResume.started = true;
+    return new Promise((resolve) => {
+      slowResume.release = () => resolve({ status: "succeeded", output: { slow: true } });
+    });
   },
 });
 
@@ -59,7 +78,7 @@ describe.skipIf(!available)("runner node step (characterisation)", () => {
     if (ctx.task.result?.state === "fail") console.warn(w.log.text());
     await w.dispose();
   });
-  const world = async () => (w = await createWorld(db, { nodes: [waiter, eager] }));
+  const world = async () => (w = await createWorld(db, { nodes: [waiter, eager, slow] }));
   const create = async (name: string, g: unknown) =>
     (await w.automations.create(w.space, { name, graph: g })).automation.id;
   const at = "2026-11-09T12:01:00.000Z";
@@ -146,5 +165,33 @@ describe.skipIf(!available)("runner node step (characterisation)", () => {
       ["report", "sample", "node.resume"],
     ]);
     expect(sink.events[0]).toMatchObject({ message: "eager broke" });
+  });
+
+  // Boot (compose → spaces.open → automations.openSpace) must not wait on a resumed step's long
+  // tail: a fix's checks once held the API's listen for minutes after a restart.
+  it("openSpace after a restart does not wait for a slow resume; it finishes in the background", async () => {
+    await world();
+    const id = await create("Slow", chain([manual(), node("s", "sample.slow", { at })]));
+    const d = await runNow(w.automations, w.space, id);
+    expect(nodeOf(d, "s").status).toBe("waiting");
+    w.automations.runner.kill();
+    await w.automations.stop();
+    w.clock.set(at);
+
+    slowResume.started = false;
+    const opened = await Promise.race([
+      w.restart().then((next) => ({ next })),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 5_000)),
+    ]);
+    expect(opened, "openSpace waited on the slow resume").not.toBeNull();
+    const next = opened!.next;
+    await vi.waitFor(() => expect(slowResume.started).toBe(true));
+    expect(nodeOf(await detailOf(next, w.space, d.run.id), "s").status).toBe("waiting");
+
+    slowResume.release();
+    await next.idle();
+    const done = await detailOf(next, w.space, d.run.id);
+    expect(nodeOf(done, "s")).toMatchObject({ status: "succeeded", output: { slow: true } });
+    expect(done.run.status).toBe("succeeded");
   });
 });
