@@ -106,6 +106,24 @@ fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status fa
 
 ## Work without asking: one space, no secrets beside it
 
+### Who has it on
+
+**Work without asking** is a per-agent switch (`agents.autonomy`); only the space's owner changes
+it, and every change is in the audit log. It is on by default for a new agent the owner makes and
+for a core catalog agent with direct chat when it is first added. A plugin's agents (GitHub's
+Reviewer and Fixer) are added with it off, and their untrusted runs never work without asking
+anyway. A bundle update never writes the switch, and existing agents were not changed when the
+default moved (2026-11-23). A member's new agent starts with it off.
+
+The switch may be on when the agent's harness is Claude Code or "polvo picks". It is refused for
+an agent pinned to a harness without the capability (Cursor). With "polvo picks", the run's gate
+(`decideRunAutonomy` in `packages/engine/src/runs/autonomy.ts`) runs after the harness is picked,
+never before: a run on Claude Code works without asking; a run on a harness that cannot asks as
+usual, and the chat says so ("Asks as usual: Cursor cannot work without asking in polvo. ...").
+The switch only asks; every condition below still has to hold for each run.
+
+### One space, no secrets beside it
+
 Every run of a space runs as the same user, so a run that works without asking can read another
 run's environment (`/proc/<pid>/environ`) with nothing to ask first. Autonomy therefore relies on
 no harness credential being in any process of the space while such a run works. The engine keeps
@@ -190,7 +208,8 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
 2. **Isolation `users`.** Never in development mode (`POLVO_ISOLATION=none`).
 3. **Not an untrusted run** (GitHub reviews and fixes) and not a short ask (a summary, a writeup,
    a hand-over).
-4. **Work without asking** said yes for this run: the agent's own switch (Claude Code only) and
+4. **Work without asking** said yes for this run: the agent's own switch, on a run whose harness
+   is Claude Code (pinned or picked by polvo), and
    every condition of [the gate above](#work-without-asking-one-space-no-secrets-beside-it),
    after the space's run-env claim. A computer run is an autonomous run for `createRunEnvGuard`,
    through the same one claim.
@@ -321,7 +340,8 @@ Also accepted:
 2. In `polvo.env` (not the compose `.env`), set `POLVO_COMPUTER=on`.
 3. From the compose folder, `docker compose up -d` for the whole project.
 4. Run `polvo verify`. The "Agent's computer" group must say `passed`.
-5. In the agent's settings (Advanced), turn on **Work without asking** (Claude Code only).
+5. In the agent's settings (Advanced), check that **Work without asking** is on (the default for
+   new agents). Its runs must be on Claude Code: pinned, or picked by polvo.
 6. Optional: in the Slack plugin's settings, list the Slack member ids that may start computer
    runs under **Who gets the agent's computer**.
 
