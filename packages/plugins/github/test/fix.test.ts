@@ -536,26 +536,41 @@ describe.skipIf(!available)("github.fix", () => {
     expect(editRuns().at(-1)!.input.prompt).toContain(OUTPUT);
   });
 
-  it("a check that fails the same way before and after a try that was shown it is not tried again", async () => {
-    // Live run: `pnpm check:changed` could not run in the sandbox ("not a git repository"), failed
-    // identically before and after every try, and the fixer was sent at it 4 times.
+  it("a check red on the head that fails the same way after the first try stops there: the check environment looks broken", async () => {
+    // Live runs: `pnpm check:changed` could not run in the sandbox ("not a git repository", later
+    // database tests with no database), failed identically before and after every try, and the
+    // fixer was sent at it 4 times.
     const review = await setup();
     checksSay((c) => c !== "pnpm lint");
     const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test", "pnpm lint"], ...PRESETS.resolve }));
-    // The first try did not know the failure; the second was shown it and changed nothing: stop.
-    expect(editRuns()).toHaveLength(2);
-    expect(editRuns()[1]!.input.prompt).toContain(OUTPUT);
+    expect(editRuns()).toHaveLength(1);
     expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "checks_baseline_red" } });
     const summary = (out as { summary: string }).summary;
-    expect(summary).toContain("Already failing before this fix, and still after 2 tries: `pnpm lint`.");
-    expect(summary).toContain("`pnpm lint` failed the same way before and after the fix, so it was not tried again");
-    expect(await ledger(fixId(out))).toMatchObject({ attempts: 2, delivered: "stacked" });
+    expect(summary).toContain("Already failing before this fix, and still after 1 try: `pnpm lint`.");
+    expect(summary).toContain("`pnpm lint` failed the same way before and after the fix, so it was not tried again: the check environment looks broken");
+    expect(await ledger(fixId(out))).toMatchObject({ attempts: 1, delivered: "stacked" });
 
     // Known before the first try (the baseline is cached): the first try is shown it, and is the last.
     w.clock.now = new Date(w.clock.now.getTime() + 60_000);
     await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test", "pnpm lint"], fixPrsPerPr: 10, ...PRESETS.resolve }));
-    expect(editRuns()).toHaveLength(3);
-    expect(editRuns()[2]!.input.prompt).toContain("already fail on the reviewed commit");
+    expect(editRuns()).toHaveLength(2);
+    expect(editRuns()[1]!.input.prompt).toContain("already fail on the reviewed commit");
+  });
+
+  it("the same failing turbo tasks with other timings count as the same failure", async () => {
+    const review = await setup();
+    const seen = new Map<string, number>();
+    w.sandbox.onExec((_s, q) => {
+      if (q.command !== "pnpm check:changed") return { exitCode: 0, timedOut: false, output: "ok", durationMs: 1 };
+      const nth = (seen.get(q.command) ?? 0) + 1;
+      seen.set(q.command, nth);
+      const output = `@polvo/api#test: command exited (1)\n Tasks: 30 successful, 32 total\n  Time: ${nth * 7}.2s\n Failed:    @polvo/pages#test, @polvo/api#test\n`;
+      return { exitCode: 1, timedOut: false, output, durationMs: 1500 };
+    });
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm check:changed"], ...PRESETS.resolve }));
+    expect(editRuns()).toHaveLength(1);
+    expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "checks_baseline_red" } });
+    expect((out as { summary: string }).summary).toContain("the check environment looks broken");
   });
 
   it("green before, red with the fix: the small fix retries `attempts` times, then pushes nothing", async () => {

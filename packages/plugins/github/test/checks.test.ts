@@ -13,7 +13,9 @@ import {
   checkSteps,
   commandsHash,
   compareChecks,
+  failsTheSame,
   failuresOf,
+  failureSignature,
   flakyRerunLength,
   INSTALL_COMMAND,
   knownBaseline,
@@ -235,5 +237,24 @@ describe("the checks section of a fix PR", () => {
   it("writes durations in minutes and seconds", () => {
     expect(duration(9_400)).toBe("9s");
     expect(duration(93_000)).toBe("1m 33s");
+  });
+});
+
+describe("failsTheSame", () => {
+  const res = (tail: string, exit = 1): CheckResult => ({ command: "c", status: "failed", exit, timedOut: false, durationMs: 1, tail });
+
+  it("reads turbo's failing tasks, in any order, whatever else the output says", () => {
+    const a = "@polvo/api#test: exited (1)\n Time: 41.2s\n Failed:    @polvo/api#test, @polvo/pages#test\n";
+    const b = "other noise\n Time: 3m 2s\n Failed:    @polvo/pages#test, @polvo/api#test";
+    expect(failureSignature(a)).toBe("tasks:@polvo/api#test,@polvo/pages#test");
+    expect(failsTheSame({ baseline: res(a), fix: res(b) })).toBe(true);
+    expect(failsTheSame({ baseline: res(a), fix: res("Failed:    @polvo/api#test") })).toBe(false);
+  });
+
+  it("ignores durations, clock times and the slot number, but not what failed", () => {
+    const at = (t: string, d: string, slot: number) => `[${t}] /var/lib/polvo/untrusted/slot-${slot}/work: x failed\nDuration ${d}`;
+    expect(failsTheSame({ baseline: res(at("10:01:02", "1.5s", 1)), fix: res(at("10:09:13", "480ms", 3)) })).toBe(true);
+    expect(failsTheSame({ baseline: res("expected 1 got 2"), fix: res("expected 1 got 3") })).toBe(false);
+    expect(failsTheSame({ baseline: res("same", 1), fix: res("same", 2) })).toBe(false);
   });
 });
