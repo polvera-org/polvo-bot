@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -173,6 +176,65 @@ describe("WindowTabs", () => {
       "title",
       "Close tab (Alt+W)",
     );
+  });
+
+  it("the mark and the cross share one trailing spot, and touch shows the cross after the mark", () => {
+    const css = readFileSync(
+      join(import.meta.dirname, "../src/components/WindowTabs/WindowTabs.css"),
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//g, "");
+    // The body of the block that opens at `start`, matching braces.
+    const block = (source: string, start: number) => {
+      const open = source.indexOf("{", start);
+      let depth = 0;
+      for (let i = open; i < source.length; i++) {
+        if (source[i] === "{") depth++;
+        else if (source[i] === "}" && --depth === 0) return source.slice(open + 1, i);
+      }
+      return "";
+    };
+    const decls = (source: string, sel: string) => {
+      const out = new Map<string, string>();
+      for (const m of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (m[1]!.trim() !== sel) continue;
+        for (const d of m[2]!.split(";")) {
+          const i = d.indexOf(":");
+          if (i > 0) out.set(d.slice(0, i).trim(), d.slice(i + 1).trim());
+        }
+      }
+      return out;
+    };
+    const touchAt = css.indexOf("@media (hover: none)");
+    expect(touchAt).toBeGreaterThan(-1);
+    const touch = block(css, touchAt);
+    const touchEnd = css.indexOf("{", touchAt) + touch.length + 2;
+    const base = css.slice(0, touchAt) + css.slice(touchEnd);
+
+    // At rest: one 24px spot plus its margin, shared, so no empty strip after the mark.
+    const tabBox = decls(base, ".polvo-window-tab[data-closable] .polvo-window-tab__tab");
+    expect(tabBox.get("position")).toBe("relative");
+    expect(tabBox.get("padding-right")).toBe("calc(24px + var(--polvo-space-2) * 2)");
+    const mark = decls(base, ".polvo-window-tab[data-closable] .polvo-window-tab__mark");
+    expect(mark.get("position")).toBe("absolute");
+    expect(mark.get("min-width")).toBe("24px");
+    expect(mark.get("justify-content")).toBe("center");
+    // The cross sits at right 0 with a space-2 margin: the mark's spot exactly.
+    const cross = decls(base, ".polvo-window-tab__close");
+    expect(cross.get("position")).toBe("absolute");
+    expect(cross.get("right")).toBe("0");
+    expect(cross.get("width")).toBe("24px");
+    expect(cross.get("margin")).toBe("0 var(--polvo-space-2) 0 0");
+    expect(mark.get("right")).toBe("var(--polvo-space-2)");
+
+    // Touch: the selected tab keeps its mark visible, moved left of the 32px cross.
+    expect(touch).not.toMatch(/__mark\s*\{[^}]*visibility:\s*hidden/);
+    const selected = ".polvo-window-tab[data-closable][data-selected]";
+    const touchMark = decls(touch, `${selected} .polvo-window-tab__mark`);
+    expect(touchMark.get("right")).toBe("calc(32px + var(--polvo-space-2) * 2)");
+    const touchTab = decls(touch, `${selected} .polvo-window-tab__tab`);
+    expect(touchTab.get("padding-right")).toBe("calc(32px + 24px + var(--polvo-space-2) * 3)");
+    const touchCross = decls(touch, ".polvo-window-tab[data-selected] > .polvo-window-tab__close");
+    expect(touchCross.get("width")).toBe("32px");
   });
 
   it("scrolls a tab into view when it becomes selected", () => {
