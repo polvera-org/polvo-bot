@@ -4,7 +4,7 @@ import { EGRESS_DAYS_MAX } from "@polvo/shared";
 import { Badge, Icon, NavRow, RowGroup, SegmentedControl, Select, Toolbar } from "@polvo/ui";
 import { useState } from "react";
 
-import { useSpaceEgress, type SpaceEgress } from "../../api";
+import { useIsolation, useSpaceEgress, type IsolationReport, type SpaceEgress } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { formatStamp } from "../../lib/dates";
@@ -21,6 +21,78 @@ export const EGRESS_DAY_OPTIONS = [1, 7, 14, EGRESS_DAYS_MAX].map((d) => ({
 export const egressLine = (h: SpaceEgress): string =>
   `${connectsWords(h.connects)} · ${runsWords(h.runs)} · last ${formatStamp(h.lastAt)}`;
 
+type ReportLine = IsolationReport["lines"][number] | NonNullable<IsolationReport["computerLines"]>[number];
+
+const lineRow = (l: ReportLine) => (
+  <NavRow
+    key={l.id}
+    label={l.name}
+    description={l.reason}
+    trailing={
+      <Badge variant={l.ok ? "success" : "danger"} dot>
+        {l.ok ? "Pass" : "Fail"}
+      </Badge>
+    }
+  />
+);
+
+/** "Passed", "Failed", or why the walls were not tested. */
+export function wallsAside(r: IsolationReport): string {
+  if (r.status === "passed") return "Passed";
+  if (r.status === "failed") return "Failed";
+  if (r.status === "not_applicable") return "Not applicable";
+  return "Not run";
+}
+
+/**
+ * The walls' self-test as the running server holds it, with the agent's computer lines as their
+ * own group (a failure there shuts the computer only). Owner only: for anyone else the API says
+ * no, and nothing shows.
+ */
+export function IsolationReportView({ report }: { report: IsolationReport }) {
+  const computer = report.computerLines ?? [];
+  return (
+    <>
+      <RowGroup title="Walls" aside={wallsAside(report)} data-testid="isolation-walls">
+        {report.lines.map(lineRow)}
+        {report.reason ? <NavRow label="Why" description={report.reason} /> : null}
+      </RowGroup>
+      <RowGroup
+        title="Agent's computer"
+        aside={
+          !report.computerOn
+            ? "Off"
+            : computer.length === 0
+              ? "Not run"
+              : computer.every((l) => l.ok)
+                ? "Passed"
+                : "Failed"
+        }
+        data-testid="isolation-computer"
+      >
+        {!report.computerOn ? (
+          <NavRow
+            label="The computer is off"
+            description="The server runs without POLVO_COMPUTER, so no agent gets a computer."
+          />
+        ) : computer.length === 0 ? (
+          <NavRow label="Not tested yet" description="The checks run when the server starts." />
+        ) : (
+          <>
+            {computer.map(lineRow)}
+            {computer.every((l) => l.ok) ? null : (
+              <NavRow
+                label="No run gets the computer"
+                description="A check above failed, so the computer stays shut until it passes."
+              />
+            )}
+          </>
+        )}
+      </RowGroup>
+    </>
+  );
+}
+
 /**
  * Route `/settings/security` (agent-computer design 10): where the space's agents' network went,
  * the last 7 days by default, most connections first, with the refused ones on their own. Host
@@ -30,6 +102,7 @@ export function SecuritySettings() {
   const [days, setDays] = useState(7);
   const [scope, setScope] = useState<"all" | "refused">("all");
   const egress = useSpaceEgress({ days, refused: scope === "refused" });
+  const isolation = useIsolation();
   const span = EGRESS_DAY_OPTIONS.find((o) => o.value === String(days))?.label.toLowerCase();
 
   return (
@@ -92,6 +165,7 @@ export function SecuritySettings() {
           </RowGroup>
         )}
       </QueryView>
+      {isolation.data ? <IsolationReportView report={isolation.data} /> : null}
       </div>
     </PageScaffold>
   );

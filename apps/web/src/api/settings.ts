@@ -9,6 +9,7 @@ import type {
   CredentialDto,
   CredentialUpdateInput,
   HarnessCheck,
+  IsolationReportDto,
   SpaceSettingsDto,
   SpaceSettingsPatch,
   WorkspaceCheckDto,
@@ -114,6 +115,14 @@ export function useDeleteAccount() {
 export const getAbout = () => request<About>("/about", { space: false });
 export const useAbout = () =>
   useQuery({ queryKey: ["about"], queryFn: getAbout, staleTime: 5 * 60_000 });
+
+/* ---- the walls' self-test as the running server holds it (owner only, host-level) ---- */
+export type IsolationReport = IsolationReportDto;
+export const getIsolation = () =>
+  request<IsolationReport>("/instance/isolation", { space: false });
+/** Fails (403) for anyone but the owner; the caller shows nothing then, so no retry. */
+export const useIsolation = () =>
+  useQuery({ queryKey: ["isolation"], queryFn: getIsolation, staleTime: 60_000, retry: false });
 
 /**
  * The programs agents think with, as this machine has them (host-level, signed in). `recheck`

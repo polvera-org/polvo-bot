@@ -23,6 +23,7 @@ import {
   createOpsSocket,
   opsSocketPath,
   permissionsMaySkip,
+  reportLines,
 } from "../src/ops/isolation.js";
 import { freePort, removeDir, stackEnv, tempDir, throwawayDb } from "./e2e/support/stack.js";
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
@@ -283,6 +284,42 @@ describe("permissionsMaySkip (the autonomy hook)", () => {
       expect(permissionsMaySkip("users", { status, passed: false })).toBe(false);
     expect(permissionsMaySkip("users", null)).toBe(false);
     expect(permissionsMaySkip("users", undefined)).toBe(false);
+  });
+});
+
+describe("the agent's computer group (polvo verify, the boot log)", () => {
+  const withComputer = (probes: IsolationProbes) =>
+    createIsolationSelfTest({
+      config: CONTAINER,
+      probeAs: { uid: 61001, gid: 61001 },
+      egressPort: 4422,
+      computer: { databaseUrl: "postgres://db:5432/polvo", dataDir: "/var/lib/polvo", apiPid: 1 },
+      probes,
+    });
+
+  it("says the computer is off when POLVO_COMPUTER is not on", async () => {
+    const text = reportLines(await selfTest(holding()).run());
+    expect(text.at(-1)).toBe("Agent's computer: off (POLVO_COMPUTER is not on).");
+  });
+
+  it("lists the computer lines on their own, after the walls, with pass or FAIL", async () => {
+    let text = reportLines(await withComputer(holding()).run());
+    const at = text.indexOf("Agent's computer: passed.");
+    expect(at).toBeGreaterThan(ISOLATION_CHECK_IDS.length);
+    expect(text.slice(at + 1).every((l) => l.startsWith("  pass  "))).toBe(true);
+    expect(text.slice(at + 1)).toHaveLength(4);
+
+    text = reportLines(
+      await withComputer(holding({ readAs: () => Promise.resolve({ kind: "read" }) })).run(),
+    );
+    expect(text).toContain("Agent's computer: FAILED. No run gets the computer.");
+    expect(text.some((l) => l.startsWith("  FAIL  ") && /environ/i.test(l))).toBe(true);
+  });
+
+  it("keeps the computer lines through the shared shape", async () => {
+    const r = isolationReportSchema.parse(await withComputer(holding()).run());
+    expect(r.computerOn).toBe(true);
+    expect(r.computerLines?.map((l) => l.ok)).toEqual([true, true, true, true]);
   });
 });
 

@@ -172,8 +172,13 @@ export function decideComputer(i: ComputerInput): ComputerDecision {
   if (i.isolation !== "users") return no(null);
   // Line 2, before anything else.
   if (i.profile === "untrusted" || i.summary) return no(null);
-  // Line 3: not working without asking, so nobody asked for a computer.
-  if (!i.autonomyOn || !i.origin) return no(null);
+  // Line 3: not working without asking. Said, so an owner who turned the computer on knows why
+  // this run has none.
+  if (!i.autonomyOn)
+    return no(
+      "No computer for this run: this agent asks before acting. Turn on Work without asking in the agent's settings to give it the computer.",
+    );
+  if (!i.origin) return no(null);
   const grants = originGrants(i.origin);
   if (typeof grants === "string") return no(`No computer for this run: ${grants}.`);
   // Line 4.

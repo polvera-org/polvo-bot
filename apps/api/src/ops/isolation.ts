@@ -33,6 +33,18 @@ export const ISOLATION_NOT_RUN: IsolationReportDto = {
   lines: [],
 };
 
+/** The agent's computer group of a report: its own lines, or one saying it is off. */
+function computerReportLines(r: IsolationReport | IsolationReportDto): string[] {
+  if (!r.computerOn) return ["Agent's computer: off (POLVO_COMPUTER is not on)."];
+  const lines = r.computerLines ?? [];
+  if (!lines.length) return ["Agent's computer: not tested yet."];
+  const ok = lines.every((l) => l.ok);
+  return [
+    ok ? "Agent's computer: passed." : "Agent's computer: FAILED. No run gets the computer.",
+    ...lines.map((l) => `  ${l.ok ? "pass" : "FAIL"}  ${l.name}: ${l.reason}`),
+  ];
+}
+
 /** The lines of a report, for a log or a terminal. */
 export function reportLines(r: IsolationReport | IsolationReportDto): string[] {
   const head =
@@ -47,6 +59,7 @@ export function reportLines(r: IsolationReport | IsolationReportDto): string[] {
     head,
     ...r.lines.map((l) => `  ${l.ok ? "pass" : "FAIL"}  ${l.name}: ${l.reason}`),
     ...(r.reason ? [`  ${r.reason}`] : []),
+    ...computerReportLines(r),
   ];
 }
 

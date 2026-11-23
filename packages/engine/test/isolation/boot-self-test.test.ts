@@ -751,8 +751,15 @@ const cLineOf = (r: IsolationReport, id: string) => r.computerLines!.find((l) =>
 
 describe("computer lines (design 5.1, G1 and G2)", () => {
   it("run only when asked, apart from the walls' lines, and pass when the walls hold", async () => {
-    expect((await selfTest(holding()).run()).computerLines).toEqual([]);
-    const r = await computerTest(holding()).run();
+    const off = selfTest(holding());
+    expect(off.report().computerOn).toBe(false);
+    const offReport = await off.run();
+    expect(offReport.computerLines).toEqual([]);
+    expect(offReport.computerOn).toBe(false);
+    const on = computerTest(holding());
+    expect(on.report().computerOn).toBe(true);
+    const r = await on.run();
+    expect(r.computerOn).toBe(true);
     expect(r.lines.map((l) => l.id)).toEqual([...ISOLATION_CHECK_IDS]);
     expect(r.computerLines!.map((l) => [l.id, l.ok])).toEqual(
       COMPUTER_CHECK_IDS.map((id) => [id, true]),

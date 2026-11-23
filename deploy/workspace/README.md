@@ -407,7 +407,12 @@ How **Log in with your Claude account** runs, so nothing of the API reaches it:
 After any change (a new image, an edited env file), run `docker compose up -d` for the **whole
 project**. Never `docker compose up -d workspace` or `--force-recreate workspace` alone: `test-db`
 joins the workspace's namespace by container id, so a workspace recreated on its own leaves it
-stopped ("No such container") until the next whole-project `up -d` (spike S4).
+stopped ("No such container") until the next whole-project `up -d` (spike S4). Seen on the
+homelab: after `up -d --force-recreate workspace`, `test-db` kept the old namespace alive and
+stayed healthy in it, and the API got `ECONNREFUSED 127.0.0.1:5442` for an hour. The watchdog now
+also exits when nothing has listened on 4420 for 30 s after the API was seen there, so `test-db`
+shows as exited instead of healthy. If you did recreate the workspace alone, run
+`docker compose up -d` (or `docker compose up -d --force-recreate test-db`) to bring it back.
 
 What already handles itself: when the workspace restarts in place (a crash or `docker restart`;
 tested with `kill -9` of the API process), `test-db`'s watchdog sees the namespace go and exits, and its restart policy

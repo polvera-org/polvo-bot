@@ -21,6 +21,7 @@ import { rid } from "../src/mock/fixtures/chat";
 import { SPACE } from "../src/mock/fixtures/ids";
 import { CHAT } from "../src/mock/fixtures/orchestration";
 import { NetworkSection } from "../src/routes/chat/Activity";
+import { IsolationReportView } from "../src/routes/settings/SecuritySettings";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { user } from "./chat-helpers";
 import { renderApp, startMockServer } from "./helpers";
@@ -241,5 +242,42 @@ describe("Settings › Security", () => {
     const refused = await screen.findByRole("region", { name: "Refused hosts" });
     expect(refused).not.toHaveTextContent("registry.npmjs.org");
     expect(refused).toHaveTextContent("Refused: A private network address");
+  });
+
+  it("shows the owner the self-test, and says the demo's computer is off", async () => {
+    renderApp("/settings/security", polvera);
+    const computer = await screen.findByTestId("isolation-computer", {}, { timeout: 3000 });
+    expect(computer).toHaveTextContent("The computer is off");
+    expect(computer).toHaveTextContent("POLVO_COMPUTER");
+    expect(screen.getByTestId("isolation-walls")).toHaveTextContent("Not applicable");
+  });
+
+  it("lists the agent's computer lines apart from the walls, with pass or fail", () => {
+    const line = (id: string, ok: boolean) => ({ id, name: `check ${id}`, ok, reason: `why ${id}` });
+    render(
+      <IsolationReportView
+        report={{
+          status: "passed",
+          ran: true,
+          ranAt: "2026-11-22T10:00:00.000Z",
+          passed: true,
+          probeUid: 61001,
+          reason: null,
+          lines: [line("child-caps", true) as never],
+          computerOn: true,
+          computerLines: [
+            line("api-environ-refused", true) as never,
+            line("data-not-readable", false) as never,
+          ],
+        }}
+      />,
+    );
+    const walls = screen.getByRole("region", { name: "Walls" });
+    expect(walls).toHaveTextContent("check child-caps");
+    expect(walls).not.toHaveTextContent("check data-not-readable");
+    const computer = screen.getByRole("region", { name: "Agent's computer" });
+    expect(within(computer).getByText("check api-environ-refused")).toBeInTheDocument();
+    expect(computer).toHaveTextContent("Fail");
+    expect(computer).toHaveTextContent("No run gets the computer");
   });
 });
