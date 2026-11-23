@@ -273,6 +273,13 @@ in the log. To run it again on the running API and print each line, from this fo
 docker compose exec -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs verify
 ```
 
+With `POLVO_COMPUTER=on` it ends with an **Agent's computer** group: four more lines, as a run
+user (the API's env unreadable, the database and the API's ports refused, nothing readable in the
+data folder, `/run` or `/opt/polvo-harness` that is not the user's own). "Agent's computer:
+passed." means runs may get the computer; "FAILED. No run gets the computer." means none does.
+With the switch off the group is one line: `Agent's computer: off (POLVO_COMPUTER is not on).`
+Settings › Security in the app shows the same lines.
+
 Exit 0: every line passed. 1: a line failed, or the test does not apply. 2: the API did not
 answer. It asks the running API over its ops socket (`/var/lib/polvo/ops/api.sock`, the `polvo`
 user's alone), so it must run as `polvo`.
@@ -425,6 +432,12 @@ Desktop, after `kill -9` of the API (twice) and a `docker restart`, `/health` an
 workspace is a deliberate stop: nothing restarts, and `docker compose up -d` starts it again.
 
 ### Settings Compose reads
+
+**The agent's computer** is switched in `polvo.env`, not in the compose `.env`: set
+`POLVO_COMPUTER=on` there, run `docker compose up -d` for the whole project, then `polvo verify`
+and look for "Agent's computer: passed.". Off again: `POLVO_COMPUTER=off` (or remove the line) and
+`docker compose up -d`. What it gives agents, the steps around it and the risks:
+[docs/security.md](../../docs/security.md#the-agents-computer).
 
 In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 
