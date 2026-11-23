@@ -149,7 +149,7 @@ Delivery to the lead:
 - A report that lands while a delivery is being sent is kept for the next one.
 
 The lead's answer to a report goes to Slack only when the last person to write in that chat wrote
-from Slack. For a default chat it is posted top-level in the direct message.
+from Slack. For a direct message's own chat it is posted top-level in the direct message.
 
 ## Child states
 
@@ -335,8 +335,12 @@ Every agent has a **default chat**, and any number of others.
 
 **Slack:**
 
-- A top-level direct message goes to the default agent's default chat, and the answer is posted
-  top-level in the direct message.
+- The first top-level direct message creates that direct message's own chat, titled with the
+  channel's name ("Slack DM"), owned by the answering agent (`threads.origin_key` =
+  `<channelId>:dm:<placeId>`). Later top-level messages in the same direct message go to it, and
+  answers are posted top-level in the direct message. The chat keeps its agent if "Who answers in
+  Slack" changes later; delete or archive-and-replace it to switch. Bindings to an agent's default
+  chat from before this change are left alone.
 - A reply in any Slack thread, in a channel or under a direct message, goes to that thread's own
   chat, created on first use (`threads.origin_key` = `<channelId>:<conversationKey>`). Answers
   there stay in the thread. In a watched channel, every top-level message starts its own chat.

@@ -59,9 +59,21 @@ function isNewCommand(text: string): boolean {
   return w[0] === "new" && (w.length === 1 || (w.length === 2 && (w[1] === "commit" || w[1] === "discard")));
 }
 
-/** A top-level direct message: it belongs to the default chat, and its answers go top-level too. */
+/** A top-level direct message: it belongs to the direct message's own chat, answered top-level. */
 const isTopLevelDm = (msg: Pick<InboundMessage, "place" | "isThreadReply">): boolean =>
   msg.place.kind === "dm" && !msg.isThreadReply;
+
+/** The `origin_key` of the chat for a direct message's top level: one per channel and DM place. */
+const dmOriginKey = (channelId: string, placeId: string): string => `${channelId}:dm:${placeId}`;
+
+/**
+ * Whether a chat's answers go top-level in the direct message rather than into a Slack thread: a
+ * direct message's own chat, or a default chat (older bindings made before DM chats existed).
+ */
+const answersTopLevel = (
+  thread: Pick<Thread, "isDefault" | "originKey"> | null | undefined,
+  channelId: string,
+): boolean => !!thread && (thread.isDefault || !!thread.originKey?.startsWith(`${channelId}:dm:`));
 
 /** The newest message a person wrote in the chat (owner or channel), from its recent segments. */
 async function lastPersonMessageKind(
@@ -100,7 +112,7 @@ export function createIntake(d: {
 
   /**
    * Answers a conversation. `topLevel`: a new top-level message in the place (a direct message's
-   * default chat), not a reply in the Slack thread of `conversationKey`. The place is looked up by
+   * own chat), not a reply in the Slack thread of `conversationKey`. The place is looked up by
    * the binding of `conversationKey` either way.
    */
   async function reply(
@@ -199,25 +211,29 @@ export function createIntake(d: {
 
   /**
    * The chat a conversation talks to (design 2.5), in this order:
-   * 1. a top-level direct message: the default agent's default chat;
-   * 2. a chat whose `origin_key` is `<channelId>:<conversationKey>` (a Slack thread, in a channel
-   *    or under a direct message): that chat, unarchived if it was archived;
+   * 1. the `origin_key`: `<channelId>:dm:<placeId>` for a top-level direct message (the direct
+   *    message's own chat, titled "<channel name> DM"), else `<channelId>:<conversationKey>` (a
+   *    Slack thread, in a channel or under a direct message);
+   * 2. the chat with that `origin_key`: that chat, unarchived if it was archived. It keeps its
+   *    agent when the answering agent setting changes later;
    * 3. otherwise a new chat of the default agent with that `origin_key`.
    */
   async function threadFor(space: SpaceRef, msg: InboundMessage): Promise<string | null> {
-    if (isTopLevelDm(msg)) {
-      const agentId = await defaultAgent(space, msg.channelId);
-      if (!agentId) return null;
-      const ref = await threads.open(space, agentId);
-      await bind(space, msg, ref.sessionId);
-      return ref.threadId;
-    }
-    const originKey = `${msg.channelId}:${msg.conversationKey}`;
+    const dm = isTopLevelDm(msg);
+    const originKey = dm
+      ? dmOriginKey(msg.channelId, msg.place.id)
+      : `${msg.channelId}:${msg.conversationKey}`;
     let thread: Thread | null = await inSpace(space, (db) => getThreadByOriginKey(db, originKey));
     if (!thread) {
       const agentId = await defaultAgent(space, msg.channelId);
       if (!agentId) return null;
-      const title = msg.text.trim().replace(/\s+/g, " ").slice(0, 60);
+      const channelName = deps
+        .registry(space.id)
+        .channels()
+        .find((c) => c.value.id === msg.channelId)?.value.name;
+      const title = dm
+        ? `${channelName || msg.channelId} DM`
+        : msg.text.trim().replace(/\s+/g, " ").slice(0, 60);
       try {
         const ref = await threads.create(space, agentId, {
           origin: "channel",
@@ -227,7 +243,7 @@ export function createIntake(d: {
         await bind(space, msg, ref.sessionId);
         return ref.threadId;
       } catch (err) {
-        // Two first messages of one Slack thread raced (`threads_origin_key_uq`): use the winner's.
+        // Two first messages of one Slack thread or DM raced (`threads_origin_key_uq`): use the winner's.
         thread = await inSpace(space, (db) => getThreadByOriginKey(db, originKey));
         if (!thread) throw err;
       }
@@ -343,8 +359,8 @@ export function createIntake(d: {
       ? run.outcome.summary || "Done."
       : `The run ended (${run.outcome.state}${run.outcome.endReason ? `, ${run.outcome.endReason}` : ""}).${run.outcome.summary ? ` ${run.outcome.summary}` : ""}`;
 
-  // The final summary goes back to where the message came from (SLK-3). A default chat is the
-  // direct message's top level, so its answers go there, not into a Slack thread.
+  // The final summary goes back to where the message came from (SLK-3). A direct message's own
+  // chat (or an older default chat) is its top level, so answers go there, not into a Slack thread.
   runs.onFinished(async (run: FinishedRun) => {
     if (run.origin.kind === "channel") {
       if (!run.origin.conversationKey) return;
@@ -352,7 +368,9 @@ export function createIntake(d: {
       const thread = threadId
         ? await inSpace(run.space, (db) => getThread(db, threadId)).catch(() => null)
         : null;
-      await reply(run.space, run.origin, finalText(run), { topLevel: thread?.isDefault === true });
+      await reply(run.space, run.origin, finalText(run), {
+        topLevel: answersTopLevel(thread, run.origin.channelId),
+      });
       return;
     }
     // A run the host started (a child's report woke the lead): answer in Slack when the last
@@ -372,7 +390,7 @@ export function createIntake(d: {
         run.space,
         { channelId: target.b.channelId, conversationKey: target.b.conversationKey },
         finalText(run),
-        { topLevel: target.thread.isDefault },
+        { topLevel: answersTopLevel(target.thread, target.b.channelId) },
       );
     } catch (err) {
       log.warn({ threadId, err: redactor.redactError(err) }, "could not answer a host run in its channel");
