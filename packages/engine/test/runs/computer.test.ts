@@ -262,8 +262,24 @@ describe("the trust table (design 2)", () => {
     expect(decideComputer(ok({ computerOn: false }))).toEqual({ computer: null, reason: null });
   });
 
-  it("not working without asking (the gate or the run-env claim said no): never", () => {
-    expect(decideComputer(ok({ autonomyOn: false }))).toEqual({ computer: null, reason: null });
+  it("not working without asking (the gate or the run-env claim said no): never, and why", () => {
+    const d = decideComputer(ok({ autonomyOn: false }));
+    expect(d.computer).toBeNull();
+    expect(d.reason).toMatch(/^No computer for this run: this agent asks before acting\./);
+    expect(d.reason).toMatch(/Work without asking/);
+  });
+
+  it("untrusted, a summary, the switch off or development mode stay silent with autonomy off too", () => {
+    for (const over of [
+      { profile: "untrusted" as const },
+      { summary: true },
+      { computerOn: false },
+      { isolation: "none" as const },
+    ])
+      expect(decideComputer(ok({ ...over, autonomyOn: false }))).toEqual({
+        computer: null,
+        reason: null,
+      });
   });
 
   it("the computer self-test not passed (G1, G2): no, and why", () => {
