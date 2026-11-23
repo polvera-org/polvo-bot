@@ -27,7 +27,7 @@ This is option 2 + option 3 below. It is the pattern of Devin (blueprint → bui
 - **The real supply-chain risk is not apt.** Debian packages are signed and curated. Agent-chosen npm/pip packages are where slopsquatting and postinstall malware live (Nx "s1ngularity", Aug 2025; Shai-Hulud worm). **[docs: https://socket.dev/blog/slopsquatting-how-ai-hallucinations-are-fueling-a-new-class-of-supply-chain-attacks ; https://snyk.io/blog/weaponizing-ai-coding-agents-for-malware-in-the-nx-malicious-package/]** An approval gate on apt only, with free npm/pip, protects the wrong door. **[inference]**
 - **A per-install image rebuild means a container restart,** which kills running runs. Fine for one owner if it waits for idle. **[inference]**
 - **We ship this image to other self-hosters** (ghcr, `install.sh`, `polvo upgrade/rollback`). **[code: deploy/workspace/README.md, compose.yaml]** Any local derived image must fit those commands, or installs will silently vanish for them on upgrade. **[inference]**
-- **The cheapest durable fix is architectural:** if the agent's box is a separate image from the app (the deck's option B "agent box"), the box base changes rarely, and the app can ship daily without touching agent installs. Then the "lost on every deploy" problem mostly disappears. **[inference; deck: polvo-bot-agent-env/docs/research/agent-environment-options.html, "The agent box"]**
+- **The cheapest durable fix is architectural:** if the agent's box is a separate image from the app (the deck's option B "agent box"), the box base changes rarely, and the app can ship daily without touching agent installs. Then the "lost on every deploy" problem mostly disappears. **[inference; deck: agent-environment-options.html, "The agent box"]**
 
 ---
 

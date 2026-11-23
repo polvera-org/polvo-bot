@@ -18,8 +18,9 @@ The script does the whole job and says what it is doing at each step:
 1. **Detects the system**: operating system and processor (for example `darwin_arm64`).
 2. **Finds the newest release** on GitHub.
 3. **Downloads it and checks the checksum** before anything is unpacked.
-4. **Checks what Polvo needs.** Docker is required. If it is missing, the script says so, asks
-   `Y/N`, and installs it only on a yes. Nothing is installed without that answer.
+4. **Checks what Polvo needs.** A container runtime is required (Docker Desktop, Colima, Docker
+   Engine, Podman and others work). If none is there, the script says so, explains the choices,
+   and installs the one you pick only on a yes. Nothing is installed without that answer.
 5. **Installs Polvo and starts it** as background services, so the web app is ready to open.
 6. **Prints the result**: where it was installed, the address of the web app and the next command
    to run.
@@ -35,8 +36,15 @@ Rules for the script:
 For now the result is background services used through the web app. A desktop app may start here
 later.
 
-This builds on the split of the app from the agent's box (below), which already needs an install
-script and `polvo upgrade` / `polvo rollback` commands.
+Most of this already exists. `deploy/workspace/install.sh` detects the platform, asks before it
+installs a container runtime, checks release files against their sums, and repairs, upgrades or
+uninstalls; `polvo upgrade` and `polvo rollback` are in `deploy/workspace/polvo` (see
+`deploy/workspace/README.md`). The one-line install wraps them. What is still missing:
+
+- hosting `install.sh` behind the `curl` one-liner on the landing page;
+- looking up the newest release, so no version has to be given;
+- a short message at each step and the one clear closing line;
+- a published release and image to install (none is published yet).
 
 ### The agent's computer
 
