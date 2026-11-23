@@ -583,7 +583,7 @@ async function finish(
       title: fixTitle(review.prNumber),
       body: land.kind === "land" ? "" : bodyOf(),
       expectHeadSha: review.headSha,
-      ...(land.kind === "land" ? { mode: "land" as const, defaultBranch: land.defaultBranch } : draft ? { draft: true } : {}),
+      ...(land.kind === "land" ? { mode: "land" as const, defaultBranch: land.defaultBranch, ...(land.anyBranch ? { anyBranch: true } : {}) } : draft ? { draft: true } : {}),
     });
   let published: { prUrl: string | null; prNumber: number | null; pushedSha: string };
   try {

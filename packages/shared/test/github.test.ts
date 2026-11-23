@@ -150,6 +150,18 @@ describe("github repo switches", () => {
     expect(githubAutomationParams.safeParse({ ...old, landFixes: "always" }).success).toBe(false);
   });
 
+  it("same_repo: the owner's choice under Review and fix issues only", () => {
+    const all = applyGithubRepoPatch(githubRepoSettingsDefaults, { autoReview: true, fixMode: "all", landFixes: "same_repo" });
+    expect(all.landFixes).toBe("same_repo");
+    expect(paramsOf("a/b", all).landFixes).toBe("same_repo");
+    expect(paramsOf("a/b", { ...all, landFixes: "never" }).landFixes).toBe("own_prs");
+    expect(paramsOf("a/b", { ...all, fixMode: "small" }).landFixes).toBe("never");
+    expect(githubAutomationParams.safeParse({ ...paramsOf("a/b", all) }).success).toBe(true);
+    expect(githubRepoPatch.safeParse({ landFixes: "same_repo" }).success).toBe(true);
+    expect(githubRepoPatch.safeParse({ landFixes: "always" }).success).toBe(false);
+    expect(githubFixNodeConfig.parse({ reviewId: ID, agentId: "x", landFixes: "same_repo" }).landFixes).toBe("same_repo");
+  });
+
   it("connect refuses junk", () => {
     expect(githubConnectInput.safeParse({ token: "github_pat_11AAAAAAAAAAAAAAAAAAAA" }).success).toBe(true);
     expect(githubConnectInput.safeParse({ token: "not a token at all, sorry" }).success).toBe(false);

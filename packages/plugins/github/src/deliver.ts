@@ -66,23 +66,29 @@ export async function openedByPolvo(s: Scope, fullName: string, pull: Pick<GhPul
 /** Every step passed with the fix (a flaky one on its second run). Nothing else lands. */
 export const isGreen = (rows: CheckRow[]) => rows.every((r) => r.verdict === "fine" || r.verdict === "repaired" || r.verdict === "flaky");
 
-export type Landing = { kind: "stacked" } | { kind: "land"; defaultBranch: string } | { kind: "refuse"; message: string };
+export type Landing = { kind: "stacked" } | { kind: "land"; defaultBranch: string; anyBranch: boolean } | { kind: "refuse"; message: string };
 
 /**
  * Whether this fix lands on the PR's own branch (design §2.2). All must hold: the "Review and fix
  * issues" scopes with `landFixes: "own_prs"`, every check green, the PR opened by the bot's account
  * (by id) through Polvo's own flow (`openedByPolvo`), from this repository, on an `agent/*` or
- * `polvo/*` branch that is neither the default nor protected now. A branch that became the default or protected since the gate refuses, as the
+ * `polvo/*` branch that is neither the default nor protected now. With `landFixes: "same_repo"`
+ * the bot, branch-name and `openedByPolvo` rules drop: any pull request from this repository
+ * whose branch is neither the default nor protected. A branch that became the default or protected since the gate refuses, as the
  * gate does; any other miss is a stacked PR. The engine checks the branch, the one commit and the
  * head again when it pushes.
  */
 export async function landing(f: FixScope, pull: GhPull, green: boolean): Promise<Landing> {
   const { s, ctx, review } = f;
-  if (ctx.config.landFixes !== "own_prs" || !resolves(ctx.config) || !green) return { kind: "stacked" };
-  const bot = await botUserId(s).catch(() => null);
-  if (bot === null || pull.user?.id !== bot) return { kind: "stacked" };
-  if (isFork(pull) || !isOwnBranch(pull.head.ref)) return { kind: "stacked" };
-  if (!(await openedByPolvo(s, review.fullName, pull))) return { kind: "stacked" };
+  const mode = ctx.config.landFixes;
+  if (mode === "never" || !resolves(ctx.config) || !green) return { kind: "stacked" };
+  if (isFork(pull)) return { kind: "stacked" };
+  if (mode === "own_prs") {
+    const bot = await botUserId(s).catch(() => null);
+    if (bot === null || pull.user?.id !== bot) return { kind: "stacked" };
+    if (!isOwnBranch(pull.head.ref)) return { kind: "stacked" };
+    if (!(await openedByPolvo(s, review.fullName, pull))) return { kind: "stacked" };
+  }
   try {
     const repo = await withApi(s, (api) => api.repo(review.fullName));
     const branch = await withApi(s, (api) => api.branch(review.fullName, pull.head.ref));
@@ -91,7 +97,7 @@ export async function landing(f: FixScope, pull: GhPull, green: boolean): Promis
         kind: "refuse",
         message: `polvo adds fixes only to a pull request's own working branch, and ${pull.head.ref} is ${pull.head.ref === repo.default_branch ? "the default" : "a protected"} branch now. Nothing was pushed.`,
       };
-    return { kind: "land", defaultBranch: repo.default_branch };
+    return { kind: "land", defaultBranch: repo.default_branch, anyBranch: mode === "same_repo" };
   } catch (err) {
     ctx.log.warn({ err: errorText(err) }, "github: could not read the branch before landing; opening a stacked PR");
     return { kind: "stacked" };

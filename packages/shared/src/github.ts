@@ -398,8 +398,12 @@ export type GithubReviewNodeOutput = z.infer<typeof githubReviewNodeOutput>;
  */
 export const GITHUB_FIX_SCOPES = ["minor", "approved", "all", "answered"] as const;
 
-/** Where a green fix goes: onto the PR's own branch when Polvo opened it, or always a stacked PR. */
-export const GITHUB_LAND_FIXES = ["own_prs", "never"] as const;
+/**
+ * Where a green fix goes: onto the PR's own branch when Polvo opened it (`own_prs`), onto the
+ * branch of any pull request from this repository (`same_repo`, people's branches too), or always
+ * a stacked PR (`never`).
+ */
+export const GITHUB_LAND_FIXES = ["own_prs", "same_repo", "never"] as const;
 export const githubLandFixes = z.enum(GITHUB_LAND_FIXES);
 export type GithubLandFixes = z.infer<typeof githubLandFixes>;
 
@@ -435,7 +439,8 @@ export const githubFixNodeConfig = z.strictObject({
     .meta({ title: "Tries when the checks fail", advanced: true }),
   landFixes: githubLandFixes.default("never").meta({
     title: "Land fixes",
-    description: "On pull requests Polvo opened, push a checked fix onto the branch instead of a stacked PR.",
+    description:
+      "Push a checked fix onto the pull request's branch instead of a stacked PR: on pull requests Polvo opened, or on any pull request from this repository.",
     advanced: true,
   }),
   noChecks: z.enum(GITHUB_NO_CHECKS).default("draft").meta({
@@ -622,6 +627,12 @@ export const githubRepoSettingsSchema = z.object({
   checks: z.array(githubCheckCommand).max(5),
   /** Who may answer the bot's questions. Empty: anyone who can resolve the thread. */
   answerers: answerersField,
+  /**
+   * Where a green fix of "Review and fix issues" goes. `same_repo`: onto the branch of any pull
+   * request from this repository, people's too. Anything else: onto pull requests Polvo opened
+   * (`own_prs`), the preset's behaviour. Other presets never land.
+   */
+  landFixes: githubLandFixes,
 });
 export type GithubRepoSettings = z.infer<typeof githubRepoSettingsSchema>;
 
@@ -635,6 +646,7 @@ export const githubRepoSettingsDefaults: GithubRepoSettings = {
   fixesPerDay: GITHUB_DEFAULT_CAPS.fixesPerDay,
   checks: [],
   answerers: [],
+  landFixes: "never",
 };
 
 export const presetOf = (s: Pick<GithubRepoSettings, "autoReview" | "fixMode">): GithubPreset =>
@@ -786,8 +798,9 @@ export const paramsOf = (repo: string, s: GithubRepoSettings): GithubAutomationP
   fixesPerDay: s.fixesPerDay,
   checks: s.checks,
   answerers: s.answerers,
-  // Landing is part of "Review and fix issues" only (design §2.2).
-  landFixes: s.fixMode === "all" ? "own_prs" : "never",
+  // Landing is part of "Review and fix issues" only (design §2.2); `same_repo` is the owner's
+  // choice there, anything else the preset's `own_prs`.
+  landFixes: s.fixMode !== "all" ? "never" : s.landFixes === "same_repo" ? "same_repo" : "own_prs",
 });
 
 // --- findings ------------------------------------------------------------------------------------
