@@ -6,6 +6,7 @@ import {
   workspaceCreateInput,
   workspacePatchInput,
   type AboutDto,
+  type IsolationReportDto,
   type BudgetDto,
   type HarnessCheck,
   type SpaceSettingsDto,
@@ -174,6 +175,19 @@ export const routes = [
     isolation: "none",
     host: "This browser",
     demo: true,
+  })),
+
+  // Host-level: the demo has no walls to test and no computer to give, so it says so.
+  route("GET", "/instance/isolation", (): IsolationReportDto => ({
+    status: "not_applicable",
+    ran: false,
+    ranAt: null,
+    passed: false,
+    probeUid: null,
+    reason: "The demo runs in your browser: there are no walls to test.",
+    lines: [],
+    computerLines: [],
+    computerOn: false,
   })),
 
   route("GET", "/workspaces", (ctx) =>
