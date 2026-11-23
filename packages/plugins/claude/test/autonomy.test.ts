@@ -125,6 +125,14 @@ describe("claude: work without asking", () => {
     }
   });
 
+  it("turns off the CLI's commit and PR attribution", () => {
+    for (const sandbox of [null, { home: "/home/o", buildPath: [] }]) {
+      const settings = claudeSettings(req(), sandbox) as Record<string, unknown>;
+      expect(settings.attribution).toEqual({ commit: "", pr: "" });
+      expect(settings.includeCoAuthoredBy).toBe(false);
+    }
+  });
+
   it("never without the per-run process limits (m2)", () => {
     for (const processLimits of [undefined, null]) {
       const r = { ...AUTO, mcp, processLimits };
