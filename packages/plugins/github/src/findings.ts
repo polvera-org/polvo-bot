@@ -128,3 +128,33 @@ export const countFindings = (f: GithubFindings) => ({
   major: f.findings.filter((x) => x.severity === "major").length,
   needsHuman: f.findings.filter((x) => x.severity === "needs_human").length,
 });
+
+/**
+ * The keys an earlier finding is known by on a re-review: its path and case-folded title, and its
+ * path and line. A finding the reviewer reports again matches by either, so a reworded title on the
+ * same line still counts as the earlier finding.
+ */
+export function findingKeys(f: Pick<GithubFinding, "path" | "line" | "title">): string[] {
+  const keys = [`t:${f.path ?? ""}\n${f.title.trim().toLowerCase()}`];
+  if (f.path !== null && f.line !== null) keys.push(`l:${f.path}:${f.line}`);
+  return keys;
+}
+
+/** A new finding that blocks the merge: a bug (the fix's own, a broken build, data loss) or a security problem, above minor. */
+export const blocksMerge = (f: GithubFinding) => f.category === "security" || (f.category === "bug" && f.severity !== "minor");
+
+/**
+ * A re-review's scope (github-autofix design §2.5): it checks what earlier reviews found and adds
+ * only what blocks the merge. A finding that maps to an earlier one (`findingKeys`) is kept; a new
+ * one is kept only when it `blocksMerge`; the rest are held back, not posted.
+ */
+export function scopeReReview(found: GithubFindings, earlier: ReadonlySet<string>): { findings: GithubFindings; heldBack: GithubFinding[] } {
+  const kept: GithubFinding[] = [];
+  const heldBack: GithubFinding[] = [];
+  for (const f of found.findings)
+    (findingKeys(f).some((k) => earlier.has(k)) || blocksMerge(f) ? kept : heldBack).push(f);
+  return { findings: { ...found, findings: kept } as GithubFindings, heldBack };
+}
+
+export const heldBackText = (n: number) =>
+  `${n} new finding${n === 1 ? " was" : "s were"} held back: a re-review posts only what blocks the merge.`;

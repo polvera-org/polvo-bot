@@ -322,6 +322,40 @@ describe.skipIf(!available)("github.review", () => {
       expect(w.fakes.runs.started[2]!.input.prompt).not.toContain("LEDGER");
     });
 
+    it("asks the first review for a complete pass, and scopes the re-review of a later head", async () => {
+      await setup();
+      await review({ rubric: "autonomous" }, v2([minor({ title: "Typo nobody fixed" }), major()]));
+      expect(w.fakes.runs.started[0]!.input.prompt).toContain("This is the first review of this pull request.");
+      w.gh.pull(REPO, { number: 1, sha: sha("b"), files: [{ filename: "src/a.ts", patch: PATCH }] });
+      const row = await review(
+        { headSha: sha("b"), rubric: "autonomous" },
+        v2([
+          minor({ title: "Typo nobody fixed" }),
+          minor({ category: "style", line: 3, title: "A new nit" }),
+          major({ category: "tests", line: 3, title: "A new test idea" }),
+          major({ line: 3, title: "The fix broke it" }),
+        ]),
+      );
+      const prompt = w.fakes.runs.started[1]!.input.prompt;
+      expect(prompt).toContain("This is a re-review");
+      expect(prompt).not.toContain("This is the first review of this pull request.");
+      const open = prompt.slice(prompt.search(/\n<<<OPEN [0-9a-f]+>>>\n/), prompt.search(/\n<<<END OPEN [0-9a-f]+>>>\n/));
+      expect(open).toContain("Typo nobody fixed");
+      expect(open).not.toContain("Off by one"); // decided: in the ledger, not open
+      expect(row).toMatchObject({ state: "posted", minor: 1 });
+      expect((row.findings as { findings: { title: string }[] }).findings.map((x) => x.title)).toEqual(["Typo nobody fixed", "The fix broke it"]);
+      expect(row.message).toContain("2 new findings were held back");
+    });
+
+    it("a re-review that finds only new non-blocking points posts a clean review", async () => {
+      await setup();
+      await review({ rubric: "autonomous" }, v2([minor()]));
+      w.gh.pull(REPO, { number: 1, sha: sha("b"), files: [{ filename: "src/a.ts", patch: PATCH }] });
+      const row = await review({ headSha: sha("b"), rubric: "autonomous" }, v2([minor({ category: "style", line: 3, title: "A new nit" })]));
+      expect(row).toMatchObject({ state: "posted", minor: 0, needsHuman: 0 });
+      expect(row.message).toContain("Looks good. Nothing to add.");
+    });
+
     it("as a node: the review step's rubric reaches the prompt and the parser", async () => {
       await setup();
       const tools = buildTools(() => w.scope);

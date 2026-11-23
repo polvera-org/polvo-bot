@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import { createGithubApi } from "../src/api.js";
 import { connectionDto, parseExpiry, tokenKindOf } from "../src/connection.js";
 import { githubEnv } from "../src/env.js";
-import { countFindings, parseFindings } from "../src/findings.js";
+import { countFindings, findingKeys, parseFindings, scopeReReview } from "../src/findings.js";
 import { isOwnCommit, markKeyOf, runMark } from "../src/mark.js";
 import { reviewOutput } from "../src/nodes.js";
 import {
@@ -214,6 +214,32 @@ describe("parseFindings", () => {
       expect(parseFindings(v2([finding()]))).toMatchObject({ ok: false, error: expect.stringContaining("version 1") });
       expect(parseFindings(v2([finding()]), "standard").ok).toBe(false);
     });
+  });
+});
+
+describe("scopeReReview (design §2.5, re-reviews)", () => {
+  const f = (o: Record<string, unknown>) =>
+    ({ severity: "minor", category: "typo", path: "src/a.ts", line: 2, title: "Typo", body: "b", fix: "x", decision: null, question: null, options: null, recommended: null, ...o }) as never;
+  const earlier = new Set([...findingKeys(f({})), ...findingKeys(f({ path: "src/b.ts", line: 9, title: "Old" }))]);
+
+  it("keeps earlier findings (by title or by line) and blocking new ones, holds back the rest", () => {
+    const found = {
+      version: 2 as const,
+      summary: "s",
+      findings: [
+        f({ title: "  TYPO " }),
+        f({ path: "src/b.ts", line: 9, title: "Reworded" }),
+        f({ severity: "major", category: "bug", path: "src/c.ts", line: 1, title: "Fix broke it", decision: "Chose a over b because c" }),
+        f({ category: "security", path: "src/c.ts", line: 3, title: "Leak" }),
+        f({ category: "bug", path: "src/c.ts", line: 4, title: "Small new bug" }),
+        f({ severity: "major", category: "tests", path: "src/c.ts", line: 5, title: "More tests", decision: "Chose a over b because c" }),
+        f({ category: "style", path: "src/c.ts", line: 6, title: "Nit" }),
+      ],
+    };
+    const out = scopeReReview(found, earlier);
+    expect(out.findings.findings.map((x) => x.title)).toEqual(["  TYPO ", "Reworded", "Fix broke it", "Leak"]);
+    expect(out.heldBack.map((x) => x.title)).toEqual(["Small new bug", "More tests", "Nit"]);
+    expect(out.findings.summary).toBe("s");
   });
 });
 
