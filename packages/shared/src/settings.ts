@@ -79,6 +79,22 @@ export const isolationReportSchema = z.object({
       reason: z.string(),
     }),
   ),
+  /**
+   * The agent's computer lines (the engine's COMPUTER_CHECK_IDS), apart from `lines`: a failure
+   * here shuts the computer only. Empty or absent when they did not run.
+   */
+  computerLines: z
+    .array(
+      z.object({
+        id: z.enum(["api-environ-refused", "db-refused", "api-port-refused", "data-not-readable"]),
+        name: z.string(),
+        ok: z.boolean(),
+        reason: z.string(),
+      }),
+    )
+    .optional(),
+  /** True when the server runs with `POLVO_COMPUTER` on, so the computer lines were asked for. */
+  computerOn: z.boolean().optional(),
 });
 export type IsolationReportDto = z.infer<typeof isolationReportSchema>;
 

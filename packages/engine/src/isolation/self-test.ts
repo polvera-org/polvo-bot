@@ -97,6 +97,11 @@ export interface IsolationReport {
    * list it.
    */
   computerLines?: IsolationLine<ComputerCheckId>[];
+  /**
+   * True when the computer lines were asked for (`POLVO_COMPUTER` on), so a reader can tell "the
+   * computer is off" from "its lines did not run yet". Optional, like `computerLines`.
+   */
+  computerOn?: boolean;
 }
 
 export interface IsolationSelfTest {
@@ -1013,7 +1018,8 @@ export function createIsolationSelfTest(o: IsolationSelfTestOptions): IsolationS
           lines: [],
           computerLines: [],
         }))
-        .then((r) => {
+        .then((res) => {
+          const r: IsolationReport = { ...res, computerOn: o.computer != null };
           current = r;
           if (r.status === "failed")
             o.log?.error({ lines: r.lines, reason: r.reason }, "isolation self-test FAILED");
@@ -1030,7 +1036,7 @@ export function createIsolationSelfTest(o: IsolationSelfTestOptions): IsolationS
         });
       return inFlight;
     },
-    report: () => structuredClone(current),
+    report: () => structuredClone({ ...current, computerOn: o.computer != null }),
   };
 }
 
