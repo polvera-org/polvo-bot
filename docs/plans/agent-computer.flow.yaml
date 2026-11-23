@@ -122,28 +122,28 @@ steps:
     agent: nebula
     title: "A12 review of slice 1 against the security checklist"
     depends_on: [a4, a6, a7, a9b, a14]
-    status: todo
+    status: done
 
   - id: a-ship
     phase: verify
     agent: nova
     title: "Slice 1: pull request into dev, CI green, merge on your go, deploy on the homelab with the switch off"
     depends_on: [a-review]
-    status: todo
+    status: done
 
   - id: a-live
     phase: verify
     agent: nova
     title: "A12 live check on the homelab with the switch on, including a supervised first run and rollback by switching off"
     depends_on: [a-ship]
-    status: todo
+    status: done
 
   - id: a-docs
     phase: document
     agent: rosetta
     title: "A13 docs for slice 1: security, GitHub, orchestration, sandbox, env.example, changelog"
     depends_on: [a-live]
-    status: todo
+    status: done
 
   - id: b-gate
     phase: plan

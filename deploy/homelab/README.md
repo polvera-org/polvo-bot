@@ -57,7 +57,7 @@ Nothing listens on the LAN or the tailnet except `tailscaled` or your proxy (and
 | `/opt/polvo/current` | root | Symlink to the active release; the units run from here |
 | `/opt/polvo/stack/compose.yaml` | root | Postgres, and the test Postgres (`test-db`) |
 | `/opt/polvo/stack/.env` | root:root 0600 | `POLVO_PG_PORT`, and with a test Postgres `POLVO_TEST_PG_PORT` and `POLVO_TEST_PG_PASSWORD`, rendered by `install` from `polvo.env`. Root-only because it holds that password; every compose command here runs as root |
-| `/etc/polvo/polvo.env` | root:polvo 0640 | App configuration and secrets (`env.example`) |
+| `/etc/polvo/polvo.env` | root:polvo 0640 | App configuration and secrets (`env.example`). The agent's computer switch `POLVO_COMPUTER=on` goes here, never in the compose `.env` |
 | `/etc/polvo/postgres.env` | root:root 0600 | Postgres password (`postgres.env.example`) |
 | `/etc/polvo/polvo.nft` | root 0644 | Egress filter, rendered from `polvo.nft` |
 | `/var/lib/polvo/` | polvo:polvo 0711 | Data directory (`POLVO_DATA_DIR`) |

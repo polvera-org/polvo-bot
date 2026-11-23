@@ -311,6 +311,8 @@ working on Polvo runs its tests against its slot's database.
 - A report message that was waiting in the lead's queue is started. The owner's own waiting
   messages still do not start by themselves.
 - A child chat a crash left half made (inside `spawn`) is archived.
+- A child, helper or report wake-up of a computer run is a standard run after a restart: which
+  runs are computer runs is kept in memory only (fails closed).
 - A merge with conflicts that a restart interrupted is dropped, and the next `sync_child` or
   `merge_child` says so (`merge_interrupted`): the copy may hold part of the merge.
 
@@ -386,6 +388,27 @@ The stored chat is kept until a fresh attempt says or does something.
 (`contextUsage: false`). After 12 runs in a session (`CHAT_RUNS_BOUND`) the chat counts as nearly
 full, and the next run starts a new segment from a summary instead. Harnesses that report context
 use are not counted this way.
+
+## Computer runs: the agent's own commits
+
+With the agent's computer on ([security.md](security.md#the-agents-computer)), a lead's computer
+run passes its grants to its children, `delegate` helpers and report wake-ups. Such a run commits
+with real git in its own copy, so the host takes those commits instead of undoing them:
+
+- **At run end** the agent's commits are adopted (`adoptAgentCommits`) into the chat's branch, in
+  place of the fold into unsaved changes that a standard run gets. A rebase or reset by the agent
+  is followed, and the old tip is kept as `refs/polvo/prev/<slug>/<n>`; the chat says so.
+- **Before a host read during the run** (`spawn`, `merge_child`, `sync_child`, `run_checks`, the
+  host's own commit) the same adopt runs first, under the run's lease.
+- **A refusal stops it and undoes nothing.** The commits stay in the copy and the chat says why:
+  the branch no longer starts from the chat's base, the commits are over 64 MB packed, or the
+  copy's `.git` borrows objects from outside it.
+
+A computer lead is not offered the proposal tools. Its guide says merged children go out in its
+own pull request, which it pushes and opens with git and gh, and an independent child pushes and
+opens its own. The chat's **Work** strip shows those branches and pull requests
+([github.md](github.md#the-agents-computer-real-git-and-gh)). Each run's details have a
+**Network** section: the hosts it reached and the ones refused.
 
 ## Pull request proposals
 
@@ -542,6 +565,9 @@ a deleted agent are never listed as an asker.
 | `POST /api/children/:id/merge` | The owner's merge. Answers `{ child, outcome }`: `merged`, `queued`, `conflicts`, `changed`, `waiting` or `in_review`. Owner only. Refuses `nothing_to_merge` for a `done` child |
 | `POST /api/children/:id/stop` | The owner's stop, `{ discard? }`. Owner only |
 | `GET /api/review` | The one queue: `entries` (approvals, merges, ready children, proposals) with the shared `count`, plus the older `items` and `ready` lists. `open` is the same number as `count` |
+| `GET /api/threads/:id/work` | The Work strip: one row per folder of the chat and its children with pushed or unpushed work or a pull request (`session_work`) |
+| `GET /api/sessions/:id/work/diff` | A Work row's View changes: the branch's base to tip from the host's mirror, redacted and capped |
+| `GET /api/runs/:id/egress`, `GET /api/space/egress?days=7&refused=true` | A run's network log; the space's hosts over 1 to 30 days |
 | `/api/threads/:id/proposals`, `/api/proposals/…` | Pull request proposals: [the table above](#pull-request-proposals) |
 | `POST /api/review/:id/decision` | `{ decision: "approve" \| "reject" \| "send_back" \| "done", note? }`. Owner only |
 | `GET /api/agents/:id/threads` | One agent's chats, a page at a time (`archived`, `children`, `before`, `limit`) |
@@ -562,6 +588,7 @@ a deleted agent are never listed as an asker.
 | Trial merges, merges into a copy, conflicts, the lease | `packages/workspaces/src/merge.ts`, `locks.ts` ([README](../packages/workspaces/README.md#merges-between-chats-orchestration-design-7)) |
 | Pull request proposals: service, publish, stacks, watcher, agent tools | `packages/engine/src/proposals/` |
 | The one review queue | `packages/engine/src/queue/` |
+| Computer runs: the decision, broker, egress log, adopt, Work watcher | `packages/engine/src/runs/computer.ts`, `src/computer/`, `src/sessions/adopt.ts`, `src/work/` |
 | Tables `children`, `review_items`, `pr_proposals` | `packages/db/src/schema/tenant.ts`, `src/repos/orchestration.ts`, `src/repos/review.ts`, `src/repos/proposals.ts` |
 | Routes | `apps/api/src/routes/children.ts`, `review.ts`, `proposals.ts`, `threads.ts`, `office.ts` |
 | The office page, the sidebar line | `apps/web/src/routes/office/`, `apps/web/src/layout/SlotMeter.tsx` |

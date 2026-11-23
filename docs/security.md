@@ -49,7 +49,7 @@ depth.
 | **Push guard.** `publishFix` pushes only local `agent/*` branches (a stacked fix lands as `polvo/<slug>` on the remote), never forced, and refuses CI configuration (`.github/`, `.gitlab-ci.yml`, `.circleci/` and others), git hook and package-manager files (`.husky/`, `.npmrc`, `.yarnrc*`), `package.json` `scripts` changes, sensitive paths, and a PR head that moved | `packages/engine/src/publish.ts` (`fixRefusal`), `packages/workspaces/src/paths.ts` | A fix that edits workflows or install scripts, or lands on a moved branch |
 | **Forks.** Reviewed only, refused twice in the fix flow, and their checks never run | `fix.ts` | Running a stranger's code with the bot's push rights |
 | **Loop guard.** A head is Polvo's own only if the bot account wrote it **and** its `Polvo-Run:` trailer carries an HMAC only this install can make (key derived from `CREDENTIALS_MASTER_KEY`, per space). `polvo/fix-*` heads (and `agent/fix-*`, the name before) are skipped. Escalation comments are matched by the bot's id and marker | `packages/plugins/github/src/mark.ts`, `trigger.ts`, `escalate.ts` | Endless self-review; anyone skipping review by typing a trailer; the owner's own commits being silenced (R-05, R-10) |
-| **The GitHub token stays host-side.** Stored encrypted with `allowedHosts` of GitHub's hosts plus the configured bases; the plugin's client refuses any other host. Used only by the host's API client and by git at command scope. `POLVO_GITHUB_API_BASE` and `POLVO_GITHUB_GIT_BASE` are host env, never settings | `packages/plugins/github/src/env.ts`, `api.ts`, `scope.ts` | The token in a checkout, env, prompt or on a redirected host |
+| **The GitHub token stays host-side** for untrusted runs, sandbox slots and standard runs. A computer run can obtain it through the broker ([The agent's computer](#the-github-token-sealed-lent-per-command)). Stored encrypted with `allowedHosts` of GitHub's hosts plus the configured bases; the plugin's client refuses any other host. Used only by the host's API client and by git at command scope. `POLVO_GITHUB_API_BASE` and `POLVO_GITHUB_GIT_BASE` are host env, never settings | `packages/plugins/github/src/env.ts`, `api.ts`, `scope.ts` | The token in a checkout, env, prompt or on a redirected host |
 | **Loopback http only for a fake GitHub,** and only when `POLVO_GITHUB_GIT_BASE` is itself loopback http and `NODE_ENV` is not `production`. `deploy.sh install` refuses http or loopback GitHub bases | `packages/workspaces/src/remote.ts` | Clear-text git in production |
 | **Caps and pause.** Per-repo daily caps and per-PR caps, checked and counted in one transaction, with schema ceilings; a per-tick limit on new PRs; global and per-repo pause checked at every tick and every node | `packages/shared/src/github.ts`, `trigger.ts`, `review.ts`, `fix.ts` | Cost and noise from a burst of PRs |
 | **Consent cannot be manufactured.** Bundle and instance installs land switched off, and no agent tool creates or enables an automation | `packages/automations/src/automations.ts` | An agent turning on posting by itself |
@@ -171,6 +171,172 @@ run leaves behind lives only until the space next has no run active, so it canno
 idle space for the next run's tokens. In a space that is never idle, that can be a long time. An
 OS user or PID namespace per run would close it. A space with one agent makes it moot.
 
+## The agent's computer
+
+A **computer run** is a run that works without asking and also gets a shell with open internet,
+real `git` and `gh`, tool homes under its HOME, and, when the owner started it, the bot's GitHub
+token lent one command at a time. It is the owner's own work with the owner's own credential in
+reach, so it has a threat model of its own: the agent is trusted to act for the owner, and the
+risk is that it is tricked, or runs a poisoned package. Off by default. Turning it on and off:
+[Turn it on](#turn-it-on), [Turn it off](#turn-it-off).
+
+### Which runs get it
+
+The decision is in the engine (`decideComputer` in `packages/engine/src/runs/computer.ts`), never
+in a prompt. It fails closed: every line must hold, and anything unknown is a standard run.
+
+1. **The instance switch:** `POLVO_COMPUTER=on` in `polvo.env`. Only `on` counts; unset, empty,
+   `off` or a typo leave it off.
+2. **Isolation `users`.** Never in development mode (`POLVO_ISOLATION=none`).
+3. **Not an untrusted run** (GitHub reviews and fixes) and not a short ask (a summary, a writeup,
+   a hand-over).
+4. **Work without asking** said yes for this run: the agent's own switch (Claude Code only) and
+   every condition of [the gate above](#work-without-asking-one-space-no-secrets-beside-it),
+   after the space's run-env claim. A computer run is an autonomous run for `createRunEnvGuard`,
+   through the same one claim.
+5. **The computer self-test passed** in this API process (four lines, below).
+6. **The egress proxy is running.** Without it there is no computer.
+7. **Who started it:**
+
+   | Origin | Computer run? |
+   | --- | --- |
+   | A message the space's owner sent in the app | yes, with the token |
+   | A child, a `delegate` helper or a report wake-up of a computer run | yes, with its parent's grants (inherited) |
+   | A schedule routine the owner wrote and switched on, fired by its schedule or by the owner's own Run now or Retry | yes, with the token. Whoever last saved it and last switched it on must be the owner, both when the run copied the routine and now, with the same content |
+   | A channel message (Slack) whose sender id is on the plugin's trusted-senders list | yes, with the token. Empty list: never |
+   | A member's message, a member's routine, a member's Run now or Retry | no |
+   | A GitHub review or fix run | no: untrusted profile, as before |
+
+When the switch is on and a run that works without asking still gets no computer, the chat says
+why in one line ("No computer for this run: ...").
+
+### The computer self-test
+
+With `POLVO_COMPUTER=on`, the boot self-test adds four lines, run as a pool user. All four must
+pass, in this process, or no run gets the computer:
+
+| Line | What it proves |
+| --- | --- |
+| `api-environ-refused` | A run user cannot read the API process's environment (`/proc/<pid>/environ`) |
+| `db-refused` | A run user cannot reach the database at `DATABASE_URL`'s host and port |
+| `api-port-refused` | A run user cannot reach the API (4420) or published pages (4430) |
+| `data-not-readable` | Two levels of the data folder, `/run` and `/opt/polvo-harness` hold nothing a run user can read that is not its own or known public |
+
+A probe that times out or did not run is a failure. `polvo verify` prints them in an "Agent's
+computer" group ([deploy/workspace/README.md](../deploy/workspace/README.md#check-the-walls)), and
+**Settings › Security** shows the same lines.
+
+### The GitHub token: sealed, lent per command
+
+- **Stored** as before: the GitHub plugin's `token` slot, encrypted with `CREDENTIALS_MASTER_KEY`.
+  One token serves reviews and computer runs.
+- **Lent by a broker**, `POST /broker/git-credential` on the tool proxy's loopback listener
+  (`packages/engine/src/computer/broker.ts`). A run with the token grant gets a random broker
+  token (64 hex) in `<run folder>/broker-token`, mode 0600, owned by the run user, revoked when
+  the run's network closes. The env names only `POLVO_BROKER_URL` and `POLVO_BROKER_TOKEN_FILE`.
+- **git** asks through `/opt/polvo/agent/libexec/git-credential-polvo`, set as the only credential
+  helper at command scope (a helper in the agent's own `~/.gitconfig` is cleared first). It answers
+  `get` only; `store` and `erase` do nothing, so git never writes the token.
+- **gh** is the shim at `/opt/polvo/agent/bin/gh`, first on PATH. It asks the broker, then runs
+  the real gh (`libexec/gh`, pinned by version and sha256) with `GH_TOKEN` set for that one
+  process. `env` in the agent's shell shows no token.
+- **What the broker checks:** a live bearer, compared in constant time; host `github.com` or
+  `api.github.com`; the credential's own `allowedHosts`; a repository that is the remote of one of
+  the run's folders (no path: the space's default credential, for gh); never a `basic` credential;
+  a body under 4 KiB that arrives within 5 s; at most 600 lends per run. Another space's token, a
+  revoked one and an untrusted run all get nothing.
+- **Logged:** every lend as a log line (run, host, repository), and the first of each host and
+  repository in a run as an audit row `computer.credential`. Never a header, body or token.
+
+What does **not** stop it: code that runs inside a computer run with the token grant (an install
+script, a test, a tool the agent downloaded) can ask the helper just as git does, and get the
+token. That is the model: the box holds the agent's own credential. See
+[What it can still do](#what-a-computer-run-can-still-do).
+
+### The network and its log
+
+A computer run's network is on whatever its folders say, through the egress proxy: port 443 only,
+public addresses only, no local names, no LAN, loopback or link-local, resolved once (no
+rebinding). The proxy sees host names, never a path or body.
+
+Every CONNECT through the proxy is counted per run, host, port and verdict, and written to the
+`run_egress` table every 30 seconds and when the run ends. Rows older than 30 days are removed. The
+run's details in the chat show a **Network** section (hosts reached, with counts; refused ones with
+why); **Settings › Security** lists the space's hosts of the last 1 to 30 days (7 by default), with a
+filter for refused (`GET /api/space/egress?days=7`, `GET /api/runs/:id/egress`).
+
+### The rules layer is guidance, not a wall
+
+Two root-owned pieces in `/opt/polvo/agent` ([deploy/agent/README.md](../deploy/agent/README.md))
+keep a well-meaning agent on its side of the line. **They are not a security control.** An agent
+can skip them with `git push --no-verify`, by clearing the env, or by calling the real binary.
+
+- **The pre-push hook** (`core.hooksPath` from the env, so a repository's config cannot turn it
+  off) refuses a push to `main`, `master`, the folder's base branch or the remote's default
+  branch; a delete or rewrite of a branch not under `polvo/` or `agent/`; changes under
+  `.github/workflows/`; a secret-looking file (`.env*`, `*.pem`, `*.key`, `id_rsa*` and similar,
+  `.netrc`); and tags. A repository's own hooks (`.husky/`) do not run.
+- **The gh shim** refuses `pr merge`, `repo create|delete|rename|archive|edit`, `secret`,
+  `variable`, `workflow`, `run rerun|cancel`, `cache delete`, `auth login|token|refresh`,
+  `ssh-key`, `gpg-key`, `gist`, and `gh api` with a method other than GET on a merge, a branch
+  ref or Actions.
+
+The limits that hold are the run's OS user, its network, which repositories the broker lends for,
+and the token's own permissions.
+
+### What a computer run can still do
+
+The bot account has Write, and on GitHub Free nothing on GitHub stops its token from pushing to
+any branch of the repositories it was given, the default branch included. Polvo does not stop it
+either: the hook and the shim are guidance, and any code inside a computer run can ask for the
+token and send it anywhere on the internet. So a tricked agent or a poisoned package can leak the
+code of every repository the token reaches, leak the token, push or rewrite branches, and open or
+close issues and pull requests under the bot's name, until the owner revokes the token. It cannot
+change workflows or read CI secrets directly, because the token has no Workflows, Secrets or
+Administration permission, but a pushed branch does run the repository's existing workflows with
+whatever secrets those workflows use. What bounds the damage: the token (few repositories, few
+permissions, an expiry), the owner's review at merge, and branch protection if the owner turns it
+on (private repositories need a paid plan). The agent's processes also share a container and a
+kernel with the app's own secrets, apart only by OS user; the four self-test lines check that
+separation, but a kernel or container escape reaches everything in the container.
+
+Also accepted:
+
+- Agent-written text on GitHub (comments, pull request bodies) is not made inert. A computer run
+  can @mention people and write closing keywords.
+- A computer run can commit and push a file the host's own commit would have skipped as sensitive
+  (the hook asks it not to).
+- Install scripts run with open internet. `npm_config_minimum_release_age=1440` is set in the run's
+  env and pnpm runs no dependency build scripts unless approved: hygiene, not a boundary.
+- The three readable sibling tokens of [Work without asking](#work-without-asking-one-space-no-secrets-beside-it)
+  become four: a computer run can read another live run's broker token in the same space.
+
+### Turn it on
+
+1. Connect the GitHub bot account with a fine-grained token: Metadata read, Contents, Pull requests
+   and Issues read and write, Commit statuses and Actions read. Only selected repositories, an
+   expiry, never Workflows or Administration, no account permission
+   ([github.md](github.md#2-connect-a-bot-account)). Turn on branch protection on GitHub if you
+   want the default branch guarded.
+2. In `polvo.env` (not the compose `.env`), set `POLVO_COMPUTER=on`.
+3. From the compose folder, `docker compose up -d` for the whole project.
+4. Run `polvo verify`. The "Agent's computer" group must say `passed`.
+5. In the agent's settings (Advanced), turn on **Work without asking** (Claude Code only).
+6. Optional: in the Slack plugin's settings, list the Slack member ids that may start computer
+   runs under **Who gets the agent's computer**.
+
+Then send the agent a message. A computer run's chat shows the **Work** strip once it has pushed
+or unpushed commits.
+
+### Turn it off
+
+Set `POLVO_COMPUTER=off` (or remove the line) in `polvo.env` and run `docker compose up -d`. Every
+run is a standard run again: the proposal tools come back, nothing is lent, and network follows the
+folder's switch. Commits the agent made are ordinary commits on the chat's branch. The two tables
+(`run_egress`, `session_work`) stay, unused. The image's `/opt/polvo/agent` is inert without the
+switch. To stop one agent only, turn its Work without asking off. To stop the token at once, revoke
+it on GitHub.
+
 ## Other fixes this round
 
 | Finding | What changed |
@@ -258,12 +424,26 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
   or a fix PR into the PR's branch.
 - **`search_web` and `ask_web`** can still send question text from a network-off standard run to
   Tavily and Perplexity. An accepted risk, documented in [web-tools.md](web-tools.md).
+- **The agent's computer, slice 1.**
+  - A Slack message queued behind a busy run loses its sender id across a restart. Started after
+    the restart, it is not a computer run (fails closed).
+  - Which runs are computer runs is kept in memory (`ComputerRuns`). After a restart, a child,
+    helper or report wake-up of a computer run is a standard run (fails closed).
+  - The audit row `plugin.trusted_senders` is written after the settings are saved, not in the same
+    transaction: a crash between the two leaves a change of the list without its row.
+  - The egress proxy allows port 443 only, so a tool that needs another port does not work.
+  - The default branch is not protected by Polvo, and agent text on GitHub is not cleaned. See
+    [What a computer run can still do](#what-a-computer-run-can-still-do).
 - **Open nits from the review:** the service worker's link check (R-16), Web Push following
   redirects (R-17), `POLVO_GITHUB_*` not refused at boot when not `https` in production (R-18;
   `deploy.sh install` refuses them), and the review diff taken against the mirror's base, which
   may be older than GitHub's (R-19).
 - **Low findings S-10 to S-20** are in the security review's backlog. S-19 (CI security checks)
   is the most urgent now that agents open pull requests.
+
+## Verified live
+
+- **Work without asking, end to end** (2026-11-23, homelab, image `9188ee3ffa3f` and earlier `7ecd5bc35fea`). The owner turned on Work without asking on a Claude Code agent with `POLVO_COMPUTER=on`. The run got the computer (the four computer self-test lines passed), edited a file, committed, pushed `polvo/fix-tab-size-on-hover` with real `git` through the credential broker and opened pull request #15 with `gh`. With the setting off, the same request fell back to a pull request proposal, as designed.
 
 ## Not yet verified
 
@@ -284,14 +464,10 @@ stays here until someone checks it, then moves out with the date and the result.
   skipped. Bash, `Read(...)` and `Edit(...)` rules do block. The plugin sends an `Edit(...)` rule
   beside every `Write(...)` one, so its deny list holds. **Invariant: never ship a `Write(...)`
   deny without its `Edit(...)` twin**, and check this again whenever the CLI pin moves.
+  `Bash(...)` rules match the literal command prefix only (`git -C . push`, `env git push` or a
+  script get past `Bash(git push:*)`): enforced, but not a boundary.
 - **Claude with permissions skipped** must never get `IS_SANDBOX=1` (it lifts the CLI's refusal to
   run as root) and never be combined with `--restricted` (the two conflict).
-- **Work without asking, end to end.** The gate (`packages/engine/src/runs/autonomy.ts`) and the
-  Claude arguments are tested with fakes only. No Claude run with `--dangerously-skip-permissions`
-  has gone through polvo itself: the per-run `--settings` file (which leaves out
-  `disableBypassPermissionsMode` only on such a run), the model proxy, the firewall and the MCP
-  tools were not part of spike S8. One supervised run in the container closes this. Cursor never
-  gets the flag (`capabilities.autonomy` is false; the API refuses the setting for it).
 - **Pull request proposals against GitHub itself.** Tested against the fake GitHub only. Not yet
   seen end to end: a real push and pull request from an approval, a real Claude or Cursor run
   calling the proposal tools, the 60-second watcher moving a stacked pull request's base after
@@ -320,6 +496,8 @@ The workflow is `.github/workflows/ci.yml`. It assumes the author of a pull requ
   test helpers). CI lists those files in the job summary with a warning, before any PR code runs;
   the review, Polvo's and the owner's, is the control.
 - **No branch protection** on the Free plan: a red PR can still be merged.
+- **A pushed branch runs the existing workflows** with whatever secrets they use. With the
+  agent's computer on, an agent pushes branches itself.
 
 ## Pull request proposals
 
@@ -358,6 +536,10 @@ How they work: [orchestration.md](orchestration.md#pull-request-proposals). What
 Accepted: a retarget after a lower pull request merges needs no new approval. It moves no code,
 and the card says it will happen. Channel-origin runs (Slack, Telegram) can still reach the tools;
 every push still needs the owner's approval.
+
+A computer run is not offered these tools (nor `github_list_prs`, `github_comment`,
+`github_label`): it pushes and opens pull requests itself with git and gh, with no approval card.
+See [The agent's computer](#the-agents-computer).
 
 ## Orchestration: accepted risks
 

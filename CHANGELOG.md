@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+### The agent's computer, slice 1 (new, off by default)
+
+- **Computer runs.** With `POLVO_COMPUTER=on` in `polvo.env`, an agent that works without asking
+  (Claude Code), started by the space's owner, gets a shell with open internet (443, public hosts),
+  real `git` and `gh`, and tool homes under its HOME. Children, helpers and report wake-ups inherit
+  it; a schedule routine the owner wrote and switched on gets it; a Slack message only from a
+  member id on the plugin's new **Who gets the agent's computer** list. Never untrusted runs, GitHub
+  reviews and fixes, members' messages or development mode.
+  [docs/security.md](docs/security.md#the-agents-computer)
+- **The GitHub token, lent per command.** A broker on the tool proxy lends the bot's token to git's
+  credential helper and the `gh` shim for one command; it is never in the run's env, HOME or
+  checkout. First lend per repository is audited (`computer.credential`). The token page link now
+  asks for Commit statuses and Actions read too; the GitHub screen says Polvo does not protect your
+  default branch. [docs/github.md](docs/github.md#the-agents-computer-real-git-and-gh)
+- **Guidance in the image.** `/opt/polvo/agent`: gh pinned by sha256, a pre-push hook (no push to
+  `main`, `master`, the base or default branch; no tags, workflow changes or secret-looking files)
+  and a `gh` shim (no `pr merge`, repository, secret or workflow changes). Guidance, not a wall.
+- **Four new self-test lines** gate it: the API's env, the database, the API's ports and the data
+  folder are out of a run user's reach. `polvo verify` and Settings › Security show them as
+  "Agent's computer".
+- **Adopt, not fold.** A computer run's commits go into the chat's branch at run end and before a
+  merge or check reads it. [docs/orchestration.md](docs/orchestration.md#computer-runs-the-agents-own-commits)
+- **Work strip** above the message box (branch, pushed and unpushed commits, pull request, checks,
+  View changes), a **Network** section in each run's details, and the space's hosts in Settings ›
+  Security. A computer run is not offered the proposal tools or the GitHub chat tools.
+- **New routes:** `GET /api/threads/:id/work`, `GET /api/sessions/:id/work/diff`,
+  `GET /api/runs/:id/egress`, `GET /api/space/egress`. New tables `run_egress` and `session_work`;
+  new columns on `automations` and `automation_runs` (tenant migrations 0017 to 0020).
+- **Every run with a run user** now starts with an OOM score of 800. Backups leave out the tool
+  homes.
+- **Turn it off:** `POLVO_COMPUTER=off` and `docker compose up -d`. Runs are standard runs again.
+- **Known limits:** a Slack message queued across a restart, and a computer run's descendants after
+  a restart, are standard runs. Autofix in the box is not built: GitHub fixes are untrusted edit
+  runs, as before. [docs/security.md](docs/security.md#known-limits)
+
 ### Pull request proposals, stacked pull requests, one review queue (new)
 
 - **A chat's pull request is now a proposal the owner approves.** It shows on the lead chat, in a
