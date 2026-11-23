@@ -148,6 +148,13 @@ services:
     # namespace. Compose's `restart: true` above covers only Compose-driven restarts. The 3 s
     # before the exit give a restarting workspace time to run again: Docker does not retry a
     # start that fails because the namespace's container "is restarting".
+    # eth0 is not enough: after `up --force-recreate workspace` alone, this container held the old
+    # namespace alive, eth0 and all, and stayed healthy while the new workspace's API got
+    # ECONNREFUSED on 5442. So it also watches the API's listener on 4420 (0x1144) in
+    # /proc/net/tcp, which reads this namespace's sockets whatever the pid namespace: once it was
+    # seen, 30 s without it means the workspace that owned this namespace is gone. Never before
+    # it was seen, so a slow first start (migrations) never trips it. The API exits with its
+    # container, so a live workspace always listens.
     entrypoint:
       - sh
       - -c
@@ -156,7 +163,12 @@ services:
         -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=300 &
         pg=$$!;
         trap 'kill -TERM $$pg; wait $$pg; exit 0' TERM INT;
-        while grep -q 'eth0:' /proc/net/dev && kill -0 $$pg 2>/dev/null; do sleep 2; done;
+        api() { cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep -Eq '^ *[0-9]+: [0-9A-F]+:1144 [0-9A-F]+:0000 0A '; };
+        seen=0; gone=0;
+        while grep -q 'eth0:' /proc/net/dev && kill -0 $$pg 2>/dev/null; do
+        if api; then seen=1; gone=0; elif [ $$seen = 1 ]; then gone=$$((gone + 1)); fi;
+        if [ $$gone -ge 15 ]; then echo 'test-db: nothing listens on 4420 for 30 s, the workspace that owned this namespace is gone'; break; fi;
+        sleep 2; done;
         echo 'test-db: workspace network namespace gone or postgres stopped, exiting';
         kill -TERM $$pg 2>/dev/null; sleep 3; exit 75
     tmpfs:
