@@ -138,7 +138,7 @@ describe.skipIf(!reachable)("repositories", () => {
       const s = await withSpaceDb(S, (db) => getSpaceSettings(db));
       expect(s).toMatchObject({
         id: 1,
-        runCapMicrousd: 2_000_000,
+        runCapMicrousd: 5_000_000,
         staleAfterDays: 14,
         chatApprovalMinutes: 15,
       });
@@ -148,7 +148,7 @@ describe.skipIf(!reachable)("repositories", () => {
       expect(u).toMatchObject({
         weekCapMicrousd: 7_500_000,
         defaultAgentId: agent.id,
-        runCapMicrousd: 2_000_000,
+        runCapMicrousd: 5_000_000,
       });
     });
   });

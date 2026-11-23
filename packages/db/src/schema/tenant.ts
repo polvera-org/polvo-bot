@@ -322,13 +322,13 @@ export const spaceSettings = pgTable(
     defaultAgentId: uuid("default_agent_id").references((): AnyPgColumn => agents.id, {
       onDelete: "set null",
     }),
-    weekCapMicrousd: microusd("week_cap_microusd").notNull().default(20_000_000),
-    runCapMicrousd: microusd("run_cap_microusd").notNull().default(2_000_000),
-    agentWeekCapMicrousd: microusd("agent_week_cap_microusd").notNull().default(10_000_000),
+    weekCapMicrousd: microusd("week_cap_microusd").notNull().default(150_000_000),
+    runCapMicrousd: microusd("run_cap_microusd").notNull().default(5_000_000),
+    agentWeekCapMicrousd: microusd("agent_week_cap_microusd").notNull().default(60_000_000),
     perCallCapMicrousd: microusd("per_call_cap_microusd").notNull().default(500_000),
     automationDailyCapMicrousd: microusd("automation_daily_cap_microusd")
       .notNull()
-      .default(5_000_000),
+      .default(30_000_000),
     staleAfterDays: integer("stale_after_days").notNull().default(14),
     chatApprovalMinutes: integer("chat_approval_minutes").notNull().default(15),
     // Orchestration limits: past these a child's merge goes to the owner's review queue.

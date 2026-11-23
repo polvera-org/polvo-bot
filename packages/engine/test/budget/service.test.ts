@@ -68,11 +68,11 @@ describe.skipIf(!reachable)("budget service", () => {
   it("reads its defaults from space_settings", async () => {
     const space = await db.space();
     expect(await budget.caps(space)).toEqual({
-      runMicrousd: 2_000_000,
-      agentWeekMicrousd: 10_000_000,
-      spaceWeekMicrousd: 20_000_000,
+      runMicrousd: 5_000_000,
+      agentWeekMicrousd: 60_000_000,
+      spaceWeekMicrousd: 150_000_000,
       perCallMicrousd: 500_000,
-      automationDayMicrousd: 5_000_000,
+      automationDayMicrousd: 30_000_000,
     });
     await withSpaceDb(ctx(space), (d) => updateSpaceSettings(d, { runCapMicrousd: 123 }));
     expect((await budget.caps(space)).runMicrousd).toBe(123);
