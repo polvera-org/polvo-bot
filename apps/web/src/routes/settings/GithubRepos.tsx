@@ -32,7 +32,7 @@ import {
 } from "../../api/github";
 import { Disclosure } from "../../components/Disclosure";
 import { QueryView } from "../../components/QueryView";
-import { FixMode, FixSettings, ForRepo } from "./GithubFixSettings";
+import { FixMode, FixSettings, ForRepo, LandFixes } from "./GithubFixSettings";
 import {
   SEARCH_FROM,
   checkLimit,
@@ -215,6 +215,9 @@ function RepoRow({
               onCheckedChange={(v) => change({ autoReview: v })}
             />
             <FixMode repo={repo} blocked={blocked} busy={busy} onChange={(fixMode) => change({ fixMode })} />
+            {s.fixMode === "all" ? (
+              <LandFixes repo={repo} busy={busy} onChange={(landFixes) => change({ landFixes })} />
+            ) : null}
             {s.autoReview ? (
               <>
                 <div className="gh-repo__field">

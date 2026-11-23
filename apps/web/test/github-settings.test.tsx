@@ -85,6 +85,7 @@ const repo = (over: Partial<GithubRepoDto["settings"]>, rest: Partial<GithubRepo
     fixesPerDay: 5,
     checks: [],
     answerers: [],
+    landFixes: "never" as const,
     ...over,
   },
   ...rest,
@@ -244,6 +245,8 @@ describe("github settings: the mock speaks the contract", () => {
     const all = githubRepoSchema.parse(await (await patch({ fixMode: "all", checks: ["pnpm test"], answerers: ["nicolas"] })).json());
     expect(all.settings).toMatchObject({ fixMode: "all", autoFix: true, answerers: [{ id: 1001, login: "nicolas" }] });
     expect(all.automation).toMatchObject({ enabled: true, sourceKey: "github/review-resolve-prs" });
+    const yolo = githubRepoSchema.parse(await (await patch({ landFixes: "same_repo" })).json());
+    expect(yolo.settings).toMatchObject({ fixMode: "all", landFixes: "same_repo" });
     const smallId = before.automation!.automationId;
     const small = (await (await server.fetch(`/api/automations/${smallId}`, { headers: { "x-space-id": SPACE.polvera } })).json()) as { enabled: boolean };
     expect(small.enabled).toBe(false);
