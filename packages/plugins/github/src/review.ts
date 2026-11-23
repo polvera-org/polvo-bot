@@ -45,9 +45,9 @@ import {
 import { isGithubError, type GhPull } from "./api.js";
 import { markedLedgerId } from "./mark.js";
 import { cloneUrlOf } from "./env.js";
-import { countFindings, droppedText, parseFindings } from "./findings.js";
+import { countFindings, droppedText, findingKeys, heldBackText, parseFindings, scopeReReview } from "./findings.js";
 import { buildReview, buildReviewsUsed, diffIndex, POLVO_MARKER_RE, REVIEWS_MARKER_RE } from "./markdown.js";
-import { LEDGER_LINES, reviewPrompt, type LedgerLine } from "./prompt.js";
+import { LEDGER_LINES, reviewPrompt, type LedgerLine, type OpenLine } from "./prompt.js";
 import { askQuestions } from "./questions.js";
 import { sayReady } from "./ready.js";
 import { botUserId, emitRun, ownCommit, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
@@ -390,10 +390,12 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
   const bot = await botUserId(s).catch(() => null);
   const comments = await withApi(s, (api) => api.comments(req.repo, req.prNumber)).catch(() => []);
   const rubric = req.rubric ?? "standard";
-  const ledger = rubric === "autonomous" ? await ledgerOf(s, row) : [];
+  const history = rubric === "autonomous" ? await historyOf(s, row) : null;
   const prompt = reviewPrompt({
     rubric,
-    ledger,
+    ledger: history?.ledger ?? [],
+    reReview: history?.reReview ?? false,
+    open: history?.open ?? [],
     repo: req.repo,
     prNumber: req.prNumber,
     headSha: row.headSha,
@@ -440,6 +442,19 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
  * as it did.
  */
 export async function ledgerOf(s: Scope, row: Pick<GhRun, "fullName" | "prNumber" | "headSha">): Promise<LedgerLine[]> {
+  return (await historyOf(s, row)).ledger;
+}
+
+/**
+ * The PR's review history as a re-review sees it: whether an earlier head was already reviewed
+ * (then this review is scoped, design §2.5 "re-reviews"), the settled ledger, the findings still
+ * `open` (raised, not fixed, no decision) that the reviewer must check, and the key of every earlier
+ * finding, so `scopeReReview` can tell a reported finding from a new one.
+ */
+export async function historyOf(
+  s: Scope,
+  row: Pick<GhRun, "fullName" | "prNumber" | "headSha">,
+): Promise<{ reReview: boolean; ledger: LedgerLine[]; open: OpenLine[]; keys: Set<string> }> {
   const { runs, questions } = await s.deps.store.run(s.space, async (db) => ({
     runs: await listGhRuns(db, { fullName: row.fullName, prNumber: row.prNumber, limit: 100 }),
     questions: await listGhQuestions(db, { fullName: row.fullName, prNumber: row.prNumber }),
@@ -464,26 +479,34 @@ export async function ledgerOf(s: Scope, row: Pick<GhRun, "fullName" | "prNumber
     const keys = fixedKeys.get(reviewId);
     return keys === "all" || (keys?.has(keyOf(f)) ?? false);
   };
-  const lines: LedgerLine[] = [];
+  const ledger: LedgerLine[] = [];
+  const open: OpenLine[] = [];
   const seen = new Set<string>();
+  const keys = new Set<string>();
+  let reReview = false;
   for (const r of runs) {
     if (r.kind !== "review" || r.headSha === row.headSha || !["posted", "escalated"].includes(r.state)) continue;
+    reReview = true;
     const parsed = githubFindingsSchema.safeParse(r.findings);
     if (!parsed.success) continue;
     for (const [i, f] of parsed.data.findings.entries()) {
+      for (const k of findingKeys(f)) keys.add(k);
       const decision = "decision" in f ? f.decision : null;
       const status: LedgerLine["status"] | null =
         f.severity === "needs_human"
           ? settled.has(`${r.id}:${i}`) ? "answered" : "asked"
           : isFixed(r.id, f) ? "fixed" : decision !== null ? "decided" : null;
       const key = keyOf(f);
-      if (!status || seen.has(key)) continue;
+      if (seen.has(key)) continue;
       seen.add(key);
-      lines.push({ status, severity: f.severity, path: f.path, line: f.line, title: f.title, decision });
-      if (lines.length >= LEDGER_LINES) return lines;
+      if (!status) {
+        if (open.length < LEDGER_LINES) open.push({ severity: f.severity, category: f.category, path: f.path, line: f.line, title: f.title });
+      } else if (ledger.length < LEDGER_LINES) {
+        ledger.push({ status, severity: f.severity, path: f.path, line: f.line, title: f.title, decision });
+      }
     }
   }
-  return lines;
+  return { reReview, ledger, open, keys };
 }
 
 export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 300);
@@ -510,10 +533,16 @@ export async function finishReview(
   if (!parsed.ok) return done({ state: "failed", reason: "invalid_output", message: parsed.error });
   for (const d of parsed.dropped)
     s.ctx.log.warn({ ledgerId: row.id, path: d.path, issue: d.issue }, "github: dropped a malformed finding");
-  const counts = countFindings(parsed.findings);
-  const kept = { findings: parsed.findings, minor: counts.minor, needsHuman: counts.needsHuman };
+  // A re-review is scoped (design §2.5): a new finding that maps to no earlier one is posted only
+  // when it blocks the merge. The prompt asks for that; this holds it whatever the reviewer wrote.
+  const history = rubric === "autonomous" ? await historyOf(s, row) : null;
+  const scoped = history?.reReview ? scopeReReview(parsed.findings, history.keys) : { findings: parsed.findings, heldBack: [] };
+  for (const f of scoped.heldBack)
+    s.ctx.log.info({ ledgerId: row.id, path: f.path, title: f.title }, "github: held back a new non-blocking finding on a re-review");
+  const counts = countFindings(scoped.findings);
+  const kept = { findings: scoped.findings, minor: counts.minor, needsHuman: counts.needsHuman };
   if (await pauseOf(s, row.fullName)) return done({ ...kept, state: "skipped", reason: "paused", message: "Paused before the review was posted." });
-  return post(c, row, { ...kept, major: counts.major, dropped: parsed.dropped.length, rubric, done });
+  return post(c, row, { ...kept, major: counts.major, dropped: parsed.dropped.length, heldBack: scoped.heldBack.length, rubric, done });
 }
 
 function requestOf(row: GhRun): ReviewRequest {
@@ -545,6 +574,8 @@ async function post(
     needsHuman: number;
     /** Findings dropped as malformed (review M1); named in the ledger message. */
     dropped: number;
+    /** New non-blocking findings a re-review held back (`scopeReReview`); named in the ledger message. */
+    heldBack?: number;
     rubric: GithubReviewRubric;
     done: (patch: Parameters<typeof updateGhRun>[2]) => Promise<ReviewStep>;
   },
@@ -574,7 +605,7 @@ async function post(
       ...kept,
       state: escalated ? "escalated" : "posted",
       reason: escalated ? "needs_human" : null,
-      message: o.dropped ? `${message} ${droppedText(o.dropped)}` : message,
+      message: [message, o.dropped ? droppedText(o.dropped) : "", o.heldBack ? heldBackText(o.heldBack) : ""].filter(Boolean).join(" "),
       reviewUrl: posted.html_url,
     });
     // "Review and fix issues" with nothing left on this head: the one ready comment (design §2.6).
