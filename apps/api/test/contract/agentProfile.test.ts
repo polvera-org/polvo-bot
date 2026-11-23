@@ -125,7 +125,8 @@ describe.skipIf(!reachable)("agent profile contract (web client against the comp
   });
 
   it("readiness: a program switched off blocks it, with where to fix it", async () => {
-    await agents.updateAgent(bea, { harness: "cursor" });
+    // Off first: an agent working without asking is never moved to a harness that cannot.
+    await agents.updateAgent(bea, { harness: "cursor", autonomy: false });
     expect((await profile(bea)).readiness).toEqual({
       status: "blocked",
       reason: "Its program, cursor, is switched off.",
