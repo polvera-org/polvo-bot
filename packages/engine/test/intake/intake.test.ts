@@ -414,7 +414,8 @@ describe.skipIf(!reachable)("channel intake: who answers", () => {
   const boundAgent = async (key: string) => {
     const b = await t.db((d) => getChannelBinding(d, "slack", key));
     const s = b ? await t.db((d) => getSession(d, b.sessionId)) : null;
-    const th = s ? await t.db((d) => getThread(d, s.threadId)) : null;
+    const threadId = s?.threadId;
+    const th = threadId ? await t.db((d) => getThread(d, threadId)) : null;
     return th?.agentId;
   };
   const send = async (msg: InboundMessage) => {
