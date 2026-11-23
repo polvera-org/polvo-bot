@@ -75,7 +75,7 @@ describe.skipIf(!reachable)("agent profile contract (web client against the comp
   });
 
   it("spend: this week against the space's per-agent limit, then its own", async () => {
-    expect((await profile(ada)).spend).toMatchObject({ weekUsd: 0, limitUsd: 10, limitFrom: "space", estimated: false });
+    expect((await profile(ada)).spend).toMatchObject({ weekUsd: 0, limitUsd: 60, limitFrom: "space", estimated: false });
     await agents.updateAgent(ada, { weeklyLimitUsd: 3 });
     expect((await profile(ada)).spend).toMatchObject({ limitUsd: 3, limitFrom: "agent" });
   });
