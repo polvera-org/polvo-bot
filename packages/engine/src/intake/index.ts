@@ -157,12 +157,31 @@ export function createIntake(d: {
     return true;
   }
 
-  /** The space's default agent: `default_agent_id`, else the first agent with direct chat. */
-  function defaultAgent(space: SpaceRef): Promise<string | null> {
+  /**
+   * The agent that answers a channel, in this order (each one only while it names an agent with
+   * direct chat): the channel plugin's answering agent (`Channel.answeringAgent`, Slack's "Who
+   * answers in Slack"), the space's `default_agent_id`, the main agent (`can_lead`, set by setup),
+   * the first agent with direct chat.
+   */
+  async function defaultAgent(space: SpaceRef, channelId: string): Promise<string | null> {
+    let configured: string | null = null;
+    try {
+      configured =
+        deps
+          .registry(space.id)
+          .channels()
+          .find((c) => c.value.id === channelId)
+          ?.value.answeringAgent?.() ?? null;
+    } catch (err) {
+      log.warn({ channelId, err: redactor.redactError(err) }, "channel answering agent failed");
+    }
     return inSpace(space, async (db) => {
+      const agents = await listAgents(db, { directChatOnly: true });
+      const ok = (id: string | null | undefined) => !!id && agents.some((a) => a.id === id);
+      if (ok(configured)) return configured;
       const settings = await getSpaceSettings(db);
-      if (settings.defaultAgentId) return settings.defaultAgentId;
-      return (await listAgents(db, { directChatOnly: true }))[0]?.id ?? null;
+      if (ok(settings.defaultAgentId)) return settings.defaultAgentId;
+      return (agents.find((a) => a.canLead) ?? agents[0])?.id ?? null;
     });
   }
 
@@ -187,7 +206,7 @@ export function createIntake(d: {
    */
   async function threadFor(space: SpaceRef, msg: InboundMessage): Promise<string | null> {
     if (isTopLevelDm(msg)) {
-      const agentId = await defaultAgent(space);
+      const agentId = await defaultAgent(space, msg.channelId);
       if (!agentId) return null;
       const ref = await threads.open(space, agentId);
       await bind(space, msg, ref.sessionId);
@@ -196,7 +215,7 @@ export function createIntake(d: {
     const originKey = `${msg.channelId}:${msg.conversationKey}`;
     let thread: Thread | null = await inSpace(space, (db) => getThreadByOriginKey(db, originKey));
     if (!thread) {
-      const agentId = await defaultAgent(space);
+      const agentId = await defaultAgent(space, msg.channelId);
       if (!agentId) return null;
       const title = msg.text.trim().replace(/\s+/g, " ").slice(0, 60);
       try {

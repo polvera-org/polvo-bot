@@ -546,3 +546,15 @@ describe("sender allowlist (design 19)", () => {
     expect(field.help).toMatch(/Only the space's owner/);
   });
 });
+
+describe("who answers in Slack", () => {
+  it("unset: null, so intake uses the space's default", async () => {
+    env = await connected();
+    expect(channelOf(env).answeringAgent?.()).toBeNull();
+  });
+
+  it("the agent picked under Who answers in Slack", async () => {
+    env = await connected({ config: { defaultAgent: " agent-1 " } });
+    expect(channelOf(env).answeringAgent?.()).toBe("agent-1");
+  });
+});

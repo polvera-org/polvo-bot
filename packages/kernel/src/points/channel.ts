@@ -20,6 +20,20 @@ export interface Channel {
    * event, never from message text or a display name.
    */
   trustedSenders?(): readonly string[];
+  /**
+   * The agent id that answers this channel, read from the plugin's `defaultAgent` setting
+   * (`ANSWERING_AGENT_KEY`). Absent or null: the space's default agent. Intake ignores an id that
+   * no longer names an agent with direct chat.
+   */
+  answeringAgent?(): string | null;
+}
+
+/** The settings key of a channel plugin's answering agent (a select `from: "agents"`). */
+export const ANSWERING_AGENT_KEY = "defaultAgent";
+
+/** The answering-agent setting as an id: a trimmed non-empty string, else null. */
+export function parseAnsweringAgent(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
 /** The settings key of a channel plugin's sender allowlist. Only the space's owner may change it. */

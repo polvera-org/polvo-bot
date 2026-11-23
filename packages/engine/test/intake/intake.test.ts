@@ -11,6 +11,7 @@ import {
   listAgentThreads,
   listAudit,
   listThreadSegments,
+  updateSpaceSettings,
 } from "@polvo/db";
 import type { Agent } from "@polvo/db";
 
@@ -387,5 +388,86 @@ describe.skipIf(!reachable)("channel intake", () => {
       await t.engine.intake.receive(t.space, inbound("x", { channelId: "burst" }));
     await sub.dispose();
     expect(heard).toBe(40);
+  });
+});
+
+describe.skipIf(!reachable)("channel intake: who answers", () => {
+  let db: TestDb;
+  let t: TestEngine;
+  let fake: FakeHarness;
+  let configured: string | null = null;
+  const slack = fakeChannel("slack");
+  slack.channel.answeringAgent = () => configured;
+  let n = 0;
+
+  const dm = (over: Partial<InboundMessage> = {}): InboundMessage => ({
+    channelId: "slack",
+    externalId: `w-${(n += 1)}`,
+    conversationKey: `D9:${n}`,
+    place: { id: "D9", kind: "dm" },
+    sender: { externalId: "U1", isOwner: true },
+    text: `hello ${n}`,
+    isThreadReply: false,
+    receivedAt: new Date().toISOString(),
+    ...over,
+  });
+  const boundAgent = async (key: string) => {
+    const b = await t.db((d) => getChannelBinding(d, "slack", key));
+    const s = b ? await t.db((d) => getSession(d, b.sessionId)) : null;
+    const th = s ? await t.db((d) => getThread(d, s.threadId)) : null;
+    return th?.agentId;
+  };
+  const send = async (msg: InboundMessage) => {
+    fake.script(fakeScripts.reply("ok"));
+    await t.engine.intake.receive(t.space, msg);
+    await until(() => t.engine.runs.activeRunIds().length === 0, "runs to end");
+    await t.engine.idle();
+    return boundAgent(msg.conversationKey);
+  };
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    fake = createFakeHarness();
+    t = await startEngine({
+      space: await db.space(),
+      harnesses: [fake],
+      channels: [slack.channel],
+      config: { intakePerMinute: 40 },
+    });
+  });
+  afterAll(async () => {
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  it("falls back to the main agent over list order, then follows the channel's setting", async () => {
+    // Juno sorts first by name; Polvo is the main agent (`can_lead`, as setup makes it).
+    const juno = await t.agent({ name: "Juno" });
+    const polvo = await t.agent({ name: "Polvo", canLead: true });
+    const hidden = await t.agent({ name: "Aaa", directChat: false });
+
+    expect(await send(dm())).toBe(polvo.id);
+
+    // The space default wins over the main agent.
+    await t.db((d) => updateSpaceSettings(d, { defaultAgentId: juno.id }));
+    expect(await send(dm())).toBe(juno.id);
+
+    // The channel's answering agent wins over both, for a top-level DM and a new thread.
+    configured = polvo.id;
+    const before = dm();
+    expect(await send(before)).toBe(polvo.id);
+    expect(await send(dm({ place: { id: "C1", kind: "channel" } }))).toBe(polvo.id);
+
+    // Changing the setting re-routes the next top-level DM; an old binding stays where it was.
+    await t.db((d) => updateSpaceSettings(d, { defaultAgentId: null }));
+    configured = juno.id;
+    expect(await send(dm())).toBe(juno.id);
+    expect(await boundAgent(before.conversationKey)).toBe(polvo.id);
+
+    // An id that is gone or has no direct chat is ignored.
+    configured = hidden.id;
+    expect(await send(dm())).toBe(polvo.id);
+    configured = "00000000-0000-4000-8000-000000000000";
+    expect(await send(dm())).toBe(polvo.id);
   });
 });
