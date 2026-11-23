@@ -6,11 +6,13 @@
 //   POLVO_SLACK_API_BASE   Web API base URL. Default https://slack.com/api. Development points
 //                          it at the fake from `@polvo/plugin-slack/testing`.
 import {
+  ANSWERING_AGENT_KEY,
   Audit,
   channelMessageTrigger,
   definePlugin,
   Intake,
   nodeFromTool,
+  parseAnsweringAgent,
   parseTrustedSenders,
   Redact,
   TRUSTED_SENDERS_KEY,
@@ -244,6 +246,8 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
       },
       // Compared with `sender.externalId`, the `user` field of the Socket Mode event (design 19).
       trustedSenders: () => parseTrustedSenders(ctx.config[TRUSTED_SENDERS_KEY]),
+      // "Who answers in Slack": intake routes new chats to this agent (falls back when unset).
+      answeringAgent: () => parseAnsweringAgent(ctx.config[ANSWERING_AGENT_KEY]),
     };
   }
 
@@ -296,7 +300,7 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
             required: true,
           },
           {
-            key: "defaultAgent",
+            key: ANSWERING_AGENT_KEY,
             kind: "select",
             label: "Who answers in Slack",
             help: "The agent you talk to when you message the bot.",
