@@ -5,7 +5,7 @@ import type { Db } from "../db.js";
 import { LIVE_PROPOSAL_STATES, WAITING_PROPOSAL_STATES } from "../types.js";
 import type { ProposalBaseKind, ProposalState, Proposer } from "../types.js";
 import { sql } from "../sql.js";
-import { now, num, table, where } from "./table.js";
+import { now, int, table, where } from "./rows.js";
 import { one } from "./util.js";
 
 /**
@@ -240,7 +240,7 @@ export const countLiveProposals = async (
         o.leadThreadId ? sql`lead_thread_id = ${o.leadThreadId}` : undefined,
       )}`,
   );
-  return num.dec(row?.n ?? 0, db.kind);
+  return int.dec(row?.n ?? 0, db.kind);
 };
 
 /**
@@ -259,7 +259,7 @@ export const countProposalsWaiting = async (
         o.leadThreadId ? sql`lead_thread_id = ${o.leadThreadId}` : undefined,
       )}`,
   );
-  return num.dec(row?.n ?? 0, db.kind);
+  return int.dec(row?.n ?? 0, db.kind);
 };
 
 /**

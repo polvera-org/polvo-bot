@@ -2,8 +2,8 @@ import { bool, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import type { SpendKind } from "../types.js";
 import { sql } from "../sql.js";
-import { at, flag, insertValues, newId, num, strN } from "./sql-write.js";
-import type { Raw } from "./sql-write.js";
+import { at, flag, insertValues, newId, num, strN } from "./rows.js";
+import type { Raw } from "./rows.js";
 import { one } from "./util.js";
 
 /**

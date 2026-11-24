@@ -1,8 +1,19 @@
 import { bool, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import { sql } from "../sql.js";
-import { at, atN, flag, insertValues, keysOf, num, numN, setExcluded, strN } from "./sql-write.js";
-import type { Raw } from "./sql-write.js";
+import {
+  at,
+  atN,
+  flag,
+  insertValues,
+  keysOf,
+  num,
+  numN,
+  setExcluded,
+  stamp,
+  strN,
+} from "./rows.js";
+import type { Raw } from "./rows.js";
 import { one } from "./util.js";
 
 /**
@@ -86,7 +97,7 @@ export async function upsertSessionWork(
   patch: SessionWorkPatch = {},
 ): Promise<SessionWork> {
   const cols = workColumns(db, patch);
-  const now = ts.enc(new Date(), db.kind);
+  const now = stamp(db.kind);
   const values = insertValues({
     session_id: sessionId,
     workspace_id: workspaceId,

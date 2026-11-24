@@ -6,7 +6,8 @@ import type { PickedBy, SegmentReason, ThreadOrigin, ThreadState } from "../type
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
 import type { ChannelBinding } from "./channels.js";
-import { messageRow, nextSeq, now, runRow, sessionRow, threadRow } from "./conversation-rows.js";
+import { messageRow, nextSeq, runRow, sessionRow, threadRow } from "./conversation-rows.js";
+import { stamp } from "./rows.js";
 import type { Message, Run, Session, Thread } from "./conversation-rows.js";
 import { one, preview } from "./util.js";
 
@@ -97,7 +98,7 @@ export async function getOrCreateDefaultThread(
       await db.all<{ name: string }>(sql`SELECT name FROM agents WHERE id = ${agentId}`),
       `agent ${agentId}`,
     ).name;
-  const at = now(db.kind);
+  const at = stamp(db.kind);
   await db.run(sql`
     INSERT INTO threads (id, kind, agent_id, title, is_default, origin, last_activity_at, created_at, updated_at)
     VALUES (${randomUUID()}, 'agent', ${agentId}, ${title}, ${bool.enc(true, db.kind)}, 'owner', ${at}, ${at}, ${at})
@@ -121,7 +122,7 @@ export async function createThread(
     parentThreadId?: string | null;
   },
 ): Promise<Thread> {
-  const at = now(db.kind);
+  const at = stamp(db.kind);
   const row = await oneThread(
     db,
     sql`
@@ -187,7 +188,7 @@ export async function countOtherThreads(db: Db, agentId: string): Promise<number
 
 /** Archives every chat of the agent that is not archived yet. Returns how many. */
 export async function archiveAgentThreads(db: Db, agentId: string): Promise<number> {
-  const at = now(db.kind);
+  const at = stamp(db.kind);
   const res = await db.run(sql`
     UPDATE threads SET archived_at = ${at}, updated_at = ${at}
     WHERE agent_id = ${agentId} AND archived_at IS NULL`);
@@ -229,7 +230,7 @@ export async function getOrCreateRoutineThread(
       await db.all<{ name: string }>(sql`SELECT name FROM automations WHERE id = ${automationId}`),
       `automation ${automationId}`,
     ).name;
-  const at = now(db.kind);
+  const at = stamp(db.kind);
   await db.run(sql`
     INSERT INTO threads (id, kind, automation_id, title, last_activity_at, created_at, updated_at)
     VALUES (${randomUUID()}, 'routine', ${automationId}, ${title}, ${at}, ${at}, ${at})
@@ -515,7 +516,7 @@ async function insertSegment(
     const idx = thread.segmentCount;
 
     const id = randomUUID();
-    const at = now(db.kind);
+    const at = stamp(db.kind);
     if (!(await insertSegmentSession(db, thread, id, start, at))) {
       // Another caller took this index; let it finish moving the thread forward.
       await new Promise((resolve) => setImmediate(resolve));
@@ -567,7 +568,7 @@ export async function moveQueuedMessages(
     const row = await db.one(sql`
       UPDATE messages SET session_id = ${toSessionId},
         thread_id = (SELECT thread_id FROM sessions WHERE id = ${toSessionId}),
-        seq = ${seq}, updated_at = ${now(db.kind)}
+        seq = ${seq}, updated_at = ${stamp(db.kind)}
       WHERE id = ${id} AND status = 'queued'
       RETURNING *`);
     if (row) moved.push(messageRow(row, db.kind));
@@ -620,7 +621,7 @@ export function clearThread(
 
 /** The owner opened the thread: unread to zero. */
 export function markThreadRead(db: Db, threadId: string): Promise<Thread | null> {
-  const at = now(db.kind);
+  const at = stamp(db.kind);
   return oneThread(
     db,
     sql`UPDATE threads SET unread_count = 0, last_read_at = ${at}, updated_at = ${at}
@@ -631,7 +632,7 @@ export function markThreadRead(db: Db, threadId: string): Promise<Thread | null>
 /** Presence in the chat list: `working` while a run is active, `waiting` on an approval. */
 export async function setThreadState(db: Db, threadId: string, state: ThreadState): Promise<void> {
   await db.run(
-    sql`UPDATE threads SET state = ${state}, updated_at = ${now(db.kind)} WHERE id = ${threadId}`,
+    sql`UPDATE threads SET state = ${state}, updated_at = ${stamp(db.kind)} WHERE id = ${threadId}`,
   );
 }
 
@@ -644,7 +645,7 @@ export async function recordThreadActivity(
   threadId: string,
   a: { preview?: string; unread?: boolean; state?: ThreadState },
 ): Promise<void> {
-  const at = now(db.kind);
+  const at = stamp(db.kind);
   const set: Sql[] = [];
   if (a.preview !== undefined)
     set.push(sql`last_message_preview = ${preview(a.preview)}, last_message_at = ${at}`);
@@ -656,7 +657,7 @@ export async function recordThreadActivity(
 
 export async function setThreadTitle(db: Db, threadId: string, title: string): Promise<void> {
   await db.run(
-    sql`UPDATE threads SET title = ${title}, updated_at = ${now(db.kind)} WHERE id = ${threadId}`,
+    sql`UPDATE threads SET title = ${title}, updated_at = ${stamp(db.kind)} WHERE id = ${threadId}`,
   );
 }
 
@@ -665,7 +666,7 @@ export function setThreadArchived(
   threadId: string,
   archived: boolean,
 ): Promise<Thread | null> {
-  const at = now(db.kind);
+  const at = stamp(db.kind);
   return oneThread(
     db,
     sql`UPDATE threads SET archived_at = ${archived ? at : null}, updated_at = ${at}

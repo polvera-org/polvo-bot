@@ -9,6 +9,7 @@ import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
 import { SCHEMA_NAME_RE, schemaNameForSpace } from "../tenant.js";
 import { defined, one } from "./util.js";
+import { now, stamp } from "./rows.js";
 
 /**
  * Landlord repositories: users, the bootstrap claim, spaces, membership, invitations.
@@ -151,7 +152,7 @@ export const getUserByEmail = async (db: Db, email: string): Promise<User | null
 /** Claims the singleton. True for the one caller that won; false once claimed. */
 export const claimBootstrap = async (db: Db, userEmail: string): Promise<boolean> => {
   const rows = await db.all(sql`
-    INSERT INTO bootstrap (id, user_email, claimed_at) VALUES (1, ${userEmail}, ${ts.enc(new Date(), db.kind)})
+    INSERT INTO bootstrap (id, user_email, claimed_at) VALUES (1, ${userEmail}, ${stamp(db.kind)})
     ON CONFLICT DO NOTHING RETURNING id`);
   return rows.length > 0;
 };
@@ -172,10 +173,10 @@ export const takeOverStaleBootstrap = async (
   userEmail: string,
   olderThanMs: number,
 ): Promise<boolean> => {
-  const now = new Date();
-  const cutoff = new Date(now.getTime() - olderThanMs);
+  const time = now();
+  const cutoff = new Date(time.getTime() - olderThanMs);
   const { changes } = await db.run(sql`
-    UPDATE bootstrap SET user_email = ${userEmail}, claimed_at = ${ts.enc(now, db.kind)}
+    UPDATE bootstrap SET user_email = ${userEmail}, claimed_at = ${ts.enc(time, db.kind)}
     WHERE id = 1 AND owner_user_id IS NULL AND claimed_at < ${ts.enc(cutoff, db.kind)}`);
   return changes > 0;
 };
@@ -205,7 +206,7 @@ export const setBootstrapOwner = async (
   if (!email) throw new Error(`setBootstrapOwner: no user ${ownerUserId}`);
   await db.run(sql`
     INSERT INTO bootstrap (id, user_email, owner_user_id, claimed_at)
-    VALUES (1, ${email}, ${ownerUserId}, ${ts.enc(new Date(), db.kind)})
+    VALUES (1, ${email}, ${ownerUserId}, ${stamp(db.kind)})
     ON CONFLICT (id) DO UPDATE SET owner_user_id = excluded.owner_user_id, user_email = excluded.user_email
     WHERE bootstrap.owner_user_id IS NULL`);
 };
@@ -250,7 +251,7 @@ export async function provisionSpace(input: SpaceCreate): Promise<Space> {
   let kind = "pg" as Db["kind"];
   const space = await inLandlordTx(async (db) => {
     kind = db.kind;
-    const now = ts.enc(new Date(), db.kind);
+    const now = stamp(db.kind);
     const row = one(
       await db.all(sql`
         INSERT INTO spaces (id, schema_name, name, slug, owner_user_id, timezone, harness_uid, harness_gid,
@@ -412,7 +413,7 @@ export const updateSpace = async (db: Db, id: string, patch: SpacePatch): Promis
   const sets = Object.entries(defined(patch)).map(
     ([k, v]) => sql`${sql.id(SPACE_PATCH_COLUMNS[k as keyof SpacePatch])} = ${v}`,
   );
-  sets.push(sql`updated_at = ${ts.enc(new Date(), db.kind)}`);
+  sets.push(sql`updated_at = ${stamp(db.kind)}`);
   const row = await db.one(
     sql`UPDATE spaces SET ${sql.join(sets)} WHERE id = ${id} RETURNING ${SPACE_COLS}`,
   );
@@ -425,10 +426,10 @@ export const setSpaceArchived = async (
   id: string,
   archived: boolean,
 ): Promise<Space | null> => {
-  const now = new Date();
+  const time = now();
   const row = await db.one(sql`
-    UPDATE spaces SET archived_at = ${archived ? ts.enc(now, db.kind) : null},
-      updated_at = ${ts.enc(now, db.kind)}
+    UPDATE spaces SET archived_at = ${archived ? ts.enc(time, db.kind) : null},
+      updated_at = ${ts.enc(time, db.kind)}
     WHERE id = ${id} RETURNING ${SPACE_COLS}`);
   return row ? toSpace(row, db) : null;
 };
@@ -455,7 +456,7 @@ export const addMember = async (
   db: Db,
   input: { spaceId: string; userId: string; role: "owner" | "member" },
 ): Promise<SpaceMember> => {
-  const now = ts.enc(new Date(), db.kind);
+  const now = stamp(db.kind);
   const row = one(
     await db.all(sql`
       INSERT INTO space_members (space_id, user_id, role, created_at, updated_at)
@@ -478,7 +479,7 @@ export const createInvitation = async (
     expiresAt: Date;
   },
 ): Promise<Invitation> => {
-  const now = ts.enc(new Date(), db.kind);
+  const now = stamp(db.kind);
   const row = one(
     await db.all(sql`
       INSERT INTO invitations (id, email, space_id, role, token_hash, invited_by, expires_at,
@@ -503,7 +504,7 @@ export const getInvitationByTokenHash = async (
 
 /** Compare-and-set: only an unaccepted invitation. Null when already accepted or missing. */
 export const markInvitationAccepted = async (db: Db, id: string): Promise<Invitation | null> => {
-  const now = ts.enc(new Date(), db.kind);
+  const now = stamp(db.kind);
   const row = await db.one(sql`
     UPDATE invitations SET accepted_at = ${now}, updated_at = ${now}
     WHERE id = ${id} AND accepted_at IS NULL RETURNING ${INVITATION_COLS}`);

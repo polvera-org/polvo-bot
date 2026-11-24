@@ -3,8 +3,8 @@ import type { Db } from "../db.js";
 import type { ActorKind } from "../types.js";
 import { sql } from "../sql.js";
 import type { Dialect } from "../sql.js";
-import { at, insertValues, newId, parsed, strN } from "./sql-write.js";
-import type { Raw } from "./sql-write.js";
+import { at, insertValues, newId, parsed, stamp, strN } from "./rows.js";
+import type { Raw } from "./rows.js";
 import { one } from "./util.js";
 
 /** SAFE-11. Append-only (a trigger refuses UPDATE and DELETE). Detail must already be redacted. */
@@ -45,7 +45,7 @@ export async function writeAudit(
     action: row.action,
     target: row.target ?? null,
     detail: json().enc(row.detail ?? {}, db.kind),
-    created_at: ts.enc(new Date(), db.kind),
+    created_at: stamp(db.kind),
   });
   return toAudit(
     one(await db.all(sql`INSERT INTO audit_log ${values} RETURNING *`), "insert audit_log"),

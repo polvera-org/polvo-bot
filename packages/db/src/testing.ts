@@ -20,7 +20,8 @@ import type { Db, SpaceRef } from "./db.js";
 import { closeDatabase, openDatabase } from "./lifecycle.js";
 import type { OpenDatabase } from "./lifecycle.js";
 import { migrateLandlord } from "./pg/migrate.js";
-import { nextSeq, now } from "./repos/conversation-rows.js";
+import { nextSeq } from "./repos/conversation-rows.js";
+import { stamp } from "./repos/rows.js";
 import { destroySpace, provisionSpace } from "./repos/landlord.js";
 import type { Space } from "./repos/landlord.js";
 import { onLandlord, onSpace } from "./scope.js";
@@ -28,7 +29,13 @@ import { sql } from "./sql.js";
 import type { Sql } from "./sql.js";
 import { activeSqlite } from "./sqlite/adapter.js";
 
-export { createDatabase, dropDatabase, listDatabases, pingServer, refuseConnections } from "./pg/admin.js";
+export {
+  createDatabase,
+  dropDatabase,
+  listDatabases,
+  pingServer,
+  refuseConnections,
+} from "./pg/admin.js";
 
 // ── The test file's database ─────────────────────────────────────────────────────────────────
 
@@ -89,7 +96,7 @@ export async function createTestUser(
 ): Promise<string> {
   const id = u.id ?? `test_${randomUUID()}`;
   await onLandlord((db) => {
-    const at = now(db.kind);
+    const at = stamp(db.kind);
     return db.run(sql`
       INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at)
       VALUES (${id}, ${u.name ?? "Test"}, ${u.email ?? `${id}@test.invalid`},
@@ -145,8 +152,15 @@ export function updateRows(
 }
 
 /** Deletes the rows matching `match` (every row when it is empty). Returns the count. */
-export function deleteRows(space: SpaceRef | null, table: string, match: Fields = {}): Promise<number> {
-  return on(space, async (db) => (await db.run(sql`DELETE FROM ${sql.id(table)}${where(db, match)}`)).changes);
+export function deleteRows(
+  space: SpaceRef | null,
+  table: string,
+  match: Fields = {},
+): Promise<number> {
+  return on(
+    space,
+    async (db) => (await db.run(sql`DELETE FROM ${sql.id(table)}${where(db, match)}`)).changes,
+  );
 }
 
 /** The rows matching `match`, every column, as the driver returns them. */
@@ -176,7 +190,9 @@ export async function countRows(
  */
 export async function hideTable(space: SpaceRef, table: string): Promise<() => Promise<void>> {
   const hidden = `${table}_hidden`;
-  await onSpace(space, (db) => db.run(sql`ALTER TABLE ${sql.id(table)} RENAME TO ${sql.id(hidden)}`));
+  await onSpace(space, (db) =>
+    db.run(sql`ALTER TABLE ${sql.id(table)} RENAME TO ${sql.id(hidden)}`),
+  );
   return async () => {
     await onSpace(space, (db) =>
       db.run(sql`ALTER TABLE ${sql.id(hidden)} RENAME TO ${sql.id(table)}`),
@@ -234,10 +250,16 @@ export async function dumpRows(): Promise<{ table: string; text: string }[]> {
 /** A session row with a given id; nothing when it exists. */
 export function insertFixtureSession(
   space: SpaceRef,
-  s: { id: string; kind?: "chat" | "routine"; agentId: string | null; automationId?: string; originKind?: string },
+  s: {
+    id: string;
+    kind?: "chat" | "routine";
+    agentId: string | null;
+    automationId?: string;
+    originKind?: string;
+  },
 ): Promise<void> {
   return onSpace(space, async (db) => {
-    const at = now(db.kind);
+    const at = stamp(db.kind);
     await db.run(sql`
       INSERT INTO sessions (id, kind, agent_id, origin_kind, automation_id, last_activity_at,
         created_at, updated_at)
@@ -253,7 +275,7 @@ export function insertFixtureRun(
   r: { id: string; sessionId: string; agentId: string; harness: string; status: string },
 ): Promise<void> {
   return onSpace(space, async (db) => {
-    const at = now(db.kind);
+    const at = stamp(db.kind);
     await db.run(sql`
       INSERT INTO runs (id, session_id, seq, agent_id, harness, status, root_run_id, created_at,
         updated_at)
@@ -269,7 +291,7 @@ export function insertFixtureMessage(
   m: { id: string; sessionId: string; authorKind: string; text: string; card: unknown },
 ): Promise<void> {
   return onSpace(space, async (db) => {
-    const at = now(db.kind);
+    const at = stamp(db.kind);
     await db.run(sql`
       INSERT INTO messages (id, session_id, seq, author_kind, text, card, created_at, updated_at)
       VALUES (${m.id}, ${m.sessionId}, ${await nextSeq(db)}, ${m.authorKind}, ${m.text},

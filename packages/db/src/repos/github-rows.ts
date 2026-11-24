@@ -1,12 +1,10 @@
 import { bool, json, nullable, ts } from "../codec.js";
 import type { Codec } from "../codec.js";
-import type { Db } from "../db.js";
-import { sql } from "../sql.js";
-import type { Dialect, Sql } from "../sql.js";
+import { int, table } from "./rows.js";
 
 /**
- * Row types of the GitHub plugin's tables and how they cross the boundary: one spec per table maps
- * each camelCase field to its snake_case column and codec. Queries are in `./github.ts`.
+ * Row types of the GitHub plugin's tables and how they cross the boundary: one table spec (`./rows.ts`) per
+ * table maps each camelCase field to its snake_case column and codec. Queries are in `./github.ts`.
  */
 // ── row types ───────────────────────────────────────────────────────────────
 
@@ -154,12 +152,7 @@ export type GhNewQuestion = Pick<GhQuestion, GhQuestionRequired> &
 
 // ── column specs ────────────────────────────────────────────────────────────
 
-/** Field → `[column, codec]`; no codec: the driver's value as is. */
-export type Spec<T> = { [K in keyof T]-?: readonly [string, Codec<T[K]>?] };
-
-/** `bigint`, `count(*)`: Postgres answers a string. */
-export const num: Codec<number> = { enc: (v) => v, dec: (v) => Number(v) };
-const nnum = nullable(num);
+const nnum = nullable(int);
 const nts = nullable(ts);
 const anyJson = nullable(json<unknown>());
 /** A `date` column: `pg` parses it to local midnight; SQLite keeps the text. */
@@ -172,176 +165,127 @@ const day: Codec<string> = {
   },
 };
 
-export const REPO: Spec<GhRepo> = {
-  fullName: ["full_name"],
+export const REPO = table<GhRepo>("gh_repos", {
+  fullName: "full_name",
   paused: ["paused", bool],
-  workspaceId: ["workspace_id"],
-  etag: ["etag"],
+  workspaceId: "workspace_id",
+  etag: "etag",
   lastPollAt: ["last_poll_at", nts],
-  lastPollOutcome: ["last_poll_outcome"],
-  lastPollMessage: ["last_poll_message"],
-  lastPollOpenPrs: ["last_poll_open_prs"],
+  lastPollOutcome: "last_poll_outcome",
+  lastPollMessage: "last_poll_message",
+  lastPollOpenPrs: "last_poll_open_prs",
   nextPollAt: ["next_poll_at", nts],
   updatedAt: ["updated_at", ts],
-};
+});
 
-export const PR: Spec<GhPr> = {
-  fullName: ["full_name"],
-  number: ["number"],
-  headSha: ["head_sha"],
-  headRef: ["head_ref"],
-  baseRef: ["base_ref"],
+export const PR = table<GhPr>("gh_prs", {
+  fullName: "full_name",
+  number: "number",
+  headSha: "head_sha",
+  headRef: "head_ref",
+  baseRef: "base_ref",
   fromFork: ["from_fork", bool],
   draft: ["draft", bool],
-  title: ["title"],
-  url: ["url"],
-  authorLogin: ["author_login"],
-  event: ["event"],
+  title: "title",
+  url: "url",
+  authorLogin: "author_login",
+  event: "event",
   firstSeenHeadAt: ["first_seen_head_at", ts],
   headOwn: ["head_own", nullable(bool)],
-  reviews: ["reviews"],
-  fixPrs: ["fix_prs"],
-  syncs: ["syncs"],
-  rerunSha: ["rerun_sha"],
-  openQuestions: ["open_questions"],
-  readySha: ["ready_sha"],
-  ciSha: ["ci_sha"],
-  ciState: ["ci_state"],
+  reviews: "reviews",
+  fixPrs: "fix_prs",
+  syncs: "syncs",
+  rerunSha: "rerun_sha",
+  openQuestions: "open_questions",
+  readySha: "ready_sha",
+  ciSha: "ci_sha",
+  ciState: "ci_state",
   ciCheckedAt: ["ci_checked_at", nts],
   ciNextAt: ["ci_next_at", nts],
-  ciReranSha: ["ci_reran_sha"],
-  ciFiredSha: ["ci_fired_sha"],
+  ciReranSha: "ci_reran_sha",
+  ciFiredSha: "ci_fired_sha",
   closedAt: ["closed_at", nts],
   updatedAt: ["updated_at", ts],
-};
+});
 
-export const RUN: Spec<GhRun> = {
-  id: ["id"],
-  kind: ["kind"],
-  state: ["state"],
-  reason: ["reason"],
-  message: ["message"],
-  source: ["source"],
-  harness: ["harness"],
-  fullName: ["full_name"],
-  prNumber: ["pr_number"],
-  prTitle: ["pr_title"],
-  prUrl: ["pr_url"],
-  headSha: ["head_sha"],
+export const RUN = table<GhRun>("gh_runs", {
+  id: "id",
+  kind: "kind",
+  state: "state",
+  reason: "reason",
+  message: "message",
+  source: "source",
+  harness: "harness",
+  fullName: "full_name",
+  prNumber: "pr_number",
+  prTitle: "pr_title",
+  prUrl: "pr_url",
+  headSha: "head_sha",
   fromFork: ["from_fork", bool],
-  minor: ["minor"],
-  needsHuman: ["needs_human"],
-  reviewUrl: ["review_url"],
-  fixPrUrl: ["fix_pr_url"],
-  fixBranch: ["fix_branch"],
-  sessionId: ["session_id"],
-  runId: ["run_id"],
-  approvalId: ["approval_id"],
-  automationId: ["automation_id"],
-  automationRunId: ["automation_run_id"],
-  nodeId: ["node_id"],
-  reviewRunId: ["review_run_id"],
+  minor: "minor",
+  needsHuman: "needs_human",
+  reviewUrl: "review_url",
+  fixPrUrl: "fix_pr_url",
+  fixBranch: "fix_branch",
+  sessionId: "session_id",
+  runId: "run_id",
+  approvalId: "approval_id",
+  automationId: "automation_id",
+  automationRunId: "automation_run_id",
+  nodeId: "node_id",
+  reviewRunId: "review_run_id",
   findings: ["findings", anyJson],
-  attempts: ["attempts"],
-  attemptsMax: ["attempts_max"],
-  roundsMax: ["rounds_max"],
+  attempts: "attempts",
+  attemptsMax: "attempts_max",
+  roundsMax: "rounds_max",
   checks: ["checks", anyJson],
-  delivered: ["delivered"],
+  delivered: "delivered",
   costUsd: ["cost_usd", nnum],
   createdAt: ["created_at", ts],
   startedAt: ["started_at", nts],
   finishedAt: ["finished_at", nts],
-};
+});
 
-export const DAILY: Spec<GhDaily> = {
-  fullName: ["full_name"],
+export const DAILY = table<GhDaily>("gh_daily", {
+  fullName: "full_name",
   day: ["day", day],
-  reviews: ["reviews"],
-  fixes: ["fixes"],
-};
+  reviews: "reviews",
+  fixes: "fixes",
+});
 
-export const IDENTITY: Spec<GhIdentity> = {
-  id: ["id", num],
+export const IDENTITY = table<GhIdentity>("gh_identity", {
+  id: ["id", int],
   userId: ["user_id", nnum],
-  login: ["login"],
-  avatarUrl: ["avatar_url"],
-  tokenKind: ["token_kind"],
+  login: "login",
+  avatarUrl: "avatar_url",
+  tokenKind: "token_kind",
   expiresAt: ["expires_at", nts],
   scopes: ["scopes", json<unknown>()],
-  status: ["status"],
-  message: ["message"],
+  status: "status",
+  message: "message",
   checkedAt: ["checked_at", nts],
-};
+});
 
-export const CHECKS: Spec<GhChecks> = {
-  fullName: ["full_name"],
-  headSha: ["head_sha"],
-  commandsHash: ["commands_hash"],
+export const CHECKS = table<GhChecks>("gh_checks", {
+  fullName: "full_name",
+  headSha: "head_sha",
+  commandsHash: "commands_hash",
   results: ["results", json<unknown>()],
   ranAt: ["ran_at", ts],
-};
+});
 
-export const QUESTION: Spec<GhQuestion> = {
-  id: ["id"],
-  fullName: ["full_name"],
-  prNumber: ["pr_number"],
-  reviewRunId: ["review_run_id"],
-  findingIndex: ["finding_index"],
-  threadId: ["thread_id"],
+export const QUESTION = table<GhQuestion>("gh_questions", {
+  id: "id",
+  fullName: "full_name",
+  prNumber: "pr_number",
+  reviewRunId: "review_run_id",
+  findingIndex: "finding_index",
+  threadId: "thread_id",
   commentId: ["comment_id", nnum],
-  state: ["state"],
-  answer: ["answer"],
+  state: "state",
+  answer: "answer",
   answeredBy: ["answered_by", nnum],
   askedAt: ["asked_at", ts],
   answeredAt: ["answered_at", nts],
   firedAnswerAt: ["fired_answer_at", nts],
-};
-
-export function decode<T>(spec: Spec<T>, row: Record<string, unknown>, d: Dialect): T {
-  const out: Record<string, unknown> = {};
-  for (const [field, [col, codec]] of Object.entries<readonly [string, Codec<unknown>?]>(
-    spec as Record<string, readonly [string, Codec<unknown>?]>,
-  )) {
-    const v = row[col];
-    out[field] = codec ? codec.dec(v, d) : (v ?? null);
-  }
-  return out as T;
-}
-
-/** The defined fields of `v` as `[column, encoded value]`; `undefined` fields are left out. */
-export function columns<T>(spec: Spec<T>, v: Partial<T>, d: Dialect): [string, unknown][] {
-  const out: [string, unknown][] = [];
-  for (const [field, value] of Object.entries(v)) {
-    if (value === undefined) continue;
-    const entry = (spec as Record<string, readonly [string, Codec<unknown>?] | undefined>)[field];
-    if (!entry) continue;
-    const [col, codec] = entry;
-    out.push([col, codec && value !== null ? codec.enc(value, d) : value]);
-  }
-  return out;
-}
-
-/** `INSERT INTO table (cols) VALUES (vals)`, without a conflict clause. */
-export function insertInto<T>(db: Db, table: string, spec: Spec<T>, v: Partial<T>): Sql {
-  const cols = columns(spec, v, db.kind);
-  return sql`INSERT INTO ${sql.id(table)} (${sql.join(cols.map(([c]) => sql`${sql.id(c)}`))})
-    VALUES (${sql.join(cols.map(([, x]) => sql`${x}`))})`;
-}
-
-/** `col = val, …` for the defined fields of `patch`. Nothing to set: a no-op on `noop`. */
-export function assign<T>(db: Db, spec: Spec<T>, patch: Partial<T>, noop: string): Sql {
-  const cols = columns(spec, patch, db.kind);
-  if (!cols.length) return sql`${sql.id(noop)} = ${sql.id(noop)}`;
-  return sql.join(cols.map(([c, x]) => sql`${sql.id(c)} = ${x}`));
-}
-
-/** `col = excluded.col, …`. */
-export const excluded = (cols: string[]): Sql =>
-  sql.join(cols.map((c) => sql`${sql.id(c)} = excluded.${sql.id(c)}`));
-
-export const rowsOf = async <T>(db: Db, spec: Spec<T>, q: Sql): Promise<T[]> =>
-  (await db.all(q)).map((r) => decode(spec, r, db.kind));
-export const rowOf = async <T>(db: Db, spec: Spec<T>, q: Sql): Promise<T | null> => {
-  const r = await db.one(q);
-  return r ? decode(spec, r, db.kind) : null;
-};
+});

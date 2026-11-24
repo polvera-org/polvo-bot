@@ -4,7 +4,8 @@ import { json } from "../codec.js";
 import type { Db } from "../db.js";
 import type { AuthorKind, MessageStatus } from "../types.js";
 import { sql } from "../sql.js";
-import { messageRow, nextSeq, now } from "./conversation-rows.js";
+import { messageRow, nextSeq } from "./conversation-rows.js";
+import { stamp } from "./rows.js";
 import type { Message } from "./conversation-rows.js";
 import { one, preview } from "./util.js";
 
@@ -46,7 +47,7 @@ export async function appendMessage(
   db: Db,
   input: MessageAppend,
 ): Promise<{ message: Message; created: boolean }> {
-  const at = now(db.kind);
+  const at = stamp(db.kind);
   const seq = await nextSeq(db);
   const inserted = await db.one(sql`
     INSERT INTO messages (id, session_id, thread_id, run_id, seq, author_kind, author_ref, text,
@@ -113,7 +114,7 @@ export async function settleQueuedMessage(
 ): Promise<Message | null> {
   const run = to.status === "sent" ? sql`, run_id = ${to.runId}` : sql``;
   const row = await db.one(sql`
-    UPDATE messages SET status = ${to.status}${run}, updated_at = ${now(db.kind)}
+    UPDATE messages SET status = ${to.status}${run}, updated_at = ${stamp(db.kind)}
     WHERE id = ${id} AND status = 'queued'
     RETURNING *`);
   return row ? messageRow(row, db.kind) : null;
@@ -122,14 +123,14 @@ export async function settleQueuedMessage(
 /** Links a message to the run it started. */
 export async function setMessageRun(db: Db, id: string, runId: string): Promise<void> {
   await db.run(
-    sql`UPDATE messages SET run_id = ${runId}, updated_at = ${now(db.kind)} WHERE id = ${id}`,
+    sql`UPDATE messages SET run_id = ${runId}, updated_at = ${stamp(db.kind)} WHERE id = ${id}`,
   );
 }
 
 /** Replaces a message's card (a run card updated as the automation run moves). */
 export async function setMessageCard(db: Db, id: string, card: unknown): Promise<Message | null> {
   const row = await db.one(sql`
-    UPDATE messages SET card = ${card == null ? null : js.enc(card, db.kind)}, updated_at = ${now(db.kind)}
+    UPDATE messages SET card = ${card == null ? null : js.enc(card, db.kind)}, updated_at = ${stamp(db.kind)}
     WHERE id = ${id}
     RETURNING *`);
   return row ? messageRow(row, db.kind) : null;

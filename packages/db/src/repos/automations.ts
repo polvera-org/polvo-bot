@@ -4,7 +4,7 @@ import { arr, bool, json, nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import type { AutomationRunState, NodeState, SkipReason } from "../types.js";
 import { sql } from "../sql.js";
-import { now, num, table, where } from "./table.js";
+import { int, now, table, where } from "./rows.js";
 import { one } from "./util.js";
 
 /**
@@ -95,7 +95,7 @@ const A = table<Automation>("automations", {
   triggerType: "trigger_type",
   requiresPlugins: ["requires_plugins", arr],
   disabledReason: "disabled_reason",
-  dailyCapMicrousd: ["daily_cap_microusd", nullable(num)],
+  dailyCapMicrousd: ["daily_cap_microusd", nullable(int)],
   sourcePlugin: "source_plugin",
   sourceKey: "source_key",
   sourceVersion: "source_version",
@@ -122,7 +122,7 @@ const R = table<AutomationRun>("automation_runs", {
   triggerType: "trigger_type",
   triggerKey: "trigger_key",
   triggerPayload: ["trigger_payload", json<unknown>()],
-  costMicrousd: ["cost_microusd", num],
+  costMicrousd: ["cost_microusd", int],
   retryOf: "retry_of",
   cardMessageId: "card_message_id",
   firedBy: "fired_by",
@@ -150,7 +150,7 @@ const N = table<AutomationNodeRun>("automation_node_runs", {
   nextAttemptAt: ["next_attempt_at", nullable(ts)],
   sessionId: "session_id",
   agentRunId: "agent_run_id",
-  costMicrousd: ["cost_microusd", num],
+  costMicrousd: ["cost_microusd", int],
   startedAt: ["started_at", nullable(ts)],
   finishedAt: ["finished_at", nullable(ts)],
   createdAt: ["created_at", ts],
@@ -516,7 +516,7 @@ export const automationSpendSince = async (
     sql`SELECT coalesce(sum(cost_microusd), 0) AS total FROM ${R.ref}
       WHERE automation_id = ${automationId} AND created_at >= ${ts.enc(since, db.kind)}`,
   );
-  return num.dec(row?.total ?? 0, db.kind);
+  return int.dec(row?.total ?? 0, db.kind);
 };
 
 // ── Node runs ──────────────────────────────────────────────────────────────
@@ -612,7 +612,7 @@ export const listWaitingNodeRuns = (
   );
 
 /** Pending nodes whose retry is due at `now`. */
-export const listDueNodeRetries = (db: Db, at: Date = new Date()): Promise<AutomationNodeRun[]> =>
+export const listDueNodeRetries = (db: Db, at: Date = now()): Promise<AutomationNodeRun[]> =>
   N.all(
     db,
     sql`SELECT * FROM ${N.ref}

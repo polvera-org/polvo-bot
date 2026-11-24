@@ -3,7 +3,7 @@
  * per former handle-holding block, each on one connection (`onSpace`) or one transaction
  * (`inSpaceTx`), plus the pipeline's own reads that used to be raw SQL in the plugin.
  *
- * Time windows are measured on the app clock (`new Date()`), the clock the repositories stamp rows
+ * Time windows are measured on the app clock (`now()`), the clock the repositories stamp rows
  * with; callers pass window lengths, not instants. Vectors: pgvector `<=>` on Postgres,
  * sqlite-vec `vec_distance_cosine` over the JSON base columns on SQLite.
  */
@@ -28,6 +28,7 @@ import type { RsNewItem, RsRun, Row } from "../repos/research/rows.js";
 import { inSpaceTx, onSpace } from "../scope.js";
 import { sql } from "../sql.js";
 import { hasVectors } from "../sqlite/vec.js";
+import { now, stamp } from "../repos/rows.js";
 
 export * from "./research-stories.js";
 
@@ -62,7 +63,7 @@ export function openResearchRunByKey(
     const row = await db.one<Row>(sql`
       INSERT INTO rs_runs (job, pulse_slot, trigger, started_at, status, summary)
       VALUES (${o.job}, ${ts.enc(o.pulseSlot, db.kind)}, ${o.trigger},
-              ${ts.enc(new Date(), db.kind)}, 'running', ${js.enc({ runKey: o.key, stages: {} }, db.kind)})
+              ${stamp(db.kind)}, 'running', ${js.enc({ runKey: o.key, stages: {} }, db.kind)})
       RETURNING *`);
     return { run: toRun(row!, db.kind), created: true };
   });
@@ -93,9 +94,7 @@ export function saveResearchStage(
       ...((summary.stages ?? {}) as Record<string, unknown>),
       [o.stage]: o.record,
     };
-    const close = o.last
-      ? sql`, status = 'ok', finished_at = ${ts.enc(new Date(), db.kind)}`
-      : sql``;
+    const close = o.last ? sql`, status = 'ok', finished_at = ${stamp(db.kind)}` : sql``;
     await db.run(
       sql`UPDATE rs_runs SET summary = ${js.enc(summary, db.kind)} ${close} WHERE id = ${o.id}`,
     );
@@ -268,7 +267,7 @@ export function saveEnrichments(
 ): Promise<void> {
   return onSpace(space, async (db) => {
     for (const r of rows)
-      await updateItem(db, r.id, { enrichment: r.enrichment, enrichedAt: new Date() });
+      await updateItem(db, r.id, { enrichment: r.enrichment, enrichedAt: now() });
   });
 }
 
@@ -386,7 +385,7 @@ export function attachStoryItems(
     for (const [i, g] of groups.entries()) await addStoryItems(db, ids[i]!, g.items);
     if (ids.length)
       await db.run(sql`
-        UPDATE rs_stories SET last_seen = ${ts.enc(new Date(), db.kind)} WHERE id IN ${sql.in(ids)}`);
+        UPDATE rs_stories SET last_seen = ${stamp(db.kind)} WHERE id IN ${sql.in(ids)}`);
     return ids;
   });
 }

@@ -1,9 +1,8 @@
-import { ts } from "../codec.js";
 import type { Db } from "../db.js";
 import type { NetworkPolicy, WorkspaceStatus } from "../types.js";
 import { sql } from "../sql.js";
-import { at, atN, insertValues, newId, setList, strN } from "./sql-write.js";
-import type { Raw } from "./sql-write.js";
+import { at, atN, insertValues, newId, setList, stamp, strN } from "./rows.js";
+import type { Raw } from "./rows.js";
 import { one } from "./util.js";
 
 export interface Workspace {
@@ -105,7 +104,7 @@ const workspaceColumns = (w: WorkspaceFields): Raw => ({
 });
 
 function insertWorkspace(db: Db, w: WorkspaceFields) {
-  const t = ts.enc(new Date(), db.kind);
+  const t = stamp(db.kind);
   return insertValues({ id: newId(), ...workspaceColumns(w), created_at: t, updated_at: t });
 }
 
@@ -134,7 +133,7 @@ export async function listWorkspaces(
 
 /** `UPDATE workspaces SET <set>, updated_at WHERE id RETURNING *`. */
 async function updateRow(db: Db, id: string, set: Raw): Promise<Workspace | null> {
-  const list = setList({ ...set, updated_at: ts.enc(new Date(), db.kind) });
+  const list = setList({ ...set, updated_at: stamp(db.kind) });
   const row = await db.one(sql`UPDATE workspaces SET ${list} WHERE id = ${id} RETURNING *`);
   return row ? toWorkspace(row) : null;
 }
@@ -213,5 +212,5 @@ export async function setWorkspaceArchived(
   id: string,
   archived: boolean,
 ): Promise<Workspace | null> {
-  return updateRow(db, id, { archived_at: archived ? ts.enc(new Date(), db.kind) : null });
+  return updateRow(db, id, { archived_at: archived ? stamp(db.kind) : null });
 }

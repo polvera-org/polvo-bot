@@ -4,6 +4,7 @@ import type { Db } from "../../db.js";
 import { sql } from "../../sql.js";
 import type { Dialect, Sql } from "../../sql.js";
 import { defined } from "../util.js";
+import { num, numN as numOrNull, strN as str } from "../rows.js";
 
 /** Row types, column codecs and statement fragments shared by the research repositories. */
 export interface RsRun {
@@ -142,12 +143,7 @@ export interface RsWatch {
 export type Row = Record<string, unknown>;
 export type Enc = (v: never, d: Dialect) => unknown;
 
-/** `bigserial`/`bigint` come back as strings from `pg`. */
-export const num = (v: unknown): number => Number(v);
-export const numOrNull = (v: unknown): number | null =>
-  v === null || v === undefined ? null : Number(v);
-export const str = (v: unknown): string | null =>
-  v === null || v === undefined ? null : (v as string);
+export { num, numOrNull, str };
 export const tsN = nullable(ts);
 export const js = json<unknown>();
 export const jsN = nullable(js);

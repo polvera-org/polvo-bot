@@ -1,9 +1,9 @@
-import { json, ts } from "../codec.js";
+import { json } from "../codec.js";
 import type { Db } from "../db.js";
 import { sql } from "../sql.js";
 import type { Dialect } from "../sql.js";
-import { at, insertValues, newId, parsed, setList, strN } from "./sql-write.js";
-import type { Raw } from "./sql-write.js";
+import { at, insertValues, newId, parsed, setList, stamp, strN } from "./rows.js";
+import type { Raw } from "./rows.js";
 import { one } from "./util.js";
 
 export interface Skill {
@@ -68,7 +68,7 @@ const skillColumns = (db: Db, s: SkillPatch): Raw => ({
 
 /** Unique violation (23505) when the name is taken in this space. */
 export async function createSkill(db: Db, input: SkillCreate): Promise<Skill> {
-  const t = ts.enc(new Date(), db.kind);
+  const t = stamp(db.kind);
   const values = insertValues({
     id: newId(),
     ...skillColumns(db, input),
@@ -96,7 +96,7 @@ export async function listSkills(db: Db): Promise<Skill[]> {
 }
 
 export async function updateSkill(db: Db, id: string, patch: SkillPatch): Promise<Skill | null> {
-  const set = setList({ ...skillColumns(db, patch), updated_at: ts.enc(new Date(), db.kind) });
+  const set = setList({ ...skillColumns(db, patch), updated_at: stamp(db.kind) });
   const row = await db.one(sql`UPDATE skills SET ${set} WHERE id = ${id} RETURNING *`);
   return row ? toSkill(row, db.kind) : null;
 }

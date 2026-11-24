@@ -6,7 +6,8 @@ import { ACTIVE_RUN_STATES } from "../types.js";
 import type { EndReason, OriginKind } from "../types.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
-import { nextSeq, now, runEventRow, runRow } from "./conversation-rows.js";
+import { nextSeq, runEventRow, runRow } from "./conversation-rows.js";
+import { stamp } from "./rows.js";
 import type { Run, RunEventRow } from "./conversation-rows.js";
 import { one } from "./util.js";
 
@@ -66,7 +67,7 @@ async function updateOne(db: Db, q: Sql): Promise<Run | null> {
  */
 export async function createRun(db: Db, input: RunCreate): Promise<RunCreateResult> {
   const id = randomUUID();
-  const at = now(db.kind);
+  const at = stamp(db.kind);
   const seq = await nextSeq(db);
   const inserted = await db.one(sql`
     INSERT INTO runs (id, session_id, thread_id, seq, agent_id, harness, model, parent_run_id,
@@ -141,7 +142,7 @@ export function markRunRunning(
   id: string,
   opts: { pid?: number | null } = {},
 ): Promise<Run | null> {
-  const at = now(db.kind);
+  const at = stamp(db.kind);
   const pid = opts.pid !== undefined ? sql`, pid = ${opts.pid}` : sql``;
   return updateOne(
     db,
@@ -166,7 +167,7 @@ export function finishRun(
     report?: unknown;
   },
 ): Promise<Run | null> {
-  const at = now(db.kind);
+  const at = stamp(db.kind);
   const report =
     end.report !== undefined
       ? sql`, report = ${end.report === null ? null : js.enc(end.report, db.kind)}`
@@ -193,7 +194,7 @@ export function setRunHarness(
   const model = pick.model !== undefined ? sql`, model = ${pick.model}` : sql``;
   return updateOne(
     db,
-    sql`UPDATE runs SET harness = ${pick.harness}${model}, updated_at = ${now(db.kind)}
+    sql`UPDATE runs SET harness = ${pick.harness}${model}, updated_at = ${stamp(db.kind)}
     WHERE id = ${id} AND status = 'queued'
     RETURNING *`,
   );
@@ -212,7 +213,7 @@ export function setRunProcess(
   return updateOne(
     db,
     sql`UPDATE runs SET pid = ${proc.pid}, harness_command = ${proc.command},
-      updated_at = ${now(db.kind)}
+      updated_at = ${stamp(db.kind)}
     WHERE id = ${id} AND ${IS_ACTIVE}
     RETURNING *`,
   );
@@ -244,7 +245,7 @@ export async function checkpointRunUsage(
     set.push(sql`api_equiv_microusd = ${Math.max(0, Math.round(u.apiEquivMicrousd))}`);
   if (u.inputTokens !== undefined) set.push(sql`input_tokens = ${u.inputTokens}`);
   if (u.outputTokens !== undefined) set.push(sql`output_tokens = ${u.outputTokens}`);
-  set.push(sql`updated_at = ${now(db.kind)}`);
+  set.push(sql`updated_at = ${stamp(db.kind)}`);
   await db.run(sql`UPDATE runs SET ${sql.join(set)} WHERE id = ${id} AND ${IS_ACTIVE}`);
 }
 
@@ -252,7 +253,7 @@ export async function checkpointRunUsage(
 export async function addRunToolCost(db: Db, id: string, microusd: number): Promise<void> {
   await db.run(sql`
     UPDATE runs SET tool_cost_microusd = tool_cost_microusd + ${Math.round(microusd)},
-      updated_at = ${now(db.kind)}
+      updated_at = ${stamp(db.kind)}
     WHERE id = ${id}`);
 }
 
@@ -268,7 +269,7 @@ export async function addDelegatedCost(db: Db, runId: string, microusd: number):
       SELECT r.parent_run_id FROM runs r JOIN anc ON r.id = anc.id WHERE r.parent_run_id IS NOT NULL
     )
     UPDATE runs SET delegated_cost_microusd = delegated_cost_microusd + ${Math.round(microusd)},
-      updated_at = ${now(db.kind)}
+      updated_at = ${stamp(db.kind)}
     WHERE id IN (SELECT id FROM anc)`);
   return res.changes;
 }
@@ -302,7 +303,7 @@ export async function appendRunEvents(
   events: readonly RunEventInsert[],
 ): Promise<void> {
   if (events.length === 0) return;
-  const at = now(db.kind);
+  const at = stamp(db.kind);
   for (let i = 0; i < events.length; i += EVENT_BATCH) {
     const values = events
       .slice(i, i + EVENT_BATCH)

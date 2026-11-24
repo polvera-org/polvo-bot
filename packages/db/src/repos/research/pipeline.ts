@@ -19,6 +19,7 @@ import {
   CLUSTER_COLS,
 } from "./rows.js";
 import type { RsRun, RsSource, RsItem, RsNewItem, RsCluster, RsSignal, Row, Cols } from "./rows.js";
+import { now, stamp } from "../rows.js";
 
 // ── Runs and sources ───────────────────────────────────────────────────────
 
@@ -29,7 +30,7 @@ export async function startResearchRun(
   const row = await db.one<Row>(sql`
     INSERT INTO rs_runs (job, pulse_slot, trigger, started_at, status, summary)
     VALUES (${r.job}, ${ts.enc(r.pulseSlot, db.kind)}, ${r.trigger},
-            ${ts.enc(new Date(), db.kind)}, 'running', ${js.enc({}, db.kind)})
+            ${stamp(db.kind)}, 'running', ${js.enc({}, db.kind)})
     RETURNING *`);
   return toRun(one(row ? [row] : [], "insert rs_runs"), db.kind);
 }
@@ -42,7 +43,7 @@ export async function finishResearchRun(
   const row = await db.one<Row>(sql`
     UPDATE rs_runs
     SET status = ${r.status}, summary = ${js.enc(r.summary ?? {}, db.kind)},
-        finished_at = ${ts.enc(new Date(), db.kind)}
+        finished_at = ${stamp(db.kind)}
     WHERE id = ${id}
     RETURNING *`);
   return row ? toRun(row, db.kind) : null;
@@ -79,7 +80,7 @@ export async function listSources(db: Db): Promise<RsSource[]> {
 export async function markSourceResult(db: Db, id: number, error: string | null): Promise<void> {
   await db.run(
     error === null
-      ? sql`UPDATE rs_sources SET last_ok_at = ${ts.enc(new Date(), db.kind)}, last_error = NULL
+      ? sql`UPDATE rs_sources SET last_ok_at = ${stamp(db.kind)}, last_error = NULL
             WHERE id = ${id}`
       : sql`UPDATE rs_sources SET last_error = ${error.slice(0, 500)} WHERE id = ${id}`,
   );
@@ -120,7 +121,7 @@ export async function upsertItem(
   item: RsNewItem,
 ): Promise<{ item: RsItem; created: boolean }> {
   const row = await db.one<Row>(sql`
-    INSERT INTO rs_items ${values(db, { firstSeenAt: new Date(), ...item }, ITEM_COLS)}
+    INSERT INTO rs_items ${values(db, { firstSeenAt: now(), ...item }, ITEM_COLS)}
     ON CONFLICT (url_hash) DO NOTHING
     RETURNING *`);
   if (row) return { item: toItem(row, db.kind), created: true };
@@ -180,7 +181,7 @@ export async function recordItemMetrics(
 ): Promise<void> {
   await db.run(sql`
     INSERT INTO rs_item_metrics (item_id, run_id, observed_at, views, likes, comments, shares)
-    VALUES (${m.itemId}, ${m.runId}, ${ts.enc(new Date(), db.kind)}, ${m.views ?? null},
+    VALUES (${m.itemId}, ${m.runId}, ${stamp(db.kind)}, ${m.views ?? null},
             ${m.likes ?? null}, ${m.comments ?? null}, ${m.shares ?? null})
     ON CONFLICT DO NOTHING`);
 }
@@ -225,9 +226,9 @@ export async function createCluster(
   db: Db,
   c: { label?: string | null; centroid: number[]; nItems?: number },
 ): Promise<RsCluster> {
-  const now = new Date();
+  const time = now();
   const row = await db.one<Row>(sql`
-    INSERT INTO rs_clusters ${values(db, { ...c, firstSeenAt: now, lastSeenAt: now }, CLUSTER_COLS)}
+    INSERT INTO rs_clusters ${values(db, { ...c, firstSeenAt: time, lastSeenAt: time }, CLUSTER_COLS)}
     RETURNING *`);
   return toCluster(one(row ? [row] : [], "insert rs_clusters"), db.kind);
 }
@@ -237,7 +238,7 @@ export async function updateCluster(
   id: number,
   patch: { label?: string | null; centroid?: number[]; nItems?: number },
 ): Promise<void> {
-  const set = assigns(db, { ...patch, lastSeenAt: new Date() }, CLUSTER_COLS);
+  const set = assigns(db, { ...patch, lastSeenAt: now() }, CLUSTER_COLS);
   await db.run(sql`UPDATE rs_clusters SET ${sql.join(set)} WHERE id = ${id}`);
 }
 

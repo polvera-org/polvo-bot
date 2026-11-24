@@ -29,11 +29,12 @@ import type {
   RsWatch,
   Row,
 } from "./rows.js";
+import { now, stamp } from "../rows.js";
 
 // ── Stories, sources, dossiers ─────────────────────────────────────────────
 
 export async function createStory(db: Db, s: { title: string }): Promise<RsStory> {
-  const now = ts.enc(new Date(), db.kind);
+  const now = stamp(db.kind);
   const row = await db.one<Row>(sql`
     INSERT INTO rs_stories (title, first_seen, last_seen) VALUES (${s.title}, ${now}, ${now})
     RETURNING *`);
@@ -131,7 +132,7 @@ export async function putItemText(
   db: Db,
   t: Pick<RsItemText, "url" | "status"> & Partial<Omit<RsItemText, "url" | "status">>,
 ): Promise<void> {
-  const row = { ...t, fetchedAt: t.fetchedAt ?? new Date() };
+  const row = { ...t, fetchedAt: t.fetchedAt ?? now() };
   await db.run(sql`
     INSERT INTO rs_item_texts ${values(db, row, TEXT_COLS)}
     ON CONFLICT (url) DO UPDATE SET ${sql.join(fromExcluded(row, TEXT_COLS))}`);
@@ -143,7 +144,7 @@ export async function putDossier(
 ): Promise<void> {
   await db.run(sql`
     INSERT INTO rs_dossiers (story_id, model, json, created_at)
-    VALUES (${d.storyId}, ${d.model}, ${js.enc(d.json, db.kind)}, ${ts.enc(new Date(), db.kind)})
+    VALUES (${d.storyId}, ${d.model}, ${js.enc(d.json, db.kind)}, ${stamp(db.kind)})
     ON CONFLICT (story_id) DO UPDATE SET
       model = excluded.model, json = excluded.json, created_at = excluded.created_at`);
 }
@@ -156,7 +157,7 @@ export async function getDossier(db: Db, storyId: number): Promise<RsDossier | n
 /** Claims the daily dossier stage for `day` (YYYY-MM-DD). True for the one claimer. */
 export async function claimDossierDay(db: Db, day: string): Promise<boolean> {
   const row = await db.one(sql`
-    INSERT INTO rs_dossier_days (day, claimed_at) VALUES (${day}, ${ts.enc(new Date(), db.kind)})
+    INSERT INTO rs_dossier_days (day, claimed_at) VALUES (${day}, ${stamp(db.kind)})
     ON CONFLICT DO NOTHING
     RETURNING claimed_at`);
   return row !== undefined;
@@ -233,7 +234,7 @@ export async function scoreHeadline(
 ): Promise<void> {
   await db.run(sql`
     UPDATE rs_mkt_headlines
-    SET score = ${s.score}, label = ${s.label}, scored_at = ${ts.enc(new Date(), db.kind)}
+    SET score = ${s.score}, label = ${s.label}, scored_at = ${stamp(db.kind)}
     WHERE id = ${id}`);
 }
 

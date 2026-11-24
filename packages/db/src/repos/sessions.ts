@@ -5,7 +5,8 @@ import type { Db } from "../db.js";
 import type { OriginKind, PickedBy, SessionChanges, SessionKind } from "../types.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
-import { now, sessionRow, sessionWorkspaceRow } from "./conversation-rows.js";
+import { sessionRow, sessionWorkspaceRow } from "./conversation-rows.js";
+import { stamp } from "./rows.js";
 import type { Session, SessionWorkspace } from "./conversation-rows.js";
 import { defined, one } from "./util.js";
 
@@ -86,13 +87,13 @@ function setList<P extends Record<string, unknown>>(
     const value = v instanceof Date ? ts.enc(v, db.kind) : v;
     return sql`${sql.id(columns[k as keyof P])} = ${value ?? null}`;
   });
-  parts.push(sql`updated_at = ${now(db.kind)}`);
+  parts.push(sql`updated_at = ${stamp(db.kind)}`);
   return sql.join(parts);
 }
 
 /** A session outside any thread (delegated child, or a standalone session). */
 export async function createSession(db: Db, input: SessionCreate): Promise<Session> {
-  const at = now(db.kind);
+  const at = stamp(db.kind);
   const row = await db.one(sql`
     INSERT INTO sessions (id, kind, agent_id, title, workspace_id, harness, model, picked_by,
       pick_reason, parent_session_id, root_session_id, depth, origin_kind, origin_ref,
@@ -141,7 +142,7 @@ export async function isSessionPr(db: Db, prUrl: string): Promise<boolean> {
 
 /** Bumps `last_activity_at` (stale listing, WS-8). */
 export async function touchSession(db: Db, id: string): Promise<void> {
-  const at = now(db.kind);
+  const at = stamp(db.kind);
   await db.run(
     sql`UPDATE sessions SET last_activity_at = ${at}, updated_at = ${at} WHERE id = ${id}`,
   );
@@ -250,7 +251,7 @@ export async function upsertSessionWorkspace(
     checkoutPath: string;
   },
 ): Promise<SessionWorkspace> {
-  const at = now(db.kind);
+  const at = stamp(db.kind);
   const row = await db.one(sql`
     INSERT INTO session_workspaces (session_id, workspace_id, slug, branch, base_sha, tip_sha,
       checkout_path, changes, pr_url, created_at, updated_at)
@@ -288,7 +289,7 @@ export async function moveSessionWorkspaces(
 ): Promise<void> {
   if (fromSessionId === toSessionId) return;
   await db.run(sql`
-    UPDATE session_workspaces SET session_id = ${toSessionId}, updated_at = ${now(db.kind)}
+    UPDATE session_workspaces SET session_id = ${toSessionId}, updated_at = ${stamp(db.kind)}
     WHERE session_id = ${fromSessionId}
       AND workspace_id NOT IN (SELECT workspace_id FROM session_workspaces WHERE session_id = ${toSessionId})`);
 }

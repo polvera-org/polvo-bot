@@ -4,6 +4,7 @@ import { bool, nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import { sql } from "../sql.js";
 import { defined, one } from "./util.js";
+import { now, stamp } from "./rows.js";
 
 /**
  * Web Push: each user's browser subscriptions and what may notify them (landlord, step
@@ -56,7 +57,7 @@ export const upsertPushSubscription = async (
   db: Db,
   input: { userId: string; endpoint: string; p256dh: string; auth: string; label: string },
 ): Promise<PushSubscriptionRow> => {
-  const now = ts.enc(new Date(), db.kind);
+  const now = stamp(db.kind);
   const row = one(
     await db.all(sql`
       INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, label, created_at, updated_at)
@@ -111,7 +112,7 @@ export const removeGonePushSubscriptions = async (db: Db, ids: string[]): Promis
   return changes;
 };
 
-export const markPushSent = async (db: Db, ids: string[], at: Date = new Date()): Promise<void> => {
+export const markPushSent = async (db: Db, ids: string[], at: Date = now()): Promise<void> => {
   if (ids.length === 0) return;
   await db.run(
     sql`UPDATE push_subscriptions SET last_sent_at = ${ts.enc(at, db.kind)} WHERE id IN ${sql.in(ids)}`,
@@ -135,7 +136,7 @@ export const setPushPrefs = async (
 ): Promise<PushPrefs> => {
   const set = defined(patch);
   const next = { ...DEFAULT_PUSH_PREFS, ...set };
-  const now = ts.enc(new Date(), db.kind);
+  const now = stamp(db.kind);
   const sets = PREF_COLUMNS.filter((k) => k in set).map(
     (k) => sql`${sql.id(k)} = excluded.${sql.id(k)}`,
   );

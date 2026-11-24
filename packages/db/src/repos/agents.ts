@@ -1,4 +1,4 @@
-import { arr, bool, ts } from "../codec.js";
+import { arr, bool } from "../codec.js";
 import type { Db } from "../db.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
@@ -14,9 +14,10 @@ import {
   newId,
   numN,
   setList,
+  stamp,
   strN,
-} from "./sql-write.js";
-import type { Raw } from "./sql-write.js";
+} from "./rows.js";
+import type { Raw } from "./rows.js";
 import { one } from "./util.js";
 
 /**
@@ -139,11 +140,9 @@ function agentColumns(db: Db, a: AgentPatch): Raw {
   };
 }
 
-const now = (db: Db) => ts.enc(new Date(), db.kind);
-
 /** Unique violation (23505, `agents_slug_live_uq`) on a slug taken by a live agent. */
 export async function createAgent(db: Db, input: AgentCreate): Promise<Agent> {
-  const t = now(db);
+  const t = stamp(db.kind);
   const values = insertValues({
     id: newId(),
     ...agentColumns(db, input),
@@ -200,7 +199,7 @@ export async function listAgents(
 
 /** Pauses (`paused`) or resumes an agent. A paused agent starts no new run. */
 export async function setAgentPaused(db: Db, id: string, paused: boolean): Promise<Agent | null> {
-  const t = now(db);
+  const t = stamp(db.kind);
   const pausedAt = paused ? sql`coalesce(paused_at, ${t})` : sql`NULL`;
   const row = await db.one(
     sql`UPDATE agents SET paused_at = ${pausedAt}, updated_at = ${t} WHERE id = ${id} RETURNING *`,
@@ -209,14 +208,14 @@ export async function setAgentPaused(db: Db, id: string, paused: boolean): Promi
 }
 
 export async function updateAgent(db: Db, id: string, patch: AgentPatch): Promise<Agent | null> {
-  const set = setList({ ...agentColumns(db, patch), updated_at: now(db) });
+  const set = setList({ ...agentColumns(db, patch), updated_at: stamp(db.kind) });
   const row = await db.one(sql`UPDATE agents SET ${set} WHERE id = ${id} RETURNING *`);
   return row ? toAgent(row) : null;
 }
 
 /** Soft delete. Null when missing or already deleted. Its edges and grants are removed. */
 export async function deleteAgent(db: Db, id: string): Promise<Agent | null> {
-  const t = now(db);
+  const t = stamp(db.kind);
   const row = await db.one(
     sql`UPDATE agents SET deleted_at = ${t}, updated_at = ${t}
         WHERE id = ${id} AND deleted_at IS NULL RETURNING *`,
@@ -237,7 +236,7 @@ export async function setAgentSkills(db: Db, agentId: string, skillIds: string[]
   const unique = [...new Set(skillIds)];
   await db.run(sql`DELETE FROM agent_skills WHERE agent_id = ${agentId}`);
   if (unique.length === 0) return;
-  const t = now(db);
+  const t = stamp(db.kind);
   const rows = insertRows(
     unique.map((skillId, position) => ({
       agent_id: agentId,
@@ -282,7 +281,7 @@ export async function setAgentCredentials(
   const unique = [...new Set(credentialIds)];
   await db.run(sql`DELETE FROM agent_credentials WHERE agent_id = ${agentId}`);
   if (unique.length === 0) return;
-  const t = now(db);
+  const t = stamp(db.kind);
   const rows = insertRows(
     unique.map((credentialId) => ({
       agent_id: agentId,
@@ -343,7 +342,7 @@ export async function setAgentWorkspaces(
   const unique = [...new Set(workspaceIds)].filter((id) => id !== defaultWorkspaceId);
   await db.run(sql`DELETE FROM agent_workspaces WHERE agent_id = ${agentId}`);
   if (unique.length === 0) return;
-  const t = now(db);
+  const t = stamp(db.kind);
   const rows = insertRows(
     unique.map((workspaceId, position) => ({
       agent_id: agentId,
@@ -370,7 +369,7 @@ export async function addDelegationEdge(
   const values = insertValues({
     from_agent_id: fromAgentId,
     to_agent_id: toAgentId,
-    created_at: now(db),
+    created_at: stamp(db.kind),
   });
   await db.run(sql`INSERT INTO delegation_edges ${values} ON CONFLICT DO NOTHING`);
 }
@@ -395,7 +394,7 @@ export async function setDelegates(
   const unique = [...new Set(toAgentIds)];
   await db.run(sql`DELETE FROM delegation_edges WHERE from_agent_id = ${fromAgentId}`);
   if (unique.length === 0) return;
-  const t = now(db);
+  const t = stamp(db.kind);
   const rows = insertRows(
     unique.map((toAgentId) => ({
       from_agent_id: fromAgentId,

@@ -18,6 +18,7 @@ import type { RsDossier, RsSignal, RsStorySource, RsWatch, Row } from "../repos/
 import { inSpaceTx, onSpace } from "../scope.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
+import { now } from "../repos/rows.js";
 
 const HOUR = 3_600_000;
 const ago = (ms: number): Date => new Date(Date.now() - ms);
@@ -311,12 +312,12 @@ export function saveCorroboration(
     const fresh = new Set<string>();
     for (const s of o.sources)
       if (await addStorySource(db, { storyId: o.storyId, ...s })) fresh.add(s.domain);
-    const now = new Date();
+    const time = now();
     await updateStory(db, o.storyId, {
       prevOutletCount: o.previous,
       outletCount: o.outletCount,
-      lastSeen: now,
-      corroboratedAt: now,
+      lastSeen: time,
+      corroboratedAt: time,
     });
     for (const domain of fresh) await bumpSourceStats(db, domain, o.corroborated);
   });

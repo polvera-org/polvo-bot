@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { dayStart, isUniqueViolation, runSpend, weekStart } from "../src/index.js";
 import { bool } from "../src/codec.js";
-import { insertValues } from "../src/repos/sql-write.js";
+import { insertValues } from "../src/repos/rows.js";
 import { sql } from "../src/sql.js";
 import type { Agent, Session } from "../src/index.js";
 import type { TenantContext } from "./helpers.js";
@@ -738,9 +738,7 @@ describe.skipIf(!reachable)("repositories", () => {
       );
       // SQLite has no TRUNCATE.
       if (!SQLITE) {
-        await expect(spaceQ(S, "truncate audit_log")).rejects.toThrow(
-          /append-only/,
-        );
+        await expect(spaceQ(S, "truncate audit_log")).rejects.toThrow(/append-only/);
       }
     });
   });

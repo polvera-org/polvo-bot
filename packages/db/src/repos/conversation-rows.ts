@@ -2,6 +2,7 @@ import { bool, nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import { sql } from "../sql.js";
 import type { Dialect } from "../sql.js";
+import { num, numN, str, strN } from "./rows.js";
 
 /**
  * Row types and decoders of the conversation tables (threads, sessions, session_workspaces,
@@ -23,15 +24,6 @@ const jsonN = {
   dec: (v: unknown, d: Dialect): unknown =>
     v === null || v === undefined ? null : jsonAny.dec(v, d),
 };
-
-/** `bigint` columns: the `pg` driver hands them over as strings. */
-const num = (v: unknown): number => Number(v);
-const numN = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
-const str = (v: unknown): string => v as string;
-const strN = (v: unknown): string | null => (v ?? null) as string | null;
-
-/** The current time as a parameter of `d`. */
-export const now = (d: Dialect): unknown => ts.enc(new Date(), d);
 
 /**
  * The next value of the space-wide transcript sequence (the `seq` of messages and runs, and a

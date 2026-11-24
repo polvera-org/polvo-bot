@@ -4,7 +4,7 @@ import { nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import type { PageTarget } from "../types.js";
 import { sql } from "../sql.js";
-import { now, num, table } from "./table.js";
+import { now, int, table } from "./rows.js";
 import { one } from "./util.js";
 
 /**
@@ -60,7 +60,7 @@ const D = table<PageDeployment>("page_deployments", {
   pageId: "page_id",
   version: "version",
   checksum: "checksum",
-  sizeBytes: ["size_bytes", num],
+  sizeBytes: ["size_bytes", int],
   fileCount: "file_count",
   status: "status",
   previewTokenHash: "preview_token_hash",

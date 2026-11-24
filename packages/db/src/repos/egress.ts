@@ -2,8 +2,8 @@ import { bool, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import type { EgressRefusal } from "../types.js";
 import { sql } from "../sql.js";
-import { at, flag, insertRows, num, strN } from "./sql-write.js";
-import type { Raw } from "./sql-write.js";
+import { at, flag, insertRows, num, strN } from "./rows.js";
+import type { Raw } from "./rows.js";
 
 /**
  * Where runs' network went (agent's computer design, section 10): the egress proxy's decisions,

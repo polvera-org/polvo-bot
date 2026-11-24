@@ -4,7 +4,7 @@ import { arr, nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import type { ReviewKind, ReviewState } from "../types.js";
 import { sql } from "../sql.js";
-import { now, num, table, where } from "./table.js";
+import { now, int, table, where } from "./rows.js";
 import { one } from "./util.js";
 
 /**
@@ -128,7 +128,7 @@ export const countOpenReviewItems = async (db: Db): Promise<number> => {
   const row = await db.one<{ n: unknown }>(
     sql`SELECT count(*) AS n FROM ${T.ref} WHERE state = ${"open"}`,
   );
-  return num.dec(row?.n ?? 0, db.kind);
+  return int.dec(row?.n ?? 0, db.kind);
 };
 
 /**

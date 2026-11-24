@@ -1,8 +1,7 @@
-import { ts } from "../codec.js";
 import type { Db } from "../db.js";
 import { sql } from "../sql.js";
-import { at, insertValues, strN } from "./sql-write.js";
-import type { Raw } from "./sql-write.js";
+import { at, insertValues, stamp, strN } from "./rows.js";
+import type { Raw } from "./rows.js";
 import { one } from "./util.js";
 
 export interface ChannelBinding {
@@ -44,7 +43,7 @@ export async function bindChannel(
   db: Db,
   b: { channelId: string; conversationKey: string; sessionId: string; placeId?: string | null },
 ): Promise<ChannelBinding> {
-  const t = ts.enc(new Date(), db.kind);
+  const t = stamp(db.kind);
   const values = insertValues({
     channel_id: b.channelId,
     conversation_key: b.conversationKey,
@@ -75,7 +74,7 @@ export async function setChannelPlace(
   placeId: string,
 ): Promise<ChannelBinding | null> {
   const row = await db.one(
-    sql`UPDATE channel_bindings SET place_id = ${placeId}, updated_at = ${ts.enc(new Date(), db.kind)}
+    sql`UPDATE channel_bindings SET place_id = ${placeId}, updated_at = ${stamp(db.kind)}
         WHERE channel_id = ${channelId} AND conversation_key = ${conversationKey} RETURNING *`,
   );
   return row ? toBinding(row) : null;
@@ -90,7 +89,7 @@ export async function claimInbound(
   const values = insertValues({
     channel_id: channelId,
     external_id: externalId,
-    created_at: ts.enc(new Date(), db.kind),
+    created_at: stamp(db.kind),
   });
   const { changes } = await db.run(
     sql`INSERT INTO channel_inbound ${values} ON CONFLICT DO NOTHING`,

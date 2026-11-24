@@ -1,8 +1,7 @@
-import { ts } from "../codec.js";
 import type { Db } from "../db.js";
 import { sql } from "../sql.js";
-import { at, num, setList, strN } from "./sql-write.js";
-import type { Raw } from "./sql-write.js";
+import { at, num, setList, stamp, strN } from "./rows.js";
+import type { Raw } from "./rows.js";
 import { one } from "./util.js";
 
 export interface SpaceSettings {
@@ -63,7 +62,7 @@ function toSettings(r: Raw): SpaceSettings {
 export async function getSpaceSettings(db: Db): Promise<SpaceSettings> {
   const row = await db.one(sql`SELECT * FROM space_settings WHERE id = 1`);
   if (row) return toSettings(row);
-  const now = ts.enc(new Date(), db.kind);
+  const now = stamp(db.kind);
   await db.run(
     sql`INSERT INTO space_settings (id, created_at, updated_at) VALUES (1, ${now}, ${now}) ON CONFLICT DO NOTHING`,
   );
@@ -77,7 +76,7 @@ export async function updateSpaceSettings(
   patch: SpaceSettingsPatch,
 ): Promise<SpaceSettings> {
   await getSpaceSettings(db);
-  const set: Raw = { updated_at: ts.enc(new Date(), db.kind) };
+  const set: Raw = { updated_at: stamp(db.kind) };
   for (const [k, col] of Object.entries(COLUMNS)) set[col] = patch[k as keyof SpaceSettingsPatch];
   return toSettings(
     one(

@@ -4,7 +4,7 @@ import { bool, json, nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import type { ChildKind, ChildState } from "../types.js";
 import { sql } from "../sql.js";
-import { now, num, table, where } from "./table.js";
+import { now, int, table, where } from "./rows.js";
 import type { Thread } from "./threads.js";
 import { one } from "./util.js";
 
@@ -81,7 +81,7 @@ const Threads = table<Thread>("threads", {
   unreadCount: "unread_count",
   lastReadAt: ["last_read_at", nullable(ts)],
   state: "state",
-  clearedBefore: ["cleared_before", nullable(num)],
+  clearedBefore: ["cleared_before", nullable(int)],
   currentSessionId: "current_session_id",
   segmentCount: "segment_count",
   archivedAt: ["archived_at", nullable(ts)],
@@ -148,7 +148,7 @@ export const countLiveChildren = async (db: Db, parentThreadId: string): Promise
         AND c.state NOT IN ${sql.in(notLive)}
         AND t.archived_at IS NULL`,
   );
-  return num.dec(row?.n ?? 0, db.kind);
+  return int.dec(row?.n ?? 0, db.kind);
 };
 
 /**
@@ -283,5 +283,5 @@ export const childCost = async (db: Db, childThreadId: string): Promise<number> 
   const row = await db.one<{ total: unknown }>(
     sql`SELECT coalesce(sum(cost_microusd), 0) AS total FROM runs WHERE thread_id = ${childThreadId}`,
   );
-  return num.dec(row?.total ?? 0, db.kind);
+  return int.dec(row?.total ?? 0, db.kind);
 };

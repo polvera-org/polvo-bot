@@ -3,8 +3,8 @@ import type { Db } from "../db.js";
 import type { ApprovalOrigin, ApprovalStatus, DecidedVia, OriginKind } from "../types.js";
 import { sql } from "../sql.js";
 import type { Dialect, Sql } from "../sql.js";
-import { at, atN, insertValues, newId, parsed, strN } from "./sql-write.js";
-import type { Raw } from "./sql-write.js";
+import { at, atN, insertValues, newId, now, parsed, stamp, strN } from "./rows.js";
+import type { Raw } from "./rows.js";
 import { one } from "./util.js";
 
 /**
@@ -88,9 +88,9 @@ const toApproval = (r: Raw, d: Dialect): ApprovalRow => ({
 });
 
 export async function createApproval(db: Db, input: ApprovalCreate): Promise<ApprovalRow> {
-  const now = new Date();
-  const t = ts.enc(now, db.kind);
-  const expiresAt = new Date(now.getTime() + Math.max(0, Math.round(input.expiresInMs)));
+  const time = now();
+  const t = ts.enc(time, db.kind);
+  const expiresAt = new Date(time.getTime() + Math.max(0, Math.round(input.expiresInMs)));
   const values = insertValues({
     id: newId(),
     origin_kind: input.originKind,
@@ -158,7 +158,7 @@ export async function decideApproval(
   decision: "approve" | "deny",
   by: { userId: string; via: DecidedVia },
 ): Promise<{ approval: ApprovalRow; changed: boolean; expiredNow: boolean } | null> {
-  const now = ts.enc(new Date(), db.kind);
+  const now = stamp(db.kind);
   const row = await db.one(
     sql`UPDATE approvals SET status = ${decision === "approve" ? "approved" : "denied"},
           decided_by = ${by.userId}, decided_via = ${by.via}, decided_at = ${now}, updated_at = ${now}
@@ -197,7 +197,7 @@ export async function consumeApproval(
     where.push(sql`automation_run_id = ${match.automationRunId}`);
   if (match.nodeId !== undefined) where.push(sql`node_id = ${match.nodeId}`);
   if (match.sessionId !== undefined) where.push(sql`session_id = ${match.sessionId}`);
-  const now = ts.enc(new Date(), db.kind);
+  const now = stamp(db.kind);
   const row = await db.one(
     sql`UPDATE approvals SET consumed_at = ${now}, updated_at = ${now}
         WHERE ${sql.join(where, sql` AND `)} RETURNING *`,
@@ -207,7 +207,7 @@ export async function consumeApproval(
 
 /** The sweeper (every 30 s): pending approvals past `expires_at` become `expired`. */
 export async function expireDueApprovals(db: Db): Promise<ApprovalRow[]> {
-  const now = ts.enc(new Date(), db.kind);
+  const now = stamp(db.kind);
   const rows = await db.all(
     sql`UPDATE approvals SET status = 'expired', decided_at = ${now}, updated_at = ${now}
         WHERE status = 'pending' AND expires_at <= ${now} RETURNING *`,
@@ -230,7 +230,7 @@ export async function cancelApprovals(
   } else {
     where = sql`automation_run_id = ${target.automationRunId}`;
   }
-  const now = ts.enc(new Date(), db.kind);
+  const now = stamp(db.kind);
   const rows = await db.all(
     sql`UPDATE approvals SET status = 'cancelled', decided_at = ${now}, updated_at = ${now}
         WHERE ${where} AND status = 'pending' RETURNING *`,

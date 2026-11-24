@@ -1,4 +1,4 @@
-import { arr, json, nullable, ts } from "../codec.js";
+import { arr, json, nullable } from "../codec.js";
 import type { Db } from "../db.js";
 import type { CredentialType } from "../types.js";
 import { sql } from "../sql.js";
@@ -16,9 +16,10 @@ import {
   parsed,
   setExcluded,
   setList,
+  stamp,
   strN,
-} from "./sql-write.js";
-import type { Raw } from "./sql-write.js";
+} from "./rows.js";
+import type { Raw } from "./rows.js";
 import { one } from "./util.js";
 
 /**
@@ -116,11 +117,9 @@ function credentialColumns(db: Db, c: Partial<CredentialCreate>): Raw {
   };
 }
 
-const now = (db: Db) => ts.enc(new Date(), db.kind);
-
 /** Unique violation (23505) on a taken label, or a taken (plugin, slot). */
 export async function createCredential(db: Db, input: CredentialCreate): Promise<CredentialMeta> {
-  const t = now(db);
+  const t = stamp(db.kind);
   const values = insertValues({
     id: newId(),
     ...credentialColumns(db, input),
@@ -183,7 +182,7 @@ export async function updateCredential(
   id: string,
   patch: CredentialPatch,
 ): Promise<CredentialMeta | null> {
-  const set = setList({ ...credentialColumns(db, patch), updated_at: now(db) });
+  const set = setList({ ...credentialColumns(db, patch), updated_at: stamp(db.kind) });
   const row = await db.one(sql`UPDATE credentials SET ${set} WHERE id = ${id} RETURNING ${META}`);
   return row ? toMeta(row, db.kind) : null;
 }
@@ -194,7 +193,7 @@ export async function upsertSlotCredential(
   input: CredentialCreate & { pluginId: string; slot: string },
 ): Promise<CredentialMeta> {
   const { pluginId: _p, slot: _s, label: _l, ...rest } = input;
-  const t = now(db);
+  const t = stamp(db.kind);
   const values = insertValues({
     id: newId(),
     ...credentialColumns(db, input),
@@ -220,5 +219,5 @@ export async function deleteCredential(db: Db, id: string): Promise<boolean> {
 }
 
 export async function touchCredentialUsed(db: Db, id: string): Promise<void> {
-  await db.run(sql`UPDATE credentials SET last_used_at = ${now(db)} WHERE id = ${id}`);
+  await db.run(sql`UPDATE credentials SET last_used_at = ${stamp(db.kind)} WHERE id = ${id}`);
 }

@@ -1,9 +1,9 @@
-import { bool, json, ts } from "../codec.js";
+import { bool, json } from "../codec.js";
 import type { Db } from "../db.js";
 import { sql } from "../sql.js";
 import type { Dialect } from "../sql.js";
-import { at, atN, flag, insertValues, parsed, strN } from "./sql-write.js";
-import type { Raw } from "./sql-write.js";
+import { at, atN, flag, insertValues, parsed, stamp, strN } from "./rows.js";
+import type { Raw } from "./rows.js";
 import { one } from "./util.js";
 
 /**
@@ -52,7 +52,7 @@ export async function savePluginState(
   db: Db,
   s: { pluginId: string; enabled: boolean; config: Record<string, unknown> },
 ): Promise<PluginStateRow> {
-  const t = ts.enc(new Date(), db.kind);
+  const t = stamp(db.kind);
   const values = insertValues({
     plugin_id: s.pluginId,
     enabled: bool.enc(s.enabled, db.kind),
@@ -80,7 +80,7 @@ export async function savePluginState(
 
 /** Upserts one column of the plugin's row, creating the row if absent. */
 async function upsertColumn(db: Db, pluginId: string, col: "error" | "data", v: unknown) {
-  const t = ts.enc(new Date(), db.kind);
+  const t = stamp(db.kind);
   const values = insertValues({ plugin_id: pluginId, [col]: v, created_at: t, updated_at: t });
   await db.run(
     sql`INSERT INTO plugin_state ${values} ON CONFLICT (plugin_id) DO UPDATE SET

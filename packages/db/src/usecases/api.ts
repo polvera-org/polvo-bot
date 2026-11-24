@@ -38,6 +38,7 @@ import { getWorkspace, setWorkspaceArchived } from "../repos/workspaces.js";
 import type { Workspace } from "../repos/workspaces.js";
 import { inLandlordTx, inSpaceTx, onLandlord, onSpace } from "../scope.js";
 import { sql } from "../sql.js";
+import { stamp } from "../repos/rows.js";
 
 type AuditInput = Parameters<typeof writeAudit> extends [unknown, ...infer A] ? A : never;
 
@@ -59,7 +60,11 @@ export interface AgentOps {
   deleteAgent(id: string): Promise<Agent | null>;
   setAgentSkills(agentId: string, skillIds: string[]): Promise<void>;
   setAgentCredentials(agentId: string, credentialIds: string[]): Promise<void>;
-  setAgentWorkspaces(agentId: string, workspaceIds: string[], defaultWorkspaceId: string | null): Promise<void>;
+  setAgentWorkspaces(
+    agentId: string,
+    workspaceIds: string[],
+    defaultWorkspaceId: string | null,
+  ): Promise<void>;
   archiveAgentThreads(agentId: string): Promise<void>;
   listAgentSkills(agentId: string): Promise<Skill[]>;
   /** A live agent added from `plugin`'s bundle under `key`. */
@@ -146,10 +151,15 @@ function agentOps(db: Db): AgentOps {
       await writeAudit(db, ...entry);
     },
     async lockDelegationLines() {
-      if (db.kind === "pg") await db.run(sql`LOCK TABLE delegation_edges IN SHARE ROW EXCLUSIVE MODE`);
+      if (db.kind === "pg")
+        await db.run(sql`LOCK TABLE delegation_edges IN SHARE ROW EXCLUSIVE MODE`);
     },
     async liveEdges() {
-      const rows = await db.all<{ from_agent_id: string; to_agent_id: string; created_at: unknown }>(sql`
+      const rows = await db.all<{
+        from_agent_id: string;
+        to_agent_id: string;
+        created_at: unknown;
+      }>(sql`
         SELECT e.from_agent_id, e.to_agent_id, e.created_at
         FROM delegation_edges e
         JOIN agents f ON f.id = e.from_agent_id AND f.deleted_at IS NULL
@@ -245,7 +255,7 @@ export function archiveWorkspace(space: SpaceRef, id: string): Promise<Workspace
     const w = await getWorkspace(db, id);
     if (!w || w.archivedAt) return null;
     await db.run(sql`
-      UPDATE agents SET default_workspace_id = NULL, updated_at = ${ts.enc(new Date(), db.kind)}
+      UPDATE agents SET default_workspace_id = NULL, updated_at = ${stamp(db.kind)}
       WHERE default_workspace_id = ${w.id}`);
     return setWorkspaceArchived(db, w.id, true);
   });
@@ -264,7 +274,13 @@ export interface AgentPerson {
 
 export async function listAgentPeople(space: SpaceRef, agentId: string): Promise<AgentPerson[]> {
   const rows = await onSpace(space, (db) =>
-    db.all<{ dir: "to" | "from"; id: string; name: string; description: string; avatar_seed: string | null }>(sql`
+    db.all<{
+      dir: "to" | "from";
+      id: string;
+      name: string;
+      description: string;
+      avatar_seed: string | null;
+    }>(sql`
       SELECT 'to' AS dir, a.id, a.name, a.description, a.avatar_seed
         FROM delegation_edges e JOIN agents a ON a.id = e.to_agent_id AND a.deleted_at IS NULL
         WHERE e.from_agent_id = ${agentId}
@@ -311,7 +327,11 @@ export interface RecentRunRow {
   waiting: boolean;
 }
 
-export function listRecentAgentRuns(space: SpaceRef, agentId: string, limit: number): Promise<RecentRunRow[]> {
+export function listRecentAgentRuns(
+  space: SpaceRef,
+  agentId: string,
+  limit: number,
+): Promise<RecentRunRow[]> {
   return onSpace(space, async (db) => {
     const rows = await db.all<{
       id: string;
@@ -410,7 +430,10 @@ export function isTimezoneKnown(space: SpaceRef, tz: string): Promise<boolean> {
 // ── Threads, sessions and pages ─────────────────────────────────────────────
 
 /** When the owner last wrote in each of the threads. Threads they never wrote in are absent. */
-export function lastOwnerMessageTimes(space: SpaceRef, threadIds: string[]): Promise<Map<string, Date>> {
+export function lastOwnerMessageTimes(
+  space: SpaceRef,
+  threadIds: string[],
+): Promise<Map<string, Date>> {
   if (threadIds.length === 0) return Promise.resolve(new Map());
   return onSpace(space, async (db) => {
     const rows = await db.all<{ thread_id: string | null; at: unknown }>(sql`
@@ -489,7 +512,7 @@ export async function pingDatabase(): Promise<void> {
 export function resetPasswordHash(userId: string, hash: string): Promise<boolean> {
   return inLandlordTx(async (db) => {
     const updated = await db.all<{ id: string }>(sql`
-      UPDATE account SET password = ${hash}, updated_at = ${ts.enc(new Date(), db.kind)}
+      UPDATE account SET password = ${hash}, updated_at = ${stamp(db.kind)}
       WHERE user_id = ${userId} AND provider_id = 'credential'
       RETURNING id`);
     if (updated.length === 0) return false;

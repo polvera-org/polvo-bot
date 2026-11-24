@@ -4,21 +4,8 @@ import { bool, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
-import {
-  assign,
-  CHECKS,
-  columns,
-  DAILY,
-  excluded,
-  IDENTITY,
-  insertInto,
-  PR,
-  QUESTION,
-  REPO,
-  rowOf,
-  rowsOf,
-  RUN,
-} from "./github-rows.js";
+import { CHECKS, DAILY, IDENTITY, PR, QUESTION, REPO, RUN } from "./github-rows.js";
+import { assign, insertInto, now, setExcluded } from "./rows.js";
 import type {
   GhChecks,
   GhDaily,
@@ -56,19 +43,18 @@ const TERMINAL = ["posted", "fixed", "escalated", "skipped", "failed"];
 // ── identity ────────────────────────────────────────────────────────────────
 
 export const getGhIdentity = (db: Db): Promise<GhIdentity | null> =>
-  rowOf(db, IDENTITY, sql`SELECT * FROM gh_identity WHERE id = 1`);
+  IDENTITY.one(db, sql`SELECT * FROM gh_identity WHERE id = 1`);
 
 export const saveGhIdentity = async (
   db: Db,
   v: Omit<Partial<GhIdentity>, "id">,
 ): Promise<GhIdentity> => {
-  const set = columns(IDENTITY, v, db.kind).map(([c]) => c);
-  const upd = set.length ? excluded(set) : sql`id = excluded.id`;
+  const set = IDENTITY.columns(v);
+  const upd = set.length ? setExcluded(set) : sql`id = excluded.id`;
   return one(
-    await rowsOf(
+    await IDENTITY.all(
       db,
-      IDENTITY,
-      sql`${insertInto(db, "gh_identity", IDENTITY, { scopes: [], ...v, id: 1 })}
+      sql`${insertInto(db, IDENTITY, { scopes: [], ...v, id: 1 })}
         ON CONFLICT (id) DO UPDATE SET ${upd} RETURNING *`,
     ),
     "upsert gh_identity",
@@ -82,10 +68,10 @@ export const clearGhIdentity = async (db: Db): Promise<void> => {
 // ── repos ───────────────────────────────────────────────────────────────────
 
 export const getGhRepo = (db: Db, fullName: string): Promise<GhRepo | null> =>
-  rowOf(db, REPO, sql`SELECT * FROM gh_repos WHERE full_name = ${fullName}`);
+  REPO.one(db, sql`SELECT * FROM gh_repos WHERE full_name = ${fullName}`);
 
 export const listGhRepos = (db: Db): Promise<GhRepo[]> =>
-  rowsOf(db, REPO, sql`SELECT * FROM gh_repos ORDER BY full_name`);
+  REPO.all(db, sql`SELECT * FROM gh_repos ORDER BY full_name`);
 
 /** Creates the row if missing, then applies the patch (`undefined` fields untouched). */
 export const upsertGhRepo = async (
@@ -93,14 +79,13 @@ export const upsertGhRepo = async (
   fullName: string,
   patch: Partial<Omit<GhRepo, "fullName" | "updatedAt">> = {},
 ): Promise<GhRepo> => {
-  const set = { ...patch, updatedAt: new Date() };
-  const cols = columns(REPO, set, db.kind).map(([c]) => c);
+  const set = { ...patch, updatedAt: now() };
+  const cols = REPO.columns(set);
   return one(
-    await rowsOf(
+    await REPO.all(
       db,
-      REPO,
-      sql`${insertInto(db, "gh_repos", REPO, { fullName, ...set })}
-        ON CONFLICT (full_name) DO UPDATE SET ${excluded(cols)} RETURNING *`,
+      sql`${insertInto(db, REPO, { fullName, ...set })}
+        ON CONFLICT (full_name) DO UPDATE SET ${setExcluded(cols)} RETURNING *`,
     ),
     "upsert gh_repos",
   );
@@ -109,18 +94,13 @@ export const upsertGhRepo = async (
 // ── pull requests ───────────────────────────────────────────────────────────
 
 export async function getGhPr(db: Db, fullName: string, number: number): Promise<GhPr | null> {
-  return rowOf(
-    db,
-    PR,
-    sql`SELECT * FROM gh_prs WHERE full_name = ${fullName} AND number = ${number}`,
-  );
+  return PR.one(db, sql`SELECT * FROM gh_prs WHERE full_name = ${fullName} AND number = ${number}`);
 }
 
 /** Open PRs of a repo, newest head first. */
 export const listOpenGhPrs = (db: Db, fullName: string): Promise<GhPr[]> =>
-  rowsOf(
+  PR.all(
     db,
-    PR,
     sql`SELECT * FROM gh_prs WHERE full_name = ${fullName} AND closed_at IS NULL
       ORDER BY first_seen_head_at DESC, number DESC`,
   );
@@ -130,7 +110,7 @@ export const listOpenGhPrs = (db: Db, fullName: string): Promise<GhPr[]> =>
  * whose head a review found ready, or that a fix or the loop's caps left something on.
  */
 export const listOpenGhPrsAll = (db: Db): Promise<GhPr[]> =>
-  rowsOf(db, PR, sql`SELECT * FROM gh_prs WHERE closed_at IS NULL ORDER BY full_name, number`);
+  PR.all(db, sql`SELECT * FROM gh_prs WHERE closed_at IS NULL ORDER BY full_name, number`);
 
 export interface GhPrSeen {
   fullName: string;
@@ -154,10 +134,9 @@ export const seeGhPr = async (db: Db, pr: GhPrSeen, at: Date): Promise<GhPr> => 
   const prev = await getGhPr(db, pr.fullName, pr.number);
   if (!prev) {
     return one(
-      await rowsOf(
+      await PR.all(
         db,
-        PR,
-        sql`${insertInto(db, "gh_prs", PR, { ...pr, event: "opened", firstSeenHeadAt: at, updatedAt: at })}
+        sql`${insertInto(db, PR, { ...pr, event: "opened", firstSeenHeadAt: at, updatedAt: at })}
           ON CONFLICT DO NOTHING RETURNING *`,
       ),
       "insert gh_prs",
@@ -174,9 +153,8 @@ export const seeGhPr = async (db: Db, pr: GhPrSeen, at: Date): Promise<GhPr> => 
     ...(newHead || prev.closedAt ? { firstSeenHeadAt: at, headOwn: null } : {}),
   };
   return one(
-    await rowsOf(
+    await PR.all(
       db,
-      PR,
       sql`UPDATE gh_prs SET ${assign(db, PR, patch, "full_name")}
         WHERE full_name = ${pr.fullName} AND number = ${pr.number} RETURNING *`,
     ),
@@ -276,9 +254,8 @@ export const setGhPrCi = async (
  * null when it is done with the head). Forks too: the caller decides what a fork gets.
  */
 export const listGhPrsCiDue = (db: Db, fullName: string, now: Date): Promise<GhPr[]> =>
-  rowsOf(
+  PR.all(
     db,
-    PR,
     sql`SELECT * FROM gh_prs
       WHERE full_name = ${fullName} AND closed_at IS NULL
         AND (ci_sha IS NULL OR ci_sha <> head_sha OR ci_next_at <= ${ts.enc(now, db.kind)})
@@ -308,16 +285,15 @@ export const setGhPrRerun = async (
 // ── runs (the ledger) ───────────────────────────────────────────────────────
 
 export const getGhRun = (db: Db, id: string): Promise<GhRun | null> =>
-  rowOf(db, RUN, sql`SELECT * FROM gh_runs WHERE id = ${id}`);
+  RUN.one(db, sql`SELECT * FROM gh_runs WHERE id = ${id}`);
 
 /** The row a node already wrote in this automation run, if any. */
 export const findGhRunOfNode = (
   db: Db,
   q: { automationRunId: string; nodeId: string; kind: string },
 ): Promise<GhRun | null> =>
-  rowOf(
+  RUN.one(
     db,
-    RUN,
     sql`SELECT * FROM gh_runs
       WHERE automation_run_id = ${q.automationRunId} AND node_id = ${q.nodeId} AND kind = ${q.kind}`,
   );
@@ -327,9 +303,8 @@ export const findGhRunForHead = (
   db: Db,
   q: { automationId: string; fullName: string; prNumber: number; headSha: string; kind: string },
 ): Promise<GhRun | null> =>
-  rowOf(
+  RUN.one(
     db,
-    RUN,
     sql`SELECT * FROM gh_runs
       WHERE automation_id = ${q.automationId} AND full_name = ${q.fullName}
         AND pr_number = ${q.prNumber} AND head_sha = ${q.headSha} AND kind = ${q.kind}
@@ -339,10 +314,9 @@ export const findGhRunForHead = (
 
 export const insertGhRun = async (db: Db, row: GhNewRun): Promise<GhRun> =>
   one(
-    await rowsOf(
+    await RUN.all(
       db,
-      RUN,
-      sql`${insertInto(db, "gh_runs", RUN, { id: randomUUID(), createdAt: new Date(), ...row })}
+      sql`${insertInto(db, RUN, { id: randomUUID(), createdAt: now(), ...row })}
         RETURNING *`,
     ),
     "insert gh_runs",
@@ -354,9 +328,8 @@ export const updateGhRun = (
   id: string,
   patch: Partial<Omit<GhRun, "id" | "createdAt">>,
 ): Promise<GhRun | null> =>
-  rowOf(
+  RUN.one(
     db,
-    RUN,
     sql`UPDATE gh_runs SET ${assign(db, RUN, patch, "id")}
       WHERE id = ${id} AND state NOT IN ${sql.in(TERMINAL)} RETURNING *`,
   );
@@ -379,9 +352,8 @@ export const listGhRuns = (
     where.push(sql`(created_at < ${at} OR (created_at = ${at} AND id < ${q.cursor.id}))`);
   }
   const cond = where.length ? sql`WHERE ${sql.join(where, sql` AND `)}` : sql``;
-  return rowsOf(
+  return RUN.all(
     db,
-    RUN,
     sql`SELECT * FROM gh_runs ${cond} ORDER BY created_at DESC, id DESC LIMIT ${q.limit}`,
   );
 };
@@ -410,9 +382,8 @@ export const getGhChecks = (
   db: Db,
   q: { fullName: string; headSha: string; commandsHash: string },
 ): Promise<GhChecks | null> =>
-  rowOf(
+  CHECKS.one(
     db,
-    CHECKS,
     sql`SELECT * FROM gh_checks
       WHERE full_name = ${q.fullName} AND head_sha = ${q.headSha} AND commands_hash = ${q.commandsHash}`,
   );
@@ -423,9 +394,8 @@ export const latestGhChecksOfHead = (
   fullName: string,
   headSha: string,
 ): Promise<GhChecks | null> =>
-  rowOf(
+  CHECKS.one(
     db,
-    CHECKS,
     sql`SELECT * FROM gh_checks WHERE full_name = ${fullName} AND head_sha = ${headSha}
       ORDER BY ran_at DESC LIMIT 1`,
   );
@@ -436,12 +406,11 @@ export const saveGhChecks = async (
   v: { fullName: string; headSha: string; commandsHash: string; results: unknown; ranAt?: Date },
 ): Promise<GhChecks> =>
   one(
-    await rowsOf(
+    await CHECKS.all(
       db,
-      CHECKS,
-      sql`${insertInto(db, "gh_checks", CHECKS, { ...v, ranAt: v.ranAt ?? new Date() })}
+      sql`${insertInto(db, CHECKS, { ...v, ranAt: v.ranAt ?? now() })}
         ON CONFLICT (full_name, head_sha, commands_hash)
-        DO UPDATE SET ${excluded(["results", "ran_at"])} RETURNING *`,
+        DO UPDATE SET ${setExcluded(["results", "ran_at"])} RETURNING *`,
     ),
     "upsert gh_checks",
   );
@@ -456,17 +425,16 @@ export const insertGhQuestions = async (db: Db, rows: GhNewQuestion[]): Promise<
   if (!rows.length) return [];
   for (const r of rows)
     await db.run(
-      sql`${insertInto(db, "gh_questions", QUESTION, {
+      sql`${insertInto(db, QUESTION, {
         id: randomUUID(),
         state: "asked",
-        askedAt: new Date(),
+        askedAt: now(),
         ...r,
       })} ON CONFLICT DO NOTHING`,
     );
   const reviews = [...new Set(rows.map((r) => r.reviewRunId))];
-  return rowsOf(
+  return QUESTION.all(
     db,
-    QUESTION,
     sql`SELECT * FROM gh_questions WHERE review_run_id IN ${sql.in(reviews)}
       ORDER BY review_run_id, finding_index`,
   );
@@ -477,9 +445,8 @@ export const listGhQuestions = (
   db: Db,
   q: { fullName: string; prNumber: number; states?: string[] },
 ): Promise<GhQuestion[]> =>
-  rowsOf(
+  QUESTION.all(
     db,
-    QUESTION,
     sql`SELECT * FROM gh_questions
       WHERE full_name = ${q.fullName} AND pr_number = ${q.prNumber}
         ${q.states ? sql`AND state IN ${sql.in(q.states)}` : sql``}
@@ -488,9 +455,8 @@ export const listGhQuestions = (
 
 export const getGhQuestions = async (db: Db, ids: string[]): Promise<GhQuestion[]> =>
   ids.length
-    ? rowsOf(
+    ? QUESTION.all(
         db,
-        QUESTION,
         sql`SELECT * FROM gh_questions WHERE id IN ${sql.in(ids)} ORDER BY asked_at, finding_index`,
       )
     : [];
@@ -505,9 +471,8 @@ export const updateGhQuestion = (
   patch: Partial<Omit<GhQuestion, "id" | "fullName" | "prNumber" | "reviewRunId" | "findingIndex">>,
   from?: string[],
 ): Promise<GhQuestion | null> =>
-  rowOf(
+  QUESTION.one(
     db,
-    QUESTION,
     sql`UPDATE gh_questions SET ${assign(db, QUESTION, patch, "id")}
       WHERE id = ${id} ${from ? sql`AND state IN ${sql.in(from)}` : sql``} RETURNING *`,
   );
@@ -542,12 +507,11 @@ export const syncGhPrOpenQuestions = async (
 // ── counters ────────────────────────────────────────────────────────────────
 
 export const listGhDaily = (db: Db, d: string): Promise<GhDaily[]> =>
-  rowsOf(db, DAILY, sql`SELECT * FROM gh_daily WHERE day = ${d} ORDER BY full_name`);
+  DAILY.all(db, sql`SELECT * FROM gh_daily WHERE day = ${d} ORDER BY full_name`);
 
 export const getGhDaily = async (db: Db, fullName: string, d: string): Promise<GhDaily> =>
-  (await rowOf(
+  (await DAILY.one(
     db,
-    DAILY,
     sql`SELECT * FROM gh_daily WHERE full_name = ${fullName} AND day = ${d}`,
   )) ?? { fullName, day: d, reviews: 0, fixes: 0 };
 
