@@ -451,6 +451,10 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       onDecision: (d) => onEgressDecision?.(d),
     });
     egressPort = (await egress.listen()).port;
+    // Sandbox steps run in a network of their own and reach the proxy through this socket
+    // (engine sandbox/netns.ts). DATA/untrusted is 0711: a slot reaches the socket by its name.
+    const untrustedDir = path.join(dataDir, "untrusted");
+    if (existsSync(untrustedDir)) await egress.listenUnix(path.join(untrustedDir, "egress.sock"));
   }
 
   const engineConfig = engineConfigFromEnv(

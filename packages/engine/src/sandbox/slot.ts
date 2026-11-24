@@ -47,6 +47,8 @@ import path from "node:path";
 import { holdRunUser } from "@polvo/kernel/harness";
 import { buildGitEnv, privilegedCommand, type RunAs } from "@polvo/workspaces";
 
+import { netnsArgv, type NetnsRelay } from "./netns.js";
+
 export const SANDBOX_OUTPUT_BYTES = 64 * 1024;
 export const PRLIMIT = "/usr/bin/prlimit";
 /**
@@ -293,6 +295,8 @@ export function sandboxEnv(dataDir: string, p: SlotPaths, nodeBin?: string): Rec
 export interface SlotOps {
   /** The command line that runs `argv` as `as` (null: the API's own user), under SLOT_LIMITS when `limits`. */
   command(argv: string[], as: RunAs | null, limits: boolean): { bin: string; args: string[] };
+  /** `argv` in a fresh user and network namespace as `uid`, relaying to the egress proxy (netns.ts). */
+  isolate(argv: string[], o: { uid: number; relay: NetnsRelay | null }): string[];
   lstat(p: string): Promise<Stats | null>;
   /** One level, never recursive. */
   mkdir(p: string, mode: number): Promise<void>;
@@ -322,6 +326,7 @@ export function defaultSlotOps(): SlotOps {
   };
   return {
     command,
+    isolate: (argv, o) => netnsArgv(argv, o),
     lstat: (p) => lstat(p).catch(() => null),
     mkdir: async (p, mode) => {
       await mkdir(p, { mode });
@@ -835,7 +840,11 @@ export async function copyHistory(
   }
 }
 
-/** One step, as the slot, in the copy, under SLOT_LIMITS. */
+/**
+ * One step, as the slot, in the copy, under SLOT_LIMITS, in a network namespace of its own
+ * (netns.ts): with `relay`, the egress proxy is reachable at 127.0.0.1:<relay.port>; without,
+ * nothing outside the step is.
+ */
 export function runStep(
   ops: SlotOps,
   o: {
@@ -844,11 +853,13 @@ export function runStep(
     command: string;
     env: Record<string, string>;
     timeoutMs: number;
+    relay?: NetnsRelay | null;
     signal?: AbortSignal;
   },
 ): Promise<RunResult> {
   const argv = ["/bin/sh", "-c", STEP_SCRIPT, "polvo-sandbox", o.p.work, o.p.tmp, o.command];
-  return run(ops.command(argv, { uid: o.uid, gid: o.uid }, true), {
+  const isolated = ops.isolate(argv, { uid: o.uid, relay: o.relay ?? null });
+  return run(ops.command(isolated, { uid: o.uid, gid: o.uid }, true), {
     cwd: o.p.dir,
     env: o.env,
     timeoutMs: o.timeoutMs,
