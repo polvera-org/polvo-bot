@@ -422,6 +422,8 @@ export function createWorkdirs(deps: WorkdirDeps) {
   ): Promise<PinnedWorkdir> {
     if (pin.mode === "edit" && !pin.branch)
       throw new EngineError("invalid", "An edit checkout needs its agent/* branch.");
+    if (pin.merge && (pin.mode !== "edit" || !pin.baseRef || !isBranchName(pin.baseRef)))
+      throw new EngineError("invalid", "A merge needs an edit checkout and the pull request's base branch.");
     const mirrorPath = spaces.paths(rt).mirror(workspace.id);
     // A base name git allows but our check refuses (rare) would fail the whole review: the diff is
     // made against the folder's base instead, and meta.json says so (review m5).
@@ -441,6 +443,8 @@ export function createWorkdirs(deps: WorkdirDeps) {
         // branch than the repository's default (the review of polvo-bot#1 saw "main" for "dev").
         baseBranch: (usable && pin.baseRef) || workspace.baseBranch,
         ...(baseNote ? { baseNote } : {}),
+        // A base sync: the base merged in, only into the pull request's own, usable base.
+        ...(pin.merge ? { merge: pin.merge } : {}),
         runAs: rt.runAs,
         gid: rt.gid,
         ...(auth ? { auth } : {}),
@@ -455,6 +459,9 @@ export function createWorkdirs(deps: WorkdirDeps) {
         throw new EngineError("conflict", "stale", { reason: "stale" });
       if (isWorkspaceError(err, "conflict"))
         throw new EngineError("conflict", deps.redactor.redact(err.message));
+      // A base sync whose merge is not the agent's to resolve (guarded conflicts, nothing to merge).
+      if (pin.merge && isWorkspaceError(err, "refused"))
+        throw new EngineError("refused", deps.redactor.redact(err.message), { reason: "merge_refused" });
       if (isWorkspaceError(err))
         throw new EngineError(
           "workspace_unavailable",

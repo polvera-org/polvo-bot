@@ -100,6 +100,13 @@ export interface PinnedCheckout {
    * `.polvo/pr/meta.json` are against it. Absent: the workspace's base branch.
    */
   baseRef?: string;
+  /**
+   * edit only, with `baseRef` (github-loop design §4.3): `baseRef` on the remote must be at `sha`
+   * (else "stale"); it is merged into the checkout without a commit, conflicts left as markers.
+   * `commitFix` then makes the two-parent merge commit, and refuses while a marker is left in a
+   * conflicted file. A conflict in agent configuration is refused before the run.
+   */
+  merge?: { sha: string };
 }
 
 export interface StartedRun {
@@ -319,6 +326,15 @@ export interface ManagedWorkspaceService {
        * just agent/* or polvo/*. The one-commit, head and dependency rules still hold.
        */
       anyBranch?: boolean;
+      /**
+       * `land` only (github-loop design §4.4): the commit is the merge of `expectHeadSha` and
+       * `baseSha` (a base sync), not one fix commit. Its parents must be exactly those two, in
+       * that order; `baseSha` must be in `baseRef` on the remote now; and every path it changes
+       * against the head that is CI, hooks, package-manager config, sensitive, agent
+       * configuration, a dependency manifest or a lockfile must be as the base has it (reason
+       * `merge_touches_guarded`). Never forced.
+       */
+      merge?: { baseSha: string; baseRef: string };
     },
   ): Promise<{ prUrl: string | null; prNumber: number | null; pushedSha: string }>;
   /**
@@ -326,7 +342,9 @@ export interface ManagedWorkspaceService {
    * work: the working tree of the session's pinned edit checkout becomes ONE commit on its agent/*
    * branch (anything the agent committed is folded in), with `message`. Sensitive files are left
    * out. The session's workspace must be managed by `pluginId`. `sha: null`: nothing changed. A
-   * repeat with nothing new answers the branch's existing fix commit.
+   * repeat with nothing new answers the branch's existing fix commit. A checkout with a merge
+   * brought in (`PinnedCheckout.merge`) gets the merge commit instead; refused (reason
+   * `conflict`) while a conflict marker is left.
    */
   commitFix(
     space: SpaceRef,

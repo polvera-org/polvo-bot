@@ -60,6 +60,13 @@ export interface PendingMerge {
    * files and some markers, and nobody knows which.
    */
   written: boolean;
+  /**
+   * The merged tree with its markers, for a merge brought into a pinned checkout (`merge` of
+   * `createPinnedCheckout`): agent configuration stripped from the folder, and sensitive files
+   * left out, take their version from it rather than from the first parent, so the merge commit
+   * keeps the base's side of what the agent never saw.
+   */
+  tree?: string;
 }
 
 export type MergeAuthor = { name: string; email: string };
@@ -133,7 +140,7 @@ function repoRel(p: string): string | null {
   return p;
 }
 
-async function writeAtomic(file: string, body: string): Promise<void> {
+export async function writeAtomic(file: string, body: string): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
   try {
@@ -160,10 +167,19 @@ function parsePending(raw: string): PendingMerge {
       typeof j.written !== "boolean"
     )
       return { ...UNREADABLE };
-    return { from: j.from, fromTip: j.fromTip, paths: [...j.paths], written: j.written };
+    const tree = typeof j.tree === "string" && SHA_RE.test(j.tree) ? { tree: j.tree } : {};
+    return { from: j.from, fromTip: j.fromTip, paths: [...j.paths], written: j.written, ...tree };
   } catch {
     return { ...UNREADABLE };
   }
+}
+
+/** The merged tree of the pending merge of `branch` (`PendingMerge.tree`), or null. */
+export async function pendingMergeTree(mirror: string, branch: string): Promise<string | null> {
+  const raw = await readFile(pendingMergeFile(mirror, branch), "utf8").catch(() => null);
+  if (raw === null) return null;
+  const p = parsePending(raw);
+  return p.written && p.tree ? p.tree : null;
 }
 
 // ---- the operations ----------------------------------------------------------------------------------

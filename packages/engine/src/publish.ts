@@ -7,6 +7,9 @@
 // polvo pushes (`fixRemoteBranch`), created, never updated, unless Polvo pushed it there before.
 // Agent configuration a harness would load as its own is refused in every mode; a dependency or
 // lockfile change is refused when landing (review M3), so it goes out as a PR a person merges.
+// A base sync (github-loop design §4.4) lands a merge commit instead: its parents must be exactly
+// the head and the base commit, that commit must be on the base branch, and every guarded path it
+// changes against the head must be as the base has it, so nothing guarded is the agent's.
 import path from "node:path";
 
 import type { ManagedWorkspaceService, SpaceRef } from "@polvo/kernel";
@@ -57,6 +60,31 @@ export function fixRefusal(
 }
 
 /**
+ * Why a base sync's merge commit may not land, or null (github-loop design §4.4). `files` and the
+ * package lists are what it changes against the head; `differFromBase` the paths where it is not
+ * as the base has it. A path that is CI, hooks, package-manager config, sensitive, agent
+ * configuration, a dependency manifest or a lockfile, or a `package.json` whose scripts or
+ * dependencies changed, must have come from the base untouched.
+ */
+export function mergeRefusal(
+  changes: { files: string[]; packageScriptsChanged: string[]; packageDepsChanged: string[] },
+  differFromBase: string[],
+  isSensitivePath: (p: string) => boolean,
+): { reason: string; paths: string[] } | null {
+  const differ = new Set(differFromBase);
+  const guarded = new Set([
+    ...changes.files.filter(
+      (f) => REFUSED_PATHS.some((re) => re.test(f)) || isSensitivePath(f) || isStrippedConfigPath(f),
+    ),
+    ...dependencyFilePaths(changes.files),
+    ...changes.packageScriptsChanged,
+    ...changes.packageDepsChanged,
+  ]);
+  const touched = [...guarded].filter((p) => differ.has(p)).sort();
+  return touched.length ? { reason: "merge_touches_guarded", paths: touched } : null;
+}
+
+/**
  * Why a fix may not land on the branch itself, or null (review M3): a change to what an install
  * fetches (dependency fields of a `package.json`, a lockfile or another manifest). Landing skips
  * the owner's merge, and the sandbox's `--ignore-scripts` install keeps such a change's checks
@@ -82,6 +110,10 @@ const REFUSAL_TEXT: Record<string, string> = {
   head_moved: "The pull request moved after the fix was made.",
   not_own_branch: "A fix lands only on an agent/* or polvo/* branch, never the default branch.",
   not_one_commit: "A fix lands only as one commit on the head it was made on.",
+  not_a_merge: "A base sync lands only as the merge of the pull request's head and its base",
+  base_moved: "The base branch no longer has the commit that was merged in",
+  merge_touches_guarded:
+    "The merge changes CI, hooks, dependencies, sensitive files or agent configuration other than as the base has them",
   branch_taken:
     "The remote already has a branch of the fix's name that Polvo did not push; nothing was pushed or adopted",
 };
@@ -147,6 +179,19 @@ export function createFixCheckout(
         throw new EngineError("busy", "A run holds the checkout; commit after it ends.");
       try {
         await d.workspaces.foldAgentCommits(ref);
+        // A base sync's checkout (`PinnedCheckout.merge`): the two-parent merge commit, refused
+        // while a conflict marker is left.
+        const pending = await d.workspaces.pendingMerge(ref);
+        if (pending) {
+          const merged = await d.workspaces.finishMerge(ref, {
+            message: q.message,
+            author: q.author ?? { name: rt.owner.name, email: rt.owner.email },
+          });
+          await inSpace(space, (db) =>
+            updateSession(db, session.id, { tipSha: merged.sha, changes: "committed" }),
+          );
+          return { sha: merged.sha, files: (await d.workspaces.branchChanges(ref)).files.length };
+        }
         const out = await d.workspaces.commit(ref, {
           message: q.message,
           author: q.author ?? { name: rt.owner.name, email: rt.owner.email },
@@ -212,6 +257,9 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
     if (!/^[0-9a-f]{40}$/.test(q.expectHeadSha))
       throw new EngineError("invalid", "expectHeadSha must be a full commit sha.");
     const land = q.mode === "land";
+    const merge = q.merge ?? null;
+    if (merge && (!land || !/^[0-9a-f]{40}$/.test(merge.baseSha)))
+      throw new EngineError("invalid", "A base sync lands only, on a full base commit sha.");
     if (land) {
       if (!q.defaultBranch)
         throw new EngineError("invalid", "Landing a fix needs the repository's default branch.");
@@ -230,11 +278,12 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
 
     const changes = await d.workspaces.branchChanges(ref);
     if (changes.tip === ref.baseSha) refuse("no_changes");
-    const why = fixRefusal(changes.files, changes.packageScriptsChanged, (p) =>
-      d.redactor.isSensitivePath(p),
-    );
+    // A merge carries the base's changes: its own gate runs before the push, below.
+    const why = merge
+      ? null
+      : fixRefusal(changes.files, changes.packageScriptsChanged, (p) => d.redactor.isSensitivePath(p));
     if (why) refuse(why.reason, why.paths);
-    const landWhy = land ? landRefusal(changes.files, changes.packageDepsChanged) : null;
+    const landWhy = land && !merge ? landRefusal(changes.files, changes.packageDepsChanged) : null;
     if (landWhy) refuse(landWhy.reason, landWhy.paths);
 
     const remoteUrl = workspace.remoteUrl;
@@ -253,6 +302,20 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
         ...(auth ? { auth } : {}),
       });
       if (head !== q.expectHeadSha) refuse("head_moved");
+      if (merge) {
+        const remoteBase = await d.workspaces.remoteHead({
+          mirrorPath,
+          remoteUrl,
+          branch: merge.baseRef,
+          ...(auth ? { auth } : {}),
+        });
+        const facts = await d.workspaces.mergeFacts(ref, { base: merge.baseSha, remoteBase });
+        if (facts.parents.length !== 2 || facts.parents[0] !== q.expectHeadSha || facts.parents[1] !== merge.baseSha)
+          refuse("not_a_merge");
+        if (!facts.baseContained) refuse("base_moved");
+        const touched = mergeRefusal(changes, facts.differFromBase, (p) => d.redactor.isSensitivePath(p));
+        if (touched) refuse(touched.reason, touched.paths);
+      }
       if (land) {
         // One commit on the head, leased on it: a fast-forward of `base` or nothing.
         const pushed = await d.workspaces.push(ref, {
@@ -260,6 +323,7 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
           baseBranch: q.defaultBranch!,
           remoteBranch: q.base,
           onto: q.expectHeadSha,
+          ...(merge ? { mergeOf: merge.baseSha } : {}),
           ...(q.anyBranch ? { anyBranch: true } : {}),
           ...(auth ? { auth } : {}),
         });
@@ -296,7 +360,7 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
     } catch (err) {
       if (isWorkspaceError(err, "ci")) refuse("ci_or_hooks");
       if (land && isWorkspaceError(err, "stale")) refuse("head_moved");
-      if (land && isWorkspaceError(err, "refused")) refuse("not_one_commit");
+      if (land && isWorkspaceError(err, "refused")) refuse(merge ? "not_a_merge" : "not_one_commit");
       if (createOnly && isWorkspaceError(err, "stale")) refuse("branch_taken", [fixBranch]);
       if (isWorkspaceError(err, "busy"))
         throw new EngineError("busy", "A run holds the checkout; publish after it ends.");
