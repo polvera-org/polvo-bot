@@ -33,7 +33,8 @@ export const bool: Codec<boolean> = {
 export function json<T>(): Codec<T> {
   return {
     enc: (v) => JSON.stringify(v),
-    dec: (v) => (typeof v === "string" ? (JSON.parse(v) as T) : (v as T)),
+    // pg parses jsonb itself (a JSON string comes back as a JS string); only SQLite holds text.
+    dec: (v, d) => (d === "sqlite" && typeof v === "string" ? (JSON.parse(v) as T) : (v as T)),
   };
 }
 
