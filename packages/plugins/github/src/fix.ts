@@ -104,7 +104,7 @@ type Ended = "fixed" | "skipped" | "escalated" | "failed";
 export const FIX_ESTIMATE_MICROUSD = 500_000;
 const CURSOR_REFUSED_FIX = CURSOR_REFUSED.replace("reviews", "fixes");
 
-
+class Fix {
   constructor(
     readonly s: Scope,
     readonly ctx: Ctx,
