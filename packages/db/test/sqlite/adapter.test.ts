@@ -180,19 +180,42 @@ describe("transactions", () => {
     expect(ids.map((r) => r.id)).toEqual(["a0", "b1"]);
   });
 
-  it("make a lone statement wait for an open transaction (no dirty read)", async () => {
+  it("make a lone statement from another caller wait for an open transaction", async () => {
     let seen: number | undefined;
-    await s.adapter.inSpaceTx(sp, async (db) => {
+    let inTx!: () => void;
+    const started = new Promise<void>((r) => (inTx = r));
+    const txDone = s.adapter.inSpaceTx(sp, async (db) => {
       await db.run(sql`INSERT INTO probe VALUES ('x')`);
-      void s.adapter.onSpace(sp, async (other) => {
-        // Another async context: waits for COMMIT.
-        seen = await count(other, "probe");
-      });
+      inTx();
+      await tick();
       await tick();
       expect(seen).toBeUndefined();
     });
-    await tick();
+    await started;
+    const read = s.adapter.onSpace(sp, async (other) => {
+      seen = await count(other, "probe");
+    });
+    await Promise.all([txDone, read]);
     expect(seen).toBe(1);
+  });
+
+  it("send work spawned in a transaction that outlives it back through the mutex", async () => {
+    let late!: Promise<number>;
+    await s.adapter.inSpaceTx(sp, async () => {
+      late = (async () => {
+        await tick();
+        return s.adapter.onSpace(sp, (db) => count(db, "probe"));
+      })();
+    });
+    const other = s.adapter.inSpaceTx(sp, async (db) => {
+      await db.run(sql`INSERT INTO probe VALUES ('y')`);
+      await tick();
+      await tick();
+      throw new Error("rolled back");
+    });
+    await expect(other).rejects.toThrow("rolled back");
+    // The late read waited for the other transaction and never saw its row.
+    expect(await late).toBe(0);
   });
 
   it("let code inside a transaction reach the same space (joins, no deadlock)", async () => {

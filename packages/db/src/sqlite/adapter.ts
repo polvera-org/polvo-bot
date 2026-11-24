@@ -77,8 +77,20 @@ export function setActiveSqlite(db: SqliteDatabase | undefined): void {
   active = db;
 }
 
-/** Files whose transaction the current async context holds, with the savepoint depth. */
-const held = new AsyncLocalStorage<Map<File, number>>();
+/**
+ * Files whose transaction the current async context holds, with the savepoint depth. A tx ends
+ * by flipping `open`, so work spawned inside it and still running afterwards queues on the
+ * mutex again instead of slipping into someone else's transaction.
+ */
+interface Hold {
+  depth: number;
+  open: boolean;
+}
+const held = new AsyncLocalStorage<Map<File, Hold>>();
+const holding = (file: File): Hold | undefined => {
+  const h = held.getStore()?.get(file);
+  return h?.open ? h : undefined;
+};
 
 function regexp(pattern: unknown, value: unknown): number | null {
   if (value === null || pattern === null) return null;
@@ -122,7 +134,7 @@ export function openSqlite(dir: string, options: SqliteOptions = {}): SqliteData
       mutex,
       txDb: sqliteDb(conn, async (fn) => fn()),
       db: sqliteDb(conn, async (fn) => {
-        if (held.getStore()?.has(file)) return fn();
+        if (holding(file)) return fn();
         const release = await mutex.lock();
         try {
           return fn();
@@ -164,34 +176,34 @@ export function openSqlite(dir: string, options: SqliteOptions = {}): SqliteData
   };
 
   const run = <T>(file: File, fn: (db: Db) => Promise<T>): Promise<T> =>
-    fn(held.getStore()?.has(file) ? file.txDb : file.db);
+    fn(holding(file) ? file.txDb : file.db);
 
   const tx = async <T>(file: File, fn: (db: Db) => Promise<T>): Promise<T> => {
     const outer = held.getStore();
-    const depth = outer?.get(file);
-    if (depth !== undefined) {
+    const parent = holding(file);
+    if (parent) {
       // Nested: a savepoint inside the transaction this context already holds.
-      const name = `sp_${depth + 1}`;
+      const name = `sp_${parent.depth + 1}`;
       file.conn.exec(`SAVEPOINT ${name}`);
-      const inner = new Map(outer);
-      inner.set(file, depth + 1);
+      const hold: Hold = { depth: parent.depth + 1, open: true };
       try {
-        const out = await held.run(inner, () => fn(file.txDb));
+        const out = await held.run(new Map(outer).set(file, hold), () => fn(file.txDb));
         file.conn.exec(`RELEASE ${name}`);
         return out;
       } catch (err) {
         file.conn.exec(`ROLLBACK TO ${name}`);
         file.conn.exec(`RELEASE ${name}`);
         throw err;
+      } finally {
+        hold.open = false;
       }
     }
     const release = await file.mutex.lock();
+    const hold: Hold = { depth: 0, open: true };
     try {
       file.conn.exec("BEGIN IMMEDIATE");
-      const inner = new Map(outer ?? []);
-      inner.set(file, 0);
       try {
-        const out = await held.run(inner, () => fn(file.txDb));
+        const out = await held.run(new Map(outer ?? []).set(file, hold), () => fn(file.txDb));
         file.conn.exec("COMMIT");
         return out;
       } catch (err) {
@@ -199,6 +211,7 @@ export function openSqlite(dir: string, options: SqliteOptions = {}): SqliteData
         throw err;
       }
     } finally {
+      hold.open = false;
       release();
     }
   };
