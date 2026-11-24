@@ -427,6 +427,14 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
   untrusted profile alone, and fix checks are not run: fix PRs open as drafts that say so.
 - **The proxy's OAuth path** has not been checked against the real API at the time of writing
   (R-03). Hence the after-release check and the `POLVO_MODEL_PROXY=off` fallback above.
+- **Temporary: the seccomp profile allows user and network namespaces.** Each sandboxed check
+  runs in a network namespace of its own (`packages/engine/src/sandbox/netns.ts`), so
+  `deploy/workspace/seccomp.json` allows `unshare`/`clone` with `CLONE_NEWUSER` and `CLONE_NEWNET`
+  (nothing else). Every other run-user child, and the check's own command, starts through
+  `NO_USERNS` (`packages/kernel/src/harness/proc.ts`), a seccomp filter that refuses it a user
+  namespace (and with it `CAP_NET_ADMIN` over nf_tables); the boot self-test asserts both. This
+  delta is removed when the sandbox runtime moves to Sandcrab (the `StepRuntime` seam,
+  `packages/engine/src/sandbox/runtime.ts`). The egress proxy and its unix socket stay.
 - **No cgroup per sandboxed check.** Limits are per process (`prlimit`, `SLOT_LIMITS` in
   `packages/engine/src/sandbox/slot.ts`): 8 GiB of data memory per process and up to 1024
   processes for the slot's uid, under the service's own `MemoryMax`. A check can still use far
