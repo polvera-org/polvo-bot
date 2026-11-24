@@ -144,11 +144,13 @@ describe.skipIf(!reachable)("github entries in a space", () => {
   });
 
   it("are named after their automation and linked to its run", async () => {
-    const { automation, run } = await t.db(async (d) => {
-      const a = await createAutomation(d, { name: "Review and fix issues · acme/app" });
-      const fired = await fireAutomation(d, { automationId: a.id, triggerType: "manual", triggerKey: "github-queue-test" });
-      return { automation: a, run: fired!.run };
+    const a = await createAutomation(t.space, { name: "Review and fix issues · acme/app" });
+    const fired = await fireAutomation(t.space, {
+      automationId: a.id,
+      triggerType: "manual",
+      triggerKey: "github-queue-test",
     });
+    const { automation, run } = { automation: a, run: fired!.run };
     const ready = item({ kind: "ready", automationId: automation.id, automationRunId: run.id, fixed: 1, decisions: 0, checks: null });
     const list = await createReviewQueue([githubSource(() => Promise.resolve([ready]))]).list(t.space);
     expect(list).toEqual([

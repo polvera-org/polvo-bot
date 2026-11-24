@@ -13,7 +13,6 @@ import type { CheckoutRef, TrialMerge } from "@polvo/workspaces";
 import { z } from "zod";
 
 import { CHILD_CHECKS_NOTE, childCheckEnv, createChecks } from "../checks/index.js";
-import { inSpace } from "../core/context.js";
 import type { CheckOutcome } from "../checks/index.js";
 import type { HostTool, HostToolContext, HostToolResult } from "../extension/index.js";
 import { mergeReasons, reasonsInWords } from "./limits.js";
@@ -189,7 +188,7 @@ export function mergeTools(ctx: Ctx): HostTool[] {
       });
       if (out.result !== "not_run")
         out = await ctx.leadLocks.run(lead.thread.id, async () => {
-          const fresh = await inSpace(scope.space, (d) => getChild(d, ready.child.id));
+          const fresh = await getChild(scope.space, ready.child.id);
           if (!fresh || isClosed(fresh)) return out;
           // The check holds no lock on the child's copy (review m6): when the owner woke the child
           // or its copy moved meanwhile, the result says nothing about one commit.
@@ -322,9 +321,7 @@ async function mergeLocked(
         { message: `Merge ${child.title}`, author },
         { lease },
       );
-      await inSpace(space, (d) =>
-        updateSession(d, copies.leadSession.id, { tipSha: done.sha, changes: "committed" }),
-      );
+      await updateSession(space, copies.leadSession.id, { tipSha: done.sha, changes: "committed" });
     } catch (err) {
       if (isWorkspaceError(err, "conflict"))
         return refuse("markers_left", sentences.markersLeftHere(pathsOf(err)));
@@ -344,9 +341,10 @@ async function mergeLocked(
         message: `Sync with ${leadTitle}`,
         author,
       });
-      await inSpace(space, (d) =>
-        updateSession(d, copies.childSession.id, { tipSha: done.sha, changes: "committed" }),
-      );
+      await updateSession(space, copies.childSession.id, {
+        tipSha: done.sha,
+        changes: "committed",
+      });
     } else await commitChild(ctx, space, copies, child);
   } catch (err) {
     if (isBusyError(err)) return refuse("child_busy", sentences.mergeBusy(child.title));
@@ -505,13 +503,13 @@ async function titleOfBranch(
   leadThreadId: string,
   branch: string,
 ): Promise<string> {
-  const found = await inSpace(space, async (d) => {
-    for (const c of await listChildren(d, leadThreadId)) {
-      const s = await ensureCurrentSegment(d, c.childThreadId);
+  const found = await (async () => {
+    for (const c of await listChildren(space, leadThreadId)) {
+      const s = await ensureCurrentSegment(space, c.childThreadId);
       if (s.branch === branch) return c.title;
     }
     return null;
-  }).catch(() => null);
+  })().catch(() => null);
   return found ?? branch;
 }
 
@@ -611,9 +609,10 @@ async function syncLocked(
         author: ownerAuthor(copies.rt),
         expect: { fromTip: t.fromTip, intoTip: t.intoTip },
       });
-      await inSpace(space, (d) =>
-        updateSession(d, copies.childSession.id, { tipSha: done.sha, changes: "committed" }),
-      );
+      await updateSession(space, copies.childSession.id, {
+        tipSha: done.sha,
+        changes: "committed",
+      });
       child = await moveChild(space, child, "reported", ["conflicts"]);
       const out = { state: stateOf(child), conflicts: [] as string[], behind: await behind() };
       return { ok: true, output: out, summary: `${child.title}: synced` };

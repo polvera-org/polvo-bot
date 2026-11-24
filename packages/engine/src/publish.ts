@@ -24,7 +24,6 @@ import {
 } from "@polvo/workspaces";
 import type { GitAuth, Workspaces } from "@polvo/workspaces";
 
-import { inSpace } from "./core/context.js";
 import type { EngineConfig, Spaces } from "./core/context.js";
 import { EngineError } from "./core/errors.js";
 import type { SecretRedactor } from "./redact/index.js";
@@ -154,11 +153,9 @@ export function createFixCheckout(
   d: PublishDeps,
 ): Pick<ManagedWorkspaceService, "commitFix" | "discardFix"> {
   async function load(space: SpaceRef, q: { pluginId: string; sessionId: string }) {
-    const session = await inSpace(space, (db) => getSession(db, q.sessionId));
+    const session = await getSession(space, q.sessionId);
     if (!session) throw new EngineError("not_found", "That session does not exist.");
-    const workspace = session.workspaceId
-      ? await inSpace(space, (db) => getWorkspace(db, session.workspaceId!))
-      : null;
+    const workspace = session.workspaceId ? await getWorkspace(space, session.workspaceId) : null;
     if (!workspace || workspace.managedByPlugin !== q.pluginId)
       throw new EngineError("refused", "That session is not in a workspace this plugin manages.", {
         reason: "not_managed",
@@ -187,9 +184,7 @@ export function createFixCheckout(
             message: q.message,
             author: q.author ?? { name: rt.owner.name, email: rt.owner.email },
           });
-          await inSpace(space, (db) =>
-            updateSession(db, session.id, { tipSha: merged.sha, changes: "committed" }),
-          );
+          await updateSession(space, session.id, { tipSha: merged.sha, changes: "committed" });
           return { sha: merged.sha, files: (await d.workspaces.branchChanges(ref)).files.length };
         }
         const out = await d.workspaces.commit(ref, {
@@ -198,9 +193,7 @@ export function createFixCheckout(
         });
         if (out.sha) {
           const sha = out.sha;
-          await inSpace(space, (db) =>
-            updateSession(db, session.id, { tipSha: sha, changes: "committed" }),
-          );
+          await updateSession(space, session.id, { tipSha: sha, changes: "committed" });
           return { sha, files: out.stat.files.length };
         }
         // Nothing new, but an earlier call (before a restart) may have committed already.
@@ -227,12 +220,10 @@ export function createFixCheckout(
         branch: session.branch,
         runAs: rt.runAs,
       });
-      await inSpace(space, (db) =>
-        updateSession(db, session.id, {
-          checkoutPath: null,
-          ...(session.changes === "pr_open" ? {} : { changes: "discarded" as const }),
-        }),
-      );
+      await updateSession(space, session.id, {
+        checkoutPath: null,
+        ...(session.changes === "pr_open" ? {} : { changes: "discarded" as const }),
+      });
       d.redactor.forgetDotenv(session.checkoutPath);
     },
   };
@@ -248,7 +239,7 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
         { reason, paths: paths.slice(0, 20) },
       );
     };
-    const session = await inSpace(space, (db) => getSession(db, q.sessionId));
+    const session = await getSession(space, q.sessionId);
     if (!session) throw new EngineError("not_found", "That session does not exist.");
     if (!session.branch || !AGENT_BRANCH_RE.test(session.branch))
       refuse("not_agent_branch");
@@ -269,7 +260,7 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
         refuse("not_own_branch", [q.base]);
       }
     }
-    const workspace = await inSpace(space, (db) => getWorkspace(db, session.workspaceId!));
+    const workspace = await getWorkspace(space, session.workspaceId);
     if (!workspace?.remoteUrl)
       throw new EngineError("workspace_unavailable", "The workspace has no remote to push to.");
     const rt = await d.spaces.resolve(space);
@@ -368,12 +359,10 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
         throw new EngineError("refused", d.redactor.redact(err.message), { reason: err.code });
       throw err;
     }
-    await inSpace(space, (db) =>
-      updateSession(db, session.id, {
-        tipSha: out.pushedSha,
-        ...(out.prUrl ? { prUrl: out.prUrl, changes: "pr_open" as const } : {}),
-      }),
-    );
+    await updateSession(space, session.id, {
+      tipSha: out.pushedSha,
+      ...(out.prUrl ? { prUrl: out.prUrl, changes: "pr_open" as const } : {}),
+    });
     return out;
   };
 }

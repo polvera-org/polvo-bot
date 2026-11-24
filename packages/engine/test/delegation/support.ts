@@ -117,9 +117,7 @@ export async function startTeam(o: TeamOptions): Promise<Team> {
       return t.agent({ name: `${name} ${n}`, description: `${name} of the test team.`, ...over });
     },
     async line(from: Agent, ...to: Agent[]) {
-      await t.db(async (d) => {
-        for (const agent of to) await addDelegationEdge(d, from.id, agent.id);
-      });
+      for (const agent of to) await addDelegationEdge(t.space, from.id, agent.id);
     },
     script(agent: Agent, steps: FakeScript) {
       scripts.set(agent.name, [...(scripts.get(agent.name) ?? []), steps]);

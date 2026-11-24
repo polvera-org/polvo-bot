@@ -162,16 +162,16 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     const remote = path.join(t.dataDir, "remotes", `${Math.random().toString(36).slice(2)}.git`);
     mkdirSync(remote, { recursive: true });
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
-    await t.db((d) => updateWorkspace(d, t.ws.id, { remoteUrl: remote }));
+    await updateWorkspace(t.space, t.ws.id, { remoteUrl: remote });
     return remote;
   }
   const heads = (remote: string) =>
     gitIn(remote, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads");
   const copyOf = async (threadId: string) =>
-    (await t.db((d) => ensureCurrentSegment(d, threadId))).checkoutPath!;
+    (await ensureCurrentSegment(t.space, threadId)).checkoutPath!;
   const commit = async (threadId: string, file: string, content: string) => {
     put(await copyOf(threadId), file, content);
-    const s = await t.db((d) => ensureCurrentSegment(d, threadId));
+    const s = await ensureCurrentSegment(t.space, threadId);
     return (await t.engine.sessions.commit(t.space, s.id, { message: `docs: ${file}`, by: by() })).sha!;
   };
   /** A lead's default chat with one file of its own, kept. */
@@ -222,7 +222,7 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     expect(open).toMatchObject({ state: "open", prNumber: 1, unpushed: false });
     expect(heads(remote)).toBe(`polvo/add-the-root-note ${moved}`);
     expect(opened.at(-1)).toMatchObject({ base: "main", branch: "polvo/add-the-root-note" });
-    const row = await t.db((d) => getProposal(d, first.id));
+    const row = await getProposal(t.space, first.id);
     expect(row!.pushedSha).toBe(moved);
 
     // New commits on an open proposal wait for the owner, then go to the same branch.
@@ -235,7 +235,7 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     expect(await p().get(t.space, first.id)).toMatchObject({ state: "open", unpushed: false });
     expect(heads(remote)).toBe(`polvo/add-the-root-note ${next}`);
 
-    const actions = (await t.db((d) => listAudit(d, { target: first.id }))).map((a) => a.action);
+    const actions = (await listAudit(t.space, { target: first.id })).map((a) => a.action);
     for (const a of ["proposal.propose", "proposal.stale", "proposal.approve", "proposal.publish", "proposal.update"])
       expect(actions).toContain(a);
   });
@@ -315,7 +315,7 @@ describe.skipIf(!reachable)("pull request proposals", () => {
   it("the legacy card holds for its title and description: text changed since sends nothing", async () => {
     const remote = await withRemote();
     const { lead, threadId } = await rootChat();
-    const s = await t.db((d) => ensureCurrentSegment(d, threadId));
+    const s = await ensureCurrentSegment(t.space, threadId);
     await t.engine.sessions.commit(t.space, s.id, { message: "docs: root", by: by() });
     const asked = await t.engine.sessions.requestPr(t.space, s.id, { title: "Card text", body: "Shown.", by: by() });
     const card = await t.engine.approvals.get(t.space, asked.approvalId);
@@ -325,7 +325,7 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     await t.engine.approvals.decide(t.space, asked.approvalId, "approve", { userId: t.ownerId, via: "app" });
     await until(
       async () =>
-        (await t.db((d) => listSessionMessages(d, s.id))).find((m) =>
+        (await listSessionMessages(t.space, s.id)).find((m) =>
           m.text.startsWith("Nothing was pushed: the branch or the pull request's text changed"),
         ),
       "the refusal",
@@ -340,7 +340,12 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     const made = await p().propose(t.space, { sourceThreadId: threadId, title: "Mine", body: "", by: owner() });
     expect(made).toMatchObject({ proposedBy: "owner", textBy: "owner" });
     // As if an agent had written it (a writeup): the owner's title alone leaves the body an agent's.
-    await t.db((d) => updateProposal(d, made.id, { body: "From a writeup.", textBy: "agent" }, { states: ["proposed"] }));
+    await updateProposal(
+      t.space,
+      made.id,
+      { body: "From a writeup.", textBy: "agent" },
+      { states: ["proposed"] },
+    );
     const titled = await p().update(t.space, made.id, { title: "Mine, renamed", by: owner() });
     expect(titled).toMatchObject({ textBy: "agent" });
     // Both parts now the owner's: no longer "Unverified".
@@ -382,7 +387,7 @@ describe.skipIf(!reachable)("pull request proposals", () => {
   it("the owner's button makes a proposal whose card is its approval; the queue lists the card only", async () => {
     await withRemote();
     const { threadId } = await rootChat();
-    const s = await t.db((d) => ensureCurrentSegment(d, threadId));
+    const s = await ensureCurrentSegment(t.space, threadId);
     await t.engine.sessions.commit(t.space, s.id, { message: "docs: root", by: by() });
     const asked = await t.engine.sessions.requestPr(t.space, s.id, { title: "Card", body: "", by: by() });
     const card = await t.engine.approvals.get(t.space, asked.approvalId);
@@ -393,7 +398,7 @@ describe.skipIf(!reachable)("pull request proposals", () => {
 
     await t.engine.approvals.decide(t.space, asked.approvalId, "approve", { userId: t.ownerId, via: "app" });
     await until(async () => (await p().get(t.space, proposalId))?.state === "open", "the publish");
-    const messages = await t.db((d) => listSessionMessages(d, s.id));
+    const messages = await listSessionMessages(t.space, s.id);
     expect(messages.some((m) => m.text.startsWith("Opened a pull request for polvo/card"))).toBe(true);
 
     // Denying the next card rejects its proposal.
@@ -532,7 +537,7 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     expect(heads(remote)).toBe(`${pushed.remoteBranch} ${pushed.tipSha}`);
     expect(opened.some((o) => o.branch === child.remoteBranch)).toBe(false);
     expect(await p().get(t.space, child.id)).toMatchObject({ state: "proposed", note: BASE_MOVED_NOTE });
-    const audit = await t.db((d) => listAudit(d, { target: child.id, action: "proposal.stale" }));
+    const audit = await listAudit(t.space, { target: child.id, action: "proposal.stale" });
     expect(audit.at(-1)!.detail).toMatchObject({ why: "base_moved", approvedBaseSha: child.baseSha });
   });
 
@@ -569,7 +574,7 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     expect(["waiting_parent", "publishing"]).toContain(results[1]!.outcome);
     await t.settle();
     expect((await p().forThread(t.space, f.leadThreadId)).map((x) => x.state)).toEqual(["open", "open"]);
-    const approvals = (await t.db((d) => listAudit(d, { action: "proposal.approve" }))).filter(
+    const approvals = (await listAudit(t.space, { action: "proposal.approve" })).filter(
       (a) => a.target === child.id || a.target === child.parentId,
     );
     expect(approvals).toHaveLength(2);
@@ -652,7 +657,7 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     expect(await p().list(t.space, { leadThreadId: g.leadThreadId })).toEqual([]);
     const gone = await p().list(t.space, { leadThreadId: g.leadThreadId, states: ["withdrawn"] });
     expect(gone.map((x) => x.source.threadId)).toEqual([g.leadThreadId]);
-    const audit = await t.db((d) => listAudit(d, { target: gone[0]!.id, action: "proposal.withdraw" }));
+    const audit = await listAudit(t.space, { target: gone[0]!.id, action: "proposal.withdraw" });
     expect(audit[0]!.detail).toMatchObject({ rollback: true });
   });
 
@@ -664,13 +669,13 @@ describe.skipIf(!reachable)("pull request proposals", () => {
       p().propose(t.space, { sourceThreadId: f.child.childThreadId, stackOn: "none", title: "X", body: "", by: owner() }),
     ).rejects.toMatchObject({ detail: { reason: "ci_paths" } });
     // The old "Push branch" card of the child's chat: the push itself is refused against main.
-    const s = await t.db((d) => ensureCurrentSegment(d, f.child.childThreadId));
+    const s = await ensureCurrentSegment(t.space, f.child.childThreadId);
     await t.engine.sessions.commit(t.space, s.id, { message: "docs: child", by: by() });
     const asked = await t.engine.sessions.requestPr(t.space, s.id, { pushOnly: true, by: by() });
     await t.engine.approvals.decide(t.space, asked.approvalId, "approve", { userId: t.ownerId, via: "app" });
     await until(
       async () =>
-        (await t.db((d) => listSessionMessages(d, s.id))).find((m) =>
+        (await listSessionMessages(t.space, s.id)).find((m) =>
           m.text.startsWith("The push did not go through"),
         ),
       "the refusal",
@@ -682,8 +687,8 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     const remote = await withRemote();
     const { threadId } = await rootChat();
     const made = await p().propose(t.space, { sourceThreadId: threadId, title: "Crash", body: "", by: owner() });
-    await t.db((d) => setProposalState(d, made.id, "approved", { from: ["proposed"], by: t.ownerId }));
-    await t.db((d) => setProposalState(d, made.id, "publishing", { from: ["approved"] }));
+    await setProposalState(t.space, made.id, "approved", { from: ["proposed"], by: t.ownerId });
+    await setProposalState(t.space, made.id, "publishing", { from: ["approved"] });
     expect(await p().recover(t.space)).toMatchObject({ failed: 1 });
     const failed = (await p().get(t.space, made.id))!;
     expect(failed).toMatchObject({ state: "failed" });

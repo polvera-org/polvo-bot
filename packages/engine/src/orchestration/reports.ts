@@ -17,7 +17,6 @@ import {
 } from "@polvo/db";
 import type { Child, Message } from "@polvo/db";
 
-import { inSpace } from "../core/context.js";
 import { clip, sleep } from "../core/util.js";
 import { reportMessage, reportText } from "./prompts.js";
 import type { ReportEntry } from "./prompts.js";
@@ -74,15 +73,15 @@ export function createReports(ctx: Ctx): Reports {
       (await changedNothing(ctx, space, child));
     const to = stateAfter(run, child, { unchanged });
     // Only a busy child reports: one that was stopped by its lead, or closed, has nothing to say.
-    const moved = await inSpace(space, (d) => setChildState(d, child.id, to, { from: BUSY }));
+    const moved = await setChildState(space, child.id, to, { from: BUSY });
     const quiet = ctx.stopping.delete(child.childThreadId);
     if (!moved || quiet) return;
-    await inSpace(space, (d) => storeChildReport(d, child.id, cut(reportText(run.outcome))));
+    await storeChildReport(space, child.id, cut(reportText(run.outcome)));
     schedule(space, child.parentThreadId);
   }
 
   async function note(space: SpaceRef, child: Child, text: string) {
-    await inSpace(space, (d) => storeChildReport(d, child.id, cut(text), { append: true }));
+    await storeChildReport(space, child.id, cut(text), { append: true });
     schedule(space, child.parentThreadId);
   }
 
@@ -116,13 +115,11 @@ export function createReports(ctx: Ctx): Reports {
       );
 
     // 2. A lead chat that cannot take a message.
-    const lead = await inSpace(space, async (d) => {
-      const thread = await getThread(d, leadThreadId);
-      const agent = thread?.agentId ? await getAgent(d, thread.agentId) : null;
-      const segment = thread ? await getCurrentSegment(d, leadThreadId) : null;
-      const active = segment ? await getActiveRun(d, segment.id) : null;
-      return { thread, agent, segment, active };
-    });
+    const thread = await getThread(space, leadThreadId);
+    const agent = thread?.agentId ? await getAgent(space, thread.agentId) : null;
+    const segment = thread ? await getCurrentSegment(space, leadThreadId) : null;
+    const active = segment ? await getActiveRun(space, segment.id) : null;
+    const lead = { thread, agent, segment, active };
     if (!lead.thread || lead.thread.archivedAt || !lead.agent || lead.agent.deletedAt) return;
 
     // 3. Busy: the lead's own `onIdle` comes back here.
@@ -139,19 +136,17 @@ export function createReports(ctx: Ctx): Reports {
     }
 
     // 5. What is waiting for the lead.
-    const rows = await inSpace(space, (d) => listUndeliveredChildren(d, leadThreadId));
+    const rows = await listUndeliveredChildren(space, leadThreadId);
     if (rows.length === 0) return;
 
     // 6. The text the lead's model reads, and the card the web draws.
-    const named = await inSpace(space, async (d) => {
-      const out: { row: Child; agentId: string; agentName: string }[] = [];
-      for (const row of rows) {
-        const thread = await getThread(d, row.childThreadId);
-        const agent = thread?.agentId ? await getAgent(d, thread.agentId) : null;
-        out.push({ row, agentId: thread?.agentId ?? "", agentName: agent?.name ?? "an agent" });
-      }
-      return out;
-    });
+    const out: { row: Child; agentId: string; agentName: string }[] = [];
+    for (const row of rows) {
+      const thread = await getThread(space, row.childThreadId);
+      const agent = thread?.agentId ? await getAgent(space, thread.agentId) : null;
+      out.push({ row, agentId: thread?.agentId ?? "", agentName: agent?.name ?? "an agent" });
+    }
+    const named = out;
     const entries: ReportEntry[] = named.map(({ row, agentName }) => ({
       id: row.id,
       title: row.title,
@@ -194,11 +189,9 @@ export function createReports(ctx: Ctx): Reports {
 
     // 8. Marked delivered whether the message started a run or waits: it is stored either way. A
     // row whose report changed since step 5 is not marked, and goes in the next batch.
-    const marked = await inSpace(space, (d) =>
-      markChildrenDelivered(
-        d,
-        rows.map((r) => ({ id: r.id, reportedAt: r.reportedAt! })),
-      ),
+    const marked = await markChildrenDelivered(
+      space,
+      rows.map((r) => ({ id: r.id, reportedAt: r.reportedAt! })),
     );
     if (marked.length < rows.length) schedule(space, leadThreadId);
   }

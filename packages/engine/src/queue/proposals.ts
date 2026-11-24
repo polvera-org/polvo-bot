@@ -6,7 +6,6 @@ import type { SpaceRef } from "@polvo/kernel";
 import { getAgent, getChildByThread, getThread } from "@polvo/db";
 
 import type { EngineApprovals } from "../approvals/index.js";
-import { inSpace } from "../core/context.js";
 import { REASON_WORDS } from "../orchestration/limits.js";
 import type { MergeReason } from "../orchestration/limits.js";
 import { chatTitle } from "../orchestration/service.js";
@@ -120,23 +119,21 @@ export function proposalSource(
           const id = (a.binding as { proposalId?: unknown } | null)?.proposalId;
           if (a.origin.kind === "session_action" && typeof id === "string") carded.add(id);
         }
-      return inSpace(space, async (db) => {
-        const leads = new Map<string, string>();
-        const out: QueueEntry[] = [];
-        for (const p of rows) {
-          if (carded.has(p.id)) continue;
-          if (!leads.has(p.leadThreadId)) {
-            const thread = await getThread(db, p.leadThreadId);
-            const agent = thread?.agentId ? await getAgent(db, thread.agentId) : null;
-            leads.set(p.leadThreadId, thread ? chatTitle(thread, agent?.name ?? "") : "");
-          }
-          const fromKind: QueueFromKind =
-            p.childId || (await getChildByThread(db, p.source.threadId)) ? "child" : "chat";
-          const e = proposalEntry(p, { fromKind, leadTitle: leads.get(p.leadThreadId) ?? "" });
-          if (e) out.push(e);
+      const leads = new Map<string, string>();
+      const out: QueueEntry[] = [];
+      for (const p of rows) {
+        if (carded.has(p.id)) continue;
+        if (!leads.has(p.leadThreadId)) {
+          const thread = await getThread(space, p.leadThreadId);
+          const agent = thread?.agentId ? await getAgent(space, thread.agentId) : null;
+          leads.set(p.leadThreadId, thread ? chatTitle(thread, agent?.name ?? "") : "");
         }
-        return out;
-      });
+        const fromKind: QueueFromKind =
+          p.childId || (await getChildByThread(space, p.source.threadId)) ? "child" : "chat";
+        const e = proposalEntry(p, { fromKind, leadTitle: leads.get(p.leadThreadId) ?? "" });
+        if (e) out.push(e);
+      }
+      return out;
     },
   };
 }

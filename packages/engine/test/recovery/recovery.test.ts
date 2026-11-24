@@ -105,7 +105,7 @@ describe.skipIf(!reachable)("recovery at startup", () => {
     expect(waiting.kind).toBe("queued");
     const workdir = a.fake.runs[0]!.workdir;
     const before = await a.t.events(sent.runId);
-    const conversation = (await a.t.db((d) => getSession(d, ref.sessionId)))?.conversationId;
+    const conversation = (await getSession(a.t.space, ref.sessionId))?.conversationId;
     expect(conversation).toBeTruthy();
 
     const b = await restart(a.t);
@@ -135,7 +135,7 @@ describe.skipIf(!reachable)("recovery at startup", () => {
       },
     });
     expect(tail[4]).toMatchObject({ status: "failed", endReason: "restart" });
-    expect(await b.t.db((d) => getRun(d, sent.runId))).toMatchObject({
+    expect(await getRun(b.t.space, sent.runId)).toMatchObject({
       status: "failed",
       endReason: "restart",
       lastSeq: events.length,
@@ -155,7 +155,7 @@ describe.skipIf(!reachable)("recovery at startup", () => {
     });
 
     // The thread shows the failure; the waiting message did not start by itself.
-    expect(await b.t.db((d) => getThread(d, ref.threadId))).toMatchObject({ state: "error" });
+    expect(await getThread(b.t.space, ref.threadId)).toMatchObject({ state: "error" });
     await new Promise((r) => setTimeout(r, 100));
     expect(b.fake.runs).toHaveLength(0);
     expect((await b.t.engine.threads.queued(b.t.space, ref.threadId)).map((m) => m.text)).toEqual([
@@ -175,7 +175,7 @@ describe.skipIf(!reachable)("recovery at startup", () => {
     });
     expect(existsSync(path.join(workdir, "draft.md"))).toBe(true);
     assertRunLog(await b.t.events(next.runId));
-    expect(await b.t.db((d) => getThread(d, ref.threadId))).toMatchObject({
+    expect(await getThread(b.t.space, ref.threadId)).toMatchObject({
       state: "idle",
       lastMessagePreview: "back again",
     });
@@ -203,28 +203,26 @@ describe.skipIf(!reachable)("recovery at startup", () => {
     if (first.kind !== "started" || second.kind !== "started") throw new Error("not started");
     await until(() => a.fake.runs.length === 1, "the first run to start");
     await until(async () => (await a.t.events(second.runId)).length === 3, "the queued events");
-    expect(await a.t.db((d) => getRun(d, second.runId))).toMatchObject({ status: "queued" });
+    expect(await getRun(a.t.space, second.runId)).toMatchObject({ status: "queued" });
     // The row exists and the process died before any event was written.
-    const bare = await a.t.db((d) =>
-      createRun(d, {
-        sessionId: r3.sessionId,
-        agentId: three.id,
-        harness: "fake",
-        model: null,
-        parentRunId: null,
-        rootRunId: null,
-        depth: 0,
-        grants: { tools: [], credentials: [] },
-        limits: { ...DEFAULT_RUN_LIMITS, maxCostMicrousd: 1_000_000 },
-        permission: "edit",
-        idempotencyKey: null,
-      }),
-    );
+    const bare = await createRun(a.t.space, {
+      sessionId: r3.sessionId,
+      agentId: three.id,
+      harness: "fake",
+      model: null,
+      parentRunId: null,
+      rootRunId: null,
+      depth: 0,
+      grants: { tools: [], credentials: [] },
+      limits: { ...DEFAULT_RUN_LIMITS, maxCostMicrousd: 1_000_000 },
+      permission: "edit",
+      idempotencyKey: null,
+    });
     if (!bare.ok) throw new Error("could not insert the run");
     // A thread the crash left showing as busy, with nothing behind it.
     const four = await a.t.agent();
     const r4 = await a.t.engine.threads.open(a.t.space, four.id);
-    await a.t.db((d) => setThreadState(d, r4.threadId, "working"));
+    await setThreadState(a.t.space, r4.threadId, "working");
 
     const b = await restart(a.t);
     expect([...b.t.recovered.runs].sort()).toEqual([first.runId, second.runId, bare.run.id].sort());
@@ -251,13 +249,13 @@ describe.skipIf(!reachable)("recovery at startup", () => {
       endReason: "restart",
     });
     for (const id of [first.runId, second.runId, bare.run.id])
-      expect(await b.t.db((d) => getRun(d, id))).toMatchObject({
+      expect(await getRun(b.t.space, id)).toMatchObject({
         status: "failed",
         endReason: "restart",
       });
     for (const ref of [r1, r2, r3])
-      expect((await b.t.db((d) => getThread(d, ref.threadId)))?.state).toBe("error");
-    expect((await b.t.db((d) => getThread(d, r4.threadId)))?.state).toBe("idle");
+      expect((await getThread(b.t.space, ref.threadId))?.state).toBe("error");
+    expect((await getThread(b.t.space, r4.threadId))?.state).toBe("idle");
 
     // Each thread takes a new message straight away: the session is free again.
     b.fake.script(fakeScripts.reply("ok"));
@@ -277,7 +275,7 @@ describe.skipIf(!reachable)("recovery at startup", () => {
     if (alive.kind !== "started") throw new Error("not started");
     await until(() => b.fake.runs.some((r) => r.runId === alive.runId), "the live run");
     expect(await b.t.engine.openSpace(b.t.space)).toEqual({ runs: [], approvals: [], expired: [] });
-    expect(await b.t.db((d) => getRun(d, alive.runId))).toMatchObject({ status: "running" });
+    expect(await getRun(b.t.space, alive.runId)).toMatchObject({ status: "running" });
     await b.t.engine.runs.stop(b.t.space, alive.runId, { userId: b.t.ownerId });
     await b.t.done(alive.runId);
   });
@@ -285,10 +283,12 @@ describe.skipIf(!reachable)("recovery at startup", () => {
   it("keeps an automation's approval answerable across the restart, and expires what ran out meanwhile", async () => {
     posted.length = 0;
     const a = await boot();
-    const automation = await a.t.db((d) => createAutomation(d, { name: "Auto" }));
-    const fired = await a.t.db((d) =>
-      fireAutomation(d, { automationId: automation.id, triggerType: "manual", triggerKey: "k" }),
-    );
+    const automation = await createAutomation(a.t.space, { name: "Auto" });
+    const fired = await fireAutomation(a.t.space, {
+      automationId: automation.id,
+      triggerType: "manual",
+      triggerKey: "k",
+    });
     const origin: Origin = {
       kind: "automation",
       automationId: automation.id,
@@ -349,5 +349,5 @@ describe.skipIf(!reachable)("recovery at startup", () => {
 });
 
 async function getThreadState(t: TestEngine, threadId: string): Promise<string | undefined> {
-  return (await t.db((d) => getThread(d, threadId)))?.state;
+  return (await getThread(t.space, threadId))?.state;
 }

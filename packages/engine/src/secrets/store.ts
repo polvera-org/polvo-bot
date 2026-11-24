@@ -16,19 +16,17 @@ import {
   type SpaceRef,
 } from "@polvo/kernel";
 import {
-  createCredential,
+  createSealedCredential,
   deleteCredential,
   getCredential,
   getCredentialBySlot,
   getCredentialSecret,
   listCredentials,
-  touchCredentialUsed,
-  updateCredential,
-  upsertSlotCredential,
-  withSpaceDb,
-  withSpaceTx,
+  openCredential,
+  updateSealedCredential,
+  upsertSealedSlotCredential,
 } from "@polvo/db";
-import type { CredentialMeta, TenantContext, TenantDb } from "@polvo/db";
+import type { CredentialMeta, CredentialSeal } from "@polvo/db";
 import type { GitAuth } from "@polvo/workspaces";
 
 import { forget, openSecrets, parseMasterKey, sealSecrets, secretFieldsOf } from "./crypto.js";
@@ -169,10 +167,6 @@ export function hostAllowed(patterns: readonly string[], host: string): boolean 
   });
 }
 
-const ctxOf = (space: SpaceKey): TenantContext => ({
-  spaceId: space.id,
-  schemaName: space.schemaName,
-});
 const sourceKey = (spaceId: string) => `credentials:${spaceId}`;
 const EMPTY = Buffer.alloc(0);
 
@@ -202,43 +196,42 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
     keyVersion: row.keyVersion,
   });
 
-  /** Seals `secret` onto an existing row id, inside the caller's transaction. */
-  const sealOnto = async (db: TenantDb, space: SpaceKey, id: string, secret: SecretValue) => {
-    const bag = bagOf(secret);
-    try {
-      const sealed = sealSecrets(key(), { spaceId: space.id, credentialId: id }, bag);
-      return await updateCredential(db, id, {
-        type: secret.type,
-        secretFields: secretFieldsOf(bag),
-        hints: hintsOf(bag),
-        ...sealed,
-      });
-    } finally {
-      forget(bag);
-    }
-  };
+  /** Seals `secret` for a row id: the patch that binds it, written inside the usecase's transaction. */
+  const sealFor =
+    (space: SpaceKey, secret: SecretValue): CredentialSeal =>
+    (id) => {
+      const bag = bagOf(secret);
+      try {
+        const sealed = sealSecrets(key(), { spaceId: space.id, credentialId: id }, bag);
+        return {
+          type: secret.type,
+          secretFields: secretFieldsOf(bag),
+          hints: hintsOf(bag),
+          ...sealed,
+        };
+      } finally {
+        forget(bag);
+      }
+    };
 
   /** A placeholder row: the id must exist before the ciphertext can be bound to it. */
   const placeholder = { ciphertext: EMPTY, iv: EMPTY, authTag: EMPTY };
 
   const reload = async (space: SpaceKey): Promise<number> => {
     if (!opts.redactor || !masterKey) return 0;
-    const values = await withSpaceDb(ctxOf(space), async (db) => {
-      const out: string[] = [];
-      for (const meta of await listCredentials(db)) {
-        const row = await getCredentialSecret(db, meta.id);
-        if (!row || row.ciphertext.length === 0) continue;
-        let bag: SecretBag;
-        try {
-          bag = openSecrets(masterKey, { spaceId: space.id, credentialId: row.id }, sealedOf(row));
-        } catch {
-          continue; // an undecryptable row has nothing the redactor could match anyway
-        }
-        out.push(...secretStrings(bag));
-        forget(bag);
+    const values: string[] = [];
+    for (const meta of await listCredentials(space)) {
+      const row = await getCredentialSecret(space, meta.id);
+      if (!row || row.ciphertext.length === 0) continue;
+      let bag: SecretBag;
+      try {
+        bag = openSecrets(masterKey, { spaceId: space.id, credentialId: row.id }, sealedOf(row));
+      } catch {
+        continue; // an undecryptable row has nothing the redactor could match anyway
       }
-      return out;
-    });
+      values.push(...secretStrings(bag));
+      forget(bag);
+    }
     opts.redactor.setSource(sourceKey(space.id), values);
     const n = values.length;
     values.length = 0;
@@ -255,11 +248,7 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
   const open = async (space: SpaceKey, id: string) => {
     const k = key();
     // Decrypt inside the transaction: a failed decrypt rolls back the `last_used_at` stamp.
-    const opened = await withSpaceTx(ctxOf(space), async (db) => {
-      const row = await getCredentialSecret(db, id);
-      if (!row) return null;
-      const meta = await getCredential(db, id);
-      await touchCredentialUsed(db, id);
+    const opened = await openCredential(space, id, (row, meta) => {
       const bag = openSecrets(k, { spaceId: space.id, credentialId: id }, sealedOf(row));
       return {
         type: row.type,
@@ -310,7 +299,7 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
     host: string,
     fn: (lent: LentToken) => Promise<void>,
   ): Promise<void> {
-    const meta = await withSpaceDb(ctxOf(space), (db) => getCredential(db, id));
+    const meta = await getCredential(space, id);
     if (!meta) throw new CredentialNotFoundError();
     // Review M2: a user name and password is never handed to an agent, and the owner's host list
     // binds the broker as it binds `withGitAuth`'s callers.
@@ -332,11 +321,8 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
     }
   }
 
-  const slotId = (space: SpaceKey, pluginId: string, slot: string) =>
-    withSpaceDb(
-      ctxOf(space),
-      async (db) => (await getCredentialBySlot(db, pluginId, slot))?.id ?? null,
-    );
+  const slotId = async (space: SpaceKey, pluginId: string, slot: string) =>
+    (await getCredentialBySlot(space, pluginId, slot))?.id ?? null;
 
   const isGranted = (granted: Grants["credentials"], id: string) =>
     granted === "plugin_slots" || granted.includes(id);
@@ -344,33 +330,30 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
   const store: CredentialStore = {
     configured: masterKey !== null,
 
-    list: (space, o = {}) => withSpaceDb(ctxOf(space), (db) => listCredentials(db, o)),
-    get: (space, id) => withSpaceDb(ctxOf(space), (db) => getCredential(db, id)),
+    list: (space, o = {}) => listCredentials(space, o),
+    get: (space, id) => getCredential(space, id),
 
     async create(space, input) {
       key();
-      const meta = await withSpaceTx(ctxOf(space), async (db) => {
-        const row = await createCredential(db, {
+      const meta = await createSealedCredential(
+        space,
+        {
           label: input.label,
           type: input.secret.type,
           notes: input.notes ?? "",
           config: input.config ?? {},
           allowedHosts: input.allowedHosts ?? null,
           ...placeholder,
-        });
-        const sealed = await sealOnto(db, space, row.id, input.secret);
-        if (!sealed) throw new Error("credential vanished during create");
-        return sealed;
-      });
+        },
+        sealFor(space, input.secret),
+      );
       await reload(space);
       return meta;
     },
 
     async update(space, id, patch) {
       if (patch.secret) key();
-      const meta = await withSpaceTx(ctxOf(space), async (db) => {
-        const current = await getCredential(db, id);
-        if (!current) return null;
+      const meta = await updateSealedCredential(space, id, (current) => {
         if (patch.secret && patch.secret.type !== current.type) {
           throw new Error(
             `a "${current.type}" credential cannot take a "${patch.secret.type}" secret`,
@@ -382,36 +365,33 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
           ...(patch.config !== undefined ? { config: patch.config } : {}),
           ...(patch.allowedHosts !== undefined ? { allowedHosts: patch.allowedHosts } : {}),
         };
-        let row = Object.keys(rest).length > 0 ? await updateCredential(db, id, rest) : current;
         // A fresh IV every time the secret is written, even when it did not change.
-        if (patch.secret) row = await sealOnto(db, space, id, patch.secret);
-        return row;
+        return { patch: rest, seal: patch.secret ? sealFor(space, patch.secret) : undefined };
       });
       if (meta && patch.secret) await reload(space);
       return meta;
     },
 
     async delete(space, id) {
-      const gone = await withSpaceDb(ctxOf(space), (db) => deleteCredential(db, id));
+      const gone = await deleteCredential(space, id);
       if (gone) await reload(space);
       return gone;
     },
 
     async setSlot(space, input) {
       key();
-      const meta = await withSpaceTx(ctxOf(space), async (db) => {
-        // The upsert takes the row lock, so two saves of one slot serialize.
-        const row = await upsertSlotCredential(db, {
+      // The upsert takes the row lock, so two saves of one slot serialize.
+      const meta = await upsertSealedSlotCredential(
+        space,
+        {
           pluginId: input.pluginId,
           slot: input.slot,
           label: input.label ?? `${input.pluginId}: ${input.slot}`,
           type: input.secret.type,
           ...placeholder,
-        });
-        const sealed = await sealOnto(db, space, row.id, input.secret);
-        if (!sealed) throw new Error("credential vanished during save");
-        return sealed;
-      });
+        },
+        sealFor(space, input.secret),
+      );
       await reload(space);
       return meta;
     },
@@ -445,13 +425,13 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
     },
 
     async checkGrant(space, q) {
-      const resolved = await withSpaceDb(ctxOf(space), async (db) => {
-        const out: { slot: string; id: string | null }[] = [];
-        for (const slot of new Set(q.slots)) {
-          out.push({ slot, id: (await getCredentialBySlot(db, q.pluginId, slot))?.id ?? null });
-        }
-        return out;
-      });
+      const resolved: { slot: string; id: string | null }[] = [];
+      for (const slot of new Set(q.slots)) {
+        resolved.push({
+          slot,
+          id: (await getCredentialBySlot(space, q.pluginId, slot))?.id ?? null,
+        });
+      }
       const unset = resolved.filter((r) => r.id === null).map((r) => r.slot);
       const set = resolved.filter((r): r is { slot: string; id: string } => r.id !== null);
       const missing = set.filter((r) => !isGranted(q.granted, r.id)).map((r) => r.slot);

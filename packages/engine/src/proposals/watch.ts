@@ -15,7 +15,6 @@ import { getProposal, getWorkspace, listProposals } from "@polvo/db";
 import type { Proposal, Workspace } from "@polvo/db";
 import type { GithubFailure, PrState, Workspaces } from "@polvo/workspaces";
 
-import { inSpace } from "../core/context.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { CredentialStore } from "../secrets/index.js";
 import type { Proposals } from "./service.js";
@@ -142,22 +141,20 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
    * but stopped (or failed) before it moved those rows. They are moved this round.
    */
   async function strandedLowers(space: SpaceRef): Promise<Proposal[]> {
-    return inSpace(space, async (t) => {
-      const ups = await listProposals(t, { states: ["proposed", "approved", "failed"] });
-      const lowers = new Map<string, Proposal>();
-      for (const up of ups) {
-        if (up.baseKind !== "stack" || !up.parentId || lowers.has(up.parentId)) continue;
-        const lower = await getProposal(t, up.parentId);
-        if (lower?.state === "merged" && lower.prNumber) lowers.set(lower.id, lower);
-      }
-      return [...lowers.values()];
-    });
+    const ups = await listProposals(space, { states: ["proposed", "approved", "failed"] });
+    const lowers = new Map<string, Proposal>();
+    for (const up of ups) {
+      if (up.baseKind !== "stack" || !up.parentId || lowers.has(up.parentId)) continue;
+      const lower = await getProposal(space, up.parentId);
+      if (lower?.state === "merged" && lower.prNumber) lowers.set(lower.id, lower);
+    }
+    return [...lowers.values()];
   }
 
   async function tickSpace(space: SpaceRef, o: { all?: boolean }): Promise<WatchReport> {
     const report = empty();
     const at = now();
-    const rows = await inSpace(space, (t) => listProposals(t, { states: ["open"] }));
+    const rows = await listProposals(space, { states: ["open"] });
     const stranded = await strandedLowers(space);
     if (rows.length === 0 && stranded.length === 0) {
       backoff.delete(space.id);
@@ -166,7 +163,7 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
     const folders = new Map<string, Workspace | null>();
     for (const r of [...rows, ...stranded])
       if (!folders.has(r.workspaceId))
-        folders.set(r.workspaceId, await inSpace(space, (t) => getWorkspace(t, r.workspaceId)));
+        folders.set(r.workspaceId, await getWorkspace(space, r.workspaceId));
     const readable = rows.filter((r) => {
       const w = folders.get(r.workspaceId);
       return r.prNumber !== null && !!w?.remoteUrl && !!w.pushCredentialId;
@@ -276,7 +273,7 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
       const settled = await d.proposals.settle(space, row.id, { merged: true });
       if (!settled) return;
       report.merged++;
-      const lower = await inSpace(space, (t) => getProposal(t, row.id));
+      const lower = await getProposal(space, row.id);
       if (lower) await retargetAbove(space, gh, lower, pr, { at, report });
       return;
     }
@@ -292,7 +289,7 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
       );
     // Its lower one merged in an earlier round and its retarget did not finish: again.
     if (row.baseKind === "stack" && row.parentId) {
-      const lower = await inSpace(space, (t) => getProposal(t, row.parentId!));
+      const lower = await getProposal(space, row.parentId);
       if (lower?.state !== "merged" || !lower.prNumber) return;
       const lowerPr = await d.workspaces.getPr(
         { remoteUrl: gh.remoteUrl, number: lower.prNumber, token: gh.token },
@@ -314,9 +311,10 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
     lowerPr: PrState,
     { at, report }: { at: number; report: WatchReport },
   ): Promise<void> {
-    const uppers = await inSpace(space, (t) =>
-      listProposals(t, { parentId: lower.id, states: ["open", "proposed", "approved", "failed"] }),
-    );
+    const uppers = await listProposals(space, {
+      parentId: lower.id,
+      states: ["open", "proposed", "approved", "failed"],
+    });
     // A merge commit has the lower head as a parent; a squash or a rebase does not (unknown: sync).
     const needsSync = !(lowerPr.mergeParents?.includes(lowerPr.headSha) ?? false);
     for (const up of uppers) {

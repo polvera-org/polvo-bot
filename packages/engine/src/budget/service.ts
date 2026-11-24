@@ -13,9 +13,7 @@ import {
   recordSpend,
   spaceSpendSince,
   weekStart,
-  withSpaceDb,
 } from "@polvo/db";
-import type { TenantDb } from "@polvo/db";
 
 import { remaining, resolveCaps, wouldExceed } from "./caps.js";
 import type { ResolvedCaps } from "./caps.js";
@@ -85,27 +83,26 @@ export interface EngineBudget extends BudgetService {
   needsCallApproval(space: BudgetSpace, estimateMicrousd: number): Promise<boolean>;
 }
 
-const ctxOf = (s: BudgetSpace) => ({ spaceId: s.id, schemaName: s.schemaName });
 const DAY_MS = 86_400_000;
 
 async function capsIn(
-  db: TenantDb,
+  space: BudgetSpace,
   q: { agentId?: string; automationId?: string },
 ): Promise<ResolvedCaps> {
-  const settings = await getSpaceSettings(db);
-  const agent = q.agentId ? await getAgent(db, q.agentId) : null;
-  const automation = q.automationId ? await getAutomation(db, q.automationId) : null;
+  const settings = await getSpaceSettings(space);
+  const agent = q.agentId ? await getAgent(space, q.agentId) : null;
+  const automation = q.automationId ? await getAutomation(space, q.automationId) : null;
   return resolveCaps(settings, agent, automation);
 }
 
 /** Monday 00:00 of this week and of the next, in the space's time zone (DST-safe). */
 async function weekBounds(
-  db: TenantDb,
+  space: BudgetSpace,
   timezone: string,
   now: Date,
 ): Promise<{ start: Date; next: Date }> {
-  const start = await weekStart(db, timezone, now);
-  const next = await weekStart(db, timezone, new Date(start.getTime() + 7.5 * DAY_MS));
+  const start = await weekStart(space, timezone, now);
+  const next = await weekStart(space, timezone, new Date(start.getTime() + 7.5 * DAY_MS));
   return { start, next };
 }
 
@@ -113,145 +110,135 @@ export function createBudgetService(o: { now?: () => Date } = {}): EngineBudget 
   const now = o.now ?? (() => new Date());
 
   const service: EngineBudget = {
-    check(space, q) {
-      return withSpaceDb(ctxOf(space), async (db) => {
-        const caps = await capsIn(db, q);
-        const { start, next } = await weekBounds(db, space.timezone, now());
-        const resetsAt = next.toISOString();
-        const spaceSpent = await spaceSpendSince(db, start);
-        if (wouldExceed(caps.spaceWeekMicrousd, spaceSpent, q.estimateMicrousd)) {
-          return {
-            ok: false,
-            cap: "space_week",
-            resetsAt,
-            capMicrousd: caps.spaceWeekMicrousd,
-            spentMicrousd: spaceSpent,
-          };
-        }
-        if (q.agentId) {
-          const agentSpent = await agentSpendSince(db, q.agentId, start, { includeSpend: true });
-          if (wouldExceed(caps.agentWeekMicrousd, agentSpent, q.estimateMicrousd)) {
-            return {
-              ok: false,
-              cap: "agent_week",
-              resetsAt,
-              capMicrousd: caps.agentWeekMicrousd,
-              spentMicrousd: agentSpent,
-            };
-          }
-        }
-        return { ok: true };
-      });
-    },
-
-    async record(space, entry) {
-      await withSpaceDb(ctxOf(space), (db) =>
-        recordSpend(db, {
-          kind: entry.kind,
-          microusd: Math.max(0, Math.round(entry.microusd)),
-          estimated: entry.estimated,
-          ref: entry.ref ?? null,
-          agentId: entry.agentId ?? null,
-        }),
-      );
-    },
-
-    caps: (space, q = {}) => withSpaceDb(ctxOf(space), (db) => capsIn(db, q)),
-
-    usage(space, q = {}) {
-      return withSpaceDb(ctxOf(space), async (db) => {
-        const caps = await capsIn(db, q);
-        const { start, next } = await weekBounds(db, space.timezone, now());
-        const usage: BudgetUsage = {
-          caps,
-          weekStartsAt: start.toISOString(),
-          weekResetsAt: next.toISOString(),
-          spaceWeekMicrousd: await spaceSpendSince(db, start),
+    async check(space, q) {
+      const caps = await capsIn(space, q);
+      const { start, next } = await weekBounds(space, space.timezone, now());
+      const resetsAt = next.toISOString();
+      const spaceSpent = await spaceSpendSince(space, start);
+      if (wouldExceed(caps.spaceWeekMicrousd, spaceSpent, q.estimateMicrousd)) {
+        return {
+          ok: false,
+          cap: "space_week",
+          resetsAt,
+          capMicrousd: caps.spaceWeekMicrousd,
+          spentMicrousd: spaceSpent,
         };
-        if (q.agentId)
-          usage.agentWeekMicrousd = await agentSpendSince(db, q.agentId, start, {
-            includeSpend: true,
-          });
-        return usage;
-      });
-    },
-
-    planRun(space, q) {
-      return withSpaceDb(ctxOf(space), async (db) => {
-        const caps = await capsIn(db, q);
-        const { start, next } = await weekBounds(db, space.timezone, now());
-        const resetsAt = next.toISOString();
-        const spaceSpent = await spaceSpendSince(db, start);
-        const subscription = q.billing === "subscription";
-        if (!subscription && spaceSpent >= caps.spaceWeekMicrousd) {
-          return {
-            ok: false,
-            cap: "space_week",
-            resetsAt,
-            capMicrousd: caps.spaceWeekMicrousd,
-            spentMicrousd: spaceSpent,
-          } as const;
-        }
-        const agentSpent = await agentSpendSince(db, q.agentId, start, { includeSpend: true });
-        if (!subscription && agentSpent >= caps.agentWeekMicrousd) {
+      }
+      if (q.agentId) {
+        const agentSpent = await agentSpendSince(space, q.agentId, start, { includeSpend: true });
+        if (wouldExceed(caps.agentWeekMicrousd, agentSpent, q.estimateMicrousd)) {
           return {
             ok: false,
             cap: "agent_week",
             resetsAt,
             capMicrousd: caps.agentWeekMicrousd,
             spentMicrousd: agentSpent,
-          } as const;
+          };
         }
-        const options: [RunPlan["binding"], number][] = [
-          ["run", caps.runMicrousd],
-          ["agent_week", remaining(caps.agentWeekMicrousd, agentSpent)],
-          ["space_week", remaining(caps.spaceWeekMicrousd, spaceSpent)],
-        ];
-        if (q.parentRemainingMicrousd !== undefined) {
-          options.push(["parent", Math.max(0, Math.floor(q.parentRemainingMicrousd))]);
-        }
-        // Ties go to the earlier entry: the run's own cap is the least surprising explanation.
-        const [binding, capMicrousd] = options.reduce((a, b) => (b[1] < a[1] ? b : a));
-        if (!subscription && capMicrousd <= 0) {
-          return { ok: false, cap: "run", capMicrousd: 0, spentMicrousd: 0 } as const;
-        }
-        return { ok: true, capMicrousd, binding, caps } as const;
+      }
+      return { ok: true };
+    },
+
+    async record(space, entry) {
+      await recordSpend(space, {
+        kind: entry.kind,
+        microusd: Math.max(0, Math.round(entry.microusd)),
+        estimated: entry.estimated,
+        ref: entry.ref ?? null,
+        agentId: entry.agentId ?? null,
       });
     },
 
-    checkAutomation(space, q) {
-      return withSpaceDb(ctxOf(space), async (db) => {
-        const caps = await capsIn(db, { automationId: q.automationId });
-        const at = now();
-        const today = await dayStart(db, space.timezone, at);
-        const tomorrow = await dayStart(
-          db,
-          space.timezone,
-          new Date(today.getTime() + 1.5 * DAY_MS),
-        );
-        const daySpent = await automationSpendSince(db, q.automationId, today);
-        if (wouldExceed(caps.automationDayMicrousd, daySpent, q.estimateMicrousd)) {
-          return {
-            ok: false,
-            cap: "automation_day",
-            resetsAt: tomorrow.toISOString(),
-            capMicrousd: caps.automationDayMicrousd,
-            spentMicrousd: daySpent,
-          } as const;
-        }
-        const { start, next } = await weekBounds(db, space.timezone, at);
-        const spaceSpent = await spaceSpendSince(db, start);
-        if (wouldExceed(caps.spaceWeekMicrousd, spaceSpent, q.estimateMicrousd)) {
-          return {
-            ok: false,
-            cap: "space_week",
-            resetsAt: next.toISOString(),
-            capMicrousd: caps.spaceWeekMicrousd,
-            spentMicrousd: spaceSpent,
-          } as const;
-        }
-        return { ok: true } as const;
-      });
+    caps: (space, q = {}) => capsIn(space, q),
+
+    async usage(space, q = {}) {
+      const caps = await capsIn(space, q);
+      const { start, next } = await weekBounds(space, space.timezone, now());
+      const usage: BudgetUsage = {
+        caps,
+        weekStartsAt: start.toISOString(),
+        weekResetsAt: next.toISOString(),
+        spaceWeekMicrousd: await spaceSpendSince(space, start),
+      };
+      if (q.agentId)
+        usage.agentWeekMicrousd = await agentSpendSince(space, q.agentId, start, {
+          includeSpend: true,
+        });
+      return usage;
+    },
+
+    async planRun(space, q) {
+      const caps = await capsIn(space, q);
+      const { start, next } = await weekBounds(space, space.timezone, now());
+      const resetsAt = next.toISOString();
+      const spaceSpent = await spaceSpendSince(space, start);
+      const subscription = q.billing === "subscription";
+      if (!subscription && spaceSpent >= caps.spaceWeekMicrousd) {
+        return {
+          ok: false,
+          cap: "space_week",
+          resetsAt,
+          capMicrousd: caps.spaceWeekMicrousd,
+          spentMicrousd: spaceSpent,
+        } as const;
+      }
+      const agentSpent = await agentSpendSince(space, q.agentId, start, { includeSpend: true });
+      if (!subscription && agentSpent >= caps.agentWeekMicrousd) {
+        return {
+          ok: false,
+          cap: "agent_week",
+          resetsAt,
+          capMicrousd: caps.agentWeekMicrousd,
+          spentMicrousd: agentSpent,
+        } as const;
+      }
+      const options: [RunPlan["binding"], number][] = [
+        ["run", caps.runMicrousd],
+        ["agent_week", remaining(caps.agentWeekMicrousd, agentSpent)],
+        ["space_week", remaining(caps.spaceWeekMicrousd, spaceSpent)],
+      ];
+      if (q.parentRemainingMicrousd !== undefined) {
+        options.push(["parent", Math.max(0, Math.floor(q.parentRemainingMicrousd))]);
+      }
+      // Ties go to the earlier entry: the run's own cap is the least surprising explanation.
+      const [binding, capMicrousd] = options.reduce((a, b) => (b[1] < a[1] ? b : a));
+      if (!subscription && capMicrousd <= 0) {
+        return { ok: false, cap: "run", capMicrousd: 0, spentMicrousd: 0 } as const;
+      }
+      return { ok: true, capMicrousd, binding, caps } as const;
+    },
+
+    async checkAutomation(space, q) {
+      const caps = await capsIn(space, { automationId: q.automationId });
+      const at = now();
+      const today = await dayStart(space, space.timezone, at);
+      const tomorrow = await dayStart(
+        space,
+        space.timezone,
+        new Date(today.getTime() + 1.5 * DAY_MS),
+      );
+      const daySpent = await automationSpendSince(space, q.automationId, today);
+      if (wouldExceed(caps.automationDayMicrousd, daySpent, q.estimateMicrousd)) {
+        return {
+          ok: false,
+          cap: "automation_day",
+          resetsAt: tomorrow.toISOString(),
+          capMicrousd: caps.automationDayMicrousd,
+          spentMicrousd: daySpent,
+        } as const;
+      }
+      const { start, next } = await weekBounds(space, space.timezone, at);
+      const spaceSpent = await spaceSpendSince(space, start);
+      if (wouldExceed(caps.spaceWeekMicrousd, spaceSpent, q.estimateMicrousd)) {
+        return {
+          ok: false,
+          cap: "space_week",
+          resetsAt: next.toISOString(),
+          capMicrousd: caps.spaceWeekMicrousd,
+          spentMicrousd: spaceSpent,
+        } as const;
+      }
+      return { ok: true } as const;
     },
 
     async needsCallApproval(space, estimateMicrousd) {

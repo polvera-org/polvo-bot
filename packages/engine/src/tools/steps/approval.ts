@@ -6,7 +6,6 @@ import { PluginTimeout, guard } from "@polvo/kernel";
 import { getSpaceSettings } from "@polvo/db";
 
 import { formatMicrousd } from "../../budget/index.js";
-import { inSpace } from "../../core/context.js";
 import { failuresOf } from "./failures.js";
 import type { LiveCall, StepResult } from "./types.js";
 import { AUTOMATION_APPROVAL_TTL_MS, CONTINUE, refused } from "./types.js";
@@ -47,7 +46,7 @@ export async function askApproval(s: LiveCall): Promise<StepResult> {
   const { deps, space, call, scope, tool } = s;
   const asked = await confirmRequest(s);
   if ("blocked" in asked) return refused("blocked", deps.redactor.redact(asked.blocked));
-  const settings = await inSpace(space, (db) => getSpaceSettings(db));
+  const settings = await getSpaceSettings(space);
   const draft = {
     origin: call.origin,
     tool: tool.name,

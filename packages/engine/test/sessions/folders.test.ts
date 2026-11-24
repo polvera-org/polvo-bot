@@ -60,9 +60,9 @@ describe.skipIf(!reachable)("extra folders", () => {
     const web = await t.workspace("web");
     const docs = await t.workspace("docs");
     const agent = await t.agent({ name: "Builder", defaultWorkspaceId: api.id });
-    await t.db((d) => setAgentWorkspaces(d, agent.id, [api.id, web.id, docs.id], api.id));
+    await setAgentWorkspaces(t.space, agent.id, [api.id, web.id, docs.id], api.id);
     // A folder still being cloned is skipped, not fatal.
-    await t.db((d) => setWorkspaceStatus(d, docs.id, "cloning"));
+    await setWorkspaceStatus(t.space, docs.id, "cloning");
     const ref = await t.engine.threads.open(t.space, agent.id);
     const { req, runId } = await say(fake, ref.threadId, "look", fakeScripts.reply("looked"));
 
@@ -72,7 +72,7 @@ describe.skipIf(!reachable)("extra folders", () => {
     expect(path.dirname(webDir)).toBe(path.dirname(req.workdir));
     expect(path.basename(webDir)).toBe(`${ref.sessionId}--${web.id}`);
     expect(existsSync(path.join(webDir, "README.md"))).toBe(true);
-    const row = (await t.db((d) => getSessionWorkspace(d, ref.sessionId, web.id)))!;
+    const row = (await getSessionWorkspace(t.space, ref.sessionId, web.id))!;
     expect(row).toMatchObject({ checkoutPath: webDir, changes: "none" });
     expect(row.branch).toMatch(/^agent\/[a-z0-9-]+$/);
     expect(gitOut(webDir, "rev-parse", "--abbrev-ref", "HEAD")).toBe(row.branch);
@@ -103,7 +103,7 @@ describe.skipIf(!reachable)("extra folders", () => {
     const api = await t.workspace();
     const web = await t.workspace();
     const agent = await t.agent({ name: "Fixer", defaultWorkspaceId: api.id });
-    await t.db((d) => setAgentWorkspaces(d, agent.id, [web.id], api.id));
+    await setAgentWorkspaces(t.space, agent.id, [web.id], api.id);
     const ref = await t.engine.threads.open(t.space, agent.id);
     const { req } = await say(fake, ref.threadId, "fix", fakeScripts.reply("fixed"));
     const webDir = req.extraDirs![0]!;
@@ -123,7 +123,7 @@ describe.skipIf(!reachable)("extra folders", () => {
       workspaceId: web.id,
     });
     expect(committed.sha).toBeTruthy();
-    expect(await t.db((d) => getSessionWorkspace(d, ref.sessionId, web.id))).toMatchObject({
+    expect(await getSessionWorkspace(t.space, ref.sessionId, web.id)).toMatchObject({
       changes: "committed",
       tipSha: committed.sha,
     });
@@ -145,7 +145,7 @@ describe.skipIf(!reachable)("extra folders", () => {
       workspaceId: web.id,
     });
     expect(existsSync(webDir)).toBe(false);
-    expect(await t.db((d) => getSessionWorkspace(d, ref.sessionId, web.id))).toMatchObject({
+    expect(await getSessionWorkspace(t.space, ref.sessionId, web.id)).toMatchObject({
       checkoutPath: null,
       changes: "discarded",
     });
@@ -157,7 +157,7 @@ describe.skipIf(!reachable)("extra folders", () => {
     const api = await t.workspace();
     const web = await t.workspace();
     const agent = await t.agent({ name: "Carrier", defaultWorkspaceId: api.id });
-    await t.db((d) => setAgentWorkspaces(d, agent.id, [web.id], api.id));
+    await setAgentWorkspaces(t.space, agent.id, [web.id], api.id);
     const ref = await t.engine.threads.open(t.space, agent.id);
     const first = await say(fake, ref.threadId, "start", fakeScripts.reply("ok"));
     const webDir = first.req.extraDirs![0]!;
@@ -165,7 +165,7 @@ describe.skipIf(!reachable)("extra folders", () => {
 
     const next = await t.engine.threads.command(t.space, ref.threadId, { kind: "clear", by: by() });
     if (!next.ok) throw new Error(`refused: ${next.reason}`);
-    expect(await t.db((d) => listSessionWorkspaces(d, ref.sessionId))).toEqual([]);
+    expect(await listSessionWorkspaces(t.space, ref.sessionId)).toEqual([]);
     const second = await say(fake, ref.threadId, "go on", fakeScripts.reply("ok"));
     expect(second.req.extraDirs).toEqual([webDir]);
     expect(existsSync(path.join(webDir, "wip.md"))).toBe(true);
@@ -179,10 +179,8 @@ describe.skipIf(!reachable)("extra folders", () => {
     const first = await say(fake, ref.threadId, "hi", fakeScripts.reply("hi"));
     expect(first.req.extraDirs ?? []).toHaveLength(0);
 
-    await t.db(async (d) => {
-      await updateAgent(d, agent.id, { defaultWorkspaceId: api.id });
-      await setAgentWorkspaces(d, agent.id, [api.id, web.id], api.id);
-    });
+    await updateAgent(t.space, agent.id, { defaultWorkspaceId: api.id });
+    await setAgentWorkspaces(t.space, agent.id, [api.id, web.id], api.id);
     const { req } = await say(fake, ref.threadId, "now?", fakeScripts.reply("yes"));
     expect(req.workdir).toBe(first.req.workdir);
     expect(req.extraDirs!.map((d) => path.basename(d)).sort()).toEqual(
@@ -195,20 +193,20 @@ describe.skipIf(!reachable)("extra folders", () => {
   it("/clear starts in the agent's default folder as it is now, scratch included", async () => {
     const api = await t.workspace("api-new");
     const agent = await t.agent({ name: "Mover" });
-    await t.db((d) => setAgentWorkspaces(d, agent.id, [api.id], null));
+    await setAgentWorkspaces(t.space, agent.id, [api.id], null);
     const ref = await t.engine.threads.open(t.space, agent.id);
     const first = await say(fake, ref.threadId, "hi", fakeScripts.reply("hi"));
     const apiDir = first.req.extraDirs![0]!;
     writeFileSync(path.join(apiDir, "wip.md"), "keep me\n");
 
-    await t.db((d) => updateAgent(d, agent.id, { defaultWorkspaceId: api.id }));
+    await updateAgent(t.space, agent.id, { defaultWorkspaceId: api.id });
     const moved = await t.engine.threads.command(t.space, ref.threadId, { kind: "clear", by: by() });
     if (!moved.ok) throw new Error(`refused: ${moved.reason}`);
     // The extra checkout, its work included, becomes the default one: the folder is there once.
-    const now = (await t.db((d) => getSession(d, moved.ref.sessionId)))!;
+    const now = (await getSession(t.space, moved.ref.sessionId))!;
     expect(now.workspaceId).toBe(api.id);
     expect(now.checkoutPath).toBe(apiDir);
-    expect(await t.db((d) => listSessionWorkspaces(d, moved.ref.sessionId))).toEqual([]);
+    expect(await listSessionWorkspaces(t.space, moved.ref.sessionId)).toEqual([]);
     const second = await say(fake, ref.threadId, "go on", fakeScripts.reply("ok"));
     expect(second.req.workdir).toBe(apiDir);
     expect(second.req.extraDirs ?? []).toEqual([]);
@@ -216,7 +214,7 @@ describe.skipIf(!reachable)("extra folders", () => {
     const fresh = await t.engine.sessions.freshness(t.space, moved.ref.sessionId);
     expect(fresh.map((f) => f.workspaceId)).toEqual([api.id]);
 
-    await t.db((d) => updateAgent(d, agent.id, { defaultWorkspaceId: null }));
+    await updateAgent(t.space, agent.id, { defaultWorkspaceId: null });
     // Leaving a folder with unsaved work asks first, as any folder change does.
     const asked = await t.engine.threads.command(t.space, ref.threadId, { kind: "clear", by: by() });
     expect(asked).toMatchObject({ ok: false, reason: "unsaved_work" });
@@ -226,14 +224,14 @@ describe.skipIf(!reachable)("extra folders", () => {
       decision: "discard",
     });
     if (!back.ok) throw new Error(`refused: ${back.reason}`);
-    expect((await t.db((d) => getSession(d, back.ref.sessionId)))!.workspaceId).toBeNull();
+    expect((await getSession(t.space, back.ref.sessionId))!.workspaceId).toBeNull();
   });
 
   it("says how far each folder is behind its base, and syncs a clean one", async () => {
     const api = await t.workspace("api-sync");
     const web = await t.workspace("web-sync");
     const agent = await t.agent({ name: "Syncer", defaultWorkspaceId: api.id });
-    await t.db((d) => setAgentWorkspaces(d, agent.id, [api.id, web.id], api.id));
+    await setAgentWorkspaces(t.space, agent.id, [api.id, web.id], api.id);
     const ref = await t.engine.threads.open(t.space, agent.id);
     const { req } = await say(fake, ref.threadId, "look", fakeScripts.reply("looked"));
     const fresh = () => t.engine.sessions.freshness(t.space, ref.sessionId);
@@ -272,8 +270,11 @@ describe.skipIf(!reachable)("extra folders", () => {
     const { req } = await say(fake, ref.threadId, "fix", fakeScripts.reply("fixed"));
     writeFileSync(path.join(req.workdir, "landed.md"), "landed\n");
     await t.engine.sessions.commit(t.space, ref.sessionId, { message: "add landed", by: by() });
-    await t.db((d) => updateSession(d, ref.sessionId, { prUrl: "https://github.com/acme/api/pull/1", changes: "pr_open" }));
-    const session = (await t.db((d) => getSession(d, ref.sessionId)))!;
+    await updateSession(t.space, ref.sessionId, {
+      prUrl: "https://github.com/acme/api/pull/1",
+      changes: "pr_open",
+    });
+    const session = (await getSession(t.space, ref.sessionId))!;
 
     // The base moved on and the pull request is merged with a merge commit, as GitHub does.
     const source = api.sourcePath!;
@@ -303,7 +304,7 @@ describe.skipIf(!reachable)("extra folders", () => {
       behind: 0,
     });
     expect(existsSync(path.join(req.workdir, "OTHER.md"))).toBe(true);
-    expect(await t.db((d) => getSession(d, ref.sessionId))).toMatchObject({
+    expect(await getSession(t.space, ref.sessionId)).toMatchObject({
       baseSha: merged,
       tipSha: merged,
       prUrl: null,
@@ -319,7 +320,7 @@ describe.skipIf(!reachable)("extra folders", () => {
     writeFileSync(path.join(req.workdir, "kept.md"), "kept\n");
     writeFileSync(path.join(req.workdir, "README.md"), "mine\n");
     await t.engine.sessions.commit(t.space, ref.sessionId, { message: "add kept", by: by() });
-    const before = (await t.db((d) => getSession(d, ref.sessionId)))!;
+    const before = (await getSession(t.space, ref.sessionId))!;
 
     const source = api.sourcePath!;
     const git = (...a: string[]) => gitOut(source, "-c", "user.name=t", "-c", "user.email=t@t", ...a);
@@ -336,7 +337,7 @@ describe.skipIf(!reachable)("extra folders", () => {
       behind: 1,
       conflicts: ["README.md"],
     });
-    expect(await t.db((d) => getSession(d, ref.sessionId))).toMatchObject({
+    expect(await getSession(t.space, ref.sessionId)).toMatchObject({
       baseSha: before.baseSha,
       tipSha: before.tipSha,
     });
@@ -352,7 +353,7 @@ describe.skipIf(!reachable)("extra folders", () => {
       merged: true,
     });
     expect(existsSync(path.join(req.workdir, "OTHER.md"))).toBe(true);
-    const after = (await t.db((d) => getSession(d, ref.sessionId)))!;
+    const after = (await getSession(t.space, ref.sessionId))!;
     expect(after).toMatchObject({ baseSha: next, changes: "committed" });
     expect(gitOut(req.workdir, "rev-parse", "HEAD")).toBe(after.tipSha);
     expect(gitOut(req.workdir, "log", "-1", "--format=%P", after.tipSha!)).toBe(`${before.tipSha} ${next}`);
@@ -366,23 +367,23 @@ describe.skipIf(!reachable)("extra folders", () => {
     const api = await t.workspace();
     const web = await t.workspace();
     const agent = await t.agent({ name: "Solo", harness: "plain", defaultWorkspaceId: api.id });
-    await t.db((d) => setAgentWorkspaces(d, agent.id, [web.id], api.id));
+    await setAgentWorkspaces(t.space, agent.id, [web.id], api.id);
     const ref = await t.engine.threads.open(t.space, agent.id);
     const { req } = await say(plain, ref.threadId, "look", fakeScripts.reply("ok"));
     expect(req.extraDirs).toBeUndefined();
     expect(req.instructions).not.toContain("Folders you can use");
-    expect(await t.db((d) => listSessionWorkspaces(d, ref.sessionId))).toEqual([]);
+    expect(await listSessionWorkspaces(t.space, ref.sessionId)).toEqual([]);
   });
 
   it("keeps the network off when any folder the run gets has it off", async () => {
     const api = await t.workspace();
     const web = await t.workspace();
-    await t.db((d) => updateWorkspace(d, api.id, { network: "on" }));
+    await updateWorkspace(t.space, api.id, { network: "on" });
     const agent = await t.agent({ name: "Net", defaultWorkspaceId: api.id });
     const ref = await t.engine.threads.open(t.space, agent.id);
     const alone = await say(fake, ref.threadId, "one", fakeScripts.reply("ok"));
     expect(alone.req.network).toBe(true);
-    await t.db((d) => setAgentWorkspaces(d, agent.id, [web.id], api.id));
+    await setAgentWorkspaces(t.space, agent.id, [web.id], api.id);
     const both = await say(fake, ref.threadId, "two", fakeScripts.reply("ok"));
     expect(both.req.extraDirs).toHaveLength(1);
     expect(both.req.network).toBe(false);

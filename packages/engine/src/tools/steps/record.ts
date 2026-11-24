@@ -4,7 +4,6 @@ import type { ToolOutcome } from "@polvo/kernel";
 import { addRunToolCost } from "@polvo/db";
 
 import type { AuditRow } from "../../audit/index.js";
-import { inSpace } from "../../core/context.js";
 import type { LiveCall } from "./types.js";
 
 type Actor = AuditRow["actor"];
@@ -27,7 +26,7 @@ export async function recordCall(s: LiveCall, outcome: ToolOutcome): Promise<voi
   const spentNow = spentBy(outcome);
   if (spentNow > 0 && scope) {
     scope.meter.addTool(spentNow);
-    await inSpace(space, (db) => addRunToolCost(db, scope.runId, spentNow)).catch((err: unknown) =>
+    await addRunToolCost(space, scope.runId, spentNow).catch((err: unknown) =>
       deps.log.error({ err: deps.redactor.redactError(err) }, "could not record a tool's cost"),
     );
   }

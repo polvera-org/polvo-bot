@@ -406,7 +406,7 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
     const remote = path.join(t.dataDir, "remotes", `${ws.id}.git`);
     mkdirSync(remote, { recursive: true });
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
-    await t.db((d) => updateWorkspace(d, ws.id, { remoteUrl: remote }));
+    await updateWorkspace(t.space, ws.id, { remoteUrl: remote });
     // Someone else's work already has the name the agent will pick.
     const env = { ...process.env, GIT_AUTHOR_NAME: "x", GIT_AUTHOR_EMAIL: "x@x", GIT_COMMITTER_NAME: "x", GIT_COMMITTER_EMAIL: "x@x" };
     const tree = execFileSync("git", ["--git-dir", remote, "mktree"], { input: "", env }).toString().trim();
@@ -460,7 +460,7 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
     expect(card.summary).toContain("polvo/add-greeting-card-2");
 
     await t.engine.approvals.decide(t.space, asked.approvalId, "approve", { userId: t.ownerId, via: "app" });
-    const messages = () => t.db((d) => listSessionMessages(d, ref.sessionId));
+    const messages = () => listSessionMessages(t.space, ref.sessionId);
     await until(
       async () => (await messages()).some((m) => m.text.startsWith("Pushed polvo/add-greeting-card-2")),
       "the push",
@@ -493,7 +493,7 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
     const remote = path.join(t.dataDir, "remotes", `${ws.id}.git`);
     mkdirSync(remote, { recursive: true });
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
-    await t.db((d) => updateWorkspace(d, ws.id, { remoteUrl: remote }));
+    await updateWorkspace(t.space, ws.id, { remoteUrl: remote });
     const agent = await t.agent({ name: "Quill", defaultWorkspaceId: ws.id });
     const ref = await t.engine.threads.open(t.space, agent.id);
     const first = await say(ref.threadId, "race", [
@@ -515,7 +515,7 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
     execFileSync("git", ["--git-dir", remote, "update-ref", "refs/heads/polvo/race-me", base]);
 
     await t.engine.approvals.decide(t.space, asked.approvalId, "approve", { userId: t.ownerId, via: "app" });
-    const messages = () => t.db((d) => listSessionMessages(d, ref.sessionId));
+    const messages = () => listSessionMessages(t.space, ref.sessionId);
     await until(
       async () => (await messages()).some((m) => m.text.startsWith("Pushed polvo/race-me-2")),
       "the push",

@@ -28,7 +28,6 @@ import type { Child, ChildState, ReviewItem, Session, SpaceSettings } from "@pol
 import { isWorkspaceError } from "@polvo/workspaces";
 import type { CheckoutRef, MergeStat, TrialMerge } from "@polvo/workspaces";
 
-import { inSpace } from "../core/context.js";
 import type { SpaceRuntime } from "../core/context.js";
 import { EngineError, isEngineError } from "../core/errors.js";
 import { clip } from "../core/util.js";
@@ -81,21 +80,19 @@ export const pathsOf = (err: unknown): string => {
 
 /** Facts of a lead chat a merge needs: its title, its agent's name, the space's settings. */
 export async function leadFacts(_ctx: Ctx, space: SpaceRef, child: Child) {
-  return inSpace(space, async (d) => {
-    const lead = await getThread(d, child.parentThreadId);
-    const leadAgent = lead?.agentId ? await getAgent(d, lead.agentId) : null;
-    const thread = await getThread(d, child.childThreadId);
-    const childAgent = thread?.agentId ? await getAgent(d, thread.agentId) : null;
-    const name = leadAgent?.name ?? "the lead";
-    const leadTitle = lead
-      ? lead.title.trim() || (lead.isDefault ? name : "New chat")
-      : "the lead's chat";
-    return {
-      leadTitle,
-      childAgentName: childAgent?.name ?? "an agent",
-      settings: await getSpaceSettings(d),
-    };
-  });
+  const lead = await getThread(space, child.parentThreadId);
+  const leadAgent = lead?.agentId ? await getAgent(space, lead.agentId) : null;
+  const thread = await getThread(space, child.childThreadId);
+  const childAgent = thread?.agentId ? await getAgent(space, thread.agentId) : null;
+  const name = leadAgent?.name ?? "the lead";
+  const leadTitle = lead
+    ? lead.title.trim() || (lead.isDefault ? name : "New chat")
+    : "the lead's chat";
+  return {
+    leadTitle,
+    childAgentName: childAgent?.name ?? "an agent",
+    settings: await getSpaceSettings(space),
+  };
 }
 
 /**
@@ -111,7 +108,7 @@ export async function leadGuard(
 ): Promise<OrchestrationRefusal | null> {
   if (copies.leadSession.workspaceId !== copies.childSession.workspaceId) {
     const folderId = copies.childSession.workspaceId;
-    const folder = folderId ? await inSpace(space, (d) => getWorkspace(d, folderId)) : null;
+    const folder = folderId ? await getWorkspace(space, folderId) : null;
     const name = folder?.name ?? "the child's folder";
     return refuse(
       "lead_moved",
@@ -134,11 +131,12 @@ export async function patchChild(
 ): Promise<Child> {
   return ctx.eventLocks.run(child.childThreadId, async () => {
     for (let i = 0; i < 3; i++) {
-      const fresh = await inSpace(space, (d) => getChild(d, child.id));
+      const fresh = await getChild(space, child.id);
       if (!fresh) return child;
-      const moved = await inSpace(space, (d) =>
-        setChildState(d, child.id, stateOf(fresh), { from: [stateOf(fresh)], patch }),
-      );
+      const moved = await setChildState(space, child.id, stateOf(fresh), {
+        from: [stateOf(fresh)],
+        patch,
+      });
       if (moved) return moved;
     }
     return child;
@@ -153,11 +151,9 @@ export async function moveChild(
   from: readonly ChildState[],
   patch?: ChildPatch,
 ): Promise<Child> {
-  const moved = await inSpace(space, (d) =>
-    setChildState(d, child.id, to, { from, ...(patch ? { patch } : {}) }),
-  );
+  const moved = await setChildState(space, child.id, to, { from, ...(patch ? { patch } : {}) });
   if (moved) return moved;
-  return (await inSpace(space, (d) => getChild(d, child.id))) ?? child;
+  return (await getChild(space, child.id)) ?? child;
 }
 
 /** Commits the child's unsaved work on its branch, as the owner. No lease: the child is idle. */
@@ -179,7 +175,7 @@ export async function commitChild(
 export async function leadBusy(ctx: Ctx, space: SpaceRef, leadSession: Session): Promise<boolean> {
   if (ctx.engine.runs.isActive(leadSession.id)) return true;
   if (ctx.engine.threads.isCompacting(leadSession.threadId ?? "")) return true;
-  return (await inSpace(space, (d) => getActiveRun(d, leadSession.id))) !== null;
+  return (await getActiveRun(space, leadSession.id)) !== null;
 }
 
 /** Makes a review item of a stacked child's merge, moves the child to `in_review`, tells the owner. */
@@ -197,19 +193,17 @@ export async function requestReview(
 ): Promise<{ item: ReviewItem; child: Child }> {
   const { t, reasons } = o;
   const lines = t.stat.additions + t.stat.deletions;
-  const item = await inSpace(space, (d) =>
-    createReviewItem(d, {
-      kind: "child_merge",
-      childId: child.id,
-      reasons,
-      files: t.stat.files,
-      lines,
-      childSha: t.fromTip,
-      leadSha: t.intoTip,
-      ...(o.state ? { state: o.state } : {}),
-      ...(o.decidedBy ? { decidedBy: o.decidedBy } : {}),
-    }),
-  );
+  const item = await createReviewItem(space, {
+    kind: "child_merge",
+    childId: child.id,
+    reasons,
+    files: t.stat.files,
+    lines,
+    childSha: t.fromTip,
+    leadSha: t.intoTip,
+    ...(o.state ? { state: o.state } : {}),
+    ...(o.decidedBy ? { decidedBy: o.decidedBy } : {}),
+  });
   const moved = await moveChild(space, child, "in_review", MERGEABLE);
   if (item.state === "open") {
     o.log?.append({
@@ -278,9 +272,7 @@ export async function closeMerged(
 ): Promise<{ child: Child; closed: boolean }> {
   const { leadSession, childSession, leadRef, childRef } = copies;
   const { sha } = o;
-  await inSpace(space, (d) =>
-    updateSession(d, leadSession.id, { tipSha: sha, changes: "committed" }),
-  );
+  await updateSession(space, leadSession.id, { tipSha: sha, changes: "committed" });
   const merged = () =>
     o.log?.append({
       type: "child.merged",
@@ -307,9 +299,7 @@ export async function closeMerged(
   }
   // Its kept work is in the lead's branch now and goes out with the lead's pull request: the chat
   // has nothing of its own to keep or send any more.
-  await inSpace(space, (d) =>
-    updateSession(d, childSession.id, { checkoutPath: null, changes: "none" }),
-  );
+  await updateSession(space, childSession.id, { checkoutPath: null, changes: "none" });
   try {
     await ctx.engine.threads.archive(space, child.childThreadId, { host: true });
   } catch (err) {
@@ -353,11 +343,9 @@ export async function mergeApprovedLocked(
   let items: ReviewItem[];
   if (only) items = [only];
   else {
-    const mine = new Set(
-      (await inSpace(space, (d) => listChildren(d, leadThreadId))).map((c) => c.id),
-    );
+    const mine = new Set((await listChildren(space, leadThreadId)).map((c) => c.id));
     if (mine.size === 0) return "queued";
-    items = (await inSpace(space, (d) => listReviewItems(d, { states: ["approved"] }))).filter(
+    items = (await listReviewItems(space, { states: ["approved"] })).filter(
       (i) => mine.has(i.childId) && i.kind === "child_merge",
     );
   }
@@ -370,10 +358,10 @@ export async function mergeApprovedLocked(
 }
 
 async function mergeOne(ctx: Ctx, space: SpaceRef, item: ReviewItem): Promise<MergeOutcome> {
-  const child = await inSpace(space, (d) => getChild(d, item.childId));
+  const child = await getChild(space, item.childId);
   if (!child) return "changed";
   const finish = (note: string | null) =>
-    inSpace(space, (d) => setReviewState(d, item.id, "done", { from: ["approved"], note }));
+    setReviewState(space, item.id, "done", { from: ["approved"], note });
   if (isClosed(child)) {
     await finish("The child was dropped.");
     return "changed";
@@ -531,7 +519,7 @@ export async function proposalGuard(
 ): Promise<OrchestrationRefusal | null> {
   const workspaceId = copies.childSession.workspaceId;
   if (!workspaceId) return null;
-  const live = await inSpace(space, (d) => getLiveProposal(d, child.childThreadId, workspaceId));
+  const live = await getLiveProposal(space, child.childThreadId, workspaceId);
   return live ? refuse("has_proposal", sentences.hasProposal(child.title)) : null;
 }
 
@@ -547,10 +535,10 @@ export async function ownerMerge(
   childId: string,
   o: { by: { userId: string } },
 ): Promise<{ childId: string; outcome: MergeOutcome }> {
-  const found = await inSpace(space, (d) => getChild(d, childId));
+  const found = await getChild(space, childId);
   if (!found) throw new EngineError("not_found", "That child does not exist.");
   return ctx.leadLocks.run(found.parentThreadId, async () => {
-    const child = (await inSpace(space, (d) => getChild(d, childId))) ?? found;
+    const child = (await getChild(space, childId)) ?? found;
     const outcome = await ownerMergeLocked(ctx, space, child, o);
     return { childId, outcome };
   });
@@ -580,13 +568,14 @@ async function ownerMergeLocked(
   const own = await proposalGuard(space, child, copies);
   if (own) throw refusalError(own);
 
-  const item = await inSpace(space, (d) => getLiveReviewItem(d, child.id, "child_merge"));
+  const item = await getLiveReviewItem(space, child.id, "child_merge");
   if (item?.state === "open") {
     // The owner sees the reasons on the review screen and in the child row: pressing merge is
     // the same answer as approving there.
-    const approved = await inSpace(space, (d) =>
-      setReviewState(d, item.id, "approved", { from: ["open"], by: o.by.userId }),
-    );
+    const approved = await setReviewState(space, item.id, "approved", {
+      from: ["open"],
+      by: o.by.userId,
+    });
     if (!approved) throw new EngineError("not_open", "Someone else decided this review item.");
     return mergeApprovedLocked(ctx, space, child.parentThreadId, approved);
   }
@@ -655,7 +644,7 @@ export function listenMerge(ctx: Ctx): Disposable[] {
 
   const independentIn = (space: SpaceRef, threadId: string, fn: (c: Child) => Promise<void>) =>
     ctx.eventLocks.run(threadId, async () => {
-      const child = await inSpace(space, (d) => getChildByThread(d, threadId));
+      const child = await getChildByThread(space, threadId);
       if (!child || isClosed(child) || child.kind !== "independent") return;
       await fn(child);
     });
@@ -665,27 +654,24 @@ export function listenMerge(ctx: Ctx): Disposable[] {
     await independentIn(space, info.threadId, async (child) => {
       if (info.ok) {
         const patch = info.prUrl ? { prUrl: info.prUrl } : {};
-        let row = await inSpace(space, (d) =>
-          setChildState(d, child.id, "pr_open", { from: ["in_review"], patch }),
-        );
+        let row = await setChildState(space, child.id, "pr_open", { from: ["in_review"], patch });
         if (!row && info.prUrl)
-          row = await inSpace(space, (d) =>
-            setChildState(d, child.id, stateOf(child), { from: [stateOf(child)], patch }),
-          );
+          row = await setChildState(space, child.id, stateOf(child), {
+            from: [stateOf(child)],
+            patch,
+          });
         const now = row ?? child;
-        const live = await inSpace(space, (d) => getLiveReviewItem(d, child.id, "pull_request"));
+        const live = await getLiveReviewItem(space, child.id, "pull_request");
         if (!live) {
-          const item = await inSpace(space, (d) =>
-            createReviewItem(d, {
-              kind: "pull_request",
-              childId: child.id,
-              reasons: ["pull_request"],
-              files: 0,
-              lines: 0,
-              childSha: null,
-              leadSha: null,
-            }),
-          );
+          const item = await createReviewItem(space, {
+            kind: "pull_request",
+            childId: child.id,
+            reasons: ["pull_request"],
+            files: 0,
+            lines: 0,
+            childSha: null,
+            leadSha: null,
+          });
           deps.events.emit("review.requested", {
             spaceId: space.id,
             reviewItemId: item.id,
@@ -718,10 +704,7 @@ export function listenMerge(ctx: Ctx): Disposable[] {
     if (!["denied", "expired", "cancelled"].includes(approval.status)) return;
     const sessionId = approval.origin.sessionId;
     return (async () => {
-      const threadId =
-        approval.threadId ??
-        (await inSpace(space, (d) => getSession(d, sessionId)))?.threadId ??
-        null;
+      const threadId = approval.threadId ?? (await getSession(space, sessionId))?.threadId ?? null;
       if (!threadId) return;
       await independentIn(space, threadId, async (child) => {
         if (child.state !== "in_review") return;

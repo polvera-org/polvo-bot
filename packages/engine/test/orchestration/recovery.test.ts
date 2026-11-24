@@ -54,7 +54,7 @@ describe.skipIf(!reachable)("orchestration after a restart", () => {
     const child = await before.childOf(leadThreadId, "forever");
     busyChildId = child.id;
     await until(
-      async () => (await before.db((d) => getChild(d, child.id)))?.state === "running",
+      async () => (await getChild(before.space, child.id))?.state === "running",
       "the child to run",
     );
     before.orch.dispose();
@@ -69,7 +69,7 @@ describe.skipIf(!reachable)("orchestration after a restart", () => {
 
   it("fails a child that was working and delivers its restart report", async () => {
     await t.settle();
-    const child = (await t.db((d) => getChild(d, busyChildId)))!;
+    const child = (await getChild(t.space, busyChildId))!;
     expect(child.state).toBe("failed");
     expect(child.deliveredAt).not.toBeNull();
     const delivered = reportsIn(await t.messages(leadThreadId));
@@ -80,29 +80,27 @@ describe.skipIf(!reachable)("orchestration after a restart", () => {
   });
 
   it("starts a report message left in the lead's queue, and leaves an older owner message waiting", async () => {
-    const ids = await t.db(async (d) => {
-      const s = await ensureCurrentSegment(d, leadThreadId);
-      const ownerMsg = await appendMessage(d, {
-        sessionId: s.id,
-        author: { kind: "owner", ref: t.ownerId },
-        text: "an owner's message from before the restart",
-        status: "queued",
-      });
-      const hostMsg = await appendMessage(d, {
-        sessionId: s.id,
-        author: { kind: "system", ref: busyChildId },
-        text: "Host message: news from your children. (left over)",
-        card: { kind: "child_note", entries: [] },
-        status: "queued",
-      });
-      return { owner: ownerMsg.message.id, host: hostMsg.message.id };
+    const s = await ensureCurrentSegment(t.space, leadThreadId);
+    const ownerMsg = await appendMessage(t.space, {
+      sessionId: s.id,
+      author: { kind: "owner", ref: t.ownerId },
+      text: "an owner's message from before the restart",
+      status: "queued",
     });
+    const hostMsg = await appendMessage(t.space, {
+      sessionId: s.id,
+      author: { kind: "system", ref: busyChildId },
+      text: "Host message: news from your children. (left over)",
+      card: { kind: "child_note", entries: [] },
+      status: "queued",
+    });
+    const ids = { owner: ownerMsg.message.id, host: hostMsg.message.id };
     await t.engine.openSpace(t.space);
     await t.settle();
-    const [owner, host] = await t.db(async (d) => [
-      await getMessage(d, ids.owner),
-      await getMessage(d, ids.host),
-    ]);
+    const [owner, host] = [
+      await getMessage(t.space, ids.owner),
+      await getMessage(t.space, ids.host),
+    ];
     expect(host!.status).toBe("sent");
     expect(host!.runId).not.toBeNull();
     expect(owner!.status).toBe("queued");
@@ -122,23 +120,21 @@ describe.skipIf(!reachable)("orchestration after a restart", () => {
       parentThreadId: leadRef.threadId,
       title: "untasked",
     });
-    const row = await t.db((d) =>
-      createChild(d, {
-        parentThreadId: leadRef.threadId,
-        childThreadId: untasked.threadId,
-        kind: "stacked",
-        title: "untasked",
-        task: "never sent",
-        baseSha: null,
-        grants: { tools: [], credentials: [] },
-        spawnedByRunId: null,
-      }),
-    );
+    const row = await createChild(t.space, {
+      parentThreadId: leadRef.threadId,
+      childThreadId: untasked.threadId,
+      kind: "stacked",
+      title: "untasked",
+      task: "never sent",
+      baseSha: null,
+      grants: { tools: [], credentials: [] },
+      spawnedByRunId: null,
+    });
     await t.engine.openSpace(t.space);
     await t.settle();
-    const archived = await t.db((d) => getThread(d, orphan.threadId));
+    const archived = await getThread(t.space, orphan.threadId);
     expect(archived!.archivedAt).not.toBeNull();
-    const child = (await t.db((d) => getChild(d, row.id)))!;
+    const child = (await getChild(t.space, row.id))!;
     expect(child.state).toBe("failed");
     expect(child.report).toBe(
       "A restart happened before this child got its task. Send the task again with message_child.",

@@ -97,7 +97,6 @@ import {
   runLimitsFor,
 } from "../budget/index.js";
 import type { CostEstimator, CostSnapshot, EngineLimits, RunMeter } from "../budget/index.js";
-import { inSpace } from "../core/context.js";
 import type { EngineDeps, SpaceRuntime, Spaces } from "../core/context.js";
 import { EngineError, pausedError } from "../core/errors.js";
 import { Tasks, clip, deferred, firstLine, raceTimeout } from "../core/util.js";
@@ -577,7 +576,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   // Design 10: the egress proxy's decisions, counted per run and written to `run_egress`.
   const egressLog = createEgressLog({
     spaceOf: (runId) => active.get(runId)?.space ?? null,
-    write: (space, counts) => inSpace(space, (db) => addRunEgress(db, counts)),
+    write: (space, counts) => addRunEgress(space, counts),
     log,
     ...(deps.now ? { now: deps.now } : {}),
   });
@@ -597,10 +596,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       case "automation": {
         // Review N1, N2: the run's own record (who fired it, the editors of the copy it runs),
         // checked against the row. A run of another routine, or a missing one: no.
-        const [row, run] = await inSpace(a.space, async (db) => [
-          await getAutomation(db, o.automationId),
-          await getAutomationRun(db, o.automationRunId),
-        ] as const).catch(() => [null, null] as const);
+        const [row, run] = await (async () =>
+          [
+            await getAutomation(a.space, o.automationId),
+            await getAutomationRun(a.space, o.automationRunId),
+          ] as const)().catch(() => [null, null] as const);
         const own = run !== null && run.automationId === o.automationId ? run : null;
         return { kind: "routine", ownerRoutine: isOwnerRoutineRun(row, own, a.rt.owner.userId) };
       }
@@ -620,7 +620,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   // --- starting -----------------------------------------------------------------------------
 
   async function started(space: SpaceRef, run: Run): Promise<StartedRun> {
-    const session = await inSpace(space, (db) => getSession(db, run.sessionId));
+    const session = await getSession(space, run.sessionId);
     return {
       sessionId: run.sessionId,
       runId: run.id,
@@ -639,7 +639,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       throw new EngineError("invalid", "Pass a thread or a session, not both.");
     if (input.idempotencyKey) {
       const key = input.idempotencyKey;
-      const dup = await inSpace(space, (db) => getRunByIdempotencyKey(db, key));
+      const dup = await getRunByIdempotencyKey(space, key);
       if (dup) return started(space, dup);
     }
     const p = {
@@ -658,7 +658,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     }
     if (input.sessionId) {
       const id = input.sessionId;
-      const session = await inSpace(space, (db) => getSession(db, id));
+      const session = await getSession(space, id);
       if (!session) throw new EngineError("not_found", "That session does not exist.");
       if (session.agentId !== input.agentId)
         throw new EngineError("invalid", "That session belongs to another agent.");
@@ -666,18 +666,16 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     }
 
     // A session outside any thread: a delegated child, or an automation node's own session.
-    const agent = await inSpace(space, (db) => getAgent(db, input.agentId));
+    const agent = await getAgent(space, input.agentId);
     if (!agent || agent.deletedAt)
       throw new EngineError("agent_unavailable", "That agent does not exist.");
     // Before its session is made: a refused start leaves nothing behind.
     if (agent.pausedAt) throw pausedError(agent.name);
     const parent = internal.parent;
-    const parentSession = parent
-      ? await inSpace(space, (db) => getSession(db, parent.sessionId))
-      : null;
+    const parentSession = parent ? await getSession(space, parent.sessionId) : null;
     const share = !!(parent && internal.shareParentWorkdir && parentSession);
-    const session = await inSpace(space, async (db) => {
-      const created = await createSession(db, {
+    const session = await (async () => {
+      const created = await createSession(space, {
         kind: input.origin.kind === "automation" ? "routine" : "chat",
         agentId: agent.id,
         title: input.title ?? firstLine(input.prompt, 80),
@@ -695,7 +693,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       });
       if (!share) return created;
       return (
-        (await updateSession(db, created.id, {
+        (await updateSession(space, created.id, {
           slug: parentSession.slug,
           branch: parentSession.branch,
           baseSha: parentSession.baseSha,
@@ -703,7 +701,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           checkoutPath: parentSession.checkoutPath,
         })) ?? created
       );
-    });
+    })();
     return startInSession(space, session, p, internal);
   }
 
@@ -732,7 +730,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       throw new EngineError("unavailable", "An untrusted run cannot be delegated.");
     if (pin.mode !== "read" && pin.mode !== "edit")
       throw new EngineError("invalid", "A pinned checkout is read or edit.");
-    const agent = await inSpace(space, (db) => getAgent(db, input.agentId));
+    const agent = await getAgent(space, input.agentId);
     if (!agent || agent.deletedAt)
       throw new EngineError("agent_unavailable", "That agent does not exist.");
     if (agent.pausedAt) throw pausedError(agent.name);
@@ -746,7 +744,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           : "Pick a harness that can run on unvetted content (Claude) for this.",
         { reason: "harness_not_untrusted" },
       );
-    const workspace = await inSpace(space, (db) => getWorkspace(db, pin.workspaceId));
+    const workspace = await getWorkspace(space, pin.workspaceId);
     if (!workspace || workspace.archivedAt || workspace.status !== "ready")
       throw new EngineError("workspace_unavailable", "That workspace is not ready.");
     const rt = await spaces.resolve(space);
@@ -759,8 +757,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     const pinned = await workdirs.createPinned(space, rt, workspace, pin);
     let session: Session | null = null;
     try {
-      session = await inSpace(space, async (db) => {
-        const created = await createSession(db, {
+      session = await (async () => {
+        const created = await createSession(space, {
           kind: input.origin.kind === "automation" ? "routine" : "chat",
           agentId: agent.id,
           title: input.title ?? firstLine(input.prompt, 80),
@@ -773,7 +771,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           automationId: input.origin.kind === "automation" ? input.origin.automationId : null,
         });
         return (
-          (await updateSession(db, created.id, {
+          (await updateSession(space, created.id, {
             slug: pinned.branch ? pinned.branch.slice("agent/".length) : null,
             branch: pinned.branch,
             baseSha: pinned.baseSha,
@@ -782,7 +780,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
             changes: "none",
           })) ?? created
         );
-      });
+      })();
       return await startInSession(
         space,
         session,
@@ -793,9 +791,9 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       await workdirs.removePinned(rt, pinned, false).catch(() => undefined);
       if (session) {
         const id = session.id;
-        await inSpace(space, (db) =>
-          updateSession(db, id, { endedAt: new Date(), checkoutPath: null }),
-        ).catch(() => undefined);
+        await updateSession(space, id, { endedAt: new Date(), checkoutPath: null }).catch(
+          () => undefined,
+        );
       }
       throw err;
     }
@@ -824,14 +822,14 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   ): Promise<StartedRun & { messageId: string }> {
     if (shuttingDown) throw new EngineError("shutting_down", "The app is shutting down.");
     const rt = await spaces.resolve(space);
-    const { agent, prior, busy } = await inSpace(space, async (db) => ({
+    const { agent, prior, busy } = {
       agent:
         (session.agentId ?? internal.agentId)
-          ? await getAgent(db, (session.agentId ?? internal.agentId)!)
+          ? await getAgent(space, (session.agentId ?? internal.agentId)!)
           : null,
-      prior: await listSessionRuns(db, session.id),
-      busy: await getActiveRun(db, session.id),
-    }));
+      prior: await listSessionRuns(space, session.id),
+      busy: await getActiveRun(space, session.id),
+    };
     if (!agent || agent.deletedAt)
       throw new EngineError("agent_unavailable", "This chat's agent no longer exists.");
     // Paused by the owner: no new work of any kind (chat, automation step, delegation).
@@ -893,72 +891,68 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       throw new EngineError("unavailable", "This harness cannot run on unvetted content safely.");
 
     const plan = await planOf(space, { session, agent, origin: p.origin });
-    const grants: Grants =
-      internal.grants ??
-      plan?.grants ??
-      (await inSpace(space, async (db) => ({
+    const grants: Grants = internal.grants ??
+      plan?.grants ?? {
         tools: agentToolGrants(agent.allowedTools, registry),
-        credentials: await listAgentCredentialIds(db, agent.id),
-      })));
+        credentials: await listAgentCredentialIds(space, agent.id),
+      };
 
     const parent = internal.parent;
     const limits = { ...config.limits };
-    const created = await inSpace(space, async (db) => {
-      if (pick)
-        await updateSession(db, session.id, {
-          harness: pick.harness,
-          model: pick.model,
-          pickedBy: pick.source,
-          pickReason: pick.reason,
-        });
-      // The message first: its transcript seq must come before its run's.
-      let messageId = internal.messageId ?? internal.queuedMessageId ?? null;
-      if (!messageId) {
-        const { message } = await appendMessage(db, {
-          sessionId: session.id,
-          author: authorOf(p.origin),
-          text: p.prompt,
-          attachments: internal.attachments ?? [],
-          idempotencyKey: p.idempotencyKey ? `run:${p.idempotencyKey}` : null,
-        });
-        messageId = message.id;
-      }
-      const result = await createRun(db, {
-        sessionId: session.id,
-        agentId: agent.id,
-        harness: harnessId,
-        model,
-        parentRunId: parent?.runId ?? null,
-        rootRunId: parent?.rootRunId ?? null,
-        depth: parent ? parent.depth + 1 : 0,
-        grants: {
-          tools: grants.tools,
-          credentials: grants.credentials === "plugin_slots" ? [] : grants.credentials,
-        },
-        limits,
-        permission: untrusted ? untrusted.pinned.mode : "edit",
-        idempotencyKey: p.idempotencyKey ?? null,
-        origin: p.origin.kind,
+    if (pick)
+      await updateSession(space, session.id, {
+        harness: pick.harness,
+        model: pick.model,
+        pickedBy: pick.source,
+        pickReason: pick.reason,
       });
-      if (result.ok) {
-        if (internal.queuedMessageId)
-          await settleQueuedMessage(db, internal.queuedMessageId, {
-            status: "sent",
-            runId: result.run.id,
-          });
-        else await setMessageRun(db, messageId, result.run.id);
-      }
-      const segments =
-        result.ok && session.threadId && prior.length === 0 && (session.segmentIndex ?? 0) > 0
-          ? await listThreadSegments(db, session.threadId)
-          : [];
-      return {
-        result,
-        messageId,
-        segments,
-        session: (await getSession(db, session.id)) ?? session,
-      };
+    // The message first: its transcript seq must come before its run's.
+    let messageId = internal.messageId ?? internal.queuedMessageId ?? null;
+    if (!messageId) {
+      const { message } = await appendMessage(space, {
+        sessionId: session.id,
+        author: authorOf(p.origin),
+        text: p.prompt,
+        attachments: internal.attachments ?? [],
+        idempotencyKey: p.idempotencyKey ? `run:${p.idempotencyKey}` : null,
+      });
+      messageId = message.id;
+    }
+    const result = await createRun(space, {
+      sessionId: session.id,
+      agentId: agent.id,
+      harness: harnessId,
+      model,
+      parentRunId: parent?.runId ?? null,
+      rootRunId: parent?.rootRunId ?? null,
+      depth: parent ? parent.depth + 1 : 0,
+      grants: {
+        tools: grants.tools,
+        credentials: grants.credentials === "plugin_slots" ? [] : grants.credentials,
+      },
+      limits,
+      permission: untrusted ? untrusted.pinned.mode : "edit",
+      idempotencyKey: p.idempotencyKey ?? null,
+      origin: p.origin.kind,
     });
+    if (result.ok) {
+      if (internal.queuedMessageId)
+        await settleQueuedMessage(space, internal.queuedMessageId, {
+          status: "sent",
+          runId: result.run.id,
+        });
+      else await setMessageRun(space, messageId, result.run.id);
+    }
+    const segments =
+      result.ok && session.threadId && prior.length === 0 && (session.segmentIndex ?? 0) > 0
+        ? await listThreadSegments(space, session.threadId)
+        : [];
+    const created = {
+      result,
+      messageId,
+      segments,
+      session: (await getSession(space, session.id)) ?? session,
+    };
     if (!created.result.ok) {
       if (created.result.reason === "duplicate")
         return { ...(await started(space, created.result.run)), messageId: created.messageId };
@@ -1033,7 +1027,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       runId: run.id,
       redactor,
       coalesceMs: config.coalesceMs,
-      store: (rows) => inSpace(space, (db) => appendRunEvents(db, run.id, rows)),
+      store: (rows) => appendRunEvents(space, run.id, rows),
       publish: (batch) => hub.publish(run.id, batch),
       onStoreFailure: (err) => {
         log.error(
@@ -1436,7 +1430,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       }
     }
     // Untrusted: nothing carried in (no skills, memory or earlier conversation) and no app tools.
-    const skills = untrusted ? [] : await inSpace(space, (db) => listAgentSkills(db, a.agent.id));
+    const skills = untrusted ? [] : await listAgentSkills(space, a.agent.id);
     const mcp = untrusted ? null : x.mcp;
     const memoryDir = untrusted ? null : x.workdir.memoryDir;
     const conversationId =
@@ -1496,7 +1490,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     // yet, and the fresh-chat retry. A run already working keeps it until it ends.
     const agentSetting = x.summary
       ? false
-      : await inSpace(space, (db) => getAgent(db, a.agent.id)).then(
+      : await getAgent(space, a.agent.id).then(
           (row) => row?.autonomy === true && !row.deletedAt,
           (err: unknown) => {
             log.warn(
@@ -1673,9 +1667,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     const { a, runId, runDir, workdir, extras, computer } = o;
     const broker = r.broker;
     if (!broker) return null;
-    const slot = await inSpace(a.space, (db) =>
-      getCredentialBySlot(db, GITHUB_PLUGIN_ID, GITHUB_TOKEN_SLOT),
-    ).then(
+    const slot = await getCredentialBySlot(a.space, GITHUB_PLUGIN_ID, GITHUB_TOKEN_SLOT).then(
       (c) => c?.id ?? null,
       () => null,
     );
@@ -1705,7 +1697,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     space: SpaceRef,
     agent: Pick<Agent, "name" | "slug">,
   ): Promise<{ name: string; email: string }> {
-    const id = await inSpace(space, (db) => getGhIdentity(db)).catch(() => null);
+    const id = await getGhIdentity(space).catch(() => null);
     if (id?.login && id.userId)
       return { name: id.login, email: `${id.userId}+${id.login}@users.noreply.github.com` };
     return { name: agent.name, email: `${agent.slug}@agents.polvo.invalid` };
@@ -1810,7 +1802,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     try {
       if (untrusted) {
         // The pinned folder `start` made: no memory link, no workdir reuse (§6.1.3).
-        const workspace = await inSpace(space, (db) => getWorkspace(db, a.session.workspaceId!));
+        const workspace = await getWorkspace(space, a.session.workspaceId!);
         a.workdir = {
           path: untrusted.checkoutPath,
           checkout: checkoutRefOf(spaces, rt, a.session),
@@ -1922,7 +1914,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       harness.capabilities.tools && !untrusted
         ? (await proxy.toolNames(scope)).filter((n) => n !== PERMISSION_TOOL)
         : [];
-    const prior = await inSpace(space, (db) => listSessionRuns(db, a.session.id));
+    const prior = await listSessionRuns(space, a.session.id);
     const extraEnv = await extraEnvOf(a);
     // A helper whose caller ended meanwhile has no environment to take (design 8.2).
     if (extraEnv === null) return end(a, { state: "cancelled", endReason: "parent" });
@@ -1988,7 +1980,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     for (const s of req.skills) a.estimator.seed(s.body);
     if (a.ending) return;
 
-    await inSpace(space, (db) => markRunRunning(db, run.id));
+    await markRunRunning(space, run.id);
     a.log.append({ type: "run.status", status: "running" });
     // Said on every run the agent asked it for: on, or why not. A computer run says what it has.
     const said = a.computer ? COMPUTER_NOTICE : autonomyNotice(autonomy);
@@ -2127,7 +2119,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     // Recorded so that recovery can stop this process group if the host dies before it does.
     if (handle.pid !== undefined) {
       const proc = { pid: handle.pid, command: handle.command ?? null };
-      await inSpace(a.space, (db) => setRunProcess(db, a.run.id, proc)).catch((err: unknown) =>
+      await setRunProcess(a.space, a.run.id, proc).catch((err: unknown) =>
         log.warn(
           { runId: a.run.id, err: redactor.redactError(err) },
           "could not record the harness pid",
@@ -2174,7 +2166,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   async function storeConversation(a: Active, conversationId: string | null): Promise<void> {
     const sessionId = a.session.id;
     a.session = { ...a.session, conversationId };
-    await inSpace(a.space, (db) => updateSession(db, sessionId, { conversationId }));
+    await updateSession(a.space, sessionId, { conversationId });
   }
 
   /**
@@ -2205,7 +2197,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           if (a.holdConversation) break;
           const sessionId = a.session.id;
           tasks.spawn(
-            () => inSpace(a.space, (db) => updateSession(db, sessionId, { conversationId: ev.id })),
+            () => updateSession(a.space, sessionId, { conversationId: ev.id }),
             (err) =>
               log.error({ err: redactor.redactError(err) }, "could not store the conversation id"),
           );
@@ -2338,17 +2330,15 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     const mine = state.ownMicrousd + state.toolMicrousd;
     const delta = mine - a.rolled;
     a.rolled = mine;
-    await inSpace(a.space, async (db) => {
-      await checkpointRunUsage(db, a.run.id, {
-        turns: a.turns,
-        costMicrousd: state.ownMicrousd,
-        costEstimated: snap.estimated,
-        ...(isSubscription(a.billing) ? { apiEquivMicrousd: snap.costMicrousd } : {}),
-        inputTokens: snap.inputTokens,
-        outputTokens: snap.outputTokens,
-      });
-      if (delta > 0 && a.run.parentRunId) await addDelegatedCost(db, a.run.id, delta);
+    await checkpointRunUsage(a.space, a.run.id, {
+      turns: a.turns,
+      costMicrousd: state.ownMicrousd,
+      costEstimated: snap.estimated,
+      ...(isSubscription(a.billing) ? { apiEquivMicrousd: snap.costMicrousd } : {}),
+      inputTokens: snap.inputTokens,
+      outputTokens: snap.outputTokens,
     });
+    if (delta > 0 && a.run.parentRunId) await addDelegatedCost(a.space, a.run.id, delta);
     if (delta > 0) {
       let up = a.run.parentRunId;
       while (up) {
@@ -2402,13 +2392,12 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     );
     // A rewritten branch is shown on the Work strip until GitHub has the new tip (design 8.4).
     if (adopted?.rewritten && workspaceId)
-      await inSpace(a.space, (db) =>
-        upsertSessionWork(db, a.session.id, workspaceId, { rewrittenAt: now() }),
-      ).catch((err: unknown) =>
-        log.error(
-          { runId: a.run.id, err: redactor.redactError(err) },
-          "could not record the rewritten branch",
-        ),
+      await upsertSessionWork(a.space, a.session.id, workspaceId, { rewrittenAt: now() }).catch(
+        (err: unknown) =>
+          log.error(
+            { runId: a.run.id, err: redactor.redactError(err) },
+            "could not record the rewritten branch",
+          ),
       );
   }
 
@@ -2516,21 +2505,17 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           await adoptAtEnd(a, x.checkout, x.workspace.name, x.workspace.id);
         else await workspaces.foldAgentCommits(x.checkout);
         const st = await workspaces.status(x.checkout);
-        const row = await inSpace(space, (db) =>
-          getSessionWorkspace(db, a.session.id, x.workspace.id),
-        );
-        await inSpace(space, (db) =>
-          updateSessionWorkspace(db, a.session.id, x.workspace.id, {
-            tipSha: st.tipSha,
-            changes: !st.clean
-              ? "uncommitted"
-              : row?.changes === "pr_open"
-                ? "pr_open"
-                : st.appCommits > 0
-                  ? "committed"
-                  : "none",
-          }),
-        );
+        const row = await getSessionWorkspace(space, a.session.id, x.workspace.id);
+        await updateSessionWorkspace(space, a.session.id, x.workspace.id, {
+          tipSha: st.tipSha,
+          changes: !st.clean
+            ? "uncommitted"
+            : row?.changes === "pr_open"
+              ? "pr_open"
+              : st.appCommits > 0
+                ? "committed"
+                : "none",
+        });
       } catch (err) {
         fail(`could not read the extra folder ${x.workspace.name}`)(err);
       }
@@ -2587,28 +2572,28 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     await a.log.flush().catch(fail("could not flush the run's events"));
 
     await checkpoint(a).catch(fail("cost checkpoint failed"));
-    const finalRun = await inSpace(space, async (db) => {
-      const row = await finishRun(db, run.id, {
+    const finalRun = await (async () => {
+      const row = await finishRun(space, run.id, {
         status: e.state as Exclude<RunState, "queued" | "running">,
         endReason: e.endReason,
         errorMessage: error ?? null,
         report,
       });
       if (changes !== undefined || tipSha !== undefined)
-        await updateSession(db, a.session.id, {
+        await updateSession(space, a.session.id, {
           ...(changes !== undefined ? { changes } : {}),
           ...(tipSha !== undefined ? { tipSha } : {}),
         });
-      await touchSession(db, a.session.id);
+      await touchSession(space, a.session.id);
       if (a.threadId) {
         const preview = firstLine(report.summary || error || "");
-        await recordThreadActivity(db, a.threadId, {
+        await recordThreadActivity(space, a.threadId, {
           ...(preview ? { preview } : {}),
           unread: true,
         });
       }
-      return row ?? (await getRun(db, run.id)) ?? run;
-    }).catch((err: unknown) => {
+      return row ?? (await getRun(space, run.id)) ?? run;
+    })().catch((err: unknown) => {
       fail("could not store the run's end")(err);
       return run;
     });
@@ -2624,14 +2609,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     // stays for the caller's checks and `publishFix` (design §6.9); discarding it removes it.
     const pinned = a.internal.untrusted?.pinned ?? null;
     if (pinned)
-      await inSpace(space, (db) =>
-        updateSession(db, a.session.id, {
-          endedAt: new Date(),
-          ...(pinned.mode === "read" ? { checkoutPath: null, changes: "none" as const } : {}),
-        }),
-      ).catch(fail("could not close an untrusted run's session"));
-    const session =
-      (await inSpace(space, (db) => getSession(db, a.session.id)).catch(() => null)) ?? a.session;
+      await updateSession(space, a.session.id, {
+        endedAt: new Date(),
+        ...(pinned.mode === "read" ? { checkoutPath: null, changes: "none" as const } : {}),
+      }).catch(fail("could not close an untrusted run's session"));
+    const session = (await getSession(space, a.session.id).catch(() => null)) ?? a.session;
 
     a.mainLease = null;
     a.lease?.();
@@ -2694,10 +2676,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   // --- summaries ----------------------------------------------------------------------------
 
   async function transcriptSummary(space: SpaceRef, sessionId: string): Promise<string> {
-    const { messages, runs } = await inSpace(space, async (db) => ({
-      messages: await listSessionMessages(db, sessionId),
-      runs: await listSessionRuns(db, sessionId),
-    }));
+    const { messages, runs } = {
+      messages: await listSessionMessages(space, sessionId),
+      runs: await listSessionRuns(space, sessionId),
+    };
     const asked = messages
       .filter((m) => m.authorKind === "owner" && m.text.trim())
       .slice(-6)
@@ -2727,18 +2709,15 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     sessionId: string,
     currentRunId: string | null,
   ): Promise<string | null> {
-    const { messages, runs, agentNames } = await inSpace(space, async (db) => {
-      const messages = await listSessionMessages(db, sessionId);
-      const runs = await listSessionRuns(db, sessionId);
-      // Who posted the messages another agent wrote (a helper's report in its lead's chat).
-      const agentNames = new Map<string, string>();
-      for (const m of messages) {
-        if (m.authorKind !== "agent" || !m.authorRef || agentNames.has(m.authorRef)) continue;
-        const agent = await getAgent(db, m.authorRef);
-        if (agent) agentNames.set(agent.id, agent.name);
-      }
-      return { messages, runs, agentNames };
-    });
+    const messages = await listSessionMessages(space, sessionId);
+    const runs = await listSessionRuns(space, sessionId);
+    // Who posted the messages another agent wrote (a helper's report in its lead's chat).
+    const agentNames = new Map<string, string>();
+    for (const m of messages) {
+      if (m.authorKind !== "agent" || !m.authorRef || agentNames.has(m.authorRef)) continue;
+      const agent = await getAgent(space, m.authorRef);
+      if (agent) agentNames.set(agent.id, agent.name);
+    }
     if (!runs.some((x) => x.id !== currentRunId)) return null;
     return recordBody(
       recordItems({
@@ -2787,7 +2766,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     }
     // No answer (no resume, no fork, no budget, too slow, failed): the record of the turns, the
     // same one a harness without resume is given, after the note this session itself started from.
-    const session = await inSpace(space, (db) => getSession(db, sessionId));
+    const session = await getSession(space, sessionId);
     const record = await conversationRecord(space, sessionId, null);
     // Redacted again: a credential added since the note was stored is masked too.
     const earlier = session?.summary?.trim()
@@ -2815,12 +2794,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     o: { prompt: string; ref: string; fork?: boolean; timeoutMs?: number },
   ): Promise<string | null> {
     const rt = await spaces.resolve(space);
-    const session = await inSpace(space, (db) => getSession(db, sessionId));
+    const session = await getSession(space, sessionId);
     if (!session) throw new EngineError("not_found", "That session does not exist.");
     const harness = session.harness ? deps.registry(space.id).harness(session.harness) : undefined;
-    const agent = session.agentId
-      ? await inSpace(space, (db) => getAgent(db, session.agentId!))
-      : null;
+    const agent = session.agentId ? await getAgent(space, session.agentId) : null;
     if (!harness || !agent || !harness.capabilities.resume || !session.conversationId) return null;
     if (o.fork && !harness.capabilities.fork) return null;
 
@@ -2841,7 +2818,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       if (!o.fork) lease = await workspaces.acquireRun(workdir.path);
       // The CLI reports the conversation's cumulative cost; what the session's runs cost is not
       // this ask's.
-      const prior = await inSpace(space, (db) => listSessionRuns(db, session.id));
+      const prior = await listSessionRuns(space, session.id);
       const built = await buildRequest(
         { space, rt, session, agent },
         {
@@ -2953,11 +2930,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   // --- the service --------------------------------------------------------------------------
 
   async function outcome(space: SpaceRef, runId: string): Promise<RunOutcome | null> {
-    const row = await inSpace(space, async (db) => {
-      const run = await getRun(db, runId);
+    const row = await (async () => {
+      const run = await getRun(space, runId);
       if (!run) return null;
-      return { run, session: await getSession(db, run.sessionId) };
-    });
+      return { run, session: await getSession(space, run.sessionId) };
+    })();
     if (!row) throw new EngineError("not_found", "That run does not exist.");
     if (!isTerminalRunState(row.run.status as RunState)) return null;
     return outcomeOf(row.run, row.session ?? { threadId: null, segmentIndex: null });

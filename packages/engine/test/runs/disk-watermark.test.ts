@@ -64,7 +64,10 @@ describe.skipIf(!reachable)("the disk watermark", () => {
     const events = await t.events(low.runId);
     assertRunLog(events);
     expect(status(events)).toMatchObject({ status: "failed", endReason: "error", error: why });
-    expect(await t.db((d) => getRun(d, low.runId))).toMatchObject({ status: "failed", endReason: "error" });
+    expect(await getRun(t.space, low.runId)).toMatchObject({
+      status: "failed",
+      endReason: "error",
+    });
     // Before the harness, and the reading is of POLVO_DATA_DIR.
     expect(fake.runs.some((r) => r.runId === low.runId)).toBe(false);
     expect(reads.at(-1)).toBe(t.dataDir);

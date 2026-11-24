@@ -44,10 +44,10 @@ describe.skipIf(!reachable)("spawn", () => {
     return t.engine.internals.spaces.paths(rt).mirror(t.ws.id);
   };
   const sessionOf = (threadId: string) =>
-    t.db(async (d) => {
-      const thread = await getThread(d, threadId);
-      return getSession(d, thread!.currentSessionId!);
-    });
+    (async () => {
+      const thread = await getThread(t.space, threadId);
+      return getSession(t.space, thread!.currentSessionId!);
+    })();
 
   it("is offered only to an agent that may lead, in a chat that is not a child chat", async () => {
     const plain = await t.member("Plain");
@@ -123,7 +123,7 @@ describe.skipIf(!reachable)("spawn", () => {
     expect(gitIn(m, "log", "-1", "--format=%s", leadTip)).toBe("Before spawning: Read the notes");
     expect(childSession!.baseSha).toBe(leadTip);
     // The task the child got names its branch; the lead's transcript shows the child.
-    const firstRun = (await t.db((d) => listSessionRuns(d, childSession!.id)))[0]!;
+    const firstRun = (await listSessionRuns(t.space, childSession!.id))[0]!;
     const task = t.fake.runs.find((r) => r.runId === firstRun.id)!;
     expect(task.prompt).toContain(`on the branch ${childSession!.branch}`);
     expect(task.prompt).toContain("Read the notes\nand more");

@@ -9,7 +9,6 @@ import { getChild, getChildByThread, listAgentCredentialIds } from "@polvo/db";
 import { KeyedMutex } from "@polvo/workspaces";
 
 import type { Engine } from "../compose/index.js";
-import { inSpace } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import { Tasks } from "../core/util.js";
 import { helperKeeps, intersectGrants, ownGrants } from "../delegation/grants.js";
@@ -116,10 +115,10 @@ export function createOrchestration(
     async planRun(space, { session, agent, origin }) {
       const threadId = session.threadId;
       if (!threadId) return null;
-      const child = await inSpace(space, (d) => getChildByThread(d, threadId));
+      const child = await getChildByThread(space, threadId);
       if (!child || isClosed(child)) return null;
       const registry = deps.registry(space.id);
-      const credentialIds = await inSpace(space, (d) => listAgentCredentialIds(d, agent.id));
+      const credentialIds = await listAgentCredentialIds(space, agent.id);
       return {
         queueClass: origin.kind === "owner" || origin.kind === "channel" ? "first" : "background",
         grants: intersectGrants(
@@ -135,7 +134,7 @@ export function createOrchestration(
   };
 
   async function mustChild(space: SpaceRef, childId: string) {
-    const child = await inSpace(space, (d) => getChild(d, childId));
+    const child = await getChild(space, childId);
     if (!child) throw new EngineError("not_found", "That child does not exist.");
     return child;
   }
@@ -144,7 +143,7 @@ export function createOrchestration(
     extension,
     children: (space, leadThreadId) => listViews(ctx, space, leadThreadId),
     async child(space, childId) {
-      const child = await inSpace(space, (d) => getChild(d, childId));
+      const child = await getChild(space, childId);
       return child ? viewOf(ctx, space, child) : null;
     },
     async stop(space, childId, o) {

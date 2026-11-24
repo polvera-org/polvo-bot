@@ -15,7 +15,6 @@ import { privilegedCommand } from "@polvo/workspaces";
 import type { Release } from "@polvo/workspaces";
 
 import type { EngineAudit } from "../audit/index.js";
-import { inSpace } from "../core/context.js";
 import type { EngineDeps, Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
@@ -179,13 +178,11 @@ export function createChecks(d: ChecksDeps): Checks {
   ): Promise<CheckOutcome> {
     const startedAt = Date.now();
     const rt = await d.spaces.resolve(space);
-    const { session, workspace } = await inSpace(space, async (db) => {
-      const s = await getSession(db, sessionId);
-      return {
-        session: s,
-        workspace: s?.workspaceId ? await getWorkspace(db, s.workspaceId) : null,
-      };
-    });
+    const s = await getSession(space, sessionId);
+    const { session, workspace } = {
+      session: s,
+      workspace: s?.workspaceId ? await getWorkspace(space, s.workspaceId) : null,
+    };
     if (!session) throw new EngineError("not_found", "That chat does not exist.");
 
     // 1. Is there anything to run, and may it run now?

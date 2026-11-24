@@ -10,7 +10,7 @@ import { ManagedWorkspaces, Sandbox } from "@polvo/kernel";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import { getSession, updateWorkspace } from "@polvo/db";
-import type { Workspace } from "@polvo/db";
+import type { Workspace, WorkspacePatch } from "@polvo/db";
 import { createWorkspaces, type CheckoutRef } from "@polvo/workspaces";
 
 import { fixRefusal, fixRemoteBranch, landRefusal, mergeRefusal } from "../../src/publish.js";
@@ -21,6 +21,17 @@ import type { TestDb } from "../support/safety-db.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
+
+/**
+ * Marks a workspace as the github plugin's `acme/app`. The plugin's own path makes a new row
+ * (`insertManagedWorkspace`); these tests turn an existing one, so they set the two columns,
+ * which the workspace patch writes but does not offer.
+ */
+const markManaged = (t: TestEngine, id: string) =>
+  updateWorkspace(t.space, id, {
+    managedByPlugin: "github",
+    managedKey: "acme/app",
+  } as unknown as WorkspacePatch);
 
 const git = (cwd: string, ...args: string[]) => {
   const r = spawnSync("git", args, {
@@ -124,7 +135,7 @@ describe.skipIf(!reachable)("publishFix", () => {
     // The "GitHub" side: a bare repository where the PR's head branch lives.
     remote = path.join(t.dataDir, "remote.git");
     git(t.dataDir, "clone", "-q", "--bare", src, remote);
-    await t.db((d) => updateWorkspace(d, ws.id, { remoteUrl: remote }));
+    await updateWorkspace(t.space, ws.id, { remoteUrl: remote });
   });
   afterAll(async () => {
     await t?.dispose();
@@ -143,7 +154,7 @@ describe.skipIf(!reachable)("publishFix", () => {
       checkout: { workspaceId: ws.id, fetchRef: "refs/pull/1/head", sha: prSha, mode: "edit", branch: "agent/fix-1-abc" },
     });
     await t.done(started.runId);
-    const session = (await t.db((d) => getSession(d, started.sessionId)))!;
+    const session = (await getSession(t.space, started.sessionId))!;
     const wsx = createWorkspaces({ dataDir: t.dataDir, allowLocalRemotes: true });
     // The mirror the engine uses: the checkout borrows its objects (`clone --shared`).
     const objects = readFileSync(
@@ -209,10 +220,8 @@ describe.skipIf(!reachable)("publishFix", () => {
       code: "refused",
       detail: { reason: "not_managed" },
     });
-    await t.db((d) =>
-      d.execute(`update workspaces set managed_by_plugin = 'github', managed_key = 'acme/app' where id = '${ws.id}'`),
-    );
-    const session = (await t.db((d) => getSession(d, started.sessionId)))!;
+    await markManaged(t, ws.id);
+    const session = (await getSession(t.space, started.sessionId))!;
     expect(await svc.commitFix(t.space, { ...q, message: "nothing" })).toEqual({ sha: null, files: 0 });
     writeFileSync(path.join(session.checkoutPath!, "fixed.txt"), "fixed\n");
     const out = await svc.commitFix(t.space, {
@@ -232,7 +241,7 @@ describe.skipIf(!reachable)("publishFix", () => {
 
     await svc.discardFix(t.space, q);
     expect(existsSync(session.checkoutPath!)).toBe(false);
-    expect((await t.db((d) => getSession(d, started.sessionId)))!.checkoutPath).toBeNull();
+    expect((await getSession(t.space, started.sessionId))!.checkoutPath).toBeNull();
     await svc.discardFix(t.space, q); // idempotent
   });
 
@@ -249,10 +258,8 @@ describe.skipIf(!reachable)("publishFix", () => {
       checkout: { workspaceId: ws.id, fetchRef: "refs/pull/1/head", sha: prSha, mode: "edit", branch },
     });
     await t.done(started.runId);
-    await t.db((d) =>
-      d.execute(`update workspaces set managed_by_plugin = 'github', managed_key = 'acme/app' where id = '${ws.id}'`),
-    );
-    return (await t.db((d) => getSession(d, started.sessionId)))!;
+    await markManaged(t, ws.id);
+    return (await getSession(t.space, started.sessionId))!;
   }
   const remoteHas = (ref: string) =>
     spawnSync("git", ["--git-dir", remote, "rev-parse", "--verify", "-q", ref]).status === 0;
@@ -419,7 +426,7 @@ describe.skipIf(!reachable)("publishFix", () => {
     });
     expect(git(remote, "rev-parse", "refs/heads/polvo/fix-1-taken")).toBe(prSha);
     expect(remoteHas("refs/heads/agent/fix-1-taken")).toBe(false);
-    expect((await t.db((d) => getSession(d, taken.id)))!.prUrl).toBeNull();
+    expect((await getSession(t.space, taken.id))!.prUrl).toBeNull();
 
     // Polvo's own branch: created on the first publish, updated on the next one.
     const own = await fixSession("agent/fix-1-own");

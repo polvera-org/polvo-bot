@@ -13,7 +13,6 @@ import {
 import { classifyRemoteUrl, isWorkspaceError, stripUserInfo } from "@polvo/workspaces";
 import type { Workspaces } from "@polvo/workspaces";
 
-import { inSpace } from "./core/context.js";
 import type { EngineConfig, Spaces } from "./core/context.js";
 import { EngineError } from "./core/errors.js";
 import type { SecretRedactor } from "./redact/index.js";
@@ -65,30 +64,25 @@ export function createManagedWorkspaces(d: ManagedWorkspacesDeps): ManagedWorksp
       if (!q.pluginId || !q.key || !q.credentialSlot)
         throw new EngineError("invalid", "A managed workspace needs a plugin, a key and a slot.");
       checkManagedCloneUrl(q.cloneUrl, config.githubGitBase);
-      const found = await inSpace(space, (db) => findManagedWorkspace(db, q.pluginId, q.key));
+      const found = await findManagedWorkspace(space, q.pluginId, q.key);
       if (found) {
-        if (found.archivedAt) await inSpace(space, (db) => setWorkspaceArchived(db, found.id, false));
+        if (found.archivedAt) await setWorkspaceArchived(space, found.id, false);
         if (found.status !== "ready") await d.actions.prepareWorkspace(space, found.id);
         return { workspaceId: found.id };
       }
-      const credentialId = await inSpace(
-        space,
-        async (db) => (await getCredentialBySlot(db, q.pluginId, q.credentialSlot))?.id ?? null,
-      );
-      const row = await inSpace(space, async (db) => {
-        const made = await insertManagedWorkspace(db, {
-          pluginId: q.pluginId,
-          key: q.key,
-          name: q.name,
-          cloneUrl: q.cloneUrl,
-          remoteUrl: stripUserInfo(q.cloneUrl),
-          network: "off",
-          cloneCredentialId: credentialId,
-          pushCredentialId: credentialId,
-        });
-        // Lost a race with another ensure: that one's row.
-        return made ?? (await findManagedWorkspace(db, q.pluginId, q.key));
+      const credentialId =
+        (await getCredentialBySlot(space, q.pluginId, q.credentialSlot))?.id ?? null;
+      const made = await insertManagedWorkspace(space, {
+        pluginId: q.pluginId,
+        key: q.key,
+        name: q.name,
+        cloneUrl: q.cloneUrl,
+        remoteUrl: stripUserInfo(q.cloneUrl),
+        network: "off",
+        cloneCredentialId: credentialId,
+        pushCredentialId: credentialId,
       });
+      const row = made ?? (await findManagedWorkspace(space, q.pluginId, q.key));
       if (!row) throw new EngineError("conflict", "The managed workspace could not be created.");
       const ready = await d.actions.prepareWorkspace(space, row.id);
       if (ready?.status !== "ready")
@@ -100,13 +94,11 @@ export function createManagedWorkspaces(d: ManagedWorkspacesDeps): ManagedWorksp
     },
 
     async remove(space: SpaceRef, q) {
-      const found = await inSpace(space, (db) => findManagedWorkspace(db, q.pluginId, q.key));
+      const found = await findManagedWorkspace(space, q.pluginId, q.key);
       if (!found) return;
-      await inSpace(space, async (db) => {
-        await setWorkspaceArchived(db, found.id, true);
-        // A later `ensure` clones again.
-        await setWorkspaceStatus(db, found.id, "cloning");
-      });
+      await setWorkspaceArchived(space, found.id, true);
+      // A later `ensure` clones again.
+      await setWorkspaceStatus(space, found.id, "cloning");
       const rt = await spaces.resolve(space);
       await workspaces
         .removeMirror(spaces.paths(rt).mirror(found.id))

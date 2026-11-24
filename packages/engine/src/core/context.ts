@@ -13,8 +13,7 @@ import type {
   Services,
   SpaceRef,
 } from "@polvo/kernel";
-import { getSpace, getUser, withLandlordDb, withSpaceDb } from "@polvo/db";
-import type { TenantDb } from "@polvo/db";
+import { getSpace, getUser } from "@polvo/db";
 import type { Workspaces } from "@polvo/workspaces";
 
 import type { EngineBudget } from "../budget/index.js";
@@ -265,19 +264,6 @@ export interface SpaceRuntime {
   owner: { userId: string; name: string; email: string };
 }
 
-export const tenantOf = (space: Pick<SpaceRef, "id" | "schemaName">) => ({
-  spaceId: space.id,
-  schemaName: space.schemaName,
-});
-
-/** One tenant-scoped database call. */
-export function inSpace<T>(
-  space: Pick<SpaceRef, "id" | "schemaName">,
-  fn: (db: TenantDb) => Promise<T>,
-): Promise<T> {
-  return withSpaceDb(tenantOf(space), (db) => fn(db));
-}
-
 export interface EnginePaths {
   mirror(workspaceId: string): string;
   checkout(sessionId: string): string;
@@ -318,9 +304,9 @@ export class Spaces {
   async resolve(space: SpaceRef): Promise<SpaceRuntime> {
     const known = this.open.get(space.id);
     if (known) return known;
-    const row = await withLandlordDb((db) => getSpace(db, space.id));
+    const row = await getSpace(undefined, space.id);
     if (!row) throw new EngineError("not_found", "That space does not exist.");
-    const user = await withLandlordDb((db) => getUser(db, row.ownerUserId));
+    const user = await getUser(undefined, row.ownerUserId);
     const users = this.config.isolation === "users";
     if (users && (row.harnessUid === null || row.harnessGid === null))
       throw new EngineError(

@@ -1,23 +1,12 @@
 // The run slots' test databases (design 10.1). Creating and resetting them drives `pg`, so it
-// lives in @polvo/db (`createTestDatabases`) and is re-exported here; this file keeps what is
-// engine business: starting them without making the API depend on them, and the run's env.
+// lives in @polvo/db (`createTestDatabases`); this file keeps what is engine business: starting
+// them without making the API depend on them, and the run's env.
 import type { Logger } from "@polvo/kernel";
 import { LIVE_SERVER_MESSAGE } from "@polvo/db";
 import type { TestDatabases } from "@polvo/db";
 
 import type { EnvProvider } from "../runs/index.js";
 import type { SecretRedactor } from "../redact/index.js";
-
-export {
-  IDENTITY_QUERIES,
-  LIVE_SERVER_MESSAGE,
-  createTestDatabases,
-  sameServerAddress,
-  serverIdentity,
-  serverOf,
-  testDbName,
-} from "@polvo/db";
-export type { TestDatabases, TestDatabasesDeps } from "@polvo/db";
 
 /** Waits between attempts to start the test databases after a failure, the last one repeated. */
 export const START_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000, 60_000] as const;

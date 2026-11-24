@@ -57,14 +57,14 @@ describe.skipIf(!reachable)("scratch children", () => {
     db = await openTestDb();
     t = await startCrew({ space: await db.space() });
     // Two places per lead, so a third child fits only when the first two freed theirs.
-    await t.db((d) => updateSpaceSettings(d, { maxChildren: 2 }));
+    await updateSpaceSettings(t.space, { maxChildren: 2 });
   });
   afterAll(async () => {
     await t?.dispose();
     await db?.cleanup();
   });
 
-  const segmentOf = (threadId: string) => t.db((d) => ensureCurrentSegment(d, threadId));
+  const segmentOf = (threadId: string) => ensureCurrentSegment(t.space, threadId);
   const settledAs = (id: string, state: string) =>
     until(async () => (await childRow(t, id))?.state === state, `the child to be ${state}`);
 
@@ -123,7 +123,7 @@ describe.skipIf(!reachable)("scratch children", () => {
     const text = delivered.map((m) => m.text).join("\n");
     expect(text).toContain("pricing: 3 tiers");
     expect(text).toContain("draft: done");
-    expect(await t.db((d) => countLiveChildren(d, sent.threadId))).toBe(0);
+    expect(await countLiveChildren(t.space, sent.threadId)).toBe(0);
     for (const c of kids) expect((await childRow(t, c.id))!.deliveredAt).not.toBeNull();
 
     // A third fits under the limit of 2.
@@ -276,7 +276,7 @@ describe.skipIf(!reachable)("scratch children", () => {
       spawnStep({ agent: c.name, task: "Forever", title: "busy c" }),
     ]);
     await Promise.all([hangB.playing, hangC.playing]);
-    expect(await t.db((d) => countLiveChildren(d, sent.threadId))).toBe(2);
+    expect(await countLiveChildren(t.space, sent.threadId)).toBe(2);
 
     await leadOnly([toolStep("message_child", { child: finished.id, text: "Once more" })]);
     const r = refusalOf(lastResult(t, "message_child", finished.id));
@@ -331,14 +331,16 @@ describe.skipIf(!reachable)("scratch children after a restart", () => {
     const child = await before.childOf(leadThreadId, "forever");
     busyChildId = child.id;
     await until(
-      async () => (await before.db((d) => getChild(d, child.id)))?.state === "running",
+      async () => (await getChild(before.space, child.id))?.state === "running",
       "the child to run",
     );
     // A crash inside spawn: a scratch child chat with no row.
     orphanThreadId = (
-      await before.db((d) =>
-        createThread(d, { agentId: kid.id, origin: "child", parentThreadId: leadThreadId }),
-      )
+      await createThread(before.space, {
+        agentId: kid.id,
+        origin: "child",
+        parentThreadId: leadThreadId,
+      })
     ).id;
     before.orch.dispose();
     before.crash();
@@ -352,7 +354,7 @@ describe.skipIf(!reachable)("scratch children after a restart", () => {
 
   it("fails a working scratch child with a report that names no copy, and archives an orphan", async () => {
     await t.settle();
-    const child = (await t.db((d) => getChild(d, busyChildId)))!;
+    const child = (await getChild(t.space, busyChildId))!;
     expect(child.state).toBe("failed");
     expect(child.deliveredAt).not.toBeNull();
     const delivered = reportsIn(await t.messages(leadThreadId));
@@ -361,6 +363,6 @@ describe.skipIf(!reachable)("scratch children after a restart", () => {
       "A restart stopped this child before it finished. What it said so far is in its chat.",
     );
     expect(delivered[0]!.text).not.toContain("in its copy");
-    expect((await t.db((d) => getThread(d, orphanThreadId)))!.archivedAt).not.toBeNull();
+    expect((await getThread(t.space, orphanThreadId))!.archivedAt).not.toBeNull();
   });
 });

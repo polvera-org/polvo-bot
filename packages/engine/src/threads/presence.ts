@@ -11,7 +11,6 @@ import {
 import type { ThreadState } from "@polvo/db";
 
 import type { EngineApprovals } from "../approvals/index.js";
-import { inSpace } from "../core/context.js";
 
 export interface Presence {
   /** Recomputes the thread's state from its rows, stores it, and emits `thread.changed`. */
@@ -41,22 +40,22 @@ export function createPresence(deps: {
       if (!threadId) return null;
       try {
         const waiting = await deps.approvals.list(space, { status: "pending", threadId });
-        const state = await inSpace(space, async (db): Promise<ThreadState | null> => {
-          const thread = await getThread(db, threadId);
+        const state = await (async () => {
+          const thread = await getThread(space, threadId);
           if (!thread) return null;
           let next: ThreadState = "idle";
-          const segment = await getCurrentSegment(db, threadId);
-          const active = segment ? await getActiveRun(db, segment.id) : null;
+          const segment = await getCurrentSegment(space, threadId);
+          const active = segment ? await getActiveRun(space, segment.id) : null;
           if (waiting.length > 0) next = "waiting";
           else if (busy.has(threadId)) next = "compacting";
           else if (active) next = "working";
           else if (segment) {
-            const last = (await listSessionRuns(db, segment.id)).at(-1);
+            const last = (await listSessionRuns(space, segment.id)).at(-1);
             if (last && ["failed", "timed_out", "capped"].includes(last.status)) next = "error";
           }
-          if (thread.state !== next) await setThreadState(db, threadId, next);
+          if (thread.state !== next) await setThreadState(space, threadId, next);
           return next;
-        });
+        })();
         changed(space, threadId);
         return state;
       } catch (err) {

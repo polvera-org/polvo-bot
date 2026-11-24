@@ -47,7 +47,7 @@ async function inReview(t: Crew, o: Parameters<typeof family>[1] = {}) {
   const f = await family(t, o);
   put(f.childDir, "big.txt", lines(1001));
   await leadRun(t, f.lead, [merge(f)]);
-  const item = await t.db((d) => getLiveReviewItem(d, f.child.id));
+  const item = await getLiveReviewItem(t.space, f.child.id);
   if (!item) throw new Error("no review item");
   return { f, item };
 }
@@ -167,8 +167,9 @@ describe.skipIf(!reachable)("the review queue", () => {
     });
     expect(r.item.state).toBe("sent_back");
     await t.settle();
-    const msgs = await t.db(async (d) =>
-      listSessionMessages(d, (await ensureCurrentSegment(d, f.child.childThreadId)).id),
+    const msgs = await listSessionMessages(
+      t.space,
+      (await ensureCurrentSegment(t.space, f.child.childThreadId)).id,
     );
     const note = msgs.find((m) => m.text.includes("Split big.txt in two."))!;
     expect(note.text).toContain("The owner sent your work back with this note:");
@@ -179,7 +180,7 @@ describe.skipIf(!reachable)("the review queue", () => {
     }, "the child to report again");
     expect(row.closedAt).toBeNull();
     // The item is decided: a new merge_child makes a new one.
-    expect(await t.db((d) => getLiveReviewItem(d, f.child.id))).toBeNull();
+    expect(await getLiveReviewItem(t.space, f.child.id)).toBeNull();
   });
 
   it("no tool decides an item: the lead's tools are the seven of orchestration", () => {
@@ -212,7 +213,7 @@ describe.skipIf(!reachable)("the review queue", () => {
     await until(async () => (await childRow(t, f.child.id))?.state === "merged", "the merge");
     await t.settle();
     expect(read(f.leadDir, "big.txt")).toBe(lines(1001));
-    expect((await t.db((d) => getReviewItem(d, item.id)))!.state).toBe("done");
+    expect((await getReviewItem(t.space, item.id))!.state).toBe("done");
   });
 
   it("the owner writing to a child in review withdraws its item", async () => {
@@ -223,7 +224,7 @@ describe.skipIf(!reachable)("the review queue", () => {
       origin: owner(t.ownerId),
     });
     await t.settle();
-    const after = (await t.db((d) => getReviewItem(d, item.id)))!;
+    const after = (await getReviewItem(t.space, item.id))!;
     expect(after).toMatchObject({ state: "done", note: "The child changed after the request." });
     const row = (await childRow(t, f.child.id))!;
     expect(row.state).toBe("reported");
@@ -274,7 +275,7 @@ describe.skipIf(!reachable)("the owner's merge button", () => {
     void off.dispose();
     expect(r.outcome).toBe("in_review");
     expect(r.child.state).toBe("in_review");
-    const item = (await t.db((d) => getLiveReviewItem(d, f.child.id)))!;
+    const item = (await getLiveReviewItem(t.space, f.child.id))!;
     expect(item.state).toBe("open");
     expect(item.reasons).toContain("ci");
     expect(item.reasons.at(-1)).toBe("owner");
@@ -353,7 +354,7 @@ describe.skipIf(!reachable)("an independent child", () => {
     const remote = path.join(t.dataDir, "remotes", `${Math.random().toString(36).slice(2)}.git`);
     mkdirSync(remote, { recursive: true });
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
-    await t.db((d) => updateWorkspace(d, t.ws.id, { remoteUrl: remote }));
+    await updateWorkspace(t.space, t.ws.id, { remoteUrl: remote });
     const f = await family(t, { base: "branch" });
     expect(f.child.kind).toBe("independent");
     put(f.childDir, "feature.txt", "independent work\n");
@@ -407,7 +408,7 @@ describe.skipIf(!reachable)("an independent child", () => {
       /^polvo\/[a-z0-9-]+$/,
     );
     const item = await until(
-      () => t.db((d) => getLiveReviewItem(d, f.child.id, "pull_request")),
+      () => getLiveReviewItem(t.space, f.child.id, "pull_request"),
       "the pull request item",
     );
     expect(item).toMatchObject({ state: "open", reasons: ["pull_request"] });
@@ -456,7 +457,7 @@ describe.skipIf(!reachable)("an independent child", () => {
     const idle = await family(t, { base: "branch" });
     expect(await viewOf(idle)).toMatchObject({ files: 0, commits: 0, canOpenPr: true });
     // Without a remote there is no pull request to offer.
-    await t.db((d) => updateWorkspace(d, t.ws.id, { remoteUrl: null }));
+    await updateWorkspace(t.space, t.ws.id, { remoteUrl: null });
     expect(await viewOf(idle)).toMatchObject({ canOpenPr: false });
   });
 });
@@ -503,6 +504,6 @@ describe.skipIf(!reachable)("an approved merge across a restart", () => {
     );
     await t.settle();
     expect(read(f.leadDir, "big.txt")).toBe(lines(1001));
-    expect((await t.db((d) => getReviewItem(d, item.id)))!.state).toBe("done");
+    expect((await getReviewItem(t.space, item.id))!.state).toBe("done");
   });
 });

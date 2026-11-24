@@ -64,11 +64,11 @@ describe.skipIf(!reachable)("channel intake", () => {
   const lastSent = () => chat.sent.at(-1);
   const lastReply = () => lastSent()?.text;
   /** The chat of the direct message D1's top level. */
-  const dmChat = async () => (await t.db((d) => getThreadByOriginKey(d, "chat:dm:D1")))!.id;
-  const chatOfKey = (key: string) => t.db((d) => getThreadByOriginKey(d, `chat:${key}`));
+  const dmChat = async () => (await getThreadByOriginKey(t.space, "chat:dm:D1"))!.id;
+  const chatOfKey = (key: string) => getThreadByOriginKey(t.space, `chat:${key}`);
   const boundThread = async (key: string) => {
-    const b = await t.db((d) => getChannelBinding(d, "chat", key));
-    return b ? (await t.db((d) => getSession(d, b.sessionId)))?.threadId : null;
+    const b = await getChannelBinding(t.space, "chat", key);
+    return b ? (await getSession(t.space, b.sessionId))?.threadId : null;
   };
   const settle = async () => {
     await until(() => t.engine.runs.activeRunIds().length === 0, "runs to end");
@@ -105,7 +105,7 @@ describe.skipIf(!reachable)("channel intake", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(fake.runs).toHaveLength(0);
     expect(chat.sent).toHaveLength(0);
-    const audit = (await t.db((d) => listAudit(d))).filter((a) => a.action === "channel.rejected");
+    const audit = (await listAudit(t.space)).filter((a) => a.action === "channel.rejected");
     expect(audit).toHaveLength(1);
     expect(audit[0]).toMatchObject({ actorKind: "channel", actorRef: "chat" });
   });
@@ -127,7 +127,7 @@ describe.skipIf(!reachable)("channel intake", () => {
     expect(chat.sent[0]!.text).toContain("All done.");
     expect(chat.sent[0]!.text).not.toContain(SECRET);
     expect(await boundThread(msg.conversationKey)).toBe(await dmChat());
-    expect(await t.db(async (d) => getThread(d, await dmChat()))).toMatchObject({
+    expect(await getThread(t.space, await dmChat())).toMatchObject({
       agentId: agent.id,
       isDefault: false,
       origin: "channel",
@@ -143,7 +143,7 @@ describe.skipIf(!reachable)("channel intake", () => {
     expect(fake.calls.at(-1)).toMatchObject({ mode: "resume", req: { prompt: "and the kitchen" } });
     await until(() => lastReply() === "second", "the second reply");
     expect(lastSent()?.conversationKey).toBeUndefined();
-    expect(await t.db((d) => listAgentThreads(d, agent.id))).toHaveLength(1);
+    expect(await listAgentThreads(t.space, agent.id)).toHaveLength(1);
 
     // An archived DM chat comes back for the next top-level direct message.
     await t.engine.threads.archive(t.space, await dmChat());
@@ -152,8 +152,8 @@ describe.skipIf(!reachable)("channel intake", () => {
     await settle();
     await until(() => lastReply() === "back", "the reply after unarchive");
     expect(lastSent()?.conversationKey).toBeUndefined();
-    expect((await t.db(async (d) => getThread(d, await dmChat())))?.archivedAt).toBeNull();
-    expect(await t.db((d) => listAgentThreads(d, agent.id))).toHaveLength(1);
+    expect((await getThread(t.space, await dmChat()))?.archivedAt).toBeNull();
+    expect(await listAgentThreads(t.space, agent.id)).toHaveLength(1);
   });
 
   it("keeps where a conversation answers on its binding, so a restart still knows", async () => {
@@ -161,7 +161,7 @@ describe.skipIf(!reachable)("channel intake", () => {
     const first = inbound("where are you");
     await t.engine.intake.receive(t.space, first);
     await settle();
-    expect(await t.db((d) => getChannelBinding(d, "chat", first.conversationKey))).toMatchObject({
+    expect(await getChannelBinding(t.space, "chat", first.conversationKey)).toMatchObject({
       placeId: "D1",
     });
     fake.script(fakeScripts.reply("moved"));
@@ -173,9 +173,7 @@ describe.skipIf(!reachable)("channel intake", () => {
       }),
     );
     await settle();
-    expect((await t.db((d) => getChannelBinding(d, "chat", first.conversationKey)))?.placeId).toBe(
-      "D2",
-    );
+    expect((await getChannelBinding(t.space, "chat", first.conversationKey))?.placeId).toBe("D2");
   });
 
   it("a reply in the Slack thread under a direct message gets its own chat, and stays in it", async () => {
@@ -213,9 +211,9 @@ describe.skipIf(!reachable)("channel intake", () => {
     );
     await settle();
     expect(fake.calls.at(-1)).toMatchObject({ mode: "resume", req: { prompt: "second reply" } });
-    expect(await t.db((d) => listThreadSegments(d, own!.id))).toHaveLength(1);
+    expect(await listThreadSegments(t.space, own!.id)).toHaveLength(1);
     // D1's chat, D2's chat (the binding test above) and this thread's chat.
-    expect(await t.db((d) => listAgentThreads(d, agent.id))).toHaveLength(3);
+    expect(await listAgentThreads(t.space, agent.id)).toHaveLength(3);
   });
 
   it("a top-level message in a channel gets its own chat; replies in its thread stay there", async () => {
@@ -256,7 +254,7 @@ describe.skipIf(!reachable)("channel intake", () => {
       }),
     );
     await settle();
-    expect((await t.db((d) => getThread(d, own!.id)))?.archivedAt).toBeNull();
+    expect((await getThread(t.space, own!.id))?.archivedAt).toBeNull();
     await until(() => lastReply() === "back", "the answer after unarchive");
   });
 
@@ -264,13 +262,13 @@ describe.skipIf(!reachable)("channel intake", () => {
     const at = { conversationKey: "C1:500", place: { id: "C1", kind: "channel" as const } };
     fake.script(fakeScripts.reply("a"));
     fake.script(fakeScripts.reply("b"));
-    const before = (await t.db((d) => listAgentThreads(d, agent.id))).length;
+    const before = (await listAgentThreads(t.space, agent.id)).length;
     await Promise.all([
       t.engine.intake.receive(t.space, inbound("race one", at)),
       t.engine.intake.receive(t.space, inbound("race two", { ...at, isThreadReply: true })),
     ]);
     await settle();
-    expect(await t.db((d) => listAgentThreads(d, agent.id))).toHaveLength(before + 1);
+    expect(await listAgentThreads(t.space, agent.id)).toHaveLength(before + 1);
     expect(fake.runs.filter((r) => r.prompt.startsWith("race "))).toHaveLength(2);
   });
 
@@ -324,8 +322,7 @@ describe.skipIf(!reachable)("channel intake", () => {
     await settle();
     await until(() => lastReply() === "after the long job", "its reply");
 
-    const segs = async () =>
-      (await t.db(async (d) => listThreadSegments(d, await dmChat()))).length;
+    const segs = async () => (await listThreadSegments(t.space, await dmChat())).length;
     const before = await segs();
     await t.engine.intake.receive(t.space, inbound("/clear"));
     expect(lastReply()).toBe("Started a fresh conversation.");
@@ -333,7 +330,7 @@ describe.skipIf(!reachable)("channel intake", () => {
 
     // `new` is no command: a hint, no run, no segment, and no chat for a fresh Slack thread.
     const runsBefore = fake.runs.length;
-    const chatsBefore = (await t.db((d) => listAgentThreads(d, agent.id))).length;
+    const chatsBefore = (await listAgentThreads(t.space, agent.id)).length;
     await t.engine.intake.receive(t.space, inbound("/new"));
     expect(lastReply()).toBe(NEW_CHAT_HINT);
     await t.engine.intake.receive(
@@ -344,7 +341,7 @@ describe.skipIf(!reachable)("channel intake", () => {
     await settle();
     expect(fake.runs).toHaveLength(runsBefore);
     expect(await segs()).toBe(before + 1);
-    expect(await t.db((d) => listAgentThreads(d, agent.id))).toHaveLength(chatsBefore);
+    expect(await listAgentThreads(t.space, agent.id)).toHaveLength(chatsBefore);
 
     // Words that merely start like a command are messages.
     fake.script(fakeScripts.reply("not a command"));
@@ -427,10 +424,10 @@ describe.skipIf(!reachable)("channel intake: who answers", () => {
     ...over,
   });
   const boundAgent = async (key: string) => {
-    const b = await t.db((d) => getChannelBinding(d, "slack", key));
-    const s = b ? await t.db((d) => getSession(d, b.sessionId)) : null;
+    const b = await getChannelBinding(t.space, "slack", key);
+    const s = b ? await getSession(t.space, b.sessionId) : null;
     const threadId = s?.threadId;
-    const th = threadId ? await t.db((d) => getThread(d, threadId)) : null;
+    const th = threadId ? await getThread(t.space, threadId) : null;
     return th?.agentId;
   };
   const send = async (msg: InboundMessage) => {
@@ -465,7 +462,7 @@ describe.skipIf(!reachable)("channel intake: who answers", () => {
     expect(await send(dm({ place: { id: "D1", kind: "dm" } }))).toBe(polvo.id);
 
     // The space default wins over the main agent.
-    await t.db((d) => updateSpaceSettings(d, { defaultAgentId: juno.id }));
+    await updateSpaceSettings(t.space, { defaultAgentId: juno.id });
     expect(await send(dm({ place: { id: "D2", kind: "dm" } }))).toBe(juno.id);
 
     // The channel's answering agent wins over both, for a top-level DM and a new thread.
@@ -475,7 +472,7 @@ describe.skipIf(!reachable)("channel intake: who answers", () => {
     expect(await send(dm({ place: { id: "C1", kind: "channel" } }))).toBe(polvo.id);
 
     // Changing the setting routes a new DM's chat; a DM that has its chat keeps it and its agent.
-    await t.db((d) => updateSpaceSettings(d, { defaultAgentId: null }));
+    await updateSpaceSettings(t.space, { defaultAgentId: null });
     configured = juno.id;
     expect(await send(dm({ place: { id: "D4", kind: "dm" } }))).toBe(juno.id);
     expect(await send(dm({ place: { id: "D3", kind: "dm" } }))).toBe(polvo.id);

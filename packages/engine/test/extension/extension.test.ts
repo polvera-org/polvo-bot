@@ -129,8 +129,8 @@ describe.skipIf(!reachable)("the extension point", () => {
       payload: { state: "succeeded", summary: "12 files" },
     });
     expect(children).toHaveLength(1);
-    const child = (await t.db((d) => getRun(d, children[0]!)))!;
-    const parent = (await t.db((d) => getRun(d, sent.runId)))!;
+    const child = (await getRun(t.space, children[0]!))!;
+    const parent = (await getRun(t.space, sent.runId))!;
     expect(child).toMatchObject({
       parentRunId: parent.id,
       rootRunId: parent.id,
@@ -140,7 +140,7 @@ describe.skipIf(!reachable)("the extension point", () => {
       threadId: null,
       grants: { tools: ["test_read"] },
     });
-    expect(await t.db((d) => getSession(d, child.sessionId))).toMatchObject({
+    expect(await getSession(t.space, child.sessionId)).toMatchObject({
       parentSessionId: ref.sessionId,
       depth: 1,
       threadId: null,

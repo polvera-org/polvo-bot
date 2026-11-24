@@ -65,10 +65,10 @@ describe.skipIf(!reachable)("threads and segments", () => {
     assertRunLog(events);
     return { ...sent, outcome, events, req: harness.runs.find((r) => r.runId === sent.runId)! };
   }
-  const thread = (id: string) => t.db((d) => getThread(d, id));
-  const segments = (id: string) => t.db((d) => listThreadSegments(d, id));
+  const thread = (id: string) => getThread(t.space, id);
+  const segments = (id: string) => listThreadSegments(t.space, id);
   const texts = async (id: string, includeCleared = false) =>
-    (await t.db((d) => pageThread(d, id, { includeCleared }))).items
+    (await pageThread(t.space, id, { includeCleared })).items
       .filter((i) => i.kind === "message")
       .map((i) => (i.kind === "message" ? i.message.text : ""));
   const typesOf = (events: RunEvent[]) => events.map((e) => e.type).filter((x) => x !== "usage");
@@ -88,7 +88,7 @@ describe.skipIf(!reachable)("threads and segments", () => {
     expect(a.segmentIndex).toBe(0);
     expect(await segments(a.threadId)).toHaveLength(1);
     // The same for a routine's thread.
-    const automation = await t.db((d) => createAutomation(d, { name: "Nightly" }));
+    const automation = await createAutomation(t.space, { name: "Nightly" });
     const routine = await Promise.all(
       Array.from({ length: 6 }, () =>
         t.kernel.services.get(Sessions).routineThread(t.space, automation.id),
@@ -135,7 +135,7 @@ describe.skipIf(!reachable)("threads and segments", () => {
     expect(fake.calls.at(-1)).toMatchObject({ mode: "resume" });
     // Same conversation, same folder.
     expect(second.req.conversationId).toBe(
-      (await t.db((d) => getSession(d, a.sessionId)))?.conversationId,
+      (await getSession(t.space, a.sessionId))?.conversationId,
     );
     expect(second.req.conversationId).toBeTruthy();
     expect(second.req.workdir).toBe(req1.workdir);
@@ -405,7 +405,7 @@ describe.skipIf(!reachable)("threads and segments", () => {
     const agent = await t.agent({ name: "Engine", harness: "plain", defaultWorkspaceId: ws.id });
     const ref = await t.engine.threads.open(t.space, agent.id);
     const NOTE = "The owner asked for a landing page. The hero is done; the footer is not.";
-    const spentBefore = await t.db((d) => spaceSpendSince(d, new Date(0)));
+    const spentBefore = await spaceSpendSince(t.space, new Date(0));
 
     // Below the threshold nothing happens.
     plain.script([
@@ -494,13 +494,13 @@ describe.skipIf(!reachable)("threads and segments", () => {
     });
     expect(t.engine.threads.isCompacting(ref.threadId)).toBe(false);
     // The summary is not a run of the thread; its cost is on the space's books all the same.
-    const page = await t.db((d) => pageThread(d, ref.threadId));
+    const page = await pageThread(t.space, ref.threadId);
     expect(page.items.filter((i) => i.kind === "run")).toHaveLength(3);
     const runsCost = page.items.reduce(
       (n, i) => n + (i.kind === "run" ? i.run.costMicrousd : 0),
       0,
     );
-    const spent = (await t.db((d) => spaceSpendSince(d, new Date(0)))) - spentBefore;
+    const spent = (await spaceSpendSince(t.space, new Date(0))) - spentBefore;
     expect(spent - runsCost).toBeGreaterThan(0);
     // One folder, one owner: it moved to the new segment.
     expect(s0!.checkoutPath).toBeNull();

@@ -108,9 +108,7 @@ export async function startCrew(o: CrewOptions): Promise<Crew> {
     lead: (name = "Lead", over: Partial<AgentCreate> = {}) =>
       member(name, { canLead: true, ...over }),
     async line(from: Agent, ...to: Agent[]) {
-      await t.db(async (d) => {
-        for (const agent of to) await addDelegationEdge(d, from.id, agent.id);
-      });
+      for (const agent of to) await addDelegationEdge(t.space, from.id, agent.id);
     },
     script(agent: Agent, steps: FakeScript) {
       scripts.set(agent.name, [...(scripts.get(agent.name) ?? []), steps]);
@@ -129,20 +127,18 @@ export async function startCrew(o: CrewOptions): Promise<Crew> {
         (r) => r.name === name && match((r.input ?? {}) as Record<string, unknown>),
       );
     },
-    children: (leadThreadId: string) => t.db((d) => listChildren(d, leadThreadId)),
+    children: (leadThreadId: string) => listChildren(t.space, leadThreadId),
     childOf: (leadThreadId: string, title?: string) =>
       until(
         async () =>
-          (await t.db((d) => listChildren(d, leadThreadId))).find(
+          (await listChildren(t.space, leadThreadId)).find(
             (c) => title === undefined || c.title === title,
           ),
         "a child",
       ),
     async messages(threadId: string) {
-      return t.db(async (d) => {
-        const s = await ensureCurrentSegment(d, threadId);
-        return listSessionMessages(d, s.id);
-      });
+      const s = await ensureCurrentSegment(t.space, threadId);
+      return listSessionMessages(t.space, s.id);
     },
     async settle() {
       for (let i = 0; i < 3; i++) {
@@ -194,8 +190,7 @@ export const ofType = <T extends RunEvent["type"]>(events: RunEvent[], type: T) 
   events.filter((e): e is Extract<RunEvent, { type: T }> => e.type === type);
 
 /** The child row of a child chat. */
-export const childByThread = (t: TestEngine, threadId: string) =>
-  t.db((d) => getChildByThread(d, threadId));
+export const childByThread = (t: TestEngine, threadId: string) => getChildByThread(t.space, threadId);
 
 // --- merge-review ------------------------------------------------------------------------------
 
@@ -245,16 +240,16 @@ export async function family(
   // into its copy afterwards, as if it wrote it during its run, so the row is set to what the
   // host would have made of that: `reported`.
   await until(async () => {
-    const s = (await t.db((d) => getChild(d, first.id)))?.state;
+    const s = (await getChild(t.space, first.id))?.state;
     return s === "reported" || s === "done";
   }, "the child to report");
   await t.settle();
-  await t.db((d) => setChildState(d, first.id, "reported", { from: ["done"] }));
-  const child = (await t.db((d) => getChild(d, first.id)))!;
-  const { leadSession, childSession } = await t.db(async (d) => ({
-    leadSession: await ensureCurrentSegment(d, sent.threadId),
-    childSession: await ensureCurrentSegment(d, child.childThreadId),
-  }));
+  await setChildState(t.space, first.id, "reported", { from: ["done"] });
+  const child = (await getChild(t.space, first.id))!;
+  const { leadSession, childSession } = {
+    leadSession: await ensureCurrentSegment(t.space, sent.threadId),
+    childSession: await ensureCurrentSegment(t.space, child.childThreadId),
+  };
   const rt = await t.engine.internals.spaces.resolve(t.space);
   return {
     lead,
@@ -311,7 +306,7 @@ export function put(dir: string, rel: string, content: string): void {
 export const lines = (n: number, tag = "line"): string =>
   Array.from({ length: n }, (_, i) => `${tag} ${i + 1}`).join("\n") + "\n";
 
-export const childRow = (t: Crew, id: string) => t.db((d) => getChild(d, id));
+export const childRow = (t: Crew, id: string) => getChild(t.space, id);
 
 /** A git command in a repository the test owns (a mirror, read only). */
 export const gitIn = (dir: string, ...args: string[]): string =>

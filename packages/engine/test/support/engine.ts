@@ -19,8 +19,8 @@ import type {
 } from "@polvo/kernel";
 import { createMemoryLogger, createMemoryPluginStateStore } from "@polvo/kernel/testing";
 import type { MemoryLogger } from "@polvo/kernel/testing";
-import { createAgent, createWorkspace, getSpace, withLandlordDb, withSpaceDb } from "@polvo/db";
-import type { Agent, AgentCreate, TenantDb, Workspace } from "@polvo/db";
+import { createAgent, createWorkspace, getSpace } from "@polvo/db";
+import type { Agent, AgentCreate, Workspace } from "@polvo/db";
 import { createWorkspaces } from "@polvo/workspaces";
 
 import {
@@ -50,7 +50,6 @@ export interface TestEngine {
   dataDir: string;
   redactor: SecretRedactor;
   credentials: CredentialStore;
-  db<T>(fn: (db: TenantDb) => Promise<T>): Promise<T>;
   agent(over?: Partial<AgentCreate>): Promise<Agent>;
   /** A git repository with one commit, registered as a ready workspace. */
   workspace(name?: string): Promise<Workspace>;
@@ -161,9 +160,7 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
   engine.provide();
   await engine.start();
   const recovered = await engine.openSpace(space);
-  const landlord = await withLandlordDb((db) => getSpace(db, space.id));
-  const tenant = { spaceId: space.id, schemaName: space.schemaName };
-  const db = <T>(fn: (d: TenantDb) => Promise<T>) => withSpaceDb(tenant, fn);
+  const landlord = await getSpace(undefined, space.id);
   let n = 0;
 
   return {
@@ -175,18 +172,15 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
     dataDir,
     redactor,
     credentials,
-    db,
     agent(over = {}) {
       n += 1;
-      return db((d) =>
-        createAgent(d, {
-          name: `Agent ${n}`,
-          slug: `agent-${n}-${randomBytes(3).toString("hex")}`,
-          instructions: "You are a test agent.",
-          harness: o.harnesses[0]!.id,
-          ...over,
-        }),
-      );
+      return createAgent(space, {
+        name: `Agent ${n}`,
+        slug: `agent-${n}-${randomBytes(3).toString("hex")}`,
+        instructions: "You are a test agent.",
+        harness: o.harnesses[0]!.id,
+        ...over,
+      });
     },
     async workspace(name = `ws-${randomBytes(3).toString("hex")}`) {
       const repo = path.join(dataDir, "sources", name);
@@ -195,9 +189,12 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
       writeFileSync(path.join(repo, "README.md"), "# test\n");
       git(repo, "add", "-A");
       git(repo, "commit", "-q", "-m", "init");
-      const row = await db((d) =>
-        createWorkspace(d, { name, sourceKind: "path", sourcePath: repo, baseBranch: "main" }),
-      );
+      const row = await createWorkspace(space, {
+        name,
+        sourceKind: "path",
+        sourcePath: repo,
+        baseBranch: "main",
+      });
       const ready = await engine.sessions.prepareWorkspace(space, row.id);
       if (ready?.status !== "ready")
         throw new Error(`workspace not ready: ${ready?.statusDetail ?? "unknown"}`);
