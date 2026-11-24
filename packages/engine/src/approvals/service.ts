@@ -25,9 +25,8 @@ import {
   getThreadByAutomation,
   listApprovals,
 } from "@polvo/db";
-import type { ApprovalRow, TenantDb } from "@polvo/db";
+import type { ApprovalRow } from "@polvo/db";
 
-import { inSpace } from "../core/context.js";
 import type { Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import { Tasks } from "../core/util.js";
@@ -162,25 +161,25 @@ export function createApprovals(deps: {
     null;
   let checkRemember: ((approval: ApprovalView, choice: RememberChoice) => void) | null = null;
 
-  async function threadOf(db: TenantDb, row: ApprovalRow): Promise<string | null> {
+  async function threadOf(space: SpaceRef, row: ApprovalRow): Promise<string | null> {
     if (threads.has(row.id)) return threads.get(row.id) ?? null;
     let threadId: string | null = null;
     if (row.sessionId) {
-      const session = await getSession(db, row.sessionId);
+      const session = await getSession(space, row.sessionId);
       threadId = session?.threadId ?? null;
       if (!threadId && session?.rootSessionId)
-        threadId = (await getSession(db, session.rootSessionId))?.threadId ?? null;
+        threadId = (await getSession(space, session.rootSessionId))?.threadId ?? null;
     }
     // A helper's run (delegation) has no thread of its own: it shows in its root run's thread.
     if (!threadId && row.runId) {
-      const run = await getRun(db, row.runId);
+      const run = await getRun(space, row.runId);
       if (run?.threadId) threadId = run.threadId;
       else if (run?.rootRunId && run.rootRunId !== run.id)
-        threadId = (await getRun(db, run.rootRunId))?.threadId ?? null;
+        threadId = (await getRun(space, run.rootRunId))?.threadId ?? null;
     }
     if (!threadId && !row.sessionId && row.automationRunId) {
-      const run = await getAutomationRun(db, row.automationRunId);
-      if (run) threadId = (await getThreadByAutomation(db, run.automationId))?.id ?? null;
+      const run = await getAutomationRun(space, row.automationRunId);
+      if (run) threadId = (await getThreadByAutomation(space, run.automationId))?.id ?? null;
     }
     if (row.status === "pending") threads.set(row.id, threadId);
     return threadId;
@@ -188,7 +187,6 @@ export function createApprovals(deps: {
 
   async function originOf(
     space: SpaceRef,
-    db: TenantDb,
     row: ApprovalRow,
   ): Promise<Approval["origin"]> {
     const known = origins.get(row.id);
@@ -200,7 +198,7 @@ export function createApprovals(deps: {
         action: row.tool === "session:discard" ? "discard" : "pr",
       };
     if (row.originKind === "automation") {
-      const run = row.automationRunId ? await getAutomationRun(db, row.automationRunId) : null;
+      const run = row.automationRunId ? await getAutomationRun(space, row.automationRunId) : null;
       return {
         kind: "automation",
         automationId: run?.automationId ?? "",
@@ -208,7 +206,7 @@ export function createApprovals(deps: {
         nodeId: row.nodeId ?? "",
       };
     }
-    const session = row.sessionId ? await getSession(db, row.sessionId) : null;
+    const session = row.sessionId ? await getSession(space, row.sessionId) : null;
     const ref = (session?.originRef ?? {}) as {
       channelId?: string;
       conversationKey?: string;
@@ -225,11 +223,11 @@ export function createApprovals(deps: {
     return { kind: "owner", userId: spaces.get(space.id)?.owner.userId ?? "" };
   }
 
-  async function toView(space: SpaceRef, db: TenantDb, row: ApprovalRow): Promise<ApprovalView> {
+  async function toView(space: SpaceRef, row: ApprovalRow): Promise<ApprovalView> {
     const details = row.details as { label: string; value: string }[];
     return {
       id: row.id,
-      origin: await originOf(space, db, row),
+      origin: await originOf(space, row),
       ...(row.tool && !row.tool.startsWith("session:") ? { tool: row.tool } : {}),
       ...(row.toolCallId ? { toolCallId: row.toolCallId } : {}),
       ...(row.sessionId ? { sessionId: row.sessionId } : {}),
@@ -246,18 +244,17 @@ export function createApprovals(deps: {
       expiresAt: row.expiresAt.toISOString(),
       createdAt: row.createdAt.toISOString(),
       runId: row.runId,
-      threadId: await threadOf(db, row),
+      threadId: await threadOf(space, row),
     };
   }
 
   /** One client runs one query at a time, so the rows are viewed one after another. */
   async function viewsOf(
     space: SpaceRef,
-    db: TenantDb,
     rows: ApprovalRow[],
   ): Promise<ApprovalView[]> {
     const out: ApprovalView[] = [];
-    for (const row of rows) out.push(await toView(space, db, row));
+    for (const row of rows) out.push(await toView(space, row));
     return out;
   }
 
@@ -298,51 +295,45 @@ export function createApprovals(deps: {
       summary: draft.summary,
       details: draft.details ?? [],
     });
-    const view = await inSpace(space, async (db) => {
-      const row = await createApproval(db, {
-        originKind:
-          o.kind === "automation"
-            ? "automation"
-            : o.kind === "session_action"
-              ? "session_action"
-              : "run",
-        runId: run?.runId ?? null,
-        toolCallId: draft.toolCallId ?? null,
-        automationRunId: o.kind === "automation" ? o.automationRunId : null,
-        nodeId: o.kind === "automation" ? o.nodeId : null,
-        sessionId: draft.sessionId ?? (o.kind === "session_action" ? o.sessionId : null),
-        agentId: draft.agentId ?? null,
-        tool: o.kind === "session_action" ? `session:${o.action}` : (draft.tool ?? null),
-        action: clean.action,
-        summary: clean.summary,
-        details: clean.details,
-        binding: draft.binding ?? null,
-        expiresInMs: draft.expiresInMs,
-        origin: o.kind === "session_action" ? "owner" : o.kind,
-      });
-      if (o.kind !== "session_action") origins.set(row.id, o);
-      // A helper's run has no thread of its own; `threadOf` finds its root's.
-      if (run?.threadId) threads.set(row.id, run.threadId);
-      return toView(space, db, row);
+    const row = await createApproval(space, {
+      originKind:
+        o.kind === "automation"
+          ? "automation"
+          : o.kind === "session_action"
+            ? "session_action"
+            : "run",
+      runId: run?.runId ?? null,
+      toolCallId: draft.toolCallId ?? null,
+      automationRunId: o.kind === "automation" ? o.automationRunId : null,
+      nodeId: o.kind === "automation" ? o.nodeId : null,
+      sessionId: draft.sessionId ?? (o.kind === "session_action" ? o.sessionId : null),
+      agentId: draft.agentId ?? null,
+      tool: o.kind === "session_action" ? `session:${o.action}` : (draft.tool ?? null),
+      action: clean.action,
+      summary: clean.summary,
+      details: clean.details,
+      binding: draft.binding ?? null,
+      expiresInMs: draft.expiresInMs,
+      origin: o.kind === "session_action" ? "owner" : o.kind,
     });
+    if (o.kind !== "session_action") origins.set(row.id, o);
+    // A helper's run has no thread of its own; `threadOf` finds its root's.
+    if (run?.threadId) threads.set(row.id, run.threadId);
+    const view = await toView(space, row);
     events.emit("approval.requested", { spaceId: space.id, approvalId: view.id });
     for (const fn of [...requested]) notify(view.id, () => fn(space, view));
     return view;
   }
 
   async function view(space: SpaceRef, approvalId: string): Promise<ApprovalView> {
-    return inSpace(space, async (db) => {
-      const row = await getApproval(db, approvalId);
-      if (!row) throw new EngineError("not_found", "That approval does not exist.");
-      return toView(space, db, row);
-    });
+    const row = await getApproval(space, approvalId);
+    if (!row) throw new EngineError("not_found", "That approval does not exist.");
+    return toView(space, row);
   }
 
   async function sweep(space: SpaceRef): Promise<ApprovalView[]> {
-    const views = await inSpace(space, async (db) => {
-      const rows = await expireDueApprovals(db);
-      return viewsOf(space, db, rows);
-    });
+    const rows = await expireDueApprovals(space);
+    const views = await viewsOf(space, rows);
     settled(space, views);
     return views;
   }
@@ -366,15 +357,13 @@ export function createApprovals(deps: {
           }
         }
       }
-      const result = await inSpace(space, async (db) => {
-        const r = await decideApproval(db, approvalId, decision, by);
-        if (!r) throw new EngineError("not_found", "That approval does not exist.");
-        return {
-          view: await toView(space, db, r.approval),
-          changed: r.changed,
-          expiredNow: r.expiredNow,
-        };
-      });
+      const r = await decideApproval(space, approvalId, decision, by);
+      if (!r) throw new EngineError("not_found", "That approval does not exist.");
+      const result = {
+        view: await toView(space, r.approval),
+        changed: r.changed,
+        expiredNow: r.expiredNow,
+      };
       // A late decision returns the earlier result; it wakes nobody (CHAT-19).
       if (result.changed) {
         if (opts.remember && result.view.status === "approved" && rememberer) {
@@ -447,40 +436,32 @@ export function createApprovals(deps: {
     },
 
     async list(space, filter = {}) {
-      return inSpace(space, async (db) => {
-        const rows = await listApprovals(db, {
-          ...(filter.status ? { status: filter.status } : {}),
-          ...(filter.runId ? { runId: filter.runId } : {}),
-          ...(filter.sessionId ? { sessionId: filter.sessionId } : {}),
-          ...(filter.automationRunId ? { automationRunId: filter.automationRunId } : {}),
-          ...(filter.limit ? { limit: filter.limit } : {}),
-        });
-        const views = await viewsOf(space, db, rows);
-        return filter.threadId ? views.filter((v) => v.threadId === filter.threadId) : views;
+      const rows = await listApprovals(space, {
+        ...(filter.status ? { status: filter.status } : {}),
+        ...(filter.runId ? { runId: filter.runId } : {}),
+        ...(filter.sessionId ? { sessionId: filter.sessionId } : {}),
+        ...(filter.automationRunId ? { automationRunId: filter.automationRunId } : {}),
+        ...(filter.limit ? { limit: filter.limit } : {}),
       });
+      const views = await viewsOf(space, rows);
+      return filter.threadId ? views.filter((v) => v.threadId === filter.threadId) : views;
     },
 
     async consume(space, approvalId, match) {
-      return inSpace(space, async (db) => {
-        const row = await consumeApproval(db, approvalId, match);
-        return row ? toView(space, db, row) : null;
-      });
+      const row = await consumeApproval(space, approvalId, match);
+      return row ? toView(space, row) : null;
     },
 
     async cancelForRuns(space, runIds) {
-      const views = await inSpace(space, async (db) => {
-        const rows = await cancelApprovals(db, { runIds });
-        return viewsOf(space, db, rows);
-      });
+      const rows = await cancelApprovals(space, { runIds });
+      const views = await viewsOf(space, rows);
       settled(space, views);
       return views;
     },
 
     async cancel(space, approvalIds) {
-      const views = await inSpace(space, async (db) => {
-        const rows = await cancelApprovals(db, { ids: approvalIds });
-        return viewsOf(space, db, rows);
-      });
+      const rows = await cancelApprovals(space, { ids: approvalIds });
+      const views = await viewsOf(space, rows);
       settled(space, views);
       return views;
     },

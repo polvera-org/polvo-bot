@@ -63,8 +63,8 @@ describe.skipIf(!reachable)("reports", () => {
     const sent = await t.ask(lead);
     const child = await t.childOf(sent.threadId, "bugfix");
     // The child is done while the lead still works: stored, not delivered.
-    await until(async () => (await t.db((d) => getChild(d, child.id)))?.reportedAt, "the report");
-    const stored = (await t.db((d) => getChild(d, child.id)))!;
+    await until(async () => (await getChild(t.space, child.id))?.reportedAt, "the report");
+    const stored = (await getChild(t.space, child.id))!;
     expect(stored.state).toBe("reported");
     expect(stored.report).toBe("Fixed the bug in a.ts.");
     expect(stored.deliveredAt).toBeNull();
@@ -93,9 +93,9 @@ describe.skipIf(!reachable)("reports", () => {
         },
       ],
     });
-    expect((await t.db((d) => getChild(d, child.id)))!.deliveredAt).not.toBeNull();
+    expect((await getChild(t.space, child.id))!.deliveredAt).not.toBeNull();
     // The message woke the lead: a run of its own (author system), which ended.
-    const runs = await t.db((d) => listSessionRuns(d, sent.sessionId));
+    const runs = await listSessionRuns(t.space, sent.sessionId);
     expect(runs).toHaveLength(2);
     expect(runs[1]!.origin).toBe("delegation");
   });
@@ -115,11 +115,11 @@ describe.skipIf(!reachable)("reports", () => {
     await t.done(sent.runId);
     const reader = await t.childOf(sent.threadId, "reader");
     const writer = await t.childOf(sent.threadId, "writer");
-    const stateOf = async (id: string) => (await t.db((d) => getChild(d, id)))?.state;
+    const stateOf = async (id: string) => (await getChild(t.space, id))?.state;
     await until(async () => (await stateOf(reader.id)) === "done" || undefined, "reader done");
     await until(async () => (await stateOf(writer.id)) === "reported" || undefined, "writer reported");
     await t.settle();
-    const read = (await t.db((d) => getChild(d, reader.id)))!;
+    const read = (await getChild(t.space, reader.id))!;
     expect(read.report).toBe("Here is what I found.");
     expect(read.closedAt).toBeNull();
     // Nothing to merge: the lead's merge_child says so, and the views agree.
@@ -145,7 +145,7 @@ describe.skipIf(!reachable)("reports", () => {
         raced = true;
         const entry = (msg.card as { entries: { childId: string }[] }).entries[0]!;
         // Between `flush` reading the rows and marking them delivered.
-        await t.db((d) => storeChildReport(d, entry.childId, "late news", { append: true }));
+        await storeChildReport(t.space, entry.childId, "late news", { append: true });
       }
       return real(space, threadId, msg);
     };
@@ -192,10 +192,8 @@ describe.skipIf(!reachable)("reports", () => {
     ).toBe(true);
     await t.settle();
     const child = await t.childOf(sent.threadId, "long");
-    const childRuns = await t.db(async (d) => {
-      const thread = await getThread(d, child.childThreadId);
-      return listSessionRuns(d, thread!.currentSessionId!);
-    });
+    const thread = await getThread(t.space, child.childThreadId);
+    const childRuns = await listSessionRuns(t.space, thread!.currentSessionId!);
     expect(childRuns).toHaveLength(2);
     expect(t.fake.runs.find((r) => r.runId === childRuns[1]!.id)!.prompt).toBe(
       "Also update the README.",
@@ -261,10 +259,11 @@ describe.skipIf(!reachable)("reports", () => {
 
     const dropped = await t.childOf(sent.threadId, "drop");
     expect(dropped.closedAt).not.toBeNull();
-    const { thread, session } = await t.db(async (d) => {
-      const th = await getThread(d, dropped.childThreadId);
-      return { thread: th, session: await getSession(d, th!.currentSessionId!) };
-    });
+    const th = await getThread(t.space, dropped.childThreadId);
+    const { thread, session } = {
+      thread: th,
+      session: await getSession(t.space, th!.currentSessionId!),
+    };
     expect(thread!.archivedAt).not.toBeNull();
     expect(session!.checkoutPath).toBeNull();
     // The branch stays, with the child's work committed on it.
@@ -275,8 +274,9 @@ describe.skipIf(!reachable)("reports", () => {
     const kept = await t.childOf(sent.threadId, "keep");
     expect(kept.state).toBe("stopped");
     expect(kept.closedAt).toBeNull();
-    const keptSession = await t.db(async (d) =>
-      getSession(d, (await getThread(d, kept.childThreadId))!.currentSessionId!),
+    const keptSession = await getSession(
+      t.space,
+      (await getThread(t.space, kept.childThreadId))!.currentSessionId!,
     );
     expect(existsSync(keptSession!.checkoutPath!)).toBe(true);
     // The lead stopped them itself: it is not woken with news about it.
@@ -349,7 +349,7 @@ describe.skipIf(!reachable)("reports: the batch window", () => {
       const ca = await t.childOf(sent.threadId, "part a");
       const cb = await t.childOf(sent.threadId, "part b");
       for (const c of [ca, cb])
-        await until(async () => (await t.db((d) => getChild(d, c.id)))?.reportedAt, "a report");
+        await until(async () => (await getChild(t.space, c.id))?.reportedAt, "a report");
       expect(fired).toHaveLength(1);
       expect(reportsIn(await t.messages(sent.threadId))).toHaveLength(0);
 

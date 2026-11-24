@@ -16,7 +16,6 @@ import type { SpaceRef } from "@polvo/kernel";
 import { getSpaceSettings } from "@polvo/db";
 
 import type { ApprovalView, EngineApprovals, RememberChoice } from "../approvals/index.js";
-import { inSpace } from "../core/context.js";
 import { clip } from "../core/util.js";
 import type { ToolReply } from "./hold.js";
 import { assertRulePattern, patternMatches, permissionSubject, rulesAllow } from "./rules.js";
@@ -186,7 +185,7 @@ export function createPermissionTool(deps: PermissionDeps) {
     const tooLong = tooLongForCard(toolName, input);
     if (tooLong) return deny(tooLong);
 
-    const settings = await inSpace(scope.space, (db) => getSpaceSettings(db));
+    const settings = await getSpaceSettings(scope.space);
     // The hold limit is the approval's lifetime: past it the CLI would give up on the call.
     const expiresInMs = Math.max(1, Math.min(settings.chatApprovalMinutes * 60_000, scope.holdMs));
     const card = describePermission(scope.agentName, toolName, input, scope.workdir);

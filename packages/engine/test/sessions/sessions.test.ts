@@ -22,7 +22,6 @@ import {
   listAudit,
   listSessionMessages,
   updateWorkspace,
-  withLandlordDb,
 } from "@polvo/db";
 
 import { owner, startEngine, until } from "../support/engine.js";
@@ -69,7 +68,7 @@ describe.skipIf(!reachable)("sessions", () => {
     const remote = path.join(t.dataDir, "remotes", `${ws.id}.git`);
     mkdirSync(remote, { recursive: true });
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
-    await t.db((d) => updateWorkspace(d, ws.id, { remoteUrl: remote }));
+    await updateWorkspace(t.space, ws.id, { remoteUrl: remote });
     return { ws, remote };
   }
   const remoteBranches = (remote: string) =>
@@ -117,7 +116,7 @@ describe.skipIf(!reachable)("sessions", () => {
     ).rejects.toMatchObject({ code: "busy" });
     await t.done(sent.runId);
 
-    const session = (await t.db((d) => getSession(d, ref.sessionId)))!;
+    const session = (await getSession(t.space, ref.sessionId))!;
     expect(session.branch).toMatch(/^agent\/builder-[0-9a-f]+$/);
     expect(gitOut(dir, "rev-parse", "--abbrev-ref", "HEAD")).toBe(session.branch);
     // Memory: a link to the agent's own directory, outside the checkout.
@@ -158,7 +157,7 @@ describe.skipIf(!reachable)("sessions", () => {
     });
     expect(committed.sha).toMatch(/^[0-9a-f]{40}$/);
     // Committed as the owner, not as the agent.
-    const user = await withLandlordDb((d) => getUser(d, t.ownerId));
+    const user = await getUser(undefined, t.ownerId);
     expect(gitOut(dir, "log", "-1", "--format=%s|%an|%ae")).toBe(
       `Add two files|${user!.name}|${user!.email}`,
     );
@@ -166,11 +165,11 @@ describe.skipIf(!reachable)("sessions", () => {
       clean: true,
       appCommits: 1,
     });
-    expect(await t.db((d) => getSession(d, ref.sessionId))).toMatchObject({
+    expect(await getSession(t.space, ref.sessionId)).toMatchObject({
       tipSha: committed.sha,
       changes: "committed",
     });
-    const audit = await t.db((d) => listAudit(d, { target: ref.sessionId }));
+    const audit = await listAudit(t.space, { target: ref.sessionId });
     expect(audit.map((a) => a.action)).toContain("session.commit");
   });
 
@@ -183,7 +182,7 @@ describe.skipIf(!reachable)("sessions", () => {
       ...fakeScripts.reply("written"),
     ]);
     const dir = first.req.workdir;
-    const branch = (await t.db((d) => getSession(d, ref.sessionId)))!.branch!;
+    const branch = (await getSession(t.space, ref.sessionId))!.branch!;
 
     // Nothing leaves with uncommitted changes, or with nothing to push.
     await expect(
@@ -225,7 +224,7 @@ describe.skipIf(!reachable)("sessions", () => {
       userId: t.ownerId,
       via: "app",
     });
-    const messages = () => t.db((d) => listSessionMessages(d, ref.sessionId));
+    const messages = () => listSessionMessages(t.space, ref.sessionId);
     await until(
       async () => (await messages()).some((m) => m.text.startsWith("Nothing was pushed")),
       "the refusal",
@@ -266,7 +265,7 @@ describe.skipIf(!reachable)("sessions", () => {
     expect((await t.engine.approvals.get(t.space, third.approvalId)).consumedAt).toBeTruthy();
     // The chat hears it before the proposal is moved and audited: wait for the audit row.
     const audit = await until(async () => {
-      const rows = await t.db((d) => listAudit(d, { target: ref.sessionId }));
+      const rows = await listAudit(t.space, { target: ref.sessionId });
       return rows.some((a) => a.action === "session.pr") ? rows : null;
     }, "the audit");
     expect(audit.filter((a) => a.action === "session.pr")).toHaveLength(1);
@@ -302,7 +301,7 @@ describe.skipIf(!reachable)("sessions", () => {
       needsConfirm: false,
     });
     expect(existsSync(first.req.workdir)).toBe(false);
-    expect(await t.db((d) => getSession(d, ref.sessionId))).toMatchObject({
+    expect(await getSession(t.space, ref.sessionId)).toMatchObject({
       checkoutPath: null,
       changes: "discarded",
     });

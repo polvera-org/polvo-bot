@@ -97,7 +97,7 @@ describe.skipIf(!reachable)("planRun, guide and spaceOpened", () => {
     const p = await run(plain.id);
     expect(fake.runs.find((r) => r.runId === g)!.mcp!.tools).toContain("test_read");
     expect(fake.runs.find((r) => r.runId === p)!.mcp!.tools).not.toContain("test_read");
-    expect(await t.db((d) => getRun(d, g))).toMatchObject({ grants: { tools: ["test_read"] } });
+    expect(await getRun(t.space, g)).toMatchObject({ grants: { tools: ["test_read"] } });
   });
 
   it("appends a guide to the end of the instructions, once per run", async () => {

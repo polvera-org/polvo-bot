@@ -13,7 +13,6 @@ import {
   fireAutomation,
   spaceSpendSince,
   updateSpaceSettings,
-  withSpaceDb,
 } from "@polvo/db";
 
 import { createBudgetService } from "../../src/index.js";
@@ -24,7 +23,6 @@ import type { TestDb } from "../support/safety-db.js";
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/engine budget] ${SKIP_MESSAGE}\n`);
 
-const ctx = (s: SpaceRef) => ({ spaceId: s.id, schemaName: s.schemaName });
 
 describe.skipIf(!reachable)("budget service", () => {
   let db: TestDb;
@@ -45,24 +43,22 @@ describe.skipIf(!reachable)("budget service", () => {
     microusd: number,
     caps: { runCapMicrousd?: number; weekCapMicrousd?: number } = {},
   ) {
-    return withSpaceDb(ctx(space), async (d) => {
-      const agent = await createAgent(d, {
-        name: "A",
-        slug: `a-${randomUUID().slice(0, 8)}`,
-        ...caps,
-      });
-      if (microusd > 0) {
-        const session = await createSession(d, { agentId: agent.id });
-        const run = await createRun(d, {
-          sessionId: session.id,
-          agentId: agent.id,
-          harness: "fake",
-        });
-        if (!run.ok) throw new Error("run not created");
-        await checkpointRunUsage(d, run.run.id, { costMicrousd: microusd, costEstimated: true });
-      }
-      return agent;
+    const agent = await createAgent(space, {
+      name: "A",
+      slug: `a-${randomUUID().slice(0, 8)}`,
+      ...caps,
     });
+    if (microusd > 0) {
+      const session = await createSession(space, { agentId: agent.id });
+      const run = await createRun(space, {
+        sessionId: session.id,
+        agentId: agent.id,
+        harness: "fake",
+      });
+      if (!run.ok) throw new Error("run not created");
+      await checkpointRunUsage(space, run.run.id, { costMicrousd: microusd, costEstimated: true });
+    }
+    return agent;
   }
 
   it("reads its defaults from space_settings", async () => {
@@ -74,7 +70,7 @@ describe.skipIf(!reachable)("budget service", () => {
       perCallMicrousd: 500_000,
       automationDayMicrousd: 30_000_000,
     });
-    await withSpaceDb(ctx(space), (d) => updateSpaceSettings(d, { runCapMicrousd: 123 }));
+    await updateSpaceSettings(space, { runCapMicrousd: 123 });
     expect((await budget.caps(space)).runMicrousd).toBe(123);
     const agent = await agentWithRunCost(space, 0, { runCapMicrousd: 77 });
     expect((await budget.caps(space, { agentId: agent.id })).runMicrousd).toBe(77);
@@ -82,7 +78,7 @@ describe.skipIf(!reachable)("budget service", () => {
 
   it("check: refuses the space week, with the Monday it resets", async () => {
     const space = await db.space({ timezone: "Europe/Lisbon" });
-    await withSpaceDb(ctx(space), (d) => updateSpaceSettings(d, { weekCapMicrousd: 1_000 }));
+    await updateSpaceSettings(space, { weekCapMicrousd: 1_000 });
     expect(await budget.check(space, { estimateMicrousd: 500 })).toEqual({ ok: true });
     await budget.record(space, { kind: "router", microusd: 600, estimated: false, ref: "r1" });
     const refused = await budget.check(space, { estimateMicrousd: 500 });
@@ -95,7 +91,7 @@ describe.skipIf(!reachable)("budget service", () => {
     // Monday 16 Nov 2026, 00:00 in Lisbon (UTC+0 in November).
     expect(refused.ok === false && refused.resetsAt).toBe("2026-11-16T00:00:00.000Z");
     expect(await budget.check(space, { estimateMicrousd: 400 })).toEqual({ ok: true });
-    expect(await withSpaceDb(ctx(space), (d) => spaceSpendSince(d, new Date(0)))).toBe(600);
+    expect(await spaceSpendSince(space, new Date(0))).toBe(600);
   });
 
   it("check: refuses the agent week; estimated run cost counts", async () => {
@@ -119,13 +115,11 @@ describe.skipIf(!reachable)("budget service", () => {
 
   it("planRun: the tightest of run cap, agent week, space week and parent remainder", async () => {
     const space = await db.space();
-    await withSpaceDb(ctx(space), (d) =>
-      updateSpaceSettings(d, {
-        weekCapMicrousd: 5_000,
-        runCapMicrousd: 3_000,
-        agentWeekCapMicrousd: 10_000,
-      }),
-    );
+    await updateSpaceSettings(space, {
+      weekCapMicrousd: 5_000,
+      runCapMicrousd: 3_000,
+      agentWeekCapMicrousd: 10_000,
+    });
     const agent = await agentWithRunCost(space, 0);
     expect(await budget.planRun(space, { agentId: agent.id })).toMatchObject({
       ok: true,
@@ -168,9 +162,7 @@ describe.skipIf(!reachable)("budget service", () => {
 
   it("planRun: a subscription run is never refused by a week; its cap bounds real money only", async () => {
     const space = await db.space();
-    await withSpaceDb(ctx(space), (d) =>
-      updateSpaceSettings(d, { weekCapMicrousd: 5_000, runCapMicrousd: 3_000 }),
-    );
+    await updateSpaceSettings(space, { weekCapMicrousd: 5_000, runCapMicrousd: 3_000 });
     const agent = await agentWithRunCost(space, 0);
     // With room left, subscription and metered get the same cap.
     expect(
@@ -206,16 +198,14 @@ describe.skipIf(!reachable)("budget service", () => {
     // Rows are stamped with the real clock, so this one uses it too.
     const live = createBudgetService();
     const space = await db.space({ timezone: "America/Sao_Paulo" });
-    const automation = await withSpaceDb(ctx(space), async (d) => {
-      const a = await createAutomation(d, { name: "Daily", dailyCapMicrousd: 1_000 });
-      const fired = await fireAutomation(d, {
-        automationId: a.id,
-        triggerType: "manual",
-        triggerKey: randomUUID(),
-      });
-      await addAutomationRunCost(d, fired!.run.id, 900);
-      return a;
+    const a = await createAutomation(space, { name: "Daily", dailyCapMicrousd: 1_000 });
+    const fired = await fireAutomation(space, {
+      automationId: a.id,
+      triggerType: "manual",
+      triggerKey: randomUUID(),
     });
+    await addAutomationRunCost(space, fired!.run.id, 900);
+    const automation = a;
     expect(
       await live.checkAutomation(space, { automationId: automation.id, estimateMicrousd: 100 }),
     ).toEqual({ ok: true });

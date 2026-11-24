@@ -182,10 +182,10 @@ describe.skipIf(!reachable)("work without asking, as the runner wires it", () =>
     await until(() => h.calls.some((c) => c.req.runId === first.runId), "the first run to start");
     h.script(fakeScripts.reply("ok"));
     const second = await start();
-    expect(await t.db((d) => getRun(d, second.runId))).toMatchObject({ status: "queued" });
+    expect(await getRun(t.space, second.runId)).toMatchObject({ status: "queued" });
 
     // The owner turns it off while the second run waits for the slot.
-    await t.db((d) => updateAgent(d, agent.id, { autonomy: false }));
+    await updateAgent(t.space, agent.id, { autonomy: false });
     await t.engine.runs.stop(t.space, first.runId, { userId: t.ownerId });
     await t.done(first.runId);
     await t.done(second.runId);
@@ -216,7 +216,7 @@ describe.skipIf(!reachable)("work without asking, as the runner wires it", () =>
     // The resume fails before any output, and the owner turned the setting off meanwhile.
     const resume = h.resume.bind(h);
     h.resume = async (req) => {
-      await t.db((d) => updateAgent(d, agent.id, { autonomy: false }));
+      await updateAgent(t.space, agent.id, { autonomy: false });
       return resume(req);
     };
     h.script([{ exit: { code: 1, signal: null, stderrTail: "chat not found" } }]);

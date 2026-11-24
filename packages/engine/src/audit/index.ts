@@ -4,7 +4,6 @@ import type { AuditLog, Author, Logger, SpaceRef } from "@polvo/kernel";
 import { writeAudit } from "@polvo/db";
 import type { ActorKind } from "@polvo/db";
 
-import { inSpace } from "../core/context.js";
 import type { SecretRedactor } from "../redact/index.js";
 
 export interface AuditRow {
@@ -39,14 +38,12 @@ export function actorOf(author: Author): AuditRow["actor"] {
 export function createAudit(deps: { redactor: SecretRedactor; log: Logger }): EngineAudit {
   const writeAs = async (space: SpaceRef, row: AuditRow): Promise<void> => {
     const detail = row.detail ? deps.redactor.redactJson(row.detail) : undefined;
-    await inSpace(space, (db) =>
-      writeAudit(db, {
-        actor: row.actor,
-        action: row.action,
-        target: row.target ?? null,
-        ...(detail ? { detail } : {}),
-      }),
-    );
+    await writeAudit(space, {
+      actor: row.actor,
+      action: row.action,
+      target: row.target ?? null,
+      ...(detail ? { detail } : {}),
+    });
   };
   return {
     write: (space, row) =>

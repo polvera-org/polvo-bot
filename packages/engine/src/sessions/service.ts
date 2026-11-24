@@ -2,7 +2,6 @@
 import type { Author, EventBus, SessionService, SpaceRef } from "@polvo/kernel";
 import { appendMessage, getSession } from "@polvo/db";
 
-import { inSpace } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { EngineThreads } from "../threads/service.js";
@@ -52,18 +51,16 @@ export function createSessions(d: {
   const { threads, actions, redactor } = d;
   return {
     async post(space: SpaceRef, sessionId, msg) {
-      const session = await inSpace(space, (db) => getSession(db, sessionId));
+      const session = await getSession(space, sessionId);
       if (!session) throw new EngineError("not_found", "That session does not exist.");
-      const { message } = await inSpace(space, (db) =>
-        appendMessage(db, {
-          sessionId,
-          author: authorRow(msg.author),
-          // An automation's output may quote anything; the transcript never holds a secret.
-          text: redactor.redact(msg.text),
-          ...(msg.card ? { card: redactor.redactJson(msg.card) } : {}),
-          idempotencyKey: msg.idempotencyKey ?? null,
-        }),
-      );
+      const { message } = await appendMessage(space, {
+        sessionId,
+        author: authorRow(msg.author),
+        // An automation's output may quote anything; the transcript never holds a secret.
+        text: redactor.redact(msg.text),
+        ...(msg.card ? { card: redactor.redactJson(msg.card) } : {}),
+        idempotencyKey: msg.idempotencyKey ?? null,
+      });
       d.events.emit("session.changed", {
         spaceId: space.id,
         sessionId,

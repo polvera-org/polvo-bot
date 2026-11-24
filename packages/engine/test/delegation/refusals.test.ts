@@ -30,7 +30,7 @@ describe.skipIf(!reachable)("delegation refusals", () => {
     expect((await t.done(runId)).state).toBe("succeeded");
     const events = await t.events(runId);
     assertRunLog(events);
-    expect(await t.db((d) => listChildRuns(d, runId))).toHaveLength(children);
+    expect(await listChildRuns(t.space, runId)).toHaveLength(children);
     expect(ofType(events, "delegation.started")).toHaveLength(children);
     return events;
   }
@@ -80,7 +80,7 @@ describe.skipIf(!reachable)("delegation refusals", () => {
     expect(refusal.message).toContain(one.slug);
     expect(refusal.message).toContain(two.slug);
     expect(t.result("to one of them by slug")).toMatchObject({ ok: true });
-    const [child] = await t.db((d) => listChildRuns(d, sent.runId));
+    const [child] = await listChildRuns(t.space, sent.runId);
     expect(child!.agentId).toBe(two.id);
   });
 
@@ -145,7 +145,7 @@ describe.skipIf(!reachable)("delegation refusals", () => {
     const depths = [];
     let runId = sent.runId;
     for (;;) {
-      const [child] = await t.db((x) => listChildRuns(x, runId));
+      const [child] = await listChildRuns(t.space, runId);
       if (!child) break;
       depths.push(child.depth);
       runId = child.id;

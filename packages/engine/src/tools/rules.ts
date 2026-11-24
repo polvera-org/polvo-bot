@@ -13,7 +13,6 @@ import type { SpaceRef } from "@polvo/kernel";
 import { KeyedMutex } from "@polvo/workspaces";
 
 import { canonicalJson } from "../core/canonical.js";
-import { inSpace } from "../core/context.js";
 
 export interface PermissionRule {
   id: string;
@@ -253,18 +252,16 @@ export function createDbRuleStore(
       if ((scope === "agent" && !agentId) || (scope === "workspace" && !workspaceId)) continue;
       const at = r.createdAt ? new Date(r.createdAt) : null;
       try {
-        await inSpace(space, (db) =>
-          addPermissionRule(db, {
-            ...(UUID.test(r.id) ? { id: r.id } : {}),
-            scope,
-            agentId,
-            workspaceId,
-            toolName: r.toolName,
-            pattern: r.pattern,
-            createdBy: typeof r.createdBy === "string" ? r.createdBy : "",
-            ...(at && !Number.isNaN(at.getTime()) ? { createdAt: at } : {}),
-          }),
-        );
+        await addPermissionRule(space, {
+          ...(UUID.test(r.id) ? { id: r.id } : {}),
+          scope,
+          agentId,
+          workspaceId,
+          toolName: r.toolName,
+          pattern: r.pattern,
+          createdBy: typeof r.createdBy === "string" ? r.createdBy : "",
+          ...(at && !Number.isNaN(at.getTime()) ? { createdAt: at } : {}),
+        });
       } catch (err) {
         o.log?.warn({ ruleId: r.id, err: String(err) }, "an allow rule could not be imported");
       }
@@ -286,27 +283,25 @@ export function createDbRuleStore(
   return {
     async list(space) {
       await ready(space);
-      return (await inSpace(space, (db) => listPermissionRules(db))).map(fromRow);
+      return (await listPermissionRules(space)).map(fromRow);
     },
     async add(space, rule) {
       assertRulePattern(rule.pattern);
       await ready(space);
-      const { rule: row } = await inSpace(space, (db) =>
-        addPermissionRule(db, {
-          scope: rule.scope,
-          agentId: rule.scope === "agent" ? rule.agentId : null,
-          workspaceId: rule.scope === "workspace" ? rule.workspaceId : null,
-          toolName: rule.toolName,
-          pattern: rule.pattern,
-          createdBy: rule.createdBy,
-        }),
-      );
+      const { rule: row } = await addPermissionRule(space, {
+        scope: rule.scope,
+        agentId: rule.scope === "agent" ? rule.agentId : null,
+        workspaceId: rule.scope === "workspace" ? rule.workspaceId : null,
+        toolName: rule.toolName,
+        pattern: rule.pattern,
+        createdBy: rule.createdBy,
+      });
       return fromRow(row);
     },
     async remove(space, id) {
       if (!UUID.test(id)) return false;
       await ready(space);
-      return inSpace(space, (db) => removePermissionRule(db, id));
+      return removePermissionRule(space, id);
     },
   };
 }

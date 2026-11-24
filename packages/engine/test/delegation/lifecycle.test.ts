@@ -20,7 +20,7 @@ const by = (t: Team) => ({ userId: t.ownerId, via: "app" as const });
 
 /** The first helper of a run, once it exists. */
 const childOf = (t: Team, runId: string) =>
-  until(async () => (await t.db((d) => listChildRuns(d, runId)))[0], "the helper's run");
+  until(async () => (await listChildRuns(t.space, runId))[0], "the helper's run");
 
 /** Positions of the first event of each type, for "this came before that". */
 const firstAt = (events: RunEvent[], ...types: RunEvent["type"][]) =>
@@ -91,11 +91,11 @@ describe.skipIf(!reachable)("delegation over time", () => {
 
     await t.engine.runs.stop(t.space, sent.runId, { userId: t.ownerId });
     expect(await t.done(sent.runId)).toMatchObject({ state: "cancelled", endReason: "user" });
-    expect(await t.db((d) => getRun(d, midRun.id))).toMatchObject({
+    expect(await getRun(t.space, midRun.id)).toMatchObject({
       status: "cancelled",
       endReason: "parent",
     });
-    expect(await t.db((d) => getRun(d, leafRun.id))).toMatchObject({
+    expect(await getRun(t.space, leafRun.id)).toMatchObject({
       status: "cancelled",
       endReason: "parent",
     });
@@ -118,7 +118,7 @@ describe.skipIf(!reachable)("delegation over time", () => {
     }
     assertRunLog(await t.events(leafRun.id));
     for (const run of [midRun, leafRun]) {
-      const session = (await t.db((d) => getSession(d, run.sessionId)))!;
+      const session = (await getSession(t.space, run.sessionId))!;
       expect(session.endedAt).toBeInstanceOf(Date);
       expect(session.checkoutPath).toBeNull();
     }
@@ -140,7 +140,7 @@ describe.skipIf(!reachable)("delegation over time", () => {
     expect((await t.done(sent.runId)).state).toBe("succeeded");
 
     expect(t.result("left behind").payload).toMatchObject({ status: "pending" });
-    const [child] = await t.db((d) => listChildRuns(d, sent.runId));
+    const [child] = await listChildRuns(t.space, sent.runId);
     expect(child).toMatchObject({ status: "cancelled", endReason: "parent" });
     const events = await t.events(sent.runId);
     assertRunLog(events);
@@ -185,7 +185,7 @@ describe.skipIf(!reachable)("delegation over time", () => {
     const events = await t.events(sent.runId);
     assertRunLog(events);
     expect(ofType(events, "delegation.finished").map((e) => e.state)).toEqual(["failed", "failed"]);
-    const children = await t.db((d) => listChildRuns(d, sent.runId));
+    const children = await listChildRuns(t.space, sent.runId);
     expect(children.map((c) => [c.status, c.endReason])).toEqual([
       ["failed", "error"],
       ["failed", "error"],
@@ -204,13 +204,13 @@ describe.skipIf(!reachable)("delegation over time", () => {
     const sent = await t.ask(lead);
     // The helper's own cap would be the space's $2.00; under this caller it is $0.30.
     expect(await t.done(sent.runId)).toMatchObject({ state: "capped", endReason: "budget" });
-    const [child] = await t.db((d) => listChildRuns(d, sent.runId));
+    const [child] = await listChildRuns(t.space, sent.runId);
     expect(child).toMatchObject({ status: "capped", endReason: "budget" });
     // What the caller had left when it asked: its $0.30 less what it had already spent itself.
     const cap = t.request(child!.id).limits.maxCostMicrousd;
     expect(cap).toBeGreaterThan(250_000);
     expect(cap).toBeLessThanOrEqual(300_000);
-    const parent = (await t.db((d) => getRun(d, sent.runId)))!;
+    const parent = (await getRun(t.space, sent.runId))!;
     expect(parent.delegatedCostMicrousd).toBe(child!.costMicrousd);
     const events = await t.events(sent.runId);
     assertRunLog(events);
@@ -243,7 +243,7 @@ describe.skipIf(!reachable)("delegation over time", () => {
       { label: ASKED_BY, value: `${leaf.name}, helping ${mid.name}` },
     ]);
     expect(asked.toolCallId).toBeUndefined();
-    const row = (await t.db((d) => getApproval(d, asked.approvalId)))!;
+    const row = (await getApproval(t.space, asked.approvalId))!;
     const midRun = await childOf(t, sent.runId);
     const leafRun = await childOf(t, midRun.id);
     expect(row).toMatchObject({ runId: leafRun.id, agentId: leaf.id, status: "pending" });
@@ -313,7 +313,7 @@ describe.skipIf(!reachable)("delegation over time", () => {
     const sent = await t.ask(lead);
     await t.done(sent.runId);
     const events = await t.events(sent.runId);
-    const [child] = await t.db((d) => listChildRuns(d, sent.runId));
+    const [child] = await listChildRuns(t.space, sent.runId);
 
     // The shapes of `packages/shared/src/run-events.ts`, field for field (the engine may not
     // import that package; `assertRunLog` has already held them to the kernel's strict schemas).
@@ -381,7 +381,7 @@ describe.skipIf(!reachable)("delegation over time", () => {
       },
     ]);
     // The work screen reads that session: it is the helper's, under the thread's own session.
-    expect(await t.db((d) => getSession(d, child!.sessionId))).toMatchObject({
+    expect(await getSession(t.space, child!.sessionId)).toMatchObject({
       agentId: wren.id,
       parentSessionId: sent.sessionId,
     });
@@ -448,7 +448,7 @@ describe.skipIf(!reachable)("delegation across a restart", () => {
     expect(await b.delegation.recoverSpace(b.space)).toEqual({ delegations: [], sessions: [] });
 
     for (const runId of [sent.runId, child.id]) {
-      expect(await b.db((d) => getRun(d, runId))).toMatchObject({
+      expect(await getRun(b.space, runId)).toMatchObject({
         status: "failed",
         endReason: "restart",
       });
@@ -478,14 +478,14 @@ describe.skipIf(!reachable)("delegation across a restart", () => {
     expect(ofType(events, "notice").at(-1)).toMatchObject({ code: "restart" });
     expect(events.indexOf(ofType(events, "notice").at(-1)!)).toBeGreaterThan(order[3]!);
     expect(ofType(events, "tool.finished").at(-1)).toMatchObject({ name: "delegate", ok: false });
-    expect((await b.db((d) => getApproval(d, asked.approvalId)))!.status).toBe("cancelled");
+    expect((await getApproval(b.space, asked.approvalId))!.status).toBe("cancelled");
     expect(posted).toEqual([]);
 
     // The helper's session is closed and has let go of the folder; the caller's keeps it.
-    const helper = (await b.db((d) => getSession(d, child.sessionId)))!;
+    const helper = (await getSession(b.space, child.sessionId))!;
     expect(helper.endedAt).toBeInstanceOf(Date);
     expect(helper.checkoutPath).toBeNull();
-    expect((await b.db((d) => getSession(d, sent.sessionId)))!.checkoutPath).toBe(workdir);
+    expect((await getSession(b.space, sent.sessionId))!.checkoutPath).toBe(workdir);
     expect(existsSync(path.join(workdir, "draft.md"))).toBe(true);
 
     // The next message resumes the parent's conversation in the same folder and can delegate.

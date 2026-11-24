@@ -42,17 +42,17 @@ describe.skipIf(!reachable)("a paused agent", () => {
   it("refuses every way in, leaves nothing behind, and works again when resumed", async () => {
     const agent = await t.agent({ name: "Pia" });
     const ref = await t.engine.threads.open(t.space, agent.id);
-    await t.db((d) => setAgentPaused(d, agent.id, true));
-    const sessionsBefore = (await t.db((d) => listSessions(d))).length;
+    await setAgentPaused(t.space, agent.id, true);
+    const sessionsBefore = (await listSessions(t.space)).length;
 
     await refused(t.engine.threads.send(t.space, ref.threadId, { text: "hi", origin: owner(t.ownerId) }));
     await refused(t.engine.runs.start(t.space, { agentId: agent.id, prompt: "go", origin: owner(t.ownerId) }));
     await refused(
       t.engine.runs.start(t.space, { agentId: agent.id, threadId: ref.threadId, prompt: "go", origin: owner(t.ownerId) }),
     );
-    expect((await t.db((d) => listSessions(d))).length).toBe(sessionsBefore);
+    expect((await listSessions(t.space)).length).toBe(sessionsBefore);
 
-    await t.db((d) => setAgentPaused(d, agent.id, false));
+    await setAgentPaused(t.space, agent.id, false);
     const sent = await t.engine.threads.send(t.space, ref.threadId, { text: "hi", origin: owner(t.ownerId) });
     expect(sent.kind).toBe("started");
     if (sent.kind === "started") await t.done(sent.runId);

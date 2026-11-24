@@ -151,18 +151,17 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     const remote = path.join(t.dataDir, "remotes", `${Math.random().toString(36).slice(2)}.git`);
     mkdirSync(remote, { recursive: true });
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
-    await t.db((d) =>
-      updateWorkspace(d, t.ws.id, {
-        remoteUrl: remote,
-        pushCredentialId: o.token === false ? null : credentialId,
-      }),
-    );
+    await updateWorkspace(t.space, t.ws.id, {
+      remoteUrl: remote,
+      pushCredentialId: o.token === false ? null : credentialId,
+    });
     return remote;
   }
   const heads = (remote: string) =>
     gitIn(remote, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads");
   const leadMessages = async (threadId: string) =>
-    t.db(async (d) => listSessionMessages(d, (await ensureCurrentSegment(d, threadId)).id));
+    (async () =>
+      listSessionMessages(t.space, (await ensureCurrentSegment(t.space, threadId)).id))();
 
   /** A lead proposal (lower) and its stacked child's (upper), both open. */
   async function openStack(): Promise<{ f: Family; lowerId: string; upperId: string }> {
@@ -210,10 +209,10 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     expect((await p().get(t.space, upperId))!.note).not.toBe(NEEDS_SYNC_NOTE);
     expect(patches).toEqual([expect.objectContaining({ number: upper.prNumber, base: "main" })]);
     expect(prs.get(upper.prNumber!)!.base).toBe("main");
-    const audit = await t.db((d) => listAudit(d, { target: upperId, action: "proposal.retarget" }));
+    const audit = await listAudit(t.space, { target: upperId, action: "proposal.retarget" });
     expect(audit).toHaveLength(1);
     expect(audit[0]!.detail).toMatchObject({ from: lower.remoteBranch, to: "main", needsSync: false, prMoved: true });
-    const based = await t.db((d) => listAudit(d, { target: upperId, action: "proposal.pr_base" }));
+    const based = await listAudit(t.space, { target: upperId, action: "proposal.pr_base" });
     expect(based.map((a) => a.detail)).toEqual([
       expect.objectContaining({ from: lower.remoteBranch, to: "main", ok: true, lowerId, prNumber: upper.prNumber }),
     ]);
@@ -266,7 +265,7 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     expect(first.failed).toBeGreaterThan(0);
     expect(await p().get(t.space, upperId)).toMatchObject({ parentId: lowerId, baseKind: "stack" });
     // Each refused PATCH is on record too, one row per call made.
-    const refused = await t.db((d) => listAudit(d, { target: upperId, action: "proposal.pr_base" }));
+    const refused = await listAudit(t.space, { target: upperId, action: "proposal.pr_base" });
     expect(refused).toHaveLength(patches.length);
     for (const a of refused)
       expect(a.detail).toMatchObject({ to: "main", ok: false, reason: "failed", status: 502 });
@@ -275,7 +274,7 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     failPatch = new Map();
     expect(await watcher.tick(t.space, { all: true })).toMatchObject({ retargeted: 1 });
     expect(await p().get(t.space, upperId)).toMatchObject({ parentId: null, baseBranch: "main" });
-    const all = await t.db((d) => listAudit(d, { target: upperId, action: "proposal.pr_base" }));
+    const all = await listAudit(t.space, { target: upperId, action: "proposal.pr_base" });
     expect(all).toHaveLength(patches.length);
     expect(all.filter((a) => (a.detail as { ok: boolean }).ok)).toHaveLength(patches.length - tried);
   });
@@ -293,7 +292,7 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     } finally {
       github.updatePr = real;
     }
-    const rows = await t.db((d) => listAudit(d, { target: upperId, action: "proposal.pr_base" }));
+    const rows = await listAudit(t.space, { target: upperId, action: "proposal.pr_base" });
     expect(rows.length).toBeGreaterThan(0);
     expect(rows[0]!.detail).toMatchObject({ to: "main", ok: false, reason: "unknown", status: null });
     expect(JSON.stringify(rows)).not.toContain("ghp_");
@@ -373,7 +372,7 @@ describe.skipIf(!reachable)("pull request watcher", () => {
       parentId: null,
       note: MERGED_UNKNOWN_NOTE,
     });
-    const audit = await t.db((d) => listAudit(d, { target: upper.id, action: "proposal.retarget" }));
+    const audit = await listAudit(t.space, { target: upper.id, action: "proposal.retarget" });
     expect(audit[0]!.detail).toMatchObject({ known: false, needsSync: true, prMoved: false });
     // The owner looked again and approves: it goes out into main, and the note is gone.
     await approve(upper.id);
@@ -384,7 +383,7 @@ describe.skipIf(!reachable)("pull request watcher", () => {
   it("recovery moves an approved upper still on a merged lower one instead of leaving it waiting", async () => {
     const { upper } = await strandedUpper();
     // As if the owner had approved it before the round stopped.
-    await t.db((d) => setProposalState(d, upper.id, "approved", { from: ["proposed"], by: t.ownerId }));
+    await setProposalState(t.space, upper.id, "approved", { from: ["proposed"], by: t.ownerId });
     await p().recover(t.space);
     expect(await p().get(t.space, upper.id)).toMatchObject({
       state: "proposed",
@@ -409,11 +408,11 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     expect(r.skipped).toBeGreaterThan(0);
     expect(reads).not.toContain(row.prNumber);
 
-    await t.db((d) => updateWorkspace(d, t.ws.id, { pushCredentialId: credentialId }));
+    await updateWorkspace(t.space, t.ws.id, { pushCredentialId: credentialId });
     failRead.set(row.prNumber!, { ok: false, reason: "auth", status: 401, retryAt: null });
     await watcher.tick(t.space, { all: true });
     expect(await p().get(t.space, made.id)).toMatchObject({ state: "open", error: WATCH_AUTH_ERROR });
-    const checked = (await t.db((d) => getProposal(d, made.id)))!.checkedAt!;
+    const checked = (await getProposal(t.space, made.id))!.checkedAt!;
     expect(checked.getTime()).toBeGreaterThan(Date.now() + 30 * 60_000);
     reads = [];
     await watcher.tick(t.space);
@@ -459,7 +458,7 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     expect(told).toHaveLength(1);
     await watcher.tick(t.space, { all: true });
     expect((await childMessages()).filter((m) => m.text.startsWith("New commits landed on"))).toHaveLength(1);
-    const audit = await t.db((d) => listAudit(d, { target: upperId, action: "proposal.remote_moved" }));
+    const audit = await listAudit(t.space, { target: upperId, action: "proposal.remote_moved" });
     expect(audit).toHaveLength(1);
 
     // An update approved before the sync is not a refused push: nothing goes out, the chat hears why.
@@ -475,8 +474,10 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     const synced = await p().syncRemote(t.space, upperId, { by: by() });
     expect(synced).toMatchObject({ state: "open", unpushed: true, remoteAhead: false, note: null });
     expect(gitIn(f.mirror, "merge-base", "--is-ancestor", landed, synced.tipSha)).toBe("");
-    expect(await t.db((d) => listAudit(d, { target: upperId, action: "proposal.sync" }))).toEqual([
-      expect.objectContaining({ detail: expect.objectContaining({ remoteSha: landed, merged: true }) }),
+    expect(await listAudit(t.space, { target: upperId, action: "proposal.sync" })).toEqual([
+      expect.objectContaining({
+        detail: expect.objectContaining({ remoteSha: landed, merged: true }),
+      }),
     ]);
 
     // The next update is a fast-forward of the branch on GitHub, not a refused push.

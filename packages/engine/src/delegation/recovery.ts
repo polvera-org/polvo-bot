@@ -20,7 +20,6 @@ import {
 } from "@polvo/db";
 import type { Run } from "@polvo/db";
 
-import { inSpace } from "../core/context.js";
 import { RunLog } from "../events/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 
@@ -52,7 +51,7 @@ export async function recoverDelegations(
   space: SpaceRef,
 ): Promise<DelegationRecovery> {
   const out: DelegationRecovery = { delegations: [], sessions: [] };
-  const orphans = (await inSpace(space, (db) => listActiveRuns(db))).filter((r) => !d.isLive(r.id));
+  const orphans = (await listActiveRuns(space)).filter((r) => !d.isLive(r.id));
   const close = new Set<string>();
   for (const run of orphans) {
     // An interrupted helper: its session must not keep its caller's folder.
@@ -71,18 +70,15 @@ export async function recoverDelegations(
   }
   for (const sessionId of close) {
     try {
-      const closed = await inSpace(space, async (db) => {
-        const s = await getSession(db, sessionId);
-        // Already closed (a second call for the same restart): leave it as it is.
-        if (!s || (s.endedAt && !s.checkoutPath)) return false;
-        await updateSession(db, sessionId, {
-          endedAt: new Date(),
-          checkoutPath: null,
-          changes: "none",
-        });
-        return true;
+      const s = await getSession(space, sessionId);
+      // Already closed (a second call for the same restart): leave it as it is.
+      if (!s || (s.endedAt && !s.checkoutPath)) continue;
+      await updateSession(space, sessionId, {
+        endedAt: new Date(),
+        checkoutPath: null,
+        changes: "none",
       });
-      if (closed) out.sessions.push(sessionId);
+      out.sessions.push(sessionId);
     } catch (err) {
       d.log.error(
         { sessionId, err: d.redactor.redactError(err) },
@@ -93,7 +89,7 @@ export async function recoverDelegations(
   return out;
 
   async function endDelegations(run: Run): Promise<OpenDelegation[]> {
-    const stored = await inSpace(space, (db) => listRunEvents(db, run.id));
+    const stored = await listRunEvents(space, run.id);
     const open = new Map<string, OpenDelegation>();
     const asked = new Set<string>();
     for (const e of stored) {
@@ -116,7 +112,7 @@ export async function recoverDelegations(
       redactor: d.redactor,
       lastSeq: Math.max(run.lastSeq, stored.at(-1)?.seq ?? 0),
       coalesceMs: 0,
-      store: (rows) => inSpace(space, (db) => appendRunEvents(db, run.id, rows)),
+      store: (rows) => appendRunEvents(space, run.id, rows),
       // Nobody is subscribed to a dead run's live feed; readers get the rows.
       publish: () => undefined,
     });
@@ -124,7 +120,7 @@ export async function recoverDelegations(
     // A helper's approval that was shown in this run's log. The run's own approvals are the
     // engine's to resolve.
     for (const approvalId of asked) {
-      const row = await inSpace(space, (db) => getApproval(db, approvalId));
+      const row = await getApproval(space, approvalId);
       if (row?.runId === run.id) continue;
       // Still pending: the helper's run is an orphan too and the engine cancels it next.
       const status = !row || row.status === "pending" ? "cancelled" : row.status;
@@ -136,10 +132,10 @@ export async function recoverDelegations(
     }
 
     for (const o of open.values()) {
-      const { child, helper } = await inSpace(space, async (db) => ({
-        child: await getRun(db, o.childRunId),
-        helper: await getAgent(db, o.toAgentId),
-      }));
+      const { child, helper } = {
+        child: await getRun(space, o.childRunId),
+        helper: await getAgent(space, o.toAgentId),
+      };
       const name = helper?.name ?? "The helper";
       const ended = !!child && isTerminalRunState(child.status as RunState);
       const report: { summary?: unknown } | null = child?.report ?? null;

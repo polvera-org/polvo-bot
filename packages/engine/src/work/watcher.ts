@@ -28,7 +28,6 @@ import type { SessionWorkPatch, WorkChecksState, WorkPrState } from "@polvo/db";
 import { parseGithubRemote } from "@polvo/workspaces";
 import type { CheckoutRef, Workspaces } from "@polvo/workspaces";
 
-import { inSpace } from "../core/context.js";
 import type { SpaceRuntime } from "../core/context.js";
 import type { SecretRedactor } from "../redact/index.js";
 
@@ -198,8 +197,9 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     const at = now();
     if ((swept.get(space.id) ?? 0) > at - EGRESS_SWEEP_MS) return;
     swept.set(space.id, at);
-    report.swept = await inSpace(space, (db) =>
-      deleteRunEgressBefore(db, new Date(at - EGRESS_KEEP_DAYS * 24 * 60 * 60_000)),
+    report.swept = await deleteRunEgressBefore(
+      space,
+      new Date(at - EGRESS_KEEP_DAYS * 24 * 60 * 60_000),
     );
   }
 
@@ -210,9 +210,10 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     );
     const at = now();
     if ((backoff.get(space.id) ?? 0) > at) return report;
-    const rows = await inSpace(space, (db) =>
-      listDueSessionWork(db, { seenBefore: new Date(o.all ? at : at - interval), limit: batch }),
-    );
+    const rows = await listDueSessionWork(space, {
+      seenBefore: new Date(o.all ? at : at - interval),
+      limit: batch,
+    });
     const sessions = [...new Set(rows.map((r) => r.sessionId))];
     try {
       for (const sessionId of sessions) {
@@ -261,32 +262,30 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
 
   /** The chat's folders: the default one, then its extra ones. */
   async function foldersOf(space: SpaceRef, sessionId: string): Promise<Folder[]> {
-    return inSpace(space, async (db) => {
-      const s = await getSession(db, sessionId);
-      if (!s) return [];
-      const out: Folder[] = [];
-      if (s.workspaceId && s.branch)
-        out.push({
-          workspaceId: s.workspaceId,
-          extra: false,
-          branch: s.branch,
-          baseSha: s.baseSha,
-          tipSha: s.tipSha,
-          checkoutPath: s.checkoutPath,
-          prUrl: s.prUrl,
-        });
-      for (const r of await listSessionWorkspaces(db, s.id))
-        out.push({
-          workspaceId: r.workspaceId,
-          extra: true,
-          branch: r.branch,
-          baseSha: r.baseSha,
-          tipSha: r.tipSha,
-          checkoutPath: r.checkoutPath,
-          prUrl: r.prUrl,
-        });
-      return out;
-    });
+    const s = await getSession(space, sessionId);
+    if (!s) return [];
+    const out: Folder[] = [];
+    if (s.workspaceId && s.branch)
+      out.push({
+        workspaceId: s.workspaceId,
+        extra: false,
+        branch: s.branch,
+        baseSha: s.baseSha,
+        tipSha: s.tipSha,
+        checkoutPath: s.checkoutPath,
+        prUrl: s.prUrl,
+      });
+    for (const r of await listSessionWorkspaces(space, s.id))
+      out.push({
+        workspaceId: r.workspaceId,
+        extra: true,
+        branch: r.branch,
+        baseSha: r.baseSha,
+        tipSha: r.tipSha,
+        checkoutPath: r.checkoutPath,
+        prUrl: r.prUrl,
+      });
+    return out;
   }
 
   async function readSession(
@@ -331,10 +330,10 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     sessionId: string,
     f: Folder,
   ): Promise<boolean> {
-    const [w, existing] = await inSpace(space, async (db) => [
-      await getWorkspace(db, f.workspaceId),
-      await getSessionWork(db, sessionId, f.workspaceId),
-    ] as const);
+    const [w, existing] = [
+      await getWorkspace(space, f.workspaceId),
+      await getSessionWork(space, sessionId, f.workspaceId),
+    ] as const;
     const gh = w?.remoteUrl ? parseGithubRemote(w.remoteUrl) : null;
     if (!gh) return false;
     const fullName = `${gh.owner}/${gh.repo}`;
@@ -394,13 +393,11 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
       checksUrl: checks.url ?? (pr ? `${pr.url}/checks` : null),
       seenAt: new Date(now()),
     };
-    await inSpace(space, async (db) => {
-      await upsertSessionWork(db, sessionId, f.workspaceId, patch);
-      if (pr && f.prUrl !== pr.url) {
-        if (f.extra) await updateSessionWorkspace(db, sessionId, f.workspaceId, { prUrl: pr.url });
-        else await updateSession(db, sessionId, { prUrl: pr.url });
-      }
-    });
+    await upsertSessionWork(space, sessionId, f.workspaceId, patch);
+    if (pr && f.prUrl !== pr.url) {
+      if (f.extra) await updateSessionWorkspace(space, sessionId, f.workspaceId, { prUrl: pr.url });
+      else await updateSession(space, sessionId, { prUrl: pr.url });
+    }
     return true;
   }
 

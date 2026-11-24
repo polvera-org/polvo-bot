@@ -236,13 +236,13 @@ describe.skipIf(!reachable)("engine gaps", () => {
     expect(names).toContain(open.name);
     expect(names).not.toContain(pinned.name);
 
-    const children = await t.db((d) => listChildRuns(d, sent.runId));
+    const children = await listChildRuns(t.space, sent.runId);
     expect(children).toHaveLength(2);
     expect(children.every((c) => c.origin === "delegation")).toBe(true);
-    expect((await t.db((d) => getRun(d, sent.runId)))!.origin).toBe("owner");
+    expect((await getRun(t.space, sent.runId))!.origin).toBe("owner");
 
     // The router's cost for the helper counts toward the helper's week, not the caller's.
-    const spent = await t.db((d) => agentSpendSince(d, open.id, since, { includeSpend: true }));
+    const spent = await agentSpendSince(t.space, open.id, since, { includeSpend: true });
     expect(spent).toBeGreaterThanOrEqual(500);
   });
 
@@ -265,10 +265,10 @@ describe.skipIf(!reachable)("engine gaps", () => {
     expect(listed.map((a) => a.id)).toEqual([asked.approvalId]);
     expect(listed[0]!.threadId).toBe(sent.threadId);
     await until(
-      async () => (await t.db((d) => getThread(d, sent.threadId)))?.state === "waiting",
+      async () => (await getThread(t.space, sent.threadId))?.state === "waiting",
       "the thread to wait on the owner",
     );
-    const row = await t.db((d) => getApproval(d, asked.approvalId));
+    const row = await getApproval(t.space, asked.approvalId);
     expect(row?.origin).toBe("delegation");
 
     await t.engine.approvals.decide(t.space, asked.approvalId, "approve", {
@@ -285,7 +285,7 @@ describe.skipIf(!reachable)("engine gaps", () => {
     t.script(lead, handOff(wren, "a small thing"));
     const sent = await t.ask(lead);
     await t.done(sent.runId);
-    const [helper] = await t.db((d) => listChildSessions(d, sent.sessionId));
+    const [helper] = await listChildSessions(t.space, sent.sessionId);
     expect(helper).toBeDefined();
     const by = { userId: t.ownerId };
     const refused = (p: Promise<unknown>) =>
@@ -328,7 +328,7 @@ describe.skipIf(!reachable)("engine gaps", () => {
       pattern: "npm test",
       createdBy: t.ownerId,
     });
-    const rows = await t.db((d) => listPermissionRules(d));
+    const rows = await listPermissionRules(t.space);
     expect(rows.map((r) => r.id)).toContain(rule.id);
     expect(await t.engine.rules.remove(t.space, rule.id)).toBe(true);
     expect(await t.engine.rules.remove(t.space, "not-a-uuid")).toBe(false);
@@ -425,16 +425,16 @@ describe.skipIf(!reachable)("engine gaps", () => {
     const pid = child.pid!;
     try {
       const agent = await first.agent();
-      const session = await first.db((d) => createSession(d, { agentId: agent.id }));
-      const created = await first.db((d) =>
-        createRun(d, { sessionId: session.id, agentId: agent.id, harness: "fake" }),
-      );
+      const session = await createSession(first.space, { agentId: agent.id });
+      const created = await createRun(first.space, {
+        sessionId: session.id,
+        agentId: agent.id,
+        harness: "fake",
+      });
       if (!created.ok) throw new Error("not created");
       const runId = created.run.id;
-      await first.db(async (d) => {
-        await markRunRunning(d, runId);
-        await setRunProcess(d, runId, { pid, command: process.execPath });
-      });
+      await markRunRunning(first.space, runId);
+      await setRunProcess(first.space, runId, { pid, command: process.execPath });
       first.crash();
 
       const second = await startEngine({
@@ -446,7 +446,7 @@ describe.skipIf(!reachable)("engine gaps", () => {
         expect(second.recovered.runs).toContain(runId);
         expect(second.recovered.processes).toEqual([runId]);
         await exited(pid);
-        expect((await second.db((d) => getRun(d, runId)))!.status).toBe("failed");
+        expect((await getRun(second.space, runId))!.status).toBe("failed");
       } finally {
         await second.dispose();
       }

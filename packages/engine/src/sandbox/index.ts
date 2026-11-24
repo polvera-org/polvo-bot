@@ -24,7 +24,6 @@ import type { Logger, SandboxService, SandboxStep, SandboxStepResult, SpaceRef }
 import { getSession, getWorkspace } from "@polvo/db";
 import { isBranchName, type Workspaces } from "@polvo/workspaces";
 
-import { inSpace } from "../core/context.js";
 import type { EngineConfig, SpaceRuntime } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import { egressPolicy } from "../egress/index.js";
@@ -193,13 +192,11 @@ const noSlots = () =>
     "Every sandbox slot is out of use because one could not be cleaned. Check `pgrep -u <slot uid>` on the host, then restart polvo-api.",
   );
 
-function dbSession(space: SpaceRef, sessionId: string): Promise<SandboxSession | null> {
-  return inSpace(space, async (db) => {
-    const session = await getSession(db, sessionId);
-    if (!session) return null;
-    const ws = session.workspaceId ? await getWorkspace(db, session.workspaceId) : null;
-    return { checkoutPath: session.checkoutPath, managedByPlugin: ws?.managedByPlugin ?? null };
-  });
+async function dbSession(space: SpaceRef, sessionId: string): Promise<SandboxSession | null> {
+  const session = await getSession(space, sessionId);
+  if (!session) return null;
+  const ws = session.workspaceId ? await getWorkspace(space, session.workspaceId) : null;
+  return { checkoutPath: session.checkoutPath, managedByPlugin: ws?.managedByPlugin ?? null };
 }
 
 export function createSandbox(d: SandboxDeps): SandboxService {

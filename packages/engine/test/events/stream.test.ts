@@ -182,7 +182,7 @@ describe.skipIf(!reachable)("the event log", () => {
       .join("");
     expect(said).toContain("the key is");
     expect(said).toContain("and that is all");
-    const run = await t.db(async (d) => (await import("@polvo/db")).getRun(d, runId));
+    const run = await (await import("@polvo/db")).getRun(t.space, runId);
     expect(JSON.stringify(run)).not.toContain(SECRET);
   });
 

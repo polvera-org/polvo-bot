@@ -4,7 +4,6 @@
 import type { SpaceRef } from "@polvo/kernel";
 import { getAgent, getThread } from "@polvo/db";
 
-import { inSpace } from "../core/context.js";
 import { REASON_WORDS } from "../orchestration/limits.js";
 import type { MergeReason } from "../orchestration/limits.js";
 import type { ReviewService, ReviewView, WaitingChild } from "../orchestration/review.js";
@@ -161,13 +160,11 @@ export function childSource(
         if (waiting.length === 0) return [];
       }
       const leads = new Map<string, string>();
-      await inSpace(space, async (db) => {
-        for (const id of new Set(waiting.map((w) => w.view.leadThreadId))) {
-          const thread = await getThread(db, id);
-          const agent = thread?.agentId ? await getAgent(db, thread.agentId) : null;
-          leads.set(id, thread ? chatTitle(thread, agent?.name ?? "") : "");
-        }
-      });
+      for (const id of new Set(waiting.map((w) => w.view.leadThreadId))) {
+        const thread = await getThread(space, id);
+        const agent = thread?.agentId ? await getAgent(space, thread.agentId) : null;
+        leads.set(id, thread ? chatTitle(thread, agent?.name ?? "") : "");
+      }
       return waiting.map((w) => waitingChildEntry(w, leads.get(w.view.leadThreadId) ?? ""));
     },
   };

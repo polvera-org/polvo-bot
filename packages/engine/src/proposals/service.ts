@@ -42,7 +42,6 @@ import type {
   Proposer,
   Session,
   SessionWorkspace,
-  TenantDb,
   Thread,
   Workspace,
 } from "@polvo/db";
@@ -57,7 +56,6 @@ import type {
 } from "@polvo/workspaces";
 
 import type { EngineAudit } from "../audit/index.js";
-import { inSpace } from "../core/context.js";
 import type { SpaceRuntime } from "../core/context.js";
 import { EngineError, isEngineError } from "../core/errors.js";
 import { Tasks } from "../core/util.js";
@@ -412,7 +410,6 @@ export function createProposals(d: ProposalDeps) {
   const recovered = new Map<string, Promise<void>>();
   const listeners = new Set<(space: SpaceRef, change: ProposalChange) => void | Promise<void>>();
 
-  const db = <T>(space: SpaceRef, fn: (t: TenantDb) => Promise<T>) => inSpace(space, fn);
   const redactErr = (err: unknown) => redactor.redactError(asEngineError(err, redactor));
   const actorOf = (by: ProposalActor): AuditActor =>
     by.kind === "owner" ? { kind: "owner", ref: by.userId } : { kind: "agent", ref: by.agentId };
@@ -482,14 +479,12 @@ export function createProposals(d: ProposalDeps) {
       detail?: Record<string, unknown>;
     },
   ): Promise<Proposal | null> {
-    const moved = await db(space, (t) =>
-      setProposalState(t, row.id, to, {
-        from: o.from,
-        ...(o.patch ? { patch: o.patch } : {}),
-        ...(o.note !== undefined ? { note: o.note } : {}),
-        ...(o.by !== undefined ? { by: o.by } : {}),
-      }),
-    );
+    const moved = await setProposalState(space, row.id, to, {
+      from: o.from,
+      ...(o.patch ? { patch: o.patch } : {}),
+      ...(o.note !== undefined ? { note: o.note } : {}),
+      ...(o.by !== undefined ? { by: o.by } : {}),
+    });
     if (!moved) return null;
     await record(space, o.actor, o.action, moved, o.detail);
     await changed(space, { proposal: moved, from: row.state as ProposalState, to, actor: o.actor });
@@ -500,25 +495,23 @@ export function createProposals(d: ProposalDeps) {
 
   async function viewsOf(space: SpaceRef, rows: Proposal[]): Promise<ProposalView[]> {
     if (rows.length === 0) return [];
-    return db(space, async (t) => {
-      const threads = new Map<string, Thread | null>();
-      const agents = new Map<string, string | null>();
-      const folders = new Map<string, string | null>();
-      const out: ProposalView[] = [];
-      for (const r of rows) {
-        if (!threads.has(r.sourceThreadId))
-          threads.set(r.sourceThreadId, await getThread(t, r.sourceThreadId));
-        const thread = threads.get(r.sourceThreadId) ?? null;
-        const agentId = thread?.agentId ?? null;
-        if (agentId && !agents.has(agentId))
-          agents.set(agentId, (await getAgent(t, agentId))?.name ?? null);
-        if (!folders.has(r.workspaceId))
-          folders.set(r.workspaceId, (await getWorkspace(t, r.workspaceId))?.name ?? null);
-        const agentName = agentId ? (agents.get(agentId) ?? null) : null;
-        out.push(viewOfRow(r, thread, agentName, folders.get(r.workspaceId) ?? null));
-      }
-      return out;
-    });
+    const threads = new Map<string, Thread | null>();
+    const agents = new Map<string, string | null>();
+    const folders = new Map<string, string | null>();
+    const out: ProposalView[] = [];
+    for (const r of rows) {
+      if (!threads.has(r.sourceThreadId))
+        threads.set(r.sourceThreadId, await getThread(space, r.sourceThreadId));
+      const thread = threads.get(r.sourceThreadId) ?? null;
+      const agentId = thread?.agentId ?? null;
+      if (agentId && !agents.has(agentId))
+        agents.set(agentId, (await getAgent(space, agentId))?.name ?? null);
+      if (!folders.has(r.workspaceId))
+        folders.set(r.workspaceId, (await getWorkspace(space, r.workspaceId))?.name ?? null);
+      const agentName = agentId ? (agents.get(agentId) ?? null) : null;
+      out.push(viewOfRow(r, thread, agentName, folders.get(r.workspaceId) ?? null));
+    }
+    return out;
   }
 
   async function viewOf(space: SpaceRef, row: Proposal): Promise<ProposalView> {
@@ -529,12 +522,10 @@ export function createProposals(d: ProposalDeps) {
 
   /** The lead chat a chat's proposals show on: its lead when it is a child, else itself. */
   async function leadOfThread(space: SpaceRef, threadId: string) {
-    return db(space, async (t) => {
-      const thread = await getThread(t, threadId);
-      if (!thread) throw new EngineError("not_found", "That chat does not exist.");
-      const child = await getChildByThread(t, threadId);
-      return { thread, child, leadThreadId: child?.parentThreadId ?? thread.id };
-    });
+    const thread = await getThread(space, threadId);
+    if (!thread) throw new EngineError("not_found", "That chat does not exist.");
+    const child = await getChildByThread(space, threadId);
+    return { thread, child, leadThreadId: child?.parentThreadId ?? thread.id };
   }
 
   /**
@@ -582,7 +573,7 @@ export function createProposals(d: ProposalDeps) {
         `This branch changes CI configuration (${ci.slice(0, 5).join(", ")}), which is never pushed. Take those changes out first.`,
         { paths: ci.slice(0, 20) },
       );
-    const settings = await db(space, (t) => getSpaceSettings(t));
+    const settings = await getSpaceSettings(space);
     const reasons = mergeReasons(m.stat, {
       maxLines: settings.mergeMaxLines,
       maxFiles: settings.mergeMaxFiles,
@@ -610,7 +601,7 @@ export function createProposals(d: ProposalDeps) {
     workspaceId: string,
     by: ProposalActor,
   ): Promise<{ row: Proposal; created: boolean } | null> {
-    const live = await db(space, (t) => getLiveProposal(t, leadThreadId, workspaceId));
+    const live = await getLiveProposal(space, leadThreadId, workspaceId);
     if (live) return LOWER_LIVE.includes(live.state as ProposalState) ? { row: live, created: false } : null;
     try {
       const row = await proposeLocked(space, {
@@ -631,7 +622,7 @@ export function createProposals(d: ProposalDeps) {
    * so no lead proposal is left behind that nobody asked for. Only while it is still `proposed`.
    */
   async function unmakeLower(space: SpaceRef, lower: Proposal, why: unknown): Promise<void> {
-    const row = await db(space, (t) => getProposal(t, lower.id));
+    const row = await getProposal(space, lower.id);
     if (!row || row.state !== "proposed") return;
     await move(space, row, "withdrawn", {
       from: ["proposed"],
@@ -646,9 +637,9 @@ export function createProposals(d: ProposalDeps) {
   async function proposeLocked(space: SpaceRef, input: ProposeInput): Promise<Proposal> {
     const { thread, child, leadThreadId } = await leadOfThread(space, input.sourceThreadId);
     mayAct(input.by, thread, child);
-    const session = await db(space, async (t) =>
-      input.sessionId ? await getSession(t, input.sessionId) : await ensureCurrentSegment(t, thread.id),
-    );
+    const session = input.sessionId
+      ? await getSession(space, input.sessionId)
+      : await ensureCurrentSegment(space, thread.id);
     if (!session || session.threadId !== thread.id)
       throw new EngineError("not_found", "That chat does not exist.");
     if (session.parentSessionId)
@@ -666,7 +657,7 @@ export function createProposals(d: ProposalDeps) {
       );
     const { rt, ref: maybe } = await ops.load(space, session.id);
     const ref = need(maybe);
-    const workspace = await db(space, (t) => getWorkspace(t, session.workspaceId!));
+    const workspace = await getWorkspace(space, session.workspaceId!);
     if (!workspace?.remoteUrl)
       throw refused("no_remote", "This workspace has no remote to push to.");
     if (!workspace.baseBranch)
@@ -693,7 +684,7 @@ export function createProposals(d: ProposalDeps) {
     if (st.appCommits === 0)
       throw refused("nothing_to_propose", "There is nothing to push yet.");
 
-    const live = await db(space, (t) => getLiveProposal(t, thread.id, workspace.id));
+    const live = await getLiveProposal(space, thread.id, workspace.id);
     if (live && input.ifExists === "refuse")
       throw refused("exists", "This chat already has a pull request proposal. Update that one.", {
         proposalId: live.id,
@@ -703,10 +694,10 @@ export function createProposals(d: ProposalDeps) {
 
     /** Refuses a new row past the limits; `extra`: rows this call makes besides this one. */
     const checkLimits = async (extra: number) => {
-      const [lead, all] = await db(space, async (t) => [
-        await countLiveProposals(t, { leadThreadId }),
-        await countLiveProposals(t),
-      ]);
+      const [lead, all] = [
+        await countLiveProposals(space, { leadThreadId }),
+        await countLiveProposals(space),
+      ];
       if (lead + extra >= PROPOSAL_LIVE_PER_LEAD)
         throw refused(
           "limit",
@@ -723,13 +714,13 @@ export function createProposals(d: ProposalDeps) {
     let base = folderBase(workspace.baseBranch);
     let madeLower: Proposal | null = null;
     if (live?.state === "open") {
-      const parent = live.parentId ? await db(space, (t) => getProposal(t, live.parentId!)) : null;
+      const parent = live.parentId ? await getProposal(space, live.parentId) : null;
       base = baseOfRow(live, parent);
     } else if (child?.kind === "stacked" && input.stackOn !== "none") {
       // The child's own refusals come before a lead proposal is made for it (review m4): its CI
       // paths (measured from the folder's base, which holds the lead's commits too) and the limits
       // with the lower row counted.
-      const lowerLive = await db(space, (t) => getLiveProposal(t, leadThreadId, workspace.id));
+      const lowerLive = await getLiveProposal(space, leadThreadId, workspace.id);
       if (!lowerLive) {
         await measure(space, ref, base, st.tipSha);
         if (!live) await checkLimits(1);
@@ -819,16 +810,14 @@ export function createProposals(d: ProposalDeps) {
 
       if (!live) {
         try {
-          const row = await db(space, (t) =>
-            createProposal(t, {
-              ...fields,
-              leadThreadId,
-              sourceThreadId: thread.id,
-              workspaceId: workspace.id,
-              branch: ref.branch,
-              proposedBy: input.by.kind,
-            }),
-          );
+          const row = await createProposal(space, {
+            ...fields,
+            leadThreadId,
+            sourceThreadId: thread.id,
+            workspaceId: workspace.id,
+            branch: ref.branch,
+            proposedBy: input.by.kind,
+          });
           await record(space, actor, "proposal.propose", row, {
             baseKind: row.baseKind,
             parentId: row.parentId,
@@ -855,8 +844,11 @@ export function createProposals(d: ProposalDeps) {
       if (same && live.state !== "failed" && live.state !== "blocked") return live;
       if (live.state === "open") {
         // Its pull request exists: the new commit (and text) waits for the owner's approval to go.
-        const row = await db(space, (t) =>
-          updateProposal(t, live.id, { ...fields, parentId: live.parentId, remoteBranch: live.remoteBranch }, { states: ["open"] }),
+        const row = await updateProposal(
+          space,
+          live.id,
+          { ...fields, parentId: live.parentId, remoteBranch: live.remoteBranch },
+          { states: ["open"] },
         );
         if (!row) return proposeLocked(space, input);
         await record(space, actor, "proposal.update", row, { unpushed: row.pushedSha !== row.tipSha });
@@ -895,7 +887,7 @@ export function createProposals(d: ProposalDeps) {
   // --- update, withdraw -------------------------------------------------------------------------
 
   async function mustRow(space: SpaceRef, id: string): Promise<Proposal> {
-    const row = await db(space, (t) => getProposal(t, id));
+    const row = await getProposal(space, id);
     if (!row) throw new EngineError("not_found", "That pull request proposal does not exist.");
     return row;
   }
@@ -944,7 +936,7 @@ export function createProposals(d: ProposalDeps) {
         const st = await statusOf(pin.ref);
         if (!st.clean)
           throw new EngineError("unsaved_work", "Commit or discard the uncommitted changes first.");
-        const parent = row.parentId ? await db(space, (t) => getProposal(t, row.parentId!)) : null;
+        const parent = row.parentId ? await getProposal(space, row.parentId) : null;
         const m = await measure(space, pin.ref, baseOfRow(row, parent), st.tipSha);
         tipMoved = st.tipSha !== row.tipSha;
         Object.assign(patch, {
@@ -962,7 +954,7 @@ export function createProposals(d: ProposalDeps) {
         (patch.draft !== undefined && patch.draft !== row.draft);
       if (!tipMoved && !changedText && !o.refresh) return row;
       if (row.state === "open" || (row.state === "proposed" && !tipMoved)) {
-        const now = await db(space, (t) => updateProposal(t, row.id, patch, { states: [row.state as ProposalState] }));
+        const now = await updateProposal(space, row.id, patch, { states: [row.state] });
         if (!now) throw new EngineError("not_open", "Someone else changed this proposal first.");
         await record(space, actor, "proposal.update", now, { previousSha: row.tipSha });
         await changed(space, { proposal: now, from: row.state, to: now.state as ProposalState, actor });
@@ -1018,9 +1010,7 @@ export function createProposals(d: ProposalDeps) {
 
   /** The chat's copy as it is now, read from the chat's current segment. */
   async function pinOf(space: SpaceRef, row: Proposal) {
-    const session = await db(space, (t) => ensureCurrentSegment(t, row.sourceThreadId)).catch(
-      () => null,
-    );
+    const session = await ensureCurrentSegment(space, row.sourceThreadId).catch(() => null);
     if (!session || session.workspaceId !== row.workspaceId) return { session, ref: null, rt: null };
     const loaded = await ops.load(space, session.id);
     const ref = loaded.ref && loaded.ref.branch === row.branch ? loaded.ref : null;
@@ -1054,7 +1044,7 @@ export function createProposals(d: ProposalDeps) {
       const pin = await pinOf(space, row);
       if (pin.ref) {
         const st = await workspaces.status(pin.ref);
-        const parent = row.parentId ? await db(space, (t) => getProposal(t, row.parentId!)) : null;
+        const parent = row.parentId ? await getProposal(space, row.parentId) : null;
         const m = await measure(space, pin.ref, baseOfRow(row, parent), st.tipSha);
         Object.assign(patch, {
           tipSha: st.tipSha,
@@ -1105,10 +1095,10 @@ export function createProposals(d: ProposalDeps) {
       });
       if (!now) throw new EngineError("not_open", "Someone else decided this proposal first.");
       await startPublish(space, now, o.wait);
-      return { proposal: (await db(space, (t) => getProposal(t, row.id))) ?? now, outcome: "publishing" };
+      return { proposal: (await getProposal(space, row.id)) ?? now, outcome: "publishing" };
     }
     if (state === "approved" || state === "publishing") {
-      const parent = row.parentId ? await db(space, (t) => getProposal(t, row.parentId!)) : null;
+      const parent = row.parentId ? await getProposal(space, row.parentId) : null;
       // Its lower one merged and it was not moved off it yet: it moves now, and the owner looks again.
       const moved = state === "approved" ? await unstrand(space, row, parent) : null;
       if (moved) return { proposal: moved, outcome: "changed" };
@@ -1129,7 +1119,7 @@ export function createProposals(d: ProposalDeps) {
     const pinned = await pinState(space, row);
     if (pinned !== "pinned")
       return { proposal: await goStale(space, row, actor, pinned), outcome: "changed" };
-    const parent = row.parentId ? await db(space, (t) => getProposal(t, row.parentId!)) : null;
+    const parent = row.parentId ? await getProposal(space, row.parentId) : null;
     // Its lower one merged and it was not moved off it yet: it moves now, and the owner looks again.
     const moved = await unstrand(space, row, parent);
     if (moved) return { proposal: moved, outcome: "changed" };
@@ -1155,13 +1145,13 @@ export function createProposals(d: ProposalDeps) {
     });
     if (!approved) throw new EngineError("not_open", "Someone else decided this proposal first.");
     // Read the lower one again: it may have opened meanwhile, after it looked for approved uppers.
-    const lowerNow = row.parentId ? await db(space, (t) => getProposal(t, row.parentId!)) : null;
+    const lowerNow = row.parentId ? await getProposal(space, row.parentId) : null;
     if (!parentReady(approved, lowerNow)) return { proposal: approved, outcome: "waiting_parent" };
     const publishing = await toPublishing(space, approved, lowerNow);
     if (!publishing) return { proposal: approved, outcome: "waiting_parent" };
     await startPublish(space, publishing, o.wait);
     return {
-      proposal: (await db(space, (t) => getProposal(t, row.id))) ?? publishing,
+      proposal: (await getProposal(space, row.id)) ?? publishing,
       outcome: "publishing",
     };
   }
@@ -1240,9 +1230,7 @@ export function createProposals(d: ProposalDeps) {
     await ready(space);
     const found = await mustRow(space, id);
     const results = await locks.run(found.leadThreadId, async () => {
-      const rows = await db(space, (t) =>
-        listProposals(t, { leadThreadId: found.leadThreadId, states: LIVE }),
-      );
+      const rows = await listProposals(space, { leadThreadId: found.leadThreadId, states: LIVE });
       const out: { proposal: Proposal; outcome: ProposalOutcome }[] = [];
       for (const row of chainTo(new Map(rows.map((r) => [r.id, r])), id)) {
         const waits =
@@ -1304,12 +1292,10 @@ export function createProposals(d: ProposalDeps) {
     parent: Proposal | null,
   ): Promise<Proposal | null> {
     const base = baseOfRow(row, parent);
-    return db(space, (t) =>
-      setProposalState(t, row.id, "publishing", {
-        from: ["approved"],
-        patch: { baseBranch: base.baseBranch, error: null },
-      }),
-    );
+    return setProposalState(space, row.id, "publishing", {
+      from: ["approved"],
+      patch: { baseBranch: base.baseBranch, error: null },
+    });
   }
 
   async function startPublish(space: SpaceRef, row: Proposal, wait: boolean): Promise<void> {
@@ -1330,14 +1316,12 @@ export function createProposals(d: ProposalDeps) {
   }
 
   const say = (space: SpaceRef, sessionId: string, text: string, card?: unknown) =>
-    db(space, (t) =>
-      appendMessage(t, {
-        sessionId,
-        author: { kind: "system" },
-        text,
-        ...(card ? { card } : {}),
-      }),
-    ).then(() => undefined);
+    appendMessage(space, {
+      sessionId,
+      author: { kind: "system" },
+      text,
+      ...(card ? { card } : {}),
+    }).then(() => undefined);
 
   /**
    * The title and body of an open pull request, as approved, sent with its update (`PATCH`). A
@@ -1368,7 +1352,7 @@ export function createProposals(d: ProposalDeps) {
    * on this one go out next, bottom-up.
    */
   async function publish(space: SpaceRef, id: string): Promise<void> {
-    const row = await db(space, (t) => getProposal(t, id));
+    const row = await getProposal(space, id);
     if (!row || row.state !== "publishing") return;
     const by: AuditActor = { kind: "owner", ref: row.decidedBy ?? null };
     const update = row.pushedSha !== null;
@@ -1382,9 +1366,9 @@ export function createProposals(d: ProposalDeps) {
       const st = await workspaces.status(pin.ref);
       if (st.tipSha !== row.tipSha || !st.clean)
         throw new EngineError("conflict", "the branch changed after the approval");
-      const workspace = await db(space, (t) => getWorkspace(t, row.workspaceId));
+      const workspace = await getWorkspace(space, row.workspaceId);
       if (!workspace?.remoteUrl) throw new EngineError("refused", "This workspace has no remote to push to.");
-      const parent = row.parentId ? await db(space, (t) => getProposal(t, row.parentId!)) : null;
+      const parent = row.parentId ? await getProposal(space, row.parentId) : null;
       if (!parentReady(row, parent))
         throw new EngineError(
           "conflict",
@@ -1449,8 +1433,11 @@ export function createProposals(d: ProposalDeps) {
       if (update && prNumber) await sendText(space, workspace, row, prNumber);
       // The chat hears it first: by the time anyone sees the row open, the note is there.
       const opened = { ...(out.prUrl ? { prUrl: out.prUrl, changes: "pr_open" as const } : {}), tipSha: row.tipSha };
-      await db(space, (t) => updateSession(t, pin.session.id, opened)).catch((err: unknown) =>
-        log.warn({ proposalId: row.id, err: redactErr(err) }, "the chat could not record its pull request"),
+      await updateSession(space, pin.session.id, opened).catch((err: unknown) =>
+        log.warn(
+          { proposalId: row.id, err: redactErr(err) },
+          "the chat could not record its pull request",
+        ),
       );
       d.events.emit("session.changed", {
         spaceId: space.id,
@@ -1544,13 +1531,17 @@ export function createProposals(d: ProposalDeps) {
    * out, oldest first. Exported for the watcher (S8) as `parentOpened`.
    */
   async function publishAbove(space: SpaceRef, lower: Proposal): Promise<void> {
-    const above = await db(space, (t) =>
-      listProposals(t, { parentId: lower.id, states: ["proposed", "approved", "failed"] }),
-    );
+    const above = await listProposals(space, {
+      parentId: lower.id,
+      states: ["proposed", "approved", "failed"],
+    });
     for (const up of above) {
       if (lower.remoteBranch && up.baseBranch !== lower.remoteBranch)
-        await db(space, (t) =>
-          updateProposal(t, up.id, { baseBranch: lower.remoteBranch! }, { states: ["proposed", "approved", "failed"] }),
+        await updateProposal(
+          space,
+          up.id,
+          { baseBranch: lower.remoteBranch },
+          { states: ["proposed", "approved", "failed"] },
         );
       if (up.state !== "approved") continue;
       const fresh = await mustRow(space, up.id);
@@ -1571,7 +1562,7 @@ export function createProposals(d: ProposalDeps) {
    */
   async function blockAbove(space: SpaceRef, lower: Proposal): Promise<void> {
     if (!lowerWontLand(lower.state as ProposalState)) return;
-    const above = await db(space, (t) => listProposals(t, { parentId: lower.id, states: BLOCKABLE }));
+    const above = await listProposals(space, { parentId: lower.id, states: BLOCKABLE });
     for (const up of above) {
       const now = await move(space, up, "blocked", {
         from: BLOCKABLE,
@@ -1660,7 +1651,7 @@ export function createProposals(d: ProposalDeps) {
     try {
       const pin = await pinOf(space, row);
       if (pin.ref) {
-        const newParent = patch.parentId ? await db(space, (t) => getProposal(t, patch.parentId!)) : null;
+        const newParent = patch.parentId ? await getProposal(space, patch.parentId) : null;
         const m = await measure(space, pin.ref, baseOfRow({ ...row, ...patch }, newParent), row.tipSha);
         Object.assign(patch, { baseSha: m.baseSha, files: m.files, lines: m.lines, reasons: m.reasons });
         // An approval holds for the range the owner saw: a different one needs a fresh look.
@@ -1694,7 +1685,7 @@ export function createProposals(d: ProposalDeps) {
     if (!now) return null;
     await tellLead(space, now, retargetSentence(now, lower, row.baseBranch, needsSync, known));
     if (now.state === "approved") {
-      const parent = now.parentId ? await db(space, (t) => getProposal(t, now.parentId!)) : null;
+      const parent = now.parentId ? await getProposal(space, now.parentId) : null;
       if (parentReady(now, parent)) {
         const next = await toPublishing(space, now, parent);
         if (next) await startPublish(space, next, false);
@@ -1716,7 +1707,7 @@ export function createProposals(d: ProposalDeps) {
   /** A system note on the lead chat's current segment. A failure is logged. */
   async function tellLead(space: SpaceRef, row: Proposal, text: string): Promise<void> {
     try {
-      const session = await db(space, (t) => ensureCurrentSegment(t, row.leadThreadId));
+      const session = await ensureCurrentSegment(space, row.leadThreadId);
       await say(space, session.id, text);
       d.events.emit("thread.changed", { spaceId: space.id, threadId: row.leadThreadId });
     } catch (err) {
@@ -1746,7 +1737,7 @@ export function createProposals(d: ProposalDeps) {
       status?: number | null;
     },
   ): Promise<void> {
-    const row = await db(space, (t) => getProposal(t, id));
+    const row = await getProposal(space, id);
     if (!row) return;
     await record(space, { kind: "system" }, "proposal.pr_base", row, {
       prNumber: row.prNumber,
@@ -1784,12 +1775,17 @@ export function createProposals(d: ProposalDeps) {
    * source chat is told how to sync. True when the branch moved.
    */
   async function remoteMoved(space: SpaceRef, id: string, o: { headSha: string }): Promise<boolean> {
-    const row = await db(space, (t) => getProposal(t, id));
+    const row = await getProposal(space, id);
     if (!row || row.state !== "open" || !row.pushedSha || !row.remoteBranch || o.headSha === row.pushedSha) return false;
     if (row.note === REMOTE_MOVED_NOTE) return true;
-    const workspace = await db(space, (t) => getWorkspace(t, row.workspaceId));
+    const workspace = await getWorkspace(space, row.workspaceId);
     if (!workspace || !(await remoteMovedOn(space, workspace, row))) return false;
-    const now = await db(space, (t) => updateProposal(t, row.id, { note: REMOTE_MOVED_NOTE }, { states: ["open"] }));
+    const now = await updateProposal(
+      space,
+      row.id,
+      { note: REMOTE_MOVED_NOTE },
+      { states: ["open"] },
+    );
     if (!now) return false;
     await record(space, { kind: "system" }, "proposal.remote_moved", now, { pushedSha: row.pushedSha, headSha: o.headSha });
     await changed(space, { proposal: now, from: "open", to: "open", actor: { kind: "system" } });
@@ -1819,7 +1815,7 @@ export function createProposals(d: ProposalDeps) {
       if (!pin.ref || !pin.session || !pin.rt) throw new EngineError("no_checkout", "This chat has no workspace folder.");
       if (workspaces.isRunning(pin.ref.checkoutPath))
         throw new EngineError("busy", "A run is active in this chat. Stop it or wait for it to finish.");
-      const workspace = await db(space, (t) => getWorkspace(t, row.workspaceId));
+      const workspace = await getWorkspace(space, row.workspaceId);
       if (!workspace?.remoteUrl) throw new EngineError("refused", "This workspace has no remote.");
       const ref = pin.ref;
       const author = { name: pin.rt.owner.name, email: pin.rt.owner.email };
@@ -1844,25 +1840,23 @@ export function createProposals(d: ProposalDeps) {
         });
       // Narrowed once: closures do not keep a `let`'s narrowing.
       const ok = res;
-      await db(space, (t) => updateSession(t, pin.session.id, { tipSha: ok.tipSha }));
+      await updateSession(space, pin.session.id, { tipSha: ok.tipSha });
       d.events.emit("session.changed", { spaceId: space.id, sessionId: pin.session.id, threadId: pin.session.threadId });
-      const parent = row.parentId ? await db(space, (t) => getProposal(t, row.parentId!)) : null;
+      const parent = row.parentId ? await getProposal(space, row.parentId) : null;
       const m = await measure(space, ref, baseOfRow(row, parent), ok.tipSha);
-      const now = await db(space, (t) =>
-        updateProposal(
-          t,
-          row.id,
-          {
-            tipSha: ok.tipSha,
-            pushedSha: ok.remoteSha,
-            baseSha: m.baseSha,
-            files: m.files,
-            lines: m.lines,
-            reasons: m.reasons,
-            ...(row.note === REMOTE_MOVED_NOTE ? { note: null } : {}),
-          },
-          { states: ["open"] },
-        ),
+      const now = await updateProposal(
+        space,
+        row.id,
+        {
+          tipSha: ok.tipSha,
+          pushedSha: ok.remoteSha,
+          baseSha: m.baseSha,
+          files: m.files,
+          lines: m.lines,
+          reasons: m.reasons,
+          ...(row.note === REMOTE_MOVED_NOTE ? { note: null } : {}),
+        },
+        { states: ["open"] },
       );
       if (!now) throw new EngineError("not_open", "Someone else changed this proposal first.");
       const actor: AuditActor = { kind: "owner", ref: o.by.userId };
@@ -1887,13 +1881,11 @@ export function createProposals(d: ProposalDeps) {
     id: string,
     o: { at: Date; error?: string | null },
   ): Promise<Proposal | null> {
-    const row = await db(space, (t) =>
-      updateProposal(
-        t,
-        id,
-        { checkedAt: o.at, ...(o.error !== undefined ? { error: o.error } : {}) },
-        { states: ["open"] },
-      ),
+    const row = await updateProposal(
+      space,
+      id,
+      { checkedAt: o.at, ...(o.error !== undefined ? { error: o.error } : {}) },
+      { states: ["open"] },
     );
     if (row && o.error !== undefined) {
       d.events.emit("thread.changed", { spaceId: space.id, threadId: row.leadThreadId });
@@ -1913,16 +1905,16 @@ export function createProposals(d: ProposalDeps) {
    * lower one merged but was not moved off it (the watcher was stopped between the two) moves now.
    */
   async function recover(space: SpaceRef): Promise<{ failed: number; resumed: number }> {
-    const rows = await db(space, (t) =>
-      listProposals(t, { states: ["publishing", "approved", "proposed", "failed"] }),
-    );
+    const rows = await listProposals(space, {
+      states: ["publishing", "approved", "proposed", "failed"],
+    });
     let failed = 0;
     let resumed = 0;
     for (const row of rows) {
       if (inFlight.has(row.id)) continue;
       if (row.state === "proposed" || row.state === "failed") {
         if (row.baseKind !== "stack" || !row.parentId) continue;
-        const lower = await db(space, (t) => getProposal(t, row.parentId!));
+        const lower = await getProposal(space, row.parentId);
         // Not under the lead's lock (recovery runs before the first call takes one): `move` is a
         // compare-and-set, so a change made meanwhile wins.
         await unstrand(space, row, lower);
@@ -1939,7 +1931,7 @@ export function createProposals(d: ProposalDeps) {
         if (now) failed++;
         continue;
       }
-      const parent = row.parentId ? await db(space, (t) => getProposal(t, row.parentId!)) : null;
+      const parent = row.parentId ? await getProposal(space, row.parentId) : null;
       if (await unstrand(space, row, parent)) continue;
       if (row.baseKind === "stack" && parent && lowerWontLand(parent.state as ProposalState)) {
         await move(space, row, "blocked", {
@@ -1983,12 +1975,10 @@ export function createProposals(d: ProposalDeps) {
     o: { leadThreadId?: string; states?: readonly ProposalState[] } = {},
   ): Promise<ProposalView[]> {
     await ready(space);
-    const rows = await db(space, (t) =>
-      listProposals(t, {
-        ...(o.leadThreadId ? { leadThreadId: o.leadThreadId } : {}),
-        states: o.states ?? LIVE,
-      }),
-    );
+    const rows = await listProposals(space, {
+      ...(o.leadThreadId ? { leadThreadId: o.leadThreadId } : {}),
+      states: o.states ?? LIVE,
+    });
     return viewsOf(space, stackOrder(rows));
   }
 
@@ -1999,7 +1989,7 @@ export function createProposals(d: ProposalDeps) {
   async function forThread(space: SpaceRef, threadId: string): Promise<ProposalView[]> {
     await ready(space);
     const { leadThreadId } = await leadOfThread(space, threadId);
-    const rows = await db(space, (t) => listProposals(t, { leadThreadId, states: ALL }));
+    const rows = await listProposals(space, { leadThreadId, states: ALL });
     const live = rows.filter((r) => LIVE.includes(r.state as ProposalState));
     const ended = rows
       .filter((r) => !LIVE.includes(r.state as ProposalState))
@@ -2023,7 +2013,7 @@ export function createProposals(d: ProposalDeps) {
     space: SpaceRef,
     id: string,
   ): Promise<{ proposal: ProposalView; diff: ProposalDiff } | null> {
-    const row = await db(space, (t) => getProposal(t, id));
+    const row = await getProposal(space, id);
     if (!row) return null;
     const pin = await pinOf(space, row).catch(() => null);
     const d = await ops.rangeDiff(space, {
@@ -2036,16 +2026,16 @@ export function createProposals(d: ProposalDeps) {
   }
 
   async function get(space: SpaceRef, id: string): Promise<ProposalView | null> {
-    const row = await db(space, (t) => getProposal(t, id));
+    const row = await getProposal(space, id);
     return row ? viewOf(space, row) : null;
   }
 
   /** The live proposal of a chat's main folder, if any. */
   async function liveOf(space: SpaceRef, threadId: string): Promise<ProposalView | null> {
-    const row = await db(space, async (t) => {
-      const session = await ensureCurrentSegment(t, threadId).catch(() => null);
-      return session?.workspaceId ? getLiveProposal(t, threadId, session.workspaceId) : null;
-    });
+    const session = await ensureCurrentSegment(space, threadId).catch(() => null);
+    const row = session?.workspaceId
+      ? await getLiveProposal(space, threadId, session.workspaceId)
+      : null;
     return row ? viewOf(space, row) : null;
   }
 

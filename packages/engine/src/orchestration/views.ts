@@ -13,7 +13,6 @@ import {
 import type { CheckResult, Child, ChildKind, ChildState } from "@polvo/db";
 
 import { formatMicrousd } from "../budget/index.js";
-import { inSpace } from "../core/context.js";
 import { copiesOf, isClosed, isScratch, stateOf } from "./service.js";
 import type { Ctx } from "./service.js";
 
@@ -87,20 +86,18 @@ export async function viewOf(ctx: Ctx, space: SpaceRef, child: Child): Promise<C
   const closed = isClosed(child);
   const copies = await copiesOf(ctx, space, child);
   const { childSession, leadRef, childRef } = copies;
-  const facts = await inSpace(space, async (d) => {
-    const thread = await getThread(d, child.childThreadId);
-    const agent = thread?.agentId ? await getAgent(d, thread.agentId) : null;
-    const workspace = childSession.workspaceId
-      ? await getWorkspace(d, childSession.workspaceId)
-      : null;
-    return {
-      agentId: thread?.agentId ?? "",
-      agentName: agent?.name ?? "",
-      workspace,
-      cost: await childCost(d, child.childThreadId),
-      item: await getLiveReviewItem(d, child.id),
-    };
-  });
+  const thread = await getThread(space, child.childThreadId);
+  const agent = thread?.agentId ? await getAgent(space, thread.agentId) : null;
+  const workspace = childSession.workspaceId
+    ? await getWorkspace(space, childSession.workspaceId)
+    : null;
+  const facts = {
+    agentId: thread?.agentId ?? "",
+    agentName: agent?.name ?? "",
+    workspace,
+    cost: await childCost(space, child.childThreadId),
+    item: await getLiveReviewItem(space, child.id),
+  };
 
   let files = 0;
   let additions = 0;
@@ -181,7 +178,7 @@ export async function listViews(
   space: SpaceRef,
   leadThreadId: string,
 ): Promise<ChildView[]> {
-  const all = await inSpace(space, (d) => listChildren(d, leadThreadId));
+  const all = await listChildren(space, leadThreadId);
   const closed = all
     .filter(isClosed)
     .sort((a, b) => b.closedAt!.getTime() - a.closedAt!.getTime())

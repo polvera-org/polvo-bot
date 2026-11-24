@@ -11,7 +11,6 @@ import type { RunEvent, RunState, SpaceRef } from "@polvo/kernel";
 import { getRun, listRunEvents } from "@polvo/db";
 
 import { eventFromParts } from "../core/canonical.js";
-import { inSpace } from "../core/context.js";
 import { sleep } from "../core/util.js";
 
 export interface EventSink {
@@ -58,7 +57,7 @@ export class EventHub {
 
   /** The stored events of a run after `afterSeq`, in order. */
   async read(space: SpaceRef, runId: string, afterSeq = 0): Promise<RunEvent[]> {
-    const rows = await inSpace(space, (db) => listRunEvents(db, runId, { afterSeq }));
+    const rows = await listRunEvents(space, runId, { afterSeq });
     return rows.map((r) =>
       eventFromParts(r.runId, r.seq, r.type, r.data as Record<string, unknown>),
     );
@@ -74,7 +73,7 @@ export class EventHub {
     afterSeq: number,
     sink: EventSink,
   ): Promise<Subscription | null> {
-    let run = await inSpace(space, (db) => getRun(db, runId));
+    let run = await getRun(space, runId);
     if (!run) return null;
     // A run row exists a moment before its log is opened here; give `start` that moment.
     for (
@@ -83,7 +82,7 @@ export class EventHub {
       i++
     ) {
       await sleep(25);
-      run = (await inSpace(space, (db) => getRun(db, runId))) ?? run;
+      run = (await getRun(space, runId)) ?? run;
     }
 
     let last = Math.max(0, afterSeq);

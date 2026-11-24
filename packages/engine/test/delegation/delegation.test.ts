@@ -62,9 +62,9 @@ describe.skipIf(!reachable)("delegation", () => {
     const sent = await t.ask(lead);
     expect((await t.done(sent.runId)).state).toBe("succeeded");
 
-    const [midRun] = await t.db((d) => listChildRuns(d, sent.runId));
-    const [leafRun] = await t.db((d) => listChildRuns(d, midRun!.id));
-    const leadRun = (await t.db((d) => getRun(d, sent.runId)))!;
+    const [midRun] = await listChildRuns(t.space, sent.runId);
+    const [leafRun] = await listChildRuns(t.space, midRun!.id);
+    const leadRun = (await getRun(t.space, sent.runId))!;
     expect(midRun).toMatchObject({
       agentId: mid.id,
       parentRunId: leadRun.id,
@@ -142,8 +142,8 @@ describe.skipIf(!reachable)("delegation", () => {
     );
 
     // The helper's session: linked to its caller's, outside any thread, and closed.
-    const midSession = (await t.db((d) => getSession(d, midRun!.sessionId)))!;
-    const leafSession = (await t.db((d) => getSession(d, leafRun!.sessionId)))!;
+    const midSession = (await getSession(t.space, midRun!.sessionId))!;
+    const leafSession = (await getSession(t.space, leafRun!.sessionId))!;
     expect(midSession).toMatchObject({
       agentId: mid.id,
       parentSessionId: sent.sessionId,
@@ -204,7 +204,7 @@ describe.skipIf(!reachable)("delegation", () => {
       ok: false,
       payload: { status: "refused" },
     });
-    expect(await t.db((d) => listChildRuns(d, alone.runId))).toEqual([]);
+    expect(await listChildRuns(t.space, alone.runId)).toEqual([]);
   });
 
   it("finds the helper by name, slug or id, whatever the case", async () => {
@@ -227,7 +227,7 @@ describe.skipIf(!reachable)("delegation", () => {
         payload: { status: "done", agent: wren.name },
       });
     // One after the other is not two at once.
-    expect(await t.db((d) => listChildRuns(d, sent.runId))).toHaveLength(4);
+    expect(await listChildRuns(t.space, sent.runId)).toHaveLength(4);
   });
 
   it("gives the helper what both it and its caller may use: tools, credentials, network, folder", async () => {
@@ -247,10 +247,8 @@ describe.skipIf(!reachable)("delegation", () => {
     // On its own the helper has a tool and a credential its caller lacks, and (in a scratch
     // session, with `scratchNetwork`) the network. As a helper it gets none of the three.
     const wren = await t.member("Wren", { allowedTools: ["test_read", "test_extra"] });
-    await t.db(async (d) => {
-      await setAgentCredentials(d, lead.id, [c1!.id, c2!.id]);
-      await setAgentCredentials(d, wren.id, [c2!.id, c3!.id]);
-    });
+    await setAgentCredentials(t.space, lead.id, [c1!.id, c2!.id]);
+    await setAgentCredentials(t.space, wren.id, [c2!.id, c3!.id]);
     await t.line(lead, wren);
     t.script(lead, handOff(wren, "use what you have"));
     t.script(wren, [
@@ -262,7 +260,7 @@ describe.skipIf(!reachable)("delegation", () => {
 
     const sent = await t.ask(lead);
     expect((await t.done(sent.runId)).state).toBe("succeeded");
-    const [child] = await t.db((d) => listChildRuns(d, sent.runId));
+    const [child] = await listChildRuns(t.space, sent.runId);
     expect(child!.grants).toEqual({ tools: ["test_read"], credentials: [c2!.id] });
     const parentReq = t.request(sent.runId);
     const childReq = t.request(child!.id);
@@ -312,10 +310,10 @@ describe.skipIf(!reachable)("delegation", () => {
 
     const sent = await t.ask(lead);
     expect((await t.done(sent.runId)).state).toBe("succeeded");
-    const [child] = await t.db((d) => listChildRuns(d, sent.runId));
+    const [child] = await listChildRuns(t.space, sent.runId);
     // DEL-10: another harness than the caller's, picked from the helper's own agent.
     expect(child).toMatchObject({ harness: "other", model: "fake-fast" });
-    expect((await t.db((d) => getRun(d, sent.runId)))!.harness).toBe("fake");
+    expect((await getRun(t.space, sent.runId))!.harness).toBe("fake");
     const childReq = other.runs.find((r) => r.runId === child!.id)!;
     expect(childReq.instructions).toContain("WREN-ONLY");
     expect(childReq.instructions).not.toContain("LEAD-ONLY");

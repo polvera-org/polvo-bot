@@ -30,7 +30,6 @@ import type { CheckoutRef, CheckoutStatus, FilePatch, Release, Workspaces } from
 
 import type { ApprovalView, EngineApprovals } from "../approvals/index.js";
 import type { EngineAudit } from "../audit/index.js";
-import { inSpace } from "../core/context.js";
 import type { SpaceRuntime, Spaces } from "../core/context.js";
 import { EngineError, isEngineError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
@@ -239,9 +238,7 @@ export function createSessionActions(d: SessionActionsDeps) {
     ref: CheckoutRef,
     o: Pick<WriteupFacts, "kind" | "files" | "baseBranch"> & { lease?: Release | undefined },
   ): Promise<{ writeup: Writeup; agentName: string }> {
-    const agent = session.agentId
-      ? await inSpace(space, (db) => getAgent(db, session.agentId!)).catch(() => null)
-      : null;
+    const agent = session.agentId ? await getAgent(space, session.agentId).catch(() => null) : null;
     const facts: WriteupFacts = {
       ...o,
       chatTitle: session.title ?? "",
@@ -256,9 +253,11 @@ export function createSessionActions(d: SessionActionsDeps) {
 
   /** The newest folder check recorded for the session by `run_checks`. */
   async function checksOf(space: SpaceRef, sessionId: string): Promise<ChecksNote | null> {
-    const rows = await inSpace(space, (db) => listAudit(db, { target: sessionId, action: CHECKS_AUDIT_ACTION, limit: 1 })).catch(
-      () => [],
-    );
+    const rows = await listAudit(space, {
+      target: sessionId,
+      action: CHECKS_AUDIT_ACTION,
+      limit: 1,
+    }).catch(() => []);
     const row = rows[0];
     if (!row) return null;
     const x = row.detail as { result?: unknown; sha?: unknown; dirty?: unknown; detail?: unknown };
@@ -338,11 +337,11 @@ export function createSessionActions(d: SessionActionsDeps) {
    */
   async function load(space: SpaceRef, sessionId: string, workspaceId?: string | null) {
     const rt = await spaces.resolve(space);
-    const session = await inSpace(space, (db) => getSession(db, sessionId));
+    const session = await getSession(space, sessionId);
     if (!session) throw new EngineError("not_found", "That chat does not exist.");
     if (!workspaceId || workspaceId === session.workspaceId)
       return { rt, session, ref: checkoutRefOf(spaces, rt, session), folder: null };
-    const folder = await inSpace(space, (db) => getSessionWorkspace(db, session.id, workspaceId));
+    const folder = await getSessionWorkspace(space, session.id, workspaceId);
     if (!folder) throw new EngineError("no_checkout", "This chat has no checkout of that folder.");
     return { rt, session, ref: extraCheckoutRefOf(spaces, rt, folder), folder };
   }
@@ -354,16 +353,16 @@ export function createSessionActions(d: SessionActionsDeps) {
   async function refuseOnMergedChild(space: SpaceRef, session: Session): Promise<void> {
     if (!session.threadId) return;
     const threadId = session.threadId;
-    const merged = await inSpace(space, async (db) => {
-      const child = await getChildByThread(db, threadId);
+    const merged = await (async () => {
+      const child = await getChildByThread(space, threadId);
       if (child?.state !== "merged") return null;
-      const lead = await getThread(db, child.parentThreadId);
-      const leadAgent = lead?.agentId ? await getAgent(db, lead.agentId) : null;
+      const lead = await getThread(space, child.parentThreadId);
+      const leadAgent = lead?.agentId ? await getAgent(space, lead.agentId) : null;
       const title = lead
         ? lead.title.trim() || (lead.isDefault ? (leadAgent?.name ?? "the lead") : "New chat")
         : "the lead's chat";
       return { leadThreadId: child.parentThreadId, title };
-    });
+    })();
     if (!merged) return;
     throw new EngineError("refused", sentences.mergedIntoLead(merged.title), {
       reason: MERGED_INTO_LEAD_REFUSAL,
@@ -499,11 +498,9 @@ export function createSessionActions(d: SessionActionsDeps) {
     }
     if (adopted?.adopted) {
       const patch = { tipSha: adopted.tipSha };
-      await inSpace<unknown>(space, (db) =>
-        folder
-          ? updateSessionWorkspace(db, session.id, folder.workspaceId, patch)
-          : updateSession(db, session.id, patch),
-      );
+      await (folder
+        ? updateSessionWorkspace(space, session.id, folder.workspaceId, patch)
+        : updateSession(space, session.id, patch));
     }
     try {
       if (!message) {
@@ -512,7 +509,7 @@ export function createSessionActions(d: SessionActionsDeps) {
         const files = st.stat.files.map((f) => f.path);
         const workspace =
           files.length > 0
-            ? await inSpace(space, (db) => getWorkspace(db, folder?.workspaceId ?? session.workspaceId!))
+            ? await getWorkspace(space, folder?.workspaceId ?? session.workspaceId!)
             : null;
         message =
           files.length > 0
@@ -545,11 +542,9 @@ export function createSessionActions(d: SessionActionsDeps) {
         tipSha: sha,
         changes: (result.skippedFiles.length > 0 ? "uncommitted" : "committed") as SessionChanges,
       };
-      await inSpace<unknown>(space, (db) =>
-        folder
-          ? updateSessionWorkspace(db, session.id, folder.workspaceId, patch)
-          : updateSession(db, session.id, patch),
-      );
+      await (folder
+        ? updateSessionWorkspace(space, session.id, folder.workspaceId, patch)
+        : updateSession(space, session.id, patch));
       await audit.record(space, {
         actor: { kind: "owner", ref: o.by.userId },
         action: "session.commit",
@@ -593,11 +588,9 @@ export function createSessionActions(d: SessionActionsDeps) {
     }
     if (result.needsConfirm) return result;
     const patch = { checkoutPath: null, changes: "discarded" as const };
-    await inSpace<unknown>(space, (db) =>
-      folder
-        ? updateSessionWorkspace(db, session.id, folder.workspaceId, patch)
-        : updateSession(db, session.id, patch),
-    );
+    await (folder
+      ? updateSessionWorkspace(space, session.id, folder.workspaceId, patch)
+      : updateSession(space, session.id, patch));
     redactor.forgetDotenv(ref.checkoutPath);
     await audit.record(space, {
       actor: { kind: "owner", ref: o.by.userId },
@@ -628,9 +621,7 @@ export function createSessionActions(d: SessionActionsDeps) {
       );
     if (!o.confirm) return { needsConfirm: true };
     await workspaces.removeDirectory({ path: session.checkoutPath, runAs: rt.runAs });
-    await inSpace(space, (db) =>
-      updateSession(db, session.id, { checkoutPath: null, changes: "discarded" }),
-    );
+    await updateSession(space, session.id, { checkoutPath: null, changes: "discarded" });
     changed(space, session);
     return { needsConfirm: false };
   }
@@ -660,7 +651,7 @@ export function createSessionActions(d: SessionActionsDeps) {
     await refuseOnMergedChild(space, session);
     const ref = need(maybe);
     const workspaceId = folder ? folder.workspaceId : session.workspaceId!;
-    const workspace = await inSpace(space, (db) => getWorkspace(db, workspaceId));
+    const workspace = await getWorkspace(space, workspaceId);
     if (!workspace?.remoteUrl)
       throw new EngineError("refused", "This workspace has no remote to push to.");
     if (!workspace.baseBranch)
@@ -676,7 +667,7 @@ export function createSessionActions(d: SessionActionsDeps) {
         files: st.stat.files.length,
       });
     if (st.appCommits === 0) throw new EngineError("refused", "There is nothing to push yet.");
-    const settings = await inSpace(space, (db) => getSpaceSettings(db));
+    const settings = await getSpaceSettings(space);
     const remote = stripUserInfo(workspace.remoteUrl);
     const at = folder ?? session;
 
@@ -817,14 +808,12 @@ export function createSessionActions(d: SessionActionsDeps) {
     if (!used) return;
     if (b.proposalId) return approvedProposal(space, approval, b, b.proposalId);
     const say = (text: string, card?: unknown) =>
-      inSpace(space, (db) =>
-        appendMessage(db, {
-          sessionId: b.sessionId,
-          author: { kind: "system" },
-          text,
-          ...(card ? { card } : {}),
-        }),
-      ).then(() => undefined);
+      appendMessage(space, {
+        sessionId: b.sessionId,
+        author: { kind: "system" },
+        text,
+        ...(card ? { card } : {}),
+      }).then(() => undefined);
     const by = { kind: "owner" as const, ref: approval.decidedBy ?? null };
     const outcome: { ok: boolean; prUrl: string | null; error: string | null } = {
       ok: false,
@@ -834,7 +823,7 @@ export function createSessionActions(d: SessionActionsDeps) {
     try {
       const { session, ref: maybe, folder } = await load(space, b.sessionId, b.workspaceId);
       const ref = need(maybe);
-      const workspace = await inSpace(space, (db) => getWorkspace(db, b.workspaceId));
+      const workspace = await getWorkspace(space, b.workspaceId);
       if (!workspace) throw new EngineError("refused", "The workspace no longer exists.");
       // The card showed one commit on one branch going to one remote. Anything else is a new request.
       const st = await workspaces.status(ref);
@@ -871,11 +860,9 @@ export function createSessionActions(d: SessionActionsDeps) {
         ...(prUrl ? { prUrl, changes: "pr_open" as const } : {}),
         tipSha: b.tipSha,
       };
-      await inSpace<unknown>(space, (db) =>
-        folder
-          ? updateSessionWorkspace(db, session.id, folder.workspaceId, opened)
-          : updateSession(db, session.id, opened),
-      );
+      await (folder
+        ? updateSessionWorkspace(space, session.id, folder.workspaceId, opened)
+        : updateSession(space, session.id, opened));
       await say(
         prUrl
           ? `Opened a pull request for ${remoteBranch}.`
@@ -907,7 +894,7 @@ export function createSessionActions(d: SessionActionsDeps) {
         detail: { approvalId: approval.id, ok: false, error: message },
       });
     } finally {
-      const session = await inSpace(space, (db) => getSession(db, b.sessionId)).catch(() => null);
+      const session = await getSession(space, b.sessionId).catch(() => null);
       if (session?.threadId)
         d.events.emit("thread.changed", { spaceId: space.id, threadId: session.threadId });
       await tellPublished(space, {
@@ -930,9 +917,9 @@ export function createSessionActions(d: SessionActionsDeps) {
     proposalId: string,
   ): Promise<void> {
     const say = (text: string) =>
-      inSpace(space, (db) =>
-        appendMessage(db, { sessionId: b.sessionId, author: { kind: "system" }, text }),
-      ).then(() => undefined);
+      appendMessage(space, { sessionId: b.sessionId, author: { kind: "system" }, text }).then(
+        () => undefined,
+      );
     let error: string | null = null;
     try {
       const outcome = await proposals.approveFromCard(space, proposalId, {
@@ -956,7 +943,7 @@ export function createSessionActions(d: SessionActionsDeps) {
       await say(`The push did not go through: ${error}`).catch(() => undefined);
     } finally {
       if (error) {
-        const session = await inSpace(space, (db) => getSession(db, b.sessionId)).catch(() => null);
+        const session = await getSession(space, b.sessionId).catch(() => null);
         await tellPublished(space, {
           sessionId: b.sessionId,
           threadId: session?.threadId ?? null,
@@ -971,10 +958,8 @@ export function createSessionActions(d: SessionActionsDeps) {
 
   /** WS-8: chats whose folder has seen no activity for the space's stale period. Report only. */
   async function listStale(space: SpaceRef): Promise<Session[]> {
-    return inSpace(space, async (db) => {
-      const settings = await getSpaceSettings(db);
-      return listStaleSessions(db, new Date(Date.now() - settings.staleAfterDays * 86_400_000));
-    });
+    const settings = await getSpaceSettings(space);
+    return listStaleSessions(space, new Date(Date.now() - settings.staleAfterDays * 86_400_000));
   }
 
   /** Saves an uploaded image into the session's folder, creating the folder if this is its first use. */
@@ -984,9 +969,7 @@ export function createSessionActions(d: SessionActionsDeps) {
     o: { messageId: string; data: Buffer },
   ): Promise<{ path: string; mime: string }> {
     const { rt, session } = await load(space, sessionId);
-    const agent = session.agentId
-      ? await inSpace(space, (db) => getAgent(db, session.agentId!))
-      : null;
+    const agent = session.agentId ? await getAgent(space, session.agentId) : null;
     if (!agent) throw new EngineError("agent_unavailable", "This chat's agent no longer exists.");
     try {
       const workdir = await d.workdirs.ensure(space, rt, session, agent);
@@ -1005,7 +988,7 @@ export function createSessionActions(d: SessionActionsDeps) {
   /** Clones a workspace's mirror and records the outcome on its row. Never throws for a clone failure. */
   async function prepareWorkspace(space: SpaceRef, workspaceId: string): Promise<Workspace | null> {
     const rt = await spaces.resolve(space);
-    const workspace = await inSpace(space, (db) => getWorkspace(db, workspaceId));
+    const workspace = await getWorkspace(space, workspaceId);
     if (!workspace) throw new EngineError("not_found", "That workspace does not exist.");
     const mirrorPath = spaces.paths(rt).mirror(workspace.id);
     const source =
@@ -1028,19 +1011,20 @@ export function createSessionActions(d: SessionActionsDeps) {
         });
       else made = await clone();
       const result = made;
-      return await inSpace(space, async (db) => {
-        if (result)
-          await updateWorkspace(db, workspace.id, {
-            ...(workspace.baseBranch ? {} : { baseBranch: result.defaultBranch }),
-            ...(workspace.remoteUrl || !result.remoteUrl ? {} : { remoteUrl: result.remoteUrl }),
-          });
-        return setWorkspaceStatus(db, workspace.id, "ready");
-      });
+      if (result)
+        await updateWorkspace(space, workspace.id, {
+          ...(workspace.baseBranch ? {} : { baseBranch: result.defaultBranch }),
+          ...(workspace.remoteUrl || !result.remoteUrl ? {} : { remoteUrl: result.remoteUrl }),
+        });
+      return setWorkspaceStatus(space, workspace.id, "ready");
     } catch (err) {
       const detail = redactor.redactError(asEngineError(err, redactor));
       d.log.warn({ workspaceId, err: detail }, "workspace clone failed");
-      return inSpace(space, (db) =>
-        setWorkspaceStatus(db, workspace.id, "error", cloneProblem(workspace, detail, d.githubGitBase)),
+      return setWorkspaceStatus(
+        space,
+        workspace.id,
+        "error",
+        cloneProblem(workspace, detail, d.githubGitBase),
       );
     }
   }
@@ -1048,10 +1032,7 @@ export function createSessionActions(d: SessionActionsDeps) {
   /** The GitHub token's credential id for a GitHub clone URL, when the plugin has one. */
   async function gitCredentialFor(space: SpaceRef, cloneUrl: string): Promise<string | null> {
     if (!isGithubUrl(cloneUrl, d.githubGitBase)) return null;
-    return inSpace(
-      space,
-      async (db) => (await getCredentialBySlot(db, GITHUB_PLUGIN_ID, GITHUB_TOKEN_SLOT))?.id ?? null,
-    );
+    return (await getCredentialBySlot(space, GITHUB_PLUGIN_ID, GITHUB_TOKEN_SLOT))?.id ?? null;
   }
 
   /**
@@ -1084,7 +1065,7 @@ export function createSessionActions(d: SessionActionsDeps) {
 
   /** The chat's folders that are git checkouts, the default first. */
   async function foldersOf(space: SpaceRef, session: Session) {
-    const rows = await inSpace(space, (db) => listSessionWorkspaces(db, session.id));
+    const rows = await listSessionWorkspaces(space, session.id);
     const out: { workspaceId: string; baseSha: string }[] = [];
     if (session.workspaceId && session.checkoutPath && session.baseSha)
       out.push({ workspaceId: session.workspaceId, baseSha: session.baseSha });
@@ -1094,11 +1075,11 @@ export function createSessionActions(d: SessionActionsDeps) {
 
   async function freshness(space: SpaceRef, sessionId: string): Promise<FolderFreshness[]> {
     const rt = await spaces.resolve(space);
-    const session = await inSpace(space, (db) => getSession(db, sessionId));
+    const session = await getSession(space, sessionId);
     if (!session) throw new EngineError("not_found", "That chat does not exist.");
     const items: FolderFreshness[] = [];
     for (const f of await foldersOf(space, session)) {
-      const workspace = await inSpace(space, (db) => getWorkspace(db, f.workspaceId));
+      const workspace = await getWorkspace(space, f.workspaceId);
       if (!workspace || workspace.archivedAt || !workspace.baseBranch) continue;
       await fetchBase(space, rt, workspace);
       const behind = await workspaces
@@ -1126,7 +1107,7 @@ export function createSessionActions(d: SessionActionsDeps) {
     const { rt, session, ref: maybe, folder } = await load(space, sessionId, o.workspaceId);
     const ref = need(maybe);
     const workspaceId = folder ? folder.workspaceId : session.workspaceId!;
-    const workspace = await inSpace(space, (db) => getWorkspace(db, workspaceId));
+    const workspace = await getWorkspace(space, workspaceId);
     if (!workspace?.baseBranch) throw new EngineError("no_checkout", "That folder has no base branch.");
     if (workspaces.isRunning(ref.checkoutPath))
       throw new EngineError("busy", "A run is active in this chat. Stop it or wait for it to finish.");
@@ -1159,11 +1140,9 @@ export function createSessionActions(d: SessionActionsDeps) {
       const patch = res.landed
         ? { baseSha: res.baseSha, tipSha: res.baseSha, prUrl: null, changes: "none" as const }
         : { baseSha: res.baseSha, tipSha: res.tipSha ?? res.baseSha };
-      await inSpace<unknown>(space, (db) =>
-        folder
-          ? updateSessionWorkspace(db, session.id, folder.workspaceId, patch)
-          : updateSession(db, session.id, patch),
-      );
+      await (folder
+        ? updateSessionWorkspace(space, session.id, folder.workspaceId, patch)
+        : updateSession(space, session.id, patch));
       await audit.record(space, {
         actor: { kind: "owner", ref: o.by.userId },
         action: "session.sync",

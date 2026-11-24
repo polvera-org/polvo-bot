@@ -278,7 +278,7 @@ describe.skipIf(!reachable)("the permission tool", () => {
       toolCallId: "toolu_1",
     });
     await until(
-      async () => (await t.db((d) => getThread(d, r.threadId)))?.state === "waiting",
+      async () => (await getThread(t.space, r.threadId))?.state === "waiting",
       "the thread to wait on the owner",
     );
     const before = fake.toolResults.length; // the call is still open: no result yet
@@ -429,7 +429,7 @@ describe.skipIf(!reachable)("the permission tool", () => {
     // Too late now.
     const late = await t.engine.approvals.decide(t.space, approval.id, "approve", by());
     expect(late.status).toBe("expired");
-    expect((await t.db((d) => getThread(d, r.threadId)))?.state).toBe("idle");
+    expect((await getThread(t.space, r.threadId))?.state).toBe("idle");
   });
 
   it("drops the pending approval when the run ends while the call is held", async () => {
