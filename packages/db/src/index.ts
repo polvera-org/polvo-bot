@@ -80,6 +80,9 @@ export type { TenantSeed } from "./pg/migrate.js";
 
 export * from "./repos/landlord.js";
 export * from "./repos/push.js";
+export * from "./repos/auth.js";
+export { AUTH_SCHEMA, authDatabase } from "./auth.js";
+export type { AuthDatabase } from "./auth.js";
 export * from "./repos/settings.js";
 export * from "./repos/workspaces.js";
 export * from "./repos/agents.js";
