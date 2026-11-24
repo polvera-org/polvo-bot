@@ -114,6 +114,11 @@ export function dayStart(
   return Promise.resolve(localMidnight(at, timezone, () => 0));
 }
 
+/** 00:00 of the first day of the current month in `timezone`, as an instant (the budget screen). */
+export function monthStart(timezone: string, at: Date = new Date()): Date {
+  return localMidnight(at, timezone, (wall) => wall.getUTCDate() - 1);
+}
+
 /** Sum of run costs (own + tool) and, optionally, `spend` rows since `since`. */
 async function sumSince(db: Db, since: Date, agentId: string | null, withSpend: boolean) {
   const s = ts.enc(since, db.kind);
