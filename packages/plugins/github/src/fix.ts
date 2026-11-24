@@ -32,11 +32,10 @@ import {
   getGhPr,
   getGhRun,
   insertGhRun,
-  takeGhQuota,
   updateGhRun,
   type GhRun,
 } from "@polvo/db/github";
-import { isUniqueViolation } from "@polvo/db";
+import { claimGhQuota, isUniqueViolation } from "@polvo/db";
 import {
   Audit,
   Budget,
@@ -149,7 +148,7 @@ class Fix {
   }
 
   async record(row: Parameters<typeof insertGhRun>[1]): Promise<GhRun> {
-    const saved = await this.s.deps.store.run(this.s.space, (db) => insertGhRun(db, row));
+    const saved = await insertGhRun(this.s.space, row);
     emitRun(this.s, saved);
     return saved;
   }
@@ -195,9 +194,7 @@ const fixOf = async (s: Scope, ctx: Ctx, review: GhRun, head: string, states: st
   new Fix(s, ctx, { ...review, headSha: head.toLowerCase() }, await answersFor(s, ctx.config, review, states));
 
 const earlier = (s: Scope, ctx: Ctx) =>
-  s.deps.store.run(s.space, (db) =>
-    findGhRunOfNode(db, { automationRunId: ctx.automationRunId, nodeId: ctx.nodeId, kind: "fix" }),
-  );
+  findGhRunOfNode(s.space, { automationRunId: ctx.automationRunId, nodeId: ctx.nodeId, kind: "fix" });
 
 
 /** Reads the PR, or the gate's answer for why it cannot. */
@@ -220,13 +217,11 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
   const prior = await earlier(s, ctx);
   if (prior) {
     if (prior.runId || isTerminal(prior)) return answer(prior);
-    const row = await s.deps.store.run(s.space, async (db) =>
-      (await updateGhRun(db, prior.id, { state: "failed", reason: "checkout_failed", message: "The fix was interrupted before it started.", finishedAt: s.deps.now() })) ?? prior,
-    );
+    const row = (await updateGhRun(s.space, prior.id, { state: "failed", reason: "checkout_failed", message: "The fix was interrupted before it started.", finishedAt: s.deps.now() })) ?? prior;
     emitRun(s, row);
     return answer(row);
   }
-  const review = await s.deps.store.run(s.space, (db) => getGhRun(db, ctx.config.reviewId));
+  const review = await getGhRun(s.space, ctx.config.reviewId);
   if (!review || review.kind !== "review")
     return { status: "failed", error: "That review is not in the ledger.", reason: "error" };
   const cfg = ctx.config;
@@ -248,10 +243,10 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
     return f.end("skipped", "stale_head", "The pull request moved on after the review; the fix waits for the next one.");
 
   const day = dayOf(s.deps.now(), s.space.timezone);
-  const { pr, daily } = await s.deps.store.run(s.space, async (db) => ({
-    pr: await getGhPr(db, review.fullName, review.prNumber),
-    daily: await getGhDaily(db, review.fullName, day),
-  }));
+  const { pr, daily } = {
+    pr: await getGhPr(s.space, review.fullName, review.prNumber),
+    daily: await getGhDaily(s.space, review.fullName, day),
+  };
   if ((pr?.fixPrs ?? 0) >= cfg.fixPrsPerPr)
     return resolves(cfg) ? roundsUsed(f) : f.end("skipped", "pr_cap", `This pull request had its ${cfg.fixPrsPerPr} fix runs.`);
   if (daily.fixes >= cfg.fixesPerDay)
@@ -294,7 +289,7 @@ async function startAttempt(f: Fix, o: { workspaceId: string; attempt: number; f
   const branch = githubFixCheckoutBranch(review.prNumber, review.headSha);
   // The pull request's own base, fetched with the pin: its diff is against it, and the checks'
   // copy finds the base's commit (`fix-checks.ts`).
-  const pr = await s.deps.store.run(s.space, (db) => getGhPr(db, review.fullName, review.prNumber));
+  const pr = await getGhPr(s.space, review.fullName, review.prNumber);
   const prompt = fixPrompt({
     repo: review.fullName,
     prNumber: review.prNumber,
@@ -339,12 +334,6 @@ const workspaceOf = (f: Fix) =>
     credentialSlot: TOKEN_SLOT,
   });
 
-class QuotaRefused extends Error {
-  constructor(readonly reason: "daily_cap" | "pr_cap") {
-    super(reason);
-  }
-}
-
 /** Claims the node's row, takes the quota in one transaction, pins the edit checkout, starts the run. */
 async function launch(f: Fix): Promise<Result> {
   const { s, ctx, review } = f;
@@ -361,9 +350,7 @@ async function launch(f: Fix): Promise<Result> {
   }
   let took = false;
   const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
-    const done = await s.deps.store.run(s.space, async (db) =>
-      (await updateGhRun(db, row.id, { state, reason, message, finishedAt: s.deps.now(), ...stopPatch(f.base().needsHuman, state), ...patch })) ?? (await getGhRun(db, row.id)),
-    );
+    const done = (await updateGhRun(s.space, row.id, { state, reason, message, finishedAt: s.deps.now(), ...stopPatch(f.base().needsHuman, state), ...patch })) ?? (await getGhRun(s.space, row.id));
     if (!done) throw new Error("The fix's ledger row is gone.");
     emitRun(s, done);
     if (state === "escalated" || (took && state === "failed")) await sayFixStop(f, done);
@@ -371,23 +358,14 @@ async function launch(f: Fix): Promise<Result> {
     await (took ? settleAnswers : deferAnswers)(s, done, f.answered.map((a) => a.question.id));
     return answer(done);
   };
-  const refused = await s.deps.store
-    .tx(s.space, async (db) => {
-      const r = await takeGhQuota(db, {
-        fullName: review.fullName,
-        prNumber: review.prNumber,
-        day: dayOf(s.deps.now(), s.space.timezone),
-        kind: "fix",
-        perDay: cfg.fixesPerDay,
-        perPr: cfg.fixPrsPerPr,
-      });
-      if (r) throw new QuotaRefused(r);
-      return null;
-    })
-    .catch((err: unknown) => {
-      if (err instanceof QuotaRefused) return err.reason;
-      throw err;
-    });
+  const refused = await claimGhQuota(s.space, {
+    fullName: review.fullName,
+    prNumber: review.prNumber,
+    day: dayOf(s.deps.now(), s.space.timezone),
+    kind: "fix",
+    perDay: cfg.fixesPerDay,
+    perPr: cfg.fixPrsPerPr,
+  });
   // "Review and fix issues" at its rounds: the loop stops here, and says what is left, once.
   if (refused === "pr_cap" && resolves(cfg))
     return settle("skipped", "rounds_used", roundsText(f)).finally(() => sayRoundsUsed(f, row.id));
@@ -415,9 +393,7 @@ async function launch(f: Fix): Promise<Result> {
   }
   try {
     const started = await startAttempt(f, { workspaceId, attempt: 1, failures });
-    const running = await s.deps.store.run(s.space, async (db) =>
-      (await updateGhRun(db, row.id, { state: "running", runId: started.runId, sessionId: started.sessionId, startedAt: s.deps.now(), attempts: 1 })) ?? row,
-    );
+    const running = (await updateGhRun(s.space, row.id, { state: "running", runId: started.runId, sessionId: started.sessionId, startedAt: s.deps.now(), attempts: 1 })) ?? row;
     emitRun(s, running);
     return answer(running);
   } catch (err) {
@@ -432,7 +408,7 @@ export async function resumeFix(s: Scope, ctx: Ctx, wait: WaitRef): Promise<Resu
   const row = await earlier(s, ctx);
   if (!row) return { status: "failed", error: "The fix's ledger row is gone.", reason: "error" };
   if (isTerminal(row) || !row.runId) return answer(row);
-  const review = await s.deps.store.run(s.space, (db) => getGhRun(db, row.reviewRunId ?? ctx.config.reviewId));
+  const review = await getGhRun(s.space, row.reviewRunId ?? ctx.config.reviewId);
   if (!review) return { status: "failed", error: "That review is not in the ledger.", reason: "error" };
   const outcome = await ctx.services.get(Runs).wait(s.space, row.runId, { timeoutMs: 0 });
   if (!outcome) return answer(row);
@@ -457,10 +433,8 @@ async function finish(
     });
   const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
     await discard();
-    const done = await s.deps.store.run(s.space, async (db) =>
-      (await updateGhRun(db, row.id, { state, reason, message, costUsd, finishedAt: s.deps.now(), ...stopPatch(f.base().needsHuman, state), ...patch })) ??
-      (await getGhRun(db, row.id)),
-    );
+    const done = (await updateGhRun(s.space, row.id, { state, reason, message, costUsd, finishedAt: s.deps.now(), ...stopPatch(f.base().needsHuman, state), ...patch })) ??
+      (await getGhRun(s.space, row.id));
     if (!done) throw new Error("The fix's ledger row is gone.");
     emitRun(s, done);
     if (state !== "fixed") await f.audit("github.run.skip", done, { reason });
@@ -476,7 +450,7 @@ async function finish(
   // 1. Commit: the agent cannot, the host does, as the bot when it is known (contract §3.3).
   let committed: { sha: string | null };
   try {
-    const identity = await s.deps.store.run(s.space, (db) => getGhIdentity(db));
+    const identity = await getGhIdentity(s.space);
     committed = await managed.commitFix(s.space, {
       pluginId: PLUGIN_ID,
       sessionId,
@@ -690,9 +664,7 @@ async function nextAttempt(
   if (!budget.ok) return null;
   await o.discard();
   const save = async (patch: Patch) => {
-    const saved = await s.deps.store.run(s.space, async (db) =>
-      (await updateGhRun(db, o.row.id, { costUsd: o.costUsd, ...o.ledger, ...patch })) ?? (await getGhRun(db, o.row.id)),
-    );
+    const saved = (await updateGhRun(s.space, o.row.id, { costUsd: o.costUsd, ...o.ledger, ...patch })) ?? (await getGhRun(s.space, o.row.id));
     if (!saved) throw new Error("The fix's ledger row is gone.");
     emitRun(s, saved);
     if (isTerminal(saved)) await settleAnswers(s, saved, f.answered.map((a) => a.question.id));

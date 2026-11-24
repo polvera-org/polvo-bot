@@ -65,7 +65,7 @@ const headResults = z.array(z.object({ command: z.string(), status: z.string() }
 
 /** The checks Polvo ran on `headSha` itself (step 0 is the install), or null: none on this head. */
 export async function headChecks(s: Scope, fullName: string, headSha: string): Promise<HeadCheck[] | null> {
-  const row = await s.deps.store.run(s.space, (db) => latestGhChecksOfHead(db, fullName, headSha));
+  const row = await latestGhChecksOfHead(s.space, fullName, headSha);
   const parsed = headResults.safeParse(row?.results);
   if (!parsed.success) return null;
   return parsed.data.map((r, i) => ({ command: r.command, install: i === 0, passed: r.status === "passed" }));
@@ -116,11 +116,11 @@ function withCiLine(body: string, ci: CiState): string {
 export async function sayReady(s: Scope, review: GhRun, o: { ci?: CiState } = {}): Promise<boolean> {
   if (review.fromFork) return false;
   const { fullName, prNumber, headSha } = review;
-  const { pr, runs, waiting } = await s.deps.store.run(s.space, async (db) => ({
-    pr: await getGhPr(db, fullName, prNumber),
-    runs: await listGhRuns(db, { fullName, prNumber, limit: 100 }),
-    waiting: await listGhQuestions(db, { fullName, prNumber, states: ["asked", "answered"] }),
-  }));
+  const { pr, runs, waiting } = {
+    pr: await getGhPr(s.space, fullName, prNumber),
+    runs: await listGhRuns(s.space, { fullName, prNumber, limit: 100 }),
+    waiting: await listGhQuestions(s.space, { fullName, prNumber, states: ["asked", "answered"] }),
+  };
   if (!pr || pr.closedAt || pr.headSha !== headSha) return false;
   if (pr.readySha === headSha) return true;
   if (waiting.length) return false;
@@ -159,5 +159,5 @@ export async function sayReady(s: Scope, review: GhRun, o: { ci?: CiState } = {}
     );
     await withApi(s, (api) => api.comment(fullName, prNumber, body));
   }
-  return s.deps.store.run(s.space, (db) => setGhPrReady(db, fullName, prNumber, headSha));
+  return setGhPrReady(s.space, fullName, prNumber, headSha);
 }

@@ -14,20 +14,19 @@
 // up to date) or conflicts with it fires `base_sync` instead of the review, once per head and base;
 // once that sync has ended without moving the head, the head gets its review. Polling only.
 import {
-  closeGhPrsExcept,
   getGhIdentity,
   getGhRepo,
   listGhPrsCiDue,
   listGhRuns,
   listOpenGhPrs,
   markGhQuestionsFired,
-  seeGhPr,
   setGhPrCi,
   setGhPrHeadOwn,
   upsertGhRepo,
   type GhPr,
   type GhPrCiPatch,
 } from "@polvo/db/github";
+import { recordGhPoll } from "@polvo/db";
 import { Sandbox, type Disposable, type TriggerContext } from "@polvo/kernel";
 import {
   GITHUB_FIX_BRANCH_RE,
@@ -68,16 +67,14 @@ async function note(
   o: { outcome: Outcome; message: string | null; openPrs?: number; nextInMs: number; etag?: string | null },
 ): Promise<void> {
   const now = s.deps.now();
-  await s.deps.store.run(s.space, (db) =>
-    upsertGhRepo(db, repo, {
+  await upsertGhRepo(s.space, repo, {
       lastPollAt: now,
       lastPollOutcome: o.outcome,
       lastPollMessage: o.message,
       nextPollAt: new Date(now.getTime() + o.nextInMs),
       ...(o.openPrs !== undefined ? { lastPollOpenPrs: o.openPrs } : {}),
       ...(o.etag !== undefined ? { etag: o.etag } : {}),
-    }),
-  );
+    });
 }
 
 /** Drops the sandbox cache of PRs that closed. Best effort: a cache left behind ages out anyway. */
@@ -93,17 +90,12 @@ async function dropCaches(s: Scope, repo: string, closed: number[]): Promise<voi
 
 /** Refreshes the stored open PRs from GitHub. Null when GitHub said nothing changed (304). */
 async function refresh(s: Scope, repo: string): Promise<{ etag: string | null } | null> {
-  const row = await s.deps.store.run(s.space, (db) => getGhRepo(db, repo));
+  const row = await getGhRepo(s.space, repo);
   const answer = await withApi(s, (api) => api.openPulls(repo, row?.etag ?? null));
   if (!answer) return null;
   const now = s.deps.now();
   const open = new Set(answer.pulls.map((p) => p.number));
-  const closed = await s.deps.store.tx(s.space, async (db) => {
-    const before = await listOpenGhPrs(db, repo);
-    for (const p of answer.pulls) await seeGhPr(db, seenOf(repo, p), now);
-    await closeGhPrsExcept(db, repo, [...open], now);
-    return before.filter((p) => !open.has(p.number)).map((p) => p.number);
-  });
+  const closed = await recordGhPoll(s.space, repo, answer.pulls.map((p) => seenOf(repo, p)), now);
   await dropCaches(s, repo, closed);
   return { etag: answer.etag };
 }
@@ -117,7 +109,7 @@ async function own(s: Scope, pr: GhPr, bot: number | null): Promise<boolean> {
   if (pr.headOwn !== null) return pr.headOwn;
   if (bot === null) return false;
   const mine = await ownCommit(s, pr.fullName, pr.headSha, bot);
-  await s.deps.store.run(s.space, (db) => setGhPrHeadOwn(db, pr.fullName, pr.number, pr.headSha, mine));
+  await setGhPrHeadOwn(s.space, pr.fullName, pr.number, pr.headSha, mine);
   return mine;
 }
 
@@ -148,7 +140,7 @@ export function payloadOf(pr: GhPr, seenAt: Date): GithubPullRequestPayload {
 /** Why the tick cannot poll, or null. */
 async function blocked(s: Scope, repo: string): Promise<string | null> {
   if (s.ctx.config.paused === true) return "Paused for every repository.";
-  const row = await s.deps.store.run(s.space, (db) => getGhRepo(db, repo));
+  const row = await getGhRepo(s.space, repo);
   if (row?.paused) return "Paused for this repository.";
   if (!(await hasToken(s))) return "No GitHub token. Connect the bot account in Settings › GitHub.";
   return null;
@@ -182,7 +174,7 @@ export async function pollOnce(
     throw err; // the kernel backs off and counts the failure
   }
   const now = s.deps.now();
-  const open = await s.deps.store.run(s.space, (db) => listOpenGhPrs(db, repo));
+  const open = await listOpenGhPrs(s.space, repo);
   armed.ticks++;
   const candidates = open.filter((pr) => armed.fired.get(pr.number) !== pr.headSha && wanted(pr, config, now));
   const bot = candidates.length ? await botUserId(s).catch(() => null) : null;
@@ -228,7 +220,7 @@ type BaseWatch = { kind: "review" } | { kind: "wait" } | { kind: "sync"; state: 
  */
 async function baseWatch(s: Scope, pr: GhPr, armed: Armed): Promise<BaseWatch> {
   if (pr.fromFork) return { kind: "review" };
-  const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: pr.fullName, prNumber: pr.number, limit: 50 }));
+  const runs = await listGhRuns(s.space, { fullName: pr.fullName, prNumber: pr.number, limit: 50 });
   const synced = runs.filter((r) => r.kind === "sync" && r.headSha === pr.headSha);
   if (synced.some((r) => r.state === "queued" || r.state === "running")) return { kind: "wait" };
   // GitHub's update-branch answers before it moves the head: give it a while.
@@ -274,7 +266,7 @@ async function baseWatch(s: Scope, pr: GhPr, armed: Armed): Promise<BaseWatch> {
  * scope), or null when it has none.
  */
 async function busy(s: Scope, pr: GhPr): Promise<{ busy: true } | { busy: false; reviewId: string | null }> {
-  const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: pr.fullName, prNumber: pr.number, limit: 50 }));
+  const runs = await listGhRuns(s.space, { fullName: pr.fullName, prNumber: pr.number, limit: 50 });
   if (runs.some((r) => r.state === "queued" || r.state === "running")) return { busy: true };
   const review = runs.filter((r) => r.kind === "review").sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
   return { busy: false, reviewId: review?.id ?? null };
@@ -291,7 +283,7 @@ async function busy(s: Scope, pr: GhPr): Promise<{ busy: true } | { busy: false;
  */
 async function watchCi(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerConfig>, now: Date): Promise<void> {
   const { config } = tctx;
-  const due = await s.deps.store.run(s.space, (db) => listGhPrsCiDue(db, config.repo, now));
+  const due = await listGhPrsCiDue(s.space, config.repo, now);
   let read = 0;
   for (const pr of due) {
     if (read >= config.catchUp) break;
@@ -311,7 +303,7 @@ async function watchCi(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerCo
 async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerConfig>, pr: GhPr, now: Date): Promise<void> {
   const head = pr.headSha;
   const same = pr.ciSha === head;
-  const save = (patch: GhPrCiPatch) => s.deps.store.run(s.space, (db) => setGhPrCi(db, pr.fullName, pr.number, head, patch));
+  const save = (patch: GhPrCiPatch) => setGhPrCi(s.space, pr.fullName, pr.number, head, patch);
   const again = () => new Date(now.getTime() + ciBackoff(same ? { checkedAt: pr.ciCheckedAt, nextAt: pr.ciNextAt } : null));
   // A red head waiting for a busy PR: CI is known, only the firing is left.
   let ci: CiState | null = null;
@@ -343,7 +335,7 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
 /** Green (or no CI): the ready comment, when the latest review of this head was clean. */
 async function ready(s: Scope, pr: GhPr, ci: CiState): Promise<void> {
   if (pr.readySha === pr.headSha) return;
-  const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: pr.fullName, prNumber: pr.number, limit: 100 }));
+  const runs = await listGhRuns(s.space, { fullName: pr.fullName, prNumber: pr.number, limit: 100 });
   const review = cleanReviewOf(runs, pr.headSha);
   if (review) await sayReady(s, review, { ci });
 }
@@ -357,7 +349,7 @@ async function rerun(s: Scope, pr: GhPr, ci: CiState, now: Date, save: (patch: G
   if (pr.ciReranSha === pr.headSha || ci.reran) return false;
   const runIds = [...new Set(ci.failed.map((j) => j.runId).filter((id) => id > 0))];
   if (!runIds.length) return false;
-  const identity = await s.deps.store.run(s.space, (db) => getGhIdentity(db));
+  const identity = await getGhIdentity(s.space);
   if (!mayRerunCi(storedScopes(identity?.scopes))) return false;
   let started = 0;
   for (const id of runIds) {
@@ -405,7 +397,7 @@ async function answers(
     });
     await tctx.fire({ key: due.key, payload, overlap: "allow" });
     for (const f of due.firings) skip.add(f);
-    await s.deps.store.run(s.space, (db) => markGhQuestionsFired(db, due.fired));
+    await markGhQuestionsFired(s.space, due.fired);
   }
 }
 

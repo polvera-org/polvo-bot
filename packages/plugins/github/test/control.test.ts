@@ -75,7 +75,7 @@ describe.skipIf(!available)("GitHubControl", () => {
 
   it("check again probes CI on a connected repo and names a missing Actions read", async () => {
     await setup();
-    await w.scope.deps.store.run(w.space, (d) => upsertGhRepo(d, REPO, {}));
+    await upsertGhRepo(w.space, REPO, {});
     w.gh.pull(REPO, { number: 1, sha: sha("a") });
     w.gh.state.tokens[TOKEN]!.permissions = { actions: "none" };
     const dto = await control.connection(w.space, { needs: [], force: true });

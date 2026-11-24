@@ -59,7 +59,7 @@ describe.skipIf(!available)("github.pull_request", () => {
   const later = (ms: number) => {
     w.clock.now = new Date(w.clock.now.getTime() + ms);
   };
-  const repoRow = () => w.scope.deps.store.run(w.space, (db2) => getGhRepo(db2, REPO));
+  const repoRow = () => getGhRepo(w.space, REPO);
 
   it("debounces a head, fires it once with its key, and polls with the ETag", async () => {
     w = await world(db);
@@ -158,10 +158,10 @@ describe.skipIf(!available)("github.pull_request", () => {
     w = await world(db);
     w.gh.pull(REPO, { number: 1, sha: sha("a") });
     const t = trigger();
-    await w.scope.deps.store.run(w.space, (d) => upsertGhRepo(d, REPO, { paused: true }));
+    await upsertGhRepo(w.space, REPO, { paused: true });
     await t.poll();
     expect(await repoRow()).toMatchObject({ lastPollOutcome: "error", lastPollMessage: "Paused for this repository." });
-    await w.scope.deps.store.run(w.space, (d) => upsertGhRepo(d, REPO, { paused: false }));
+    await upsertGhRepo(w.space, REPO, { paused: false });
     w.config.paused = true;
     later(120_000);
     await t.poll();
@@ -232,7 +232,7 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
   const later = (ms: number) => {
     w.clock.now = new Date(w.clock.now.getTime() + ms);
   };
-  const pr = () => w.scope.deps.store.run(w.space, (d) => getGhPr(d, REPO, 1));
+  const pr = () => getGhPr(w.space, REPO, 1);
   const runsRead = () => w.gh.state.requests.filter((r) => r.path === `/repos/${REPO}/actions/runs`).length;
   const reruns = () => w.gh.state.writes.filter((x) => x.path.endsWith("/rerun-failed-jobs"));
   const comments = () => w.gh.state.repos[REPO]!.comments[1] ?? [];
@@ -249,8 +249,7 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
   });
   /** A clean review of the head under the autonomous rubric, as `post` leaves it. */
   const cleanReview = () =>
-    w.scope.deps.store.run(w.space, (d) =>
-      insertGhRun(d, {
+    insertGhRun(w.space, {
         kind: "review",
         state: "posted",
         source: "automation",
@@ -263,8 +262,7 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
         headSha: HEAD,
         fromFork: false,
         findings: { version: 2, summary: "Looks good.", findings: [] },
-      }),
-    );
+      });
 
   it("reads pending CI with backoff, then says ready on green for a clean review", async () => {
     w = await world(db);
@@ -325,9 +323,7 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
 
   it("unreadable CI is learned, logged and read again slowly, never ready", async () => {
     w = await world(db);
-    await w.scope.deps.store.run(w.space, (d) =>
-      saveGhIdentity(d, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() }),
-    );
+    await saveGhIdentity(w.space, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() });
     w.gh.state.tokens[TOKEN]!.permissions = { actions: "none" };
     w.gh.pull(REPO, { number: 1, sha: HEAD });
     w.gh.state.repos[REPO]!.checks = { [HEAD]: { denied: ["runs", "statuses"] } };
@@ -337,7 +333,7 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     const row = (await pr())!;
     expect(row.ciState).toBe("unknown");
     expect(row.ciNextAt!.getTime() - row.ciCheckedAt!.getTime()).toBe(CI_UNREADABLE_RETRY_MS);
-    const scopes = (await w.scope.deps.store.run(w.space, (d) => getGhIdentity(d)))!.scopes;
+    const scopes = (await getGhIdentity(w.space))!.scopes;
     expect(scopes).toContainEqual({ permission: "actions", access: "none" });
     const log = (w.scope.ctx.log as unknown as { text: () => string }).text();
     expect(log).toContain("CI unreadable");
@@ -363,8 +359,7 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     w = await world(db);
     w.gh.pull(REPO, { number: 1, sha: HEAD });
     setRuns([failing({ run_attempt: 2 })]); // already re-run by someone
-    const fix = await w.scope.deps.store.run(w.space, (d) =>
-      insertGhRun(d, {
+    const fix = await insertGhRun(w.space, {
         kind: "fix",
         state: "running",
         source: "automation",
@@ -375,15 +370,14 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
         prUrl: `${w.gh.url}/${REPO}/pull/1`,
         headSha: HEAD,
         fromFork: false,
-      }),
-    );
+      });
     const t = trigger();
     await t.poll();
     expect(reruns()).toHaveLength(0);
     expect(t.ci()).toHaveLength(0);
     expect(await pr()).toMatchObject({ ciState: "red", ciFiredSha: null });
     const reads = runsRead();
-    await w.scope.deps.store.run(w.space, (d) => updateGhRun(d, fix.id, { state: "fixed" }));
+    await updateGhRun(w.space, fix.id, { state: "fixed" });
     const review = await cleanReview();
     later(30_000);
     await t.poll();
@@ -452,8 +446,7 @@ describe.skipIf(!available)("github.pull_request: the base watch (github-loop §
   }
   const pull = () => w.gh.state.repos[REPO]!.pulls.find((p) => p.number === 1)!;
   const syncRow = (state: "running" | "escalated") =>
-    w.scope.deps.store.run(w.space, (d) =>
-      insertGhRun(d, {
+    insertGhRun(w.space, {
         kind: "sync",
         state,
         ...(state === "escalated" ? { reason: "base_conflict" } : {}),
@@ -465,8 +458,7 @@ describe.skipIf(!available)("github.pull_request: the base watch (github-loop §
         prUrl: `${w.gh.url}/${REPO}/pull/1`,
         headSha: HEAD,
         fromFork: false,
-      }),
-    );
+      });
 
   it("a head in conflict with its base fires base_sync instead of the review, then the review once the sync ended", async () => {
     const t = await setup("dirty");
@@ -476,7 +468,7 @@ describe.skipIf(!available)("github.pull_request: the base watch (github-loop §
     const running = await syncRow("running");
     await t.poll();
     expect(t.fired).toHaveLength(1); // the sync runs: wait
-    await w.scope.deps.store.run(w.space, (d) => updateGhRun(d, running.id, { state: "escalated", reason: "base_conflict" }));
+    await updateGhRun(w.space, running.id, { state: "escalated", reason: "base_conflict" });
     await t.poll();
     expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${HEAD}:base:${BASE}`, `${REPO}#1@${HEAD}`]);
     expect(t.fired[1]!.payload.event).not.toBe("base_sync");

@@ -39,7 +39,6 @@ import {
 import { githubEnv } from "../src/env.js";
 import { markKeyOf, runMark } from "../src/mark.js";
 import type { Scope } from "../src/scope.js";
-import { spaceStore } from "../src/store.js";
 import { startFakeGithub, type FakeGithub } from "../src/testing/index.js";
 import { skipOrFail } from "../../../../vitest.shared.js";
 
@@ -162,7 +161,7 @@ export async function world(db: TestDb, o: { token?: string | null } = {}): Prom
   const scope: Scope = {
     space,
     ctx,
-    deps: { store: spaceStore, now: () => clock.now, env: () => env, markKey: markKeyOf(MARK_KEY) },
+    deps: { now: () => clock.now, env: () => env, markKey: markKeyOf(MARK_KEY) },
     rate: { current: null },
   };
   return {
@@ -215,8 +214,7 @@ export const PATCH = "@@ -1,1 +1,3 @@\n a\n+b\n+c";
  * whose stacked fix PR it is. Landing needs this, not only the bot account's id.
  */
 export async function recordPolvoPr(w: World, number: number): Promise<void> {
-  await w.scope.deps.store.run(w.space, (d) =>
-    insertGhRun(d, {
+  await insertGhRun(w.space, {
       kind: "fix",
       state: "fixed",
       source: "manual",
@@ -229,6 +227,5 @@ export async function recordPolvoPr(w: World, number: number): Promise<void> {
       fromFork: false,
       fixPrUrl: `${w.gh.url}/${REPO}/pull/${number}`,
       delivered: "stacked",
-    }),
-  );
+    });
 }

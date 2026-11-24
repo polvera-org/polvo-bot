@@ -31,13 +31,13 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     w = await world(db);
     w.gh.pull(REPO, { number: 1, sha: HEAD });
     w.gh.state.repos[REPO]!.actions = runs;
-    return w.scope.deps.store.run(w.space, async (d) => {
+    return (async () => {
       await seeGhPr(
-        d,
+        w.space,
         { fullName: REPO, number: 1, headSha: HEAD, headRef: "feature-1", baseRef: "main", fromFork: false, draft: false, title: "PR 1", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev" },
         w.clock.now,
       );
-      return insertGhRun(d, {
+      return insertGhRun(w.space, {
         kind: "review",
         state: "posted",
         source: "manual",
@@ -50,10 +50,10 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
         fromFork: false,
         findings: { version: 2, summary: "Looks good.", findings: [] },
       });
-    });
+    })();
   }
   const comments = () => w.gh.state.repos[REPO]!.comments[1] ?? [];
-  const readySha = async () => (await w.scope.deps.store.run(w.space, (d) => getGhPr(d, REPO, 1)))?.readySha ?? null;
+  const readySha = async () => (await getGhPr(w.space, REPO, 1))?.readySha ?? null;
 
   it("holds back while CI runs", async () => {
     const review = await setup([{ id: 1, head_sha: HEAD, status: "in_progress" }]);
@@ -96,8 +96,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
   it("a check that fails only in the sandbox, with CI green, does not hold it back and is named so", async () => {
     const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
     const commands = ["pnpm test"];
-    await w.scope.deps.store.run(w.space, (d) =>
-      saveGhChecks(d, {
+    await saveGhChecks(w.space, {
         fullName: REPO,
         headSha: HEAD,
         commandsHash: commandsHash(commands),
@@ -105,16 +104,14 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
           { command: "pnpm install", status: "passed" },
           { command: "pnpm test", status: "failed" },
         ],
-      }),
-    );
+      });
     expect(await sayReady(w.scope, review)).toBe(true);
     expect(comments()[0]!.body).toContain("failed only in polvo's sandbox (GitHub CI is green)");
   });
 
   it("the same red sandbox check holds it back while CI is not green", async () => {
     const review = await setup([{ id: 1, head_sha: HEAD, status: "in_progress" }]);
-    await w.scope.deps.store.run(w.space, (d) =>
-      saveGhChecks(d, {
+    await saveGhChecks(w.space, {
         fullName: REPO,
         headSha: HEAD,
         commandsHash: commandsHash(["pnpm test"]),
@@ -122,22 +119,21 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
           { command: "pnpm install", status: "passed" },
           { command: "pnpm test", status: "failed" },
         ],
-      }),
-    );
+      });
     expect(await sayReady(w.scope, review)).toBe(false);
   });
 
   // s1 gap: a head read before GitHub queued its workflows has no CI yet.
   it("no CI on a young head, in a repo whose PRs have CI, waits; after the grace it is no CI", async () => {
     const review = await setup([]);
-    await w.scope.deps.store.run(w.space, async (d) => {
+    await (async () => {
       await seeGhPr(
-        d,
+        w.space,
         { fullName: REPO, number: 2, headSha: sha("c"), headRef: "feature-2", baseRef: "main", fromFork: false, draft: false, title: "PR 2", url: `${w.gh.url}/${REPO}/pull/2`, authorLogin: "dev" },
         w.clock.now,
       );
-      await setGhPrCi(d, REPO, 2, sha("c"), { ciSha: sha("c"), ciState: "green" });
-    });
+      await setGhPrCi(w.space, REPO, 2, sha("c"), { ciSha: sha("c"), ciState: "green" });
+    })();
     expect(await sayReady(w.scope, review)).toBe(false);
     w.clock.now = new Date(w.clock.now.getTime() + CI_NONE_GRACE_MS);
     expect(await sayReady(w.scope, review)).toBe(true);

@@ -48,14 +48,14 @@ describe.skipIf(!available)("github.sync", () => {
       mergeable: o.state === "dirty" ? false : true,
       mergeable_state: o.state,
     });
-    await w.scope.deps.store.run(w.space, async (d) => {
-      await saveGhIdentity(d, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() });
+    await (async () => {
+      await saveGhIdentity(w.space, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() });
       await seeGhPr(
-        d,
+        w.space,
         { fullName: REPO, number: 1, headSha: HEAD, headRef: "feature-1", baseRef: "main", fromFork: !!o.fork, draft: false, title: "PR 1", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev" },
         w.clock.now,
       );
-    });
+    })();
     w.fakes.runs.respond(() => null);
     w.sandbox.onExec(() => ({ exitCode: 0, timedOut: false, output: "ok", durationMs: 1000 }));
     const tools = buildTools(() => w.scope);
@@ -97,7 +97,7 @@ describe.skipIf(!available)("github.sync", () => {
     }
     return out;
   }
-  const row = (o: Out) => w.scope.deps.store.run(w.space, (d) => getGhRun(d, (o as { output: GithubSyncNodeOutput }).output.syncId));
+  const row = (o: Out) => getGhRun(w.space, (o as { output: GithubSyncNodeOutput }).output.syncId);
   const updates = () => w.gh.state.writes.filter((x) => x.method === "PUT" && x.path.endsWith("/update-branch"));
   const comments = () => w.gh.state.repos[REPO]!.comments[1] ?? [];
 
@@ -109,7 +109,7 @@ describe.skipIf(!available)("github.sync", () => {
     expect(w.fakes.runs.started).toHaveLength(0);
     expect(w.workspaces.published).toHaveLength(0);
     expect(await row(out)).toMatchObject({ kind: "sync", delivered: "landed" });
-    expect((await w.scope.deps.store.run(w.space, (d) => getGhPr(d, REPO, 1)))?.syncs).toBe(1);
+    expect((await getGhPr(w.space, REPO, 1))?.syncs).toBe(1);
   });
 
   it("conflicted: the base merged into an edit run, checked against the head, landed as a merge", async () => {
@@ -135,7 +135,7 @@ describe.skipIf(!available)("github.sync", () => {
 
   it("checksMode ci: with the repo's CI readable, the merge lands with no sandbox check and CI decides", async () => {
     await setup({ state: "dirty" });
-    await w.scope.deps.store.run(w.space, (d) => setGhPrCi(d, REPO, 1, HEAD, { ciSha: HEAD, ciState: "pending" }));
+    await setGhPrCi(w.space, REPO, 1, HEAD, { ciSha: HEAD, ciState: "pending" });
     const out = await sync(ctx());
     expect(out).toMatchObject({ port: "synced", output: { state: "fixed" } });
     expect(w.sandbox.calls).toHaveLength(0);
@@ -145,7 +145,7 @@ describe.skipIf(!available)("github.sync", () => {
     // sandbox mode keeps today's checks.
     await w.close();
     await setup({ state: "dirty" });
-    await w.scope.deps.store.run(w.space, (d) => setGhPrCi(d, REPO, 1, HEAD, { ciSha: HEAD, ciState: "green" }));
+    await setGhPrCi(w.space, REPO, 1, HEAD, { ciSha: HEAD, ciState: "green" });
     expect(await sync(ctx({ checksMode: "sandbox" }))).toMatchObject({ output: { state: "fixed" } });
     expect(w.sandbox.calls.length).toBeGreaterThan(0);
   });

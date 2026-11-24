@@ -78,9 +78,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
       head: { ref, sha: sha("a"), repo: { full_name: o.fork ? "stranger/app" : REPO } },
       files: [{ filename: "src/a.ts", patch: PATCH }],
     });
-    await w.scope.deps.store.run(w.space, (d) =>
-      saveGhIdentity(d, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() }),
-    );
+    await saveGhIdentity(w.space, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() });
     if (o.own !== false && o.recorded !== false) await recordPolvoPr(w, 1);
     wirePublish();
     w.fakes.runs.respond(() => null);
@@ -185,7 +183,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     });
   }
 
-  const ledger = (id: string) => w.scope.deps.store.run(w.space, (d) => getGhRun(d, id));
+  const ledger = (id: string) => getGhRun(w.space, id);
   const fixId = (o: Out) => (o as { output: GithubFixNodeOutput }).output.fixId;
   const landed = () => w.workspaces.published.filter((p) => p.mode === "land");
   const prHead = () => w.gh.state.repos[REPO]!.pulls.find((p) => p.number === 1)!.head.sha;
@@ -533,11 +531,11 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
   it("a pull request a chat opened without a proposal is Polvo's own too: the fix lands on it", async () => {
     // Live run: a chat's pull request, which no proposal or earlier fix recorded.
     const r = await setup({ recorded: false });
-    await w.scope.deps.store.run(w.space, async (d) => {
-      const agent = await createAgent(d, { name: "Chat", slug: "chat" });
-      const chat = await createSession(d, { agentId: agent.id });
-      await updateSession(d, chat.id, { prUrl: `${w.gh.url}/${REPO}/pull/1`, changes: "pr_open" });
-    });
+    await (async () => {
+      const agent = await createAgent(w.space, { name: "Chat", slug: "chat" });
+      const chat = await createSession(w.space, { agentId: agent.id });
+      await updateSession(w.space, chat.id, { prUrl: `${w.gh.url}/${REPO}/pull/1`, changes: "pr_open" });
+    })();
     checks();
     const out = await fixAll(ctx({ reviewId: r.id }));
     expect(out).toMatchObject({ output: { state: "fixed", fixPrUrl: null } });
@@ -631,14 +629,14 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
 
   /** The repo's CI was seen to run: some other pull request of it had a CI state. */
   async function repoHasCi() {
-    await w.scope.deps.store.run(w.space, async (d) => {
+    await (async () => {
       await seeGhPr(
-        d,
+        w.space,
         { fullName: REPO, number: 9, headSha: sha("9"), headRef: "feature-9", baseRef: "main", fromFork: false, draft: false, title: "PR 9", url: `${w.gh.url}/${REPO}/pull/9`, authorLogin: "dev" },
         new Date(),
       );
-      await setGhPrCi(d, REPO, 9, sha("9"), { ciSha: sha("9"), ciState: "red" });
-    });
+      await setGhPrCi(w.space, REPO, 9, sha("9"), { ciSha: sha("9"), ciState: "red" });
+    })();
   }
   const comments = () => w.gh.state.repos[REPO]!.comments[1] ?? [];
 

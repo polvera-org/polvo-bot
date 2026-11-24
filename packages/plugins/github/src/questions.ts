@@ -149,12 +149,10 @@ export async function askQuestions(
   const { review } = o;
   const indexes = o.findings.findings.flatMap((f, i) => (f.severity === "needs_human" ? [i] : []));
   if (!indexes.length) return 0;
-  const rows = await s.deps.store.run(s.space, (db) =>
-    insertGhQuestions(
-      db,
+  const rows = await insertGhQuestions(
+      s.space,
       indexes.map((findingIndex) => ({ fullName: review.fullName, prNumber: review.prNumber, reviewRunId: review.id, findingIndex })),
-    ),
-  );
+    );
   const todo = rows.filter((q) => q.state === "asked" && q.commentId === null && q.threadId === null);
   const bot = await botUserId(s).catch(() => null);
   // A retry after a post that was not recorded: GitHub has the thread, found by id and marker.
@@ -169,13 +167,13 @@ export async function askQuestions(
     const finding = o.findings.findings[q.findingIndex]!;
     const thread = bot !== null ? findThread(known, q.id, bot) : null;
     if (thread) {
-      await s.deps.store.run(s.space, (db) => updateGhQuestion(db, q.id, { threadId: thread.id }));
+      await updateGhQuestion(s.space, q.id, { threadId: thread.id });
       continue;
     }
     const spot = spotOf(finding, o.files, diff);
     if (!spot) {
       // No changed file to put a thread on: nothing can answer it.
-      await s.deps.store.run(s.space, (db) => updateGhQuestion(db, q.id, { state: "stale" }, ["asked"]));
+      await updateGhQuestion(s.space, q.id, { state: "stale" }, ["asked"]);
       continue;
     }
     try {
@@ -183,13 +181,13 @@ export async function askQuestions(
       const c = await withApi(s, (api) =>
         api.reviewComment(review.fullName, review.prNumber, { commitId: review.headSha, path: spot.path, line: spot.line, body }),
       );
-      await s.deps.store.run(s.space, (db) => updateGhQuestion(db, q.id, { commentId: c.id }));
+      await updateGhQuestion(s.space, q.id, { commentId: c.id });
       posted++;
     } catch (err) {
       warn(s, err, "could not post a question");
     }
   }
-  const open = await s.deps.store.run(s.space, (db) => syncGhPrOpenQuestions(db, review.fullName, review.prNumber));
+  const open = await syncGhPrOpenQuestions(s.space, review.fullName, review.prNumber);
   if (open > 0)
     await withApi(s, (api) => api.addLabels(review.fullName, review.prNumber, [QUESTION_LABEL])).catch((err: unknown) =>
       warn(s, err, "could not label a pull request with questions"),
@@ -203,11 +201,9 @@ export async function askQuestions(
  * Answers how many questions changed.
  */
 export async function readAnswers(s: Scope, pr: GhPr, answerers: GithubAnswerer[]): Promise<number> {
-  const asked = await s.deps.store.run(s.space, (db) =>
-    listGhQuestions(db, { fullName: pr.fullName, prNumber: pr.number, states: ["asked"] }),
-  );
+  const asked = await listGhQuestions(s.space, { fullName: pr.fullName, prNumber: pr.number, states: ["asked"] });
   if (!asked.length) {
-    await s.deps.store.run(s.space, (db) => syncGhPrOpenQuestions(db, pr.fullName, pr.number));
+    await syncGhPrOpenQuestions(s.space, pr.fullName, pr.number);
     return 0;
   }
   const bot = await botUserId(s);
@@ -218,16 +214,16 @@ export async function readAnswers(s: Scope, pr: GhPr, answerers: GithubAnswerer[
   for (const q of asked) {
     const thread = findThread(threads, q.id, bot);
     if (!thread) continue;
-    if (q.threadId !== thread.id) await s.deps.store.run(s.space, (db) => updateGhQuestion(db, q.id, { threadId: thread.id }));
+    if (q.threadId !== thread.id) await updateGhQuestion(s.space, q.id, { threadId: thread.id });
     const a = answerOf(thread, { questionId: q.id, bot, answerers });
     if (a.kind === "open" || a.kind === "not_answerer") continue;
     const patch =
       a.kind === "dropped"
         ? { state: "dropped", answeredBy: a.by, answeredAt: now }
         : { state: "answered", answer: JSON.stringify(a.comments), answeredBy: a.by, answeredAt: now };
-    if (await s.deps.store.run(s.space, (db) => updateGhQuestion(db, q.id, patch, ["asked"]))) changed++;
+    if (await updateGhQuestion(s.space, q.id, patch, ["asked"])) changed++;
   }
-  const open = await s.deps.store.run(s.space, (db) => syncGhPrOpenQuestions(db, pr.fullName, pr.number));
+  const open = await syncGhPrOpenQuestions(s.space, pr.fullName, pr.number);
   if (changed && open === 0)
     await withApi(s, (api) => api.removeLabel(pr.fullName, pr.number, QUESTION_LABEL)).catch((err: unknown) =>
       warn(s, err, "could not take the question label off"),
@@ -259,7 +255,7 @@ export async function dueAnswers(
   o: { settleMs: number; now: Date; skip?: ReadonlySet<string> },
 ): Promise<{ questionIds: string[]; reviewId: string; key: string; firings: string[]; fired: { id: string; at: Date }[] } | null> {
   const answered = (
-    await s.deps.store.run(s.space, (db) => listGhQuestions(db, { fullName: pr.fullName, prNumber: pr.number, states: ["answered"] }))
+    await listGhQuestions(s.space, { fullName: pr.fullName, prNumber: pr.number, states: ["answered"] })
   ).filter((q) => !firedAlready(q) && !o.skip?.has(firingOf(q)));
   if (!answered.length) return null;
   const newest = Math.max(...answered.map((q) => (q.answeredAt ?? q.askedAt).getTime()));
@@ -293,13 +289,13 @@ export async function answeredFindings(
   ids: string[],
   states: string[],
 ): Promise<AnsweredFinding[]> {
-  const questions = (await s.deps.store.run(s.space, (db) => getGhQuestions(db, ids))).filter(
+  const questions = (await getGhQuestions(s.space, ids)).filter(
     (q) => q.fullName === pr.fullName && q.prNumber === pr.prNumber && states.includes(q.state),
   );
   const reviews = new Map<string, GhRun | null>();
   const out: AnsweredFinding[] = [];
   for (const q of questions) {
-    if (!reviews.has(q.reviewRunId)) reviews.set(q.reviewRunId, await s.deps.store.run(s.space, (db) => getGhRun(db, q.reviewRunId)));
+    if (!reviews.has(q.reviewRunId)) reviews.set(q.reviewRunId, await getGhRun(s.space, q.reviewRunId));
     const review = reviews.get(q.reviewRunId);
     const parsed = githubFindingsSchema.safeParse(review?.findings);
     const finding = parsed.success ? parsed.data.findings[q.findingIndex] : undefined;
@@ -334,10 +330,8 @@ export async function settleAnswers(s: Scope, row: Pick<GhRun, "state" | "delive
   if (!ids.length) return;
   const to = row.delivered ? "fixed" : row.state === "failed" || row.state === "skipped" ? "asked" : null;
   if (!to) return;
-  await s.deps.store.run(s.space, async (db) => {
-    for (const id of ids) await updateGhQuestion(db, id, { state: to }, ["answered"]);
-    if (to === "asked") await syncGhPrOpenQuestions(db, row.fullName, row.prNumber);
-  });
+  for (const id of ids) await updateGhQuestion(s.space, id, { state: to }, ["answered"]);
+  if (to === "asked") await syncGhPrOpenQuestions(s.space, row.fullName, row.prNumber);
 }
 
 /**
@@ -365,9 +359,7 @@ export async function deferAnswers(s: Scope, row: Pick<GhRun, "state" | "reason"
   if (!ids.length || !when) return;
   const now = s.deps.now();
   const at = when === "midnight" ? nextMidnight(now, s.space.timezone) : now;
-  await s.deps.store.run(s.space, async (db) => {
-    for (const id of ids) await updateGhQuestion(db, id, { answeredAt: at }, ["answered"]);
-  });
+  for (const id of ids) await updateGhQuestion(s.space, id, { answeredAt: at }, ["answered"]);
 }
 
 // ── answered in Polvo (github-loop design §5) ──────────────────────────────────────────────
@@ -410,13 +402,13 @@ export async function answerInApp(
   id: string,
   input: { choice?: string | undefined; note?: string | undefined },
 ): Promise<InAppAnswer> {
-  const [q] = await s.deps.store.run(s.space, (db) => getGhQuestions(db, [id]));
+  const [q] = await getGhQuestions(s.space, [id]);
   if (!q) return { ok: false, code: "not_found", message: "That question" };
   if (q.state !== "asked") return { ok: false, code: "conflict", message: "This question was already answered." };
-  const pr = await s.deps.store.run(s.space, (db) => getGhPr(db, q.fullName, q.prNumber));
+  const pr = await getGhPr(s.space, q.fullName, q.prNumber);
   if (!pr || pr.closedAt) return { ok: false, code: "conflict", message: "That pull request is not open." };
   if (pr.fromFork) return { ok: false, code: "conflict", message: "Questions on a fork's pull request are answered on GitHub." };
-  const review = await s.deps.store.run(s.space, (db) => getGhRun(db, q.reviewRunId));
+  const review = await getGhRun(s.space, q.reviewRunId);
   const parsed = githubFindingsSchema.safeParse(review?.findings);
   const finding = parsed.success ? parsed.data.findings[q.findingIndex] : undefined;
   const options = (finding && "options" in finding ? finding.options : null) ?? [];
@@ -427,16 +419,13 @@ export async function answerInApp(
   const note = input.note?.trim() || null;
   if (!choice && !note) return { ok: false, code: "invalid", message: "Pick an option or write a note." };
   const text = inAppText(choice, note);
-  const row = await s.deps.store.run(s.space, async (db) => {
-    const r = await updateGhQuestion(
-      db,
-      id,
-      { state: "answered", answer: JSON.stringify([{ author: IN_APP_AUTHOR, body: text }]), answeredBy: null, answeredAt: s.deps.now() },
-      ["asked"],
-    );
-    if (r) await syncGhPrOpenQuestions(db, q.fullName, q.prNumber);
-    return r;
-  });
+  const row = await updateGhQuestion(
+    s.space,
+    id,
+    { state: "answered", answer: JSON.stringify([{ author: IN_APP_AUTHOR, body: text }]), answeredBy: null, answeredAt: s.deps.now() },
+    ["asked"],
+  );
+  if (row) await syncGhPrOpenQuestions(s.space, q.fullName, q.prNumber);
   if (!row) return { ok: false, code: "conflict", message: "This question was already answered." };
   const posted = await postInAppAnswer(s, row, text);
   return { ok: true, posted, message: posted ? null : NOT_POSTED };
@@ -447,7 +436,7 @@ export async function answerInApp(
  * question answered in Polvo; a reply already in the thread is not posted twice.
  */
 export async function repostInAppAnswer(s: Scope, id: string): Promise<InAppAnswer> {
-  const [q] = await s.deps.store.run(s.space, (db) => getGhQuestions(db, [id]));
+  const [q] = await getGhQuestions(s.space, [id]);
   if (!q) return { ok: false, code: "not_found", message: "That question" };
   const mine = answerComments(q.answer).find((c) => c.author === IN_APP_AUTHOR);
   if (q.state === "asked" || q.state === "dropped" || !mine)
@@ -464,7 +453,7 @@ async function postInAppAnswer(s: Scope, q: GhQuestion, text: string): Promise<b
     const { threads } = await withApi(s, (api) => api.reviewThreads(q.fullName, q.prNumber));
     const thread = (q.threadId ? threads.find((t) => t.id === q.threadId) : null) ?? findThread(threads, q.id, bot);
     if (!thread) throw new Error("the question's thread is not on GitHub");
-    if (q.threadId !== thread.id) await s.deps.store.run(s.space, (db) => updateGhQuestion(db, q.id, { threadId: thread.id }));
+    if (q.threadId !== thread.id) await updateGhQuestion(s.space, q.id, { threadId: thread.id });
     const marker = answerMarker(q.id);
     if (!thread.comments.some((c) => c.author?.id === bot && c.body.includes(marker)))
       await withApi(s, (api) => api.replyToThread(thread.id, buildInAppReply(redactorOf(s.ctx.services)(text), q.id)));
@@ -473,7 +462,7 @@ async function postInAppAnswer(s: Scope, q: GhQuestion, text: string): Promise<b
     warn(s, err, "could not post an answer given in Polvo");
     return false;
   }
-  const open = await s.deps.store.run(s.space, (db) => syncGhPrOpenQuestions(db, q.fullName, q.prNumber));
+  const open = await syncGhPrOpenQuestions(s.space, q.fullName, q.prNumber);
   if (open === 0)
     await withApi(s, (api) => api.removeLabel(q.fullName, q.prNumber, QUESTION_LABEL)).catch((err: unknown) =>
       warn(s, err, "could not take the question label off"),

@@ -50,7 +50,7 @@ export function actedOn(review: GhRun, findings: GithubFinding[]): GithubFinding
 /** What the token is known to lack for a push here. Unknown is not lacking: the push says. */
 export async function cannotPush(s: Scope, repo: { permissions?: { push?: boolean } | undefined }): Promise<boolean> {
   if (repo.permissions?.push === false) return true;
-  const identity = await s.deps.store.run(s.space, (db) => getGhIdentity(db));
+  const identity = await getGhIdentity(s.space);
   const contents = storedScopes(identity?.scopes).find((x) => x.permission === "contents")?.access;
   return contents === "none" || contents === "read";
 }
@@ -66,11 +66,7 @@ export const isOwnBranch = (ref: string) => OWN_BRANCH_RE.test(ref) && (ref.star
  * pull request that person opens has it.
  */
 export async function openedByPolvo(s: Scope, fullName: string, pull: Pick<GhPull, "html_url">): Promise<boolean> {
-  return s.deps.store.run(
-    s.space,
-    async (db) =>
-      (await isGhFixPr(db, fullName, pull.html_url)) || (await isProposalPr(db, pull.html_url)) || (await isSessionPr(db, pull.html_url)),
-  );
+  return (await isGhFixPr(s.space, fullName, pull.html_url)) || (await isProposalPr(s.space, pull.html_url)) || (await isSessionPr(s.space, pull.html_url));
 }
 
 /**
@@ -142,7 +138,7 @@ export const landedText = (sha: string, branch: string, repaired: string, ci = f
  */
 export async function ciGated(s: Scope, cfg: { checksMode?: GithubChecksMode | undefined; landFixes: GithubLandFixes }, fullName: string): Promise<boolean> {
   if ((cfg.checksMode ?? "ci") !== "ci" || cfg.landFixes === "never") return false;
-  return s.deps.store.run(s.space, (db) => ghRepoHasCi(db, fullName));
+  return ghRepoHasCi(s.space, fullName);
 }
 
 /** The label a stop puts on the pull request: the escalate node's default (`githubEscalateNodeConfig`). */
@@ -198,7 +194,7 @@ export const roundsText = (f: FixScope) => {
 /** One comment per PR saying what the rounds left; never a second one. */
 export async function sayRoundsUsed(f: FixScope, ledgerId: string): Promise<void> {
   const { s, ctx, review } = f;
-  const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: review.fullName, prNumber: review.prNumber, limit: 100 }));
+  const runs = await listGhRuns(s.space, { fullName: review.fullName, prNumber: review.prNumber, limit: 100 });
   if (runs.some((r) => r.kind === "fix" && r.reason === "rounds_used" && r.id !== ledgerId)) return;
   // A retry of the same node: the comment may be there already.
   const said = await withApi(s, (api) => api.comments(review.fullName, review.prNumber)).catch(() => []);

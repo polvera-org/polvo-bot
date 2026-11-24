@@ -1,27 +1,12 @@
-// The plugin's tables (contract G7), through the space's own schema. A handle is held only for a
-// short block of statements, never across a network call. Tests use the same store over a real
-// Postgres (TEST_DATABASE_URL).
-import { withSpaceDb, withSpaceTx, type TenantDb } from "@polvo/db";
+// The ledger's time keys and screen shape. The plugin's tables (contract G7) are reached only
+// through `@polvo/db/github` and the github usecases of `@polvo/db`, with the space's `SpaceRef`.
 import { type GhRun } from "@polvo/db/github";
-import type { SpaceRef } from "@polvo/kernel";
 import {
   githubRunSchema,
   type GithubRunDto,
   type GithubRunReason,
   type GithubRunState,
 } from "@polvo/shared";
-
-export interface Store {
-  run<T>(space: SpaceRef, fn: (db: TenantDb) => Promise<T>): Promise<T>;
-  tx<T>(space: SpaceRef, fn: (db: TenantDb) => Promise<T>): Promise<T>;
-}
-
-const tenant = (space: SpaceRef) => ({ spaceId: space.id, schemaName: space.schemaName });
-
-export const spaceStore: Store = {
-  run: (space, fn) => withSpaceDb(tenant(space), (db) => fn(db)),
-  tx: (space, fn) => withSpaceTx(tenant(space), (db) => fn(db)),
-};
 
 /** Parts of a date in a time zone. */
 function zoned(at: Date, timezone: string): { y: number; m: number; d: number; offsetMs: number } {

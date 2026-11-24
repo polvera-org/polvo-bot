@@ -389,9 +389,7 @@ export async function cachedBaseline(
   s: Scope,
   q: { fullName: string; headSha: string; commands: readonly string[] },
 ): Promise<CheckResult[] | null> {
-  const row = await s.deps.store.run(s.space, (db) =>
-    getGhChecks(db, { fullName: q.fullName, headSha: q.headSha, commandsHash: commandsHash(q.commands) }),
-  );
+  const row = await getGhChecks(s.space, { fullName: q.fullName, headSha: q.headSha, commandsHash: commandsHash(q.commands) });
   if (!row) return null;
   const parsed = storedResults.safeParse(row.results);
   return parsed.success && parsed.data.length === q.commands.length + 1 && knownBaseline(parsed.data) ? parsed.data : null;
@@ -403,15 +401,13 @@ export async function saveBaseline(
   q: { fullName: string; headSha: string; commands: readonly string[]; results: CheckResult[] },
 ): Promise<void> {
   if (!knownBaseline(q.results)) return;
-  await s.deps.store.run(s.space, (db) =>
-    saveGhChecks(db, {
+  await saveGhChecks(s.space, {
       fullName: q.fullName,
       headSha: q.headSha,
       commandsHash: commandsHash(q.commands),
       results: q.results,
       ranAt: s.deps.now(),
-    }),
-  );
+    });
 }
 
 

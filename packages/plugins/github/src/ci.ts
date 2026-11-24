@@ -309,7 +309,7 @@ export function ciWithGrace(ci: CiState, o: { seenAt: Date | null; now: Date; re
 export async function ciOfHead(s: Scope, fullName: string, sha: string, seenAt: Date | null): Promise<CiState> {
   const ci = await ciOf(s, fullName, sha);
   if (ci.state !== "none") return ci;
-  const repoHasCi = await s.deps.store.run(s.space, (db) => ghRepoHasCi(db, fullName));
+  const repoHasCi = await ghRepoHasCi(s.space, fullName);
   return ciWithGrace(ci, { seenAt, now: s.deps.now(), repoHasCi });
 }
 

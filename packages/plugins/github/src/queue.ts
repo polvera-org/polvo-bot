@@ -97,7 +97,7 @@ async function questionItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
   for (const q of f.questions) {
     if (q.state !== "asked" || q.commentId === null) continue;
     if (!reviews.has(q.reviewRunId))
-      reviews.set(q.reviewRunId, await s.deps.store.run(s.space, (db) => getGhRun(db, q.reviewRunId)));
+      reviews.set(q.reviewRunId, await getGhRun(s.space, q.reviewRunId));
     const review = reviews.get(q.reviewRunId) ?? null;
     const parsed = githubFindingsSchema.safeParse(review?.findings);
     const finding = parsed.success ? parsed.data.findings[q.findingIndex] : undefined;
@@ -125,7 +125,7 @@ async function questionItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
 async function fixPrOpen(s: Scope, repo: string, url: string | null): Promise<boolean> {
   const n = pullNumber(url);
   if (!n) return false;
-  const row = await s.deps.store.run(s.space, (db) => getGhPr(db, repo, n));
+  const row = await getGhPr(s.space, repo, n);
   return !row?.closedAt;
 }
 
@@ -183,14 +183,14 @@ async function prItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
 
 /** What the plugin's open PRs leave for the owner, across repos. Forks get a review only. */
 export async function githubQueue(s: Scope): Promise<GithubQueueItem[]> {
-  const prs = (await s.deps.store.run(s.space, (db) => listOpenGhPrsAll(db))).filter((pr) => !pr.fromFork);
+  const prs = (await listOpenGhPrsAll(s.space)).filter((pr) => !pr.fromFork);
   const out: GithubQueueItem[] = [];
   for (const pr of prs) {
-    const facts = await s.deps.store.run(s.space, async (db) => ({
+    const facts = {
       pr,
-      runs: await listGhRuns(db, { fullName: pr.fullName, prNumber: pr.number, limit: 100 }),
-      questions: await listGhQuestions(db, { fullName: pr.fullName, prNumber: pr.number, states: ["asked", "answered"] }),
-    }));
+      runs: await listGhRuns(s.space, { fullName: pr.fullName, prNumber: pr.number, limit: 100 }),
+      questions: await listGhQuestions(s.space, { fullName: pr.fullName, prNumber: pr.number, states: ["asked", "answered"] }),
+    };
     if (!facts.runs.length) continue;
     out.push(...(await prItems(s, facts)));
   }

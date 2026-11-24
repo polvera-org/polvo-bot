@@ -19,12 +19,11 @@ import {
   listGhRuns,
   seeGhPr,
   setGhPrRerun,
-  takeGhQuota,
   updateGhRun,
   upsertGhRepo,
   type GhRun,
 } from "@polvo/db/github";
-import { isUniqueViolation } from "@polvo/db";
+import { claimGhQuota, isUniqueViolation } from "@polvo/db";
 import {
   Audit,
   Budget,
@@ -142,13 +141,13 @@ function baseRow(c: Ctx, source: "automation" | "tool" | "manual") {
 export const isFork = (p: GhPull) => !p.head.repo || p.head.repo.full_name !== p.base.repo?.full_name;
 
 async function record(c: Ctx, row: Parameters<typeof insertGhRun>[1]): Promise<GhRun> {
-  const saved = await c.s.deps.store.run(c.s.space, (db) => insertGhRun(db, row));
+  const saved = await insertGhRun(c.s.space, row);
   emitRun(c.s, saved);
   return saved;
 }
 
 async function settle(c: Ctx, id: string, patch: Parameters<typeof updateGhRun>[2]): Promise<GhRun> {
-  const row = await c.s.deps.store.run(c.s.space, async (db) => (await updateGhRun(db, id, patch)) ?? (await getGhRun(db, id)));
+  const row = (await updateGhRun(c.s.space, id, patch)) ?? (await getGhRun(c.s.space, id));
   if (!row) throw new Error("The review's ledger row is gone.");
   emitRun(c.s, row);
   return row;
@@ -163,9 +162,7 @@ const end = (c: Ctx, state: "skipped" | "failed", reason: GithubRunReason, text:
 async function earlier(c: Ctx): Promise<GhRun | null> {
   const a = automationOf(c.req.origin);
   if (!a) return null;
-  return c.s.deps.store.run(c.s.space, (db) =>
-    findGhRunOfNode(db, { automationRunId: a.automationRunId, nodeId: a.nodeId, kind: "review" }),
-  );
+  return findGhRunOfNode(c.s.space, { automationRunId: a.automationRunId, nodeId: a.nodeId, kind: "review" });
 }
 
 /**
@@ -188,7 +185,7 @@ export async function landedFix(s: Scope, o: { repo: string; prNumber: number; h
   const id = markedLedgerId(commit);
   const parents = commit.parents ?? [];
   if (!id || parents.length !== 1 || !/^[0-9a-f-]{36}$/.test(id)) return null;
-  const row = await s.deps.store.run(s.space, (db) => getGhRun(db, id));
+  const row = await getGhRun(s.space, id);
   const landed =
     row?.kind === "fix" &&
     row.delivered === "landed" &&
@@ -204,7 +201,7 @@ export async function landedFix(s: Scope, o: { repo: string; prNumber: number; h
  * a landed fix at all.
  */
 export async function landedHead(s: Scope, pr: { fullName: string; number: number; headRef: string; headSha: string }): Promise<boolean> {
-  const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: pr.fullName, prNumber: pr.number, limit: 100 }));
+  const runs = await listGhRuns(s.space, { fullName: pr.fullName, prNumber: pr.number, limit: 100 });
   if (!runs.some((r) => r.kind === "fix" && r.delivered === "landed")) return false;
   const row = await landedFix(s, { repo: pr.fullName, prNumber: pr.number, headRef: pr.headRef, sha: pr.headSha }).catch(() => null);
   return row !== null;
@@ -217,17 +214,17 @@ async function counters(c: Ctx, pull: GhPull): Promise<{ stop: ReviewStep } | { 
   let source: "automation" | "tool" | "manual" = a ? "automation" : "tool";
   const sha = pull.head.sha.toLowerCase();
   const day = dayOf(s.deps.now(), s.space.timezone);
-  const { dup, pr, daily } = await s.deps.store.run(s.space, async (db) => ({
+  const { dup, pr, daily } = {
     dup: a
-      ? await findGhRunForHead(db, { automationId: a.automationId, fullName: req.repo, prNumber: req.prNumber, headSha: sha, kind: "review" })
+      ? await findGhRunForHead(s.space, { automationId: a.automationId, fullName: req.repo, prNumber: req.prNumber, headSha: sha, kind: "review" })
       : null,
-    pr: await getGhPr(db, req.repo, req.prNumber),
-    daily: await getGhDaily(db, req.repo, day),
-  }));
+    pr: await getGhPr(s.space, req.repo, req.prNumber),
+    daily: await getGhDaily(s.space, req.repo, day),
+  };
   if (dup) {
     if (pr?.rerunSha !== sha) return { stop: await end(c, "skipped", "duplicate", message("duplicate")) };
     source = "manual";
-    await s.deps.store.run(s.space, (db) => setGhPrRerun(db, req.repo, req.prNumber, null));
+    await setGhPrRerun(s.space, req.repo, req.prNumber, null);
   }
   if ((pr?.reviews ?? 0) >= req.reviewsPerPr) {
     const stop = await end(c, "skipped", "pr_cap", message("pr_cap", { pr: req.reviewsPerPr }));
@@ -272,7 +269,7 @@ export async function startReview(s: Scope, services: Services, req: ReviewReque
   if (!("number" in read)) return read;
   const pull = read;
   c.pull = pull;
-  await s.deps.store.run(s.space, (db) => seeGhPr(db, seenOf(req.repo, pull), s.deps.now()));
+  await seeGhPr(s.space, seenOf(req.repo, pull), s.deps.now());
   if (pull.state !== "open" || (req.headSha && pull.head.sha.toLowerCase() !== req.headSha.toLowerCase()))
     return end(c, "skipped", "stale_head", message("stale_head"));
   if (pull.draft && !req.allowDraft && automationOf(req.origin)) return end(c, "skipped", "draft", message("draft"));
@@ -316,35 +313,20 @@ async function launch(c: Ctx, pull: GhPull, source: "automation" | "tool" | "man
     if (isUniqueViolation(err)) return end(c, "skipped", "duplicate", message("duplicate"));
     throw err;
   }
-  const refused = await s.deps.store
-    .tx(s.space, async (db) => {
-      const r = await takeGhQuota(db, {
-        fullName: req.repo,
-        prNumber: req.prNumber,
-        day: dayOf(s.deps.now(), s.space.timezone),
-        kind: "review",
-        perDay: req.reviewsPerDay,
-        perPr: req.reviewsPerPr,
-      });
-      if (r) throw new QuotaRefused(r);
-      return null;
-    })
-    .catch((err: unknown) => {
-      if (err instanceof QuotaRefused) return err.reason;
-      throw err;
-    });
+  const refused = await claimGhQuota(s.space, {
+    fullName: req.repo,
+    prNumber: req.prNumber,
+    day: dayOf(s.deps.now(), s.space.timezone),
+    kind: "review",
+    perDay: req.reviewsPerDay,
+    perPr: req.reviewsPerPr,
+  });
   if (refused) {
     const done = step(await settle(c, row.id, { state: "skipped", reason: refused, message: message(refused, { day: req.reviewsPerDay, pr: req.reviewsPerPr }), finishedAt: s.deps.now() }));
     if (refused === "pr_cap") await sayReviewsUsed(c, row.id);
     return done;
   }
   return run(c, pull, row);
-}
-
-class QuotaRefused extends Error {
-  constructor(readonly reason: "daily_cap" | "pr_cap") {
-    super(reason);
-  }
 }
 
 /**
@@ -356,7 +338,7 @@ async function sayReviewsUsed(c: Ctx, ledgerId: string): Promise<void> {
   const { s, req } = c;
   if (req.rubric !== "autonomous") return;
   try {
-    const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: req.repo, prNumber: req.prNumber, limit: 100 }));
+    const runs = await listGhRuns(s.space, { fullName: req.repo, prNumber: req.prNumber, limit: 100 });
     const mine = runs.find((r) => r.id === ledgerId);
     const before = (r: GhRun) =>
       !mine || r.createdAt < mine.createdAt || (r.createdAt.getTime() === mine.createdAt.getTime() && r.id < mine.id);
@@ -383,7 +365,7 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
       cloneUrl: cloneUrlOf(s.deps.env(), req.repo),
       credentialSlot: "token",
     }));
-    await s.deps.store.run(s.space, (db) => upsertGhRepo(db, req.repo, { workspaceId }));
+    await upsertGhRepo(s.space, req.repo, { workspaceId });
   } catch (err) {
     return fail("checkout_failed", `The repository could not be prepared: ${errorText(err)}`);
   }
@@ -455,10 +437,10 @@ export async function historyOf(
   s: Scope,
   row: Pick<GhRun, "fullName" | "prNumber" | "headSha">,
 ): Promise<{ reReview: boolean; ledger: LedgerLine[]; open: OpenLine[]; keys: Set<string> }> {
-  const { runs, questions } = await s.deps.store.run(s.space, async (db) => ({
-    runs: await listGhRuns(db, { fullName: row.fullName, prNumber: row.prNumber, limit: 100 }),
-    questions: await listGhQuestions(db, { fullName: row.fullName, prNumber: row.prNumber }),
-  }));
+  const { runs, questions } = {
+    runs: await listGhRuns(s.space, { fullName: row.fullName, prNumber: row.prNumber, limit: 100 }),
+    questions: await listGhQuestions(s.space, { fullName: row.fullName, prNumber: row.prNumber }),
+  };
   const settled = new Set(
     questions.filter((q) => ["answered", "fixed", "dropped"].includes(q.state)).map((q) => `${q.reviewRunId}:${q.findingIndex}`),
   );
@@ -518,7 +500,7 @@ export async function finishReview(
   rowId: string,
   rubric: GithubReviewRubric = "standard",
 ): Promise<ReviewStep> {
-  const row = await s.deps.store.run(s.space, (db) => getGhRun(db, rowId));
+  const row = await getGhRun(s.space, rowId);
   if (!row) throw new Error("The review's ledger row is gone.");
   if (isTerminal(row) || !row.runId) return step(row);
   const outcome = await services.get(Runs).wait(s.space, row.runId, { timeoutMs: 0 });
