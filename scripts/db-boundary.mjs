@@ -5,9 +5,11 @@
 //
 // One line per package that lists a banned dependency. Warn-only while the migration to the
 // Db port is underway: exit 0 unless --strict. `pnpm lint:root` runs it.
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { workspace } from "./cross-reads.mjs";
+
+const PACKAGE_DIRS = ["apps", "packages", "packages/plugins"];
 
 /** The package allowed to depend on them. */
 export const DB_PACKAGE = "@polvo/db";
@@ -16,10 +18,26 @@ export const BANNED = ["drizzle-orm", "drizzle-kit", "pg", "@types/pg", "sqlite-
 
 /** [{ name, dir, deps: [banned names it lists] }] for every package but @polvo/db. */
 export function check(root) {
-  return workspace(root)
-    .filter((p) => p.name !== DB_PACKAGE)
-    .map((p) => ({ name: p.name, dir: p.dir, deps: p.deps.filter((d) => BANNED.includes(d)) }))
-    .filter((p) => p.deps.length > 0);
+  const out = [];
+  for (const d of PACKAGE_DIRS) {
+    const abs = path.join(root, d);
+    if (!existsSync(abs)) continue;
+    for (const entry of readdirSync(abs).sort()) {
+      const pj = path.join(abs, entry, "package.json");
+      if (!existsSync(pj)) continue;
+      const p = JSON.parse(readFileSync(pj, "utf8"));
+      if (p.name === DB_PACKAGE) continue;
+      const listed = Object.keys({
+        ...p.dependencies,
+        ...p.devDependencies,
+        ...p.peerDependencies,
+        ...p.optionalDependencies,
+      });
+      const deps = listed.filter((n) => BANNED.includes(n));
+      if (deps.length > 0) out.push({ name: p.name, dir: `${d}/${entry}`, deps });
+    }
+  }
+  return out;
 }
 
 function main() {
