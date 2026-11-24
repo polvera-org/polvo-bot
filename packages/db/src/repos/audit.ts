@@ -1,6 +1,6 @@
 import { json, ts } from "../codec.js";
 import type { Db } from "../db.js";
-import type { ActorKind } from "../schema/tenant.js";
+import type { ActorKind } from "../types.js";
 import { sql } from "../sql.js";
 import type { Dialect } from "../sql.js";
 import { at, insertValues, newId, parsed, strN } from "./sql-write.js";

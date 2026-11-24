@@ -32,9 +32,9 @@ import {
 import { createThread, ensureCurrentSegment, getThread, startSegment } from "../repos/threads.js";
 import type { SegmentStart } from "../repos/threads.js";
 import { getWorkspace } from "../repos/workspaces.js";
-import type { SessionChanges, ThreadOrigin } from "../schema/tenant.js";
+import type { SessionChanges, ThreadOrigin } from "../types.js";
 import type { Workspace } from "../repos/workspaces.js";
-import { isUniqueViolation } from "../pg/pool.js";
+import { isUniqueViolation } from "../errors.js";
 import { PROPOSAL_LIVE_UQ } from "../repos/proposals.js";
 import { inSpaceTx } from "../scope.js";
 

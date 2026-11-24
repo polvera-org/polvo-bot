@@ -2,7 +2,7 @@
  * `@polvo/db/github`: the GitHub plugin's tables (`gh_*`) and their base repositories, for
  * `packages/plugins/github`. The tables are migrated with every space's schema (tenant 0005).
  */
-export * from "./schema/github.js";
+export * from "./github-types.js";
 
 import * as github from "./repos/github.js";
 import { spaceFns } from "./scope.js";

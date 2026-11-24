@@ -9,14 +9,11 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
-  TENANT_MIGRATIONS,
-  dropSpaceSchema,
-  migrateLandlord,
-  migrateTenant,
   schemaNameForSpace,
 } from "../src/index.js";
-import type { TenantDb } from "../src/index.js";
-import { tenantDrizzle } from "../src/pg/pool.js";
+import { dropSpaceSchema, migrateLandlord, migrateTenant, TENANT_MIGRATIONS } from "../src/pg/migrate.js";
+import type { Db } from "../src/db.js";
+import { pgDb } from "../src/pg/db.js";
 import { BASE_URL, postgresReachable, SKIP_MESSAGE, pgOnly } from "./helpers.js";
 import {
   getAgentWithGrants,
@@ -43,7 +40,7 @@ if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
 describe.skipIf(!reachable || pgOnly)("tenant 0006: agent folders", () => {
   const schemaName = schemaNameForSpace(randomUUID());
   const client = new pg.Client({ connectionString: BASE_URL });
-  let db: TenantDb;
+  let db: Db;
   let tmp: string;
   let agentId: string;
   const ws: string[] = [];
@@ -89,8 +86,8 @@ describe.skipIf(!reachable || pgOnly)("tenant 0006: agent folders", () => {
       [ws[0]],
     );
     agentId = a.rows[0]!.id;
-    await migrateTenant(schemaName, undefined, BASE_URL);
-    db = tenantDrizzle(client);
+    await migrateTenant(schemaName, BASE_URL);
+    db = pgDb(client);
   });
 
   afterAll(async () => {

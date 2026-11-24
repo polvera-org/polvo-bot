@@ -1,6 +1,6 @@
 import { ts } from "../codec.js";
 import type { Db } from "../db.js";
-import type { PermissionRuleScope } from "../schema/tenant.js";
+import type { PermissionRuleScope } from "../types.js";
 import { sql } from "../sql.js";
 import { at, insertValues, newId, strN } from "./sql-write.js";
 import type { Raw } from "./sql-write.js";

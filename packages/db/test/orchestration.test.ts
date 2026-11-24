@@ -16,18 +16,16 @@ import {
   CHILD_STATES,
   REVIEW_KINDS,
   REVIEW_STATES,
-  TENANT_MIGRATIONS,
   THREAD_ORIGINS,
-  dropSpaceSchema,
   isUniqueViolation,
-  migrateLandlord,
-  migrateTenant,
   pgErrorCode,
   schemaNameForSpace,
 } from "../src/index.js";
+import { dropSpaceSchema, migrateLandlord, migrateTenant, TENANT_MIGRATIONS } from "../src/pg/migrate.js";
 import { sql } from "../src/sql.js";
-import { tenantDrizzle } from "../src/pg/pool.js";
-import type { Agent, Child, TenantContext, Thread } from "../src/index.js";
+import { pgDb } from "../src/pg/db.js";
+import type { Agent, Child, Thread } from "../src/index.js";
+import type { TenantContext } from "./helpers.js";
 import {
   openTestDb,
   postgresReachable,
@@ -755,7 +753,7 @@ describe.skipIf(!reachable || pgOnly)("tenant 0009: orchestration migration", ()
       [auto.rows[0]!.id],
     );
 
-    await migrateTenant(schemaName, undefined, BASE_URL);
+    await migrateTenant(schemaName, BASE_URL);
 
     const rows = await client.query<{
       kind: string;
@@ -768,7 +766,7 @@ describe.skipIf(!reachable || pgOnly)("tenant 0009: orchestration migration", ()
       { kind: "agent", is_default: true, origin: "owner", origin_key: null },
       { kind: "routine", is_default: false, origin: "owner", origin_key: null },
     ]);
-    const db = tenantDrizzle(client);
+    const db = pgDb(client);
     for (const id of agentIds)
       expect((await getDefaultThread(db as never, id))?.isDefault).toBe(true);
     const settings = await client.query(`select max_children, merge_max_lines from space_settings`);

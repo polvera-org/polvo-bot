@@ -1,6 +1,6 @@
 import { json, ts } from "../codec.js";
 import type { Db } from "../db.js";
-import type { ApprovalOrigin, ApprovalStatus, DecidedVia, OriginKind } from "../schema/tenant.js";
+import type { ApprovalOrigin, ApprovalStatus, DecidedVia, OriginKind } from "../types.js";
 import { sql } from "../sql.js";
 import type { Dialect, Sql } from "../sql.js";
 import { at, atN, insertValues, newId, parsed, strN } from "./sql-write.js";

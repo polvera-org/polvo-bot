@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { json, ts } from "../codec.js";
 import type { Db } from "../db.js";
-import type { OriginKind, PickedBy, SessionChanges, SessionKind } from "../schema/tenant.js";
+import type { OriginKind, PickedBy, SessionChanges, SessionKind } from "../types.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
 import { now, sessionRow, sessionWorkspaceRow } from "./conversation-rows.js";

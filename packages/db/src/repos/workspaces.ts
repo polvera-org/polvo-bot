@@ -1,6 +1,6 @@
 import { ts } from "../codec.js";
 import type { Db } from "../db.js";
-import type { NetworkPolicy, WorkspaceStatus } from "../schema/tenant.js";
+import type { NetworkPolicy, WorkspaceStatus } from "../types.js";
 import { sql } from "../sql.js";
 import { at, atN, insertValues, newId, setList, strN } from "./sql-write.js";
 import type { Raw } from "./sql-write.js";

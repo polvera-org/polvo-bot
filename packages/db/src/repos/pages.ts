@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
-import type { PageTarget } from "../schema/tenant.js";
+import type { PageTarget } from "../types.js";
 import { sql } from "../sql.js";
 import { now, num, table } from "./table.js";
 import { one } from "./util.js";

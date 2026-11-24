@@ -5,9 +5,16 @@ import { existsSync } from "node:fs";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { landlordQ, purgeSpace } from "../src/index.js";
+import { purgeSpace } from "../src/index.js";
 import { activeSqlite } from "../src/sqlite/adapter.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE, SQLITE, withLandlordDb } from "./helpers.js";
+import {
+  landlordQ,
+  openTestDb,
+  postgresReachable,
+  SKIP_MESSAGE,
+  SQLITE,
+  withLandlordDb,
+} from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 import { getMembership, getSpace } from "../src/repos/landlord.js";
 

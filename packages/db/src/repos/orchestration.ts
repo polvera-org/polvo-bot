@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { bool, json, nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
-import type { ChildKind, ChildState } from "../schema/tenant.js";
+import type { ChildKind, ChildState } from "../types.js";
 import { sql } from "../sql.js";
 import { now, num, table, where } from "./table.js";
 import type { Thread } from "./threads.js";

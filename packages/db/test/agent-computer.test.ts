@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // `shared` does not import `db`, and `db` has no dependency on `shared`: read the source.
 import * as shared from "../../shared/src/work.js";
 import { EGRESS_REFUSALS, WORK_CHECKS_STATES, WORK_PR_STATES } from "../src/index.js";
-import type { RunEgressCount, Session, TenantContext, Workspace } from "../src/index.js";
+import type { RunEgressCount, Session, Workspace } from "../src/index.js";
+import type { TenantContext } from "./helpers.js";
 import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 import { createAgent } from "../src/repos/agents.js";

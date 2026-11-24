@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 
 import { bool, json, ts } from "../codec.js";
 import type { Db } from "../db.js";
-import { ACTIVE_RUN_STATES } from "../schema/tenant.js";
-import type { EndReason, OriginKind } from "../schema/tenant.js";
+import { ACTIVE_RUN_STATES } from "../types.js";
+import type { EndReason, OriginKind } from "../types.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
 import { nextSeq, now, runEventRow, runRow } from "./conversation-rows.js";

@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { createAutomations } from "@polvo/automations";
 import type { Automations, AutomationsDeps } from "@polvo/automations";
 import { catalog } from "@polvo/bundles";
-import { closePool, listPluginStates, listSpaces, migrateAll, openDatabase, savePluginData, savePluginState } from "@polvo/db";
+import { closeDatabase, listPluginStates, listSpaces, migrateAll, openDatabase, savePluginData, savePluginState } from "@polvo/db";
 import type { DbConfig, OpenDatabase } from "@polvo/db";
 import {
   createBudgetService,
@@ -404,8 +404,8 @@ function autoInstallHarnesses(installer: HarnessInstaller, ids: string[], log: L
 async function openMigrated(cfg: DbConfig): Promise<OpenDatabase> {
   if (cfg.kind === "postgres") {
     await migrateAll(cfg.url);
-    // A pool left by an earlier composition in this process (tests) gives way to this one.
-    await closePool();
+    // A database left open by an earlier composition in this process (tests) gives way.
+    await closeDatabase();
   }
   return openDatabase(cfg);
 }

@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { Agent, TenantContext } from "../src/index.js";
+import type { Agent } from "../src/index.js";
+import type { TenantContext } from "./helpers.js";
 import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 import { createAgent } from "../src/repos/agents.js";

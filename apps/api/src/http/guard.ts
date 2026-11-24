@@ -1,7 +1,7 @@
 // The global `onRequest` guard (architecture 12.1). Ported from dex `plugins/api-guard.ts`:
 // normal-form path check, public list on the decoded path, CSRF by origin, session, then the
 // `x-space-id` rule. Dex's bearer tokens and `?access_token=` are dropped (one cookie client).
-import { enterEmptyTenant, getMemberSpace, setTenant } from "@polvo/db";
+import { getMemberSpace } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import { isAllowedHost } from "@polvo/pages";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -72,8 +72,6 @@ export const WRONG_HOST = "This server does not answer for that address.";
 export function createGuard(auth: Auth, opts: { publicOrigin: string; allowedHosts?: readonly string[] }) {
   const allowedHosts = opts.allowedHosts ?? [];
   return async function guard(request: FastifyRequest, reply: FastifyReply): Promise<void> {
-    // Before any await: AsyncLocalStorage.enterWith reaches the handler only from here.
-    enterEmptyTenant();
     request.authUser = null;
     request.space = null;
 
@@ -134,7 +132,6 @@ export function createGuard(auth: Auth, opts: { publicOrigin: string; allowedHos
       slug: row.slug,
       timezone: row.timezone,
     };
-    setTenant({ spaceId: space.id, schemaName: space.schemaName });
     request.space = space;
   };
 }

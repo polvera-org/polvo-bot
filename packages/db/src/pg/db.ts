@@ -21,14 +21,3 @@ export function pgDb(client: ClientBase): Db {
     },
   };
 }
-
-/**
- * Transitional (removed in s5): the Drizzle handle the old helpers yield, with the `Db` port
- * mixed in and `orm` pointing at itself, so converted repositories and not-yet-converted
- * callers take the same value.
- */
-export type WithPort<T> = T & Db & { readonly orm: T };
-
-export function withPort<T extends object>(orm: T, client: ClientBase): WithPort<T> {
-  return Object.assign(orm, pgDb(client), { orm });
-}

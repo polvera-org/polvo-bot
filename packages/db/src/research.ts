@@ -14,8 +14,6 @@ import * as pipeline from "./repos/research/pipeline.js";
 import * as stories from "./repos/research/stories.js";
 import { spaceFns } from "./scope.js";
 
-export * from "./schema/research.js";
-
 export const {
   startResearchRun,
   finishResearchRun,

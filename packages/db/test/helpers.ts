@@ -5,18 +5,13 @@ import { join } from "node:path";
 
 import pg from "pg";
 
-import {
-  closePool,
-  createPool,
-  migrateLandlord,
-  provisionSpace,
-  destroySpace,
-  isUniqueViolation,
-} from "../src/index.js";
-import type { Space, TenantContext } from "../src/index.js";
+import { provisionSpace, destroySpace, isUniqueViolation } from "../src/index.js";
+import type { Space } from "../src/index.js";
 import { bool, ts } from "../src/codec.js";
 import type { Db } from "../src/db.js";
 import { openDatabase } from "../src/lifecycle.js";
+import { migrateLandlord } from "../src/pg/migrate.js";
+import { closePool, createPool, getPool, withCleanClient } from "../src/pg/pool.js";
 import type { OpenDatabase } from "../src/lifecycle.js";
 import { inLandlordTx, inSpaceTx, onLandlord, onSpace } from "../src/scope.js";
 import { sql } from "../src/sql.js";
@@ -41,6 +36,29 @@ export const BASE_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_
 export const SQLITE = process.env.POLVO_TEST_DB === "sqlite";
 /** For `describe.skipIf`: true on SQLite, where a Postgres-only suite does not apply. */
 export const pgOnly = SQLITE;
+
+/** A space as these tests name it. */
+export interface TenantContext {
+  spaceId: string;
+  schemaName: string;
+}
+
+/** A raw query on the landlord (Postgres-only tests of the database itself). */
+export const landlordQ = <R extends pg.QueryResultRow = pg.QueryResultRow>(
+  text: string,
+  params?: unknown[],
+): Promise<pg.QueryResult<R>> => getPool().query<R>(text, params);
+
+/** A raw query on one space's schema (Postgres-only tests of the database itself). */
+export const spaceQ = <R extends pg.QueryResultRow = pg.QueryResultRow>(
+  ctx: TenantContext,
+  text: string,
+  params?: unknown[],
+): Promise<pg.QueryResult<R>> =>
+  withCleanClient(
+    async (c) => void (await c.query(`SET search_path TO "${ctx.schemaName}", public`)),
+    (c) => c.query<R>(text, params),
+  );
 
 const ref = (ctx: TenantContext) => ({ id: ctx.spaceId, schemaName: ctx.schemaName });
 

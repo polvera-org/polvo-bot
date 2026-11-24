@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { json } from "../codec.js";
 import type { Db } from "../db.js";
-import type { AuthorKind, MessageStatus } from "../schema/tenant.js";
+import type { AuthorKind, MessageStatus } from "../types.js";
 import { sql } from "../sql.js";
 import { messageRow, nextSeq, now } from "./conversation-rows.js";
 import type { Message } from "./conversation-rows.js";

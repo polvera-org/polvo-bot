@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { TenantContext } from "../src/index.js";
+import type { TenantContext } from "./helpers.js";
 import { type GhPrSeen } from "../src/github.js";
 import {
   openTestDb,

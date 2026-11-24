@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { bool, nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
-import type { PickedBy, SegmentReason, ThreadOrigin, ThreadState } from "../schema/tenant.js";
+import type { PickedBy, SegmentReason, ThreadOrigin, ThreadState } from "../types.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
 import type { ChannelBinding } from "./channels.js";

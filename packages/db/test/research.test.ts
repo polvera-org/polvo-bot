@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db.js";
 
-import type { TenantContext } from "../src/index.js";
+import type { TenantContext } from "./helpers.js";
 import { render } from "../src/sql.js";
 import type { Sql } from "../src/sql.js";
 import {

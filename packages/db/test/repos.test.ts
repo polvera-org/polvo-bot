@@ -2,22 +2,17 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import {
-  dayStart,
-  isUniqueViolation,
-  q,
-  runSpend,
-  runWithTenant,
-  weekStart,
-} from "../src/index.js";
+import { dayStart, isUniqueViolation, runSpend, weekStart } from "../src/index.js";
 import { bool } from "../src/codec.js";
 import { insertValues } from "../src/repos/sql-write.js";
 import { sql } from "../src/sql.js";
-import type { Agent, Session, TenantContext } from "../src/index.js";
+import type { Agent, Session } from "../src/index.js";
+import type { TenantContext } from "./helpers.js";
 import {
   openTestDb,
   postgresReachable,
   SKIP_MESSAGE,
+  spaceQ,
   withSpaceDb,
   withSpaceTx,
   violates,
@@ -743,7 +738,7 @@ describe.skipIf(!reachable)("repositories", () => {
       );
       // SQLite has no TRUNCATE.
       if (!SQLITE) {
-        await expect(runWithTenant(S, () => q("truncate audit_log"))).rejects.toThrow(
+        await expect(spaceQ(S, "truncate audit_log")).rejects.toThrow(
           /append-only/,
         );
       }

@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { bool, nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import { createSpaceSchema, dropSpaceSchema } from "../pg/migrate.js";
-import type { TenantSeed } from "../pg/migrate.js";
 import { inLandlordTx, onLandlord } from "../scope.js";
 import { activeSqlite } from "../sqlite/adapter.js";
 import { sql } from "../sql.js";
@@ -241,11 +240,11 @@ const SPACE_PATCH_COLUMNS: Record<keyof SpacePatch, string> = {
 
 /**
  * Creates a space: the registry row and the owner's membership (one transaction), then its
- * schema, migrated, with the optional seed (architecture 11.4: same request). If the schema
+ * schema, migrated (architecture 11.4: same request). If the schema
  * step fails, the row and any partial schema are removed and the error is rethrown.
  * Unique violation (23505) on a taken slug.
  */
-export async function provisionSpace(input: SpaceCreate, seed?: TenantSeed): Promise<Space> {
+export async function provisionSpace(input: SpaceCreate): Promise<Space> {
   const id = randomUUID();
   const schemaName = schemaNameForSpace(id);
   let kind = "pg" as Db["kind"];
@@ -268,11 +267,8 @@ export async function provisionSpace(input: SpaceCreate, seed?: TenantSeed): Pro
     return toSpace(row, db);
   });
   try {
-    if (kind === "sqlite") {
-      // A seed is a Drizzle callback on a Postgres client: no SQLite equivalent.
-      if (seed) throw new Error("provisionSpace: seed is Postgres-only");
-      activeSqlite().migrateSpace(schemaName);
-    } else await createSpaceSchema(id, seed);
+    if (kind === "sqlite") activeSqlite().migrateSpace(schemaName);
+    else await createSpaceSchema(id);
   } catch (err) {
     await dropSchemaFor(kind, schemaName).catch(() => undefined);
     await onLandlord((db) => db.run(sql`DELETE FROM spaces WHERE id = ${id}`)).catch(

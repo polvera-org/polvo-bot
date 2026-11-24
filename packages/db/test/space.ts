@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
 import { provisionSpace } from "../src/index.js";
-import type { TenantContext } from "../src/index.js";
+import type { TenantContext } from "./helpers.js";
 import { insertUser } from "./helpers.js";
 
 /** A space (and owner) in whatever database the open pool points at. */

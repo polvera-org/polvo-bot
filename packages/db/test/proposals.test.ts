@@ -17,12 +17,11 @@ import type {
   Child,
   Proposal,
   ProposalCreate,
-  TenantContext,
   Thread,
   Workspace,
 } from "../src/index.js";
 import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
-import type { TestSpaces } from "./helpers.js";
+import type { TenantContext, TestSpaces } from "./helpers.js";
 import { createAgent } from "../src/repos/agents.js";
 import { createChild } from "../src/repos/orchestration.js";
 import {

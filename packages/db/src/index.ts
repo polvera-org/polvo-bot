@@ -1,5 +1,6 @@
 /**
- * @polvo/db: Drizzle schemas, the pool and tenant context, migrations and repositories.
+ * @polvo/db: the database behind every service: opening it, migrations, repositories (in their
+ * public `(space, …)` form) and usecases. No handle, query or driver leaves this package.
  * Research tables and their repositories are exported from `@polvo/db/research`.
  * See README.md for the schema map and conventions.
  */
@@ -31,45 +32,9 @@ import * as proposals from "./repos/proposals.js";
 import * as work from "./repos/work.js";
 import * as egress from "./repos/egress.js";
 
-export * as landlordSchema from "./schema/landlord.js";
-export * as tenantSchema from "./schema/tenant.js";
-export * from "./schema/landlord.js";
-export * from "./schema/tenant.js";
-
-export {
-  SCHEMA_NAME_RE,
-  TenantContextError,
-  enterEmptyTenant,
-  getTenant,
-  requireTenant,
-  runWithTenant,
-  schemaNameForSpace,
-  setTenant,
-  tenantFor,
-} from "./tenant.js";
-export type { TenantContext } from "./tenant.js";
-
-export {
-  closePool,
-  createPool,
-  getDatabaseUrl,
-  getPool,
-  isUniqueViolation,
-  landlordQ,
-  pgErrorCode,
-  q,
-  withLandlordClient,
-  withLandlordDb,
-  withLandlordDbTx,
-  withLandlordTx,
-  withSpaceDb,
-  withSpaceTx,
-  withTenantClient,
-  withTenantDb,
-  withTenantDbTx,
-  withTenantTx,
-} from "./pg/pool.js";
-export type { CreatePoolOptions, LandlordDb, PoolLogger, TenantDb } from "./pg/pool.js";
+export * from "./types.js";
+export { schemaNameForSpace } from "./tenant.js";
+export { isUniqueViolation, pgErrorCode } from "./errors.js";
 
 export { dbConfigFrom } from "./config.js";
 export type { DbConfig, DbEnv } from "./config.js";
@@ -92,18 +57,7 @@ export type {
   TestDatabasesRedactor,
 } from "./testdb/index.js";
 
-export {
-  LANDLORD_MIGRATIONS,
-  TENANT_MIGRATIONS,
-  SpaceMigrationError,
-  createSpaceSchema,
-  dropSpaceSchema,
-  migrateAll,
-  migrateAllSpaces,
-  migrateLandlord,
-  migrateTenant,
-} from "./pg/migrate.js";
-export type { TenantSeed } from "./pg/migrate.js";
+export { migrateAll } from "./pg/migrate.js";
 
 export { AUTH_SCHEMA, authDatabase } from "./auth.js";
 export type { AuthDatabase } from "./auth.js";

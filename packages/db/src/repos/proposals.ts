@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 
 import { arr, bool, nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
-import { LIVE_PROPOSAL_STATES, WAITING_PROPOSAL_STATES } from "../schema/tenant.js";
-import type { ProposalBaseKind, ProposalState, Proposer } from "../schema/tenant.js";
+import { LIVE_PROPOSAL_STATES, WAITING_PROPOSAL_STATES } from "../types.js";
+import type { ProposalBaseKind, ProposalState, Proposer } from "../types.js";
 import { sql } from "../sql.js";
 import { now, num, table, where } from "./table.js";
 import { one } from "./util.js";

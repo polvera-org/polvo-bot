@@ -1,6 +1,6 @@
 import { arr, json, nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
-import type { CredentialType } from "../schema/tenant.js";
+import type { CredentialType } from "../types.js";
 import { sql } from "../sql.js";
 import type { Dialect } from "../sql.js";
 import {

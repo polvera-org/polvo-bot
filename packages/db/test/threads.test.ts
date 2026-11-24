@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { Agent, TenantContext, ThreadItem } from "../src/index.js";
+import type { Agent, ThreadItem } from "../src/index.js";
+import type { TenantContext } from "./helpers.js";
 import { sql } from "../src/sql.js";
 import {
   openTestDb,
