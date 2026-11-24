@@ -15,7 +15,6 @@ import { createHash } from "node:crypto";
 
 import type { Disposable, EventBus, Logger, SpaceRef } from "@polvo/kernel";
 import {
-  PROPOSAL_LIVE_UQ,
   appendMessage,
   countLiveProposals,
   createProposal,
@@ -28,7 +27,7 @@ import {
   getSpaceSettings,
   getThread,
   getWorkspace,
-  isUniqueViolation,
+  isLiveProposalConflict,
   listProposals,
   setProposalState,
   updateProposal,
@@ -829,7 +828,7 @@ export function createProposals(d: ProposalDeps) {
           return row;
         } catch (err) {
           // Another call made the chat's live row first: this one becomes an update of it.
-          if (!isUniqueViolation(err, PROPOSAL_LIVE_UQ)) throw err;
+          if (!isLiveProposalConflict(err)) throw err;
           return proposeLocked(space, input);
         }
       }
