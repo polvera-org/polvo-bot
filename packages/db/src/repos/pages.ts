@@ -1,67 +1,137 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 
-import type { TenantDb } from "../pg/pool.js";
-import { pageDeployments, pages } from "../schema/tenant.js";
+import { nullable, ts } from "../codec.js";
+import type { Db } from "../db.js";
 import type { PageTarget } from "../schema/tenant.js";
-import { defined, one } from "./util.js";
+import { spaceFn } from "../scope.js";
+import { sql } from "../sql.js";
+import { now, num, table } from "./table.js";
+import { one } from "./util.js";
 
 /**
  * Pages and their immutable deployments (section 13). Files live on disk
  * (`packages/pages`); these rows say which versions exist and which one is live.
  */
 
-export type Page = typeof pages.$inferSelect;
-export type PageDeployment = typeof pageDeployments.$inferSelect;
+export interface Page {
+  id: string;
+  name: string;
+  title: string;
+  status: string;
+  liveDeploymentId: string | null;
+  workspaceId: string | null;
+  sessionId: string | null;
+  targetKind: string;
+  publishedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
 
-export async function createPage(
-  db: TenantDb,
-  input: {
-    name: string;
-    title: string;
-    workspaceId?: string | null;
-    sessionId?: string | null;
-    targetKind?: PageTarget;
+export interface PageDeployment {
+  id: string;
+  pageId: string;
+  version: number;
+  checksum: string;
+  sizeBytes: number;
+  fileCount: number;
+  status: string;
+  previewTokenHash: string | null;
+  previewExpiresAt: Date | null;
+  createdByRunId: string | null;
+  publishedAt: Date | null;
+  createdAt: Date;
+}
+
+const P = table<Page>("pages", {
+  id: "id",
+  name: "name",
+  title: "title",
+  status: "status",
+  liveDeploymentId: "live_deployment_id",
+  workspaceId: "workspace_id",
+  sessionId: "session_id",
+  targetKind: "target_kind",
+  publishedAt: ["published_at", nullable(ts)],
+  createdAt: ["created_at", ts],
+  updatedAt: ["updated_at", ts],
+});
+
+const D = table<PageDeployment>("page_deployments", {
+  id: "id",
+  pageId: "page_id",
+  version: "version",
+  checksum: "checksum",
+  sizeBytes: ["size_bytes", num],
+  fileCount: "file_count",
+  status: "status",
+  previewTokenHash: "preview_token_hash",
+  previewExpiresAt: ["preview_expires_at", nullable(ts)],
+  createdByRunId: "created_by_run_id",
+  publishedAt: ["published_at", nullable(ts)],
+  createdAt: ["created_at", ts],
+});
+
+export const createPage = spaceFn(
+  async (
+    db: Db,
+    input: {
+      name: string;
+      title: string;
+      workspaceId?: string | null;
+      sessionId?: string | null;
+      targetKind?: PageTarget;
+    },
+  ): Promise<Page> => {
+    const at = now();
+    const values = P.values(
+      {
+        ...input,
+        id: randomUUID(),
+        status: "draft",
+        targetKind: input.targetKind ?? "local",
+        createdAt: at,
+        updatedAt: at,
+      },
+      db.kind,
+    );
+    return one(await P.all(db, sql`INSERT INTO ${P.ref} ${values} RETURNING *`), "insert pages");
   },
-): Promise<Page> {
-  return one(await db.insert(pages).values(input).returning(), "insert pages");
-}
+);
 
-export async function getPage(db: TenantDb, id: string): Promise<Page | null> {
-  const [row] = await db.select().from(pages).where(eq(pages.id, id));
-  return row ?? null;
-}
+export const getPage = spaceFn(
+  (db: Db, id: string): Promise<Page | null> =>
+    P.one(db, sql`SELECT * FROM ${P.ref} WHERE id = ${id}`),
+);
 
-export async function getPageByName(db: TenantDb, name: string): Promise<Page | null> {
-  const [row] = await db.select().from(pages).where(eq(pages.name, name));
-  return row ?? null;
-}
+export const getPageByName = spaceFn(
+  (db: Db, name: string): Promise<Page | null> =>
+    P.one(db, sql`SELECT * FROM ${P.ref} WHERE name = ${name}`),
+);
 
-export function listPages(db: TenantDb): Promise<Page[]> {
-  return db.select().from(pages).orderBy(asc(pages.name));
-}
+export const listPages = spaceFn(
+  (db: Db): Promise<Page[]> => P.all(db, sql`SELECT * FROM ${P.ref} ORDER BY name ASC`),
+);
 
-export async function updatePage(
-  db: TenantDb,
-  id: string,
-  patch: Partial<Pick<Page, "title" | "workspaceId" | "sessionId" | "targetKind">>,
-): Promise<Page | null> {
-  const [row] = await db
-    .update(pages)
-    .set({ ...defined(patch), updatedAt: new Date() })
-    .where(eq(pages.id, id))
-    .returning();
-  return row ?? null;
-}
+export const updatePage = spaceFn(
+  (
+    db: Db,
+    id: string,
+    patch: Partial<Pick<Page, "title" | "workspaceId" | "sessionId" | "targetKind">>,
+  ): Promise<Page | null> => {
+    const { title, workspaceId, sessionId, targetKind } = patch;
+    const set = P.set({ title, workspaceId, sessionId, targetKind, updatedAt: now() }, db.kind);
+    return P.one(db, sql`UPDATE ${P.ref} SET ${sql.join(set)} WHERE id = ${id} RETURNING *`);
+  },
+);
 
-export async function deletePage(db: TenantDb, id: string): Promise<boolean> {
+export const deletePage = spaceFn(async (db: Db, id: string): Promise<boolean> => {
   // Clear the live pointer first: deployments cascade, and the pointer restricts.
-  await db
-    .update(pages)
-    .set({ liveDeploymentId: null, status: "unpublished" })
-    .where(eq(pages.id, id));
-  const rows = await db.delete(pages).where(eq(pages.id, id)).returning({ id: pages.id });
-  return rows.length > 0;
-}
+  await db.run(
+    sql`UPDATE ${P.ref} SET live_deployment_id = NULL, status = ${"unpublished"} WHERE id = ${id}`,
+  );
+  const { changes } = await db.run(sql`DELETE FROM ${P.ref} WHERE id = ${id}`);
+  return changes > 0;
+});
 
 export interface DeploymentCreate {
   pageId: string;
@@ -78,101 +148,74 @@ export interface DeploymentCreate {
  * `max(version) + 1` in the insert; a concurrent deploy that takes the same number makes
  * the insert do nothing and it retries (no error, so it is safe in a transaction).
  */
-export async function createDeployment(
-  db: TenantDb,
-  input: DeploymentCreate,
-): Promise<PageDeployment> {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const [row] = await db
-      .insert(pageDeployments)
-      .values({
-        ...input,
-        version: sql`(select coalesce(max(${pageDeployments.version}), 0) + 1 from ${pageDeployments} where ${pageDeployments.pageId} = ${input.pageId})`,
-      })
-      .onConflictDoNothing({ target: [pageDeployments.pageId, pageDeployments.version] })
-      .returning();
-    if (row) return row;
-  }
-  throw new Error(`page ${input.pageId}: could not allocate a deployment version`);
-}
+export const createDeployment = spaceFn(
+  async (db: Db, input: DeploymentCreate): Promise<PageDeployment> => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const version = sql`(SELECT coalesce(max(version), 0) + 1 FROM ${D.ref} WHERE page_id = ${input.pageId})`;
+      const values = D.values(
+        { ...input, id: randomUUID(), status: "ready", createdAt: now() },
+        db.kind,
+        { version },
+      );
+      const row = await D.one(
+        db,
+        sql`INSERT INTO ${D.ref} ${values} ON CONFLICT (page_id, version) DO NOTHING RETURNING *`,
+      );
+      if (row) return row;
+    }
+    throw new Error(`page ${input.pageId}: could not allocate a deployment version`);
+  },
+);
 
-export async function getDeployment(db: TenantDb, id: string): Promise<PageDeployment | null> {
-  const [row] = await db.select().from(pageDeployments).where(eq(pageDeployments.id, id));
-  return row ?? null;
-}
+export const getDeployment = spaceFn(
+  (db: Db, id: string): Promise<PageDeployment | null> =>
+    D.one(db, sql`SELECT * FROM ${D.ref} WHERE id = ${id}`),
+);
 
-export async function getDeploymentByVersion(
-  db: TenantDb,
-  pageId: string,
-  version: number,
-): Promise<PageDeployment | null> {
-  const [row] = await db
-    .select()
-    .from(pageDeployments)
-    .where(and(eq(pageDeployments.pageId, pageId), eq(pageDeployments.version, version)));
-  return row ?? null;
-}
+export const getDeploymentByVersion = spaceFn(
+  (db: Db, pageId: string, version: number): Promise<PageDeployment | null> =>
+    D.one(db, sql`SELECT * FROM ${D.ref} WHERE page_id = ${pageId} AND version = ${version}`),
+);
 
-export async function getDeploymentByPreviewToken(
-  db: TenantDb,
-  tokenHash: string,
-): Promise<PageDeployment | null> {
-  const [row] = await db
-    .select()
-    .from(pageDeployments)
-    .where(eq(pageDeployments.previewTokenHash, tokenHash));
-  return row ?? null;
-}
+export const getDeploymentByPreviewToken = spaceFn(
+  (db: Db, tokenHash: string): Promise<PageDeployment | null> =>
+    D.one(db, sql`SELECT * FROM ${D.ref} WHERE preview_token_hash = ${tokenHash}`),
+);
 
 /** Newest first. */
-export function listDeployments(db: TenantDb, pageId: string): Promise<PageDeployment[]> {
-  return db
-    .select()
-    .from(pageDeployments)
-    .where(eq(pageDeployments.pageId, pageId))
-    .orderBy(desc(pageDeployments.version));
-}
+export const listDeployments = spaceFn(
+  (db: Db, pageId: string): Promise<PageDeployment[]> =>
+    D.all(db, sql`SELECT * FROM ${D.ref} WHERE page_id = ${pageId} ORDER BY version DESC`),
+);
 
 /**
  * Publish or roll back (PAGE-4, PAGE-5): the page goes live on `deploymentId`. The
  * deployment must belong to the page and be `ready`; null otherwise.
  */
-export async function setPageLive(
-  db: TenantDb,
-  pageId: string,
-  deploymentId: string,
-): Promise<Page | null> {
-  const [dep] = await db
-    .update(pageDeployments)
-    .set({ publishedAt: sql`now()` })
-    .where(
-      and(
-        eq(pageDeployments.id, deploymentId),
-        eq(pageDeployments.pageId, pageId),
-        eq(pageDeployments.status, "ready"),
-      ),
-    )
-    .returning({ id: pageDeployments.id });
-  if (!dep) return null;
-  const [row] = await db
-    .update(pages)
-    .set({
-      status: "live",
-      liveDeploymentId: deploymentId,
-      publishedAt: sql`now()`,
-      updatedAt: sql`now()`,
-    })
-    .where(eq(pages.id, pageId))
-    .returning();
-  return row ?? null;
-}
+export const setPageLive = spaceFn(
+  async (db: Db, pageId: string, deploymentId: string): Promise<Page | null> => {
+    const at = now();
+    const dep = await db.one(
+      sql`UPDATE ${D.ref} SET ${sql.join(D.set({ publishedAt: at }, db.kind))}
+        WHERE id = ${deploymentId} AND page_id = ${pageId} AND status = ${"ready"}
+        RETURNING id`,
+    );
+    if (!dep) return null;
+    const set = P.set(
+      { status: "live", liveDeploymentId: deploymentId, publishedAt: at, updatedAt: at },
+      db.kind,
+    );
+    return P.one(db, sql`UPDATE ${P.ref} SET ${sql.join(set)} WHERE id = ${pageId} RETURNING *`);
+  },
+);
 
 /** PAGE-9: no live version; deployments are kept. */
-export async function unpublishPage(db: TenantDb, pageId: string): Promise<Page | null> {
-  const [row] = await db
-    .update(pages)
-    .set({ status: "unpublished", liveDeploymentId: null, updatedAt: sql`now()` })
-    .where(eq(pages.id, pageId))
-    .returning();
-  return row ?? null;
-}
+export const unpublishPage = spaceFn(
+  (db: Db, pageId: string): Promise<Page | null> => {
+    const set = P.set(
+      { status: "unpublished", liveDeploymentId: null, updatedAt: now() },
+      db.kind,
+    );
+    return P.one(db, sql`UPDATE ${P.ref} SET ${sql.join(set)} WHERE id = ${pageId} RETURNING *`);
+  },
+);
