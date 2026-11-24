@@ -257,6 +257,7 @@ describe.skipIf(!reachable)("chat", () => {
   it("queues a message behind a busy run and lets it be removed", async () => {
     const { thread } = await agentThread();
     w.harness.script(fakeScripts.hang());
+    const started = w.harness.runs.length;
     const first = messageCreateResult.parse((await call("POST", `/api/threads/${thread.id}/messages`, { text: "Go" })).json());
     const queued = messageCreateResult.parse((await call("POST", `/api/threads/${thread.id}/messages`, { text: "And then this" })).json());
     expect(queued.run).toBeNull();
@@ -271,6 +272,8 @@ describe.skipIf(!reachable)("chat", () => {
     expect(busy.statusCode).toBe(409);
     expect(busy.json()).toMatchObject({ error: { details: { reason: "busy" } } });
 
+    // Stop it once the harness has it: a stop before that leaves the hang script for the next run.
+    await until(() => w.harness.runs.length > started, `run ${first.run!.id} to reach the harness`);
     const stopped = await call("POST", `/api/runs/${first.run!.id}/cancel`);
     expect(stopped.statusCode).toBe(200);
     await finished(first.run!.id);
