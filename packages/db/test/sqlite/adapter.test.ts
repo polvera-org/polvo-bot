@@ -252,6 +252,19 @@ describe("transactions", () => {
   });
 });
 
+describe("instance hooks", () => {
+  it("expose the landlord connection and delete every file on destroyAll", async () => {
+    const sp = newSpace();
+    await s.adapter.onSpace(sp, () => Promise.resolve());
+    expect(s.landlordConnection().prepare("SELECT 1 AS x").get()).toEqual({ x: 1 });
+    await s.destroyAll();
+    expect(existsSync(join(dir, "polvo.db"))).toBe(false);
+    expect(existsSync(s.spacePath(sp.schemaName))).toBe(false);
+    expect(existsSync(join(dir, LOCK_FILE))).toBe(false);
+    s = openSqlite(dir);
+  });
+});
+
 describe("lockfile", () => {
   it("makes a second open of the directory fail fast", () => {
     expect(() => openSqlite(dir)).toThrow(/another polvo process/);

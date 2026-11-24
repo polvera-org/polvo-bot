@@ -56,6 +56,10 @@ export interface SqliteDatabase {
   migrateSpace(schemaName: string): void;
   /** Closes a space's connection and deletes its file, `-wal` and `-shm`. Irreversible. */
   destroySpace(schemaName: string): Promise<void>;
+  /** The landlord connection, for BetterAuth's `database` option (useAuthDatabase). */
+  landlordConnection(): DatabaseSync;
+  /** Closes everything and deletes every file in the directory (purgeInstance). Irreversible. */
+  destroyAll(): Promise<void>;
   /** Path of a space's file. */
   spacePath(schemaName: string): string;
   close(): Promise<void>;
@@ -160,7 +164,8 @@ export function openSqlite(dir: string, options: SqliteOptions = {}): SqliteData
   let closed = false;
 
   const spacePath = (schemaName: string): string => {
-    if (!SCHEMA_NAME_RE.test(schemaName)) throw new Error(`invalid space schema name: ${schemaName}`);
+    if (!SCHEMA_NAME_RE.test(schemaName))
+      throw new Error(`invalid space schema name: ${schemaName}`);
     return join(dir, "spaces", `${schemaName}.db`);
   };
 
@@ -250,14 +255,23 @@ export function openSqlite(dir: string, options: SqliteOptions = {}): SqliteData
       }
       for (const suffix of ["", "-wal", "-shm"]) rmSync(path + suffix, { force: true });
     },
-    close: async () => {
-      if (closed) return;
-      closed = true;
-      for (const file of files.values()) await closeFile(file);
-      files.clear();
-      if (landlord) await closeFile(landlord);
-      landlord = undefined;
-      unlock();
+    landlordConnection: () => landlordFile().conn,
+    destroyAll: async () => {
+      await close();
+      for (const name of [LANDLORD_FILE, `${LANDLORD_FILE}-wal`, `${LANDLORD_FILE}-shm`])
+        rmSync(join(dir, name), { force: true });
+      rmSync(join(dir, "spaces"), { recursive: true, force: true });
     },
+    close: () => close(),
   };
+
+  async function close(): Promise<void> {
+    if (closed) return;
+    closed = true;
+    for (const file of files.values()) await closeFile(file);
+    files.clear();
+    if (landlord) await closeFile(landlord);
+    landlord = undefined;
+    unlock();
+  }
 }
