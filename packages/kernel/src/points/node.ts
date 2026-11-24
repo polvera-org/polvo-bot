@@ -135,6 +135,11 @@ export interface NodeRunContext<C> {
   services: Services;
   signal: AbortSignal;
   log: Logger;
+  /**
+   * Stops the step's timeout until the returned function is called: for time spent queued (for a
+   * sandbox slot), not working. Absent where the caller keeps no timeout (tests, tools).
+   */
+  holdTimeout?: () => () => void;
 }
 
 export interface TriggerContext<C> {

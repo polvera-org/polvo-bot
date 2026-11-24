@@ -350,17 +350,29 @@ export async function runBatch(
     commands: readonly string[];
     signal: AbortSignal;
     redact: (text: string) => string;
+    /** The node's `holdTimeout`: time queued for a slot is not counted against the node's timeout. */
+    holdTimeout?: (() => () => void) | undefined;
   },
 ): Promise<Batch> {
   const steps = checkSteps(q.commands);
-  const bound = AbortSignal.timeout(BATCH_TIMEOUT_MS);
-  const signal = AbortSignal.any([q.signal, bound]);
   const base = q.base ? { base: q.base.sha, ...(q.base.ref ? { baseRef: q.base.ref } : {}) } : {};
   const cache = q.cacheKey ? { cache: { key: q.cacheKey } } : {};
-  const out = await sandbox.exec(s.space, { pluginId: q.pluginId, sessionId: q.sessionId, rev: q.rev, ...base, ...cache, steps, signal });
+  // The bound counts from when the batch has its slot (soak1 re-run defect 2): a fix queued behind
+  // another PR's batch is not cut short for the time it waited.
+  const out = await sandbox.exec(s.space, {
+    pluginId: q.pluginId,
+    sessionId: q.sessionId,
+    rev: q.rev,
+    ...base,
+    ...cache,
+    steps,
+    signal: q.signal,
+    boundMs: BATCH_TIMEOUT_MS,
+    ...(q.holdTimeout ? { onQueued: q.holdTimeout } : {}),
+  });
   return {
     results: steps.map((step, i) => resultOf(step.command, out.steps[i], q.redact)),
-    aborted: signal.aborted,
+    aborted: q.signal.aborted || out.boundHit === true,
   };
 }
 

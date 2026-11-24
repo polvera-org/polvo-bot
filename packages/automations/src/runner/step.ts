@@ -361,7 +361,16 @@ export interface Timed {
   fault: { error: unknown } | null;
 }
 
-/** Runs `fn`, or answers a timeout failure and aborts the signal when it takes too long. */
+/**
+ * A step's held timeouts, by its controller: `contextOf` hands them to the node as `holdTimeout`,
+ * so time a node spends queued (for a sandbox slot) is not counted against its policy's timeout.
+ */
+const holds = new WeakMap<AbortController, () => () => void>();
+
+/**
+ * Runs `fn`, or answers a timeout failure and aborts the signal when it takes too long. The clock
+ * stops while the node holds it (`holdTimeout`): `ms` is time spent working, not queued.
+ */
 export function timed(
   fn: () => Promise<AnyResult>,
   ms: number,
@@ -372,31 +381,58 @@ export function timed(
       result: { status: "failed", error: errorText(err), reason: "error" },
       fault: { error: err },
     });
-    const timer = setTimeout(() => {
+    let left = ms;
+    let armedAt = Date.now();
+    let held = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const fire = () => {
       controller.abort();
       const error = `The step did not finish within ${ms >= 1000 ? `${Math.round(ms / 1000)} seconds` : `${ms} ms`}.`;
       resolve({
         result: { status: "failed", error, reason: "timeout" },
         fault: { error: new Error(error) },
       });
-    }, ms);
-    timer.unref();
+    };
+    const arm = () => {
+      armedAt = Date.now();
+      timer = setTimeout(fire, Math.max(0, left));
+      timer.unref();
+    };
+    const disarm = () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+    };
+    holds.set(controller, () => {
+      if (held++ === 0 && timer) {
+        disarm();
+        left -= Date.now() - armedAt;
+      }
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        if (--held === 0 && !controller.signal.aborted) arm();
+      };
+    });
+    arm();
     let work: Promise<AnyResult>;
     try {
       work = fn();
     } catch (err) {
       // Thrown before it returned a promise: the same failure as a rejection.
-      clearTimeout(timer);
+      disarm();
       resolve(thrown(err));
       return;
     }
     work.then(
       (r) => {
-        clearTimeout(timer);
+        disarm();
+        held = -Infinity;
         resolve({ result: r, fault: null });
       },
       (err: unknown) => {
-        clearTimeout(timer);
+        disarm();
+        held = -Infinity;
         resolve(thrown(err));
       },
     );
@@ -420,6 +456,7 @@ export function contextOf(
     services: core.services,
     signal: controller.signal,
     log: core.log.child({ automationRunId: job.run.id, nodeId: job.node.id }),
+    holdTimeout: () => holds.get(controller)?.() ?? (() => {}),
   };
 }
 

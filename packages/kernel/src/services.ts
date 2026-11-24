@@ -432,8 +432,15 @@ export interface SandboxService {
       baseRef?: string;
       cache?: { key: string };
       signal?: AbortSignal;
+      /**
+       * The batch's own time bound, counted from when it gets a slot, never while it waits for
+       * one. Past it the batch stops as if `signal` aborted, and the answer says `boundHit`.
+       */
+      boundMs?: number;
+      /** Called when the batch must wait for a slot; the function it returns, once it has one. */
+      onQueued?: () => () => void;
     },
-  ): Promise<{ steps: SandboxStepResult[] }>;
+  ): Promise<{ steps: SandboxStepResult[]; boundHit?: boolean }>;
   /** Drops `key`'s cache (a pull request closed). Nothing when there is none. */
   dropCache(space: SpaceRef, q: { pluginId: string; key: string }): Promise<void>;
 }

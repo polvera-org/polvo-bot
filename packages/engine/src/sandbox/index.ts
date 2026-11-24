@@ -310,14 +310,24 @@ export function createSandbox(d: SandboxDeps): SandboxService {
         throw new EngineError("invalid", "A cache key is 1 to 200 printable characters.");
       const gitDir = await checkSession(space, q);
       const rt = await d.spaces.resolve(space);
-      const signal = q.signal ? { signal: q.signal } : {};
 
       if (!gate.tryEnter()) {
         d.log.info({ queued: gate.queued + 1 }, "sandbox: waiting for a running batch to end");
-        await gate.enter();
+        const queued = q.onQueued?.();
+        try {
+          await gate.enter();
+        } finally {
+          queued?.();
+        }
       }
       try {
-        return await batch(space, q, gitDir, rt, signal);
+        // Stopped while it waited: nothing runs, and nothing is prepared only to fail as aborted.
+        if (q.signal?.aborted) return { steps: [] };
+        // The bound starts now that the batch has its slot (soak1 re-run defect 2).
+        const bound = q.boundMs !== undefined ? AbortSignal.timeout(q.boundMs) : null;
+        const both = bound ? (q.signal ? AbortSignal.any([q.signal, bound]) : bound) : q.signal;
+        const out = await batch(space, { ...q, ...(both ? { signal: both } : {}) }, gitDir, rt, both ? { signal: both } : {});
+        return bound?.aborted ? { ...out, boundHit: true } : out;
       } finally {
         gate.leave();
       }

@@ -82,7 +82,7 @@ export async function runChecks(f: ChecksScope, sessionId: string, fixSha: strin
   const base = await baseOf(f);
   const cacheKey = sandboxCacheKey(review.fullName, review.prNumber);
   const batch = (rev: string, cmds: readonly string[]) =>
-    runBatch(sandbox, s, { pluginId: PLUGIN_ID, sessionId, rev, base, cacheKey, commands: cmds, signal: ctx.signal, redact });
+    runBatch(sandbox, s, { pluginId: PLUGIN_ID, sessionId, rev, base, cacheKey, commands: cmds, signal: ctx.signal, redact, holdTimeout: ctx.holdTimeout });
   const stopped = { kind: "failed", message: "The checks were stopped before they finished; nothing was pushed." } as const;
   try {
     // The baseline: once per head and command list. One the 30-minute bound cut short, or whose
