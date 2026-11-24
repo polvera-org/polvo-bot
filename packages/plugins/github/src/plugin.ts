@@ -176,7 +176,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
       uses: {
         services: SERVICES,
         secrets: [TOKEN_SLOT],
-        hosts: env.allowedHosts,
+        hosts: [...env.allowedHosts, "api.github.com"],
         emits: [GITHUB_EVENT],
       },
       settings: {
