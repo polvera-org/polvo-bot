@@ -416,9 +416,8 @@ and after. A channel that does none of this never starts a computer run.
 ## 10. Tables
 
 Plugins do not own migrations. Their tables go in the tenant schema in `packages/db`, one
-migration per change. The GitHub plugin's are `gh_*` in `packages/db/src/schema/github.ts`, with
-repository functions in `src/repos/github.ts`, exported as `@polvo/db/github`, created by tenant
-migration `0005`.
+migration per change. The GitHub plugin's are `gh_*`, created by tenant migration `0005`,
+with repository functions in `packages/db/src/repos/github.ts`, exported as `@polvo/db/github`.
 
 ## 11. Testing and the conformance suite
 

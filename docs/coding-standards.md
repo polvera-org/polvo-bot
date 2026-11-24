@@ -161,9 +161,12 @@ are milliseconds (`timeoutMs`).
   Conflicts that are expected use `ON CONFLICT DO NOTHING` and return a value.
 - Queries on one handle run one after another, never with `Promise.all` over one client.
 - Patches ignore `undefined`; pass `null` to clear a field.
-- **Migrations:** edit the schema file (`src/schema/tenant.ts`, `research.ts` or `landlord.ts`),
-  then run `pnpm --filter @polvo/db db:generate`. Commit the generated SQL. For SQL that Drizzle
-  cannot express, add a custom migration. **Never edit a migration that has shipped.**
+- **Migrations:** hand-written SQL, one new file per change in each backend: Postgres
+  `packages/db/drizzle/{tenant,landlord}/` (plus its `meta/_journal.json` entry) and SQLite
+  `packages/db/migrations/sqlite/{space,landlord}/`. **Never edit a migration that has shipped.**
+- **The database boundary:** no SQL, driver or handle outside `packages/db`. Other packages call
+  its repositories and usecases; their tests use `@polvo/db/testing`. ESLint and
+  `scripts/db-boundary.mjs` fail the build otherwise.
 - Plugins do not own migrations: every table is in the tenant schema folder.
 
 The full conventions are in the [db README](../packages/db/README.md).

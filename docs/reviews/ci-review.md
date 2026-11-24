@@ -245,7 +245,7 @@ Builder: Ada, 2026-11-12, on `feat/ci`. Decisions by Nova. Not yet re-reviewed o
 | m5 | `testDbRequired()` accepts `1`/`true`/`yes`, any case; `0`/`false`/`no`/empty mean off; anything else throws. Test: `packages/db/test/require-test-db.test.ts` (19 cases) | `ef24676` |
 | m6 | `@polvo/ui#test` in `turbo.json` with `inputs: ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/design/moodboard-a/polvo-engine.js"]`, same `dependsOn`/`env` as `test`. Checked with `--dry=json`: the file is in the task's inputs, and the package's own files still are | `c3c3112` |
 | m7 | Not changed. Dependabot reads its config from `main` only; it starts working once `main` has `.github/dependabot.yml` | — |
-| m8 | Not changed: the finding does not hold. `createPool` (`packages/db/src/pool.ts`) defaults `connectionTimeoutMillis` to 5000, so `openDb` already fails fast | — |
+| m8 | Not changed: the finding does not hold. `createPool` (`packages/db/src/pg/pool.ts`) defaults `connectionTimeoutMillis` to 5000, so `openDb` already fails fast | — |
 | m9 | Not changed. The 300-file path-filter limit is noted in the header of `ci.yml` | — |
 
 Also: every step now runs under `bash -e -o pipefail` (`defaults.run.shell: bash`).

@@ -316,7 +316,7 @@ Severity is likelihood × impact, OWASP style, rated for the app as it is deploy
 
 ### S-17: Session tokens are stored in plain text, and sessions last 30 days (Low)
 
-- **Where:** `packages/db/src/schema/landlord.ts:45` (BetterAuth's `session.token`) and `packages/shared/src/auth.ts:126`.
+- **Where:** `packages/db/drizzle/landlord/0000_baseline.sql` (BetterAuth's `session.token`) and `packages/shared/src/auth.ts:126`.
 - **What:** a read of the database or of a backup (S-20) gives sessions that are still valid.
 - **Fix:**
   - Use BetterAuth's hashed or secondary-storage session options if available, or shorten sessions to 7 days.
@@ -403,7 +403,7 @@ The plan's Safety section asks for the right properties. Several are not true of
 
 Today's design assumes one owner on their own machine. These break, or become much more severe, with more than one tenant:
 
-1. **Database isolation:** isolation is a single role plus `search_path` (`packages/db/src/pool.ts:139-158`). One unqualified or injected query crosses tenants. Use a role per tenant or row-level security, and a separate landlord role.
+1. **Database isolation:** isolation is a single role plus `search_path` (`packages/db/src/pg/adapter.ts`). One unqualified or injected query crosses tenants. Use a role per tenant or row-level security, and a separate landlord role.
 2. **Pages origin:** pages share the app's host, on another port (`:8443`). Cookies ignore the port, and the live entry accepts any session (S-11). Serve tenant pages from a separate registrable domain, with membership checks.
 3. **Host filesystem:** workspace `path` sources, `makeEmptyProject`, `file://` clones and clone hosts (S-13) are Critical on Cloud. Turn them off, and refuse private addresses for clones.
 4. **Process isolation:** one `polvo` process holds `CAP_SETUID` and every tenant's secrets in memory (the redactor and the decrypt path). A pool uid per space is not enough between tenants, and `PrivateTmp` is shared across all harness users. Use a microVM or gVisor sandbox per tenant, with its own network namespace for the MCP and egress proxies.

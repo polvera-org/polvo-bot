@@ -148,7 +148,7 @@ These are 47 files. The production hot spots, excluding mocks, fixtures and gold
 | 1,590 | packages/engine/src/runs/runner.ts |
 | 1,415 | packages/workspaces/src/workspaces.ts |
 | 1,088 | packages/automations/src/runner/runner.ts |
-| 1,058 | packages/db/src/schema/tenant.ts (schema; acceptable) |
+| 1,058 | packages/db/src/schema/tenant.ts (schema; acceptable; removed since: the migrations define the tables) |
 | 1,034 | packages/automations/src/automations.ts |
 | 880 / 865 / 852 / 801 | apps/web/src/routes/chat/cards.tsx, auth/Welcome.tsx, automations/editor/Editor.tsx, chat/ThreadScreen.tsx |
 | 847 | apps/api/src/market/service.ts |

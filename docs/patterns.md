@@ -28,9 +28,9 @@ patch, delete.
    `<thing>Schema` for what goes out, `<thing>InputSchema` and `<thing>PatchSchema` for what comes
    in. A new file is exported from `packages/shared/src/index.ts`.
 2. **The data.** If it needs a table or a column, follow "Adding a table or column" in the
-   [db README](../packages/db/README.md): edit `packages/db/src/schema/tenant.ts`, run
-   `pnpm --filter @polvo/db db:generate`, and add repository functions in
-   `packages/db/src/repos/<domain>.ts` with a test.
+   [db README](../packages/db/README.md): a hand-written migration for each backend, and
+   repository functions in `packages/db/src/repos/<domain>.ts` (exported in their `(space, …)`
+   form from the index) with a test.
 3. **The mapper.** Add `<thing>Dto(row)` to `apps/api/src/dto/map.ts`. Rows are mapped to DTOs
    there and nowhere else.
 4. **The route.** In `apps/api/src/routes/<domain>.ts`, export
@@ -134,8 +134,7 @@ The type contracts are in the [kernel README](../packages/kernel/README.md#writi
    `manifest.icon`, as `GITHUB_FACTS` in `packages/plugins/github/src/plugin.ts` does, and add a
    matching entry to the web mock in `apps/web/src/mock/fixtures/plugins.ts`.
 8. **Tables.** Plugins do not own migrations. A plugin's tables go in the tenant schema in
-   `packages/db` (the research plugin's are in `src/schema/research.ts`, GitHub's in
-   `src/schema/github.ts`).
+   `packages/db`, created by its migrations (the research plugin's are `rs_*`, GitHub's `gh_*`).
 9. **Be honest in the README.** Say what was run against the real service and what was only run
    against a fake. `packages/plugins/cursor/README.md` and `packages/plugins/slack/README.md`
    show the level of detail we want.

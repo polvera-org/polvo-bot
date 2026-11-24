@@ -1,41 +1,54 @@
 # @polvo/db
 
-Drizzle schemas, the Postgres pool and tenant context, migrations, and typed repositories
-for polvo-bot. Layout follows dex: a landlord in `public` and one Postgres schema per space,
-`space_<32 hex of the space id>`. Architecture section 11 is the spec; the direction file
-adds threads.
+The only package that touches the database. It opens it (Postgres or SQLite), migrates it,
+and exposes repositories and usecases; no handle, query, table object or driver leaves it.
+Postgres layout follows dex: a landlord in `public` and one schema per space,
+`space_<32 hex of the space id>`. SQLite: `<dir>/polvo.db` is the landlord and
+`<dir>/spaces/<schema_name>.db` one file per space. Architecture section 11 is the spec.
 
 ```ts
-import { createPool, migrateAll, withSpaceDb, getOrCreateAgentThread } from "@polvo/db";
+import { openDatabase, migrateAll, getOrCreateDefaultThread } from "@polvo/db";
 import { upsertItem } from "@polvo/db/research"; // research tables, for plugin-research
+import { openTestDatabase, selectRows } from "@polvo/db/testing"; // other packages' tests
+
+await migrateAll(url);
+const db = openDatabase({ kind: "postgres", url });
+const thread = await getOrCreateDefaultThread(space, agentId); // space: { id, schemaName }
 ```
 
-Dependencies: `drizzle-orm`, `pg`, node builtins. Nothing else of ours.
+Dependencies: `pg`, `drizzle-orm` (only its Postgres migrator, `src/pg/migrate.ts`),
+`sqlite-vec`, node builtins. Nothing else of ours. No other package may list a driver or
+Drizzle (`scripts/db-boundary.mjs`), import one, or write SQL (`eslint.config.js`,
+"database boundary"); `test/boundary.test.ts` checks that no public export takes or returns
+a handle.
 
 ## Schema map
 
-**Landlord (`public`)**, `src/schema/landlord.ts`
+The tables are defined by the migrations: `drizzle/landlord` and `drizzle/tenant` (Postgres),
+`migrations/sqlite` (SQLite).
 
-| Table                                        | What                                                                                                          |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `user`, `session`, `account`, `verification` | BetterAuth's tables, unchanged from dex                                                                       |
-| `bootstrap`                                  | Singleton claimed by the first sign-up (AUTH-1). `user_email` at claim, `owner_user_id` once created          |
-| `spaces`                                     | `id`, `name`, `slug`, `schema_name`, `owner_user_id`, `timezone`, `harness_uid`, `harness_gid`, `archived_at` |
-| `space_members`, `invitations`               | Kept, unused by v1 (AUTH-4)                                                                                   |
+**Landlord (`public`)**
+
+| Table                                        | What                                                                                                                         |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `user`, `session`, `account`, `verification` | BetterAuth's tables, unchanged from dex                                                                                      |
+| `bootstrap`                                  | Singleton claimed by the first sign-up (AUTH-1). `user_email` at claim, `owner_user_id` once created                         |
+| `spaces`                                     | `id`, `name`, `slug`, `schema_name`, `owner_user_id`, `timezone`, `harness_uid`, `harness_gid`, `archived_at`                |
+| `space_members`, `invitations`               | Kept, unused by v1 (AUTH-4)                                                                                                  |
 | `push_subscriptions`, `push_prefs`           | Web Push, per user (migration `0001_web_push`): one row per browser endpoint, and the per-kind switches. `src/repos/push.ts` |
 
 The landlord baseline also creates the `vector` (pgvector) and `pgcrypto` extensions in
 `public`, which is on every tenant `search_path`.
 
-**Per space (`space_<hex>`)**, `src/schema/tenant.ts` and `src/schema/research.ts`
+**Per space (`space_<hex>`)**
 
 | Group            | Tables                                                                                                                                                                                                                                                                                                                                                                      |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Settings         | `space_settings` (singleton, caps in micro-USD)                                                                                                                                                                                                                                                                                                                             |
 | Workspaces       | `workspaces`                                                                                                                                                                                                                                                                                                                                                                |
-| Agents           | `agents` (soft delete), `skills`, `agent_skills` (ordered), `agent_credentials` (AGT-5), `agent_workspaces` (extra folders), `delegation_edges`                                                                                                                                                                                                                                                                 |
+| Agents           | `agents` (soft delete), `skills`, `agent_skills` (ordered), `agent_credentials` (AGT-5), `agent_workspaces` (extra folders), `delegation_edges`                                                                                                                                                                                                                             |
 | Secrets, plugins | `credentials` (ciphertext only; plugin slots via `plugin_id` + `slot`), `plugin_state`                                                                                                                                                                                                                                                                                      |
-| Conversation     | `threads`, `sessions`, `session_workspaces`, `messages`, `runs`, `run_events`                                                                                                                                                                                                                                                                                                                   |
+| Conversation     | `threads`, `sessions`, `session_workspaces`, `messages`, `runs`, `run_events`                                                                                                                                                                                                                                                                                               |
 | Safety           | `approvals`, `audit_log` (append-only by trigger), `spend`, `permission_rules`                                                                                                                                                                                                                                                                                              |
 | Automations      | `automations` (soft delete), `automation_runs`, `automation_node_runs`                                                                                                                                                                                                                                                                                                      |
 | Channels         | `channel_bindings`, `channel_inbound`                                                                                                                                                                                                                                                                                                                                       |
@@ -43,9 +56,9 @@ The landlord baseline also creates the `vector` (pgvector) and `pgcrypto` extens
 | Research         | `rs_runs`, `rs_sources`, `rs_run_sources`, `rs_items`, `rs_item_metrics`, `rs_item_texts`, `rs_embeddings` (`vector(768)`, hnsw), `rs_clusters` (hnsw), `rs_signals`, `rs_stories`, `rs_story_items`, `rs_story_sources`, `rs_source_stats`, `rs_dossiers`, `rs_dossier_days`, `rs_mkt_watchlist`, `rs_mkt_quotes`, `rs_mkt_series`, `rs_mkt_headlines`, `rs_story_tickers` |
 
 Closed value sets (run states, end reasons, segment reasons, ...) are exported as const
-arrays from `src/schema/tenant.ts` (`RUN_STATES`, `SEGMENT_REASONS`, ...). One list feeds
-both the check constraint and the TypeScript type. Money is `bigint` micro-USD, read as a
-JS number.
+arrays from `src/types.ts` (`RUN_STATES`, `SEGMENT_REASONS`, ...; GitHub's `GH_*` from
+`src/github-types.ts`) and enforced by check constraints in the migrations: a new value
+changes both. Money is `bigint` micro-USD, read as a JS number.
 
 ### Threads
 
@@ -64,19 +77,19 @@ is paged by `(thread_id, seq)` across all segments with one indexed query, newes
 so an "infinite" thread opens fast. `/clear` moves `threads.cleared_before` to a fresh
 seq, hiding everything older without deleting it.
 
-| Function                                                                             | Does                                                               |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| `getOrCreateDefaultThread(db, agentId)` (alias `getOrCreateAgentThread`) / `getOrCreateRoutineThread(db, automationId)` | The default chat / the routine's thread, race-safe |
-| `createThread(db, { agentId, origin, title?, originKey?, parentThreadId? })`         | Another chat of the agent                                          |
-| `getDefaultThread` (= `getThreadByAgent`), `getThreadByOriginKey`                    | The default chat; the chat a channel conversation made             |
-| `listAgentThreads(db, agentId, { archived, children, before, limit })`               | One agent's chats, newest activity first, keyset paged             |
-| `countOtherThreads`, `archiveAgentThreads`, `latestChannelBindingOfThread`          | Sidebar count, archive on agent delete, where to answer            |
-| `listThreads(db, { limit, after, all })`                                             | Sidebar: per agent the default chat and the 5 newest others (not archived, not children), plus routines; `all` lists every thread |
-| `pageThread(db, threadId, { before, limit })`                                        | `{ items, nextBefore, segments }`, items oldest first              |
-| `ensureCurrentSegment(db, threadId)`                                                 | The open segment, or a `first` one; concurrent callers get one     |
-| `startSegment(db, threadId, { reason, summary?, workspaceId? })`                     | Ends the open segment, opens the next, in one statement            |
-| `newSegment`, `clearThread`                                                          | A new segment (reason `new`, internal), `/clear`                 |
-| `markThreadRead`, `setThreadState`, `recordThreadActivity`                           | Unread, presence, preview                                          |
+| Function                                                                                                                | Does                                                                                                                              |
+| ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `getOrCreateDefaultThread(db, agentId)` (alias `getOrCreateAgentThread`) / `getOrCreateRoutineThread(db, automationId)` | The default chat / the routine's thread, race-safe                                                                                |
+| `createThread(db, { agentId, origin, title?, originKey?, parentThreadId? })`                                            | Another chat of the agent                                                                                                         |
+| `getDefaultThread` (= `getThreadByAgent`), `getThreadByOriginKey`                                                       | The default chat; the chat a channel conversation made                                                                            |
+| `listAgentThreads(db, agentId, { archived, children, before, limit })`                                                  | One agent's chats, newest activity first, keyset paged                                                                            |
+| `countOtherThreads`, `archiveAgentThreads`, `latestChannelBindingOfThread`                                              | Sidebar count, archive on agent delete, where to answer                                                                           |
+| `listThreads(db, { limit, after, all })`                                                                                | Sidebar: per agent the default chat and the 5 newest others (not archived, not children), plus routines; `all` lists every thread |
+| `pageThread(db, threadId, { before, limit })`                                                                           | `{ items, nextBefore, segments }`, items oldest first                                                                             |
+| `ensureCurrentSegment(db, threadId)`                                                                                    | The open segment, or a `first` one; concurrent callers get one                                                                    |
+| `startSegment(db, threadId, { reason, summary?, workspaceId? })`                                                        | Ends the open segment, opens the next, in one statement                                                                           |
+| `newSegment`, `clearThread`                                                                                             | A new segment (reason `new`, internal), `/clear`                                                                                  |
+| `markThreadRead`, `setThreadState`, `recordThreadActivity`                                                              | Unread, presence, preview                                                                                                         |
 
 `appendMessage` updates the thread's preview, activity time and unread count by itself.
 
@@ -94,7 +107,7 @@ in `@polvo/shared` (`orchestration.ts`); a test compares them.
 When a segment starts (`startSegment`, `newSegment`, `clearThread`, and `ensureCurrentSegment`
 after a segment ended), messages still `queued` in the previous segment move to the new one with
 a fresh `seq`, in their order: they show after the divider and survive `/clear`. Call the segment
-change inside `withTenantDbTx` to make the move atomic with it. `moveQueuedMessages(db, from, to)`
+change inside the same transaction (`inSpaceTx`) to make the move atomic with it. `moveQueuedMessages(db, from, to)`
 does the same for sessions outside a thread.
 
 `ensureCurrentSegment` is race-safe across connections: the insert happens only while the thread
@@ -114,30 +127,25 @@ has no current segment, under the thread row's lock, so callers at once all get 
 | `decideApproval`                             | Also returns `expiredNow`: true only for the call that expired the row                                                                                                                                                                                                                                             |
 | `AUTHOR_KINDS`                               | Adds `agent` (a message an agent posts outside a run, such as a digest)                                                                                                                                                                                                                                            |
 
-## Tenant context
+## Connections
 
-All tenant SQL runs on a client whose `search_path` is pinned to one space. The active
-space lives in AsyncLocalStorage (`src/tenant.ts`, ported from dex):
+Repositories are written once against the `Db` port (`src/db.ts`: `all`, `one`, `run`, `lock`)
+and our own `sql` tag (`src/sql.ts`); `src/scope.ts` gives them a connection on the open
+backend:
 
-```ts
-// Code that holds a space (engine, automations, background jobs):
-await withSpaceDb(ctx, (db) => listAgents(db));
-await withSpaceTx(ctx, async (db) => {
-  /* several repos, one transaction */
-});
+- `onSpace(space, fn)` / `inSpaceTx(space, fn)`: one connection (one transaction) on a space.
+- `onLandlord(fn)` / `inLandlordTx(fn)`: the same on the landlord.
 
-// A request: enter an empty context before the first await, fill it once the space resolves.
-const live = enterEmptyTenant(); // in the first hook
-setTenant(tenantFor(spaceId)); // after auth
-await withTenantDb((db) => listAgents(db));
-```
+The index exports each repository in its public form, `(space, …)` for space tables and `(…)`
+for the landlord (`spaceFns`, `spaceTxFns`, `landlordFns` in `src/scope.ts`); usecases
+(`src/usecases/`) run several repository calls in one transaction. Inside this package code
+calls the `(db, …)` forms directly.
 
-- With no context, `withTenantDb`, `withTenantDbTx`, `q` throw `TenantContextError`.
-- The schema name is validated against `^space_[0-9a-f]{32}$` before any connection is taken.
-- Every client is released with `ROLLBACK; RESET search_path`; a pg error or a broken
-  connection destroys it instead.
-- Landlord code uses `withLandlordDb` / `withLandlordDbTx` / `landlordQ` and never touches
-  the context.
+Postgres (`src/pg/`): the space's schema name is validated against `^space_[0-9a-f]{32}$`
+before any connection is taken, then pinned with `SET search_path` (in a transaction,
+`set_config(…, true)`). Every client is released with `ROLLBACK; RESET search_path`; a pg
+error or a broken connection destroys it instead. SQLite (`src/sqlite/`): one connection per
+file, a FIFO mutex per file for transactions, files created `0600`; sqlite-vec is required.
 
 ## Running migrations
 
@@ -150,32 +158,32 @@ From an empty database to current in one command: the landlord, then every space
 serialize. Re-running changes nothing. At boot, `apps/api` calls `migrateAll(url)` before it
 listens; a failing space stops the boot with `SpaceMigrationError` naming it.
 
-`provisionSpace(input, seed?)` creates a space: the row and owner membership in one
-transaction, then the schema migrated, with `space_settings` and the optional seed. If the
-schema step fails the row is removed.
+`provisionSpace(input)` creates a space: the row and owner membership in one transaction,
+then the schema (or file) migrated, with `space_settings`. If that step fails the row is
+removed.
 
 ## Adding a table or column
 
-1. Edit `src/schema/tenant.ts` (per space), `src/schema/research.ts` (research) or
-   `src/schema/landlord.ts`. Keep each file free of imports from the others (drizzle-kit
-   loads them on their own; it also cannot follow `.js` imports between schema files).
-2. `pnpm --filter @polvo/db db:generate`. Tenant SQL is post-processed to drop `"public".`
-   qualifiers so references resolve through `search_path`.
-3. For SQL drizzle cannot express (triggers, functions), add
-   `pnpm exec drizzle-kit generate --config=drizzle-tenant.config.ts --custom --name=<name>`
-   and write it by hand. Objects are created unqualified, so they land in the space schema.
-4. Add the repository functions and a test. Never edit a migration that has shipped.
+1. Postgres: write the SQL by hand in a new `drizzle/tenant/<nnnn>_<name>.sql` (or
+   `drizzle/landlord/`) and add its entry to that folder's `meta/_journal.json`. Objects are
+   created unqualified, so they land in the space schema through `search_path`.
+2. SQLite: the same change in a new `migrations/sqlite/{landlord,space}/<nnnn>_<name>.sql`.
+3. A new closed value set goes in `src/types.ts` and in the check constraint of both.
+4. Add the repository functions and a test (`POLVO_TEST_DB=sqlite` runs them on SQLite).
+   Never edit a migration that has shipped.
 
 Plugins do not own migrations in v1: every bundled plugin's tables are in the tenant
 folder (architecture 11.4).
 
 ## Repository conventions
 
-- Plain functions in `src/repos/`, first argument a tenant handle (`TenantDb`) or a
-  landlord handle (`LandlordDb`). The caller chooses the scope and the transaction; a repo
-  never opens its own.
+- Plain functions in `src/repos/`, first argument a `Db`. The caller (the index's public
+  form, or a usecase) chooses the scope and the transaction; a repo never opens its own.
 - Single statements where possible. Functions that need several statements to be atomic
-  say "call inside `withTenantDbTx`" (for example `setAgentSkills`).
+  are called from a usecase inside `inSpaceTx` (for example `setAgentSkills`).
+- Row mapping (`src/repos/rows.ts`): a table spec per row type, the app clock `now()` for
+  every timestamp a repository writes (monotonic, so rows written back to back keep their
+  order), `newId()` for every key.
 - Expected conflicts do not throw: `createRun` returns `busy` or `duplicate`,
   `appendMessage` with an idempotency key returns the first message, `fireAutomation`
   returns the first run, `claimInbound` returns false. They use `ON CONFLICT DO NOTHING`,
@@ -186,12 +194,12 @@ folder (architecture 11.4).
 - Queries on one handle run one after another, never with `Promise.all` over one client (pg
   warns, and a later pg refuses). Parallel work takes a handle each.
 - Patches ignore `undefined` keys; pass `null` to clear a field.
-- Rows come back as Drizzle's inferred types (`Agent`, `Session`, `Run`, ...). Mapping to
+- Rows come back as the repositories' own types (`Agent`, `Session`, `Run`, ...). Mapping to
   DTOs belongs to `apps/api`.
 - Credentials: read paths return `CredentialMeta` without ciphertext;
   `getCredentialSecret` is for the engine's secrets module only.
-- Unexpected unique violations surface as pg errors; `isUniqueViolation(err, name)` tells
-  them apart.
+- Unexpected unique violations surface as driver errors; `isUniqueViolation(err, name)`
+  tells them apart on both backends (`src/errors.ts`).
 
 ## Tests
 
@@ -204,4 +212,10 @@ Only `TEST_DATABASE_URL` is read, and the `polvo` database is refused. Without i
 suites are skipped and say so. Each file creates spaces with random ids and drops them
 afterwards; the migration suite creates and drops a throwaway `<db>_mig_<hex>` database to
 start from empty. Files are safe to run in parallel with each other and with other steps
-using other databases.
+using other databases. `POLVO_TEST_DB=sqlite` runs the repository suites on a fresh SQLite
+directory per file; Postgres-only suites skip.
+
+Other packages' tests use `@polvo/db/testing`: `openTestDatabase(cfg)` (throwaway spaces and
+users, dropped by `close()`), fixture rows by table and column (`insertRow`, `updateRows`,
+`deleteRows`, `selectRows`, `countRows`), `hideTable`, `listSpaceStorage`, `dumpRows`, and
+whole test databases (`createDatabase`, `dropDatabase`, …). They never open a connection.
