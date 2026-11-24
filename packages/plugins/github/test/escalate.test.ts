@@ -161,7 +161,7 @@ describe.skipIf(!available)("escalate, fix and tools", () => {
     const out = await nodes.get("github.fix")!.run!(ctx({ reviewId: review.id, agentId: "a1" }, "github.fix"));
     expect(out).toMatchObject({ status: "succeeded", port: "not_fixed", output: { state: "skipped", reason: "fork" } });
     const fixId = (out as { output: { fixId: string } }).output.fixId;
-    const row = await w.scope.deps.store.run(w.space, async (d) => (await import("@polvo/db/github")).getGhRun(d, fixId));
+    const row = await (await import("@polvo/db/github")).getGhRun(w.space, fixId);
     expect(runDto(row!)).toMatchObject({ kind: "fix", fromFork: true, state: "skipped", reason: "fork" });
   });
 

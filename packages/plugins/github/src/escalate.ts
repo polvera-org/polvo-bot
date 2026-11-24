@@ -75,7 +75,7 @@ async function postOnPr(s: Scope, ctx: Ctx, row: GhRun, findings: GithubFinding[
 }
 
 export async function runEscalate(s: Scope, ctx: Ctx): Promise<Result> {
-  const row = await s.deps.store.run(s.space, (db) => getGhRun(db, ctx.config.reviewId));
+  const row = await getGhRun(s.space, ctx.config.reviewId);
   if (!row || row.kind !== "review") return { status: "failed", error: "That review is not in the ledger.", reason: "error" };
   if (row.approvalId) return { status: "waiting", wait: { kind: "approval", ref: row.approvalId } };
   const findings = needsHumanOf(row);
@@ -88,7 +88,7 @@ export async function runEscalate(s: Scope, ctx: Ctx): Promise<Result> {
     ...card,
     expiresInMs: ctx.config.waitHours * 3_600_000,
   });
-  await s.deps.store.run(s.space, (db) => setGhRunApproval(db, row.id, approvalId));
+  await setGhRunApproval(s.space, row.id, approvalId);
   emitRun(s, { ...row, approvalId });
   await ctx.services.maybe(Audit)?.write(ctx.space, {
     actor: { kind: "automation", automationId: ctx.automation.id },
@@ -103,7 +103,7 @@ export async function resumeEscalate(s: Scope, ctx: Ctx, wait: WaitRef): Promise
   if (wait.kind !== "approval") return { status: "failed", error: `cannot resume from a ${wait.kind} wait`, reason: "error" };
   const approval = await ctx.services.get(Approvals).get(ctx.space, wait.ref);
   if (approval.status === "pending") return { status: "waiting", wait };
-  const row = await s.deps.store.run(s.space, (db) => getGhRun(db, ctx.config.reviewId));
+  const row = await getGhRun(s.space, ctx.config.reviewId);
   if (!row) return { status: "failed", error: "That review is not in the ledger.", reason: "error" };
   const commentUrl = await findComment(s, row).catch(() => null);
   if (approval.status === "approved")

@@ -76,9 +76,7 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
       head: { ref: OWN, sha: sha("a"), repo: { full_name: REPO } },
       files: [{ filename: "src/a.ts", patch: PATCH }],
     });
-    await w.scope.deps.store.run(w.space, (d) =>
-      saveGhIdentity(d, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() }),
-    );
+    await saveGhIdentity(w.space, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() });
     if (o.own !== false && o.recorded !== false) await recordPolvoPr(w, 1);
     wirePublish();
     w.fakes.runs.respond(() => null);
@@ -199,7 +197,7 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
   const prHead = () => w.gh.state.repos[REPO]!.pulls.find((p) => p.number === 1)!.head.sha;
   const comments = () => w.gh.state.repos[REPO]!.comments[1] ?? [];
   const readyComments = () => comments().filter((c) => c.body.startsWith("### Ready to merge"));
-  const questions = () => w.scope.deps.store.run(w.space, (d) => listGhQuestions(d, { fullName: REPO, prNumber: 1 }));
+  const questions = () => listGhQuestions(w.space, { fullName: REPO, prNumber: 1 });
   /** A person pushes `head` to PR #1. */
   const push = (head: string) => w.gh.pull(REPO, { number: 1, sha: head, head: { ref: OWN, sha: head, repo: { full_name: REPO } } });
 
@@ -224,7 +222,7 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     expect(body).toContain(`on \`${head.slice(0, 12)}\``);
     expect(body).toContain("It never merges: that is yours.");
     expect(body).toContain(`<!-- polvo:ready run=${verifying.id} -->`);
-    expect((await w.scope.deps.store.run(w.space, (d) => getGhPr(d, REPO, 1)))?.readySha).toBe(head);
+    expect((await getGhPr(w.space, REPO, 1))?.readySha).toBe(head);
     expect(await queue()).toEqual([
       expect.objectContaining({
         kind: "ready",
@@ -296,7 +294,7 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     push(sha("b"));
     expect(await review(sha("b"), v2([]))).toMatchObject({ state: "posted" });
     expect(readyComments()).toEqual([]);
-    expect((await w.scope.deps.store.run(w.space, (d) => getGhPr(d, REPO, 1)))?.readySha).toBeNull();
+    expect((await getGhPr(w.space, REPO, 1))?.readySha).toBeNull();
     expect((await queue()).map((e) => e.kind)).not.toContain("ready");
   });
 
@@ -309,8 +307,7 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
 
   it("not ready when the head's own checks are red", async () => {
     await setup({ own: false });
-    await w.scope.deps.store.run(w.space, (d) =>
-      saveGhChecks(d, {
+    await saveGhChecks(w.space, {
         fullName: REPO,
         headSha: sha("a"),
         commandsHash: "h",
@@ -318,8 +315,7 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
           { command: "install", status: "passed", exit: 0, timedOut: false, durationMs: 1, tail: "" },
           { command: "pnpm test", status: "failed", exit: 1, timedOut: false, durationMs: 1, tail: "red" },
         ],
-      }),
-    );
+      });
     expect(await review(sha("a"), v2([]))).toMatchObject({ state: "posted" });
     expect(readyComments()).toEqual([]);
     expect(await kinds()).toEqual([]);
@@ -389,9 +385,7 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     const first = t.answered()[0]!;
 
     // Today's fix runs are used: refused before the round started.
-    await w.scope.deps.store.run(w.space, (d) =>
-      takeGhQuota(d, { fullName: REPO, prNumber: 1, day: dayOf(w.clock.now, "UTC"), kind: "fix", perDay: 1, perPr: 10 }),
-    );
+    await takeGhQuota(w.space, { fullName: REPO, prNumber: 1, day: dayOf(w.clock.now, "UTC"), kind: "fix", perDay: 1, perPr: 10 });
     const answersCtx = (p: GithubPullRequestPayload) =>
       ctx({ reviewId: p.reviewId, findings: "answered", headSha: p.headSha, questionIds: p.questionIds, fixesPerDay: 1, attempts: 1 }, p);
     expect(await fixAll(answersCtx(first.payload))).toMatchObject({ output: { state: "skipped", reason: "daily_cap" } });

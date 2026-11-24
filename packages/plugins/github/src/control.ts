@@ -13,11 +13,10 @@ import {
   listGhRuns,
   listOpenGhPrsAll,
   saveGhIdentity,
-  seeGhPr,
-  setGhPrRerun,
   upsertGhRepo,
   type GhRepo,
 } from "@polvo/db/github";
+import { markGhPrRerun } from "@polvo/db";
 import { serviceKey, type SpaceRef } from "@polvo/kernel";
 import type {
   GithubConnectionDto,
@@ -165,15 +164,15 @@ export function createControl(scopes: Map<string, Scope>, deps: Pick<PluginDeps,
   const devMode = () => deps.env().isolation === "none";
 
   async function recheck(s: Scope): Promise<ConnectionFacts> {
-    const row = await s.deps.store.run(s.space, (db) => getGhIdentity(db));
+    const row = await getGhIdentity(s.space);
     const learned = row ? storedScopes(row.scopes) : [];
     // CI readability is probed on one connected repo: an open PR's head, else any repo.
-    const target = await s.deps.store.run(s.space, async (db) => {
-      const pr = (await listOpenGhPrsAll(db))[0];
+    const target = await (async () => {
+      const pr = (await listOpenGhPrsAll(s.space))[0];
       if (pr) return { fullName: pr.fullName, sha: pr.headSha };
-      const repo = (await listGhRepos(db))[0];
+      const repo = (await listGhRepos(s.space))[0];
       return repo ? { fullName: repo.fullName, sha: null } : null;
-    });
+    })();
     const facts = await withApi(s, async (api, kind) => {
       const f = await checkToken(api, kind === "fine_grained" ? "github_pat_" : kind === "classic" ? "ghp_" : "", {
         now: s.deps.now(),
@@ -182,7 +181,7 @@ export function createControl(scopes: Map<string, Scope>, deps: Pick<PluginDeps,
       if (f.status !== "ok" || !target) return f;
       return { ...f, scopes: withProbed(f.scopes, await probeCi(api, target)) };
     });
-    await s.deps.store.run(s.space, (db) => saveGhIdentity(db, identityOf(facts)));
+    await saveGhIdentity(s.space, identityOf(facts));
     return facts;
   }
 
@@ -192,7 +191,7 @@ export function createControl(scopes: Map<string, Scope>, deps: Pick<PluginDeps,
     async connection(space, o) {
       const s = scope(space);
       if (!(await hasToken(s))) return missingConnection();
-      const row = await s.deps.store.run(s.space, (db) => getGhIdentity(db));
+      const row = await getGhIdentity(s.space);
       const fresh = row?.checkedAt && s.deps.now().getTime() - row.checkedAt.getTime() < RECHECK_MS;
       let facts: ConnectionFacts;
       if (row && fresh && !o.force) facts = factsOf(row);
@@ -217,11 +216,11 @@ export function createControl(scopes: Map<string, Scope>, deps: Pick<PluginDeps,
     },
     async remember(space, checked) {
       const s = scope(space);
-      await s.deps.store.run(s.space, (db) => saveGhIdentity(db, identityOf(checked)));
+      await saveGhIdentity(s.space, identityOf(checked));
     },
     async forget(space) {
       const s = scope(space);
-      await s.deps.store.run(s.space, (db) => clearGhIdentity(db));
+      await clearGhIdentity(s.space);
     },
     async repos(space) {
       const s = scope(space);
@@ -239,24 +238,22 @@ export function createControl(scopes: Map<string, Scope>, deps: Pick<PluginDeps,
     },
     async repoStates(space) {
       const s = scope(space);
-      const rows = await s.deps.store.run(s.space, (db) => listGhRepos(db));
+      const rows = await listGhRepos(s.space);
       return new Map(rows.map((r) => [r.fullName, stateOf(r)]));
     },
     async setRepoPaused(space, fullName, paused) {
       const s = scope(space);
-      return stateOf(await s.deps.store.run(s.space, (db) => upsertGhRepo(db, fullName, { paused })));
+      return stateOf(await upsertGhRepo(s.space, fullName, { paused }));
     },
     async runs(space, q) {
       const s = scope(space);
       const cursor = decodeCursor(q.cursor);
-      const rows = await s.deps.store.run(s.space, (db) =>
-        listGhRuns(db, {
+      const rows = await listGhRuns(s.space, {
           ...(q.repo ? { fullName: q.repo } : {}),
           ...(q.pr ? { prNumber: q.pr } : {}),
           limit: q.limit + 1,
           ...(cursor ? { cursor } : {}),
-        }),
-      );
+        });
       const page = rows.slice(0, q.limit);
       return {
         items: page.map(runDto),
@@ -265,17 +262,17 @@ export function createControl(scopes: Map<string, Scope>, deps: Pick<PluginDeps,
     },
     async run(space, id) {
       const s = scope(space);
-      const row = await s.deps.store.run(s.space, (db) => getGhRun(db, id));
+      const row = await getGhRun(s.space, id);
       return row ? runDto(row) : null;
     },
     async usage(space) {
       const s = scope(space);
       const now = s.deps.now();
       const day = dayOf(now, s.space.timezone);
-      const { daily, counts } = await s.deps.store.run(s.space, async (db) => ({
-        daily: await listGhDaily(db, day),
-        counts: await countGhRunsByState(db, ["queued", "running"]),
-      }));
+      const { daily, counts } = {
+        daily: await listGhDaily(s.space, day),
+        counts: await countGhRunsByState(s.space, ["queued", "running"]),
+      };
       return {
         day,
         resetsAt: nextMidnight(now, s.space.timezone).toISOString(),
@@ -299,11 +296,7 @@ export function createControl(scopes: Map<string, Scope>, deps: Pick<PluginDeps,
       const pull = await withApi(s, (api) => api.pull(fullName, prNumber));
       if (pull.state !== "open") return null;
       const now = s.deps.now();
-      const pr = await s.deps.store.tx(s.space, async (db) => {
-        const row = await seeGhPr(db, seenOf(fullName, pull), now);
-        await setGhPrRerun(db, fullName, prNumber, row.headSha);
-        return row;
-      });
+      const pr = await markGhPrRerun(s.space, seenOf(fullName, pull), now);
       return { ...payloadOf(pr, now), event: "new_commit" };
     },
   };

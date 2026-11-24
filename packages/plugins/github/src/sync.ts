@@ -17,11 +17,10 @@ import {
   getGhIdentity,
   getGhRun,
   insertGhRun,
-  takeGhSync,
   updateGhRun,
   type GhRun,
 } from "@polvo/db/github";
-import { isUniqueViolation } from "@polvo/db";
+import { claimGhSync, isUniqueViolation } from "@polvo/db";
 import { Audit, Budget, ManagedWorkspaces, Runs, type NodeResult, type NodeRunContext, type WaitRef } from "@polvo/kernel";
 import type { GithubRunReason, GithubSyncNodeConfig, GithubSyncNodeOutput } from "@polvo/shared";
 
@@ -109,9 +108,7 @@ class Sync {
 
   async end(state: "skipped" | "failed" | "escalated", reason: GithubRunReason, message: string): Promise<Result> {
     try {
-      const row = await this.s.deps.store.run(this.s.space, (db) =>
-        insertGhRun(db, { ...this.base(), state, reason, message, finishedAt: this.s.deps.now(), ...(state === "escalated" ? { needsHuman: 1 } : {}) }),
-      );
+      const row = await insertGhRun(this.s.space, { ...this.base(), state, reason, message, finishedAt: this.s.deps.now(), ...(state === "escalated" ? { needsHuman: 1 } : {}) });
       emitRun(this.s, row);
       await this.audit("github.run.skip", row, { reason });
       if (state === "escalated") await sayStuck(this, row.id, message);
@@ -135,7 +132,7 @@ class Sync {
 }
 
 const earlier = (s: Scope, ctx: Ctx) =>
-  s.deps.store.run(s.space, (db) => findGhRunOfNode(db, { automationRunId: ctx.automationRunId, nodeId: ctx.nodeId, kind: "sync" }));
+  findGhRunOfNode(s.space, { automationRunId: ctx.automationRunId, nodeId: ctx.nodeId, kind: "sync" });
 
 /**
  * The one comment on the PR when a sync stops short (`base_conflict` and the like): the ledger's
@@ -182,9 +179,7 @@ export async function runSync(s: Scope, ctx: Ctx): Promise<Result> {
   const prior = await earlier(s, ctx);
   if (prior) {
     if (prior.runId || isTerminal(prior)) return answer(prior);
-    const row = await s.deps.store.run(s.space, async (db) =>
-      (await updateGhRun(db, prior.id, { state: "failed", reason: "checkout_failed", message: "The sync was interrupted before it started.", finishedAt: s.deps.now() })) ?? prior,
-    );
+    const row = (await updateGhRun(s.space, prior.id, { state: "failed", reason: "checkout_failed", message: "The sync was interrupted before it started.", finishedAt: s.deps.now() })) ?? prior;
     emitRun(s, row);
     return answer(row);
   }
@@ -223,18 +218,12 @@ export async function runSync(s: Scope, ctx: Ctx): Promise<Result> {
   return launch(y, pull, state);
 }
 
-class QuotaRefused extends Error {
-  constructor(readonly reason: "daily_cap" | "sync_cap") {
-    super(reason);
-  }
-}
-
 /** Claims the row, takes the quota, then the update-branch or the edit run. */
 async function launch(y: Sync, pull: GhPull, state: "behind" | "dirty"): Promise<Result> {
   const { s, ctx, cfg } = y;
   let row: GhRun;
   try {
-    row = await s.deps.store.run(s.space, (db) => insertGhRun(db, { ...y.base(), state: "queued" }));
+    row = await insertGhRun(s.space, { ...y.base(), state: "queued" });
     emitRun(s, row);
   } catch (err) {
     if (!isUniqueViolation(err)) throw err;
@@ -245,21 +234,12 @@ async function launch(y: Sync, pull: GhPull, state: "behind" | "dirty"): Promise
   const settle = (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) =>
     settleRow(y, row, { state, reason, message, patch });
   const day = dayOf(s.deps.now(), s.space.timezone);
-  const refused = await s.deps.store
-    .tx(s.space, async (db) => {
-      const r = await takeGhSync(db, {
-        fullName: cfg.repo,
-        prNumber: cfg.prNumber,
-        perPr: cfg.syncsPerPr,
-        ...(state === "dirty" ? { daily: { day, perDay: cfg.fixesPerDay } } : {}),
-      });
-      if (r) throw new QuotaRefused(r);
-      return null;
-    })
-    .catch((err: unknown) => {
-      if (err instanceof QuotaRefused) return err.reason;
-      throw err;
-    });
+  const refused = await claimGhSync(s.space, {
+    fullName: cfg.repo,
+    prNumber: cfg.prNumber,
+    perPr: cfg.syncsPerPr,
+    ...(state === "dirty" ? { daily: { day, perDay: cfg.fixesPerDay } } : {}),
+  });
   if (refused === "sync_cap") return settle("skipped", "sync_cap", `This pull request had its ${cfg.syncsPerPr} base syncs.`);
   if (refused) return settle("skipped", "daily_cap", `Today's ${cfg.fixesPerDay} fix runs for this repo are used. More tomorrow.`);
 
@@ -275,9 +255,7 @@ async function launch(y: Sync, pull: GhPull, state: "behind" | "dirty"): Promise
   }
   try {
     const started = await startTry(y, pull, { attempt: 1, failures: [] });
-    const running = await s.deps.store.run(s.space, async (db) =>
-      (await updateGhRun(db, row.id, { state: "running", runId: started.runId, sessionId: started.sessionId, startedAt: s.deps.now(), attempts: 1 })) ?? row,
-    );
+    const running = (await updateGhRun(s.space, row.id, { state: "running", runId: started.runId, sessionId: started.sessionId, startedAt: s.deps.now(), attempts: 1 })) ?? row;
     emitRun(s, running);
     return answer(running);
   } catch (err) {
@@ -302,10 +280,8 @@ async function settleRow(
 ): Promise<Result> {
   const { s } = y;
   const { state, reason, message, patch = {} } = o;
-  const done = await s.deps.store.run(s.space, async (db) =>
-    (await updateGhRun(db, row.id, { state, reason, message, finishedAt: s.deps.now(), ...(state === "escalated" ? { needsHuman: 1 } : {}), ...patch })) ??
-    (await getGhRun(db, row.id)),
-  );
+  const done = (await updateGhRun(s.space, row.id, { state, reason, message, finishedAt: s.deps.now(), ...(state === "escalated" ? { needsHuman: 1 } : {}), ...patch })) ??
+    (await getGhRun(s.space, row.id));
   if (!done) throw new Error("The sync's ledger row is gone.");
   emitRun(s, done);
   if (state !== "fixed") await y.audit("github.run.skip", done, { reason });
@@ -387,7 +363,7 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
   // 1. The merge commit, as the bot when it is known. Refused while a marker is left.
   let sha: string;
   try {
-    const identity = await s.deps.store.run(s.space, (db) => getGhIdentity(db));
+    const identity = await getGhIdentity(s.space);
     const mark = markOf(s, { repo: cfg.repo, ledgerId: row.id, parentSha: row.headSha });
     const committed = await managed.commitFix(s.space, {
       pluginId: PLUGIN_ID,
@@ -479,9 +455,7 @@ async function nextTry(
   if (pull.head.sha.toLowerCase() !== row.headSha) return null;
   await o.discard();
   const save = async (patch: Patch) => {
-    const saved = await s.deps.store.run(s.space, async (db) =>
-      (await updateGhRun(db, row.id, { costUsd: o.costUsd, ...o.ledger, ...patch })) ?? (await getGhRun(db, row.id)),
-    );
+    const saved = (await updateGhRun(s.space, row.id, { costUsd: o.costUsd, ...o.ledger, ...patch })) ?? (await getGhRun(s.space, row.id));
     if (!saved) throw new Error("The sync's ledger row is gone.");
     emitRun(s, saved);
     return answer(saved);
