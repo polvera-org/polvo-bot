@@ -1,8 +1,15 @@
-// The package's public surface hands out no database: no export of `@polvo/db`, `/github` or
-// `/research` is, takes or returns a connection, a query or a driver object. Read from the
-// TypeScript program, the way a consumer's compiler sees it.
-import { fileURLToPath } from "node:url";
+// The database boundary. The package's public surface hands out no database: no export of
+// `@polvo/db`, `/github` or `/research` is, takes or returns a connection, a query or a driver
+// object (read from the TypeScript program, the way a consumer's compiler sees it). And the lint
+// half (eslint.config.js `dbBoundary`, scripts/db-boundary.mjs) catches the ways around it.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { ESLint } from "eslint";
+import type { Linter } from "eslint";
+import tseslint from "typescript-eslint";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -50,4 +57,96 @@ describe("the public surface", () => {
     const leaks = exports.filter((e) => HANDLES.test(e.name) || HANDLES.test(e.type));
     expect(leaks).toEqual([]);
   }, 60_000);
+});
+
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+
+/** The rule messages for `code` as if it were `file` (relative to the repo root). */
+async function lint(code: string, file: string): Promise<string[]> {
+  const { dbBoundary } = (await import(pathToFileURL(join(ROOT, "eslint.config.js")).href)) as {
+    dbBoundary: Linter.Config[];
+  };
+  const eslint = new ESLint({
+    cwd: ROOT,
+    overrideConfigFile: true,
+    overrideConfig: [
+      { files: ["**/*.ts"], languageOptions: { parser: tseslint.parser } },
+      ...dbBoundary,
+    ],
+  });
+  const [res] = await eslint.lintText(code, { filePath: join(ROOT, file) });
+  return res!.messages.map((m) => `${m.ruleId}: ${m.message}`);
+}
+
+const ENGINE_SRC = "packages/engine/src/boundary-probe.ts";
+const ENGINE_TEST = "packages/engine/test/boundary-probe.test.ts";
+
+describe("the boundary lint", () => {
+  it.each([
+    ["a dynamic import", `export const load = () => import("pg");`],
+    ["a dynamic import of a subpath", `export const load = () => import("drizzle-orm/pg-core");`],
+    ["require", `export const sqlite: unknown = require("node:sqlite");`],
+    [
+      "createRequire",
+      `import { createRequire } from "node:module";\nexport const db: unknown = createRequire(import.meta.url)("pg");`,
+    ],
+    ["a driver name in a variable", `const m = "node:sqlite";\nexport const load = () => import(m);`],
+    [
+      "SQL in a variable",
+      `const q = "SELECT id FROM agents";\nexport const f = (db: { prepare(s: string): unknown }) => db.prepare(q);`,
+    ],
+    ["SQL in a template variable", "const q = `UPDATE agents SET name = ${1}`;\nexport { q };"],
+    ["Kysely", `import { Kysely } from "kysely";\nexport { Kysely };`],
+    ["@polvo/db/testing in production code", `export { selectRows } from "@polvo/db/testing";`],
+  ])("flags %s outside @polvo/db", async (_what, code) => {
+    expect(await lint(code, ENGINE_SRC)).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^no-restricted-(syntax|imports): /)]),
+    );
+  });
+
+  it.each([
+    ["@polvo/db/testing in a test", `export { selectRows } from "@polvo/db/testing";`, ENGINE_TEST],
+    ["prose that starts like SQL", `const s = "Select the folder from the list";\nexport { s };`, ENGINE_SRC],
+    ["a package that only starts like a driver", `export const load = () => import("pg-boss");`, ENGINE_SRC],
+  ])("lets %s through", async (_what, code, file) => {
+    expect(await lint(code, file)).toEqual([]);
+  });
+});
+
+describe("scripts/db-boundary.mjs", () => {
+  it("finds a driver loaded in any form, in any package but @polvo/db", async () => {
+    const { scanSources } = (await import(
+      pathToFileURL(join(ROOT, "scripts/db-boundary.mjs")).href
+    )) as { scanSources: (root: string) => { file: string; line: number }[] };
+    const root = mkdtempSync(join(tmpdir(), "polvo-boundary-"));
+    try {
+      const put = (rel: string, text: string) => {
+        mkdirSync(join(root, rel, ".."), { recursive: true });
+        writeFileSync(join(root, rel), text);
+      };
+      put("packages/db/package.json", JSON.stringify({ name: "@polvo/db" }));
+      put("packages/db/src/ok.ts", `import { DatabaseSync } from "node:sqlite";`);
+      put("packages/x/package.json", JSON.stringify({ name: "@polvo/x" }));
+      put(
+        "packages/x/src/a.ts",
+        [
+          `const a = await import("pg");`,
+          `const b = createRequire(import.meta.url)("node:sqlite");`,
+          `const c = require('drizzle-orm/pg-core');`,
+          `const d = "sqlite-vec";`,
+          `const e = "pg-boss";`,
+          `const f = "a pg string";`,
+        ].join("\n"),
+      );
+      put("packages/x/node_modules/pg/index.js", `require("pg")`);
+      expect(scanSources(root).map((h) => `${h.file}:${h.line}`)).toEqual([
+        "packages/x/src/a.ts:1",
+        "packages/x/src/a.ts:2",
+        "packages/x/src/a.ts:3",
+        "packages/x/src/a.ts:4",
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

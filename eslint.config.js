@@ -101,16 +101,31 @@ const DRIVER = {
   drizzle: { patterns: [{ group: ["drizzle-orm", "drizzle-orm/*"], message: "Only @polvo/db uses Drizzle." }] },
   pg: { paths: [{ name: "pg", message: "Only @polvo/db's Postgres adapter (src/pg) uses pg." }] },
   sqlite: {
-    paths: ["node:sqlite", "sqlite-vec"].map((name) => ({
+    paths: ["node:sqlite", "sqlite-vec", "better-sqlite3"].map((name) => ({
       name,
       message: "Only @polvo/db's SQLite adapter (src/sqlite) uses SQLite.",
     })),
   },
+  kysely: {
+    paths: [{ name: "kysely", message: "Only @polvo/db's SQLite adapter (src/sqlite/auth.ts) uses Kysely, for BetterAuth." }],
+  },
 };
-const banDrivers = (...keys) => [
+const ALL_DRIVERS = ["drizzle", "pg", "sqlite", "kysely"];
+// The same modules as a specifier pattern, for the forms no-restricted-imports does not see:
+// `import("pg")`, `require("pg")`, `createRequire(url)("node:sqlite")`. (esquery regexes cannot
+// hold a slash: `[^\w-]` stands for the one before a subpath.)
+const DRIVER_SPECIFIER = String.raw`/^(pg|node:sqlite|sqlite-vec|better-sqlite3|kysely|drizzle-orm)([^\w-].*)?$/`;
+// Specifiers that name nothing but a driver: banned as any string, so `const m = "node:sqlite";
+// await import(m)` is caught too. ("pg" alone is too short to ban as any string.)
+const DRIVER_NAME = String.raw`/^(node:sqlite|sqlite-vec|better-sqlite3|kysely|drizzle-orm)([^\w-].*)?$/`;
+const TESTING = {
+  name: "@polvo/db/testing",
+  message: "@polvo/db/testing is for tests: production code goes through repositories and usecases.",
+};
+const banDrivers = (keys, extraPaths = []) => [
   DB_LEVEL,
   {
-    paths: keys.flatMap((k) => DRIVER[k].paths ?? []),
+    paths: [...keys.flatMap((k) => DRIVER[k].paths ?? []), ...extraPaths],
     patterns: keys.flatMap((k) => DRIVER[k].patterns ?? []),
   },
 ];
@@ -128,6 +143,27 @@ const NO_SQL_OUTSIDE_DB = [
     selector: `CallExpression > TemplateLiteral.arguments > TemplateElement:first-child[value.raw=${SQL_START}]`,
     message: "No SQL outside @polvo/db: add a repository or usecase function there.",
   },
+  // SQL kept in a variable first: `const q = "SELECT id FROM agents"; db.prepare(q)`.
+  {
+    selector: `VariableDeclarator > Literal.init[value=${SQL_START}]`,
+    message: "No SQL outside @polvo/db: add a repository or usecase function there.",
+  },
+  {
+    selector: `VariableDeclarator > TemplateLiteral.init > TemplateElement:first-child[value.raw=${SQL_START}]`,
+    message: "No SQL outside @polvo/db: add a repository or usecase function there.",
+  },
+  {
+    selector: `ImportExpression[source.value=${DRIVER_SPECIFIER}]`,
+    message: "Only @polvo/db loads a database driver: go through its repositories and usecases.",
+  },
+  {
+    selector: `CallExpression > Literal.arguments:first-child[value=${DRIVER_SPECIFIER}]`,
+    message: "Only @polvo/db loads a database driver (require, createRequire): go through its repositories and usecases.",
+  },
+  {
+    selector: `Literal[value=${DRIVER_NAME}]`,
+    message: "Only @polvo/db names a database driver: go through its repositories and usecases.",
+  },
 ];
 const NO_DRIVER_CALLS = [
   DB_LEVEL,
@@ -137,33 +173,45 @@ const NO_DRIVER_CALLS = [
   },
 ];
 
-const dbBoundary = [
+// Exported for test/boundary.test.ts in packages/db, which lints probe files with it.
+export const dbBoundary = [
   {
     files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}"],
     ignores: ["packages/db/**"],
     rules: {
-      "no-restricted-imports": banDrivers("drizzle", "pg", "sqlite"),
+      "no-restricted-imports": banDrivers(ALL_DRIVERS),
       "no-restricted-syntax": NO_SQL_OUTSIDE_DB,
     },
   },
+  // Production sources: no `@polvo/db/testing` (its generic row helpers bypass the repositories).
+  {
+    files: ["apps/*/src/**/*.{ts,tsx}", "packages/**/src/**/*.{ts,tsx}"],
+    ignores: ["packages/db/**", "**/*.test.{ts,tsx}", "**/test/**"],
+    rules: { "no-restricted-imports": banDrivers(ALL_DRIVERS, [TESTING]) },
+  },
   {
     files: ["packages/db/src/**/*.ts"],
+    ignores: ["packages/db/src/testing.ts"],
     rules: {
-      "no-restricted-imports": banDrivers("drizzle", "pg", "sqlite"),
+      "no-restricted-imports": banDrivers(ALL_DRIVERS, [TESTING]),
       "no-restricted-syntax": NO_DRIVER_CALLS,
     },
   },
   {
+    files: ["packages/db/src/testing.ts"],
+    rules: { "no-restricted-imports": banDrivers(ALL_DRIVERS), "no-restricted-syntax": NO_DRIVER_CALLS },
+  },
+  {
     files: ["packages/db/src/pg/**/*.ts", "packages/db/src/testdb/**/*.ts"],
-    rules: { "no-restricted-imports": banDrivers("drizzle", "sqlite"), "no-restricted-syntax": "off" },
+    rules: { "no-restricted-imports": banDrivers(["drizzle", "sqlite", "kysely"]), "no-restricted-syntax": "off" },
   },
   {
     files: ["packages/db/src/pg/migrate.ts"],
-    rules: { "no-restricted-imports": banDrivers("sqlite") },
+    rules: { "no-restricted-imports": banDrivers(["sqlite", "kysely"]) },
   },
   {
     files: ["packages/db/src/sqlite/**/*.ts"],
-    rules: { "no-restricted-imports": banDrivers("drizzle", "pg"), "no-restricted-syntax": "off" },
+    rules: { "no-restricted-imports": banDrivers(["drizzle", "pg"]), "no-restricted-syntax": "off" },
   },
 ];
 
