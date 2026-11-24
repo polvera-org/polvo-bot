@@ -8,10 +8,13 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { schemaNameForSpace } from "../src/index.js";
 import {
-  schemaNameForSpace,
-} from "../src/index.js";
-import { dropSpaceSchema, migrateLandlord, migrateTenant, TENANT_MIGRATIONS } from "../src/pg/migrate.js";
+  dropSpaceSchema,
+  migrateLandlord,
+  migrateTenant,
+  TENANT_MIGRATIONS,
+} from "../src/pg/migrate.js";
 import type { Db } from "../src/db.js";
 import { pgDb } from "../src/pg/db.js";
 import { BASE_URL, postgresReachable, SKIP_MESSAGE, pgOnly } from "./helpers.js";

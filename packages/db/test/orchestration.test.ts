@@ -21,7 +21,12 @@ import {
   pgErrorCode,
   schemaNameForSpace,
 } from "../src/index.js";
-import { dropSpaceSchema, migrateLandlord, migrateTenant, TENANT_MIGRATIONS } from "../src/pg/migrate.js";
+import {
+  dropSpaceSchema,
+  migrateLandlord,
+  migrateTenant,
+  TENANT_MIGRATIONS,
+} from "../src/pg/migrate.js";
 import { sql } from "../src/sql.js";
 import { pgDb } from "../src/pg/db.js";
 import type { Agent, Child, Thread } from "../src/index.js";

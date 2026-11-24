@@ -67,5 +67,7 @@ export async function listDatabases(url: string, prefix: string): Promise<string
 
 /** Refuses new connections to `name`: a template must have none while it is copied. */
 export async function refuseConnections(url: string, name: string): Promise<void> {
-  await withAdmin(url, (c) => c.query(`ALTER DATABASE ${checked(name)} WITH ALLOW_CONNECTIONS false`));
+  await withAdmin(url, (c) =>
+    c.query(`ALTER DATABASE ${checked(name)} WITH ALLOW_CONNECTIONS false`),
+  );
 }
