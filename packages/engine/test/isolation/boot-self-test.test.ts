@@ -1224,7 +1224,7 @@ describe("real probes through a stub setpriv", () => {
     for (const l of lines)
       expect(
         l.startsWith(`${drop} ${process.execPath} -e `) ||
-          l === `${drop} /usr/bin/unshare --user /bin/true`,
+          l === `${drop} /usr/bin/unshare --user --mount /bin/true`,
         l,
       ).toBe(true);
     expect(lines.filter((l) => l.includes("unshare"))).toHaveLength(1);
