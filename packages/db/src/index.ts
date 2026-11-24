@@ -49,6 +49,21 @@ export type { DbConfig, DbEnv } from "./config.js";
 export { openDatabase } from "./lifecycle.js";
 export type { OpenDatabase } from "./lifecycle.js";
 export type { SpaceRef } from "./db.js";
+export {
+  IDENTITY_QUERIES,
+  LIVE_SERVER_MESSAGE,
+  createTestDatabases,
+  sameServerAddress,
+  serverIdentity,
+  serverOf,
+  testDbName,
+} from "./testdb/index.js";
+export type {
+  TestDatabases,
+  TestDatabasesDeps,
+  TestDatabasesLogger,
+  TestDatabasesRedactor,
+} from "./testdb/index.js";
 
 export {
   LANDLORD_MIGRATIONS,
