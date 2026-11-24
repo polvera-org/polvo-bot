@@ -6,7 +6,8 @@ import { K, SPACE } from "./ids";
 /**
  * What the GitHub plugin's review loop leaves for the owner on GitHub (github-autofix design 2.6),
  * as the review queue lists it in the Muse space: one entry per row of the design's table, in the
- * engine's words (`packages/engine/src/queue/github.ts`). Read-only: each opens its page on GitHub.
+ * engine's words (`packages/engine/src/queue/github.ts`). Each opens its page on GitHub; the
+ * question can also be answered here (`answer`, `POST /plugins/github/questions/:id/answer`).
  * Made-up repository and addresses. In their own space, so the other spaces' queues (and the tests
  * that empty them) are as they were.
  */
@@ -16,7 +17,7 @@ const AUTOMATION = "Review and fix issues · muse-studio/player";
 const pr = (n: number) => `https://github.com/${REPO}/pull/${n}`;
 const repo = (n: number) => ({ label: "Repository", value: `${REPO}#${n}` });
 
-type Row = Pick<QueueEntryDto, "title" | "asks" | "details" | "problem" | "url"> & {
+type Row = Pick<QueueEntryDto, "title" | "asks" | "details" | "problem" | "url" | "question"> & {
   n: number;
   minutesAgo: number;
 };
@@ -26,7 +27,12 @@ const ROWS: Row[] = [
     n: 1,
     minutesAgo: 25,
     title: "Question for you: Keep chat tabs across reloads",
-    asks: "Answer in its thread on GitHub and resolve the thread. The fix starts from your answer.",
+    asks: "Answer here, or in its thread on GitHub and resolve the thread. The fix starts from your answer.",
+    question: {
+      text: "Should open tabs be kept per device or per account?",
+      options: ["Per device", "Per account"],
+      recommended: "Per device",
+    },
     details: [
       { label: "Question", value: "Should open tabs be kept per device or per account?" },
       { label: "Options", value: "Per device (polvo would pick this); Per account" },
@@ -114,15 +120,21 @@ const ROWS: Row[] = [
 /** The space these entries are in. */
 export const GITHUB_QUEUE_SPACE = SPACE.muse;
 
-/** The entries as `GET /api/review` gives them, `now` being the mock's clock. */
-export function githubQueueEntries(now: Date): QueueEntryDto[] {
-  return ROWS.map(({ n, minutesAgo, ...r }) => ({
+/** The question's id: the one entry that can be answered here. */
+export const GITHUB_QUESTION_ID = g(1);
+
+/**
+ * The entries as `GET /api/review` gives them, `now` being the mock's clock. A question answered
+ * (`answered`, its ids) is gone, as the real queue lists only questions still asked.
+ */
+export function githubQueueEntries(now: Date, answered: ReadonlySet<string> = new Set()): QueueEntryDto[] {
+  return ROWS.filter(({ n }) => !answered.has(g(n))).map(({ n, minutesAgo, ...r }) => ({
     id: `github:${g(n)}`,
     kind: "github",
     sourceId: g(n),
     ...r,
     from: { kind: "automation", threadId: null, agentId: null, label: AUTOMATION },
-    actions: ["open"],
+    actions: r.question ? ["answer", "open"] : ["open"],
     link: "/settings/github",
     blocking: false,
     since: new Date(now.getTime() - minutesAgo * 60_000).toISOString(),

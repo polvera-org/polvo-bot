@@ -1,10 +1,11 @@
 // `github.pull_request` (contract §2.1) against the fake GitHub and a real tenant schema: ETags,
 // debounce, one firing per head, loop and fork rules, pauses, catch-up and the rate limit.
-import { getGhRepo, upsertGhRepo } from "@polvo/db/github";
+import { getGhPr, getGhRepo, insertGhRun, updateGhRun, upsertGhRepo } from "@polvo/db/github";
 import type { TriggerContext } from "@polvo/kernel";
-import { githubPullRequestTriggerConfig, type GithubPullRequestTriggerConfig } from "@polvo/shared";
+import { GITHUB_PR_EVENTS, githubPullRequestTriggerConfig, type GithubPullRequestTriggerConfig } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import type { FakeActionsRun } from "../src/testing/index.js";
 import { pollOnce } from "../src/trigger.js";
 import {
   BOT,
@@ -14,6 +15,7 @@ import {
   REPO,
   sha,
   SKIP_MESSAGE,
+  TOKEN,
   world,
   type TestDb,
   type World,
@@ -116,7 +118,8 @@ describe.skipIf(!available)("github.pull_request", () => {
     // The own-head check is remembered per head: the commit is read once.
     later(61_000);
     await t.poll();
-    const commitReads = w.gh.state.requests.filter((r) => r.path.includes("/commits/"));
+    // The commit itself, not its CI (check runs and statuses, read by the CI watch).
+    const commitReads = w.gh.state.requests.filter((r) => /\/commits\/[^/]+$/.test(r.path));
     expect(commitReads).toHaveLength(6); // every PR but #4 and #9, known by their branch names
   });
 
@@ -193,5 +196,182 @@ describe.skipIf(!available)("github.pull_request", () => {
     expect(answer).toEqual({ nextInMs: expect.any(Number) as number });
     expect((answer as { nextInMs: number }).nextInMs).toBeGreaterThanOrEqual(60_000);
     expect((await repoRow())?.lastPollOutcome).toBe("rate_limited");
+  });
+});
+
+describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.2)", () => {
+  let db: TestDb;
+  let w: World;
+  beforeAll(async () => {
+    db = await openTestDb();
+  });
+  afterAll(async () => {
+    await db?.cleanup();
+  });
+  afterEach(async () => {
+    await w?.close();
+  });
+
+  const HEAD = sha("a");
+  function trigger(over: Partial<GithubPullRequestTriggerConfig> = {}) {
+    const fired: { key: string; payload: { event: string; headSha: string } }[] = [];
+    const tctx: TriggerContext<GithubPullRequestTriggerConfig> = {
+      space: w.space,
+      automation: { id: AUTOMATION, name: "Review and fix issues · acme/app" },
+      config: githubPullRequestTriggerConfig.parse({ repo: REPO, debounceMinutes: 1, events: [...GITHUB_PR_EVENTS], ...over }),
+      services: w.fakes.services,
+      fire: (e) => {
+        fired.push(e as (typeof fired)[number]);
+        return Promise.resolve();
+      },
+    };
+    const armed = { fired: new Map<number, string>(), ticks: 0 };
+    return { fired, ci: () => fired.filter((f) => f.payload.event === "ci_failed"), poll: () => pollOnce(w.scope, tctx, armed, { overdueBy: 0 }) };
+  }
+  const later = (ms: number) => {
+    w.clock.now = new Date(w.clock.now.getTime() + ms);
+  };
+  const pr = () => w.scope.deps.store.run(w.space, (d) => getGhPr(d, REPO, 1));
+  const runsRead = () => w.gh.state.requests.filter((r) => r.path === `/repos/${REPO}/actions/runs`).length;
+  const reruns = () => w.gh.state.writes.filter((x) => x.path.endsWith("/rerun-failed-jobs"));
+  const comments = () => w.gh.state.repos[REPO]!.comments[1] ?? [];
+  const setRuns = (runs: FakeActionsRun[]) => {
+    w.gh.state.repos[REPO]!.actions = runs;
+  };
+  const failing = (o: Partial<FakeActionsRun> = {}): FakeActionsRun => ({
+    id: 77,
+    head_sha: HEAD,
+    status: "completed",
+    conclusion: "failure",
+    jobs: [{ id: 701, name: "test (api)", status: "completed", conclusion: "failure" }],
+    ...o,
+  });
+  /** A clean review of the head under the autonomous rubric, as `post` leaves it. */
+  const cleanReview = () =>
+    w.scope.deps.store.run(w.space, (d) =>
+      insertGhRun(d, {
+        kind: "review",
+        state: "posted",
+        source: "automation",
+        harness: "claude",
+        automationId: AUTOMATION,
+        fullName: REPO,
+        prNumber: 1,
+        prTitle: "PR 1",
+        prUrl: `${w.gh.url}/${REPO}/pull/1`,
+        headSha: HEAD,
+        fromFork: false,
+        findings: { version: 2, summary: "Looks good.", findings: [] },
+      }),
+    );
+
+  it("reads pending CI with backoff, then says ready on green for a clean review", async () => {
+    w = await world(db);
+    w.gh.pull(REPO, { number: 1, sha: HEAD });
+    setRuns([{ id: 5, head_sha: HEAD, status: "in_progress" }]);
+    const t = trigger({ events: ["opened", "new_commit", "ready_for_review"] }); // no ci_failed: ready still comes
+    await t.poll();
+    await cleanReview();
+    expect(await pr()).toMatchObject({ ciSha: HEAD, ciState: "pending" });
+    expect((await pr())!.ciNextAt!.getTime() - w.clock.now.getTime()).toBe(30_000);
+    expect(runsRead()).toBe(1);
+    await t.poll(); // not due yet
+    expect(runsRead()).toBe(1);
+    // Each read waits the next step: 30 s → 60 s → 2 min → 5 min → 5 min.
+    for (const [wait, next] of [[30_000, 60_000], [60_000, 120_000], [120_000, 300_000], [300_000, 300_000]] as const) {
+      later(wait);
+      await t.poll();
+      const row = (await pr())!;
+      expect(row.ciNextAt!.getTime() - row.ciCheckedAt!.getTime()).toBe(next);
+    }
+    expect(runsRead()).toBe(5);
+    expect(comments()).toHaveLength(0); // never ready while CI runs
+    setRuns([{ id: 5, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    later(300_000);
+    await t.poll();
+    expect(await pr()).toMatchObject({ ciState: "green", ciNextAt: null, readySha: HEAD });
+    expect(comments()).toHaveLength(1);
+    expect(comments()[0]!.body).toContain("CI: green (1 job).");
+    later(600_000);
+    await t.poll();
+    expect(runsRead()).toBe(6); // done with this head
+    expect(t.ci()).toHaveLength(0);
+  });
+
+  it("re-runs the failed jobs once per head, then fires ci_failed once", async () => {
+    w = await world(db);
+    w.gh.pull(REPO, { number: 1, sha: HEAD });
+    setRuns([failing()]);
+    const t = trigger();
+    await t.poll();
+    expect(reruns().map((x) => x.path)).toEqual([`/repos/${REPO}/actions/runs/77/rerun-failed-jobs`]);
+    expect(await pr()).toMatchObject({ ciState: "pending", ciReranSha: HEAD });
+    expect(t.ci()).toHaveLength(0);
+    // The re-run fails again.
+    setRuns([failing({ run_attempt: 2 })]);
+    later(30_000);
+    await t.poll();
+    expect(reruns()).toHaveLength(1);
+    expect(t.ci()).toEqual([expect.objectContaining({ key: `${REPO}#1@${HEAD}:ci`, overlap: "allow" })]);
+    expect(t.ci()[0]!.payload).toMatchObject({ event: "ci_failed", headSha: HEAD });
+    expect(await pr()).toMatchObject({ ciState: "red", ciFiredSha: HEAD, ciNextAt: null });
+    later(600_000);
+    await t.poll();
+    await trigger().poll(); // another automation on the repo
+    expect(t.ci()).toHaveLength(1);
+    expect(comments()).toHaveLength(0);
+  });
+
+  it("without Actions write a red CI is real at once", async () => {
+    w = await world(db);
+    w.gh.state.tokens[TOKEN]!.permissions = { actions: "read" };
+    w.gh.pull(REPO, { number: 1, sha: HEAD });
+    setRuns([failing()]);
+    const t = trigger();
+    await t.poll();
+    expect(t.ci()).toHaveLength(1);
+    expect(await pr()).toMatchObject({ ciState: "red", ciReranSha: HEAD, ciFiredSha: HEAD });
+  });
+
+  it("does not fire while a review or fix of the PR runs, and fires when it is done", async () => {
+    w = await world(db);
+    w.gh.pull(REPO, { number: 1, sha: HEAD });
+    setRuns([failing({ run_attempt: 2 })]); // already re-run by someone
+    const fix = await w.scope.deps.store.run(w.space, (d) =>
+      insertGhRun(d, {
+        kind: "fix",
+        state: "running",
+        source: "automation",
+        harness: "claude",
+        fullName: REPO,
+        prNumber: 1,
+        prTitle: "PR 1",
+        prUrl: `${w.gh.url}/${REPO}/pull/1`,
+        headSha: HEAD,
+        fromFork: false,
+      }),
+    );
+    const t = trigger();
+    await t.poll();
+    expect(reruns()).toHaveLength(0);
+    expect(t.ci()).toHaveLength(0);
+    expect(await pr()).toMatchObject({ ciState: "red", ciFiredSha: null });
+    const reads = runsRead();
+    await w.scope.deps.store.run(w.space, (d) => updateGhRun(d, fix.id, { state: "fixed" }));
+    later(30_000);
+    await t.poll();
+    expect(t.ci()).toHaveLength(1);
+    expect(runsRead()).toBe(reads); // CI was known: only the firing was left
+  });
+
+  it("leaves forks and polvo's fix branches alone", async () => {
+    w = await world(db);
+    w.gh.pull(REPO, { number: 5, sha: HEAD, head: { ref: "patch-1", sha: HEAD, repo: { full_name: "stranger/app" } } });
+    w.gh.pull(REPO, { number: 9, sha: HEAD, head: { ref: "polvo/fix-1-abcdef123456", sha: HEAD, repo: { full_name: REPO } } });
+    setRuns([failing()]);
+    const t = trigger();
+    await t.poll();
+    expect(runsRead()).toBe(0);
+    expect(t.ci()).toHaveLength(0);
   });
 });

@@ -1,6 +1,8 @@
 // What each fake GitHub route needs of a fine-grained token: the permission and its level. The
 // first match wins, so a write rule comes before the read rule of the same path.
-export const NEEDS: { re: RegExp; method?: string; perm: "contents" | "pull_requests" | "issues" | "metadata"; access: "read" | "write" }[] = [
+export const NEEDS: { re: RegExp; method?: string; perm: "contents" | "pull_requests" | "issues" | "metadata" | "actions"; access: "read" | "write" }[] = [
+  { re: /\/actions\/runs\/\d+\/rerun-failed-jobs$/, method: "POST", perm: "actions", access: "write" },
+  { re: /\/actions\//, perm: "actions", access: "read" },
   { re: /\/pulls\/\d+\/reviews$/, method: "POST", perm: "pull_requests", access: "write" },
   { re: /\/pulls\/\d+\/comments$/, method: "POST", perm: "pull_requests", access: "write" },
   { re: /^\/graphql$/, perm: "pull_requests", access: "read" },

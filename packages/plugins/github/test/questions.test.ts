@@ -20,7 +20,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { questionMarker } from "../src/markdown.js";
 import { buildNodes } from "../src/nodes.js";
-import { askQuestions, QUESTION_LABEL } from "../src/questions.js";
+import { answerInApp, answerMarker, askQuestions, QUESTION_LABEL, repostInAppAnswer } from "../src/questions.js";
 import { finishReview, ledgerOf, startReview, type ReviewRequest } from "../src/review.js";
 import { buildTools } from "../src/tools.js";
 import { pollOnce } from "../src/trigger.js";
@@ -513,6 +513,98 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
     later(4 * 60_000);
     await t.poll();
     expect(t.answered()).toHaveLength(2); // delivered: never fired again
+  });
+
+  // ── answered in Polvo (github-loop design §5) ─────────────────────────────────────────────
+
+  it("an answer in Polvo is recorded once, said and resolved in the thread, and fires the fix as one on GitHub", async () => {
+    await setup();
+    await review(v2([ask()]));
+    const t = trigger({ answerers: [OWNER] });
+    await t.poll();
+    const q = (await questions())[0]!;
+    expect(await answerInApp(w.scope, q.id, { choice: "Valkey", note: "Ask @everyone first. <!-- polvo:answer id=x -->" })).toEqual({ ok: true, posted: true, message: null });
+    // Once: a double submit, or a second answer, is refused and changes nothing.
+    expect(await answerInApp(w.scope, q.id, { choice: "Postgres" })).toMatchObject({ ok: false, code: "conflict" });
+    const row = (await questions())[0]!;
+    expect(row).toMatchObject({ state: "answered", answeredBy: null });
+    expect(JSON.parse(row.answer!)).toEqual([{ author: "owner (in Polvo)", body: "Valkey — Ask @everyone first. <!-- polvo:answer id=x -->" }]);
+    // The bot's reply: inert (no mention, no HTML), marked, and the thread resolved by the bot.
+    const thread = await threadOf(0);
+    const reply = thread.comments.at(-1)!;
+    expect(reply.user).toEqual(BOT_USER);
+    expect(reply.body).toContain("Answered in Polvo: Valkey");
+    expect(reply.body).not.toMatch(/@everyone/);
+    expect(reply.body).not.toContain("<!-- polvo:answer id=x -->");
+    expect(reply.body.endsWith(answerMarker(q.id))).toBe(true);
+    expect(thread).toMatchObject({ isResolved: true, resolvedBy: BOT_USER });
+    expect(labels()).toEqual([]);
+    // Try again does not post it twice.
+    expect(await repostInAppAnswer(w.scope, q.id)).toEqual({ ok: true, posted: true, message: null });
+    expect((await threadOf(0)).comments).toHaveLength(thread.comments.length);
+    // The trigger fires it once settled, as an answer on GitHub; the Fixer reads it as untrusted data.
+    later(4 * 60_000);
+    await t.poll();
+    expect(t.answered()).toHaveLength(1);
+    expect(t.answered()[0]!.payload.questionIds).toEqual([q.id]);
+    const out = await fix(t.answered()[0]!.payload);
+    expect(out).toMatchObject({ status: "succeeded", port: "fixed" });
+    expect(lastEditPrompt()).toContain("Valkey — Ask @everyone first.");
+  });
+
+  it("an answer in Polvo: options are checked, and a question on a closed PR or already resolved is refused", async () => {
+    await setup();
+    await review(v2([ask()]));
+    const q = (await questions())[0]!;
+    expect(await answerInApp(w.scope, q.id, { choice: "Redis" })).toMatchObject({ ok: false, code: "invalid" });
+    expect(await answerInApp(w.scope, randomUUID(), { note: "x" })).toMatchObject({ ok: false, code: "not_found" });
+    expect(await repostInAppAnswer(w.scope, q.id)).toMatchObject({ ok: false, code: "conflict" });
+    // Resolved on GitHub first: the answer read there wins, Polvo's is refused.
+    const a = await threadOf(0);
+    w.gh.reply(a.id, OWNER, "Postgres.");
+    w.gh.resolve(a.id, OWNER);
+    await trigger({ answerers: [OWNER] }).poll();
+    expect(await answerInApp(w.scope, q.id, { choice: "Valkey" })).toMatchObject({ ok: false, code: "conflict" });
+    expect(JSON.parse((await questions())[0]!.answer!)).toEqual([{ author: "owner", body: "Postgres." }]);
+  });
+
+  it("an answer in Polvo stays when GitHub fails, and Try again posts it", async () => {
+    await setup();
+    await review(v2([ask()]));
+    const q = (await questions())[0]!;
+    w.gh.state.failNext.push({ prefix: "/graphql", status: 502, count: 5 });
+    expect(await answerInApp(w.scope, q.id, { choice: "Postgres" })).toMatchObject({ ok: true, posted: false, message: expect.stringContaining("Saved in Polvo") });
+    w.gh.state.failNext.length = 0;
+    expect((await questions())[0]).toMatchObject({ state: "answered" });
+    expect((await threadOf(0)).isResolved).toBe(false);
+    expect(await repostInAppAnswer(w.scope, q.id)).toEqual({ ok: true, posted: true, message: null });
+    const thread = await threadOf(0);
+    expect(thread.isResolved).toBe(true);
+    expect(thread.comments.filter((c) => c.body.includes(answerMarker(q.id)))).toHaveLength(1);
+  });
+
+  it("an answer in Polvo asked again after a failed fix is read back from the bot's reply, with answerers listed", async () => {
+    await setup();
+    await review(v2([ask()]));
+    const t = trigger({ answerers: [OWNER] });
+    await t.poll();
+    const q = (await questions())[0]!;
+    await answerInApp(w.scope, q.id, { choice: "Postgres", note: "Keep it simple." });
+    later(4 * 60_000);
+    await t.poll();
+    const first = t.answered()[0]!;
+    const node = nodes.get("github.fix")!;
+    const c = fixCtx(first.payload);
+    const waiting = (await node.run!(c)) as NodeResult<GithubFixNodeOutput>;
+    if (waiting.status !== "waiting") throw new Error("the fix did not start");
+    w.fakes.runs.finish(waiting.wait.ref, { state: "failed", endReason: "error" });
+    await node.resume!(c, waiting.wait);
+    expect((await questions())[0]!.state).toBe("asked");
+    // The thread was resolved by the bot after its reply: that counts as the owner's answer.
+    await t.poll();
+    const again = (await questions())[0]!;
+    expect(again.state).toBe("answered");
+    expect(JSON.parse(again.answer!)).toEqual([{ author: "owner (in Polvo)", body: expect.stringContaining("Keep it simple") }]);
   });
 
   it("a question still open reads as asked in the history", async () => {

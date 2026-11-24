@@ -39,6 +39,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Security policy](../SECURITY.md) | How to report a vulnerability, and what counts |
 | [Code of conduct](../CODE_OF_CONDUCT.md) | Contributor Covenant 2.1 |
 | [Changelog](../CHANGELOG.md) | What changed |
+| [Roadmap](roadmap.md) | What comes next: the one-command install, the agent's computer, more coding agents |
 
 ## Package and app READMEs
 

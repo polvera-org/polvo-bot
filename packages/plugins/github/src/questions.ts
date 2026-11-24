@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 
 import {
+  getGhPr,
   getGhQuestions,
   getGhRun,
   insertGhQuestions,
@@ -31,7 +32,7 @@ import {
 } from "@polvo/shared";
 
 import type { GhPrFile, GhThread } from "./api.js";
-import { buildQuestion, diffIndex, questionMarker } from "./markdown.js";
+import { buildQuestion, diffIndex, questionMarker, toGithubMarkdown } from "./markdown.js";
 import { botUserId, redactorOf, withApi, type Scope } from "./scope.js";
 import { nextMidnight } from "./store.js";
 
@@ -91,16 +92,21 @@ export function answerOf(thread: GhThread, o: { questionId: string; bot: number;
   if (!thread.isResolved) return { kind: "open" };
   const listed = new Set(o.answerers.map((a) => a.id));
   const by = thread.resolvedBy?.id ?? null;
-  if (listed.size > 0 && (by === null || !listed.has(by))) return { kind: "not_answerer" };
   const at = questionAt(thread, o.questionId, o.bot);
+  // The bot's reply of an answer given in Polvo (`answerInApp`) is the owner's word, and the bot's
+  // own resolve after it counts as the owner's: a question asked again after a failed fix keeps it.
+  const marker = answerMarker(o.questionId);
+  const inApp = (c: GhThread["comments"][number]) => c.author?.id === o.bot && c.body.includes(marker);
+  const after = at < 0 ? [] : thread.comments.slice(at + 1);
+  const byPolvo = by === o.bot && after.some(inApp);
+  if (listed.size > 0 && !byPolvo && (by === null || !listed.has(by))) return { kind: "not_answerer" };
   if (at < 0) return { kind: "not_answerer" };
-  const after = thread.comments.slice(at + 1);
   const resolversLast = listed.size === 0 && by !== null ? after.findLastIndex((c) => c.author?.id === by) : -1;
   const kept = (resolversLast >= 0 ? after.slice(0, resolversLast + 1) : after)
-    .filter((c) => c.author?.id !== o.bot)
-    .filter((c) => listed.size === 0 || (c.author?.id != null && listed.has(c.author.id)))
-    .filter((c) => c.body.trim().length > 0)
-    .map((c) => ({ author: c.author?.login ?? "", body: c.body }));
+    .filter((c) => c.author?.id !== o.bot || inApp(c))
+    .filter((c) => inApp(c) || listed.size === 0 || (c.author?.id != null && listed.has(c.author.id)))
+    .map((c) => (inApp(c) ? { author: IN_APP_AUTHOR, body: c.body.replace(marker, "").trim() } : { author: c.author?.login ?? "", body: c.body }))
+    .filter((c) => c.body.trim().length > 0);
   const comments = capComments(kept);
   return comments.length ? { kind: "answered", by, comments } : { kind: "dropped", by };
 }
@@ -362,4 +368,112 @@ export async function deferAnswers(s: Scope, row: Pick<GhRun, "state" | "reason"
   await s.deps.store.run(s.space, async (db) => {
     for (const id of ids) await updateGhQuestion(db, id, { answeredAt: at }, ["answered"]);
   });
+}
+
+// ── answered in Polvo (github-loop design §5) ──────────────────────────────────────────────
+
+/** Who an answer given on the Review page is from, in the stored answer and the Fixer's prompt. */
+export const IN_APP_AUTHOR = "owner (in Polvo)";
+/** The bot's reply that carries an answer given in Polvo: found again by the bot's id and this. */
+export const answerMarker = (questionId: string) => `<!-- polvo:answer id=${questionId} -->`;
+/** The most characters of an in-app answer's text posted on GitHub. */
+export const IN_APP_REPLY_MAX = 2400;
+
+/** What an answer in Polvo did. `posted`: the reply is in the thread and the thread resolved. */
+export type InAppAnswer =
+  | { ok: true; posted: boolean; message: string | null }
+  | { ok: false; code: "not_found" | "conflict" | "invalid"; message: string };
+
+const NOT_POSTED = "Saved in Polvo, but it could not be posted on GitHub. The fix still starts from it.";
+
+/** The bot's reply in the thread: inert markdown (no mention, link or HTML), capped, marked. */
+export function buildInAppReply(text: string, questionId: string): string {
+  return [`Answered in Polvo: ${toGithubMarkdown(text, IN_APP_REPLY_MAX)}`, "", answerMarker(questionId)].join("\n");
+}
+
+/** The stored text of an answer given in Polvo: "<choice> — <note>". */
+export const inAppText = (choice: string | null, note: string | null): string =>
+  [choice, note].filter((x): x is string => !!x && x.trim().length > 0).join(" — ");
+
+/**
+ * The owner answers a question on the Review page. The answer is recorded first, guarded on
+ * `asked` (a double submit or a resolve read from GitHub meanwhile is a conflict, never a second
+ * answer); the trigger's `dueAnswers` fires its fix as for an answer on GitHub. Then, best effort,
+ * the bot says so in the thread and resolves it (`postInAppAnswer`): a failure there is logged and
+ * answered as `posted: false`; the answer stays.
+ */
+export async function answerInApp(
+  s: Scope,
+  id: string,
+  input: { choice?: string | undefined; note?: string | undefined },
+): Promise<InAppAnswer> {
+  const [q] = await s.deps.store.run(s.space, (db) => getGhQuestions(db, [id]));
+  if (!q) return { ok: false, code: "not_found", message: "That question" };
+  if (q.state !== "asked") return { ok: false, code: "conflict", message: "This question was already answered." };
+  const pr = await s.deps.store.run(s.space, (db) => getGhPr(db, q.fullName, q.prNumber));
+  if (!pr || pr.closedAt) return { ok: false, code: "conflict", message: "That pull request is not open." };
+  if (pr.fromFork) return { ok: false, code: "conflict", message: "Questions on a fork's pull request are answered on GitHub." };
+  const review = await s.deps.store.run(s.space, (db) => getGhRun(db, q.reviewRunId));
+  const parsed = githubFindingsSchema.safeParse(review?.findings);
+  const finding = parsed.success ? parsed.data.findings[q.findingIndex] : undefined;
+  const options = (finding && "options" in finding ? finding.options : null) ?? [];
+  // The queue shows the options redacted and capped (`queue.ts`): either form names one.
+  const redact = redactorOf(s.ctx.services);
+  const choice = input.choice ? (options.find((o) => o === input.choice || redact(o).slice(0, 200) === input.choice) ?? null) : null;
+  if (input.choice && choice === null) return { ok: false, code: "invalid", message: "Pick one of the question's options." };
+  const note = input.note?.trim() || null;
+  if (!choice && !note) return { ok: false, code: "invalid", message: "Pick an option or write a note." };
+  const text = inAppText(choice, note);
+  const row = await s.deps.store.run(s.space, async (db) => {
+    const r = await updateGhQuestion(
+      db,
+      id,
+      { state: "answered", answer: JSON.stringify([{ author: IN_APP_AUTHOR, body: text }]), answeredBy: null, answeredAt: s.deps.now() },
+      ["asked"],
+    );
+    if (r) await syncGhPrOpenQuestions(db, q.fullName, q.prNumber);
+    return r;
+  });
+  if (!row) return { ok: false, code: "conflict", message: "This question was already answered." };
+  const posted = await postInAppAnswer(s, row, text);
+  return { ok: true, posted, message: posted ? null : NOT_POSTED };
+}
+
+/**
+ * Posts an answer given in Polvo again, when its first post failed ("Try again"). Only for a
+ * question answered in Polvo; a reply already in the thread is not posted twice.
+ */
+export async function repostInAppAnswer(s: Scope, id: string): Promise<InAppAnswer> {
+  const [q] = await s.deps.store.run(s.space, (db) => getGhQuestions(db, [id]));
+  if (!q) return { ok: false, code: "not_found", message: "That question" };
+  const mine = answerComments(q.answer).find((c) => c.author === IN_APP_AUTHOR);
+  if (q.state === "asked" || q.state === "dropped" || !mine)
+    return { ok: false, code: "conflict", message: "This question was not answered in Polvo." };
+  const posted = await postInAppAnswer(s, q, mine.body);
+  return { ok: true, posted, message: posted ? null : NOT_POSTED };
+}
+
+/** The bot's reply and resolve in the question's thread, and the label at no open question. */
+async function postInAppAnswer(s: Scope, q: GhQuestion, text: string): Promise<boolean> {
+  try {
+    const bot = await botUserId(s);
+    if (bot === null) throw new Error("the bot's account is not known");
+    const { threads } = await withApi(s, (api) => api.reviewThreads(q.fullName, q.prNumber));
+    const thread = (q.threadId ? threads.find((t) => t.id === q.threadId) : null) ?? findThread(threads, q.id, bot);
+    if (!thread) throw new Error("the question's thread is not on GitHub");
+    if (q.threadId !== thread.id) await s.deps.store.run(s.space, (db) => updateGhQuestion(db, q.id, { threadId: thread.id }));
+    const marker = answerMarker(q.id);
+    if (!thread.comments.some((c) => c.author?.id === bot && c.body.includes(marker)))
+      await withApi(s, (api) => api.replyToThread(thread.id, buildInAppReply(text, q.id)));
+    if (!thread.isResolved) await withApi(s, (api) => api.resolveThread(thread.id));
+  } catch (err) {
+    warn(s, err, "could not post an answer given in Polvo");
+    return false;
+  }
+  const open = await s.deps.store.run(s.space, (db) => syncGhPrOpenQuestions(db, q.fullName, q.prNumber));
+  if (open === 0)
+    await withApi(s, (api) => api.removeLabel(q.fullName, q.prNumber, QUESTION_LABEL)).catch((err: unknown) =>
+      warn(s, err, "could not take the question label off"),
+    );
+  return true;
 }

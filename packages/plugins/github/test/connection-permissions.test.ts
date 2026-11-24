@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { connectionDto, learnFromForbidden, TOKEN_PAGE_URL } from "../src/connection.js";
+import { connectionDto, learnFromForbidden, mayRerunCi, TOKEN_PAGE_URL } from "../src/connection.js";
 
 describe("connection: the permissions of design 4.5", () => {
   const now = new Date("2026-11-10T12:00:00Z");
@@ -15,10 +15,10 @@ describe("connection: the permissions of design 4.5", () => {
     checkedAt: now,
   });
 
-  it("prefills Commit statuses and Actions as read on GitHub's token page", () => {
+  it("prefills Commit statuses as read and Actions as write on GitHub's token page", () => {
     const q = new URL(TOKEN_PAGE_URL).searchParams;
     expect(q.get("statuses")).toBe("read");
-    expect(q.get("actions")).toBe("read");
+    expect(q.get("actions")).toBe("write"); // optional: one CI re-run per head (github-loop §3.2)
     expect(q.get("workflows")).toBeNull();
     expect(q.get("administration")).toBeNull();
   });
@@ -39,6 +39,25 @@ describe("connection: the permissions of design 4.5", () => {
     expect(dto.missing).toEqual([]);
     expect(dto.message).toContain("It can't read Commit statuses, so polvo can't read CI results.");
     expect(dto.fix).toBe("On GitHub, give the token Commit statuses: Read, then check again.");
+  });
+
+  it("names a missing Actions write as optional, and the token still works", () => {
+    const dto = connectionDto(facts([{ permission: "actions", access: "read" }]), { now, needs: [], devMode: false });
+    expect(dto.status).toBe("ok");
+    expect(dto.missing).toEqual([]);
+    expect(dto.message).toContain("It can't re-run a failed CI job, so polvo takes a red CI as real at once.");
+    expect(dto.fix).toBe("Optional: on GitHub, give the token Actions: Read and write to let polvo re-run a failed CI job once.");
+    // No Actions read at all: only the read is named.
+    const none = connectionDto(facts([{ permission: "actions", access: "none" }]), { now, needs: [], devMode: false });
+    expect(none.message).toContain("It can't read Actions");
+    expect(none.message).not.toContain("re-run");
+  });
+
+  it("re-runs CI unless a 403 taught that the token lacks Actions write", () => {
+    expect(mayRerunCi([])).toBe(true);
+    expect(mayRerunCi([{ permission: "actions", access: "unknown" }])).toBe(true);
+    expect(mayRerunCi([{ permission: "actions", access: "write" }])).toBe(true);
+    expect(mayRerunCi(learnFromForbidden("actions=write"))).toBe(false);
   });
 
   it("says nothing about unprobed permissions", () => {

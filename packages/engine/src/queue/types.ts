@@ -27,6 +27,7 @@ export const QUEUE_ACTIONS = [
   "close",
   "done",
   "retry",
+  "answer",
   "open",
 ] as const;
 export type QueueAction = (typeof QUEUE_ACTIONS)[number];
@@ -63,6 +64,8 @@ export interface QueueEntry {
    * request. Absent for every other kind.
    */
   url?: string;
+  /** A `github` question: its text, its options and the one polvo would pick. Absent otherwise. */
+  question?: { text: string; options: string[]; recommended: string | null };
   /** A run or an automation step is held until the owner answers. */
   blocking: boolean;
   /** Its run failed, or its copy could not be read. */

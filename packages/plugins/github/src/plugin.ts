@@ -17,6 +17,7 @@ import { bundle, KEYS } from "./bundle.js";
 import { connectionDto, factsOf, TOKEN_PAGE_URL, TOKEN_SLOT } from "./connection.js";
 import { createControl, GitHubControl } from "./control.js";
 import { createLookup, GitHubLookup } from "./lookup.js";
+import { LOG_HOSTS } from "./log-hosts.js";
 import { createWork, GitHubWork } from "./work.js";
 import { githubEnv, type GithubEnv } from "./env.js";
 import { MARK_KEY_ENV, markKeyOf, type MarkKey } from "./mark.js";
@@ -176,8 +177,9 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
       uses: {
         services: SERVICES,
         secrets: [TOKEN_SLOT],
+        // The token's hosts, then the CI log hosts, which never get the token (github-loop §3.1).
         // A host listed twice in POLVO_GITHUB_HOSTS is kept once.
-        hosts: [...new Set(env.allowedHosts)],
+        hosts: [...new Set([...env.allowedHosts, ...LOG_HOSTS])],
         emits: [GITHUB_EVENT],
       },
       settings: {

@@ -227,6 +227,8 @@ export const buildReviewsUsed = (o: { reviews: number; ledgerId: string }) =>
   ].join("\n");
 
 export const fixMarker = (ledgerId: string) => `<!-- polvo:fix run=${ledgerId} -->`;
+/** On the comment of a fix that stopped without a PR (`landFixes: "same_repo"`). */
+export const stoppedMarker = (ledgerId: string) => `<!-- polvo:stopped run=${ledgerId} -->`;
 
 /** The fix PR's title: host text only. */
 export const fixTitle = (prNumber: number) => `polvo: fix findings in #${prNumber}`;
@@ -297,14 +299,29 @@ export function buildChecksTable(o: { rows: CheckRow[]; tries: number; brokenAft
   const by = (v: CheckRow["verdict"]) => o.rows.filter((r) => r.verdict === v);
   const broken = by("broken");
   const already = by("already_failing");
+  const worse = already.filter((r) => (r.diff?.newlyFailing.length ?? 0) > 0);
   const repaired = by("repaired");
   const flaky = by("flaky");
+  const env = by("env");
+  const tries = `${o.tries} ${o.tries === 1 ? "try" : "tries"}`;
   if (broken.length && o.brokenAfterTries)
     lines.push(
       "",
-      `**This fix did not pass its checks.** Passed before this fix and fail with it, after ${o.tries} ${o.tries === 1 ? "try" : "tries"}: ${list(broken)}. It is a draft so that nothing red lands.`,
+      `**This fix did not pass its checks.** Passed before this fix and fail with it, after ${tries}: ${list(broken)}. Nothing red lands.`,
     );
+  if (worse.length)
+    lines.push(
+      "",
+      `**Newly failing with this fix**, in commands that already failed, after ${tries}: ${worse
+        .map((r) => `${list([r])} (${r.diff!.newlyFailing.length} more)`)
+        .join(", ")}.`,
+    );
+  const better = already.filter((r) => (r.diff?.fixed.length ?? 0) > 0 && !worse.includes(r));
+  if (better.length)
+    lines.push("", `Still failing, but less with this fix: ${better.map((r) => `${list([r])} (${r.diff!.fixed.length} fewer)`).join(", ")}.`);
   if (already.length) lines.push("", `Already failing before this fix: ${list(already)}.`);
+  if (env.length)
+    lines.push("", `Failing only in Polvo's sandbox (GitHub's CI is green on this head), so not held against the fix: ${list(env)}.`);
   if (repaired.length) lines.push("", `Failing before this fix and passing with it: ${list(repaired)}.`);
   if (flaky.length) lines.push("", `Passed on a second run: ${list(flaky)}.`);
   return lines;
@@ -329,6 +346,8 @@ export function buildFixPr(o: {
   redact: (s: string) => string;
   /** The fix commit landed on the PR's own branch (no fix PR). */
   landed?: { sha: string; branch: string };
+  /** The fix stopped without a PR (`landFixes: "same_repo"`): why, host text. A comment, not a PR body. */
+  stopped?: string;
 }): string {
   const review = webUrl(o.reviewUrl);
   const n = o.findings.length;
@@ -348,7 +367,9 @@ export function buildFixPr(o: {
     "",
     o.landed
       ? `polvo added ${code(o.landed.sha.slice(0, 12))} to ${code(o.landed.branch)}, a branch it opened, after its checks passed. It fixes ${from}.`
-      : `Fixes ${from}. This pull request goes into the branch of #${o.prNumber}: merging it adds the fix there.`,
+      : o.stopped
+        ? `polvo made a fix for ${from} and stopped. Stopped: ${toGithubMarkdown(o.stopped, 1500).replace(/\n/g, " ")} Nothing was pushed. Re-run from Polvo or push a fix.`
+        : `Fixes ${from}. This pull request goes into the branch of #${o.prNumber}: merging it adds the fix there.`,
     "",
     "**Findings**",
     ...o.findings.flatMap((f) => findingLines(f, o.redact, { decision: false })),
@@ -357,8 +378,8 @@ export function buildFixPr(o: {
     "**Checks**",
     ...checks,
     "",
-    "_Made by polvo. Review it like any other change._",
-    fixMarker(o.ledgerId),
+    o.stopped ? "_Made by polvo._" : "_Made by polvo. Review it like any other change._",
+    o.stopped ? stoppedMarker(o.ledgerId) : fixMarker(o.ledgerId),
   ].join("\n");
 }
 

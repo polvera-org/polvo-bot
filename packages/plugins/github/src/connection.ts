@@ -20,7 +20,7 @@ export const TOKEN_SLOT = "token";
 
 /** GitHub's new fine-grained token page, prefilled where GitHub takes URL parameters. */
 export const TOKEN_PAGE_URL =
-  "https://github.com/settings/personal-access-tokens/new?name=polvo-bot&description=polvo+reviews+and+fixes&contents=write&pull_requests=write&issues=write&metadata=read&statuses=read&actions=read";
+  "https://github.com/settings/personal-access-tokens/new?name=polvo-bot&description=polvo+reviews+and+fixes&contents=write&pull_requests=write&issues=write&metadata=read&statuses=read&actions=write";
 
 /** Cached checks are this fresh at most (contract §1.1). */
 export const RECHECK_MS = 10 * 60_000;
@@ -60,6 +60,18 @@ export const WANTED: readonly GithubScope[] = [
   { permission: "statuses", access: "read" },
   { permission: "actions", access: "read" },
 ];
+
+/**
+ * Wanted too, for writing (github-loop design §3.2): Actions write lets the review loop re-run a
+ * failed CI job once per head. Without it a red CI is taken as real at once.
+ */
+export const WANTED_WRITE: readonly GithubScope[] = [{ permission: "actions", access: "write" }];
+
+/**
+ * May the token re-run CI jobs? Yes unless a 403 taught that it lacks Actions write: a fine-grained
+ * token does not list its permissions, so `unknown` is tried once and learned from.
+ */
+export const mayRerunCi = (scopes: GithubScope[]): boolean => missingOf(scopes, [...WANTED_WRITE]).length === 0;
 
 const accessWords = (a: GithubScope["access"]) => (a === "write" ? "Read and write" : "Read");
 const permissionList = (scopes: GithubScope[]) =>
@@ -166,6 +178,15 @@ export function connectionDto(f: Facts, o: { now: Date; needs: GithubScope[]; de
     const names = wanted.map((w) => PERMISSION_NAMES[w.permission]).join(" or ");
     message += ` It can't read ${names}, so polvo can't read CI results.`;
     fix ??= `On GitHub, give the token ${permissionList(wanted)}, then check again.`;
+  }
+  const unread = new Set(wanted.map((w) => w.permission));
+  const writes =
+    status === "ok" || status === "expiring"
+      ? missingOf(f.scopes, [...WANTED_WRITE]).filter((w) => !unread.has(w.permission))
+      : [];
+  if (writes.length) {
+    message += " It can't re-run a failed CI job, so polvo takes a red CI as real at once.";
+    fix ??= `Optional: on GitHub, give the token ${permissionList(writes)} to let polvo re-run a failed CI job once.`;
   }
   if (!fix && o.devMode) fix = DEV_MODE_NOTE;
   return githubConnectionSchema.parse({ ...base, status, message, ...(fix ? { fix } : {}), missing });

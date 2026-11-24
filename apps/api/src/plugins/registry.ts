@@ -48,6 +48,7 @@ export {
   type GitHubLookupService,
   type GitHubWorkService,
   type GithubSeenRepo,
+  type InAppAnswer,
 } from "@polvo/plugin-github";
 
 export interface FirstPartyOverrides {
