@@ -393,19 +393,32 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     }
   });
 
-  it("same_repo still needs green checks: red or none keeps the stacked or draft PR", async () => {
-    const cases: [string, Record<string, unknown>, Parameters<typeof checks>[0] | null, string][] = [
-      ["no checks declared", { checks: [] }, null, "draft"],
-      ["red before and after", {}, { head: false, fix: false }, "stacked"],
-      ["broken by the fix", {}, { fix: false }, "draft"],
+  /** The comments on PR #1 that carry a stopped-fix marker. */
+  const stoppedComments = () =>
+    (w.gh.state.repos[REPO]!.comments[1] ?? []).filter((k) => /<!-- polvo:stopped run=/.test(k.body ?? ""));
+
+  it("same_repo still needs green checks, and opens no side PR without them: one comment says why (github-loop §2.6)", async () => {
+    const cases: [string, Record<string, unknown>, Parameters<typeof checks>[0] | null, string, string][] = [
+      ["no checks declared", { checks: [] }, null, "checks_failed", "No checks were declared"],
+      ["red before and after", {}, { head: false, fix: false }, "checks_baseline_red", "Already failing before this fix, and still after"],
+      ["broken by the fix", {}, { fix: false }, "attempts_used", "passed before this fix and failed with it"],
     ];
-    for (const [i, [name, config, said, delivered]] of cases.entries()) {
+    for (const [i, [name, config, said, reason, words]] of cases.entries()) {
       if (i) await w.close();
       const r = await setup({ own: false, ref: "feature-1" });
       if (said) checks(said);
       const out = await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo", ...config }));
       expect({ name, landed: landed().length, own: ownUpdates("feature-1").length }).toEqual({ name, landed: 0, own: 0 });
-      expect({ name, delivered: (await ledger(fixId(out)))!.delivered }).toEqual({ name, delivered });
+      expect({ name, out }).toMatchObject({ name, out: { output: { state: "escalated", reason, fixPrUrl: null } } });
+      expect({ name, delivered: (await ledger(fixId(out)))!.delivered }).toEqual({ name, delivered: null });
+      expect({ name, published: w.workspaces.published.length, opened: w.gh.openedPulls().length }).toEqual({ name, published: 0, opened: 0 });
+      // The checkout of every try is thrown away.
+      expect(w.workspaces.discarded.length).toBeGreaterThan(0);
+      const said2 = stoppedComments();
+      expect({ name, comments: said2.length }).toEqual({ name, comments: 1 });
+      expect(said2[0]!.body).toContain(words);
+      expect(said2[0]!.body).toContain("Nothing was pushed. Re-run from Polvo or push a fix.");
+      expect((out as { summary: string }).summary).toContain("Nothing was pushed.");
     }
   });
 
@@ -431,7 +444,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(w.gh.state.refUpdates).toEqual([]);
   });
 
-  it("same_repo: a moved head throws the fix away; a dependency change goes out stacked", async () => {
+  it("same_repo: a moved head throws the fix away; a dependency change opens no PR either", async () => {
     let r = await setup({ own: false, ref: "feature-1" });
     checks();
     const ws = w.workspaces;
@@ -447,11 +460,13 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
       Object.assign(new Error("The fix changes dependencies or a lockfile: package.json."), { code: "refused", detail: { reason: "dependencies" } }),
     );
     const out = await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }));
-    expect(out).toMatchObject({ output: { state: "fixed" } });
+    expect(out).toMatchObject({ output: { state: "escalated", reason: "fix_refused", fixPrUrl: null } });
     expect(landed()).toHaveLength(0);
-    expect(w.gh.openedPulls(REPO)).toHaveLength(1);
+    expect(w.gh.openedPulls(REPO)).toHaveLength(0);
     expect(ownUpdates("feature-1")).toEqual([]);
-    expect(await ledger(fixId(out))).toMatchObject({ delivered: "stacked" });
+    expect(await ledger(fixId(out))).toMatchObject({ delivered: null });
+    expect(stoppedComments()).toHaveLength(1);
+    expect(stoppedComments()[0]!.body).toContain("changes dependencies or a lockfile");
   });
 
   // ── landing ────────────────────────────────────────────────────────────────────────────────

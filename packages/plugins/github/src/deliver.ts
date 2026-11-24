@@ -9,7 +9,7 @@ import { githubFindingsSchema, type GithubFinding, type GithubFindings, type Git
 import type { GhPull } from "./api.js";
 import type { CheckRow } from "./checks.js";
 import { storedScopes } from "./connection.js";
-import { buildRoundsUsed, roundsMarker } from "./markdown.js";
+import { buildRoundsUsed, roundsMarker, stoppedMarker } from "./markdown.js";
 import { errorText, isFork } from "./review.js";
 import { botUserId, redactorOf, withApi, type Scope } from "./scope.js";
 
@@ -63,8 +63,19 @@ export async function openedByPolvo(s: Scope, fullName: string, pull: Pick<GhPul
   );
 }
 
-/** Every step passed with the fix (a flaky one on its second run). Nothing else lands. */
-export const isGreen = (rows: CheckRow[]) => rows.every((r) => r.verdict === "fine" || r.verdict === "repaired" || r.verdict === "flaky");
+/**
+ * Every step passed with the fix (a flaky one on its second run), or fails only in Polvo's
+ * sandbox (`env`: already failing there, nothing new failing, GitHub's CI green). Nothing else lands.
+ */
+export const isGreen = (rows: CheckRow[]) =>
+  rows.every((r) => r.verdict === "fine" || r.verdict === "repaired" || r.verdict === "flaky" || r.verdict === "env");
+
+/**
+ * Whether a fix that does not land may go out as a side PR (github-loop design §2.6). Not under
+ * `same_repo`: there the owner asked for fixes on the pull request itself, and a side PR into it
+ * (which gets no CI of its own) only stalled the loop.
+ */
+export const sidePrAllowed = (cfg: Pick<GithubFixNodeConfig, "landFixes">) => cfg.landFixes !== "same_repo";
 
 export type Landing = { kind: "stacked" } | { kind: "land"; defaultBranch: string; anyBranch: boolean } | { kind: "refuse"; message: string };
 
@@ -112,6 +123,20 @@ export const landedText = (sha: string, branch: string, repaired: string) =>
 export async function sayLanded(f: FixScope, body: string): Promise<void> {
   await withApi(f.s, (api) => api.comment(f.review.fullName, f.review.prNumber, body)).catch((err: unknown) =>
     f.ctx.log.warn({ err: errorText(err) }, "github: could not say where the fix landed"),
+  );
+}
+
+/**
+ * The one comment on the pull request when a fix stopped without a PR (`same_repo`): what the fix
+ * was and why it stopped (`buildFixPr` with `stopped`). A retry of the node finds its marker and
+ * posts nothing. A failure is only logged.
+ */
+export async function sayStopped(f: FixScope, ledgerId: string, body: string): Promise<void> {
+  const { s, ctx, review } = f;
+  const said = await withApi(s, (api) => api.comments(review.fullName, review.prNumber)).catch(() => []);
+  if (said.some((k) => (k.body ?? "").includes(stoppedMarker(ledgerId)))) return;
+  await withApi(s, (api) => api.comment(review.fullName, review.prNumber, body)).catch((err: unknown) =>
+    ctx.log.warn({ err: errorText(err) }, "github: could not say why the fix stopped"),
   );
 }
 
