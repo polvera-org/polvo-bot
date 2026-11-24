@@ -90,6 +90,32 @@ describe("github entries", () => {
     expect(githubEntry(item({ kind: "rounds", automationId: a, automationRunId: r }), null).link).toBe(`/automations/${a}/runs/${r}`);
   });
 
+  it("a base conflict waits on the owner; the loop in progress shows where it stands and does not count", () => {
+    const conflict = githubEntry(item({ kind: "conflict", message: "It conflicts with its base, and pnpm-lock.yaml" }), null);
+    expect(conflict).toMatchObject({ title: "Base not merged: Add chat tabs", state: "waiting", actions: ["open"] });
+    expect(waitsOnOwner(conflict)).toBe(true);
+    const loop = githubEntry(
+      item({
+        kind: "loop",
+        loop: { waitingOn: "fix", round: { used: 2, of: 3 }, tries: { k: 1, of: 4 }, ci: "red", lastStop: { reason: "attempts_used", message: "Broke it.", at: new Date() } },
+      }),
+      null,
+    );
+    expect(loop.state).toBe("in_progress");
+    expect(waitsOnOwner(loop)).toBe(false);
+    expect(loop.details).toEqual(
+      expect.arrayContaining([
+        { label: "Waiting on", value: "A fix" },
+        { label: "Round", value: "2 of 3" },
+        { label: "Try", value: "1 of 4" },
+        { label: "CI", value: "red" },
+        { label: "Last stop", value: "attempts_used: Broke it." },
+      ]),
+    );
+    const stopped = githubEntry(item({ kind: "loop", loop: { waitingOn: "owner", round: { used: 0, of: null }, tries: null, ci: null, lastStop: null } }), null);
+    expect(waitsOnOwner(stopped)).toBe(true);
+  });
+
   it("a plugin that is off gives no entries, and the rest of the queue still shows", async () => {
     const off = githubSource(() => Promise.reject(new Error("Switch on the GitHub plugin first.")));
     const other: QueueSource = { name: "x", entries: () => Promise.resolve([]) };

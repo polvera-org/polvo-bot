@@ -9,8 +9,11 @@ import { getAutomation } from "@polvo/db";
 import { inSpace } from "../core/context.js";
 import type { QueueEntry, QueueSource } from "./types.js";
 
-/** The plugin's kinds: question, answered not started, ready, fix to merge, fix failed, rounds used. */
-export const GITHUB_QUEUE_KINDS = ["question", "answered", "ready", "fix", "fix_failed", "rounds"] as const;
+/**
+ * The plugin's kinds: question, answered not started, ready, fix to merge, fix failed, rounds used,
+ * base conflict, and the loop in progress (none of the others).
+ */
+export const GITHUB_QUEUE_KINDS = ["question", "answered", "ready", "fix", "fix_failed", "rounds", "conflict", "loop"] as const;
 export type GithubQueueKind = (typeof GITHUB_QUEUE_KINDS)[number];
 
 /** One thing GitHub leaves for the owner, as `packages/plugins/github/src/queue.ts` gives it. */
@@ -36,6 +39,40 @@ export interface GithubQueueItem {
   decisions?: number;
   checks?: { command: string; install: boolean; passed: boolean }[] | null;
   draft?: boolean;
+  loop?: GithubLoop;
+}
+
+/** Where a PR's loop stands (the plugin's `LoopState`). */
+export interface GithubLoop {
+  waitingOn: "sync" | "review" | "fix" | "answer" | "ci" | "ready" | "owner" | "idle";
+  round: { used: number; of: number | null };
+  tries: { k: number; of: number | null } | null;
+  ci: string | null;
+  lastStop: { reason: string | null; message: string | null; at: Date } | null;
+}
+
+const WAIT_WORDS: Record<GithubLoop["waitingOn"], string> = {
+  sync: "Merging its base",
+  review: "A review",
+  fix: "A fix",
+  answer: "Your answer",
+  ci: "GitHub CI",
+  ready: "Nothing: ready to merge",
+  owner: "You: the loop stopped",
+  idle: "A new commit",
+};
+
+function loopDetails(l: GithubLoop | undefined): { label: string; value: string }[] {
+  if (!l) return [];
+  const of = (n: number | null) => (n === null ? "" : ` of ${n}`);
+  const stop = l.lastStop ? [l.lastStop.reason, l.lastStop.message].filter(Boolean).join(": ") : "";
+  return [
+    { label: "Waiting on", value: WAIT_WORDS[l.waitingOn] },
+    { label: "Round", value: `${l.round.used}${of(l.round.of)}` },
+    ...(l.tries ? [{ label: "Try", value: `${l.tries.k}${of(l.tries.of)}` }] : []),
+    ...detail("CI", l.ci),
+    ...detail("Last stop", stop),
+  ];
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -110,6 +147,20 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
         ],
         problem: "Its checks failed.",
       };
+    case "conflict":
+      return {
+        title: `Base not merged: ${i.prTitle}`,
+        asks: "Polvo could not bring this pull request up to date with its base. Update the branch on GitHub, or merge the base yourself.",
+        details: [...detail("Why", i.message), repo, ...pr],
+        problem: "It conflicts with its base.",
+      };
+    case "loop":
+      return {
+        title: `In the loop: ${i.prTitle}`,
+        asks: "Polvo is still working on this pull request. Nothing to do yet.",
+        details: [...loopDetails(i.loop), repo, ...pr],
+        problem: null,
+      };
     case "rounds":
       return {
         title: `Fix rounds used: ${i.prTitle}`,
@@ -133,7 +184,7 @@ export function githubEntry(i: GithubQueueItem, automationName: string | null): 
     blocking: false,
     since: i.since,
     expiresAt: null,
-    state: "waiting",
+    state: i.kind === "loop" && i.loop?.waitingOn !== "owner" ? "in_progress" : "waiting",
   };
 }
 

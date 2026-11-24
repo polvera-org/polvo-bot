@@ -16,6 +16,7 @@ import {
 import { githubFindingsSchema } from "@polvo/shared";
 
 import { DEFERRED_REFUSALS } from "./questions.js";
+import { loopOf, type LoopState } from "./loop.js";
 import { checkPassed, fixTally, headChecks, storedChecks } from "./ready.js";
 import { redactorOf, type Scope } from "./scope.js";
 
@@ -26,8 +27,10 @@ import { redactorOf, type Scope } from "./scope.js";
  * - `fix`: a stacked fix PR on the PR's head is open ("Fix to merge").
  * - `fix_failed`: a fix that did not pass its checks after its last try ("Fix did not pass its checks").
  * - `rounds`: the fix rounds stopped the loop with findings left ("Fix rounds used").
+ * - `conflict`: a base sync on the head stopped (`base_conflict`): a person merges the base.
+ * - `loop`: none of the above; where the loop stands (`loopOf`), shown as in progress.
  */
-export const GITHUB_QUEUE_KINDS = ["question", "answered", "ready", "fix", "fix_failed", "rounds"] as const;
+export const GITHUB_QUEUE_KINDS = ["question", "answered", "ready", "fix", "fix_failed", "rounds", "conflict", "loop"] as const;
 export type GithubQueueKind = (typeof GITHUB_QUEUE_KINDS)[number];
 
 /** One thing GitHub leaves for the owner. The engine's `GithubQueueItem` has the same shape. */
@@ -59,6 +62,8 @@ export interface GithubQueueItem {
   checks?: { command: string; install: boolean; passed: boolean }[] | null;
   /** `fix_failed`: a draft fix PR is open (else nothing was pushed). */
   draft?: boolean;
+  /** `loop`: where the loop stands. */
+  loop?: LoopState;
 }
 
 const pullNumber = (url: string | null) => Number(/\/pull\/(\d+)\/?$/.exec(url ?? "")?.[1] ?? 0);
@@ -166,6 +171,13 @@ async function prItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
   // The rounds stopped the loop on this head, and nothing above says it is done.
   if (newestFix?.reason === "rounds_used" && newestFix.headSha === f.pr.headSha && !answered.length && f.pr.readySha !== f.pr.headSha)
     out.push({ ...base(f, newestFix, newestFix.createdAt), kind: "rounds", id: newestFix.id, url: f.pr.url, message: newestFix.message });
+  const sync = f.runs.find((r) => r.kind === "sync" && r.headSha === f.pr.headSha);
+  if (sync?.state === "escalated" && sync.reason === "base_conflict")
+    out.push({ ...base(f, sync, sync.finishedAt ?? sync.createdAt), kind: "conflict", id: sync.id, url: f.pr.url, message: sync.message });
+  if (!out.length) {
+    const newest = f.runs[0]!;
+    out.push({ ...base(f, newest, newest.createdAt), kind: "loop", id: newest.id, url: f.pr.url, loop: loopOf(f.pr, f.runs, f.questions) });
+  }
   return out;
 }
 
