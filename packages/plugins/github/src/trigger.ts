@@ -94,7 +94,6 @@ async function refresh(s: Scope, repo: string): Promise<{ etag: string | null } 
   const answer = await withApi(s, (api) => api.openPulls(repo, row?.etag ?? null));
   if (!answer) return null;
   const now = s.deps.now();
-  const open = new Set(answer.pulls.map((p) => p.number));
   const closed = await recordGhPoll(s.space, repo, answer.pulls.map((p) => seenOf(repo, p)), now);
   await dropCaches(s, repo, closed);
   return { etag: answer.etag };
