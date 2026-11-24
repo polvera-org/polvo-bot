@@ -1055,6 +1055,63 @@
 		},
 		{
 			"names": [
+				"unshare"
+			],
+			"action": "SCMP_ACT_ALLOW",
+			"args": [
+				{
+					"index": 0,
+					"value": 771883136,
+					"valueTwo": 0,
+					"op": "SCMP_CMP_MASKED_EQ"
+				}
+			],
+			"comment": "polvo: sandbox steps (engine sandbox/netns.ts) need a user and a network namespace. The mask is every namespace flag but CLONE_NEWUSER and CLONE_NEWNET (CLONE_NEWTIME included); none of them may be set. docs/plans/sandbox-netns.spike.md"
+		},
+		{
+			"names": [
+				"clone"
+			],
+			"action": "SCMP_ACT_ALLOW",
+			"args": [
+				{
+					"index": 0,
+					"value": 771883008,
+					"valueTwo": 0,
+					"op": "SCMP_CMP_MASKED_EQ"
+				}
+			],
+			"comment": "polvo: as unshare above, for clone with CLONE_NEWUSER or CLONE_NEWNET",
+			"excludes": {
+				"arches": [
+					"s390",
+					"s390x"
+				]
+			}
+		},
+		{
+			"names": [
+				"clone"
+			],
+			"action": "SCMP_ACT_ALLOW",
+			"args": [
+				{
+					"index": 1,
+					"value": 771883008,
+					"valueTwo": 0,
+					"op": "SCMP_CMP_MASKED_EQ"
+				}
+			],
+			"comment": "polvo: as above; s390 parameter ordering for clone is different",
+			"includes": {
+				"arches": [
+					"s390",
+					"s390x"
+				]
+			}
+		},
+		{
+			"names": [
 				"clone3"
 			],
 			"action": "SCMP_ACT_ERRNO",

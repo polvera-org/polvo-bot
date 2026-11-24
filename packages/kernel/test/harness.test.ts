@@ -9,6 +9,8 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import {
   AGENT_BIN_DIR,
+  NO_USERNS,
+  PYTHON_BIN,
   SETPRIV_BIN,
   binOutsideHomeError,
   buildHarnessEnv,
@@ -408,10 +410,16 @@ describe("spawnHarness", () => {
         "--bounding-set=-all",
         "--no-new-privs",
         "--",
+        PYTHON_BIN,
+        ...NO_USERNS,
         "claude",
         "-p",
       ],
     });
+    // Only the sandbox launcher may create a user namespace (review M1).
+    expect(
+      dropPrivileges("unshare", ["-rn"], { uid: 2001, gid: 2002 }, SETPRIV_BIN, { allowUserNamespace: true }).args.slice(-3),
+    ).toEqual(["--", "unshare", "-rn"]);
     expect(SETPRIV_BIN).toBe("/usr/bin/setpriv");
     expect(dropPrivileges("git", [], { uid: 1, gid: 1 }, "/opt/fake-setpriv").bin).toBe(
       "/opt/fake-setpriv",

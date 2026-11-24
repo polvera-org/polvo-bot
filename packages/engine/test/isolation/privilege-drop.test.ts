@@ -4,7 +4,7 @@
 // API, nothing more. Inside the workspace container only (support.ts).
 import { readFile, readdir } from "node:fs/promises";
 
-import { probeChildCaps } from "@polvo/kernel/harness";
+import { dropPrivileges, execCapture, probeChildCaps } from "@polvo/kernel/harness";
 import { describe, expect, it } from "vitest";
 
 import { A, B, IN_CONTAINER, as } from "./support.js";
@@ -66,10 +66,35 @@ describe.skipIf(!IN_CONTAINER)("isolation: the privilege drop", () => {
     expect(r.stderr).toMatch(/must be superuser/);
   });
 
-  it("refuses the child a new user namespace (seccomp profile)", async () => {
-    const r = await as(A, "/usr/bin/unshare", ["--user", "--map-root-user", "/bin/true"]);
-    expect(r.ok).toBe(false);
-    expect(r.stderr).toMatch(/Operation not permitted/);
+  it("refuses the child a user namespace, by unshare, by clone, and from a grandchild (review M1)", async () => {
+    // Inside one, the child would hold CAP_NET_ADMIN over nf_tables. The drop's NO_USERNS filter.
+    const direct = await as(A, "/usr/bin/unshare", ["--user", "--map-root-user", "--net", "/usr/sbin/nft", "add", "table", "ip", "t"]);
+    expect(direct.ok).toBe(false);
+    expect(direct.stderr).toMatch(/unshare failed: Operation not permitted/);
+    const nested = await as(A, "/bin/sh", ["-c", "/usr/bin/unshare -rn /bin/true"]);
+    expect(nested.ok).toBe(false);
+    expect(nested.stderr).toMatch(/unshare failed: Operation not permitted/);
+    // clone(CLONE_NEWUSER | SIGCHLD), the raw syscall: -1 EPERM, no child.
+    const clone = await as(A, "/usr/bin/python3", [
+      "-c",
+      "import ctypes,os,platform;n={'x86_64':56,'aarch64':220}[platform.machine()];r=ctypes.CDLL(None,use_errno=True).syscall(n,0x10000011,0,0,0,0);r==0 and os._exit(0);print(r,ctypes.get_errno())",
+    ]);
+    expect(clone.stdout.trim()).toBe("-1 1");
+  });
+
+  it("lets the sandbox launcher's drop make a user and a network namespace, and refuses every other kind (seccomp profile)", async () => {
+    // Sandbox steps need the first two (engine sandbox/netns.ts); the profile allows nothing more.
+    const asLauncher = (args: string[]) => {
+      const cmd = dropPrivileges("/usr/bin/unshare", args, A, undefined, { allowUserNamespace: true });
+      return execCapture(cmd.bin, cmd.args, { env: { PATH: "/usr/bin:/bin" }, cwd: "/", timeoutMs: 15_000 });
+    };
+    const ok = await asLauncher(["--user", "--map-root-user", "--net", "/bin/true"]);
+    expect(ok.ok, ok.stderr).toBe(true);
+    for (const kind of ["--mount", "--pid", "--ipc", "--uts", "--cgroup", "--time"]) {
+      const r = await asLauncher(["--user", "--map-root-user", kind, "--fork", "/bin/true"]);
+      expect(r.ok, kind).toBe(false);
+      expect(r.stderr, kind).toMatch(/Operation not permitted/);
+    }
   });
 
   it("refuses the child an AF_ALG socket, and still gives it AF_UNIX (seccomp profile)", async () => {

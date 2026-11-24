@@ -93,6 +93,9 @@ table inet polvo {
 	}
 
 	chain untrusted_out {
+		# The second layer. Each sandbox step runs in a network namespace of its own (engine
+		# sandbox/netns.ts), whose packets this table never sees, and reaches the egress proxy
+		# through its unix socket. These rules hold for anything a slot uid runs outside one.
 		# As in harness_out: nothing reached through destination NAT (Docker's DNS resolver), and the
 		# egress proxy on 127.0.0.1 or ::1 only.
 		oifname "lo" ct status dnat counter reject with icmpx type admin-prohibited

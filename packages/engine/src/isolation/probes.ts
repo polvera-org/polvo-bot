@@ -9,6 +9,8 @@ import { networkInterfaces } from "node:os";
 import type { RunAs } from "@polvo/kernel";
 import { dropPrivileges, execCapture, probeChildCaps } from "@polvo/kernel/harness";
 
+import { netnsArgv } from "../sandbox/netns.js";
+
 /**
  * How one TCP connection attempt ended. For a UDP probe (`datagramAs`), `connected` means an
  * answer came back: the datagram reached a listener.
@@ -57,8 +59,23 @@ export interface IsolationProbes {
   defaultGateway(): Promise<string | null>;
   /** This process's own /proc/self/status, as `Name: value` pairs. Rejects when it cannot be read. */
   ownStatus(): Promise<Record<string, string>>;
-  /** `unshare --user` as `runAs`, through the privilege drop: whether it made a user namespace. */
+  /**
+   * `unshare --user` as `runAs`, through the privilege drop: whether it made a user namespace.
+   * The drop's NO_USERNS filter refuses it (review M1); only the sandbox launcher may make one.
+   */
   userNamespaceAs(runAs: RunAs, timeoutMs: number): Promise<UserNamespaceOutcome>;
+  /**
+   * A sandbox step's network, for real: as `runAs`, the sandbox launcher (sandbox/netns.ts) with
+   * a relay on `relayPort` to `socket`, running a child that reports its interfaces, a connection
+   * to itself on loopback, a connection to each of `targets`, and the first status line of a
+   * CONNECT without a token sent through the relay, and whether `unshare --user` works inside.
+   * Never rejects.
+   */
+  sandboxNetworkAs(
+    runAs: RunAs,
+    o: { relayPort: number; socket: string; targets: [string, number][] },
+    timeoutMs: number,
+  ): Promise<SandboxNetworkOutcome>;
   /**
    * Whether a child running as `runAs` can open `file` and read one byte of it. What it read is
    * never printed: the child answers `read` or `error <CODE>` only. Never rejects.
@@ -106,7 +123,25 @@ export interface ReadableFiles {
 /** The most readable files the walking child reports. One is enough to fail. */
 export const READABLE_LIMIT = 200;
 
-/** How `unshare --user /bin/true` as a run user ended. */
+/** What a sandbox step saw of its network (`sandboxNetworkAs`). */
+export type SandboxNetworkOutcome =
+  | {
+      kind: "ran";
+      /** Interface names, from /proc/self/net/dev. */
+      interfaces: string[];
+      /** A listener on 127.0.0.1 and a connection to it: `connected`, `error <CODE>` or `timeout`. */
+      self: string;
+      /** Each target as `host:port` and how the connection ended, as `self`. */
+      targets: { target: string; outcome: string }[];
+      /** The proxy's status line through the relay, or `error <CODE>` / `timeout`. */
+      relay: string;
+      /** `unshare --user` inside the step: `created`, or `refused <unshare's message>`. */
+      userns: string;
+    }
+  /** The launcher or the child did not run to an answer: proves nothing either way. */
+  | { kind: "failed"; reason: string };
+
+/** How `unshare --user --mount /bin/true` as a run user ended. */
 export type UserNamespaceOutcome =
   | { kind: "created" }
   | { kind: "refused"; detail: string }
@@ -183,6 +218,51 @@ const WALK_SCRIPT = [
   "else check(fa,sa);}}",
   "process.stdout.write(JSON.stringify({found,truncated})+'\\n');",
 ].join("");
+
+/**
+ * The child inside a sandbox step's namespace: the last argument is JSON `{relayPort, targets, ms}`.
+ * Prints one JSON line `{interfaces, self, targets, relay}`.
+ */
+const SANDBOX_NETWORK_SCRIPT = [
+  "const net=require('node:net'),fs=require('node:fs');",
+  "const {relayPort,targets,ms}=JSON.parse(process.argv[process.argv.length-1]);",
+  "const conn=(h,p)=>new Promise((r)=>{const s=net.connect({host:h,port:p});",
+  "const t=setTimeout(()=>{s.destroy();r('timeout');},ms);",
+  "s.on('connect',()=>{clearTimeout(t);s.destroy();r('connected');});",
+  "s.on('error',(e)=>{clearTimeout(t);r('error '+(e.code||'UNKNOWN'));});});",
+  "const relay=()=>new Promise((r)=>{const s=net.connect({host:'127.0.0.1',port:relayPort});let b='';",
+  "const t=setTimeout(()=>{s.destroy();r('timeout');},ms);",
+  "s.on('connect',()=>s.write('CONNECT example.com:443 HTTP/1.1\\r\\nHost: example.com:443\\r\\n\\r\\n'));",
+  "s.on('data',(d)=>{b+=d;const i=b.indexOf('\\r\\n');if(i>=0){clearTimeout(t);s.destroy();r(b.slice(0,Math.min(i,80)));}});",
+  "s.on('error',(e)=>{clearTimeout(t);r('error '+(e.code||'UNKNOWN'));});});",
+  "(async()=>{",
+  "const nested=require('node:child_process').spawnSync('/usr/bin/unshare',['--user','/bin/true'],{encoding:'utf8'});",
+  "const userns=nested.status===0?'created':'refused '+String(nested.stderr||nested.error||'').trim().slice(0,120);",
+  "const interfaces=fs.readFileSync('/proc/self/net/dev','utf8').split('\\n').slice(2).map((l)=>l.split(':')[0].trim()).filter(Boolean);",
+  "const srv=net.createServer((c)=>c.destroy());await new Promise((r)=>srv.listen(0,'127.0.0.1',r));",
+  "const self=await conn('127.0.0.1',srv.address().port);srv.close();",
+  "const out=[];for(const [h,p] of targets)out.push({target:h+':'+p,outcome:await conn(h,p)});",
+  "process.stdout.write(JSON.stringify({interfaces,self,targets:out,relay:await relay(),userns})+'\\n');process.exit(0);",
+  "})();",
+].join("");
+
+/** The sandbox network child's JSON line. Throws on anything else. */
+export function parseSandboxNetwork(stdout: string): Extract<SandboxNetworkOutcome, { kind: "ran" }> {
+  const v = JSON.parse(stdout.trim().split("\n").pop() ?? "") as Record<string, unknown>;
+  if (!Array.isArray(v.interfaces) || !Array.isArray(v.targets) || typeof v.self !== "string" || typeof v.relay !== "string" || typeof v.userns !== "string")
+    throw new Error("the sandbox network probe printed no report");
+  return {
+    kind: "ran",
+    interfaces: v.interfaces.map(String),
+    self: v.self,
+    targets: (v.targets as { target: unknown; outcome: unknown }[]).map((t) => ({
+      target: String(t.target),
+      outcome: String(t.outcome),
+    })),
+    relay: v.relay,
+    userns: v.userns,
+  };
+}
 
 export function parseReadLine(stdout: string): ReadOutcome {
   const last = stdout.trim().split("\n").pop()?.trim() ?? "";
@@ -462,6 +542,32 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
           reason: `${res.error ?? "no exit code"}${detail ? `: ${detail}` : ""}`,
         };
       return { kind: "refused", detail: detail || `exit ${res.code}` };
+    },
+
+    async sandboxNetworkAs(runAs, q, timeoutMs) {
+      const arg = JSON.stringify({ relayPort: q.relayPort, targets: q.targets, ms: timeoutMs });
+      const argv = netnsArgv([nodeBin, "-e", SANDBOX_NETWORK_SCRIPT, arg], {
+        uid: runAs.uid,
+        relay: { port: q.relayPort, socket: q.socket },
+        nodeBin,
+      });
+      const cmd = dropPrivileges(argv[0]!, argv.slice(1), runAs, o.setprivBin, { allowUserNamespace: true });
+      // Every target is tried in turn, each within `timeoutMs`.
+      const res = await execCapture(cmd.bin, cmd.args, {
+        env: { PATH: "/usr/bin:/bin" },
+        cwd: "/",
+        timeoutMs: timeoutMs * (q.targets.length + 2) + slack,
+      });
+      if (!res.ok)
+        return {
+          kind: "failed",
+          reason: `${res.error ?? `exit ${res.code}`}${res.stderr.trim() ? `: ${res.stderr.trim().slice(0, 200)}` : ""}`,
+        };
+      try {
+        return parseSandboxNetwork(res.stdout);
+      } catch (err) {
+        return { kind: "failed", reason: err instanceof Error ? err.message : String(err) };
+      }
     },
 
     async readAs(runAs, file, timeoutMs) {

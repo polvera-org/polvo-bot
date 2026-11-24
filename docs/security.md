@@ -53,7 +53,32 @@ depth.
 | **Loopback http only for a fake GitHub,** and only when `POLVO_GITHUB_GIT_BASE` is itself loopback http and `NODE_ENV` is not `production`. `deploy.sh install` refuses http or loopback GitHub bases | `packages/workspaces/src/remote.ts` | Clear-text git in production |
 | **Caps and pause.** Per-repo daily caps and per-PR caps, checked and counted in one transaction, with schema ceilings; a per-tick limit on new PRs; global and per-repo pause checked at every tick and every node | `packages/shared/src/github.ts`, `trigger.ts`, `review.ts`, `fix.ts` | Cost and noise from a burst of PRs |
 | **Consent cannot be manufactured.** Bundle and instance installs land switched off, and no agent tool creates or enables an automation | `packages/automations/src/automations.ts` | An agent turning on posting by itself |
-| **Sandboxed checks** (users mode). A slot uid, a copy of the committed tree in the slot's own folder (the checkout is never chowned), made a git repository of its own from objects only: the commits from the merge base with the pull request's base to the checked commit, each with its tree, shallow at that merge base; no config, remote, credential, hook or other ref of the checkout. That history is walked in the checkout's `.git`, which Bram can write, with grafts (`GIT_GRAFT_FILE=/dev/null`), replace refs and the commit-graph file (`core.commitGraph=false`) off, so a planted file cannot give the head another branch's commit as a parent. A HOME of its own, an env built from nothing, network off (registry only for the install), `prlimit`, a timeout that kills the process group, and every slot process killed before and after. The session's workspace must belong to the calling plugin | `packages/engine/src/sandbox/` | PR code reaching other spaces' files or the network (R-01, R-04, R-08, R-11) |
+| **Sandboxed checks** (users mode). A slot uid, a copy of the committed tree in the slot's own folder (the checkout is never chowned), made a git repository of its own from objects only: the commits from the merge base with the pull request's base to the checked commit, each with its tree, shallow at that merge base; no config, remote, credential, hook or other ref of the checkout. That history is walked in the checkout's `.git`, which Bram can write, with grafts (`GIT_GRAFT_FILE=/dev/null`), replace refs and the commit-graph file (`core.commitGraph=false`) off, so a planted file cannot give the head another branch's commit as a parent. A HOME of its own, an env built from nothing, a network of its own per step ([below](#sandboxed-checks-a-network-of-their-own); registry only for the install), `prlimit`, a timeout that kills the process group, and every slot process killed before and after. The session's workspace must belong to the calling plugin | `packages/engine/src/sandbox/` | PR code reaching other spaces' files or the network (R-01, R-04, R-08, R-11) |
+
+### Sandboxed checks: a network of their own
+
+Each step of a sandboxed check runs in a fresh user and network namespace
+(`packages/engine/src/sandbox/netns.ts`, behind the `StepRuntime` seam in `runtime.ts`).
+
+- **Its own loopback, nothing else.** The only interface is `lo`, private to the step: a test
+  server on `127.0.0.1` (any port, port 0 included) and its client meet, and nothing outside does.
+  The API, its proxies (4420, 4421, 4423), Postgres, the LAN, the internet and other slots have no
+  route from inside.
+- **Egress through the proxy only.** A `registry` step gets `HTTPS_PROXY` at `127.0.0.1:<port>`
+  inside its namespace; a relay there forwards to the egress proxy's unix socket, whose per-step
+  token allows the registry hosts alone. A step with network `off` has no relay. Without the
+  socket the step does not run.
+- **No namespace of its own making.** The command runs as the slot uid with no capability, under
+  `NO_USERNS` (`packages/kernel/src/harness/proc.ts`): it cannot create a nested user namespace,
+  and with it cannot gain `CAP_NET_ADMIN` over nf_tables (review M1).
+- **Fails closed.** When the namespace or `lo` cannot be set up the step fails (exit 125, "polvo
+  sandbox: ..."); it never runs on the container's network.
+- **`polvo.nft` stays as a second layer** for the slot uids.
+- **Seccomp and AppArmor.** `deploy/workspace/seccomp.json` allows `unshare`/`clone` with
+  `CLONE_NEWUSER` and `CLONE_NEWNET` only; `compose.yaml` pins `apparmor=docker-default`, which
+  allows the user namespace (`unconfined` refuses it on hosts with
+  `apparmor_restrict_unprivileged_userns=1`). See [Known limits](#known-limits). Not available
+  under the systemd install (`RestrictNamespaces=yes`): steps fail closed there.
 
 ### Advisory: declared, recorded, not enforced
 
@@ -427,6 +452,14 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
   untrusted profile alone, and fix checks are not run: fix PRs open as drafts that say so.
 - **The proxy's OAuth path** has not been checked against the real API at the time of writing
   (R-03). Hence the after-release check and the `POLVO_MODEL_PROXY=off` fallback above.
+- **Temporary: the seccomp profile allows user and network namespaces.** Each sandboxed check
+  runs in a network namespace of its own (`packages/engine/src/sandbox/netns.ts`), so
+  `deploy/workspace/seccomp.json` allows `unshare`/`clone` with `CLONE_NEWUSER` and `CLONE_NEWNET`
+  (nothing else). Every other run-user child, and the check's own command, starts through
+  `NO_USERNS` (`packages/kernel/src/harness/proc.ts`), a seccomp filter that refuses it a user
+  namespace (and with it `CAP_NET_ADMIN` over nf_tables); the boot self-test asserts both. This
+  delta is removed when the sandbox runtime moves to Sandcrab (the `StepRuntime` seam,
+  `packages/engine/src/sandbox/runtime.ts`). The egress proxy and its unix socket stay.
 - **No cgroup per sandboxed check.** Limits are per process (`prlimit`, `SLOT_LIMITS` in
   `packages/engine/src/sandbox/slot.ts`): 8 GiB of data memory per process and up to 1024
   processes for the slot's uid, under the service's own `MemoryMax`. A check can still use far
@@ -577,6 +610,7 @@ space on the host is the owner's.
   out: it is host-wide, moves the source ports of every outgoing connection (Docker, Caddy,
   polvo-api), and a port-0 bind would still land at a random port. Loopback replies to a
   connection someone else opened pass too (`ct direction reply`, M1); that opens nothing new.
+  Sandboxed checks are outside this: each step has a loopback of its own.
 - **Child reports steer the lead (M4).** A child's report or note wakes its lead in a run of
   its own, with `merge_child`, `spawn`, `message_child` and `stop_child`, and no owner message in
   between. The host puts each report in a block tagged with a random nonce made for that

@@ -26,6 +26,7 @@ export function privilegedCommand(
   args: string[],
   runAs: RunAs | null,
   setprivBin = SETPRIV_BIN,
+  o: { allowUserNamespace?: boolean } = {},
 ): { bin: string; args: string[] } {
   if (!runAs) return { bin, args };
   if (
@@ -36,7 +37,7 @@ export function privilegedCommand(
   ) {
     throw new WorkspaceError("config", "invalid runAs");
   }
-  return dropPrivileges(bin, args, runAs, setprivBin);
+  return dropPrivileges(bin, args, runAs, setprivBin, o);
 }
 
 export interface ExecResult {

@@ -451,6 +451,10 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       onDecision: (d) => onEgressDecision?.(d),
     });
     egressPort = (await egress.listen()).port;
+    // Sandbox steps run in a network of their own and reach the proxy through this socket
+    // (engine sandbox/netns.ts). DATA/untrusted is 0711: a slot reaches the socket by its name.
+    const untrustedDir = path.join(dataDir, "untrusted");
+    if (existsSync(untrustedDir)) await egress.listenUnix(path.join(untrustedDir, "egress.sock"));
   }
 
   const engineConfig = engineConfigFromEnv(
@@ -478,6 +482,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       : null,
     loginAs: config.harnessLoginUid != null ? { uid: config.harnessLoginUid, gid: config.harnessLoginUid } : null,
     egressPort,
+    egressSocket: egress?.socketPath() ?? null,
     // The computer gate's lines (design 5.1, G1 and G2): only with POLVO_COMPUTER on, since
     // nothing else reads them and the data walk adds to the boot.
     computer: engineConfig.computerOn ? { databaseUrl: config.databaseUrl, dataDir } : null,

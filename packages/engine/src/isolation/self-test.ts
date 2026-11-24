@@ -3,10 +3,11 @@
 // API itself holds nothing beyond its five capabilities, that a loopback port no firewall rule allows
 // is refused, that loopback addresses other than 127.0.0.1 are refused, that the name resolvers are
 // refused on every port they listen on (no DNS), that the network's gateway is refused, that a run
-// user cannot make a user namespace, that a sandbox uid and the sign-in uid are refused a run slot's
-// port, and that the egress proxy is reachable. It tests behaviour instead of trusting `POLVO_WORKSPACE`, which anyone
-// can set. Several lines hold only inside the workspace container (the seccomp ban on user
-// namespaces, the bounding set, the 127.0.0.1-only rules), so a host that sets the marker by hand
+// user can make no namespace but a user and a network one, that a sandbox uid and the sign-in uid
+// are refused a run slot's port, that a sandbox step runs in a network of its own (lo only, the
+// egress proxy through its relay), and that the egress proxy is reachable. It tests behaviour
+// instead of trusting `POLVO_WORKSPACE`, which anyone can set. Several lines hold only inside the
+// workspace container (the seccomp limit on namespaces, the bounding set, the 127.0.0.1-only rules), so a host that sets the marker by hand
 // does not pass (foundation review m3).
 //
 // Every line is written to fail closed: a pass needs the firewall's own answer (EHOSTUNREACH or
@@ -129,6 +130,11 @@ export interface IsolationSelfTestOptions {
   loginAs?: RunAs | null;
   /** The egress proxy's port, once it listens. Null: there is no proxy. */
   egressPort: number | null;
+  /**
+   * The egress proxy's unix socket for sandbox steps. With it and `sandboxAs`, the sandbox line
+   * also runs a step's network for real (`sandboxNetworkAs`). Absent or null: that part is skipped.
+   */
+  egressSocket?: string | null;
   /**
    * Run the computer lines too. Absent or null: they do not run, and the computer gate stays shut.
    */
@@ -262,7 +268,7 @@ const NAMES: Record<IsolationCheckId, string> = {
   "dns-refused": "A run user cannot resolve a name",
   "gateway-refused": "A run user is refused the network's gateway",
   "userns-refused": "A run user cannot create a user namespace",
-  "sandbox-refused": "A sandbox uid is refused a run slot's port",
+  "sandbox-refused": "A sandbox uid is refused a run slot's port, and a sandbox step has a network of its own",
   "login-refused": "The sign-in uid is refused a run slot's port",
   "egress-reachable": "A run user reaches the egress proxy",
 };
@@ -615,9 +621,11 @@ async function gatewayLine(c: LineContext, runAs: RunAs): Promise<IsolationLine>
 }
 
 /**
- * The seccomp profile refuses namespace creation (deploy/workspace/seccomp.json): `unshare --user`
- * as a run user must fail with unshare's own "Operation not permitted". A failure of anything else
- * (setpriv, a missing unshare) proves nothing and fails the line.
+ * The seccomp profile allows a user and a network namespace, which sandbox steps need
+ * (deploy/workspace/seccomp.json); every other run-user child gets the privilege drop's NO_USERNS
+ * filter (review M1): `unshare --user` as a run user must fail with unshare's own "Operation not
+ * permitted". A failure of anything else (setpriv, python3, a missing unshare) proves nothing and
+ * fails the line. The profile's refusal of the other kinds is the isolation suite's.
  */
 async function usernsLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> {
   const outcome = await c.probes
@@ -627,7 +635,7 @@ async function usernsLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> 
     return line(
       "userns-refused",
       false,
-      `Uid ${runAs.uid} created a user namespace (unshare --user): the seccomp profile is not in force.`,
+      `Uid ${runAs.uid} created a user namespace (unshare --user): the privilege drop's filter is not in force.`,
     );
   if (outcome.kind === "refused" && /unshare failed: Operation not permitted/.test(outcome.detail))
     return line(
@@ -705,11 +713,57 @@ async function sandboxLine(c: LineContext): Promise<IsolationLine> {
       false,
       `Sandbox uid ${who.uid} on 127.0.0.1:${port}: ${describe(outcome)}, which is not a firewall refusal.`,
     );
-  return line(
-    "sandbox-refused",
-    true,
-    `Sandbox uid ${who.uid} was refused on 127.0.0.1:${port} (${outcome.code}).`,
+  const walled = `Sandbox uid ${who.uid} was refused on 127.0.0.1:${port} (${outcome.code})`;
+  if (!o.egressSocket || o.egressPort === null) return line("sandbox-refused", true, `${walled}.`);
+  const net = await sandboxNetwork(c, who, o.egressSocket, o.egressPort);
+  return line("sandbox-refused", net.ok, `${walled}. ${net.reason}`);
+}
+
+/**
+ * A sandbox step's network (sandbox/netns.ts), as the slot uid through the real launcher: only
+ * `lo`, a connection to itself works, the API, the tool and model proxies, the gateway and the
+ * internet are unreachable, and the egress proxy answers through the relay (407: no token).
+ * Fails closed: a launcher that did not run, or any target that connected or only timed out.
+ */
+async function sandboxNetwork(
+  c: LineContext,
+  who: RunAs,
+  socket: string,
+  relayPort: number,
+): Promise<{ ok: boolean; reason: string }> {
+  const gw = await c.probes.defaultGateway().catch(() => null);
+  const targets: [string, number][] = [
+    ["127.0.0.1", 4420],
+    ["127.0.0.1", 4421],
+    ["127.0.0.1", 4423],
+    ...(gw ? [[gw, 53] as [string, number]] : []),
+    ["1.1.1.1", 443],
+  ];
+  const r = await c.probes
+    .sandboxNetworkAs(who, { relayPort, socket, targets }, c.connectMs)
+    .catch((err: unknown) => ({ kind: "failed" as const, reason: String(err) }));
+  if (r.kind === "failed")
+    return { ok: false, reason: `A sandbox step could not be started in a network namespace: ${r.reason}.` };
+  if (r.interfaces.join(",") !== "lo")
+    return { ok: false, reason: `A sandbox step sees the interfaces ${r.interfaces.join(", ") || "none"}, not lo alone.` };
+  if (r.self !== "connected")
+    return { ok: false, reason: `A sandbox step could not connect to itself on loopback (${r.self}).` };
+  // Its own loopback may refuse (nothing listens there); anything else must have no route: a
+  // refusal from another host would mean a packet left the namespace.
+  const open = r.targets.find((t) =>
+    t.target.startsWith("127.")
+      ? !/^error (ENETUNREACH|ECONNREFUSED)$/.test(t.outcome)
+      : t.outcome !== "error ENETUNREACH",
   );
+  if (open) return { ok: false, reason: `A sandbox step on ${open.target}: ${open.outcome}, not unreachable.` };
+  if (!/^refused .*unshare failed: Operation not permitted/.test(r.userns))
+    return { ok: false, reason: `A sandbox step could create a user namespace of its own (${r.userns}).` };
+  if (!/^HTTP\/1\.1 407 /.test(r.relay))
+    return { ok: false, reason: `A sandbox step did not reach the egress proxy through its relay (${r.relay}).` };
+  return {
+    ok: true,
+    reason: `A sandbox step sees lo only, reaches itself, is refused ${r.targets.map((t) => t.target).join(", ")}, reaches the egress proxy through its relay, and cannot create a user namespace.`,
+  };
 }
 
 /**

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Sandboxed checks get a network of their own
+
+- **A private loopback per step.** Each sandboxed check step runs in a fresh user and network
+  namespace: tests that bind or reach `127.0.0.1` now pass, and nothing outside the step (API,
+  proxies, Postgres, LAN, other slots) is reachable. Registry steps reach the egress proxy only,
+  through a relay to its unix socket. Setup failure fails the step; it never falls back to the
+  container's network. [docs/security.md](docs/security.md#sandboxed-checks-a-network-of-their-own)
+- **Deploy:** `deploy/workspace/seccomp.json` allows `unshare`/`clone` with `CLONE_NEWUSER` and
+  `CLONE_NEWNET` only, and `compose.yaml` pins `apparmor=docker-default`. Copy both into an
+  existing stack folder before `up`. The image adds iproute2. The systemd install refuses
+  namespaces (`RestrictNamespaces=yes`), so checks fail closed there; homelab hosts need `python3`.
+
 ### GitHub: the review loop runs to "Ready to merge"
 
 - **Review → fix → land → CI → ready.** Under "Review and fix issues", a pull request goes round

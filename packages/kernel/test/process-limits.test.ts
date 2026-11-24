@@ -9,6 +9,8 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import {
   CHOOM_BIN,
+  NO_USERNS,
+  PYTHON_BIN,
   PRLIMIT_BIN,
   RUN_OOM_SCORE,
   SETPRIV_BIN,
@@ -83,7 +85,8 @@ describe("process limits on a harness child", () => {
     // The drop first (so the run user can only lower them), prlimit next, the CLI last.
     const dash = args.indexOf("--");
     expect(args.slice(0, dash)).toContain("--reuid=61000");
-    expect(args.slice(dash + 1)).toEqual([PRLIMIT_BIN, ...withProcessLimits("claude", ["-p"], LIMITS).args]);
+    // NO_USERNS outermost (review M1): the child may not create a user namespace.
+    expect(args.slice(dash + 1)).toEqual([PYTHON_BIN, ...NO_USERNS, PRLIMIT_BIN, ...withProcessLimits("claude", ["-p"], LIMITS).args]);
   });
 
   it("choom goes innermost: setpriv, then prlimit, then choom -n 800, then the CLI (G3)", () => {
@@ -100,7 +103,7 @@ describe("process limits on a harness child", () => {
     spawnHarness({ bin: "claude", args: ["-p"], env: {}, runAs: { uid: 61000, gid: 61000 }, limits: LIMITS, oomScore: 800, spawnFn });
     const args = spawned[0]!.args;
     expect(spawned[0]!.bin).toBe(SETPRIV_BIN);
-    const afterDrop = args.slice(args.indexOf("--") + 1);
+    const afterDrop = args.slice(args.indexOf("--") + 1 + 1 + NO_USERNS.length);
     expect(afterDrop[0]).toBe(PRLIMIT_BIN);
     const afterLimits = afterDrop.slice(afterDrop.indexOf("--") + 1);
     expect(afterLimits).toEqual([CHOOM_BIN, "-n", "800", "--", "claude", "-p"]);

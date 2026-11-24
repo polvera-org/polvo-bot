@@ -47,6 +47,9 @@ import path from "node:path";
 import { holdRunUser } from "@polvo/kernel/harness";
 import { buildGitEnv, privilegedCommand, type RunAs } from "@polvo/workspaces";
 
+import { netnsArgv } from "./netns.js";
+import type { StepNetwork, StepRuntime } from "./runtime.js";
+
 export const SANDBOX_OUTPUT_BYTES = 64 * 1024;
 export const PRLIMIT = "/usr/bin/prlimit";
 /**
@@ -294,8 +297,18 @@ export function sandboxEnv(dataDir: string, p: SlotPaths, nodeBin?: string): Rec
 
 /** What the host does. Injectable so the ownership logic is tested on any OS. */
 export interface SlotOps {
-  /** The command line that runs `argv` as `as` (null: the API's own user), under SLOT_LIMITS when `limits`. */
-  command(argv: string[], as: RunAs | null, limits: boolean): { bin: string; args: string[] };
+  /**
+   * The command line that runs `argv` as `as` (null: the API's own user), under SLOT_LIMITS when
+   * `limits`. It may create a user namespace only with `allowUserNamespace`: the launcher's.
+   */
+  command(
+    argv: string[],
+    as: RunAs | null,
+    limits: boolean,
+    o?: { allowUserNamespace?: boolean },
+  ): { bin: string; args: string[] };
+  /** What isolates a step (runtime.ts): the network namespace launcher today. */
+  runtime: StepRuntime;
   lstat(p: string): Promise<Stats | null>;
   /** One level, never recursive. */
   mkdir(p: string, mode: number): Promise<void>;
@@ -319,12 +332,22 @@ export interface SlotOps {
 }
 
 export function defaultSlotOps(): SlotOps {
-  const command: SlotOps["command"] = (argv, as, limits) => {
+  const command: SlotOps["command"] = (argv, as, limits, o) => {
     const [bin, ...args] = limits ? [PRLIMIT, ...SLOT_LIMITS, "--", ...argv] : argv;
-    return privilegedCommand(bin!, args, as);
+    return privilegedCommand(bin!, args, as, undefined, o);
   };
   return {
     command,
+    runtime: {
+      // The launcher's own drop may make a user namespace; it refuses one to the step (NO_USERNS).
+      command: ({ argv, uid, network }) =>
+        command(
+          netnsArgv(argv, { uid, relay: network.kind === "proxy" ? { port: network.port, socket: network.socket } : null }),
+          { uid, gid: uid },
+          true,
+          { allowUserNamespace: true },
+        ),
+    },
     lstat: (p) => lstat(p).catch(() => null),
     mkdir: async (p, mode) => {
       await mkdir(p, { mode });
@@ -838,7 +861,11 @@ export async function copyHistory(
   }
 }
 
-/** One step, as the slot, in the copy, under SLOT_LIMITS. */
+/**
+ * One step, as the slot, in the copy, under SLOT_LIMITS, in a network namespace of its own
+ * (the runtime, runtime.ts): with a `proxy` network, the egress proxy is reachable at
+ * 127.0.0.1:<port>; with `none`, nothing outside the step is.
+ */
 export function runStep(
   ops: SlotOps,
   o: {
@@ -847,11 +874,12 @@ export function runStep(
     command: string;
     env: Record<string, string>;
     timeoutMs: number;
+    network: StepNetwork;
     signal?: AbortSignal;
   },
 ): Promise<RunResult> {
   const argv = ["/bin/sh", "-c", STEP_SCRIPT, "polvo-sandbox", o.p.work, o.p.tmp, o.command];
-  return run(ops.command(argv, { uid: o.uid, gid: o.uid }, true), {
+  return run(ops.runtime.command({ argv, uid: o.uid, workspace: o.p.work, network: o.network }), {
     cwd: o.p.dir,
     env: o.env,
     timeoutMs: o.timeoutMs,

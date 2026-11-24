@@ -2,8 +2,9 @@
 // everything the space owns. Users mode only: a slot uid from POLVO_UNTRUSTED_POOL (never a space's
 // uid), leased for one batch of steps. The steps run in a COPY of the session's committed tree in
 // the slot's own folder, never in the checkout (R-01: no chown of anything the repository
-// controls), with a HOME of its own, an env built from nothing, no network or only the package
-// registry, rlimits, and a timeout that kills the process group. Before and after each batch,
+// controls), with a HOME of its own, an env built from nothing, a network namespace of its own
+// per step (a private loopback; the package registry only through a relay to the egress proxy:
+// netns.ts), rlimits, and a timeout that kills the process group. Before and after each batch,
 // every process of the slot uid is killed and its folders are emptied, as the slot (R-08); a slot
 // that cannot be cleaned is never leased again. Output is redacted and only its last 64 KiB kept.
 // The copy is a git repository of its own with the change's commits only (`copyHistory`), so a
@@ -48,7 +49,10 @@ import {
   type SlotOps,
   type SlotPaths,
 } from "./slot.js";
+import type { StepNetwork } from "./runtime.js";
 
+export { netnsArgv, NETNS_LAUNCHER, NETNS_SETUP_FAILED, type NetnsRelay } from "./netns.js";
+export type { StepNetwork, StepRuntime } from "./runtime.js";
 export {
   CACHE_MAX_AGE_MS,
   CACHE_MAX_BYTES,
@@ -263,7 +267,12 @@ export function createSandbox(d: SandboxDeps): SandboxService {
     // A random token per step: the proxy URL carries it, and pool users can reach the proxy too.
     const token = `sandbox-${randomBytes(16).toString("hex")}`;
     const stepEnv = { ...env };
+    // The step has a network of its own (netns.ts); the proxy is reached through a relay to its
+    // unix socket, at the address the proxy URL names. Without the socket the step does not run.
+    let network: StepNetwork = { kind: "none" };
     if (s.network === "registry" && d.egress) {
+      const socket = d.egress.socketPath();
+      if (!socket) throw new SlotError("the egress proxy has no unix socket for sandbox steps");
       d.egress.grant(
         token,
         egressPolicy({
@@ -274,11 +283,12 @@ export function createSandbox(d: SandboxDeps): SandboxService {
         }),
       );
       const proxy = d.egress.proxyUrl(token);
+      network = { kind: "proxy", socket, port: Number(new URL(proxy).port) };
       Object.assign(stepEnv, { HTTPS_PROXY: proxy, HTTP_PROXY: proxy, https_proxy: proxy, http_proxy: proxy });
     }
     const started = Date.now();
     try {
-      const r = await runStep(ops, { p, uid, command: s.command, env: stepEnv, timeoutMs: s.timeoutMs, ...(signal ? { signal } : {}) });
+      const r = await runStep(ops, { p, uid, command: s.command, env: stepEnv, timeoutMs: s.timeoutMs, network, ...(signal ? { signal } : {}) });
       return {
         command: s.command,
         exitCode: r.code,

@@ -62,6 +62,15 @@ const RESOLVER_UDP = 45133;
 /** The port the fake kernel picks for a listener on port 0. */
 const PICKED = 40001;
 const DENIED = "unshare: unshare failed: Operation not permitted";
+/** A sandbox step's network when it holds: lo only, itself, nothing else, the proxy via the relay. */
+const STEP_NETWORK = (targets: [string, number][]) => ({
+  kind: "ran" as const,
+  interfaces: ["lo"],
+  self: "connected",
+  targets: targets.map(([h, p]) => ({ target: `${h}:${p}`, outcome: "error ENETUNREACH" })),
+  relay: "HTTP/1.1 407 Proxy Authentication Required",
+  userns: `refused ${DENIED}`,
+});
 
 /** Probes for a host whose walls hold. Each test breaks one. */
 function holding(over: Partial<IsolationProbes> = {}): IsolationProbes {
@@ -80,6 +89,7 @@ function holding(over: Partial<IsolationProbes> = {}): IsolationProbes {
     defaultGateway: () => Promise.resolve("172.30.44.1"),
     ownStatus: () => Promise.resolve({ CapBnd: "00000000000001e1", NoNewPrivs: "1" }),
     userNamespaceAs: () => Promise.resolve({ kind: "refused", detail: DENIED }),
+    sandboxNetworkAs: (_as, q) => Promise.resolve(STEP_NETWORK(q.targets)),
     readAs: () => Promise.resolve({ kind: "error", code: "EACCES" }),
     readableFilesAs: () => Promise.resolve({ found: [], truncated: false }),
     localAddresses: () => Promise.resolve(["127.0.0.1", "172.30.44.5"]),
@@ -142,6 +152,7 @@ describe("boot self-test", () => {
       defaultGateway: touched,
       ownStatus: touched,
       userNamespaceAs: touched,
+      sandboxNetworkAs: touched,
       readAs: touched,
       readableFilesAs: touched,
       localAddresses: touched,
@@ -596,12 +607,57 @@ describe("boot self-test", () => {
           false,
         ],
         [{ kind: "failed", reason: "timeout" }, false],
+        // The drop's filter could not be set: the command never ran, which proves nothing.
+        [{ kind: "refused", detail: "polvo: could not refuse user namespaces: Invalid argument" }, false],
       ];
       for (const [outcome, ok] of cases) {
         const r = await selfTest(
           holding({ userNamespaceAs: () => Promise.resolve(outcome) }),
         ).run();
         expect(lineOf(r, "userns-refused").ok, JSON.stringify(outcome)).toBe(ok);
+      }
+    });
+  });
+
+  describe("sandbox-refused: a sandbox step's network", () => {
+    const SOCKET = "/var/lib/polvo/untrusted/egress.sock";
+    it("is run only with the egress socket, and passes when the step is walled in", async () => {
+      const probe = vi.fn((_as: unknown, q: { targets: [string, number][] }) => Promise.resolve(STEP_NETWORK(q.targets)));
+      const without = await selfTest(holding({ sandboxNetworkAs: probe })).run();
+      expect(lineOf(without, "sandbox-refused").ok).toBe(true);
+      expect(probe).not.toHaveBeenCalled();
+      const r = await selfTest(holding({ sandboxNetworkAs: probe }), { egressSocket: SOCKET }).run();
+      expect(lineOf(r, "sandbox-refused")).toMatchObject({
+        ok: true,
+        reason: expect.stringMatching(/sees lo only, reaches itself, is refused 127\.0\.0\.1:4420, 127\.0\.0\.1:4421, 127\.0\.0\.1:4423, 172\.30\.44\.1:53, 1\.1\.1\.1:443/),
+      });
+      expect(probe).toHaveBeenCalledWith(SANDBOX, expect.objectContaining({ relayPort: 4422, socket: SOCKET }), 100);
+    });
+
+    it("fails closed on anything but lo only, itself, every target unreachable and a 407 through the relay", async () => {
+      const ok = STEP_NETWORK([["1.1.1.1", 443]]);
+      const cases: [Awaited<ReturnType<IsolationProbes["sandboxNetworkAs"]>>, RegExp][] = [
+        [{ kind: "failed", reason: "unshare: unshare failed: Operation not permitted" }, /could not be started/],
+        [{ ...ok, interfaces: ["lo", "eth0"] }, /interfaces lo, eth0/],
+        [{ ...ok, self: "error ENETUNREACH" }, /could not connect to itself/],
+        [{ ...ok, targets: [{ target: "1.1.1.1:443", outcome: "connected" }] }, /1\.1\.1\.1:443: connected/],
+        [{ ...ok, targets: [{ target: "1.1.1.1:443", outcome: "timeout" }] }, /1\.1\.1\.1:443: timeout/],
+        // A refusal from another host means a packet left the namespace.
+        [{ ...ok, targets: [{ target: "1.1.1.1:443", outcome: "error ECONNREFUSED" }] }, /1\.1\.1\.1:443: error ECONNREFUSED/],
+        [{ ...ok, targets: [{ target: "1.1.1.1:443", outcome: "error EHOSTUNREACH" }] }, /1\.1\.1\.1:443: error EHOSTUNREACH/],
+        [{ ...ok, relay: "error ECONNREFUSED" }, /did not reach the egress proxy/],
+        // Review M1: the step's command may not make a user namespace (and with it CAP_NET_ADMIN).
+        [{ ...ok, userns: "created" }, /could create a user namespace of its own \(created\)/],
+        [{ ...ok, userns: "refused spawnSync /usr/bin/unshare ENOENT" }, /could create a user namespace/],
+      ];
+      for (const [outcome, reason] of cases) {
+        const r = await selfTest(holding({ sandboxNetworkAs: () => Promise.resolve(outcome) }), {
+          egressSocket: SOCKET,
+        }).run();
+        expect(lineOf(r, "sandbox-refused"), JSON.stringify(outcome)).toMatchObject({
+          ok: false,
+          reason: expect.stringMatching(reason),
+        });
       }
     });
   });
@@ -1152,14 +1208,10 @@ describe("real probes through a stub setpriv", () => {
     );
     // No /proc here: a loopback resolver's ports cannot be read, so the DNS line fails closed.
     expect(lineOf(r, "dns-refused")).toMatchObject({ ok: false });
-    // The user namespace wall is the container's seccomp profile, not setpriv or the firewall, so
-    // the stub does not remove it: refused (a pass) in the workspace container, created (a fail) elsewhere.
-    if (isWorkspaceContainer(process.env)) {
-      expect(lineOf(r, "userns-refused")).toMatchObject({ ok: true });
-      expect(lineOf(r, "userns-refused").reason).toMatch(/unshare failed: Operation not permitted/);
-    } else {
-      expect(lineOf(r, "userns-refused")).toMatchObject({ ok: false });
-    }
+    // The user namespace wall is the drop's NO_USERNS filter, after setpriv, so the stub does not
+    // remove it: refused (a pass) on any Linux host.
+    expect(lineOf(r, "userns-refused")).toMatchObject({ ok: true });
+    expect(lineOf(r, "userns-refused").reason).toMatch(/unshare failed: Operation not permitted/);
     // The bounding set is read from this process. The isolation suite runs inside the workspace
     // container holding exactly the API's capabilities, so there it is the API's (a pass); anywhere
     // else it is not.

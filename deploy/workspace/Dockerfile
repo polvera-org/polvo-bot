@@ -96,6 +96,7 @@ FROM ${DEBIAN_IMAGE} AS base
 #   gpgv             verifies the signed Claude manifest (S6); no full gnupg needed
 #   util-linux       /usr/bin/setpriv (privilege drop) and /usr/bin/prlimit (sandbox slots)
 #   nftables         the entrypoint loads the per-uid egress table (polvo.nft)
+#   iproute2         /bin/ip: a sandbox step brings up the loopback of its own network namespace
 #   git              repos and checkouts; bookworm has 2.39, the API needs 2.38 or newer (S2)
 #   openssh-client   git over ssh
 #   ripgrep          agents call rg from the shell (the CLIs carry their own)
@@ -105,7 +106,7 @@ FROM ${DEBIAN_IMAGE} AS base
 #   less procps file    everyday shell tools agents expect (ps, file, a pager for git)
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl jq gpgv util-linux nftables git openssh-client ripgrep \
+      ca-certificates curl jq gpgv util-linux nftables iproute2 git openssh-client ripgrep \
       python3 build-essential xz-utils unzip zip less procps file \
  && rm -rf /var/lib/apt/lists/*
 

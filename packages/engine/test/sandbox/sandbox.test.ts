@@ -23,6 +23,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SandboxStep, SpaceRef } from "@polvo/kernel";
+import { NO_USERNS } from "@polvo/kernel/harness";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import type { RunAs } from "@polvo/workspaces";
 
@@ -45,6 +46,8 @@ import {
 } from "../../src/sandbox/index.js";
 import { sandboxEnv, sandboxPath, shimDir } from "../../src/sandbox/slot.js";
 import type { EgressProxy } from "../../src/egress/index.js";
+import { NETNS_LAUNCHER, netnsArgv } from "../../src/sandbox/netns.js";
+import type { StepNetwork } from "../../src/sandbox/runtime.js";
 
 const SPACE: SpaceRef = { id: "11111111-1111-4111-8111-111111111111", schemaName: "space_abc", slug: "a", timezone: "UTC" };
 const OTHER_SPACE: SpaceRef = { id: "22222222-2222-4222-8222-222222222222", schemaName: "space_def", slug: "b", timezone: "UTC" };
@@ -55,16 +58,26 @@ interface Recorded {
   argv: string[];
   as: RunAs | null;
   limits: boolean;
+  userns: boolean;
 }
 
 function recordingOps(o: { kill?: () => boolean } = {}) {
   const commands: Recorded[] = [];
   const lchowns: { path: string; uid: number; gid: number }[] = [];
   const kills: number[] = [];
+  /** What each step's network namespace would have been (netns.ts): the step runs without one here. */
+  const isolated: { uid: number; workspace: string; network: StepNetwork }[] = [];
   const ops: SlotOps = {
-    command(argv, as, limits) {
-      commands.push({ argv, as, limits });
+    command(argv, as, limits, o) {
+      commands.push({ argv, as, limits, userns: o?.allowUserNamespace === true });
       return { bin: argv[0]!, args: argv.slice(1) };
+    },
+    runtime: {
+      command({ argv, ...o }) {
+        isolated.push(o);
+        commands.push({ argv, as: { uid: o.uid, gid: o.uid }, limits: true, userns: true });
+        return { bin: argv[0]!, args: argv.slice(1) };
+      },
     },
     lstat: (p) => lstat(p).catch(() => null),
     mkdir: async (p, mode) => {
@@ -84,10 +97,12 @@ function recordingOps(o: { kill?: () => boolean } = {}) {
     },
     selfUid: process.getuid!(),
   };
-  return { ops, commands, lchowns, kills };
+  return { ops, commands, lchowns, kills, isolated };
 }
 
-function fakeEgress() {
+const SOCKET = "/data/untrusted/egress.sock";
+
+function fakeEgress(o: { socket?: string | null } = {}) {
   const grants: string[] = [];
   const revoked: string[] = [];
   const egress = {
@@ -97,6 +112,7 @@ function fakeEgress() {
     },
     revoke: (token: string) => void revoked.push(token),
     proxyUrl: (token: string) => `http://polvo:${token}@127.0.0.1:4422`,
+    socketPath: () => (o.socket === undefined ? SOCKET : o.socket),
   } as unknown as EgressProxy;
   return { egress, grants, revoked };
 }
@@ -325,6 +341,36 @@ describe("Sandbox.exec plugin check (R-11)", () => {
   });
 });
 
+describe("the network namespace launcher (netns.ts)", () => {
+  it("wraps the step in unshare -rn and the launcher, with or without a relay", () => {
+    const argv = ["/bin/sh", "-c", "true"];
+    expect(netnsArgv(argv, { uid: SLOT, relay: null, nodeBin: "/n" })).toEqual([
+      "/usr/bin/unshare", "--user", "--map-root-user", "--net", "--",
+      "/n", "-e", NETNS_LAUNCHER, String(SLOT), "-", "-", "--", ...argv,
+    ]);
+    expect(netnsArgv(argv, { uid: SLOT, relay: { port: 4422, socket: SOCKET }, nodeBin: "/n" }).slice(8)).toEqual([
+      String(SLOT), "4422", SOCKET, "--", ...argv,
+    ]);
+    for (const bad of [
+      { uid: 0, relay: null },
+      { uid: SLOT, relay: { port: 0, socket: SOCKET } },
+      { uid: SLOT, relay: { port: 4422, socket: "" } },
+    ])
+      expect(() => netnsArgv(argv, bad)).toThrow(/invalid/);
+  });
+
+  it("the launcher brings lo up, then runs the command as the slot uid in a nested user namespace", () => {
+    expect(NETNS_LAUNCHER).toContain("'/bin/ip',['link','set','lo','up']");
+    // The command runs through NO_USERNS: it cannot make a user namespace of its own (review M1).
+    expect(NETNS_LAUNCHER).toContain(
+      `'/usr/bin/unshare',['--user','--map-user='+uid,'--map-group='+uid,'--','/usr/bin/python3',...${JSON.stringify(NO_USERNS)},...cmd]`,
+    );
+    // The relay listens on 127.0.0.1 inside the namespace only, and fails the step when it cannot.
+    expect(NETNS_LAUNCHER).toContain("s.listen(Number(port),'127.0.0.1',run)");
+    expect(NETNS_LAUNCHER).toContain("process.exit(125)");
+  });
+});
+
 describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
   it("copies the committed tree, never touches the checkout or anything a link points at", async () => {
     const rec = recordingOps();
@@ -398,6 +444,8 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
       ["polvo-sandbox", SLOT, true],
     ]);
     expect(who[10]).toEqual(["sh", "polvo-wipe", SLOT, false]);
+    // Only the steps (the namespace launcher) may make a user namespace (review M1).
+    expect(rec.commands.map((c) => c.userns)).toEqual(who.map((w) => w[1] === "polvo-sandbox"));
     expect(rec.commands.every((c) => c.as !== null)).toBe(true);
     // R-08: every process of the slot is killed before, after each step, and at the end.
     expect(rec.kills).toEqual([SLOT, SLOT, SLOT, SLOT, SLOT]);
@@ -411,6 +459,27 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     expect(eg.grants).toHaveLength(1);
     expect(eg.grants[0]).toMatch(/^sandbox-[0-9a-f]{32}$/);
     expect(eg.revoked).toEqual(expect.arrayContaining(eg.grants));
+    // Each step in a network of its own; the registry step relays 127.0.0.1:4422 to the socket.
+    expect(rec.isolated).toEqual([
+      { uid: SLOT, workspace: p.work, network: { kind: "proxy", socket: SOCKET, port: 4422 } },
+      { uid: SLOT, workspace: p.work, network: { kind: "none" } },
+      { uid: SLOT, workspace: p.work, network: { kind: "none" } },
+    ]);
+  });
+
+  it("refuses a registry step when the egress proxy has no socket for it, and runs nothing", async () => {
+    const rec = recordingOps();
+    const eg = fakeEgress({ socket: null });
+    await expect(
+      sandbox({ ops: rec.ops, egress: eg.egress }).exec(SPACE, {
+        pluginId: "github",
+        sessionId: "s",
+        steps: [step("echo ran", "registry")],
+      }),
+    ).rejects.toThrow(/no unix socket for sandbox steps/);
+    expect(rec.isolated).toEqual([]);
+    expect(rec.commands.some((c) => c.argv.includes("polvo-sandbox"))).toBe(false);
+    expect(eg.grants).toEqual([]);
   });
 
   it("gives the next batch (another space's) nothing of the last one", async () => {

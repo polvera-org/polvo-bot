@@ -2,6 +2,9 @@
 // the fixture is on loopback, tests that must reach it swap `addressAllowed`; every refusal test
 // runs with the real public-only check.
 import { randomBytes } from "node:crypto";
+import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { connect, createServer } from "node:net";
 import type { AddressInfo, Server, Socket } from "node:net";
 
@@ -27,11 +30,11 @@ const basic = (t: string) => `Basic ${Buffer.from(`polvo:${t}`).toString("base64
 
 /** Sends one CONNECT and resolves with the status line and the open socket. */
 async function connectThrough(
-  proxy: { port: number },
+  proxy: { port: number } | { path: string },
   target: string,
   auth?: string,
 ): Promise<{ status: number; head: string; socket: Socket }> {
-  const socket = connect(proxy.port, "127.0.0.1");
+  const socket = "path" in proxy ? connect(proxy.path) : connect(proxy.port, "127.0.0.1");
   await new Promise<void>((r, j) => {
     socket.once("connect", r);
     socket.once("error", j);
@@ -143,6 +146,33 @@ describe("egress proxy", () => {
     });
     expect(proxy.tunnels()).toBe(1);
     socket.destroy();
+  });
+
+  it("serves the same rules on its unix socket, for sandbox steps (netns.ts)", async () => {
+    await start({ loopbackFixture: true });
+    const dir = mkdtempSync(path.join(tmpdir(), "polvo-egress-"));
+    try {
+      const file = path.join(dir, "egress.sock");
+      // A stale socket from a previous start is replaced; a file that is not a socket is refused.
+      writeFileSync(path.join(dir, "plain"), "x");
+      await expect(proxy.listenUnix(path.join(dir, "plain"))).rejects.toThrow(/not a socket/);
+      expect(proxy.socketPath()).toBeNull();
+      await proxy.listenUnix(file);
+      expect(proxy.socketPath()).toBe(file);
+      expect(lstatSync(file).mode & 0o777).toBe(0o666);
+      const t = token();
+      proxy.grant(t, egressPolicy({ runId: "run-u", network: "off", modelHosts: ["model.test"] }));
+      expect((await connectThrough({ path: file }, `model.test:${echoPort}`)).status).toBe(407);
+      expect((await connectThrough({ path: file }, "model.test:22", basic(t))).status).toBe(403);
+      const { status, socket } = await connectThrough({ path: file }, `model.test:${echoPort}`, basic(t));
+      expect(status).toBe(200);
+      expect(await roundTrip(socket, "over the socket")).toBe("over the socket");
+      socket.destroy();
+      await proxy.close();
+      expect(proxy.socketPath()).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("accepts a Bearer token too, and the proxy URL carries the token for HTTPS_PROXY", async () => {
