@@ -3,6 +3,8 @@ import { pgAdapter } from "./pg/adapter.js";
 import { closePool, createPool } from "./pg/pool.js";
 import type { CreatePoolOptions } from "./pg/pool.js";
 import { useAdapter } from "./scope.js";
+import { openSqlite, setActiveSqlite } from "./sqlite/adapter.js";
+import type { SqliteOptions } from "./sqlite/adapter.js";
 
 /** An open database. Opaque on purpose: queries go through the repositories. */
 export interface OpenDatabase {
@@ -10,10 +12,29 @@ export interface OpenDatabase {
   close(): Promise<void>;
 }
 
-/** Opens the configured backend for this process. Postgres: creates the process-wide pool. */
-export function openDatabase(cfg: DbConfig, options: CreatePoolOptions = {}): OpenDatabase {
-  if (cfg.kind === "sqlite") throw new Error("POLVO_DB=sqlite: is not supported yet");
-  createPool(cfg.url, options);
+/**
+ * Opens the configured backend for this process. Postgres: creates the process-wide pool.
+ * SQLite: takes the directory's lockfile and opens (and migrates) the landlord file.
+ */
+export function openDatabase(
+  cfg: DbConfig,
+  options: CreatePoolOptions & SqliteOptions = {},
+): OpenDatabase {
+  if (cfg.kind === "sqlite") {
+    const db = openSqlite(cfg.dir, { onVectorsUnavailable: options.onVectorsUnavailable });
+    useAdapter(db.adapter);
+    setActiveSqlite(db);
+    return {
+      kind: "sqlite",
+      close: async () => {
+        setActiveSqlite(undefined);
+        useAdapter(pgAdapter);
+        await db.close();
+      },
+    };
+  }
+  const { onVectorsUnavailable: _unused, ...poolOptions } = options;
+  createPool(cfg.url, poolOptions);
   useAdapter(pgAdapter);
   return { kind: "postgres", close: closePool };
 }
