@@ -1,6 +1,6 @@
 import { and, desc, eq, lt } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { auditLog } from "../schema/tenant.js";
 import type { ActorKind } from "../schema/tenant.js";
 import { one } from "./util.js";

@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray, lte, sql } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { approvals } from "../schema/tenant.js";
 import type { ApprovalOrigin, ApprovalStatus, DecidedVia, OriginKind } from "../schema/tenant.js";
 import { one } from "./util.js";

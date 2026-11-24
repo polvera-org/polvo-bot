@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { sessionWork } from "../schema/tenant.js";
 import { defined, one } from "./util.js";
 

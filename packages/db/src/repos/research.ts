@@ -1,6 +1,6 @@
 import { and, asc, cosineDistance, desc, eq, gte, inArray, sql } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import {
   rsClusters,
   rsDossierDays,

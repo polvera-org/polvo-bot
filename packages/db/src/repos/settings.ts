@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { spaceSettings } from "../schema/tenant.js";
 import { defined, one } from "./util.js";
 

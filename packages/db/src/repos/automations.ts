@@ -12,7 +12,7 @@ import {
   sql,
 } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { automationNodeRuns, automationRuns, automations } from "../schema/tenant.js";
 import type { AutomationRunState, NodeState, SkipReason } from "../schema/tenant.js";
 import { defined, one } from "./util.js";

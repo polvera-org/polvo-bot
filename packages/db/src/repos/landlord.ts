@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 
 import { and, asc, eq, isNull, lt, sql } from "drizzle-orm";
 
-import { createSpaceSchema, dropSpaceSchema } from "../migrate.js";
-import type { TenantSeed } from "../migrate.js";
-import { withLandlordDb, withLandlordDbTx } from "../pool.js";
-import type { LandlordDb } from "../pool.js";
+import { createSpaceSchema, dropSpaceSchema } from "../pg/migrate.js";
+import type { TenantSeed } from "../pg/migrate.js";
+import { withLandlordDb, withLandlordDbTx } from "../pg/pool.js";
+import type { LandlordDb } from "../pg/pool.js";
 import {
   account,
   bootstrap,

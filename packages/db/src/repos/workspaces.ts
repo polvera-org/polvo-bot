@@ -1,6 +1,6 @@
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { workspaces } from "../schema/tenant.js";
 import type { NetworkPolicy, WorkspaceStatus } from "../schema/tenant.js";
 import { defined, one } from "./util.js";

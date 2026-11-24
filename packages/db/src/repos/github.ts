@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, isNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { ghChecks, ghDaily, ghIdentity, ghPrs, ghQuestions, ghRepos, ghRuns } from "../schema/github.js";
 import { defined, one } from "./util.js";
 

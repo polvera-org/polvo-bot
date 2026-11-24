@@ -1,6 +1,6 @@
 import { and, asc, eq, isNull as sqlIsNull } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { permissionRules } from "../schema/tenant.js";
 import type { PermissionRuleScope } from "../schema/tenant.js";
 

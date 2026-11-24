@@ -41,8 +41,8 @@ export {
   withTenantDb,
   withTenantDbTx,
   withTenantTx,
-} from "./pool.js";
-export type { CreatePoolOptions, LandlordDb, PoolLogger, TenantDb } from "./pool.js";
+} from "./pg/pool.js";
+export type { CreatePoolOptions, LandlordDb, PoolLogger, TenantDb } from "./pg/pool.js";
 
 export {
   LANDLORD_MIGRATIONS,
@@ -54,8 +54,8 @@ export {
   migrateAllSpaces,
   migrateLandlord,
   migrateTenant,
-} from "./migrate.js";
-export type { TenantSeed } from "./migrate.js";
+} from "./pg/migrate.js";
+export type { TenantSeed } from "./pg/migrate.js";
 
 export * from "./repos/landlord.js";
 export * from "./repos/push.js";

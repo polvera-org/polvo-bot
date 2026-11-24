@@ -7,9 +7,9 @@ import pg from "pg";
 
 import { getDatabaseUrl } from "./pool.js";
 import type { TenantDb } from "./pool.js";
-import * as researchSchema from "./schema/research.js";
-import * as tenantSchema from "./schema/tenant.js";
-import { SCHEMA_NAME_RE, schemaNameForSpace } from "./tenant.js";
+import * as researchSchema from "../schema/research.js";
+import * as tenantSchema from "../schema/tenant.js";
+import { SCHEMA_NAME_RE, schemaNameForSpace } from "../tenant.js";
 
 /**
  * Migration runner, ported from `dex:packages/db/src/migrate.ts`. Two drizzle-kit folders:
@@ -25,7 +25,7 @@ import { SCHEMA_NAME_RE, schemaNameForSpace } from "./tenant.js";
 const { Client } = pg;
 
 // Resolves from both `src/` and `dist/`.
-const drizzleRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "drizzle");
+const drizzleRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "drizzle");
 export const LANDLORD_MIGRATIONS = resolve(drizzleRoot, "landlord");
 export const TENANT_MIGRATIONS = resolve(drizzleRoot, "tenant");
 

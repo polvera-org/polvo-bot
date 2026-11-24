@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 
-import type { LandlordDb } from "../pool.js";
+import type { LandlordDb } from "../pg/pool.js";
 import { pushPrefs, pushSubscriptions } from "../schema/landlord.js";
 import { defined, one } from "./util.js";
 

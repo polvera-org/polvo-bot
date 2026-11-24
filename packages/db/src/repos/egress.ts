@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { runEgress } from "../schema/tenant.js";
 import type { EgressRefusal } from "../schema/tenant.js";
 

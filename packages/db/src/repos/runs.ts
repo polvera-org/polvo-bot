@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { and, asc, eq, gt, gte, inArray, sql } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { ACTIVE_RUN_STATES, runEvents, runs, sessions } from "../schema/tenant.js";
 import type { EndReason, OriginKind } from "../schema/tenant.js";
 import { one } from "./util.js";

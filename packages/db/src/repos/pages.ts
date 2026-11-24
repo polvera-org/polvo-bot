@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { pageDeployments, pages } from "../schema/tenant.js";
 import type { PageTarget } from "../schema/tenant.js";
 import { defined, one } from "./util.js";

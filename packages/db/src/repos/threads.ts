@@ -15,7 +15,7 @@ import {
   sql,
 } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import {
   agents,
   automations,

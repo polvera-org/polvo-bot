@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, isNull, lt, sql } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { sessions, sessionWorkspaces } from "../schema/tenant.js";
 import type { OriginKind, PickedBy, SessionChanges, SessionKind } from "../schema/tenant.js";
 import { defined, one } from "./util.js";

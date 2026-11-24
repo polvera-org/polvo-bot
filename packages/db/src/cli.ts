@@ -1,4 +1,4 @@
-import { migrateAll } from "./migrate.js";
+import { migrateAll } from "./pg/migrate.js";
 
 /**
  * `pnpm --filter @polvo/db db:migrate`: landlord, then every space schema, from an empty

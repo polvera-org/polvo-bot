@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { LIVE_PROPOSAL_STATES, WAITING_PROPOSAL_STATES, prProposals } from "../schema/tenant.js";
 import type { ProposalBaseKind, ProposalState, Proposer } from "../schema/tenant.js";
 import { defined, one } from "./util.js";

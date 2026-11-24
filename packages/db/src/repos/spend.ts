@@ -1,6 +1,6 @@
 import { and, eq, gte, sql } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { runs, spend } from "../schema/tenant.js";
 import type { SpendKind } from "../schema/tenant.js";
 import { one } from "./util.js";

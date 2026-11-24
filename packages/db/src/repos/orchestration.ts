@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { children, runs, threads } from "../schema/tenant.js";
 import type { ChildKind, ChildState } from "../schema/tenant.js";
 import type { Thread } from "./threads.js";

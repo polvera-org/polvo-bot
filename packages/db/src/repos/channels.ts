@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { channelBindings, channelInbound } from "../schema/tenant.js";
 import { one } from "./util.js";
 

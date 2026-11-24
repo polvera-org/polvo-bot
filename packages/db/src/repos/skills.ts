@@ -1,6 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { agentSkills, agents, skills } from "../schema/tenant.js";
 import { defined, one } from "./util.js";
 

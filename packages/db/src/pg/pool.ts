@@ -3,11 +3,11 @@ import type { PoolClient, PoolConfig, QueryResult, QueryResultRow } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
-import * as landlordSchema from "./schema/landlord.js";
-import * as researchSchema from "./schema/research.js";
-import * as tenantSchema from "./schema/tenant.js";
-import { requireTenant, runWithTenant, SCHEMA_NAME_RE } from "./tenant.js";
-import type { TenantContext } from "./tenant.js";
+import * as landlordSchema from "../schema/landlord.js";
+import * as researchSchema from "../schema/research.js";
+import * as tenantSchema from "../schema/tenant.js";
+import { requireTenant, runWithTenant, SCHEMA_NAME_RE } from "../tenant.js";
+import type { TenantContext } from "../tenant.js";
 
 /**
  * The process-wide pool and the helpers that pin a client to a space. Ported from

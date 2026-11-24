@@ -1,6 +1,6 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 
-import type { TenantDb } from "../pool.js";
+import type { TenantDb } from "../pg/pool.js";
 import { messages, sessions, threads } from "../schema/tenant.js";
 import type { AuthorKind, MessageStatus } from "../schema/tenant.js";
 import { one, preview } from "./util.js";
