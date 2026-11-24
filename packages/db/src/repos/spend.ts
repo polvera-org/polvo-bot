@@ -97,21 +97,21 @@ function localMidnight(at: Date, tz: string, daysBack: (wall: Date) => number): 
  * Monday 00:00 of the current week in `timezone` (IANA name), as an instant. Computed on the app
  * clock; the first argument is unused and kept for callers that pass a space or a handle.
  */
-export async function weekStart(
+export function weekStart(
   _space: SpaceRef | Db | undefined,
   timezone: string,
   at: Date = new Date(),
 ): Promise<Date> {
-  return localMidnight(at, timezone, (wall) => (wall.getUTCDay() + 6) % 7);
+  return Promise.resolve(localMidnight(at, timezone, (wall) => (wall.getUTCDay() + 6) % 7));
 }
 
 /** 00:00 of the current day in `timezone`, as an instant (automation daily caps). */
-export async function dayStart(
+export function dayStart(
   _space: SpaceRef | Db | undefined,
   timezone: string,
   at: Date = new Date(),
 ): Promise<Date> {
-  return localMidnight(at, timezone, () => 0);
+  return Promise.resolve(localMidnight(at, timezone, () => 0));
 }
 
 /** Sum of run costs (own + tool) and, optionally, `spend` rows since `since`. */
