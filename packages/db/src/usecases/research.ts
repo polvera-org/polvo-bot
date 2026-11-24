@@ -27,7 +27,6 @@ import { js, num, str, toRun, vecEnc } from "../repos/research/rows.js";
 import type { RsNewItem, RsRun, Row } from "../repos/research/rows.js";
 import { inSpaceTx, onSpace } from "../scope.js";
 import { sql } from "../sql.js";
-import { hasVectors } from "../sqlite/vec.js";
 import { now, stamp } from "../repos/rows.js";
 
 export * from "./research-stories.js";
@@ -206,7 +205,7 @@ export function storeResearchItem(
       return "dup_url";
     }
     let duplicateOf: number | null = null;
-    if (o.vec && o.item.platform === "web" && (await hasVectors(db))) {
+    if (o.vec && o.item.platform === "web") {
       const v = vecEnc(o.vec);
       const dist = cosineDistance(db, sql`e.vec`, sql`${v}`);
       const near = await db.one<Row>(sql`

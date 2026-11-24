@@ -13,7 +13,7 @@ import { lstat } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { dbConfigFrom, getUserByEmail, migrateAll, openDatabase, resetPasswordHash } from "@polvo/db";
+import { DatabaseLockedError, dbConfigFrom, getUserByEmail, migrateAll, openDatabase, resetPasswordHash } from "@polvo/db";
 import type { DbConfig } from "@polvo/db";
 import type { Logger } from "@polvo/kernel";
 import type { PushTestResultDto } from "@polvo/shared";
@@ -233,6 +233,13 @@ export async function main(
     out.error(`Unknown command "${command}".\n\n${USAGE}`);
     return 2;
   } catch (err) {
+    if (err instanceof DatabaseLockedError) {
+      out.error(
+        `The polvo server (pid ${err.pid}) has this SQLite database open, and SQLite allows one polvo process at a time. ` +
+          `Stop the server, run "polvo ${command}" again, then start the server.`,
+      );
+      return 1;
+    }
     out.error(err instanceof Error ? err.message : String(err));
     return 1;
   }

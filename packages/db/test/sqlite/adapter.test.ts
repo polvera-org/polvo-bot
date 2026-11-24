@@ -2,7 +2,7 @@
 // per-file mutex that serializes transactions whose bodies await, the one-process lockfile and
 // sqlite-vec. Runs anywhere: no server needed.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,13 +16,14 @@ import { inSpaceTx, onLandlord, onSpace } from "../../src/scope.js";
 import { sql } from "../../src/sql.js";
 import { LOCK_FILE, activeSqlite, openSqlite } from "../../src/sqlite/adapter.js";
 import type { SqliteDatabase } from "../../src/sqlite/adapter.js";
+import { DatabaseLockedError } from "../../src/sqlite/lockfile.js";
 import {
   SQLITE_LANDLORD_MIGRATIONS,
   SQLITE_SPACE_MIGRATIONS,
   migrateSqlite,
   schemaVersion,
 } from "../../src/sqlite/migrate.js";
-import { hasVectors, VECTOR_DIMS } from "../../src/sqlite/vec.js";
+import { VECTOR_DIMS } from "../../src/sqlite/vec.js";
 import { schemaNameForSpace } from "../../src/tenant.js";
 
 const newSpace = (): SpaceRef => {
@@ -90,7 +91,9 @@ describe("schema rules", () => {
 
   it("keep audit_log append-only", async () => {
     await s.adapter.onSpace(newSpace(), async (db) => {
-      await db.run(sql`INSERT INTO audit_log (id, actor_kind, action) VALUES ('a1', 'system', 'x')`);
+      await db.run(
+        sql`INSERT INTO audit_log (id, actor_kind, action) VALUES ('a1', 'system', 'x')`,
+      );
       await expect(db.run(sql`UPDATE audit_log SET action = 'y'`)).rejects.toThrow(/append-only/);
       await expect(db.run(sql`DELETE FROM audit_log`)).rejects.toThrow(/append-only/);
       expect(await count(db, "audit_log")).toBe(1);
@@ -99,7 +102,8 @@ describe("schema rules", () => {
 
   it("report a unique violation with errcode 2067 and the columns", async () => {
     await s.adapter.onSpace(newSpace(), async (db) => {
-      const ins = () => db.run(sql`INSERT INTO agents (id, name, slug) VALUES (${randomUUID()}, 'a', 'dup')`);
+      const ins = () =>
+        db.run(sql`INSERT INTO agents (id, name, slug) VALUES (${randomUUID()}, 'a', 'dup')`);
       await ins();
       await expect(ins()).rejects.toMatchObject({
         errcode: 2067,
@@ -133,11 +137,21 @@ describe("file per space", () => {
     expect(existsSync(join(dir, "spaces", `${b.schemaName}.db`))).toBe(true);
   });
 
+  it("creates every file 0600, its -wal and -shm included", async () => {
+    const a = newSpace();
+    await s.adapter.onSpace(a, (db) => db.run(sql`CREATE TABLE probe (id TEXT PRIMARY KEY)`));
+    const files = [join(dir, "polvo.db"), s.spacePath(a.schemaName)].flatMap((f) =>
+      ["", "-wal", "-shm"].map((x) => f + x).filter((x) => existsSync(x)),
+    );
+    expect(files.length).toBeGreaterThanOrEqual(2);
+    for (const f of files) expect(statSync(f).mode & 0o777, f).toBe(0o600);
+  });
+
   it("rejects a schema name that is not space_<32 hex>", async () => {
     expect(() => s.spacePath("../polvo")).toThrow(/invalid space schema name/);
-    await expect(s.adapter.onSpace({ id: "x", schemaName: "space_x" }, () => Promise.resolve(1))).rejects.toThrow(
-      /invalid space schema name/,
-    );
+    await expect(
+      s.adapter.onSpace({ id: "x", schemaName: "space_x" }, () => Promise.resolve(1)),
+    ).rejects.toThrow(/invalid space schema name/);
   });
 
   it("destroySpace closes the file and deletes it with its -wal and -shm", async () => {
@@ -148,7 +162,11 @@ describe("file per space", () => {
     await s.destroySpace(sp.schemaName);
     for (const f of [path, `${path}-wal`, `${path}-shm`]) expect(existsSync(f)).toBe(false);
     // Using it again starts a fresh, empty space.
-    expect(await s.adapter.onSpace(sp, (db) => db.all(sql`SELECT name FROM sqlite_master WHERE name = 'probe'`))).toEqual([]);
+    expect(
+      await s.adapter.onSpace(sp, (db) =>
+        db.all(sql`SELECT name FROM sqlite_master WHERE name = 'probe'`),
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -187,7 +205,9 @@ describe("transactions", () => {
     };
     await Promise.all([s.adapter.inSpaceTx(sp, body("a")), s.adapter.inSpaceTx(sp, body("b"))]);
     expect(log).toEqual(["a:start", "a:end", "b:start", "b:end"]);
-    const ids = await s.adapter.onSpace(sp, (db) => db.all<{ id: string }>(sql`SELECT id FROM probe ORDER BY id`));
+    const ids = await s.adapter.onSpace(sp, (db) =>
+      db.all<{ id: string }>(sql`SELECT id FROM probe ORDER BY id`),
+    );
     expect(ids.map((r) => r.id)).toEqual(["a0", "b1"]);
   });
 
@@ -247,18 +267,24 @@ describe("transactions", () => {
         }),
       ).rejects.toThrow("inner");
     });
-    const ids = await s.adapter.onSpace(sp, (db) => db.all<{ id: string }>(sql`SELECT id FROM probe`));
+    const ids = await s.adapter.onSpace(sp, (db) =>
+      db.all<{ id: string }>(sql`SELECT id FROM probe`),
+    );
     expect(ids.map((r) => r.id)).toEqual(["outer"]);
   });
 
   it("work the same on the landlord", async () => {
     await expect(
       s.adapter.inLandlordTx(async (db) => {
-        await db.run(sql`INSERT INTO verification (id, identifier, value, expires_at) VALUES ('v', 'i', 'x', '2030-01-01T00:00:00.000Z')`);
+        await db.run(
+          sql`INSERT INTO verification (id, identifier, value, expires_at) VALUES ('v', 'i', 'x', '2030-01-01T00:00:00.000Z')`,
+        );
         throw new Error("no");
       }),
     ).rejects.toThrow("no");
-    const n = await s.adapter.onLandlord((db) => db.one<{ n: number }>(sql`SELECT count(*) AS n FROM verification`));
+    const n = await s.adapter.onLandlord((db) =>
+      db.one<{ n: number }>(sql`SELECT count(*) AS n FROM verification`),
+    );
     expect(n!.n).toBe(0);
   });
 });
@@ -278,6 +304,7 @@ describe("instance hooks", () => {
 
 describe("lockfile", () => {
   it("makes a second open of the directory fail fast", () => {
+    expect(() => openSqlite(dir)).toThrow(DatabaseLockedError);
     expect(() => openSqlite(dir)).toThrow(/another polvo process/);
   });
 
@@ -298,11 +325,16 @@ describe("lockfile", () => {
 describe("sqlite-vec", () => {
   it("loads and answers a cosine KNN on rs_embeddings_vec", async () => {
     await s.adapter.onSpace(newSpace(), async (db) => {
-      expect(await hasVectors(db)).toBe(true);
       const v = (hot: number) =>
         JSON.stringify(Array.from({ length: VECTOR_DIMS }, (_, i) => (i === hot ? 1 : 0)));
-      for (const [id, hot] of [[1, 0], [2, 1], [3, 2]] as const)
-        await db.run(sql`INSERT INTO rs_embeddings_vec (rowid, embedding) VALUES (${id}, ${v(hot)})`);
+      for (const [id, hot] of [
+        [1, 0],
+        [2, 1],
+        [3, 2],
+      ] as const)
+        await db.run(
+          sql`INSERT INTO rs_embeddings_vec (rowid, embedding) VALUES (${id}, ${v(hot)})`,
+        );
       const rows = await db.all<{ rowid: number }>(
         sql`SELECT rowid FROM rs_embeddings_vec WHERE embedding MATCH ${v(1)} AND k = 2 ORDER BY distance`,
       );
@@ -323,7 +355,9 @@ describe("openDatabase", () => {
       expect(await onSpace(sp, (h) => Promise.resolve(h.kind))).toBe("sqlite");
       await inSpaceTx(sp, (h) => h.run(sql`CREATE TABLE probe (id TEXT)`));
       expect(existsSync(activeSqlite().spacePath(sp.schemaName))).toBe(true);
-      expect(await onLandlord((h) => h.one(sql`SELECT count(*) AS n FROM spaces`))).toEqual({ n: 0 });
+      expect(await onLandlord((h) => h.one(sql`SELECT count(*) AS n FROM spaces`))).toEqual({
+        n: 0,
+      });
     } finally {
       await db.close();
     }

@@ -2,9 +2,6 @@ import type { DatabaseSync } from "node:sqlite";
 
 import * as sqliteVec from "sqlite-vec";
 
-import type { Db } from "../db.js";
-import { sql } from "../sql.js";
-
 /**
  * sqlite-vec on SQLite. `rs_embeddings.vec` / `rs_clusters.centroid` hold JSON text; KNN over
  * embeddings uses the `vec0` table `rs_embeddings_vec` (rowid = `rs_embeddings.item_id`, cosine):
@@ -14,28 +11,26 @@ import { sql } from "../sql.js";
 
 export const VECTOR_DIMS = 768;
 
-/** Loads sqlite-vec into `db`. False (and the reason) when this platform has no build of it. */
-export function loadVec(db: DatabaseSync): { ok: true } | { ok: false; reason: string } {
+/**
+ * Loads sqlite-vec into `db`. Required: without it the research stages have no vector search,
+ * so a platform without a build of it fails here, when the database opens, not mid-run.
+ */
+export function loadVec(db: DatabaseSync): void {
   try {
     sqliteVec.load(db);
-    return { ok: true };
   } catch (err) {
-    return { ok: false, reason: (err as Error).message };
+    throw new Error(
+      `SQLite needs the sqlite-vec extension, and it did not load on this platform ` +
+        `(${process.platform}-${process.arch}): ${(err as Error).message}. ` +
+        "Install the sqlite-vec build for this platform, or use Postgres (POLVO_DB=postgres://…).",
+      { cause: err },
+    );
   }
 }
 
-/** Creates the space's vec0 table. Call only after `loadVec` succeeded. */
+/** Creates the space's vec0 table. Call after `loadVec`. */
 export function ensureVecTables(db: DatabaseSync): void {
   db.exec(
     `CREATE VIRTUAL TABLE IF NOT EXISTS rs_embeddings_vec USING vec0(embedding float[${VECTOR_DIMS}] distance_metric=cosine)`,
   );
-}
-
-/** True when the space's vector tables exist (sqlite-vec loaded). Research checks this first. */
-export async function hasVectors(db: Db): Promise<boolean> {
-  if (db.kind !== "sqlite") return true;
-  const row = await db.one(
-    sql`SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'rs_embeddings_vec'`,
-  );
-  return row !== undefined;
 }

@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { mkdirSync, rmSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -42,11 +42,6 @@ interface File {
   readonly db: Db;
   /** Port inside a transaction this async context holds. */
   readonly txDb: Db;
-}
-
-export interface SqliteOptions {
-  /** Called once when sqlite-vec cannot load; research then reports vectors unavailable. */
-  onVectorsUnavailable?: (reason: string) => void;
 }
 
 export interface SqliteDatabase {
@@ -150,16 +145,24 @@ const tx = async <T>(file: File, fn: (db: Db) => Promise<T>): Promise<T> => {
 };
 
 /**
- * Opens the SQLite directory for this process: takes the lockfile, opens and migrates the
- * landlord. Space files open on first use.
+ * Opens the SQLite directory for this process: checks sqlite-vec loads, takes the lockfile,
+ * opens and migrates the landlord. Space files open on first use. Every file is `0600` (its
+ * `-wal` and `-shm` take the same mode).
  */
-export function openSqlite(dir: string, options: SqliteOptions = {}): SqliteDatabase {
+export function openSqlite(dir: string): SqliteDatabase {
+  const probe = new DatabaseSync(":memory:", { allowExtension: true });
+  try {
+    loadVec(probe);
+  } finally {
+    probe.close();
+  }
   mkdirSync(join(dir, "spaces"), { recursive: true, mode: 0o700 });
   const unlock = acquireLock(join(dir, LOCK_FILE));
   const files = new Map<string, File>();
-  let vectorsWarned = false;
 
   const openFile = (path: string, folder: string, space: boolean): File => {
+    closeSync(openSync(path, "a", 0o600));
+    chmodSync(path, 0o600);
     const conn = new DatabaseSync(path, { allowExtension: space, timeout: 5000 });
     try {
       conn.exec("PRAGMA journal_mode = WAL");
@@ -168,12 +171,8 @@ export function openSqlite(dir: string, options: SqliteOptions = {}): SqliteData
       conn.function("regexp", { deterministic: true }, regexp);
       migrateSqlite(conn, folder);
       if (space) {
-        const vec = loadVec(conn);
-        if (vec.ok) ensureVecTables(conn);
-        else if (!vectorsWarned) {
-          vectorsWarned = true;
-          options.onVectorsUnavailable?.(vec.reason);
-        }
+        loadVec(conn);
+        ensureVecTables(conn);
       }
     } catch (err) {
       conn.close();

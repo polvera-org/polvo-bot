@@ -5,7 +5,6 @@ import type { CreatePoolOptions } from "./pg/pool.js";
 import { useAuthDatabase } from "./auth.js";
 import { useAdapter } from "./scope.js";
 import { openSqlite, setActiveSqlite } from "./sqlite/adapter.js";
-import type { SqliteOptions } from "./sqlite/adapter.js";
 
 /** An open database. Opaque on purpose: queries go through the repositories. */
 export interface OpenDatabase {
@@ -26,11 +25,8 @@ export async function closeDatabase(): Promise<void> {
  * Opens the configured backend for this process. Postgres: creates the process-wide pool.
  * SQLite: takes the directory's lockfile and opens (and migrates) the landlord file.
  */
-export function openDatabase(
-  cfg: DbConfig,
-  options: CreatePoolOptions & SqliteOptions = {},
-): OpenDatabase {
-  const close = cfg.kind === "sqlite" ? openSqliteBackend(cfg.dir, options) : openPg(cfg.url, options);
+export function openDatabase(cfg: DbConfig, options: CreatePoolOptions = {}): OpenDatabase {
+  const close = cfg.kind === "sqlite" ? openSqliteBackend(cfg.dir) : openPg(cfg.url, options);
   let closed = false;
   const open: OpenDatabase = {
     kind: cfg.kind,
@@ -45,8 +41,8 @@ export function openDatabase(
   return open;
 }
 
-function openSqliteBackend(dir: string, options: SqliteOptions): () => Promise<void> {
-  const db = openSqlite(dir, { onVectorsUnavailable: options.onVectorsUnavailable });
+function openSqliteBackend(dir: string): () => Promise<void> {
+  const db = openSqlite(dir);
   useAdapter(db.adapter);
   setActiveSqlite(db);
   useAuthDatabase(() => db.landlordConnection());
@@ -58,9 +54,8 @@ function openSqliteBackend(dir: string, options: SqliteOptions): () => Promise<v
   };
 }
 
-function openPg(url: string, options: CreatePoolOptions & SqliteOptions): () => Promise<void> {
-  const { onVectorsUnavailable: _unused, ...poolOptions } = options;
-  createPool(url, poolOptions);
+function openPg(url: string, options: CreatePoolOptions): () => Promise<void> {
+  createPool(url, options);
   useAdapter(pgAdapter);
   return closePool;
 }

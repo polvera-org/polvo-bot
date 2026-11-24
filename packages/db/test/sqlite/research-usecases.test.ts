@@ -13,7 +13,7 @@ import { useAdapter } from "../../src/scope.js";
 import { pgAdapter } from "../../src/pg/adapter.js";
 import { openSqlite } from "../../src/sqlite/adapter.js";
 import type { SqliteDatabase } from "../../src/sqlite/adapter.js";
-import { hasVectors, VECTOR_DIMS } from "../../src/sqlite/vec.js";
+import { VECTOR_DIMS } from "../../src/sqlite/vec.js";
 import { schemaNameForSpace } from "../../src/tenant.js";
 import {
   attachStoryItems,
@@ -82,7 +82,6 @@ describe("research usecases on SQLite", () => {
   });
 
   it("dedups items by URL and by near vector, clusters, ranks and scores", async () => {
-    const vectors = await s.adapter.onSpace(space, (db) => hasVectors(db));
     const run = (
       await openResearchRunByKey(space, {
         job: "research",
@@ -102,7 +101,7 @@ describe("research usecases on SQLite", () => {
       });
     expect(await store(1, unit(0))).toBe("new");
     expect(await store(1, unit(0))).toBe("dup_url");
-    expect(await store(2, unit(0))).toBe(vectors ? "dup_near" : "new");
+    expect(await store(2, unit(0))).toBe("dup_near");
 
     const merge = (c: number[]) => c;
     const a = await clusterResearchItem(space, {

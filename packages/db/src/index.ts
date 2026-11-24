@@ -39,6 +39,7 @@ export { isUniqueViolation, pgErrorCode } from "./errors.js";
 export { dbConfigFrom } from "./config.js";
 export type { DbConfig, DbEnv } from "./config.js";
 export { closeDatabase, openDatabase } from "./lifecycle.js";
+export { DatabaseLockedError } from "./sqlite/lockfile.js";
 export type { OpenDatabase } from "./lifecycle.js";
 export type { SpaceRef } from "./db.js";
 export {
