@@ -95,8 +95,8 @@ const healthRatchet = [
 const DB_LEVEL = "error";
 // A string that starts like a statement: its keywords in one case (`SELECT` or `select`, the way
 // SQL is written; UI copy says "Select") and in a statement's shape, not just its first word.
-// "Select one, or both", "Delete from your library?", "Insert into the doc", "Begin;" and
-// `git update-ref` are not SQL; "SELECT id FROM agents", "UPDATE runs SET x =", "DELETE FROM t
+// "Select one, or both", "Delete from your library?", "Insert into the doc", "Begin;",
+// `git commit` and `git update-ref` are not SQL; "SELECT id FROM agents", "UPDATE runs SET x =", "DELETE FROM t
 // WHERE" and "WITH t AS (" are. (esquery regexes cannot hold a slash.)
 const kw = (words) =>
   words
@@ -111,7 +111,8 @@ const SQL_SHAPES = [
   String.raw`${kw("delete from")}\s+(${IDENT}\s*(${kw("where")}|${kw("returning")}|;|$)|$)`,
   String.raw`${kw("with")}\s+(${kw("recursive")}\s+)?\w+\s+${kw("as")}\s*\(`,
   String.raw`(${kw("create")}|${kw("drop")}|${kw("alter")})\s+((${kw("unique")}|${kw("temp")})\s+)?(${kw("table")}|${kw("index")}|${kw("view")}|${kw("trigger")}|${kw("schema")})\s`,
-  String.raw`(${kw("begin")}(\s+(${kw("immediate")}|${kw("transaction")}))?|${kw("commit")}|${kw("rollback")})\s*;?\s*$`,
+  // Alone, these are words too (`git commit`): only the upper-case statement counts.
+  String.raw`(BEGIN(\s+(IMMEDIATE|TRANSACTION))?|COMMIT|ROLLBACK)\s*;?\s*$`,
 ];
 const SQL_START = `/^\\s*(${SQL_SHAPES.join("|")})/`;
 const DRIVER = {

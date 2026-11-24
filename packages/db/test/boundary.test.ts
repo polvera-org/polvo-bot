@@ -140,6 +140,9 @@ describe("the boundary lint", () => {
       "with conflicts",
       "Create table of contents",
       "git update-ref refs/heads/main",
+      "commit",
+      "rollback",
+      "begin",
     ].map((t): [string, string, string] => [
       `UI copy "${t}"`,
       `const s = ${JSON.stringify(t)};\nexport const f = (say: (s: string) => void) => say(${JSON.stringify(t)});\nexport { s };`,
