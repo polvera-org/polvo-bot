@@ -23,6 +23,8 @@
 // as it did with the last try; a try with only type and lint errors to fix runs on `retryModel`
 // (`modelForTry`); and under `landFixes: "same_repo"` a fix that does not land opens no PR: it
 // is thrown away and one comment on the PR says why (`stopWithoutPr`).
+// GitHub CI (github-loop design §4.1, `fix-ci.ts`): every "Review and fix issues" try gets the
+// head's failed CI jobs as marked data; the `ci` scope fixes only those, and needs CI red to start.
 import {
   findGhRunOfNode,
   getGhDaily,
@@ -82,6 +84,7 @@ import {
   sidePrAllowed,
 } from "./deliver.js";
 import { ciOf } from "./ci.js";
+import { ciBlockFor, nothingToFix } from "./fix-ci.js";
 import { answer, approvedFor, findingsInScope, isTerminal, startError } from "./fix-result.js";
 export { findingsInScope } from "./fix-result.js";
 import { cloneUrlOf } from "./env.js";
@@ -232,7 +235,8 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
   if (review.fromFork) return f.end("skipped", "fork", "This PR comes from a fork, so it gets a review only.");
   if (cfg.findings === "approved" && !(await approvedFor(ctx, review)))
     return f.end("skipped", "nothing_to_fix", "Nothing was approved for a fix on this review.");
-  if (f.findings.length === 0) return f.end("skipped", "nothing_to_fix", "Nothing to fix.");
+  const nothing = await nothingToFix(f);
+  if (nothing) return f.end("skipped", "nothing_to_fix", nothing);
 
   const read = await readPull(f);
   if (!("number" in read)) return read;
@@ -297,6 +301,7 @@ async function startAttempt(f: Fix, o: { workspaceId: string; attempt: number; f
     findings: f.findings,
     scope: cfg.findings,
     checks: checkFailuresPrompt(o.failures),
+    ci: await ciBlockFor(f),
     ...(f.answered.length ? { answers: f.answered.map((a) => ({ askedOn: a.askedOn, comments: a.comments })) } : {}),
   });
   const model = modelForTry(cfg, o.attempt, o.failures);

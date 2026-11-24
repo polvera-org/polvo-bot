@@ -23,9 +23,11 @@ export interface FixScope {
 
 /**
  * The "Review and fix issues" scopes: a check that was already failing is the fixer's to fix too,
- * and a fix that still breaks a check after its last try opens as a draft instead of nothing.
+ * and a fix that still breaks a check after its last try opens as a draft instead of nothing. `ci`
+ * (github-loop design §4.1) lands like `all`.
  */
-export const resolves = (cfg: Pick<GithubFixNodeConfig, "findings">) => cfg.findings === "all" || cfg.findings === "answered";
+export const resolves = (cfg: Pick<GithubFixNodeConfig, "findings">) =>
+  cfg.findings === "all" || cfg.findings === "answered" || cfg.findings === "ci";
 
 /**
  * What a fix row keeps in `findings`: the review's findings it acted on, in the review's version.
