@@ -285,7 +285,8 @@ export function isUniqueViolation(err: unknown, constraint?: string): boolean {
   const e = driverError(err);
   if (e?.code === "ERR_SQLITE_ERROR") {
     if (!SQLITE_UNIQUE_CODES.has(Number(e.errcode))) return false;
-    return constraint === undefined || String(e.message ?? "").includes(constraint);
+    if (constraint === undefined) return true;
+    return typeof e.message === "string" && e.message.includes(constraint);
   }
   if (e?.code !== "23505") return false;
   if (constraint === undefined) return true;

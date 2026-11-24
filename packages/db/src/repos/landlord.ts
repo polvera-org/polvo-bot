@@ -244,7 +244,7 @@ const SPACE_PATCH_COLUMNS: Record<keyof SpacePatch, string> = {
 export async function provisionSpace(input: SpaceCreate, seed?: TenantSeed): Promise<Space> {
   const id = randomUUID();
   const schemaName = schemaNameForSpace(id);
-  let kind: Db["kind"] = "pg";
+  let kind = "pg" as Db["kind"];
   const space = await inLandlordTx(async (db) => {
     kind = db.kind;
     const now = ts.enc(new Date(), db.kind);
@@ -310,7 +310,7 @@ const forUpdate = (db: Db): Sql => (db.kind === "pg" ? sql` FOR UPDATE` : sql``)
  * the caller's to remove.
  */
 export async function purgeSpace(id: string): Promise<Space | null> {
-  let kind: Db["kind"] = "pg";
+  let kind = "pg" as Db["kind"];
   const space = await inLandlordTx(async (db) => {
     kind = db.kind;
     const row = await db.one(sql`SELECT ${SPACE_COLS} FROM spaces WHERE id = ${id}${forUpdate(db)}`);
@@ -334,7 +334,7 @@ export async function purgeSpace(id: string): Promise<Space | null> {
  * the spaces that were deleted. Files on disk are the caller's to remove.
  */
 export async function purgeInstance(): Promise<Space[]> {
-  let kind: Db["kind"] = "pg";
+  let kind = "pg" as Db["kind"];
   const spaces = await inLandlordTx(async (db) => {
     kind = db.kind;
     const rows = (await db.all(sql`SELECT ${SPACE_COLS} FROM spaces${forUpdate(db)}`)).map((r) =>
