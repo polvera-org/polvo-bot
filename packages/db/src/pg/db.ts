@@ -8,7 +8,7 @@ import type { Sql } from "../sql.js";
 export function pgDb(client: ClientBase): Db {
   const exec = async <R>(q: Sql): Promise<{ rows: R[]; rowCount: number | null }> => {
     const { text, params } = render(q, "pg");
-    return await client.query(text, params);
+    return (await client.query(text, params)) as unknown as { rows: R[]; rowCount: number | null };
   };
   return {
     kind: "pg",

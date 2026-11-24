@@ -24,8 +24,7 @@ import {
 } from "../src/github.js";
 import { TENANT_MIGRATIONS, dropSpaceSchema, migrateLandlord, migrateTenant, schemaNameForSpace } from "../src/index.js";
 import type { TenantDb } from "../src/index.js";
-import * as researchSchema from "../src/schema/research.js";
-import * as tenantSchema from "../src/schema/tenant.js";
+import { tenantDrizzle } from "../src/pg/pool.js";
 import { BASE_URL, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
 
 const reachable = await postgresReachable();
@@ -99,7 +98,7 @@ describe.skipIf(!reachable)("tenant 0016: github autofix", () => {
       await client.query<{ id: string }>(run, ["fix", "escalated", "checks_failed", SHA, 0, null, reviewId])
     ).rows[0]!.id;
     await migrateTenant(schemaName, undefined, BASE_URL);
-    db = drizzle(client, { schema: { ...tenantSchema, ...researchSchema } });
+    db = tenantDrizzle(client);
   });
 
   afterAll(async () => {

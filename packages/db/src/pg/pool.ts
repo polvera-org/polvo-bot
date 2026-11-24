@@ -1,5 +1,5 @@
 import pg from "pg";
-import type { ClientBase, PoolClient, PoolConfig, QueryResult, QueryResultRow } from "pg";
+import type { PoolClient, PoolConfig, QueryResult, QueryResultRow } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
@@ -173,7 +173,7 @@ export function q<R extends QueryResultRow = QueryResultRow>(
 }
 
 /** The tenant handle over a client the caller already pinned to a space schema. */
-export const tenantDrizzle = (client: ClientBase): TenantDb =>
+export const tenantDrizzle = (client: PoolClient | pg.Client): TenantDb =>
   withPort(drizzle(client, { schema: tenantTables }), client);
 
 /** Drizzle bound to the pinned tenant client. */
