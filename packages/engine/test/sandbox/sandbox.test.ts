@@ -273,29 +273,38 @@ describe("sandbox concurrency (soak: parallel checks OOM-killed the container)",
 
 describe("Sandbox.exec queued for a slot (soak1 re-run: the wait counted toward the timeout)", () => {
   const q = { pluginId: "github", sessionId: "s" };
+  // Preparing the slot (copying the tree and its history) counts toward the bound, and takes far
+  // longer on a loaded machine: the bound sits well above that, and the waits well above the bound.
+  const BOUND = 4_000;
 
   it("holds the caller's clock while it waits, and starts the bound only once it has the slot", async () => {
     const sb = sandbox({ concurrency: 1 });
     const said: string[] = [];
-    const first = sb.exec(SPACE, { ...q, steps: [step("sleep 0.4")] });
+    const first = sb.exec(SPACE, { ...q, steps: [step("sleep 5")] });
+    const called = Date.now();
     const second = sb.exec(SPACE, {
       ...q,
       steps: [step("true")],
       // Shorter than the first batch: counted from the call, it would cut the second one short.
-      boundMs: 300,
+      boundMs: BOUND,
       onQueued: () => {
         said.push("queued");
         return () => said.push("has a slot");
       },
     });
     const [, b] = await Promise.all([first, second]);
+    expect(Date.now() - called).toBeGreaterThan(BOUND);
     expect(said).toEqual(["queued", "has a slot"]);
     expect(b.boundHit).toBeUndefined();
     expect(b.steps.map((x) => x.exitCode)).toEqual([0]);
   });
 
   it("a batch past its bound stops and says so", async () => {
-    const out = await sandbox().exec(SPACE, { ...q, steps: [step("sleep 5"), step("true")], boundMs: 200 });
+    const out = await sandbox().exec(SPACE, {
+      ...q,
+      steps: [step("sleep 30"), step("true")],
+      boundMs: BOUND,
+    });
     expect(out.boundHit).toBe(true);
     expect(out.steps.length).toBeLessThanOrEqual(1);
   });
