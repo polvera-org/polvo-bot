@@ -1,8 +1,10 @@
-import { and, eq, gte, sql } from "drizzle-orm";
-
-import type { TenantDb } from "../pg/pool.js";
-import { runs, spend } from "../schema/tenant.js";
+import { bool, ts } from "../codec.js";
+import type { Db, SpaceRef } from "../db.js";
 import type { SpendKind } from "../schema/tenant.js";
+import { spaceFn } from "../scope.js";
+import { sql } from "../sql.js";
+import { at, flag, insertValues, newId, num, strN } from "./sql-write.js";
+import type { Raw } from "./sql-write.js";
 import { one } from "./util.js";
 
 /**
@@ -11,10 +13,28 @@ import { one } from "./util.js";
  * same over that agent's runs. Delegated cost is not added again: the child run counts itself.
  */
 
-export type SpendRow = typeof spend.$inferSelect;
+export interface SpendRow {
+  id: string;
+  kind: string;
+  ref: string | null;
+  agentId: string | null;
+  microusd: number;
+  estimated: boolean;
+  createdAt: Date;
+}
 
-export async function recordSpend(
-  db: TenantDb,
+const toSpend = (r: Raw): SpendRow => ({
+  id: r.id as string,
+  kind: r.kind as string,
+  ref: strN(r.ref),
+  agentId: strN(r.agent_id),
+  microusd: num(r.microusd),
+  estimated: flag(r.estimated),
+  createdAt: at(r.created_at),
+});
+
+async function recordSpendImpl(
+  db: Db,
   entry: {
     kind: SpendKind;
     microusd: number;
@@ -24,78 +44,109 @@ export async function recordSpend(
     agentId?: string | null;
   },
 ): Promise<SpendRow> {
-  return one(
-    await db
-      .insert(spend)
-      .values({
-        ...entry,
-        microusd: Math.round(entry.microusd),
-        estimated: entry.estimated ?? false,
-      })
-      .returning(),
-    "insert spend",
+  const values = insertValues({
+    id: newId(),
+    kind: entry.kind,
+    ref: entry.ref,
+    agent_id: entry.agentId,
+    microusd: Math.round(entry.microusd),
+    estimated: bool.enc(entry.estimated ?? false, db.kind),
+    created_at: ts.enc(new Date(), db.kind),
+  });
+  return toSpend(one(await db.all(sql`INSERT INTO spend ${values} RETURNING *`), "insert spend"));
+}
+
+// ── Time zone maths (app clock; no database time functions) ────────────────
+
+/** Offset (ms, local minus UTC) of `tz` at the instant `date`. */
+function tzOffsetMs(date: Date, tz: string): number {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    })
+      .formatToParts(date)
+      .map((x) => [x.type, Number(x.value)]),
+  ) as Record<Intl.DateTimeFormatPartTypes, number>;
+  return (
+    Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) -
+    Math.floor(date.getTime() / 1000) * 1000
   );
 }
 
-/** Monday 00:00 of the current week in `timezone` (IANA name), as an instant. */
-export async function weekStart(
-  db: TenantDb,
+/** The instant of local midnight `daysBack` days before `at`'s local date in `tz`. */
+function localMidnight(at: Date, tz: string, daysBack: (wall: Date) => number): Date {
+  const wall = new Date(at.getTime() + tzOffsetMs(at, tz));
+  const midnight = Date.UTC(
+    wall.getUTCFullYear(),
+    wall.getUTCMonth(),
+    wall.getUTCDate() - daysBack(wall),
+  );
+  let instant = midnight - tzOffsetMs(new Date(midnight), tz);
+  instant = midnight - tzOffsetMs(new Date(instant), tz); // the offset may differ across a DST edge
+  return new Date(instant);
+}
+
+/**
+ * Monday 00:00 of the current week in `timezone` (IANA name), as an instant. Computed on the app
+ * clock; the first argument is unused and kept for callers that pass a space or a handle.
+ */
+export function weekStart(
+  _space: SpaceRef | Db | undefined,
   timezone: string,
   at: Date = new Date(),
 ): Promise<Date> {
-  const res = await db.execute<{ start: Date }>(
-    sql`select (date_trunc('week', ${at.toISOString()}::timestamptz at time zone ${timezone}) at time zone ${timezone}) as start`,
-  );
-  return new Date(one(res.rows, "week start").start);
+  return Promise.resolve(localMidnight(at, timezone, (wall) => (wall.getUTCDay() + 6) % 7));
 }
 
 /** 00:00 of the current day in `timezone`, as an instant (automation daily caps). */
-export async function dayStart(
-  db: TenantDb,
+export function dayStart(
+  _space: SpaceRef | Db | undefined,
   timezone: string,
   at: Date = new Date(),
 ): Promise<Date> {
-  const res = await db.execute<{ start: Date }>(
-    sql`select (date_trunc('day', ${at.toISOString()}::timestamptz at time zone ${timezone}) at time zone ${timezone}) as start`,
+  return Promise.resolve(localMidnight(at, timezone, () => 0));
+}
+
+/** Sum of run costs (own + tool) and, optionally, `spend` rows since `since`. */
+async function sumSince(db: Db, since: Date, agentId: string | null, withSpend: boolean) {
+  const s = ts.enc(since, db.kind);
+  const runAgent = agentId === null ? sql`` : sql`AND agent_id = ${agentId}`;
+  const r = await db.one<{ total: unknown }>(
+    sql`SELECT coalesce(sum(cost_microusd + tool_cost_microusd), 0) AS total
+        FROM runs WHERE created_at >= ${s} ${runAgent}`,
   );
-  return new Date(one(res.rows, "day start").start);
+  if (!withSpend) return num(r?.total ?? 0);
+  const x = await db.one<{ total: unknown }>(
+    sql`SELECT coalesce(sum(microusd), 0) AS total FROM spend WHERE created_at >= ${s} ${runAgent}`,
+  );
+  return num(r?.total ?? 0) + num(x?.total ?? 0);
 }
 
 /** Space spend since `since`: runs (own + tool cost) plus `spend` rows. */
-export async function spaceSpendSince(db: TenantDb, since: Date): Promise<number> {
-  const [r] = await db
-    .select({
-      total: sql<string>`coalesce(sum(${runs.costMicrousd} + ${runs.toolCostMicrousd}), 0)`,
-    })
-    .from(runs)
-    .where(gte(runs.createdAt, since));
-  const [s] = await db
-    .select({ total: sql<string>`coalesce(sum(${spend.microusd}), 0)` })
-    .from(spend)
-    .where(gte(spend.createdAt, since));
-  return Number(r?.total ?? 0) + Number(s?.total ?? 0);
+async function spaceSpendSinceImpl(db: Db, since: Date): Promise<number> {
+  return sumSince(db, since, null, true);
 }
 
 /**
  * One agent's run spend since `since`. With `includeSpend`, also the `spend` rows recorded for
  * that agent (its router picks and summaries); without it, runs only, as before.
  */
-export async function agentSpendSince(
-  db: TenantDb,
+async function agentSpendSinceImpl(
+  db: Db,
   agentId: string,
   since: Date,
   opts: { includeSpend?: boolean } = {},
 ): Promise<number> {
-  const [r] = await db
-    .select({
-      total: sql<string>`coalesce(sum(${runs.costMicrousd} + ${runs.toolCostMicrousd}), 0)`,
-    })
-    .from(runs)
-    .where(and(eq(runs.agentId, agentId), gte(runs.createdAt, since)));
-  if (!opts.includeSpend) return Number(r?.total ?? 0);
-  const [s] = await db
-    .select({ total: sql<string>`coalesce(sum(${spend.microusd}), 0)` })
-    .from(spend)
-    .where(and(eq(spend.agentId, agentId), gte(spend.createdAt, since)));
-  return Number(r?.total ?? 0) + Number(s?.total ?? 0);
+  return sumSince(db, since, agentId, opts.includeSpend ?? false);
 }
+
+export const recordSpend = spaceFn(recordSpendImpl);
+export const spaceSpendSince = spaceFn(spaceSpendSinceImpl);
+export const agentSpendSince = spaceFn(agentSpendSinceImpl);

@@ -1,7 +1,9 @@
-import { asc, eq, sql } from "drizzle-orm";
-
-import type { TenantDb } from "../pg/pool.js";
-import { pluginState } from "../schema/tenant.js";
+import { bool, json, ts } from "../codec.js";
+import type { Db } from "../db.js";
+import { spaceFn } from "../scope.js";
+import { sql } from "../sql.js";
+import { at, atN, flag, insertValues, parsed, strN } from "./sql-write.js";
+import type { Raw } from "./sql-write.js";
 import { one } from "./util.js";
 
 /**
@@ -9,69 +11,96 @@ import { one } from "./util.js";
  * PluginStateStore). `savePluginState` never touches `data`, nor `savePluginData` the rest.
  */
 
-export type PluginStateRow = typeof pluginState.$inferSelect;
-
-export function listPluginStates(db: TenantDb): Promise<PluginStateRow[]> {
-  return db.select().from(pluginState).orderBy(asc(pluginState.pluginId));
+export interface PluginStateRow {
+  pluginId: string;
+  enabled: boolean;
+  config: unknown;
+  error: string | null;
+  enabledAt: Date | null;
+  data: unknown;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
-export async function getPluginState(
-  db: TenantDb,
-  pluginId: string,
-): Promise<PluginStateRow | null> {
-  const [row] = await db.select().from(pluginState).where(eq(pluginState.pluginId, pluginId));
-  return row ?? null;
+const toState = (r: Raw): PluginStateRow => ({
+  pluginId: r.plugin_id as string,
+  enabled: flag(r.enabled),
+  config: parsed(r.config),
+  error: strN(r.error),
+  enabledAt: atN(r.enabled_at),
+  data: parsed(r.data),
+  createdAt: at(r.created_at),
+  updatedAt: at(r.updated_at),
+});
+
+async function listPluginStatesImpl(db: Db): Promise<PluginStateRow[]> {
+  return (await db.all(sql`SELECT * FROM plugin_state ORDER BY plugin_id`)).map(toState);
+}
+
+async function getPluginStateImpl(db: Db, pluginId: string): Promise<PluginStateRow | null> {
+  const row = await db.one(sql`SELECT * FROM plugin_state WHERE plugin_id = ${pluginId}`);
+  return row ? toState(row) : null;
 }
 
 /**
  * Upsert. `enabled_at` is stamped when the plugin goes from off (or absent) to on, kept while
  * it stays on, cleared when it goes off. Saving clears a recorded error.
  */
-export async function savePluginState(
-  db: TenantDb,
+async function savePluginStateImpl(
+  db: Db,
   s: { pluginId: string; enabled: boolean; config: Record<string, unknown> },
 ): Promise<PluginStateRow> {
-  return one(
-    await db
-      .insert(pluginState)
-      .values({ ...s, enabledAt: s.enabled ? new Date() : null })
-      .onConflictDoUpdate({
-        target: pluginState.pluginId,
-        set: {
-          enabled: s.enabled,
-          config: s.config,
-          error: null,
-          enabledAt: s.enabled
-            ? sql`case when ${pluginState.enabled} then ${pluginState.enabledAt} else now() end`
-            : null,
-          updatedAt: new Date(),
-        },
-      })
-      .returning(),
-    "upsert plugin_state",
+  const t = ts.enc(new Date(), db.kind);
+  const values = insertValues({
+    plugin_id: s.pluginId,
+    enabled: bool.enc(s.enabled, db.kind),
+    config: json().enc(s.config, db.kind),
+    enabled_at: s.enabled ? t : null,
+    created_at: t,
+    updated_at: t,
+  });
+  const enabledAt = s.enabled
+    ? sql`CASE WHEN plugin_state.enabled THEN plugin_state.enabled_at ELSE ${t} END`
+    : sql`NULL`;
+  return toState(
+    one(
+      await db.all(
+        sql`INSERT INTO plugin_state ${values} ON CONFLICT (plugin_id) DO UPDATE SET
+              enabled = excluded.enabled, config = excluded.config, error = NULL,
+              enabled_at = ${enabledAt}, updated_at = excluded.updated_at
+            RETURNING *`,
+      ),
+      "upsert plugin_state",
+    ),
+  );
+}
+
+/** Upserts one column of the plugin's row, creating the row if absent. */
+async function upsertColumn(db: Db, pluginId: string, col: "error" | "data", v: unknown) {
+  const t = ts.enc(new Date(), db.kind);
+  const values = insertValues({ plugin_id: pluginId, [col]: v, created_at: t, updated_at: t });
+  await db.run(
+    sql`INSERT INTO plugin_state ${values} ON CONFLICT (plugin_id) DO UPDATE SET
+          ${sql.id(col)} = excluded.${sql.id(col)}, updated_at = excluded.updated_at`,
   );
 }
 
 /** Records (or clears, with null) why enabling failed. Creates the row if absent. */
-export async function setPluginError(
-  db: TenantDb,
-  pluginId: string,
-  error: string | null,
-): Promise<void> {
-  await db
-    .insert(pluginState)
-    .values({ pluginId, error })
-    .onConflictDoUpdate({ target: pluginState.pluginId, set: { error, updatedAt: new Date() } });
+async function setPluginErrorImpl(db: Db, pluginId: string, error: string | null): Promise<void> {
+  await upsertColumn(db, pluginId, "error", error);
 }
 
 /** Replaces what the plugin keeps for itself (`SpaceContext.data`). Creates the row if absent. */
-export async function savePluginData(
-  db: TenantDb,
+async function savePluginDataImpl(
+  db: Db,
   pluginId: string,
   data: Record<string, unknown>,
 ): Promise<void> {
-  await db
-    .insert(pluginState)
-    .values({ pluginId, data })
-    .onConflictDoUpdate({ target: pluginState.pluginId, set: { data, updatedAt: new Date() } });
+  await upsertColumn(db, pluginId, "data", json().enc(data, db.kind));
 }
+
+export const listPluginStates = spaceFn(listPluginStatesImpl);
+export const getPluginState = spaceFn(getPluginStateImpl);
+export const savePluginState = spaceFn(savePluginStateImpl);
+export const setPluginError = spaceFn(setPluginErrorImpl);
+export const savePluginData = spaceFn(savePluginDataImpl);

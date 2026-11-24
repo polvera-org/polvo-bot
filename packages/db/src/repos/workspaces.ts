@@ -1,11 +1,32 @@
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
-
-import type { TenantDb } from "../pg/pool.js";
-import { workspaces } from "../schema/tenant.js";
+import { ts } from "../codec.js";
+import type { Db } from "../db.js";
 import type { NetworkPolicy, WorkspaceStatus } from "../schema/tenant.js";
-import { defined, one } from "./util.js";
+import { spaceFn } from "../scope.js";
+import { sql } from "../sql.js";
+import { at, atN, insertValues, newId, setList, strN } from "./sql-write.js";
+import type { Raw } from "./sql-write.js";
+import { one } from "./util.js";
 
-export type Workspace = typeof workspaces.$inferSelect;
+export interface Workspace {
+  id: string;
+  name: string;
+  sourceKind: string;
+  sourcePath: string | null;
+  cloneUrl: string | null;
+  remoteUrl: string | null;
+  baseBranch: string | null;
+  network: string;
+  cloneCredentialId: string | null;
+  pushCredentialId: string | null;
+  status: string;
+  statusDetail: string | null;
+  archivedAt: Date | null;
+  managedByPlugin: string | null;
+  managedKey: string | null;
+  checkCommand: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
 
 export type WorkspaceCreate =
   | {
@@ -40,52 +61,100 @@ export type WorkspacePatch = Partial<
   >
 >;
 
+const toWorkspace = (r: Raw): Workspace => ({
+  id: r.id as string,
+  name: r.name as string,
+  sourceKind: r.source_kind as string,
+  sourcePath: strN(r.source_path),
+  cloneUrl: strN(r.clone_url),
+  remoteUrl: strN(r.remote_url),
+  baseBranch: strN(r.base_branch),
+  network: r.network as string,
+  cloneCredentialId: strN(r.clone_credential_id),
+  pushCredentialId: strN(r.push_credential_id),
+  status: r.status as string,
+  statusDetail: strN(r.status_detail),
+  archivedAt: atN(r.archived_at),
+  managedByPlugin: strN(r.managed_by_plugin),
+  managedKey: strN(r.managed_key),
+  checkCommand: strN(r.check_command),
+  createdAt: at(r.created_at),
+  updatedAt: at(r.updated_at),
+});
+
+/** Columns of a create or patch; `undefined` keys are left out. */
+type WorkspaceFields = WorkspacePatch & {
+  sourceKind?: string;
+  sourcePath?: string;
+  cloneUrl?: string;
+  managedByPlugin?: string;
+  managedKey?: string;
+};
+const workspaceColumns = (w: WorkspaceFields): Raw => ({
+  name: w.name,
+  source_kind: w.sourceKind,
+  source_path: w.sourcePath,
+  clone_url: w.cloneUrl,
+  remote_url: w.remoteUrl,
+  base_branch: w.baseBranch,
+  network: w.network,
+  clone_credential_id: w.cloneCredentialId,
+  push_credential_id: w.pushCredentialId,
+  check_command: w.checkCommand,
+  managed_by_plugin: w.managedByPlugin,
+  managed_key: w.managedKey,
+});
+
+function insertWorkspace(db: Db, w: WorkspaceFields) {
+  const t = ts.enc(new Date(), db.kind);
+  return insertValues({ id: newId(), ...workspaceColumns(w), created_at: t, updated_at: t });
+}
+
 /** Unique violation (23505) on a taken name. Starts `cloning`. */
-export async function createWorkspace(db: TenantDb, input: WorkspaceCreate): Promise<Workspace> {
-  return one(await db.insert(workspaces).values(input).returning(), "insert workspaces");
+async function createWorkspaceImpl(db: Db, input: WorkspaceCreate): Promise<Workspace> {
+  return toWorkspace(
+    one(
+      await db.all(sql`INSERT INTO workspaces ${insertWorkspace(db, input)} RETURNING *`),
+      "insert workspaces",
+    ),
+  );
 }
 
-export async function getWorkspace(db: TenantDb, id: string): Promise<Workspace | null> {
-  const [row] = await db.select().from(workspaces).where(eq(workspaces.id, id));
-  return row ?? null;
+async function getWorkspaceImpl(db: Db, id: string): Promise<Workspace | null> {
+  const row = await db.one(sql`SELECT * FROM workspaces WHERE id = ${id}`);
+  return row ? toWorkspace(row) : null;
 }
 
-export function listWorkspaces(
-  db: TenantDb,
+async function listWorkspacesImpl(
+  db: Db,
   opts: { includeArchived?: boolean } = {},
 ): Promise<Workspace[]> {
-  return db
-    .select()
-    .from(workspaces)
-    .where(opts.includeArchived ? undefined : isNull(workspaces.archivedAt))
-    .orderBy(asc(workspaces.name));
+  const where = opts.includeArchived ? sql`` : sql`WHERE archived_at IS NULL`;
+  return (await db.all(sql`SELECT * FROM workspaces ${where} ORDER BY name`)).map(toWorkspace);
 }
 
-export async function updateWorkspace(
-  db: TenantDb,
+/** `UPDATE workspaces SET <set>, updated_at WHERE id RETURNING *`. */
+async function updateRow(db: Db, id: string, set: Raw): Promise<Workspace | null> {
+  const list = setList({ ...set, updated_at: ts.enc(new Date(), db.kind) });
+  const row = await db.one(sql`UPDATE workspaces SET ${list} WHERE id = ${id} RETURNING *`);
+  return row ? toWorkspace(row) : null;
+}
+
+async function updateWorkspaceImpl(
+  db: Db,
   id: string,
   patch: WorkspacePatch,
 ): Promise<Workspace | null> {
-  const [row] = await db
-    .update(workspaces)
-    .set({ ...defined(patch), updatedAt: new Date() })
-    .where(eq(workspaces.id, id))
-    .returning();
-  return row ?? null;
+  return updateRow(db, id, workspaceColumns(patch));
 }
 
-export async function setWorkspaceStatus(
-  db: TenantDb,
+async function setWorkspaceStatusImpl(
+  db: Db,
   id: string,
   status: WorkspaceStatus,
   detail: string | null = null,
 ): Promise<Workspace | null> {
-  const [row] = await db
-    .update(workspaces)
-    .set({ status, statusDetail: detail, updatedAt: new Date() })
-    .where(eq(workspaces.id, id))
-    .returning();
-  return row ?? null;
+  return updateRow(db, id, { status, status_detail: detail });
 }
 
 // ── Managed workspaces (contract G3) ───────────────────────────────────────
@@ -104,16 +173,15 @@ export interface ManagedWorkspaceCreate {
   pushCredentialId?: string | null;
 }
 
-export async function findManagedWorkspace(
-  db: TenantDb,
+async function findManagedWorkspaceImpl(
+  db: Db,
   pluginId: string,
   key: string,
 ): Promise<Workspace | null> {
-  const [row] = await db
-    .select()
-    .from(workspaces)
-    .where(and(eq(workspaces.managedByPlugin, pluginId), eq(workspaces.managedKey, key)));
-  return row ?? null;
+  const row = await db.one(
+    sql`SELECT * FROM workspaces WHERE managed_by_plugin = ${pluginId} AND managed_key = ${key}`,
+  );
+  return row ? toWorkspace(row) : null;
 }
 
 /**
@@ -121,37 +189,39 @@ export async function findManagedWorkspace(
  * (`workspaces_managed_uq`): read it with `findManagedWorkspace`. A taken `name` is still a
  * unique violation (23505). Starts `cloning`.
  */
-export async function insertManagedWorkspace(
-  db: TenantDb,
+async function insertManagedWorkspaceImpl(
+  db: Db,
   input: ManagedWorkspaceCreate,
 ): Promise<Workspace | null> {
   const { pluginId, key, ...rest } = input;
-  const [row] = await db
-    .insert(workspaces)
-    .values({
-      ...rest,
-      sourceKind: "clone",
-      network: input.network ?? "off",
-      managedByPlugin: pluginId,
-      managedKey: key,
-    })
-    .onConflictDoNothing({
-      target: [workspaces.managedByPlugin, workspaces.managedKey],
-      where: sql`${workspaces.managedByPlugin} is not null`,
-    })
-    .returning();
-  return row ?? null;
+  const values = insertWorkspace(db, {
+    ...rest,
+    sourceKind: "clone",
+    network: input.network ?? "off",
+    managedByPlugin: pluginId,
+    managedKey: key,
+  });
+  const row = await db.one(
+    sql`INSERT INTO workspaces ${values}
+        ON CONFLICT (managed_by_plugin, managed_key) WHERE managed_by_plugin IS NOT NULL DO NOTHING
+        RETURNING *`,
+  );
+  return row ? toWorkspace(row) : null;
 }
 
-export async function setWorkspaceArchived(
-  db: TenantDb,
+async function setWorkspaceArchivedImpl(
+  db: Db,
   id: string,
   archived: boolean,
 ): Promise<Workspace | null> {
-  const [row] = await db
-    .update(workspaces)
-    .set({ archivedAt: archived ? new Date() : null, updatedAt: new Date() })
-    .where(eq(workspaces.id, id))
-    .returning();
-  return row ?? null;
+  return updateRow(db, id, { archived_at: archived ? ts.enc(new Date(), db.kind) : null });
 }
+
+export const createWorkspace = spaceFn(createWorkspaceImpl);
+export const getWorkspace = spaceFn(getWorkspaceImpl);
+export const listWorkspaces = spaceFn(listWorkspacesImpl);
+export const updateWorkspace = spaceFn(updateWorkspaceImpl);
+export const setWorkspaceStatus = spaceFn(setWorkspaceStatusImpl);
+export const findManagedWorkspace = spaceFn(findManagedWorkspaceImpl);
+export const insertManagedWorkspace = spaceFn(insertManagedWorkspaceImpl);
+export const setWorkspaceArchived = spaceFn(setWorkspaceArchivedImpl);
