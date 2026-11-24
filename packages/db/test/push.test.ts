@@ -91,6 +91,13 @@ describe.skipIf(!reachable)("push repositories", () => {
     expect(await withLandlordDb((db) => getPushPrefs(db, b))).toEqual({ approvals: true, runs: true });
   });
 
+  it("without a handle, a call borrows its own connection", async () => {
+    const row = await upsertPushSubscription(undefined, sub(b, 7));
+    expect((await listPushSubscriptions(undefined, b)).map((r) => r.id)).toContain(row.id);
+    expect(row.createdAt).toBeInstanceOf(Date);
+    expect(await deletePushSubscription(undefined, b, row.id)).toBe(true);
+  });
+
   it("deleting the user deletes their devices and switches", async () => {
     const gone = `test_push_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     await withLandlordDb((db) =>
