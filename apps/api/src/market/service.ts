@@ -296,7 +296,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
   async function installAgent(tx: AgentOps, src: Source, key: string): Promise<{ agent: Agent; created: boolean; skills: { skill: Skill; created: boolean }[] }> {
     const e = src.agents.get(key);
     if (!e) throw notFound(`The agent "${key}"`);
-    const skills = [];
+    const skills: { skill: Skill; created: boolean }[] = [];
     for (const k of e.skills) if (src.skills.has(k)) skills.push(await installSkill(tx, src, k));
     const existing = await tx.findAgentBySource(src.plugin, key);
     if (existing) return { agent: existing, created: false, skills };

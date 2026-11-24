@@ -7,7 +7,6 @@ import {
   getPushPrefs,
   listPushSubscriptions,
   setPushPrefs,
-  upsertPushSubscription,
   replacePushSubscription,
 } from "@polvo/db";
 import type { PushSubscriptionRow } from "@polvo/db";
