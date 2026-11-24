@@ -1,18 +1,8 @@
 // Shared setup. Database rules as in `@polvo/db`'s own tests: only `TEST_DATABASE_URL` is read,
 // the `polvo` database is refused, and every space made here is dropped afterwards. GitHub is the
 // local fake (`src/testing`); runs, approvals, budget and workspaces are the kernel's fakes.
-import { randomBytes, randomUUID } from "node:crypto";
-
-import {
-  closePool,
-  createPool,
-  destroySpace,
-  migrateLandlord,
-  provisionSpace,
-  user,
-  withLandlordDb,
-} from "@polvo/db";
 import { insertGhRun } from "@polvo/db/github";
+import { openTestDatabase } from "@polvo/db/testing";
 import {
   BundledAgents,
   ManagedWorkspaces,
@@ -62,29 +52,13 @@ export interface TestDb {
 
 export async function openTestDb(): Promise<TestDb> {
   if (!BASE_URL) throw new Error(SKIP_MESSAGE);
-  await closePool();
-  createPool(BASE_URL, { max: 8 });
-  await migrateLandlord();
-  const spaceIds: string[] = [];
+  const db = await openTestDatabase({ kind: "postgres", url: BASE_URL }, { max: 8 });
   return {
     async space(o = {}) {
-      const userId = `test_${randomUUID()}`;
-      await withLandlordDb((db) =>
-        db.insert(user).values({ id: userId, name: "Test", email: `${userId}@test.invalid` }),
-      );
-      const row = await provisionSpace({
-        name: "GitHub test",
-        slug: `gh-${randomBytes(5).toString("hex")}`,
-        ownerUserId: userId,
-        timezone: o.timezone ?? "UTC",
-      });
-      spaceIds.push(row.id);
+      const row = await db.space({ name: "GitHub test", timezone: o.timezone ?? "UTC" });
       return { id: row.id, schemaName: row.schemaName, slug: row.slug, timezone: row.timezone };
     },
-    async cleanup() {
-      for (const id of spaceIds) await destroySpace(id).catch(() => undefined);
-      await closePool();
-    },
+    cleanup: () => db.close(),
   };
 }
 

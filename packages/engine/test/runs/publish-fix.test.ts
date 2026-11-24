@@ -10,7 +10,8 @@ import { ManagedWorkspaces, Sandbox } from "@polvo/kernel";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import { getSession, updateWorkspace } from "@polvo/db";
-import type { Workspace, WorkspacePatch } from "@polvo/db";
+import type { Workspace } from "@polvo/db";
+import { updateRows } from "@polvo/db/testing";
 import { createWorkspaces, type CheckoutRef } from "@polvo/workspaces";
 
 import { fixRefusal, fixRemoteBranch, landRefusal, mergeRefusal } from "../../src/publish.js";
@@ -25,13 +26,10 @@ if (!reachable) console.warn(SKIP_MESSAGE);
 /**
  * Marks a workspace as the github plugin's `acme/app`. The plugin's own path makes a new row
  * (`insertManagedWorkspace`); these tests turn an existing one, so they set the two columns,
- * which the workspace patch writes but does not offer.
+ * which the workspace patch does not offer.
  */
 const markManaged = (t: TestEngine, id: string) =>
-  updateWorkspace(t.space, id, {
-    managedByPlugin: "github",
-    managedKey: "acme/app",
-  } as unknown as WorkspacePatch);
+  updateRows(t.space, "workspaces", { id }, { managed_by_plugin: "github", managed_key: "acme/app" });
 
 const git = (cwd: string, ...args: string[]) => {
   const r = spawnSync("git", args, {

@@ -11,13 +11,15 @@ import { createAutomations } from "@polvo/automations";
 import type { Automations } from "@polvo/automations";
 import { bundles, catalog } from "@polvo/bundles";
 import {
-  closePool,
-  createPool,
+  closeDatabase,
+  getSpace,
   listPluginStates,
   migrateAll,
+  openDatabase,
   savePluginData,
   savePluginState,
 } from "@polvo/db";
+import { dropDatabase, pingServer } from "@polvo/db/testing";
 import {
   DEFAULT_ENGINE_CONFIG,
   createBudgetService,
@@ -38,7 +40,6 @@ import { createAssist } from "@polvo/router";
 import { webToolsHost, type FetchLike } from "@polvo/web-tools";
 import { createWorkspaces } from "@polvo/workspaces";
 import type { LightMyRequestResponse } from "fastify";
-import pg from "pg";
 import { z } from "zod";
 
 import { createApp } from "../../src/app.js";
@@ -81,35 +82,19 @@ export async function dbReachable(): Promise<boolean> {
   const url = TEST_URL;
   if (new URL(url).pathname.slice(1) === "polvo")
     throw new Error('TEST_DATABASE_URL points at "polvo", which tests must never use');
-  return reachableOrFail(async () => {
-    const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: 2000 });
-    try {
-      await c.connect();
-      await c.query("select 1");
-    } finally {
-      await c.end().catch(() => undefined);
-    }
-  }, SKIP_MESSAGE);
+  return reachableOrFail(() => pingServer(url), SKIP_MESSAGE);
 }
 
 /** A database of its own for one test file (a copy of the run's template when there is one); dropped by `drop`. */
 async function throwawayDb(): Promise<{ url: string; migrated: boolean; drop(): Promise<void> }> {
   const name = `polvo_api_t_${randomBytes(6).toString("hex")}`;
-  const admin = new pg.Client({ connectionString: TEST_URL });
-  await admin.connect();
-  const { migrated } = await createTestDatabase(admin, name);
-  await admin.end();
+  const { migrated } = await createTestDatabase(TEST_URL!, name);
   const url = new URL(TEST_URL!);
   url.pathname = `/${name}`;
   return {
     url: url.toString(),
     migrated,
-    async drop() {
-      const c = new pg.Client({ connectionString: TEST_URL });
-      await c.connect();
-      await c.query(`drop database if exists ${name} with (force)`);
-      await c.end();
-    },
+    drop: () => dropDatabase(TEST_URL!, name),
   };
 }
 
@@ -246,8 +231,8 @@ const git = (cwd: string, ...args: string[]) =>
 export async function startWorld(o: WorldOptions = {}): Promise<World> {
   const db = await throwawayDb();
   if (!db.migrated) await migrateAll(db.url);
-  await closePool();
-  const pool = createPool(db.url, { max: 8 });
+  await closeDatabase();
+  const database = openDatabase({ kind: "postgres", url: db.url }, { max: 8 });
   const dataDir = realpathSync(mkdtempSync(path.join(tmpdir(), "polvo-api-")));
 
   const config = loadConfig({
@@ -406,12 +391,8 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
       return { cookie: cookieOf(res), spaceId: body.spaceId, agentId: body.agentId, userId: body.user.id };
     },
     async spaceRef(spaceId) {
-      const { rows } = await pool.query<{ schema_name: string; slug: string; timezone: string }>(
-        "select schema_name, slug, timezone from spaces where id = $1",
-        [spaceId],
-      );
-      const r = rows[0]!;
-      return { id: spaceId, schemaName: r.schema_name, slug: r.slug, timezone: r.timezone };
+      const r = (await getSpace(spaceId))!;
+      return { id: spaceId, schemaName: r.schemaName, slug: r.slug, timezone: r.timezone };
     },
     gitRepo(name = `repo-${randomBytes(3).toString("hex")}`) {
       const repo = path.join(dataDir, "sources", name);
@@ -431,7 +412,7 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
       await bounded("automations.stop", () => automations.stop());
       await bounded("kernel.dispose", () => kernel.dispose());
       await bounded("pages.cleanup", () => pages.cleanup());
-      await bounded("closePool", () => closePool(), 5_000);
+      await bounded("database.close", () => database.close(), 5_000);
       await bounded("db.drop", () => db.drop(), 15_000);
       rmSync(dataDir, { recursive: true, force: true });
     },

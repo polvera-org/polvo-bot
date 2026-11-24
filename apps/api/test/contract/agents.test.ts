@@ -2,7 +2,8 @@
 // stand-in binaries, driven by the web app's own client (`apps/web/src/api/agents.ts`), every
 // answer parsed with the shared schemas. Ends with the owner's journey: a skill, an agent with it,
 // a message, and what the Claude plugin really handed the CLI.
-import { getPool } from "@polvo/db";
+import { getThread, schemaNameForSpace } from "@polvo/db";
+import { countRows, selectRows } from "@polvo/db/testing";
 import { agentEditorOptions, agentHelpResult, agentSchema, skillSchema, threadSchema } from "@polvo/shared";
 import type { AgentCreateInput, AgentPatch, SkillCreateInput } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -155,15 +156,11 @@ describe.skipIf(!reachable)("agents contract (web client against the composed se
     expect(z.array(agentSchema).parse(await web.listAgents()).some((x) => x.id === a.id)).toBe(false);
     // Reading an archived agent thread is the chat routes' part (`integrate-chat`); here: the
     // thread and its messages are kept, archived.
-    const kept = await getPool().query<{ n: number; archived: boolean }>(
-      `select count(m.*)::int as n, bool_and(t.archived_at is not null) as archived
-       from ${"space_" + m.spaceId.replace(/-/g, "")}.threads t
-       left join ${"space_" + m.spaceId.replace(/-/g, "")}.sessions s on s.thread_id = t.id
-       left join ${"space_" + m.spaceId.replace(/-/g, "")}.messages m on m.session_id = s.id
-       where t.id = $1`,
-      [threadId],
-    );
-    expect(kept.rows[0]).toMatchObject({ archived: true });
-    expect(kept.rows[0]!.n).toBeGreaterThan(0);
+    const space = { id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) };
+    expect((await getThread(space, threadId))?.archivedAt).not.toBeNull();
+    let messages = 0;
+    for (const s of await selectRows<{ id: string }>(space, "sessions", { thread_id: threadId }))
+      messages += await countRows(space, "messages", { session_id: s.id });
+    expect(messages).toBeGreaterThan(0);
   });
 });

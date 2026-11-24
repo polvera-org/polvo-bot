@@ -1,12 +1,8 @@
 // One call builds everything a runner test needs: a real kernel with the fake services, a space
 // in the test database, the automations package wired to both, a clock the test moves by hand,
 // and timers that never fire (the test calls `tick()` instead of waiting).
-import {
-  createAgent,
-  insertFixtureMessage,
-  insertFixtureRun,
-  insertFixtureSession,
-} from "@polvo/db";
+import { createAgent } from "@polvo/db";
+import { insertFixtureMessage, insertFixtureRun, insertFixtureSession } from "@polvo/db/testing";
 import {
   definePlugin,
   type Bundle,

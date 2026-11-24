@@ -111,15 +111,6 @@ importers:
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.6
-      '@types/pg':
-        specifier: 8.20.0
-        version: 8.20.0
-      drizzle-orm:
-        specifier: 0.45.4
-        version: 0.45.4(@types/pg@8.20.0)(gel@2.2.1)(kysely@0.29.8)(pg@8.22.0)
-      pg:
-        specifier: 8.22.0
-        version: 8.22.0
       tsx:
         specifier: ^4.19.2
         version: 4.23.15

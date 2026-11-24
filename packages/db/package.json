@@ -16,6 +16,10 @@
     "./github": {
       "types": "./dist/github.d.ts",
       "default": "./dist/github.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
     }
   },
   "files": [

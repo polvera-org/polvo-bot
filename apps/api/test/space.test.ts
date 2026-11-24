@@ -3,7 +3,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { agents as agentsTable, getPluginState, withSpaceDb } from "@polvo/db";
+import { getAgent, getPluginState } from "@polvo/db";
+import { updateRows } from "@polvo/db/testing";
 import {
   agentSchema,
   approvalSchema,
@@ -27,7 +28,6 @@ import {
   workspaceSchema,
 } from "@polvo/shared";
 import type { MarketEntryDto } from "@polvo/shared";
-import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -163,7 +163,7 @@ describe.skipIf(!reachable)("space resources", () => {
     const r = marketInstallResult.parse(added.json());
     expect(r.kind).toBe("agent");
     expect(r.added.map((a) => a.entryId)).toEqual(expect.arrayContaining(["core/bram", "core/make-a-code-change", "core/keep-memory-tidy"]));
-    const row = await withSpaceDb(await tenant(w, space), async (db) => (await db.select().from(agentsTable).where(eq(agentsTable.id, r.id)))[0]!);
+    const row = (await getAgent(await w.spaceRef(space), r.id))!;
     expect(row).toMatchObject({ sourcePlugin: "bundles", sourceKey: "core/bram", sourceVersion: "2" });
     expect(row.sourceHash).toBe(row.contentHash);
     expect((await call("POST", `/api/market/${encodeURIComponent("core/bram")}/install`)).statusCode).toBe(409);
@@ -178,7 +178,7 @@ describe.skipIf(!reachable)("space resources", () => {
 
     // Update: an older copy, edited, replaced while keeping a copy.
     const again = marketInstallResult.parse((await call("POST", `/api/market/${encodeURIComponent("core/bram")}/install`)).json());
-    await withSpaceDb(await tenant(w, space), (db) => db.update(agentsTable).set({ sourceVersion: "0" }).where(eq(agentsTable.id, again.id)));
+    await updateRows(await w.spaceRef(space), "agents", { id: again.id }, { source_version: "0" });
     const edited = await call("PATCH", `/api/agents/${again.id}`, { instructions: "My own words." });
     expect(agentSchema.parse(edited.json())).toMatchObject({ isBundled: true, editedSinceInstall: true });
     const detail = marketEntryDetail.parse((await call("GET", `/api/market/${encodeURIComponent("core/bram")}`)).json());
@@ -318,8 +318,3 @@ describe.skipIf(!reachable)("space resources", () => {
     budgetSchema.parse((await call("GET", "/api/budget")).json());
   });
 });
-
-async function tenant(w: World, spaceId: string) {
-  const ref = await w.spaceRef(spaceId);
-  return { spaceId: ref.id, schemaName: ref.schemaName };
-}

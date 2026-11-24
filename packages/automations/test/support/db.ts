@@ -1,16 +1,7 @@
 // Test database access, the same rules as `@polvo/db`'s own tests: only `TEST_DATABASE_URL` is
 // read, the `polvo` database is refused, and every space a file creates has a random id and is
 // dropped by `cleanup()`. Without a reachable Postgres the database suites skip and say so.
-import { randomBytes, randomUUID } from "node:crypto";
-
-import {
-  closePool,
-  createPool,
-  destroySpace,
-  insertFixtureUser,
-  migrateLandlord,
-  provisionSpace,
-} from "@polvo/db";
+import { openTestDatabase } from "@polvo/db/testing";
 import type { SpaceRef } from "@polvo/kernel";
 
 import { skipOrFail } from "../../../../vitest.shared.js";
@@ -38,30 +29,14 @@ export interface TestDb {
 
 export async function openTestDb(): Promise<TestDb> {
   if (!BASE_URL) throw new Error(SKIP_MESSAGE);
-  await closePool();
-  createPool(BASE_URL, { max: 8 });
-  await migrateLandlord();
-  const spaceIds: string[] = [];
-  const userIds: string[] = [];
+  const db = await openTestDatabase({ kind: "postgres", url: BASE_URL }, { max: 8 });
   return {
     async space(o = {}) {
-      const userId = `test_${randomUUID()}`;
-      await insertFixtureUser({ id: userId, name: "Test", email: `${userId}@test.invalid` });
-      userIds.push(userId);
-      const row = await provisionSpace({
-        name: "Automations test",
-        slug: `auto-${randomBytes(5).toString("hex")}`,
-        ownerUserId: userId,
-        timezone: o.timezone ?? "UTC",
-      });
-      spaceIds.push(row.id);
+      const row = await db.space({ name: "Automations test", timezone: o.timezone ?? "UTC" });
       return {
         space: { id: row.id, schemaName: row.schemaName, slug: row.slug, timezone: row.timezone },
       };
     },
-    async cleanup() {
-      for (const id of spaceIds) await destroySpace(id).catch(() => undefined);
-      await closePool();
-    },
+    cleanup: () => db.close(),
   };
 }

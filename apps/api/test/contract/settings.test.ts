@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { getPool } from "@polvo/db";
+import { getAgent, recordSpend, schemaNameForSpace } from "@polvo/db";
 import {
   aboutSchema,
   agentSchema,
@@ -76,7 +76,7 @@ describe.skipIf(!reachable)("settings contract (web client against the composed 
   let home: string;
   let folders: string;
   const realHome = process.env.HOME;
-  const schema = () => `space_${m.spaceId.replace(/-/g, "")}`;
+  const space = () => ({ id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) });
 
   beforeAll(async () => {
     home = tempDir("polvo-settings-home-");
@@ -131,10 +131,8 @@ describe.skipIf(!reachable)("settings contract (web client against the composed 
     const empty = budgetSchema.parse(await web.getBudget());
     expect(empty.byAgent).toEqual([]);
     // Spend as the engine records it: router calls and summaries, per agent.
-    await getPool().query(
-      `insert into ${schema()}.spend (agent_id, microusd, kind) values ($1, 1500000, 'router'), ($2, 250000, 'assist')`,
-      [a.id, b.id],
-    );
+    await recordSpend(space(), { agentId: a.id, microusd: 1_500_000, kind: "router" });
+    await recordSpend(space(), { agentId: b.id, microusd: 250_000, kind: "assist" });
     const budget = budgetSchema.parse(await web.getBudget());
     expect(budget.byAgent).toEqual([
       { agentId: a.id, spentUsd: 1.5 },
@@ -148,11 +146,7 @@ describe.skipIf(!reachable)("settings contract (web client against the composed 
 
     // Each agent's own weekly limit is stored on the agent (the engine's budget reads it).
     expect(agentSchema.parse(await agents.updateAgent(a.id, { weeklyLimitUsd: 3 })).weeklyLimitUsd).toBe(3);
-    const { rows } = await getPool().query<{ week_cap_microusd: string }>(
-      `select week_cap_microusd from ${schema()}.agents where id = $1`,
-      [a.id],
-    );
-    expect(Number(rows[0]!.week_cap_microusd)).toBe(3_000_000);
+    expect((await getAgent(space(), a.id))!.weekCapMicrousd).toBe(3_000_000);
   });
 
   it("workspaces: a folder of your own; check; a missing folder says so; removing clears agents' default", async () => {

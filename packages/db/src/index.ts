@@ -73,7 +73,7 @@ export type { CreatePoolOptions, LandlordDb, PoolLogger, TenantDb } from "./pg/p
 
 export { dbConfigFrom } from "./config.js";
 export type { DbConfig, DbEnv } from "./config.js";
-export { openDatabase } from "./lifecycle.js";
+export { closeDatabase, openDatabase } from "./lifecycle.js";
 export type { OpenDatabase } from "./lifecycle.js";
 export type { SpaceRef } from "./db.js";
 export {

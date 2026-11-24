@@ -13,7 +13,7 @@ import { definePlugin } from "@polvo/kernel";
 import type { Plugin } from "@polvo/kernel";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
-import pg from "pg";
+import { dropDatabase, pingServer } from "@polvo/db/testing";
 
 import { compose } from "../../../src/compose.js";
 import type { ComposeOptions, Composed, Listening } from "../../../src/compose.js";
@@ -37,33 +37,18 @@ export async function dbReachable(): Promise<boolean> {
   const url = TEST_URL;
   if (new URL(url).pathname.slice(1) === "polvo")
     throw new Error('TEST_DATABASE_URL points at "polvo", which tests must never use');
-  return reachableOrFail(async () => {
-    const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: 2000 });
-    try {
-      await c.connect();
-    } finally {
-      await c.end().catch(() => undefined);
-    }
-  }, SKIP_MESSAGE);
+  return reachableOrFail(() => pingServer(url), SKIP_MESSAGE);
 }
 
 /** A database of its own (a copy of the run's migrated template, or empty; compose migrates it either way); dropped by `drop`. */
 export async function throwawayDb(): Promise<{ url: string; drop(): Promise<void> }> {
   const name = `polvo_e2e_${randomBytes(6).toString("hex")}`;
-  const admin = new pg.Client({ connectionString: TEST_URL });
-  await admin.connect();
-  await createTestDatabase(admin, name);
-  await admin.end();
+  await createTestDatabase(TEST_URL!, name);
   const url = new URL(TEST_URL!);
   url.pathname = `/${name}`;
   return {
     url: url.toString(),
-    async drop() {
-      const c = new pg.Client({ connectionString: TEST_URL });
-      await c.connect();
-      await c.query(`drop database if exists ${name} with (force)`);
-      await c.end();
-    },
+    drop: () => dropDatabase(TEST_URL!, name),
   };
 }
 

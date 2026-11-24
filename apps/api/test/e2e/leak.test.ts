@@ -8,10 +8,10 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Writable } from "node:stream";
 
+import { dumpRows } from "@polvo/db/testing";
 import { definePlugin, defineTool } from "@polvo/kernel";
 import type { Plugin } from "@polvo/kernel";
 import { fakeScripts } from "@polvo/kernel/testing";
-import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -183,21 +183,10 @@ describe.skipIf(!reachable)("SAFE-4: a fake secret leaks nowhere", () => {
     expect(logLines.length).toBeGreaterThan(0);
     for (const line of logLines) found.push(...leaks("log line", line));
 
-    // Every row of every table, landlord and space schemas alike.
-    const pgc = new pg.Client({ connectionString: db.url });
-    await pgc.connect();
-    try {
-      const tables = await pgc.query<{ s: string; t: string }>(
-        "select table_schema as s, table_name as t from information_schema.tables where table_type = 'BASE TABLE' and table_schema not in ('pg_catalog', 'information_schema')",
-      );
-      expect(tables.rows.length).toBeGreaterThan(5);
-      for (const { s, t } of tables.rows) {
-        const rows = await pgc.query<{ r: string }>(`select x::text as r from "${s}"."${t}" x`);
-        for (const { r } of rows.rows) found.push(...leaks(`database ${s}.${t}`, r));
-      }
-    } finally {
-      await pgc.end();
-    }
+    // Every row of every table, landlord and space alike.
+    const rows = await dumpRows();
+    expect(new Set(rows.map((r) => r.table)).size).toBeGreaterThan(5);
+    for (const { table, text } of rows) found.push(...leaks(`database ${table}`, text));
 
     // Run files the engine kept under the data directory (the checkouts hold the agent's own work).
     for (const entry of readdirSync(path.join(dataDir), { recursive: true, withFileTypes: true })) {

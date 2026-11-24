@@ -1,17 +1,9 @@
 // Shared test setup. Database rules as in `@polvo/db`'s own tests: only `TEST_DATABASE_URL` is
 // read, the `polvo` database is refused, and every space made here is dropped afterwards.
 // Everything outside is a fake: no network, no spending. Names and domains are invented.
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
-import {
-  closePool,
-  createPool,
-  destroySpace,
-  migrateLandlord,
-  provisionSpace,
-  user,
-  withLandlordDb,
-} from "@polvo/db";
+import { openTestDatabase } from "@polvo/db/testing";
 import type { SpaceRef, ToolCallContext, ToolDef } from "@polvo/kernel";
 import {
   createFakeSecrets,
@@ -61,29 +53,13 @@ export interface TestDb {
 
 export async function openTestDb(): Promise<TestDb> {
   if (!BASE_URL) throw new Error(SKIP_MESSAGE);
-  await closePool();
-  createPool(BASE_URL, { max: 8 });
-  await migrateLandlord();
-  const spaceIds: string[] = [];
+  const db = await openTestDatabase({ kind: "postgres", url: BASE_URL }, { max: 8 });
   return {
     async space(o = {}) {
-      const userId = `test_${randomUUID()}`;
-      await withLandlordDb((db) =>
-        db.insert(user).values({ id: userId, name: "Test", email: `${userId}@test.invalid` }),
-      );
-      const row = await provisionSpace({
-        name: "Research test",
-        slug: `rs-${randomBytes(5).toString("hex")}`,
-        ownerUserId: userId,
-        timezone: o.timezone ?? "UTC",
-      });
-      spaceIds.push(row.id);
+      const row = await db.space({ name: "Research test", timezone: o.timezone ?? "UTC" });
       return { id: row.id, schemaName: row.schemaName, slug: row.slug, timezone: row.timezone };
     },
-    async cleanup() {
-      for (const id of spaceIds) await destroySpace(id).catch(() => undefined);
-      await closePool();
-    },
+    cleanup: () => db.close(),
   };
 }
 

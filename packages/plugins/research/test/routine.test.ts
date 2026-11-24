@@ -2,7 +2,8 @@
 // switched off; switched on, it fires at 07:00 in the space's time zone, runs the real stages over
 // fake outside services, and the editor's digest lands in the routine's own thread. The editor
 // is a fake agent run that reads `research_stories` like the real one would.
-import { createAgent, messages, runs, sessions, withSpaceDb, type TenantContext } from "@polvo/db";
+import { createAgent } from "@polvo/db";
+import { insertFixtureMessage, insertFixtureRun, insertFixtureSession } from "@polvo/db/testing";
 import type { SpaceRef } from "@polvo/kernel";
 import {
   createMemoryLogger,
@@ -30,55 +31,40 @@ const available = databaseAvailable();
 if (!available) console.warn(SKIP_MESSAGE);
 
 /** The fakes hand out ids that only exist in memory; the automation tables point at them. */
-function mirrorIntoDb(fakes: FakeServices, ctx: TenantContext): void {
+function mirrorIntoDb(fakes: FakeServices, at: SpaceRef): void {
   const start = fakes.runs.start.bind(fakes.runs);
   fakes.runs.start = async (space, input) => {
     const started = await start(space, input);
-    await withSpaceDb(ctx, async (db) => {
-      await db
-        .insert(sessions)
-        .values({ id: started.sessionId, agentId: input.agentId, originKind: "automation" })
-        .onConflictDoNothing();
-      await db
-        .insert(runs)
-        .values({
-          id: started.runId,
-          sessionId: started.sessionId,
-          agentId: input.agentId,
-          harness: "fake",
-          status: "succeeded",
-          rootRunId: started.runId,
-        })
-        .onConflictDoNothing();
+    await insertFixtureSession(at, {
+      id: started.sessionId,
+      agentId: input.agentId,
+      originKind: "automation",
+    });
+    await insertFixtureRun(at, {
+      id: started.runId,
+      sessionId: started.sessionId,
+      agentId: input.agentId,
+      harness: "fake",
+      status: "succeeded",
     });
     return started;
   };
   const routineThread = fakes.sessions.routineThread.bind(fakes.sessions);
   fakes.sessions.routineThread = async (space, automationId) => {
     const ref = await routineThread(space, automationId);
-    await withSpaceDb(ctx, (db) =>
-      db
-        .insert(sessions)
-        .values({ id: ref.sessionId, kind: "routine", agentId: null, automationId })
-        .onConflictDoNothing(),
-    );
+    await insertFixtureSession(at, { id: ref.sessionId, kind: "routine", agentId: null, automationId });
     return ref;
   };
   const post = fakes.sessions.post.bind(fakes.sessions);
   fakes.sessions.post = async (space, sessionId, msg) => {
     const posted = await post(space, sessionId, msg);
-    await withSpaceDb(ctx, (db) =>
-      db
-        .insert(messages)
-        .values({
-          id: posted.messageId,
-          sessionId,
-          authorKind: msg.author.kind,
-          text: msg.text,
-          card: msg.card ?? null,
-        })
-        .onConflictDoNothing(),
-    ).catch(() => undefined);
+    await insertFixtureMessage(at, {
+      id: posted.messageId,
+      sessionId,
+      authorKind: msg.author.kind,
+      text: msg.text,
+      card: msg.card ?? null,
+    }).catch(() => undefined);
     return posted;
   };
 }
@@ -102,7 +88,6 @@ describe.skipIf(!available)("the research digest routine", () => {
   });
 
   it("installs switched off, fires at 07:00 local, runs every stage and posts the digest to its thread", async () => {
-    const ctx = { spaceId: space.id, schemaName: space.schemaName };
     const fx = fixture();
     automations = createAutomations({
       kernel: () => host.kernel,
@@ -118,7 +103,7 @@ describe.skipIf(!available)("the research digest routine", () => {
       enable: [],
       space,
     });
-    mirrorIntoDb(host.fakes, ctx);
+    mirrorIntoDb(host.fakes, space);
     await automations.openSpace(space);
     // The installer puts the bundled agent in the space before the routine that names it.
     const editor = await createAgent(space, {

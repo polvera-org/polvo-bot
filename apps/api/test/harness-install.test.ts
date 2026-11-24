@@ -8,7 +8,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 
-import { addMember, bootstrap, withLandlordDb } from "@polvo/db";
+import { addMember } from "@polvo/db";
+import { updateRows } from "@polvo/db/testing";
 import { createHarnessInstaller, verifyDetached } from "@polvo/engine";
 import type { HarnessRecipe } from "@polvo/engine";
 import { createMemoryLogger } from "@polvo/kernel/testing";
@@ -127,7 +128,7 @@ describe.skipIf(!reachable)("harness CLI install routes", () => {
 
   it("the owner of a space who is not the server's owner cannot install (403, review m2)", async () => {
     useInstaller(true);
-    await withLandlordDb((db) => db.update(bootstrap).set({ ownerUserId: null }));
+    await updateRows(null, "bootstrap", {}, { owner_user_id: null });
     try {
       const r = await call("POST");
       expect(r.statusCode).toBe(403);
@@ -135,7 +136,7 @@ describe.skipIf(!reachable)("harness CLI install routes", () => {
         /^Only the owner of this server can install Claude Code/,
       );
     } finally {
-      await withLandlordDb((db) => db.update(bootstrap).set({ ownerUserId: userId }));
+      await updateRows(null, "bootstrap", {}, { owner_user_id: userId });
     }
   });
 });

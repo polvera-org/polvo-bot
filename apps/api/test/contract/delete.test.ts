@@ -5,8 +5,8 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { countRows, listSpaceStorage } from "@polvo/db/testing";
 import { deleteResult } from "@polvo/shared";
-import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { Client, SKIP_MESSAGE, dbReachable, removeDir, startStack, tempDir, throwawayDb, until } from "../e2e/support/stack.js";
@@ -31,20 +31,8 @@ describe.skipIf(!reachable)("contract: hard delete", () => {
   let restore: () => void;
   let home: string;
 
-  const q = async <T extends pg.QueryResultRow>(sql: string, params: unknown[] = []): Promise<T[]> => {
-    const c = new pg.Client({ connectionString: db.url });
-    await c.connect();
-    try {
-      return (await c.query<T>(sql, params)).rows;
-    } finally {
-      await c.end();
-    }
-  };
-  const schemas = async () =>
-    (await q<{ schema_name: string }>("select schema_name from information_schema.schemata where schema_name like 'space\\_%'")).map(
-      (r) => r.schema_name,
-    );
-  const count = async (table: string) => (await q<{ n: number }>(`select count(*)::int as n from "${table}"`))[0]!.n;
+  const schemas = () => listSpaceStorage();
+  const count = (table: string) => countRows(null, table);
   const hexOf = (id: string) => id.replaceAll("-", "");
 
   /** Files where a space keeps them, with a published page version stored read-only. */
@@ -151,8 +139,8 @@ describe.skipIf(!reachable)("contract: hard delete", () => {
 
     expect(await schemas()).not.toContain(`space_${hexOf(shop.id)}`);
     expect(await schemas()).toContain(`space_${hexOf(home)}`);
-    expect(await q("select 1 from spaces where id = $1", [shop.id])).toEqual([]);
-    expect(await q("select 1 from space_members where space_id = $1", [shop.id])).toEqual([]);
+    expect(await countRows(null, "spaces", { id: shop.id })).toBe(0);
+    expect(await countRows(null, "space_members", { space_id: shop.id })).toBe(0);
     for (const root of PER_SPACE) {
       expect(existsSync(path.join(dataDir, root, hexOf(shop.id))), root).toBe(false);
       expect(existsSync(path.join(dataDir, root, hexOf(home))), root).toBe(true);

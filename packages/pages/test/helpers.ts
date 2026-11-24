@@ -1,9 +1,8 @@
-import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { closePool, createPool, destroySpace, landlordQ, migrateLandlord, provisionSpace, user, withLandlordDb } from "@polvo/db";
+import { openTestDatabase } from "@polvo/db/testing";
 import type { SpaceRef } from "@polvo/kernel";
 
 import { createDbPagesRepo, type PagesRepo } from "../src/index.js";
@@ -76,25 +75,13 @@ export async function openDb(): Promise<{ repo: PagesRepo; space(): Promise<Spac
     return null;
   }
   if (new URL(DB_URL).pathname.slice(1) === "polvo") throw new Error("TEST_DATABASE_URL must not be the polvo database");
-  await closePool();
-  createPool(DB_URL, { max: 6 });
-  await migrateLandlord();
-  const spaces: string[] = [];
-  const users: string[] = [];
+  const db = await openTestDatabase({ kind: "postgres", url: DB_URL }, { max: 6 });
   return {
     repo: createDbPagesRepo(),
     async space() {
-      const userId = `test_${randomUUID()}`;
-      await withLandlordDb((db) => db.insert(user).values({ id: userId, name: "Test", email: `${userId}@test.invalid` }));
-      users.push(userId);
-      const s = await provisionSpace({ name: "Pages test", slug: `pages-${randomBytes(5).toString("hex")}`, ownerUserId: userId });
-      spaces.push(s.id);
+      const s = await db.space({ name: "Pages test" });
       return { id: s.id, schemaName: s.schemaName, slug: s.slug, timezone: s.timezone };
     },
-    async close() {
-      for (const id of spaces) await destroySpace(id).catch(() => undefined);
-      for (const id of users) await landlordQ(`DELETE FROM "user" WHERE id = $1`, [id]).catch(() => undefined);
-      await closePool();
-    },
+    close: () => db.close(),
   };
 }
