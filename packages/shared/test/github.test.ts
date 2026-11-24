@@ -106,6 +106,7 @@ describe("github repo switches", () => {
       checks: [],
       answerers: [],
       landFixes: "never",
+      checksMode: "ci",
     });
   });
 
@@ -160,6 +161,16 @@ describe("github repo switches", () => {
     expect(githubRepoPatch.safeParse({ landFixes: "same_repo" }).success).toBe(true);
     expect(githubRepoPatch.safeParse({ landFixes: "always" }).success).toBe(false);
     expect(githubFixNodeConfig.parse({ reviewId: ID, agentId: "x", landFixes: "same_repo" }).landFixes).toBe("same_repo");
+  });
+
+  it("checksMode: GitHub CI by default, the sandbox when chosen, and stored params without it still parse", () => {
+    const old = { repo: "a/b", harness: "claude", reviewsPerDay: 20, fixesPerDay: 5, checks: [] };
+    expect(githubAutomationParams.parse(old).checksMode).toBe("ci");
+    expect(githubRepoSettingsDefaults.checksMode).toBe("ci");
+    const all = applyGithubRepoPatch(githubRepoSettingsDefaults, { autoReview: true, fixMode: "all", checksMode: "sandbox" });
+    expect(paramsOf("a/b", all).checksMode).toBe("sandbox");
+    expect(githubRepoPatch.safeParse({ checksMode: "local" }).success).toBe(false);
+    expect(githubFixNodeConfig.parse({ reviewId: ID, agentId: "x" }).checksMode).toBe("ci");
   });
 
   it("connect refuses junk", () => {

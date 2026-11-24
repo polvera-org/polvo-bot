@@ -53,7 +53,7 @@ depth.
 | **Loopback http only for a fake GitHub,** and only when `POLVO_GITHUB_GIT_BASE` is itself loopback http and `NODE_ENV` is not `production`. `deploy.sh install` refuses http or loopback GitHub bases | `packages/workspaces/src/remote.ts` | Clear-text git in production |
 | **Caps and pause.** Per-repo daily caps and per-PR caps, checked and counted in one transaction, with schema ceilings; a per-tick limit on new PRs; global and per-repo pause checked at every tick and every node | `packages/shared/src/github.ts`, `trigger.ts`, `review.ts`, `fix.ts` | Cost and noise from a burst of PRs |
 | **Consent cannot be manufactured.** Bundle and instance installs land switched off, and no agent tool creates or enables an automation | `packages/automations/src/automations.ts` | An agent turning on posting by itself |
-| **Sandboxed checks** (users mode). A slot uid, a copy of the committed tree in the slot's own folder (the checkout is never chowned), made a git repository of its own from objects only: the commits from the merge base with the pull request's base to the checked commit, each with its tree, shallow at that merge base; no config, remote, credential, hook or other ref of the checkout. That history is walked in the checkout's `.git`, which the fixer can write, with grafts (`GIT_GRAFT_FILE=/dev/null`), replace refs and the commit-graph file (`core.commitGraph=false`) off, so a planted file cannot give the head another branch's commit as a parent. A HOME of its own, an env built from nothing, network off (registry only for the install), `prlimit`, a timeout that kills the process group, and every slot process killed before and after. The session's workspace must belong to the calling plugin | `packages/engine/src/sandbox/` | PR code reaching other spaces' files or the network (R-01, R-04, R-08, R-11) |
+| **Sandboxed checks** (users mode). A slot uid, a copy of the committed tree in the slot's own folder (the checkout is never chowned), made a git repository of its own from objects only: the commits from the merge base with the pull request's base to the checked commit, each with its tree, shallow at that merge base; no config, remote, credential, hook or other ref of the checkout. That history is walked in the checkout's `.git`, which Bram can write, with grafts (`GIT_GRAFT_FILE=/dev/null`), replace refs and the commit-graph file (`core.commitGraph=false`) off, so a planted file cannot give the head another branch's commit as a parent. A HOME of its own, an env built from nothing, network off (registry only for the install), `prlimit`, a timeout that kills the process group, and every slot process killed before and after. The session's workspace must belong to the calling plugin | `packages/engine/src/sandbox/` | PR code reaching other spaces' files or the network (R-01, R-04, R-08, R-11) |
 
 ### Advisory: declared, recorded, not enforced
 
@@ -110,9 +110,9 @@ fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status fa
 
 **Work without asking** is a per-agent switch (`agents.autonomy`); only the space's owner changes
 it, and every change is in the audit log. It is on by default for a new agent the owner makes and
-for a core catalog agent with direct chat when it is first added. A plugin's agents (GitHub's
-Reviewer and Fixer) are added with it off, and their untrusted runs never work without asking
-anyway. A bundle update never writes the switch, and existing agents were not changed when the
+for a core catalog agent with direct chat when it is first added. A plugin's own agents are added with it off.
+GitHub's runs use the core agents Wren (reviews) and Bram (fixes), and those untrusted runs never
+work without asking. A bundle update never writes the switch, and existing agents were not changed when the
 default moved (2026-11-23). A member's new agent starts with it off.
 
 The switch may be on when the agent's harness is Claude Code or "polvo picks". It is refused for
@@ -447,7 +447,7 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
   answerers list and a resolver who wrote no comment, a comment posted between the resolve and the
   next poll is read as the answer (the owner chose "anyone may answer"). The fix still has to pass
   its checks and the fix guard, and only lands on pull requests Polvo opened.
-- **Prompt injection still changes what the Reviewer says.** It can make a review wrong or
+- **Prompt injection still changes what Wren says.** It can make a review wrong or
   noisy. It cannot make Polvo post anything but an escaped comment review, a marked escalation,
   or a fix PR into the PR's branch.
 - **`search_web` and `ask_web`** can still send question text from a network-off standard run to

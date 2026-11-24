@@ -39,6 +39,7 @@ const configs: Record<string, unknown> = {
   "github.review": { repo: REPO, prNumber: 1, headSha: sha("a"), agentId: "a1" },
   "github.escalate": { reviewId: ID },
   "github.fix": { reviewId: ID, agentId: "a1" },
+  "github.sync": { repo: REPO, prNumber: 1, headSha: sha("a"), baseSha: sha("b"), agentId: "a1" },
   "github.comment": { repo: REPO, prNumber: 1, text: "hi" },
   "github.label": { repo: REPO, prNumber: 1, add: ["bug"] },
   "github.list_prs": { repo: REPO },

@@ -15,6 +15,7 @@ import {
   GITHUB_FIX_PORTS,
   GITHUB_NODE_TYPES,
   GITHUB_REVIEW_PORTS,
+  GITHUB_SYNC_PORTS,
   githubEscalateNodeConfig,
   githubEscalateNodeOutput,
   githubFindingsSchema,
@@ -24,6 +25,8 @@ import {
   githubPullRequestTriggerConfig,
   githubReviewNodeConfig,
   githubReviewNodeOutput,
+  githubSyncNodeConfig,
+  githubSyncNodeOutput,
   type GithubReviewNodeConfig,
   type GithubReviewNodeOutput,
 } from "@polvo/shared";
@@ -33,6 +36,7 @@ import { countFindings } from "./findings.js";
 import { resumeFix, runFix } from "./fix.js";
 import { finishReview, startReview, type ReviewStep } from "./review.js";
 import type { Scope } from "./scope.js";
+import { resumeSync, runSync } from "./sync.js";
 import { armPullRequest } from "./trigger.js";
 
 const MIN = 60_000;
@@ -45,6 +49,7 @@ const FIX_SUMMARY = {
   approved: "Fix what I approved",
   all: "Fix what the review found",
   answered: "Fix what I answered",
+  ci: "Fix what CI found",
 } as const;
 
 const off = { status: "failed", error: "The GitHub plugin is switched off in this space.", reason: "error" } as const;
@@ -217,6 +222,26 @@ export function buildNodes(scopeOf: ScopeOf, tools: Map<string, ToolDef>): NodeT
       resume: (ctx, wait) => {
         const s = scopeOf(ctx.space.id);
         return s ? resumeFix(s, ctx, wait) : Promise.resolve(off);
+      },
+    }) as NodeType<never, unknown>,
+    defineNode({
+      type: GITHUB_NODE_TYPES.sync,
+      kind: "action",
+      label: "Bring a pull request up to date with its base",
+      description:
+        "Asks GitHub to update a branch that is only behind; resolves conflicts with the base in a checked merge commit. Never rebases or force-pushes.",
+      config: githubSyncNodeConfig,
+      output: githubSyncNodeOutput,
+      ports: [...GITHUB_SYNC_PORTS],
+      policy: { ...DEFAULT_NODE_POLICY, retries: 0, timeoutMs: 60 * MIN },
+      summarize: () => "Merge the base in",
+      run: (ctx) => {
+        const s = scopeOf(ctx.space.id);
+        return s ? runSync(s, ctx) : Promise.resolve(off);
+      },
+      resume: (ctx, wait) => {
+        const s = scopeOf(ctx.space.id);
+        return s ? resumeSync(s, ctx, wait) : Promise.resolve(off);
       },
     }) as NodeType<never, unknown>,
     nodeFromTool(tool("github_comment"), {

@@ -31,7 +31,11 @@ import {
   CACHE_MAX_AGE_MS,
   cacheDirOf,
   createSandbox,
+  Gate,
   killUidProcesses,
+  memoryLimit,
+  SANDBOX_BATCH_MEMORY,
+  sandboxConcurrency,
   SLOT_LIMITS,
   slotPaths,
   STOP_SCRIPT,
@@ -193,6 +197,7 @@ function sandbox(
     egress?: EgressProxy;
     cacheMaxBytes?: number;
     now?: () => Date;
+    concurrency?: number;
   } = {},
 ) {
   const session = o.session === undefined ? { checkoutPath: checkout, managedByPlugin: "github" } : o.session;
@@ -212,6 +217,7 @@ function sandbox(
     ops: o.ops ?? recordingOps().ops,
     ...(o.cacheMaxBytes !== undefined ? { cacheMaxBytes: o.cacheMaxBytes } : {}),
     ...(o.now ? { now: o.now } : {}),
+    ...(o.concurrency !== undefined ? { concurrency: o.concurrency } : {}),
   });
 }
 
@@ -219,6 +225,90 @@ const step = (command: string, network: "off" | "registry" = "off", timeoutMs = 
   command,
   network,
   timeoutMs,
+});
+
+describe("sandbox concurrency (soak: parallel checks OOM-killed the container)", () => {
+  const GiB = 1024 ** 3;
+  it("is one batch per 2.5 GiB of the memory limit, at least 1, or POLVO_SANDBOX_CONCURRENCY", () => {
+    expect(SANDBOX_BATCH_MEMORY).toBe(2.5 * GiB);
+    expect(sandboxConcurrency({}, () => 6 * GiB)).toBe(2);
+    expect(sandboxConcurrency({}, () => 1 * GiB)).toBe(1);
+    expect(sandboxConcurrency({ POLVO_SANDBOX_CONCURRENCY: "3" }, () => 1 * GiB)).toBe(3);
+    for (const bad of ["0", "-1", "1.5", "lots", ""]) expect(sandboxConcurrency({ POLVO_SANDBOX_CONCURRENCY: bad }, () => 6 * GiB)).toBe(2);
+  });
+
+  it("reads the cgroup's memory.max, v1's limit, else the host's memory", () => {
+    const files = (m: Record<string, string>) => (f: string) => {
+      if (!(f in m)) throw new Error("ENOENT");
+      return m[f]!;
+    };
+    expect(memoryLimit(files({ "/sys/fs/cgroup/memory.max": "6442450944\n" }), 64 * GiB)).toBe(6 * GiB);
+    expect(memoryLimit(files({ "/sys/fs/cgroup/memory.max": "max\n" }), 64 * GiB)).toBe(64 * GiB);
+    expect(memoryLimit(files({ "/sys/fs/cgroup/memory/memory.limit_in_bytes": String(4 * GiB) }), 64 * GiB)).toBe(4 * GiB);
+    expect(memoryLimit(files({ "/sys/fs/cgroup/memory/memory.limit_in_bytes": "9223372036854771712" }), 64 * GiB)).toBe(64 * GiB);
+    expect(memoryLimit(files({}), 8 * GiB)).toBe(8 * GiB);
+  });
+
+  it("lets `size` in at once; the rest wait in order, none fails", async () => {
+    const gate = new Gate(2);
+    const order: string[] = [];
+    let running = 0;
+    let peak = 0;
+    const job = async (name: string) => {
+      await gate.enter();
+      running++;
+      peak = Math.max(peak, running);
+      order.push(name);
+      await new Promise((r) => setTimeout(r, 5));
+      running--;
+      gate.leave();
+    };
+    await Promise.all(["a", "b", "c", "d", "e"].map(job));
+    expect(peak).toBe(2);
+    expect(order).toEqual(["a", "b", "c", "d", "e"]);
+    expect(gate.queued).toBe(0);
+    expect(gate.tryEnter()).toBe(true);
+  });
+});
+
+describe("Sandbox.exec queued for a slot (soak1 re-run: the wait counted toward the timeout)", () => {
+  const q = { pluginId: "github", sessionId: "s" };
+
+  it("holds the caller's clock while it waits, and starts the bound only once it has the slot", async () => {
+    const sb = sandbox({ concurrency: 1 });
+    const said: string[] = [];
+    const first = sb.exec(SPACE, { ...q, steps: [step("sleep 0.4")] });
+    const second = sb.exec(SPACE, {
+      ...q,
+      steps: [step("true")],
+      // Shorter than the first batch: counted from the call, it would cut the second one short.
+      boundMs: 300,
+      onQueued: () => {
+        said.push("queued");
+        return () => said.push("has a slot");
+      },
+    });
+    const [, b] = await Promise.all([first, second]);
+    expect(said).toEqual(["queued", "has a slot"]);
+    expect(b.boundHit).toBeUndefined();
+    expect(b.steps.map((x) => x.exitCode)).toEqual([0]);
+  });
+
+  it("a batch past its bound stops and says so", async () => {
+    const out = await sandbox().exec(SPACE, { ...q, steps: [step("sleep 5"), step("true")], boundMs: 200 });
+    expect(out.boundHit).toBe(true);
+    expect(out.steps.length).toBeLessThanOrEqual(1);
+  });
+
+  it("stopped while it waited, it runs nothing", async () => {
+    const sb = sandbox({ concurrency: 1 });
+    const stop = new AbortController();
+    const first = sb.exec(SPACE, { ...q, steps: [step("sleep 0.3")] });
+    const second = sb.exec(SPACE, { ...q, steps: [step("true")], signal: stop.signal });
+    stop.abort();
+    const [, b] = await Promise.all([first, second]);
+    expect(b.steps).toEqual([]);
+  });
 });
 
 describe("Sandbox.available (R-07)", () => {
@@ -615,6 +705,7 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     // Plain output (github-loop §2.2), and turbo's cache and pnpm's store in the slot's cache folder.
     expect(env.NO_COLOR).toBe("1");
     expect(env.FORCE_COLOR).toBe("0");
+    expect(env.POLVO_SANDBOX).toBe("1");
     expect(env.TURBO_CACHE_DIR).toBe(path.join(slotPaths(dataDir, SLOT).cache, "turbo"));
     expect(env.npm_config_store_dir).toBe(path.join(slotPaths(dataDir, SLOT).cache, "pnpm-store"));
     expect(SLOT_LIMITS).toEqual(["--nproc=1024", "--data=8589934592", "--fsize=1073741824", "--nofile=4096"]);

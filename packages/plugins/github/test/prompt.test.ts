@@ -30,7 +30,8 @@ const pr: PrText = {
 };
 
 describe("reviewPrompt, standard rubric", () => {
-  it("is unchanged byte for byte", () => {
+  // Pinned byte for byte; s5-roster added the two lines that tell Wren this review's own labels win.
+  it("is pinned byte for byte", () => {
     expect(reviewPrompt(pr, "n0nce")).toMatchInlineSnapshot(`
       "Review pull request #7 of acme/app, pinned at commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.
       It merges feat/login into dev.
@@ -52,6 +53,8 @@ describe("reviewPrompt, standard rubric", () => {
       }
       <<<END PR-DATA n0nce>>>
 
+      Report only real problems in the change: no praise, no restating the diff. You never approve, request changes, merge, push or post: polvo posts your findings.
+      This review states its own labels and output format below: use them instead of blocking, should fix and nice to have, and give no verdict line.
       Label each finding:
       - minor: style, lint, a typo, or a small obvious bug with a clear local fix;
       - needs_human: design, security, a behaviour change, or anything you are not sure of.
@@ -162,6 +165,14 @@ describe("fixPrompt", () => {
     const withChecks = fixPrompt({ ...base, findings: [minor], scope: "minor", checks: block }, "n0nce");
     expect(withChecks).toBe(`${small}\n\n${block}`);
     expect(fixPrompt({ ...base, findings: [minor], checks: "" }, "n0nce")).toBe(small);
+  });
+
+  it("tells the roster's builder what is particular to a PR run: no owner to ask, polvo commits", () => {
+    const wide = fixPrompt({ ...base, findings: [major], scope: "all" }, "n0nce");
+    expect(wide).toContain("Follow the patterns the repository already uses.");
+    expect(wide).toContain("Nobody can answer a question during this run");
+    expect(wide).toContain("Do not commit, push or post: polvo commits your edits");
+    expect(fixPrompt({ ...base, findings: [minor] }, "n0nce")).toContain("Do not commit, push or post: polvo commits your edits.");
   });
 
   it.each(["all", "answered"] as const)("gives scope %s the thorough rules and each major's decision", (scope) => {

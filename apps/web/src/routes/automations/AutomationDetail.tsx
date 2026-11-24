@@ -30,6 +30,7 @@ import {
   useAutomation,
   useAutomationRuns,
   useDeleteAutomation,
+  useApplyAutomationUpdate,
   useDuplicateAutomation,
   useInvalidateSpace,
   useRunAutomationNow,
@@ -129,6 +130,7 @@ export function AutomationDetail() {
   const runNow = useRunAutomationNow();
   const duplicate = useDuplicateAutomation();
   const remove = useDeleteAutomation();
+  const takeUpdate = useApplyAutomationUpdate();
   const invalidate = useInvalidateSpace();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -312,9 +314,38 @@ export function AutomationDetail() {
                 icon={<Icon icon={SparkleIcon} />}
                 title="A newer version of this ready-made automation is out"
                 action={
-                  <Button size="sm" onClick={() => void navigate(`/automations/${auto.id}/edit`)}>
-                    See what changed
-                  </Button>
+                  <>
+                    {auto.source.edited ? null : (
+                      <Button
+                        size="sm"
+                        loading={takeUpdate.isPending}
+                        onClick={() =>
+                          takeUpdate.mutate(
+                            { id: auto.id },
+                            {
+                              onSuccess: () =>
+                                toast({ title: "Updated to the plugin's new version", variant: "success" }),
+                              onError: (err) =>
+                                toast({
+                                  title: "Couldn't update it",
+                                  description: err instanceof ApiError ? err.message : "Try again in a moment.",
+                                  variant: "danger",
+                                }),
+                            },
+                          )
+                        }
+                      >
+                        Take version {auto.source.latestVersion}
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant={auto.source.edited ? undefined : "ghost"}
+                      onClick={() => void navigate(`/automations/${auto.id}/edit?update=1`)}
+                    >
+                      See what changed
+                    </Button>
+                  </>
                 }
               >
                 {auto.source.edited

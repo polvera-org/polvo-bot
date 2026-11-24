@@ -206,6 +206,24 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     expect(node("when").config).toMatchObject({ repo: RESOLVE, answerers: [{ id: 7, login: "Owner" }] });
     expect(node("fix_all").config).toMatchObject({ findings: "all", landFixes: "own_prs", noChecks: "refuse", checks: ["pnpm lint", "pnpm test"] });
 
+    // The landing choice survives switching off and back (and through another preset).
+    expect(githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { landFixes: "same_repo" })).settings.landFixes).toBe("same_repo");
+    expect(githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { fixMode: "small" })).settings.landFixes).toBe("same_repo");
+    expect(githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { autoReview: false })).settings.landFixes).toBe("same_repo");
+    const again = githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { autoReview: true, fixMode: "all" }));
+    expect(again.settings).toMatchObject({ fixMode: "all", landFixes: "same_repo" });
+    expect(automationSchema.parse(await automations.getAutomation(resolveId)).nodes.find((n) => n.id === "fix_all")!.config).toMatchObject({ landFixes: "same_repo" });
+    await web.updateGithubRepo(RESOLVE, { landFixes: "own_prs" });
+
+    // What gates a fix before it lands: GitHub CI by default, into the fix and sync steps.
+    expect(again.settings.checksMode).toBe("ci");
+    const sandboxed = githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { checksMode: "sandbox" }));
+    expect(sandboxed.settings.checksMode).toBe("sandbox");
+    const gated = automationSchema.parse(await automations.getAutomation(resolveId)).nodes;
+    expect(gated.find((n) => n.id === "fix_all")!.config).toMatchObject({ checksMode: "sandbox" });
+    expect(gated.find((n) => n.id === "sync")!.config).toMatchObject({ checksMode: "sandbox" });
+    await web.updateGithubRepo(RESOLVE, { checksMode: "ci" });
+
     // An unknown login is the field's error; a login saved before keeps its id without asking.
     const lookups = () => gh.state.requests.filter((r) => r.path.startsWith("/users/")).length;
     const asked = lookups();

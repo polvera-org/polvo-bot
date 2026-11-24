@@ -19,7 +19,8 @@ type Ended = "fixed" | "skipped" | "escalated" | "failed";
 /** The findings a fix of this scope would act on. `all`: every finding that is not a question. */
 export function findingsInScope(review: GhRun, scope: GithubFixNodeConfig["findings"]): GithubFinding[] {
   const parsed = githubFindingsSchema.safeParse(review.findings);
-  if (!parsed.success) return [];
+  // `ci`: what to fix is GitHub CI's failed jobs, not a finding.
+  if (!parsed.success || scope === "ci") return [];
   const severities: GithubFinding["severity"][] =
     scope === "minor" ? ["minor"] : scope === "all" ? ["minor", "major"] : ["needs_human"];
   return parsed.data.findings.filter((f) => severities.includes(f.severity));

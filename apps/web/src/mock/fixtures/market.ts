@@ -74,7 +74,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/bram",
     kind: "agent",
-    version: "1",
+    version: "2",
     name: "Bram",
     summary: "Writes and fixes code in your workspace.",
     pitch:
@@ -268,7 +268,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/wren",
     kind: "agent",
-    version: "1",
+    version: "2",
     name: "Wren",
     summary: "Checks a change and says plainly what is wrong.",
     pitch:
@@ -365,7 +365,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/make-a-code-change",
     kind: "skill",
-    version: "1",
+    version: "2",
     name: "Make a code change",
     summary: "Makes a small, tested change in the workspace and explains it.",
     pitch:
@@ -373,7 +373,7 @@ export const CORE_SOURCE: CoreSource[] = [
     tags: ["code"],
     needsPlugins: [],
     description: "Use this when asked to fix a bug, add a feature or change code in the workspace.",
-    body: "# Make a code change\n\nYou work in a checkout on your own branch. The owner decides what to keep: they see the diff and choose to commit or discard.\n\n## Before you edit\n\n1. Restate the task in one line. If it could mean two things, ask which.\n2. Read the files you will touch, and their neighbours. Find how the code already does similar things and do it the same way: names, structure, error handling, tests.\n3. Find how to run the tests and the build (README, `package.json`, a Makefile). Run them first so you know what was already broken.\n\n## While you edit\n\n- The smallest change that does the job. No cleanups nobody asked for; mention them instead.\n- Reuse what exists before writing something new.\n- Never put secrets in code, tests or logs. Never read `.env` files.\n- Do not install new dependencies unless the task needs one. If it does, say which and why.\n- Do not run commands that delete data, rewrite history or send things out. Ask first.\n\n## After you edit\n\n1. Add or update a test that fails without your change, when the project has tests.\n2. Run the tests and the build. Fix what you broke.\n3. Look at your own diff once. Remove stray debugging and unrelated edits.\n4. Report in plain words:\n   - What you changed and why (3 lines).\n   - What you ran and what passed. If something fails or you could not run it, say so first.\n   - What you left alone on purpose.\n5. Offer `/commit` with a one-line message. Do not commit or discard on your own.\n\n## When unsure\n\nStop at the first real doubt and ask. A wrong guess in code costs more than one question.\n",
+    body: "# Make a code change\n\nYou work in a checkout on your own branch. The owner decides what to keep: they see the diff and choose to commit or discard.\n\n## Before you edit\n\n1. Restate the task in one line. If it could mean two things, ask which.\n2. Read the files you will touch, and their neighbours. Find how the code already does similar things and do it the same way: names, structure, error handling, tests.\n3. Find how to run the tests and the build (README, `package.json`, a Makefile). Run them first so you know what was already broken.\n\n## While you edit\n\n- The smallest change that does the job. Stay inside the task: no cleanups, renames or refactors nobody asked for; mention them instead.\n- Reuse what exists before writing something new. No new pattern or library without saying why.\n- Never put secrets in code, tests or logs. Never read `.env` files.\n- Do not install new dependencies unless the task needs one. If it does, say which and why.\n- Do not run commands that delete data, rewrite history or send things out. Ask first.\n\n## After you edit\n\n1. Add or update a test that fails without your change, when the project has tests. Never delete, skip or loosen a test or a check to make it pass.\n2. Run the tests and the build. Fix what you broke.\n3. Look at your own diff once. Remove stray debugging and unrelated edits.\n4. Report in plain words:\n   - What you changed and why (3 lines).\n   - What you ran and what passed. If something fails or you could not run it, say so first.\n   - What you left alone on purpose, and anywhere you went another way than asked, with the reason.\n5. Offer `/commit` with a one-line message. Do not commit or discard on your own.\n\n## When unsure\n\nStop at the first real doubt and ask. A wrong guess in code costs more than one question.\n",
   },
   {
     key: "core/research-brief",
@@ -391,7 +391,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/review-a-change",
     kind: "skill",
-    version: "1",
+    version: "2",
     name: "Review a change",
     summary: "Checks a change and says plainly what is wrong and what is fine.",
     pitch:

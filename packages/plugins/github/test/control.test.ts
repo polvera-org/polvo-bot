@@ -1,5 +1,6 @@
 // `GitHubControl` (contract §1) over the fake GitHub: token states, the cached check, repos,
 // pauses, the ledger pages, today's counters and a manual re-run.
+import { upsertGhRepo } from "@polvo/db/github";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { createControl, GitHubOff, type GitHubControlService } from "../src/control.js";
@@ -70,6 +71,22 @@ describe.skipIf(!available)("GitHubControl", () => {
     await control.forget(w.space);
     w.secrets.delete("token");
     expect((await control.connection(w.space, { needs: [] })).status).toBe("missing");
+  });
+
+  it("check again probes CI on a connected repo and names a missing Actions read", async () => {
+    await setup();
+    await w.scope.deps.store.run(w.space, (d) => upsertGhRepo(d, REPO, {}));
+    w.gh.pull(REPO, { number: 1, sha: sha("a") });
+    w.gh.state.tokens[TOKEN]!.permissions = { actions: "none" };
+    const dto = await control.connection(w.space, { needs: [], force: true });
+    expect(dto.status).toBe("ok");
+    expect(dto.message).toContain("It can't read Actions");
+    expect(dto.scopes).toContainEqual({ permission: "actions", access: "none" });
+    expect(w.gh.state.requests.some((r) => r.path === `/repos/${REPO}/actions/runs`)).toBe(true);
+    // Fixed on GitHub: the next check says so.
+    w.gh.state.tokens[TOKEN]!.permissions = { actions: "read" };
+    const again = await control.connection(w.space, { needs: [], force: true });
+    expect(again.message ?? "").not.toContain("It can't read Actions");
   });
 
   it("learns from GitHub's refusals that the token cannot write, for Auto fix", async () => {

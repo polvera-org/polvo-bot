@@ -972,12 +972,16 @@ export async function installPluginBundleDeps(
 }
 
 /**
- * `BundledAgents` (contract G2): a plugin's tool needs its bundled agent (GitHub's reviewer) but has
+ * `BundledAgents` (contract G2): a plugin's tool needs its bundled agent (or a core one: GitHub's Wren) but has
  * no install step, so it asks for it by key. Installs the agent and its skills if missing, returns
  * its id. Idempotent: an agent already installed from that (plugin, key) is reused, even if the
  * owner edited it; a deleted one is installed again.
  */
-export function createBundledAgents(kernel: Pick<Kernel, "registry">): BundledAgentService {
+export function createBundledAgents(
+  kernel: Pick<Kernel, "registry">,
+  /** A core catalog agent (`pluginId` "bundles"), installed when missing: GitHub's Wren and Bram. */
+  core?: (space: SpaceRef, key: string) => Promise<string | undefined>,
+): BundledAgentService {
   /** One install at a time per (space, plugin, key): two first calls must not race to two rows. */
   const inflight = new Map<string, Promise<{ agentId: string }>>();
   return {
@@ -986,6 +990,11 @@ export function createBundledAgents(kernel: Pick<Kernel, "registry">): BundledAg
       const running = inflight.get(k);
       if (running) return running;
       const p = (async () => {
+        if (q.pluginId === MARKET_PLUGIN && core) {
+          const agentId = await core(space, q.key);
+          if (!agentId) throw new Error(`The catalog has no agent "${q.key}".`);
+          return { agentId };
+        }
         let bundle: Bundle | undefined;
         try {
           bundle = kernel

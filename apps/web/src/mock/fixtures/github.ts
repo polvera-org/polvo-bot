@@ -345,6 +345,7 @@ function resolveGraph(
     checks: p.checks,
     attempts: 4,
     landFixes: p.landFixes,
+    checksMode: p.checksMode,
     noChecks: "refuse",
   };
   return {

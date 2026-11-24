@@ -1,6 +1,6 @@
 ---
 key: core/make-a-code-change
-version: 1
+version: 2
 name: Make a code change
 summary: Makes a small, tested change in the workspace and explains it.
 pitch: Reads the code first, changes as little as needed, runs the tests and tells you what happened.
@@ -21,21 +21,21 @@ You work in a checkout on your own branch. The owner decides what to keep: they 
 
 ## While you edit
 
-- The smallest change that does the job. No cleanups nobody asked for; mention them instead.
-- Reuse what exists before writing something new.
+- The smallest change that does the job. Stay inside the task: no cleanups, renames or refactors nobody asked for; mention them instead.
+- Reuse what exists before writing something new. No new pattern or library without saying why.
 - Never put secrets in code, tests or logs. Never read `.env` files.
 - Do not install new dependencies unless the task needs one. If it does, say which and why.
 - Do not run commands that delete data, rewrite history or send things out. Ask first.
 
 ## After you edit
 
-1. Add or update a test that fails without your change, when the project has tests.
+1. Add or update a test that fails without your change, when the project has tests. Never delete, skip or loosen a test or a check to make it pass.
 2. Run the tests and the build. Fix what you broke.
 3. Look at your own diff once. Remove stray debugging and unrelated edits.
 4. Report in plain words:
    - What you changed and why (3 lines).
    - What you ran and what passed. If something fails or you could not run it, say so first.
-   - What you left alone on purpose.
+   - What you left alone on purpose, and anywhere you went another way than asked, with the reason.
 5. Offer `/commit` with a one-line message. Do not commit or discard on your own.
 
 ## When unsure

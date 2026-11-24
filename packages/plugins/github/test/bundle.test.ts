@@ -1,7 +1,7 @@
 // The bundled automations (contract §4): the three graphs validate against the plugin's node types
 // once the `$param` slots are filled with a repo's default settings, every slot is a known
 // parameter, and nothing installs on enable. "Review and fix issues" is wired as design §2.3–2.6
-// says; the Reviewer's standing text leaves the labels to each review's rubric.
+// says; the runs are the roster's Wren (reviews) and Bram (fixes), and the plugin ships no agent.
 import {
   createCoreNodes,
   createScheduleHub,
@@ -17,9 +17,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   bundle,
-  fixer,
   KEYS,
-  reviewer,
   reviewFixPrs,
   reviewFixPrsGraph,
   reviewPrs,
@@ -88,7 +86,7 @@ describe("bundle", () => {
   });
 
   it("wires Review and fix issues: autonomous review, every fixable finding, answers on the current head", () => {
-    expect(reviewResolvePrs).toMatchObject({ key: "github/review-resolve-prs", version: 1, name: "Review and fix issues" });
+    expect(reviewResolvePrs).toMatchObject({ key: "github/review-resolve-prs", version: 3, name: "Review and fix issues" });
     expect(reviewResolvePrs.agents).toEqual([KEYS.reviewer, KEYS.fixer]);
     const { graph } = renderParams(reviewResolvePrsGraph, paramsOf("acme/app", all));
     const node = (id: string) => graph.nodes.find((n) => n.id === id)!;
@@ -97,13 +95,24 @@ describe("bundle", () => {
 
     expect(node("when").config).toMatchObject({
       repo: "acme/app",
-      events: ["opened", "new_commit", "ready_for_review", "answered"],
+      events: ["opened", "new_commit", "ready_for_review", "answered", "ci_failed", "base_sync"],
       answerers: [{ id: 7, login: "owner" }],
     });
     // An answer never starts a review: it goes straight to the fix of the answers.
     expect(node("is_answer").config).toEqual({ left: "{{trigger.event}}", op: "eq", right: "answered" });
     expect(edge("is_answer", "true")).toEqual(["fix_answers"]);
-    expect(edge("is_answer", "false")).toEqual(["review"]);
+    expect(edge("is_answer", "false")).toEqual(["is_ci"]);
+    // github-loop §4.1–4.3: a red CI goes to the CI fix, a base to sync to the sync, the rest to the review.
+    expect(node("is_ci").config).toEqual({ left: "{{trigger.event}}", op: "eq", right: "ci_failed" });
+    expect(edge("is_ci", "true")).toEqual(["fix_ci"]);
+    expect(edge("is_ci", "false")).toEqual(["is_base"]);
+    expect(node("is_base").config).toEqual({ left: "{{trigger.event}}", op: "eq", right: "base_sync" });
+    expect(edge("is_base", "true")).toEqual(["sync"]);
+    expect(edge("is_base", "false")).toEqual(["review"]);
+    expect(node("sync")).toMatchObject({
+      type: "github.sync",
+      config: { headSha: "{{trigger.headSha}}", baseSha: "{{trigger.baseSha}}", agentId: KEYS.fixer, landFixes: "own_prs", checks: ["pnpm test"], attempts: 4 },
+    });
 
     expect(node("review").config).toMatchObject({ agentId: KEYS.reviewer, rubric: "autonomous" });
     expect(node("has_fixable").config).toEqual({ left: "{{nodes.review.output.fixable}}", op: "gt", right: "0" });
@@ -112,7 +121,8 @@ describe("bundle", () => {
     // Questions are threads the review posts itself: no approval card in this graph.
     expect(graph.nodes.map((n) => n.type)).not.toContain("github.escalate");
 
-    const fix = { agentId: KEYS.fixer, attempts: 4, landFixes: "own_prs", noChecks: "refuse", checks: ["pnpm test"] };
+    const fix = { agentId: KEYS.fixer, attempts: 4, retryModel: "claude-sonnet-5-5", landFixes: "own_prs", noChecks: "refuse", checks: ["pnpm test"] };
+    expect(node("fix_ci").config).toMatchObject({ ...fix, findings: "ci", reviewId: "{{trigger.reviewId}}", headSha: "{{trigger.headSha}}" });
     expect(node("fix_all").config).toMatchObject({ ...fix, findings: "all", reviewId: "{{nodes.review.output.reviewId}}" });
     expect(node("fix_answers").config).toMatchObject({
       ...fix,
@@ -124,34 +134,32 @@ describe("bundle", () => {
   });
 
   it("leaves the small fix as it shipped, and lands only for Review and fix issues", () => {
-    // An installed review_fix keeps its graph: its bundle version does not move (design §2.8).
-    expect(reviewFixPrs.version).toBe(1);
-    expect(reviewPrs.version).toBe(1);
+    // Version 2 only moves the runs to Wren and Bram (s5-roster); the small fix still never lands (design §2.8).
+    expect(reviewFixPrs.version).toBe(2);
+    expect(reviewPrs.version).toBe(2);
     expect(paramsOf("acme/app", { ...all, fixMode: "small" }).landFixes).toBe("never");
     expect(paramsOf("acme/app", all).landFixes).toBe("own_prs");
     for (const g of [reviewPrsGraph, reviewFixPrsGraph])
       for (const n of g.nodes.filter((x) => x.type === "github.fix")) expect(n.config).not.toHaveProperty("landFixes");
   });
 
-  it("installs nothing on enable and keeps the Reviewer toolless and out of direct chat", () => {
+  it("installs nothing on enable", () => {
     for (const a of bundle.automations ?? []) expect(a.installOnEnable).toBeFalsy();
-    expect(reviewer).toMatchObject({ tools: [], skills: [], directChat: false });
-    expect(reviewer.instructions).toContain("polvo-findings");
   });
 
-  it("leaves the labels to each review's rubric: the Reviewer's standing text sends nothing unsure to the owner", () => {
-    expect(reviewer.version).toBe(2);
-    expect(reviewer.instructions).not.toMatch(/needs_human|not sure|minor/);
-    expect(reviewer.instructions).toContain("Label each finding by the rules the review you are given states.");
-    expect(reviewer.description).not.toMatch(/needing a person/);
-  });
-
-  it("bundles the Fixer for the untrusted edit profile: no tools, no skills, no direct chat (R-09)", () => {
-    expect(bundle.agents?.map((a) => a.key)).toEqual([KEYS.reviewer, KEYS.fixer]);
-    expect(fixer).toMatchObject({ key: "github/fixer", version: 1, tools: [], skills: [], directChat: false });
-    expect(fixer.avatarSeed).not.toBe(reviewer.avatarSeed);
-    expect(fixer.instructions).toContain("You cannot run commands");
-    expect(fixer.instructions).toContain("Never delete, skip or loosen a test");
-    expect(fixer.instructions).toContain("Chose X over Y because Z");
+  it("runs the roster: Wren reviews, Bram fixes and syncs; the plugin ships no agent of its own", () => {
+    expect(KEYS).toMatchObject({ reviewer: "core/wren", fixer: "core/bram" });
+    expect(bundle.agents ?? []).toEqual([]);
+    expect(reviewPrs.agents).toEqual(["core/wren", "core/bram"]);
+    expect(reviewFixPrs.agents).toEqual(["core/wren", "core/bram"]);
+    expect(reviewResolvePrs.agents).toEqual(["core/wren", "core/bram"]);
+    const agentOf = (g: typeof reviewPrsGraph) =>
+      Object.fromEntries(g.nodes.filter((n) => "agentId" in (n.config as object)).map((n) => [n.type, (n.config as { agentId: string }).agentId]));
+    expect(agentOf(reviewPrsGraph)).toEqual({ "github.review": "core/wren", "github.fix": "core/bram" });
+    expect(agentOf(reviewFixPrsGraph)).toEqual({ "github.review": "core/wren", "github.fix": "core/bram" });
+    for (const n of reviewResolvePrsGraph.nodes) {
+      const id = (n.config as { agentId?: string }).agentId;
+      if (id) expect(id, n.id).toBe(n.type === "github.review" ? "core/wren" : "core/bram");
+    }
   });
 });

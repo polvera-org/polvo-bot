@@ -86,7 +86,7 @@ import type { Auth } from "./auth.js";
 import type { ApiConfig } from "./config.js";
 import type { ApiDeps } from "./deps.js";
 import { createApiLogger } from "./logger.js";
-import { createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
+import { MARKET_PLUGIN, createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
 import { ensureHarnessUser } from "./ops/harness-user.js";
 import { checkIsolationAtBoot, createOpsSocket, opsSocketPath } from "./ops/isolation.js";
 import { GitHubWork, firstPartyPlugins, harnessLoginRecipes, harnessRecipes, harnessesForProbe } from "./plugins/registry.js";
@@ -631,8 +631,16 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   // The kernel's failure ledger: the tool pipeline, the node runner and the intake report into the
   // same `PluginStatus` the plugins page shows (H-04).
   if (!kernel.services.maybe(PluginFailures)) kernel.services.provide(PluginFailures, kernel.failures);
-  // A plugin's tool asks for its bundled agent by key (contract G2).
-  if (!kernel.services.maybe(BundledAgents)) kernel.services.provide(BundledAgents, createBundledAgents(kernel));
+  // A plugin's tool asks for its bundled agent by key (contract G2); GitHub's are core agents.
+  if (!kernel.services.maybe(BundledAgents))
+    kernel.services.provide(
+      BundledAgents,
+      createBundledAgents(
+        kernel,
+        async (space, key) =>
+          (await market.bundleDeps(space, { pluginId: MARKET_PLUGIN, key, agents: [key], skills: [] })).agents[key],
+      ),
+    );
 
   await kernel.load([
     ...firstPartyPlugins({

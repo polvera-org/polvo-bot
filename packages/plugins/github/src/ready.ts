@@ -3,7 +3,10 @@
 // checks Polvo ran on that very head (`gh_checks`: a baseline, or the checks of the fix that landed
 // it) are green, and GitHub CI on that head finished green or the head has no CI (github-loop
 // design §3.3: never while CI is red, pending or unreadable; the trigger's CI watch asks again when
-// it turns green). Checks of an older head never count (review m2); where none were ever declared the
+// it turns green). A check that fails only in Polvo's sandbox while CI on that head is green fails
+// for the sandbox's sake (`env`, design §4.1) and does not hold it back; the comment says so. A
+// head with no CI yet, in a repo whose PRs have CI, waits a few minutes for its workflows
+// (`ciOfHead`). Checks of an older head never count (review m2); where none were ever declared the
 // comment says they were not run, and where they were declared but none ran on this head it holds back (N2). Then the bot says so once on the PR, and `gh_prs` keeps the head
 // (`ready_sha`), which the Review page reads. A new head leaves it behind, so the entry closes by
 // itself. Polvo never merges.
@@ -18,7 +21,7 @@ import {
 import { githubFindingsSchema } from "@polvo/shared";
 import { z } from "zod";
 
-import { ciLetsReady, ciOf, ciReadyLine, type CiState } from "./ci.js";
+import { ciLetsReady, ciOfHead, ciReadyLine, type CiState } from "./ci.js";
 import { buildReady, READY_MARKER_RE } from "./markdown.js";
 import { botUserId, withApi, type Scope } from "./scope.js";
 
@@ -29,8 +32,11 @@ export interface StoredCheck {
   verdict: string;
 }
 
-/** Verdicts that end green: it passed with the fix (a flaky one on its second run). */
-const GREEN = new Set(["fine", "repaired", "flaky"]);
+/**
+ * Verdicts that end green: it passed with the fix (a flaky one on its second run), or it fails
+ * only in Polvo's sandbox while GitHub's CI is green (`env`).
+ */
+const GREEN = new Set(["fine", "repaired", "flaky", "env"]);
 
 /** `gh_runs.checks` read back; anything else is no checks. */
 export function storedChecks(value: unknown): StoredCheck[] | null {
@@ -51,6 +57,8 @@ export interface HeadCheck {
   command: string;
   install: boolean;
   passed: boolean;
+  /** It failed in Polvo's sandbox while GitHub's CI on the head is green: the sandbox's failure. */
+  env?: boolean;
 }
 
 const headResults = z.array(z.object({ command: z.string(), status: z.string() })).min(1);
@@ -116,17 +124,20 @@ export async function sayReady(s: Scope, review: GhRun, o: { ci?: CiState } = {}
   if (!pr || pr.closedAt || pr.headSha !== headSha) return false;
   if (pr.readySha === headSha) return true;
   if (waiting.length) return false;
-  const checks = await headChecks(s, fullName, headSha);
-  if (checks && !checks.every((c) => c.passed)) return false;
+  const ran = await headChecks(s, fullName, headSha);
+  // GitHub CI on this very head is the gate (github-loop §3.3). The trigger's CI watch keeps its
+  // state in `gh_prs` and passes what it read; anyone else reads it here.
+  const ci = o.ci ?? (await ciOfHead(s, fullName, headSha, pr.firstSeenHeadAt));
+  // Red in the sandbox, green on GitHub: the sandbox's failure (`env`), not the head's.
+  const checks = ran && ci.state === "green" ? ran.map((c) => (c.passed ? c : { ...c, env: true })) : ran;
+  if (checks && !checks.every((c) => c.passed || c.env)) return false;
   // Checks were declared for this repo (a fix of this PR recorded them) but none ran on this head,
   // for example after the owner merged a draft whose checks stayed red: not ready until they do (review N2).
-  if (!checks && runs.some((r) => r.kind === "fix" && storedChecks(r.checks))) {
+  // With CI green on the head, CI is the gate (`checksMode: "ci"` runs no sandbox checks at all).
+  if (!checks && ci.state !== "green" && runs.some((r) => r.kind === "fix" && storedChecks(r.checks))) {
     s.ctx.log.info({ fullName, prNumber, headSha }, "github: not ready, the repo's checks have not run on this head");
     return false;
   }
-  // GitHub CI on this very head is the gate (github-loop §3.3). The trigger's CI watch keeps its
-  // state in `gh_prs` and passes what it read; anyone else reads it here.
-  const ci = o.ci ?? (await ciOf(s, fullName, headSha));
   if (!ciLetsReady(ci)) {
     s.ctx.log.info({ fullName, prNumber, headSha, ci: ci.state }, "github: not ready, CI on this head is not green");
     return false;
@@ -140,6 +151,7 @@ export async function sayReady(s: Scope, review: GhRun, o: { ci?: CiState } = {}
       buildReady({
         ...fixTally(runs),
         checks,
+        ciGreen: ci.state === "green",
         headSha,
         ledgerId: review.id,
       }),

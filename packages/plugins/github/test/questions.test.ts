@@ -568,6 +568,17 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
     expect(JSON.parse((await questions())[0]!.answer!)).toEqual([{ author: "owner", body: "Postgres." }]);
   });
 
+  it("an answer in Polvo goes out redacted, as its question did", async () => {
+    await setup();
+    w.fakes.redact.addSecret("hunter2-SECRET-token");
+    await review(v2([ask({ options: ["Postgres", "Valkey hunter2-SECRET-token"] })]));
+    const q = (await questions())[0]!;
+    expect(await answerInApp(w.scope, q.id, { choice: "Valkey hunter2-SECRET-token", note: "and hunter2-SECRET-token" })).toMatchObject({ ok: true, posted: true });
+    const reply = (await threadOf(0)).comments.at(-1)!;
+    expect(reply.body).toContain("Answered in Polvo");
+    expect(reply.body).not.toContain("hunter2");
+  });
+
   it("an answer in Polvo stays when GitHub fails, and Try again posts it", async () => {
     await setup();
     await review(v2([ask()]));

@@ -34,10 +34,13 @@ export const SHELLCHECKED = [
 
 /**
  * The commands for a scope decision: { run: [{ name, cmd, args }], skipped: [{ name, why }] }.
- * `has(tool)` says whether an optional tool (shellcheck) is installed.
+ * `has(tool)` says whether an optional tool (shellcheck) is installed. `sandbox`: running in
+ * Polvo's check sandbox (`POLVO_SANDBOX=1`), where turbo runs one task at a time so tsc, eslint
+ * and vitest do not each hold a heap at once in the slot's memory (soak1 re-run, OOM kills).
  */
-export function plan(s, { has = () => true } = {}) {
+export function plan(s, { has = () => true, sandbox = false } = {}) {
   const run = [];
+  const one = sandbox ? ["--concurrency=1"] : [];
   const skipped = [];
   const filters = s.filter ? s.filter.split(" ").filter(Boolean) : [];
 
@@ -56,7 +59,7 @@ export function plan(s, { has = () => true } = {}) {
     run.push({
       name: tasks.join(", "),
       cmd: "pnpm",
-      args: ["turbo", "run", ...tasks, ...staticFilters, "--continue"],
+      args: ["turbo", "run", ...tasks, ...staticFilters, "--continue", ...one],
     });
   } else {
     skipped.push({ name: "build, lint, typecheck", why: "no package and no root file changed" });
@@ -67,7 +70,7 @@ export function plan(s, { has = () => true } = {}) {
     run.push({
       name: "test",
       cmd: "pnpm",
-      args: ["turbo", "run", "test", ...filters, "--continue"],
+      args: ["turbo", "run", "test", ...filters, "--continue", ...one],
     });
   } else {
     skipped.push({ name: "test", why: "no package changed" });
@@ -215,7 +218,7 @@ function main() {
   }
 
   const s = scope({ base: baseRef }, local);
-  const { run, skipped } = plan(s, { has });
+  const { run, skipped } = plan(s, { has, sandbox: process.env.POLVO_SANDBOX === "1" });
   const tests = testEnv(process.env);
   if (tests.note && run.some((step) => step.name === "test")) {
     skipped.push({ name: "database suites", why: tests.note });

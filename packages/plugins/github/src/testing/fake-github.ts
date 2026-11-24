@@ -15,7 +15,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { NEEDS, RANK } from "./fake-access.js";
+import { NEEDS, RANK, updateBranchAnswer } from "./fake-access.js";
 import { commitFiles, runGit } from "./fake-git.js";
 import { pushCommands, refUpdatesOf, type FakeRefUpdate } from "./fake-push.js";
 import type {
@@ -81,6 +81,8 @@ function pullJson(repo: FakeRepo, p: FakePull, url: string) {
     additions: p.additions ?? 10,
     deletions: p.deletions ?? 2,
     updated_at: p.updated_at ?? now(),
+    ...(p.mergeable !== undefined ? { mergeable: p.mergeable } : {}),
+    ...(p.mergeable_state !== undefined ? { mergeable_state: p.mergeable_state } : {}),
   };
 }
 
@@ -329,6 +331,11 @@ export async function startFakeGithub(
     if (pm) {
       const p = repo.pulls.find((x) => x.number === Number(pm![1]));
       return p ? send(res, 200, pullJson(repo, p, url), h) : send(res, 404, { message: "Not Found" }, h);
+    }
+    pm = /^\/pulls\/(\d+)\/update-branch$/.exec(rest);
+    if (pm && method === "PUT") {
+      const a = updateBranchAnswer(repo.pulls.find((x) => x.number === Number(pm![1])), body);
+      return send(res, a.status, a.body, h);
     }
     pm = /^\/pulls\/(\d+)\/files$/.exec(rest);
     if (pm) {

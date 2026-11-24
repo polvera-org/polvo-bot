@@ -11,6 +11,7 @@ import {
   listGhDaily,
   listGhRepos,
   listGhRuns,
+  listOpenGhPrsAll,
   saveGhIdentity,
   seeGhPr,
   setGhPrRerun,
@@ -33,8 +34,10 @@ import {
   factsOf,
   identityOf,
   missingConnection,
+  probeCi,
   RECHECK_MS,
   storedScopes,
+  withProbed,
   type ConnectionFacts,
 } from "./connection.js";
 import { answerInApp, repostInAppAnswer, type InAppAnswer } from "./questions.js";
@@ -164,12 +167,21 @@ export function createControl(scopes: Map<string, Scope>, deps: Pick<PluginDeps,
   async function recheck(s: Scope): Promise<ConnectionFacts> {
     const row = await s.deps.store.run(s.space, (db) => getGhIdentity(db));
     const learned = row ? storedScopes(row.scopes) : [];
-    const facts = await withApi(s, (api, kind) =>
-      checkToken(api, kind === "fine_grained" ? "github_pat_" : kind === "classic" ? "ghp_" : "", {
+    // CI readability is probed on one connected repo: an open PR's head, else any repo.
+    const target = await s.deps.store.run(s.space, async (db) => {
+      const pr = (await listOpenGhPrsAll(db))[0];
+      if (pr) return { fullName: pr.fullName, sha: pr.headSha };
+      const repo = (await listGhRepos(db))[0];
+      return repo ? { fullName: repo.fullName, sha: null } : null;
+    });
+    const facts = await withApi(s, async (api, kind) => {
+      const f = await checkToken(api, kind === "fine_grained" ? "github_pat_" : kind === "classic" ? "ghp_" : "", {
         now: s.deps.now(),
         learned,
-      }),
-    );
+      });
+      if (f.status !== "ok" || !target) return f;
+      return { ...f, scopes: withProbed(f.scopes, await probeCi(api, target)) };
+    });
     await s.deps.store.run(s.space, (db) => saveGhIdentity(db, identityOf(facts)));
     return facts;
   }

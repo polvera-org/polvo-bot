@@ -187,9 +187,14 @@ function settingsOf(list: InstanceView[], paused: boolean): GithubRepoSettings {
   const stored = githubRepoSettingsSchema.partial().safeParse(rel?.params ?? {});
   const on = list.find((v) => v.automation.enabled);
   const fixMode = on && isManagedKey(on.automation.sourceKey) ? FIX_MODE_OF[on.automation.sourceKey] : "off";
+  // Other presets store `landFixes: "never"`; the owner's choice lives on the resolve automation,
+  // so it survives switching off and back (design §2.2).
+  const resolve = list.find((v) => v.automation.sourceKey === GITHUB_BUNDLE_KEYS.reviewResolvePrs);
+  const landFixes = githubRepoSettingsSchema.shape.landFixes.safeParse(resolve?.params?.landFixes);
   return {
     ...githubRepoSettingsDefaults,
     ...(stored.success ? stored.data : {}),
+    ...(landFixes.success ? { landFixes: landFixes.data } : {}),
     autoReview: !!on,
     autoFix: fixMode !== "off",
     fixMode,

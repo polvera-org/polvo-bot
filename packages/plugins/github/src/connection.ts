@@ -90,6 +90,33 @@ export function learnFromForbidden(header: string | null): GithubScope[] {
   return out;
 }
 
+/**
+ * Whether the token can read CI on `target` (one connected repo): its Actions runs, and its commit
+ * statuses when a real commit is known. A read that works says Read; a 403 says what it lacks.
+ * Check runs are not probed: a fine-grained token cannot be given Checks.
+ */
+export async function probeCi(api: GithubApi, target: { fullName: string; sha: string | null }): Promise<GithubScope[]> {
+  const out: GithubScope[] = [];
+  const probe = async (permission: "actions" | "statuses", read: () => Promise<unknown>) => {
+    try {
+      await read();
+      out.push({ permission, access: "read" });
+    } catch (err) {
+      if (isGithubError(err) && err.kind === "forbidden" && err.acceptedPermissions) out.push(...learnFromForbidden(err.acceptedPermissions));
+      else if (!isGithubError(err) || err.kind === "rate_limited") throw err;
+    }
+  };
+  await probe("actions", () => api.actionsRuns(target.fullName, target.sha ?? "0".repeat(40)));
+  if (target.sha) await probe("statuses", () => api.statuses(target.fullName, target.sha!));
+  return out;
+}
+
+/** Probed scopes over checked ones; a working read never lowers a known write. */
+export function withProbed(scopes: GithubScope[], probed: GithubScope[]): GithubScope[] {
+  const keep = probed.filter((p) => !(p.access === "read" && scopes.some((s) => s.permission === p.permission && s.access === "write")));
+  return mergeScopes(scopes, keep);
+}
+
 const scopesSchema = z.array(githubScopeSchema);
 export const storedScopes = (v: unknown): GithubScope[] => {
   const p = scopesSchema.safeParse(v);

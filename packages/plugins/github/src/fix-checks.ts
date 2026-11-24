@@ -6,7 +6,8 @@
 // pull request's cache (turbo, the pnpm store), so a later batch reuses what an earlier one built.
 // A later try runs only the commands the last one failed (github-loop design §2.4); when they all
 // pass, a confirm batch runs the rest, so a fix only lands with every command green on its commit.
-import { Sandbox } from "@polvo/kernel";
+import type { GhRun } from "@polvo/db/github";
+import { Sandbox, type NodeRunContext } from "@polvo/kernel";
 import type { GithubFixNodeConfig } from "@polvo/shared";
 
 import {
@@ -29,12 +30,20 @@ import {
   type CheckResult,
   type CheckRow,
 } from "./checks.js";
-import type { FixScope } from "./deliver.js";
+import { ciOf } from "./ci.js";
 import { errorText, PLUGIN_ID } from "./review.js";
-import { redactorOf, withApi } from "./scope.js";
+import { redactorOf, withApi, type Scope } from "./scope.js";
+
+/** What the checks read of a fix, or of a base sync (`sync.ts`), in progress. */
+export interface ChecksScope {
+  s: Scope;
+  ctx: NodeRunContext<Pick<GithubFixNodeConfig, "checks">>;
+  /** The pull request and the head the baseline runs on. */
+  review: Pick<GhRun, "fullName" | "prNumber" | "headSha">;
+}
 
 /** The pull request's base as GitHub has it now, or null (logged) when it cannot be read. */
-async function baseOf(f: FixScope): Promise<CheckBase | null> {
+async function baseOf(f: ChecksScope): Promise<CheckBase | null> {
   try {
     const pull = await withApi(f.s, (api) => api.pull(f.review.fullName, f.review.prNumber));
     return checkBaseOf(pull.base);
@@ -56,7 +65,7 @@ export type Checks =
  * into `config.checks` to run first (a later try: what the last one failed); the rest run only
  * when those all pass. The rows are in declared order, one per command that ran.
  */
-export async function runChecks(f: FixScope, sessionId: string, fixSha: string, only?: readonly number[]): Promise<Checks> {
+export async function runChecks(f: ChecksScope, sessionId: string, fixSha: string, only?: readonly number[]): Promise<Checks> {
   const { s, ctx, review } = f;
   const commands = ctx.config.checks;
   const sandbox = ctx.services.maybe(Sandbox);
@@ -74,7 +83,7 @@ export async function runChecks(f: FixScope, sessionId: string, fixSha: string, 
   const base = await baseOf(f);
   const cacheKey = sandboxCacheKey(review.fullName, review.prNumber);
   const batch = (rev: string, cmds: readonly string[]) =>
-    runBatch(sandbox, s, { pluginId: PLUGIN_ID, sessionId, rev, base, cacheKey, commands: cmds, signal: ctx.signal, redact });
+    runBatch(sandbox, s, { pluginId: PLUGIN_ID, sessionId, rev, base, cacheKey, commands: cmds, signal: ctx.signal, redact, holdTimeout: ctx.holdTimeout });
   const stopped = { kind: "failed", message: "The checks were stopped before they finished; nothing was pushed." } as const;
   try {
     // The baseline: once per head and command list. One the 30-minute bound cut short, or whose
@@ -196,4 +205,27 @@ export function brokenWords(v: { broken: CheckRow[]; regressed: CheckRow[] }, id
     parts.push(`${names([r])} already failed, and with this fix ${n.length} more ${n.length === 1 ? "thing fails" : "things fail"} in it${shown}`);
   }
   return parts.join("; ");
+}
+
+/**
+ * Whether GitHub's CI is green on the reviewed head (the sandbox-environment rule, `markEnv`).
+ * Anything else (pending, red, unknown, no CI, or GitHub unreadable) is not green.
+ */
+export async function headCiGreen(f: ChecksScope): Promise<boolean> {
+  try {
+    return (await ciOf(f.s, f.review.fullName, f.review.headSha)).state === "green";
+  } catch (err) {
+    f.ctx.log.warn({ err: errorText(err) }, "github: could not read CI on the head; no check counts as sandbox-only");
+    return false;
+  }
+}
+
+/**
+ * The already failing checks that failed the same way before and after the last try
+ * (`failsTheSame`). The first try counts too, shown the failure or not: a check red on the reviewed
+ * head that fails the same way with the fix most often cannot run in the sandbox, and three more
+ * tries would only spend the budget on it (a live run did exactly that).
+ */
+export function stuckChecks(alreadyFailing: CheckRow[]): CheckRow[] {
+  return alreadyFailing.filter(failsTheSame);
 }
