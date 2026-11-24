@@ -25,7 +25,7 @@ import {
   type GhPr,
   type GhPrCiPatch,
 } from "@polvo/db/github";
-import { Sandbox, type Disposable, type SandboxService, type SpaceRef, type TriggerContext } from "@polvo/kernel";
+import { Sandbox, type Disposable, type TriggerContext } from "@polvo/kernel";
 import {
   GITHUB_FIX_BRANCH_RE,
   githubPullRequestPayload,
@@ -34,6 +34,7 @@ import {
 } from "@polvo/shared";
 
 import { isGithubError } from "./api.js";
+import { sandboxCacheKey } from "./checks.js";
 import { ciBackoff, ciOf, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
 import { dueAnswers, readAnswers } from "./questions.js";
@@ -72,19 +73,13 @@ async function note(
   );
 }
 
-/** The per-PR sandbox cache's key (github-loop design §2.1). */
-export const sandboxCacheKey = (repo: string, prNumber: number) => `github:${repo}#${prNumber}`;
-
-/** `SandboxService.dropCache` (github-loop design §2.1, s0-cost); absent on a kernel without it. */
-type DropCache = (space: SpaceRef, pluginId: string, key: string) => Promise<void>;
-
 /** Drops the sandbox cache of PRs that closed. Best effort: a cache left behind ages out anyway. */
 async function dropCaches(s: Scope, repo: string, closed: number[]): Promise<void> {
   if (!closed.length) return;
-  const sandbox: (SandboxService & { dropCache?: DropCache }) | undefined = s.ctx.services.maybe(Sandbox);
-  if (typeof sandbox?.dropCache !== "function") return;
+  const sandbox = s.ctx.services.maybe(Sandbox);
+  if (!sandbox) return;
   for (const n of closed)
-    await sandbox.dropCache(s.space, s.ctx.pluginId, sandboxCacheKey(repo, n)).catch((err: unknown) =>
+    await sandbox.dropCache(s.space, { pluginId: s.ctx.pluginId, key: sandboxCacheKey(repo, n) }).catch((err: unknown) =>
       s.ctx.log.warn({ err: err instanceof Error ? err.message.slice(0, 300) : String(err), pr: n }, "github: could not drop a closed PR's sandbox cache"),
     );
 }

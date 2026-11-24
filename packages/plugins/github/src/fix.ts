@@ -84,6 +84,7 @@ import {
   sayStopped,
   sidePrAllowed,
 } from "./deliver.js";
+import { ciOf } from "./ci.js";
 import { cloneUrlOf } from "./env.js";
 import { brokenWords, failedAsBefore, names, priorRows, retryIndices, runChecks } from "./fix-checks.js";
 export { modelForTry } from "./fix-checks.js";
@@ -705,12 +706,15 @@ async function finish(
 
 /**
  * Whether GitHub's CI is green on the reviewed head (the sandbox-environment rule, `markEnv`).
- * STUB until CI is read: s1-ci adds `ciOf` (`ci.ts`) and s2-base wires it here as
- * `(await ciOf(f.s, f.review.fullName, f.review.headSha)).state === "green"`. Until then nothing
- * is marked `env`, which is today's behaviour.
+ * Anything else (pending, red, unknown, no CI, or GitHub unreadable) is not green.
  */
-function headCiGreen(_f: Fix): Promise<boolean> {
-  return Promise.resolve(false);
+async function headCiGreen(f: Fix): Promise<boolean> {
+  try {
+    return (await ciOf(f.s, f.review.fullName, f.review.headSha)).state === "green";
+  } catch (err) {
+    f.ctx.log.warn({ err: errorText(err) }, "github: could not read CI on the head; no check counts as sandbox-only");
+    return false;
+  }
 }
 
 

@@ -422,6 +422,27 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     }
   });
 
+  it("same_repo lands a fix when a check fails only in the sandbox and GitHub's CI is green on the head (github-loop §4.1)", async () => {
+    const r = await setup({ own: false, ref: "feature-1" });
+    checks({ head: false, fix: false });
+    w.gh.state.repos[REPO]!.actions = [{ id: 1, head_sha: sha("a"), status: "completed", conclusion: "success" }];
+    const out = await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed", fixPrUrl: null } });
+    expect(landed()).toHaveLength(1);
+    expect((out as { summary: string }).summary).toContain("only in Polvo's sandbox");
+    const row = (await ledger(fixId(out)))!;
+    expect(JSON.stringify(row.checks)).toContain('"verdict":"env"');
+  });
+
+  it("same_repo with CI red on the head keeps the sandbox failure a blocker", async () => {
+    const r = await setup({ own: false, ref: "feature-1" });
+    checks({ head: false, fix: false });
+    w.gh.state.repos[REPO]!.actions = [{ id: 1, head_sha: sha("a"), status: "completed", conclusion: "failure" }];
+    const out = await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }));
+    expect(out).toMatchObject({ output: { state: "escalated", reason: "checks_baseline_red" } });
+    expect(landed()).toHaveLength(0);
+  });
+
   it("same_repo refuses a protected or default branch and never fixes a fork", async () => {
     let r = await setup({ own: false, ref: "feature-1" });
     w.gh.state.repos[REPO]!.protectedBranches = ["feature-1"];
