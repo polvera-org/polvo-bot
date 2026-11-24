@@ -26,7 +26,6 @@ import {
   pgErrorCode,
   setProposalState,
   updateProposal,
-  withSpaceDb,
 } from "../src/index.js";
 import type {
   Child,
@@ -36,7 +35,7 @@ import type {
   Thread,
   Workspace,
 } from "../src/index.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
 const reachable = await postgresReachable();

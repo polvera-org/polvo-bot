@@ -3,8 +3,13 @@
 // contract tests, never on the shared test database.)
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { getMembership, getSpace, landlordQ, purgeSpace, withLandlordDb } from "../src/index.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+import {
+  getMembership,
+  getSpace,
+  landlordQ,
+  purgeSpace,
+} from "../src/index.js";
+import { openTestDb, postgresReachable, SKIP_MESSAGE, withLandlordDb } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
 const reachable = await postgresReachable();

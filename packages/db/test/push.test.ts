@@ -12,10 +12,9 @@ import {
   removeGonePushSubscriptions,
   setPushPrefs,
   upsertPushSubscription,
-  withLandlordDb,
 } from "../src/index.js";
 import { user } from "../src/schema/landlord.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+import { openTestDb, postgresReachable, SKIP_MESSAGE, withLandlordDb } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
 const reachable = await postgresReachable();

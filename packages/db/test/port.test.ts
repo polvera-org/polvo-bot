@@ -4,10 +4,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Db, SpaceRef } from "../src/db.js";
-import { withSpaceDb } from "../src/index.js";
+
 import { inSpaceTx, landlordFn, onLandlord, onSpace, spaceFn } from "../src/scope.js";
 import { sql } from "../src/sql.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb, pgOnly } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
 const reachable = await postgresReachable();
@@ -18,7 +18,7 @@ const schemaOf = async (db: Db) =>
 const count = async (db: Db) =>
   Number((await db.one<{ n: string }>(sql`SELECT count(*) AS n FROM port_probe`))!.n);
 
-describe.skipIf(!reachable)("Db port on Postgres", () => {
+describe.skipIf(!reachable || pgOnly)("Db port on Postgres", () => {
   let t: TestSpaces;
   let a: SpaceRef;
   let b: SpaceRef;

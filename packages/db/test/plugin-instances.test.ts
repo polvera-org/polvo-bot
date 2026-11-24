@@ -24,7 +24,7 @@ import {
 } from "../src/index.js";
 import type { TenantDb } from "../src/index.js";
 import { tenantDrizzle } from "../src/pg/pool.js";
-import { BASE_URL, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+import { BASE_URL, postgresReachable, SKIP_MESSAGE, pgOnly } from "./helpers.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -34,7 +34,7 @@ if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
  * is migrated to 0004; both rows read back unchanged, the single copy stays unique, instances
  * coexist, and managed workspaces are one per (plugin, key).
  */
-describe.skipIf(!reachable)("tenant 0004: plugin instances", () => {
+describe.skipIf(!reachable || pgOnly)("tenant 0004: plugin instances", () => {
   const schemaName = schemaNameForSpace(randomUUID());
   const client = new pg.Client({ connectionString: BASE_URL });
   let db: TenantDb;

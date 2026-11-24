@@ -69,11 +69,10 @@ import {
   updateSpaceSettings,
   updateWorkspace,
   createWorkspace,
-  withSpaceDb,
 } from "../src/index.js";
 import { tenantDrizzle } from "../src/pg/pool.js";
 import type { Agent, Child, TenantContext, Thread } from "../src/index.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE, BASE_URL } from "./helpers.js";
+import { openTestDb, postgresReachable, SKIP_MESSAGE, BASE_URL, withSpaceDb } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
 const reachable = await postgresReachable();

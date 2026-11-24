@@ -23,11 +23,10 @@ import {
   q,
   runWithTenant,
   ensureCurrentSegment,
-  withSpaceDb,
   withTenantDb,
 } from "../src/index.js";
 import type { TenantContext } from "../src/index.js";
-import { admin, BASE_URL, postgresReachable, SKIP_MESSAGE, withDatabase } from "./helpers.js";
+import { admin, BASE_URL, postgresReachable, SKIP_MESSAGE, withDatabase, withSpaceDb, pgOnly } from "./helpers.js";
 import { openTestSpaceIn } from "./space.js";
 
 const run = promisify(execFile);
@@ -41,7 +40,7 @@ if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
  * two spaces. Uses a throwaway database named after the test database (`<db>_mig_<hex>`),
  * dropped at the end, because "empty" cannot be had inside the shared test database.
  */
-describe.skipIf(!reachable)("migrations from an empty database", () => {
+describe.skipIf(!reachable || pgOnly)("migrations from an empty database", () => {
   const base = new URL(BASE_URL ?? "postgres://invalid/x");
   const dbName = `${base.pathname.slice(1)}_mig_${randomBytes(4).toString("hex")}`;
   const url = withDatabase(BASE_URL ?? "postgres://invalid/x", dbName);
