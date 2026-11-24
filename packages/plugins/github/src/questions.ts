@@ -386,7 +386,10 @@ export type InAppAnswer =
 
 const NOT_POSTED = "Saved in Polvo, but it could not be posted on GitHub. The fix still starts from it.";
 
-/** The bot's reply in the thread: inert markdown (no mention, link or HTML), capped, marked. */
+/**
+ * The bot's reply in the thread: inert markdown (no mention, link or HTML), capped, marked. Pass
+ * redacted text: an option is the reviewer agent's, and its question went out redacted.
+ */
 export function buildInAppReply(text: string, questionId: string): string {
   return [`Answered in Polvo: ${toGithubMarkdown(text, IN_APP_REPLY_MAX)}`, "", answerMarker(questionId)].join("\n");
 }
@@ -464,7 +467,7 @@ async function postInAppAnswer(s: Scope, q: GhQuestion, text: string): Promise<b
     if (q.threadId !== thread.id) await s.deps.store.run(s.space, (db) => updateGhQuestion(db, q.id, { threadId: thread.id }));
     const marker = answerMarker(q.id);
     if (!thread.comments.some((c) => c.author?.id === bot && c.body.includes(marker)))
-      await withApi(s, (api) => api.replyToThread(thread.id, buildInAppReply(text, q.id)));
+      await withApi(s, (api) => api.replyToThread(thread.id, buildInAppReply(redactorOf(s.ctx.services)(text), q.id)));
     if (!thread.isResolved) await withApi(s, (api) => api.resolveThread(thread.id));
   } catch (err) {
     warn(s, err, "could not post an answer given in Polvo");
