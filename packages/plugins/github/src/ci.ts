@@ -6,6 +6,8 @@
 // capped, and it is never posted to GitHub.
 import { randomBytes } from "node:crypto";
 
+import { ghRepoHasCi } from "@polvo/db/github";
+
 import { isGithubError, type GhActionsRun, type GhCheckRun, type GithubApi } from "./api.js";
 import { JOB_LOG_BYTES } from "./log-hosts.js";
 import { stripAnsi, tailBytes } from "./checks.js";
@@ -272,6 +274,31 @@ export function ciReadyLine(ci: CiState): string {
   if (ci.state === "green") return `CI: green (${ci.total} job${ci.total === 1 ? "" : "s"}).`;
   if (ci.state === "none") return "CI: none on this head.";
   return `CI: ${ci.state}.`;
+}
+
+/**
+ * How long after a head was first seen `none` is not believed, in a repo whose pull requests have
+ * had CI: GitHub may not have queued the head's workflows yet, and a head called ready before
+ * they start would be ready with no CI at all.
+ */
+export const CI_NONE_GRACE_MS = 3 * 60_000;
+
+/**
+ * `none` read as `pending` while the head is younger than `CI_NONE_GRACE_MS` in a repo that has
+ * CI (`repoHasCi`); anything else as read. After the grace a head with no CI is one with no CI
+ * (path filters, a docs-only change).
+ */
+export function ciWithGrace(ci: CiState, o: { seenAt: Date | null; now: Date; repoHasCi: boolean }): CiState {
+  if (ci.state !== "none" || !o.repoHasCi || !o.seenAt) return ci;
+  return o.now.getTime() - o.seenAt.getTime() < CI_NONE_GRACE_MS ? { ...ci, state: "pending" } : ci;
+}
+
+/** `ciOf` for a pull request's head first seen at `seenAt`, with the grace on `none` (`ciWithGrace`). */
+export async function ciOfHead(s: Scope, fullName: string, sha: string, seenAt: Date | null): Promise<CiState> {
+  const ci = await ciOf(s, fullName, sha);
+  if (ci.state !== "none") return ci;
+  const repoHasCi = await s.deps.store.run(s.space, (db) => ghRepoHasCi(db, fullName));
+  return ciWithGrace(ci, { seenAt, now: s.deps.now(), repoHasCi });
 }
 
 /** Is CI on the head as ready needs it: green, or no CI at all. */

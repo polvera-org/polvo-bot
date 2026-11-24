@@ -35,7 +35,7 @@ import {
 
 import { isGithubError } from "./api.js";
 import { sandboxCacheKey } from "./checks.js";
-import { ciBackoff, ciOf, type CiState } from "./ci.js";
+import { ciBackoff, ciOfHead, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
 import { dueAnswers, readAnswers } from "./questions.js";
 import { cleanReviewOf, sayReady } from "./ready.js";
@@ -195,15 +195,23 @@ export async function pollOnce(
   await note(s, repo, { outcome, message: null, openPrs: open.length, nextInMs: interval });
 }
 
-/** A PR with a review or fix still queued or running: `ci_failed` waits (that run gets CI data). */
-async function busy(s: Scope, pr: GhPr): Promise<boolean> {
+/**
+ * A PR with a review, fix or sync still queued or running: `ci_failed` waits (that run gets CI
+ * data). Else the newest review of the PR, whatever its head, for the CI fix's ledger row (`ci`
+ * scope), or null when it has none.
+ */
+async function busy(s: Scope, pr: GhPr): Promise<{ busy: true } | { busy: false; reviewId: string | null }> {
   const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: pr.fullName, prNumber: pr.number, limit: 50 }));
-  return runs.some((r) => r.state === "queued" || r.state === "running");
+  if (runs.some((r) => r.state === "queued" || r.state === "running")) return { busy: true };
+  const review = runs.filter((r) => r.kind === "review").sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+  return { busy: false, reviewId: review?.id ?? null };
 }
 
 /**
  * The CI watch (github-loop design §3.2). Every automation's tick runs it; the state lives in
- * `gh_prs`, so a head is read, re-run and fired for once whichever automation gets there first.
+ * `gh_prs`, so a head is read, re-run and fired for once whichever automation gets there first:
+ * `ci_failed` reaches only the automation whose tick fired it, one per repo and head. That is the
+ * intent (one CI fix per head), and with one "Review and fix issues" per repo nothing is lost.
  * Without `ci_failed` in the events it still reads CI, so a clean review held back while CI ran is
  * said ready when CI turns green. At most `catchUp` PRs a tick; forks and polvo's fix branches
  * are left alone (no ready and no fix for them).
@@ -235,7 +243,7 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
   // A red head waiting for a busy PR: CI is known, only the firing is left.
   let ci: CiState | null = null;
   if (!(same && pr.ciState === "red")) {
-    ci = await ciOf(s, pr.fullName, head);
+    ci = await ciOfHead(s, pr.fullName, head, pr.firstSeenHeadAt);
     const waiting = ci.state === "pending" || ci.state === "unknown";
     await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: waiting ? again() : null });
     if (waiting) return;
@@ -243,11 +251,12 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
     if (await rerun(s, pr, ci, now, save)) return;
   }
   if (!(tctx.config.events as readonly string[]).includes("ci_failed") || pr.ciFiredSha === head) return;
-  if (await busy(s, pr)) {
+  const b = await busy(s, pr);
+  if (b.busy) {
     await save({ ciNextAt: again() });
     return;
   }
-  const payload = githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "ci_failed" });
+  const payload = githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "ci_failed", ...(b.reviewId ? { reviewId: b.reviewId } : {}) });
   await tctx.fire({ key: `${pr.fullName}#${pr.number}@${head}:ci`, payload, overlap: "allow" });
   await save({ ciFiredSha: head, ciNextAt: null });
 }

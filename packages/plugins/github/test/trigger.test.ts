@@ -358,9 +358,12 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     expect(await pr()).toMatchObject({ ciState: "red", ciFiredSha: null });
     const reads = runsRead();
     await w.scope.deps.store.run(w.space, (d) => updateGhRun(d, fix.id, { state: "fixed" }));
+    const review = await cleanReview();
     later(30_000);
     await t.poll();
     expect(t.ci()).toHaveLength(1);
+    // The CI fix's ledger row hangs off the PR's newest review.
+    expect(t.ci()[0]!.payload).toMatchObject({ reviewId: review.id });
     expect(runsRead()).toBe(reads); // CI was known: only the firing was left
   });
 

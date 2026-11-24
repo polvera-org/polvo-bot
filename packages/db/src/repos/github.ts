@@ -269,6 +269,19 @@ export function listGhPrsCiDue(db: TenantDb, fullName: string, now: Date): Promi
     .orderBy(sql`${ghPrs.ciCheckedAt} asc nulls first`, desc(ghPrs.number));
 }
 
+/**
+ * Whether some pull request of the repo, open or closed, had GitHub CI on its head (a state the CI
+ * watch read that was neither `none` nor `unknown`): the repo has workflows that run on PRs.
+ */
+export async function ghRepoHasCi(db: TenantDb, fullName: string): Promise<boolean> {
+  const rows = await db
+    .select({ n: ghPrs.number })
+    .from(ghPrs)
+    .where(and(eq(ghPrs.fullName, fullName), inArray(ghPrs.ciState, ["pending", "green", "red"])))
+    .limit(1);
+  return rows.length > 0;
+}
+
 export async function setGhPrRerun(
   db: TenantDb,
   fullName: string,

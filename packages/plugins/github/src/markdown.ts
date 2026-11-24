@@ -404,14 +404,17 @@ export const READY_MARKER_RE = /<!-- polvo:ready run=[0-9a-f-]{36} -->/;
 export function buildReady(o: {
   fixed: number;
   decisions: number;
-  checks: { command: string; install: boolean; passed: boolean }[] | null;
+  /** `env`: failed only in Polvo's sandbox, with GitHub's CI green on the head. */
+  checks: { command: string; install: boolean; passed: boolean; env?: boolean }[] | null;
   headSha: string;
   ledgerId: string;
 }): string {
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
   const ran = (o.checks ?? []).filter((c) => !c.install);
+  const said = (c: { passed: boolean; env?: boolean }) =>
+    c.passed ? "passed" : c.env ? "failed only in polvo's sandbox (GitHub CI is green)" : "failed";
   const checks = ran.length
-    ? ran.map((c) => `${code(c.command, 120)} ${c.passed ? "passed" : "failed"}`).join(", ")
+    ? ran.map((c) => `${code(c.command, 120)} ${said(c)}`).join(", ")
     : "not run on this head";
   return [
     "### Ready to merge",
