@@ -15,7 +15,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { NEEDS, RANK } from "./fake-access.js";
+import { NEEDS, RANK, updateBranchAnswer } from "./fake-access.js";
 import { commitFiles, runGit } from "./fake-git.js";
 import { pushCommands, refUpdatesOf, type FakeRefUpdate } from "./fake-push.js";
 import type {
@@ -332,12 +332,8 @@ export async function startFakeGithub(
     }
     pm = /^\/pulls\/(\d+)\/update-branch$/.exec(rest);
     if (pm && method === "PUT") {
-      const p = repo.pulls.find((x) => x.number === Number(pm![1]));
-      if (!p) return send(res, 404, { message: "Not Found" }, h);
-      const want = (body as { expected_head_sha?: unknown } | null)?.expected_head_sha;
-      if (want !== undefined && want !== p.head.sha)
-        return send(res, 422, { message: "expected head sha didn't match current head ref." }, h);
-      return send(res, 202, { message: "Updating pull request branch." }, h);
+      const a = updateBranchAnswer(repo.pulls.find((x) => x.number === Number(pm![1])), body);
+      return send(res, a.status, a.body, h);
     }
     pm = /^\/pulls\/(\d+)\/files$/.exec(rest);
     if (pm) {

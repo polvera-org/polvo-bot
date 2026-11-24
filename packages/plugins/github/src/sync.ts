@@ -240,7 +240,8 @@ async function launch(y: Sync, pull: GhPull, state: "behind" | "dirty"): Promise
     if (!prior) throw err;
     return answer(prior);
   }
-  const settle = (st: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => settleRow(y, row, st, reason, message, patch);
+  const settle = (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) =>
+    settleRow(y, row, { state, reason, message, patch });
   const day = dayOf(s.deps.now(), s.space.timezone);
   const refused = await s.deps.store
     .tx(s.space, async (db) => {
@@ -292,8 +293,13 @@ function startFailure(err: unknown): [Ended, GithubRunReason, string] {
   return ["failed", "checkout_failed", errorText(err)];
 }
 
-async function settleRow(y: Sync, row: GhRun, state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}): Promise<Result> {
+async function settleRow(
+  y: Sync,
+  row: GhRun,
+  o: { state: Ended; reason: GithubRunReason | null; message: string; patch?: Patch },
+): Promise<Result> {
   const { s } = y;
+  const { state, reason, message, patch = {} } = o;
   const done = await s.deps.store.run(s.space, async (db) =>
     (await updateGhRun(db, row.id, { state, reason, message, finishedAt: s.deps.now(), ...patch })) ?? (await getGhRun(db, row.id)),
   );
@@ -369,7 +375,7 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
     });
   const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
     await discard();
-    return settleRow(y, row, state, reason, message, { costUsd, attempts: attempt, ...patch });
+    return settleRow(y, row, { state, reason, message, patch: { costUsd, attempts: attempt, ...patch } });
   };
   if (outcome.state !== "succeeded")
     return settle("failed", "harness_error", `The sync run ended ${outcome.state}${outcome.endReason ? ` (${outcome.endReason})` : ""}.`);
