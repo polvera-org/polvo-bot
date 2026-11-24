@@ -152,6 +152,59 @@ About the database tests:
 To run one package: `pnpm --filter @polvo/<name> test`. `pnpm check` runs build, lint, typecheck
 and test in one go.
 
+### The whole check on one machine: `pnpm checks`
+
+`pnpm checks` ([`scripts/checks.mjs`](scripts/checks.mjs)) runs everything CI runs, in one go,
+on Linux with Docker: install (skipped when the lockfile did not change), the builds the tests
+and the typecheck need, typecheck, lint, the script tests, and every test suite. A package whose
+tests use the database (`@polvo/db` and every package that depends on it) runs twice, on Postgres
+and on SQLite. It starts its own throwaway Postgres (pgvector, on tmpfs, a random port) and
+removes it, and its temp files, when it ends, fails or is interrupted.
+
+```sh
+pnpm checks                          # everything
+pnpm checks --changed                # what you changed (vs dev) and what depends on it, as CI scopes it
+pnpm checks --only engine --only db  # these packages (name, folder, or the name's last part)
+pnpm checks --backends sqlite        # the database suites on SQLite only
+pnpm checks --detach                 # in the background: prints where the summary will be
+pnpm checks --dry-run                # the plan, run nothing
+```
+
+**It takes a fifth of the machine, no more.** The check host also runs the app, which keeps the
+rest. The whole run (the script, every process it starts and its Postgres container) runs in the
+systemd slice `polvo_checks.slice`, capped at 20% of the CPUs (`CPUQuota`; 0.4 of a CPU on a
+2-vCPU host) and 20% of the memory (`MemoryMax`, no swap), at nice 19 and idle IO priority. The
+number of jobs at once and vitest's workers follow from the CPU share (one and one at 20% of
+2 CPUs). `--limit 30%` changes the share (or `POLVO_CHECKS_LIMIT`), `--memory MB` the memory
+ceiling. `--limit priority` sets no CPU quota but the lowest CPU and IO weight: the run only gets
+the CPU the app leaves idle, and finishes much sooner on a quiet host (memory: half by default).
+`--limit none` runs without a slice (a laptop, CI). The slice needs root: start it as root and it
+runs as the repository's owner; started as another user it refuses unless `--limit none`. The
+summary prints the limit in force, the run's peak memory and any out-of-memory kill.
+
+It takes a lock (`/opt/polvo/checks.lock`, or `--lock`), so two runs on one machine queue instead
+of slowing each other down, and it refuses to start with less than 5 GB free. Logs, vitest's JSON
+reports and the summary go to `~/.cache/polvo-checks/runs/<id>/` (`--dir`); `latest` points at the
+newest run. `summary.txt` has the time of each stage and job, the tests passed, failed and skipped
+per package and backend, the peak load and the verdict; `exit-code` appears when the run is over
+(0 green, 1 a failure). A test file that failed is run again alone at the end: "passes alone"
+means it failed from load, which is still red, and a sign it belongs in the serial lane.
+
+How it orders the work: the build, typecheck, lint and every test job (package × backend; with
+more than one job at once the engine and the API split into shards) share one concurrency cap
+(`--cap`, from the limit), longest job first, timed from the last run. Tests that need no build
+start while the build runs. The engine's tests and the API's in-process tests run with vitest's
+`isolate: false` (their configs say why): a worker keeps its modules between files, which cut
+the engine's collect time tenfold.
+
+**The serial lane.** A few test files measure time (the sandbox's bounds) or test the machine's
+walls; under a loaded CPU they fail without being broken. They are listed in
+[`scripts/test-lanes.mjs`](scripts/test-lanes.mjs) and run at the end, one job at a time, with
+nothing else running (once per package, on the first backend: none of them reads the database). CI does the same: each test job runs them as a separate step after the rest.
+To move a test there, add its folder (`"test/x/"`) or its file (`"test/x.test.ts"`) under its
+package in that file, with a comment saying why. Fix the test first when you can: the lane is for
+tests whose subject is time or load, not for hiding a race.
+
 ### The isolation suite
 
 Every test above stubs the privilege drop. The isolation suites (`test/isolation/` in
@@ -203,7 +256,9 @@ of it; they stay manual ([deploy/homelab/README.md](deploy/homelab/README.md)).
 Also skipped: draft PRs, and the `dev` to `main` PR (its head commit already has `dev`'s push
 run). A new commit on a PR cancels that PR's earlier run; pushes to `dev` and `main` are never
 cancelled. There are no retries: a failing test fails the run. Lint, typecheck and test all run
-even when one of them fails, so one round shows every failure.
+even when one of them fails, so one round shows every failure. A test job whose packages have a
+[serial lane](#the-whole-check-on-one-machine-pnpm-checks) runs those files in a step of their
+own, `Test (serial lane)`, after the rest of its tests (in the group's first shard).
 
 **Postgres.** The job starts a `pgvector/pgvector:0.8.0-pg17` container (pinned by digest) on
 `127.0.0.1:5440`, with the same server flags as the homelab's test database, and sets
