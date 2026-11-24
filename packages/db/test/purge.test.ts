@@ -1,6 +1,8 @@
 // `purgeSpace`: one space's schema and landlord rows go in one transaction; the others stay.
 // (`purgeInstance` empties the whole database, so it is tested on a throwaway database in the API's
 // contract tests, never on the shared test database.)
+import { existsSync } from "node:fs";
+
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -9,14 +11,18 @@ import {
   landlordQ,
   purgeSpace,
 } from "../src/index.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE, withLandlordDb } from "./helpers.js";
+import { activeSqlite } from "../src/sqlite/adapter.js";
+import { openTestDb, postgresReachable, SKIP_MESSAGE, SQLITE, withLandlordDb } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
 
+/** The space's storage: its schema on Postgres, its file on SQLite. */
 const schemaExists = async (name: string): Promise<boolean> =>
-  (await landlordQ<{ n: number }>("select count(*)::int as n from information_schema.schemata where schema_name = $1", [name]))
+  SQLITE
+    ? existsSync(activeSqlite().spacePath(name))
+    : (await landlordQ<{ n: number }>("select count(*)::int as n from information_schema.schemata where schema_name = $1", [name]))
     .rows[0]!.n > 0;
 
 describe.skipIf(!reachable)("purgeSpace", () => {

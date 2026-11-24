@@ -24,7 +24,14 @@ import {
   startSegment,
 } from "../src/index.js";
 import type { Agent, TenantContext, ThreadItem } from "../src/index.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb, withSpaceTx } from "./helpers.js";
+import {
+  openTestDb,
+  postgresReachable,
+  SKIP_MESSAGE,
+  withSpaceDb,
+  withSpaceTx,
+  SQLITE,
+} from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
 const reachable = await postgresReachable();
@@ -217,7 +224,8 @@ describe.skipIf(!reachable)("threads: one persistent thread per agent", () => {
     // Generous bound: the point is that paging does not scan the thread.
     expect(elapsed / pages).toBeLessThan(250);
 
-    // The planner uses the (thread_id, seq) indexes for the window.
+    // The planner uses the (thread_id, seq) indexes for the window (Postgres EXPLAIN).
+    if (SQLITE) return;
     const plan = await withSpaceDb(S, async (db) => {
       const r = await db.execute<{ "QUERY PLAN": string }>(
         sql.raw(

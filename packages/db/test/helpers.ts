@@ -12,6 +12,7 @@ import {
   migrateLandlord,
   provisionSpace,
   destroySpace,
+  isUniqueViolation,
   withLandlordDb as pgLandlordDb,
   withSpaceDb as pgSpaceDb,
   withSpaceTx as pgSpaceTx,
@@ -69,8 +70,20 @@ export function withLandlordDb<T>(fn: (db: LHandle, client: LClient) => Promise<
   return onLandlord((db) => fn(db as unknown as LHandle, undefined as unknown as LClient));
 }
 
+/**
+ * For `rejects.toSatisfy`: the error is a violation of the named constraint. Postgres names it in
+ * `err.constraint`; SQLite names a CHECK in the message and reports a unique one by its columns.
+ */
+export const violates =
+  (name: string) =>
+  (err: unknown): boolean => {
+    if (isUniqueViolation(err, name)) return true;
+    const e = err as { constraint?: unknown; message?: unknown };
+    return SQLITE ? String(e?.message).endsWith(`constraint failed: ${name}`) : e?.constraint === name;
+  };
+
 /** A test user (owner of the spaces a test makes) on either backend. */
-async function insertUser(id: string): Promise<void> {
+export async function insertUser(id: string): Promise<void> {
   if (!SQLITE) {
     await pgLandlordDb((db) => db.insert(user).values({ id, name: "Test", email: `${id}@test.invalid` }));
     return;

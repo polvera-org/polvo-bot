@@ -82,8 +82,19 @@ import {
   weekStart,
   writeAudit,
 } from "../src/index.js";
+import { bool } from "../src/codec.js";
+import { insertValues } from "../src/repos/sql-write.js";
+import { sql } from "../src/sql.js";
 import type { Agent, Session, TenantContext } from "../src/index.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb, withSpaceTx } from "./helpers.js";
+import {
+  openTestDb,
+  postgresReachable,
+  SKIP_MESSAGE,
+  withSpaceDb,
+  withSpaceTx,
+  violates,
+  SQLITE,
+} from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
 const reachable = await postgresReachable();
@@ -193,7 +204,7 @@ describe.skipIf(!reachable)("repositories", () => {
       ).toEqual(["helper"]);
       await expect(
         withSpaceDb(S, (db) => addDelegationEdge(db, agent.id, agent.id)),
-      ).rejects.toMatchObject({ constraint: "delegation_edges_self_check" });
+      ).rejects.toSatisfy(violates("delegation_edges_self_check"));
 
       const temp = await withSpaceDb(S, (db) => createAgent(db, { name: "Temp", slug: "temp" }));
       await withSpaceDb(S, (db) => addDelegationEdge(db, agent.id, temp.id));
@@ -629,7 +640,7 @@ describe.skipIf(!reachable)("repositories", () => {
       ).toBeNull();
       await expect(
         withSpaceDb(S, (db) => updateNodeRun(db, run.id, "trigger", { status: "waiting" })),
-      ).rejects.toMatchObject({ constraint: "automation_node_runs_wait_check" });
+      ).rejects.toSatisfy(violates("automation_node_runs_wait_check"));
 
       expect(
         await withSpaceDb(S, (db) => finishAutomationRun(db, run.id, "partial")),
@@ -723,30 +734,45 @@ describe.skipIf(!reachable)("repositories", () => {
       expect((await withSpaceDb(S, (db) => listAudit(db, { target: "plugin:slack" })))[0]!.id).toBe(
         row.id,
       );
-      await expect(runWithTenant(S, () => q("update audit_log set action = 'x'"))).rejects.toThrow(
+      await expect(
+        withSpaceDb(S, (db) => db.run(sql`update audit_log set action = 'x'`)),
+      ).rejects.toThrow(/append-only/);
+      await expect(withSpaceDb(S, (db) => db.run(sql`delete from audit_log`))).rejects.toThrow(
         /append-only/,
       );
-      await expect(runWithTenant(S, () => q("delete from audit_log"))).rejects.toThrow(
-        /append-only/,
-      );
-      await expect(runWithTenant(S, () => q("truncate audit_log"))).rejects.toThrow(/append-only/);
+      // SQLite has no TRUNCATE.
+      if (!SQLITE) {
+        await expect(runWithTenant(S, () => q("truncate audit_log"))).rejects.toThrow(
+          /append-only/,
+        );
+      }
     });
   });
 
   describe("every unique index rejects its duplicate (architecture 15)", () => {
     it("rejects duplicates", async () => {
-      const ins = (sql: string, params: unknown[] = []) => runWithTenant(S, () => q(sql, params));
-      await expectDuplicate("agents_slug_live_uq", () =>
-        ins("insert into agents (name, slug) values ('x', 'lead')"),
-      );
+      // A row as raw SQL on either backend: the app supplies ids (pass `id: undefined` to leave
+      // it out), booleans go in as the backend stores them.
+      const ins = (table: string, row: Record<string, unknown>) =>
+        withSpaceDb(S, (db) =>
+          db.run(
+            sql`insert into ${sql.id(table)} ${insertValues(
+              Object.fromEntries(
+                Object.entries({ id: randomUUID(), ...row }).map(([k, v]) => [
+                  k,
+                  typeof v === "boolean" ? bool.enc(v, db.kind) : v,
+                ]),
+              ),
+            )}`,
+          ),
+        );
+      await expectDuplicate("agents_slug_live_uq", () => ins("agents", { name: "x", slug: "lead" }));
       await expectDuplicate("skills_name_unique", () =>
-        ins("insert into skills (name, description) values ('build-site', 'd')"),
+        ins("skills", { name: "build-site", description: "d" }),
       );
-      await ins(
-        "insert into workspaces (name, source_kind, source_path) values ('w1', 'path', '/x')",
-      );
+      await ins("workspaces", { name: "w1", source_kind: "path", source_path: "/x" });
       await expectDuplicate("workspaces_name_live_uq", () =>
-        ins("insert into workspaces (name, source_kind, source_path) values ('w1', 'path', '/y')"),
+        ins("workspaces", { name: "w1", source_kind: "path", source_path: "/y" }),
       );
       await expectDuplicate("credentials_plugin_slot_uq", () =>
         withSpaceDb(S, (db) =>
@@ -766,67 +792,69 @@ describe.skipIf(!reachable)("repositories", () => {
       );
       // runs: one active per session, idempotency key
       const s = await withSpaceDb(S, (db) => createSession(db, { agentId: agent.id }));
-      await ins("insert into runs (session_id, agent_id, harness) values ($1, $2, 'claude')", [
-        s.id,
-        agent.id,
-      ]);
+      // `seq` comes from the transcript sequence: a Postgres default, app-supplied on SQLite.
+      let seq = 1_000_000;
+      await ins("runs", { session_id: s.id, agent_id: agent.id, harness: "claude", seq: ++seq });
       await expectDuplicate("runs_one_active_uq", () =>
-        ins(
-          "insert into runs (session_id, agent_id, harness, status) values ($1, $2, 'claude', 'running')",
-          [s.id, agent.id],
-        ),
+        ins("runs", { session_id: s.id, agent_id: agent.id, harness: "claude", status: "running", seq: ++seq }),
       );
       await expectDuplicate("runs_idempotency_uq", () =>
-        ins(
-          "insert into runs (session_id, agent_id, harness, status, idempotency_key) values ($1, $2, 'claude', 'failed', 'k1')",
-          [s.id, agent.id],
-        ),
+        ins("runs", {
+          session_id: s.id,
+          agent_id: agent.id,
+          harness: "claude",
+          status: "failed",
+          idempotency_key: "k1",
+          seq: ++seq,
+        }),
       );
       await expectDuplicate("messages_idempotency_uq", () =>
-        ins(
-          "insert into messages (session_id, author_kind, idempotency_key) values ($1, 'owner', 'm1')",
-          [s.id],
-        ),
+        ins("messages", {
+          session_id: s.id,
+          author_kind: "owner",
+          idempotency_key: "m1",
+          seq: ++seq,
+        }),
       );
       const auto = await withSpaceDb(S, (db) => createAutomation(db, { name: "dup" }));
-      await ins(
-        "insert into automation_runs (automation_id, automation_version, graph, trigger_type, trigger_key) values ($1, 1, '{}', 'core.manual', 'k')",
-        [auto.id],
-      );
-      await expectDuplicate("automation_runs_trigger_uq", () =>
-        ins(
-          "insert into automation_runs (automation_id, automation_version, graph, trigger_type, trigger_key) values ($1, 1, '{}', 'core.manual', 'k')",
-          [auto.id],
-        ),
-      );
+      const autoRun = {
+        automation_id: auto.id,
+        automation_version: 1,
+        graph: "{}",
+        trigger_type: "core.manual",
+        trigger_key: "k",
+      };
+      await ins("automation_runs", autoRun);
+      await expectDuplicate("automation_runs_trigger_uq", () => ins("automation_runs", autoRun));
       await expectDuplicate("pages_name_unique", () =>
-        ins("insert into pages (name, title) values ('landing', 't')"),
+        ins("pages", { name: "landing", title: "t" }),
       );
-      const page = (
-        await runWithTenant(S, () =>
-          q<{ id: string }>("select id from pages where name = 'landing'"),
-        )
-      ).rows[0]!;
+      const page = (await withSpaceDb(S, (db) =>
+        db.one<{ id: string }>(sql`select id from pages where name = 'landing'`),
+      ))!;
       await expectDuplicate("page_deployments_page_version_uq", () =>
-        ins(
-          "insert into page_deployments (page_id, version, checksum, size_bytes, file_count) values ($1, 1, 'c', 1, 1)",
-          [page.id],
-        ),
+        ins("page_deployments", {
+          page_id: page.id,
+          version: 1,
+          checksum: "c",
+          size_bytes: 1,
+          file_count: 1,
+        }),
       );
       // An agent has many chats, but one default chat.
       await expectDuplicate("threads_default_uq", () =>
-        ins("insert into threads (kind, agent_id, is_default) values ('agent', $1, true)", [
-          agent.id,
-        ]),
+        ins("threads", { kind: "agent", agent_id: agent.id, is_default: true }),
       );
       await expectDuplicate("sessions_thread_segment_uq", () =>
-        ins(
-          "insert into sessions (agent_id, thread_id, segment_index, started_reason) values ($1, $2, 0, 'first')",
-          [agent.id, session.threadId],
-        ),
+        ins("sessions", {
+          agent_id: agent.id,
+          thread_id: session.threadId,
+          segment_index: 0,
+          started_reason: "first",
+        }),
       );
       await expectDuplicate("channel_inbound_channel_id_external_id_pk", () =>
-        ins("insert into channel_inbound (channel_id, external_id) values ('slack', 'evt-1')"),
+        ins("channel_inbound", { id: undefined, channel_id: "slack", external_id: "evt-1" }),
       );
     });
   });
