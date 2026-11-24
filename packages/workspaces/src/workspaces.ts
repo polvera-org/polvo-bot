@@ -209,6 +209,7 @@ function checkPinnedInput(o: {
   mode: "read" | "edit";
   branch?: string;
   baseBranch?: string | null;
+  merge?: { sha: string };
 }): string | null {
   if (!FETCH_REF_RE.test(o.fetchRef)) throw new WorkspaceError("config", "invalid fetch ref");
   if (!SHA_RE.test(o.sha)) throw new WorkspaceError("config", "invalid sha");
@@ -216,7 +217,14 @@ function checkPinnedInput(o: {
   if (branch !== null && !AGENT_BRANCH_RE.test(branch))
     throw new WorkspaceError("confinement", "not an agent/* branch");
   if (o.baseBranch) assertBranchName(o.baseBranch);
+  if (o.merge) checkPinnedMerge(branch, o.baseBranch, o.merge.sha);
   return branch;
+}
+
+/** A merge into a pinned checkout: edit only, into the change's own base branch, at a full sha. */
+function checkPinnedMerge(branch: string | null, baseBranch: string | null | undefined, sha: string): void {
+  if (!branch || !baseBranch || AGENT_BRANCH_RE.test(baseBranch) || !SHA_RE.test(sha))
+    throw new WorkspaceError("config", "a merge needs an edit checkout, its base branch and a full sha");
 }
 const MESSAGE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ARG_CHUNK = 200;
@@ -673,6 +681,51 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     const pending = { from: baseBranch, fromTip: base, paths: m.conflicts, written: true, tree: m.tree };
     await writeAtomic(pendingMergeFile(mirror, c.branch), JSON.stringify(pending));
     return m.tree;
+  }
+
+  /**
+   * Landing: the tip's parents must be exactly `onto` (one fix commit) or `onto` and `mergeOf`, in
+   * that order (a base sync's merge). Else `refused`.
+   */
+  async function assertLandParents(mirror: string, sha: string, onto: string, mergeOf?: string): Promise<void> {
+    if (!SHA_RE.test(onto)) throw new WorkspaceError("config", "onto must be a full commit sha");
+    const line = (await hostGit(mirror, ["rev-list", "--parents", "-n", "1", sha])).stdout.trim();
+    const parents = line.split(" ").slice(1);
+    const want = mergeOf ? [onto, mergeOf] : [onto];
+    if (parents.length === want.length && parents.every((p, i) => p === want[i])) return;
+    throw new WorkspaceError(
+      "refused",
+      mergeOf
+        ? "refusing to land: the branch is not a merge of the expected head and base"
+        : "refusing to land: the branch is not one commit on top of the expected head",
+    );
+  }
+
+  /**
+   * The CI paths among `changed` a push may not carry. For a base sync's merge (`mergeOf`), only
+   * those not as the base has them: the base's own came from it untouched.
+   */
+  async function ciChanged(mirror: string, changed: string[], sha: string, mergeOf?: string): Promise<string[]> {
+    const ci = ciConfigPaths(changed);
+    if (!mergeOf || !ci.length) return ci;
+    const diff = await hostGit(mirror, ["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", mergeOf, sha]);
+    const fromBase = new Set(diff.stdout.split("\0").filter(Boolean));
+    return ci.filter((p) => fromBase.has(p));
+  }
+
+  /** Is `refs/heads/<branch>` of the mirror at `sha`? */
+  async function branchAt(mirror: string, branch: string, sha: string): Promise<boolean> {
+    const at = await hostGit(mirror, ["rev-parse", "--verify", "-q", `refs/heads/${branch}^{commit}`], { ok: [0, 1] });
+    return at.code === 0 && at.stdout.trim() === sha;
+  }
+
+  /** Every file path of these trees, once. */
+  async function treePaths(mirror: string, trees: string[]): Promise<string[]> {
+    const all = new Set<string>();
+    for (const t of trees)
+      for (const p of (await hostGit(mirror, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", t])).stdout.split("\0"))
+        all.add(p);
+    return [...all];
   }
 
   /** The `package.json` files among `files` whose `scripts` differ between `from` and `to`. */
@@ -1514,8 +1567,6 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       stripped: string[];
     }> {
       const branch = checkPinnedInput(o);
-      if (o.merge && (!branch || !o.baseBranch || AGENT_BRANCH_RE.test(o.baseBranch) || !SHA_RE.test(o.merge.sha)))
-        throw new WorkspaceError("config", "a merge needs an edit checkout, its base branch and a full sha");
       const gid = o.gid ?? null;
       const mirror = await mirrorOf(o.mirrorPath);
       await ensureParent(o.checkoutPath, gid);
@@ -1589,14 +1640,9 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
               },
             ),
           ).catch(() => undefined);
-        if (o.merge) {
-          const at = await hostGit(mirror, ["rev-parse", "--verify", "-q", `refs/heads/${o.baseBranch}^{commit}`], {
-            ok: [0, 1],
-          });
-          if (at.code !== 0 || at.stdout.trim() !== o.merge.sha) {
-            await hostGit(mirror, ["update-ref", "-d", pinRef], { ok: [0, 1, 128] });
-            throw new WorkspaceError("stale", "stale");
-          }
+        if (o.merge && !(await branchAt(mirror, o.baseBranch!, o.merge.sha))) {
+          await hostGit(mirror, ["update-ref", "-d", pinRef], { ok: [0, 1, 128] });
+          throw new WorkspaceError("stale", "stale");
         }
         if (branch) {
           const created = await hostGit(mirror, ["update-ref", "--stdin"], {
@@ -1661,14 +1707,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         const merged = o.merge ? await mergeBaseIn(ref, G, o.merge.sha, o.baseBranch!) : null;
         // Strip agent configuration. Paths come from the pinned tree (git refuses `..` and `.git`),
         // and the merged one.
-        const listed: string[] = [];
-        for (const t of merged ? [o.sha, merged] : [o.sha])
-          listed.push(
-            ...(
-              await hostGit(mirror, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", t])
-            ).stdout.split("\0"),
-          );
-        const { roots, files } = strippedOf([...new Set(listed)]);
+        const { roots, files } = strippedOf(await treePaths(mirror, merged ? [o.sha, merged] : [o.sha]));
         if (files.length > MAX_STRIPPED)
           throw new WorkspaceError("toolarge", "too many agent configuration files to strip");
         for (const part of chunks(roots))
@@ -1730,8 +1769,9 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       } catch (e) {
         await removeTree(target, o.runAs).catch(() => {});
         await dropRefs().catch(() => {});
-        if (branch) await rm(strippedFile(mirror, branch), { force: true }).catch(() => {});
-        if (branch) await rm(pendingMergeFile(mirror, branch), { force: true }).catch(() => {});
+        if (branch)
+          for (const f of [strippedFile(mirror, branch), pendingMergeFile(mirror, branch)])
+            await rm(f, { force: true }).catch(() => {});
         throw e;
       }
     },
@@ -2309,19 +2349,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           const sha = r.stdout.trim();
           if (o.expectSha && sha !== o.expectSha)
             throw new WorkspaceError("refused", "the branch moved after it was approved");
-          if (o.onto !== undefined) {
-            if (!SHA_RE.test(o.onto)) throw new WorkspaceError("config", "onto must be a full commit sha");
-            const line = (await hostGit(mirror, ["rev-list", "--parents", "-n", "1", sha])).stdout.trim();
-            const parents = line.split(" ").slice(1);
-            const want = o.mergeOf ? [o.onto, o.mergeOf] : [o.onto];
-            if (parents.length !== want.length || parents.some((p, i) => p !== want[i]))
-              throw new WorkspaceError(
-                "refused",
-                o.mergeOf
-                  ? "refusing to land: the branch is not a merge of the expected head and base"
-                  : "refusing to land: the branch is not one commit on top of the expected head",
-              );
-          }
+          if (o.onto !== undefined) await assertLandParents(mirror, sha, o.onto, o.mergeOf);
           if ((await appCommits(mirror, c.baseSha, sha)) === 0) {
             throw new WorkspaceError("empty", "nothing to push: commit first");
           }
@@ -2339,15 +2367,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           ).stdout
             .split("\0")
             .filter(Boolean);
-          // A merge's CI paths as the base has them came from the base, untouched.
-          const fromBase = o.mergeOf
-            ? new Set(
-                (
-                  await hostGit(mirror, ["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", o.mergeOf, sha])
-                ).stdout.split("\0").filter(Boolean),
-              )
-            : null;
-          const ci = ciConfigPaths(changed).filter((p) => !fromBase || fromBase.has(p));
+          const ci = await ciChanged(mirror, changed, sha, o.mergeOf);
           if (ci.length)
             throw new WorkspaceError(
               "ci",
