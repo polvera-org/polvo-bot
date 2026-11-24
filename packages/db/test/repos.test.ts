@@ -195,7 +195,7 @@ describe.skipIf(!reachable)("repositories", () => {
       ).toEqual(["helper"]);
       await expect(
         withSpaceDb(S, (db) => addDelegationEdge(db, agent.id, agent.id)),
-      ).rejects.toMatchObject({ cause: { constraint: "delegation_edges_self_check" } });
+      ).rejects.toMatchObject({ constraint: "delegation_edges_self_check" });
 
       const temp = await withSpaceDb(S, (db) => createAgent(db, { name: "Temp", slug: "temp" }));
       await withSpaceDb(S, (db) => addDelegationEdge(db, agent.id, temp.id));
@@ -631,7 +631,7 @@ describe.skipIf(!reachable)("repositories", () => {
       ).toBeNull();
       await expect(
         withSpaceDb(S, (db) => updateNodeRun(db, run.id, "trigger", { status: "waiting" })),
-      ).rejects.toMatchObject({ cause: { constraint: "automation_node_runs_wait_check" } });
+      ).rejects.toMatchObject({ constraint: "automation_node_runs_wait_check" });
 
       expect(
         await withSpaceDb(S, (db) => finishAutomationRun(db, run.id, "partial")),
