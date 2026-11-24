@@ -11,7 +11,7 @@ import { ghRepoHasCi } from "@polvo/db/github";
 import { isGithubError, type GhActionsRun, type GhCheckRun, type GithubApi } from "./api.js";
 import { JOB_LOG_BYTES } from "./log-hosts.js";
 import { stripAnsi, tailBytes } from "./checks.js";
-import { withApi, type Scope } from "./scope.js";
+import { learn, withApi, type Scope } from "./scope.js";
 
 /** One failed CI job (or a failed check run or status from outside Actions: `jobId` null). */
 export interface CiJob {
@@ -40,6 +40,8 @@ export interface CiState {
   reran: boolean;
   /** Finished jobs, checks and statuses counted, for the ready line. */
   total: number;
+  /** The sources the token could not read, e.g. `actions runs: 403 (actions=read)`. */
+  unreadable?: string[];
 }
 
 /** A failed job with the excerpt of its log, for the Fixer. */
@@ -56,6 +58,8 @@ const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", 
 
 /** How long the CI watch waits between reads of a pending head: 30 s, 60 s, 2 min, then 5 min. */
 export const CI_BACKOFF_MS = [30_000, 60_000, 120_000, 300_000] as const;
+/** How long the CI watch waits before reading again a head whose CI the token could not read. */
+export const CI_UNREADABLE_RETRY_MS = 15 * 60_000;
 
 /**
  * The wait after a read that found CI still pending: the step after the last wait (`ci_next_at`
@@ -77,12 +81,18 @@ export const CI_TOTAL_BYTES = 16 * 1024;
 const unreadable = (err: unknown) =>
   isGithubError(err) && (err.kind === "forbidden" || err.kind === "not_found" || err.kind === "unauthorized");
 
-async function orNull<T>(p: Promise<T>): Promise<T | null> {
+/**
+ * `p`, or null when unreadable. A 403's accepted permissions are learned first (`withApi` only
+ * learns from what is thrown out of it), and what failed is noted in `why`.
+ */
+async function orNull<T>(s: Scope, p: Promise<T>, why?: { source: string; out: string[] }): Promise<T | null> {
   try {
     return await p;
   } catch (err) {
-    if (unreadable(err)) return null;
-    throw err;
+    if (!unreadable(err) || !isGithubError(err)) throw err;
+    if (err.kind === "forbidden" && err.acceptedPermissions) await learn(s, err.acceptedPermissions).catch(() => undefined);
+    why?.out.push(`${why.source}: ${err.status ?? err.kind}${err.acceptedPermissions ? ` (${err.acceptedPermissions})` : ""}`);
+    return null;
   }
 }
 
@@ -138,11 +148,11 @@ export function foldCi(o: {
 }
 
 /** The failed jobs of the finished failed runs; a run whose jobs cannot be read is left to `foldCi`. */
-async function failedJobsOf(api: GithubApi, fullName: string, runs: GhActionsRun[]): Promise<CiJob[]> {
+async function failedJobsOf(s: Scope, api: GithubApi, fullName: string, runs: GhActionsRun[]): Promise<CiJob[]> {
   const out: CiJob[] = [];
   for (const r of runs) {
     if (r.status !== "completed" || !FAILED.has(r.conclusion ?? "")) continue;
-    const jobs = await orNull(api.runJobs(fullName, r.id));
+    const jobs = await orNull(s, api.runJobs(fullName, r.id));
     for (const j of jobs ?? [])
       if (j.status === "completed" && FAILED.has(j.conclusion ?? ""))
         out.push({
@@ -160,12 +170,14 @@ async function failedJobsOf(api: GithubApi, fullName: string, runs: GhActionsRun
 /** GitHub CI on `sha`, as one state. Never throws for a 403 or 404; a rate limit does. */
 export async function ciOf(s: Scope, fullName: string, sha: string): Promise<CiState> {
   return withApi(s, async (api) => {
-    const all = await orNull(api.actionsRuns(fullName, sha));
+    const out: string[] = [];
+    const all = await orNull(s, api.actionsRuns(fullName, sha), { source: "actions runs", out });
     const runs = all ? latestRuns(all.filter((r) => r.head_sha.toLowerCase() === sha.toLowerCase())) : null;
-    const failedJobs = runs ? await failedJobsOf(api, fullName, runs) : [];
-    const checkRuns = await orNull(api.checkRuns(fullName, sha));
-    const statuses = await orNull(api.statuses(fullName, sha));
-    return foldCi({ runs, failedJobs, checkRuns, statuses });
+    const failedJobs = runs ? await failedJobsOf(s, api, fullName, runs) : [];
+    const checkRuns = await orNull(s, api.checkRuns(fullName, sha), { source: "check runs", out });
+    const statuses = await orNull(s, api.statuses(fullName, sha), { source: "commit statuses", out });
+    const ci = foldCi({ runs, failedJobs, checkRuns, statuses });
+    return out.length ? { ...ci, unreadable: out } : ci;
   });
 }
 
