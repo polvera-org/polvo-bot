@@ -90,12 +90,34 @@ describe("the boundary lint", () => {
       "createRequire",
       `import { createRequire } from "node:module";\nexport const db: unknown = createRequire(import.meta.url)("pg");`,
     ],
-    ["a driver name in a variable", `const m = "node:sqlite";\nexport const load = () => import(m);`],
+    [
+      "a driver name in a variable",
+      `const m = "node:sqlite";\nexport const load = () => import(m);`,
+    ],
     [
       "SQL in a variable",
       `const q = "SELECT id FROM agents";\nexport const f = (db: { prepare(s: string): unknown }) => db.prepare(q);`,
     ],
     ["SQL in a template variable", "const q = `UPDATE agents SET name = ${1}`;\nexport { q };"],
+    ...[
+      "select id, name from agents where id = ?",
+      "SELECT count(*) AS n FROM spaces",
+      "INSERT INTO agents (id) VALUES (?)",
+      "DELETE FROM agents WHERE id = ?",
+      "DELETE FROM agents",
+      "WITH t AS (SELECT 1) SELECT * FROM t",
+      "CREATE TABLE probe (id TEXT)",
+      "BEGIN IMMEDIATE",
+      "BEGIN;",
+    ].map((q): [string, string] => [
+      `SQL "${q}" in a variable`,
+      `const q = ${JSON.stringify(q)};\nexport { q };`,
+    ]),
+    ["SQL in a call", `export const f = (db: { exec(s: string): void }) => db.exec("COMMIT");`],
+    [
+      "an INSERT template in a call",
+      "declare function run(q: string): void;\nexport const f = (t: string) => run(`INSERT INTO ${t} (id) VALUES (1)`);",
+    ],
     ["Kysely", `import { Kysely } from "kysely";\nexport { Kysely };`],
     ["@polvo/db/testing in production code", `export { selectRows } from "@polvo/db/testing";`],
   ])("flags %s outside @polvo/db", async (_what, code) => {
@@ -106,8 +128,28 @@ describe("the boundary lint", () => {
 
   it.each([
     ["@polvo/db/testing in a test", `export { selectRows } from "@polvo/db/testing";`, ENGINE_TEST],
-    ["prose that starts like SQL", `const s = "Select the folder from the list";\nexport { s };`, ENGINE_SRC],
-    ["a package that only starts like a driver", `export const load = () => import("pg-boss");`, ENGINE_SRC],
+    ...[
+      "Select the folder from the list",
+      "Select one, or both",
+      "Select name, then press enter",
+      "Delete from your library?",
+      "Insert into the doc",
+      "Update profile set up",
+      "Begin;",
+      "Begin when ready",
+      "with conflicts",
+      "Create table of contents",
+      "git update-ref refs/heads/main",
+    ].map((t): [string, string, string] => [
+      `UI copy "${t}"`,
+      `const s = ${JSON.stringify(t)};\nexport const f = (say: (s: string) => void) => say(${JSON.stringify(t)});\nexport { s };`,
+      ENGINE_SRC,
+    ]),
+    [
+      "a package that only starts like a driver",
+      `export const load = () => import("pg-boss");`,
+      ENGINE_SRC,
+    ],
   ])("lets %s through", async (_what, code, file) => {
     expect(await lint(code, file)).toEqual([]);
   });

@@ -93,10 +93,27 @@ const healthRatchet = [
 // usecases. Inside it, each driver stays in its adapter folder. The dependency half is
 // scripts/db-boundary.mjs.
 const DB_LEVEL = "error";
-// A string that starts like a statement, by its shape, not its first word: "with conflicts",
-// "Select the folder from the list" or `git update-ref` are not SQL; "SELECT id FROM",
-// "UPDATE runs SET" and "WITH t AS (" are.
-const SQL_START = String.raw`/^\s*(select\s+(distinct\s+)?(\*|\w+\(|[\w."]+\s*(,|\sas\s|\sfrom\s))|insert\s+into\s|update\s+\S+\s+set\s|delete\s+from\s|with\s+(recursive\s+)?\w+\s+as\s*\(|begin\s*(;|$))/i`;
+// A string that starts like a statement: its keywords in one case (`SELECT` or `select`, the way
+// SQL is written; UI copy says "Select") and in a statement's shape, not just its first word.
+// "Select one, or both", "Delete from your library?", "Insert into the doc", "Begin;" and
+// `git update-ref` are not SQL; "SELECT id FROM agents", "UPDATE runs SET x =", "DELETE FROM t
+// WHERE" and "WITH t AS (" are. (esquery regexes cannot hold a slash.)
+const kw = (words) =>
+  words
+    .split(" ")
+    .map((w) => `(${w.toUpperCase()}|${w})`)
+    .join(String.raw`\s+`);
+const IDENT = String.raw`[\w."]+`;
+const SQL_SHAPES = [
+  String.raw`${kw("select")}\s+(${kw("distinct")}\s+)?(\w+\(|[\s\S]*?\s${kw("from")}\s+${IDENT})`,
+  String.raw`${kw("insert into")}\s+(${IDENT}\s*(\(|${kw("values")}|${kw("select")}|${kw("default")})|$)`,
+  String.raw`${kw("update")}\s+${IDENT}\s+${kw("set")}\s+(${IDENT}\s*=|$)`,
+  String.raw`${kw("delete from")}\s+(${IDENT}\s*(${kw("where")}|${kw("returning")}|;|$)|$)`,
+  String.raw`${kw("with")}\s+(${kw("recursive")}\s+)?\w+\s+${kw("as")}\s*\(`,
+  String.raw`(${kw("create")}|${kw("drop")}|${kw("alter")})\s+((${kw("unique")}|${kw("temp")})\s+)?(${kw("table")}|${kw("index")}|${kw("view")}|${kw("trigger")}|${kw("schema")})\s`,
+  String.raw`(${kw("begin")}(\s+(${kw("immediate")}|${kw("transaction")}))?|${kw("commit")}|${kw("rollback")})\s*;?\s*$`,
+];
+const SQL_START = `/^\\s*(${SQL_SHAPES.join("|")})/`;
 const DRIVER = {
   drizzle: { patterns: [{ group: ["drizzle-orm", "drizzle-orm/*"], message: "Only @polvo/db uses Drizzle." }] },
   pg: { paths: [{ name: "pg", message: "Only @polvo/db's Postgres adapter (src/pg) uses pg." }] },
