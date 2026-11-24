@@ -47,9 +47,10 @@ import {
   type SlotOps,
   type SlotPaths,
 } from "./slot.js";
-import type { NetnsRelay } from "./netns.js";
+import type { StepNetwork } from "./runtime.js";
 
 export { netnsArgv, NETNS_LAUNCHER, NETNS_SETUP_FAILED, type NetnsRelay } from "./netns.js";
+export type { StepNetwork, StepRuntime } from "./runtime.js";
 export {
   CACHE_MAX_AGE_MS,
   CACHE_MAX_BYTES,
@@ -211,7 +212,7 @@ export function createSandbox(d: SandboxDeps): SandboxService {
     const stepEnv = { ...env };
     // The step has a network of its own (netns.ts); the proxy is reached through a relay to its
     // unix socket, at the address the proxy URL names. Without the socket the step does not run.
-    let relay: NetnsRelay | null = null;
+    let network: StepNetwork = { kind: "none" };
     if (s.network === "registry" && d.egress) {
       const socket = d.egress.socketPath();
       if (!socket) throw new SlotError("the egress proxy has no unix socket for sandbox steps");
@@ -225,12 +226,12 @@ export function createSandbox(d: SandboxDeps): SandboxService {
         }),
       );
       const proxy = d.egress.proxyUrl(token);
-      relay = { port: Number(new URL(proxy).port), socket };
+      network = { kind: "proxy", socket, port: Number(new URL(proxy).port) };
       Object.assign(stepEnv, { HTTPS_PROXY: proxy, HTTP_PROXY: proxy, https_proxy: proxy, http_proxy: proxy });
     }
     const started = Date.now();
     try {
-      const r = await runStep(ops, { p, uid, command: s.command, env: stepEnv, timeoutMs: s.timeoutMs, relay, ...(signal ? { signal } : {}) });
+      const r = await runStep(ops, { p, uid, command: s.command, env: stepEnv, timeoutMs: s.timeoutMs, network, ...(signal ? { signal } : {}) });
       return {
         command: s.command,
         exitCode: r.code,

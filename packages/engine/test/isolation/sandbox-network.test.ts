@@ -136,6 +136,7 @@ describe.skipIf(!IN_CONTAINER)("isolation: a sandbox step's own network", () => 
         command: `node -e "${script.replaceAll('"', '\\"')}"`,
         env: sandboxEnv(DATA, p),
         timeoutMs: 20_000,
+        network: { kind: "none" },
       });
       expect(ok.code, ok.output).toBe(0);
       expect(ok.output).toContain("pong");
@@ -145,6 +146,7 @@ describe.skipIf(!IN_CONTAINER)("isolation: a sandbox step's own network", () => 
         command: "bash -c 'exec 3<>/dev/tcp/1.1.1.1/443'",
         env: sandboxEnv(DATA, p),
         timeoutMs: 20_000,
+        network: { kind: "none" },
       });
       expect(out.code).not.toBe(0);
       expect(out.output).toMatch(/unreachable/i);

@@ -42,7 +42,8 @@ import {
 } from "../../src/sandbox/index.js";
 import { sandboxEnv, sandboxPath, shimDir } from "../../src/sandbox/slot.js";
 import type { EgressProxy } from "../../src/egress/index.js";
-import { NETNS_LAUNCHER, netnsArgv, type NetnsRelay } from "../../src/sandbox/netns.js";
+import { NETNS_LAUNCHER, netnsArgv } from "../../src/sandbox/netns.js";
+import type { StepNetwork } from "../../src/sandbox/runtime.js";
 
 const SPACE: SpaceRef = { id: "11111111-1111-4111-8111-111111111111", schemaName: "space_abc", slug: "a", timezone: "UTC" };
 const OTHER_SPACE: SpaceRef = { id: "22222222-2222-4222-8222-222222222222", schemaName: "space_def", slug: "b", timezone: "UTC" };
@@ -61,15 +62,18 @@ function recordingOps(o: { kill?: () => boolean } = {}) {
   const lchowns: { path: string; uid: number; gid: number }[] = [];
   const kills: number[] = [];
   /** What each step's network namespace would have been (netns.ts): the step runs without one here. */
-  const isolated: { uid: number; relay: NetnsRelay | null }[] = [];
+  const isolated: { uid: number; workspace: string; network: StepNetwork }[] = [];
   const ops: SlotOps = {
     command(argv, as, limits, o) {
       commands.push({ argv, as, limits, userns: o?.allowUserNamespace === true });
       return { bin: argv[0]!, args: argv.slice(1) };
     },
-    isolate(argv, o) {
-      isolated.push(o);
-      return argv;
+    runtime: {
+      command({ argv, ...o }) {
+        isolated.push(o);
+        commands.push({ argv, as: { uid: o.uid, gid: o.uid }, limits: true, userns: true });
+        return { bin: argv[0]!, args: argv.slice(1) };
+      },
     },
     lstat: (p) => lstat(p).catch(() => null),
     mkdir: async (p, mode) => {
@@ -367,9 +371,9 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     expect(eg.revoked).toEqual(expect.arrayContaining(eg.grants));
     // Each step in a network of its own; the registry step relays 127.0.0.1:4422 to the socket.
     expect(rec.isolated).toEqual([
-      { uid: SLOT, relay: { port: 4422, socket: SOCKET } },
-      { uid: SLOT, relay: null },
-      { uid: SLOT, relay: null },
+      { uid: SLOT, workspace: p.work, network: { kind: "proxy", socket: SOCKET, port: 4422 } },
+      { uid: SLOT, workspace: p.work, network: { kind: "none" } },
+      { uid: SLOT, workspace: p.work, network: { kind: "none" } },
     ]);
   });
 

@@ -47,7 +47,8 @@ import path from "node:path";
 import { holdRunUser } from "@polvo/kernel/harness";
 import { buildGitEnv, privilegedCommand, type RunAs } from "@polvo/workspaces";
 
-import { netnsArgv, type NetnsRelay } from "./netns.js";
+import { netnsArgv } from "./netns.js";
+import type { StepNetwork, StepRuntime } from "./runtime.js";
 
 export const SANDBOX_OUTPUT_BYTES = 64 * 1024;
 export const PRLIMIT = "/usr/bin/prlimit";
@@ -303,8 +304,8 @@ export interface SlotOps {
     limits: boolean,
     o?: { allowUserNamespace?: boolean },
   ): { bin: string; args: string[] };
-  /** `argv` in a fresh user and network namespace as `uid`, relaying to the egress proxy (netns.ts). */
-  isolate(argv: string[], o: { uid: number; relay: NetnsRelay | null }): string[];
+  /** What isolates a step (runtime.ts): the network namespace launcher today. */
+  runtime: StepRuntime;
   lstat(p: string): Promise<Stats | null>;
   /** One level, never recursive. */
   mkdir(p: string, mode: number): Promise<void>;
@@ -334,7 +335,16 @@ export function defaultSlotOps(): SlotOps {
   };
   return {
     command,
-    isolate: (argv, o) => netnsArgv(argv, o),
+    runtime: {
+      // The launcher's own drop may make a user namespace; it refuses one to the step (NO_USERNS).
+      command: ({ argv, uid, network }) =>
+        command(
+          netnsArgv(argv, { uid, relay: network.kind === "proxy" ? { port: network.port, socket: network.socket } : null }),
+          { uid, gid: uid },
+          true,
+          { allowUserNamespace: true },
+        ),
+    },
     lstat: (p) => lstat(p).catch(() => null),
     mkdir: async (p, mode) => {
       await mkdir(p, { mode });
@@ -850,8 +860,8 @@ export async function copyHistory(
 
 /**
  * One step, as the slot, in the copy, under SLOT_LIMITS, in a network namespace of its own
- * (netns.ts): with `relay`, the egress proxy is reachable at 127.0.0.1:<relay.port>; without,
- * nothing outside the step is.
+ * (the runtime, runtime.ts): with a `proxy` network, the egress proxy is reachable at
+ * 127.0.0.1:<port>; with `none`, nothing outside the step is.
  */
 export function runStep(
   ops: SlotOps,
@@ -861,13 +871,12 @@ export function runStep(
     command: string;
     env: Record<string, string>;
     timeoutMs: number;
-    relay?: NetnsRelay | null;
+    network: StepNetwork;
     signal?: AbortSignal;
   },
 ): Promise<RunResult> {
   const argv = ["/bin/sh", "-c", STEP_SCRIPT, "polvo-sandbox", o.p.work, o.p.tmp, o.command];
-  const isolated = ops.isolate(argv, { uid: o.uid, relay: o.relay ?? null });
-  return run(ops.command(isolated, { uid: o.uid, gid: o.uid }, true, { allowUserNamespace: true }), {
+  return run(ops.runtime.command({ argv, uid: o.uid, workspace: o.p.work, network: o.network }), {
     cwd: o.p.dir,
     env: o.env,
     timeoutMs: o.timeoutMs,

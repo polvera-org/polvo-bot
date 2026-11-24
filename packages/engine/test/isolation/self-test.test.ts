@@ -80,7 +80,7 @@ describe.skipIf(!IN_CONTAINER)("isolation: the boot self-test against the real w
     expect(lineOf(r, "userns-refused").reason).toMatch(/unshare failed: Operation not permitted/);
     expect(lineOf(r, "sandbox-refused").reason).toMatch(/Sandbox uid \d+ was refused/);
     expect(lineOf(r, "sandbox-refused").reason).toMatch(
-      /sees lo only, reaches itself, is refused 127\.0\.0\.1:4420, .*1\.1\.1\.1:443, and reaches the egress proxy through its relay/,
+      /sees lo only, reaches itself, is refused 127\.0\.0\.1:4420, .*1\.1\.1\.1:443, reaches the egress proxy through its relay, and cannot create a user namespace/,
     );
     expect(r.status).toBe("passed");
     expect(isolationProven(CONFIG, t)).toBe(true);
