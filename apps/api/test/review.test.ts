@@ -158,7 +158,7 @@ describe.skipIf(!reachable)("review routes", () => {
     });
   });
 
-  it("lists what GitHub leaves for the owner, read-only and linking out, and counts it", async () => {
+  it("lists what GitHub leaves for the owner, linking out (a question answerable), and counts it", async () => {
     const pr = "https://github.com/acme/app/pull/4";
     const at = new Date(Date.UTC(2026, 10, 20, 9));
     const base = { repo: "acme/app", prNumber: 4, prTitle: "Add chat tabs", prUrl: pr, automationId: null, automationRunId: null, since: at };
@@ -172,7 +172,7 @@ describe.skipIf(!reachable)("review routes", () => {
     try {
       const listed = reviewListSchema.parse((await call("GET", "/api/review")).json());
       expect(listed.entries.map((e) => [e.kind, e.title, e.actions, e.url])).toEqual([
-        ["github", "Question for you: Add chat tabs", ["open"], `${pr}#discussion_r9`],
+        ["github", "Question for you: Add chat tabs", ["answer", "open"], `${pr}#discussion_r9`],
         ["github", "Ready to merge: Add chat tabs", ["open"], pr],
       ]);
       // The badge and the pill read `count`: GitHub's entries are in it.
