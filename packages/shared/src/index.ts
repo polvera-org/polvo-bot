@@ -32,3 +32,4 @@ export * from "./review.js";
 export * from "./proposals.js";
 export * from "./work.js";
 export * from "./office.js";
+export * from "./textclip.js";
