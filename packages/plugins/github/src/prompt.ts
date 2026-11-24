@@ -4,6 +4,8 @@
 // plainly that it is data. Two rubrics (github-autofix design §2.5): `standard` sends anything
 // unsure to the owner (findings version 1); `autonomous` asks only about architecture and product
 // choices nothing in the repository settles, and decides the rest (findings version 2).
+// The runs are the roster's own agents (Wren reviews, Bram fixes): their standing text is generic,
+// so what is particular to a pull request run (no owner to ask, polvo posts and commits) is here.
 import { randomBytes } from "node:crypto";
 
 import type { GithubFinding, GithubFixNodeConfig, GithubReviewRubric } from "@polvo/shared";
@@ -156,18 +158,19 @@ export function fixPrompt(
   const close = `<<<END FINDINGS ${nonce}>>>`;
   const rules = wide
     ? [
-        "- Fix every finding properly, across as many files as it needs, and add or update tests that prove the fix.",
+        "- Fix every finding properly, across as many files as it needs, and add or update tests that prove the fix. Follow the patterns the repository already uses.",
         "- A major finding carries a decision. Follow it unless the code shows it is wrong; then choose again from the repository's own patterns.",
         "- Never delete, skip or loosen a test, an assertion or a check to make it pass.",
         "- Never edit CI or workflow files (.github/), git hooks, package-manager config or package.json scripts. Add no dependencies.",
         "- If a finding is wrong or cannot be fixed safely, leave it and say so.",
-        "- Do not commit: polvo commits your edits.",
+        "- Nobody can answer a question during this run: where a finding leaves a choice, decide from the repository and say so.",
+        "- Do not commit, push or post: polvo commits your edits, runs the checks and delivers the fix.",
       ]
     : [
         "- Make the smallest change that fixes each finding. Touch only the files the findings point at, unless a fix plainly needs one more.",
         "- Never edit CI or workflow files (.github/), git hooks, package-manager config or package.json scripts. Add no dependencies.",
         "- If a finding is wrong or cannot be fixed safely and locally, leave it and say so.",
-        "- Do not commit: polvo commits your edits.",
+        "- Do not commit, push or post: polvo commits your edits.",
       ];
   const answersOpen = `<<<ANSWERS ${nonce}>>>`;
   const answersClose = `<<<END ANSWERS ${nonce}>>>`;
@@ -351,6 +354,8 @@ export function reviewPrompt(pr: PrText & ReviewRubricInput, nonce = randomBytes
     JSON.stringify(data, null, 1),
     close,
     "",
+    "Report only real problems in the change: no praise, no restating the diff. You never approve, request changes, merge, push or post: polvo posts your findings.",
+    "This review states its own labels and output format below: use them instead of blocking, should fix and nice to have, and give no verdict line.",
     ...(autonomous ? autonomousLabels(pr.ledger ?? [], nonce, pr.reReview ?? false, pr.open ?? []) : STANDARD_LABELS),
     "Point at the head version's line numbers. Write plain text: no markdown, no code fences, no @mentions, no links you were not given.",
     "",

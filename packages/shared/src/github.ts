@@ -348,7 +348,7 @@ export const githubReviewNodeConfig = z.strictObject({
   repo: repoField,
   prNumber: prNumberField,
   headSha: headShaField,
-  /** A bundle key (`github/reviewer`) in the bundle; an agent id once installed. */
+  /** A bundle key (`core/wren`) in the bundle; an agent id once installed. */
   agentId: z.string().min(1).meta({ title: "Reviewer", widget: "agent" }),
   harness: harnessField,
   model: z.string().min(1).optional().meta({ title: "Model", widget: "model", advanced: true }),
@@ -647,13 +647,17 @@ export const githubReviewPrToolInput = z.strictObject({
 // --- bundled automations -------------------------------------------------------------------------
 
 export const GITHUB_BUNDLE_KEYS = {
-  reviewer: "github/reviewer",
-  /** The agent that fixes for "Review and fix issues", so it can have its own model. */
-  fixer: "github/fixer",
+  /** The roster's reviewer, Wren, from the core catalog: PR reviews use its rubric, model and caps. */
+  reviewer: "core/wren",
+  /** The roster's builder, Bram: fixes and base syncs, under its own model and caps. */
+  fixer: "core/bram",
   reviewPrs: "github/review-prs",
   reviewFixPrs: "github/review-fix-prs",
   reviewResolvePrs: "github/review-resolve-prs",
 } as const;
+
+/** Where the reviewer and fixer come from: the core catalog's plugin id, for `BundledAgents.ensure`. */
+export const GITHUB_AGENT_SOURCE = "bundles";
 
 /**
  * What the switches turn on for a repo. `none`: no managed automation is enabled. `review_fix`
