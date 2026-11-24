@@ -83,9 +83,11 @@ export type ReviewItemDto = z.infer<typeof reviewItemSchema>;
  * - `proposal`: a pull request proposal (added with the proposals).
  * - `github`: what the GitHub plugin's review loop leaves on GitHub (github-autofix design 2.6): a
  *   question waiting in its thread, answers whose fix has not started, a pull request ready to
- *   merge, a fix pull request to merge or that did not pass its checks, fix rounds used. Read-only:
- *   its only action is `open`, and `url` is the page on GitHub. It closes by itself when GitHub
- *   changes, and it counts (`waitsOnOwner`).
+ *   merge, a fix pull request to merge or that did not pass its checks, fix rounds used. `url` is
+ *   the page on GitHub. A question also has `answer` (`POST
+ *   /api/plugins/github/questions/:sourceId/answer`, `githubAnswerInput`) and its `question`; the
+ *   rest is read-only (`open`). It closes by itself when GitHub changes, and it counts
+ *   (`waitsOnOwner`).
  */
 export const QUEUE_KINDS = [
   "approval",
@@ -112,6 +114,7 @@ export const QUEUE_ACTIONS = [
   "close",
   "done",
   "retry",
+  "answer",
   "open",
 ] as const;
 export type QueueAction = (typeof QUEUE_ACTIONS)[number];
@@ -143,6 +146,10 @@ export const queueEntrySchema = z.object({
   link: z.string(),
   /** A page outside the app the entry opens (a `github` entry's page on GitHub). Absent otherwise. */
   url: z.string().optional(),
+  /** A `github` question: its text, its options and the one polvo would pick. Absent otherwise. */
+  question: z
+    .object({ text: z.string(), options: z.array(z.string()), recommended: z.string().nullable() })
+    .optional(),
   /** A run or an automation step is held until the owner answers. Listed first. */
   blocking: z.boolean(),
   /** Something went wrong with it: its run failed, or its copy could not be read. */
@@ -200,3 +207,25 @@ export const reviewDecisionResult = z.object({
   outcome: z.enum(MERGE_OUTCOMES).nullable(),
 });
 export type ReviewDecisionResult = z.infer<typeof reviewDecisionResult>;
+
+/**
+ * POST /api/plugins/github/questions/:id/answer (github-loop design §5): the owner answers a bot's
+ * question on the Review page. `choice` is one of the question's options, `note` free text; at least
+ * one. Both reach GitHub as inert text and the Fixer as untrusted data.
+ */
+export const GITHUB_ANSWER_NOTE_MAX = 2000;
+export const githubAnswerInput = z
+  .object({
+    choice: z.string().trim().min(1).max(200).optional(),
+    note: z.string().trim().max(GITHUB_ANSWER_NOTE_MAX).optional(),
+  })
+  .refine((v) => !!v.choice || !!v.note, { message: "Pick an option or write a note." });
+export type GithubAnswerInput = z.input<typeof githubAnswerInput>;
+
+/**
+ * The answer is recorded. `posted`: the bot's reply is in the thread on GitHub and the thread
+ * resolved; false: it was not (`message` says so) and `POST .../questions/:id/answer/post` tries
+ * again. The fix starts from the answer either way.
+ */
+export const githubAnswerResult = z.object({ posted: z.boolean(), message: z.string().nullable() });
+export type GithubAnswerResult = z.infer<typeof githubAnswerResult>;

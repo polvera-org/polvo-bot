@@ -253,6 +253,8 @@ POST   /plugins/github/repos/:owner/:repo/pause   POST /plugins/github/pause
 POST   /plugins/github/repos/:owner/:repo/automation/reset   { discardEdits: true }
 GET    /plugins/github/runs?limit=&cursor=        GET /plugins/github/runs/:id
 POST   /plugins/github/demo          (mock only: { scenario }, see fixtures/github.ts)
+POST   /plugins/github/questions/:id/answer       POST /plugins/github/questions/:id/answer/post
+       (the review queue's question; a note with "offline" plays a failed post on GitHub)
 GET    /market                       POST /market/:id/install
 
 GET    /workspaces                   POST /workspaces

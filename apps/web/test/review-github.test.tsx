@@ -1,4 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { SPACE } from "../src/mock/fixtures/ids";
@@ -6,7 +7,8 @@ import { renderApp } from "./helpers";
 
 /*
  * The Review page's GitHub entries (github-autofix design 2.6), on the mock's Muse space: one per
- * row of the design's table, read-only (no buttons: Polvo never merges or answers for you), each
+ * row of the design's table, read-only but the question (Polvo never merges; github-loop design §5
+ * answers a question here, with its options, a note and a retry of the post on GitHub), each
  * opening its page on GitHub in a new tab, and counted with everything else, so the page, the
  * strip's badge and the sidebar's pill agree. jsdom only: the look in light and dark and at 390px
  * is a browser check.
@@ -16,7 +18,7 @@ const github = () => screen.getAllByTestId("review-entry").filter((e) => e.datas
 const entryOf = (t: string) => github().find((e) => e.textContent?.includes(t))!;
 
 describe("GitHub on the review page", () => {
-  it("lists each row of the table, read-only, opening GitHub in a new tab", async () => {
+  it("lists each row of the table, opening GitHub in a new tab; only the question has buttons", async () => {
     renderApp("/review", muse);
     await screen.findAllByTestId("review-entry");
     // Oldest first, as every entry that holds nothing.
@@ -30,7 +32,7 @@ describe("GitHub on the review page", () => {
     ]);
     for (const e of github()) {
       expect(e).toHaveTextContent("On GitHub");
-      expect(within(e).queryAllByRole("button")).toEqual([]);
+      if (!e.textContent?.includes("Question for you")) expect(within(e).queryAllByRole("button")).toEqual([]);
       for (const a of within(e).getAllByRole("link")) {
         expect(a.getAttribute("href")).toMatch(/^https:\/\/github\.com\/muse-studio\/player\/pull\/\d+/);
         expect(a).toHaveAttribute("target", "_blank");
@@ -56,6 +58,35 @@ describe("GitHub on the review page", () => {
     expect(entryOf("Fix did not pass its checks")).toHaveTextContent("Its checks failed.");
     expect(entryOf("Fix did not pass its checks").className).toContain("review-item--problem");
     expect(entryOf("Ready to merge")).toHaveTextContent("Needs you");
+  });
+
+  it("answers a question here: the recommended option chosen, a note, sent once", async () => {
+    const user = userEvent.setup();
+    renderApp("/review", muse);
+    await screen.findAllByTestId("review-entry");
+    const question = entryOf("Question for you");
+    const options = within(question).getByRole("radiogroup", { name: "Your answer" });
+    expect(within(options).getByRole("radio", { name: "Per device (recommended)" })).toHaveAttribute("aria-checked", "true");
+    await user.click(within(options).getByRole("radio", { name: "Per account" }));
+    expect(within(options).getByRole("radio", { name: "Per account" })).toHaveAttribute("aria-checked", "true");
+    await user.type(within(question).getByLabelText("Note (optional)"), "Sync them later.");
+    await user.click(within(question).getByRole("button", { name: "Send answer" }));
+    expect(await screen.findByText("Answered. The fix starts from your answer.")).toBeInTheDocument();
+    // It leaves the queue: the poll would see it answered.
+    await waitFor(() => expect(github().some((e) => e.textContent?.includes("Question for you"))).toBe(false));
+    expect(github()).toHaveLength(5);
+  });
+
+  it("a failed post on GitHub keeps the answer and offers to try again", async () => {
+    const user = userEvent.setup();
+    renderApp("/review", muse);
+    await screen.findAllByTestId("review-entry");
+    const question = entryOf("Question for you");
+    await user.type(within(question).getByLabelText("Note (optional)"), "GitHub is offline.");
+    await user.click(within(question).getByRole("button", { name: "Send answer" }));
+    expect(await screen.findByText("Saved. Not posted on GitHub yet.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Posted on GitHub.")).toBeInTheDocument();
   });
 
   /** The strip's Review badge, as a number. */

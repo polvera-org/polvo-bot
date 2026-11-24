@@ -15,6 +15,8 @@ import {
   GITHUB_OWNER_RE,
   GITHUB_PLUGIN_ID,
   GITHUB_REPO_RE,
+  githubAnswerInput,
+  githubAnswerResult,
   githubAutomationResetInput,
   githubCheckSuggestionsSchema,
   githubConnectInput,
@@ -49,7 +51,7 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../app.js";
 import type { ApiDeps } from "../deps.js";
 import { inSpace, spaceOf, userOf } from "../http/context.js";
-import { ApiError, conflict, notFound } from "../http/errors.js";
+import { ApiError, conflict, invalid, notFound } from "../http/errors.js";
 import {
   GitHubControl,
   GitHubLookup,
@@ -59,6 +61,7 @@ import {
   type GitHubControlService,
   type GitHubLookupService,
   type GithubSeenRepo,
+  type InAppAnswer,
 } from "../plugins/registry.js";
 
 const PLUGIN = GITHUB_PLUGIN_ID;
@@ -266,6 +269,14 @@ async function pluginConfig(req: FastifyRequest): Promise<Record<string, unknown
   return (row?.config as Record<string, unknown> | undefined) ?? {};
 }
 
+/** An answer given in Polvo, as the route answers it (github-loop design §5). */
+function answered(a: InAppAnswer): { posted: boolean; message: string | null } {
+  if (a.ok) return { posted: a.posted, message: a.message };
+  if (a.code === "not_found") throw notFound(a.message);
+  if (a.code === "invalid") throw invalid(a.message);
+  throw conflict(a.message);
+}
+
 async function audit(deps: ApiDeps, req: FastifyRequest, action: string, target: string, detail: Record<string, unknown> = {}) {
   await deps.kernel.services.maybe(Audit)?.write(spaceOf(req), { actor: { kind: "owner", userId: userOf(req).id }, action, target, detail });
 }
@@ -449,6 +460,29 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     if (!run) throw notFound("That run");
     return run;
   });
+
+  // The owner answers a bot's question on the Review page (github-loop design §5). Recorded once:
+  // a second answer, or one after the thread was resolved on GitHub, is a 409.
+  app.post(
+    `${base}/questions/:id/answer`,
+    { schema: { params: idParams, body: githubAnswerInput, response: { 200: githubAnswerResult } } },
+    async (req) => {
+      const out = answered(await guarded(() => controlOf(deps).answerQuestion(spaceOf(req), req.params.id, req.body)));
+      await audit(deps, req, "github.question.answer", req.params.id, { choice: req.body.choice ?? null, note: !!req.body.note, posted: out.posted });
+      return out;
+    },
+  );
+
+  // Posts an answer given in Polvo on GitHub again, after its first post failed ("Try again").
+  app.post(
+    `${base}/questions/:id/answer/post`,
+    { schema: { params: idParams, response: { 200: githubAnswerResult } } },
+    async (req) => {
+      const out = answered(await guarded(() => controlOf(deps).repostAnswer(spaceOf(req), req.params.id)));
+      await audit(deps, req, "github.question.answer.post", req.params.id, { posted: out.posted });
+      return out;
+    },
+  );
 
   app.get(`${base}/limits`, { schema: { response: { 200: githubLimitsSchema } } }, (req) => guarded(() => limitsOf(deps, spaceOf(req))));
 }
