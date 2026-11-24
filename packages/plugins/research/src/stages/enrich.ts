@@ -2,8 +2,6 @@
 // new canonical item. Ported from cib `apps/pulse/src/enrich.ts`: batches of ten, strict JSON, one
 // retry with the error fed back. Without the OpenRouter key a free basic enrichment is written
 // instead (marked `basic`), so the rest of the pipeline still runs.
-import { updateItem } from "@polvo/db/research";
-
 import type { Topic } from "../config.js";
 import { languageName } from "../config.js";
 import { BudgetRefused } from "../spend.js";
@@ -189,21 +187,16 @@ async function enrichBatch(
 export async function enrich(env: StageEnv): Promise<Counts> {
   const counts: Counts = {};
   const topicIds = env.config.topics.map((t) => t.id);
-  const pending = await env.store.run(env.space, ({ sql }) =>
-    sql<Pending & { id: string }>(
-      `select id, platform, title, text, author, published_at, topic from rs_items
-        where enrichment is null and duplicate_of is null
-          and first_seen_at >= now() - make_interval(hours => $1)
-        order by first_seen_at desc, id desc limit $2`,
-      [BACKLOG_HOURS, env.config.limits.enrichPerRun],
-    ),
-  );
-  const items = pending.map((p) => ({ ...p, id: Number(p.id) }));
+  const pending = await env.store.pendingEnrichment(env.space, {
+    hours: BACKLOG_HOURS,
+    limit: env.config.limits.enrichPerRun,
+  });
+  const items: Pending[] = pending.map(({ publishedAt, ...p }) => ({
+    ...p,
+    published_at: publishedAt,
+  }));
   const save = (rows: { id: number; enrichment: Enrichment }[]) =>
-    env.store.run(env.space, async ({ db }) => {
-      for (const r of rows)
-        await updateItem(db, r.id, { enrichment: r.enrichment, enrichedAt: new Date() });
-    });
+    env.store.saveEnrichments(env.space, rows);
 
   if (!env.clients.chat) {
     await save(items.map((item) => ({ id: item.id, enrichment: basicEnrichment(item, topicIds) })));

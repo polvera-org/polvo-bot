@@ -2,8 +2,6 @@
 // `packages/research/src/corroborate.ts`, `coverage.ts` and the corroboration part of
 // `apps/pulse/src/research.ts`. Free first (Google News search, the space's own recent items); one
 // paid Sonar search only when fewer than two outlets are known and the day's allowance is left.
-import { addStorySource, bumpSourceStats, updateStory } from "@polvo/db/research";
-
 import { languageName } from "../config.js";
 import { BudgetRefused } from "../spend.js";
 import { stripHtml } from "../text/html.js";
@@ -17,7 +15,6 @@ import {
   urlKey,
 } from "../text/urls.js";
 import { parseFeedXml } from "../text/xml.js";
-import type { Db } from "../store/db.js";
 import { stageCountSince } from "../store/runs.js";
 import { add, box, errorText, ESTIMATE, localDayStart, type Counts, type StageEnv } from "./env.js";
 import { decodeArticleLink, newsSearchUrl, SONAR_MODEL, stripPublisher } from "./sources.js";
@@ -63,43 +60,22 @@ export interface RankedStory {
  * without a dossier from the last 48 h, plus an outlet term.
  */
 export async function rankStories(
-  h: Db,
+  env: Pick<StageEnv, "store" | "space">,
   purpose: "corroborate" | "dossier",
   limit: number,
 ): Promise<RankedStory[]> {
-  const filter =
-    purpose === "corroborate"
-      ? `(s.corroborated_at is null or s.corroborated_at < now() - make_interval(hours => ${RECORROBORATE_HOURS}))
-         and exists (select 1 from rs_story_items src where src.story_id = s.id and src.role = 'source')`
-      : `s.corroborated_at is not null and not exists (select 1 from rs_dossiers d where d.story_id = s.id and d.created_at > now() - make_interval(hours => ${DOSSIER_FRESH_HOURS}))`;
-  const rows = await h.sql<{
-    id: string;
-    title: string;
-    outlet_count: number;
-    fit: number;
-    engagement: number;
-  }>(
-    `select s.id, s.title, s.outlet_count,
-            coalesce(max(i.brand_fit), 0.5) as fit, coalesce(sum(m.eng), 0) as engagement
-       from rs_stories s
-       join rs_story_items si on si.story_id = s.id
-       join rs_items i on i.id = si.item_id
-       left join lateral (select coalesce(views, 0) * 0.01 + coalesce(likes, 0) + 2 * coalesce(comments, 0) + 3 * coalesce(shares, 0) as eng
-                            from rs_item_metrics where item_id = si.item_id order by observed_at desc limit 1) m on true
-      where s.status = 'open' and s.last_seen >= now() - make_interval(days => $1) and ${filter}
-      group by s.id`,
-    [STORY_WINDOW_DAYS],
-  );
+  const rows = await env.store.storyRankRows(env.space, {
+    purpose,
+    windowDays: STORY_WINDOW_DAYS,
+    freshHours: purpose === "corroborate" ? RECORROBORATE_HOURS : DOSSIER_FRESH_HOURS,
+  });
   return rows
-    .map((r): RankedStory => {
-      const fit = Number(r.fit);
-      const engagement = Number(r.engagement);
-      const outletCount = Number(r.outlet_count);
+    .map(({ id, title, fit, engagement, outletCount }): RankedStory => {
       const rank =
         fit +
         0.05 * Math.log1p(engagement) +
         (purpose === "dossier" ? 0.05 * Math.min(outletCount, 4) : 0);
-      return { id: Number(r.id), title: r.title, fit, engagement, outletCount, rank };
+      return { id, title, fit, engagement, outletCount, rank };
     })
     .filter((s) => s.fit >= FIT_GATE)
     .sort((a, b) => b.rank - a.rank || a.id - b.id)
@@ -297,53 +273,37 @@ export async function corroborateStory(
 }
 
 /** Stores a pass: sources, outlet counts (the previous one kept), and outlet reliability stats. */
-async function save(
-  h: Db,
+function save(
+  env: StageEnv,
   storyId: number,
   previous: number,
   result: CorroborationResult,
 ): Promise<void> {
-  const fresh: string[] = [];
-  for (const s of result.sources) {
-    const inserted = await addStorySource(h.db, {
-      storyId,
+  return env.store.saveCorroboration(env.space, {
+    storyId,
+    previous,
+    outletCount: result.outletCount,
+    corroborated: result.outletCount >= MIN_INDEPENDENT,
+    sources: result.sources.map((s) => ({
       url: s.url,
       domain: outletDomain(s.domain),
       title: s.title,
       foundVia: s.foundVia,
       overlap: s.overlap,
-    });
-    if (inserted) fresh.push(outletDomain(s.domain));
-  }
-  await updateStory(h.db, storyId, {
-    prevOutletCount: previous,
-    outletCount: result.outletCount,
-    lastSeen: new Date(),
-    corroboratedAt: new Date(),
+    })),
   });
-  for (const domain of new Set(fresh))
-    await bumpSourceStats(h.db, domain, result.outletCount >= MIN_INDEPENDENT);
 }
 
 export async function corroborate(env: StageEnv): Promise<Counts> {
   const counts: Counts = {};
   const signal = box(env.signal, BOX_MS);
-  const { stories, pool, sonarToday } = await env.store.run(env.space, async (h) => ({
-    stories: await rankStories(h, "corroborate", env.config.limits.corroborateTop),
-    pool: (
-      await h.sql<{ url: string; title: string }>(
-        `select distinct url_canonical as url, title from rs_items
-          where platform = 'web' and title is not null and first_seen_at >= now() - make_interval(days => $1) limit 400`,
-        [STORY_WINDOW_DAYS],
-      )
-    ).map((r) => ({ url: r.url, title: r.title })),
-    sonarToday: await stageCountSince(
-      h,
-      "corroborate",
-      "sonar",
-      localDayStart(env.now(), env.space.timezone),
-    ),
-  }));
+  const stories = await rankStories(env, "corroborate", env.config.limits.corroborateTop);
+  const pool = await env.store.recentWebTitles(env.space, { days: STORY_WINDOW_DAYS, limit: 400 });
+  const sonarToday = await stageCountSince(env.store, env.space, {
+    stage: "corroborate",
+    count: "sonar",
+    since: localDayStart(env.now(), env.space.timezone),
+  });
   add(counts, "considered", stories.length);
   let sonarLeft = Math.max(0, env.config.limits.sonarPerDay - sonarToday);
   for (const story of stories) {
@@ -352,20 +312,13 @@ export async function corroborate(env: StageEnv): Promise<Counts> {
       break;
     }
     try {
-      const own = await env.store.run(env.space, ({ sql }) =>
-        sql<{ url: string; outlet_count: number }>(
-          `select i.url_canonical as url, s.outlet_count from rs_story_items si
-             join rs_items i on i.id = si.item_id join rs_stories s on s.id = si.story_id
-            where si.story_id = $1 and si.role = 'source'`,
-          [story.id],
-        ),
-      );
+      const own = await env.store.storySourceItemUrls(env.space, story.id);
       const result = await corroborateStory(
         env,
-        { id: story.id, title: story.title, sourceUrls: own.map((r) => r.url) },
+        { id: story.id, title: story.title, sourceUrls: own },
         { pool, allowSonar: sonarLeft > 0, signal },
       );
-      await env.store.tx(env.space, (h) => save(h, story.id, story.outletCount, result));
+      await save(env, story.id, story.outletCount, result);
       add(counts, "corroborated");
       add(counts, "outlets", result.outletCount);
       if (result.usedSonar) {

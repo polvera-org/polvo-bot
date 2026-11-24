@@ -1,54 +1,65 @@
-// Database access for the stages. Everything goes through the space's own schema (`rs_*` tables
-// from `@polvo/db/research`): the base repositories where they fit, plain parameterised SQL on the
-// same pinned client for the pipeline's own queries (architecture 11.4). A handle is held only for
-// a short block of statements, never across a network call.
-import { withSpaceDb, withSpaceTx, type TenantDb } from "@polvo/db";
+// Database access for the stages. Every read and write is a named operation of `@polvo/db` on the
+// space (`rs_*` tables): the base repositories of `@polvo/db/research` and the research usecases.
+// Each one takes its own connection, or one transaction when it writes several rows together, and
+// none is held across a network call. Tests swap single operations through `Store`.
+import {
+  attachStoryItems,
+  clusterResearchItem,
+  failingResearchSources,
+  getResearchRunOfJob,
+  isStoredResearchUrl,
+  openResearchRunByKey,
+  pendingEnrichment,
+  recentWebTitles,
+  recordResearchSourceResults,
+  releaseDossierDay,
+  saveCorroboration,
+  saveEnrichments,
+  saveResearchStage,
+  scoreResearchRun,
+  stageCountSince,
+  storeResearchItem,
+  storyCandidates,
+  storyRankRows,
+  storyReadUrls,
+  storySourceItemUrls,
+  topResearchStories,
+  unclusteredItems,
+  upsertResearchSources,
+} from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
+import { claimDossierDay, getItemText, putDossier, putItemText } from "@polvo/db/research";
 
-export type Row = Record<string, unknown>;
-
-/** A parameterised query on the space's pinned client. */
-export type Sql = <R = Row>(text: string, params?: unknown[]) => Promise<R[]>;
-
-export interface Db {
-  /** Drizzle, for the `@polvo/db/research` repositories. */
-  db: TenantDb;
-  sql: Sql;
-}
-
-export interface Store {
-  /** One client, pinned to the space, for the duration of `fn`. */
-  run<T>(space: SpaceRef, fn: (h: Db) => Promise<T>): Promise<T>;
-  /** The same inside one transaction. */
-  tx<T>(space: SpaceRef, fn: (h: Db) => Promise<T>): Promise<T>;
-}
-
-type Client = { query(text: string, params?: unknown[]): Promise<{ rows: unknown[] }> };
-
-const handle = (db: TenantDb, client: Client): Db => ({
-  db,
-  sql: async <R>(text: string, params?: unknown[]) =>
-    (await client.query(text, params)).rows as R[],
-});
-
-/** The default: the process-wide pool `apps/api` creates (`createPool`), pinned per space. */
-export const spaceStore: Store = {
-  run: (space, fn) =>
-    withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, (db, client) =>
-      fn(handle(db, client)),
-    ),
-  tx: (space, fn) =>
-    withSpaceTx({ spaceId: space.id, schemaName: space.schemaName }, (db, client) =>
-      fn(handle(db, client)),
-    ),
+/** The default: the space's own database. */
+export const spaceStore = {
+  openResearchRunByKey,
+  getResearchRunOfJob,
+  saveResearchStage,
+  stageCountSince,
+  failingResearchSources,
+  upsertResearchSources,
+  recordResearchSourceResults,
+  storeResearchItem,
+  pendingEnrichment,
+  saveEnrichments,
+  unclusteredItems,
+  clusterResearchItem,
+  storyCandidates,
+  attachStoryItems,
+  scoreResearchRun,
+  storyRankRows,
+  recentWebTitles,
+  storySourceItemUrls,
+  saveCorroboration,
+  storyReadUrls,
+  releaseDossierDay,
+  // The repositories also take a handle until the shim goes; the store passes a space only.
+  claimDossierDay: (space: SpaceRef, day: string) => claimDossierDay(space, day),
+  getItemText: (space: SpaceRef, url: string) => getItemText(space, url),
+  putItemText: (space: SpaceRef, t: Parameters<typeof putItemText>[1]) => putItemText(space, t),
+  putDossier: (space: SpaceRef, d: Parameters<typeof putDossier>[1]) => putDossier(space, d),
+  topResearchStories,
+  isStoredResearchUrl,
 };
 
-export const num = (v: unknown): number => (typeof v === "number" ? v : Number(v ?? 0) || 0);
-export const numOrNull = (v: unknown): number | null =>
-  v === null || v === undefined ? null : Number(v);
-
-/** The database's clock. Windows over stored timestamps are measured on it, not on the app's. */
-export async function dbNow(h: Db): Promise<Date> {
-  const [row] = await h.sql<{ now: Date }>("select now() as now");
-  return new Date(row!.now);
-}
+export type Store = typeof spaceStore;
