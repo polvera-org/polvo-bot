@@ -1,7 +1,8 @@
 import type { DbConfig } from "./config.js";
 import { pgAdapter } from "./pg/adapter.js";
-import { closePool, createPool } from "./pg/pool.js";
+import { closePool, createPool, getPool } from "./pg/pool.js";
 import type { CreatePoolOptions } from "./pg/pool.js";
+import { useAuthDatabase } from "./auth.js";
 import { useAdapter } from "./scope.js";
 import { openSqlite, setActiveSqlite } from "./sqlite/adapter.js";
 import type { SqliteOptions } from "./sqlite/adapter.js";
@@ -24,10 +25,12 @@ export function openDatabase(
     const db = openSqlite(cfg.dir, { onVectorsUnavailable: options.onVectorsUnavailable });
     useAdapter(db.adapter);
     setActiveSqlite(db);
+    useAuthDatabase(() => db.landlordConnection());
     return {
       kind: "sqlite",
       close: async () => {
         setActiveSqlite(undefined);
+        useAuthDatabase(getPool);
         useAdapter(pgAdapter);
         await db.close();
       },
