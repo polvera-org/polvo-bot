@@ -87,6 +87,84 @@ const healthRatchet = [
   { files: ["packages/pages/src/{markup,tar,validate}.ts"], rules: { complexity: "off" } },
 ];
 
+// ---------- database boundary ----------
+//
+// No SQL and no database handle outside packages/db: other packages call its repositories and
+// usecases. Inside it, each driver stays in its adapter folder. The dependency half is
+// scripts/db-boundary.mjs. Warnings while the repositories move to the Db port; errors once
+// the transitional shim is gone.
+const DB_LEVEL = "warn";
+const SQL_START = String.raw`/^\s*(select|insert|update|delete|with|begin)\b/i`;
+const DRIVER = {
+  drizzle: { patterns: [{ group: ["drizzle-orm", "drizzle-orm/*"], message: "Only @polvo/db uses Drizzle." }] },
+  pg: { paths: [{ name: "pg", message: "Only @polvo/db's Postgres adapter (src/pg) uses pg." }] },
+  sqlite: {
+    paths: ["node:sqlite", "sqlite-vec"].map((name) => ({
+      name,
+      message: "Only @polvo/db's SQLite adapter (src/sqlite) uses SQLite.",
+    })),
+  },
+};
+const banDrivers = (...keys) => [
+  DB_LEVEL,
+  {
+    paths: keys.flatMap((k) => DRIVER[k].paths ?? []),
+    patterns: keys.flatMap((k) => DRIVER[k].patterns ?? []),
+  },
+];
+const NO_SQL_OUTSIDE_DB = [
+  DB_LEVEL,
+  {
+    selector: "TaggedTemplateExpression[tag.name='sql']",
+    message: "No SQL outside @polvo/db: add a repository or usecase function there.",
+  },
+  {
+    selector: `CallExpression > Literal.arguments[value=${SQL_START}]`,
+    message: "No SQL outside @polvo/db: add a repository or usecase function there.",
+  },
+  {
+    selector: `CallExpression > TemplateLiteral.arguments > TemplateElement:first-child[value.raw=${SQL_START}]`,
+    message: "No SQL outside @polvo/db: add a repository or usecase function there.",
+  },
+];
+const NO_DRIVER_CALLS = [
+  DB_LEVEL,
+  {
+    selector: "CallExpression[callee.property.name=/^(query|prepare)$/]",
+    message: "Only the adapters (src/pg, src/sqlite) talk to a driver: go through the Db port and sql``.",
+  },
+];
+
+const dbBoundary = [
+  {
+    files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}"],
+    ignores: ["packages/db/**"],
+    rules: {
+      "no-restricted-imports": banDrivers("drizzle", "pg", "sqlite"),
+      "no-restricted-syntax": NO_SQL_OUTSIDE_DB,
+    },
+  },
+  {
+    files: ["packages/db/src/**/*.ts"],
+    rules: {
+      "no-restricted-imports": banDrivers("drizzle", "pg", "sqlite"),
+      "no-restricted-syntax": NO_DRIVER_CALLS,
+    },
+  },
+  {
+    files: ["packages/db/src/pg/**/*.ts", "packages/db/src/testdb/**/*.ts"],
+    rules: { "no-restricted-imports": banDrivers("drizzle", "sqlite"), "no-restricted-syntax": "off" },
+  },
+  {
+    files: ["packages/db/src/pg/migrate.ts"],
+    rules: { "no-restricted-imports": banDrivers("sqlite") },
+  },
+  {
+    files: ["packages/db/src/sqlite/**/*.ts"],
+    rules: { "no-restricted-imports": banDrivers("drizzle", "pg"), "no-restricted-syntax": "off" },
+  },
+];
+
 export default tseslint.config(
   {
     ignores: [
@@ -222,4 +300,5 @@ export default tseslint.config(
   },
 
   ...healthRatchet,
+  ...dbBoundary,
 );
