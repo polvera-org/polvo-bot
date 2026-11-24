@@ -18,10 +18,9 @@ import {
   listSessionWork,
   listSpaceEgress,
   upsertSessionWork,
-  withSpaceDb,
 } from "../src/index.js";
 import type { RunEgressCount, Session, TenantContext, Workspace } from "../src/index.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
 const reachable = await postgresReachable();

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db.js";
-import { withSpaceDb, withSpaceTx } from "../src/index.js";
+
 import type { TenantContext } from "../src/index.js";
 import {
   addStoryItems,
@@ -30,7 +30,14 @@ import {
 } from "../src/research.js";
 import { render } from "../src/sql.js";
 import type { Sql } from "../src/sql.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+import {
+  openTestDb,
+  postgresReachable,
+  SKIP_MESSAGE,
+  withSpaceDb,
+  withSpaceTx,
+  violates,
+} from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
 const reachable = await postgresReachable();
@@ -99,7 +106,7 @@ describe.skipIf(!reachable)("research tables (@polvo/db/research)", () => {
         });
         await finishResearchRun(db, r.id, { status: "ok" });
       }),
-    ).rejects.toMatchObject({ constraint: "rs_runs_job_slot_ok" });
+    ).rejects.toSatisfy(violates("rs_runs_job_slot_ok"));
 
     expect(await withSpaceDb(S, (db) => claimDossierDay(db, "2026-11-10"))).toBe(true);
     expect(await withSpaceDb(S, (db) => claimDossierDay(db, "2026-11-10"))).toBe(false);

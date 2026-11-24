@@ -21,14 +21,14 @@ import {
   withTenantTx,
 } from "../src/index.js";
 import type { TenantContext } from "../src/index.js";
-import { BASE_URL, openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+import { BASE_URL, openTestDb, postgresReachable, SKIP_MESSAGE, pgOnly } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
 
 /** Ported from dex's tenancy suite: a pooled client always leaves clean. */
-describe.skipIf(!reachable)("pool and tenant clients against real Postgres", () => {
+describe.skipIf(!reachable || pgOnly)("pool and tenant clients against real Postgres", () => {
   let t: TestSpaces;
   let A: TenantContext;
   let B: TenantContext;

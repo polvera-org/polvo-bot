@@ -3,7 +3,7 @@ import type { Db } from "../db.js";
 import type { ApprovalOrigin, ApprovalStatus, DecidedVia, OriginKind } from "../schema/tenant.js";
 import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
-import type { Sql } from "../sql.js";
+import type { Dialect, Sql } from "../sql.js";
 import { at, atN, insertValues, newId, parsed, strN } from "./sql-write.js";
 import type { Raw } from "./sql-write.js";
 import { one } from "./util.js";
@@ -63,7 +63,7 @@ export interface ApprovalCreate {
   origin?: OriginKind | null;
 }
 
-const toApproval = (r: Raw): ApprovalRow => ({
+const toApproval = (r: Raw, d: Dialect): ApprovalRow => ({
   id: r.id as string,
   originKind: r.origin_kind as string,
   runId: strN(r.run_id),
@@ -75,8 +75,8 @@ const toApproval = (r: Raw): ApprovalRow => ({
   tool: strN(r.tool),
   action: r.action as string,
   summary: r.summary as string,
-  details: parsed(r.details),
-  binding: parsed(r.binding),
+  details: parsed(r.details, d),
+  binding: parsed(r.binding, d),
   status: r.status as string,
   decidedBy: strN(r.decided_by),
   decidedVia: strN(r.decided_via),
@@ -113,12 +113,13 @@ async function createApprovalImpl(db: Db, input: ApprovalCreate): Promise<Approv
   });
   return toApproval(
     one(await db.all(sql`INSERT INTO approvals ${values} RETURNING *`), "insert approvals"),
+    db.kind,
   );
 }
 
 async function getApprovalImpl(db: Db, id: string): Promise<ApprovalRow | null> {
   const row = await db.one(sql`SELECT * FROM approvals WHERE id = ${id}`);
-  return row ? toApproval(row) : null;
+  return row ? toApproval(row, db.kind) : null;
 }
 
 async function listApprovalsImpl(
@@ -141,7 +142,7 @@ async function listApprovalsImpl(
     sql`SELECT * FROM approvals WHERE ${sql.join(where, sql` AND `)}
         ORDER BY ${order} LIMIT ${opts.limit ?? 200}`,
   );
-  return rows.map(toApproval);
+  return rows.map((r) => toApproval(r, db.kind));
 }
 
 /**
@@ -164,12 +165,12 @@ async function decideApprovalImpl(
           decided_by = ${by.userId}, decided_via = ${by.via}, decided_at = ${now}, updated_at = ${now}
         WHERE id = ${id} AND status = 'pending' AND expires_at > ${now} RETURNING *`,
   );
-  if (row) return { approval: toApproval(row), changed: true, expiredNow: false };
+  if (row) return { approval: toApproval(row, db.kind), changed: true, expiredNow: false };
   const expired = await db.one(
     sql`UPDATE approvals SET status = 'expired', decided_at = ${now}, updated_at = ${now}
         WHERE id = ${id} AND status = 'pending' AND expires_at <= ${now} RETURNING *`,
   );
-  if (expired) return { approval: toApproval(expired), changed: false, expiredNow: true };
+  if (expired) return { approval: toApproval(expired, db.kind), changed: false, expiredNow: true };
   const current = await getApprovalImpl(db, id);
   return current ? { approval: current, changed: false, expiredNow: false } : null;
 }
@@ -202,7 +203,7 @@ async function consumeApprovalImpl(
     sql`UPDATE approvals SET consumed_at = ${now}, updated_at = ${now}
         WHERE ${sql.join(where, sql` AND `)} RETURNING *`,
   );
-  return row ? toApproval(row) : null;
+  return row ? toApproval(row, db.kind) : null;
 }
 
 /** The sweeper (every 30 s): pending approvals past `expires_at` become `expired`. */
@@ -212,7 +213,7 @@ async function expireDueApprovalsImpl(db: Db): Promise<ApprovalRow[]> {
     sql`UPDATE approvals SET status = 'expired', decided_at = ${now}, updated_at = ${now}
         WHERE status = 'pending' AND expires_at <= ${now} RETURNING *`,
   );
-  return rows.map(toApproval);
+  return rows.map((r) => toApproval(r, db.kind));
 }
 
 /** Pending → cancelled for the given approvals, runs or automation run. Returns those changed. */
@@ -235,7 +236,7 @@ async function cancelApprovalsImpl(
     sql`UPDATE approvals SET status = 'cancelled', decided_at = ${now}, updated_at = ${now}
         WHERE ${where} AND status = 'pending' RETURNING *`,
   );
-  return rows.map(toApproval);
+  return rows.map((r) => toApproval(r, db.kind));
 }
 
 export const createApproval = spaceFn(createApprovalImpl);

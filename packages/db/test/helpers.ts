@@ -1,4 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { inArray } from "drizzle-orm";
 import pg from "pg";
@@ -9,9 +12,17 @@ import {
   migrateLandlord,
   provisionSpace,
   destroySpace,
-  withLandlordDb,
+  isUniqueViolation,
+  withLandlordDb as pgLandlordDb,
+  withSpaceDb as pgSpaceDb,
+  withSpaceTx as pgSpaceTx,
 } from "../src/index.js";
 import type { Space, TenantContext } from "../src/index.js";
+import { ts } from "../src/codec.js";
+import { openDatabase } from "../src/lifecycle.js";
+import type { OpenDatabase } from "../src/lifecycle.js";
+import { inLandlordTx, inSpaceTx, onLandlord, onSpace } from "../src/scope.js";
+import { sql } from "../src/sql.js";
 import { user } from "../src/schema/landlord.js";
 import { reachableOrFail, skipOrFail } from "../../../vitest.shared.js";
 
@@ -26,11 +37,70 @@ import { reachableOrFail, skipOrFail } from "../../../vitest.shared.js";
 
 export const BASE_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 
+/**
+ * `POLVO_TEST_DB=sqlite` runs the repository suites on SQLite instead: each file opens a fresh
+ * data directory under the temp dir, and no server is needed. Suites that test Postgres itself
+ * (its migrations, pool, schemas, pgvector) skip with `pgOnly`.
+ */
+export const SQLITE = process.env.POLVO_TEST_DB === "sqlite";
+/** For `describe.skipIf`: true on SQLite, where a Postgres-only suite does not apply. */
+export const pgOnly = SQLITE;
+
+type Handle = Parameters<Parameters<typeof pgSpaceDb>[1]>[0];
+type Client = Parameters<Parameters<typeof pgSpaceDb>[1]>[1];
+const ref = (ctx: TenantContext) => ({ id: ctx.spaceId, schemaName: ctx.schemaName });
+
+/**
+ * The package's `withSpaceDb` / `withSpaceTx` / `withLandlordDb` on Postgres. On SQLite the
+ * callback gets the port handle instead (no client): repositories accept either, raw Drizzle
+ * calls do not, so suites that use those are Postgres-only.
+ */
+export function withSpaceDb<T>(ctx: TenantContext, fn: (db: Handle, client: Client) => Promise<T>) {
+  if (!SQLITE) return pgSpaceDb(ctx, fn);
+  return onSpace(ref(ctx), (db) => fn(db as unknown as Handle, undefined as unknown as Client));
+}
+export function withSpaceTx<T>(ctx: TenantContext, fn: (db: Handle, client: Client) => Promise<T>) {
+  if (!SQLITE) return pgSpaceTx(ctx, fn);
+  return inSpaceTx(ref(ctx), (db) => fn(db as unknown as Handle, undefined as unknown as Client));
+}
+type LHandle = Parameters<Parameters<typeof pgLandlordDb>[0]>[0];
+type LClient = Parameters<Parameters<typeof pgLandlordDb>[0]>[1];
+export function withLandlordDb<T>(fn: (db: LHandle, client: LClient) => Promise<T>) {
+  if (!SQLITE) return pgLandlordDb(fn);
+  return onLandlord((db) => fn(db as unknown as LHandle, undefined as unknown as LClient));
+}
+
+/**
+ * For `rejects.toSatisfy`: the error is a violation of the named constraint. Postgres names it in
+ * `err.constraint`; SQLite names a CHECK in the message and reports a unique one by its columns.
+ */
+export const violates =
+  (name: string) =>
+  (err: unknown): boolean => {
+    if (isUniqueViolation(err, name)) return true;
+    const e = err as { constraint?: unknown; message?: unknown };
+    return SQLITE ? String(e?.message).endsWith(`constraint failed: ${name}`) : e?.constraint === name;
+  };
+
+/** A test user (owner of the spaces a test makes) on either backend. */
+export async function insertUser(id: string): Promise<void> {
+  if (!SQLITE) {
+    await pgLandlordDb((db) => db.insert(user).values({ id, name: "Test", email: `${id}@test.invalid` }));
+    return;
+  }
+  const now = ts.enc(new Date(), "sqlite");
+  await inLandlordTx((db) =>
+    db.run(sql`INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at)
+      VALUES (${id}, 'Test', ${`${id}@test.invalid`}, 0, ${now}, ${now})`),
+  );
+}
+
 /** The development install's own database; tests must never touch it. */
 const FORBIDDEN_DATABASES = new Set(["polvo"]);
 
 /** True when the test database answers. With `POLVO_REQUIRE_TEST_DB=1`, throws instead of `false`. */
 export async function postgresReachable(): Promise<boolean> {
+  if (SQLITE) return true;
   if (!BASE_URL) return skipOrFail(SKIP_MESSAGE);
   const url = BASE_URL;
   const name = new URL(url).pathname.slice(1);
@@ -79,6 +149,7 @@ export interface TestSpaces {
 
 /** Opens the pool on the test database, migrates the landlord, tracks what gets created. */
 export async function openTestDb(options: { max?: number } = {}): Promise<TestSpaces> {
+  if (SQLITE) return openSqliteTestDb();
   const url = BASE_URL;
   if (!url) throw new Error(SKIP_MESSAGE);
   await closePool();
@@ -89,9 +160,7 @@ export async function openTestDb(options: { max?: number } = {}): Promise<TestSp
   return {
     async space(slug = "t") {
       const userId = `test_${randomUUID()}`;
-      await withLandlordDb((db) =>
-        db.insert(user).values({ id: userId, name: "Test", email: `${userId}@test.invalid` }),
-      );
+      await insertUser(userId);
       userIds.push(userId);
       const space = await provisionSpace({
         name: `Test ${slug}`,
@@ -108,11 +177,39 @@ export async function openTestDb(options: { max?: number } = {}): Promise<TestSp
     async cleanup() {
       for (const id of spaceIds) await destroySpace(id).catch(() => undefined);
       if (userIds.length > 0) {
-        await withLandlordDb((db) => db.delete(user).where(inArray(user.id, userIds))).catch(
+        await pgLandlordDb((db) => db.delete(user).where(inArray(user.id, userIds))).catch(
           () => undefined,
         );
       }
       await closePool();
+    },
+  };
+}
+
+/** `openTestDb` on SQLite: a fresh data directory, removed by `cleanup()`. */
+async function openSqliteTestDb(): Promise<TestSpaces> {
+  await closePool();
+  let dir = mkdtempSync(join(tmpdir(), "polvo-test-"));
+  let open: OpenDatabase = openDatabase({ kind: "sqlite", dir });
+  return {
+    async space(slug = "t") {
+      const userId = `test_${randomUUID()}`;
+      await insertUser(userId);
+      const space = await provisionSpace({
+        name: `Test ${slug}`,
+        slug: `${slug}-${randomBytes(5).toString("hex")}`,
+        ownerUserId: userId,
+      });
+      return { space, ctx: { spaceId: space.id, schemaName: space.schemaName } };
+    },
+    async reopen() {
+      await open.close();
+      open = openDatabase({ kind: "sqlite", dir });
+    },
+    async cleanup() {
+      await open.close();
+      rmSync(dir, { recursive: true, force: true });
+      dir = "";
     },
   };
 }

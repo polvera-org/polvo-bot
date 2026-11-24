@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 // `shared` does not import `db`, and `db` has no dependency on `shared`: read the source.
@@ -26,8 +25,8 @@ import {
   pgErrorCode,
   setProposalState,
   updateProposal,
-  withSpaceDb,
 } from "../src/index.js";
+import { sql } from "../src/sql.js";
 import type {
   Child,
   Proposal,
@@ -36,7 +35,7 @@ import type {
   Thread,
   Workspace,
 } from "../src/index.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
 const reachable = await postgresReachable();
@@ -339,7 +338,7 @@ describe.skipIf(!reachable)("pull request proposals", () => {
         { states: ["proposed"] },
       ),
     );
-    await withSpaceDb(S, (db) => db.execute(sql`delete from pr_proposals where id = ${lower.id}`));
+    await withSpaceDb(S, (db) => db.run(sql`delete from pr_proposals where id = ${lower.id}`));
     expect((await withSpaceDb(S, (db) => getProposal(db, top.id)))!.parentId).toBeNull();
     await withSpaceDb(S, (db) => setProposalState(db, top.id, "withdrawn", { from: ["proposed"] }));
   });

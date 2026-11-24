@@ -1,6 +1,5 @@
 // Web Push repositories (landlord 0001): one row per browser endpoint, scoped to its user; the
 // switches default to on; both go with the user.
-import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -12,10 +11,15 @@ import {
   removeGonePushSubscriptions,
   setPushPrefs,
   upsertPushSubscription,
-  withLandlordDb,
 } from "../src/index.js";
-import { user } from "../src/schema/landlord.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+import { sql } from "../src/sql.js";
+import {
+  openTestDb,
+  postgresReachable,
+  SKIP_MESSAGE,
+  withLandlordDb,
+  insertUser,
+} from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
 const reachable = await postgresReachable();
@@ -100,12 +104,10 @@ describe.skipIf(!reachable)("push repositories", () => {
 
   it("deleting the user deletes their devices and switches", async () => {
     const gone = `test_push_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-    await withLandlordDb((db) =>
-      db.insert(user).values({ id: gone, name: "Gone", email: `${gone}@test.invalid` }),
-    );
+    await insertUser(gone);
     await withLandlordDb((db) => upsertPushSubscription(db, sub(gone, 1)));
     await withLandlordDb((db) => setPushPrefs(db, gone, { runs: false }));
-    await withLandlordDb((db) => db.delete(user).where(eq(user.id, gone)));
+    await withLandlordDb((db) => db.run(sql`delete from "user" where id = ${gone}`));
     expect(await withLandlordDb((db) => listPushSubscriptions(db, gone))).toEqual([]);
     expect(await withLandlordDb((db) => getPushPrefs(db, gone))).toEqual({ approvals: true, runs: true });
   });

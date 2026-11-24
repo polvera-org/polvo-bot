@@ -3,6 +3,7 @@ import type { Db } from "../db.js";
 import type { ActorKind } from "../schema/tenant.js";
 import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
+import type { Dialect } from "../sql.js";
 import { at, insertValues, newId, parsed, strN } from "./sql-write.js";
 import type { Raw } from "./sql-write.js";
 import { one } from "./util.js";
@@ -19,13 +20,13 @@ export interface AuditRow {
   createdAt: Date;
 }
 
-const toAudit = (r: Raw): AuditRow => ({
+const toAudit = (r: Raw, d: Dialect): AuditRow => ({
   id: r.id as string,
   actorKind: r.actor_kind as string,
   actorRef: strN(r.actor_ref),
   action: r.action as string,
   target: strN(r.target),
-  detail: parsed(r.detail),
+  detail: parsed(r.detail, d),
   createdAt: at(r.created_at),
 });
 
@@ -49,6 +50,7 @@ async function writeAuditImpl(
   });
   return toAudit(
     one(await db.all(sql`INSERT INTO audit_log ${values} RETURNING *`), "insert audit_log"),
+    db.kind,
   );
 }
 
@@ -65,7 +67,7 @@ async function listAuditImpl(
     sql`SELECT * FROM audit_log WHERE ${sql.join(where, sql` AND `)}
         ORDER BY created_at DESC, id DESC LIMIT ${opts.limit ?? 100}`,
   );
-  return rows.map(toAudit);
+  return rows.map((r) => toAudit(r, db.kind));
 }
 
 export const writeAudit = spaceFn(writeAuditImpl);

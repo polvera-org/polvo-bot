@@ -257,7 +257,7 @@ async function listAgentSkillsImpl(db: Db, agentId: string): Promise<Skill[]> {
     sql`SELECT s.* FROM agent_skills a JOIN skills s ON s.id = a.skill_id
         WHERE a.agent_id = ${agentId} ORDER BY a.position, s.name`,
   );
-  return rows.map(toSkill);
+  return rows.map((r) => toSkill(r, db.kind));
 }
 
 /** The skill's body when it is attached to this agent; null for an unattached or unknown name. */

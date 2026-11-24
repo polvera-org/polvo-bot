@@ -5,7 +5,7 @@ import { isDb } from "../db.js";
 import type { Db, SpaceRef } from "../db.js";
 import { inSpaceTx } from "../scope.js";
 import { sql } from "../sql.js";
-import type { Sql } from "../sql.js";
+import type { Dialect, Sql } from "../sql.js";
 
 /**
  * Small pieces the raw-SQL repositories share: a column list and its values from a record, a
@@ -54,15 +54,16 @@ export const keysOf = (row: Raw): string[] => present(row).map(([c]) => c);
 /** Driver integer (Postgres `bigint` and aggregates come back as text) → number. */
 export const num = (v: unknown): number => Number(v);
 
-// Column decoders. Every codec reads both backends' values, so these need no dialect.
+// Column decoders. Timestamps, booleans and arrays read both backends' values without a dialect;
+// JSON cannot (a jsonb string value and SQLite JSON text are both JS strings), so `parsed` takes it.
 /** A timestamp column. */
 export const at = (v: unknown): Date => ts.dec(v, "pg");
 /** A nullable timestamp column. */
 export const atN = (v: unknown): Date | null => (v === null || v === undefined ? null : at(v));
 /** A boolean column. */
 export const flag = (v: unknown): boolean => bool.dec(v, "pg");
-/** A JSON column. */
-export const parsed = <T>(v: unknown): T => json<T>().dec(v, "pg");
+/** A JSON column of `d`. */
+export const parsed = <T>(v: unknown, d: Dialect): T => json<T>().dec(v, d);
 /** A text-array column. */
 export const list = (v: unknown): string[] => arr.dec(v, "pg");
 /** A nullable text-array column. */

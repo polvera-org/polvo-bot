@@ -26,7 +26,7 @@ import {
 } from "../src/index.js";
 import type { TenantDb } from "../src/index.js";
 import { tenantDrizzle } from "../src/pg/pool.js";
-import { BASE_URL, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+import { BASE_URL, postgresReachable, SKIP_MESSAGE, pgOnly } from "./helpers.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -36,7 +36,7 @@ if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
  * migrated; the agent keeps that folder as its default and has no extras. Then extras and a
  * session's extra checkouts are written, read, and moved to the next segment.
  */
-describe.skipIf(!reachable)("tenant 0006: agent folders", () => {
+describe.skipIf(!reachable || pgOnly)("tenant 0006: agent folders", () => {
   const schemaName = schemaNameForSpace(randomUUID());
   const client = new pg.Client({ connectionString: BASE_URL });
   let db: TenantDb;

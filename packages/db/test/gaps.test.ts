@@ -1,7 +1,6 @@
 // The engine-gaps step: what the engine, delegation and API needed from this package.
 import { randomUUID } from "node:crypto";
 
-import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -33,10 +32,9 @@ import {
   setChannelPlace,
   setRunHarness,
   setRunProcess,
-  withSpaceDb,
 } from "../src/index.js";
 import type { Agent, TenantContext } from "../src/index.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
 const reachable = await postgresReachable();
@@ -271,7 +269,7 @@ describe.skipIf(!reachable)("engine gaps", () => {
         }),
       );
     const late = await make(0);
-    await withSpaceDb(S, (db) => db.execute(sql`select pg_sleep(0.01)`));
+    await new Promise((r) => setTimeout(r, 10));
     const by = { userId: "u", via: "app" as const };
     const first = await withSpaceDb(S, (db) => decideApproval(db, late.id, "approve", by));
     expect(first).toMatchObject({
