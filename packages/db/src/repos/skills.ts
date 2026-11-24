@@ -2,6 +2,7 @@ import { json, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
+import type { Dialect } from "../sql.js";
 import { at, insertValues, newId, parsed, setList, strN } from "./sql-write.js";
 import type { Raw } from "./sql-write.js";
 import { one } from "./util.js";
@@ -39,12 +40,12 @@ export interface SkillCreate {
 export type SkillPatch = Partial<SkillCreate>;
 
 /** A `skills` row (also read by the agents repository's joins). */
-export const toSkill = (r: Raw): Skill => ({
+export const toSkill = (r: Raw, d: Dialect): Skill => ({
   id: r.id as string,
   name: r.name as string,
   description: r.description as string,
   body: r.body as string,
-  files: parsed(r.files),
+  files: parsed(r.files, d),
   sourcePlugin: strN(r.source_plugin),
   sourceKey: strN(r.source_key),
   sourceVersion: strN(r.source_version),
@@ -75,27 +76,27 @@ async function createSkillImpl(db: Db, input: SkillCreate): Promise<Skill> {
     created_at: t,
     updated_at: t,
   });
-  return toSkill(one(await db.all(sql`INSERT INTO skills ${values} RETURNING *`), "insert skills"));
+  return toSkill(one(await db.all(sql`INSERT INTO skills ${values} RETURNING *`), "insert skills"), db.kind);
 }
 
 async function getSkillImpl(db: Db, id: string): Promise<Skill | null> {
   const row = await db.one(sql`SELECT * FROM skills WHERE id = ${id}`);
-  return row ? toSkill(row) : null;
+  return row ? toSkill(row, db.kind) : null;
 }
 
 async function getSkillByNameImpl(db: Db, name: string): Promise<Skill | null> {
   const row = await db.one(sql`SELECT * FROM skills WHERE name = ${name}`);
-  return row ? toSkill(row) : null;
+  return row ? toSkill(row, db.kind) : null;
 }
 
 async function listSkillsImpl(db: Db): Promise<Skill[]> {
-  return (await db.all(sql`SELECT * FROM skills ORDER BY name`)).map(toSkill);
+  return (await db.all(sql`SELECT * FROM skills ORDER BY name`)).map((r) => toSkill(r, db.kind));
 }
 
 async function updateSkillImpl(db: Db, id: string, patch: SkillPatch): Promise<Skill | null> {
   const set = setList({ ...skillColumns(db, patch), updated_at: ts.enc(new Date(), db.kind) });
   const row = await db.one(sql`UPDATE skills SET ${set} WHERE id = ${id} RETURNING *`);
-  return row ? toSkill(row) : null;
+  return row ? toSkill(row, db.kind) : null;
 }
 
 /** `agent_skills` rows cascade. False when the skill does not exist. */

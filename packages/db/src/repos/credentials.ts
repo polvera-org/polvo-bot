@@ -3,6 +3,7 @@ import type { Db } from "../db.js";
 import type { CredentialType } from "../schema/tenant.js";
 import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
+import type { Dialect } from "../sql.js";
 import {
   at,
   atN,
@@ -75,17 +76,17 @@ export type CredentialPatch = Partial<Omit<CredentialCreate, "pluginId" | "slot"
 const META = sql`id, label, type, config, hints, notes, secret_fields, allowed_hosts, key_version,
   metadata, plugin_id, slot, last_used_at, created_at, updated_at`;
 
-const toMeta = (r: Raw): CredentialMeta => ({
+const toMeta = (r: Raw, d: Dialect): CredentialMeta => ({
   id: r.id as string,
   label: r.label as string,
   type: r.type as string,
-  config: parsed(r.config),
-  hints: parsed(r.hints),
+  config: parsed(r.config, d),
+  hints: parsed(r.hints, d),
   notes: r.notes as string,
   secretFields: list(r.secret_fields),
   allowedHosts: listN(r.allowed_hosts),
   keyVersion: num(r.key_version),
-  metadata: parsed(r.metadata),
+  metadata: parsed(r.metadata, d),
   pluginId: strN(r.plugin_id),
   slot: strN(r.slot),
   lastUsedAt: atN(r.last_used_at),
@@ -129,12 +130,13 @@ async function createCredentialImpl(db: Db, input: CredentialCreate): Promise<Cr
   });
   return toMeta(
     one(await db.all(sql`INSERT INTO credentials ${values} RETURNING ${META}`), "insert credentials"),
+    db.kind,
   );
 }
 
 async function getCredentialImpl(db: Db, id: string): Promise<CredentialMeta | null> {
   const row = await db.one(sql`SELECT ${META} FROM credentials WHERE id = ${id}`);
-  return row ? toMeta(row) : null;
+  return row ? toMeta(row, db.kind) : null;
 }
 
 /** The encrypted bag. Only the engine's secrets module calls this. */
@@ -161,7 +163,7 @@ async function getCredentialBySlotImpl(
   const row = await db.one(
     sql`SELECT ${META} FROM credentials WHERE plugin_id = ${pluginId} AND slot = ${slot}`,
   );
-  return row ? toMeta(row) : null;
+  return row ? toMeta(row, db.kind) : null;
 }
 
 /** Owner credentials and plugin slots, by label. `pluginId` narrows to one plugin's slots. */
@@ -171,7 +173,7 @@ async function listCredentialsImpl(
 ): Promise<CredentialMeta[]> {
   const where = opts.pluginId ? sql`WHERE plugin_id = ${opts.pluginId}` : sql``;
   const rows = await db.all(sql`SELECT ${META} FROM credentials ${where} ORDER BY label`);
-  return rows.map(toMeta);
+  return rows.map((r) => toMeta(r, db.kind));
 }
 
 async function updateCredentialImpl(
@@ -181,7 +183,7 @@ async function updateCredentialImpl(
 ): Promise<CredentialMeta | null> {
   const set = setList({ ...credentialColumns(db, patch), updated_at: now(db) });
   const row = await db.one(sql`UPDATE credentials SET ${set} WHERE id = ${id} RETURNING ${META}`);
-  return row ? toMeta(row) : null;
+  return row ? toMeta(row, db.kind) : null;
 }
 
 /** Writes a plugin's secret settings field (PLG-9): one row per (plugin, slot). */
@@ -207,6 +209,7 @@ async function upsertSlotCredentialImpl(
       ),
       "upsert slot credential",
     ),
+    db.kind,
   );
 }
 
