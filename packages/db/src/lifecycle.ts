@@ -45,7 +45,7 @@ function openSqliteBackend(dir: string): () => Promise<void> {
   const db = openSqlite(dir);
   useAdapter(db.adapter);
   setActiveSqlite(db);
-  useAuthDatabase(() => db.landlordConnection());
+  useAuthDatabase(() => db.authDatabase());
   return async () => {
     setActiveSqlite(undefined);
     useAuthDatabase(getPool);

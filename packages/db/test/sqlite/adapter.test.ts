@@ -7,10 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { dbConfigFrom } from "../../src/config.js";
 import type { Db, SpaceRef } from "../../src/db.js";
+import { SpaceNotFoundError } from "../../src/errors.js";
 import { openDatabase } from "../../src/lifecycle.js";
 import { inSpaceTx, onLandlord, onSpace } from "../../src/scope.js";
 import { sql } from "../../src/sql.js";
@@ -26,9 +28,12 @@ import {
 import { VECTOR_DIMS } from "../../src/sqlite/vec.js";
 import { schemaNameForSpace } from "../../src/tenant.js";
 
-const newSpace = (): SpaceRef => {
+/** A space whose file exists (what provisionSpace does through migrateSpace). */
+const newSpace = (db: SqliteDatabase = s): SpaceRef => {
   const id = randomUUID();
-  return { id, schemaName: schemaNameForSpace(id) };
+  const ref = { id, schemaName: schemaNameForSpace(id) };
+  db.migrateSpace(ref.schemaName);
+  return ref;
 };
 const count = async (db: Db, table: "probe" | "audit_log") =>
   (await db.one<{ n: number }>(sql`SELECT count(*) AS n FROM ${sql.id(table)}`))!.n;
@@ -161,12 +166,25 @@ describe("file per space", () => {
     expect(existsSync(`${path}-wal`)).toBe(true);
     await s.destroySpace(sp.schemaName);
     for (const f of [path, `${path}-wal`, `${path}-shm`]) expect(existsSync(f)).toBe(false);
-    // Using it again starts a fresh, empty space.
-    expect(
-      await s.adapter.onSpace(sp, (db) =>
-        db.all(sql`SELECT name FROM sqlite_master WHERE name = 'probe'`),
-      ),
-    ).toEqual([]);
+  });
+
+  it("never brings a purged or unknown space back: only migrateSpace creates a file", async () => {
+    const sp = newSpace();
+    const path = s.spacePath(sp.schemaName);
+    await s.destroySpace(sp.schemaName);
+    await expect(s.adapter.onSpace(sp, () => Promise.resolve(1))).rejects.toThrow(
+      SpaceNotFoundError,
+    );
+    await expect(s.adapter.inSpaceTx(sp, () => Promise.resolve(1))).rejects.toMatchObject({
+      code: "space_not_found",
+      schemaName: sp.schemaName,
+    });
+    const id = randomUUID();
+    await expect(
+      s.adapter.onSpace({ id, schemaName: schemaNameForSpace(id) }, () => Promise.resolve(1)),
+    ).rejects.toThrow(SpaceNotFoundError);
+    expect(existsSync(path)).toBe(false);
+    expect(existsSync(s.spacePath(schemaNameForSpace(id)))).toBe(false);
   });
 });
 
@@ -273,6 +291,44 @@ describe("transactions", () => {
     expect(ids.map((r) => r.id)).toEqual(["outer"]);
   });
 
+  it("run sibling nested transactions one after the other, each in its own savepoint", async () => {
+    await s.adapter.inSpaceTx(sp, async () => {
+      const results = await Promise.allSettled([
+        s.adapter.inSpaceTx(sp, async (db) => {
+          await tick();
+          await db.run(sql`INSERT INTO probe VALUES ('a')`);
+          throw new Error("a fails");
+        }),
+        s.adapter.inSpaceTx(sp, (db) => db.run(sql`INSERT INTO probe VALUES ('b')`)),
+      ]);
+      expect(results.map((r) => r.status)).toEqual(["rejected", "fulfilled"]);
+    });
+    const ids = await s.adapter.onSpace(sp, (db) =>
+      db.all<{ id: string }>(sql`SELECT id FROM probe`),
+    );
+    expect(ids.map((r) => r.id)).toEqual(["b"]);
+  });
+
+  it("keep a failed sibling's write out whichever finishes first", async () => {
+    await s.adapter.inSpaceTx(sp, async () => {
+      await Promise.allSettled([
+        s.adapter.inSpaceTx(sp, async (db) => {
+          await db.run(sql`INSERT INTO probe VALUES ('a')`);
+          await tick();
+          return 1;
+        }),
+        s.adapter.inSpaceTx(sp, async (db) => {
+          await db.run(sql`INSERT INTO probe VALUES ('b')`);
+          throw new Error("b fails");
+        }),
+      ]);
+    });
+    const ids = await s.adapter.onSpace(sp, (db) =>
+      db.all<{ id: string }>(sql`SELECT id FROM probe`),
+    );
+    expect(ids.map((r) => r.id)).toEqual(["a"]);
+  });
+
   it("work the same on the landlord", async () => {
     await expect(
       s.adapter.inLandlordTx(async (db) => {
@@ -290,15 +346,102 @@ describe("transactions", () => {
 });
 
 describe("instance hooks", () => {
-  it("expose the landlord connection and delete every file on destroyAll", async () => {
+  it("delete every database file on destroyAll, and release the lock", async () => {
     const sp = newSpace();
-    await s.adapter.onSpace(sp, () => Promise.resolve());
-    expect(s.landlordConnection().prepare("SELECT 1 AS x").get()).toEqual({ x: 1 });
     await s.destroyAll();
     expect(existsSync(join(dir, "polvo.db"))).toBe(false);
     expect(existsSync(s.spacePath(sp.schemaName))).toBe(false);
-    expect(existsSync(join(dir, LOCK_FILE))).toBe(false);
     s = openSqlite(dir);
+  });
+});
+
+/** The landlord's BetterAuth tables as these tests use them. */
+interface AuthTables {
+  verification: { id: string; identifier: string; value: string; expires_at: string };
+}
+
+describe("BetterAuth on the landlord", () => {
+  const auth = () => (s.authDatabase() as { db: Kysely<AuthTables> }).db;
+  const verification = (id: string) => ({
+    id,
+    identifier: "i",
+    value: "x",
+    expires_at: "2030-01-01T00:00:00.000Z",
+  });
+  const polvoInsert = (db: Db, id: string) =>
+    db.run(
+      sql`INSERT INTO verification (id, identifier, value, expires_at) VALUES (${id}, 'i', 'x', '2030-01-01T00:00:00.000Z')`,
+    );
+  const ids = async () =>
+    (
+      await s.adapter.onLandlord((db) =>
+        db.all<{ id: string }>(sql`SELECT id FROM verification ORDER BY id`),
+      )
+    ).map((r) => r.id);
+
+  it("keeps an auth write made while a polvo landlord transaction is open and rolls back", async () => {
+    let inTx!: () => void;
+    const started = new Promise<void>((r) => (inTx = r));
+    const polvo = s.adapter.inLandlordTx(async (db) => {
+      await polvoInsert(db, "polvo");
+      inTx();
+      await tick();
+      await tick();
+      throw new Error("polvo rolls back");
+    });
+    await started;
+    const write = auth().insertInto("verification").values(verification("auth")).execute();
+    await expect(polvo).rejects.toThrow("polvo rolls back");
+    await write;
+    expect(await ids()).toEqual(["auth"]);
+  });
+
+  it("runs a polvo landlord transaction while a BetterAuth transaction is open", async () => {
+    let inTx!: () => void;
+    const started = new Promise<void>((r) => (inTx = r));
+    const authTx = auth()
+      .transaction()
+      .execute(async (trx) => {
+        await trx.insertInto("verification").values(verification("a1")).execute();
+        inTx();
+        await tick();
+        await trx.insertInto("verification").values(verification("a2")).execute();
+      });
+    await started;
+    await Promise.all([authTx, s.adapter.inLandlordTx((db) => polvoInsert(db, "p"))]);
+    expect(await ids()).toEqual(["a1", "a2", "p"]);
+  });
+
+  it("lets polvo code inside a BetterAuth transaction join it, and rolls both back", async () => {
+    await expect(
+      auth()
+        .transaction()
+        .execute(async (trx) => {
+          await trx.insertInto("verification").values(verification("a")).execute();
+          // A BetterAuth hook calling polvo (isBootstrapClaimOpenFor): joins, no deadlock.
+          const seen = await s.adapter.onLandlord((db) =>
+            db.one<{ n: number }>(sql`SELECT count(*) AS n FROM verification`),
+          );
+          expect(seen!.n).toBe(1);
+          await s.adapter.inLandlordTx((db) => polvoInsert(db, "p"));
+          throw new Error("auth rolls back");
+        }),
+    ).rejects.toThrow("auth rolls back");
+    expect(await ids()).toEqual([]);
+  });
+
+  it("joins a polvo landlord transaction it is called from", async () => {
+    await expect(
+      s.adapter.inLandlordTx(async (db) => {
+        await polvoInsert(db, "p");
+        await auth().insertInto("verification").values(verification("a")).execute();
+        await auth()
+          .transaction()
+          .execute((trx) => trx.insertInto("verification").values(verification("b")).execute());
+        throw new Error("polvo rolls back");
+      }),
+    ).rejects.toThrow("polvo rolls back");
+    expect(await ids()).toEqual([]);
   });
 });
 
@@ -351,7 +494,7 @@ describe("openDatabase", () => {
     const db = openDatabase(dbConfigFrom({ POLVO_DB: `sqlite:${dir}` }));
     try {
       expect(db.kind).toBe("sqlite");
-      const sp = newSpace();
+      const sp = newSpace(activeSqlite());
       expect(await onSpace(sp, (h) => Promise.resolve(h.kind))).toBe("sqlite");
       await inSpaceTx(sp, (h) => h.run(sql`CREATE TABLE probe (id TEXT)`));
       expect(existsSync(activeSqlite().spacePath(sp.schemaName))).toBe(true);

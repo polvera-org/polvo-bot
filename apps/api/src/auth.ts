@@ -44,7 +44,7 @@ export function createAuth(
 ) {
   if (opts.password && config.production) throw new Error("a custom password hasher is for tests only");
   return betterAuth({
-    // The pool (Postgres) or the landlord connection (SQLite); BetterAuth picks its dialect.
+    // The pool (Postgres) or a Kysely over the SQLite landlord that shares polvo's transactions.
     database: authDatabase() as never,
     ...AUTH_SCHEMA,
     baseURL: config.publicUrl,

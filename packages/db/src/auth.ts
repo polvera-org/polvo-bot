@@ -1,9 +1,10 @@
 import { getPool } from "./pg/pool.js";
 
 /**
- * What BetterAuth's `database` option takes. Opaque here: Postgres hands over the process pool,
- * SQLite (once its adapter registers through {@link useAuthDatabase}) the landlord `DatabaseSync`;
- * BetterAuth picks its built-in Kysely dialect from the value at runtime.
+ * What BetterAuth's `database` option takes. Opaque here: Postgres hands over the process pool
+ * (BetterAuth picks its Kysely dialect from it); SQLite (once its adapter registers through
+ * {@link useAuthDatabase}) a Kysely instance that shares the landlord's mutex and transactions
+ * (`sqlite/auth.ts`). The only handle that leaves this package, and only for BetterAuth.
  */
 export interface AuthDatabase {
   readonly __authDatabase: unique symbol;

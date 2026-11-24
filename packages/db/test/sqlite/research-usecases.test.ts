@@ -39,6 +39,7 @@ beforeEach(() => {
   useAdapter(s.adapter);
   const id = randomUUID();
   space = { id, schemaName: schemaNameForSpace(id) };
+  s.migrateSpace(space.schemaName);
 });
 afterEach(async () => {
   useAdapter(pgAdapter);

@@ -12,8 +12,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import type { Db, SpaceRef } from "../db.js";
+import { SpaceNotFoundError } from "../errors.js";
 import type { Adapter } from "../scope.js";
 import { SCHEMA_NAME_RE } from "../tenant.js";
+import { landlordAuthDatabase } from "./auth.js";
 import { sqliteDb } from "./db.js";
 import { acquireLock } from "./lockfile.js";
 import { SQLITE_LANDLORD_MIGRATIONS, SQLITE_SPACE_MIGRATIONS, migrateSqlite } from "./migrate.js";
@@ -27,6 +29,10 @@ import { ensureVecTables, loadVec } from "./vec.js";
  * a transaction holds it from `BEGIN IMMEDIATE` to `COMMIT`/`ROLLBACK`, a lone statement holds
  * it for that statement. Code already inside a transaction on a file (tracked per async context)
  * joins it instead of waiting on itself; a nested transaction is a SAVEPOINT.
+ *
+ * Inside a transaction callback, use only the `db` it is handed (or functions that take it).
+ * A public `SpaceRef` function called there joins the transaction on SQLite, but on Postgres it
+ * takes a second connection outside it, which can wait on the outer transaction's row locks.
  */
 
 class Mutex {
@@ -55,12 +61,18 @@ interface File {
 export interface SqliteDatabase {
   readonly dir: string;
   readonly adapter: Adapter;
-  /** Creates (or brings up to date) a space's file. Idempotent. */
+  /**
+   * Creates (or brings up to date) a space's file. Idempotent. The only way a space file comes
+   * to exist: `onSpace`/`inSpaceTx` on a space without one throw {@link SpaceNotFoundError}.
+   */
   migrateSpace(schemaName: string): void;
   /** Closes a space's connection and deletes its file, `-wal` and `-shm`. Irreversible. */
   destroySpace(schemaName: string): Promise<void>;
-  /** The landlord connection, for BetterAuth's `database` option (useAuthDatabase). */
-  landlordConnection(): DatabaseSync;
+  /**
+   * BetterAuth's `database` option (useAuthDatabase): a Kysely instance over the landlord
+   * connection that queues on the landlord's mutex like polvo's own statements (sqlite/auth.ts).
+   */
+  authDatabase(): unknown;
   /** Closes every space connection and deletes every space file; the landlord stays (purgeInstance). Irreversible. */
   destroySpaceFiles(): Promise<void>;
   /** Closes everything and deletes every file in the directory. Irreversible. */
@@ -97,14 +109,19 @@ export function useSpaceTemplate(path: string | undefined): void {
 }
 
 /**
- * Files whose transaction the current async context holds, with the savepoint depth. A tx ends
- * by flipping `open`, so work spawned inside it and still running afterwards queues on the
- * mutex again instead of slipping into someone else's transaction.
+ * Files whose transaction (or savepoint) the current async context holds. A tx ends by flipping
+ * `open`, so work spawned inside it and still running afterwards queues on the mutex again
+ * instead of slipping into someone else's transaction. `nested` serializes the savepoints opened
+ * directly inside this one: two sibling nested transactions run one after the other, each in its
+ * own savepoint, so one's rollback never lands on the other's.
  */
 interface Hold {
-  depth: number;
   open: boolean;
+  readonly nested: Mutex;
 }
+
+/** Savepoint names are unique per process, so a RELEASE or ROLLBACK TO names exactly its own. */
+let savepoints = 0;
 const held = new AsyncLocalStorage<Map<File, Hold>>();
 const holding = (file: File): Hold | undefined => {
   const h = held.getStore()?.get(file);
@@ -127,25 +144,9 @@ const run = <T>(file: File, fn: (db: Db) => Promise<T>): Promise<T> =>
 const tx = async <T>(file: File, fn: (db: Db) => Promise<T>): Promise<T> => {
   const outer = held.getStore();
   const parent = holding(file);
-  if (parent) {
-    // Nested: a savepoint inside the transaction this context already holds.
-    const name = `sp_${parent.depth + 1}`;
-    file.conn.exec(`SAVEPOINT ${name}`);
-    const hold: Hold = { depth: parent.depth + 1, open: true };
-    try {
-      const out = await held.run(new Map(outer).set(file, hold), () => fn(file.txDb));
-      file.conn.exec(`RELEASE ${name}`);
-      return out;
-    } catch (err) {
-      file.conn.exec(`ROLLBACK TO ${name}`);
-      file.conn.exec(`RELEASE ${name}`);
-      throw err;
-    } finally {
-      hold.open = false;
-    }
-  }
+  if (parent) return savepoint(file, parent, fn);
   const release = await file.mutex.lock();
-  const hold: Hold = { depth: 0, open: true };
+  const hold: Hold = { open: true, nested: new Mutex() };
   try {
     file.conn.exec("BEGIN IMMEDIATE");
     try {
@@ -154,6 +155,33 @@ const tx = async <T>(file: File, fn: (db: Db) => Promise<T>): Promise<T> => {
       return out;
     } catch (err) {
       if (file.conn.isTransaction) file.conn.exec("ROLLBACK");
+      throw err;
+    }
+  } finally {
+    hold.open = false;
+    release();
+  }
+};
+
+/** A nested transaction: a savepoint inside the one this context holds, after its siblings. */
+const savepoint = async <T>(file: File, parent: Hold, fn: (db: Db) => Promise<T>): Promise<T> => {
+  const release = await parent.nested.lock();
+  if (!parent.open) {
+    // The enclosing transaction ended while this one queued: run as a transaction of its own.
+    release();
+    return tx(file, fn);
+  }
+  const name = `sp_${++savepoints}`;
+  const hold: Hold = { open: true, nested: new Mutex() };
+  try {
+    file.conn.exec(`SAVEPOINT ${name}`);
+    try {
+      const out = await held.run(new Map(held.getStore()).set(file, hold), () => fn(file.txDb));
+      file.conn.exec(`RELEASE ${name}`);
+      return out;
+    } catch (err) {
+      file.conn.exec(`ROLLBACK TO ${name}`);
+      file.conn.exec(`RELEASE ${name}`);
       throw err;
     }
   } finally {
@@ -231,11 +259,14 @@ export function openSqlite(dir: string): SqliteDatabase {
     return join(dir, "spaces", `${schemaName}.db`);
   };
 
-  const spaceFile = (schemaName: string): File => {
+  /** A space's file. Only `create` (migrateSpace) makes a missing one; else a purged or unknown space throws. */
+  const spaceFile = (schemaName: string, create = false): File => {
     if (closed) throw new Error("the SQLite database is closed");
     let file = files.get(schemaName);
     if (!file) {
-      file = openFile(spacePath(schemaName), SQLITE_SPACE_MIGRATIONS, true);
+      const path = spacePath(schemaName);
+      if (!create && !existsSync(path)) throw new SpaceNotFoundError(schemaName);
+      file = openFile(path, SQLITE_SPACE_MIGRATIONS, true);
       files.set(schemaName, file);
     }
     return file;
@@ -262,11 +293,13 @@ export function openSqlite(dir: string): SqliteDatabase {
     inLandlordTx: async (fn) => tx(landlordFile(), fn),
   };
 
+  let auth: unknown;
+
   return {
     dir,
     adapter,
     spacePath,
-    migrateSpace: (schemaName) => void spaceFile(schemaName),
+    migrateSpace: (schemaName) => void spaceFile(schemaName, true),
     destroySpace: async (schemaName) => {
       const path = spacePath(schemaName);
       const file = files.get(schemaName);
@@ -276,7 +309,13 @@ export function openSqlite(dir: string): SqliteDatabase {
       }
       for (const suffix of ["", "-wal", "-shm"]) rmSync(path + suffix, { force: true });
     },
-    landlordConnection: () => landlordFile().conn,
+    authDatabase: () =>
+      (auth ??= landlordAuthDatabase({
+        conn: landlordFile().conn,
+        held: () => holding(landlordFile()) !== undefined,
+        lock: () => landlordFile().mutex.lock(),
+        inTx: (fn) => tx(landlordFile(), () => fn()),
+      })),
     destroySpaceFiles: async () => {
       for (const file of files.values()) await closeFile(file);
       files.clear();

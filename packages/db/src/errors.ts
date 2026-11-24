@@ -56,3 +56,15 @@ export function isUniqueViolation(err: unknown, constraint?: string): boolean {
   if (constraint === undefined) return true;
   return e.constraint === constraint;
 }
+
+/**
+ * A space's storage is gone or never existed: its SQLite file (purged, destroyed, or a schema
+ * name no space was provisioned with). Postgres fails the same call on the missing schema.
+ */
+export class SpaceNotFoundError extends Error {
+  readonly code = "space_not_found";
+  constructor(readonly schemaName: string) {
+    super(`space ${schemaName} does not exist: it was never provisioned, or it was purged`);
+    this.name = "SpaceNotFoundError";
+  }
+}

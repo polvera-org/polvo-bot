@@ -34,7 +34,7 @@ import * as egress from "./repos/egress.js";
 
 export * from "./types.js";
 export { schemaNameForSpace } from "./tenant.js";
-export { isUniqueViolation, pgErrorCode } from "./errors.js";
+export { SpaceNotFoundError, isUniqueViolation, pgErrorCode } from "./errors.js";
 
 export { dbConfigFrom } from "./config.js";
 export type { DbConfig, DbEnv } from "./config.js";

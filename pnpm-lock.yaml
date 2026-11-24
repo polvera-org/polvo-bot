@@ -265,6 +265,9 @@ importers:
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(@types/pg@8.20.0)(gel@2.2.1)(kysely@0.29.8)(pg@8.22.0)
+      kysely:
+        specifier: 0.29.8
+        version: 0.29.8
       pg:
         specifier: 8.22.0
         version: 8.22.0
