@@ -482,6 +482,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       : null,
     loginAs: config.harnessLoginUid != null ? { uid: config.harnessLoginUid, gid: config.harnessLoginUid } : null,
     egressPort,
+    egressSocket: egress?.socketPath() ?? null,
     // The computer gate's lines (design 5.1, G1 and G2): only with POLVO_COMPUTER on, since
     // nothing else reads them and the data walk adds to the boot.
     computer: engineConfig.computerOn ? { databaseUrl: config.databaseUrl, dataDir } : null,

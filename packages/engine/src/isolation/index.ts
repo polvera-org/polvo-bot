@@ -35,6 +35,7 @@ export {
   parseDefaultGateway,
   parseProcNetListeners,
   parseResolvConf,
+  parseSandboxNetwork,
   parseStatus,
   procNetAddress,
 } from "./probes.js";
@@ -46,5 +47,6 @@ export type {
   ReadOutcome,
   ReadableFile,
   ReadableFiles,
+  SandboxNetworkOutcome,
   UserNamespaceOutcome,
 } from "./probes.js";

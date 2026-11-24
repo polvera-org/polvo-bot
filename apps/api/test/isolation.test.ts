@@ -61,6 +61,14 @@ const holding = (over: Partial<IsolationProbes> = {}): IsolationProbes => ({
       kind: "refused",
       detail: "unshare: unshare failed: Operation not permitted",
     }),
+  sandboxNetworkAs: (_a, q) =>
+    Promise.resolve({
+      kind: "ran",
+      interfaces: ["lo"],
+      self: "connected",
+      targets: q.targets.map(([h, p]) => ({ target: `${h}:${p}`, outcome: "error ENETUNREACH" })),
+      relay: "HTTP/1.1 407 Proxy Authentication Required",
+    }),
   // The computer self-test's probes (G1, G2): nothing readable, the database elsewhere.
   readAs: () => Promise.resolve({ kind: "error", code: "EACCES" }),
   readableFilesAs: () => Promise.resolve({ found: [], truncated: false }),
@@ -142,6 +150,7 @@ describe("the boot verdict", () => {
             defaultGateway: probe,
             ownStatus: probe,
             userNamespaceAs: probe,
+            sandboxNetworkAs: probe,
             readAs: probe,
             readableFilesAs: probe,
             localAddresses: probe,

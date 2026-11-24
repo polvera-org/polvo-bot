@@ -18,7 +18,7 @@ import {
   isolationProven,
 } from "../../src/isolation/index.js";
 import type { IsolationSelfTestOptions } from "../../src/isolation/index.js";
-import { A, IN_CONTAINER, LAST, OUTSIDE_POOL, UNTRUSTED } from "./support.js";
+import { A, DATA, IN_CONTAINER, LAST, OUTSIDE_POOL, UNTRUSTED } from "./support.js";
 
 const CONFIG = {
   isolation: "users" as const,
@@ -34,6 +34,8 @@ const selfTest = (o: Partial<IsolationSelfTestOptions> = {}) =>
     lastPoolAs: LAST,
     sandboxAs: UNTRUSTED,
     egressPort: 4422,
+    // The running API's socket for sandbox steps: the sandbox line also runs a step's network.
+    egressSocket: path.join(DATA, "untrusted", "egress.sock"),
     ...o,
   });
 
@@ -77,6 +79,9 @@ describe.skipIf(!IN_CONTAINER)("isolation: the boot self-test against the real w
     expect(dns).toMatch(/UDP 127\.0\.0\.11:(?!53 )\d+ \(EPERM\)/);
     expect(lineOf(r, "userns-refused").reason).toMatch(/unshare failed: Operation not permitted/);
     expect(lineOf(r, "sandbox-refused").reason).toMatch(/Sandbox uid \d+ was refused/);
+    expect(lineOf(r, "sandbox-refused").reason).toMatch(
+      /sees lo only, reaches itself, is refused 127\.0\.0\.1:4420, .*1\.1\.1\.1:443, and reaches the egress proxy through its relay/,
+    );
     expect(r.status).toBe("passed");
     expect(isolationProven(CONFIG, t)).toBe(true);
   });
@@ -109,6 +114,16 @@ describe.skipIf(!IN_CONTAINER)("isolation: the boot self-test against the real w
     });
     expect(lineOf(r, "gateway-refused").ok).toBe(false);
     expect(lineOf(r, "sandbox-refused").ok).toBe(false);
+    expect(isolationProven(CONFIG, t)).toBe(false);
+  });
+
+  it("fails the sandbox line when the step's relay leads nowhere", async () => {
+    const t = selfTest({ egressSocket: path.join(dir, "no-such.sock") });
+    const r = await t.run();
+    expect(lineOf(r, "sandbox-refused")).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/did not reach the egress proxy through its relay/),
+    });
     expect(isolationProven(CONFIG, t)).toBe(false);
   });
 
