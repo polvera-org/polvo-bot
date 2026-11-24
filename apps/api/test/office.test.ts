@@ -63,6 +63,7 @@ describe.skipIf(!reachable)("GET /api/office", () => {
   let cookie: string;
   let space: string;
   const ids: Record<string, string> = {};
+  let planted = 0;
 
   const agent = async (name: string, inSpace = space): Promise<string> => {
     const res = await w.call("POST", "/api/agents", { cookie, space: inSpace, body: { name, harness: "fake", model: "fake-1" } });
@@ -70,10 +71,14 @@ describe.skipIf(!reachable)("GET /api/office", () => {
     return res.json<{ id: string }>().id;
   };
 
-  /** Plants a row in a space; returns its id (made here when the row has none). */
+  /**
+   * Plants a row in a space; returns its id (made here when the row has none). A run gets a `seq`:
+   * Postgres would take one from its sequence, SQLite has no default.
+   */
   const plant = async (spaceId: string, table: string, row: Record<string, unknown>): Promise<string> => {
     const id = (row.id as string | undefined) ?? randomUUID();
-    await insertRow(await w.spaceRef(spaceId), table, { id, ...row });
+    const seq = table === "runs" && row.seq === undefined ? { seq: ++planted } : {};
+    await insertRow(await w.spaceRef(spaceId), table, { id, ...seq, ...row });
     return id;
   };
   const patch = async (spaceId: string, table: string, id: string, fields: Record<string, unknown>) =>

@@ -1,5 +1,6 @@
-// One call builds the whole API over real packages and a real Postgres, with only the harness
-// faked: a throwaway database per test file (from TEST_DATABASE_URL, never DATABASE_URL), the
+// One call builds the whole API over real packages and a real database, with only the harness
+// faked: a throwaway database per test file (from TEST_DATABASE_URL, never DATABASE_URL; or SQLite
+// with POLVO_TEST_DB=sqlite), the
 // real kernel, engine, automations, pages and bundles, and `app.inject` (no port is opened).
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -19,7 +20,7 @@ import {
   savePluginData,
   savePluginState,
 } from "@polvo/db";
-import { dropDatabase, pingServer } from "@polvo/db/testing";
+import { pingServer } from "@polvo/db/testing";
 import {
   DEFAULT_ENGINE_CONFIG,
   createBudgetService,
@@ -51,8 +52,8 @@ import type { ApiDeps } from "../../src/deps.js";
 import { createApiLogger } from "../../src/logger.js";
 import { createMarket } from "../../src/market/service.js";
 import { webKeys } from "../../src/web-keys.js";
-import { reachableOrFail, skipOrFail } from "../../../../vitest.shared.js";
-import { createTestDatabase } from "./test-db.js";
+import { testDbReachable } from "../../../../vitest.shared.js";
+import { throwawayDb } from "./test-db.js";
 
 /** What `search_web` and `ask_web` sent out (a fake fetch: never the real APIs). */
 export const webCalls: { url: string; authorization: string | null; body: unknown }[] = [];
@@ -69,33 +70,15 @@ const webFetch: FetchLike = (url, init) => {
   return Promise.resolve(new Response(JSON.stringify(reply), { status: 200 }));
 };
 
-export const TEST_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 export const SKIP_MESSAGE =
   "Postgres not reachable: set TEST_DATABASE_URL (e.g. postgres://polvo:polvo@127.0.0.1:5440/polvo_api). API tests skipped.";
 
 /**
- * True when TEST_DATABASE_URL is set and reachable. Refuses the `polvo` database. With
- * `POLVO_REQUIRE_TEST_DB=1`, throws instead of `false`.
+ * True on SQLite (`POLVO_TEST_DB=sqlite`), or when TEST_DATABASE_URL is set and reachable.
+ * Refuses the `polvo` database. With `POLVO_REQUIRE_TEST_DB=1`, throws instead of `false`.
  */
-export async function dbReachable(): Promise<boolean> {
-  if (!TEST_URL) return skipOrFail(SKIP_MESSAGE);
-  const url = TEST_URL;
-  if (new URL(url).pathname.slice(1) === "polvo")
-    throw new Error('TEST_DATABASE_URL points at "polvo", which tests must never use');
-  return reachableOrFail(() => pingServer(url), SKIP_MESSAGE);
-}
-
-/** A database of its own for one test file (a copy of the run's template when there is one); dropped by `drop`. */
-async function throwawayDb(): Promise<{ url: string; migrated: boolean; drop(): Promise<void> }> {
-  const name = `polvo_api_t_${randomBytes(6).toString("hex")}`;
-  const { migrated } = await createTestDatabase(TEST_URL!, name);
-  const url = new URL(TEST_URL!);
-  url.pathname = `/${name}`;
-  return {
-    url: url.toString(),
-    migrated,
-    drop: () => dropDatabase(TEST_URL!, name),
-  };
+export function dbReachable(): Promise<boolean> {
+  return testDbReachable(SKIP_MESSAGE, pingServer);
 }
 
 /**
@@ -229,14 +212,13 @@ const git = (cwd: string, ...args: string[]) =>
   });
 
 export async function startWorld(o: WorldOptions = {}): Promise<World> {
-  const db = await throwawayDb();
+  const db = await throwawayDb("polvo_api_t_", SKIP_MESSAGE);
   if (!db.migrated) await migrateAll(db.url);
   await closeDatabase();
-  const database = openDatabase({ kind: "postgres", url: db.url }, { max: 8 });
+  const database = openDatabase(db.config, { max: 8 });
   const dataDir = realpathSync(mkdtempSync(path.join(tmpdir(), "polvo-api-")));
 
   const config = loadConfig({
-    DATABASE_URL: db.url,
     POLVO_DATA_DIR: dataDir,
     POLVO_PUBLIC_URL: PUBLIC_URL,
     BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
@@ -244,6 +226,9 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     POLVO_UNSAFE_NO_ISOLATION: "1",
     POLVO_HOST: "127.0.0.1",
     ...o.env,
+    // The world's own database, whatever `o.env` names (a test's env may carry a dummy DATABASE_URL).
+    DATABASE_URL: undefined,
+    POLVO_DB: db.url,
   });
   const redactor = createSecretRedactor({});
   const log = createApiLogger({ level: process.env.TEST_LOG_LEVEL ?? "silent", redactor });

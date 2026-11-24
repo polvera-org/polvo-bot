@@ -14,6 +14,8 @@ import { migrateAll } from "@polvo/db";
 import { createDatabase, dropDatabase, listDatabases, refuseConnections } from "@polvo/db/testing";
 import type { TestProject } from "vitest/node";
 
+import { SQLITE_TEST_DB } from "../../../../vitest.shared.js";
+
 declare module "vitest" {
   export interface ProvidedContext {
     /** The run's migrated template database, or null when there is none (copy nothing). */
@@ -53,7 +55,8 @@ export function templateAllowed(database: string): boolean {
 }
 
 async function createTemplate(): Promise<string | null> {
-  if (!TEST_URL) return null;
+  // SQLite (POLVO_TEST_DB=sqlite): each file copies @polvo/db/testing's template files instead.
+  if (!TEST_URL || SQLITE_TEST_DB) return null;
   const database = decodeURIComponent(new URL(TEST_URL).pathname.slice(1));
   if (!templateAllowed(database)) {
     console.warn(

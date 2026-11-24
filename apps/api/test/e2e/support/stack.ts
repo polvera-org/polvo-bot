@@ -1,5 +1,5 @@
 // The composed process (`compose()` from src/compose.ts) on random ports, over a throwaway
-// Postgres database and a temp data directory, driven over real HTTP. Only the harness (the
+// database (Postgres, or SQLite with POLVO_TEST_DB=sqlite) and a temp data directory, driven over real HTTP. Only the harness (the
 // kernel's fake, registered under the id `claude`) and Slack (the plugin's fake) are swapped, and
 // only through `ComposeOptions`.
 import { execFileSync } from "node:child_process";
@@ -13,15 +13,15 @@ import { definePlugin } from "@polvo/kernel";
 import type { Plugin } from "@polvo/kernel";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
-import { dropDatabase, pingServer } from "@polvo/db/testing";
+import { pingServer } from "@polvo/db/testing";
 
 import { compose } from "../../../src/compose.js";
 import type { ComposeOptions, Composed, Listening } from "../../../src/compose.js";
 import { loadConfig } from "../../../src/config.js";
-import { reachableOrFail, skipOrFail } from "../../../../../vitest.shared.js";
-import { createTestDatabase } from "../../support/test-db.js";
+import { testDbReachable } from "../../../../../vitest.shared.js";
+import { throwawayDb as throwaway } from "../../support/test-db.js";
+import type { ThrowawayDb } from "../../support/test-db.js";
 
-export const TEST_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 export const SKIP_MESSAGE =
   "Postgres not reachable: set TEST_DATABASE_URL (e.g. postgres://polvo:polvo@127.0.0.1:5440/polvo_assemble). E2E tests skipped.";
 
@@ -29,27 +29,20 @@ export const SKIP_MESSAGE =
 export const ORIGIN = "http://localhost:4410";
 
 /**
- * True when TEST_DATABASE_URL is set and reachable. Refuses the `polvo` database. With
- * `POLVO_REQUIRE_TEST_DB=1`, throws instead of `false`.
+ * True on SQLite (`POLVO_TEST_DB=sqlite`), or when TEST_DATABASE_URL is set and reachable.
+ * Refuses the `polvo` database. With `POLVO_REQUIRE_TEST_DB=1`, throws instead of `false`.
  */
-export async function dbReachable(): Promise<boolean> {
-  if (!TEST_URL) return skipOrFail(SKIP_MESSAGE);
-  const url = TEST_URL;
-  if (new URL(url).pathname.slice(1) === "polvo")
-    throw new Error('TEST_DATABASE_URL points at "polvo", which tests must never use');
-  return reachableOrFail(() => pingServer(url), SKIP_MESSAGE);
+export function dbReachable(): Promise<boolean> {
+  return testDbReachable(SKIP_MESSAGE, pingServer);
 }
 
-/** A database of its own (a copy of the run's migrated template, or empty; compose migrates it either way); dropped by `drop`. */
-export async function throwawayDb(): Promise<{ url: string; drop(): Promise<void> }> {
-  const name = `polvo_e2e_${randomBytes(6).toString("hex")}`;
-  await createTestDatabase(TEST_URL!, name);
-  const url = new URL(TEST_URL!);
-  url.pathname = `/${name}`;
-  return {
-    url: url.toString(),
-    drop: () => dropDatabase(TEST_URL!, name),
-  };
+/**
+ * A database of its own (Postgres: a copy of the run's migrated template, or empty; compose
+ * migrates it either way. SQLite: a fresh directory); removed by `drop`. `url` is what `POLVO_DB`
+ * takes.
+ */
+export function throwawayDb(): Promise<ThrowawayDb> {
+  return throwaway("polvo_e2e_", SKIP_MESSAGE);
 }
 
 export const tempDir = (prefix = "polvo-e2e-"): string => realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
@@ -90,7 +83,7 @@ export async function retryOnPortClash<T>(start: () => Promise<T>, tries = 5): P
 /** The env the composed process gets: no isolation (the unsafe option, acknowledged), loopback, random ports. */
 export function stackEnv(o: { dbUrl: string; dataDir: string; pagesPort: number; secret?: string }): Record<string, string> {
   return {
-    DATABASE_URL: o.dbUrl,
+    POLVO_DB: o.dbUrl,
     POLVO_DATA_DIR: o.dataDir,
     POLVO_PUBLIC_URL: ORIGIN,
     POLVO_PAGES_URL: `http://127.0.0.1:${o.pagesPort}`,

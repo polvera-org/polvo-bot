@@ -159,7 +159,7 @@ describe.skipIf(!reachable)("kernel through the composed process", () => {
     await stack!.stop();
     stack = null;
     // Breaks the automations recovery of this space only (the stack is down: opened here for it).
-    const open = openDatabase({ kind: "postgres", url: db.url });
+    const open = openDatabase(db.config);
     const restore = await hideTable({ id: spaceId, schemaName: schemaNameForSpace(spaceId) }, "automation_runs");
     await open.close();
 
