@@ -1,6 +1,7 @@
 // The queue's `github` entries (github-autofix design 2.6): what the GitHub plugin's review loop
-// leaves for the owner on GitHub. Each is read-only and links out (`url`), since Polvo never merges
-// and never answers for the owner; it closes by itself once the plugin's poll sees GitHub change.
+// leaves for the owner on GitHub. Each links out (`url`), since Polvo never merges; a question can
+// also be answered here (`answer`, github-loop design §5), the rest is read-only. Each closes by
+// itself once the plugin's poll sees GitHub change.
 // The plugin reads them from its own tables (`GitHubControl.queue`); this file only puts them in
 // words. The engine does not depend on the plugin: `GithubQueueItem` here is the plugin's shape.
 import type { SpaceRef } from "@polvo/kernel";
@@ -97,7 +98,7 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
       const options = q?.options.map((o) => (o === q.recommended ? `${o} (polvo would pick this)` : o)).join("; ");
       return {
         title: `Question for you: ${i.prTitle}`,
-        asks: "Answer in its thread on GitHub and resolve the thread. The fix starts from your answer.",
+        asks: "Answer here, or in its thread on GitHub and resolve the thread. The fix starts from your answer.",
         details: [...detail("Question", q?.text), ...detail("Options", options), repo, ...pr],
         problem: null,
       };
@@ -178,7 +179,8 @@ export function githubEntry(i: GithubQueueItem, automationName: string | null): 
     sourceId: i.id,
     ...words(i),
     from: { kind: "automation", threadId: null, agentId: null, label: automationName ?? i.repo },
-    actions: ["open"],
+    actions: i.kind === "question" ? ["answer", "open"] : ["open"],
+    ...(i.kind === "question" && i.question ? { question: i.question } : {}),
     link: i.automationId && i.automationRunId ? `/automations/${i.automationId}/runs/${i.automationRunId}` : "/settings/github",
     url: i.url,
     blocking: false,

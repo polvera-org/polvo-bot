@@ -70,6 +70,8 @@ export {
 export { approvalCard, resumeEscalate, runEscalate } from "./escalate.js";
 export {
   ANSWER_MAX,
+  answerInApp,
+  answerMarker,
   answerOf,
   answeredFindings,
   askQuestions,
@@ -77,10 +79,13 @@ export {
   DEFERRED_REFUSALS,
   dueAnswers,
   findThread,
+  IN_APP_AUTHOR,
   QUESTION_LABEL,
   readAnswers,
+  repostInAppAnswer,
   type AnswerComment,
   type AnsweredFinding,
+  type InAppAnswer,
   type ThreadAnswer,
 } from "./questions.js";
 export { armPullRequest, payloadOf, pollOnce, POLL_BACKOFF, POLL_JITTER } from "./trigger.js";

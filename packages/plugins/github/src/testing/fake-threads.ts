@@ -72,6 +72,36 @@ export function threadsAnswer(
   };
 }
 
+/**
+ * The two thread mutations the plugin sends (`addPullRequestReviewThreadReply`, as `user`, and
+ * `resolveReviewThread`), in GitHub's GraphQL shape. Null: not one of them.
+ */
+export function threadMutation(
+  threads: FakeThread[],
+  body: unknown,
+  user: FakeThreadUser,
+  nextId: () => number,
+): { status: number; body: unknown } | null {
+  const b = (body ?? {}) as { query?: unknown; variables?: Record<string, unknown> };
+  const query = typeof b.query === "string" ? b.query : "";
+  const v = b.variables ?? {};
+  const t = threads.find((x) => x.id === v.thread);
+  const missing = { status: 200, body: { data: null, errors: [{ message: `Could not resolve to a node with the global id of '${String(v.thread)}'` }] } };
+  if (/addPullRequestReviewThreadReply/.test(query)) {
+    if (!t || typeof v.body !== "string") return missing;
+    const c: FakeThreadComment = { id: nextId(), body: v.body, user: { login: user.login, id: user.id } };
+    t.comments.push(c);
+    return { status: 200, body: { data: { addPullRequestReviewThreadReply: { comment: { databaseId: c.id, url: `https://github.com/${t.repo}/pull/${t.pr}#discussion_r${c.id}` } } } } };
+  }
+  if (/resolveReviewThread/.test(query)) {
+    if (!t) return missing;
+    t.isResolved = true;
+    t.resolvedBy = { login: user.login, id: user.id };
+    return { status: 200, body: { data: { resolveReviewThread: { thread: { id: t.id, isResolved: true } } } } };
+  }
+  return null;
+}
+
 /** The threads of one fake GitHub: open, reply, resolve, and the two REST routes that open them. */
 export function fakeThreads(threads: FakeThread[], nextId: () => number) {
   let nextThread = 1;
