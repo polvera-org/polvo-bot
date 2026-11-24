@@ -594,6 +594,7 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     // Plain output (github-loop §2.2), and turbo's cache and pnpm's store in the slot's cache folder.
     expect(env.NO_COLOR).toBe("1");
     expect(env.FORCE_COLOR).toBe("0");
+    expect(env.POLVO_SANDBOX).toBe("1");
     expect(env.TURBO_CACHE_DIR).toBe(path.join(slotPaths(dataDir, SLOT).cache, "turbo"));
     expect(env.npm_config_store_dir).toBe(path.join(slotPaths(dataDir, SLOT).cache, "pnpm-store"));
     expect(SLOT_LIMITS).toEqual(["--nproc=1024", "--data=8589934592", "--fsize=1073741824", "--nofile=4096"]);

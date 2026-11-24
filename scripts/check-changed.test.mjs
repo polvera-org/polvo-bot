@@ -38,6 +38,14 @@ describe("plan", () => {
     assert.deepEqual(skippedNames(p), ["script tests", "isolation"]);
   });
 
+  test("in Polvo's sandbox: turbo runs one task at a time", () => {
+    const p = plan(decided(["apps/web/src/App.tsx"], ["@polvo/web"]), { sandbox: true });
+    assert.deepEqual(lines(p), [
+      "pnpm turbo run build lint typecheck --filter=@polvo/api --filter=@polvo/web --continue --concurrency=1",
+      "pnpm turbo run test --filter=@polvo/api --filter=@polvo/web --continue --concurrency=1",
+    ]);
+  });
+
   test("full: every package, the root lint, the script tests and shellcheck", () => {
     const p = plan(fullScope("b", ["turbo.json changed"]));
     assert.deepEqual(lines(p), [
