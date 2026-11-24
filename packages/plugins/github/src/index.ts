@@ -140,5 +140,6 @@ export {
   TOKEN_SLOT,
 } from "./connection.js";
 export { dayOf, nextMidnight, runDto, spaceStore, type Store } from "./store.js";
+export { parsePrLabel, prLabel } from "./label-text.js";
 export { NoToken, type PluginDeps, type Scope } from "./scope.js";
 export { hasValidMark, isOwnCommit, MARK_KEY_ENV, markKeyOf, runMark, type MarkKey } from "./mark.js";
