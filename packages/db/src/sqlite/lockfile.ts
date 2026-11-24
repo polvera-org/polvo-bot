@@ -1,53 +1,92 @@
-import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, openSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 
 /** Another live process holds the directory's lock. */
 export class DatabaseLockedError extends Error {
+  readonly code = "database_locked";
   constructor(
     readonly path: string,
-    readonly pid: number,
+    /** The holder's pid, when it could be read. */
+    readonly pid: number | undefined,
+    options?: ErrorOptions,
   ) {
     super(
-      `another polvo process (pid ${pid}) is using this SQLite database (${path}). ` +
-        "SQLite supports one polvo process; stop the other one first.",
+      `another polvo process${pid === undefined ? "" : ` (pid ${pid})`} is using this SQLite ` +
+        `database (${path}). SQLite supports one polvo process; stop the other one first.`,
+      options,
     );
     this.name = "DatabaseLockedError";
   }
 }
 
+/** SQLite's primary result code for "another connection holds the lock". */
+const SQLITE_BUSY = 5;
+const SQLITE_NOTADB = 26;
+const resultCode = (err: unknown): number =>
+  Number((err as { errcode?: unknown } | null)?.errcode) & 0xff;
+
 /**
  * One polvo process per SQLite directory: locks, events and the per-file mutex are in-process.
- * The lock is `polvo.db.lock` holding the owner's pid, created with O_EXCL and mode 0600. A lock
- * whose pid is gone is stale and taken over.
+ *
+ * The lock is a kernel lock, so it dies with its process (a crash, `kill -9`, an OOM kill) and
+ * nothing is ever stale: `polvo.db.lock` is a small SQLite database (mode 0600) in which the
+ * holder keeps a write transaction (`BEGIN IMMEDIATE`, a RESERVED lock) open for its lifetime.
+ * Another opener, in this process or another, gets SQLITE_BUSY at once. The holder's pid is
+ * committed in the file first, only for the error message; it never decides anything.
+ *
+ * The file is never deleted (deleting a lock file lets two openers lock two different inodes),
+ * and nothing opens it except through SQLite (closing any other descriptor on it would drop the
+ * process's POSIX locks).
  */
 export function acquireLock(path: string): () => void {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const fd = openSync(path, "wx", 0o600);
-      writeSync(fd, String(process.pid));
-      closeSync(fd);
-      return () => {
-        try {
-          if (readFileSync(path, "utf8").trim() === String(process.pid)) unlinkSync(path);
-        } catch {
-          // already gone
-        }
-      };
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-      const pid = Number(readFileSync(path, "utf8").trim());
-      if (Number.isInteger(pid) && pid > 0 && pidAlive(pid))
-        throw new DatabaseLockedError(path, pid);
-      unlinkSync(path);
-    }
+  create(path);
+  const conn = new DatabaseSync(path); // timeout 0: a held lock fails at once
+  try {
+    conn.exec("CREATE TABLE IF NOT EXISTS owner (pid INTEGER NOT NULL)");
+    conn.exec("BEGIN IMMEDIATE");
+    conn.exec("DELETE FROM owner");
+    conn.prepare("INSERT INTO owner (pid) VALUES (?)").run(process.pid);
+    conn.exec("COMMIT");
+    // Held until release or process exit. Another process may take the lock between COMMIT and
+    // here; then this BEGIN is the one that fails, and exactly one of the two holds it.
+    conn.exec("BEGIN IMMEDIATE");
+  } catch (err) {
+    const code = resultCode(err);
+    const pid = code === SQLITE_BUSY ? holderPid(conn) : undefined;
+    conn.close();
+    if (code === SQLITE_BUSY) throw new DatabaseLockedError(path, pid, { cause: err });
+    if (code === SQLITE_NOTADB)
+      throw new Error(
+        `${path} is not a polvo lock (an older polvo's pid file?). ` +
+          "If no polvo process is running, delete it and start again.",
+        { cause: err },
+      );
+    throw err;
   }
-  throw new Error(`could not take the SQLite lock ${path}`);
+  return () => {
+    if (!conn.isOpen) return;
+    if (conn.isTransaction) conn.exec("ROLLBACK");
+    conn.close();
+  };
 }
 
-function pidAlive(pid: number): boolean {
+/** Creates the lock file 0600 if it is missing; an existing one is left untouched. */
+function create(path: string): void {
   try {
-    process.kill(pid, 0);
-    return true;
+    closeSync(openSync(path, "wx", 0o600));
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+  }
+  chmodSync(path, 0o600);
+}
+
+/** The pid the holder committed. A RESERVED lock still lets readers in. */
+function holderPid(conn: DatabaseSync): number | undefined {
+  try {
+    const row = conn.prepare("SELECT pid FROM owner").get() as { pid?: unknown } | undefined;
+    return typeof row?.pid === "number" ? row.pid : undefined;
+  } catch {
+    // Only for the message: a holder that has not committed its pid yet leaves no table.
+    return undefined;
   }
 }

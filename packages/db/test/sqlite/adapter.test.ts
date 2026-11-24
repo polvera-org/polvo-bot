@@ -1,11 +1,13 @@
 // The SQLite backend (s3 of db-providers): one file per space, migrations by user_version, a
 // per-file mutex that serializes transactions whose bodies await, the one-process lockfile and
 // sqlite-vec. Runs anywhere: no server needed.
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -18,7 +20,7 @@ import { inSpaceTx, onLandlord, onSpace } from "../../src/scope.js";
 import { sql } from "../../src/sql.js";
 import { LOCK_FILE, activeSqlite, openSqlite } from "../../src/sqlite/adapter.js";
 import type { SqliteDatabase } from "../../src/sqlite/adapter.js";
-import { DatabaseLockedError } from "../../src/sqlite/lockfile.js";
+import { DatabaseLockedError, acquireLock } from "../../src/sqlite/lockfile.js";
 import {
   SQLITE_LANDLORD_MIGRATIONS,
   SQLITE_SPACE_MIGRATIONS,
@@ -446,22 +448,61 @@ describe("BetterAuth on the landlord", () => {
 });
 
 describe("lockfile", () => {
+  const lockPath = () => join(dir, LOCK_FILE);
+
   it("makes a second open of the directory fail fast", () => {
     expect(() => openSqlite(dir)).toThrow(DatabaseLockedError);
-    expect(() => openSqlite(dir)).toThrow(/another polvo process/);
+    expect(() => openSqlite(dir)).toThrow(
+      new RegExp(`another polvo process \\(pid ${process.pid}\\)`),
+    );
   });
 
-  it("takes over a stale lock left by a dead process", async () => {
+  it("opens over a lock file left by this pid when nothing holds it (a restarted container)", async () => {
     await s.close();
-    writeFileSync(join(dir, LOCK_FILE), "999999999");
+    // What a crashed earlier process with this same pid leaves: the file with its pid in it.
+    const left = new DatabaseSync(lockPath());
+    expect(left.prepare("SELECT pid FROM owner").get()).toEqual({ pid: process.pid });
+    left.close();
     s = openSqlite(dir);
     expect(await s.adapter.onLandlord((db) => db.one(sql`SELECT 1 AS x`))).toEqual({ x: 1 });
   });
 
-  it("is released on close", async () => {
+  it("is released on close, and the file is kept 0600", async () => {
     await s.close();
-    expect(existsSync(join(dir, LOCK_FILE))).toBe(false);
+    expect(statSync(lockPath()).mode & 0o777).toBe(0o600);
     s = openSqlite(dir);
+  });
+
+  it("refuses while another live process holds it, and opens once that one is killed", async () => {
+    await s.close();
+    const pkg = join(dirname(fileURLToPath(import.meta.url)), "../..");
+    const child = spawn(
+      process.execPath,
+      ["--import", "tsx", join(pkg, "test/sqlite/lock-holder.ts"), lockPath()],
+      { cwd: pkg, stdio: ["ignore", "pipe", "inherit"] },
+    );
+    const exited = new Promise((r) => child.once("exit", r));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        child.stdout.on("data", (b: Buffer) => b.toString().includes("locked") && resolve());
+        child.once("exit", (code) => reject(new Error(`lock holder exited (${code})`)));
+      });
+      let refused: unknown;
+      try {
+        acquireLock(lockPath());
+      } catch (err) {
+        refused = err;
+      }
+      expect(refused).toBeInstanceOf(DatabaseLockedError);
+      expect(refused).toMatchObject({ code: "database_locked", pid: child.pid });
+      expect(() => openSqlite(dir)).toThrow(DatabaseLockedError);
+    } finally {
+      child.kill("SIGKILL");
+      await exited;
+    }
+    // Killed without a chance to clean up: the kernel dropped its lock.
+    s = openSqlite(dir);
+    expect(await s.adapter.onLandlord((db) => db.one(sql`SELECT 1 AS x`))).toEqual({ x: 1 });
   });
 });
 

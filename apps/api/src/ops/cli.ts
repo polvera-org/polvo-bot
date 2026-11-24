@@ -235,7 +235,7 @@ export async function main(
   } catch (err) {
     if (err instanceof DatabaseLockedError) {
       out.error(
-        `The polvo server (pid ${err.pid}) has this SQLite database open, and SQLite allows one polvo process at a time. ` +
+        `The polvo server${err.pid === undefined ? "" : ` (pid ${err.pid})`} has this SQLite database open, and SQLite allows one polvo process at a time. ` +
           `Stop the server, run "polvo ${command}" again, then start the server.`,
       );
       return 1;
