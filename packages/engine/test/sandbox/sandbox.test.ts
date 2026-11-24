@@ -30,7 +30,11 @@ import {
   CACHE_MAX_AGE_MS,
   cacheDirOf,
   createSandbox,
+  Gate,
   killUidProcesses,
+  memoryLimit,
+  SANDBOX_BATCH_MEMORY,
+  sandboxConcurrency,
   SLOT_LIMITS,
   slotPaths,
   STOP_SCRIPT,
@@ -203,6 +207,50 @@ const step = (command: string, network: "off" | "registry" = "off", timeoutMs = 
   command,
   network,
   timeoutMs,
+});
+
+describe("sandbox concurrency (soak: parallel checks OOM-killed the container)", () => {
+  const GiB = 1024 ** 3;
+  it("is one batch per 2.5 GiB of the memory limit, at least 1, or POLVO_SANDBOX_CONCURRENCY", () => {
+    expect(SANDBOX_BATCH_MEMORY).toBe(2.5 * GiB);
+    expect(sandboxConcurrency({}, () => 6 * GiB)).toBe(2);
+    expect(sandboxConcurrency({}, () => 1 * GiB)).toBe(1);
+    expect(sandboxConcurrency({ POLVO_SANDBOX_CONCURRENCY: "3" }, () => 1 * GiB)).toBe(3);
+    for (const bad of ["0", "-1", "1.5", "lots", ""]) expect(sandboxConcurrency({ POLVO_SANDBOX_CONCURRENCY: bad }, () => 6 * GiB)).toBe(2);
+  });
+
+  it("reads the cgroup's memory.max, v1's limit, else the host's memory", () => {
+    const files = (m: Record<string, string>) => (f: string) => {
+      if (!(f in m)) throw new Error("ENOENT");
+      return m[f]!;
+    };
+    expect(memoryLimit(files({ "/sys/fs/cgroup/memory.max": "6442450944\n" }), 64 * GiB)).toBe(6 * GiB);
+    expect(memoryLimit(files({ "/sys/fs/cgroup/memory.max": "max\n" }), 64 * GiB)).toBe(64 * GiB);
+    expect(memoryLimit(files({ "/sys/fs/cgroup/memory/memory.limit_in_bytes": String(4 * GiB) }), 64 * GiB)).toBe(4 * GiB);
+    expect(memoryLimit(files({ "/sys/fs/cgroup/memory/memory.limit_in_bytes": "9223372036854771712" }), 64 * GiB)).toBe(64 * GiB);
+    expect(memoryLimit(files({}), 8 * GiB)).toBe(8 * GiB);
+  });
+
+  it("lets `size` in at once; the rest wait in order, none fails", async () => {
+    const gate = new Gate(2);
+    const order: string[] = [];
+    let running = 0;
+    let peak = 0;
+    const job = async (name: string) => {
+      await gate.enter();
+      running++;
+      peak = Math.max(peak, running);
+      order.push(name);
+      await new Promise((r) => setTimeout(r, 5));
+      running--;
+      gate.leave();
+    };
+    await Promise.all(["a", "b", "c", "d", "e"].map(job));
+    expect(peak).toBe(2);
+    expect(order).toEqual(["a", "b", "c", "d", "e"]);
+    expect(gate.queued).toBe(0);
+    expect(gate.tryEnter()).toBe(true);
+  });
 });
 
 describe("Sandbox.available (R-07)", () => {
