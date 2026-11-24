@@ -105,6 +105,48 @@ function regexp(pattern: unknown, value: unknown): number | null {
 /** Runs `fn` now; its result or throw as a promise. */
 const direct = <T>(fn: () => T): Promise<T> => new Promise<T>((resolve) => resolve(fn()));
 
+const run = <T>(file: File, fn: (db: Db) => Promise<T>): Promise<T> =>
+  fn(holding(file) ? file.txDb : file.db);
+
+/** One transaction on `file` (a savepoint when this context already holds one). */
+const tx = async <T>(file: File, fn: (db: Db) => Promise<T>): Promise<T> => {
+  const outer = held.getStore();
+  const parent = holding(file);
+  if (parent) {
+    // Nested: a savepoint inside the transaction this context already holds.
+    const name = `sp_${parent.depth + 1}`;
+    file.conn.exec(`SAVEPOINT ${name}`);
+    const hold: Hold = { depth: parent.depth + 1, open: true };
+    try {
+      const out = await held.run(new Map(outer).set(file, hold), () => fn(file.txDb));
+      file.conn.exec(`RELEASE ${name}`);
+      return out;
+    } catch (err) {
+      file.conn.exec(`ROLLBACK TO ${name}`);
+      file.conn.exec(`RELEASE ${name}`);
+      throw err;
+    } finally {
+      hold.open = false;
+    }
+  }
+  const release = await file.mutex.lock();
+  const hold: Hold = { depth: 0, open: true };
+  try {
+    file.conn.exec("BEGIN IMMEDIATE");
+    try {
+      const out = await held.run(new Map(outer ?? []).set(file, hold), () => fn(file.txDb));
+      file.conn.exec("COMMIT");
+      return out;
+    } catch (err) {
+      if (file.conn.isTransaction) file.conn.exec("ROLLBACK");
+      throw err;
+    }
+  } finally {
+    hold.open = false;
+    release();
+  }
+};
+
 /**
  * Opens the SQLite directory for this process: takes the lockfile, opens and migrates the
  * landlord. Space files open on first use.
@@ -182,47 +224,6 @@ export function openSqlite(dir: string, options: SqliteOptions = {}): SqliteData
   const landlordFile = (): File => {
     if (closed || !landlord) throw new Error("the SQLite database is closed");
     return landlord;
-  };
-
-  const run = <T>(file: File, fn: (db: Db) => Promise<T>): Promise<T> =>
-    fn(holding(file) ? file.txDb : file.db);
-
-  const tx = async <T>(file: File, fn: (db: Db) => Promise<T>): Promise<T> => {
-    const outer = held.getStore();
-    const parent = holding(file);
-    if (parent) {
-      // Nested: a savepoint inside the transaction this context already holds.
-      const name = `sp_${parent.depth + 1}`;
-      file.conn.exec(`SAVEPOINT ${name}`);
-      const hold: Hold = { depth: parent.depth + 1, open: true };
-      try {
-        const out = await held.run(new Map(outer).set(file, hold), () => fn(file.txDb));
-        file.conn.exec(`RELEASE ${name}`);
-        return out;
-      } catch (err) {
-        file.conn.exec(`ROLLBACK TO ${name}`);
-        file.conn.exec(`RELEASE ${name}`);
-        throw err;
-      } finally {
-        hold.open = false;
-      }
-    }
-    const release = await file.mutex.lock();
-    const hold: Hold = { depth: 0, open: true };
-    try {
-      file.conn.exec("BEGIN IMMEDIATE");
-      try {
-        const out = await held.run(new Map(outer ?? []).set(file, hold), () => fn(file.txDb));
-        file.conn.exec("COMMIT");
-        return out;
-      } catch (err) {
-        if (file.conn.isTransaction) file.conn.exec("ROLLBACK");
-        throw err;
-      }
-    } finally {
-      hold.open = false;
-      release();
-    }
   };
 
   const closeFile = async (file: File): Promise<void> => {
