@@ -517,7 +517,6 @@ CREATE TABLE permission_rules (
   CONSTRAINT permission_rules_scope_check CHECK ((scope IN ('agent', 'workspace'))),
   CONSTRAINT permission_rules_target_check CHECK ((((scope = 'agent') AND (agent_id IS NOT NULL)) OR ((scope = 'workspace') AND (workspace_id IS NOT NULL)))),
   CONSTRAINT permission_rules_pkey PRIMARY KEY (id),
-  CONSTRAINT permission_rules_uq UNIQUE NULLS NOT DISTINCT (scope, agent_id, workspace_id, tool_name, pattern),
   CONSTRAINT permission_rules_agent_id_agents_id_fk FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE,
   CONSTRAINT permission_rules_workspace_id_workspaces_id_fk FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 ) STRICT;
@@ -1154,6 +1153,8 @@ CREATE INDEX messages_session_seq_idx ON messages (session_id, seq);
 CREATE INDEX messages_thread_seq_idx ON messages (thread_id, seq);
 CREATE UNIQUE INDEX page_deployments_page_version_uq ON page_deployments (page_id, version);
 CREATE INDEX pr_proposals_lead_idx ON pr_proposals (lead_thread_id, created_at);
+-- Postgres: UNIQUE NULLS NOT DISTINCT. SQLite treats NULLs as distinct, so map them to ''.
+CREATE UNIQUE INDEX permission_rules_uq ON permission_rules (scope, ifnull(agent_id, ''), ifnull(workspace_id, ''), tool_name, pattern);
 CREATE UNIQUE INDEX pr_proposals_live_uq ON pr_proposals (source_thread_id, workspace_id) WHERE (state IN ('proposed', 'approved', 'publishing', 'open', 'blocked', 'failed'));
 CREATE INDEX pr_proposals_open_idx ON pr_proposals (checked_at) WHERE (state = 'open');
 CREATE INDEX pr_proposals_parent_idx ON pr_proposals (parent_id);
