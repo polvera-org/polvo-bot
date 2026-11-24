@@ -1,7 +1,7 @@
 import type { GhPr, GhQuestion, GhRun } from "@polvo/db/github";
 import { describe, expect, it } from "vitest";
 
-import { loopOf } from "../src/loop.js";
+import { CI_UNREADABLE, loopOf } from "../src/loop.js";
 
 const HEAD = "a".repeat(40);
 const at = new Date("2026-11-01T00:00:00Z");
@@ -17,6 +17,7 @@ describe("loopOf: what the loop waits on, first match wins", () => {
     ["a running fix before an open question", {}, [{ kind: "fix", state: "running" }], [asked], "fix"],
     ["an open question before CI", { ciState: "pending" }, [{}], [asked], "answer"],
     ["CI pending before ready", { ciState: "pending", readySha: HEAD }, [{}], [], "ci"],
+    ["CI unreadable is waited on, not ready", { ciState: "unknown", readySha: HEAD }, [{}], [], "ci"],
     ["ready on the head", { readySha: HEAD, ciState: "green" }, [{}], [], "ready"],
     ["the newest run stopped short", {}, [{ kind: "sync", state: "escalated", reason: "base_conflict" }, {}], [], "owner"],
     ["an older stop is history", {}, [{}, { kind: "fix", state: "escalated" }], [], "idle"],
@@ -40,5 +41,9 @@ describe("loopOf: what the loop waits on, first match wins", () => {
       ci: "red",
       lastStop: { reason: "attempts_used", message: "Broke pnpm test.", at },
     });
+  });
+
+  it("names unreadable CI on the entry", () => {
+    expect(loopOf(pr({ ciState: "unknown" }), [], []).ci).toBe(CI_UNREADABLE);
   });
 });

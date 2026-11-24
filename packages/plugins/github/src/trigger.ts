@@ -38,7 +38,7 @@ import {
 
 import { isGithubError, type GhPull } from "./api.js";
 import { sandboxCacheKey } from "./checks.js";
-import { ciBackoff, ciOfHead, type CiState } from "./ci.js";
+import { ciBackoff, ciOfHead, CI_UNREADABLE_RETRY_MS, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
 import { dueAnswers, readAnswers } from "./questions.js";
 import { cleanReviewOf, sayReady } from "./ready.js";
@@ -317,7 +317,13 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
   let ci: CiState | null = null;
   if (!(same && pr.ciState === "red")) {
     ci = await ciOfHead(s, pr.fullName, head, pr.firstSeenHeadAt);
-    const waiting = ci.state === "pending" || ci.state === "unknown";
+    if (ci.state === "unknown") {
+      // Not pending: the token cannot read CI. Said in the log and on the loop entry; read again slowly.
+      s.ctx.log.warn({ pr: pr.number, repo: pr.fullName, unreadable: ci.unreadable ?? [] }, "github: CI unreadable, token lacks Actions: Read or Commit statuses: Read");
+      await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: new Date(now.getTime() + CI_UNREADABLE_RETRY_MS) });
+      return;
+    }
+    const waiting = ci.state === "pending";
     await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: waiting ? again() : null });
     if (waiting) return;
     if (ci.state === "green" || ci.state === "none") return ready(s, pr, ci);

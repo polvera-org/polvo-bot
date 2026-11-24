@@ -16,11 +16,14 @@ export interface LoopState {
   lastStop: { reason: string | null; message: string | null; at: Date } | null;
 }
 
+/** The loop entry's CI line when no CI source could be read. */
+export const CI_UNREADABLE = "CI unreadable — token lacks Actions: Read";
+
 const live = (r: GhRun) => r.state === "queued" || r.state === "running";
 
 /**
  * `runs` newest first. Precedence: running sync → sync; running review → review; running fix →
- * fix; an open question → answer; CI pending → ci; ready on the head → ready; the newest run
+ * fix; an open question → answer; CI pending or unreadable → ci; ready on the head → ready; the newest run
  * stopped short → owner; else idle.
  */
 export function loopOf(pr: GhPr, runs: GhRun[], questions: GhQuestion[]): LoopState {
@@ -38,7 +41,7 @@ export function loopOf(pr: GhPr, runs: GhRun[], questions: GhQuestion[]): LoopSt
         ? "fix"
         : questions.some((q) => q.state === "asked")
           ? "answer"
-          : pr.ciState === "pending"
+          : pr.ciState === "pending" || pr.ciState === "unknown"
             ? "ci"
             : pr.readySha !== null && pr.readySha === pr.headSha
               ? "ready"
@@ -50,7 +53,7 @@ export function loopOf(pr: GhPr, runs: GhRun[], questions: GhQuestion[]): LoopSt
     waitingOn,
     round: { used: pr.fixPrs, of: runs.find((r) => r.kind === "fix" && r.roundsMax !== null)?.roundsMax ?? null },
     tries: trying ? { k: Math.max(1, trying.attempts), of: trying.attemptsMax } : null,
-    ci: pr.ciState,
+    ci: pr.ciState === "unknown" ? CI_UNREADABLE : pr.ciState,
     lastStop: stop ? { reason: stop.reason, message: stop.message, at: stop.finishedAt ?? stop.createdAt } : null,
   };
 }

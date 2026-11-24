@@ -1,10 +1,11 @@
 // `github.pull_request` (contract §2.1) against the fake GitHub and a real tenant schema: ETags,
 // debounce, one firing per head, loop and fork rules, pauses, catch-up and the rate limit.
-import { getGhPr, getGhRepo, insertGhRun, updateGhRun, upsertGhRepo } from "@polvo/db/github";
+import { getGhIdentity, getGhPr, getGhRepo, insertGhRun, saveGhIdentity, updateGhRun, upsertGhRepo } from "@polvo/db/github";
 import type { TriggerContext } from "@polvo/kernel";
 import { GITHUB_PR_EVENTS, githubPullRequestTriggerConfig, type GithubPullRequestTriggerConfig } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { CI_UNREADABLE_RETRY_MS } from "../src/ci.js";
 import type { FakeActionsRun } from "../src/testing/index.js";
 import { pollOnce, SYNC_SETTLE_MS } from "../src/trigger.js";
 import {
@@ -320,6 +321,31 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     await trigger().poll(); // another automation on the repo
     expect(t.ci()).toHaveLength(1);
     expect(comments()).toHaveLength(0);
+  });
+
+  it("unreadable CI is learned, logged and read again slowly, never ready", async () => {
+    w = await world(db);
+    await w.scope.deps.store.run(w.space, (d) =>
+      saveGhIdentity(d, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() }),
+    );
+    w.gh.state.tokens[TOKEN]!.permissions = { actions: "none" };
+    w.gh.pull(REPO, { number: 1, sha: HEAD });
+    w.gh.state.repos[REPO]!.checks = { [HEAD]: { denied: ["runs", "statuses"] } };
+    const t = trigger();
+    await t.poll();
+    await cleanReview();
+    const row = (await pr())!;
+    expect(row.ciState).toBe("unknown");
+    expect(row.ciNextAt!.getTime() - row.ciCheckedAt!.getTime()).toBe(CI_UNREADABLE_RETRY_MS);
+    const scopes = (await w.scope.deps.store.run(w.space, (d) => getGhIdentity(d)))!.scopes;
+    expect(scopes).toContainEqual({ permission: "actions", access: "none" });
+    const log = (w.scope.ctx.log as unknown as { text: () => string }).text();
+    expect(log).toContain("CI unreadable");
+    expect(log).toContain("actions runs: 403 (actions=read)");
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    expect(comments()).toHaveLength(0);
+    expect(t.ci()).toHaveLength(0);
   });
 
   it("without Actions write a red CI is real at once", async () => {
