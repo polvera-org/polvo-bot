@@ -70,6 +70,8 @@ describe("codecs", () => {
     expect(j.enc({ a: [1] }, "pg")).toBe('{"a":[1]}');
     expect(j.dec('{"a":[1]}', "sqlite")).toEqual({ a: [1] });
     expect(j.dec({ a: [1] }, "pg")).toEqual({ a: [1] });
+    // A jsonb string scalar arrives already parsed on pg: never parse it again.
+    expect(json<string>().dec("not json", "pg")).toBe("not json");
     expect(arr.enc(["x"], "pg")).toEqual(["x"]);
     expect(arr.enc(["x"], "sqlite")).toBe('["x"]');
     expect(arr.dec('["x"]', "sqlite")).toEqual(["x"]);
