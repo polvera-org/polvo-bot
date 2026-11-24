@@ -83,7 +83,7 @@ function setList<P extends Record<string, unknown>>(
   patch: P,
   columns: Record<keyof P, string>,
 ): Sql {
-  const parts = Object.entries(defined(patch)).map(([k, v]) => {
+  const parts = (Object.entries(defined(patch)) as [string, unknown][]).map(([k, v]) => {
     const value = v instanceof Date ? ts.enc(v, db.kind) : v;
     return sql`${sql.id(columns[k as keyof P])} = ${value ?? null}`;
   });

@@ -454,6 +454,57 @@ async function startSegmentImpl(
   return opened ? openedSegment(db, opened) : null;
 }
 
+/**
+ * The workspace of a new segment: the one asked for, else the previous segment's, else the
+ * agent's default (a routine has none).
+ */
+async function segmentWorkspace(
+  db: Db,
+  thread: Thread,
+  workspaceId: string | null | undefined,
+): Promise<string | null> {
+  if (workspaceId !== undefined) return workspaceId;
+  const previous = thread.currentSessionId;
+  const row = previous
+    ? await db.one<{ w: string | null }>(
+        sql`SELECT workspace_id AS w FROM sessions WHERE id = ${previous}`,
+      )
+    : thread.agentId
+      ? await db.one<{ w: string | null }>(
+          sql`SELECT default_workspace_id AS w FROM agents WHERE id = ${thread.agentId}`,
+        )
+      : undefined;
+  return row?.w ?? null;
+}
+
+/**
+ * Inserts the session of segment `thread.segmentCount`. False when another caller already took
+ * that index (the unique `(thread_id, segment_index)` index).
+ */
+async function insertSegmentSession(
+  db: Db,
+  thread: Thread,
+  id: string,
+  start: Omit<SegmentStart, "reason"> & { reason: SegmentReason | null },
+  at: unknown,
+): Promise<boolean> {
+  const idx = thread.segmentCount;
+  const workspaceId = await segmentWorkspace(db, thread, start.workspaceId);
+  const agent = thread.kind === "agent";
+  const inserted = await db.one(sql`
+    INSERT INTO sessions (id, kind, agent_id, automation_id, title, thread_id, segment_index,
+      started_reason, summary, workspace_id, harness, model, picked_by, pick_reason, origin_kind,
+      last_activity_at, created_at, updated_at)
+    VALUES (${id}, ${agent ? "chat" : "routine"}, ${thread.agentId}, ${thread.automationId},
+      ${thread.title}, ${thread.id}, ${idx}, ${start.reason ?? (idx === 0 ? "first" : "new")},
+      ${start.summary ?? null}, ${workspaceId}, ${start.harness ?? null}, ${start.model ?? null},
+      ${start.pickedBy ?? null}, ${start.pickReason ?? null}, ${agent ? "owner" : "automation"},
+      ${at}, ${at}, ${at})
+    ON CONFLICT (thread_id, segment_index) DO NOTHING
+    RETURNING id`);
+  return inserted !== undefined;
+}
+
 /** How often a segment start re-reads the thread after losing the race for an index. */
 const SEGMENT_ATTEMPTS = 200;
 
@@ -479,35 +530,9 @@ async function insertSegment(
     if (onlyIfNone && previous !== null) return null;
     const idx = thread.segmentCount;
 
-    let workspaceId: string | null;
-    if (start.workspaceId !== undefined) workspaceId = start.workspaceId;
-    else if (previous !== null) {
-      const row = await db.one<{ w: string | null }>(
-        sql`SELECT workspace_id AS w FROM sessions WHERE id = ${previous}`,
-      );
-      workspaceId = row?.w ?? null;
-    } else if (thread.agentId !== null) {
-      const row = await db.one<{ w: string | null }>(
-        sql`SELECT default_workspace_id AS w FROM agents WHERE id = ${thread.agentId}`,
-      );
-      workspaceId = row?.w ?? null;
-    } else workspaceId = null;
-
     const id = randomUUID();
     const at = now(db.kind);
-    const agent = thread.kind === "agent";
-    const inserted = await db.one(sql`
-      INSERT INTO sessions (id, kind, agent_id, automation_id, title, thread_id, segment_index,
-        started_reason, summary, workspace_id, harness, model, picked_by, pick_reason, origin_kind,
-        last_activity_at, created_at, updated_at)
-      VALUES (${id}, ${agent ? "chat" : "routine"}, ${thread.agentId}, ${thread.automationId},
-        ${thread.title}, ${threadId}, ${idx}, ${start.reason ?? (idx === 0 ? "first" : "new")},
-        ${start.summary ?? null}, ${workspaceId}, ${start.harness ?? null}, ${start.model ?? null},
-        ${start.pickedBy ?? null}, ${start.pickReason ?? null}, ${agent ? "owner" : "automation"},
-        ${at}, ${at}, ${at})
-      ON CONFLICT (thread_id, segment_index) DO NOTHING
-      RETURNING id`);
-    if (!inserted) {
+    if (!(await insertSegmentSession(db, thread, id, start, at))) {
       // Another caller took this index; let it finish moving the thread forward.
       await new Promise((resolve) => setImmediate(resolve));
       continue;
