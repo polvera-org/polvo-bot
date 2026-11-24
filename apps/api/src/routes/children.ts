@@ -9,7 +9,7 @@ import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
-import { inSpace, requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
+import { requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
 import { ApiError, notFound } from "../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
@@ -31,7 +31,7 @@ export function childrenRoutes(app: ZApp, ctx: RouteContext): void {
     return o;
   };
   const mustChat = async (req: FastifyRequest, id: string) => {
-    const t = await inSpace(req, (db) => getThread(db, id));
+    const t = await getThread(spaceOf(req), id);
     if (!t) throw notFound("That chat");
     return t;
   };

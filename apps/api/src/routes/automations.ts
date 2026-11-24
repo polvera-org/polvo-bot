@@ -27,7 +27,7 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../app.js";
 import { automationDto, automationRunDto, graphFromDto, graphToDto } from "../dto/automation.js";
 import type { AutomationFacts, NodeKindOf } from "../dto/automation.js";
-import { spaceOf, userOf, onSpace } from "../http/context.js";
+import { spaceOf, userOf } from "../http/context.js";
 import { conflict, notFound } from "../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
@@ -55,20 +55,18 @@ export function automationRoutes(app: ZApp, ctx: RouteContext): void {
 
   /** The newest run, a run waiting for the owner, and the routine's thread: read from the rows. */
   async function runFacts(space: SpaceRef, automationId: string) {
-    return onSpace(space, async (db) => {
-      const [last] = await listAutomationRuns(db, automationId, 1);
-      const lastRun = last ? automationRunDto(last, await listNodeRuns(db, last.id), space.timezone) : null;
-      let waitingRunId: string | null = null;
-      for (const run of await listActiveAutomationRuns(db, automationId)) {
-        const nodes = await listNodeRuns(db, run.id);
-        if (nodes.some((n) => n.status === "waiting" && n.waitKind === "approval")) {
-          waitingRunId = run.id;
-          break;
-        }
+    const [last] = await listAutomationRuns(space, automationId, 1);
+    const lastRun = last ? automationRunDto(last, await listNodeRuns(space, last.id), space.timezone) : null;
+    let waitingRunId: string | null = null;
+    for (const run of await listActiveAutomationRuns(space, automationId)) {
+      const nodes = await listNodeRuns(space, run.id);
+      if (nodes.some((n) => n.status === "waiting" && n.waitKind === "approval")) {
+        waitingRunId = run.id;
+        break;
       }
-      const thread = await getThreadByAutomation(db, automationId);
-      return { lastRun, waitingRunId, threadId: thread?.id ?? null };
-    });
+    }
+    const thread = await getThreadByAutomation(space, automationId);
+    return { lastRun, waitingRunId, threadId: thread?.id ?? null };
   }
 
   async function dtoOf(space: SpaceRef, v: AutomationView, base = spaceFacts(space)): Promise<AutomationDto> {
@@ -303,13 +301,9 @@ export function automationRoutes(app: ZApp, ctx: RouteContext): void {
       const space = spaceOf(req);
       if (!(await automations.get(space, req.params.id))) throw notFound("That automation");
       const runs = await automations.listRuns(space, req.params.id, req.query.limit ?? 50);
-      return {
-        items: await onSpace(space, async (db) => {
-          const out: AutomationRunDto[] = [];
-          for (const r of runs) out.push(automationRunDto(r, await listNodeRuns(db, r.id), space.timezone));
-          return out;
-        }),
-      };
+      const items: AutomationRunDto[] = [];
+      for (const r of runs) items.push(automationRunDto(r, await listNodeRuns(space, r.id), space.timezone));
+      return { items };
     },
   );
 

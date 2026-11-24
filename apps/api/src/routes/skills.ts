@@ -1,5 +1,5 @@
 // Skills (SKILL.md) and the skill helper.
-import { createSkill, deleteSkill, getSkill, isUniqueViolation, listSkills, updateSkill } from "@polvo/db";
+import { createSkill, deleteSkill, getSkill, inAgentsTx, isUniqueViolation, listSkills } from "@polvo/db";
 import {
   skillDraftInput,
   skillDraftResult,
@@ -11,7 +11,7 @@ import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
 import { skillDto } from "../dto/map.js";
-import { inSpace, inSpaceTx } from "../http/context.js";
+import { spaceOf } from "../http/context.js";
 import { conflict, notFound } from "../http/errors.js";
 import { rehashSkill } from "../market/service.js";
 import { assistFailure } from "./agents.js";
@@ -37,12 +37,12 @@ export const skillNameFrom = (text: string): string =>
 
 export function skillRoutes(app: ZApp, ctx: RouteContext): void {
   app.get("/api/skills", { schema: { response: { 200: z.object({ items: z.array(skillSchema) }) } } }, async (req) => ({
-    items: (await inSpace(req, (db) => listSkills(db))).map(skillDto),
+    items: (await listSkills(spaceOf(req))).map(skillDto),
   }));
 
   app.post("/api/skills", { schema: { body: skillInputSchema, response: { 201: skillSchema } } }, async (req, reply) => {
     try {
-      const s = await inSpace(req, (db) => createSkill(db, req.body));
+      const s = await createSkill(spaceOf(req), req.body);
       return reply.code(201).send(skillDto(s));
     } catch (err) {
       throw nameTaken(err);
@@ -50,18 +50,18 @@ export function skillRoutes(app: ZApp, ctx: RouteContext): void {
   });
 
   app.get("/api/skills/:id", { schema: { params: idParam, response: { 200: skillSchema } } }, async (req) => {
-    const s = await inSpace(req, (db) => getSkill(db, req.params.id));
+    const s = await getSkill(spaceOf(req), req.params.id);
     if (!s) throw notFound("That skill");
     return skillDto(s);
   });
 
   app.patch("/api/skills/:id", { schema: { params: idParam, body: skillPatchSchema, response: { 200: skillSchema } } }, async (req) => {
     try {
-      const s = await inSpaceTx(req, async (db) => {
-        const updated = await updateSkill(db, req.params.id, req.body);
+      const s = await inAgentsTx(spaceOf(req), async (tx) => {
+        const updated = await tx.updateSkill(req.params.id, req.body);
         if (!updated) throw notFound("That skill");
-        await rehashSkill(db, updated.id);
-        return getSkill(db, updated.id);
+        await rehashSkill(tx, updated.id);
+        return tx.getSkill(updated.id);
       });
       return skillDto(s!);
     } catch (err) {
@@ -70,7 +70,7 @@ export function skillRoutes(app: ZApp, ctx: RouteContext): void {
   });
 
   app.delete("/api/skills/:id", { schema: { params: idParam } }, async (req, reply) => {
-    const gone = await inSpace(req, (db) => deleteSkill(db, req.params.id));
+    const gone = await deleteSkill(spaceOf(req), req.params.id);
     if (!gone) throw notFound("That skill");
     return reply.code(204).send();
   });

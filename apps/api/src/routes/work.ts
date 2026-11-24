@@ -25,7 +25,7 @@ import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
 import { sessionWorkDto, spaceEgressDto } from "../dto/map.js";
-import { inSpace, spaceOf } from "../http/context.js";
+import { spaceOf } from "../http/context.js";
 import { notFound } from "../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
@@ -40,29 +40,29 @@ export function workRoutes(app: ZApp, ctx: RouteContext): void {
   app.get(
     "/api/threads/:id/work",
     { schema: { params: idParam, response: { 200: sessionWorkListSchema } } },
-    async (req) =>
-      inSpace(req, async (db) => {
-        const thread = await getThread(db, req.params.id);
-        if (!thread) throw notFound("That chat");
-        const threadIds = [thread.id, ...(await listChildren(db, thread.id)).map((c) => c.childThreadId)];
-        const sessionIds: string[] = [];
-        const threadOf = new Map<string, string>();
-        for (const id of threadIds)
-          for (const s of await listThreadSegments(db, id)) {
-            sessionIds.push(s.id);
-            threadOf.set(s.id, id);
-          }
-        const order = new Map(sessionIds.map((id, i) => [id, i]));
-        const rows = (await listSessionWork(db, sessionIds))
-          .filter((w) => w.remoteBranch !== null || w.unpushed > 0 || w.prNumber !== null)
-          .sort((a, b) => (order.get(a.sessionId) ?? 0) - (order.get(b.sessionId) ?? 0));
-        const names = new Map<string, string | null>();
-        for (const w of rows)
-          if (!names.has(w.workspaceId)) names.set(w.workspaceId, (await getWorkspace(db, w.workspaceId))?.name ?? null);
-        return { items: rows.map((w) =>
-            sessionWorkDto(w, threadOf.get(w.sessionId) ?? thread.id, names.get(w.workspaceId) ?? null),
-          ) };
-      }),
+    async (req) => {
+      const space = spaceOf(req);
+      const thread = await getThread(space, req.params.id);
+      if (!thread) throw notFound("That chat");
+      const threadIds = [thread.id, ...(await listChildren(space, thread.id)).map((c) => c.childThreadId)];
+      const sessionIds: string[] = [];
+      const threadOf = new Map<string, string>();
+      for (const id of threadIds)
+        for (const s of await listThreadSegments(space, id)) {
+          sessionIds.push(s.id);
+          threadOf.set(s.id, id);
+        }
+      const order = new Map(sessionIds.map((id, i) => [id, i]));
+      const rows = (await listSessionWork(space, sessionIds))
+        .filter((w) => w.remoteBranch !== null || w.unpushed > 0 || w.prNumber !== null)
+        .sort((a, b) => (order.get(a.sessionId) ?? 0) - (order.get(b.sessionId) ?? 0));
+      const names = new Map<string, string | null>();
+      for (const w of rows)
+        if (!names.has(w.workspaceId)) names.set(w.workspaceId, (await getWorkspace(space, w.workspaceId))?.name ?? null);
+      return {
+        items: rows.map((w) => sessionWorkDto(w, threadOf.get(w.sessionId) ?? thread.id, names.get(w.workspaceId) ?? null)),
+      };
+    },
   );
 
   // A Work row's "View changes": the folder's branch base..tip, read from the host's mirror (not
@@ -72,15 +72,16 @@ export function workRoutes(app: ZApp, ctx: RouteContext): void {
     { schema: { params: idParam, querystring: workDiffQuery, response: { 200: workDiffSchema } } },
     async (req) => {
       const wsId = req.query.workspaceId;
-      const found = await inSpace(req, async (db) => {
-        const s = await getSession(db, req.params.id);
+      const found = await (async () => {
+        const space = spaceOf(req);
+        const s = await getSession(space, req.params.id);
         if (!s) return null;
-        const work = await getSessionWork(db, s.id, wsId);
-        const extra = s.workspaceId === wsId ? null : await getSessionWorkspace(db, s.id, wsId);
+        const work = await getSessionWork(space, s.id, wsId);
+        const extra = s.workspaceId === wsId ? null : await getSessionWorkspace(space, s.id, wsId);
         if (!work || (s.workspaceId !== wsId && !extra)) return null;
         const folder = extra ?? s;
-        return { s, work, folder, workspace: await getWorkspace(db, wsId) };
-      });
+        return { s, work, folder, workspace: await getWorkspace(space, wsId) };
+      })();
       if (!found) throw notFound("That folder's work");
       const { s, work, folder, workspace } = found;
       const base = folder.baseSha;
@@ -122,7 +123,7 @@ export function workRoutes(app: ZApp, ctx: RouteContext): void {
     { schema: { querystring: spaceEgressQuery, response: { 200: spaceEgressListSchema } } },
     async (req) => {
       const since = new Date(Date.now() - req.query.days * DAY_MS);
-      const rows = await inSpace(req, (db) => listSpaceEgress(db, { since, refusedOnly: req.query.refused }));
+      const rows = await listSpaceEgress(spaceOf(req), { since, refusedOnly: req.query.refused });
       return { items: rows.map(spaceEgressDto) };
     },
   );

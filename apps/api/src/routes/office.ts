@@ -1,13 +1,12 @@
 // The office (plan "office", decisions 7, 8 and 10): who is working right now, in the caller's
 // space. Each agent with active runs, how many have started and how many wait for a slot, and who
 // they work for. The page polls it every 2 seconds; there is no event stream.
-import type { TenantDb } from "@polvo/db";
+import { listOfficeRuns } from "@polvo/db";
 import { officeSchema } from "@polvo/shared";
 import type { OfficeAgentDto, OfficeAsker } from "@polvo/shared";
-import { sql } from "drizzle-orm";
 
 import type { RouteContext, ZApp } from "../app.js";
-import { inSpace } from "../http/context.js";
+import { spaceOf } from "../http/context.js";
 
 /** One active run, with the agent that asked for it when there is one. */
 export type ActiveRunRow = {
@@ -61,28 +60,9 @@ export function officeAgents(rows: readonly ActiveRunRow[]): OfficeAgentDto[] {
     .sort((x, y) => x.agentId.localeCompare(y.agentId));
 }
 
-/**
- * Every run that has not ended, of an agent that is not deleted. `running` means the run has
- * started (it holds a slot, or is a helper running inside its caller's); `queued` waits for one.
- */
-async function activeRuns(db: TenantDb): Promise<ActiveRunRow[]> {
-  const r = await db.execute<ActiveRunRow>(sql`
-    select r.agent_id, r.status, r.origin,
-      coalesce(p.agent_id, lt.agent_id) as asker_id,
-      ask.name as asker_name
-    from runs r
-    join agents a on a.id = r.agent_id and a.deleted_at is null
-    left join runs p on p.id = r.parent_run_id
-    left join threads ct on ct.id = r.thread_id
-    left join threads lt on lt.id = ct.parent_thread_id
-    left join agents ask on ask.id = coalesce(p.agent_id, lt.agent_id) and ask.deleted_at is null
-    where r.status in ('queued', 'running')`);
-  return r.rows;
-}
-
 export function officeRoutes(app: ZApp, ctx: RouteContext): void {
   app.get("/api/office", { schema: { response: { 200: officeSchema } } }, async (req) => ({
-    agents: officeAgents(await inSpace(req, (db) => activeRuns(db))),
+    agents: officeAgents(await listOfficeRuns(spaceOf(req))),
     capacity: ctx.deps.engine.runs.capacity(),
   }));
 }

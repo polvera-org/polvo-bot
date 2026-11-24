@@ -1,5 +1,5 @@
 // The agent user pool (architecture 14.2), moved out of the composition root (H-20).
-import { getSpace, isUniqueViolation, listSpaces, updateSpace, withLandlordDb } from "@polvo/db";
+import { getSpace, isUniqueViolation, listSpaces, updateSpace } from "@polvo/db";
 import { killUidProcesses } from "@polvo/engine";
 import type { SpaceRef } from "@polvo/kernel";
 
@@ -30,16 +30,16 @@ export async function ensureHarnessUser(
   const stop = o.stop ?? killUidProcesses;
   if (config.isolation !== "users") return;
   const skipped = new Set<number>();
-  const release = () => withLandlordDb((db) => updateSpace(db, space.id, { harnessUid: null, harnessGid: null }));
+  const release = () => updateSpace(undefined, space.id, { harnessUid: null, harnessGid: null });
   const poolSize = config.agentPool ? config.agentPool.last - config.agentPool.first + 1 : 0;
   for (let attempt = 0; attempt < poolSize + 8; attempt++) {
-    const row = await withLandlordDb((db) => getSpace(db, space.id));
+    const row = await getSpace(undefined, space.id);
     if (!row) throw new Error(`The space ${space.slug} does not exist.`);
     if (row.harnessUid !== null && row.harnessGid !== null) return;
     if (!config.agentPool)
       throw new Error(`The space ${space.slug} has no harness user and POLVO_AGENT_POOL is not set: set it to a uid range like 61000-61099.`);
     const taken = await heldUids(config.dataDir);
-    for (const s of await withLandlordDb((db) => listSpaces(db, { includeArchived: true })))
+    for (const s of await listSpaces(undefined, { includeArchived: true }))
       if (s.harnessUid !== null) taken.add(s.harnessUid);
     const uid = lowestFree(config.agentPool, (u) => taken.has(u) || skipped.has(u));
     if (uid === null)
@@ -47,7 +47,7 @@ export async function ensureHarnessUser(
         `The agent user pool (POLVO_AGENT_POOL=${config.agentPool.first}-${config.agentPool.last}) is full, so the space ${space.slug} cannot get a harness user. Widen the range and create the extra users with deploy/homelab.`,
       );
     try {
-      await withLandlordDb((db) => updateSpace(db, space.id, { harnessUid: uid, harnessGid: uid }));
+      await updateSpace(undefined, space.id, { harnessUid: uid, harnessGid: uid });
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
       continue; // another space claimed it first: never signal it

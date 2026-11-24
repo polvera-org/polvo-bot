@@ -9,28 +9,8 @@ import { randomUUID } from "node:crypto";
 
 import { sourceHash } from "@polvo/bundles";
 import type { BundledAgent, BundledSkill, Catalog, InstallSet, Listing, StarterPick } from "@polvo/bundles";
-import {
-  agents as agentsTable,
-  createAgent,
-  createSkill,
-  deleteAgent,
-  deleteSkill,
-  getAgent,
-  getSkill,
-  archiveAgentThreads,
-  isUniqueViolation,
-  listAgentIdsUsingSkill,
-  listAgentSkills,
-  listAgents,
-  listSkills,
-  setAgentSkills,
-  skills as skillsTable,
-  updateAgent,
-  updateSkill,
-  withSpaceDb,
-  withSpaceTx,
-} from "@polvo/db";
-import type { Agent, Skill, TenantDb } from "@polvo/db";
+import { inAgentsTx, isUniqueViolation, listAgentIdsUsingSkill, listAgentSkills, listAgents, listSkills } from "@polvo/db";
+import type { Agent, AgentOps, LiveEdge, Skill } from "@polvo/db";
 import type { Bundle, BundledAgentService, BundledAutomation, Kernel, SpaceRef } from "@polvo/kernel";
 import type {
   MarketChange,
@@ -41,7 +21,6 @@ import type {
   MarketRemoval,
 } from "@polvo/shared";
 import { checkDelegationLine } from "@polvo/shared";
-import { and, eq, isNull, sql } from "drizzle-orm";
 
 import type { ApiDeps } from "../deps.js";
 import { graphToDto, readGraphLoose } from "../dto/automation.js";
@@ -49,8 +28,6 @@ import { ApiError, conflict, notFound } from "../http/errors.js";
 
 /** `source_plugin` of everything the core catalog adds. */
 export const MARKET_PLUGIN = "bundles";
-
-const tenant = (space: SpaceRef) => ({ spaceId: space.id, schemaName: space.schemaName });
 
 /** A skill's name in the space: the slug of the key's last segment. */
 export const skillNameOf = (key: string): string =>
@@ -99,46 +76,26 @@ export function skillContentHash(s: Pick<Skill, "name" | "description" | "body" 
 }
 
 /** The skill keys (or, for hand-made skills, names) of an agent's skills, for its content hash. */
-export async function skillKeysOf(db: TenantDb, agentId: string): Promise<string[]> {
-  return (await listAgentSkills(db, agentId)).map((s) => s.sourceKey ?? s.name);
+export async function skillKeysOf(tx: AgentOps, agentId: string): Promise<string[]> {
+  return (await tx.listAgentSkills(agentId)).map((s) => s.sourceKey ?? s.name);
 }
 
 /** Recomputes `content_hash` of a bundled agent after an edit. No-op for a hand-made one. */
-export async function rehashAgent(db: TenantDb, agentId: string): Promise<void> {
-  const a = await getAgent(db, agentId);
+export async function rehashAgent(tx: AgentOps, agentId: string): Promise<void> {
+  const a = await tx.getAgent(agentId);
   if (!a || a.sourcePlugin === null) return;
-  await updateAgent(db, agentId, { contentHash: agentContentHash(a, await skillKeysOf(db, agentId)) });
+  await tx.updateAgent(agentId, { contentHash: agentContentHash(a, await skillKeysOf(tx, agentId)) });
 }
 
-export async function rehashSkill(db: TenantDb, skillId: string): Promise<void> {
-  const s = await getSkill(db, skillId);
+export async function rehashSkill(tx: AgentOps, skillId: string): Promise<void> {
+  const s = await tx.getSkill(skillId);
   if (!s || s.sourcePlugin === null) return;
-  await updateSkill(db, skillId, { contentHash: skillContentHash(s) });
+  await tx.updateSkill(skillId, { contentHash: skillContentHash(s) });
 }
 
-const findAgent = async (db: TenantDb, plugin: string, key: string): Promise<Agent | null> => {
-  const [row] = await db
-    .select()
-    .from(agentsTable)
-    .where(and(eq(agentsTable.sourcePlugin, plugin), eq(agentsTable.sourceKey, key), isNull(agentsTable.deletedAt)));
-  return row ?? null;
-};
-
-const findSkill = async (db: TenantDb, plugin: string, key: string): Promise<Skill | null> => {
-  const [row] = await db
-    .select()
-    .from(skillsTable)
-    .where(and(eq(skillsTable.sourcePlugin, plugin), eq(skillsTable.sourceKey, key)));
-  return row ?? null;
-};
-
-/** The lines between live agents. Lock `delegation_edges` first when checking a new one against them. */
-export async function liveEdges(db: TenantDb): Promise<{ fromAgentId: string; toAgentId: string }[]> {
-  const r = await db.execute<{ f: string; t: string }>(sql`
-    select e.from_agent_id as f, e.to_agent_id as t from delegation_edges e
-    join agents a on a.id = e.from_agent_id and a.deleted_at is null
-    join agents b on b.id = e.to_agent_id and b.deleted_at is null`);
-  return r.rows.map((x) => ({ fromAgentId: x.f, toAgentId: x.t }));
+/** The lines between live agents. Lock them first (`lockDelegationLines`) when checking a new one against them. */
+export async function liveEdges(tx: AgentOps): Promise<{ fromAgentId: string; toAgentId: string }[]> {
+  return (await tx.liveEdges()).map((e: LiveEdge) => ({ fromAgentId: e.fromAgentId, toAgentId: e.toAgentId }));
 }
 
 const versionNewer = (catalog: number, stored: string | null): boolean =>
@@ -303,8 +260,8 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
 
   // ── Installing one record ───────────────────────────────────────────────
 
-  async function installSkill(db: TenantDb, src: Source, key: string): Promise<{ skill: Skill; created: boolean }> {
-    const existing = await findSkill(db, src.plugin, key);
+  async function installSkill(tx: AgentOps, src: Source, key: string): Promise<{ skill: Skill; created: boolean }> {
+    const existing = await tx.findSkillBySource(src.plugin, key);
     if (existing) return { skill: existing, created: false };
     const e = src.skills.get(key);
     if (!e) throw notFound(`The skill "${key}"`);
@@ -313,35 +270,35 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     for (let n = 1; n < 20; n++) {
       const name = n === 1 ? base : `${base}-${n}`;
       try {
-        await db.execute("savepoint market_skill");
-        const skill = await createSkill(db, {
-          name,
-          description: e.description,
-          body: e.body,
-          files: e.files ?? [],
-          sourcePlugin: src.plugin,
-          sourceKey: key,
-          sourceVersion: String(e.version),
-          sourceHash: hash,
-          contentHash: hash,
-        });
+        const skill = await tx.attempt(() =>
+          tx.createSkill({
+            name,
+            description: e.description,
+            body: e.body,
+            files: e.files ?? [],
+            sourcePlugin: src.plugin,
+            sourceKey: key,
+            sourceVersion: String(e.version),
+            sourceHash: hash,
+            contentHash: hash,
+          }),
+        );
         return { skill, created: true };
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;
-        await db.execute("rollback to savepoint market_skill");
-        const raced = await findSkill(db, src.plugin, key);
+        const raced = await tx.findSkillBySource(src.plugin, key);
         if (raced) return { skill: raced, created: false };
       }
     }
     throw conflict(`No free name for the skill "${base}".`);
   }
 
-  async function installAgent(db: TenantDb, src: Source, key: string): Promise<{ agent: Agent; created: boolean; skills: { skill: Skill; created: boolean }[] }> {
+  async function installAgent(tx: AgentOps, src: Source, key: string): Promise<{ agent: Agent; created: boolean; skills: { skill: Skill; created: boolean }[] }> {
     const e = src.agents.get(key);
     if (!e) throw notFound(`The agent "${key}"`);
     const skills = [];
-    for (const k of e.skills) if (src.skills.has(k)) skills.push(await installSkill(db, src, k));
-    const existing = await findAgent(db, src.plugin, key);
+    for (const k of e.skills) if (src.skills.has(k)) skills.push(await installSkill(tx, src, k));
+    const existing = await tx.findAgentBySource(src.plugin, key);
     if (existing) return { agent: existing, created: false, skills };
     const suggested = src.listings.find((l) => l.key === key)?.suggested;
     const hash = sourceHash("agent", e);
@@ -349,33 +306,34 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     for (let n = 1; n < 20; n++) {
       const slug = n === 1 ? base : `${base.slice(0, 36)}-${n}`;
       try {
-        await db.execute("savepoint market_agent");
-        const agent = await createAgent(db, {
-          name: e.name,
-          slug,
-          description: e.description,
-          instructions: e.instructions,
-          allowedTools: e.tools,
-          avatarSeed: e.avatarSeed,
-          directChat: e.directChat,
-          // A core agent you chat with works without asking by default (owner's decision,
-          // 2026-11-23). Only on its first install: an update never writes the setting, so an
-          // agent the owner turned off stays off. A plugin's agents (GitHub's) stay off.
-          ...(src.plugin === MARKET_PLUGIN && e.directChat ? { autonomy: true } : {}),
-          runCapMicrousd: suggested?.runCapMicrousd ?? null,
-          weekCapMicrousd: suggested?.weeklyCapMicrousd ?? null,
-          sourcePlugin: src.plugin,
-          sourceKey: key,
-          sourceVersion: String(e.version),
-          sourceHash: hash,
-          contentHash: hash,
+        const agent = await tx.attempt(async () => {
+          const created = await tx.createAgent({
+            name: e.name,
+            slug,
+            description: e.description,
+            instructions: e.instructions,
+            allowedTools: e.tools,
+            avatarSeed: e.avatarSeed,
+            directChat: e.directChat,
+            // A core agent you chat with works without asking by default (owner's decision,
+            // 2026-11-23). Only on its first install: an update never writes the setting, so an
+            // agent the owner turned off stays off. A plugin's agents (GitHub's) stay off.
+            ...(src.plugin === MARKET_PLUGIN && e.directChat ? { autonomy: true } : {}),
+            runCapMicrousd: suggested?.runCapMicrousd ?? null,
+            weekCapMicrousd: suggested?.weeklyCapMicrousd ?? null,
+            sourcePlugin: src.plugin,
+            sourceKey: key,
+            sourceVersion: String(e.version),
+            sourceHash: hash,
+            contentHash: hash,
+          });
+          await tx.setAgentSkills(created.id, skills.map((s) => s.skill.id));
+          return created;
         });
-        await setAgentSkills(db, agent.id, skills.map((s) => s.skill.id));
         return { agent, created: true, skills };
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;
-        await db.execute("rollback to savepoint market_agent");
-        const raced = await findAgent(db, src.plugin, key);
+        const raced = await tx.findAgentBySource(src.plugin, key);
         if (raced) return { agent: raced, created: false, skills };
       }
     }
@@ -392,7 +350,8 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
   }
 
   async function installed(space: SpaceRef): Promise<Installed> {
-    const [agentRows, skillRows] = await withSpaceDb(tenant(space), async (db) => [await listAgents(db), await listSkills(db)] as const);
+    const agentRows = await listAgents(space);
+    const skillRows = await listSkills(space);
     const views = await deps.automations.list(space);
     return {
       agents: new Map(agentRows.filter((a) => a.sourcePlugin !== null && a.sourceKey).map((a) => [a.sourceKey!, a])),
@@ -533,7 +492,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     if (l.kind === "agent") {
       const a = have.agents.get(l.key);
       if (!a) return null;
-      const attached = await withSpaceDb(tenant(space), (db) => listAgentSkills(db, a.id));
+      const attached = await listAgentSkills(space, a.id);
       return {
         kind: "agent",
         instructions: a.instructions,
@@ -567,7 +526,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     if (!rec) return null;
     if (l.kind === "agent") {
       const a = have.agents.get(l.key)!;
-      const attached = await withSpaceDb(tenant(space), (db) => listAgentSkills(db, a.id));
+      const attached = await listAgentSkills(space, a.id);
       return {
         goes: [`${a.name}. Your conversation with it stays, to read`],
         stays: attached.map((s) => `The skill ${s.name}`),
@@ -575,7 +534,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     }
     if (l.kind === "skill") {
       const s = have.skills.get(l.key)!;
-      const users = await withSpaceDb(tenant(space), (db) => listAgentIdsUsingSkill(db, s.id));
+      const users = await listAgentIdsUsingSkill(space, s.id);
       const names = [...have.agents.values()].filter((a) => users.includes(a.id)).map((a) => a.name);
       return {
         goes: [`The skill ${s.name}${names.length ? `, which ${names.join(", ")} ${names.length > 1 ? "use" : "uses"}` : ""}`],
@@ -610,14 +569,14 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       await deps.automations.remove(space, id, by);
       return;
     }
-    await withSpaceTx(tenant(space), async (db) => {
+    await inAgentsTx(space, async (tx) => {
       if (kind === "skill") {
-        await deleteSkill(db, id);
+        await tx.deleteSkill(id);
         return;
       }
-      await deleteAgent(db, id);
+      await tx.deleteAgent(id);
       // Archived with it, every chat: they stay readable (and take no new messages).
-      await archiveAgentThreads(db, id);
+      await tx.archiveAgentThreads(id);
     });
   }
 
@@ -653,9 +612,9 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       if (already && !o.allowExisting) throw conflict("That is in this space already.", { id: already.id });
       const set = src.installSet(key);
       // Agents and skills first, in one transaction; then the automations, which find them.
-      await withSpaceTx(tenant(space), async (db) => {
-        for (const k of set.skills) await installSkill(db, src, k);
-        for (const k of set.agents) await installAgent(db, src, k);
+      await inAgentsTx(space, async (tx) => {
+        for (const k of set.skills) await installSkill(tx, src, k);
+        for (const k of set.agents) await installAgent(tx, src, k);
       });
       for (const k of set.automations) await deps.automations.install(space, src.plugin, k);
       const after = await installed(space);
@@ -711,12 +670,12 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
         return { entry: await entryNow(space, key), copyId };
       }
 
-      await withSpaceTx(tenant(space), async (db) => {
+      await inAgentsTx(space, async (tx) => {
         if (l.kind === "skill") {
           const s = have.skills.get(key)!;
           const e = src.skills.get(key)!;
           if (keepCopy) {
-            const copy = await createSkill(db, {
+            const copy = await tx.createSkill({
               name: `${s.name}-copy-${randomUUID().slice(0, 4)}`,
               description: s.description,
               body: s.body,
@@ -725,7 +684,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
             copyId = copy.id;
           }
           const hash = sourceHash("skill", e);
-          await updateSkill(db, s.id, {
+          await tx.updateSkill(s.id, {
             description: e.description,
             body: e.body,
             files: e.files ?? [],
@@ -738,8 +697,8 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
         const a = have.agents.get(key)!;
         const e = src.agents.get(key)!;
         if (keepCopy) {
-          const skillIds = (await listAgentSkills(db, a.id)).map((s) => s.id);
-          const copy = await createAgent(db, {
+          const skillIds = (await tx.listAgentSkills(a.id)).map((s) => s.id);
+          const copy = await tx.createAgent({
             name: `${a.name} (your copy)`,
             slug: `${agentSlugOf(a.name).slice(0, 30)}-copy-${randomUUID().slice(0, 4)}`,
             description: a.description,
@@ -753,17 +712,17 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
             runCapMicrousd: a.runCapMicrousd,
             weekCapMicrousd: a.weekCapMicrousd,
           });
-          await setAgentSkills(db, copy.id, skillIds);
+          await tx.setAgentSkills(copy.id, skillIds);
           copyId = copy.id;
         }
         const skills = [];
-        for (const k of e.skills) if (src.skills.has(k)) skills.push((await installSkill(db, src, k)).skill.id);
+        for (const k of e.skills) if (src.skills.has(k)) skills.push((await installSkill(tx, src, k)).skill.id);
         // The name and the look are the owner's: an update brings new behaviour, never renames
         // the agent or redraws it (the main agent was named and dressed at setup). The hashes
         // take the kept name and look, so the copy reads as unedited after the update.
         // (A null seed hashes as "", the way `agentContentHash` does.)
         const hash = sourceHash("agent", { ...e, name: a.name, avatarSeed: a.avatarSeed ?? "" });
-        await updateAgent(db, a.id, {
+        await tx.updateAgent(a.id, {
           name: a.name,
           description: e.description,
           instructions: e.instructions,
@@ -774,7 +733,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
           sourceHash: hash,
           contentHash: hash,
         });
-        await setAgentSkills(db, a.id, skills);
+        await tx.setAgentSkills(a.id, skills);
       });
       return { entry: await entryNow(space, key), copyId };
     },
@@ -794,9 +753,9 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       const keys = entryIds.filter((k) => have.agents.has(k));
       const lines = catalog.teamFor(keys);
       let added = 0;
-      await withSpaceTx(tenant(space), async (db) => {
-        await db.execute(sql`lock table delegation_edges in share row exclusive mode`);
-        const current = await liveEdges(db);
+      await inAgentsTx(space, async (tx) => {
+        await tx.lockDelegationLines();
+        const current = await liveEdges(tx);
         for (const t of lines) {
           const from = have.agents.get(t.from);
           const to = have.agents.get(t.to);
@@ -806,9 +765,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
           // with what the owner drew is left out, never forced in.
           if (current.some((x) => x.fromAgentId === from.id && x.toAgentId === to.id)) continue;
           if (checkDelegationLine(current, line)) continue;
-          await db.execute(
-            sql`insert into delegation_edges (from_agent_id, to_agent_id) values (${from.id}, ${to.id}) on conflict do nothing`,
-          );
+          await tx.addDelegationEdge(from.id, to.id);
           current.push(line);
           added += 1;
         }
@@ -827,15 +784,12 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
 
     async bundleDeps(space, req) {
       const result: Record<string, string> = {};
-      await withSpaceTx(tenant(space), async (db) => {
-        for (const k of req.skills) if (core.skills.has(k)) await installSkill(db, core, k);
+      await inAgentsTx(space, async (tx) => {
+        for (const k of req.skills) if (core.skills.has(k)) await installSkill(tx, core, k);
         for (const k of req.agents) {
-          if (core.agents.has(k)) result[k] = (await installAgent(db, core, k)).agent.id;
+          if (core.agents.has(k)) result[k] = (await installAgent(tx, core, k)).agent.id;
           else {
-            const [row] = await db
-              .select()
-              .from(agentsTable)
-              .where(and(eq(agentsTable.sourceKey, k), isNull(agentsTable.deletedAt)));
+            const row = await tx.findAgentByKey(k);
             if (row) result[k] = row.id;
           }
         }
@@ -887,36 +841,23 @@ export async function installPluginBundleDeps(
   const skillEntries = new Map((bundle.skills ?? []).map((s) => [s.key, s]));
   const out = { ...known };
 
-  const findSkill = async (db: TenantDb, key: string) =>
-    (
-      await db
-        .select()
-        .from(skillsTable)
-        .where(and(eq(skillsTable.sourcePlugin, req.pluginId), eq(skillsTable.sourceKey, key)))
-    )[0] ?? null;
-  const findAgent = async (db: TenantDb, key: string) =>
-    (
-      await db
-        .select()
-        .from(agentsTable)
-        .where(and(eq(agentsTable.sourcePlugin, req.pluginId), eq(agentsTable.sourceKey, key), isNull(agentsTable.deletedAt)))
-    )[0] ?? null;
-
-  async function skill(db: TenantDb, e: BundledSkill): Promise<string> {
-    const existing = await findSkill(db, e.key);
+  async function skill(tx: AgentOps, e: BundledSkill): Promise<string> {
+    const existing = await tx.findSkillBySource(req.pluginId, e.key);
     if (existing) return existing.id;
     const base = (e.key.split("/").pop() ?? e.key).toLowerCase().replace(/[^a-z0-9]+/g, "-");
     for (let n = 1; n < 20; n++) {
       try {
-        const row = await createSkill(db, {
-          name: n === 1 ? base : `${base}-${n}`,
-          description: e.description,
-          body: e.body,
-          files: e.files ?? [],
-          sourcePlugin: req.pluginId,
-          sourceKey: e.key,
-          sourceVersion: String(e.version),
-        });
+        const row = await tx.attempt(() =>
+          tx.createSkill({
+            name: n === 1 ? base : `${base}-${n}`,
+            description: e.description,
+            body: e.body,
+            files: e.files ?? [],
+            sourcePlugin: req.pluginId,
+            sourceKey: e.key,
+            sourceVersion: String(e.version),
+          }),
+        );
         return row.id;
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;
@@ -925,31 +866,33 @@ export async function installPluginBundleDeps(
     throw new Error(`No free name for the skill "${base}".`);
   }
 
-  async function agent(db: TenantDb, e: BundledAgent): Promise<string> {
-    const existing = await findAgent(db, e.key);
+  async function agent(tx: AgentOps, e: BundledAgent): Promise<string> {
+    const existing = await tx.findAgentBySource(req.pluginId, e.key);
     if (existing) return existing.id;
     const skillIds: string[] = [];
     for (const k of e.skills) {
       const s = skillEntries.get(k);
-      if (s) skillIds.push(await skill(db, s));
+      if (s) skillIds.push(await skill(tx, s));
     }
     const base = pluginAgentSlug(e.name);
     for (let n = 1; n < 20; n++) {
       try {
-        const row = await createAgent(db, {
-          name: e.name,
-          slug: n === 1 ? base : `${base}-${n}`,
-          description: e.description,
-          instructions: e.instructions,
-          allowedTools: e.tools,
-          avatarSeed: e.avatarSeed,
-          directChat: e.directChat,
-          sourcePlugin: req.pluginId,
-          sourceKey: e.key,
-          sourceVersion: String(e.version),
+        return await tx.attempt(async () => {
+          const row = await tx.createAgent({
+            name: e.name,
+            slug: n === 1 ? base : `${base}-${n}`,
+            description: e.description,
+            instructions: e.instructions,
+            allowedTools: e.tools,
+            avatarSeed: e.avatarSeed,
+            directChat: e.directChat,
+            sourcePlugin: req.pluginId,
+            sourceKey: e.key,
+            sourceVersion: String(e.version),
+          });
+          await tx.setAgentSkills(row.id, skillIds);
+          return row.id;
         });
-        await setAgentSkills(db, row.id, skillIds);
-        return row.id;
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;
       }
@@ -957,15 +900,15 @@ export async function installPluginBundleDeps(
     throw new Error(`No free name for the agent "${e.name}".`);
   }
 
-  await withSpaceTx(tenant(space), async (db) => {
+  await inAgentsTx(space, async (tx) => {
     for (const k of req.skills) {
       const e = skillEntries.get(k);
-      if (e) await skill(db, e);
+      if (e) await skill(tx, e);
     }
     for (const k of req.agents) {
       if (out[k]) continue;
       const e = agentEntries.get(k);
-      if (e) out[k] = await agent(db, e);
+      if (e) out[k] = await agent(tx, e);
     }
   });
   return out;

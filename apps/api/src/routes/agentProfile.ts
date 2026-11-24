@@ -2,8 +2,21 @@
 // (`POST /agents/:id/pause`). The facts come joined, so the screen needs no other request. A
 // paused agent is refused new work by the engine itself (`pausedError`): chat, automation steps
 // and work handed to it all start through `startInSession`.
-import { agentSpendSince, getAgent, getSpaceSettings, listAgents, listAgentSkills, setAgentPaused, weekStart } from "@polvo/db";
-import type { Agent, TenantDb } from "@polvo/db";
+import {
+  agentSpendSince,
+  getAgent,
+  getOpenWorkspaceName,
+  getSpaceSettings,
+  hasEstimatedCostSince,
+  listAgentPeople,
+  listAgents,
+  listAgentSkills,
+  listBrokenWorkspaces,
+  listRecentAgentRuns,
+  setAgentPaused,
+  weekStart,
+} from "@polvo/db";
+import type { Agent } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import { agentPauseInput, agentProfileSchema, agentStatusSchema } from "@polvo/shared";
 import type {
@@ -13,11 +26,10 @@ import type {
   AgentReadiness,
   AgentStatusDto,
 } from "@polvo/shared";
-import { sql } from "drizzle-orm";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
-import { inSpace, spaceOf } from "../http/context.js";
+import { spaceOf } from "../http/context.js";
 import { notFound } from "../http/errors.js";
 import { loadAgentDto, programOptions } from "./agents.js";
 
@@ -42,13 +54,11 @@ interface Facts {
   brokenWorkspaces: Map<string, string>;
 }
 
-async function factsOf(ctx: RouteContext, space: SpaceRef, db: TenantDb): Promise<Facts> {
-  const ws = await db.execute<{ id: string; name: string }>(
-    sql`select id, name from workspaces where archived_at is null and status not in ('ready', 'cloning')`,
-  );
+async function factsOf(ctx: RouteContext, space: SpaceRef): Promise<Facts> {
+  const ws = await listBrokenWorkspaces(space);
   return {
     programs: await programOptions(ctx.deps, space),
-    brokenWorkspaces: new Map(ws.rows.map((w) => [w.id, w.name])),
+    brokenWorkspaces: new Map(ws.map((w) => [w.id, w.name])),
   };
 }
 
@@ -105,30 +115,20 @@ function toolsOf(ctx: RouteContext, space: SpaceRef, ids: string[]): AgentProfil
   });
 }
 
-async function peopleOf(db: TenantDb, agentId: string): Promise<{ canAsk: AgentProfilePerson[]; askedBy: AgentProfilePerson[] }> {
-  const r = await db.execute<{ dir: "to" | "from"; id: string; name: string; description: string; avatar_seed: string | null }>(sql`
-    select 'to' as dir, a.id, a.name, a.description, a.avatar_seed
-      from delegation_edges e join agents a on a.id = e.to_agent_id and a.deleted_at is null
-      where e.from_agent_id = ${agentId}
-    union all
-    select 'from' as dir, a.id, a.name, a.description, a.avatar_seed
-      from delegation_edges e join agents a on a.id = e.from_agent_id and a.deleted_at is null
-      where e.to_agent_id = ${agentId}
-    order by name`);
-  const person = (x: (typeof r.rows)[number]): AgentProfilePerson => ({ id: x.id, name: x.name, job: x.description, avatarSeed: x.avatar_seed });
+async function peopleOf(space: SpaceRef, agentId: string): Promise<{ canAsk: AgentProfilePerson[]; askedBy: AgentProfilePerson[] }> {
+  const rows = await listAgentPeople(space, agentId);
+  const person = (x: (typeof rows)[number]): AgentProfilePerson => ({ id: x.id, name: x.name, job: x.description, avatarSeed: x.avatarSeed });
   return {
-    canAsk: r.rows.filter((x) => x.dir === "to").map(person),
-    askedBy: r.rows.filter((x) => x.dir === "from").map(person),
+    canAsk: rows.filter((x) => x.dir === "to").map(person),
+    askedBy: rows.filter((x) => x.dir === "from").map(person),
   };
 }
 
-async function spendOf(db: TenantDb, agent: Agent, timezone: string): Promise<AgentProfileDto["spend"]> {
-  const since = await weekStart(db, timezone);
-  const week = await agentSpendSince(db, agent.id, since, { includeSpend: true });
-  const settings = await getSpaceSettings(db);
-  const est = await db.execute<{ e: boolean }>(
-    sql`select exists(select 1 from runs where agent_id = ${agent.id} and cost_estimated and created_at >= ${since.toISOString()}::timestamptz) as e`,
-  );
+async function spendOf(space: SpaceRef, agent: Agent, timezone: string): Promise<AgentProfileDto["spend"]> {
+  const since = await weekStart(space, timezone);
+  const week = await agentSpendSince(space, agent.id, since, { includeSpend: true });
+  const settings = await getSpaceSettings(space);
+  const estimated = await hasEstimatedCostSince(space, since, agent.id);
   // The engine's budget reads the same: the agent's own weekly cap, else the space's per-agent cap.
   const own = agent.weekCapMicrousd;
   const cap = own ?? settings.agentWeekCapMicrousd;
@@ -137,7 +137,7 @@ async function spendOf(db: TenantDb, agent: Agent, timezone: string): Promise<Ag
     weekUsd: week / 1_000_000,
     limitUsd: none ? null : cap / 1_000_000,
     limitFrom: none ? "none" : own !== null ? "agent" : "space",
-    estimated: Boolean(est.rows[0]?.e),
+    estimated,
   };
 }
 
@@ -156,40 +156,31 @@ const oneLine = (text: string) => {
   return line.length > 72 ? `${line.slice(0, 69).trimEnd()}...` : line;
 };
 
-async function recentWorkOf(db: TenantDb, agentId: string): Promise<AgentProfileDto["recentWork"]> {
-  const r = await db.execute<{ id: string; status: string; at: Date | string; prompt: string | null; title: string; waiting: boolean }>(sql`
-    select r.id, r.status, coalesce(r.finished_at, r.created_at) as at, s.title,
-      (select m.text from messages m where m.run_id = r.id and m.author_kind <> 'agent' order by m.seq limit 1) as prompt,
-      exists(select 1 from approvals ap where ap.run_id = r.id and ap.status = 'pending') as waiting
-    from runs r join sessions s on s.id = r.session_id
-    where r.agent_id = ${agentId}
-    order by r.created_at desc, r.id
-    limit ${RECENT}`);
-  return r.rows.map((x) => ({
+async function recentWorkOf(space: SpaceRef, agentId: string): Promise<AgentProfileDto["recentWork"]> {
+  const rows = await listRecentAgentRuns(space, agentId, RECENT);
+  return rows.map((x) => ({
     id: x.id,
     title: oneLine(x.prompt ?? "") || oneLine(x.title) || "A task",
     outcome: x.waiting && (x.status === "running" || x.status === "queued") ? "waiting" : (OUTCOME[x.status] ?? "stopped"),
-    at: new Date(x.at).toISOString(),
+    at: x.at.toISOString(),
   }));
 }
 
-async function profileOf(ctx: RouteContext, space: SpaceRef, db: TenantDb, id: string): Promise<AgentProfileDto | null> {
-  const dto = await loadAgentDto(db, id, ctx.market);
-  const agent = await getAgent(db, id);
+async function profileOf(ctx: RouteContext, space: SpaceRef, id: string): Promise<AgentProfileDto | null> {
+  const dto = await loadAgentDto(space, id, ctx.market);
+  const agent = await getAgent(space, id);
   if (!dto || !agent) return null;
-  const facts = await factsOf(ctx, space, db);
-  const skills = await listAgentSkills(db, id);
+  const facts = await factsOf(ctx, space);
+  const skills = await listAgentSkills(space, id);
   const granted = new Set(dto.credentialIds ?? []);
   const logins = granted.size
     ? (await ctx.deps.credentials.list(space)).filter((c) => granted.has(c.id)).map((c) => ({ id: c.id, name: c.label }))
     : [];
-  const ws = agent.defaultWorkspaceId
-    ? (await db.execute<{ id: string; name: string }>(sql`select id, name from workspaces where id = ${agent.defaultWorkspaceId} and archived_at is null`)).rows[0]
-    : undefined;
+  const ws = agent.defaultWorkspaceId ? await getOpenWorkspaceName(space, agent.defaultWorkspaceId) : null;
   // The other folders it may use, in order (`dto.workspaceIds` lists the default first).
   const others: { id: string; name: string }[] = [];
   for (const wid of (dto.workspaceIds ?? []).filter((x) => x !== agent.defaultWorkspaceId)) {
-    const row = (await db.execute<{ id: string; name: string }>(sql`select id, name from workspaces where id = ${wid} and archived_at is null`)).rows[0];
+    const row = await getOpenWorkspaceName(space, wid);
     if (row) others.push({ id: row.id, name: row.name });
   }
   const program = agent.harness ? facts.programs.find((p) => p.id === agent.harness) : undefined;
@@ -204,7 +195,7 @@ async function profileOf(ctx: RouteContext, space: SpaceRef, db: TenantDb, id: s
       tools: toolsOf(ctx, space, agent.allowedTools),
       logins,
     },
-    ...(await peopleOf(db, id)),
+    ...(await peopleOf(space, id)),
     thinksWith: agent.harness
       ? {
           harness: agent.harness,
@@ -213,8 +204,8 @@ async function profileOf(ctx: RouteContext, space: SpaceRef, db: TenantDb, id: s
           modelName: agent.model ? (program?.models.find((m) => m.id === agent.model)?.name ?? agent.model) : null,
         }
       : null,
-    spend: await spendOf(db, agent, space.timezone),
-    recentWork: await recentWorkOf(db, id),
+    spend: await spendOf(space, agent, space.timezone),
+    recentWork: await recentWorkOf(space, id),
     source: {
       kind: agent.sourcePlugin ? "marketplace" : "yours",
       entryId: agent.sourcePlugin ? agent.sourceKey : null,
@@ -228,24 +219,22 @@ async function profileOf(ctx: RouteContext, space: SpaceRef, db: TenantDb, id: s
 
 export function agentProfileRoutes(app: ZApp, ctx: RouteContext): void {
   app.get("/api/agents/:id/profile", { schema: { params: idParam, response: { 200: agentProfileSchema } } }, async (req) => {
-    const p = await inSpace(req, (db) => profileOf(ctx, spaceOf(req), db, req.params.id));
+    const p = await profileOf(ctx, spaceOf(req), req.params.id);
     if (!p) throw notFound("That agent");
     return p;
   });
 
-  app.get("/api/agent-status", { schema: { response: { 200: z.object({ items: z.array(agentStatusSchema) }) } } }, async (req) =>
-    inSpace(req, async (db) => {
-      const facts = await factsOf(ctx, spaceOf(req), db);
-      return { items: (await listAgents(db)).map((a) => statusOf(a, facts)) };
-    }),
-  );
+  app.get("/api/agent-status", { schema: { response: { 200: z.object({ items: z.array(agentStatusSchema) }) } } }, async (req) => {
+    const space = spaceOf(req);
+    const facts = await factsOf(ctx, space);
+    return { items: (await listAgents(space)).map((a) => statusOf(a, facts)) };
+  });
 
-  app.post("/api/agents/:id/pause", { schema: { params: idParam, body: agentPauseInput, response: { 200: agentStatusSchema } } }, async (req) =>
-    inSpace(req, async (db) => {
-      const current = await getAgent(db, req.params.id);
-      if (!current || current.deletedAt) throw notFound("That agent");
-      const a = (await setAgentPaused(db, current.id, req.body.paused)) ?? current;
-      return statusOf(a, await factsOf(ctx, spaceOf(req), db));
-    }),
-  );
+  app.post("/api/agents/:id/pause", { schema: { params: idParam, body: agentPauseInput, response: { 200: agentStatusSchema } } }, async (req) => {
+    const space = spaceOf(req);
+    const current = await getAgent(space, req.params.id);
+    if (!current || current.deletedAt) throw notFound("That agent");
+    const a = (await setAgentPaused(space, current.id, req.body.paused)) ?? current;
+    return statusOf(a, await factsOf(ctx, space));
+  });
 }

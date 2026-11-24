@@ -22,11 +22,12 @@ import {
   listSessionWorkspaces,
   listThreads,
   listWorkspaces,
-  messages as messagesTable,
+  getAutomation,
+  getSessionsByIds,
+  lastOwnerMessageTimes,
   pageThread,
-  sessions as sessionsTable,
 } from "@polvo/db";
-import type { Session, TenantDb, Thread, ThreadListItem, Workspace } from "@polvo/db";
+import type { Session, Thread, ThreadListItem, Workspace } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import { INTERNAL_NOTICE_CODES, childNoteCardSchema, isTerminalRunState } from "@polvo/shared";
 import type {
@@ -39,7 +40,6 @@ import type {
   ThreadItem,
   ThreadTranscript,
 } from "@polvo/shared";
-import { and, eq, inArray, sql } from "drizzle-orm";
 
 import { approvalDto, automationRunDto, iso, messageDto, runDto, sessionDto, threadDto } from "./map.js";
 import type { AttachmentUrl, ThreadFacts } from "./map.js";
@@ -52,25 +52,15 @@ export const attachmentUrlFor =
       ? `/api/threads/${threadId}/attachments/${id}?space=${space.id}`
       : `/api/attachments/${id}?space=${space.id}`;
 
-async function lastOwnerMessages(db: TenantDb, threadIds: string[]): Promise<Map<string, Date>> {
-  if (threadIds.length === 0) return new Map();
-  const rows = await db
-    .select({ threadId: messagesTable.threadId, at: sql<Date>`max(${messagesTable.createdAt})` })
-    .from(messagesTable)
-    .where(and(inArray(messagesTable.threadId, threadIds), eq(messagesTable.authorKind, "owner")))
-    .groupBy(messagesTable.threadId);
-  return new Map(rows.filter((r) => r.threadId).map((r) => [r.threadId!, new Date(r.at)]));
-}
-
 /** What a chat's DTO adds to its row: its `children` row (a child chat), its other chats (a default chat). */
 async function chatFacts(
-  db: TenantDb,
+  space: SpaceRef,
   thread: Thread,
 ): Promise<{ child: ThreadFacts["child"]; otherChats: number }> {
-  const row = thread.parentThreadId ? await getChildByThread(db, thread.id) : null;
+  const row = thread.parentThreadId ? await getChildByThread(space, thread.id) : null;
   return {
     child: row ? { id: row.id, kind: row.kind as NonNullable<ThreadFacts["child"]>["kind"], state: row.state as NonNullable<ThreadFacts["child"]>["state"] } : null,
-    otherChats: thread.isDefault && thread.agentId ? await countOtherThreads(db, thread.agentId) : 0,
+    otherChats: thread.isDefault && thread.agentId ? await countOtherThreads(space, thread.agentId) : 0,
   };
 }
 
@@ -79,36 +69,33 @@ async function chatFacts(
  * that are not archived and not children; then routines; a deleted agent's default chat is
  * archived with it but stays readable, so it is listed, marked. Newest activity first.
  */
-export async function loadThreads(db: TenantDb): Promise<ThreadDto[]> {
-  const items = (await listThreads(db, { limit: 500, includeArchived: true })).filter(
+export async function loadThreads(space: SpaceRef): Promise<ThreadDto[]> {
+  const items = (await listThreads(space, { limit: 500, includeArchived: true })).filter(
     (i) => !i.thread.archivedAt || Boolean(i.agent?.deletedAt),
   );
-  return mapThreadItems(db, items);
+  return mapThreadItems(space, items);
 }
 
 /** One agent's chats as DTOs, in the order given. */
 export async function loadAgentThreads(
-  db: TenantDb,
+  space: SpaceRef,
   agent: { id: string; name: string; slug: string; avatarSeed: string | null; deletedAt: Date | null },
   threads: Thread[],
 ): Promise<ThreadDto[]> {
   return mapThreadItems(
-    db,
+    space,
     threads.map((thread) => ({ thread, agent, automation: null })),
   );
 }
 
-async function mapThreadItems(db: TenantDb, items: ThreadListItem[]): Promise<ThreadDto[]> {
-  const workspaces = new Map((await listWorkspaces(db, { includeArchived: true })).map((w) => [w.id, w]));
-  const agents = new Map((await listAgents(db, { includeDeleted: true })).map((a) => [a.id, a]));
-  const extras = await listAllAgentWorkspaceIds(db);
+async function mapThreadItems(space: SpaceRef, items: ThreadListItem[]): Promise<ThreadDto[]> {
+  const workspaces = new Map((await listWorkspaces(space, { includeArchived: true })).map((w) => [w.id, w]));
+  const agents = new Map((await listAgents(space, { includeDeleted: true })).map((a) => [a.id, a]));
+  const extras = await listAllAgentWorkspaceIds(space);
   const sessionIds = items.map((i) => i.thread.currentSessionId).filter((v): v is string => v !== null);
-  const segments = sessionIds.length
-    ? new Map((await db.select().from(sessionsTable).where(inArray(sessionsTable.id, sessionIds))).map((s) => [s.id, s]))
-    : new Map<string, Session>();
-  const owners = await lastOwnerMessages(db, items.map((i) => i.thread.id));
+  const segments = new Map((await getSessionsByIds(space, sessionIds)).map((s) => [s.id, s]));
+  const owners = await lastOwnerMessageTimes(space, items.map((i) => i.thread.id));
   const out: ThreadDto[] = [];
-  // One client runs one query at a time: sequential, never Promise.all over `db`.
   for (const i of items.filter((x) => !x.automation?.deletedAt)) {
     out.push(
       threadDto({
@@ -120,30 +107,29 @@ async function mapThreadItems(db: TenantDb, items: ThreadListItem[]): Promise<Th
         extraWorkspaceIds: i.thread.agentId ? (extras.get(i.thread.agentId) ?? []) : [],
         workspaces,
         lastOwnerMessageAt: owners.get(i.thread.id) ?? null,
-        ...(await chatFacts(db, i.thread)),
+        ...(await chatFacts(space, i.thread)),
       }),
     );
   }
   return out;
 }
 
-export async function loadThread(db: TenantDb, thread: Thread): Promise<ThreadDto> {
-  const segment = await getCurrentSegment(db, thread.id);
-  const agent = thread.agentId ? await getAgent(db, thread.agentId) : null;
+export async function loadThread(space: SpaceRef, thread: Thread): Promise<ThreadDto> {
+  const segment = await getCurrentSegment(space, thread.id);
+  const agent = thread.agentId ? await getAgent(space, thread.agentId) : null;
   const workspaces = new Map<string, Workspace>();
   const wsId = segment ? segment.workspaceId : (agent?.defaultWorkspaceId ?? null);
-  const extraWorkspaceIds = agent ? await listAgentWorkspaceIds(db, agent.id) : [];
+  const extraWorkspaceIds = agent ? await listAgentWorkspaceIds(space, agent.id) : [];
   for (const id of [wsId, ...extraWorkspaceIds]) {
     if (!id) continue;
-    const w = await getWorkspace(db, id);
+    const w = await getWorkspace(space, id);
     if (w) workspaces.set(w.id, w);
   }
   let title = agent?.name ?? thread.title;
   if (thread.automationId) {
-    const [row] = await db.execute<{ name: string }>(sql`select name from automations where id = ${thread.automationId}`).then((r) => r.rows);
-    title = row?.name ?? title;
+    title = (await getAutomation(space, thread.automationId))?.name ?? title;
   }
-  const owners = await lastOwnerMessages(db, [thread.id]);
+  const owners = await lastOwnerMessageTimes(space, [thread.id]);
   return threadDto({
     thread,
     agentDeleted: Boolean(agent?.deletedAt),
@@ -153,21 +139,21 @@ export async function loadThread(db: TenantDb, thread: Thread): Promise<ThreadDt
     extraWorkspaceIds,
     workspaces,
     lastOwnerMessageAt: owners.get(thread.id) ?? null,
-    ...(await chatFacts(db, thread)),
+    ...(await chatFacts(space, thread)),
   });
 }
 
 /** The session as the DTO: its workspace, active run and whether an approval waits. */
 export async function loadSessionDto(
-  db: TenantDb,
+  space: SpaceRef,
   session: Session,
   pendingSessionIds: Set<string>,
 ): Promise<SessionDto> {
-  const workspace = session.workspaceId ? await getWorkspace(db, session.workspaceId) : null;
-  const activeRun = await getActiveRun(db, session.id);
+  const workspace = session.workspaceId ? await getWorkspace(space, session.workspaceId) : null;
+  const activeRun = await getActiveRun(space, session.id);
   const folders = [];
-  for (const row of await listSessionWorkspaces(db, session.id)) {
-    const w = await getWorkspace(db, row.workspaceId);
+  for (const row of await listSessionWorkspaces(space, session.id)) {
+    const w = await getWorkspace(space, row.workspaceId);
     folders.push({ row, name: w?.name ?? "" });
   }
   return sessionDto(session, { workspace, activeRun, waiting: pendingSessionIds.has(session.id), folders });
@@ -194,18 +180,17 @@ async function finishedEvents(engine: Engine, space: SpaceRef, runs: RunDto[]): 
 }
 
 export async function loadSessionDetail(
-  db: TenantDb,
-  engine: Engine,
   space: SpaceRef,
+  engine: Engine,
   session: Session,
 ): Promise<SessionDetail> {
   const pending = await pendingSessions(engine, space);
   const url = attachmentUrlFor(space, session.threadId);
-  const msgs = (await listSessionMessages(db, session.id)).filter((m) => m.status !== "cancelled");
-  const runs = (await listSessionRuns(db, session.id)).map(runDto);
-  const active = await getActiveRun(db, session.id);
+  const msgs = (await listSessionMessages(space, session.id)).filter((m) => m.status !== "cancelled");
+  const runs = (await listSessionRuns(space, session.id)).map(runDto);
+  const active = await getActiveRun(space, session.id);
   return {
-    session: await loadSessionDto(db, session, pending),
+    session: await loadSessionDto(space, session, pending),
     messages: msgs.map((m) => messageDto(m, url)),
     runs,
     events: await finishedEvents(engine, space, runs),
@@ -221,15 +206,14 @@ const DIVIDER: Record<string, "new" | "compact" | "workspace-changed" | undefine
 
 /** One page of a thread's scroll (`GET /threads/:id/messages`). */
 export async function loadTranscript(
-  db: TenantDb,
-  engine: Engine,
   space: SpaceRef,
+  engine: Engine,
   thread: Thread,
   page: { before?: string; limit: number },
 ): Promise<ThreadTranscript> {
   const before = page.before === undefined ? undefined : Number(page.before);
   const newest = before === undefined;
-  const p = await pageThread(db, thread.id, {
+  const p = await pageThread(space, thread.id, {
     ...(before !== undefined && Number.isFinite(before) ? { before } : {}),
     limit: page.limit,
   });
@@ -244,11 +228,11 @@ export async function loadTranscript(
     const segmentIndex = seg.segmentIndex ?? 0;
     const base = { kind: "divider" as const, id: `divider-${seg.id}`, at: iso(seg.createdAt), segmentIndex, reason };
     if (reason !== "compact") return base;
-    const prev = seg.threadId && segmentIndex > 0 ? await getSegment(db, seg.threadId, segmentIndex - 1) : null;
+    const prev = seg.threadId && segmentIndex > 0 ? await getSegment(space, seg.threadId, segmentIndex - 1) : null;
     return {
       ...base,
       compaction: {
-        tokensBefore: prev ? await lastContextTokens(db, prev.id) : null,
+        tokensBefore: prev ? await lastContextTokens(space, prev.id) : null,
         tokensAfter: seg.summary ? Math.ceil(seg.summary.length / 4) : null,
       },
     };
@@ -286,9 +270,9 @@ export async function loadTranscript(
       }
     }
     if (card?.kind === "automation_run" && card.automationRunId) {
-      const run = await getAutomationRun(db, card.automationRunId);
+      const run = await getAutomationRun(space, card.automationRunId);
       if (run) {
-        const nodes = await listNodeRuns(db, run.id);
+        const nodes = await listNodeRuns(space, run.id);
         items.push({
           kind: "routine_run",
           id: m.id,
@@ -307,7 +291,7 @@ export async function loadTranscript(
   let session: SessionDto | null = null;
   let approvals: ApprovalDto[] = [];
   if (newest) {
-    const current = await getCurrentSegment(db, thread.id);
+    const current = await getCurrentSegment(space, thread.id);
     const pending = await engine.approvals.list(space, { status: "pending", threadId: thread.id });
     approvals = pending.map(approvalDto);
     // A segment nothing was said in yet still shows where it began (a compaction, at once).
@@ -316,14 +300,14 @@ export async function loadTranscript(
       if (divider) items.push(divider);
     }
     if (current) {
-      const active = await getActiveRun(db, current.id);
+      const active = await getActiveRun(space, current.id);
       activeRun = active ? runDto(active) : null;
-      session = await loadSessionDto(db, current, new Set(pending.map((a) => a.sessionId ?? "")));
+      session = await loadSessionDto(space, current, new Set(pending.map((a) => a.sessionId ?? "")));
     }
   }
-  const fresh = (await getThread(db, thread.id)) ?? thread;
+  const fresh = (await getThread(space, thread.id)) ?? thread;
   return {
-    thread: await loadThread(db, fresh),
+    thread: await loadThread(space, fresh),
     items,
     runs,
     events: await finishedEvents(engine, space, runs),
