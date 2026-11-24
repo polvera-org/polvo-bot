@@ -293,8 +293,16 @@ export function sandboxEnv(dataDir: string, p: SlotPaths, nodeBin?: string): Rec
 
 /** What the host does. Injectable so the ownership logic is tested on any OS. */
 export interface SlotOps {
-  /** The command line that runs `argv` as `as` (null: the API's own user), under SLOT_LIMITS when `limits`. */
-  command(argv: string[], as: RunAs | null, limits: boolean): { bin: string; args: string[] };
+  /**
+   * The command line that runs `argv` as `as` (null: the API's own user), under SLOT_LIMITS when
+   * `limits`. It may create a user namespace only with `allowUserNamespace`: the launcher's.
+   */
+  command(
+    argv: string[],
+    as: RunAs | null,
+    limits: boolean,
+    o?: { allowUserNamespace?: boolean },
+  ): { bin: string; args: string[] };
   /** `argv` in a fresh user and network namespace as `uid`, relaying to the egress proxy (netns.ts). */
   isolate(argv: string[], o: { uid: number; relay: NetnsRelay | null }): string[];
   lstat(p: string): Promise<Stats | null>;
@@ -320,9 +328,9 @@ export interface SlotOps {
 }
 
 export function defaultSlotOps(): SlotOps {
-  const command: SlotOps["command"] = (argv, as, limits) => {
+  const command: SlotOps["command"] = (argv, as, limits, o) => {
     const [bin, ...args] = limits ? [PRLIMIT, ...SLOT_LIMITS, "--", ...argv] : argv;
-    return privilegedCommand(bin!, args, as);
+    return privilegedCommand(bin!, args, as, undefined, o);
   };
   return {
     command,
@@ -859,7 +867,7 @@ export function runStep(
 ): Promise<RunResult> {
   const argv = ["/bin/sh", "-c", STEP_SCRIPT, "polvo-sandbox", o.p.work, o.p.tmp, o.command];
   const isolated = ops.isolate(argv, { uid: o.uid, relay: o.relay ?? null });
-  return run(ops.command(isolated, { uid: o.uid, gid: o.uid }, true), {
+  return run(ops.command(isolated, { uid: o.uid, gid: o.uid }, true, { allowUserNamespace: true }), {
     cwd: o.p.dir,
     env: o.env,
     timeoutMs: o.timeoutMs,

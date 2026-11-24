@@ -52,6 +52,9 @@ describe("pure helpers", () => {
     expect(privilegedCommand("git", ["status"], runAs, "/fake/setpriv")).toEqual(
       dropPrivileges("git", ["status"], runAs, "/fake/setpriv"),
     );
+    expect(privilegedCommand("unshare", [], runAs, SETPRIV_BIN, { allowUserNamespace: true })).toEqual(
+      dropPrivileges("unshare", [], runAs, SETPRIV_BIN, { allowUserNamespace: true }),
+    );
     expect(() => privilegedCommand("git", [], { uid: -1, gid: 0 })).toThrow();
     expect(() => privilegedCommand("git", [], { uid: 1.5, gid: 0 })).toThrow();
   });

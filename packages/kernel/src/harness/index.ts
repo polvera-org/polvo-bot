@@ -9,7 +9,9 @@ export {
 } from "./env.js";
 export {
   CHOOM_BIN,
+  NO_USERNS,
   PRLIMIT_BIN,
+  PYTHON_BIN,
   RUN_OOM_SCORE,
   SETPRIV_BIN,
   binOutsideHomeError,

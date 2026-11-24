@@ -108,9 +108,10 @@ user able to `sudo`. Other systemd distributions should work with their own pack
 only these two were considered.
 
 ```sh
-# Base tools. util-linux gives /usr/bin/setpriv (the privilege drop); nftables the egress filter.
+# Base tools. util-linux gives /usr/bin/setpriv (the privilege drop); python3 starts every run-user
+# child unable to create a user namespace; nftables the egress filter.
 sudo apt-get update
-sudo apt-get install -y ca-certificates curl git openssl rsync nftables util-linux
+sudo apt-get install -y ca-certificates curl git openssl rsync nftables util-linux python3
 git --version                        # 2.38 or newer: polvo-api does not start with an older git
                                      # (merging children uses git merge-tree --write-tree)
 

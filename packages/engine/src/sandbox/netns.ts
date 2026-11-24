@@ -12,12 +12,17 @@
 // `unshare -rn` maps the slot uid to root in the new user namespace, which owns the new network
 // namespace, so the launcher may bring `lo` up. The launcher then starts the relay (when asked)
 // and the command under a nested user namespace that maps the slot uid back to itself, so the
-// command runs as the slot uid with no capability. It fails closed: when a namespace or `lo`
+// command runs as the slot uid with no capability, through `NO_USERNS` (kernel harness/proc.ts), so
+// neither it nor anything it starts can make a user namespace of its own, and with it CAP_NET_ADMIN
+// over nf_tables (review M1). It fails closed: when a namespace or `lo`
 // cannot be set up, the step fails; it never runs on the container's network.
 //
-// The seccomp profile allows `unshare` and `clone` with CLONE_NEWUSER and CLONE_NEWNET only
-// (deploy/workspace/seccomp.json); AppArmor stays docker-default, which allows the user namespace.
+// The caller must pass `allowUserNamespace` to the privilege drop: every other run-user child gets
+// NO_USERNS outside. The seccomp profile allows `unshare` and `clone` with CLONE_NEWUSER and
+// CLONE_NEWNET only (deploy/workspace/seccomp.json); AppArmor stays docker-default, which allows the user namespace.
 // Kept apart from the slot code so the agent's computer can reuse it later.
+import { NO_USERNS, PYTHON_BIN } from "@polvo/kernel/harness";
+
 export const UNSHARE = "/usr/bin/unshare";
 /** iproute2's `ip` (Debian: /bin/ip, the same file as /usr/bin/ip). */
 export const IP = "/bin/ip";
@@ -47,7 +52,7 @@ export const NETNS_LAUNCHER = [
   `try{cp.execFileSync('${IP}',['link','set','lo','up'],{stdio:['ignore','ignore','pipe']});}`,
   "catch(e){fail('could not bring up the loopback of the network namespace: '+String(e.stderr||e.message).trim());}",
   "const run=()=>{",
-  `const c=cp.spawn('${UNSHARE}',['--user','--map-user='+uid,'--map-group='+uid,'--',...cmd],{stdio:'inherit'});`,
+  `const c=cp.spawn('${UNSHARE}',['--user','--map-user='+uid,'--map-group='+uid,'--','${PYTHON_BIN}',...${JSON.stringify(NO_USERNS)},...cmd],{stdio:'inherit'});`,
   "c.on('error',(e)=>fail('could not start the command: '+e.message));",
   "c.on('exit',(code,sig)=>process.exit(code??128+(require('node:os').constants.signals[sig]||9)));",
   "};",

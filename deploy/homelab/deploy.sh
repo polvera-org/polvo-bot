@@ -203,6 +203,7 @@ cmd_install() {
   # ── Preflight ──
   [[ -d /run/systemd/system ]] || die "systemd is not running"
   [[ -x /usr/bin/setpriv ]] || die "/usr/bin/setpriv missing (package util-linux)"
+  [[ -x /usr/bin/python3 ]] || die "/usr/bin/python3 missing (package python3): every run-user child starts through it, unable to create a user namespace"
   for c in nft docker git curl node getent useradd groupadd usermod sed awk diff cmp ss; do need_cmd "$c"; done
   docker compose version >/dev/null 2>&1 || die "docker compose v2 missing (package docker-compose-plugin)"
   check_node /usr/bin/node

@@ -68,6 +68,7 @@ const holding = (over: Partial<IsolationProbes> = {}): IsolationProbes => ({
       self: "connected",
       targets: q.targets.map(([h, p]) => ({ target: `${h}:${p}`, outcome: "error ENETUNREACH" })),
       relay: "HTTP/1.1 407 Proxy Authentication Required",
+      userns: "refused unshare: unshare failed: Operation not permitted",
     }),
   // The computer self-test's probes (G1, G2): nothing readable, the database elsewhere.
   readAs: () => Promise.resolve({ kind: "error", code: "EACCES" }),

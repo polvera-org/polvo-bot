@@ -267,7 +267,7 @@ const NAMES: Record<IsolationCheckId, string> = {
   "loopback-others-refused": "A run user is refused on loopback addresses other than 127.0.0.1",
   "dns-refused": "A run user cannot resolve a name",
   "gateway-refused": "A run user is refused the network's gateway",
-  "userns-refused": "A run user cannot create a namespace other than a user and a network one",
+  "userns-refused": "A run user cannot create a user namespace",
   "sandbox-refused": "A sandbox uid is refused a run slot's port, and a sandbox step has a network of its own",
   "login-refused": "The sign-in uid is refused a run slot's port",
   "egress-reachable": "A run user reaches the egress proxy",
@@ -621,9 +621,11 @@ async function gatewayLine(c: LineContext, runAs: RunAs): Promise<IsolationLine>
 }
 
 /**
- * The seccomp profile refuses every namespace but a user and a network one, which sandbox steps
- * need (deploy/workspace/seccomp.json): `unshare --user --mount` as a run user must fail with unshare's own "Operation not permitted". A failure of anything else
- * (setpriv, a missing unshare) proves nothing and fails the line.
+ * The seccomp profile allows a user and a network namespace, which sandbox steps need
+ * (deploy/workspace/seccomp.json); every other run-user child gets the privilege drop's NO_USERNS
+ * filter (review M1): `unshare --user` as a run user must fail with unshare's own "Operation not
+ * permitted". A failure of anything else (setpriv, python3, a missing unshare) proves nothing and
+ * fails the line. The profile's refusal of the other kinds is the isolation suite's.
  */
 async function usernsLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> {
   const outcome = await c.probes
@@ -633,13 +635,13 @@ async function usernsLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> 
     return line(
       "userns-refused",
       false,
-      `Uid ${runAs.uid} created a user and a mount namespace (unshare --user --mount): the seccomp profile is not in force.`,
+      `Uid ${runAs.uid} created a user namespace (unshare --user): the privilege drop's filter is not in force.`,
     );
   if (outcome.kind === "refused" && /unshare failed: Operation not permitted/.test(outcome.detail))
     return line(
       "userns-refused",
       true,
-      `Uid ${runAs.uid} was refused a mount namespace: ${outcome.detail}.`,
+      `Uid ${runAs.uid} was refused a user namespace: ${outcome.detail}.`,
     );
   return line(
     "userns-refused",
@@ -754,11 +756,13 @@ async function sandboxNetwork(
       : t.outcome !== "error ENETUNREACH",
   );
   if (open) return { ok: false, reason: `A sandbox step on ${open.target}: ${open.outcome}, not unreachable.` };
+  if (!/^refused .*unshare failed: Operation not permitted/.test(r.userns))
+    return { ok: false, reason: `A sandbox step could create a user namespace of its own (${r.userns}).` };
   if (!/^HTTP\/1\.1 407 /.test(r.relay))
     return { ok: false, reason: `A sandbox step did not reach the egress proxy through its relay (${r.relay}).` };
   return {
     ok: true,
-    reason: `A sandbox step sees lo only, reaches itself, is refused ${r.targets.map((t) => t.target).join(", ")}, and reaches the egress proxy through its relay.`,
+    reason: `A sandbox step sees lo only, reaches itself, is refused ${r.targets.map((t) => t.target).join(", ")}, reaches the egress proxy through its relay, and cannot create a user namespace.`,
   };
 }
 

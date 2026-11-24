@@ -3,8 +3,7 @@
 // The step sees `lo` only and reaches itself on it (tests that start a server and connect to it
 // work); the API, the proxies, the test Postgres, the live database and the internet are
 // unreachable; the egress proxy answers through the relay to its unix socket; and another slot's
-// loopback is not this one's. The namespace limit itself (no mount namespace) is the boot
-// self-test's `userns-refused` line (self-test.test.ts).
+// loopback is not this one's; and the step cannot make a user namespace of its own (review M1).
 import { spawn } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import path from "node:path";
@@ -28,7 +27,7 @@ const testPgPort = (): number =>
 /** `argv` as `who` in a fresh namespace (relay to the proxy socket on 4422 when `relay`). */
 function inNetns(who: typeof UNTRUSTED, argv: string[], relay = false) {
   const wrapped = netnsArgv(argv, { uid: who.uid, relay: relay ? { port: 4422, socket: SOCKET } : null });
-  return dropPrivileges(wrapped[0]!, wrapped.slice(1), who);
+  return dropPrivileges(wrapped[0]!, wrapped.slice(1), who, undefined, { allowUserNamespace: true });
 }
 
 const node = (who: typeof UNTRUSTED, script: string, relay = false) => {
@@ -68,7 +67,7 @@ describe.skipIf(!IN_CONTAINER)("isolation: a sandbox step's own network", () => 
     for (const t of r.targets)
       expect(t.outcome, t.target).toBe(t.target.startsWith("127.") ? "error ECONNREFUSED" : "error ENETUNREACH");
     // The real proxy, reached through 127.0.0.1:4422 -> its unix socket: no token, so 407.
-    expect(r.relay).toMatch(/^HTTP\/1\.1 407 /);
+    expect(r.relay).toMatch(/^HTTP\/1\.1 407 /);    expect(r.userns).toMatch(/^refused .*unshare failed: Operation not permitted/);
   });
 
   it("runs as the slot uid with no capability, and without a relay nothing listens on 4422", async () => {
@@ -83,6 +82,13 @@ describe.skipIf(!IN_CONTAINER)("isolation: a sandbox step's own network", () => 
     );
     expect(r.ok, r.stderr).toBe(true);
     expect(r.stdout.trim()).toBe(`${UNTRUSTED.uid} true ECONNREFUSED`);
+  });
+
+  it("a step cannot make a user namespace of its own, so no CAP_NET_ADMIN over nf_tables (review M1)", async () => {
+    const cmd = inNetns(UNTRUSTED, ["/bin/sh", "-c", "/usr/bin/unshare -rn /usr/sbin/nft add table ip t"]);
+    const r = await execCapture(cmd.bin, cmd.args, { env: { PATH: "/usr/bin:/bin" }, cwd: "/", timeoutMs: 15_000 });
+    expect(r.ok).toBe(false);
+    expect(r.stderr).toMatch(/unshare failed: Operation not permitted/);
   });
 
   it("another slot's loopback is not this one's, and the container's loopback cannot see either", async () => {

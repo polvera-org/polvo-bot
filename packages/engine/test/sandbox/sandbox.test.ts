@@ -23,6 +23,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SandboxStep, SpaceRef } from "@polvo/kernel";
+import { NO_USERNS } from "@polvo/kernel/harness";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import type { RunAs } from "@polvo/workspaces";
 
@@ -52,6 +53,7 @@ interface Recorded {
   argv: string[];
   as: RunAs | null;
   limits: boolean;
+  userns: boolean;
 }
 
 function recordingOps(o: { kill?: () => boolean } = {}) {
@@ -61,8 +63,8 @@ function recordingOps(o: { kill?: () => boolean } = {}) {
   /** What each step's network namespace would have been (netns.ts): the step runs without one here. */
   const isolated: { uid: number; relay: NetnsRelay | null }[] = [];
   const ops: SlotOps = {
-    command(argv, as, limits) {
-      commands.push({ argv, as, limits });
+    command(argv, as, limits, o) {
+      commands.push({ argv, as, limits, userns: o?.allowUserNamespace === true });
       return { bin: argv[0]!, args: argv.slice(1) };
     },
     isolate(argv, o) {
@@ -265,7 +267,10 @@ describe("the network namespace launcher (netns.ts)", () => {
 
   it("the launcher brings lo up, then runs the command as the slot uid in a nested user namespace", () => {
     expect(NETNS_LAUNCHER).toContain("'/bin/ip',['link','set','lo','up']");
-    expect(NETNS_LAUNCHER).toContain("'/usr/bin/unshare',['--user','--map-user='+uid,'--map-group='+uid,'--',...cmd]");
+    // The command runs through NO_USERNS: it cannot make a user namespace of its own (review M1).
+    expect(NETNS_LAUNCHER).toContain(
+      `'/usr/bin/unshare',['--user','--map-user='+uid,'--map-group='+uid,'--','/usr/bin/python3',...${JSON.stringify(NO_USERNS)},...cmd]`,
+    );
     // The relay listens on 127.0.0.1 inside the namespace only, and fails the step when it cannot.
     expect(NETNS_LAUNCHER).toContain("s.listen(Number(port),'127.0.0.1',run)");
     expect(NETNS_LAUNCHER).toContain("process.exit(125)");
@@ -345,6 +350,8 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
       ["polvo-sandbox", SLOT, true],
     ]);
     expect(who[10]).toEqual(["sh", "polvo-wipe", SLOT, false]);
+    // Only the steps (the namespace launcher) may make a user namespace (review M1).
+    expect(rec.commands.map((c) => c.userns)).toEqual(who.map((w) => w[1] === "polvo-sandbox"));
     expect(rec.commands.every((c) => c.as !== null)).toBe(true);
     // R-08: every process of the slot is killed before, after each step, and at the end.
     expect(rec.kills).toEqual([SLOT, SLOT, SLOT, SLOT, SLOT]);

@@ -24,6 +24,38 @@ export const CHOOM_BIN = "/usr/bin/choom";
  */
 export const RUN_OOM_SCORE = 800;
 
+/** Debian's python3: the image has it (Dockerfile `base`), the homelab install adds it. */
+export const PYTHON_BIN = "/usr/bin/python3";
+/**
+ * `python3 NO_USERNS bin args` runs `bin args` unable to create a user namespace: it sets
+ * no-new-privs, adds a seccomp filter that answers EPERM to `unshare` and `clone` with
+ * CLONE_NEWUSER (clone3 is ENOSYS under the container's profile already), then execs. Native and
+ * compat syscall numbers of x86_64 (x32 too), i386, aarch64 and arm; any other architecture is
+ * killed. The filter is inherited by every descendant and cannot be removed. `-I -S`: no
+ * environment, user site or current folder reaches the interpreter. One line, fixed text. Exits
+ * 125 when the filter cannot be set, 127 when `bin` cannot be started (as setpriv does).
+ */
+export const NO_USERNS = [
+  "-I",
+  "-S",
+  "-c",
+  [
+    "import ctypes,os,struct,sys",
+    // Per architecture, six instructions: arch, nr (x32 bit masked), unshare or clone -> check.
+    "A=((0xc000003e,272,56,0xbfffffff),(0x40000003,310,120,0xffffffff),(0xc00000b7,97,220,0xffffffff),(0x40000028,337,120,0xffffffff))",
+    "P=[x for k,(a,u,c,m) in enumerate(A) for x in ((32,0,0,4),(21,0,4,a),(32,0,0,0),(84,0,0,m),(21,20-6*k,0,u),(21,19-6*k,21-6*k,c))]",
+    // 24 kill (unknown arch); 25 load flags; 26 CLONE_NEWUSER set -> 28 EPERM, else 27 allow.
+    "P+=[(6,0,0,0x80000000),(32,0,0,16),(69,1,0,0x10000000),(6,0,0,0x7fff0000),(6,0,0,0x50001)]",
+    "b=b''.join(struct.pack('HBBI',*p) for p in P)",
+    "F=type('F',(ctypes.Structure,),{'_fields_':[('n',ctypes.c_ushort),('f',ctypes.c_char_p)]})",
+    "c=ctypes.CDLL(None,use_errno=True)",
+    "e=c.prctl(38,1,0,0,0) or c.prctl(22,2,ctypes.byref(F(len(P),b)),0,0)",
+    "e and (sys.stderr.write('polvo: could not refuse user namespaces: '+os.strerror(ctypes.get_errno())+'\\n'),os._exit(125))",
+    "sys.excepthook=lambda t,v,tb:(sys.stderr.write('polvo: could not start '+sys.argv[1]+': '+str(v)+'\\n'),os._exit(127))",
+    "os.execvp(sys.argv[1],sys.argv[1:])",
+  ].join(";"),
+] as const;
+
 /**
  * The one setpriv command line for running `bin args` as `runAs`. Every child that runs as a run
  * user goes through here: harness spawns (`spawnHarness`, `execCapture`, `probeChildCaps`) and,
@@ -42,15 +74,21 @@ export const RUN_OOM_SCORE = 800;
  *   passwd entry. Clearing needs no NSS lookup and gives a child exactly one group.
  * - `--no-new-privs`: no run user legitimately runs a setuid or file-capability binary. The
  *   homelab unit (`NoNewPrivileges=yes`) and the container (`no-new-privileges`) already set it on
- *   the parent, so there it changes nothing; here it holds for any parent that forgot.
+ *   the parent, so there it changes nothing; here it holds for any parent that forgot. *
+ * Then `NO_USERNS`: the child may not create a user namespace (review M1). The container's seccomp
+ * profile allows one to every uid, because sandbox steps need it (engine sandbox/netns.ts), and
+ * inside one a process holds CAP_NET_ADMIN over the kernel's nf_tables and netlink code. Only the
+ * sandbox launcher passes `allowUserNamespace`; it refuses its command the same way, inside.
  */
 export function dropPrivileges(
   bin: string,
   args: string[],
   runAs: RunAs | null | undefined,
   setprivBin: string = SETPRIV_BIN,
+  o: { allowUserNamespace?: boolean } = {},
 ): { bin: string; args: string[] } {
   if (!runAs) return { bin, args };
+  if (!o.allowUserNamespace) [bin, args] = [PYTHON_BIN, [...NO_USERNS, bin, ...args]];
   return {
     bin: setprivBin,
     args: [

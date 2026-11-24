@@ -60,16 +60,16 @@ export interface IsolationProbes {
   /** This process's own /proc/self/status, as `Name: value` pairs. Rejects when it cannot be read. */
   ownStatus(): Promise<Record<string, string>>;
   /**
-   * `unshare --user --mount` as `runAs`, through the privilege drop: whether it made the
-   * namespaces. The seccomp profile allows a user and a network namespace (sandbox steps), never
-   * any other kind.
+   * `unshare --user` as `runAs`, through the privilege drop: whether it made a user namespace.
+   * The drop's NO_USERNS filter refuses it (review M1); only the sandbox launcher may make one.
    */
   userNamespaceAs(runAs: RunAs, timeoutMs: number): Promise<UserNamespaceOutcome>;
   /**
    * A sandbox step's network, for real: as `runAs`, the sandbox launcher (sandbox/netns.ts) with
    * a relay on `relayPort` to `socket`, running a child that reports its interfaces, a connection
    * to itself on loopback, a connection to each of `targets`, and the first status line of a
-   * CONNECT without a token sent through the relay. Never rejects.
+   * CONNECT without a token sent through the relay, and whether `unshare --user` works inside.
+   * Never rejects.
    */
   sandboxNetworkAs(
     runAs: RunAs,
@@ -135,6 +135,8 @@ export type SandboxNetworkOutcome =
       targets: { target: string; outcome: string }[];
       /** The proxy's status line through the relay, or `error <CODE>` / `timeout`. */
       relay: string;
+      /** `unshare --user` inside the step: `created`, or `refused <unshare's message>`. */
+      userns: string;
     }
   /** The launcher or the child did not run to an answer: proves nothing either way. */
   | { kind: "failed"; reason: string };
@@ -234,18 +236,20 @@ const SANDBOX_NETWORK_SCRIPT = [
   "s.on('data',(d)=>{b+=d;const i=b.indexOf('\\r\\n');if(i>=0){clearTimeout(t);s.destroy();r(b.slice(0,Math.min(i,80)));}});",
   "s.on('error',(e)=>{clearTimeout(t);r('error '+(e.code||'UNKNOWN'));});});",
   "(async()=>{",
+  "const nested=require('node:child_process').spawnSync('/usr/bin/unshare',['--user','/bin/true'],{encoding:'utf8'});",
+  "const userns=nested.status===0?'created':'refused '+String(nested.stderr||nested.error||'').trim().slice(0,120);",
   "const interfaces=fs.readFileSync('/proc/self/net/dev','utf8').split('\\n').slice(2).map((l)=>l.split(':')[0].trim()).filter(Boolean);",
   "const srv=net.createServer((c)=>c.destroy());await new Promise((r)=>srv.listen(0,'127.0.0.1',r));",
   "const self=await conn('127.0.0.1',srv.address().port);srv.close();",
   "const out=[];for(const [h,p] of targets)out.push({target:h+':'+p,outcome:await conn(h,p)});",
-  "process.stdout.write(JSON.stringify({interfaces,self,targets:out,relay:await relay()})+'\\n');process.exit(0);",
+  "process.stdout.write(JSON.stringify({interfaces,self,targets:out,relay:await relay(),userns})+'\\n');process.exit(0);",
   "})();",
 ].join("");
 
 /** The sandbox network child's JSON line. Throws on anything else. */
 export function parseSandboxNetwork(stdout: string): Extract<SandboxNetworkOutcome, { kind: "ran" }> {
   const v = JSON.parse(stdout.trim().split("\n").pop() ?? "") as Record<string, unknown>;
-  if (!Array.isArray(v.interfaces) || !Array.isArray(v.targets) || typeof v.self !== "string" || typeof v.relay !== "string")
+  if (!Array.isArray(v.interfaces) || !Array.isArray(v.targets) || typeof v.self !== "string" || typeof v.relay !== "string" || typeof v.userns !== "string")
     throw new Error("the sandbox network probe printed no report");
   return {
     kind: "ran",
@@ -256,6 +260,7 @@ export function parseSandboxNetwork(stdout: string): Extract<SandboxNetworkOutco
       outcome: String(t.outcome),
     })),
     relay: v.relay,
+    userns: v.userns,
   };
 }
 
@@ -523,7 +528,7 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
     },
 
     async userNamespaceAs(runAs, timeoutMs) {
-      const cmd = dropPrivileges("/usr/bin/unshare", ["--user", "--mount", "/bin/true"], runAs, o.setprivBin);
+      const cmd = dropPrivileges("/usr/bin/unshare", ["--user", "/bin/true"], runAs, o.setprivBin);
       const res = await execCapture(cmd.bin, cmd.args, {
         env: { PATH: "/usr/bin:/bin" },
         cwd: "/",
@@ -546,7 +551,7 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
         relay: { port: q.relayPort, socket: q.socket },
         nodeBin,
       });
-      const cmd = dropPrivileges(argv[0]!, argv.slice(1), runAs, o.setprivBin);
+      const cmd = dropPrivileges(argv[0]!, argv.slice(1), runAs, o.setprivBin, { allowUserNamespace: true });
       // Every target is tried in turn, each within `timeoutMs`.
       const res = await execCapture(cmd.bin, cmd.args, {
         env: { PATH: "/usr/bin:/bin" },

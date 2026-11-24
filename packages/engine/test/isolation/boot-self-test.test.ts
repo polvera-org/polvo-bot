@@ -69,6 +69,7 @@ const STEP_NETWORK = (targets: [string, number][]) => ({
   self: "connected",
   targets: targets.map(([h, p]) => ({ target: `${h}:${p}`, outcome: "error ENETUNREACH" })),
   relay: "HTTP/1.1 407 Proxy Authentication Required",
+  userns: `refused ${DENIED}`,
 });
 
 /** Probes for a host whose walls hold. Each test breaks one. */
@@ -606,6 +607,8 @@ describe("boot self-test", () => {
           false,
         ],
         [{ kind: "failed", reason: "timeout" }, false],
+        // The drop's filter could not be set: the command never ran, which proves nothing.
+        [{ kind: "refused", detail: "polvo: could not refuse user namespaces: Invalid argument" }, false],
       ];
       for (const [outcome, ok] of cases) {
         const r = await selfTest(
@@ -643,6 +646,9 @@ describe("boot self-test", () => {
         [{ ...ok, targets: [{ target: "1.1.1.1:443", outcome: "error ECONNREFUSED" }] }, /1\.1\.1\.1:443: error ECONNREFUSED/],
         [{ ...ok, targets: [{ target: "1.1.1.1:443", outcome: "error EHOSTUNREACH" }] }, /1\.1\.1\.1:443: error EHOSTUNREACH/],
         [{ ...ok, relay: "error ECONNREFUSED" }, /did not reach the egress proxy/],
+        // Review M1: the step's command may not make a user namespace (and with it CAP_NET_ADMIN).
+        [{ ...ok, userns: "created" }, /could create a user namespace of its own \(created\)/],
+        [{ ...ok, userns: "refused spawnSync /usr/bin/unshare ENOENT" }, /could create a user namespace/],
       ];
       for (const [outcome, reason] of cases) {
         const r = await selfTest(holding({ sandboxNetworkAs: () => Promise.resolve(outcome) }), {
@@ -1202,14 +1208,10 @@ describe("real probes through a stub setpriv", () => {
     );
     // No /proc here: a loopback resolver's ports cannot be read, so the DNS line fails closed.
     expect(lineOf(r, "dns-refused")).toMatchObject({ ok: false });
-    // The user namespace wall is the container's seccomp profile, not setpriv or the firewall, so
-    // the stub does not remove it: refused (a pass) in the workspace container, created (a fail) elsewhere.
-    if (isWorkspaceContainer(process.env)) {
-      expect(lineOf(r, "userns-refused")).toMatchObject({ ok: true });
-      expect(lineOf(r, "userns-refused").reason).toMatch(/unshare failed: Operation not permitted/);
-    } else {
-      expect(lineOf(r, "userns-refused")).toMatchObject({ ok: false });
-    }
+    // The user namespace wall is the drop's NO_USERNS filter, after setpriv, so the stub does not
+    // remove it: refused (a pass) on any Linux host.
+    expect(lineOf(r, "userns-refused")).toMatchObject({ ok: true });
+    expect(lineOf(r, "userns-refused").reason).toMatch(/unshare failed: Operation not permitted/);
     // The bounding set is read from this process. The isolation suite runs inside the workspace
     // container holding exactly the API's capabilities, so there it is the API's (a pass); anywhere
     // else it is not.
@@ -1227,7 +1229,7 @@ describe("real probes through a stub setpriv", () => {
     for (const l of lines)
       expect(
         l.startsWith(`${drop} ${process.execPath} -e `) ||
-          l === `${drop} /usr/bin/unshare --user --mount /bin/true`,
+          l === `${drop} /usr/bin/unshare --user /bin/true`,
         l,
       ).toBe(true);
     expect(lines.filter((l) => l.includes("unshare"))).toHaveLength(1);
