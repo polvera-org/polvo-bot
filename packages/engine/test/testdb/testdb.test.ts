@@ -16,6 +16,7 @@ import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, TEST_URL, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
+import { pgOnly } from "../../../../vitest.shared.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
@@ -47,7 +48,8 @@ async function run(t: TestEngine, text: string): Promise<string> {
 const notices = (events: RunEvent[]) =>
   events.flatMap((e) => (e.type === "notice" ? [{ code: e.code, message: e.message }] : []));
 
-describe.skipIf(!reachable)("the engine gives each run its slot's test database", () => {
+// pgOnly: the feature makes Postgres databases on a Postgres test server.
+describe.skipIf(!reachable || pgOnly)("the engine gives each run its slot's test database", () => {
   let db: TestDb;
   const engines: TestEngine[] = [];
 

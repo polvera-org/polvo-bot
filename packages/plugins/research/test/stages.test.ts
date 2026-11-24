@@ -28,6 +28,8 @@ const dayText = (v: unknown): string =>
     ? `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, "0")}-${String(v.getDate()).padStart(2, "0")}`
     : String(v);
 const count = (space: SpaceRef, table: string, match: Row = {}) => countRows(space, table, match);
+/** A `jsonb` column: the driver's parsed value (Postgres) or the JSON text (SQLite). */
+const parsed = (v: unknown): Row => (typeof v === "string" ? JSON.parse(v) : v) as Row;
 
 describe.skipIf(!available)("stages against the database", () => {
   let db: TestDb;
@@ -104,11 +106,11 @@ describe.skipIf(!available)("stages against the database", () => {
       (x, y) => Number(x.rank) - Number(y.rank),
     );
     expect(signals.length).toBeGreaterThan(0);
-    expect(signals.map((s) => (s.components as Row).story_id)).toContain(lantern);
+    expect(signals.map((s) => parsed(s.components).story_id)).toContain(lantern);
 
     expect(out.dossier!.counts).toMatchObject({ dossiers: 1 });
     const [d] = await rows(b.space, "rs_dossiers", { story_id: lantern });
-    const json = d!.json as {
+    const json = parsed(d!.json) as unknown as {
       claims: { text: string; sources: string[] }[];
       sources: { id: string; url: string }[];
     };
@@ -124,7 +126,7 @@ describe.skipIf(!available)("stages against the database", () => {
     // The run is closed, with every stage's result kept.
     const [run] = await rows(b.space, "rs_runs", { id: researchRunId });
     expect(run!.status).toBe("ok");
-    expect(Object.keys((run!.summary as { stages: Row }).stages)).toEqual(
+    expect(Object.keys(parsed(run!.summary).stages as Row)).toEqual(
       expect.arrayContaining(["collect", "enrich", "cluster", "corroborate", "score", "dossier"]),
     );
 
@@ -186,7 +188,7 @@ describe.skipIf(!available)("stages against the database", () => {
     const retried = await b.call("research_enrich", { researchRunId });
     expect(retried.output).toMatchObject({ reused: false, counts: { enriched: 4 } });
     const [run] = await rows(b.space, "rs_runs", { id: researchRunId });
-    expect((run!.summary as { stages: Row }).stages.enrich).toMatchObject({ output: { counts: { enriched: 4 } } });
+    expect((parsed(run!.summary).stages as Row).enrich).toMatchObject({ output: { counts: { enriched: 4 } } });
   });
 
   it("without the OpenRouter key: basic summaries, no paid calls, no dossier, and the digest still has stories", async () => {
