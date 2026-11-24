@@ -332,8 +332,25 @@ jobs:
           if [ -n "$SHARD" ]; then shard=("--shard=$SHARD"); fi
           force=()
           if [ "$FORCE" = true ]; then force=(--force); fi
+          # The parallel lane: every test file but the serial lane's (scripts/test-lanes.mjs).
+          read -ra exclude <<< "$(node scripts/test-lanes.mjs exclude)"
           pnpm turbo run test "${filters[@]}" "${force[@]}" --continue --concurrency=1 --summarize -- \
-            "${shard[@]}" --reporter=default --reporter=json --outputFile.json=.vitest/report.json
+            "${shard[@]}" "${exclude[@]}" --reporter=default --reporter=json --outputFile.json=.vitest/report.json
+      # The serial lane (scripts/test-lanes.mjs): timing and wall tests, alone after the rest, in the
+      # group's first shard. Runs when the parallel lane failed too: one red step does not hide another.
+      - name: Test (serial lane)
+        id: serial
+        if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' && matrix.serial != '' }}
+        env:
+          SERIAL: ${{ matrix.serial }}
+          FORCE: ${{ needs.scope.outputs.force }}
+        run: |
+          read -ra filters <<< "$SERIAL"
+          read -ra files <<< "$(node scripts/test-lanes.mjs filters)"
+          force=()
+          if [ "$FORCE" = true ]; then force=(--force); fi
+          pnpm turbo run test "${filters[@]}" "${force[@]}" --continue --concurrency=1 --summarize -- \
+            --passWithNoTests "${files[@]}" --reporter=default --reporter=json --outputFile.json=.vitest/report-serial.json
       - name: Turbo summary
         if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' }}
         continue-on-error: true

@@ -21,9 +21,11 @@
 //   packages   JSON array of affected package names; [] in full mode (no filter: everything)
 //   filter     turbo flags for the package checks: "--filter=a --filter=b", "" in full mode
 //   code       true when lint and typecheck run over packages (filter, or everything in full mode)
-//   groups     JSON array of test-matrix entries: { name, id, group, packages, filter, shard, db }
-//              (`id` is `name` made safe for a cache key: "engine-1", "api"; `db` is "pg",
-//              "sqlite" or false: a group with database suites runs once on each backend)
+//   groups     JSON array of test-matrix entries: { name, id, group, packages, filter, shard, db,
+//              serial } (`id` is `name` made safe for a cache key: "engine-1", "api"; `db` is
+//              "pg", "sqlite" or false: a group with database suites runs once on each backend;
+//              `serial` the turbo filters of the entry's packages with a serial test lane,
+//              scripts/test-lanes.mjs, "" when none: the first shard runs that lane, after the rest)
 //   lint_root  true when the root files' lint runs (`pnpm lint:root`)
 //   isolation  true when the isolation suites run
 //   scripts    true when the script tests run on Linux
@@ -33,6 +35,7 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { SERIAL } from "./test-lanes.mjs";
 
 /** Files whose change can affect every package, or how checks run: always a full run (D4). */
 export const FULL_FILES = [
@@ -147,6 +150,11 @@ export function groupsFor(affected, { full = false } = {}) {
     const filter = members
       ? members.map((n) => `--filter=${n}`).join(" ")
       : named.map((n) => `--filter=!${n}`).join(" ");
+    const serial = (members ?? Object.keys(SERIAL).filter((n) => !named.includes(n)))
+      .filter((n) => SERIAL[n]?.length > 0)
+      .sort()
+      .map((n) => `--filter=${n}`)
+      .join(" ");
     for (const db of g.db ? ["pg", "sqlite"] : [false]) {
       for (let i = 1; i <= g.shards; i++) {
         const shard = g.shards > 1 ? `${i}/${g.shards}` : "";
@@ -160,6 +168,7 @@ export function groupsFor(affected, { full = false } = {}) {
           filter,
           shard,
           db,
+          serial: i === 1 ? serial : "",
         });
       }
     }

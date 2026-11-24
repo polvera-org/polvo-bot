@@ -296,6 +296,26 @@ describe("decide: full", () => {
     assert.equal(run([]).mode, "full");
   });
 
+  test("serial lane: the first shard of a group runs it for its packages that have one", () => {
+    const s = run(["packages/db/src/repos/agents.ts", "packages/workspaces/src/x.ts"]);
+    assert.deepEqual(
+      s.groups.map((g) => [g.id, g.serial]),
+      [
+        ["engine-1", "--filter=@polvo/engine"],
+        ["engine-2", ""],
+        ["engine-1-sqlite", "--filter=@polvo/engine"],
+        ["engine-2-sqlite", ""],
+        ["api", "--filter=@polvo/api"],
+        ["api-sqlite", "--filter=@polvo/api"],
+        ["rest", ""],
+        ["rest-sqlite", ""],
+      ],
+    );
+    const full = groupsFor([], { full: true });
+    assert.equal(full.find((g) => g.id === "rest").serial, "--filter=@polvo/plugin-cursor");
+    assert.equal(full.find((g) => g.id === "frontend").serial, "");
+  });
+
   test("full mode needs no package list: the rest group excludes the named ones", () => {
     const rest = groupsFor([], { full: true }).find((g) => g.group === "rest");
     assert.equal(
