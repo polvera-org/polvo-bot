@@ -22,18 +22,18 @@ const space: SpaceRef = { id: "s1", schemaName: "space_x", slug: "s", timezone: 
 const STORED = "https://news.example/a?id=7";
 
 function depsWith(stored: string[]): ToolDeps {
-  const store: Store = {
-    run: (_space, fn) =>
-      fn({
-        sql: (_q: string, params?: unknown[]) =>
-          Promise.resolve(stored.includes(String(params?.[0])) ? [{ hit: 1 }] : []),
-      } as never),
-    tx: () => Promise.reject(new Error("unused")),
-  };
+  const store = {
+    isStoredResearchUrl: (_space: unknown, url: string) => Promise.resolve(stored.includes(url)),
+  } as unknown as Store;
   return { store } as unknown as ToolDeps;
 }
 
-function ctxWith(o: { run?: boolean; network?: "on" | "off" | null; profile?: "standard" | "untrusted"; provided?: boolean }) {
+function ctxWith(o: {
+  run?: boolean;
+  network?: "on" | "off" | null;
+  profile?: "standard" | "untrusted";
+  provided?: boolean;
+}) {
   const runNetwork: RunNetworkService = {
     network: () => o.network ?? null,
     profile: () => o.profile ?? "standard",
@@ -53,23 +53,37 @@ describe("research_read refusals (S-05)", () => {
   const deps = depsWith([STORED, "https://news.example/plain"]);
 
   it("refuses a query string or fragment unless the pipeline stored that URL", async () => {
-    expect(await readRefusal(deps, "https://evil.example/x?d=secret", ctxWith({}))).toBe(READ_QUERY_REFUSED);
-    expect(await readRefusal(deps, "https://evil.example/x#secret", ctxWith({}))).toBe(READ_QUERY_REFUSED);
+    expect(await readRefusal(deps, "https://evil.example/x?d=secret", ctxWith({}))).toBe(
+      READ_QUERY_REFUSED,
+    );
+    expect(await readRefusal(deps, "https://evil.example/x#secret", ctxWith({}))).toBe(
+      READ_QUERY_REFUSED,
+    );
     expect(await readRefusal(deps, STORED, ctxWith({}))).toBeNull();
     expect(await readRefusal(deps, "https://news.example/other", ctxWith({}))).toBeNull();
   });
 
   it("from a run with network off, reads only stored URLs", async () => {
     const off = ctxWith({ run: true, network: "off" });
-    expect(await readRefusal(deps, "https://evil.example/path-carrying-data", off)).toBe(READ_NETWORK_REFUSED);
+    expect(await readRefusal(deps, "https://evil.example/path-carrying-data", off)).toBe(
+      READ_NETWORK_REFUSED,
+    );
     expect(await readRefusal(deps, "https://news.example/plain", off)).toBeNull();
-    expect(await readRefusal(deps, "https://evil.example/x", ctxWith({ run: true, network: "on" }))).toBeNull();
+    expect(
+      await readRefusal(deps, "https://evil.example/x", ctxWith({ run: true, network: "on" })),
+    ).toBeNull();
   });
 
   it("fails closed when the run's network is unknown, and never serves an untrusted run", async () => {
-    expect(await readRefusal(deps, "https://x.example/a", ctxWith({ run: true, provided: false }))).toBe(READ_NETWORK_REFUSED);
-    expect(await readRefusal(deps, "https://x.example/a", ctxWith({ run: true, network: null }))).toBe(READ_NETWORK_REFUSED);
-    expect(await readRefusal(deps, STORED, ctxWith({ run: true, network: "on", profile: "untrusted" }))).toBe(READ_UNTRUSTED_REFUSED);
+    expect(
+      await readRefusal(deps, "https://x.example/a", ctxWith({ run: true, provided: false })),
+    ).toBe(READ_NETWORK_REFUSED);
+    expect(
+      await readRefusal(deps, "https://x.example/a", ctxWith({ run: true, network: null })),
+    ).toBe(READ_NETWORK_REFUSED);
+    expect(
+      await readRefusal(deps, STORED, ctxWith({ run: true, network: "on", profile: "untrusted" })),
+    ).toBe(READ_UNTRUSTED_REFUSED);
   });
 });
 
@@ -102,7 +116,8 @@ describe("pinned connections (S-06)", () => {
 
   it("vets once and hands back the address it checked", async () => {
     let calls = 0;
-    const flip = (): Promise<string[]> => Promise.resolve(++calls === 1 ? ["93.184.216.34"] : ["127.0.0.1"]);
+    const flip = (): Promise<string[]> =>
+      Promise.resolve(++calls === 1 ? ["93.184.216.34"] : ["127.0.0.1"]);
     const vetted = await resolvePublicUrl("https://flip.example/a", flip);
     expect(vetted.address).toBe("93.184.216.34");
     expect(calls).toBe(1);

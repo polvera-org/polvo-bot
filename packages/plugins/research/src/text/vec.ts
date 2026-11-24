@@ -34,20 +34,6 @@ export function runningMean(
   return out.map((v) => v / norm);
 }
 
-/** pgvector text form: `[0.1,0.2,...]`. */
-export const toPgVector = (vec: ArrayLike<number>): string => `[${Array.from(vec).join(",")}]`;
-
-/** pgvector text form back to numbers. */
-export function fromPgVector(text: unknown): number[] {
-  if (Array.isArray(text)) return text.map(Number);
-  if (typeof text !== "string") return [];
-  return text
-    .replace(/^\[|\]$/g, "")
-    .split(",")
-    .filter(Boolean)
-    .map(Number);
-}
-
 /** Task prefixes the nomic models expect. The local embedder strips them. */
 export const PREFIX = Object.freeze({
   document: "search_document: ",

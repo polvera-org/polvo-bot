@@ -2,9 +2,8 @@
 // Ported from cib `apps/pulse/src/signal.ts`, `snapshot.ts` and `clusterCoverage` in
 // `apps/pulse/src/research.ts`. Score = 0.15 velocity + 0.15 traction + 0.15 novelty + 0.30 fit
 // + 0.25 coverage; velocity and traction are percentile ranks among the candidates.
-import { saveSignals } from "@polvo/db/research";
+import type { ScoreReads } from "@polvo/db";
 
-import { dbNow, type Db } from "../store/db.js";
 import { outletDomain } from "../text/urls.js";
 import type { Enrichment } from "./enrich.js";
 import type { Counts, StageEnv } from "./env.js";
@@ -186,47 +185,18 @@ const reliability = (seen: number, corroborated: number) => (corroborated + 1) /
 
 /** Coverage 0..1 per cluster: its best story, over distinct outlets weighted by learned reliability. */
 async function coverageOf(
-  h: Db,
+  reads: ScoreReads,
   clusterIds: number[],
 ): Promise<Map<number, { coverage: number; storyId: number }>> {
   const out = new Map<number, { coverage: number; storyId: number }>();
   if (!clusterIds.length) return out;
-  const rows = await h.sql<{
-    cluster_id: string;
-    story_id: string;
-    domains: string[];
-    urls: string[];
-  }>(
-    `select i.cluster_id, s.id as story_id,
-            array_remove(array_agg(distinct ss.domain), null) as domains,
-            coalesce(array_agg(distinct i.url_canonical) filter (where si.role = 'source'), '{}') as urls
-       from rs_items i
-       join rs_story_items si on si.item_id = i.id
-       join rs_stories s on s.id = si.story_id
-       left join rs_story_sources ss on ss.story_id = s.id
-      where i.cluster_id = any($1::bigint[])
-      group by i.cluster_id, s.id`,
-    [clusterIds],
-  );
+  const rows = await reads.storyLinks(clusterIds);
   const domainsOf = (r: (typeof rows)[number]) =>
     [...r.domains, ...r.urls.map(outletDomain)].filter(Boolean).map(outletDomain);
   const all = [...new Set(rows.flatMap(domainsOf))];
   const stats = new Map<string, { weight: number; seen: number; corroborated: number }>();
-  if (all.length)
-    for (const r of await h.sql<{
-      domain: string;
-      weight: number;
-      seen_count: number;
-      corroborated_count: number;
-    }>(
-      "select domain, weight, seen_count, corroborated_count from rs_source_stats where domain = any($1::text[])",
-      [all],
-    ))
-      stats.set(r.domain, {
-        weight: Number(r.weight),
-        seen: Number(r.seen_count),
-        corroborated: Number(r.corroborated_count),
-      });
+  for (const r of await reads.sourceStats(all))
+    stats.set(r.domain, { weight: r.weight, seen: r.seen, corroborated: r.corroborated });
   for (const r of rows) {
     let total = 0;
     for (const d of new Set(domainsOf(r))) {
@@ -234,77 +204,52 @@ async function coverageOf(
       total += s.weight * (0.5 + reliability(s.seen, s.corroborated));
     }
     const coverage = Math.min(1, total / COVERAGE_FULL);
-    const id = Number(r.cluster_id);
+    const id = r.clusterId;
     if (!out.has(id) || coverage > out.get(id)!.coverage)
-      out.set(id, { coverage, storyId: Number(r.story_id) });
+      out.set(id, { coverage, storyId: r.storyId });
   }
   return out;
 }
 
-export async function scoreClusters(h: Db, at: Date, topicIds: string[]): Promise<Scored[]> {
-  const clusters = await h.sql<{
-    id: string;
-    label: string | null;
-    first_seen_at: Date;
-    novelty: number | null;
-  }>(
-    `select c.id, c.label, c.first_seen_at,
-            (select max(1 - (o.centroid <=> c.centroid)) from rs_clusters o
-              where o.id <> c.id and o.first_seen_at >= $2 and o.first_seen_at < $3) as novelty
-       from rs_clusters c where c.last_seen_at >= $1`,
-    [
-      new Date(at.getTime() - ACTIVE_HOURS * HOUR),
-      new Date(at.getTime() - 28 * 24 * HOUR),
-      new Date(at.getTime() - ACTIVE_HOURS * HOUR),
-    ],
-  );
+export async function scoreClusters(
+  reads: ScoreReads,
+  at: Date,
+  topicIds: string[],
+): Promise<Scored[]> {
+  const clusters = await reads.clusters({
+    activeSince: new Date(at.getTime() - ACTIVE_HOURS * HOUR),
+    noveltyFrom: new Date(at.getTime() - 28 * 24 * HOUR),
+    noveltyTo: new Date(at.getTime() - ACTIVE_HOURS * HOUR),
+  });
   if (!clusters.length) return [];
-  const ids = clusters.map((c) => Number(c.id));
-  const members: Member[] = (
-    await h.sql<Record<string, unknown>>(
-      `select i.id as item_id, coalesce(i.cluster_id, root.cluster_id) as cluster_id, i.duplicate_of is not null as is_dup,
-              i.source_id, i.url_canonical, i.first_seen_at, i.published_at,
-              coalesce(i.enrichment, root.enrichment) as enrichment, i.brand_fit
-         from rs_items i left join rs_items root on root.id = i.duplicate_of
-        where coalesce(i.cluster_id, root.cluster_id) = any($1::bigint[])`,
-      [ids],
-    )
-  ).map((r) => ({
-    itemId: Number(r.item_id),
-    clusterId: Number(r.cluster_id),
-    isDup: r.is_dup === true,
-    sourceId: r.source_id === null ? null : Number(r.source_id),
-    urlCanonical: String(r.url_canonical),
-    seenAt: new Date(r.first_seen_at as string),
-    publishedAt: r.published_at ? new Date(r.published_at as string) : null,
+  const ids = clusters.map((c) => c.id);
+  const members: Member[] = (await reads.members(ids)).map((r) => ({
+    itemId: r.itemId,
+    clusterId: r.clusterId,
+    isDup: r.isDup,
+    sourceId: r.sourceId,
+    urlCanonical: r.urlCanonical,
+    seenAt: r.firstSeenAt,
+    publishedAt: r.publishedAt,
     enrichment: (r.enrichment as Enrichment | null) ?? null,
-    fit: r.brand_fit === null ? null : Number(r.brand_fit),
+    fit: r.brandFit,
   }));
   const canonicalIds = [...new Set(members.filter((m) => !m.isDup).map((m) => m.itemId))];
   const metrics = new Map<number, Observation[]>();
-  if (canonicalIds.length)
-    for (const r of await h.sql<Record<string, unknown>>(
-      `select item_id, observed_at, views, likes, comments, shares from (
-         select *, row_number() over (partition by item_id order by observed_at desc) as rn
-           from rs_item_metrics where item_id = any($1::bigint[])) x where rn <= 2`,
-      [canonicalIds],
-    )) {
-      const id = Number(r.item_id);
-      if (!metrics.has(id)) metrics.set(id, []);
-      metrics
-        .get(id)!
-        .push({
-          observedAt: r.observed_at as Date,
-          views: r.views,
-          likes: r.likes,
-          comments: r.comments,
-          shares: r.shares,
-        });
-    }
-  const coverage = await coverageOf(h, ids);
+  for (const r of await reads.latestMetrics(canonicalIds)) {
+    if (!metrics.has(r.itemId)) metrics.set(r.itemId, []);
+    metrics.get(r.itemId)!.push({
+      observedAt: r.observedAt,
+      views: r.views,
+      likes: r.likes,
+      comments: r.comments,
+      shares: r.shares,
+    });
+  }
+  const coverage = await coverageOf(reads, ids);
 
   const candidates: Candidate[] = clusters.map((c) => {
-    const id = Number(c.id);
+    const id = c.id;
     const mine = members.filter((m) => m.clusterId === id);
     const items = mine
       .filter((m) => !m.isDup)
@@ -350,10 +295,7 @@ export async function scoreClusters(h: Db, at: Date, topicIds: string[]): Promis
       eligible: quality.length > 0,
       velocity: velocityRaw(mine, new Date(at.getTime() - VELOCITY_WINDOW_HOURS * HOUR)),
       traction: clusterTraction(items.map((m) => m.traction)),
-      novelty: noveltyRaw(
-        c.novelty === null ? null : Number(c.novelty),
-        (at.getTime() - new Date(c.first_seen_at).getTime()) / (24 * HOUR),
-      ),
+      novelty: noveltyRaw(c.novelty, (at.getTime() - c.firstSeenAt.getTime()) / (24 * HOUR)),
       fit,
       coverage: cov?.coverage ?? 0,
       storyId: cov?.storyId ?? null,
@@ -364,14 +306,14 @@ export async function scoreClusters(h: Db, at: Date, topicIds: string[]): Promis
   return score(candidates);
 }
 
-export async function scoreStage(env: StageEnv, runId: number): Promise<Counts> {
-  return env.store.tx(env.space, async (h) => {
+export function scoreStage(env: StageEnv, runId: number): Promise<Counts> {
+  return env.store.scoreResearchRun(env.space, runId, async (reads) => {
     const scored = await scoreClusters(
-      h,
-      await dbNow(h),
+      reads,
+      new Date(),
       env.config.topics.map((t) => t.id),
     );
-    const rows = scored.slice(0, TOP_N).map((c, i) => ({
+    const signals = scored.slice(0, TOP_N).map((c, i) => ({
       rank: i + 1,
       clusterId: c.clusterId,
       score: c.score,
@@ -379,7 +321,6 @@ export async function scoreStage(env: StageEnv, runId: number): Promise<Counts> 
       headline: c.headline || c.label || "(untitled)",
       itemIds: c.itemIds,
     }));
-    await saveSignals(h.db, runId, rows);
-    return { candidates: scored.length, signals: rows.length };
+    return { signals, result: { candidates: scored.length, signals: signals.length } };
   });
 }

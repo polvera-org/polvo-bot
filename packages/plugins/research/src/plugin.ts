@@ -99,15 +99,9 @@ export function createResearchPlugin(o: ResearchPluginOptions = {}): Plugin {
     };
     const problems = [...config.problems];
     try {
-      const failing = await store.run(ctx.space, ({ sql }) =>
-        sql<{ source_key: string; last_error: string }>(
-          `select source_key, last_error from rs_sources
-            where last_error is not null and (last_ok_at is null or last_ok_at < now() - interval '2 days')
-            order by source_key limit 5`,
-        ),
-      );
+      const failing = await store.failingResearchSources(ctx.space, 5);
       for (const f of failing)
-        problems.push(`Source ${f.source_key} has been failing: ${f.last_error.slice(0, 120)}`);
+        problems.push(`Source ${f.sourceKey} has been failing: ${f.lastError.slice(0, 120)}`);
     } catch (err) {
       detail["source status"] = `unknown (${errorText(err).slice(0, 80)})`;
     }
