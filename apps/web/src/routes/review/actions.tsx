@@ -1,6 +1,14 @@
 import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
-import type { ApprovalStatus } from "@polvo/shared";
-import { Button, ConfirmDialog, Dialog, Icon, Textarea, useToast } from "@polvo/ui";
+import { GITHUB_ANSWER_NOTE_MAX, type ApprovalStatus } from "@polvo/shared";
+import {
+  Button,
+  ConfirmDialog,
+  Dialog,
+  Icon,
+  SegmentedControl,
+  Textarea,
+  useToast,
+} from "@polvo/ui";
 import { useState, type ReactNode } from "react";
 
 import {
@@ -16,6 +24,7 @@ import {
   type ChildMergeResult,
   type QueueEntry,
 } from "../../api";
+import { retryGithubAnswerPost, useAnswerGithubQuestion } from "../../api/github";
 import { UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
 import { mergeOutcomeWords, refusalWords } from "../../lib/children";
 import { ProposalCard } from "../chat/ProposalStack";
@@ -42,8 +51,10 @@ export function Actions({ entry, onDecided }: { entry: QueueEntry; onDecided?: (
       // Its card brings its own buttons: `ProposalEntry`.
       return null;
     case "github":
-      // Read-only: settled on GitHub, where its link goes. Polvo never merges.
-      return null;
+      // A question can be answered here; the rest is settled on GitHub. Polvo never merges.
+      return entry.actions.includes("answer") ? (
+        <GithubAnswer entry={entry} onDecided={onDecided} />
+      ) : null;
   }
 }
 
@@ -363,5 +374,101 @@ function SendBack({
         onChange={(e) => setNote(e.target.value)}
       />
     </Dialog>
+  );
+}
+
+/**
+ * A bot's question on a pull request, answered here (github-loop design §5): pick an option (the
+ * one polvo would pick comes chosen), add a note if you like, send. The answer is kept at once;
+ * polvo then says it in the thread on GitHub and resolves it. When that post fails, the answer
+ * stays and the toast offers to try again.
+ */
+function GithubAnswer({ entry, onDecided }: { entry: QueueEntry; onDecided?: () => void }) {
+  const q = entry.question;
+  const options = q?.options ?? [];
+  const [choice, setChoice] = useState(q?.recommended ?? options[0] ?? "");
+  const [note, setNote] = useState("");
+  const [tried, setTried] = useState(false);
+  const answer = useAnswerGithubQuestion();
+  const { toast } = useToast();
+  const id = entry.sourceId;
+  const empty = !choice && note.trim() === "";
+
+  const notPosted = (message: string | null) =>
+    toast({
+      id: `github-answer:${id}`,
+      title: "Saved. Not posted on GitHub yet.",
+      description: message ?? undefined,
+      variant: "warning",
+      duration: 0,
+      action: { label: "Try again", onClick: retry },
+    });
+  function retry() {
+    retryGithubAnswerPost(id).then(
+      (res) =>
+        res.posted
+          ? toast({ id: `github-answer:${id}`, title: "Posted on GitHub.", variant: "success" })
+          : notPosted(res.message),
+      (err: unknown) => notPosted(errorMessage(err, "GitHub did not take it. Try again later.")),
+    );
+  }
+
+  const send = () => {
+    setTried(true);
+    if (empty) return;
+    answer.mutate(
+      {
+        id,
+        body: { ...(choice ? { choice } : {}), ...(note.trim() ? { note: note.trim() } : {}) },
+      },
+      {
+        onSuccess: (res) => {
+          if (res.posted)
+            toast({ title: "Answered. The fix starts from your answer.", variant: "success" });
+          else notPosted(res.message);
+          onDecided?.();
+        },
+        onError: (err) => {
+          if (err instanceof ApiError && err.status === 409)
+            toast({ title: errorMessage(err, "This was already answered."), variant: "info" });
+          else
+            toast({
+              title: errorMessage(err, "Couldn't send your answer. Try again."),
+              variant: "danger",
+            });
+        },
+      },
+    );
+  };
+
+  return (
+    <div className="review-answer">
+      {options.length > 0 ? (
+        <SegmentedControl
+          aria-label="Your answer"
+          className="review-answer__options"
+          options={options.map((o) => ({
+            value: o,
+            label: o === q?.recommended ? `${o} (recommended)` : o,
+          }))}
+          value={choice}
+          onValueChange={setChoice}
+        />
+      ) : null}
+      <Textarea
+        label={options.length > 0 ? "Note (optional)" : "Your answer"}
+        autosize
+        rows={2}
+        maxLength={GITHUB_ANSWER_NOTE_MAX}
+        value={note}
+        error={tried && empty ? "Write your answer." : undefined}
+        onChange={(e) => setNote(e.target.value)}
+      />
+      <div className="review-item__actions">
+        <Button variant="primary" loading={answer.isPending} onClick={send}>
+          Send answer
+        </Button>
+      </div>
+    </div>
   );
 }

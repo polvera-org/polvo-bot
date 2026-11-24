@@ -2,6 +2,7 @@ import {
   GITHUB_NODE_TYPES,
   GITHUB_PLUGIN_ID,
   applyGithubRepoPatch,
+  githubAnswerInput,
   githubAutomationResetInput,
   githubConnectInput,
   githubPauseInput,
@@ -13,6 +14,7 @@ import {
   presetOf,
   type AutomationEdge,
   type AutomationNode,
+  type GithubAnswerResult,
   type GithubAnswerer,
   type GithubConnectionDto,
   type GithubFixMode,
@@ -41,6 +43,7 @@ import {
   type ManagedKind,
 } from "../fixtures/github";
 import { defaultRuntime, type PluginRuntimeRow } from "../fixtures/plugins";
+import { GITHUB_QUEUE_SPACE, githubQueueEntries } from "../fixtures/githubQueue";
 import { conflict, HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
 import { T, type AgentRow, type AutomationRow, type AutomationRunRow } from "../types";
 import { enabledPlugins } from "./plugins";
@@ -54,6 +57,8 @@ import { inSpace } from "./util";
  */
 
 const STATE = "githubState";
+/** Questions of the review queue answered here (`fixtures/githubQueue.ts`), by id. */
+const ANSWERED = "githubAnswered";
 const SOURCES = "automationSources";
 const RUNTIME = "pluginRuntime";
 const BASE = "/plugins/github";
@@ -360,10 +365,54 @@ function installOrUpdate(
   });
 }
 
+interface GhAnsweredRow {
+  id: string;
+  space: string;
+  posted: boolean;
+}
+
+/** The queue's questions answered in this space: gone from the queue. */
+export function answeredGithubQuestions(ctx: MockContext): Set<string> {
+  const space = ctx.space();
+  return new Set(
+    ctx.db
+      .table<GhAnsweredRow>(ANSWERED)
+      .all()
+      .filter((r) => r.space === space)
+      .map((r) => r.id),
+  );
+}
+
+/** The mock's stand-in for GitHub refusing the bot's reply: a note that says "offline". */
+const OFFLINE = /offline/i;
+const NOT_POSTED = "Saved in Polvo, but it could not be posted on GitHub. The fix still starts from it.";
+
 const CUSTOM =
   "This repository runs a custom automation. Edit it in Automations, or reset it.";
 
 export const routes = [
+  // The review queue's question, answered here (github-loop design §5). Once: a second answer is a
+  // 409. The id is the queue's (`fixtures/githubQueue.ts`), so it is not under `load`'s state.
+  route("POST", `${BASE}/questions/:id/answer`, (ctx): GithubAnswerResult => {
+    const v = parse(githubAnswerInput, ctx.body);
+    const id = ctx.params.id!;
+    const question = githubQueueEntries(new Date(ctx.now())).find((e) => e.sourceId === id && e.question);
+    if (ctx.space() !== GITHUB_QUEUE_SPACE || !question) throw notFound("That question");
+    if (answeredGithubQuestions(ctx).has(id)) throw conflict("This question was already answered.");
+    if (v.choice && !question.question!.options.includes(v.choice)) throw invalid("Pick one of the question's options.");
+    const posted = !OFFLINE.test(v.note ?? "");
+    ctx.db.table<GhAnsweredRow>(ANSWERED).insert({ id, space: ctx.space(), posted });
+    return { posted, message: posted ? null : NOT_POSTED };
+  }),
+
+  route("POST", `${BASE}/questions/:id/answer/post`, (ctx): GithubAnswerResult => {
+    const table = ctx.db.table<GhAnsweredRow>(ANSWERED);
+    const row = table.get(ctx.params.id!);
+    if (!row || row.space !== ctx.space()) throw conflict("This question was not answered in Polvo.");
+    table.update(row.id, { posted: true });
+    return { posted: true, message: null };
+  }),
+
   route("GET", `${BASE}/overview`, (ctx) => overviewOf(ctx, load(ctx))),
 
   route("GET", `${BASE}/connection`, (ctx) => load(ctx).connection),
