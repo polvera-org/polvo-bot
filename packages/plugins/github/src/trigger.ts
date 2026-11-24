@@ -55,6 +55,8 @@ interface Armed {
   fired: Map<number, string>;
   /** `<pr>@<head>`: ticks GitHub was still computing whether the head merges (`mergeable: null`). */
   unknownMerge?: Map<string, number>;
+  /** `<pr>@<head>:<base>`: when a `base_sync` was first fired for it (a sync that never wrote a row). */
+  syncFired?: Map<string, number>;
   ticks: number;
   /** Answers fired (`<question id>@<answered at>`): not fired again in a bigger set. */
   answered?: Set<string>;
@@ -249,8 +251,21 @@ async function baseWatch(s: Scope, pr: GhPr, armed: Armed): Promise<BaseWatch> {
   }
   waits.delete(key);
   const state = pull.mergeable_state;
-  if (state === "dirty" || state === "behind") return { kind: "sync", state, baseSha: pull.base.sha.toLowerCase() };
-  return { kind: "review" };
+  if (state !== "dirty" && state !== "behind") return { kind: "review" };
+  const baseSha = pull.base.sha.toLowerCase();
+  // A sync fired for this head and base that never wrote its ledger row (its run failed before the
+  // node did, or the automation routes `base_sync` elsewhere): the same key never fires again, so
+  // after `SYNC_SETTLE_MS` the head is reviewed as it is rather than never.
+  const fired = (armed.syncFired ??= new Map());
+  const firedKey = `${pr.number}@${pr.headSha}:${baseSha}`;
+  const at = fired.get(firedKey);
+  if (at === undefined) fired.set(firedKey, now);
+  else if (now - at >= SYNC_SETTLE_MS) {
+    fired.delete(firedKey);
+    s.ctx.log.warn({ pr: pr.number, head: pr.headSha }, "github: the base sync left no trace; reviewing the head as it is");
+    return { kind: "review" };
+  }
+  return { kind: "sync", state, baseSha };
 }
 
 /**

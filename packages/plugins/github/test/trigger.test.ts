@@ -6,7 +6,7 @@ import { GITHUB_PR_EVENTS, githubPullRequestTriggerConfig, type GithubPullReques
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import type { FakeActionsRun } from "../src/testing/index.js";
-import { pollOnce } from "../src/trigger.js";
+import { pollOnce, SYNC_SETTLE_MS } from "../src/trigger.js";
 import {
   BOT,
   databaseAvailable,
@@ -454,6 +454,20 @@ describe.skipIf(!available)("github.pull_request: the base watch (github-loop §
     await t.poll();
     expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${HEAD}:base:${BASE}`, `${REPO}#1@${HEAD}`]);
     expect(t.fired[1]!.payload.event).not.toBe("base_sync");
+  });
+
+  it("a base_sync that never wrote its ledger row gives way to the review after SYNC_SETTLE_MS", async () => {
+    const t = await setup("dirty");
+    await t.poll();
+    expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${HEAD}:base:${BASE}`]);
+    // The automation's run failed before the sync node wrote anything: no row, the key is spent.
+    w.clock.now = new Date(w.clock.now.getTime() + SYNC_SETTLE_MS - 1);
+    await t.poll();
+    expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${HEAD}:base:${BASE}`, `${REPO}#1@${HEAD}:base:${BASE}`]);
+    w.clock.now = new Date(w.clock.now.getTime() + 1);
+    await t.poll();
+    expect(t.fired.at(-1)!.key).toBe(`${REPO}#1@${HEAD}`);
+    expect(t.fired.at(-1)!.payload.event).not.toBe("base_sync");
   });
 
   it("behind fires base_sync; clean, or an automation without base_sync, reviews", async () => {
