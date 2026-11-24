@@ -4,13 +4,10 @@
 import {
   getAutomation,
   getAutomationRun,
-  getNodeRun,
   listNodeRuns,
-  lockAutomationRun,
-  withSpaceDb,
   type AutomationNodeRun,
   type AutomationRun,
-  type TenantDb,
+  type AutomationTx,
 } from "@polvo/db";
 import { DEFAULT_NODE_POLICY, type SpaceRef, type WaitRef } from "@polvo/kernel";
 
@@ -26,7 +23,6 @@ import {
   resolveNodeConfig,
   retryOrFail,
   scopeOf,
-  tenantOf,
   timed,
   typeOf,
   type AnyResult,
@@ -49,16 +45,14 @@ export async function loadWaiting(
   runId: string,
   nodeId: string,
 ): Promise<Waiting | null> {
-  const loaded = await withSpaceDb(tenantOf(space), async (db) => {
-    const run = await getAutomationRun(db, runId);
-    if (!run || !ACTIVE.includes(run.status)) return null;
-    const rows = await listNodeRuns(db, runId);
-    const automation = await getAutomation(db, run.automationId);
-    return { run, rows, automationName: automation?.name ?? "Automation" };
-  });
-  const row = loaded?.rows.find((r) => r.nodeId === nodeId);
-  if (!loaded || !row || row.status !== "waiting" || !row.waitKind || !row.waitRef) return null;
-  return { ...loaded, row, wait: { kind: row.waitKind, ref: row.waitRef } as WaitRef };
+  const run = await getAutomationRun(space, runId);
+  if (!run || !ACTIVE.includes(run.status)) return null;
+  const rows = await listNodeRuns(space, runId);
+  const row = rows.find((r) => r.nodeId === nodeId);
+  if (!row || row.status !== "waiting" || !row.waitKind || !row.waitRef) return null;
+  const automation = await getAutomation(space, run.automationId);
+  const automationName = automation?.name ?? "Automation";
+  return { run, rows, automationName, row, wait: { kind: row.waitKind, ref: row.waitRef } as WaitRef };
 }
 
 /** When a wait on a time is not due yet: that time. Otherwise null (check it now). */
@@ -117,28 +111,28 @@ export async function resumeNode(core: StepCore, space: SpaceRef, w: Waiting): P
 
 /**
  * A node left `running` by a dead worker becomes a failed attempt with reason `restart`, inside
- * the caller's transaction. Null when the run or the row moved on.
+ * the caller's transaction, which holds the run locked (`run`). Null when the run or the row moved on.
  */
 export async function failOrphan(
   core: StepCore,
-  db: TenantDb,
+  tx: AutomationTx,
   space: SpaceRef,
   orphan: AutomationNodeRun,
+  run: AutomationRun | null,
 ): Promise<{
   run: AutomationRun;
   status: "pending" | "failed";
   nextAttemptAt: Date | null;
 } | null> {
-  const run = await lockAutomationRun(db, orphan.automationRunId);
   if (!run || !ACTIVE.includes(run.status)) return null;
-  const row = await getNodeRun(db, orphan.automationRunId, orphan.nodeId);
+  const row = await tx.getNodeRun(orphan.automationRunId, orphan.nodeId);
   if (!row || row.status !== "running" || row.attempt !== orphan.attempt) return null;
   const node = readGraph(run.graph).nodes.find((n) => n.id === orphan.nodeId);
   const lookup = core.lookup(space.id);
   const type = node ? lookup.nodeType(node.type)?.value : undefined;
   const repeatable =
     node && type ? (extrasOf(type).repeatable?.(node.config, lookup) ?? false) : false;
-  const failed = await retryOrFail(core, db, row, {
+  const failed = await retryOrFail(core, tx, row, {
     policy: node ? policyOf(core, space, node) : DEFAULT_NODE_POLICY,
     error: repeatable
       ? "The app stopped while this step was running. It is safe to repeat, so it runs again."

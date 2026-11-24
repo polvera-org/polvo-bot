@@ -8,7 +8,6 @@ import { randomUUID } from "node:crypto";
 
 import {
   createAutomation,
-  createNodeRuns,
   deleteAutomation,
   disableAutomationsRequiring,
   findBundledCopy,
@@ -25,8 +24,6 @@ import {
   listWorkspaces,
   setAutomationEnabled,
   updateAutomation,
-  updateNodeRun,
-  withSpaceDb,
   type Automation,
   type AutomationNodeRun,
   type AutomationRun,
@@ -331,7 +328,6 @@ export interface Automations {
   hub: ScheduleHub;
 }
 
-const tenantOf = (space: SpaceRef) => ({ spaceId: space.id, schemaName: space.schemaName });
 const EMPTY_GRAPH: AutomationGraph = { nodes: [], edges: [] };
 const RETRYABLE_RUNS: readonly string[] = ["failed", "partial", "cancelled"];
 
@@ -368,10 +364,8 @@ export function createAutomations(deps: AutomationsDeps): Automations {
 
   /** The lookup plus what only the database knows: which agents and workspaces exist. */
   async function fullLookup(space: SpaceRef): Promise<SpaceLookup> {
-    const { agents, workspaces } = await withSpaceDb(tenantOf(space), async (db) => ({
-      agents: new Set((await listAgents(db)).map((a) => a.id)),
-      workspaces: new Set((await listWorkspaces(db)).map((w) => w.id)),
-    }));
+    const agents = new Set((await listAgents(space)).map((a) => a.id));
+    const workspaces = new Set((await listWorkspaces(space)).map((w) => w.id));
     return {
       ...lookup(space.id),
       agentExists: (id) => agents.has(id),
@@ -392,18 +386,17 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     ...(deps.graceMs !== undefined ? { graceMs: deps.graceMs } : {}),
     // After a restart a schedule continues from its last recorded slot, but never from before
     // the owner last changed the automation: switching it on does not replay the past.
-    cursor: (space, automationId) =>
-      withSpaceDb(tenantOf(space), async (db) => {
-        const automation = await getAutomation(db, automationId);
-        if (!automation) return null;
-        const last = await getLatestAutomationRun(db, automationId, {
-          triggerType: "core.schedule",
-        });
-        const slot = last ? new Date(last.triggerKey) : null;
-        // Changed in this process: by this process's clock. Otherwise by the row.
-        const since = touched.get(automationId) ?? automation.updatedAt;
-        return slot && !Number.isNaN(slot.getTime()) && slot > since ? slot : since;
-      }),
+    cursor: async (space, automationId) => {
+      const automation = await getAutomation(space, automationId);
+      if (!automation) return null;
+      const last = await getLatestAutomationRun(space, automationId, {
+        triggerType: "core.schedule",
+      });
+      const slot = last ? new Date(last.triggerKey) : null;
+      // Changed in this process: by this process's clock. Otherwise by the row.
+      const since = touched.get(automationId) ?? automation.updatedAt;
+      return slot && !Number.isNaN(slot.getTime()) && slot > since ? slot : since;
+    },
   });
   const coreNodes: NodeWithExtras[] = createCoreNodes({ hub });
 
@@ -523,7 +516,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
   }
 
   async function mustGet(space: SpaceRef, automationId: string): Promise<Automation> {
-    const automation = await withSpaceDb(tenantOf(space), (db) => getAutomation(db, automationId));
+    const automation = await getAutomation(space, automationId);
     if (!automation || automation.deletedAt)
       throw new AutomationError("not_found", "That automation does not exist in this space.");
     return automation;
@@ -585,8 +578,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     const facts = graphFacts(graph, env);
     const name = input.name.trim();
     const description = input.description ?? "";
-    const automation = await withSpaceDb(tenantOf(space), (db) =>
-      createAutomation(db, {
+    const automation = await createAutomation(space, {
         name,
         description,
         enabled: input.enabled ?? false,
@@ -597,8 +589,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
         contentHash: automationHash({ name, description, graph }),
         updatedBy: input.by?.userId ?? null,
         enabledBy: input.enabled ? (input.by?.userId ?? null) : null,
-      }),
-    );
+      });
     if (automation.enabled) await ensureThread(space, automation.id);
     await rearm(space, automation.id);
     emitChanged(space, automation.id);
@@ -625,8 +616,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     const facts = graphFacts(graph, env);
     const stored = readGraph(graph);
     const graphChanged = canonicalJson(stored) !== canonicalJson(readGraph(current.graph));
-    const saved = await withSpaceDb(tenantOf(space), async (db) => {
-      let row = await updateAutomation(db, automationId, {
+    let saved = await updateAutomation(space, automationId, {
         name,
         description,
         // Only a real change of the graph bumps the version (9.6).
@@ -638,13 +628,11 @@ export function createAutomations(deps: AutomationsDeps): Automations {
           : {}),
         contentHash: automationHash({ name, description, graph: stored }),
         updatedBy: patch.by?.userId ?? null,
-      });
+    });
       // A save by a named person with the routine on stamps them as its switcher-on too, so an
       // owner's save of an existing routine restores its computer without an off/on toggle.
-      if (row && (enabled !== current.enabled || (enabled && patch.by)))
-        row = await setAutomationEnabled(db, automationId, enabled, null, patch.by?.userId ?? null);
-      return row;
-    });
+      if (saved && (enabled !== current.enabled || (enabled && patch.by)))
+      saved = await setAutomationEnabled(space, automationId, enabled, null, patch.by?.userId ?? null);
     if (!saved)
       throw new AutomationError("not_found", "That automation does not exist in this space.");
     if (saved.enabled && !current.enabled) await ensureThread(space, saved.id);
@@ -658,10 +646,8 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     automationId: string,
     by: { userId: string },
   ): Promise<boolean> {
-    const { removed, active } = await withSpaceDb(tenantOf(space), async (db) => ({
-      active: await listActiveAutomationRuns(db, automationId),
-      removed: await deleteAutomation(db, automationId),
-    }));
+    const active = await listActiveAutomationRuns(space, automationId);
+    const removed = await deleteAutomation(space, automationId);
     if (!removed) return false;
     await rearm(space, automationId);
     for (const run of active) {
@@ -721,11 +707,17 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     return fired.run;
   }
 
+  /** A run with its node rows; null when it does not exist. */
+  async function loadRun(
+    space: SpaceRef,
+    automationRunId: string,
+  ): Promise<{ run: AutomationRun; nodes: AutomationNodeRun[] } | null> {
+    const run = await getAutomationRun(space, automationRunId);
+    return run ? { run, nodes: await listNodeRuns(space, automationRunId) } : null;
+  }
+
   async function getRun(space: SpaceRef, automationRunId: string): Promise<RunDetail | null> {
-    const loaded = await withSpaceDb(tenantOf(space), async (db) => {
-      const run = await getAutomationRun(db, automationRunId);
-      return run ? { run, nodes: await listNodeRuns(db, automationRunId) } : null;
-    });
+    const loaded = await loadRun(space, automationRunId);
     if (!loaded) return null;
     const graph = readGraph(loaded.run.graph);
     const targets = new Set(graph.edges.map((e) => e.target));
@@ -752,10 +744,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     automationRunId: string,
     by: { userId: string },
   ): Promise<AutomationRun> {
-    const old = await withSpaceDb(tenantOf(space), async (db) => {
-      const run = await getAutomationRun(db, automationRunId);
-      return run ? { run, nodes: await listNodeRuns(db, automationRunId) } : null;
-    });
+    const old = await loadRun(space, automationRunId);
     if (!old) throw new AutomationError("not_found", "That run does not exist.");
     if (!RETRYABLE_RUNS.includes(old.run.status))
       throw new AutomationError(
@@ -798,14 +787,13 @@ export function createAutomations(deps: AutomationsDeps): Automations {
       retryOf: old.run.id,
       // The retrier, not whoever started the first run (its payload's `by`), is recorded.
       firedBy: by.userId,
-      async seed(db, run) {
+      async seed(tx, run) {
         // The new run executes the automation as it is now. A step keeps its earlier result
         // when it succeeded, it is unchanged, and so is everything that leads into it.
         const graph = readGraph(run.graph);
         const { parents } = topology(graph);
         const reused = new Set<string>();
-        await createNodeRuns(
-          db,
+        await tx.createNodeRuns(
           run.id,
           graph.nodes.map((n) => n.id),
         );
@@ -815,7 +803,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
           if (definition(graph, id) !== definition(oldGraph, id)) continue;
           if (!(parents.get(id) ?? []).every((p) => reused.has(p))) continue;
           reused.add(id);
-          await updateNodeRun(db, run.id, id, {
+          await tx.updateNodeRun(run.id, id, {
             status: "succeeded",
             attempt: before.attempt,
             input: before.input,
@@ -836,13 +824,10 @@ export function createAutomations(deps: AutomationsDeps): Automations {
 
   async function pluginDisabled(space: SpaceRef, pluginId: string): Promise<void> {
     const name = lookup(space.id).pluginName?.(pluginId) ?? pluginId;
-    const rows = await withSpaceDb(tenantOf(space), (db) =>
-      disableAutomationsRequiring(
-        db,
+    const rows = await disableAutomationsRequiring(space,
         pluginId,
         `Switched off because the ${name} plugin was switched off. Switch the plugin on, then switch this automation on again.`,
-      ),
-    );
+      );
     for (const row of rows) {
       await rearm(space, row.id);
       emitChanged(space, row.id);
@@ -857,7 +842,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
   }
 
   const defaultBundleDeps: NonNullable<AutomationsDeps["bundleDeps"]> = async (space, req) => {
-    const installed = await withSpaceDb(tenantOf(space), (db) => listAgents(db));
+    const installed = await listAgents(space);
     const agents: Record<string, string> = {};
     for (const key of req.agents) {
       const match =
@@ -922,7 +907,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
   }
 
   const findInstalled = (space: SpaceRef, pluginId: string, key: string) =>
-    withSpaceDb(tenantOf(space), (db) => findBundledCopy(db, pluginId, key, null));
+    findBundledCopy(space, pluginId, key, null);
 
   async function install(space: SpaceRef, pluginId: string, key: string): Promise<AutomationView> {
     const existing = await findInstalled(space, pluginId, key);
@@ -932,8 +917,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     const facts = graphFacts(source.graph, env);
     let automation: Automation;
     try {
-      automation = await withSpaceDb(tenantOf(space), (db) =>
-        createAutomation(db, {
+      automation = await createAutomation(space, {
           name: source.name,
           description: source.description,
           // Installed switched off, so nothing spends money until the owner says so (AUTO-19).
@@ -946,8 +930,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
           sourceVersion: String(source.entry.version),
           sourceHash: source.hash,
           contentHash: source.hash,
-        }),
-      );
+        });
     } catch (err) {
       // Two installs at once: the unique index let one through; hand back that one.
       const raced = isUniqueViolation(err) ? await findInstalled(space, pluginId, key) : undefined;
@@ -1017,8 +1000,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     const env = await fullLookup(space);
     const facts = graphFacts(source.graph, env);
     const runnable = isRunnable(validateGraph(source.graph, env));
-    const saved = await withSpaceDb(tenantOf(space), async (db) => {
-      let row = await updateAutomation(db, automation.id, {
+    let saved = await updateAutomation(space, automation.id, {
         name: source.name,
         description: source.description,
         graph: source.graph,
@@ -1028,17 +1010,15 @@ export function createAutomations(deps: AutomationsDeps): Automations {
         sourceHash: source.hash,
         contentHash: source.hash,
         ...(inst ? { sourceParams: inst.params } : {}),
-      });
+    });
       // An update never leaves something running that can no longer run.
-      if (row?.enabled && !runnable)
-        row = await setAutomationEnabled(
-          db,
+      if (saved?.enabled && !runnable)
+        saved = await setAutomationEnabled(
+          space,
           automation.id,
           false,
           "Switched off after an update: the new version needs setting up before it can run.",
         );
-      return row;
-    });
     if (!saved)
       throw new AutomationError("not_found", "That automation does not exist in this space.");
     await rearm(space, saved.id);
@@ -1121,7 +1101,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     checkInstance(q.instance);
     const params = paramsFrom(q.params);
     const find = () =>
-      withSpaceDb(tenantOf(space), (db) => findBundledCopy(db, q.pluginId, q.key, q.instance));
+      findBundledCopy(space, q.pluginId, q.key, q.instance);
     const existing = await find();
     if (existing) return instanceView(space, existing, await fullLookup(space));
     const source = await sourceOf(space, q.pluginId, q.key, { instance: q.instance, params });
@@ -1129,8 +1109,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     const facts = graphFacts(source.graph, env);
     let automation: Automation;
     try {
-      automation = await withSpaceDb(tenantOf(space), (db) =>
-        createAutomation(db, {
+      automation = await createAutomation(space, {
           name: source.name,
           description: source.description,
           // Switched off: installing is not consent to run (design §6.7, AUTO-19).
@@ -1145,8 +1124,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
           contentHash: source.hash,
           sourceInstance: q.instance,
           sourceParams: params,
-        }),
-      );
+        });
     } catch (err) {
       // Two installs at once: the unique index let one through; hand back that one.
       const raced = isUniqueViolation(err) ? await find() : null;
@@ -1191,9 +1169,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     space: SpaceRef,
     q: { pluginId: string; key?: string; instance?: string },
   ): Promise<InstanceView[]> {
-    const rows = await withSpaceDb(tenantOf(space), (db) =>
-      listAutomationInstances(db, q.pluginId, q.key),
-    );
+    const rows = await listAutomationInstances(space, q.pluginId, q.key);
     const env = await fullLookup(space);
     return rows
       .filter((a) => q.instance === undefined || a.sourceInstance === q.instance)
@@ -1277,13 +1253,11 @@ export function createAutomations(deps: AutomationsDeps): Automations {
 
     async list(space) {
       const env = await fullLookup(space);
-      const rows = await withSpaceDb(tenantOf(space), (db) => listAutomations(db));
+      const rows = await listAutomations(space);
       return rows.map((a) => viewOf(space, a, env));
     },
     async get(space, automationId) {
-      const automation = await withSpaceDb(tenantOf(space), (db) =>
-        getAutomation(db, automationId),
-      );
+      const automation = await getAutomation(space, automationId);
       if (!automation || automation.deletedAt) return null;
       return viewOf(space, automation, await fullLookup(space));
     },
@@ -1293,13 +1267,13 @@ export function createAutomations(deps: AutomationsDeps): Automations {
 
     runNow,
     listRuns: (space, automationId, limit = 50) =>
-      withSpaceDb(tenantOf(space), (db) => listAutomationRuns(db, automationId, limit)),
+      listAutomationRuns(space, automationId, limit),
     getRun,
     cancelRun: (space, automationRunId, by) => runner.cancel(space, automationRunId, by),
     retryRun: (space, automationRunId, by) => retryRun(space, automationRunId, by),
 
     async bundled(space) {
-      const installed = await withSpaceDb(tenantOf(space), (db) => listAutomations(db));
+      const installed = await listAutomations(space);
       return bundledAutomations(kernel().registry(space.id).bundles()).map((b) => ({
         pluginId: b.pluginId,
         key: b.entry.key,
@@ -1326,7 +1300,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     resetInstance,
     setEnabled: (space, automationId, enabled) => update(space, automationId, { enabled }),
     async requiredBy(space, pluginId) {
-      const rows = await withSpaceDb(tenantOf(space), (db) => listAutomations(db));
+      const rows = await listAutomations(space);
       return rows.filter((a) => a.requiresPlugins.includes(pluginId)).map((a) => a.id);
     },
   };

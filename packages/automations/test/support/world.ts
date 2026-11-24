@@ -1,7 +1,12 @@
 // One call builds everything a runner test needs: a real kernel with the fake services, a space
 // in the test database, the automations package wired to both, a clock the test moves by hand,
 // and timers that never fire (the test calls `tick()` instead of waiting).
-import { createAgent, messages, runs, sessions, withSpaceDb, type TenantContext } from "@polvo/db";
+import {
+  createAgent,
+  insertFixtureMessage,
+  insertFixtureRun,
+  insertFixtureSession,
+} from "@polvo/db";
 import {
   definePlugin,
   type Bundle,
@@ -53,55 +58,45 @@ export const noTimers: Timers = { set: () => 0, clear: () => undefined };
  * automation tables point at those rows with foreign keys, as they will with the real engine,
  * so this writes a matching row for every id a fake hands out.
  */
-export function mirrorIntoDb(fakes: FakeServices, ctx: TenantContext): void {
+export function mirrorIntoDb(fakes: FakeServices, at: SpaceRef): void {
   const start = fakes.runs.start.bind(fakes.runs);
   fakes.runs.start = async (space, input) => {
     const started = await start(space, input);
-    await withSpaceDb(ctx, async (db) => {
-      await db
-        .insert(sessions)
-        .values({ id: started.sessionId, agentId: input.agentId, originKind: "automation" })
-        .onConflictDoNothing();
-      await db
-        .insert(runs)
-        .values({
-          id: started.runId,
-          sessionId: started.sessionId,
-          agentId: input.agentId,
-          harness: "fake",
-          status: "succeeded",
-          rootRunId: started.runId,
-        })
-        .onConflictDoNothing();
+    await insertFixtureSession(at, {
+      id: started.sessionId,
+      agentId: input.agentId,
+      originKind: "automation",
+    });
+    await insertFixtureRun(at, {
+      id: started.runId,
+      sessionId: started.sessionId,
+      agentId: input.agentId,
+      harness: "fake",
+      status: "succeeded",
     });
     return started;
   };
   const routineThread = fakes.sessions.routineThread.bind(fakes.sessions);
   fakes.sessions.routineThread = async (space, automationId) => {
     const ref = await routineThread(space, automationId);
-    await withSpaceDb(ctx, (db) =>
-      db
-        .insert(sessions)
-        .values({ id: ref.sessionId, kind: "routine", agentId: null, automationId })
-        .onConflictDoNothing(),
-    );
+    await insertFixtureSession(at, {
+      id: ref.sessionId,
+      kind: "routine",
+      agentId: null,
+      automationId,
+    });
     return ref;
   };
   const post = fakes.sessions.post.bind(fakes.sessions);
   fakes.sessions.post = async (space, sessionId, msg) => {
     const posted = await post(space, sessionId, msg);
-    await withSpaceDb(ctx, (db) =>
-      db
-        .insert(messages)
-        .values({
-          id: posted.messageId,
-          sessionId,
-          authorKind: msg.author.kind,
-          text: msg.text,
-          card: msg.card ?? null,
-        })
-        .onConflictDoNothing(),
-    ).catch(() => undefined); // a session the test made up has no row to point at
+    await insertFixtureMessage(at, {
+      id: posted.messageId,
+      sessionId,
+      authorKind: msg.author.kind,
+      text: msg.text,
+      card: msg.card ?? null,
+    }).catch(() => undefined); // a session the test made up has no row to point at
     return posted;
   };
 }
@@ -132,7 +127,6 @@ export function samplePlugin(o: {
 
 export interface World {
   space: SpaceRef;
-  ctx: TenantContext;
   host: TestHost;
   fakes: FakeServices;
   log: MemoryLogger;
@@ -172,7 +166,7 @@ export async function createWorld(
     from?: World;
   } = {},
 ): Promise<World> {
-  const { space, ctx } = o.from ?? (await db.space(o.timezone ? { timezone: o.timezone } : {}));
+  const { space } = o.from ?? (await db.space(o.timezone ? { timezone: o.timezone } : {}));
   const clock = o.from?.clock ?? createClock(o.now);
   const transitions: Transition[] = [];
   // eslint-disable-next-line prefer-const -- the kernel is built with `automations.host` in it
@@ -203,19 +197,16 @@ export async function createWorld(
     host: [automations.host],
     space,
   });
-  mirrorIntoDb(host.fakes, ctx);
+  mirrorIntoDb(host.fakes, space);
   for (const tool of o.tools ?? []) host.fakes.tools.add(tool);
   const agentId =
     o.from?.agentId ??
     (
-      await withSpaceDb(ctx, (tdb) =>
-        createAgent(tdb, { name: "Editor", slug: "editor", harness: "fake" }),
-      )
+      await createAgent(space, { name: "Editor", slug: "editor", harness: "fake" })
     ).id;
   if (o.open !== false) await automations.openSpace(space);
   return {
     space,
-    ctx,
     host,
     fakes: host.fakes,
     log,

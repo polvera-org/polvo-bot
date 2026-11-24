@@ -1,19 +1,7 @@
 // The plan transaction of the runner's node step (H-19): with the run row locked, decide what to
 // skip and what to start, mark those nodes `running`, or close the run. The decision itself is
 // the pure `planStep` (./plan.ts); this writes it down.
-import {
-  cancelApprovals,
-  createNodeRuns,
-  finishAutomationRun,
-  getAutomation,
-  listNodeRuns,
-  lockAutomationRun,
-  startAutomationRun,
-  updateNodeRun,
-  type AutomationNodeRun,
-  type AutomationRun,
-  type TenantDb,
-} from "@polvo/db";
+import type { AutomationNodeRun, AutomationRun, AutomationTx } from "@polvo/db";
 import type { AutomationGraph, GraphNode, NodePolicy, NodeType, SpaceRef } from "@polvo/kernel";
 
 import { TemplateError } from "../graph/templates.js";
@@ -39,7 +27,7 @@ import {
 /** One plan transaction's working state. */
 interface PlanPass {
   core: StepCore;
-  db: TenantDb;
+  tx: AutomationTx;
   space: SpaceRef;
   run: AutomationRun;
   automationName: string;
@@ -53,16 +41,12 @@ interface PlanPass {
 /** A queued run starts: its node rows are made and the trigger node succeeds with the payload. */
 async function beginRun(p: PlanPass): Promise<void> {
   const runId = p.run.id;
-  p.run = (await startAutomationRun(p.db, runId)) ?? p.run;
-  await createNodeRuns(
-    p.db,
-    runId,
+  p.run = (await p.tx.startAutomationRun(runId)) ?? p.run;
+  await p.tx.createNodeRuns(runId,
     p.graph.nodes.map((n) => n.id),
   );
   if (p.trigger)
-    await updateNodeRun(
-      p.db,
-      runId,
+    await p.tx.updateNodeRun(runId,
       p.trigger.id,
       {
         status: "succeeded",
@@ -83,7 +67,7 @@ async function skipNodes(
 ): Promise<void> {
   const runId = p.run.id;
   for (const id of ids) {
-    const done = await updateNodeRun(p.db, runId, id, { status: "skipped", finishedAt: p.at }, [
+    const done = await p.tx.updateNodeRun(runId, id, { status: "skipped", finishedAt: p.at }, [
       "pending",
     ]);
     if (!done) continue;
@@ -127,7 +111,7 @@ async function failToStart(
   const attempt = row.attempt + 1;
   const failed = await retryOrFail(
     p.core,
-    p.db,
+    p.tx,
     { ...row, attempt },
     {
       policy,
@@ -138,7 +122,7 @@ async function failToStart(
     },
   );
   if (!failed) return false;
-  await updateNodeRun(p.db, p.run.id, node.id, { attempt, startedAt: p.at });
+  await p.tx.updateNodeRun(p.run.id, node.id, { attempt, startedAt: p.at });
   p.transitions.push({
     kind: "node.settled",
     runId: p.run.id,
@@ -171,9 +155,7 @@ async function startNode(
       "problem" in prepared ? prepared.problem : "",
     );
   const attempt = row.attempt + 1;
-  const started = await updateNodeRun(
-    p.db,
-    runId,
+  const started = await p.tx.updateNodeRun(runId,
     id,
     {
       status: "running",
@@ -228,7 +210,7 @@ async function planRounds(
   let nextWakeAt: Date | null = null;
   let close: RunCloseState | null = null;
   for (let round = 0; round <= p.graph.nodes.length + 1; round++) {
-    const rows = await listNodeRuns(p.db, p.run.id);
+    const rows = await p.tx.listNodeRuns(p.run.id);
     const byId = new Map(rows.map((r) => [r.nodeId, r]));
     const decided = planStep(p.graph, snapshotOf(rows), {
       now: p.at,
@@ -252,31 +234,30 @@ async function planRounds(
 /** Closes the run. Nothing of a finished run may stay answerable: its approvals are cancelled. */
 async function closeRun(p: PlanPass, close: RunCloseState): Promise<string[]> {
   const runId = p.run.id;
-  const closed = await finishAutomationRun(p.db, runId, close);
+  const closed = await p.tx.finishAutomationRun(runId, close);
   if (!closed) return [];
   p.run = closed;
-  const cancelled = (await cancelApprovals(p.db, { automationRunId: runId })).map((a) => a.id);
+  const cancelled = (await p.tx.cancelApprovals({ automationRunId: runId })).map((a) => a.id);
   p.transitions.push({ kind: "run.closed", runId, status: close });
   return cancelled;
 }
 
 /**
- * One plan transaction, with the run row locked: decide what to skip and what to start, mark
+ * One plan transaction, with the run row locked (`run`, as the lock read it): decide what to skip and what to start, mark
  * those nodes `running`, or close the run. Null when the run is not active.
  */
 export async function planRun(
   core: StepCore,
-  db: TenantDb,
+  tx: AutomationTx,
   space: SpaceRef,
-  runId: string,
+  run: AutomationRun | null,
 ): Promise<Step | null> {
-  const run = await lockAutomationRun(db, runId);
   if (!run || !ACTIVE.includes(run.status)) return null;
-  const automation = await getAutomation(db, run.automationId);
+  const automation = await tx.getAutomation(run.automationId);
   const graph = readGraph(run.graph);
   const p: PlanPass = {
     core,
-    db,
+    tx,
     space,
     run,
     automationName: automation?.name ?? "Automation",

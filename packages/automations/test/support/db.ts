@@ -7,11 +7,9 @@ import {
   closePool,
   createPool,
   destroySpace,
+  insertFixtureUser,
   migrateLandlord,
   provisionSpace,
-  user,
-  withLandlordDb,
-  type TenantContext,
 } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 
@@ -34,7 +32,7 @@ export function databaseAvailable(): boolean {
 
 export interface TestDb {
   /** A fresh space with its schema migrated. */
-  space(o?: { timezone?: string }): Promise<{ space: SpaceRef; ctx: TenantContext }>;
+  space(o?: { timezone?: string }): Promise<{ space: SpaceRef }>;
   cleanup(): Promise<void>;
 }
 
@@ -48,9 +46,7 @@ export async function openTestDb(): Promise<TestDb> {
   return {
     async space(o = {}) {
       const userId = `test_${randomUUID()}`;
-      await withLandlordDb((db) =>
-        db.insert(user).values({ id: userId, name: "Test", email: `${userId}@test.invalid` }),
-      );
+      await insertFixtureUser({ id: userId, name: "Test", email: `${userId}@test.invalid` });
       userIds.push(userId);
       const row = await provisionSpace({
         name: "Automations test",
@@ -61,7 +57,6 @@ export async function openTestDb(): Promise<TestDb> {
       spaceIds.push(row.id);
       return {
         space: { id: row.id, schemaName: row.schemaName, slug: row.slug, timezone: row.timezone },
-        ctx: { spaceId: row.id, schemaName: row.schemaName },
       };
     },
     async cleanup() {

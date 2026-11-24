@@ -9,17 +9,12 @@
 // AUTO-7, unless the firing says `overlap: "allow"`, G9) or `budget` (the space's week or the
 // automation's day is used up, AUTO-13).
 import {
-  automationSpendSince,
-  fireAutomation,
   getAutomation,
-  getSpaceSettings,
-  listActiveAutomationRuns,
+  inAutomationTx,
   listAutomations,
-  withSpaceDb,
-  withSpaceTx,
   type Automation,
   type AutomationRun,
-  type TenantDb,
+  type AutomationTx,
 } from "@polvo/db";
 import {
   Budget,
@@ -62,7 +57,7 @@ export interface FireInput extends FireEvent {
   /** Who pressed Run now or Retry; recorded on the run (review N2). None: a trigger. */
   firedBy?: string;
   /** Runs in the firing's transaction when the run was created (a retry seeds node rows). */
-  seed?: (db: TenantDb, run: AutomationRun) => Promise<void>;
+  seed?: (tx: AutomationTx, run: AutomationRun) => Promise<void>;
 }
 
 export interface FireResult {
@@ -96,8 +91,6 @@ export interface TriggerManager {
   /** Why an enabled automation is not armed, if arming failed. */
   armError(spaceId: string, automationId: string): string | undefined;
 }
-
-const tenantOf = (space: SpaceRef) => ({ spaceId: space.id, schemaName: space.schemaName });
 
 function localTime(iso: unknown, timezone: string): string {
   const date = typeof iso === "string" ? new Date(iso) : new Date(Number.NaN);
@@ -235,14 +228,14 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
           skip = "budget";
         }
       }
-      return withSpaceTx(tenantOf(space), async (db) => {
-        const automation = await getAutomation(db, automationId);
+      return inAutomationTx(space, async (tx) => {
+        const automation = await tx.getAutomation(automationId);
         if (!automation || automation.deletedAt) return null;
         if (!automation.enabled && !e.evenIfDisabled) return null;
         if (
           !skip &&
           e.overlap !== "allow" &&
-          (await listActiveAutomationRuns(db, automationId)).length > 0
+          (await tx.listActiveAutomationRuns(automationId)).length > 0
         ) {
           if (refuse)
             throw new AutomationError(
@@ -253,9 +246,8 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
         }
         if (!skip) {
           const cap =
-            automation.dailyCapMicrousd ?? (await getSpaceSettings(db)).automationDailyCapMicrousd;
-          const spent = await automationSpendSince(
-            db,
+            automation.dailyCapMicrousd ?? (await tx.getSpaceSettings()).automationDailyCapMicrousd;
+          const spent = await tx.automationSpendSince(
             automationId,
             dayStart(now(), space.timezone),
           );
@@ -264,7 +256,7 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
             skip = "budget";
           }
         }
-        const fired = await fireAutomation(db, {
+        const fired = await tx.fireAutomation({
           automationId,
           triggerType: e.triggerType,
           triggerKey: e.key,
@@ -274,7 +266,7 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
           ...(e.firedBy ? { firedBy: e.firedBy } : {}),
         });
         if (!fired) return null;
-        if (fired.created && !skip && e.seed) await e.seed(db, fired.run);
+        if (fired.created && !skip && e.seed) await e.seed(tx, fired.run);
         return { ...fired, automation, skip };
       });
     });
@@ -323,9 +315,7 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
     isArmed: (spaceId, automationId) => armed.has(keyOf(spaceId, automationId)),
     armError: (spaceId, automationId) => armErrors.get(keyOf(spaceId, automationId)),
     async openSpace(space) {
-      const enabled = await withSpaceDb(tenantOf(space), (db) =>
-        listAutomations(db, { enabledOnly: true }),
-      );
+      const enabled = await listAutomations(space, { enabledOnly: true });
       // Side by side: one slow or hung trigger does not hold up the others (H-02). Each `arm`
       // has its own deadline and never throws.
       await Promise.allSettled(
@@ -342,17 +332,13 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
     },
     rearm(space, automationId) {
       return lock(`arm:${keyOf(space.id, automationId)}`, async () => {
-        const automation = await withSpaceDb(tenantOf(space), (db) =>
-          getAutomation(db, automationId),
-        );
+        const automation = await getAutomation(space, automationId);
         if (!automation) return disarm(space.id, automationId);
         await arm(space, automation);
       });
     },
     async rearmPlugin(space, pluginId) {
-      const enabled = await withSpaceDb(tenantOf(space), (db) =>
-        listAutomations(db, { enabledOnly: true }),
-      );
+      const enabled = await listAutomations(space, { enabledOnly: true });
       const lookup = deps.lookup(space.id);
       const mine = enabled.filter(
         (a) => graphFacts(a.graph, lookup).triggerType.split(".")[0] === pluginId,
