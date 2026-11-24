@@ -7,7 +7,8 @@
 //   `strict` it throws `undeclared_service` instead.
 // - Space-bound services check that a `SpaceRef` first argument is the scope's own space, else
 //   `foreign_space`. `managed-workspaces`, `bundled-agents` and `sandbox` also check that
-//   `pluginId` is the plugin's own.
+//   `pluginId` is the plugin's own; `bundled-agents` also takes the core catalog's (`bundles`),
+//   whose agents any plugin may run (GitHub runs Wren and Bram).
 // - `approvals` has `request`, `get` and `wait`: no `decide`.
 // - `tools.invoke` refuses `plugin_slots` and any origin that is not an automation's.
 // - No `provide`: process-wide services belong in `load`.
@@ -37,6 +38,9 @@ const SYNC_METHODS = new Set(["listen", "available"]);
 /** Services whose second argument names a plugin, which must be the caller. */
 const OWN_PLUGIN_SERVICES = new Set(["managed-workspaces", "bundled-agents", "sandbox"]);
 
+/** The core catalog's plugin id: its agents are shared, so `bundled-agents.ensure` may name it. */
+const CORE_CATALOG = "bundles";
+
 export interface ScopedServicesOptions {
   space: SpaceRef;
   pluginId: string;
@@ -63,7 +67,8 @@ export function scopedServices(services: Services, o: ScopedServicesOptions): Sc
       );
     if (OWN_PLUGIN_SERVICES.has(serviceId)) {
       const q = args[1];
-      if (isObject(q) && "pluginId" in q && q.pluginId !== o.pluginId)
+      const shared = serviceId === "bundled-agents" && isObject(q) && q.pluginId === CORE_CATALOG;
+      if (isObject(q) && "pluginId" in q && q.pluginId !== o.pluginId && !shared)
         throw new KernelError(
           "foreign_space",
           `plugin "${o.pluginId}" called ${serviceId}.${method} for plugin "${String(q.pluginId)}"`,
