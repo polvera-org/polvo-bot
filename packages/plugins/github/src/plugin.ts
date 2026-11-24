@@ -13,6 +13,7 @@ import {
 } from "@polvo/kernel";
 import { GITHUB_PLUGIN_ID, type PluginSetupGuide } from "@polvo/shared";
 
+import { LOG_HOSTS } from "./api.js";
 import { bundle, KEYS } from "./bundle.js";
 import { connectionDto, factsOf, TOKEN_PAGE_URL, TOKEN_SLOT } from "./connection.js";
 import { createControl, GitHubControl } from "./control.js";
@@ -176,7 +177,8 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
       uses: {
         services: SERVICES,
         secrets: [TOKEN_SLOT],
-        hosts: env.allowedHosts,
+        // The token's hosts, then the CI log hosts, which never get the token (github-loop §3.1).
+        hosts: [...env.allowedHosts, ...LOG_HOSTS],
         emits: [GITHUB_EVENT],
       },
       settings: {

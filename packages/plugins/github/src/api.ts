@@ -1,6 +1,8 @@
-// The GitHub REST client, plus one GraphQL read (review threads, github-autofix design §2.4).
-// Host-side only: the token is attached here and nowhere else, to the configured API host only,
-// and redirects are never followed with it (design §6.8, S-15). Every answer is parsed with a
+// The GitHub REST client, plus GraphQL for review threads (github-autofix design §2.4) and their
+// replies (github-loop design §5). Host-side only: the token is attached here and nowhere else, to
+// the configured API host only, and redirects are never followed with it (design §6.8, S-15). A CI
+// job's log is the one redirect followed, without the token, to GitHub's log hosts only
+// (github-loop design §3.1). Every answer is parsed with a
 // small schema of the fields the plugin reads; everything GitHub sends is untrusted text.
 import { z } from "zod";
 
@@ -72,6 +74,10 @@ const pull = z.object({
   user: z.object({ login: z.string(), id: z.number().optional() }).nullable(),
   head: branchRef,
   base: branchRef,
+  /** Null while GitHub is still computing it (github-loop design §4.2). */
+  mergeable: z.boolean().nullable().optional(),
+  /** `clean`, `dirty` (conflict), `behind`, `blocked`, `unstable`, `unknown`… */
+  mergeable_state: z.string().optional(),
   additions: z.number().optional(),
   deletions: z.number().optional(),
   updated_at: z.string(),
@@ -133,12 +139,56 @@ const fileContent = z.object({ type: z.string(), encoding: z.string().optional()
 const label = z.object({ name: z.string() });
 const branchTip = z.object({ commit: z.object({ sha: z.string() }).optional() });
 const checkRun = z.object({
+  name: z.string().optional(),
+  /** The app that made it: `github-actions` for an Actions job. */
+  app: z.object({ slug: z.string().optional() }).nullable().optional(),
   status: z.string(),
   conclusion: z.string().nullable().optional(),
   html_url: z.string().nullable().optional(),
 });
 const checkRuns = z.object({ check_runs: z.array(checkRun) });
-const commitStatus = z.object({ state: z.string(), target_url: z.string().nullable().optional() });
+const actionsRun = z.object({
+  id: z.number(),
+  name: z.string().nullable().optional(),
+  workflow_id: z.number().optional(),
+  event: z.string().optional(),
+  head_sha: z.string(),
+  status: z.string().nullable(),
+  conclusion: z.string().nullable().optional(),
+  html_url: z.string(),
+  run_attempt: z.number().optional(),
+});
+const actionsRuns = z.object({ workflow_runs: z.array(actionsRun) });
+const actionsJob = z.object({
+  id: z.number(),
+  run_id: z.number(),
+  name: z.string(),
+  status: z.string(),
+  conclusion: z.string().nullable().optional(),
+  html_url: z.string().nullable().optional(),
+  run_attempt: z.number().optional(),
+});
+const actionsJobs = z.object({ jobs: z.array(actionsJob) });
+const updateBranchAnswer = z.object({ message: z.string().optional() });
+const threadReply = z.object({
+  data: z
+    .object({
+      addPullRequestReviewThreadReply: z
+        .object({ comment: z.object({ databaseId: z.number().nullable().optional(), url: z.string().optional() }).nullable() })
+        .nullable(),
+    })
+    .nullable()
+    .optional(),
+  errors: z.array(z.object({ message: z.string() })).optional(),
+});
+const threadResolve = z.object({
+  data: z
+    .object({ resolveReviewThread: z.object({ thread: z.object({ id: z.string(), isResolved: z.boolean() }).nullable() }).nullable() })
+    .nullable()
+    .optional(),
+  errors: z.array(z.object({ message: z.string() })).optional(),
+});
+const commitStatus = z.object({ state: z.string(), context: z.string().optional(), target_url: z.string().nullable().optional() });
 const combinedStatus = z.object({ statuses: z.array(commitStatus) });
 
 export type GhUser = z.infer<typeof user>;
@@ -147,6 +197,9 @@ export type GhPull = z.infer<typeof pull>;
 export type GhPrFile = z.infer<typeof prFile>;
 export type GhCommit = z.infer<typeof commit>;
 export type GhComment = z.infer<typeof comment>;
+export type GhActionsRun = z.infer<typeof actionsRun>;
+export type GhActionsJob = z.infer<typeof actionsJob>;
+export type GhCheckRun = z.infer<typeof checkRun>;
 
 /** A review thread as the GraphQL API has it, with numeric ids flattened. Untrusted text. */
 export interface GhThread {
@@ -185,6 +238,46 @@ type ThreadsPage = z.infer<typeof threadsPage>;
 type ThreadList = NonNullable<NonNullable<NonNullable<ThreadsPage["data"]>["repository"]>["pullRequest"]>["reviewThreads"];
 
 const actorOf = (a: z.infer<typeof actor> | undefined) => (a ? { id: a.databaseId ?? null, login: a.login } : null);
+
+const REPLY_MUTATION = `mutation($thread: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) {
+    comment { databaseId url }
+  }
+}`;
+
+const RESOLVE_MUTATION = `mutation($thread: ID!) {
+  resolveReviewThread(input: { threadId: $thread }) { thread { id isResolved } }
+}`;
+
+/**
+ * Where GitHub keeps CI job logs: `GET /actions/jobs/:id/logs` redirects to a signed URL on one of
+ * these. The log is fetched there without the token (the URL is its own credential).
+ */
+export const LOG_HOST_RES: readonly RegExp[] = [
+  /^[a-z0-9-]+(\.[a-z0-9-]+)*\.actions\.githubusercontent\.com$/,
+  /^[a-z0-9-]+(\.[a-z0-9-]+)*\.blob\.core\.windows\.net$/,
+];
+/** The log hosts as the plugin page lists them. Never among the token's hosts. */
+export const LOG_HOSTS = ["*.actions.githubusercontent.com", "*.blob.core.windows.net"] as const;
+export const isLogHost = (host: string): boolean => LOG_HOST_RES.some((re) => re.test(host.toLowerCase()));
+
+/** A CI job's log is read up to this much, its end kept. */
+export const JOB_LOG_BYTES = 1024 * 1024;
+
+/** Reads a body to its end, keeping only its last `max` bytes. */
+async function lastBytes(res: Response, max: number): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  let kept = Buffer.alloc(0);
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    kept = Buffer.concat([kept, Buffer.from(value)]);
+    if (kept.length > max * 2) kept = kept.subarray(kept.length - max);
+  }
+  if (kept.length > max) kept = kept.subarray(kept.length - max);
+  return kept.toString("utf8");
+}
 
 export interface InlineComment {
   path: string;
@@ -506,6 +599,99 @@ export function createGithubApi(o: GithubApiOptions) {
           what: `the statuses of ${sha.slice(0, 12)}`,
         })
       ).data.statuses,
+    /** The Actions workflow runs of a commit (at most 100), newest first. Needs Actions read. */
+    actionsRuns: async (fullName: string, headSha: string) =>
+      (
+        await json("GET", `${repoPath(fullName)}/actions/runs?head_sha=${enc(headSha)}&per_page=100`, actionsRuns, {
+          what: `the CI runs of ${headSha.slice(0, 12)}`,
+        })
+      ).data.workflow_runs,
+    /** The jobs of a workflow run's latest attempt (at most 100). */
+    runJobs: async (fullName: string, runId: number) =>
+      (
+        await json("GET", `${repoPath(fullName)}/actions/runs/${runId}/jobs?filter=latest&per_page=100`, actionsJobs, {
+          what: `the jobs of CI run ${runId}`,
+        })
+      ).data.jobs,
+    /**
+     * The end of a CI job's log, at most `maxBytes`. GitHub answers with a redirect to a signed
+     * URL; it is followed once, without the token, and only to GitHub's log hosts (`LOG_HOSTS`).
+     * Null when the job has no log (yet). Untrusted text.
+     */
+    async jobLog(fullName: string, jobId: number, maxBytes = JOB_LOG_BYTES): Promise<string | null> {
+      const what = `the log of CI job ${jobId}`;
+      const a = await call("GET", `${repoPath(fullName)}/actions/jobs/${jobId}/logs`, { what });
+      if (a.status === 404 || a.status === 410) return null;
+      if (a.status !== 302 && a.status !== 301 && a.status !== 307) throw failure(a, what);
+      let to: URL;
+      try {
+        to = new URL(a.headers.get("location") ?? "");
+      } catch {
+        throw new GithubError("other", `GitHub sent no usable address for ${what}.`);
+      }
+      if (to.protocol !== "https:" || to.username || to.password || !isLogHost(to.hostname))
+        throw new GithubError("other", `Refused: ${what} is on ${to.hostname || "no host"}, not a GitHub log host.`);
+      let res: Response;
+      try {
+        // A fresh request: no Authorization, no cookies, no further redirect.
+        res = await doFetch(to, {
+          method: "GET",
+          redirect: "manual",
+          headers: { "user-agent": "polvo" },
+          ...(o.signal ? { signal: o.signal } : {}),
+        });
+      } catch (err) {
+        if (o.signal?.aborted) throw err;
+        throw new GithubError("network", `Could not reach GitHub's log host (${what}).`);
+      }
+      if (res.status === 404) return null;
+      if (res.status !== 200) {
+        await res.body?.cancel().catch(() => undefined);
+        throw new GithubError("other", `GitHub's log host answered ${res.status} to ${what}.`, res.status);
+      }
+      return lastBytes(res, maxBytes);
+    },
+    /** Re-runs the failed jobs of a finished workflow run. Needs Actions write. */
+    async rerunFailedJobs(fullName: string, runId: number): Promise<void> {
+      const what = `a re-run of CI run ${runId}`;
+      const a = await call("POST", `${repoPath(fullName)}/actions/runs/${runId}/rerun-failed-jobs`, { body: {}, what });
+      if (a.status < 200 || a.status >= 300) throw failure(a, what);
+    },
+    /**
+     * Merges the base into the PR's branch on GitHub (github-loop design §4.3), only while its head
+     * is `expectedHeadSha`. GitHub answers 202 and does it in the background.
+     */
+    updateBranch: async (fullName: string, n: number, expectedHeadSha: string) =>
+      (
+        await json("PUT", `${repoPath(fullName)}/pulls/${n}/update-branch`, updateBranchAnswer, {
+          body: { expected_head_sha: expectedHeadSha },
+          what: `an update of ${fullName}#${n} from its base`,
+        })
+      ).data,
+    /** A reply in a review thread (GraphQL id), github-loop design §5. */
+    async replyToThread(threadId: string, body: string): Promise<{ id: number | null; url: string | null }> {
+      const what = "a reply in a review thread";
+      const { data } = await json("POST", "/graphql", threadReply, {
+        body: { query: REPLY_MUTATION, variables: { thread: threadId, body } },
+        what,
+      });
+      if (data.errors?.length) throw new GithubError("other", `GitHub refused ${what}: ${data.errors[0]!.message.slice(0, 200)}`);
+      const c = data.data?.addPullRequestReviewThreadReply?.comment;
+      if (!c) throw new GithubError("not_found", `GitHub has no such review thread (${what}).`, 404);
+      return { id: c.databaseId ?? null, url: c.url ?? null };
+    },
+    /** Resolves a review thread (GraphQL id). */
+    async resolveThread(threadId: string): Promise<boolean> {
+      const what = "resolving a review thread";
+      const { data } = await json("POST", "/graphql", threadResolve, {
+        body: { query: RESOLVE_MUTATION, variables: { thread: threadId } },
+        what,
+      });
+      if (data.errors?.length) throw new GithubError("other", `GitHub refused ${what}: ${data.errors[0]!.message.slice(0, 200)}`);
+      const t = data.data?.resolveReviewThread?.thread;
+      if (!t) throw new GithubError("not_found", `GitHub has no such review thread (${what}).`, 404);
+      return t.isResolved;
+    },
     async removeLabel(fullName: string, n: number, name: string): Promise<string[]> {
       const a = await call("DELETE", `${repoPath(fullName)}/issues/${n}/labels/${enc(name)}`, {
         what: `a label on ${fullName}#${n}`,
