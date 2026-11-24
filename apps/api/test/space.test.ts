@@ -164,7 +164,7 @@ describe.skipIf(!reachable)("space resources", () => {
     expect(r.kind).toBe("agent");
     expect(r.added.map((a) => a.entryId)).toEqual(expect.arrayContaining(["core/bram", "core/make-a-code-change", "core/keep-memory-tidy"]));
     const row = await withSpaceDb(await tenant(w, space), async (db) => (await db.select().from(agentsTable).where(eq(agentsTable.id, r.id)))[0]!);
-    expect(row).toMatchObject({ sourcePlugin: "bundles", sourceKey: "core/bram", sourceVersion: "1" });
+    expect(row).toMatchObject({ sourcePlugin: "bundles", sourceKey: "core/bram", sourceVersion: "2" });
     expect(row.sourceHash).toBe(row.contentHash);
     expect((await call("POST", `/api/market/${encodeURIComponent("core/bram")}/install`)).statusCode).toBe(409);
 
