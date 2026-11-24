@@ -66,10 +66,15 @@ describe.skipIf(!IN_CONTAINER)("isolation: the privilege drop", () => {
     expect(r.stderr).toMatch(/must be superuser/);
   });
 
-  it("refuses the child a new user namespace (seccomp profile)", async () => {
-    const r = await as(A, "/usr/bin/unshare", ["--user", "--map-root-user", "/bin/true"]);
-    expect(r.ok).toBe(false);
-    expect(r.stderr).toMatch(/Operation not permitted/);
+  it("gives the child a user and a network namespace, and refuses every other kind (seccomp profile)", async () => {
+    // Sandbox steps need the first two (engine sandbox/netns.ts); the profile allows nothing more.
+    const ok = await as(A, "/usr/bin/unshare", ["--user", "--map-root-user", "--net", "/bin/true"]);
+    expect(ok.ok, ok.stderr).toBe(true);
+    for (const kind of ["--mount", "--pid", "--ipc", "--uts", "--cgroup", "--time"]) {
+      const r = await as(A, "/usr/bin/unshare", ["--user", "--map-root-user", kind, "--fork", "/bin/true"]);
+      expect(r.ok, kind).toBe(false);
+      expect(r.stderr, kind).toMatch(/Operation not permitted/);
+    }
   });
 
   it("refuses the child an AF_ALG socket, and still gives it AF_UNIX (seccomp profile)", async () => {
