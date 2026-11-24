@@ -23,8 +23,7 @@ import {
   schemaNameForSpace,
 } from "../src/index.js";
 import type { TenantDb } from "../src/index.js";
-import * as researchSchema from "../src/schema/research.js";
-import * as tenantSchema from "../src/schema/tenant.js";
+import { tenantDrizzle } from "../src/pg/pool.js";
 import { BASE_URL, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
 
 const reachable = await postgresReachable();
@@ -89,7 +88,7 @@ describe.skipIf(!reachable)("tenant 0004: plugin instances", () => {
     workspaceId = w.rows[0]!.id;
 
     await migrateTenant(schemaName, undefined, BASE_URL);
-    db = drizzle(client, { schema: { ...tenantSchema, ...researchSchema } });
+    db = tenantDrizzle(client);
   });
 
   afterAll(async () => {

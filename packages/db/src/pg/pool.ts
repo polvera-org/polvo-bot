@@ -1,5 +1,5 @@
 import pg from "pg";
-import type { PoolClient, PoolConfig, QueryResult, QueryResultRow } from "pg";
+import type { ClientBase, PoolClient, PoolConfig, QueryResult, QueryResultRow } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
@@ -8,6 +8,8 @@ import * as researchSchema from "../schema/research.js";
 import * as tenantSchema from "../schema/tenant.js";
 import { requireTenant, runWithTenant, SCHEMA_NAME_RE } from "../tenant.js";
 import type { TenantContext } from "../tenant.js";
+import { withPort } from "./db.js";
+import type { WithPort } from "./db.js";
 
 /**
  * The process-wide pool and the helpers that pin a client to a space. Ported from
@@ -18,10 +20,13 @@ const { Pool } = pg;
 
 export const tenantTables = { ...tenantSchema, ...researchSchema };
 
-/** Drizzle bound to a client whose `search_path` is one space's schema. Repositories take this. */
-export type TenantDb = NodePgDatabase<typeof tenantTables>;
-/** Drizzle on the default `search_path` (`public`). Landlord repositories take this. */
-export type LandlordDb = NodePgDatabase<typeof landlordSchema>;
+/**
+ * Drizzle bound to a client whose `search_path` is one space's schema, with the `Db` port mixed
+ * in (transitional, see `./db.ts`). Repositories take this.
+ */
+export type TenantDb = WithPort<NodePgDatabase<typeof tenantTables>>;
+/** Drizzle on the default `search_path` (`public`), with the `Db` port. Landlord repositories take this. */
+export type LandlordDb = WithPort<NodePgDatabase<typeof landlordSchema>>;
 
 let pool: pg.Pool | undefined;
 let databaseUrl: string | undefined;
@@ -167,7 +172,9 @@ export function q<R extends QueryResultRow = QueryResultRow>(
   return withTenantClient((client) => client.query<R>(sql, params));
 }
 
-const tenantDrizzle = (client: PoolClient): TenantDb => drizzle(client, { schema: tenantTables });
+/** The tenant handle over a client the caller already pinned to a space schema. */
+export const tenantDrizzle = (client: ClientBase): TenantDb =>
+  withPort(drizzle(client, { schema: tenantTables }), client);
 
 /** Drizzle bound to the pinned tenant client. */
 export function withTenantDb<T>(fn: (db: TenantDb, client: PoolClient) => Promise<T>): Promise<T> {
@@ -221,7 +228,7 @@ export function withLandlordTx<T>(fn: (client: PoolClient) => Promise<T>): Promi
 }
 
 const landlordDrizzle = (client: PoolClient): LandlordDb =>
-  drizzle(client, { schema: landlordSchema });
+  withPort(drizzle(client, { schema: landlordSchema }), client);
 
 /** Drizzle on a landlord client (public schema typed). */
 export function withLandlordDb<T>(

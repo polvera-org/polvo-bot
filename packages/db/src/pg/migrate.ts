@@ -5,10 +5,8 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 
-import { getDatabaseUrl } from "./pool.js";
+import { getDatabaseUrl, tenantDrizzle } from "./pool.js";
 import type { TenantDb } from "./pool.js";
-import * as researchSchema from "../schema/research.js";
-import * as tenantSchema from "../schema/tenant.js";
 import { SCHEMA_NAME_RE, schemaNameForSpace } from "../tenant.js";
 
 /**
@@ -95,7 +93,7 @@ export async function migrateTenant(
     if (seed) {
       await client.query("BEGIN");
       try {
-        await seed(drizzle(client, { schema: { ...tenantSchema, ...researchSchema } }));
+        await seed(tenantDrizzle(client));
         await client.query("COMMIT");
       } catch (err) {
         await client.query("ROLLBACK").catch(() => undefined);

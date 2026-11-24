@@ -44,6 +44,12 @@ export {
 } from "./pg/pool.js";
 export type { CreatePoolOptions, LandlordDb, PoolLogger, TenantDb } from "./pg/pool.js";
 
+export { dbConfigFrom } from "./config.js";
+export type { DbConfig, DbEnv } from "./config.js";
+export { openDatabase } from "./lifecycle.js";
+export type { OpenDatabase } from "./lifecycle.js";
+export type { SpaceRef } from "./db.js";
+
 export {
   LANDLORD_MIGRATIONS,
   TENANT_MIGRATIONS,
@@ -81,3 +87,10 @@ export * from "./repos/review.js";
 export * from "./repos/proposals.js";
 export * from "./repos/work.js";
 export * from "./repos/egress.js";
+
+export * from "./usecases/api.js";
+export * from "./usecases/engine.js";
+export * from "./usecases/automations.js";
+export * from "./usecases/pages.js";
+export * from "./usecases/github.js";
+export * from "./usecases/research.js";
