@@ -247,26 +247,47 @@ export function withLandlordDbTx<T>(
 /**
  * The driver's error behind `err`. drizzle-orm ≥ 0.44 wraps a failed query in a
  * `DrizzleQueryError` whose `cause` is pg's own error, so the code sits one or more levels down.
+ * node:sqlite errors carry `code: "ERR_SQLITE_ERROR"` and the SQLite result code in `errcode`.
  */
-function pgError(err: unknown): { code: string; constraint?: unknown } | undefined {
+function driverError(
+  err: unknown,
+): { code: string; errcode?: unknown; constraint?: unknown; message?: unknown } | undefined {
   let cur: unknown = err;
   for (let depth = 0; depth < 5 && typeof cur === "object" && cur !== null; depth++) {
     const { code, cause } = cur as { code?: unknown; cause?: unknown };
-    if (typeof code === "string") return cur as { code: string; constraint?: unknown };
+    if (typeof code === "string") return cur as { code: string };
     cur = cause;
   }
   return undefined;
 }
 
-/** Postgres error code of a thrown error, if any (e.g. `23505` unique violation). */
+/** SQLite extended result codes for a unique violation: UNIQUE and PRIMARY KEY constraints. */
+const SQLITE_UNIQUE_CODES = new Set([2067, 1555]);
+
+/**
+ * Postgres error code of a thrown error, if any (e.g. `23505` unique violation). A SQLite unique
+ * violation maps to `23505` too, so callers branch once.
+ */
 export function pgErrorCode(err: unknown): string | undefined {
-  return pgError(err)?.code;
+  const e = driverError(err);
+  if (e?.code === "ERR_SQLITE_ERROR") {
+    return SQLITE_UNIQUE_CODES.has(Number(e.errcode)) ? "23505" : undefined;
+  }
+  return e?.code;
 }
 
-/** True for a unique violation; `constraint` narrows it to one index or constraint name. */
+/**
+ * True for a unique violation; `constraint` narrows it to one index or constraint name.
+ * SQLite reports columns, not names: there `constraint` matches when the message names it
+ * (pass `table.col` to narrow on SQLite).
+ */
 export function isUniqueViolation(err: unknown, constraint?: string): boolean {
-  const pg = pgError(err);
-  if (pg?.code !== "23505") return false;
+  const e = driverError(err);
+  if (e?.code === "ERR_SQLITE_ERROR") {
+    if (!SQLITE_UNIQUE_CODES.has(Number(e.errcode))) return false;
+    return constraint === undefined || String(e.message ?? "").includes(constraint);
+  }
+  if (e?.code !== "23505") return false;
   if (constraint === undefined) return true;
-  return pg.constraint === constraint;
+  return e.constraint === constraint;
 }
