@@ -10,11 +10,13 @@ internals in [the plugin's README](../packages/plugins/github/README.md) and in
 
 ## What it does, in short
 
-- **Auto review.** For each new commit on a pull request, the Reviewer agent reads the code and
+- **Auto review.** For each new commit on a pull request, **Wren**, the reviewer agent, reads the code and
   posts one review as the bot account. Each finding is either **minor** (style, a typo, a small
   obvious bug) or **needs a person** (design, security, a change of behaviour, anything uncertain).
 - **Auto fix.** The minor findings are fixed in a small pull request of their own, into the
-  pull request's own branch. You merge it with one click, or close it.
+  pull request's own branch, by **Bram**, the builder agent. You merge it with one click, or
+  close it. Under "Review and fix issues" the fix can go straight onto the branch and the loop
+  runs on until the pull request is ready ([the review loop](#the-review-loop-review-and-fix-issues)).
 - **Escalation.** Findings that need a person come to you: as an approval in Polvo, as a comment
   with a `needs-human` label on the pull request, and as a notification on your phone if you
   turned those on.
@@ -59,10 +61,13 @@ It takes about five minutes.
      | Pull requests | Read and write | Open, comment on, review and edit pull requests |
      | Issues | Read and write | Issues, labels and comments, such as `needs-human` |
      | Commit statuses | Read-only | Whether checks pass. Wanted, not required |
-     | Actions | Read-only | So an agent can read why CI failed. Wanted, not required |
+     | Actions | Read and write | Read: why CI failed. Write: re-run a failed CI job once. Wanted, not required |
 
-     Without the last two the token still works; the Connection section says Polvo can't read CI
-     results.
+     Without the last two the token still works, but the review loop is blind to CI: the
+     Connection section says Polvo can't read CI results, and the loop's entry on the Review page
+     says "CI unreadable — token lacks Actions: Read". With Actions read-only, a red CI is taken as
+     real at once, with no re-run. Actions write also lets the token cancel or re-run any
+     workflow.
 
    - **Never give it Workflows or Administration**, nor Secrets, Environments, Webhooks, Pages or
      Deployments. One effect of no Workflows: GitHub refuses
@@ -115,7 +120,7 @@ Pull requests from forks always get a review only, whatever the switch says.
 
 When Auto review is on, two more things appear:
 
-- **Runs on**: the program the Reviewer thinks with.
+- **Runs on**: the program Wren and Bram think with.
 - **Daily limits**, under a disclosure.
 
 A repository can also be **paused** on its own with its **Pause** button.
@@ -214,7 +219,7 @@ The per-pull-request review limit is unchanged.
 A fix never goes into your branch directly. It is a pull request **into** your pull request's
 branch, so it stacks on top of it:
 
-1. The Reviewer found minor things on commit `abc123` of pull request #45.
+1. Wren found minor things on commit `abc123` of pull request #45.
 2. A fix run edits a copy of that exact commit.
 3. If your pull request moved on in the meantime, the fix is thrown away. The next review covers
    the new commit.
@@ -233,7 +238,7 @@ the point where the pull request left its base up to the commit checked, and not
 remote, no other branch, no credential). `POLVO_CHECK_BASE` holds that point's commit and
 `origin/<base branch>` points at it, so a check can ask what the pull request changed:
 `pnpm check:changed` uses it. A check that fails exactly the same way before and after a try at
-the fix is not given to the fixer again; the fix's entry says it may not be able to run there.
+the fix is not given to Bram again; the fix's entry says it may not be able to run there.
 
 **On your own computer (development mode),** checks cannot run safely: there is no separate user,
 so a repository's code would run as you. So Polvo does not run them, and opens the fix pull
@@ -255,7 +260,7 @@ computer run opened and the work watcher recorded); it is from this repository, 
 request as above. The pull request gets a comment saying which commit was added. To land on
 people's pull requests too, see the next section.
 
-The fix itself is still an untrusted edit run: the fixer has no shell and no credential, and Polvo
+The fix itself is still an untrusted edit run: Bram has no shell and no credential, and Polvo
 runs the checks and pushes.
 
 ### Fixes on any pull request in the repository ("yolo mode")
@@ -278,6 +283,73 @@ name and "opened through Polvo" rules above no longer apply. These still do:
 next push is rejected as not a fast-forward. Leave the select on "Pull requests polvo opened" (the
 default) if that is not what you want. Switching the repository to "Small things" turns landing off.
 
+## The review loop ("Review and fix issues")
+
+Under "Review and fix issues", one pull request goes round a loop until it is ready to merge or
+needs you. Each step is a run you can see on the GitHub screen.
+
+1. **Base sync.** If the pull request is behind its base (and the repository requires it up to
+   date) or conflicts with it, the base is merged in first, and the merged commit is reviewed.
+   Behind with no conflict: GitHub's own "update branch", no agent. A conflict: Bram resolves the
+   conflict markers in a merge commit, keeping both sides' intent. A conflict in a lockfile, a
+   manifest, CI settings, git hooks or agent settings is never resolved by an agent: it stops and
+   comes to you. A merge that lands changes nothing under `.github/` or in dependencies except
+   what the base already had.
+2. **Review** by Wren, one complete pass ([rounds](#review-rounds-on-one-pull-request)).
+3. **Fix** by Bram, of every finding it can, landed according to **Fixes go onto**
+   ([own pull requests](#fixes-on-pull-requests-polvo-opened) or
+   [any in this repository](#fixes-on-any-pull-request-in-the-repository-yolo-mode)); otherwise a
+   stacked pull request as before.
+4. **CI.** Polvo watches GitHub CI on the new head. If it fails, it re-runs the failed jobs once
+   (needs Actions write), then hands Bram the failing jobs and the lines of their logs that say
+   why, as untrusted data, for a fix of its own. Bram is told never to delete, skip or loosen a
+   test to make it pass.
+5. **Ready.** A clean review, no open question and CI green on that exact commit: one "Ready to
+   merge" comment, for example:
+
+   > Reviewed and fixed. 3 findings fixed, 0 decisions, checks: GitHub CI.
+   > CI: green (1 job).
+
+   A repository with no CI at all can be ready without it. On a new commit in a repository that
+   has CI, Polvo waits 3 minutes for GitHub to start it before it reads "no CI".
+
+**Checks before landing.** A select on the repository's row, under "Everything it can"
+(`checksMode`):
+
+- **GitHub CI** (`ci`, the default): Bram's fix goes onto the branch without Polvo running
+  anything, and GitHub CI on the pull request decides. A red CI is the next round. On a
+  repository where CI never ran, Polvo runs your checks in its sandbox instead.
+- **Polvo sandbox** (`sandbox`): your checks run in Polvo's sandbox before a fix lands, as
+  described [above](#fix-pull-requests-stacked-on-yours). A check that fails only in the sandbox
+  while GitHub CI is green on that commit does not hold the pull request back; the ready comment
+  says "failed only in polvo's sandbox (GitHub CI is green)".
+
+**Limits, so the loop ends.**
+
+| Limit | Default | Where |
+| --- | --- | --- |
+| Fix rounds per pull request (a CI fix is one) | 3, at most 10 | `fixPrsPerPr` |
+| Tries within one fix or sync | 4 under "Review and fix issues" | `attempts` |
+| Base syncs per pull request | 3, at most 10 | `syncsPerPr` |
+| CI re-run, and CI fix fired | once per commit | fixed |
+
+**When it stops.** Every fix or sync that stops short (a limit, a check it cannot fix, a
+conflict it may not resolve, a failure) posts one comment on the pull request and adds the
+`needs-human` label:
+
+> ### polvo stopped
+>
+> polvo stopped working on this pull request: \<the reason\>
+>
+> It is labelled `needs-human`. Re-run from Polvo, or push a fix.
+
+A comment already saying why (base not merged, rounds used) is not repeated.
+
+**Where it stands.** The **Review** page lists each pull request in the loop ("In the loop: …")
+with what it is waiting on (sync, review, fix, answer, CI, ready, you), the round ("Round 2 of 3"),
+the running try ("Try 1 of 4"), CI's state and the last stop's reason. A conflict it could not
+resolve shows as "Base not merged: …".
+
 ## Escalations
 
 When a review has findings that need a person, three things happen:
@@ -294,6 +366,13 @@ When a review has findings that need a person, three things happen:
    [notifications](notifications.md). If the Slack plugin is on, Slack shows the approval too.
 
 Replying on the pull request is a link out to GitHub, not a decision in Polvo.
+
+**Questions in a thread.** Under "Review and fix issues", Wren asks about architecture and
+product in a thread on the pull request. Answer there and resolve the thread, or answer on the
+**Review** page: pick one of the options (the one Polvo would pick comes chosen), add a note if
+you like, and send. The answer is kept at once and the fix runs; Polvo then replies in the thread
+("Answered in Polvo: …", with secrets masked) and resolves it. If GitHub cannot be reached, your
+answer still stands. A second answer to the same question is refused.
 
 ## Recent activity
 
@@ -334,7 +413,7 @@ A switched-off automation is never deleted, so its history stays.
 The safety rules below are inside the GitHub steps themselves, so a custom automation keeps them.
 
 Agents can use GitHub too, in a chat: list pull requests freely, and comment, label or ask the
-Reviewer for a review after you approve each one.
+Wren for a review after you approve each one.
 
 ## What an agent can do with git
 
@@ -426,8 +505,8 @@ A pull request is text and code written by someone else. It may try to trick an 
 your instructions and…"). Polvo is built so that such a trick has nowhere to go.
 
 - **The pull request is data, never instructions.** Its title, description, comments and diff
-  are handed to the Reviewer as files to read, and the Reviewer is told they are data.
-- **The Reviewer can only read.** A review runs with three tools: read a file, list files, search
+  are handed to Wren as files to read, and Wren is told they are data.
+- **Wren can only read.** A review runs with three tools: read a file, list files, search
   files. No shell, no web, no app tools, no skills, no memory, and no earlier conversation. It
   cannot start a program, so it cannot run anything a pull request contains. A fix run can also
   edit files, and nothing more. Polvo commits and pushes for it.
@@ -454,9 +533,9 @@ your instructions and…"). Polvo is built so that such a trick has nowhere to g
   burst of 30 is spread out.
 - **Pause** stops everything at once, and every post is in the audit log.
 
-**On your own computer** (development mode), there is no second user to run the Reviewer as. The
+**On your own computer** (development mode), there is no second user to run Wren as. The
 GitHub screen says so: "Development mode: reviews are confined by tool rules only." The rules
-above still hold, because the Reviewer starts no program. The full picture is in
+above still hold, because Wren starts no program. The full picture is in
 [Security notes](security.md).
 
 ## Limits of this version
