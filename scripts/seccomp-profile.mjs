@@ -3,7 +3,7 @@
 // (deploy/workspace/README.md, "The seccomp profile").
 //
 //   node scripts/seccomp-profile.mjs            check: the file equals the newest pinned default
-//                                               with the three namespace changes, and it allows
+//                                               with the namespace changes, and it allows
 //                                               nothing that an older pinned default refuses
 //   node scripts/seccomp-profile.mjs --write    rewrite the file from the newest pinned default
 //
@@ -43,6 +43,37 @@ const PINS = [
 ];
 
 const NAMESPACE_SYSCALLS = ["clone", "clone3", "unshare"];
+/**
+ * Every namespace flag (0x7E020000) but CLONE_NEWUSER (0x10000000) and CLONE_NEWNET (0x40000000):
+ * `(flags & mask) == 0` lets `unshare` and `clone` make a user and a network namespace, nothing else.
+ */
+const USER_NET_MASK = 0x2e020000;
+const masked = (index) => [{ index, value: USER_NET_MASK, valueTwo: 0, op: "SCMP_CMP_MASKED_EQ" }];
+const S390 = { arches: ["s390", "s390x"] };
+/** The fourth change: sandbox steps (engine sandbox/netns.ts) run in a user and a network namespace. */
+const USER_NET_RULES = [
+  {
+    names: ["unshare"],
+    action: "SCMP_ACT_ALLOW",
+    args: masked(0),
+    comment:
+      "polvo: sandbox steps (engine sandbox/netns.ts) need a user and a network namespace. The mask is every namespace flag but CLONE_NEWUSER and CLONE_NEWNET; none of them may be set. docs/plans/sandbox-netns.spike.md",
+  },
+  {
+    names: ["clone"],
+    action: "SCMP_ACT_ALLOW",
+    args: masked(0),
+    comment: "polvo: as unshare above, for clone with CLONE_NEWUSER or CLONE_NEWNET",
+    excludes: S390,
+  },
+  {
+    names: ["clone"],
+    action: "SCMP_ACT_ALLOW",
+    args: masked(1),
+    comment: "polvo: as above; s390 parameter ordering for clone is different",
+    includes: S390,
+  },
+];
 
 async function fetchPinned({ tag, commit, blob }) {
   const url = `https://raw.githubusercontent.com/moby/profiles/${commit}/seccomp/default.json`;
@@ -63,9 +94,10 @@ const withoutCap = (sel) => {
 };
 
 /**
- * Docker's default with the three namespace changes: no namespace syscall in the CAP_SYS_ADMIN
- * allow list, and the masked-flags `clone` rules and the `clone3` ENOSYS rule apply to holders of
- * CAP_SYS_ADMIN too. Throws if upstream no longer has the shape these changes expect.
+ * Docker's default with the namespace changes: no namespace syscall in the CAP_SYS_ADMIN allow
+ * list, the masked-flags `clone` rules and the `clone3` ENOSYS rule apply to holders of
+ * CAP_SYS_ADMIN too, and USER_NET_RULES follow the `clone` rules. Throws if upstream no longer has
+ * the shape these changes expect.
  */
 function derive(upstream) {
   const out = structuredClone(upstream);
@@ -90,6 +122,9 @@ function derive(upstream) {
   if (adminList !== 1 || excluded !== 3) {
     throw new Error(`upstream changed shape (admin lists ${adminList}, excludes ${excluded})`);
   }
+  const lastClone = out.syscalls.findLastIndex((r) => r.names.length === 1 && r.names[0] === "clone");
+  if (lastClone < 0) throw new Error("upstream changed shape (no clone rule)");
+  out.syscalls.splice(lastClone + 1, 0, ...structuredClone(USER_NET_RULES));
   return out;
 }
 

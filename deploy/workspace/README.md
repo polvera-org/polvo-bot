@@ -199,7 +199,7 @@ environment and secrets), and with `NET_ADMIN` it can rewrite the firewall. Anyo
 
 ## The seccomp profile
 
-`seccomp.json` is Docker's default profile with three changes, and nothing else. The base is
+`seccomp.json` is Docker's default profile with four changes, and nothing else. The base is
 `seccomp/default.json` of `github.com/moby/profiles`, tag `seccomp/v0.3.0` (commit `4b8214f`, git
 blob `6e5e47e`), the newest release. Docker Engine 29.1.3 (Docker Desktop) builds in v0.1.0 and
 Docker Engine 29.9.3 (the homelab) builds in v0.2.4 (each engine's `go.mod`). The three versions
@@ -216,19 +216,26 @@ v0.2.4 and v0.3.0 also add `SCMP_ARCH_LOONGARCH64` to `archMap`; an engine only 
 for its own architecture. No syscall name and no `includes`/`excludes` key is new since v0.1.0,
 and Docker Desktop 29.1.3 loads the file.
 
-The changes refuse namespace creation even to a process that holds `CAP_SYS_ADMIN`; Docker's
-default already refuses it to everyone else, and this container never has that capability:
+The first three refuse namespace creation even to a process that holds `CAP_SYS_ADMIN` (Docker's
+default already refuses it to everyone else, and this container never has that capability); the
+fourth then allows exactly a user and a network namespace to everyone:
 
 - `clone`, `clone3` and `unshare` are taken out of the rule that allows a list of syscalls to
   holders of `CAP_SYS_ADMIN`;
 - the rule that allows `clone` without namespace flags (`(flags & 0x7E020000) == 0`, both the
   general and the s390 form) no longer excludes holders of `CAP_SYS_ADMIN`;
 - the rule that makes `clone3` return `ENOSYS` (the C library then falls back to `clone`) no
-  longer excludes holders of `CAP_SYS_ADMIN`.
+  longer excludes holders of `CAP_SYS_ADMIN`;
+- `unshare` and `clone` are allowed to make a user and a network namespace and nothing else
+  (`(flags & 0x2E020000) == 0`: every namespace flag but `CLONE_NEWUSER` and `CLONE_NEWNET`), for
+  any process. Each sandbox step runs in a network of its own (engine `sandbox/netns.ts`,
+  `docs/plans/sandbox-netns.spike.md`). AppArmor must stay `docker-default` (compose.yaml pins
+  it): on a host with `kernel.apparmor_restrict_unprivileged_userns=1`, `unconfined` refuses the
+  user namespace.
 
 `scripts/seccomp-profile.mjs` builds the file and checks it. It fetches each pinned upstream
 `default.json` (v0.1.0, v0.2.4, v0.3.0) by commit and refuses one whose blob hash differs, then
-checks two things: the file is exactly v0.3.0 with the three changes, and it allows no syscall rule
+checks two things: the file is exactly v0.3.0 with the four changes, and it allows no syscall rule
 or socket family that any of the three refuses. From the repository root:
 
 ```sh

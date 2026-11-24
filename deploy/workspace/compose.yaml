@@ -84,6 +84,10 @@ services:
     security_opt:
       - no-new-privileges:true
       - seccomp=./seccomp.json # the same profile on every runtime (amendment 4)
+      # Named, not left to the default: sandbox steps need a user namespace, which docker-default
+      # allows and `unconfined` refuses on hosts with apparmor_restrict_unprivileged_userns=1
+      # (docs/plans/sandbox-netns.spike.md). Hosts without AppArmor ignore it.
+      - apparmor=docker-default
     mem_limit: ${POLVO_MEMORY:-6g}
     cpus: ${POLVO_CPUS:-0} # 0: no cap
     pids_limit: 2048
