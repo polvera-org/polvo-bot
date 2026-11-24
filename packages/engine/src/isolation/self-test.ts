@@ -746,7 +746,13 @@ async function sandboxNetwork(
     return { ok: false, reason: `A sandbox step sees the interfaces ${r.interfaces.join(", ") || "none"}, not lo alone.` };
   if (r.self !== "connected")
     return { ok: false, reason: `A sandbox step could not connect to itself on loopback (${r.self}).` };
-  const open = r.targets.find((t) => !/^error (ENETUNREACH|ECONNREFUSED|EHOSTUNREACH)$/.test(t.outcome));
+  // Its own loopback may refuse (nothing listens there); anything else must have no route: a
+  // refusal from another host would mean a packet left the namespace.
+  const open = r.targets.find((t) =>
+    t.target.startsWith("127.")
+      ? !/^error (ENETUNREACH|ECONNREFUSED)$/.test(t.outcome)
+      : t.outcome !== "error ENETUNREACH",
+  );
   if (open) return { ok: false, reason: `A sandbox step on ${open.target}: ${open.outcome}, not unreachable.` };
   if (!/^HTTP\/1\.1 407 /.test(r.relay))
     return { ok: false, reason: `A sandbox step did not reach the egress proxy through its relay (${r.relay}).` };

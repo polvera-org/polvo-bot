@@ -104,6 +104,8 @@ ProtectProc=invisible
 # ── Kernel interfaces ─────────────────────────────────────────────────────────────────────
 # On the homelab the harness runs without the CLI's own sandbox (the OS user is the boundary),
 # so no user namespaces are needed.
+# Sandbox steps need a user and a network namespace (engine sandbox/netns.ts), so under this
+# unit they fail closed: Auto fix checks need the workspace container (README, Sandboxed checks).
 RestrictNamespaces=yes
 RestrictRealtime=yes
 LockPersonality=yes

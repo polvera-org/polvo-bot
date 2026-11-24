@@ -416,6 +416,11 @@ How `Sandbox.exec` runs a fix's checks (review R-01, R-04, R-08; `packages/engin
   There is no address-space cap (`--as`): Node reserves far more address space than it uses and
   aborts under one. There is no cgroup either: `polvo` cannot create systemd scopes. The unit's
   own `MemoryMax` is the ceiling for everything.
+- **Not available under this systemd install.** Each step runs in a user and network namespace
+  of its own (`packages/engine/src/sandbox/netns.ts`), and `polvo-api.service` sets
+  `RestrictNamespaces=yes`, so `unshare` is refused and every step fails before its command runs
+  (exit 1, `unshare: unshare failed: Operation not permitted`). It fails closed: no step runs on
+  the host's network. Use the workspace container (`deploy/workspace`) for Auto fix with checks.
 - Before and after every batch, and after every step, every process of the slot uid is killed
   (`kill -9 -1` run as the slot), and its `home/` and `work/` are emptied as the slot. A slot that
   cannot be emptied is never leased again until `polvo-api` restarts, and the journal says so.

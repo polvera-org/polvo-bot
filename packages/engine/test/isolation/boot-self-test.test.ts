@@ -639,6 +639,9 @@ describe("boot self-test", () => {
         [{ ...ok, self: "error ENETUNREACH" }, /could not connect to itself/],
         [{ ...ok, targets: [{ target: "1.1.1.1:443", outcome: "connected" }] }, /1\.1\.1\.1:443: connected/],
         [{ ...ok, targets: [{ target: "1.1.1.1:443", outcome: "timeout" }] }, /1\.1\.1\.1:443: timeout/],
+        // A refusal from another host means a packet left the namespace.
+        [{ ...ok, targets: [{ target: "1.1.1.1:443", outcome: "error ECONNREFUSED" }] }, /1\.1\.1\.1:443: error ECONNREFUSED/],
+        [{ ...ok, targets: [{ target: "1.1.1.1:443", outcome: "error EHOSTUNREACH" }] }, /1\.1\.1\.1:443: error EHOSTUNREACH/],
         [{ ...ok, relay: "error ECONNREFUSED" }, /did not reach the egress proxy/],
       ];
       for (const [outcome, reason] of cases) {
