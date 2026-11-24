@@ -22,6 +22,11 @@ import type {
  *   context already holds (a BetterAuth hook that calls polvo inside a BetterAuth transaction).
  * - `transaction().execute(cb)` runs `cb` inside `inTx` (BEGIN IMMEDIATE, or a savepoint when the
  *   context already holds the landlord), so polvo code `cb` reaches joins it instead of waiting.
+ *
+ * The landlord's mutex is the only lock. Kysely's `SqliteAdapter` reports a single connection, so
+ * Kysely would put a mutex of its own around every `acquireConnection`: a lone statement would take
+ * Kysely's then polvo's, a transaction polvo's (inTx) then Kysely's, and one of each at once would
+ * wait on each other for good. {@link LandlordSqliteAdapter} turns Kysely's off.
  */
 
 /** What the landlord file lends BetterAuth (sqlite/adapter.ts). */
@@ -86,11 +91,18 @@ function driver(access: LandlordAccess): Driver {
   };
 }
 
+/** SQLite's adapter without Kysely's connection mutex: polvo's landlord mutex serializes. */
+class LandlordSqliteAdapter extends SqliteAdapter {
+  override get supportsMultipleConnections(): boolean {
+    return true;
+  }
+}
+
 /** Kysely whose transactions are landlord transactions (see the top of this file). */
 class LandlordKysely extends Kysely<unknown> {
   constructor(private readonly access: LandlordAccess) {
     const dialect: Dialect = {
-      createAdapter: () => new SqliteAdapter(),
+      createAdapter: () => new LandlordSqliteAdapter(),
       createDriver: () => driver(access),
       createQueryCompiler: () => new SqliteQueryCompiler(),
       createIntrospector: (db) => new SqliteIntrospector(db),

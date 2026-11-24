@@ -445,6 +445,84 @@ describe("BetterAuth on the landlord", () => {
     ).rejects.toThrow("polvo rolls back");
     expect(await ids()).toEqual([]);
   });
+
+  // Round-2 C1: Kysely's own connection mutex, taken in the opposite order to the landlord's,
+  // deadlocked a BetterAuth transaction against a concurrent BetterAuth statement.
+  describe("never deadlocks", () => {
+    /** Rejects if `p` has not settled within `ms`: a deadlock fails the test instead of hanging it. */
+    const settles = <T>(p: Promise<T>, ms = 5000): Promise<T> => {
+      let timer!: NodeJS.Timeout;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`deadlock: not settled in ${ms} ms`)), ms);
+      });
+      return Promise.race([p, late]).finally(() => clearTimeout(timer));
+    };
+    const authTx = (id: string) =>
+      auth()
+        .transaction()
+        .execute((trx) => trx.insertInto("verification").values(verification(id)).execute());
+    const authRead = () => auth().selectFrom("verification").selectAll().execute();
+
+    it("a BetterAuth transaction and a lone BetterAuth statement, in both orders", async () => {
+      await settles(Promise.all([authTx("t1"), authRead()]));
+      await settles(Promise.all([authRead(), authTx("t2")]));
+      expect(await settles(s.adapter.onLandlord((db) => db.one(sql`SELECT 1 AS x`)))).toEqual({
+        x: 1,
+      });
+      expect(await ids()).toEqual(["t1", "t2"]);
+    });
+
+    it("a plain BetterAuth statement inside a BetterAuth transaction's callback", async () => {
+      await settles(
+        auth()
+          .transaction()
+          .execute(async (trx) => {
+            await trx.insertInto("verification").values(verification("a")).execute();
+            await auth().insertInto("verification").values(verification("b")).execute();
+            expect(await authRead()).toHaveLength(2);
+          }),
+      );
+      expect(await ids()).toEqual(["a", "b"]);
+    });
+
+    it("a polvo transaction, then a BetterAuth transaction, then a BetterAuth statement", async () => {
+      const polvo = s.adapter.inLandlordTx(async (db) => {
+        await polvoInsert(db, "p");
+        await tick();
+      });
+      await new Promise((r) => setImmediate(r));
+      const tx = authTx("t");
+      await new Promise((r) => setImmediate(r));
+      await settles(Promise.all([polvo, tx, authRead()]));
+      expect(await ids()).toEqual(["p", "t"]);
+    });
+
+    it("an interleaved burst of statements and transactions keeps every committed row", async () => {
+      const auths: Promise<unknown>[] = [];
+      const polvos: Promise<void>[] = [];
+      for (let i = 0; i < 20; i++) {
+        const n = String(i).padStart(2, "0");
+        auths.push(authRead(), authTx(`a${n}`));
+        polvos.push(
+          s.adapter.inLandlordTx(async (db) => {
+            await polvoInsert(db, `p${n}`);
+            await new Promise((r) => setImmediate(r));
+            if (i % 2) throw new Error("odd polvo transactions roll back");
+          }),
+        );
+      }
+      const [, settled] = await settles(
+        Promise.all([Promise.all(auths), Promise.allSettled(polvos)]),
+        15_000,
+      );
+      expect(settled.filter((r) => r.status === "rejected")).toHaveLength(10);
+      const rows = await ids();
+      expect(rows.filter((id) => id.startsWith("a"))).toHaveLength(20);
+      expect(rows.filter((id) => id.startsWith("p"))).toEqual(
+        Array.from({ length: 10 }, (_, k) => `p${String(k * 2).padStart(2, "0")}`),
+      );
+    });
+  });
 });
 
 describe("lockfile", () => {
