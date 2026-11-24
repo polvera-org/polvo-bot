@@ -42,11 +42,13 @@ interface PlanPass {
 async function beginRun(p: PlanPass): Promise<void> {
   const runId = p.run.id;
   p.run = (await p.tx.startAutomationRun(runId)) ?? p.run;
-  await p.tx.createNodeRuns(runId,
+  await p.tx.createNodeRuns(
+    runId,
     p.graph.nodes.map((n) => n.id),
   );
   if (p.trigger)
-    await p.tx.updateNodeRun(runId,
+    await p.tx.updateNodeRun(
+      runId,
       p.trigger.id,
       {
         status: "succeeded",
@@ -155,7 +157,8 @@ async function startNode(
       "problem" in prepared ? prepared.problem : "",
     );
   const attempt = row.attempt + 1;
-  const started = await p.tx.updateNodeRun(runId,
+  const started = await p.tx.updateNodeRun(
+    runId,
     id,
     {
       status: "running",

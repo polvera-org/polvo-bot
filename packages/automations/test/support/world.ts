@@ -201,9 +201,7 @@ export async function createWorld(
   for (const tool of o.tools ?? []) host.fakes.tools.add(tool);
   const agentId =
     o.from?.agentId ??
-    (
-      await createAgent(space, { name: "Editor", slug: "editor", harness: "fake" })
-    ).id;
+    (await createAgent(space, { name: "Editor", slug: "editor", harness: "fake" })).id;
   if (o.open !== false) await automations.openSpace(space);
   return {
     space,

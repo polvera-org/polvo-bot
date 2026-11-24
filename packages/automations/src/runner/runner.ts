@@ -40,14 +40,7 @@ import type { SpaceLookup } from "../nodes/extras.js";
 import { MAX_PARALLEL } from "./plan.js";
 import { planRun } from "./plan-run.js";
 import { dueLater, failOrphan, loadWaiting, resumeNode, stillWaiting } from "./resume.js";
-import {
-  ACTIVE,
-  applyResult,
-  runNode,
-  type AnyResult,
-  type Job,
-  type StepCore,
-} from "./step.js";
+import { ACTIVE, applyResult, runNode, type AnyResult, type Job, type StepCore } from "./step.js";
 
 export { OUTPUT_LIMIT_BYTES, type NodeErrorReason } from "./step.js";
 

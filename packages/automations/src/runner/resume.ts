@@ -52,7 +52,13 @@ export async function loadWaiting(
   if (!row || row.status !== "waiting" || !row.waitKind || !row.waitRef) return null;
   const automation = await getAutomation(space, run.automationId);
   const automationName = automation?.name ?? "Automation";
-  return { run, rows, automationName, row, wait: { kind: row.waitKind, ref: row.waitRef } as WaitRef };
+  return {
+    run,
+    rows,
+    automationName,
+    row,
+    wait: { kind: row.waitKind, ref: row.waitRef } as WaitRef,
+  };
 }
 
 /** When a wait on a time is not due yet: that time. Otherwise null (check it now). */

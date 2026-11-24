@@ -94,7 +94,13 @@ export function insertFixtureUser(u: { id: string; name: string; email: string }
 /** A session row with a given id; nothing when it exists. */
 export function insertFixtureSession(
   space: SpaceRef,
-  s: { id: string; kind?: "chat" | "routine"; agentId: string | null; automationId?: string; originKind?: string },
+  s: {
+    id: string;
+    kind?: "chat" | "routine";
+    agentId: string | null;
+    automationId?: string;
+    originKind?: string;
+  },
 ): Promise<void> {
   return onSpace(space, async (db) => {
     const at = now(db.kind);

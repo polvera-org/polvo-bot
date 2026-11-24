@@ -579,17 +579,17 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     const name = input.name.trim();
     const description = input.description ?? "";
     const automation = await createAutomation(space, {
-        name,
-        description,
-        enabled: input.enabled ?? false,
-        graph: readGraph(graph),
-        triggerType: facts.triggerType,
-        requiresPlugins: facts.requiresPlugins,
-        dailyCapMicrousd: input.dailyCapMicrousd ?? null,
-        contentHash: automationHash({ name, description, graph }),
-        updatedBy: input.by?.userId ?? null,
-        enabledBy: input.enabled ? (input.by?.userId ?? null) : null,
-      });
+      name,
+      description,
+      enabled: input.enabled ?? false,
+      graph: readGraph(graph),
+      triggerType: facts.triggerType,
+      requiresPlugins: facts.requiresPlugins,
+      dailyCapMicrousd: input.dailyCapMicrousd ?? null,
+      contentHash: automationHash({ name, description, graph }),
+      updatedBy: input.by?.userId ?? null,
+      enabledBy: input.enabled ? (input.by?.userId ?? null) : null,
+    });
     if (automation.enabled) await ensureThread(space, automation.id);
     await rearm(space, automation.id);
     emitChanged(space, automation.id);
@@ -617,22 +617,26 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     const stored = readGraph(graph);
     const graphChanged = canonicalJson(stored) !== canonicalJson(readGraph(current.graph));
     let saved = await updateAutomation(space, automationId, {
-        name,
-        description,
-        // Only a real change of the graph bumps the version (9.6).
-        ...(graphChanged ? { graph: stored } : {}),
-        triggerType: facts.triggerType,
-        requiresPlugins: facts.requiresPlugins,
-        ...(patch.dailyCapMicrousd !== undefined
-          ? { dailyCapMicrousd: patch.dailyCapMicrousd }
-          : {}),
-        contentHash: automationHash({ name, description, graph: stored }),
-        updatedBy: patch.by?.userId ?? null,
+      name,
+      description,
+      // Only a real change of the graph bumps the version (9.6).
+      ...(graphChanged ? { graph: stored } : {}),
+      triggerType: facts.triggerType,
+      requiresPlugins: facts.requiresPlugins,
+      ...(patch.dailyCapMicrousd !== undefined ? { dailyCapMicrousd: patch.dailyCapMicrousd } : {}),
+      contentHash: automationHash({ name, description, graph: stored }),
+      updatedBy: patch.by?.userId ?? null,
     });
-      // A save by a named person with the routine on stamps them as its switcher-on too, so an
-      // owner's save of an existing routine restores its computer without an off/on toggle.
-      if (saved && (enabled !== current.enabled || (enabled && patch.by)))
-      saved = await setAutomationEnabled(space, automationId, enabled, null, patch.by?.userId ?? null);
+    // A save by a named person with the routine on stamps them as its switcher-on too, so an
+    // owner's save of an existing routine restores its computer without an off/on toggle.
+    if (saved && (enabled !== current.enabled || (enabled && patch.by)))
+      saved = await setAutomationEnabled(
+        space,
+        automationId,
+        enabled,
+        null,
+        patch.by?.userId ?? null,
+      );
     if (!saved)
       throw new AutomationError("not_found", "That automation does not exist in this space.");
     if (saved.enabled && !current.enabled) await ensureThread(space, saved.id);
@@ -824,10 +828,11 @@ export function createAutomations(deps: AutomationsDeps): Automations {
 
   async function pluginDisabled(space: SpaceRef, pluginId: string): Promise<void> {
     const name = lookup(space.id).pluginName?.(pluginId) ?? pluginId;
-    const rows = await disableAutomationsRequiring(space,
-        pluginId,
-        `Switched off because the ${name} plugin was switched off. Switch the plugin on, then switch this automation on again.`,
-      );
+    const rows = await disableAutomationsRequiring(
+      space,
+      pluginId,
+      `Switched off because the ${name} plugin was switched off. Switch the plugin on, then switch this automation on again.`,
+    );
     for (const row of rows) {
       await rearm(space, row.id);
       emitChanged(space, row.id);
@@ -918,19 +923,19 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     let automation: Automation;
     try {
       automation = await createAutomation(space, {
-          name: source.name,
-          description: source.description,
-          // Installed switched off, so nothing spends money until the owner says so (AUTO-19).
-          enabled: false,
-          graph: source.graph,
-          triggerType: facts.triggerType,
-          requiresPlugins: facts.requiresPlugins,
-          sourcePlugin: pluginId,
-          sourceKey: key,
-          sourceVersion: String(source.entry.version),
-          sourceHash: source.hash,
-          contentHash: source.hash,
-        });
+        name: source.name,
+        description: source.description,
+        // Installed switched off, so nothing spends money until the owner says so (AUTO-19).
+        enabled: false,
+        graph: source.graph,
+        triggerType: facts.triggerType,
+        requiresPlugins: facts.requiresPlugins,
+        sourcePlugin: pluginId,
+        sourceKey: key,
+        sourceVersion: String(source.entry.version),
+        sourceHash: source.hash,
+        contentHash: source.hash,
+      });
     } catch (err) {
       // Two installs at once: the unique index let one through; hand back that one.
       const raced = isUniqueViolation(err) ? await findInstalled(space, pluginId, key) : undefined;
@@ -1001,24 +1006,24 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     const facts = graphFacts(source.graph, env);
     const runnable = isRunnable(validateGraph(source.graph, env));
     let saved = await updateAutomation(space, automation.id, {
-        name: source.name,
-        description: source.description,
-        graph: source.graph,
-        triggerType: facts.triggerType,
-        requiresPlugins: facts.requiresPlugins,
-        sourceVersion: String(source.entry.version),
-        sourceHash: source.hash,
-        contentHash: source.hash,
-        ...(inst ? { sourceParams: inst.params } : {}),
+      name: source.name,
+      description: source.description,
+      graph: source.graph,
+      triggerType: facts.triggerType,
+      requiresPlugins: facts.requiresPlugins,
+      sourceVersion: String(source.entry.version),
+      sourceHash: source.hash,
+      contentHash: source.hash,
+      ...(inst ? { sourceParams: inst.params } : {}),
     });
-      // An update never leaves something running that can no longer run.
-      if (saved?.enabled && !runnable)
-        saved = await setAutomationEnabled(
-          space,
-          automation.id,
-          false,
-          "Switched off after an update: the new version needs setting up before it can run.",
-        );
+    // An update never leaves something running that can no longer run.
+    if (saved?.enabled && !runnable)
+      saved = await setAutomationEnabled(
+        space,
+        automation.id,
+        false,
+        "Switched off after an update: the new version needs setting up before it can run.",
+      );
     if (!saved)
       throw new AutomationError("not_found", "That automation does not exist in this space.");
     await rearm(space, saved.id);
@@ -1100,8 +1105,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
   async function installInstance(space: SpaceRef, q: InstanceInput): Promise<InstanceView> {
     checkInstance(q.instance);
     const params = paramsFrom(q.params);
-    const find = () =>
-      findBundledCopy(space, q.pluginId, q.key, q.instance);
+    const find = () => findBundledCopy(space, q.pluginId, q.key, q.instance);
     const existing = await find();
     if (existing) return instanceView(space, existing, await fullLookup(space));
     const source = await sourceOf(space, q.pluginId, q.key, { instance: q.instance, params });
@@ -1110,21 +1114,21 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     let automation: Automation;
     try {
       automation = await createAutomation(space, {
-          name: source.name,
-          description: source.description,
-          // Switched off: installing is not consent to run (design §6.7, AUTO-19).
-          enabled: false,
-          graph: source.graph,
-          triggerType: facts.triggerType,
-          requiresPlugins: facts.requiresPlugins,
-          sourcePlugin: q.pluginId,
-          sourceKey: q.key,
-          sourceVersion: String(source.entry.version),
-          sourceHash: source.hash,
-          contentHash: source.hash,
-          sourceInstance: q.instance,
-          sourceParams: params,
-        });
+        name: source.name,
+        description: source.description,
+        // Switched off: installing is not consent to run (design §6.7, AUTO-19).
+        enabled: false,
+        graph: source.graph,
+        triggerType: facts.triggerType,
+        requiresPlugins: facts.requiresPlugins,
+        sourcePlugin: q.pluginId,
+        sourceKey: q.key,
+        sourceVersion: String(source.entry.version),
+        sourceHash: source.hash,
+        contentHash: source.hash,
+        sourceInstance: q.instance,
+        sourceParams: params,
+      });
     } catch (err) {
       // Two installs at once: the unique index let one through; hand back that one.
       const raced = isUniqueViolation(err) ? await find() : null;
@@ -1266,8 +1270,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     remove,
 
     runNow,
-    listRuns: (space, automationId, limit = 50) =>
-      listAutomationRuns(space, automationId, limit),
+    listRuns: (space, automationId, limit = 50) => listAutomationRuns(space, automationId, limit),
     getRun,
     cancelRun: (space, automationRunId, by) => runner.cancel(space, automationRunId, by),
     retryRun: (space, automationRunId, by) => retryRun(space, automationRunId, by),

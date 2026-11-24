@@ -95,7 +95,6 @@ export interface Step {
   cancelledApprovals: string[];
 }
 
-
 export class ConfigProblem extends Error {}
 
 export const redactJson = <T>(core: StepCore, value: T): T =>
@@ -141,8 +140,7 @@ export async function overDailyCap(core: StepCore, job: Job): Promise<boolean> {
   if (!paid) return false;
   const automation = await getAutomation(job.space, job.run.automationId);
   const cap =
-    automation?.dailyCapMicrousd ??
-    (await getSpaceSettings(job.space)).automationDailyCapMicrousd;
+    automation?.dailyCapMicrousd ?? (await getSpaceSettings(job.space)).automationDailyCapMicrousd;
   const spent = await automationSpendSince(
     job.space,
     job.run.automationId,
@@ -241,7 +239,8 @@ export async function retryOrFail(
   const wait = reason === "restart" ? 0 : policy.backoffMs;
   const nextAttemptAt = again ? new Date(core.now().getTime() + wait) : null;
   const cleared = { error: text, errorReason: reason, waitKind: null, waitRef: null };
-  const updated = await tx.updateNodeRun(row.automationRunId,
+  const updated = await tx.updateNodeRun(
+    row.automationRunId,
     row.nodeId,
     again
       ? { status: "pending", ...cleared, nextAttemptAt }
@@ -299,7 +298,8 @@ export async function applyResult(
   }
 
   if (result.status === "waiting") {
-    const updated = await tx.updateNodeRun(run.id,
+    const updated = await tx.updateNodeRun(
+      run.id,
       row.nodeId,
       { status: "waiting", waitKind: result.wait.kind, waitRef: result.wait.ref },
       [from],
@@ -324,7 +324,8 @@ export async function applyResult(
       from: [from],
       retry: false,
     });
-  const updated = await tx.updateNodeRun(run.id,
+  const updated = await tx.updateNodeRun(
+    run.id,
     row.nodeId,
     {
       status: "succeeded",
