@@ -147,6 +147,13 @@ describe.skipIf(!available)("github.sync", () => {
     expect(comments()[0]!.body).toContain(syncMarker((out as { output: GithubSyncNodeOutput }).output.syncId));
   });
 
+  it("own_prs: a PR polvo did not open gets its \"Base not merged\" comment once, not once per head", async () => {
+    await setup({ state: "dirty" });
+    expect(await sync(ctx({ landFixes: "own_prs" }))).toMatchObject({ output: { state: "escalated", reason: "base_conflict" } });
+    expect(await sync(ctx({ landFixes: "own_prs" }))).toMatchObject({ output: { state: "escalated", reason: "base_conflict" } });
+    expect(comments().filter((k) => k.body.includes("### Base not merged"))).toHaveLength(1);
+  });
+
   it("markers left: the merge commit is refused and nothing is pushed", async () => {
     await setup({ state: "dirty" });
     w.workspaces.commitFix = () => Promise.reject(Object.assign(new Error("conflict markers left in: src/app.ts"), { code: "refused" }));

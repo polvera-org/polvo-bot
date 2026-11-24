@@ -46,7 +46,8 @@ type Ended = "fixed" | "skipped" | "escalated" | "failed";
 export const syncCheckoutBranch = (prNumber: number, headSha: string) => `agent/sync-${prNumber}-${headSha.slice(0, 12)}`;
 
 /** Marks the one comment a base sync that stopped leaves on the PR. */
-export const syncMarker = (ledgerId: string) => `<!-- polvo:sync run=${ledgerId} -->`;
+const SYNC_MARKER_PREFIX = "<!-- polvo:sync run=";
+export const syncMarker = (ledgerId: string) => `${SYNC_MARKER_PREFIX}${ledgerId} -->`;
 
 const isTerminal = (r: GhRun) => !["queued", "running"].includes(r.state);
 
@@ -137,12 +138,15 @@ const earlier = (s: Scope, ctx: Ctx) =>
 
 /**
  * The one comment on the PR when a sync stops short (`base_conflict` and the like): the ledger's
- * words, which are host words and paths from git, never output. A retry finds its marker.
+ * words, which are host words and paths from git, never output. A retry finds its marker; under
+ * `own_prs`, any earlier sync comment on the PR counts.
  */
 async function sayStuck(y: Sync, ledgerId: string, why: string): Promise<void> {
   const { s, cfg } = y;
   const said = await withApi(s, (api) => api.comments(cfg.repo, cfg.prNumber)).catch(() => []);
-  if (said.some((k) => (k.body ?? "").includes(syncMarker(ledgerId)))) return;
+  // Under `own_prs` every head of a PR polvo did not open stops the same way: say it once per PR.
+  const marker = cfg.landFixes === "own_prs" ? SYNC_MARKER_PREFIX : syncMarker(ledgerId);
+  if (said.some((k) => (k.body ?? "").includes(marker))) return;
   const body = [
     "### Base not merged",
     "",
