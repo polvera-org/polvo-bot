@@ -1,7 +1,7 @@
 // The composition root of the engine: builds every area from the injected dependencies, wires
 // them to each other, and returns one object. `apps/api` calls `createEngine` once; see
 // "What the API must call" in the README for the order.
-import { createTestDatabases, getDatabaseUrl } from "@polvo/db";
+import { createTestDatabases } from "@polvo/db";
 import type { TestDatabases } from "@polvo/db";
 import type { Disposable, Services, SpaceRef } from "@polvo/kernel";
 import {
@@ -342,7 +342,7 @@ export function createEngine(o: EngineOptions): Engine {
       if (config.testPgUrl && !testDatabasesReady && !testDbStarter) {
         const dbs = (testDatabases ??= createTestDatabases({
           adminUrl: config.testPgUrl,
-          liveUrl: getDatabaseUrl(),
+          // The live database is the open pool's (none on SQLite): never handed out as a test one.
           redactor,
           log: log.child({ area: "testdb" }),
         }));

@@ -8,6 +8,8 @@ import { randomBytes } from "node:crypto";
 
 import pg from "pg";
 
+import { currentDatabaseUrl } from "../pg/pool.js";
+
 /** What the test databases need of the engine's secret redactor. */
 export interface TestDatabasesRedactor {
   setSource(key: string, values: Iterable<string>, opts?: { minLength?: number }): void;
@@ -31,8 +33,11 @@ export interface TestDatabases {
 export interface TestDatabasesDeps {
   /** `POLVO_TEST_PG_URL`: a superuser of the test server. */
   adminUrl: string;
-  /** `DATABASE_URL`: the live database. Only compared against, never handed out. */
-  liveUrl: string;
+  /**
+   * The live database. Only compared against, never handed out. Absent: the open pool's URL;
+   * null (or no pool, on SQLite): there is no live Postgres to keep the test server apart from.
+   */
+  liveUrl?: string | null;
   redactor: TestDatabasesRedactor;
   log: TestDatabasesLogger;
 }
@@ -118,6 +123,7 @@ export async function serverIdentity(url: string, query: string): Promise<string
 }
 
 export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
+  const liveUrl = (): string | null => (d.liveUrl !== undefined ? d.liveUrl : currentDatabaseUrl());
   /** Per slot, its recent passwords, newest last (the redactor keeps masking an old run's). */
   const passwords = new Map<number, string[]>();
   const chains = new Map<number, Promise<unknown>>();
@@ -219,17 +225,20 @@ export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
 
   return {
     async start() {
-      if (sameServerAddress(d.adminUrl, d.liveUrl)) throw new Error(LIVE_SERVER_MESSAGE);
-      let same: boolean;
-      try {
-        const q = IDENTITY_QUERIES.cluster;
-        same = (await serverIdentity(d.adminUrl, q)) === (await serverIdentity(d.liveUrl, q));
-      } catch {
-        // The live database's user may not be allowed to call pg_control_system().
-        const q = IDENTITY_QUERIES.started;
-        same = (await serverIdentity(d.adminUrl, q)) === (await serverIdentity(d.liveUrl, q));
+      const live = liveUrl();
+      if (live !== null) {
+        if (sameServerAddress(d.adminUrl, live)) throw new Error(LIVE_SERVER_MESSAGE);
+        let same: boolean;
+        try {
+          const q = IDENTITY_QUERIES.cluster;
+          same = (await serverIdentity(d.adminUrl, q)) === (await serverIdentity(live, q));
+        } catch {
+          // The live database's user may not be allowed to call pg_control_system().
+          const q = IDENTITY_QUERIES.started;
+          same = (await serverIdentity(d.adminUrl, q)) === (await serverIdentity(live, q));
+        }
+        if (same) throw new Error(LIVE_SERVER_MESSAGE);
       }
-      if (same) throw new Error(LIVE_SERVER_MESSAGE);
       await prepareTemplate();
       templateFor = await withClient(d.adminUrl, startTimeOf);
       started = true;
@@ -243,7 +252,8 @@ export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
       if (!Number.isInteger(slot) || slot < 0 || slot > MAX_SLOT)
         return Promise.reject(new Error(`no such slot: ${slot}`));
       // Never hand out an address on the live server, even if `start` was skipped.
-      if (sameServerAddress(d.adminUrl, d.liveUrl))
+      const live = liveUrl();
+      if (live !== null && sameServerAddress(d.adminUrl, live))
         return Promise.reject(new Error(LIVE_SERVER_MESSAGE));
       // Serialised per slot.
       const next = (chains.get(slot) ?? Promise.resolve())

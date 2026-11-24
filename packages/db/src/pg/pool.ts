@@ -79,6 +79,11 @@ export function getDatabaseUrl(): string {
   return databaseUrl;
 }
 
+/** The open pool's URL, or null when no Postgres pool is open (SQLite). */
+export function currentDatabaseUrl(): string | null {
+  return databaseUrl ?? null;
+}
+
 export async function closePool(): Promise<void> {
   const p = pool;
   pool = undefined;
