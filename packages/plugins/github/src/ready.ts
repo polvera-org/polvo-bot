@@ -151,6 +151,7 @@ export async function sayReady(s: Scope, review: GhRun, o: { ci?: CiState } = {}
       buildReady({
         ...fixTally(runs),
         checks,
+        ciGreen: ci.state === "green",
         headSha,
         ledgerId: review.id,
       }),

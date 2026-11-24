@@ -86,6 +86,9 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     expect(await readySha()).toBe(HEAD);
     const body = comments()[0]!.body;
     expect(body).toContain("CI: green (2 jobs).");
+    // No sandbox check ran: CI was the check, not "not run on this head" (soak 2 note 3).
+    expect(body).toContain("checks: GitHub CI.");
+    expect(body).not.toContain("not run on this head");
     expect(body.trimEnd().split("\n").at(-1)).toMatch(/^<!-- polvo:ready run=/);
   });
 

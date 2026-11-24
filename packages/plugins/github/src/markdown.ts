@@ -429,6 +429,8 @@ export function buildReady(o: {
   decisions: number;
   /** `env`: failed only in Polvo's sandbox, with GitHub's CI green on the head. */
   checks: { command: string; install: boolean; passed: boolean; env?: boolean }[] | null;
+  /** GitHub CI is green on the head: with no sandbox check run, CI was the check (`checksMode: "ci"`). */
+  ciGreen?: boolean;
   headSha: string;
   ledgerId: string;
 }): string {
@@ -438,7 +440,9 @@ export function buildReady(o: {
     c.passed ? "passed" : c.env ? "failed only in polvo's sandbox (GitHub CI is green)" : "failed";
   const checks = ran.length
     ? ran.map((c) => `${code(c.command, 120)} ${said(c)}`).join(", ")
-    : "not run on this head";
+    : o.ciGreen
+      ? "GitHub CI"
+      : "not run on this head";
   return [
     "### Ready to merge",
     "",
