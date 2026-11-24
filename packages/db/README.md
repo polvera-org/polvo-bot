@@ -17,7 +17,8 @@ const thread = await getOrCreateDefaultThread(space, agentId); // space: { id, s
 ```
 
 Dependencies: `pg`, `drizzle-orm` (only its Postgres migrator, `src/pg/migrate.ts`),
-`sqlite-vec`, node builtins. Nothing else of ours. No other package may list a driver or
+`sqlite-vec`, `kysely` (only to hand BetterAuth the SQLite landlord, `src/sqlite/auth.ts`),
+node builtins. Nothing else of ours. No other package may list a driver or
 Drizzle (`scripts/db-boundary.mjs`), import one, or write SQL (`eslint.config.js`,
 "database boundary"); `test/boundary.test.ts` checks that no public export takes or returns
 a handle.
@@ -141,11 +142,29 @@ for the landlord (`spaceFns`, `spaceTxFns`, `landlordFns` in `src/scope.ts`); us
 (`src/usecases/`) run several repository calls in one transaction. Inside this package code
 calls the `(db, …)` forms directly.
 
+Inside a transaction callback, use only the `db` it hands you (and `(db, …)` functions). A
+public `(space, …)` function called there behaves differently per backend: SQLite joins the
+transaction, Postgres takes a second connection outside it, which can wait on the outer
+transaction's row locks until `idle_in_transaction_session_timeout` ends it.
+
 Postgres (`src/pg/`): the space's schema name is validated against `^space_[0-9a-f]{32}$`
 before any connection is taken, then pinned with `SET search_path` (in a transaction,
 `set_config(…, true)`). Every client is released with `ROLLBACK; RESET search_path`; a pg
 error or a broken connection destroys it instead. SQLite (`src/sqlite/`): one connection per
 file, a FIFO mutex per file for transactions, files created `0600`; sqlite-vec is required.
+A nested transaction is a savepoint with a unique name, and sibling nested transactions run one
+after the other. A space file is created only by `migrateSpace` (provisioning): any other use of a
+space without a file (purged, or never provisioned) throws `SpaceNotFoundError`
+(`code: "space_not_found"`), as Postgres fails on the missing schema. BetterAuth gets a Kysely
+instance over the landlord connection whose statements queue on the landlord's mutex and whose
+transactions are landlord transactions (`src/sqlite/auth.ts`), so an auth write never lands in,
+or rolls back with, an unrelated polvo transaction.
+
+One polvo process per SQLite directory: `polvo.db.lock` is a small SQLite database in which the
+process holds a write lock for its lifetime. The kernel drops it when the process dies (crash,
+`kill -9`, OOM), so a restart never finds a stale lock; a second process gets
+`DatabaseLockedError` (`code: "database_locked"`, with the holder's pid when readable). The file
+stays in the directory and is never deleted.
 
 ## Running migrations
 
