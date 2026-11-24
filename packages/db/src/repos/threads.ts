@@ -8,14 +8,7 @@ import { inSpaceTx, spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
 import type { ChannelBinding } from "./channels.js";
-import {
-  messageRow,
-  nextSeq,
-  now,
-  runRow,
-  sessionRow,
-  threadRow,
-} from "./conversation-rows.js";
+import { messageRow, nextSeq, now, runRow, sessionRow, threadRow } from "./conversation-rows.js";
 import type { Message, Run, Session, Thread } from "./conversation-rows.js";
 import { one, preview } from "./util.js";
 
@@ -114,8 +107,10 @@ async function getOrCreateDefaultThreadImpl(
   if (existing) return existing;
   const title =
     opts.title ??
-    (one(await db.all<{ name: string }>(sql`SELECT name FROM agents WHERE id = ${agentId}`), `agent ${agentId}`)
-      .name);
+    one(
+      await db.all<{ name: string }>(sql`SELECT name FROM agents WHERE id = ${agentId}`),
+      `agent ${agentId}`,
+    ).name;
   const at = now(db.kind);
   await db.run(sql`
     INSERT INTO threads (id, kind, agent_id, title, is_default, origin, last_activity_at, created_at, updated_at)
@@ -357,7 +352,12 @@ async function pageThreadImpl(
   const before = opts.before ?? Number.MAX_SAFE_INTEGER;
 
   // Each branch walks its (thread_id, seq) index backwards and stops after limit + 1 rows.
-  const window = await db.all<{ kind: "message" | "run"; id: string; seq: unknown; session_id: string }>(sql`
+  const window = await db.all<{
+    kind: "message" | "run";
+    id: string;
+    seq: unknown;
+    session_id: string;
+  }>(sql`
     SELECT * FROM (
       SELECT 'message' AS kind, id, seq, session_id FROM messages
       WHERE thread_id = ${threadId} AND seq < ${before} AND seq >= ${floor}
@@ -388,9 +388,7 @@ async function pageThreadImpl(
   const segmentRows = sessionIds.length
     ? await db.all(sql`SELECT * FROM sessions WHERE id IN ${sql.in(sessionIds)}`)
     : [];
-  const byMessage = new Map(
-    messageRows.map((r) => messageRow(r, db.kind)).map((m) => [m.id, m]),
-  );
+  const byMessage = new Map(messageRows.map((r) => messageRow(r, db.kind)).map((m) => [m.id, m]));
   const byRun = new Map(runRows.map((r) => runRow(r, db.kind)).map((r) => [r.id, r]));
 
   const items: ThreadItem[] = [];

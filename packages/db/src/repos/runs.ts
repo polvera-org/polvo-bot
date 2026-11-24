@@ -108,17 +108,25 @@ async function getRunByIdempotencyKeyImpl(db: Db, key: string): Promise<Run | nu
 
 /** The session's queued or running run (at most one, by index). */
 async function getActiveRunImpl(db: Db, sessionId: string): Promise<Run | null> {
-  const row = await db.one(sql`SELECT * FROM runs WHERE session_id = ${sessionId} AND ${IS_ACTIVE}`);
+  const row = await db.one(
+    sql`SELECT * FROM runs WHERE session_id = ${sessionId} AND ${IS_ACTIVE}`,
+  );
   return row ? runRow(row, db.kind) : null;
 }
 
 async function listSessionRunsImpl(db: Db, sessionId: string): Promise<Run[]> {
-  return decodeAll(db, await db.all(sql`SELECT * FROM runs WHERE session_id = ${sessionId} ORDER BY seq`));
+  return decodeAll(
+    db,
+    await db.all(sql`SELECT * FROM runs WHERE session_id = ${sessionId} ORDER BY seq`),
+  );
 }
 
 /** Recovery (section 5.5): every queued or running run, oldest first. */
 async function listActiveRunsImpl(db: Db): Promise<Run[]> {
-  return decodeAll(db, await db.all(sql`SELECT * FROM runs WHERE ${IS_ACTIVE} ORDER BY created_at, id`));
+  return decodeAll(
+    db,
+    await db.all(sql`SELECT * FROM runs WHERE ${IS_ACTIVE} ORDER BY created_at, id`),
+  );
 }
 
 async function listChildRunsImpl(db: Db, parentRunId: string): Promise<Run[]> {
@@ -345,7 +353,10 @@ async function lastContextTokensImpl(db: Db, sessionId: string): Promise<number 
   const [tokens, has] =
     db.kind === "pg"
       ? [sql`e.data->>'contextTokens'`, sql`e.data->'contextTokens' IS NOT NULL`]
-      : [sql`json_extract(e.data, '$.contextTokens')`, sql`json_type(e.data, '$.contextTokens') IS NOT NULL`];
+      : [
+          sql`json_extract(e.data, '$.contextTokens')`,
+          sql`json_type(e.data, '$.contextTokens') IS NOT NULL`,
+        ];
   const row = await db.one<{ tokens: unknown }>(sql`
     SELECT ${tokens} AS tokens
     FROM run_events e JOIN runs r ON r.id = e.run_id

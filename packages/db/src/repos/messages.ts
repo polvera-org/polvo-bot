@@ -89,7 +89,9 @@ async function getMessageImpl(db: Db, id: string): Promise<Message | null> {
 
 /** One session's messages in transcript order. */
 async function listSessionMessagesImpl(db: Db, sessionId: string): Promise<Message[]> {
-  const rows = await db.all(sql`SELECT * FROM messages WHERE session_id = ${sessionId} ORDER BY seq`);
+  const rows = await db.all(
+    sql`SELECT * FROM messages WHERE session_id = ${sessionId} ORDER BY seq`,
+  );
   return rows.map((r) => messageRow(r, db.kind));
 }
 

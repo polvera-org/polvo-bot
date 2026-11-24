@@ -16,8 +16,13 @@ const tsN = nullable(ts);
  * JSON columns. Postgres `jsonb` arrives parsed (a JSON string value arrives as a JS string, so
  * it must not be parsed again); SQLite keeps JSON text.
  */
-const jsonAny = { dec: (v: unknown, d: Dialect): unknown => (d === "pg" ? v : JSON.parse(v as string)) };
-const jsonN = { dec: (v: unknown, d: Dialect): unknown => (v === null || v === undefined ? null : jsonAny.dec(v, d)) };
+const jsonAny = {
+  dec: (v: unknown, d: Dialect): unknown => (d === "pg" ? v : JSON.parse(v as string)),
+};
+const jsonN = {
+  dec: (v: unknown, d: Dialect): unknown =>
+    v === null || v === undefined ? null : jsonAny.dec(v, d),
+};
 
 /** `bigint` columns: the `pg` driver hands them over as strings. */
 const num = (v: unknown): number => Number(v);

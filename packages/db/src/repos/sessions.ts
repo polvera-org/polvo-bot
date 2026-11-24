@@ -113,11 +113,7 @@ async function getSessionImpl(db: Db, id: string): Promise<Session | null> {
   return row ? sessionRow(row, db.kind) : null;
 }
 
-async function updateSessionImpl(
-  db: Db,
-  id: string,
-  patch: SessionPatch,
-): Promise<Session | null> {
+async function updateSessionImpl(db: Db, id: string, patch: SessionPatch): Promise<Session | null> {
   const row = await db.one(sql`
     UPDATE sessions SET ${setList(db, patch, SESSION_COLUMNS)} WHERE id = ${id} RETURNING *`);
   return row ? sessionRow(row, db.kind) : null;
@@ -143,7 +139,9 @@ async function isSessionPrImpl(db: Db, prUrl: string): Promise<boolean> {
 /** Bumps `last_activity_at` (stale listing, WS-8). */
 async function touchSessionImpl(db: Db, id: string): Promise<void> {
   const at = now(db.kind);
-  await db.run(sql`UPDATE sessions SET last_activity_at = ${at}, updated_at = ${at} WHERE id = ${id}`);
+  await db.run(
+    sql`UPDATE sessions SET last_activity_at = ${at}, updated_at = ${at} WHERE id = ${id}`,
+  );
 }
 
 /** Top-level sessions (no parent), most recently active first. */
