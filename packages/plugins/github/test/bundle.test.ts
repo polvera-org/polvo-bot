@@ -88,7 +88,7 @@ describe("bundle", () => {
   });
 
   it("wires Review and fix issues: autonomous review, every fixable finding, answers on the current head", () => {
-    expect(reviewResolvePrs).toMatchObject({ key: "github/review-resolve-prs", version: 1, name: "Review and fix issues" });
+    expect(reviewResolvePrs).toMatchObject({ key: "github/review-resolve-prs", version: 2, name: "Review and fix issues" });
     expect(reviewResolvePrs.agents).toEqual([KEYS.reviewer, KEYS.fixer]);
     const { graph } = renderParams(reviewResolvePrsGraph, paramsOf("acme/app", all));
     const node = (id: string) => graph.nodes.find((n) => n.id === id)!;
@@ -97,13 +97,24 @@ describe("bundle", () => {
 
     expect(node("when").config).toMatchObject({
       repo: "acme/app",
-      events: ["opened", "new_commit", "ready_for_review", "answered"],
+      events: ["opened", "new_commit", "ready_for_review", "answered", "ci_failed", "base_sync"],
       answerers: [{ id: 7, login: "owner" }],
     });
     // An answer never starts a review: it goes straight to the fix of the answers.
     expect(node("is_answer").config).toEqual({ left: "{{trigger.event}}", op: "eq", right: "answered" });
     expect(edge("is_answer", "true")).toEqual(["fix_answers"]);
-    expect(edge("is_answer", "false")).toEqual(["review"]);
+    expect(edge("is_answer", "false")).toEqual(["is_ci"]);
+    // github-loop §4.1–4.3: a red CI goes to the CI fix, a base to sync to the sync, the rest to the review.
+    expect(node("is_ci").config).toEqual({ left: "{{trigger.event}}", op: "eq", right: "ci_failed" });
+    expect(edge("is_ci", "true")).toEqual(["fix_ci"]);
+    expect(edge("is_ci", "false")).toEqual(["is_base"]);
+    expect(node("is_base").config).toEqual({ left: "{{trigger.event}}", op: "eq", right: "base_sync" });
+    expect(edge("is_base", "true")).toEqual(["sync"]);
+    expect(edge("is_base", "false")).toEqual(["review"]);
+    expect(node("sync")).toMatchObject({
+      type: "github.sync",
+      config: { headSha: "{{trigger.headSha}}", baseSha: "{{trigger.baseSha}}", agentId: KEYS.fixer, landFixes: "own_prs", checks: ["pnpm test"], attempts: 4 },
+    });
 
     expect(node("review").config).toMatchObject({ agentId: KEYS.reviewer, rubric: "autonomous" });
     expect(node("has_fixable").config).toEqual({ left: "{{nodes.review.output.fixable}}", op: "gt", right: "0" });
@@ -112,7 +123,8 @@ describe("bundle", () => {
     // Questions are threads the review posts itself: no approval card in this graph.
     expect(graph.nodes.map((n) => n.type)).not.toContain("github.escalate");
 
-    const fix = { agentId: KEYS.fixer, attempts: 4, landFixes: "own_prs", noChecks: "refuse", checks: ["pnpm test"] };
+    const fix = { agentId: KEYS.fixer, attempts: 4, retryModel: "claude-sonnet-5-5", landFixes: "own_prs", noChecks: "refuse", checks: ["pnpm test"] };
+    expect(node("fix_ci").config).toMatchObject({ ...fix, findings: "ci", reviewId: "{{trigger.reviewId}}", headSha: "{{trigger.headSha}}" });
     expect(node("fix_all").config).toMatchObject({ ...fix, findings: "all", reviewId: "{{nodes.review.output.reviewId}}" });
     expect(node("fix_answers").config).toMatchObject({
       ...fix,

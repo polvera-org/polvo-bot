@@ -1,0 +1,483 @@
+// `github.sync` (github-loop design §4.3): brings a pull request up to date with its base, never by
+// a rebase and never forced. The gate is the fix's (pause, fork, pinned head, budget, the PR's own
+// branch, `landFixes` not `never`, and under `own_prs` only Polvo's own pull requests), with its
+// own cap (`syncsPerPr`, `gh_prs.syncs`). Then:
+// - behind, no conflict: GitHub's update-branch with the expected head. GitHub writes the merge;
+//   no sandbox, no agent. The trigger reviews the new head.
+// - conflicted: an untrusted edit run on the head with the base merged in (`PinnedCheckout.merge`;
+//   a conflict in a lockfile, CI or agent configuration is refused there, before any run). The
+//   agent resolves the markers; the host commits the two-parent merge (refused while a marker is
+//   left), runs the repo's checks against the head as baseline (a try that broke one goes again,
+//   up to `attempts`), and lands it with `publishFix` merge: parents exactly [head, base], every
+//   guarded path as the base has it, a leased fast-forward of the head. Counts as a fix run of the
+//   day. What cannot be resolved this way escalates (`base_conflict`) with one comment on the PR.
+// Every outcome is a `kind: "sync"` ledger row.
+import {
+  findGhRunOfNode,
+  getGhIdentity,
+  getGhRun,
+  insertGhRun,
+  takeGhSync,
+  updateGhRun,
+  type GhRun,
+} from "@polvo/db/github";
+import { isUniqueViolation } from "@polvo/db";
+import { Audit, Budget, ManagedWorkspaces, Runs, type NodeResult, type NodeRunContext, type WaitRef } from "@polvo/kernel";
+import type { GithubRunReason, GithubSyncNodeConfig, GithubSyncNodeOutput } from "@polvo/shared";
+
+import { isGithubError, type GhPull } from "./api.js";
+import { checkFailuresPrompt, checksOutcome, failuresOf, ledgerChecks, saveBaseline, type CheckFailure } from "./checks.js";
+import { TOKEN_SLOT } from "./connection.js";
+import { cannotPush, isOwnBranch, openedByPolvo } from "./deliver.js";
+import { cloneUrlOf } from "./env.js";
+import { names, runChecks } from "./fix-checks.js";
+import { FIX_ESTIMATE_MICROUSD } from "./fix.js";
+import { syncPrompt } from "./prompt.js";
+import { errorText, isFork, PLUGIN_ID, UNTRUSTED_HARNESSES } from "./review.js";
+import { botUserId, emitRun, markOf, pauseOf, withApi, type Scope } from "./scope.js";
+import { dayOf } from "./store.js";
+
+type Ctx = NodeRunContext<GithubSyncNodeConfig>;
+type Result = NodeResult<GithubSyncNodeOutput>;
+type Patch = Parameters<typeof updateGhRun>[2];
+type Ended = "fixed" | "skipped" | "escalated" | "failed";
+
+/** The sync checkout's local branch, `agent/sync-<pr>-<sha12>`. */
+export const syncCheckoutBranch = (prNumber: number, headSha: string) => `agent/sync-${prNumber}-${headSha.slice(0, 12)}`;
+
+/** Marks the one comment a base sync that stopped leaves on the PR. */
+export const syncMarker = (ledgerId: string) => `<!-- polvo:sync run=${ledgerId} -->`;
+
+const isTerminal = (r: GhRun) => !["queued", "running"].includes(r.state);
+
+/** The node's answer for a ledger row. */
+function answer(row: GhRun): Result {
+  if (!isTerminal(row)) {
+    if (!row.runId) return { status: "failed", error: "The sync never started.", reason: "error" };
+    return { status: "waiting", wait: { kind: "run", ref: row.runId }, ...(row.sessionId ? { sessionId: row.sessionId } : {}), runId: row.runId };
+  }
+  return {
+    status: "succeeded",
+    port: row.state === "fixed" ? "synced" : "not_synced",
+    output: { syncId: row.id, state: row.state as Ended, reason: row.reason, headSha: row.state === "fixed" ? syncedHead(row) : null },
+    summary: row.message ?? row.state,
+    ...(row.costUsd ? { costMicrousd: Math.round(row.costUsd * 1e6) } : {}),
+    ...(row.sessionId ? { sessionId: row.sessionId } : {}),
+    ...(row.runId ? { runId: row.runId } : {}),
+  };
+}
+
+/** The landed merge's sha, kept in the ledger's message (`Merged … as <sha>.`), or null. */
+function syncedHead(row: GhRun): string | null {
+  return /\bas ([0-9a-f]{40})\./.exec(row.message ?? "")?.[1] ?? null;
+}
+
+class Sync {
+  constructor(
+    readonly s: Scope,
+    readonly ctx: Ctx,
+    readonly pr: { prTitle: string; prUrl: string },
+  ) {}
+
+  get cfg() {
+    return this.ctx.config;
+  }
+
+  /** What `runChecks` reads: the PR, and the head the baseline runs on. */
+  get review() {
+    return { fullName: this.cfg.repo, prNumber: this.cfg.prNumber, headSha: this.cfg.headSha.toLowerCase() };
+  }
+
+  base() {
+    return {
+      kind: "sync",
+      source: "automation",
+      harness: this.cfg.harness,
+      fullName: this.cfg.repo,
+      prNumber: this.cfg.prNumber,
+      prTitle: this.pr.prTitle,
+      prUrl: this.pr.prUrl,
+      headSha: this.cfg.headSha.toLowerCase(),
+      fromFork: false,
+      automationId: this.ctx.automation.id,
+      automationRunId: this.ctx.automationRunId,
+      nodeId: this.ctx.nodeId,
+    };
+  }
+
+  async end(state: "skipped" | "failed" | "escalated", reason: GithubRunReason, message: string): Promise<Result> {
+    try {
+      const row = await this.s.deps.store.run(this.s.space, (db) =>
+        insertGhRun(db, { ...this.base(), state, reason, message, finishedAt: this.s.deps.now() }),
+      );
+      emitRun(this.s, row);
+      await this.audit("github.run.skip", row, { reason });
+      if (state === "escalated") await sayStuck(this, row.id, message);
+      return answer(row);
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      const prior = await earlier(this.s, this.ctx);
+      if (!prior) throw err;
+      return answer(prior);
+    }
+  }
+
+  async audit(action: string, row: GhRun, extra: Record<string, unknown> = {}): Promise<void> {
+    await this.ctx.services.maybe(Audit)?.write(this.s.space, {
+      actor: { kind: "automation", automationId: this.ctx.automation.id },
+      action,
+      target: `${row.fullName}#${row.prNumber}`,
+      detail: { repo: row.fullName, pr: row.prNumber, sha: row.headSha, ledgerId: row.id, automationRunId: this.ctx.automationRunId, ...extra },
+    });
+  }
+}
+
+const earlier = (s: Scope, ctx: Ctx) =>
+  s.deps.store.run(s.space, (db) => findGhRunOfNode(db, { automationRunId: ctx.automationRunId, nodeId: ctx.nodeId, kind: "sync" }));
+
+/**
+ * The one comment on the PR when a sync stops short (`base_conflict` and the like): the ledger's
+ * words, which are host words and paths from git, never output. A retry finds its marker.
+ */
+async function sayStuck(y: Sync, ledgerId: string, why: string): Promise<void> {
+  const { s, cfg } = y;
+  const said = await withApi(s, (api) => api.comments(cfg.repo, cfg.prNumber)).catch(() => []);
+  if (said.some((k) => (k.body ?? "").includes(syncMarker(ledgerId)))) return;
+  const body = [
+    "### Base not merged",
+    "",
+    `polvo could not bring this pull request up to date with its base: ${why}`,
+    "",
+    "Update the branch on GitHub, or merge the base and resolve the conflicts yourself. polvo never rebases or force-pushes.",
+    "",
+    syncMarker(ledgerId),
+  ].join("\n");
+  await withApi(s, (api) => api.comment(cfg.repo, cfg.prNumber, body)).catch((err: unknown) =>
+    y.ctx.log.warn({ err: errorText(err) }, "github: could not say why the base sync stopped"),
+  );
+}
+
+/** Whether this pull request's branch is one a sync may change, as a fix may land on it. Null: yes. */
+async function mayChange(y: Sync, pull: GhPull): Promise<string | null> {
+  const { s, cfg } = y;
+  const ask = "Update it on GitHub.";
+  if (cfg.landFixes === "never") return `this automation does not change pull request branches. ${ask}`;
+  const repo = await withApi(s, (api) => api.repo(cfg.repo));
+  if (await cannotPush(s, repo)) return `the token cannot push to this repository. ${ask}`;
+  const branch = await withApi(s, (api) => api.branch(cfg.repo, pull.head.ref));
+  if (pull.head.ref === repo.default_branch || branch.protected)
+    return `${pull.head.ref} is ${pull.head.ref === repo.default_branch ? "the default" : "a protected"} branch. ${ask}`;
+  if (cfg.landFixes === "own_prs") {
+    const bot = await botUserId(s).catch(() => null);
+    const own = bot !== null && pull.user?.id === bot && isOwnBranch(pull.head.ref) && (await openedByPolvo(s, cfg.repo, pull));
+    if (!own) return `polvo changes only the pull requests it opened. ${ask}`;
+  }
+  return null;
+}
+
+/** The gate, then GitHub's update-branch or the edit run that resolves the conflicts. */
+export async function runSync(s: Scope, ctx: Ctx): Promise<Result> {
+  const prior = await earlier(s, ctx);
+  if (prior) {
+    if (prior.runId || isTerminal(prior)) return answer(prior);
+    const row = await s.deps.store.run(s.space, async (db) =>
+      (await updateGhRun(db, prior.id, { state: "failed", reason: "checkout_failed", message: "The sync was interrupted before it started.", finishedAt: s.deps.now() })) ?? prior,
+    );
+    emitRun(s, row);
+    return answer(row);
+  }
+  const cfg = ctx.config;
+  let pull: GhPull;
+  try {
+    pull = await withApi(s, (api) => api.pull(cfg.repo, cfg.prNumber));
+  } catch (err) {
+    const y = new Sync(s, ctx, { prTitle: `#${cfg.prNumber}`, prUrl: `https://github.com/${cfg.repo}/pull/${cfg.prNumber}` });
+    if (isGithubError(err) && err.kind === "not_found") return y.end("skipped", "stale_head", "The pull request is gone, or the token cannot see it.");
+    if (isGithubError(err) && (err.kind === "unauthorized" || err.kind === "forbidden")) return y.end("failed", "token_problem", err.message);
+    throw err;
+  }
+  const y = new Sync(s, ctx, { prTitle: pull.title, prUrl: pull.html_url });
+  const head = cfg.headSha.toLowerCase();
+  if (!UNTRUSTED_HARNESSES.includes(cfg.harness)) return y.end("failed", "harness_error", "Base syncs run only on Claude Code.");
+  if (await pauseOf(s, cfg.repo)) return y.end("skipped", "paused", "GitHub runs are paused.");
+  if (isFork(pull)) return y.end("skipped", "fork", "This PR comes from a fork, so it gets a review only.");
+  if (pull.state !== "open" || pull.head.sha.toLowerCase() !== head)
+    return y.end("skipped", "stale_head", "The pull request moved on; the next head is looked at again.");
+  const state = pull.mergeable_state;
+  if (state !== "behind" && state !== "dirty")
+    return y.end("skipped", "nothing_to_fix", "The pull request is not behind its base and has no conflict with it.");
+  let refused: string | null;
+  try {
+    refused = await mayChange(y, pull);
+  } catch (err) {
+    if (isGithubError(err) && (err.kind === "unauthorized" || err.kind === "forbidden")) return y.end("failed", "token_problem", err.message);
+    throw err;
+  }
+  if (refused) return y.end("escalated", "base_conflict", `${state === "dirty" ? "It conflicts with its base" : "It is behind its base"}, and ${refused}`);
+  if (state === "dirty") {
+    const budget = await ctx.services.get(Budget).check(s.space, { agentId: cfg.agentId, estimateMicrousd: FIX_ESTIMATE_MICROUSD });
+    if (!budget.ok) return y.end("skipped", "budget", "The budget for this agent or the space is used up.");
+  }
+  return launch(y, pull, state);
+}
+
+class QuotaRefused extends Error {
+  constructor(readonly reason: "daily_cap" | "sync_cap") {
+    super(reason);
+  }
+}
+
+/** Claims the row, takes the quota, then the update-branch or the edit run. */
+async function launch(y: Sync, pull: GhPull, state: "behind" | "dirty"): Promise<Result> {
+  const { s, ctx, cfg } = y;
+  let row: GhRun;
+  try {
+    row = await s.deps.store.run(s.space, (db) => insertGhRun(db, { ...y.base(), state: "queued" }));
+    emitRun(s, row);
+  } catch (err) {
+    if (!isUniqueViolation(err)) throw err;
+    const prior = await earlier(s, ctx);
+    if (!prior) throw err;
+    return answer(prior);
+  }
+  const settle = (st: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => settleRow(y, row, st, reason, message, patch);
+  const day = dayOf(s.deps.now(), s.space.timezone);
+  const refused = await s.deps.store
+    .tx(s.space, async (db) => {
+      const r = await takeGhSync(db, {
+        fullName: cfg.repo,
+        prNumber: cfg.prNumber,
+        perPr: cfg.syncsPerPr,
+        ...(state === "dirty" ? { daily: { day, perDay: cfg.fixesPerDay } } : {}),
+      });
+      if (r) throw new QuotaRefused(r);
+      return null;
+    })
+    .catch((err: unknown) => {
+      if (err instanceof QuotaRefused) return err.reason;
+      throw err;
+    });
+  if (refused === "sync_cap") return settle("skipped", "sync_cap", `This pull request had its ${cfg.syncsPerPr} base syncs.`);
+  if (refused) return settle("skipped", "daily_cap", `Today's ${cfg.fixesPerDay} fix runs for this repo are used. More tomorrow.`);
+
+  if (state === "behind") {
+    try {
+      await withApi(s, (api) => api.updateBranch(cfg.repo, cfg.prNumber, pull.head.sha.toLowerCase()));
+    } catch (err) {
+      if (isGithubError(err) && (err.kind === "unauthorized" || err.kind === "forbidden")) return settle("failed", "token_problem", err.message);
+      return settle("failed", "push_failed", `GitHub did not update the branch: ${errorText(err)}`);
+    }
+    await y.audit("github.sync.update_branch", row, { base: pull.base.ref });
+    return settle("fixed", null, `Asked GitHub to update ${pull.head.ref} from ${pull.base.ref}.`, { delivered: "landed" });
+  }
+  try {
+    const started = await startTry(y, pull, { attempt: 1, failures: [] });
+    const running = await s.deps.store.run(s.space, async (db) =>
+      (await updateGhRun(db, row.id, { state: "running", runId: started.runId, sessionId: started.sessionId, startedAt: s.deps.now(), attempts: 1 })) ?? row,
+    );
+    emitRun(s, running);
+    return answer(running);
+  } catch (err) {
+    return settle(...startFailure(err));
+  }
+}
+
+/** A failed `Runs.start`, in the ledger's words. */
+function startFailure(err: unknown): [Ended, GithubRunReason, string] {
+  const e = err as { code?: string; detail?: { reason?: string } };
+  if (e.code === "refused" && e.detail?.reason === "merge_refused")
+    return ["escalated", "base_conflict", `${errorText(err)}. A person resolves these.`];
+  if (e.code === "conflict" && /stale/i.test(errorText(err)))
+    return ["skipped", "stale_head", "The pull request or its base moved before the sync started."];
+  return ["failed", "checkout_failed", errorText(err)];
+}
+
+async function settleRow(y: Sync, row: GhRun, state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}): Promise<Result> {
+  const { s } = y;
+  const done = await s.deps.store.run(s.space, async (db) =>
+    (await updateGhRun(db, row.id, { state, reason, message, finishedAt: s.deps.now(), ...patch })) ?? (await getGhRun(db, row.id)),
+  );
+  if (!done) throw new Error("The sync's ledger row is gone.");
+  emitRun(s, done);
+  if (state !== "fixed") await y.audit("github.run.skip", done, { reason });
+  if (state === "escalated") await sayStuck(y, done.id, message);
+  return answer(done);
+}
+
+/** The repo's managed workspace (one per repo), as the fix's. */
+const workspaceOf = (y: Sync) =>
+  y.ctx.services.get(ManagedWorkspaces).ensure(y.s.space, {
+    pluginId: PLUGIN_ID,
+    key: y.cfg.repo,
+    name: y.cfg.repo,
+    cloneUrl: cloneUrlOf(y.s.deps.env(), y.cfg.repo),
+    credentialSlot: TOKEN_SLOT,
+  });
+
+/**
+ * Try `attempt`: an untrusted edit run on the head with the base merged in, pinned at both. The
+ * base commit is the trigger's (`baseSha`): the engine refuses it as stale when the base branch
+ * moved on, and it is the merge commit's second parent when it lands.
+ */
+async function startTry(y: Sync, pull: GhPull, o: { attempt: number; failures: CheckFailure[] }) {
+  const { s, ctx, cfg } = y;
+  const head = pull.head.sha.toLowerCase();
+  const baseSha = cfg.baseSha.toLowerCase();
+  const branch = syncCheckoutBranch(cfg.prNumber, head);
+  const { workspaceId } = await workspaceOf(y);
+  return ctx.services.get(Runs).start(s.space, {
+    agentId: cfg.agentId,
+    prompt: syncPrompt({ repo: cfg.repo, prNumber: cfg.prNumber, headSha: head, baseRef: pull.base.ref, baseSha, branch, checks: checkFailuresPrompt(o.failures) }),
+    origin: { kind: "automation", automationId: ctx.automation.id, automationRunId: ctx.automationRunId, nodeId: ctx.nodeId },
+    harness: cfg.harness,
+    ...(cfg.model ? { model: cfg.model } : {}),
+    title: o.attempt === 1 ? `Merge ${pull.base.ref} into ${cfg.repo}#${cfg.prNumber}` : `Merge ${pull.base.ref} into ${cfg.repo}#${cfg.prNumber}, try ${o.attempt}`,
+    idempotencyKey: o.attempt === 1 ? `${ctx.idempotencyKey}:github-sync` : `${ctx.idempotencyKey}:github-sync:${o.attempt}`,
+    checkout: {
+      workspaceId,
+      fetchRef: `refs/pull/${cfg.prNumber}/head`,
+      sha: head,
+      mode: "edit",
+      branch,
+      baseRef: pull.base.ref,
+      merge: { sha: baseSha },
+    },
+    profile: "untrusted",
+  });
+}
+
+/** After the run: the merge commit, the checks, another try or the landing. */
+export async function resumeSync(s: Scope, ctx: Ctx, wait: WaitRef): Promise<Result> {
+  if (wait.kind !== "run") return { status: "failed", error: `cannot resume from a ${wait.kind} wait`, reason: "error" };
+  const row = await earlier(s, ctx);
+  if (!row) return { status: "failed", error: "The sync's ledger row is gone.", reason: "error" };
+  if (isTerminal(row) || !row.runId) return answer(row);
+  const outcome = await ctx.services.get(Runs).wait(s.space, row.runId, { timeoutMs: 0 });
+  if (!outcome) return answer(row);
+  return finish(new Sync(s, ctx, row), row, outcome);
+}
+
+async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: string | null; costMicrousd: number }): Promise<Result> {
+  const { s, ctx, cfg } = y;
+  const managed = ctx.services.get(ManagedWorkspaces);
+  const sessionId = row.sessionId!;
+  const attempt = Math.max(1, row.attempts);
+  const costUsd = (row.costUsd ?? 0) + outcome.costMicrousd / 1e6;
+  const discard = () =>
+    managed.discardFix(s.space, { pluginId: PLUGIN_ID, sessionId }).catch((err: unknown) => {
+      ctx.log.warn({ err: errorText(err) }, "github: could not remove a sync checkout");
+    });
+  const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
+    await discard();
+    return settleRow(y, row, state, reason, message, { costUsd, attempts: attempt, ...patch });
+  };
+  if (outcome.state !== "succeeded")
+    return settle("failed", "harness_error", `The sync run ended ${outcome.state}${outcome.endReason ? ` (${outcome.endReason})` : ""}.`);
+  if (await pauseOf(s, cfg.repo)) return settle("skipped", "paused", "Paused before the merge was pushed.");
+
+  // 1. The merge commit, as the bot when it is known. Refused while a marker is left.
+  let sha: string;
+  try {
+    const identity = await s.deps.store.run(s.space, (db) => getGhIdentity(db));
+    const mark = markOf(s, { repo: cfg.repo, ledgerId: row.id, parentSha: row.headSha });
+    const committed = await managed.commitFix(s.space, {
+      pluginId: PLUGIN_ID,
+      sessionId,
+      message: `Merge the base into #${cfg.prNumber}\n\nPolvo-Run: ${row.id}${mark ? ` ${mark}` : ""}`,
+      ...(identity?.userId && identity.login ? { author: { name: identity.login, email: `${identity.userId}+${identity.login}@users.noreply.github.com` } } : {}),
+    });
+    if (!committed.sha) return settle("escalated", "base_conflict", "The merge could not be committed.");
+    sha = committed.sha;
+  } catch (err) {
+    return settle("escalated", "base_conflict", `The conflicts were not resolved: ${errorText(err)}`);
+  }
+
+  // 2. Checks against the head: a merge may leave a check failing as it failed before, never break one.
+  const checks = await runChecks(y, sessionId, sha);
+  if (checks.kind === "failed") return settle("escalated", "checks_failed", checks.message);
+  if (checks.kind !== "ran") return settle("escalated", "base_conflict", "No checks could run on the merge, so it was not pushed.");
+  const verdict = checksOutcome(checks.rows, false);
+  const ledger = { checks: ledgerChecks(checks.rows) };
+  const broken = [...verdict.broken, ...verdict.regressed];
+  if (broken.length) {
+    if (attempt < cfg.attempts) {
+      const next = await nextTry(y, row, { attempt: attempt + 1, failures: failuresOf(broken), costUsd, ledger, discard });
+      if (next) return next;
+    }
+    return settle("escalated", "base_conflict", `The merge broke ${names(broken)}, after ${attempt} ${attempt === 1 ? "try" : "tries"}; nothing was pushed.`, ledger);
+  }
+
+  // 3. Re-pin, then land: a leased fast-forward of the head to the merge, never forced.
+  let pull: GhPull;
+  try {
+    pull = await withApi(s, (api) => api.pull(cfg.repo, cfg.prNumber));
+  } catch (err) {
+    return settle("failed", "push_failed", `The pull request could not be read before pushing: ${errorText(err)}`, ledger);
+  }
+  if (isFork(pull) || pull.state !== "open" || pull.head.sha.toLowerCase() !== row.headSha)
+    return settle("skipped", "stale_head", "The pull request moved on while the sync ran; the merge was thrown away.", ledger);
+  const refused = await mayChange(y, pull).catch((err: unknown) => `its branch could not be read (${errorText(err)}).`);
+  if (refused) return settle("escalated", "base_conflict", `The merge was not pushed: ${refused}`, ledger);
+  const repo = await withApi(s, (api) => api.repo(cfg.repo));
+  let pushed: string;
+  try {
+    const out = await managed.publishFix(s.space, {
+      sessionId,
+      base: pull.head.ref,
+      title: "",
+      body: "",
+      expectHeadSha: row.headSha,
+      mode: "land",
+      defaultBranch: repo.default_branch,
+      ...(cfg.landFixes === "same_repo" ? { anyBranch: true } : {}),
+      merge: { baseSha: cfg.baseSha.toLowerCase(), baseRef: pull.base.ref },
+    });
+    pushed = out.pushedSha.toLowerCase();
+  } catch (err) {
+    const e = err as { code?: string; detail?: { reason?: string } };
+    if (e.detail?.reason === "head_moved") return settle("skipped", "stale_head", "The pull request moved on while the sync ran; the merge was thrown away.", ledger);
+    if (e.code === "refused") return settle("escalated", "base_conflict", `The merge was not pushed: ${errorText(err)}`, ledger);
+    return settle("failed", "push_failed", errorText(err), ledger);
+  }
+  await y.audit("github.sync.land", row, { branch: pull.head.ref, pushedSha: pushed });
+  // The merge is the head now, and these are its checks.
+  await saveBaseline(s, { fullName: cfg.repo, headSha: pushed, commands: cfg.checks, results: checks.rows.map((r) => r.secondRun ?? r.fix) }).catch((err: unknown) =>
+    ctx.log.warn({ err: errorText(err) }, "github: could not record the merge's checks"),
+  );
+  return settle("fixed", null, `Merged ${pull.base.ref} into ${pull.head.ref} as ${pushed}.`, { delivered: "landed", ...ledger });
+}
+
+/** Another try from the head, with the checks the last one broke as data. Null: it cannot start. */
+async function nextTry(
+  y: Sync,
+  row: GhRun,
+  o: { attempt: number; failures: CheckFailure[]; costUsd: number; ledger: Patch; discard: () => Promise<void> },
+): Promise<Result | null> {
+  const { s, ctx, cfg } = y;
+  if (await pauseOf(s, cfg.repo)) return null;
+  const budget = await ctx.services.get(Budget).check(s.space, { agentId: cfg.agentId, estimateMicrousd: FIX_ESTIMATE_MICROUSD });
+  if (!budget.ok) return null;
+  let pull: GhPull;
+  try {
+    pull = await withApi(s, (api) => api.pull(cfg.repo, cfg.prNumber));
+  } catch {
+    return null;
+  }
+  if (pull.head.sha.toLowerCase() !== row.headSha) return null;
+  await o.discard();
+  const save = async (patch: Patch) => {
+    const saved = await s.deps.store.run(s.space, async (db) =>
+      (await updateGhRun(db, row.id, { costUsd: o.costUsd, ...o.ledger, ...patch })) ?? (await getGhRun(db, row.id)),
+    );
+    if (!saved) throw new Error("The sync's ledger row is gone.");
+    emitRun(s, saved);
+    return answer(saved);
+  };
+  try {
+    const started = await startTry(y, pull, { attempt: o.attempt, failures: o.failures });
+    return await save({ runId: started.runId, sessionId: started.sessionId, attempts: o.attempt, message: `Try ${o.attempt} of ${cfg.attempts}: the merge broke ${o.failures.map((x) => `\`${x.command.slice(0, 120)}\``).join(", ")}.` });
+  } catch (err) {
+    const [state, reason, message] = startFailure(err);
+    return save({ state, reason, message, finishedAt: s.deps.now() });
+  }
+}

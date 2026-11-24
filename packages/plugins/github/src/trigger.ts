@@ -9,7 +9,10 @@
 // debounce fire once, as one run, keyed by the questions they answer. The CI watch (github-loop
 // design §3.2) reads GitHub CI on each open PR's head until it finishes: green asks `sayReady` again
 // for a clean review of that head; red re-runs the failed jobs once (Actions write) and, still red,
-// fires `ci_failed` once per head for automations that list it. Polling only, no webhook.
+// fires `ci_failed` once per head for automations that list it. The base watch (design §4.2): with
+// `base_sync` in its events, a new head that is behind its base (where branch protection wants it
+// up to date) or conflicts with it fires `base_sync` instead of the review, once per head and base;
+// once that sync has ended without moving the head, the head gets its review. Polling only.
 import {
   closeGhPrsExcept,
   getGhIdentity,
@@ -33,7 +36,7 @@ import {
   type GithubPullRequestTriggerConfig,
 } from "@polvo/shared";
 
-import { isGithubError } from "./api.js";
+import { isGithubError, type GhPull } from "./api.js";
 import { sandboxCacheKey } from "./checks.js";
 import { ciBackoff, ciOfHead, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
@@ -50,6 +53,8 @@ export const POLL_JITTER = 0.3;
 interface Armed {
   /** The head each PR last fired with, for this automation (the trigger key makes it exactly-once anyway). */
   fired: Map<number, string>;
+  /** `<pr>@<head>`: ticks GitHub was still computing whether the head merges (`mergeable: null`). */
+  unknownMerge?: Map<string, number>;
   ticks: number;
   /** Answers fired (`<question id>@<answered at>`): not fired again in a bigger set. */
   answered?: Set<string>;
@@ -186,13 +191,66 @@ export async function pollOnce(
     if (firing.length >= config.catchUp) break;
     if (!(await own(s, pr, bot)) || (await landedHead(s, pr))) firing.push(pr);
   }
+  const syncs = (config.events as readonly string[]).includes("base_sync");
   for (const pr of firing) {
+    const base = syncs ? await baseWatch(s, pr, armed) : { kind: "review" as const };
+    if (base.kind === "wait") continue;
+    if (base.kind === "sync") {
+      // Not marked fired: once the sync ends without a new head, the next tick reviews this one.
+      const payload = githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "base_sync", baseSha: base.baseSha, baseState: base.state });
+      await tctx.fire({ key: `${repo}#${pr.number}@${pr.headSha}:base:${base.baseSha}`, payload, overlap: "allow" });
+      continue;
+    }
     await tctx.fire({ key: `${repo}#${pr.number}@${pr.headSha}`, payload: payloadOf(pr, now), overlap: "allow" });
     armed.fired.set(pr.number, pr.headSha);
   }
   if ((config.events as readonly string[]).includes("answered")) await answers(s, tctx, armed, open, now);
   await watchCi(s, tctx, now);
   await note(s, repo, { outcome, message: null, openPrs: open.length, nextInMs: interval });
+}
+
+/** Ticks a head may wait for GitHub to say whether it merges, before it is reviewed anyway. */
+export const MERGEABLE_WAIT_TICKS = 2;
+/** How long a head a sync updated may stay before it is reviewed as it is. */
+export const SYNC_SETTLE_MS = 10 * 60_000;
+
+type BaseWatch = { kind: "review" } | { kind: "wait" } | { kind: "sync"; state: "behind" | "dirty"; baseSha: string };
+
+/**
+ * Whether a new head needs its base first (github-loop design §4.2). A sync of this head that is
+ * queued or running, or one that updated it in the last `SYNC_SETTLE_MS`: wait (the head is about
+ * to move). One that ended otherwise, or long ago: review.
+ * Else GitHub's word: `dirty` (a conflict) or `behind` (protection wants it up to date) syncs;
+ * still computing (`mergeable: null`) waits up to `MERGEABLE_WAIT_TICKS` ticks; anything else, or
+ * a pull GitHub would not give, reviews. Forks never sync.
+ */
+async function baseWatch(s: Scope, pr: GhPr, armed: Armed): Promise<BaseWatch> {
+  if (pr.fromFork) return { kind: "review" };
+  const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: pr.fullName, prNumber: pr.number, limit: 50 }));
+  const synced = runs.filter((r) => r.kind === "sync" && r.headSha === pr.headSha);
+  if (synced.some((r) => r.state === "queued" || r.state === "running")) return { kind: "wait" };
+  // GitHub's update-branch answers before it moves the head: give it a while.
+  const now = s.deps.now().getTime();
+  if (synced.some((r) => r.state === "fixed" && now - (r.finishedAt ?? r.createdAt).getTime() < SYNC_SETTLE_MS)) return { kind: "wait" };
+  if (synced.length) return { kind: "review" };
+  let pull: GhPull;
+  try {
+    pull = await withApi(s, (api) => api.pull(pr.fullName, pr.number));
+  } catch (err) {
+    s.ctx.log.warn({ err: err instanceof Error ? err.message.slice(0, 300) : String(err), pr: pr.number }, "github: could not read whether the head merges");
+    return { kind: "review" };
+  }
+  if (pull.head.sha.toLowerCase() !== pr.headSha) return { kind: "wait" };
+  const key = `${pr.number}@${pr.headSha}`;
+  const waits = (armed.unknownMerge ??= new Map());
+  if (pull.mergeable === null && (waits.get(key) ?? 0) < MERGEABLE_WAIT_TICKS) {
+    waits.set(key, (waits.get(key) ?? 0) + 1);
+    return { kind: "wait" };
+  }
+  waits.delete(key);
+  const state = pull.mergeable_state;
+  if (state === "dirty" || state === "behind") return { kind: "sync", state, baseSha: pull.base.sha.toLowerCase() };
+  return { kind: "review" };
 }
 
 /**

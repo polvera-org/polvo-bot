@@ -81,6 +81,8 @@ function pullJson(repo: FakeRepo, p: FakePull, url: string) {
     additions: p.additions ?? 10,
     deletions: p.deletions ?? 2,
     updated_at: p.updated_at ?? now(),
+    ...(p.mergeable !== undefined ? { mergeable: p.mergeable } : {}),
+    ...(p.mergeable_state !== undefined ? { mergeable_state: p.mergeable_state } : {}),
   };
 }
 
@@ -327,6 +329,15 @@ export async function startFakeGithub(
     if (pm) {
       const p = repo.pulls.find((x) => x.number === Number(pm![1]));
       return p ? send(res, 200, pullJson(repo, p, url), h) : send(res, 404, { message: "Not Found" }, h);
+    }
+    pm = /^\/pulls\/(\d+)\/update-branch$/.exec(rest);
+    if (pm && method === "PUT") {
+      const p = repo.pulls.find((x) => x.number === Number(pm![1]));
+      if (!p) return send(res, 404, { message: "Not Found" }, h);
+      const want = (body as { expected_head_sha?: unknown } | null)?.expected_head_sha;
+      if (want !== undefined && want !== p.head.sha)
+        return send(res, 422, { message: "expected head sha didn't match current head ref." }, h);
+      return send(res, 202, { message: "Updating pull request branch." }, h);
     }
     pm = /^\/pulls\/(\d+)\/files$/.exec(rest);
     if (pm) {

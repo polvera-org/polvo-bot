@@ -8,6 +8,7 @@ export const NEEDS: { re: RegExp; method?: string; perm: "contents" | "pull_requ
   { re: /^\/graphql$/, perm: "pull_requests", access: "read" },
   { re: /\/pulls$/, method: "POST", perm: "pull_requests", access: "write" },
   { re: /\/pulls\/\d+$/, method: "PATCH", perm: "pull_requests", access: "write" },
+  { re: /\/pulls\/\d+\/update-branch$/, method: "PUT", perm: "contents", access: "write" },
   { re: /\/issues\/\d+\/(comments|labels)/, method: "POST", perm: "issues", access: "write" },
   { re: /\/issues\/\d+\/labels\//, method: "DELETE", perm: "issues", access: "write" },
   { re: /\/pulls/, perm: "pull_requests", access: "read" },

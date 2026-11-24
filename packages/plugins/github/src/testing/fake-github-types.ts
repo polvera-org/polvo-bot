@@ -34,6 +34,10 @@ export interface FakePull {
   deletions?: number;
   updated_at?: string;
   files?: { filename: string; patch?: string; status?: string }[];
+  /** GitHub's merge check: null while it computes. Absent: not in the answer. */
+  mergeable?: boolean | null;
+  /** `clean`, `dirty`, `behind`… `PUT /pulls/:n/update-branch` answers 202 and changes nothing. */
+  mergeable_state?: string;
 }
 
 export interface FakeCommit {

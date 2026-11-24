@@ -6,7 +6,8 @@
 // pull request's cache (turbo, the pnpm store), so a later batch reuses what an earlier one built.
 // A later try runs only the commands the last one failed (github-loop design §2.4); when they all
 // pass, a confirm batch runs the rest, so a fix only lands with every command green on its commit.
-import { Sandbox } from "@polvo/kernel";
+import type { GhRun } from "@polvo/db/github";
+import { Sandbox, type NodeRunContext } from "@polvo/kernel";
 import type { GithubFixNodeConfig } from "@polvo/shared";
 
 import {
@@ -29,12 +30,19 @@ import {
   type CheckResult,
   type CheckRow,
 } from "./checks.js";
-import type { FixScope } from "./deliver.js";
 import { errorText, PLUGIN_ID } from "./review.js";
-import { redactorOf, withApi } from "./scope.js";
+import { redactorOf, withApi, type Scope } from "./scope.js";
+
+/** What the checks read of a fix, or of a base sync (`sync.ts`), in progress. */
+export interface ChecksScope {
+  s: Scope;
+  ctx: NodeRunContext<Pick<GithubFixNodeConfig, "checks">>;
+  /** The pull request and the head the baseline runs on. */
+  review: Pick<GhRun, "fullName" | "prNumber" | "headSha">;
+}
 
 /** The pull request's base as GitHub has it now, or null (logged) when it cannot be read. */
-async function baseOf(f: FixScope): Promise<CheckBase | null> {
+async function baseOf(f: ChecksScope): Promise<CheckBase | null> {
   try {
     const pull = await withApi(f.s, (api) => api.pull(f.review.fullName, f.review.prNumber));
     return checkBaseOf(pull.base);
@@ -56,7 +64,7 @@ export type Checks =
  * into `config.checks` to run first (a later try: what the last one failed); the rest run only
  * when those all pass. The rows are in declared order, one per command that ran.
  */
-export async function runChecks(f: FixScope, sessionId: string, fixSha: string, only?: readonly number[]): Promise<Checks> {
+export async function runChecks(f: ChecksScope, sessionId: string, fixSha: string, only?: readonly number[]): Promise<Checks> {
   const { s, ctx, review } = f;
   const commands = ctx.config.checks;
   const sandbox = ctx.services.maybe(Sandbox);

@@ -160,8 +160,14 @@ export const reviewFixPrsGraph: AutomationGraph = {
 /** "Review and fix issues" (design §2.3): the Fixer's tries when a check the fix broke stays red. */
 const RESOLVE_ATTEMPTS = 4;
 
+/**
+ * A later try with only type and lint errors left runs on this model (github-loop design §2.5,
+ * owner decision): strong enough for type errors, cheaper than the Fixer's own.
+ */
+export const RESOLVE_RETRY_MODEL = "claude-sonnet-5-5";
+
 /** The fix steps of "Review and fix issues": the Fixer, its tries, landing, checks required. */
-const resolveFix = (o: { reviewId: string; findings: "all" | "answered" }) => ({
+const resolveFix = (o: { reviewId: string; findings: "all" | "answered" | "ci" }) => ({
   reviewId: o.reviewId,
   findings: o.findings,
   agentId: KEYS.fixer,
@@ -169,6 +175,7 @@ const resolveFix = (o: { reviewId: string; findings: "all" | "answered" }) => ({
   fixesPerDay: P("fixesPerDay"),
   checks: P("checks"),
   attempts: RESOLVE_ATTEMPTS,
+  retryModel: RESOLVE_RETRY_MODEL,
   landFixes: P("landFixes"),
   noChecks: "refuse",
 });
@@ -177,6 +184,9 @@ const resolveFix = (o: { reviewId: string; findings: "all" | "answered" }) => ({
  * "Review and fix issues" (design §2.3, §2.4, §2.6). A head change gets the autonomous review,
  * which asks its questions as threads itself; every finding that is not a question is fixed. An
  * `answered` firing skips the review and fixes the answered questions on the PR's current head.
+ * github-loop design §4.1–4.3: `ci_failed` fixes what GitHub CI found on the head (`ci` scope,
+ * a fix round like any other); `base_sync`, fired instead of the review for a head behind or in
+ * conflict with its base, brings it up to date (`github.sync`), and the merged head is reviewed.
  */
 export const reviewResolvePrsGraph: AutomationGraph = {
   nodes: [
@@ -184,7 +194,11 @@ export const reviewResolvePrsGraph: AutomationGraph = {
       id: "when",
       type: T.pullRequest,
       label: "A pull request changes, or I answer",
-      config: { repo: P("repo"), events: ["opened", "new_commit", "ready_for_review", "answered"], answerers: P("answerers") },
+      config: {
+        repo: P("repo"),
+        events: ["opened", "new_commit", "ready_for_review", "answered", "ci_failed", "base_sync"],
+        answerers: P("answerers"),
+      },
       position: at(0),
     },
     {
@@ -224,6 +238,48 @@ export const reviewResolvePrsGraph: AutomationGraph = {
       position: at(4),
     },
     {
+      id: "is_ci",
+      type: "core.branch",
+      label: "Did CI fail?",
+      config: { left: "{{trigger.event}}", op: "eq", right: "ci_failed" },
+      position: { x: 240, y: 320 },
+    },
+    {
+      id: "fix_ci",
+      type: T.fix,
+      label: "Fix what CI found",
+      config: {
+        ...resolveFix({ reviewId: "{{trigger.reviewId}}", findings: "ci" }),
+        headSha: "{{trigger.headSha}}",
+      },
+      position: { x: 480, y: 320 },
+    },
+    {
+      id: "is_base",
+      type: "core.branch",
+      label: "Behind its base, or in conflict?",
+      config: { left: "{{trigger.event}}", op: "eq", right: "base_sync" },
+      position: { x: 240, y: 480 },
+    },
+    {
+      id: "sync",
+      type: T.sync,
+      label: "Merge the base in",
+      config: {
+        repo: "{{trigger.repo}}",
+        prNumber: "{{trigger.prNumber}}",
+        headSha: "{{trigger.headSha}}",
+        baseSha: "{{trigger.baseSha}}",
+        agentId: KEYS.fixer,
+        harness: P("harness"),
+        landFixes: P("landFixes"),
+        fixesPerDay: P("fixesPerDay"),
+        checks: P("checks"),
+        attempts: RESOLVE_ATTEMPTS,
+      },
+      position: { x: 480, y: 480 },
+    },
+    {
       id: "fix_answers",
       type: T.fix,
       label: "Fix what I answered",
@@ -237,7 +293,11 @@ export const reviewResolvePrsGraph: AutomationGraph = {
   ],
   edges: [
     { id: "e1", source: "when", target: "is_answer" },
-    { id: "e2", source: "is_answer", sourcePort: "false", target: "review" },
+    { id: "e2", source: "is_answer", sourcePort: "false", target: "is_ci" },
+    { id: "e6", source: "is_ci", sourcePort: "true", target: "fix_ci" },
+    { id: "e7", source: "is_ci", sourcePort: "false", target: "is_base" },
+    { id: "e8", source: "is_base", sourcePort: "true", target: "sync" },
+    { id: "e9", source: "is_base", sourcePort: "false", target: "review" },
     { id: "e3", source: "review", sourcePort: "reviewed", target: "has_fixable" },
     { id: "e4", source: "has_fixable", sourcePort: "true", target: "fix_all" },
     { id: "e5", source: "is_answer", sourcePort: "true", target: "fix_answers" },
@@ -267,7 +327,7 @@ export const reviewFixPrs: BundledAutomation = {
 
 export const reviewResolvePrs: BundledAutomation = {
   key: KEYS.reviewResolvePrs,
-  version: 1,
+  version: 2,
   name: "Review and fix issues",
   summary:
     "Reviews each new commit and fixes what it finds, with tests and checks. Asks you only about architecture and product, on the pull request, and goes on when you answer.",

@@ -218,6 +218,32 @@ export function fixPrompt(
   return [prompt, o.ci, o.checks].filter(Boolean).join("\n\n");
 }
 
+/**
+ * The base sync's prompt (github-loop design §4.3): the pull request's base is merged into the
+ * checkout and some files hold conflict markers. Only host words and the host's own facts (paths
+ * from git, refs, shas); the check block, when a try broke a check, is `checkFailuresPrompt`'s.
+ */
+export function syncPrompt(
+  o: { repo: string; prNumber: number; headSha: string; baseRef: string; baseSha: string; branch: string; checks?: string },
+): string {
+  const prompt = [
+    `Resolve the merge of ${o.baseRef} into pull request #${o.prNumber} of ${o.repo}.`,
+    `Your working directory is an editable checkout of the pull request's head commit ${o.headSha} on the branch ${o.branch}, with ${o.baseRef} at ${o.baseSha} merged in and not committed. Files where both sides changed the same lines hold git's conflict markers (<<<<<<<, =======, >>>>>>>). .polvo/pr/diff.patch is the pull request's own change against its base.`,
+    "",
+    "Rules:",
+    "- Find every conflict marker and resolve it so that both sides' intent is kept: the pull request's change, applied on top of what the base changed.",
+    "- Remove every marker. polvo refuses the merge while one is left.",
+    "- Make no other edits: no refactors, no fixes to unrelated code, no new features.",
+    "- Never edit CI or workflow files (.github/), git hooks, package-manager config, package.json scripts, dependencies or lockfiles.",
+    "- Never delete, skip or loosen a test, an assertion or a check.",
+    "- If a conflict cannot be resolved without a choice only a person can make, leave its markers and say why.",
+    "- Do not commit: polvo commits the merge and runs the repository's checks.",
+    "",
+    `End with a short plain-text list, one line per file you resolved: what each side wanted and how you kept both. No markdown, no @mentions, no links.`,
+  ].join("\n");
+  return o.checks ? `${prompt}\n\n${o.checks}` : prompt;
+}
+
 /** The review's rubric and, for the autonomous one, the ledger of earlier heads of the same PR. */
 export interface ReviewRubricInput {
   rubric?: GithubReviewRubric;

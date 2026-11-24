@@ -378,3 +378,108 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     expect(t.ci()).toHaveLength(0);
   });
 });
+
+describe.skipIf(!available)("github.pull_request: the base watch (github-loop §4.2)", () => {
+  let db: TestDb;
+  let w: World;
+  beforeAll(async () => {
+    db = await openTestDb();
+  });
+  afterAll(async () => {
+    await db?.cleanup();
+  });
+  afterEach(async () => {
+    await w?.close();
+  });
+
+  const HEAD = sha("a");
+  const BASE = sha("b");
+  function trigger(events: readonly string[] = GITHUB_PR_EVENTS) {
+    const fired: { key: string; payload: { event: string; headSha: string; baseSha?: string; baseState?: string } }[] = [];
+    const tctx: TriggerContext<GithubPullRequestTriggerConfig> = {
+      space: w.space,
+      automation: { id: AUTOMATION, name: "Review and fix issues · acme/app" },
+      config: githubPullRequestTriggerConfig.parse({ repo: REPO, debounceMinutes: 1, events }),
+      services: w.fakes.services,
+      fire: (e) => {
+        fired.push(e as (typeof fired)[number]);
+        return Promise.resolve();
+      },
+    };
+    const armed = { fired: new Map<number, string>(), ticks: 0 };
+    return { fired, poll: () => pollOnce(w.scope, tctx, armed, { overdueBy: 0 }) };
+  }
+  /** PR #1 at HEAD, as GitHub says it merges; seen, and past the debounce. */
+  async function setup(state: string | null) {
+    w = await world(db);
+    w.gh.pull(REPO, {
+      number: 1,
+      sha: HEAD,
+      base: { ref: "main", sha: BASE },
+      mergeable: state === null ? null : state !== "dirty",
+      ...(state ? { mergeable_state: state } : {}),
+    });
+    const t = trigger();
+    await t.poll();
+    w.clock.now = new Date(w.clock.now.getTime() + 120_000);
+    return t;
+  }
+  const pull = () => w.gh.state.repos[REPO]!.pulls.find((p) => p.number === 1)!;
+  const syncRow = (state: "running" | "escalated") =>
+    w.scope.deps.store.run(w.space, (d) =>
+      insertGhRun(d, {
+        kind: "sync",
+        state,
+        ...(state === "escalated" ? { reason: "base_conflict" } : {}),
+        source: "automation",
+        harness: "claude",
+        fullName: REPO,
+        prNumber: 1,
+        prTitle: "PR 1",
+        prUrl: `${w.gh.url}/${REPO}/pull/1`,
+        headSha: HEAD,
+        fromFork: false,
+      }),
+    );
+
+  it("a head in conflict with its base fires base_sync instead of the review, then the review once the sync ended", async () => {
+    const t = await setup("dirty");
+    await t.poll();
+    expect(t.fired).toEqual([expect.objectContaining({ key: `${REPO}#1@${HEAD}:base:${BASE}`, overlap: "allow" })]);
+    expect(t.fired[0]!.payload).toMatchObject({ event: "base_sync", headSha: HEAD, baseSha: BASE, baseState: "dirty" });
+    const running = await syncRow("running");
+    await t.poll();
+    expect(t.fired).toHaveLength(1); // the sync runs: wait
+    await w.scope.deps.store.run(w.space, (d) => updateGhRun(d, running.id, { state: "escalated", reason: "base_conflict" }));
+    await t.poll();
+    expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${HEAD}:base:${BASE}`, `${REPO}#1@${HEAD}`]);
+    expect(t.fired[1]!.payload.event).not.toBe("base_sync");
+  });
+
+  it("behind fires base_sync; clean, or an automation without base_sync, reviews", async () => {
+    let t = await setup("behind");
+    await t.poll();
+    expect(t.fired[0]!.payload).toMatchObject({ event: "base_sync", baseState: "behind" });
+    await w.close();
+
+    t = await setup("clean");
+    await t.poll();
+    expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${HEAD}`]);
+    await w.close();
+
+    await setup("dirty");
+    const plain = trigger(["opened", "new_commit", "ready_for_review"]);
+    await plain.poll();
+    expect(plain.fired.map((f) => f.key)).toEqual([`${REPO}#1@${HEAD}`]);
+  });
+
+  it("waits while GitHub computes whether the head merges, then reviews", async () => {
+    const t = await setup(null);
+    await t.poll();
+    await t.poll();
+    expect(t.fired).toHaveLength(0);
+    await t.poll();
+    expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${HEAD}`]);
+    expect(pull().mergeable).toBeNull();
+  });
+});
