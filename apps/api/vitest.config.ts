@@ -23,6 +23,10 @@ export default defineConfig({
           // Each file builds the whole API over its own database; under load that needs room.
           testTimeout: 30_000,
           hookTimeout: 60_000,
+          // A worker keeps its modules from one file to the next instead of importing the whole
+          // API again for each (collect is most of these files' time on a small machine). The
+          // composed-server suites (api-e2e) stay isolated: they share process-wide state.
+          isolate: false,
         },
       },
       "./test/e2e/vitest.config.ts",
