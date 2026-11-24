@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import type { Db } from "../src/db.js";
 import { withSpaceDb, withSpaceTx } from "../src/index.js";
 import type { TenantContext } from "../src/index.js";
 import {
@@ -27,6 +28,8 @@ import {
   upsertSeries,
   upsertSource,
 } from "../src/research.js";
+import { render } from "../src/sql.js";
+import type { Sql } from "../src/sql.js";
 import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
@@ -96,7 +99,7 @@ describe.skipIf(!reachable)("research tables (@polvo/db/research)", () => {
         });
         await finishResearchRun(db, r.id, { status: "ok" });
       }),
-    ).rejects.toMatchObject({ cause: { constraint: "rs_runs_job_slot_ok" } });
+    ).rejects.toMatchObject({ constraint: "rs_runs_job_slot_ok" });
 
     expect(await withSpaceDb(S, (db) => claimDossierDay(db, "2026-11-10"))).toBe(true);
     expect(await withSpaceDb(S, (db) => claimDossierDay(db, "2026-11-10"))).toBe(false);
@@ -211,5 +214,64 @@ describe.skipIf(!reachable)("research tables (@polvo/db/research)", () => {
     await withSpaceDb(S, (db) =>
       upsertSeries(db, [{ symbol: "^BVSP", day: "2026-11-09", close: 3 }]),
     );
+  });
+});
+
+describe("research vectors on SQLite (sqlite-vec statements)", () => {
+  /** A `Db` that records rendered statements and answers from `rows`. */
+  const fake = (rows: Record<string, unknown>[] = []) => {
+    const seen: { text: string; params: unknown[] }[] = [];
+    const db: Db = {
+      kind: "sqlite",
+      all: <R>(q: Sql) => (seen.push(render(q, "sqlite")), Promise.resolve(rows as R[])),
+      one: <R>(q: Sql) => (
+        seen.push(render(q, "sqlite")),
+        Promise.resolve(rows[0] as R | undefined)
+      ),
+      run: (q: Sql) => (seen.push(render(q, "sqlite")), Promise.resolve({ changes: 1 })),
+      lock: () => Promise.resolve(),
+    };
+    return { db, seen };
+  };
+  const flat = (t: string) => t.replace(/\s+/g, " ").trim();
+
+  it("upsertEmbedding keeps the vec0 index in step with the base row", async () => {
+    const { db, seen } = fake();
+    await upsertEmbedding(db, 7, "m", [1, 0]);
+    expect(seen.map((s) => flat(s.text))).toEqual([
+      "INSERT INTO rs_embeddings (item_id, model, vec) VALUES (?, ?, ?) ON CONFLICT (item_id) DO UPDATE SET model = excluded.model, vec = excluded.vec",
+      "DELETE FROM rs_embeddings_vec WHERE rowid = ?",
+      "INSERT INTO rs_embeddings_vec (rowid, embedding) VALUES (?, ?)",
+    ]);
+    expect(seen[2]!.params).toEqual([7, "[1,0]"]);
+  });
+
+  it("nearestItems is a vec0 KNN query; nearestClusters uses vec_distance_cosine", async () => {
+    const items = fake([{ item_id: 3, distance: 0.1 }]);
+    expect(await nearestItems(items.db, [0, 1], 2)).toEqual([{ itemId: 3, distance: 0.1 }]);
+    expect(flat(items.seen[0]!.text)).toBe(
+      "SELECT rowid AS item_id, distance FROM rs_embeddings_vec WHERE embedding MATCH ? AND k = ? ORDER BY distance",
+    );
+    expect(items.seen[0]!.params).toEqual(["[0,1]", 2]);
+
+    const at = "2026-11-24T00:00:00.000Z";
+    const clusters = fake([
+      {
+        id: 1,
+        label: null,
+        centroid: "[0,1]",
+        n_items: 2,
+        first_seen_at: at,
+        last_seen_at: at,
+        distance: 0,
+      },
+    ]);
+    const [c] = await nearestClusters(clusters.db, [0, 1], { since: new Date(at), limit: 1 });
+    expect(c).toMatchObject({ distance: 0, cluster: { id: 1, centroid: [0, 1], nItems: 2 } });
+    expect(c!.cluster.lastSeenAt.toISOString()).toBe(at);
+    expect(flat(clusters.seen[0]!.text)).toBe(
+      "SELECT *, vec_distance_cosine(centroid, ?) AS distance FROM rs_clusters WHERE last_seen_at >= ? ORDER BY distance LIMIT ?",
+    );
+    expect(clusters.seen[0]!.params).toEqual(["[0,1]", at, 1]);
   });
 });
