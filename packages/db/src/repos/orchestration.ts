@@ -1,8 +1,11 @@
-import { and, asc, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 
-import type { TenantDb } from "../pg/pool.js";
-import { children, runs, threads } from "../schema/tenant.js";
+import { bool, json, nullable, ts } from "../codec.js";
+import type { Db } from "../db.js";
 import type { ChildKind, ChildState } from "../schema/tenant.js";
+import { spaceFn } from "../scope.js";
+import { sql } from "../sql.js";
+import { now, num, table, where } from "./table.js";
 import type { Thread } from "./threads.js";
 import { one } from "./util.js";
 
@@ -12,10 +15,84 @@ import { one } from "./util.js";
  * engine's (`packages/engine/src/orchestration`); these functions only read and write rows.
  */
 
-export type Child = typeof children.$inferSelect;
-
 /** What a child may use: the kernel's `Grants` shape, stored as it is. */
-export type ChildGrants = Child["grants"];
+export interface ChildGrants {
+  tools: string[];
+  credentials: string[] | "plugin_slots";
+}
+
+export interface Child {
+  id: string;
+  parentThreadId: string;
+  childThreadId: string;
+  kind: string;
+  title: string;
+  task: string;
+  state: string;
+  baseSha: string | null;
+  grants: ChildGrants;
+  spawnedByRunId: string | null;
+  lastRunId: string | null;
+  report: string | null;
+  reportedAt: Date | null;
+  deliveredAt: Date | null;
+  checks: string;
+  checksSha: string | null;
+  mergedSha: string | null;
+  prUrl: string | null;
+  closedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const T = table<Child>("children", {
+  id: "id",
+  parentThreadId: "parent_thread_id",
+  childThreadId: "child_thread_id",
+  kind: "kind",
+  title: "title",
+  task: "task",
+  state: "state",
+  baseSha: "base_sha",
+  grants: ["grants", json<ChildGrants>()],
+  spawnedByRunId: "spawned_by_run_id",
+  lastRunId: "last_run_id",
+  report: "report",
+  reportedAt: ["reported_at", nullable(ts)],
+  deliveredAt: ["delivered_at", nullable(ts)],
+  checks: "checks",
+  checksSha: "checks_sha",
+  mergedSha: "merged_sha",
+  prUrl: "pr_url",
+  closedAt: ["closed_at", nullable(ts)],
+  createdAt: ["created_at", ts],
+  updatedAt: ["updated_at", ts],
+});
+
+/** `threads` rows, for the orphan scan. The thread repository owns the table. */
+const Threads = table<Thread>("threads", {
+  id: "id",
+  kind: "kind",
+  agentId: "agent_id",
+  automationId: "automation_id",
+  title: "title",
+  lastMessagePreview: "last_message_preview",
+  lastMessageAt: ["last_message_at", nullable(ts)],
+  lastActivityAt: ["last_activity_at", ts],
+  unreadCount: "unread_count",
+  lastReadAt: ["last_read_at", nullable(ts)],
+  state: "state",
+  clearedBefore: ["cleared_before", nullable(num)],
+  currentSessionId: "current_session_id",
+  segmentCount: "segment_count",
+  archivedAt: ["archived_at", nullable(ts)],
+  isDefault: ["is_default", bool],
+  parentThreadId: "parent_thread_id",
+  origin: "origin",
+  originKey: "origin_key",
+  createdAt: ["created_at", ts],
+  updatedAt: ["updated_at", ts],
+});
 
 export interface ChildCreate {
   parentThreadId: string;
@@ -32,199 +109,184 @@ export type ChildPatch = Partial<
   Pick<Child, "lastRunId" | "checks" | "checksSha" | "mergedSha" | "prUrl" | "baseSha" | "closedAt">
 >;
 
-export async function createChild(db: TenantDb, input: ChildCreate): Promise<Child> {
-  return one(await db.insert(children).values(input).returning(), "insert children");
-}
+export const createChild = spaceFn(async (db: Db, input: ChildCreate): Promise<Child> => {
+  const at = now();
+  const values = T.values({ id: randomUUID(), ...input, createdAt: at, updatedAt: at }, db.kind);
+  return one(await T.all(db, sql`INSERT INTO ${T.ref} ${values} RETURNING *`), "insert children");
+});
 
-export async function getChild(db: TenantDb, id: string): Promise<Child | null> {
-  const [row] = await db.select().from(children).where(eq(children.id, id));
-  return row ?? null;
-}
+const getChildImpl = (db: Db, id: string): Promise<Child | null> =>
+  T.one(db, sql`SELECT * FROM ${T.ref} WHERE id = ${id}`);
+export const getChild = spaceFn(getChildImpl);
 
-export async function getChildByThread(db: TenantDb, childThreadId: string): Promise<Child | null> {
-  const [row] = await db.select().from(children).where(eq(children.childThreadId, childThreadId));
-  return row ?? null;
-}
+export const getChildByThread = spaceFn(
+  (db: Db, childThreadId: string): Promise<Child | null> =>
+    T.one(db, sql`SELECT * FROM ${T.ref} WHERE child_thread_id = ${childThreadId}`),
+);
 
 /** The lead's children, oldest first. `open: true` leaves out rows with `closed_at` set. */
-export function listChildren(
-  db: TenantDb,
-  parentThreadId: string,
-  o: { open?: boolean } = {},
-): Promise<Child[]> {
-  return db
-    .select()
-    .from(children)
-    .where(
-      and(
-        eq(children.parentThreadId, parentThreadId),
-        o.open ? isNull(children.closedAt) : undefined,
-      ),
-    )
-    .orderBy(asc(children.createdAt), asc(children.id));
-}
+export const listChildren = spaceFn(
+  (db: Db, parentThreadId: string, o: { open?: boolean } = {}): Promise<Child[]> =>
+    T.all(
+      db,
+      sql`SELECT * FROM ${T.ref}
+        ${where(sql`parent_thread_id = ${parentThreadId}`, o.open && sql`closed_at IS NULL`)}
+        ORDER BY created_at ASC, id ASC`,
+    ),
+);
 
 /**
  * Rows with `closed_at` null, state other than `pr_open` and `done` (a scratch child that
  * answered), and a child chat that is not archived (deleting the child's agent archives its
  * chat). This is the number the limit of live children counts.
  */
-export async function countLiveChildren(db: TenantDb, parentThreadId: string): Promise<number> {
-  const [row] = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(children)
-    .innerJoin(threads, eq(threads.id, children.childThreadId))
-    .where(
-      and(
-        eq(children.parentThreadId, parentThreadId),
-        isNull(children.closedAt),
-        notInArray(children.state, ["pr_open", "done"] satisfies ChildState[]),
-        isNull(threads.archivedAt),
-      ),
+export const countLiveChildren = spaceFn(
+  async (db: Db, parentThreadId: string): Promise<number> => {
+    const notLive = ["pr_open", "done"] satisfies ChildState[];
+    const row = await db.one<{ n: unknown }>(
+      sql`SELECT count(*) AS n FROM children c
+        JOIN threads t ON t.id = c.child_thread_id
+        WHERE c.parent_thread_id = ${parentThreadId}
+          AND c.closed_at IS NULL
+          AND c.state NOT IN ${sql.in(notLive)}
+          AND t.archived_at IS NULL`,
     );
-  return row?.n ?? 0;
-}
+    return num.dec(row?.n ?? 0, db.kind);
+  },
+);
 
 /**
  * Sets the state, and any of the other columns in `patch`. With `from`, the update happens only
  * when the current state is one of `from`; null is returned when it did not happen (or the row
  * does not exist).
  */
-export async function setChildState(
-  db: TenantDb,
-  id: string,
-  to: ChildState,
-  o: { from?: readonly ChildState[]; patch?: ChildPatch } = {},
-): Promise<Child | null> {
-  if (o.from && o.from.length === 0) return null;
-  const patch = Object.fromEntries(
-    Object.entries(o.patch ?? {}).filter(([, v]) => v !== undefined),
-  ) as ChildPatch;
-  const [row] = await db
-    .update(children)
-    .set({ ...patch, state: to, updatedAt: sql`now()` })
-    .where(and(eq(children.id, id), o.from ? inArray(children.state, [...o.from]) : undefined))
-    .returning();
-  return row ?? null;
-}
+export const setChildState = spaceFn(
+  async (
+    db: Db,
+    id: string,
+    to: ChildState,
+    o: { from?: readonly ChildState[]; patch?: ChildPatch } = {},
+  ): Promise<Child | null> => {
+    if (o.from && o.from.length === 0) return null;
+    const set = T.set({ ...o.patch, state: to, updatedAt: now() }, db.kind);
+    return T.one(
+      db,
+      sql`UPDATE ${T.ref} SET ${sql.join(set)}
+        ${where(sql`id = ${id}`, o.from && sql`state IN ${sql.in([...o.from])}`)}
+        RETURNING *`,
+    );
+  },
+);
 
 /**
  * Stores news for the lead: `report = text`, or with `append` the old undelivered report, two
  * newlines and `text` (a delivered report is replaced, not appended to). Sets
  * `reported_at = now()` and `delivered_at = null`. Throws when the row does not exist.
  */
-export async function storeChildReport(
-  db: TenantDb,
-  id: string,
-  text: string,
-  o: { append?: boolean } = {},
-): Promise<Child> {
-  const report = o.append
-    ? sql`case
-        when ${children.report} is not null and ${children.reportedAt} is not null and ${children.deliveredAt} is null
-          then ${children.report} || E'\\n\\n' || ${text}::text
-        else ${text}::text
-      end`
-    : sql`${text}::text`;
-  return one(
-    await db
-      .update(children)
-      .set({
-        report,
-        // Millisecond precision, so the value survives a round trip through a JS `Date` and
-        // `markChildrenDelivered` can compare it exactly; and always later than the previous
-        // report, so a report stored after a reader saw the row never compares equal.
-        reportedAt: sql`greatest(date_trunc('milliseconds', clock_timestamp()), ${children.reportedAt} + interval '1 millisecond')`,
-        deliveredAt: null,
-        updatedAt: sql`now()`,
-      })
-      .where(eq(children.id, id))
-      .returning(),
-    `child ${id}`,
-  );
-}
+export const storeChildReport = spaceFn(
+  async (db: Db, id: string, text: string, o: { append?: boolean } = {}): Promise<Child> => {
+    // Read, then compare-and-set on what was read: a concurrent report or delivery in between
+    // makes the write miss, and it reads again.
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const cur = await getChildImpl(db, id);
+      if (!cur) throw new Error(`child ${id}: statement returned no row`);
+      const undelivered = cur.report !== null && cur.reportedAt !== null && cur.deliveredAt === null;
+      const report = o.append && undelivered ? `${cur.report}\n\n${text}` : text;
+      // Always later than the previous report, so a report stored after a reader saw the row
+      // never compares equal in `markChildrenDelivered`.
+      const at = now();
+      const prev = cur.reportedAt?.getTime() ?? -Infinity;
+      const reportedAt = at.getTime() > prev ? at : new Date(prev + 1);
+      const set = T.set({ report, reportedAt, deliveredAt: null, updatedAt: at }, db.kind);
+      const row = await T.one(
+        db,
+        sql`UPDATE ${T.ref} SET ${sql.join(set)}
+          WHERE id = ${id}
+            AND ${cur.reportedAt ? sql`reported_at = ${ts.enc(cur.reportedAt, db.kind)}` : sql`reported_at IS NULL`}
+            AND ${cur.deliveredAt ? sql`delivered_at = ${ts.enc(cur.deliveredAt, db.kind)}` : sql`delivered_at IS NULL`}
+          RETURNING *`,
+      );
+      if (row) return row;
+    }
+    throw new Error(`child ${id}: report kept changing under the write`);
+  },
+);
 
 /** Rows with `reported_at` set and `delivered_at` null, oldest report first. Without a lead: of every lead. */
-export function listUndeliveredChildren(db: TenantDb, parentThreadId?: string): Promise<Child[]> {
-  return db
-    .select()
-    .from(children)
-    .where(
-      and(
-        parentThreadId ? eq(children.parentThreadId, parentThreadId) : undefined,
-        isNotNull(children.reportedAt),
-        isNull(children.deliveredAt),
-      ),
-    )
-    .orderBy(asc(children.reportedAt), asc(children.id));
-}
+export const listUndeliveredChildren = spaceFn(
+  (db: Db, parentThreadId?: string): Promise<Child[]> =>
+    T.all(
+      db,
+      sql`SELECT * FROM ${T.ref}
+        ${where(
+          parentThreadId ? sql`parent_thread_id = ${parentThreadId}` : undefined,
+          sql`reported_at IS NOT NULL`,
+          sql`delivered_at IS NULL`,
+        )}
+        ORDER BY reported_at ASC, id ASC`,
+    ),
+);
 
 /**
  * `delivered_at = now()` only for rows whose `reported_at` still equals the value given. A report
  * or note stored after the caller read the row has a newer `reported_at` and stays undelivered.
  * Returns the ids that were marked.
  */
-export async function markChildrenDelivered(
-  db: TenantDb,
-  rows: { id: string; reportedAt: Date }[],
-): Promise<string[]> {
-  const marked: string[] = [];
-  // One statement per row: the compare is on the exact timestamp the caller read.
-  for (const r of rows) {
-    const done = await db
-      .update(children)
-      .set({ deliveredAt: sql`now()`, updatedAt: sql`now()` })
-      .where(
-        and(
-          eq(children.id, r.id),
-          eq(children.reportedAt, r.reportedAt),
-          isNull(children.deliveredAt),
-        ),
-      )
-      .returning({ id: children.id });
-    if (done[0]) marked.push(done[0].id);
-  }
-  return marked;
-}
+export const markChildrenDelivered = spaceFn(
+  async (db: Db, rows: { id: string; reportedAt: Date }[]): Promise<string[]> => {
+    const marked: string[] = [];
+    // One statement per row: the compare is on the exact timestamp the caller read.
+    for (const r of rows) {
+      const at = now();
+      const done = await db.one<{ id: string }>(
+        sql`UPDATE ${T.ref} SET ${sql.join(T.set({ deliveredAt: at, updatedAt: at }, db.kind))}
+          WHERE id = ${r.id}
+            AND reported_at = ${ts.enc(r.reportedAt, db.kind)}
+            AND delivered_at IS NULL
+          RETURNING id`,
+      );
+      if (done) marked.push(done.id);
+    }
+    return marked;
+  },
+);
 
 /** Chats with origin `child`, not archived, that no `children` row points at (a crash inside spawn). */
-export async function listOrphanChildThreads(db: TenantDb): Promise<Thread[]> {
-  const rows = await db
-    .select({ thread: threads })
-    .from(threads)
-    .leftJoin(children, eq(children.childThreadId, threads.id))
-    .where(and(eq(threads.origin, "child"), isNull(threads.archivedAt), isNull(children.id)))
-    .orderBy(asc(threads.createdAt));
-  return rows.map((r) => r.thread);
-}
+export const listOrphanChildThreads = spaceFn(
+  (db: Db): Promise<Thread[]> =>
+    Threads.all(
+      db,
+      sql`SELECT t.* FROM threads t
+        LEFT JOIN children c ON c.child_thread_id = t.id
+        WHERE t.origin = ${"child"} AND t.archived_at IS NULL AND c.id IS NULL
+        ORDER BY t.created_at ASC`,
+    ),
+);
 
 /** Every child in one of these states, oldest first. For start-up. */
-export function listChildrenInStates(
-  db: TenantDb,
-  states: readonly ChildState[],
-): Promise<Child[]> {
-  if (states.length === 0) return Promise.resolve([]);
-  return db
-    .select()
-    .from(children)
-    .where(inArray(children.state, [...states]))
-    .orderBy(asc(children.createdAt), asc(children.id));
-}
+export const listChildrenInStates = spaceFn(
+  async (db: Db, states: readonly ChildState[]): Promise<Child[]> => {
+    if (states.length === 0) return [];
+    return T.all(
+      db,
+      sql`SELECT * FROM ${T.ref} WHERE state IN ${sql.in([...states])}
+        ORDER BY created_at ASC, id ASC`,
+    );
+  },
+);
 
 /** Distinct `parent_thread_id` of all rows. For start-up. */
-export async function listLeadThreadIds(db: TenantDb): Promise<string[]> {
-  const rows = await db
-    .selectDistinct({ id: children.parentThreadId })
-    .from(children)
-    .orderBy(asc(children.parentThreadId));
+export const listLeadThreadIds = spaceFn(async (db: Db): Promise<string[]> => {
+  const rows = await db.all<{ id: string }>(
+    sql`SELECT DISTINCT parent_thread_id AS id FROM ${T.ref} ORDER BY parent_thread_id ASC`,
+  );
   return rows.map((r) => r.id);
-}
+});
 
 /** Sum of `runs.cost_microusd` of the runs whose thread is the child's chat. */
-export async function childCost(db: TenantDb, childThreadId: string): Promise<number> {
-  const [row] = await db
-    .select({ total: sql<string>`coalesce(sum(${runs.costMicrousd}), 0)` })
-    .from(runs)
-    .where(eq(runs.threadId, childThreadId));
-  return Number(row?.total ?? 0);
-}
+export const childCost = spaceFn(async (db: Db, childThreadId: string): Promise<number> => {
+  const row = await db.one<{ total: unknown }>(
+    sql`SELECT coalesce(sum(cost_microusd), 0) AS total FROM runs WHERE thread_id = ${childThreadId}`,
+  );
+  return num.dec(row?.total ?? 0, db.kind);
+});
