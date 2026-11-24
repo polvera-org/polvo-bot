@@ -15,8 +15,10 @@ import {
   getGhRun,
   insertGhQuestions,
   insertGhRun,
+  listGhPrsCiDue,
   listGhQuestions,
   saveGhChecks,
+  setGhPrCi,
   syncGhPrOpenQuestions,
   updateGhQuestion,
 } from "../src/github.js";
@@ -206,5 +208,25 @@ describe.skipIf(!reachable)("tenant 0016: github autofix", () => {
     expect((await getGhPr(db, "acme/app", 7))?.openQuestions).toBe(before - 1);
     expect((await getGhQuestions(db, [first[0]!.id]))[0]).toMatchObject({ state: "answered" });
     expect(await getGhQuestions(db, [])).toEqual([]);
+  });
+
+  it("tenant 0022: keeps the CI watch's state per head, and lists the heads due a look", async () => {
+    const pr = await getGhPr(db, "acme/app", 7);
+    expect(pr).toMatchObject({ ciSha: null, ciState: null, ciCheckedAt: null, ciNextAt: null, ciReranSha: null, ciFiredSha: null });
+    const now = new Date("2026-11-23T10:00:00Z");
+    expect((await listGhPrsCiDue(db, "acme/app", now)).map((p) => p.number)).toEqual([7]); // never read
+    const next = new Date(now.getTime() + 30_000);
+    expect(await setGhPrCi(db, "acme/app", 7, SHA, { ciSha: SHA, ciState: "pending", ciCheckedAt: now, ciNextAt: next })).toBe(true);
+    expect(await listGhPrsCiDue(db, "acme/app", now)).toEqual([]);
+    expect((await listGhPrsCiDue(db, "acme/app", next)).map((p) => p.number)).toEqual([7]);
+    // Done with the head: not due again, until the head moves.
+    await setGhPrCi(db, "acme/app", 7, SHA, { ciState: "red", ciNextAt: null, ciFiredSha: SHA });
+    expect(await listGhPrsCiDue(db, "acme/app", new Date(now.getTime() + 3_600_000))).toEqual([]);
+    // Another head's write lands nowhere.
+    expect(await setGhPrCi(db, "acme/app", 7, "b".repeat(40), { ciState: "green" })).toBe(false);
+    expect(await getGhPr(db, "acme/app", 7)).toMatchObject({ ciState: "red", ciFiredSha: SHA });
+    await client.query(`update gh_prs set head_sha = $1 where number = 7`, ["c".repeat(40)]);
+    expect((await listGhPrsCiDue(db, "acme/app", now)).map((p) => p.number)).toEqual([7]);
+    await client.query(`update gh_prs set head_sha = $1 where number = 7`, [SHA]);
   });
 });
