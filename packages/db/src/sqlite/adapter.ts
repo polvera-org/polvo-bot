@@ -113,10 +113,13 @@ export function useSpaceTemplate(path: string | undefined): void {
  * `open`, so work spawned inside it and still running afterwards queues on the mutex again
  * instead of slipping into someone else's transaction. `nested` serializes the savepoints opened
  * directly inside this one: two sibling nested transactions run one after the other, each in its
- * own savepoint, so one's rollback never lands on the other's.
+ * own savepoint, so one's rollback never lands on the other's. While one is open (`child`), a
+ * statement on this transaction's own `db` waits on `nested` too: run at once, it would land in the
+ * child's savepoint and roll back with it.
  */
 interface Hold {
   open: boolean;
+  child: boolean;
   readonly nested: Mutex;
 }
 
@@ -134,8 +137,20 @@ function regexp(pattern: unknown, value: unknown): number | null {
   return new RegExp(pattern).test(value) ? 1 : 0;
 }
 
-/** Runs `fn` now; its result or throw as a promise. */
-const direct = <T>(fn: () => T): Promise<T> => new Promise<T>((resolve) => resolve(fn()));
+/**
+ * A statement inside the transaction this context holds on `file`: now, or once the nested
+ * transaction open in it ends (and any sibling queued before this statement).
+ */
+const inHold = async <T>(file: File, fn: () => T): Promise<T> => {
+  const hold = holding(file);
+  if (!hold?.child) return fn();
+  const release = await hold.nested.lock();
+  try {
+    return fn();
+  } finally {
+    release();
+  }
+};
 
 const run = <T>(file: File, fn: (db: Db) => Promise<T>): Promise<T> =>
   fn(holding(file) ? file.txDb : file.db);
@@ -146,7 +161,7 @@ const tx = async <T>(file: File, fn: (db: Db) => Promise<T>): Promise<T> => {
   const parent = holding(file);
   if (parent) return savepoint(file, parent, fn);
   const release = await file.mutex.lock();
-  const hold: Hold = { open: true, nested: new Mutex() };
+  const hold: Hold = { open: true, child: false, nested: new Mutex() };
   try {
     file.conn.exec("BEGIN IMMEDIATE");
     try {
@@ -172,9 +187,10 @@ const savepoint = async <T>(file: File, parent: Hold, fn: (db: Db) => Promise<T>
     return tx(file, fn);
   }
   const name = `sp_${++savepoints}`;
-  const hold: Hold = { open: true, nested: new Mutex() };
+  const hold: Hold = { open: true, child: false, nested: new Mutex() };
   try {
     file.conn.exec(`SAVEPOINT ${name}`);
+    parent.child = true;
     try {
       const out = await held.run(new Map(held.getStore()).set(file, hold), () => fn(file.txDb));
       file.conn.exec(`RELEASE ${name}`);
@@ -186,6 +202,7 @@ const savepoint = async <T>(file: File, parent: Hold, fn: (db: Db) => Promise<T>
     }
   } finally {
     hold.open = false;
+    parent.child = false;
     release();
   }
 };
@@ -230,9 +247,9 @@ export function openSqlite(dir: string): SqliteDatabase {
       path,
       conn,
       mutex,
-      txDb: sqliteDb(conn, direct),
+      txDb: sqliteDb(conn, (fn) => inHold(file, fn)),
       db: sqliteDb(conn, async (fn) => {
-        if (holding(file)) return fn();
+        if (holding(file)) return inHold(file, fn);
         const release = await mutex.lock();
         try {
           return fn();

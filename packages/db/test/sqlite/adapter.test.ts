@@ -331,6 +331,29 @@ describe("transactions", () => {
     expect(ids.map((r) => r.id)).toEqual(["a"]);
   });
 
+  it("make the parent's statement wait for its open nested transaction (not roll back with it)", async () => {
+    await s.adapter.inSpaceTx(sp, async (db) => {
+      let opened!: () => void;
+      const open = new Promise<void>((r) => (opened = r));
+      const child = s.adapter.inSpaceTx(sp, async (inner) => {
+        await inner.run(sql`INSERT INTO probe VALUES ('child')`);
+        opened();
+        await tick();
+        throw new Error("child rolls back");
+      });
+      const childFails = expect(child).rejects.toThrow("child rolls back");
+      await open;
+      await db.run(sql`INSERT INTO probe VALUES ('parent')`);
+      await childFails;
+      // Run after the child: it sees the rollback, not the child's row.
+      expect(await count(db, "probe")).toBe(1);
+    });
+    const ids = await s.adapter.onSpace(sp, (db) =>
+      db.all<{ id: string }>(sql`SELECT id FROM probe`),
+    );
+    expect(ids.map((r) => r.id)).toEqual(["parent"]);
+  });
+
   it("work the same on the landlord", async () => {
     await expect(
       s.adapter.inLandlordTx(async (db) => {
