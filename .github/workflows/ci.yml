@@ -2,7 +2,8 @@
 # Design: docs/plans/ci-speed.design.md (section 3.2), on top of docs/plans/ci.design.md.
 #
 #   scope ──┬─ static          build, lint, typecheck of the affected packages (+ root lint)
-#           ├─ test (<group>)  one job per test group: engine 1/2, engine 2/2, api, frontend, rest
+#           ├─ test (<group>)  one job per test group: engine 1/2, engine 2/2, api, frontend, rest;
+#           │                  the groups with database suites again on SQLite ("api sqlite", …)
 #           ├─ isolation       the walls inside the workspace container
 #           ├─ scripts         script tests + shellcheck on Linux
 #           ├─ scripts-macos   script tests on macOS (install.sh runs there too)
@@ -248,8 +249,10 @@ jobs:
           key: turbo-v2-static-${{ runner.os }}-${{ needs.scope.outputs.sha }}
 
   # One job per test group (ci-scope.mjs GROUPS), started only when one of its packages is
-  # affected. Postgres only for the groups that need it. One package at a time inside a job:
-  # timing tests see less load. No retries, anywhere.
+  # affected. A group with database suites runs twice (matrix.db): on Postgres, which only that leg
+  # starts, and on SQLite (POLVO_TEST_DB=sqlite: a temp directory per test file, no service), where
+  # the Postgres-only suites skip. One package at a time inside a job: timing tests see less load.
+  # No retries, anywhere.
   test:
     name: test (${{ matrix.name }})
     needs: scope
@@ -264,6 +267,8 @@ jobs:
       contents: read
     env:
       TEST_DATABASE_URL: postgres://polvo:polvo@127.0.0.1:5440/polvo_ci
+      # pg or sqlite: the backend the database suites run on (vitest.shared.ts).
+      POLVO_TEST_DB: ${{ matrix.db == 'sqlite' && 'sqlite' || 'pg' }}
       # Database suites fail instead of skipping when Postgres does not answer (ci.design 4.3).
       POLVO_REQUIRE_TEST_DB: "1"
     steps:
@@ -289,7 +294,7 @@ jobs:
           restore-keys: turbo-v2-test-${{ matrix.id }}-${{ runner.os }}-
 
       - name: Postgres 17 with pgvector
-        if: matrix.db
+        if: matrix.db == 'pg'
         # Not a `services:` container: those cannot pass server flags, and the suites want the
         # same flags as the homelab's test database (its compose file, service test-db).
         timeout-minutes: 5

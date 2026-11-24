@@ -22,7 +22,8 @@
 //   filter     turbo flags for the package checks: "--filter=a --filter=b", "" in full mode
 //   code       true when lint and typecheck run over packages (filter, or everything in full mode)
 //   groups     JSON array of test-matrix entries: { name, id, group, packages, filter, shard, db }
-//              (`id` is `name` made safe for a cache key: "engine-1", "api")
+//              (`id` is `name` made safe for a cache key: "engine-1", "api"; `db` is "pg",
+//              "sqlite" or false: a group with database suites runs once on each backend)
 //   lint_root  true when the root files' lint runs (`pnpm lint:root`)
 //   isolation  true when the isolation suites run
 //   scripts    true when the script tests run on Linux
@@ -67,6 +68,8 @@ export const MACOS_PATHS =
 /**
  * Test groups (D7), in matrix order. `packages: null` is every package no other group names.
  * A group starts only when one of its packages is affected; `shards` splits it with vitest --shard.
+ * `db`: the group has database suites, so each shard runs twice, on Postgres and on SQLite
+ * (`POLVO_TEST_DB`, vitest.shared.ts); the SQLite leg needs no Postgres container.
  */
 export const GROUPS = [
   { name: "engine", packages: ["@polvo/engine"], shards: 2, db: true },
@@ -144,17 +147,21 @@ export function groupsFor(affected, { full = false } = {}) {
     const filter = members
       ? members.map((n) => `--filter=${n}`).join(" ")
       : named.map((n) => `--filter=!${n}`).join(" ");
-    for (let i = 1; i <= g.shards; i++) {
-      const shard = g.shards > 1 ? `${i}/${g.shards}` : "";
-      entries.push({
-        name: shard ? `${g.name} ${shard}` : g.name,
-        id: shard ? `${g.name}-${i}` : g.name,
-        group: g.name,
-        packages: members ?? [],
-        filter,
-        shard,
-        db: g.db,
-      });
+    for (const db of g.db ? ["pg", "sqlite"] : [false]) {
+      for (let i = 1; i <= g.shards; i++) {
+        const shard = g.shards > 1 ? `${i}/${g.shards}` : "";
+        const name = shard ? `${g.name} ${shard}` : g.name;
+        const id = shard ? `${g.name}-${i}` : g.name;
+        entries.push({
+          name: db === "sqlite" ? `${name} sqlite` : name,
+          id: db === "sqlite" ? `${id}-sqlite` : id,
+          group: g.name,
+          packages: members ?? [],
+          filter,
+          shard,
+          db,
+        });
+      }
     }
   }
   return entries;

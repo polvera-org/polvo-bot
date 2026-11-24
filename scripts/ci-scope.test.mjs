@@ -107,21 +107,25 @@ describe("decide: affected", () => {
     for (const k of ["lint_root", "isolation", "scripts", "macos"]) assert.equal(s[k], false, k);
   });
 
-  test("packages/db: the engine (two shards), api and rest groups", () => {
+  test("packages/db: the engine (two shards), api and rest groups, each on Postgres and SQLite", () => {
     const s = run(["packages/db/src/repos/agents.ts"]);
     assert.deepEqual(groupNames(s), ["engine", "api", "rest"]);
     assert.deepEqual(
-      s.groups.map((g) => [g.name, g.shard]),
+      s.groups.map((g) => [g.name, g.shard, g.db]),
       [
-        ["engine 1/2", "1/2"],
-        ["engine 2/2", "2/2"],
-        ["api", ""],
-        ["rest", ""],
+        ["engine 1/2", "1/2", "pg"],
+        ["engine 2/2", "2/2", "pg"],
+        ["engine 1/2 sqlite", "1/2", "sqlite"],
+        ["engine 2/2 sqlite", "2/2", "sqlite"],
+        ["api", "", "pg"],
+        ["api sqlite", "", "sqlite"],
+        ["rest", "", "pg"],
+        ["rest sqlite", "", "sqlite"],
       ],
     );
     assert.deepEqual(
       s.groups.map((g) => g.id),
-      ["engine-1", "engine-2", "api", "rest"],
+      ["engine-1", "engine-2", "engine-1-sqlite", "engine-2-sqlite", "api", "api-sqlite", "rest", "rest-sqlite"],
     );
     const rest = s.groups.find((g) => g.group === "rest");
     assert.deepEqual(rest.packages, ["@polvo/automations", "@polvo/db", "@polvo/plugin-github"]);
@@ -450,7 +454,7 @@ describe("inputs and outputs", () => {
     assert.deepEqual(JSON.parse(out.packages), ["@polvo/api", "@polvo/web"]);
     assert.deepEqual(
       JSON.parse(out.groups).map((g) => g.name),
-      ["api", "frontend"],
+      ["api", "api sqlite", "frontend"],
     );
     assert.equal(out.macos, "false");
     assert.ok(Array.isArray(JSON.parse(out.reasons)));
