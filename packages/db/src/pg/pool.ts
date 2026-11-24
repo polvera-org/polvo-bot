@@ -6,6 +6,7 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as landlordSchema from "../schema/landlord.js";
 import * as researchSchema from "../schema/research.js";
 import * as tenantSchema from "../schema/tenant.js";
+import { sqliteUniqueMatches } from "../sqlite/constraints.js";
 import { requireTenant, runWithTenant, SCHEMA_NAME_RE } from "../tenant.js";
 import type { TenantContext } from "../tenant.js";
 import { withPort } from "./db.js";
@@ -264,29 +265,38 @@ function driverError(
 /** SQLite extended result codes for a unique violation: UNIQUE and PRIMARY KEY constraints. */
 const SQLITE_UNIQUE_CODES = new Set([2067, 1555]);
 
+/** SQLite extended result codes of the other constraint failures → their Postgres codes. */
+const SQLITE_PG_CODES = new Map<number, string>([
+  [2067, "23505"], // UNIQUE
+  [1555, "23505"], // PRIMARY KEY
+  [787, "23503"], // FOREIGN KEY
+  [275, "23514"], // CHECK
+  [1299, "23502"], // NOT NULL
+]);
+
 /**
- * Postgres error code of a thrown error, if any (e.g. `23505` unique violation). A SQLite unique
- * violation maps to `23505` too, so callers branch once.
+ * Postgres error code of a thrown error, if any (e.g. `23505` unique violation). SQLite
+ * constraint failures (unique, foreign key, check, not null) map to the same codes, so callers
+ * branch once.
  */
 export function pgErrorCode(err: unknown): string | undefined {
   const e = driverError(err);
-  if (e?.code === "ERR_SQLITE_ERROR") {
-    return SQLITE_UNIQUE_CODES.has(Number(e.errcode)) ? "23505" : undefined;
-  }
+  if (e?.code === "ERR_SQLITE_ERROR") return SQLITE_PG_CODES.get(Number(e.errcode));
   return e?.code;
 }
 
 /**
  * True for a unique violation; `constraint` narrows it to one index or constraint name.
- * SQLite reports columns, not names: there `constraint` matches when the message names it
- * (pass `table.col` to narrow on SQLite).
+ * SQLite reports columns, not names: there the name is looked up in the SQLite migrations, and
+ * a `table.col` substring of the message matches too.
  */
 export function isUniqueViolation(err: unknown, constraint?: string): boolean {
   const e = driverError(err);
   if (e?.code === "ERR_SQLITE_ERROR") {
     if (!SQLITE_UNIQUE_CODES.has(Number(e.errcode))) return false;
     if (constraint === undefined) return true;
-    return typeof e.message === "string" && e.message.includes(constraint);
+    if (typeof e.message !== "string") return false;
+    return e.message.includes(constraint) || sqliteUniqueMatches(e.message, constraint);
   }
   if (e?.code !== "23505") return false;
   if (constraint === undefined) return true;
