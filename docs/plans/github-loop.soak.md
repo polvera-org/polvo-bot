@@ -115,3 +115,51 @@ Better: debounce 4 min → 3m20s. A dev merge landed on the PR branch for the fi
 ## Re-run preconditions
 
 The PAT has Actions:read and Commit statuses:read. Defects 2 and 3 are fixed. Sandbox concurrency is capped. `landFixes=same_repo` is still set after any re-enable.
+
+# soak1 (re-run): build `26d3eff43e8a` (2026-11-24), **fail**
+
+- Deploy at 03:09:41 UTC, rollback not needed. https://local.polvo.work 200. Logs show "Migrations applied", "Isolation self-test passed", "Agent's computer: passed", "slack socket connected". `POLVO_SANDBOX_CONCURRENCY=1`, workspace memory limit 5 GiB.
+- Preconditions: automation `3c22a663…` had `enabled=t`, and `landFixes=same_repo` in `source_params` and in all 4 graph nodes. It stayed that way at every 2-minute snapshot from 03:10 to 04:42 (soak1 defect 5 did not come back). Answerers are now `[nicolasleao]`.
+- **CI is readable now.** `ci_state` went `pending` → `green` (#41, #43) / `red` (#42). Nothing was `unknown` at any point (soak1 defect 1 fixed).
+- PRs into `dev`, opened 03:10:04: **A** #41 `soak/loop-a2` (`truncateText` returns max+1 chars, `clampInt` uses `hi - 1`, no tests), **B** #42 `soak/loop-b2` (`backoffDelay` returns a string from a `number` function (TS2322), and its exponent is off by one), **C** #43 `soak/loop-c2` (based on `b631792`, edits the github `plugin.ts` `hosts:` line that dev has changed since → conflict).
+- Watched until 04:45 (95 min). All 3 PRs were then closed without merging and their branches deleted.
+
+## Timeline (UTC)
+
+| Time | Stage | Evidence |
+|---|---|---|
+| 03:14:14–15 | Automation run: sync C, review A and B. **~4m10s debounce** | gh_runs.created_at |
+| 03:15:00 / 03:15:31 | Reviews posted on B (45 s) and A (76 s): "3 things to fix" each | gh_runs review |
+| 03:15:04 / 03:15:33 | Fix B and fix A start, then queue behind the single sandbox slot ("sandbox: waiting for a running batch to end", ×10) | app log |
+| 03:14–04:04:43 | **C sync: 50m29s**. Merged dev into `soak/loop-c2` (`1eda9543`), **landed on the PR branch** | gh_runs sync |
+| 03:54 | Workspace at **5 GiB / 5 GiB**, no kill yet | docker stats |
+| 04:08:54–04:09:40 | Re-review of C on the merged head: "1 thing to fix" | gh_runs review |
+| 04:16:33 | **A fix escalated** `checks_failed`: "The checks were stopped before they finished; nothing was pushed." `checks` empty, `needs_human=0`. Nothing posted on #41 | gh_runs; gh pr view 41 |
+| 04:19:50 | **C fix landed** `86cd4eff` on the PR branch (10 min). Comment "polvo fix" posted | gh_runs; #43 comments |
+| 04:20:02 | **B fix escalated**: "The checks could not run: The sandbox could not be prepared: aborted". Log "sandbox: could not prepare the slot". Nothing posted on #42 | gh_runs; app log |
+| 04:22:47 | B: CI was re-run once (`ci_reran_sha=8fff3aff`), then `ci_failed` fired → a **second fix run, driven by the CI log** (`findings: []`) | gh_prs; gh_runs |
+| 04:23:50–04:24:16 | C re-review: "Looks good. Nothing to add." | gh_runs |
+| 04:25:00 | **C: "Ready to merge" comment**, `ready_sha=86cd4eff`, CI green | #43 comments |
+| 04:35:52, 04:45:08 | **4 memcg OOM kills** of sandbox `node-MainThread` (uid 62002, 0.8–1.7 GB RSS each). Only B's check was running | dmesg |
+| 04:44:52 | B still on "Try 3 of 4: `pnpm check:changed` failed" (the kills count as failed tries). No commits on #42 | gh_runs |
+
+## Per-PR outcome
+
+| PR | Pass? | Time to ready | What happened |
+|---|---|---|---|
+| A #41 | **fail** | never | Reviewed in 76 s. The fix spent 61 min queued behind C's sync and C's fix, then was "stopped before they finished". It never ran a check, pushed nothing, and posted no status on the PR. CI was green the whole time |
+| B #42 | **fail** | never | Reviewed in 45 s. First fix aborted at slot prep after 65 min in the queue. The CI-log path **did fire** (CI re-run once, then `ci_failed` → fix run 2). That run burned tries 1–3 on red sandbox checks, two of them OOM-killed. Nothing pushed by 04:45 |
+| C #43 | **pass** | 75 min | Sync merge landed on the PR branch, the review fix landed on the PR branch, re-review was clean, ready posted while GitHub CI was green. No side PRs |
+
+## Defects
+
+1. **critical: OOM kills even with concurrency 1.** At 04:35:52 and 04:45:08 there were 4 memcg kills inside the workspace cgroup, from a single `pnpm check:changed` (turbo runs tsc/eslint/vitest in parallel, each node 0.8–1.7 GB). The workspace had already hit 5/5 GiB at 03:54. The killed runs count as failed tries (B tries 2–3). Fix: cap turbo concurrency in the sandbox (`--concurrency=1`/`2`) or set `NODE_OPTIONS=--max-old-space-size` per slot. Classify exit 137 / OOM as `infra`, not a failed try. The acceptance bar of "zero OOM kills" is **not met**.
+2. **critical: a fix queued behind the single slot times out and is dropped** (A, and B's first run). The fix's wall-clock timeout seems to include time spent waiting for the slot. After 61–65 min both runs escalated with no check run and nothing pushed. Fix: start the timeout when the slot is acquired, not when the run is created. Requeue on "slot prepare aborted" rather than escalating.
+3. **major: a sync takes 50 min for one conflicting line.** Sync C held the only slot from 03:14 to 04:04, so A and B starved. Fix: use the CI result or a cheaper scoped check for a dev merge. At least, don't let one PR's sync block the other PRs' first fixes; order the queue fairly.
+4. **major (s4-status, still open): escalations are silent.** #41 and #42 got no comment saying why they stopped. `needs_human=0` on both escalated rows (same as baseline defect 6).
+5. **minor: wrong ownership text.** The C fix comment says "`soak/loop-c2`, a branch it opened". polvo did not open it (`gh_prs.head_own=t` is wrong for a human-pushed branch that polvo later merged into). Fix: derive `head_own` from who created the branch / the first commit, not from polvo having pushed to it.
+6. **note:** the sandbox `pnpm check:changed` still fails only in the sandbox (github lint warnings / `fake-github.test.ts`). The ready comment states this correctly ("failed only in polvo's sandbox (GitHub CI is green)"). The s2-base path works.
+
+## Compared to soak1
+
+Better: CI readable, `landFixes` stable, and the full path landed to ready on C (merge + fix on the PR branch, no side PRs, ready gated on green CI). The CI-failure trigger and the CI re-run fired on B. Worse or still open: memory (defect 1), slot starvation (defects 2 and 3), silent escalations (defect 4). Before the next soak, fix 1–3 and then run again.
