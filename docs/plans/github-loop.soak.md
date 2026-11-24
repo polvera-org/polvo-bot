@@ -163,3 +163,35 @@ The PAT has Actions:read and Commit statuses:read. Defects 2 and 3 are fixed. Sa
 ## Compared to soak1
 
 Better: CI readable, `landFixes` stable, and the full path landed to ready on C (merge + fix on the PR branch, no side PRs, ready gated on green CI). The CI-failure trigger and the CI re-run fired on B. Worse or still open: memory (defect 1), slot starvation (defects 2 and 3), silent escalations (defect 4). Before the next soak, fix 1–3 and then run again.
+
+# Soak 2 (2026-11-24, build polvo-local:9354cbdef605, bundle v3: Wren reviews, Bram fixes)
+
+Setup: "Review and fix issues" on polvera-org/polvo-bot updated v2 → v3 in place (pristine copy,
+params kept, `landFixes=same_repo`, `checksMode=ci`); core/wren and core/bram installed by the
+market's `bundleDeps`. One test PR, #44 (`soak/loop-s2-soak2` → dev): `prLabel`/`parsePrLabel`
+with `var`, `any`, `parseInt` without radix, and a clip bug its own test catches (real CI failure).
+
+| Time (UTC) | Stage | Evidence |
+|---|---|---|
+| 10:36:11 | PR opened; CI on `fa2f6462` **failure** | gh run list |
+| 10:39:41–10:40:28 | Review by **Wren** (47 s): 5 findings | gh_runs review/`review` node |
+| 10:40:30–10:41:21 | Fix by **Bram** (51 s): `8638c3b1` pushed to the PR branch, "polvo fix" comment | gh_runs fix/`fix_all`; PR commits |
+| 10:41:25 | CI on `8638c3b1` **success** | gh run list |
+| 10:45:43–10:45:59 | Re-review by Wren: all findings resolved | gh_runs |
+| 10:46:55 | **"Ready to merge"**, "CI: green (1 job)" | PR comment |
+
+Result: **pass**. Time to ready 10m44s. Review → fix → CI-gated ready, fix landed on the PR branch,
+no side PRs (`fix_pr_url` empty; no new PR after #44). No OOM: no new memcg kills in dmesg since
+04:54 (soak 1), workspace at 262 MiB / 5 GiB afterwards, no kill lines in the workspace log.
+PR closed and branch deleted after the run.
+
+Defects:
+1. **major (fixed, 1d2d47e): the automation's update notice had no way to take the update.**
+   "See what changed" opened the editor with the settings drawer closed, the only place with
+   "Take version N"; switching off/on doesn't re-render. The notice now takes an unedited copy's
+   update directly, and "See what changed" opens the editor with the drawer open (`?update=1`).
+2. **minor:** Settings → GitHub has no update notice or "take update" of its own, and re-saving the
+   same settings writes nothing (`updateInstanceParams` skips unchanged params), so an update
+   from there needs the automation page.
+3. **note:** the ready comment says "checks: not run on this head" next to "CI: green". Correct
+   under `checksMode=ci`, but it reads like a contradiction.
