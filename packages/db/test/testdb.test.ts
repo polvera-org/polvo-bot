@@ -18,7 +18,7 @@ import {
   testDbName,
 } from "../src/index.js";
 import type { TestDatabases, TestDatabasesRedactor } from "../src/index.js";
-import { BASE_URL as TEST_URL, SKIP_MESSAGE, postgresReachable } from "./helpers.js";
+import { BASE_URL as TEST_URL, SKIP_MESSAGE, pgOnly, postgresReachable } from "./helpers.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
@@ -108,7 +108,7 @@ describe("the address check", () => {
   });
 });
 
-describe.skipIf(!reachable)("test databases on a test server", () => {
+describe.skipIf(!reachable || pgOnly)("test databases on a test server", () => {
   const adminUrl = TEST_URL!;
   const redactor = createSecretRedactor();
   let dbs: TestDatabases;
