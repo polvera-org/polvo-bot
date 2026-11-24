@@ -1,6 +1,206 @@
 /**
  * Multi-statement and transactional operations for `packages/engine`: one named function
- * per former handle-holding block, each on one connection (`onSpace`) or one transaction
- * (`inSpaceTx`). Filled in by its wave-B step.
+ * per former handle-holding block, each on one transaction (`inSpaceTx`). Encryption stays in
+ * the engine: it reaches these through callbacks that run inside the transaction, so a throw
+ * from one rolls the transaction back.
  */
-export {};
+import type { SpaceRef } from "../db.js";
+import { getAgent } from "../repos/agents.js";
+import type { Agent } from "../repos/agents.js";
+import type { Session, Thread } from "../repos/conversation-rows.js";
+import {
+  createCredential,
+  getCredential,
+  getCredentialSecret,
+  touchCredentialUsed,
+  updateCredential,
+  upsertSlotCredential,
+} from "../repos/credentials.js";
+import type {
+  CredentialCreate,
+  CredentialMeta,
+  CredentialPatch,
+  CredentialSecret,
+} from "../repos/credentials.js";
+import {
+  deleteSessionWorkspace,
+  getSession,
+  getSessionWorkspace,
+  moveSessionWorkspaces,
+  updateSession,
+} from "../repos/sessions.js";
+import { createThread, ensureCurrentSegment, getThread, startSegment } from "../repos/threads.js";
+import type { SegmentStart } from "../repos/threads.js";
+import { getWorkspace } from "../repos/workspaces.js";
+import type { SessionChanges, ThreadOrigin } from "../schema/tenant.js";
+import type { Workspace } from "../repos/workspaces.js";
+import { inSpaceTx } from "../scope.js";
+
+// ── Credentials ────────────────────────────────────────────────────────────
+
+/** Seals a secret onto a credential row id: the encrypted bag and the fields it describes. */
+export type CredentialSeal = (id: string) => CredentialPatch;
+
+/**
+ * Reads a credential's encrypted bag and metadata, stamps `last_used_at` and calls `open`, all in
+ * one transaction: a throwing `open` (a failed decrypt) rolls the stamp back. Null: no such row.
+ */
+export function openCredential<T>(
+  space: SpaceRef,
+  id: string,
+  open: (row: CredentialSecret, meta: CredentialMeta | null) => T,
+): Promise<T | null> {
+  return inSpaceTx(space, async (db) => {
+    const row = await getCredentialSecret(db, id);
+    if (!row) return null;
+    const meta = await getCredential(db, id);
+    await touchCredentialUsed(db, id);
+    return open(row, meta);
+  });
+}
+
+/** A credential row with a placeholder bag, then `seal`'s bag bound to its id, in one transaction. */
+export function createSealedCredential(
+  space: SpaceRef,
+  input: CredentialCreate,
+  seal: CredentialSeal,
+): Promise<CredentialMeta> {
+  return inSpaceTx(space, async (db) => {
+    const row = await createCredential(db, input);
+    const sealed = await updateCredential(db, row.id, seal(row.id));
+    if (!sealed) throw new Error("credential vanished during create");
+    return sealed;
+  });
+}
+
+/**
+ * A plugin slot's credential (PLG-9), created or replaced, then sealed, in one transaction. The
+ * upsert takes the row lock, so two saves of one slot serialize.
+ */
+export function upsertSealedSlotCredential(
+  space: SpaceRef,
+  input: CredentialCreate & { pluginId: string; slot: string },
+  seal: CredentialSeal,
+): Promise<CredentialMeta> {
+  return inSpaceTx(space, async (db) => {
+    const row = await upsertSlotCredential(db, input);
+    const sealed = await updateCredential(db, row.id, seal(row.id));
+    if (!sealed) throw new Error("credential vanished during save");
+    return sealed;
+  });
+}
+
+/**
+ * Patches a credential in one transaction. `plan` sees the current row (it may throw to refuse)
+ * and returns the plain patch and, to replace the secret, a `seal`. Null: no such row.
+ */
+export function updateSealedCredential(
+  space: SpaceRef,
+  id: string,
+  plan: (current: CredentialMeta) => { patch: CredentialPatch; seal?: CredentialSeal | undefined },
+): Promise<CredentialMeta | null> {
+  return inSpaceTx(space, async (db) => {
+    const current = await getCredential(db, id);
+    if (!current) return null;
+    const { patch, seal } = plan(current);
+    let row: CredentialMeta | null =
+      Object.keys(patch).length > 0 ? await updateCredential(db, id, patch) : current;
+    // A fresh IV every time the secret is written, even when it did not change.
+    if (seal) row = await updateCredential(db, id, seal(id));
+    return row;
+  });
+}
+
+// ── Threads ────────────────────────────────────────────────────────────────
+
+/** What `createChatThread`'s guard sees before anything is written. */
+export interface ChatThreadFacts {
+  agent: Agent | null;
+  /** Null when no workspace was asked for, or it does not exist. */
+  workspace: Workspace | null;
+  /** Null when no lead chat was asked for, or it does not exist. */
+  parent: Thread | null;
+}
+
+/**
+ * A new chat and its first segment, in one transaction. `guard` runs first, on what the chat
+ * would hang on; it throws to refuse, and then nothing is written.
+ */
+export function createChatThread(
+  space: SpaceRef,
+  input: {
+    agentId: string;
+    title: string;
+    origin: ThreadOrigin;
+    originKey: string | null;
+    parentThreadId: string | null;
+    workspaceId?: string | null | undefined;
+  },
+  guard: (facts: ChatThreadFacts) => void,
+): Promise<{ thread: Thread; segment: Session }> {
+  return inSpaceTx(space, async (db) => {
+    const { workspaceId, ...create } = input;
+    guard({
+      agent: await getAgent(db, input.agentId),
+      workspace: workspaceId ? await getWorkspace(db, workspaceId) : null,
+      parent: input.parentThreadId ? await getThread(db, input.parentThreadId) : null,
+    });
+    const thread = await createThread(db, create);
+    const segment = await ensureCurrentSegment(
+      db,
+      thread.id,
+      workspaceId !== undefined ? { workspaceId } : {},
+    );
+    return { thread, segment };
+  });
+}
+
+/**
+ * Starts a thread's next segment in one transaction and settles its folders. The ended
+ * segment (`fromSessionId`, re-read here: its folder fields may have changed just before) hands
+ * over its extra folders always, and its default checkout when `carry`. Without `carry`, a new
+ * default that was an extra folder of the last segment becomes the default checkout, work
+ * included, so the folder is never there twice. Null: no such thread.
+ */
+export function startSegmentWithFolders(
+  space: SpaceRef,
+  threadId: string,
+  start: SegmentStart,
+  o: { fromSessionId: string | null; carry: boolean },
+): Promise<Session | null> {
+  return inSpaceTx(space, async (db) => {
+    const from = o.fromSessionId ? await getSession(db, o.fromSessionId) : null;
+    const created = await startSegment(db, threadId, start);
+    if (!created) return null;
+    if (from) await moveSessionWorkspaces(db, from.id, created.id);
+    if (!o.carry && created.workspaceId) {
+      const extra = await getSessionWorkspace(db, created.id, created.workspaceId);
+      if (extra) {
+        await deleteSessionWorkspace(db, created.id, created.workspaceId);
+        if (extra.checkoutPath)
+          return (
+            (await updateSession(db, created.id, {
+              slug: extra.slug,
+              branch: extra.branch,
+              baseSha: extra.baseSha,
+              tipSha: extra.tipSha,
+              checkoutPath: extra.checkoutPath,
+              changes: extra.changes as SessionChanges,
+            })) ?? created
+          );
+      }
+    }
+    if (!o.carry || !from?.checkoutPath) return created;
+    const moved = await updateSession(db, created.id, {
+      slug: from.slug,
+      branch: from.branch,
+      baseSha: from.baseSha,
+      tipSha: from.tipSha,
+      checkoutPath: from.checkoutPath,
+      changes: from.changes as SessionChanges,
+    });
+    // One folder, one owner: the ended segment keeps its branch name for the record, not the path.
+    await updateSession(db, from.id, { checkoutPath: null });
+    return moved ?? created;
+  });
+}
