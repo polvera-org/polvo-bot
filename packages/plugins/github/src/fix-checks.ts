@@ -30,6 +30,7 @@ import {
   type CheckResult,
   type CheckRow,
 } from "./checks.js";
+import { ciOf } from "./ci.js";
 import { errorText, PLUGIN_ID } from "./review.js";
 import { redactorOf, withApi, type Scope } from "./scope.js";
 
@@ -204,4 +205,27 @@ export function brokenWords(v: { broken: CheckRow[]; regressed: CheckRow[] }, id
     parts.push(`${names([r])} already failed, and with this fix ${n.length} more ${n.length === 1 ? "thing fails" : "things fail"} in it${shown}`);
   }
   return parts.join("; ");
+}
+
+/**
+ * Whether GitHub's CI is green on the reviewed head (the sandbox-environment rule, `markEnv`).
+ * Anything else (pending, red, unknown, no CI, or GitHub unreadable) is not green.
+ */
+export async function headCiGreen(f: ChecksScope): Promise<boolean> {
+  try {
+    return (await ciOf(f.s, f.review.fullName, f.review.headSha)).state === "green";
+  } catch (err) {
+    f.ctx.log.warn({ err: errorText(err) }, "github: could not read CI on the head; no check counts as sandbox-only");
+    return false;
+  }
+}
+
+/**
+ * The already failing checks that failed the same way before and after the last try
+ * (`failsTheSame`). The first try counts too, shown the failure or not: a check red on the reviewed
+ * head that fails the same way with the fix most often cannot run in the sandbox, and three more
+ * tries would only spend the budget on it (a live run did exactly that).
+ */
+export function stuckChecks(alreadyFailing: CheckRow[]): CheckRow[] {
+  return alreadyFailing.filter(failsTheSame);
 }

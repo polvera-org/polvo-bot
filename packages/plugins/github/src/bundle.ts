@@ -124,6 +124,7 @@ const resolveFix = (o: { reviewId: string; findings: "all" | "answered" | "ci" }
   attempts: RESOLVE_ATTEMPTS,
   retryModel: RESOLVE_RETRY_MODEL,
   landFixes: P("landFixes"),
+  checksMode: P("checksMode"),
   noChecks: "refuse",
 });
 
@@ -220,6 +221,7 @@ export const reviewResolvePrsGraph: AutomationGraph = {
         agentId: KEYS.fixer,
         harness: P("harness"),
         landFixes: P("landFixes"),
+        checksMode: P("checksMode"),
         fixesPerDay: P("fixesPerDay"),
         checks: P("checks"),
         attempts: RESOLVE_ATTEMPTS,

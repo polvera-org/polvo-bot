@@ -230,6 +230,21 @@ export const fixMarker = (ledgerId: string) => `<!-- polvo:fix run=${ledgerId} -
 /** On the comment of a fix that stopped without a PR (`landFixes: "same_repo"`). */
 export const stoppedMarker = (ledgerId: string) => `<!-- polvo:stopped run=${ledgerId} -->`;
 
+/**
+ * The one comment on a pull request when a fix stopped short (escalated or failed) and nothing
+ * else said why (soak1 re-run defect 3). Host words only: `why` is the host's own text, never output.
+ */
+export const buildFixStopped = (o: { why: string; ledgerId: string; label: string }) =>
+  [
+    "### polvo stopped",
+    "",
+    `polvo stopped working on this pull request: ${o.why}`,
+    "",
+    `It is labelled \`${o.label}\`. Re-run from Polvo, or push a fix.`,
+    "",
+    stoppedMarker(o.ledgerId),
+  ].join("\n");
+
 /** The fix PR's title: host text only. */
 export const fixTitle = (prNumber: number) => `polvo: fix findings in #${prNumber}`;
 
@@ -243,6 +258,8 @@ export const fixCommitMessage = (prNumber: number, ledgerId: string, mark: strin
 export const DEV_MODE_CHECKS =
   "Checks were not run: this install runs in development mode, where repository code would run as your own user.";
 export const NO_CHECKS = "No checks were declared for this repo, so no checks ran on this fix.";
+/** `checksMode: "ci"`: Polvo ran no checks of its own; GitHub CI on the pull request is the gate. */
+export const CI_CHECKS = "polvo ran no checks of its own: GitHub CI on the pull request decides.";
 /** Under the checks table: what the sandbox cannot run, said plainly (spike §3.4). */
 export const SANDBOX_LIMITS =
   "The checks ran in a sandbox with no network, no secrets and no database. Tests that need a database or the network were skipped there, so a pass means \"not broken as far as these commands can tell\", not the same as CI.";
@@ -330,7 +347,8 @@ export function buildChecksTable(o: { rows: CheckRow[]; tries: number; brokenAft
 export type FixPrChecks =
   | { kind: "ran"; rows: CheckRow[]; tries: number; brokenAfterTries: boolean }
   | { kind: "none" }
-  | { kind: "dev_mode" };
+  | { kind: "dev_mode" }
+  | { kind: "ci" };
 
 /**
  * The stacked fix PR's body, or (`landed`) the comment on the PR a fix commit was added to: which
@@ -344,8 +362,11 @@ export function buildFixPr(o: {
   checks: FixPrChecks;
   ledgerId: string;
   redact: (s: string) => string;
-  /** The fix commit landed on the PR's own branch (no fix PR). */
-  landed?: { sha: string; branch: string };
+  /**
+   * The fix commit landed on the PR's own branch (no fix PR). `opened`: polvo opened that pull
+   * request (`landing`), so the comment may call it "a branch it opened".
+   */
+  landed?: { sha: string; branch: string; opened: boolean };
   /** The fix stopped without a PR (`landFixes: "same_repo"`): why, host text. A comment, not a PR body. */
   stopped?: string;
 }): string {
@@ -356,7 +377,9 @@ export function buildFixPr(o: {
       ? [`**${DEV_MODE_CHECKS}**`]
       : o.checks.kind === "none"
         ? [`**${NO_CHECKS}**`]
-        : buildChecksTable(o.checks);
+        : o.checks.kind === "ci"
+          ? [CI_CHECKS]
+          : buildChecksTable(o.checks);
   const from = `${n} finding${n === 1 ? "" : "s"} from ${review ? `polvo's [review](${review})` : "polvo's review"} of #${o.prNumber}`;
   const decisions = o.findings.flatMap((f) => {
     const d = decisionOf(f);
@@ -366,7 +389,7 @@ export function buildFixPr(o: {
     "### polvo fix",
     "",
     o.landed
-      ? `polvo added ${code(o.landed.sha.slice(0, 12))} to ${code(o.landed.branch)}, a branch it opened, after its checks passed. It fixes ${from}.`
+      ? `polvo added ${code(o.landed.sha.slice(0, 12))} to ${code(o.landed.branch)}${o.landed.opened ? ", a branch it opened," : ""} ${o.checks.kind === "ci" ? "for GitHub CI to check" : "after its checks passed"}. It fixes ${from}.`
       : o.stopped
         ? `polvo made a fix for ${from} and stopped. Stopped: ${toGithubMarkdown(o.stopped, 1500).replace(/\n/g, " ")} Nothing was pushed. Re-run from Polvo or push a fix.`
         : `Fixes ${from}. This pull request goes into the branch of #${o.prNumber}: merging it adds the fix there.`,

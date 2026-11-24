@@ -28,7 +28,7 @@ import type { GithubRunReason, GithubSyncNodeConfig, GithubSyncNodeOutput } from
 import { isGithubError, type GhPull } from "./api.js";
 import { checkFailuresPrompt, checksOutcome, failuresOf, ledgerChecks, saveBaseline, type CheckFailure } from "./checks.js";
 import { TOKEN_SLOT } from "./connection.js";
-import { cannotPush, isOwnBranch, openedByPolvo } from "./deliver.js";
+import { cannotPush, ciGated, isOwnBranch, openedByPolvo, sayStop } from "./deliver.js";
 import { cloneUrlOf } from "./env.js";
 import { names, runChecks } from "./fix-checks.js";
 import { FIX_ESTIMATE_MICROUSD } from "./fix.js";
@@ -110,7 +110,7 @@ class Sync {
   async end(state: "skipped" | "failed" | "escalated", reason: GithubRunReason, message: string): Promise<Result> {
     try {
       const row = await this.s.deps.store.run(this.s.space, (db) =>
-        insertGhRun(db, { ...this.base(), state, reason, message, finishedAt: this.s.deps.now() }),
+        insertGhRun(db, { ...this.base(), state, reason, message, finishedAt: this.s.deps.now(), ...(state === "escalated" ? { needsHuman: 1 } : {}) }),
       );
       emitRun(this.s, row);
       await this.audit("github.run.skip", row, { reason });
@@ -144,10 +144,8 @@ const earlier = (s: Scope, ctx: Ctx) =>
  */
 async function sayStuck(y: Sync, ledgerId: string, why: string): Promise<void> {
   const { s, cfg } = y;
-  const said = await withApi(s, (api) => api.comments(cfg.repo, cfg.prNumber)).catch(() => []);
   // Under `own_prs` every head of a PR polvo did not open stops the same way: say it once per PR.
   const marker = cfg.landFixes === "own_prs" ? SYNC_MARKER_PREFIX : syncMarker(ledgerId);
-  if (said.some((k) => (k.body ?? "").includes(marker))) return;
   const body = [
     "### Base not merged",
     "",
@@ -157,9 +155,8 @@ async function sayStuck(y: Sync, ledgerId: string, why: string): Promise<void> {
     "",
     syncMarker(ledgerId),
   ].join("\n");
-  await withApi(s, (api) => api.comment(cfg.repo, cfg.prNumber, body)).catch((err: unknown) =>
-    y.ctx.log.warn({ err: errorText(err) }, "github: could not say why the base sync stopped"),
-  );
+  // One comment, and the needs-human label (soak1 re-run defect 3).
+  await sayStop(s, y.ctx, { fullName: cfg.repo, prNumber: cfg.prNumber }, { marker, body });
 }
 
 /** Whether this pull request's branch is one a sync may change, as a fix may land on it. Null: yes. */
@@ -306,7 +303,8 @@ async function settleRow(
   const { s } = y;
   const { state, reason, message, patch = {} } = o;
   const done = await s.deps.store.run(s.space, async (db) =>
-    (await updateGhRun(db, row.id, { state, reason, message, finishedAt: s.deps.now(), ...patch })) ?? (await getGhRun(db, row.id)),
+    (await updateGhRun(db, row.id, { state, reason, message, finishedAt: s.deps.now(), ...(state === "escalated" ? { needsHuman: 1 } : {}), ...patch })) ??
+    (await getGhRun(db, row.id)),
   );
   if (!done) throw new Error("The sync's ledger row is gone.");
   emitRun(s, done);
@@ -403,13 +401,15 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
     return settle("escalated", "base_conflict", `The conflicts were not resolved: ${errorText(err)}`);
   }
 
-  // 2. Checks against the head: a merge may leave a check failing as it failed before, never break one.
-  const checks = await runChecks(y, sessionId, sha);
-  if (checks.kind === "failed") return settle("escalated", "checks_failed", checks.message);
-  if (checks.kind !== "ran") return settle("escalated", "base_conflict", "No checks could run on the merge, so it was not pushed.");
-  const verdict = checksOutcome(checks.rows, false);
-  const ledger = { checks: ledgerChecks(checks.rows) };
-  const broken = [...verdict.broken, ...verdict.regressed];
+  // 2. Checks against the head: a merge may leave a check failing as it failed before, never break
+  // one. With `checksMode: "ci"` none: the merge lands and GitHub CI on the pull request decides.
+  const ci = await ciGated(s, cfg, cfg.repo);
+  const checks = ci ? null : await runChecks(y, sessionId, sha);
+  if (checks?.kind === "failed") return settle("escalated", "checks_failed", checks.message);
+  if (checks && checks.kind !== "ran") return settle("escalated", "base_conflict", "No checks could run on the merge, so it was not pushed.");
+  const verdict = checks ? checksOutcome(checks.rows, false) : null;
+  const ledger = checks ? { checks: ledgerChecks(checks.rows) } : {};
+  const broken = verdict ? [...verdict.broken, ...verdict.regressed] : [];
   if (broken.length) {
     if (attempt < cfg.attempts) {
       const next = await nextTry(y, row, { attempt: attempt + 1, failures: failuresOf(broken), costUsd, ledger, discard });
@@ -452,10 +452,12 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
   }
   await y.audit("github.sync.land", row, { branch: pull.head.ref, pushedSha: pushed });
   // The merge is the head now, and these are its checks.
-  await saveBaseline(s, { fullName: cfg.repo, headSha: pushed, commands: cfg.checks, results: checks.rows.map((r) => r.secondRun ?? r.fix) }).catch((err: unknown) =>
-    ctx.log.warn({ err: errorText(err) }, "github: could not record the merge's checks"),
-  );
-  return settle("fixed", null, `Merged ${pull.base.ref} into ${pull.head.ref} as ${pushed}.`, { delivered: "landed", ...ledger });
+  if (checks)
+    await saveBaseline(s, { fullName: cfg.repo, headSha: pushed, commands: cfg.checks, results: checks.rows.map((r) => r.secondRun ?? r.fix) }).catch((err: unknown) =>
+      ctx.log.warn({ err: errorText(err) }, "github: could not record the merge's checks"),
+    );
+  const gate = ci ? " GitHub CI on the pull request checks it." : "";
+  return settle("fixed", null, `Merged ${pull.base.ref} into ${pull.head.ref} as ${pushed}.${gate}`, { delivered: "landed", ...ledger });
 }
 
 /** Another try from the head, with the checks the last one broke as data. Null: it cannot start. */

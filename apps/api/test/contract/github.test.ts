@@ -215,6 +215,15 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     expect(automationSchema.parse(await automations.getAutomation(resolveId)).nodes.find((n) => n.id === "fix_all")!.config).toMatchObject({ landFixes: "same_repo" });
     await web.updateGithubRepo(RESOLVE, { landFixes: "own_prs" });
 
+    // What gates a fix before it lands: GitHub CI by default, into the fix and sync steps.
+    expect(again.settings.checksMode).toBe("ci");
+    const sandboxed = githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { checksMode: "sandbox" }));
+    expect(sandboxed.settings.checksMode).toBe("sandbox");
+    const gated = automationSchema.parse(await automations.getAutomation(resolveId)).nodes;
+    expect(gated.find((n) => n.id === "fix_all")!.config).toMatchObject({ checksMode: "sandbox" });
+    expect(gated.find((n) => n.id === "sync")!.config).toMatchObject({ checksMode: "sandbox" });
+    await web.updateGithubRepo(RESOLVE, { checksMode: "ci" });
+
     // An unknown login is the field's error; a login saved before keeps its id without asking.
     const lookups = () => gh.state.requests.filter((r) => r.path.startsWith("/users/")).length;
     const asked = lookups();

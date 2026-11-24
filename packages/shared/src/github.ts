@@ -421,6 +421,16 @@ export const GITHUB_LAND_FIXES = ["own_prs", "same_repo", "never"] as const;
 export const githubLandFixes = z.enum(GITHUB_LAND_FIXES);
 export type GithubLandFixes = z.infer<typeof githubLandFixes>;
 
+/**
+ * What gates a fix or a base merge before it lands (soak1 re-run, owner direction): `ci`: no
+ * sandbox check, the change lands and GitHub CI on the pull request decides (a red CI is the next
+ * round); `sandbox`: the repo's checks in Polvo's sandbox first. `ci` falls back to `sandbox` on a
+ * repo whose CI was never seen to run (`ghRepoHasCi`), and applies only where a fix lands.
+ */
+export const GITHUB_CHECKS_MODES = ["ci", "sandbox"] as const;
+export const githubChecksMode = z.enum(GITHUB_CHECKS_MODES);
+export type GithubChecksMode = z.infer<typeof githubChecksMode>;
+
 /** With no checks declared: open the fix PR as a draft that says so, or do not fix at all. */
 export const GITHUB_NO_CHECKS = ["draft", "refuse"] as const;
 
@@ -455,6 +465,11 @@ export const githubFixNodeConfig = z.strictObject({
     title: "Land fixes",
     description:
       "Push a checked fix onto the pull request's branch instead of a stacked PR: on pull requests Polvo opened, or on any pull request from this repository.",
+    advanced: true,
+  }),
+  checksMode: githubChecksMode.default("ci").meta({
+    title: "Checks before landing",
+    description: "GitHub CI: land the fix and let CI on the pull request decide. Polvo sandbox: run the checks below first.",
     advanced: true,
   }),
   noChecks: z.enum(GITHUB_NO_CHECKS).default("draft").meta({
@@ -530,6 +545,11 @@ export const githubSyncNodeConfig = z.strictObject({
   landFixes: githubLandFixes.default("never").meta({
     title: "Land fixes",
     description: "A conflict is resolved only where fixes may land on the pull request's branch.",
+    advanced: true,
+  }),
+  checksMode: githubChecksMode.default("ci").meta({
+    title: "Checks before landing",
+    description: "GitHub CI: land the merge and let CI on the pull request decide. Polvo sandbox: run the checks below first.",
     advanced: true,
   }),
   attempts: z
@@ -680,6 +700,7 @@ export const githubAutomationParams = z.strictObject({
   checks: z.array(githubCheckCommand).max(5),
   answerers: answerersField.default([]),
   landFixes: githubLandFixes.default("never"),
+  checksMode: githubChecksMode.default("ci"),
 });
 export type GithubAutomationParams = z.infer<typeof githubAutomationParams>;
 
@@ -721,6 +742,8 @@ export const githubRepoSettingsSchema = z.object({
    * (`own_prs`), the preset's behaviour. Other presets never land.
    */
   landFixes: githubLandFixes,
+  /** "Everything it can": what gates a fix before it lands (`GITHUB_CHECKS_MODES`). */
+  checksMode: githubChecksMode,
 });
 export type GithubRepoSettings = z.infer<typeof githubRepoSettingsSchema>;
 
@@ -735,6 +758,7 @@ export const githubRepoSettingsDefaults: GithubRepoSettings = {
   checks: [],
   answerers: [],
   landFixes: "never",
+  checksMode: "ci",
 };
 
 export const presetOf = (s: Pick<GithubRepoSettings, "autoReview" | "fixMode">): GithubPreset =>
@@ -889,6 +913,7 @@ export const paramsOf = (repo: string, s: GithubRepoSettings): GithubAutomationP
   // Landing is part of "Review and fix issues" only (design §2.2); `same_repo` is the owner's
   // choice there, anything else the preset's `own_prs`.
   landFixes: s.fixMode !== "all" ? "never" : s.landFixes === "same_repo" ? "same_repo" : "own_prs",
+  checksMode: s.checksMode,
 });
 
 // --- findings ------------------------------------------------------------------------------------

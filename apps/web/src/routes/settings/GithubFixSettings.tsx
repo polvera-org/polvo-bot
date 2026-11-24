@@ -1,12 +1,14 @@
 // A repo row's fix controls on the GitHub screen (github-autofix design §2.3): the fix mode, the
 // checks a fix must pass, and who may answer polvo's questions. Kit components only.
-import type { GithubFixMode, GithubLandFixes, GithubRepoPatch } from "@polvo/shared";
+import type { GithubChecksMode, GithubFixMode, GithubLandFixes, GithubRepoPatch } from "@polvo/shared";
 import { Button, Select, SuggestionChip, Textarea } from "@polvo/ui";
 import { useState, type FormEvent } from "react";
 
 import { useGithubCheckSuggestions, type GithubRepo } from "../../api/github";
 import {
   ANYONE_MAY_ANSWER,
+  CHECKS_MODES,
+  CHECKS_MODE_TEXT,
   FIX_MODES,
   FIX_MODE_TEXT,
   LAND_FIXES,
@@ -105,6 +107,37 @@ export function LandFixes({
         disabled={busy}
         onChange={(v) => {
           const next = LAND_FIXES.find((m) => m.value === v)?.value;
+          if (next && next !== value) onChange(next);
+        }}
+      />
+    </div>
+  );
+}
+
+/**
+ * Everything it can only: what gates a fix before it lands, GitHub CI or Polvo's sandbox. The
+ * kit's select, never a native one.
+ */
+export function ChecksMode({
+  repo,
+  busy,
+  onChange,
+}: {
+  repo: GithubRepo;
+  busy: boolean;
+  onChange: (checksMode: GithubChecksMode) => void;
+}) {
+  const value = repo.settings.checksMode;
+  return (
+    <div className="gh-repo__field gh-repo__field--wide">
+      <Select
+        label={<ForRepo name="Checks before landing" repo={repo.fullName} />}
+        hint={CHECKS_MODE_TEXT[value]}
+        options={CHECKS_MODES}
+        value={value}
+        disabled={busy}
+        onChange={(v) => {
+          const next = CHECKS_MODES.find((m) => m.value === v)?.value;
           if (next && next !== value) onChange(next);
         }}
       />

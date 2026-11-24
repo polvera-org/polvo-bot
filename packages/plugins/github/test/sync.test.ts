@@ -5,7 +5,7 @@
 // What a person must resolve escalates with one comment; the cap and the gate hold.
 import { randomUUID } from "node:crypto";
 
-import { getGhPr, getGhRun, saveGhIdentity, seeGhPr } from "@polvo/db/github";
+import { getGhPr, getGhRun, saveGhIdentity, seeGhPr, setGhPrCi } from "@polvo/db/github";
 import type { NodeResult, NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import type { GithubSyncNodeOutput } from "@polvo/shared";
@@ -133,6 +133,23 @@ describe.skipIf(!available)("github.sync", () => {
     expect(updates()).toHaveLength(0);
   });
 
+  it("checksMode ci: with the repo's CI readable, the merge lands with no sandbox check and CI decides", async () => {
+    await setup({ state: "dirty" });
+    await w.scope.deps.store.run(w.space, (d) => setGhPrCi(d, REPO, 1, HEAD, { ciSha: HEAD, ciState: "pending" }));
+    const out = await sync(ctx());
+    expect(out).toMatchObject({ port: "synced", output: { state: "fixed" } });
+    expect(w.sandbox.calls).toHaveLength(0);
+    expect(w.workspaces.published).toEqual([expect.objectContaining({ mode: "land", base: "feature-1", expectHeadSha: HEAD, merge: { baseSha: BASE, baseRef: "main" } })]);
+    expect((out as { summary: string }).summary).toContain("GitHub CI on the pull request checks it.");
+    expect((out as { output: GithubSyncNodeOutput }).output.headSha).toMatch(/^[0-9a-f]{40}$/);
+    // sandbox mode keeps today's checks.
+    await w.close();
+    await setup({ state: "dirty" });
+    await w.scope.deps.store.run(w.space, (d) => setGhPrCi(d, REPO, 1, HEAD, { ciSha: HEAD, ciState: "green" }));
+    expect(await sync(ctx({ checksMode: "sandbox" }))).toMatchObject({ output: { state: "fixed" } });
+    expect(w.sandbox.calls.length).toBeGreaterThan(0);
+  });
+
   it("a conflict a person must resolve (lockfile, CI, agent config) escalates before any run, with one comment", async () => {
     await setup({ state: "dirty" });
     const start = w.fakes.runs.start.bind(w.fakes.runs);
@@ -145,6 +162,9 @@ describe.skipIf(!available)("github.sync", () => {
     expect(comments()).toHaveLength(1);
     expect(comments()[0]!.body).toContain("pnpm-lock.yaml");
     expect(comments()[0]!.body).toContain(syncMarker((out as { output: GithubSyncNodeOutput }).output.syncId));
+    // Never silent, and it waits on a person (soak1 re-run defect 3).
+    expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["needs-human"]);
+    expect((await row(out))!.needsHuman).toBe(1);
   });
 
   it("own_prs: a PR polvo did not open gets its \"Base not merged\" comment once, not once per head", async () => {

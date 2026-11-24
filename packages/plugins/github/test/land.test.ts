@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto";
 
 import { createAgent, createSession, updateSession } from "@polvo/db";
-import { getGhRun, saveGhIdentity, type GhRun } from "@polvo/db/github";
+import { getGhRun, saveGhIdentity, seeGhPr, setGhPrCi, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import { githubPullRequestTriggerConfig, type GithubFixNodeOutput } from "@polvo/shared";
@@ -625,5 +625,98 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     // The small preset keeps its words.
     expect(await fixAll(ctx({ reviewId: r.id, fixPrsPerPr: 1, findings: "minor" }))).toMatchObject({ output: { reason: "pr_cap" } });
     expect(w.fakes.runs.started.filter((x) => x.input.checkout?.mode === "edit")).toHaveLength(1);
+  });
+
+  // ── checksMode "ci" (soak1 re-run, owner direction) ───────────────────────────────────────
+
+  /** The repo's CI was seen to run: some other pull request of it had a CI state. */
+  async function repoHasCi() {
+    await w.scope.deps.store.run(w.space, async (d) => {
+      await seeGhPr(
+        d,
+        { fullName: REPO, number: 9, headSha: sha("9"), headRef: "feature-9", baseRef: "main", fromFork: false, draft: false, title: "PR 9", url: `${w.gh.url}/${REPO}/pull/9`, authorLogin: "dev" },
+        new Date(),
+      );
+      await setGhPrCi(d, REPO, 9, sha("9"), { ciSha: sha("9"), ciState: "red" });
+    });
+  }
+  const comments = () => w.gh.state.repos[REPO]!.comments[1] ?? [];
+
+  it("ci: with the repo's CI readable, no sandbox check runs; the fix lands and says GitHub CI checks it", async () => {
+    const r = await setup({ own: false, ref: "feature-1" });
+    await repoHasCi();
+    checks();
+    const out = await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed", fixPrUrl: null } });
+    expect(w.sandbox.calls).toHaveLength(0);
+    expect(landed()).toEqual([expect.objectContaining({ mode: "land", base: "feature-1", expectHeadSha: sha("a"), anyBranch: true })]);
+    expect(w.gh.state.refUpdates.filter((u) => u.forced)).toEqual([]);
+    expect((out as { summary: string }).summary).toContain("GitHub CI on the pull request checks it.");
+    const said = comments().find((k) => k.body.includes("### polvo fix"))!;
+    expect(said.body).toContain("for GitHub CI to check");
+    expect(said.body).toContain("polvo ran no checks of its own: GitHub CI on the pull request decides.");
+    // Defect 5: a person's branch polvo landed on is not "a branch it opened".
+    expect(said.body).not.toContain("a branch it opened");
+    expect(await ledger(fixId(out))).toMatchObject({ delivered: "landed", attempts: 1 });
+  });
+
+  it("ci: needs no declared checks when CI gates", async () => {
+    const r = await setup({ own: false, ref: "feature-1" });
+    await repoHasCi();
+    const out = await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo", checks: [], noChecks: "refuse" }));
+    expect(out).toMatchObject({ output: { state: "fixed" } });
+    expect(landed()).toHaveLength(1);
+  });
+
+  it("ci falls back to the sandbox on a repo whose CI was never seen; sandbox mode always runs it", async () => {
+    let r = await setup({ own: false, ref: "feature-1" });
+    checks();
+    expect(await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }))).toMatchObject({ output: { state: "fixed" } });
+    expect(w.sandbox.calls.length).toBeGreaterThan(0);
+    await w.close();
+
+    r = await setup({ own: false, ref: "feature-1" });
+    await repoHasCi();
+    checks();
+    expect(await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo", checksMode: "sandbox" }))).toMatchObject({ output: { state: "fixed" } });
+    expect(w.sandbox.calls.length).toBeGreaterThan(0);
+    const said = comments().find((k) => k.body.includes("### polvo fix"))!;
+    expect(said.body).toContain("after its checks passed");
+  });
+
+  it("the landed comment says \"a branch it opened\" only for a pull request polvo opened", async () => {
+    const r = await setup();
+    checks();
+    await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }));
+    expect(comments().find((k) => k.body.includes("### polvo fix"))!.body).toContain(", a branch it opened,");
+  });
+
+  // ── a stop is never silent (soak1 re-run defect 3) ───────────────────────────────────────
+
+  it("an escalated fix posts one marked comment with the reason, labels the PR needs-human and counts for a person", async () => {
+    const r = await setup();
+    w.gh.state.repos[REPO]!.protectedBranches = [OWN];
+    const out = await fixAll(ctx({ reviewId: r.id }));
+    expect(out).toMatchObject({ output: { state: "escalated", reason: "fix_refused" } });
+    const said = comments().filter((k) => /<!-- polvo:stopped run=/.test(k.body));
+    expect(said).toHaveLength(1);
+    expect(said[0]!.body).toContain("polvo stopped working on this pull request: the fix could not be added to this pull request.");
+    expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["needs-human"]);
+    expect((await ledger(fixId(out)))!.needsHuman).toBeGreaterThanOrEqual(1);
+  });
+
+  it("a fix whose checks were stopped says so on the PR instead of nothing", async () => {
+    const r = await setup();
+    w.sandbox.onExec(() => {
+      throw Object.assign(new Error("The sandbox could not be prepared: aborted"), { code: "unavailable" });
+    });
+    const out = await fixAll(ctx({ reviewId: r.id }));
+    expect(out).toMatchObject({ output: { state: "escalated", reason: "checks_failed" } });
+    const said = comments().filter((k) => /<!-- polvo:stopped run=/.test(k.body));
+    expect(said).toHaveLength(1);
+    expect(said[0]!.body).toContain("the checks could not run, so nothing was pushed.");
+    // Host words only: the error text stays in the ledger.
+    expect(said[0]!.body).not.toContain("aborted");
+    expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["needs-human"]);
   });
 });

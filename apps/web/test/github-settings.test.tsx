@@ -86,6 +86,7 @@ const repo = (over: Partial<GithubRepoDto["settings"]>, rest: Partial<GithubRepo
     checks: [],
     answerers: [],
     landFixes: "never" as const,
+    checksMode: "ci" as const,
     ...over,
   },
   ...rest,
@@ -247,6 +248,9 @@ describe("github settings: the mock speaks the contract", () => {
     expect(all.automation).toMatchObject({ enabled: true, sourceKey: "github/review-resolve-prs" });
     const yolo = githubRepoSchema.parse(await (await patch({ landFixes: "same_repo" })).json());
     expect(yolo.settings).toMatchObject({ fixMode: "all", landFixes: "same_repo" });
+    expect(yolo.settings.checksMode).toBe("ci");
+    const sandboxed = githubRepoSchema.parse(await (await patch({ checksMode: "sandbox" })).json());
+    expect(sandboxed.settings.checksMode).toBe("sandbox");
     const smallId = before.automation!.automationId;
     const small = (await (await server.fetch(`/api/automations/${smallId}`, { headers: { "x-space-id": SPACE.polvera } })).json()) as { enabled: boolean };
     expect(small.enabled).toBe(false);
@@ -345,6 +349,13 @@ describe("github settings: the screen", () => {
     await user.click(within(bot).getByRole("combobox", { name: new RegExp(`^Fixes for ${BOT}`) }));
     await user.click(await screen.findByRole("option", { name: "Everything it can" }));
     expect(await within(bot).findByText(/answer there and resolve the thread/)).toBeInTheDocument();
+
+    // What gates a fix before it lands: GitHub CI, or polvo's sandbox. The kit's select.
+    const gate = await within(bot).findByRole("combobox", { name: new RegExp(`^Checks before landing for ${BOT}`) });
+    expect(within(bot).getByText(/GitHub CI on the pull request decides/)).toBeInTheDocument();
+    await user.click(gate);
+    await user.click(await screen.findByRole("option", { name: "Polvo sandbox" }));
+    expect(await within(bot).findByText(/polvo runs your checks in its own sandbox/)).toBeInTheDocument();
 
     // Empty answerers: anyone, said plainly, with the stricter option named.
     const who = await within(bot).findByRole("textbox", { name: new RegExp(`^Who may answer for ${BOT}`) });

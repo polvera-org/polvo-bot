@@ -133,7 +133,8 @@ export async function sayReady(s: Scope, review: GhRun, o: { ci?: CiState } = {}
   if (checks && !checks.every((c) => c.passed || c.env)) return false;
   // Checks were declared for this repo (a fix of this PR recorded them) but none ran on this head,
   // for example after the owner merged a draft whose checks stayed red: not ready until they do (review N2).
-  if (!checks && runs.some((r) => r.kind === "fix" && storedChecks(r.checks))) {
+  // With CI green on the head, CI is the gate (`checksMode: "ci"` runs no sandbox checks at all).
+  if (!checks && ci.state !== "green" && runs.some((r) => r.kind === "fix" && storedChecks(r.checks))) {
     s.ctx.log.info({ fullName, prNumber, headSha }, "github: not ready, the repo's checks have not run on this head");
     return false;
   }

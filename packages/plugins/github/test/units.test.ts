@@ -316,8 +316,12 @@ describe("buildReview", () => {
     expect(stacked).toContain("**Decisions**\n- Guard it: Chose a guard over a rewrite because it is local");
     expect(stacked).toContain("This pull request goes into the branch of #3");
     expect(buildFixPr({ ...base, findings: [finding()] })).not.toContain("**Decisions**");
-    const landed = buildFixPr({ ...base, landed: { sha: "c".repeat(40), branch: "polvo/chat-tabs" } });
+    const landed = buildFixPr({ ...base, landed: { sha: "c".repeat(40), branch: "polvo/chat-tabs", opened: true } });
     expect(landed).toContain("polvo added `cccccccccccc` to `polvo/chat-tabs`, a branch it opened, after its checks passed.");
+    // A person's branch polvo only pushed to is not one it opened (soak1 re-run defect 5).
+    const theirs = buildFixPr({ ...base, checks: { kind: "ci" }, landed: { sha: "c".repeat(40), branch: "feature-1", opened: false } });
+    expect(theirs).toContain("polvo added `cccccccccccc` to `feature-1` for GitHub CI to check.");
+    expect(theirs).not.toContain("a branch it opened");
     expect(landed).not.toContain("This pull request goes into");
     expect(landed).toContain(`<!-- polvo:fix run=${ID} -->`);
   });
