@@ -17,7 +17,7 @@ import { PassThrough } from "node:stream";
 import { afterAll, describe, expect, it } from "vitest";
 
 import type { RunRequest } from "@polvo/kernel";
-import { SETPRIV_BIN, type SpawnFn } from "@polvo/kernel/harness";
+import { NO_USERNS, PYTHON_BIN, SETPRIV_BIN, type SpawnFn } from "@polvo/kernel/harness";
 import { collectRun, FAKE_CLI_PATH, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import { fixedAuth } from "../src/auth.js";
@@ -244,7 +244,7 @@ describe("the harness refuses a HOME whose .cursor would start a program", () =>
       for (const c of calls) {
         expect(c.bin).toBe(SETPRIV_BIN);
         expect(c.args).toEqual(expect.arrayContaining(["--reuid=2001", "--regid=2002"]));
-        expect(c.args.slice(c.args.indexOf("--") + 1, -1)).toEqual([STAT_BIN, "--printf=%F", "--"]);
+        expect(c.args.slice(c.args.indexOf("--") + 1, -1)).toEqual([PYTHON_BIN, ...NO_USERNS, STAT_BIN, "--printf=%F", "--"]);
         expect(c.env).toMatchObject({ LC_ALL: "C" });
       }
     });

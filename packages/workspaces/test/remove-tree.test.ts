@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { NO_USERNS, PYTHON_BIN } from "@polvo/kernel/harness";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { createWorkspaces } from "../src/index.js";
@@ -75,7 +76,11 @@ describe("removeDirectory with a harness user", () => {
 
     expect(existsSync(tree)).toBe(false);
     expect(readFileSync(path.join(outside, "keep"), "utf8")).toBe("host's");
+    // Each command behind NO_USERNS (review M1): no user namespace for the run user's child.
+    const noUserns = `${PYTHON_BIN} ${NO_USERNS.join(" ")} `;
     const as = calls().map((c) => c.slice(c.indexOf("-- ") + 3));
+    expect(as.every((c) => c.startsWith(noUserns))).toBe(true);
+    as.forEach((c, i) => (as[i] = c.slice(noUserns.length)));
     expect(as).toEqual([
       `/bin/chmod -R u+rwX -- ${tree}`,
       `/usr/bin/find -P ${tree} -xdev -mindepth 1 -delete`,
