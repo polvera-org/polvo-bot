@@ -192,9 +192,9 @@ async function leadLines(space: SpaceRef, leadId: string, teamIds: string[]): Pr
 
 /** Setup is closed once an owner exists, whatever the claim row says (or if it is missing). */
 async function setupNeeded(): Promise<boolean> {
-  const claim = await getBootstrap(undefined);
+  const claim = await getBootstrap();
   if (claim?.ownerUserId) return false;
-  return !(await hasAnyUser(undefined));
+  return !(await hasAnyUser());
 }
 
 export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
@@ -262,7 +262,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
     { config: none, schema: { response: { 200: isolationReportSchema } } },
     async (req): Promise<IsolationReportDto> => {
       const user = userOf(req);
-      const claim = await getBootstrap(undefined);
+      const claim = await getBootstrap();
       if (claim?.ownerUserId !== user.id) throw new ApiError("forbidden", "Only the owner can see this.");
       return deps.isolation?.report() ?? ISOLATION_NOT_RUN;
     },
@@ -322,8 +322,8 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
       // One claimer wins. Only a claim left by a crashed attempt (no owner, older than two
       // minutes) may be taken over, atomically; a double submit of the same form loses here.
       const claimed =
-        (await claimBootstrap(undefined, input.email)) ||
-        (await takeOverStaleBootstrap(undefined, input.email, STALE_CLAIM_MS));
+        (await claimBootstrap(input.email)) ||
+        (await takeOverStaleBootstrap(input.email, STALE_CLAIM_MS));
       if (!claimed) throw new ApiError("conflict", "Setup is already being finished somewhere else.");
 
       let res: Response;
@@ -334,16 +334,16 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
           asResponse: true,
         });
       } catch (err) {
-        await releaseBootstrap(undefined, input.email);
+        await releaseBootstrap(input.email);
         throw err;
       }
       if (!res.ok) {
-        await releaseBootstrap(undefined, input.email);
+        await releaseBootstrap(input.email);
         throw new ApiError("validation_error", "The owner account could not be created. Check the email and password.");
       }
-      const owner = await getUserByEmail(undefined, input.email);
+      const owner = await getUserByEmail(input.email);
       if (!owner) throw new ApiError("internal", "The owner account was not saved.");
-      await setBootstrapOwner(undefined, owner.id, owner.email);
+      await setBootstrapOwner(owner.id, owner.email);
 
       const space = await createSpace(ctx, { name: input.spaceName, ownerUserId: owner.id, timeZone: input.timeZone });
       const ref = spaceRefOf(space);

@@ -3,84 +3,12 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
-  addDelegatedCost,
-  addDelegationEdge,
-  addRunToolCost,
-  agentSpendSince,
-  appendMessage,
-  appendRunEvents,
-  automationSpendSince,
-  bindChannel,
-  cancelApprovals,
-  checkpointRunUsage,
-  claimInbound,
-  consumeApproval,
-  createAgent,
-  createApproval,
-  createAutomation,
-  createCredential,
-  createDeployment,
-  createNodeRuns,
-  createPage,
-  createRun,
-  createSession,
-  createSkill,
   dayStart,
-  decideApproval,
-  deleteAgent,
-  disableAutomationsRequiring,
-  ensureCurrentSegment,
-  expireDueApprovals,
-  finishAutomationRun,
-  finishRun,
-  fireAutomation,
-  getActiveRun,
-  getAgentBySlug,
-  getAgentWithGrants,
-  getAttachedSkillBody,
-  getChannelBinding,
-  getCredential,
-  getCredentialSecret,
-  getOrCreateAgentThread,
-  getPage,
-  getRun,
-  getSpaceSettings,
-  hasDelegationEdge,
   isUniqueViolation,
-  listAgentSkills,
-  listAudit,
-  listCredentials,
-  listDelegates,
-  listDueNodeRetries,
-  listPluginStates,
-  listQueuedMessages,
-  listRunEvents,
-  listWaitingNodeRuns,
-  markRunRunning,
   q,
-  recordSpend,
   runSpend,
   runWithTenant,
-  getPluginState,
-  savePluginData,
-  savePluginState,
-  setAgentCredentials,
-  listGrantedCredentialIds,
-  setAgentSkills,
-  setAutomationEnabled,
-  setPageLive,
-  setPluginError,
-  settleQueuedMessage,
-  spaceSpendSince,
-  startAutomationRun,
-  unpublishPage,
-  updateAgent,
-  updateAutomation,
-  updateNodeRun,
-  updateSpaceSettings,
-  upsertSlotCredential,
   weekStart,
-  writeAudit,
 } from "../src/index.js";
 import { bool } from "../src/codec.js";
 import { insertValues } from "../src/repos/sql-write.js";
@@ -96,6 +24,83 @@ import {
   SQLITE,
 } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
+import {
+  addDelegationEdge,
+  createAgent,
+  deleteAgent,
+  getAgentBySlug,
+  getAgentWithGrants,
+  getAttachedSkillBody,
+  hasDelegationEdge,
+  listAgentSkills,
+  listDelegates,
+  listGrantedCredentialIds,
+  setAgentCredentials,
+  setAgentSkills,
+  updateAgent,
+} from "../src/repos/agents.js";
+import {
+  cancelApprovals,
+  consumeApproval,
+  createApproval,
+  decideApproval,
+  expireDueApprovals,
+} from "../src/repos/approvals.js";
+import { listAudit, writeAudit } from "../src/repos/audit.js";
+import {
+  automationSpendSince,
+  createAutomation,
+  createNodeRuns,
+  disableAutomationsRequiring,
+  finishAutomationRun,
+  fireAutomation,
+  listDueNodeRetries,
+  listWaitingNodeRuns,
+  setAutomationEnabled,
+  startAutomationRun,
+  updateAutomation,
+  updateNodeRun,
+} from "../src/repos/automations.js";
+import { bindChannel, claimInbound, getChannelBinding } from "../src/repos/channels.js";
+import {
+  createCredential,
+  getCredential,
+  getCredentialSecret,
+  listCredentials,
+  upsertSlotCredential,
+} from "../src/repos/credentials.js";
+import { appendMessage, listQueuedMessages, settleQueuedMessage } from "../src/repos/messages.js";
+import {
+  createDeployment,
+  createPage,
+  getPage,
+  setPageLive,
+  unpublishPage,
+} from "../src/repos/pages.js";
+import {
+  getPluginState,
+  listPluginStates,
+  savePluginData,
+  savePluginState,
+  setPluginError,
+} from "../src/repos/plugin-state.js";
+import {
+  addDelegatedCost,
+  addRunToolCost,
+  appendRunEvents,
+  checkpointRunUsage,
+  createRun,
+  finishRun,
+  getActiveRun,
+  getRun,
+  listRunEvents,
+  markRunRunning,
+} from "../src/repos/runs.js";
+import { createSession } from "../src/repos/sessions.js";
+import { getSpaceSettings, updateSpaceSettings } from "../src/repos/settings.js";
+import { createSkill } from "../src/repos/skills.js";
+import { agentSpendSince, recordSpend, spaceSpendSince } from "../src/repos/spend.js";
+import { ensureCurrentSegment, getOrCreateAgentThread } from "../src/repos/threads.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -661,13 +666,9 @@ describe.skipIf(!reachable)("repositories", () => {
 
   describe("spend", () => {
     it("space and agent week sums; week and day start in the space time zone", async () => {
-      const ws = await withSpaceDb(S, (db) =>
-        weekStart(db, "America/Sao_Paulo", new Date("2026-11-12T12:00:00Z")),
-      );
+      const ws = weekStart("America/Sao_Paulo", new Date("2026-11-12T12:00:00Z"));
       expect(ws.toISOString()).toBe("2026-11-09T03:00:00.000Z"); // Monday 00:00 in São Paulo (UTC-3)
-      const ds = await withSpaceDb(S, (db) =>
-        dayStart(db, "America/Sao_Paulo", new Date("2026-11-12T01:00:00Z")),
-      );
+      const ds = dayStart("America/Sao_Paulo", new Date("2026-11-12T01:00:00Z"));
       expect(ds.toISOString()).toBe("2026-11-11T03:00:00.000Z");
 
       const before = await withSpaceDb(S, (db) => spaceSpendSince(db, new Date(0)));
@@ -766,7 +767,9 @@ describe.skipIf(!reachable)("repositories", () => {
             )}`,
           ),
         );
-      await expectDuplicate("agents_slug_live_uq", () => ins("agents", { name: "x", slug: "lead" }));
+      await expectDuplicate("agents_slug_live_uq", () =>
+        ins("agents", { name: "x", slug: "lead" }),
+      );
       await expectDuplicate("skills_name_unique", () =>
         ins("skills", { name: "build-site", description: "d" }),
       );
@@ -796,7 +799,13 @@ describe.skipIf(!reachable)("repositories", () => {
       let seq = 1_000_000;
       await ins("runs", { session_id: s.id, agent_id: agent.id, harness: "claude", seq: ++seq });
       await expectDuplicate("runs_one_active_uq", () =>
-        ins("runs", { session_id: s.id, agent_id: agent.id, harness: "claude", status: "running", seq: ++seq }),
+        ins("runs", {
+          session_id: s.id,
+          agent_id: agent.id,
+          harness: "claude",
+          status: "running",
+          seq: ++seq,
+        }),
       );
       await expectDuplicate("runs_idempotency_uq", () =>
         ins("runs", {

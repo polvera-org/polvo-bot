@@ -121,15 +121,13 @@ describe.skipIf(!available)("the research digest routine", () => {
     mirrorIntoDb(host.fakes, ctx);
     await automations.openSpace(space);
     // The installer puts the bundled agent in the space before the routine that names it.
-    const editor = await withSpaceDb(ctx, (tdb) =>
-      createAgent(tdb, {
-        name: "Iris",
-        slug: "iris",
-        harness: "fake",
-        sourcePlugin: "research",
-        sourceKey: KEYS.agent,
-      }),
-    );
+    const editor = await createAgent(space, {
+      name: "Iris",
+      slug: "iris",
+      harness: "fake",
+      sourcePlugin: "research",
+      sourceKey: KEYS.agent,
+    });
 
     await host.kernel.enable(space.id, "research");
     await automations.idle();

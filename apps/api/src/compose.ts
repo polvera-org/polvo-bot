@@ -725,7 +725,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
 
   // Every active space, recovered, then the scheduler. One space that cannot open (a broken
   // plugin's host part, a recovery that throws) is logged and kept degraded; the rest boot (H-03).
-  const active = (await listSpaces(undefined)).map(spaceRefOf);
+  const active = (await listSpaces()).map(spaceRefOf);
   for (const space of active) {
     try {
       await deps.spaces.open(space);

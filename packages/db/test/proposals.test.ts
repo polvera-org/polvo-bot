@@ -9,22 +9,8 @@ import {
   PROPOSAL_STATES,
   PROPOSERS,
   WAITING_PROPOSAL_STATES,
-  countLiveProposals,
-  countProposalsWaiting,
-  createAgent,
-  createChild,
-  createProposal,
-  createThread,
-  createWorkspace,
-  getLiveProposal,
-  getOrCreateDefaultThread,
-  getProposal,
-  isProposalPr,
   isUniqueViolation,
-  listProposals,
   pgErrorCode,
-  setProposalState,
-  updateProposal,
 } from "../src/index.js";
 import { sql } from "../src/sql.js";
 import type {
@@ -37,6 +23,21 @@ import type {
 } from "../src/index.js";
 import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
+import { createAgent } from "../src/repos/agents.js";
+import { createChild } from "../src/repos/orchestration.js";
+import {
+  countLiveProposals,
+  countProposalsWaiting,
+  createProposal,
+  getLiveProposal,
+  getProposal,
+  isProposalPr,
+  listProposals,
+  setProposalState,
+  updateProposal,
+} from "../src/repos/proposals.js";
+import { createThread, getOrCreateDefaultThread } from "../src/repos/threads.js";
+import { createWorkspace } from "../src/repos/workspaces.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -233,8 +234,12 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     );
     expect(kept).toMatchObject({ prUrl: "https://github.com/o/r/pull/7", note: "x" });
     // Polvo's own pull request, by its page (github-autofix review m5); any other is not.
-    expect(await withSpaceDb(S, (db) => isProposalPr(db, "https://github.com/O/R/pull/7"))).toBe(true);
-    expect(await withSpaceDb(S, (db) => isProposalPr(db, "https://github.com/o/r/pull/8"))).toBe(false);
+    expect(await withSpaceDb(S, (db) => isProposalPr(db, "https://github.com/O/R/pull/7"))).toBe(
+      true,
+    );
+    expect(await withSpaceDb(S, (db) => isProposalPr(db, "https://github.com/o/r/pull/8"))).toBe(
+      false,
+    );
 
     const merged = await withSpaceDb(S, (db) =>
       setProposalState(db, p.id, "merged", { from: ["open"] }),

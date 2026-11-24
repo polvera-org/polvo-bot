@@ -4,7 +4,6 @@ import { bool, json, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import { ACTIVE_RUN_STATES } from "../schema/tenant.js";
 import type { EndReason, OriginKind } from "../schema/tenant.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
 import { nextSeq, now, runEventRow, runRow } from "./conversation-rows.js";
@@ -65,7 +64,7 @@ async function updateOne(db: Db, q: Sql): Promise<Run | null> {
  * unique indexes (so it is safe inside a transaction): a busy session or a repeated key
  * comes back as `ok: false`.
  */
-async function createRunImpl(db: Db, input: RunCreate): Promise<RunCreateResult> {
+export async function createRun(db: Db, input: RunCreate): Promise<RunCreateResult> {
   const id = randomUUID();
   const at = now(db.kind);
   const seq = await nextSeq(db);
@@ -88,33 +87,33 @@ async function createRunImpl(db: Db, input: RunCreate): Promise<RunCreateResult>
     return { ok: true, run: runRow(inserted, db.kind) };
   }
   if (input.idempotencyKey) {
-    const dup = await getRunByIdempotencyKeyImpl(db, input.idempotencyKey);
+    const dup = await getRunByIdempotencyKey(db, input.idempotencyKey);
     if (dup) return { ok: false, reason: "duplicate", run: dup };
   }
-  const active = await getActiveRunImpl(db, input.sessionId);
+  const active = await getActiveRun(db, input.sessionId);
   if (active) return { ok: false, reason: "busy", activeRun: active };
   throw new Error("insert runs conflicted but no duplicate or active run was found");
 }
 
-async function getRunImpl(db: Db, id: string): Promise<Run | null> {
+export async function getRun(db: Db, id: string): Promise<Run | null> {
   const row = await db.one(sql`SELECT * FROM runs WHERE id = ${id}`);
   return row ? runRow(row, db.kind) : null;
 }
 
-async function getRunByIdempotencyKeyImpl(db: Db, key: string): Promise<Run | null> {
+export async function getRunByIdempotencyKey(db: Db, key: string): Promise<Run | null> {
   const row = await db.one(sql`SELECT * FROM runs WHERE idempotency_key = ${key}`);
   return row ? runRow(row, db.kind) : null;
 }
 
 /** The session's queued or running run (at most one, by index). */
-async function getActiveRunImpl(db: Db, sessionId: string): Promise<Run | null> {
+export async function getActiveRun(db: Db, sessionId: string): Promise<Run | null> {
   const row = await db.one(
     sql`SELECT * FROM runs WHERE session_id = ${sessionId} AND ${IS_ACTIVE}`,
   );
   return row ? runRow(row, db.kind) : null;
 }
 
-async function listSessionRunsImpl(db: Db, sessionId: string): Promise<Run[]> {
+export async function listSessionRuns(db: Db, sessionId: string): Promise<Run[]> {
   return decodeAll(
     db,
     await db.all(sql`SELECT * FROM runs WHERE session_id = ${sessionId} ORDER BY seq`),
@@ -122,14 +121,14 @@ async function listSessionRunsImpl(db: Db, sessionId: string): Promise<Run[]> {
 }
 
 /** Recovery (section 5.5): every queued or running run, oldest first. */
-async function listActiveRunsImpl(db: Db): Promise<Run[]> {
+export async function listActiveRuns(db: Db): Promise<Run[]> {
   return decodeAll(
     db,
     await db.all(sql`SELECT * FROM runs WHERE ${IS_ACTIVE} ORDER BY created_at, id`),
   );
 }
 
-async function listChildRunsImpl(db: Db, parentRunId: string): Promise<Run[]> {
+export async function listChildRuns(db: Db, parentRunId: string): Promise<Run[]> {
   return decodeAll(
     db,
     await db.all(sql`SELECT * FROM runs WHERE parent_run_id = ${parentRunId} ORDER BY created_at`),
@@ -137,7 +136,7 @@ async function listChildRunsImpl(db: Db, parentRunId: string): Promise<Run[]> {
 }
 
 /** queued → running. Stamps `started_at` once. Null when the run is not queued or running. */
-function markRunRunningImpl(
+export function markRunRunning(
   db: Db,
   id: string,
   opts: { pid?: number | null } = {},
@@ -157,7 +156,7 @@ function markRunRunningImpl(
  * Ends a run. Compare-and-set on an active state: a run already terminal is left alone and
  * null comes back. Clears `pid`.
  */
-function finishRunImpl(
+export function finishRun(
   db: Db,
   id: string,
   end: {
@@ -186,7 +185,7 @@ function finishRunImpl(
  * Sets the harness and model of a run that has not started yet (the router decides after the
  * run row exists). Compare-and-set on `queued`: null when the run is running or over.
  */
-function setRunHarnessImpl(
+export function setRunHarness(
   db: Db,
   id: string,
   pick: { harness: string; model?: string | null },
@@ -205,7 +204,7 @@ function setRunHarnessImpl(
  * it was started as. Recovery signals that group after a crash, and only while it still runs
  * that binary. Null when the run is no longer active.
  */
-function setRunProcessImpl(
+export function setRunProcess(
   db: Db,
   id: string,
   proc: { pid: number; command: string | null },
@@ -223,7 +222,7 @@ function setRunProcessImpl(
  * Usage checkpoint (at least every 5 s while active). Absolute values, not deltas. Only an
  * active run is changed: a late checkpoint cannot rewrite a finished run's totals.
  */
-async function checkpointRunUsageImpl(
+export async function checkpointRunUsage(
   db: Db,
   id: string,
   u: {
@@ -250,7 +249,7 @@ async function checkpointRunUsageImpl(
 }
 
 /** Adds an app tool's cost to the run. */
-async function addRunToolCostImpl(db: Db, id: string, microusd: number): Promise<void> {
+export async function addRunToolCost(db: Db, id: string, microusd: number): Promise<void> {
   await db.run(sql`
     UPDATE runs SET tool_cost_microusd = tool_cost_microusd + ${Math.round(microusd)},
       updated_at = ${now(db.kind)}
@@ -261,7 +260,7 @@ async function addRunToolCostImpl(db: Db, id: string, microusd: number): Promise
  * DEL-5: adds a child's cost increment to `delegated_cost_microusd` of every ancestor of
  * `runId` (not the run itself), in one statement. Returns the ancestors updated.
  */
-async function addDelegatedCostImpl(db: Db, runId: string, microusd: number): Promise<number> {
+export async function addDelegatedCost(db: Db, runId: string, microusd: number): Promise<number> {
   const res = await db.run(sql`
     WITH RECURSIVE anc(id) AS (
       SELECT parent_run_id FROM runs WHERE id = ${runId} AND parent_run_id IS NOT NULL
@@ -297,7 +296,7 @@ const EVENT_BATCH = 500;
  * skipped (a retried flush is idempotent). `last_seq` only moves forward, so the statements
  * may be retried in any state.
  */
-async function appendRunEventsImpl(
+export async function appendRunEvents(
   db: Db,
   runId: string,
   events: readonly RunEventInsert[],
@@ -320,7 +319,7 @@ async function appendRunEventsImpl(
 }
 
 /** Events with `seq > afterSeq`, in order. */
-async function listRunEventsImpl(
+export async function listRunEvents(
   db: Db,
   runId: string,
   opts: { afterSeq?: number; limit?: number } = {},
@@ -333,7 +332,7 @@ async function listRunEventsImpl(
 }
 
 /** Runs of one agent created since `since` (budget and history views). */
-async function listAgentRunsSinceImpl(db: Db, agentId: string, since: Date): Promise<Run[]> {
+export async function listAgentRunsSince(db: Db, agentId: string, since: Date): Promise<Run[]> {
   return decodeAll(
     db,
     await db.all(sql`
@@ -348,7 +347,7 @@ export { TERMINAL_STATES };
  * How many tokens the session's conversation held at its last report (the newest `usage` event
  * with `contextTokens`). Null when the harness never said.
  */
-async function lastContextTokensImpl(db: Db, sessionId: string): Promise<number | null> {
+export async function lastContextTokens(db: Db, sessionId: string): Promise<number | null> {
   // JSON access differs: `->>` / `->` on Postgres jsonb, `json_extract` / `json_type` on SQLite.
   const [tokens, has] =
     db.kind === "pg"
@@ -368,26 +367,6 @@ async function lastContextTokensImpl(db: Db, sessionId: string): Promise<number 
 }
 
 /** Throws unless the row exists; for callers that already know it does. */
-async function requireRunImpl(db: Db, id: string): Promise<Run> {
+export async function requireRun(db: Db, id: string): Promise<Run> {
   return runRow(one(await db.all(sql`SELECT * FROM runs WHERE id = ${id}`), `run ${id}`), db.kind);
 }
-
-export const createRun = spaceFn(createRunImpl);
-export const getRun = spaceFn(getRunImpl);
-export const getRunByIdempotencyKey = spaceFn(getRunByIdempotencyKeyImpl);
-export const getActiveRun = spaceFn(getActiveRunImpl);
-export const listSessionRuns = spaceFn(listSessionRunsImpl);
-export const listActiveRuns = spaceFn(listActiveRunsImpl);
-export const listChildRuns = spaceFn(listChildRunsImpl);
-export const markRunRunning = spaceFn(markRunRunningImpl);
-export const finishRun = spaceFn(finishRunImpl);
-export const setRunHarness = spaceFn(setRunHarnessImpl);
-export const setRunProcess = spaceFn(setRunProcessImpl);
-export const checkpointRunUsage = spaceFn(checkpointRunUsageImpl);
-export const addRunToolCost = spaceFn(addRunToolCostImpl);
-export const addDelegatedCost = spaceFn(addDelegatedCostImpl);
-export const appendRunEvents = spaceFn(appendRunEventsImpl);
-export const listRunEvents = spaceFn(listRunEventsImpl);
-export const listAgentRunsSince = spaceFn(listAgentRunsSinceImpl);
-export const lastContextTokens = spaceFn(lastContextTokensImpl);
-export const requireRun = spaceFn(requireRunImpl);

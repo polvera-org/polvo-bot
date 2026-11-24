@@ -10,14 +10,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   TENANT_MIGRATIONS,
-  createAutomation,
   dropSpaceSchema,
-  findManagedWorkspace,
-  getWorkspace,
-  insertManagedWorkspace,
   isUniqueViolation,
-  listAutomationInstances,
-  listAutomations,
   migrateLandlord,
   migrateTenant,
   schemaNameForSpace,
@@ -25,6 +19,16 @@ import {
 import type { TenantDb } from "../src/index.js";
 import { tenantDrizzle } from "../src/pg/pool.js";
 import { BASE_URL, postgresReachable, SKIP_MESSAGE, pgOnly } from "./helpers.js";
+import {
+  createAutomation,
+  listAutomationInstances,
+  listAutomations,
+} from "../src/repos/automations.js";
+import {
+  findManagedWorkspace,
+  getWorkspace,
+  insertManagedWorkspace,
+} from "../src/repos/workspaces.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);

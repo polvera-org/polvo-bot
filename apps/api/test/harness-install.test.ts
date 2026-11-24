@@ -112,7 +112,7 @@ describe.skipIf(!reachable)("harness CLI install routes", () => {
 
   it("a plain member reads the status but cannot install (403)", async () => {
     useInstaller(true);
-    await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "member" }));
+    await addMember({ spaceId: space, userId, role: "member" });
     try {
       expect((await call("GET")).statusCode).toBe(200);
       const r = await call("POST");
@@ -121,7 +121,7 @@ describe.skipIf(!reachable)("harness CLI install routes", () => {
         "Only the space's owner can install Claude Code.",
       );
     } finally {
-      await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "owner" }));
+      await addMember({ spaceId: space, userId, role: "owner" });
     }
   });
 

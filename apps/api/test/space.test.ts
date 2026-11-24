@@ -126,7 +126,7 @@ describe.skipIf(!reachable)("space resources", () => {
   it("a locked toggle is sent off with the reason, cannot be saved on, and is switched off when it goes stale", async () => {
     await call("PATCH", "/api/plugins/echo", { config: { channel: "#general" }, enabled: true });
     const ref = await w.spaceRef(space);
-    const stored = () => withSpaceDb({ spaceId: ref.id, schemaName: ref.schemaName }, (db) => getPluginState(db, "echo"));
+    const stored = () => getPluginState(ref, "echo");
     const state = async () => (await call("GET", "/api/plugins/echo")).json<{ state: { config: Record<string, unknown>; locked?: Record<string, string> } }>().state;
     expect(await state()).toMatchObject({ config: { loud: false }, locked: { loud: "Press Check first." } });
 

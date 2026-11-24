@@ -3,7 +3,7 @@
 // owner. The routes record the signed-in person on create, edit, copy and switch-on; the service
 // records null when nobody is named (the system). The engine's `isOwnerRoutine` (tested in
 // packages/engine/test/runs/computer.test.ts) compares both columns with the space's owner.
-import { getAutomation, getAutomationRun, setAutomationEnabled, withSpaceDb } from "@polvo/db";
+import { getAutomation, getAutomationRun, setAutomationEnabled } from "@polvo/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
@@ -34,7 +34,7 @@ describe.skipIf(!reachable)("who saved and who switched on a routine", () => {
 
   const row = async (id: string) => {
     const ref = await w.spaceRef(space);
-    return withSpaceDb({ spaceId: ref.id, schemaName: ref.schemaName }, (db) => getAutomation(db, id));
+    return getAutomation(ref, id);
   };
   const create = async (enabled: boolean) => {
     const r = await w.call("POST", "/api/automations", { cookie, space, body: { name: "Hourly", enabled, nodes, edges } });
@@ -77,9 +77,7 @@ describe.skipIf(!reachable)("who saved and who switched on a routine", () => {
     const id = await create(true);
     const ref = await w.spaceRef(space);
     // An existing routine from before the column: on, nobody recorded as its switcher-on.
-    await withSpaceDb({ spaceId: ref.id, schemaName: ref.schemaName }, (db) =>
-      setAutomationEnabled(db, id, true, null, null),
-    );
+    await setAutomationEnabled(ref, id, true, null, null);
     expect(await row(id)).toMatchObject({ enabled: true, enabledBy: null });
     const r = await w.call("PATCH", `/api/automations/${id}`, { cookie, space, body: { name: "Hourly (saved)" } });
     expect(r.statusCode).toBe(200);
@@ -88,7 +86,7 @@ describe.skipIf(!reachable)("who saved and who switched on a routine", () => {
 
   const run = async (id: string) => {
     const ref = await w.spaceRef(space);
-    return withSpaceDb({ spaceId: ref.id, schemaName: ref.schemaName }, (db) => getAutomationRun(db, id));
+    return getAutomationRun(ref, id);
   };
 
   it("a run records who pressed Run now (review N2)", async () => {

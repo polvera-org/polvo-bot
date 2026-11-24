@@ -143,7 +143,7 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
     if (newTz !== null) await checkTimezone(spaceOf(req), newTz);
     if (Object.values(limits).some((v) => v !== undefined)) await updateSpaceSettings(spaceOf(req), limits);
     if (newTz === null) return spaceSettingsDto(space.timezone, await getSpaceSettings(spaceOf(req)));
-    const row = await updateSpace(undefined, space.id, { timezone: newTz });
+    const row = await updateSpace(space.id, { timezone: newTz });
     if (!row) throw notFound("That space");
     // Schedules are armed with the zone they were opened in: arm them again in the new one.
     await ctx.deps.automations.closeSpace(space.id);

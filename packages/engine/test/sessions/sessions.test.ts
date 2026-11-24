@@ -157,7 +157,7 @@ describe.skipIf(!reachable)("sessions", () => {
     });
     expect(committed.sha).toMatch(/^[0-9a-f]{40}$/);
     // Committed as the owner, not as the agent.
-    const user = await getUser(undefined, t.ownerId);
+    const user = await getUser(t.ownerId);
     expect(gitOut(dir, "log", "-1", "--format=%s|%an|%ae")).toBe(
       `Add two files|${user!.name}|${user!.email}`,
     );

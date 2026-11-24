@@ -1,7 +1,6 @@
 import { ts } from "../codec.js";
 import type { Db } from "../db.js";
 import type { PermissionRuleScope } from "../schema/tenant.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import { at, insertValues, newId, strN } from "./sql-write.js";
 import type { Raw } from "./sql-write.js";
@@ -46,7 +45,7 @@ const toRule = (r: Raw): PermissionRuleRow => ({
   createdAt: at(r.created_at),
 });
 
-async function listPermissionRulesImpl(db: Db): Promise<PermissionRuleRow[]> {
+export async function listPermissionRules(db: Db): Promise<PermissionRuleRow[]> {
   return (await db.all(sql`SELECT * FROM permission_rules ORDER BY created_at, id`)).map(toRule);
 }
 
@@ -58,7 +57,7 @@ const eqOrNull = (col: string, v: string | null) =>
  * Adds a rule. An identical rule (same scope, agent, workspace, tool and pattern) is not added
  * twice: the existing row comes back with `created: false`. Safe inside a transaction.
  */
-async function addPermissionRuleImpl(
+export async function addPermissionRule(
   db: Db,
   r: PermissionRuleCreate,
 ): Promise<{ rule: PermissionRuleRow; created: boolean }> {
@@ -84,15 +83,13 @@ async function addPermissionRuleImpl(
   );
   if (same) return { rule: toRule(same), created: false };
   // The conflict was on the id (an import run twice): that row is the rule.
-  const byId = r.id ? await db.one(sql`SELECT * FROM permission_rules WHERE id = ${r.id}`) : undefined;
+  const byId = r.id
+    ? await db.one(sql`SELECT * FROM permission_rules WHERE id = ${r.id}`)
+    : undefined;
   if (byId) return { rule: toRule(byId), created: false };
   throw new Error("insert permission_rules conflicted but no matching rule was found");
 }
 
-async function removePermissionRuleImpl(db: Db, id: string): Promise<boolean> {
+export async function removePermissionRule(db: Db, id: string): Promise<boolean> {
   return (await db.run(sql`DELETE FROM permission_rules WHERE id = ${id}`)).changes > 0;
 }
-
-export const listPermissionRules = spaceFn(listPermissionRulesImpl);
-export const addPermissionRule = spaceFn(addPermissionRuleImpl);
-export const removePermissionRule = spaceFn(removePermissionRuleImpl);

@@ -10,12 +10,12 @@ import type { PushStore } from "./notifier.js";
 
 export const dbPushStore: PushStore = {
   async devices(userId) {
-    const rows = await listPushSubscriptions(undefined, userId);
+    const rows = await listPushSubscriptions(userId);
     return rows.map((r) => ({ id: r.id, endpoint: r.endpoint, p256dh: r.p256dh, auth: r.auth }));
   },
-  prefs: (userId) => getPushPrefs(undefined, userId),
-  sent: (ids) => markPushSent(undefined, ids),
+  prefs: (userId) => getPushPrefs(userId),
+  sent: (ids) => markPushSent(ids),
   async gone(ids) {
-    await removeGonePushSubscriptions(undefined, ids);
+    await removeGonePushSubscriptions(ids);
   },
 };

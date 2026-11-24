@@ -1,7 +1,6 @@
 import { ts } from "../codec.js";
 import type { Db } from "../db.js";
 import type { NetworkPolicy, WorkspaceStatus } from "../schema/tenant.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import { at, atN, insertValues, newId, setList, strN } from "./sql-write.js";
 import type { Raw } from "./sql-write.js";
@@ -111,7 +110,7 @@ function insertWorkspace(db: Db, w: WorkspaceFields) {
 }
 
 /** Unique violation (23505) on a taken name. Starts `cloning`. */
-async function createWorkspaceImpl(db: Db, input: WorkspaceCreate): Promise<Workspace> {
+export async function createWorkspace(db: Db, input: WorkspaceCreate): Promise<Workspace> {
   return toWorkspace(
     one(
       await db.all(sql`INSERT INTO workspaces ${insertWorkspace(db, input)} RETURNING *`),
@@ -120,12 +119,12 @@ async function createWorkspaceImpl(db: Db, input: WorkspaceCreate): Promise<Work
   );
 }
 
-async function getWorkspaceImpl(db: Db, id: string): Promise<Workspace | null> {
+export async function getWorkspace(db: Db, id: string): Promise<Workspace | null> {
   const row = await db.one(sql`SELECT * FROM workspaces WHERE id = ${id}`);
   return row ? toWorkspace(row) : null;
 }
 
-async function listWorkspacesImpl(
+export async function listWorkspaces(
   db: Db,
   opts: { includeArchived?: boolean } = {},
 ): Promise<Workspace[]> {
@@ -140,7 +139,7 @@ async function updateRow(db: Db, id: string, set: Raw): Promise<Workspace | null
   return row ? toWorkspace(row) : null;
 }
 
-async function updateWorkspaceImpl(
+export async function updateWorkspace(
   db: Db,
   id: string,
   patch: WorkspacePatch,
@@ -148,7 +147,7 @@ async function updateWorkspaceImpl(
   return updateRow(db, id, workspaceColumns(patch));
 }
 
-async function setWorkspaceStatusImpl(
+export async function setWorkspaceStatus(
   db: Db,
   id: string,
   status: WorkspaceStatus,
@@ -173,7 +172,7 @@ export interface ManagedWorkspaceCreate {
   pushCredentialId?: string | null;
 }
 
-async function findManagedWorkspaceImpl(
+export async function findManagedWorkspace(
   db: Db,
   pluginId: string,
   key: string,
@@ -189,7 +188,7 @@ async function findManagedWorkspaceImpl(
  * (`workspaces_managed_uq`): read it with `findManagedWorkspace`. A taken `name` is still a
  * unique violation (23505). Starts `cloning`.
  */
-async function insertManagedWorkspaceImpl(
+export async function insertManagedWorkspace(
   db: Db,
   input: ManagedWorkspaceCreate,
 ): Promise<Workspace | null> {
@@ -209,19 +208,10 @@ async function insertManagedWorkspaceImpl(
   return row ? toWorkspace(row) : null;
 }
 
-async function setWorkspaceArchivedImpl(
+export async function setWorkspaceArchived(
   db: Db,
   id: string,
   archived: boolean,
 ): Promise<Workspace | null> {
   return updateRow(db, id, { archived_at: archived ? ts.enc(new Date(), db.kind) : null });
 }
-
-export const createWorkspace = spaceFn(createWorkspaceImpl);
-export const getWorkspace = spaceFn(getWorkspaceImpl);
-export const listWorkspaces = spaceFn(listWorkspacesImpl);
-export const updateWorkspace = spaceFn(updateWorkspaceImpl);
-export const setWorkspaceStatus = spaceFn(setWorkspaceStatusImpl);
-export const findManagedWorkspace = spaceFn(findManagedWorkspaceImpl);
-export const insertManagedWorkspace = spaceFn(insertManagedWorkspaceImpl);
-export const setWorkspaceArchived = spaceFn(setWorkspaceArchivedImpl);

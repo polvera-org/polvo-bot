@@ -1,6 +1,5 @@
 import { ts } from "../codec.js";
 import type { Db } from "../db.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import { at, num, setList, strN } from "./sql-write.js";
 import type { Raw } from "./sql-write.js";
@@ -61,7 +60,7 @@ function toSettings(r: Raw): SpaceSettings {
 }
 
 /** The singleton; created with the schema, re-created defensively if missing. */
-async function getSpaceSettingsImpl(db: Db): Promise<SpaceSettings> {
+export async function getSpaceSettings(db: Db): Promise<SpaceSettings> {
   const row = await db.one(sql`SELECT * FROM space_settings WHERE id = 1`);
   if (row) return toSettings(row);
   const now = ts.enc(new Date(), db.kind);
@@ -73,11 +72,11 @@ async function getSpaceSettingsImpl(db: Db): Promise<SpaceSettings> {
   );
 }
 
-async function updateSpaceSettingsImpl(
+export async function updateSpaceSettings(
   db: Db,
   patch: SpaceSettingsPatch,
 ): Promise<SpaceSettings> {
-  await getSpaceSettingsImpl(db);
+  await getSpaceSettings(db);
   const set: Raw = { updated_at: ts.enc(new Date(), db.kind) };
   for (const [k, col] of Object.entries(COLUMNS)) set[col] = patch[k as keyof SpaceSettingsPatch];
   return toSettings(
@@ -87,6 +86,3 @@ async function updateSpaceSettingsImpl(
     ),
   );
 }
-
-export const getSpaceSettings = spaceFn(getSpaceSettingsImpl);
-export const updateSpaceSettings = spaceFn(updateSpaceSettingsImpl);

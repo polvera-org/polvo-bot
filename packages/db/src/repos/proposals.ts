@@ -4,7 +4,6 @@ import { arr, bool, nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import { LIVE_PROPOSAL_STATES, WAITING_PROPOSAL_STATES } from "../schema/tenant.js";
 import type { ProposalBaseKind, ProposalState, Proposer } from "../schema/tenant.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import { now, num, table, where } from "./table.js";
 import { one } from "./util.js";
@@ -152,18 +151,18 @@ export type ProposalPatch = Partial<
  * True when a proposal published the pull request at `prUrl` (its GitHub page): Polvo's own flow
  * opened it. Compared without case. Any state counts: a merged or closed one was Polvo's too.
  */
-export const isProposalPr = spaceFn(async (db: Db, prUrl: string): Promise<boolean> => {
+export const isProposalPr = async (db: Db, prUrl: string): Promise<boolean> => {
   const row = await db.one(
     sql`SELECT id FROM ${T.ref} WHERE lower(pr_url) = ${prUrl.toLowerCase()} LIMIT 1`,
   );
   return row !== undefined;
-});
+};
 
 /**
  * Inserts a row in state `proposed`. A second live row for the same chat and folder is a unique
  * violation (`PROPOSAL_LIVE_UQ`); read `getLiveProposal` first and update that one instead.
  */
-export const createProposal = spaceFn(async (db: Db, input: ProposalCreate): Promise<Proposal> => {
+export const createProposal = async (db: Db, input: ProposalCreate): Promise<Proposal> => {
   const at = now();
   const values = T.values(
     {
@@ -176,145 +175,144 @@ export const createProposal = spaceFn(async (db: Db, input: ProposalCreate): Pro
     },
     db.kind,
   );
-  return one(await T.all(db, sql`INSERT INTO ${T.ref} ${values} RETURNING *`), "insert pr_proposals");
-});
+  return one(
+    await T.all(db, sql`INSERT INTO ${T.ref} ${values} RETURNING *`),
+    "insert pr_proposals",
+  );
+};
 
-export const getProposal = spaceFn(
-  (db: Db, id: string): Promise<Proposal | null> =>
-    T.one(db, sql`SELECT * FROM ${T.ref} WHERE id = ${id}`),
-);
+export const getProposal = (db: Db, id: string): Promise<Proposal | null> =>
+  T.one(db, sql`SELECT * FROM ${T.ref} WHERE id = ${id}`);
 
 /** The live row of this chat and folder, if any. */
-export const getLiveProposal = spaceFn(
-  (db: Db, sourceThreadId: string, workspaceId: string): Promise<Proposal | null> =>
-    T.one(
-      db,
-      sql`SELECT * FROM ${T.ref}
-        WHERE source_thread_id = ${sourceThreadId}
-          AND workspace_id = ${workspaceId}
-          AND state IN ${sql.in([...LIVE_PROPOSAL_STATES])}
-        LIMIT 1`,
-    ),
-);
+export const getLiveProposal = (
+  db: Db,
+  sourceThreadId: string,
+  workspaceId: string,
+): Promise<Proposal | null> =>
+  T.one(
+    db,
+    sql`SELECT * FROM ${T.ref}
+      WHERE source_thread_id = ${sourceThreadId}
+        AND workspace_id = ${workspaceId}
+        AND state IN ${sql.in([...LIVE_PROPOSAL_STATES])}
+      LIMIT 1`,
+  );
 
 /**
  * Rows in `states` (default: the live ones), oldest first. Filters combine: `leadThreadId` for a
  * lead chat's stack, `sourceThreadId` for one chat's rows, `parentId` for the rows stacked on one
  * proposal. Without a filter: the whole space.
  */
-export const listProposals = spaceFn(
-  async (
-    db: Db,
-    o: {
-      leadThreadId?: string;
-      sourceThreadId?: string;
-      parentId?: string;
-      states?: readonly ProposalState[];
-    } = {},
-  ): Promise<Proposal[]> => {
-    const states = o.states ?? LIVE_PROPOSAL_STATES;
-    if (states.length === 0) return [];
-    return T.all(
-      db,
-      sql`SELECT * FROM ${T.ref}
-        ${where(
-          sql`state IN ${sql.in([...states])}`,
-          o.leadThreadId ? sql`lead_thread_id = ${o.leadThreadId}` : undefined,
-          o.sourceThreadId ? sql`source_thread_id = ${o.sourceThreadId}` : undefined,
-          o.parentId ? sql`parent_id = ${o.parentId}` : undefined,
-        )}
-        ORDER BY created_at ASC, id ASC`,
-    );
-  },
-);
+export const listProposals = async (
+  db: Db,
+  o: {
+    leadThreadId?: string;
+    sourceThreadId?: string;
+    parentId?: string;
+    states?: readonly ProposalState[];
+  } = {},
+): Promise<Proposal[]> => {
+  const states = o.states ?? LIVE_PROPOSAL_STATES;
+  if (states.length === 0) return [];
+  return T.all(
+    db,
+    sql`SELECT * FROM ${T.ref}
+      ${where(
+        sql`state IN ${sql.in([...states])}`,
+        o.leadThreadId ? sql`lead_thread_id = ${o.leadThreadId}` : undefined,
+        o.sourceThreadId ? sql`source_thread_id = ${o.sourceThreadId}` : undefined,
+        o.parentId ? sql`parent_id = ${o.parentId}` : undefined,
+      )}
+      ORDER BY created_at ASC, id ASC`,
+  );
+};
 
 /** Live rows, of one lead chat or of the whole space: the numbers the proposal limits count. */
-export const countLiveProposals = spaceFn(
-  async (db: Db, o: { leadThreadId?: string } = {}): Promise<number> => {
-    const row = await db.one<{ n: unknown }>(
-      sql`SELECT count(*) AS n FROM ${T.ref}
-        ${where(
-          sql`state IN ${sql.in([...LIVE_PROPOSAL_STATES])}`,
-          o.leadThreadId ? sql`lead_thread_id = ${o.leadThreadId}` : undefined,
-        )}`,
-    );
-    return num.dec(row?.n ?? 0, db.kind);
-  },
-);
+export const countLiveProposals = async (
+  db: Db,
+  o: { leadThreadId?: string } = {},
+): Promise<number> => {
+  const row = await db.one<{ n: unknown }>(
+    sql`SELECT count(*) AS n FROM ${T.ref}
+      ${where(
+        sql`state IN ${sql.in([...LIVE_PROPOSAL_STATES])}`,
+        o.leadThreadId ? sql`lead_thread_id = ${o.leadThreadId}` : undefined,
+      )}`,
+  );
+  return num.dec(row?.n ?? 0, db.kind);
+};
 
 /**
  * Rows that wait on the owner: `proposed`, `failed`, `blocked`, and `open` with commits not pushed
  * yet (`pushed_sha` set and not `tip_sha`). Of one lead chat, or of the whole space.
  */
-export const countProposalsWaiting = spaceFn(
-  async (db: Db, o: { leadThreadId?: string } = {}): Promise<number> => {
-    const row = await db.one<{ n: unknown }>(
-      sql`SELECT count(*) AS n FROM ${T.ref}
-        ${where(
-          sql`(state IN ${sql.in([...WAITING_PROPOSAL_STATES])}
-            OR (state = ${"open"} AND pushed_sha IS NOT NULL AND pushed_sha <> tip_sha))`,
-          o.leadThreadId ? sql`lead_thread_id = ${o.leadThreadId}` : undefined,
-        )}`,
-    );
-    return num.dec(row?.n ?? 0, db.kind);
-  },
-);
+export const countProposalsWaiting = async (
+  db: Db,
+  o: { leadThreadId?: string } = {},
+): Promise<number> => {
+  const row = await db.one<{ n: unknown }>(
+    sql`SELECT count(*) AS n FROM ${T.ref}
+      ${where(
+        sql`(state IN ${sql.in([...WAITING_PROPOSAL_STATES])}
+          OR (state = ${"open"} AND pushed_sha IS NOT NULL AND pushed_sha <> tip_sha))`,
+        o.leadThreadId ? sql`lead_thread_id = ${o.leadThreadId}` : undefined,
+      )}`,
+  );
+  return num.dec(row?.n ?? 0, db.kind);
+};
 
 /**
  * Moves the row to `to` only when its state is one of `from`, and writes `patch` with it. `by`
  * sets `decided_by` and `decided_at`; `note` sets the note. `to` may equal the current state (an
  * update in place). Null when it did not move (or the row does not exist).
  */
-export const setProposalState = spaceFn(
-  async (
-    db: Db,
-    id: string,
-    to: ProposalState,
-    o: {
-      from: readonly ProposalState[];
-      patch?: ProposalPatch;
-      note?: string | null;
-      by?: string | null;
-    },
-  ): Promise<Proposal | null> => {
-    if (o.from.length === 0) return null;
-    const at = now();
-    const set = T.set(
-      {
-        ...o.patch,
-        state: to,
-        ...(o.note !== undefined ? { note: o.note } : {}),
-        ...(o.by !== undefined ? { decidedBy: o.by, decidedAt: at } : {}),
-        updatedAt: at,
-      },
-      db.kind,
-    );
-    return T.one(
-      db,
-      sql`UPDATE ${T.ref} SET ${sql.join(set)}
-        WHERE id = ${id} AND state IN ${sql.in([...o.from])} RETURNING *`,
-    );
+export const setProposalState = async (
+  db: Db,
+  id: string,
+  to: ProposalState,
+  o: {
+    from: readonly ProposalState[];
+    patch?: ProposalPatch;
+    note?: string | null;
+    by?: string | null;
   },
-);
+): Promise<Proposal | null> => {
+  if (o.from.length === 0) return null;
+  const at = now();
+  const set = T.set(
+    {
+      ...o.patch,
+      state: to,
+      ...(o.note !== undefined ? { note: o.note } : {}),
+      ...(o.by !== undefined ? { decidedBy: o.by, decidedAt: at } : {}),
+      updatedAt: at,
+    },
+    db.kind,
+  );
+  return T.one(
+    db,
+    sql`UPDATE ${T.ref} SET ${sql.join(set)}
+      WHERE id = ${id} AND state IN ${sql.in([...o.from])} RETURNING *`,
+  );
+};
 
 /**
  * Writes `patch` without moving the state, only while the state is one of `states` (for example
  * an edit of the title while `proposed`, or `checked_at` on an `open` row). Null when it did not
  * happen.
  */
-export const updateProposal = spaceFn(
-  async (
-    db: Db,
-    id: string,
-    patch: ProposalPatch,
-    o: { states: readonly ProposalState[] },
-  ): Promise<Proposal | null> => {
-    if (o.states.length === 0) return null;
-    const set = T.set({ ...patch, updatedAt: now() }, db.kind);
-    return T.one(
-      db,
-      sql`UPDATE ${T.ref} SET ${sql.join(set)}
-        WHERE id = ${id} AND state IN ${sql.in([...o.states])} RETURNING *`,
-    );
-  },
-);
+export const updateProposal = async (
+  db: Db,
+  id: string,
+  patch: ProposalPatch,
+  o: { states: readonly ProposalState[] },
+): Promise<Proposal | null> => {
+  if (o.states.length === 0) return null;
+  const set = T.set({ ...patch, updatedAt: now() }, db.kind);
+  return T.one(
+    db,
+    sql`UPDATE ${T.ref} SET ${sql.join(set)}
+      WHERE id = ${id} AND state IN ${sql.in([...o.states])} RETURNING *`,
+  );
+};

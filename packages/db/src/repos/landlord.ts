@@ -4,7 +4,7 @@ import { bool, nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import { createSpaceSchema, dropSpaceSchema } from "../pg/migrate.js";
 import type { TenantSeed } from "../pg/migrate.js";
-import { inLandlordTx, landlordFn, onLandlord } from "../scope.js";
+import { inLandlordTx, onLandlord } from "../scope.js";
 import { activeSqlite } from "../sqlite/adapter.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
@@ -13,8 +13,8 @@ import { defined, one } from "./util.js";
 
 /**
  * Landlord repositories: users, the bootstrap claim, spaces, membership, invitations.
- * Each is written as `(db, …)` and exported through {@link landlordFn}: pass `undefined` to borrow
- * a landlord connection, or a handle you hold to join its transaction. BetterAuth writes `user`,
+ * Each is written as `(db, …)`; the package index exports the public form, which borrows a
+ * landlord connection per call (`landlordFns`). BetterAuth writes `user`,
  * `session`, `account` and `verification` itself; here they are only read.
  */
 
@@ -137,80 +137,84 @@ const toBootstrap = (r: Row, db: Db): Bootstrap => ({
 
 // ── Users ──────────────────────────────────────────────────────────────────
 
-export const getUser = landlordFn(async (db: Db, id: string): Promise<User | null> => {
+export const getUser = async (db: Db, id: string): Promise<User | null> => {
   const row = await db.one(sql`SELECT ${USER_COLS} FROM "user" WHERE id = ${id}`);
   return row ? toUser(row, db) : null;
-});
+};
 
-export const getUserByEmail = landlordFn(async (db: Db, email: string): Promise<User | null> => {
+export const getUserByEmail = async (db: Db, email: string): Promise<User | null> => {
   const row = await db.one(sql`SELECT ${USER_COLS} FROM "user" WHERE email = ${email}`);
   return row ? toUser(row, db) : null;
-});
+};
 
 // ── Bootstrap (AUTH-1) ─────────────────────────────────────────────────────
 
 /** Claims the singleton. True for the one caller that won; false once claimed. */
-export const claimBootstrap = landlordFn(async (db: Db, userEmail: string): Promise<boolean> => {
+export const claimBootstrap = async (db: Db, userEmail: string): Promise<boolean> => {
   const rows = await db.all(sql`
     INSERT INTO bootstrap (id, user_email, claimed_at) VALUES (1, ${userEmail}, ${ts.enc(new Date(), db.kind)})
     ON CONFLICT DO NOTHING RETURNING id`);
   return rows.length > 0;
-});
+};
 
-export const getBootstrap = landlordFn(async (db: Db): Promise<Bootstrap | null> => {
+export const getBootstrap = async (db: Db): Promise<Bootstrap | null> => {
   const row = await db.one(
     sql`SELECT id, user_email, owner_user_id, claimed_at FROM bootstrap WHERE id = 1`,
   );
   return row ? toBootstrap(row, db) : null;
-});
+};
 
 /**
  * Takes over an unfinished claim older than `olderThanMs` (its sign-up crashed), in one statement,
  * so two callers can never both take it over. True for the one caller that did.
  */
-export const takeOverStaleBootstrap = landlordFn(
-  async (db: Db, userEmail: string, olderThanMs: number): Promise<boolean> => {
-    const now = new Date();
-    const cutoff = new Date(now.getTime() - olderThanMs);
-    const { changes } = await db.run(sql`
-      UPDATE bootstrap SET user_email = ${userEmail}, claimed_at = ${ts.enc(now, db.kind)}
-      WHERE id = 1 AND owner_user_id IS NULL AND claimed_at < ${ts.enc(cutoff, db.kind)}`);
-    return changes > 0;
-  },
-);
+export const takeOverStaleBootstrap = async (
+  db: Db,
+  userEmail: string,
+  olderThanMs: number,
+): Promise<boolean> => {
+  const now = new Date();
+  const cutoff = new Date(now.getTime() - olderThanMs);
+  const { changes } = await db.run(sql`
+    UPDATE bootstrap SET user_email = ${userEmail}, claimed_at = ${ts.enc(now, db.kind)}
+    WHERE id = 1 AND owner_user_id IS NULL AND claimed_at < ${ts.enc(cutoff, db.kind)}`);
+  return changes > 0;
+};
 
 /**
  * Releases a claim whose sign-up failed, so setup can be retried. Only an unowned claim, and
  * with `userEmail`, only one made for that email (never a claim someone else holds now).
  */
-export const releaseBootstrap = landlordFn(async (db: Db, userEmail?: string): Promise<void> => {
+export const releaseBootstrap = async (db: Db, userEmail?: string): Promise<void> => {
   const forEmail = userEmail === undefined ? sql`` : sql` AND user_email = ${userEmail}`;
   await db.run(sql`DELETE FROM bootstrap WHERE id = 1 AND owner_user_id IS NULL${forEmail}`);
-});
+};
 
 /**
  * Records the owner. An upsert: if the claim row is gone (released by a racing attempt), it is
  * written again, so a missing row can never leave setup open after an owner exists.
  */
-export const setBootstrapOwner = landlordFn(
-  async (db: Db, ownerUserId: string, userEmail?: string): Promise<void> => {
-    const email =
-      userEmail ??
-      (await db.one<{ email: string }>(sql`SELECT email FROM "user" WHERE id = ${ownerUserId}`))
-        ?.email;
-    if (!email) throw new Error(`setBootstrapOwner: no user ${ownerUserId}`);
-    await db.run(sql`
-      INSERT INTO bootstrap (id, user_email, owner_user_id, claimed_at)
-      VALUES (1, ${email}, ${ownerUserId}, ${ts.enc(new Date(), db.kind)})
-      ON CONFLICT (id) DO UPDATE SET owner_user_id = excluded.owner_user_id, user_email = excluded.user_email
-      WHERE bootstrap.owner_user_id IS NULL`);
-  },
-);
+export const setBootstrapOwner = async (
+  db: Db,
+  ownerUserId: string,
+  userEmail?: string,
+): Promise<void> => {
+  const email =
+    userEmail ??
+    (await db.one<{ email: string }>(sql`SELECT email FROM "user" WHERE id = ${ownerUserId}`))
+      ?.email;
+  if (!email) throw new Error(`setBootstrapOwner: no user ${ownerUserId}`);
+  await db.run(sql`
+    INSERT INTO bootstrap (id, user_email, owner_user_id, claimed_at)
+    VALUES (1, ${email}, ${ownerUserId}, ${ts.enc(new Date(), db.kind)})
+    ON CONFLICT (id) DO UPDATE SET owner_user_id = excluded.owner_user_id, user_email = excluded.user_email
+    WHERE bootstrap.owner_user_id IS NULL`);
+};
 
 /** True once any account exists. Sign-up is closed except through setup, so that is an owner. */
-export const hasAnyUser = landlordFn(async (db: Db): Promise<boolean> => {
+export const hasAnyUser = async (db: Db): Promise<boolean> => {
   return (await db.one(sql`SELECT 1 AS one FROM "user" LIMIT 1`)) !== undefined;
-});
+};
 
 // ── Spaces ─────────────────────────────────────────────────────────────────
 
@@ -271,7 +275,9 @@ export async function provisionSpace(input: SpaceCreate, seed?: TenantSeed): Pro
     } else await createSpaceSchema(id, seed);
   } catch (err) {
     await dropSchemaFor(kind, schemaName).catch(() => undefined);
-    await onLandlord((db) => db.run(sql`DELETE FROM spaces WHERE id = ${id}`)).catch(() => undefined);
+    await onLandlord((db) => db.run(sql`DELETE FROM spaces WHERE id = ${id}`)).catch(
+      () => undefined,
+    );
     throw err;
   }
   return space;
@@ -296,7 +302,8 @@ function dropSchemaFor(kind: Db["kind"], schemaName: string): Promise<void> {
  * Postgres only: on SQLite a space is a file, which the adapter removes.
  */
 async function dropSchemaIn(db: Db, schemaName: string): Promise<void> {
-  if (!SCHEMA_NAME_RE.test(schemaName)) throw new Error(`invalid tenant schema name: ${schemaName}`);
+  if (!SCHEMA_NAME_RE.test(schemaName))
+    throw new Error(`invalid tenant schema name: ${schemaName}`);
   if (db.kind === "pg") await db.run(sql`DROP SCHEMA IF EXISTS ${sql.id(schemaName)} CASCADE`);
 }
 
@@ -313,7 +320,9 @@ export async function purgeSpace(id: string): Promise<Space | null> {
   let kind = "pg" as Db["kind"];
   const space = await inLandlordTx(async (db) => {
     kind = db.kind;
-    const row = await db.one(sql`SELECT ${SPACE_COLS} FROM spaces WHERE id = ${id}${forUpdate(db)}`);
+    const row = await db.one(
+      sql`SELECT ${SPACE_COLS} FROM spaces WHERE id = ${id}${forUpdate(db)}`,
+    );
     if (!row) return null;
     const space = toSpace(row, db);
     await dropSchemaIn(db, space.schemaName);
@@ -367,140 +376,140 @@ export async function purgeInstance(): Promise<Space[]> {
   return spaces;
 }
 
-export const getSpace = landlordFn(async (db: Db, id: string): Promise<Space | null> => {
+export const getSpace = async (db: Db, id: string): Promise<Space | null> => {
   const row = await db.one(sql`SELECT ${SPACE_COLS} FROM spaces WHERE id = ${id}`);
   return row ? toSpace(row, db) : null;
-});
+};
 
-export const getSpaceBySlug = landlordFn(async (db: Db, slug: string): Promise<Space | null> => {
+export const getSpaceBySlug = async (db: Db, slug: string): Promise<Space | null> => {
   const row = await db.one(sql`SELECT ${SPACE_COLS} FROM spaces WHERE slug = ${slug}`);
   return row ? toSpace(row, db) : null;
-});
+};
 
 const activeOnly = (opts: { includeArchived?: boolean }): Sql =>
   opts.includeArchived ? sql`` : sql` AND archived_at IS NULL`;
 
 /** Oldest first. Archived spaces only when asked. */
-export const listSpaces = landlordFn(
-  async (db: Db, opts: { includeArchived?: boolean } = {}): Promise<Space[]> => {
-    const rows = await db.all(sql`
-      SELECT ${SPACE_COLS} FROM spaces WHERE 1 = 1${activeOnly(opts)} ORDER BY created_at, id`);
-    return rows.map((r) => toSpace(r, db));
-  },
-);
+export const listSpaces = async (
+  db: Db,
+  opts: { includeArchived?: boolean } = {},
+): Promise<Space[]> => {
+  const rows = await db.all(sql`
+    SELECT ${SPACE_COLS} FROM spaces WHERE 1 = 1${activeOnly(opts)} ORDER BY created_at, id`);
+  return rows.map((r) => toSpace(r, db));
+};
 
 /** Spaces the user is a member of (the owner is a member). Active only unless asked. */
-export const listSpacesForUser = landlordFn(
-  async (db: Db, userId: string, opts: { includeArchived?: boolean } = {}): Promise<Space[]> => {
-    const rows = await db.all(sql`
-      SELECT ${SPACE_COLS} FROM spaces
-      WHERE id IN (SELECT space_id FROM space_members WHERE user_id = ${userId})${activeOnly(opts)}
-      ORDER BY created_at, id`);
-    return rows.map((r) => toSpace(r, db));
-  },
-);
+export const listSpacesForUser = async (
+  db: Db,
+  userId: string,
+  opts: { includeArchived?: boolean } = {},
+): Promise<Space[]> => {
+  const rows = await db.all(sql`
+    SELECT ${SPACE_COLS} FROM spaces
+    WHERE id IN (SELECT space_id FROM space_members WHERE user_id = ${userId})${activeOnly(opts)}
+    ORDER BY created_at, id`);
+  return rows.map((r) => toSpace(r, db));
+};
 
-export const updateSpace = landlordFn(
-  async (db: Db, id: string, patch: SpacePatch): Promise<Space | null> => {
-    const sets = Object.entries(defined(patch)).map(
-      ([k, v]) => sql`${sql.id(SPACE_PATCH_COLUMNS[k as keyof SpacePatch])} = ${v}`,
-    );
-    sets.push(sql`updated_at = ${ts.enc(new Date(), db.kind)}`);
-    const row = await db.one(
-      sql`UPDATE spaces SET ${sql.join(sets)} WHERE id = ${id} RETURNING ${SPACE_COLS}`,
-    );
-    return row ? toSpace(row, db) : null;
-  },
-);
+export const updateSpace = async (db: Db, id: string, patch: SpacePatch): Promise<Space | null> => {
+  const sets = Object.entries(defined(patch)).map(
+    ([k, v]) => sql`${sql.id(SPACE_PATCH_COLUMNS[k as keyof SpacePatch])} = ${v}`,
+  );
+  sets.push(sql`updated_at = ${ts.enc(new Date(), db.kind)}`);
+  const row = await db.one(
+    sql`UPDATE spaces SET ${sql.join(sets)} WHERE id = ${id} RETURNING ${SPACE_COLS}`,
+  );
+  return row ? toSpace(row, db) : null;
+};
 
 /** Archives (`archived`) or restores a space. Its schema is kept. */
-export const setSpaceArchived = landlordFn(
-  async (db: Db, id: string, archived: boolean): Promise<Space | null> => {
-    const now = new Date();
-    const row = await db.one(sql`
-      UPDATE spaces SET archived_at = ${archived ? ts.enc(now, db.kind) : null},
-        updated_at = ${ts.enc(now, db.kind)}
-      WHERE id = ${id} RETURNING ${SPACE_COLS}`);
-    return row ? toSpace(row, db) : null;
-  },
-);
+export const setSpaceArchived = async (
+  db: Db,
+  id: string,
+  archived: boolean,
+): Promise<Space | null> => {
+  const now = new Date();
+  const row = await db.one(sql`
+    UPDATE spaces SET archived_at = ${archived ? ts.enc(now, db.kind) : null},
+      updated_at = ${ts.enc(now, db.kind)}
+    WHERE id = ${id} RETURNING ${SPACE_COLS}`);
+  return row ? toSpace(row, db) : null;
+};
 
 // ── Membership and invitations (AUTH-4: kept, unused by v1's UI) ───────────
 
-export const getMembership = landlordFn(
-  async (db: Db, spaceId: string, userId: string): Promise<SpaceMember | null> => {
-    const row = await db.one(sql`
-      SELECT ${MEMBER_COLS} FROM space_members WHERE space_id = ${spaceId} AND user_id = ${userId}`);
-    return row ? toMember(row, db) : null;
-  },
-);
+export const getMembership = async (
+  db: Db,
+  spaceId: string,
+  userId: string,
+): Promise<SpaceMember | null> => {
+  const row = await db.one(sql`
+    SELECT ${MEMBER_COLS} FROM space_members WHERE space_id = ${spaceId} AND user_id = ${userId}`);
+  return row ? toMember(row, db) : null;
+};
 
-export const listMembers = landlordFn(async (db: Db, spaceId: string): Promise<SpaceMember[]> => {
+export const listMembers = async (db: Db, spaceId: string): Promise<SpaceMember[]> => {
   const rows = await db.all(sql`
     SELECT ${MEMBER_COLS} FROM space_members WHERE space_id = ${spaceId} ORDER BY created_at`);
   return rows.map((r) => toMember(r, db));
-});
+};
 
-export const addMember = landlordFn(
-  async (
-    db: Db,
-    input: { spaceId: string; userId: string; role: "owner" | "member" },
-  ): Promise<SpaceMember> => {
-    const now = ts.enc(new Date(), db.kind);
-    const row = one(
-      await db.all(sql`
-        INSERT INTO space_members (space_id, user_id, role, created_at, updated_at)
-        VALUES (${input.spaceId}, ${input.userId}, ${input.role}, ${now}, ${now})
-        ON CONFLICT (space_id, user_id) DO UPDATE SET role = excluded.role, updated_at = excluded.updated_at
-        RETURNING ${MEMBER_COLS}`),
-      "upsert space_members",
-    );
-    return toMember(row, db);
-  },
-);
+export const addMember = async (
+  db: Db,
+  input: { spaceId: string; userId: string; role: "owner" | "member" },
+): Promise<SpaceMember> => {
+  const now = ts.enc(new Date(), db.kind);
+  const row = one(
+    await db.all(sql`
+      INSERT INTO space_members (space_id, user_id, role, created_at, updated_at)
+      VALUES (${input.spaceId}, ${input.userId}, ${input.role}, ${now}, ${now})
+      ON CONFLICT (space_id, user_id) DO UPDATE SET role = excluded.role, updated_at = excluded.updated_at
+      RETURNING ${MEMBER_COLS}`),
+    "upsert space_members",
+  );
+  return toMember(row, db);
+};
 
-export const createInvitation = landlordFn(
-  async (
-    db: Db,
-    input: {
-      spaceId: string;
-      email: string;
-      role?: "owner" | "member";
-      tokenHash: string;
-      invitedBy: string;
-      expiresAt: Date;
-    },
-  ): Promise<Invitation> => {
-    const now = ts.enc(new Date(), db.kind);
-    const row = one(
-      await db.all(sql`
-        INSERT INTO invitations (id, email, space_id, role, token_hash, invited_by, expires_at,
-          created_at, updated_at)
-        VALUES (${randomUUID()}, ${input.email}, ${input.spaceId}, ${input.role ?? "member"},
-          ${input.tokenHash}, ${input.invitedBy}, ${ts.enc(input.expiresAt, db.kind)}, ${now}, ${now})
-        RETURNING ${INVITATION_COLS}`),
-      "insert invitations",
-    );
-    return toInvitation(row, db);
+export const createInvitation = async (
+  db: Db,
+  input: {
+    spaceId: string;
+    email: string;
+    role?: "owner" | "member";
+    tokenHash: string;
+    invitedBy: string;
+    expiresAt: Date;
   },
-);
+): Promise<Invitation> => {
+  const now = ts.enc(new Date(), db.kind);
+  const row = one(
+    await db.all(sql`
+      INSERT INTO invitations (id, email, space_id, role, token_hash, invited_by, expires_at,
+        created_at, updated_at)
+      VALUES (${randomUUID()}, ${input.email}, ${input.spaceId}, ${input.role ?? "member"},
+        ${input.tokenHash}, ${input.invitedBy}, ${ts.enc(input.expiresAt, db.kind)}, ${now}, ${now})
+      RETURNING ${INVITATION_COLS}`),
+    "insert invitations",
+  );
+  return toInvitation(row, db);
+};
 
-export const getInvitationByTokenHash = landlordFn(
-  async (db: Db, tokenHash: string): Promise<Invitation | null> => {
-    const row = await db.one(
-      sql`SELECT ${INVITATION_COLS} FROM invitations WHERE token_hash = ${tokenHash}`,
-    );
-    return row ? toInvitation(row, db) : null;
-  },
-);
+export const getInvitationByTokenHash = async (
+  db: Db,
+  tokenHash: string,
+): Promise<Invitation | null> => {
+  const row = await db.one(
+    sql`SELECT ${INVITATION_COLS} FROM invitations WHERE token_hash = ${tokenHash}`,
+  );
+  return row ? toInvitation(row, db) : null;
+};
 
 /** Compare-and-set: only an unaccepted invitation. Null when already accepted or missing. */
-export const markInvitationAccepted = landlordFn(
-  async (db: Db, id: string): Promise<Invitation | null> => {
-    const now = ts.enc(new Date(), db.kind);
-    const row = await db.one(sql`
-      UPDATE invitations SET accepted_at = ${now}, updated_at = ${now}
-      WHERE id = ${id} AND accepted_at IS NULL RETURNING ${INVITATION_COLS}`);
-    return row ? toInvitation(row, db) : null;
-  },
-);
+export const markInvitationAccepted = async (db: Db, id: string): Promise<Invitation | null> => {
+  const now = ts.enc(new Date(), db.kind);
+  const row = await db.one(sql`
+    UPDATE invitations SET accepted_at = ${now}, updated_at = ${now}
+    WHERE id = ${id} AND accepted_at IS NULL RETURNING ${INVITATION_COLS}`);
+  return row ? toInvitation(row, db) : null;
+};

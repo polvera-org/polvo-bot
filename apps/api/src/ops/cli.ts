@@ -60,7 +60,7 @@ async function readStdin(stdin: NodeJS.ReadableStream & { isTTY?: boolean }, out
 /** Sets the owner's password and deletes their sessions. Returns false when there is no such user. */
 export async function resetPassword(email: string, password: string): Promise<boolean> {
   if (password.length < MIN_PASSWORD) throw new Error(`The password must be at least ${MIN_PASSWORD} characters.`);
-  const user = await getUserByEmail(undefined, email);
+  const user = await getUserByEmail(email);
   if (!user) return false;
   const hash = await hashPassword(password);
   if (!(await resetPasswordHash(user.id, hash))) throw new Error("That user has no password sign-in.");
@@ -69,7 +69,7 @@ export async function resetPassword(email: string, password: string): Promise<bo
 
 /** The settings screen's "Send a test", from the host. Null when there is no such user. */
 export async function pushTest(email: string, vapid: VapidKeys): Promise<PushTestResultDto | null> {
-  const user = await getUserByEmail(undefined, email);
+  const user = await getUserByEmail(email);
   if (!user) return null;
   const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => quiet };
   const notifier = createPushNotifier({

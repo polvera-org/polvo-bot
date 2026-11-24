@@ -1,7 +1,6 @@
 import { json, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import type { ApprovalOrigin, ApprovalStatus, DecidedVia, OriginKind } from "../schema/tenant.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import type { Dialect, Sql } from "../sql.js";
 import { at, atN, insertValues, newId, parsed, strN } from "./sql-write.js";
@@ -88,7 +87,7 @@ const toApproval = (r: Raw, d: Dialect): ApprovalRow => ({
   updatedAt: at(r.updated_at),
 });
 
-async function createApprovalImpl(db: Db, input: ApprovalCreate): Promise<ApprovalRow> {
+export async function createApproval(db: Db, input: ApprovalCreate): Promise<ApprovalRow> {
   const now = new Date();
   const t = ts.enc(now, db.kind);
   const expiresAt = new Date(now.getTime() + Math.max(0, Math.round(input.expiresInMs)));
@@ -117,12 +116,12 @@ async function createApprovalImpl(db: Db, input: ApprovalCreate): Promise<Approv
   );
 }
 
-async function getApprovalImpl(db: Db, id: string): Promise<ApprovalRow | null> {
+export async function getApproval(db: Db, id: string): Promise<ApprovalRow | null> {
   const row = await db.one(sql`SELECT * FROM approvals WHERE id = ${id}`);
   return row ? toApproval(row, db.kind) : null;
 }
 
-async function listApprovalsImpl(
+export async function listApprovals(
   db: Db,
   opts: {
     status?: ApprovalStatus;
@@ -153,7 +152,7 @@ async function listApprovalsImpl(
  * another call, comes back with `expiredNow: false` and `status: 'expired'`. Null when the
  * approval does not exist.
  */
-async function decideApprovalImpl(
+export async function decideApproval(
   db: Db,
   id: string,
   decision: "approve" | "deny",
@@ -171,7 +170,7 @@ async function decideApprovalImpl(
         WHERE id = ${id} AND status = 'pending' AND expires_at <= ${now} RETURNING *`,
   );
   if (expired) return { approval: toApproval(expired, db.kind), changed: false, expiredNow: true };
-  const current = await getApprovalImpl(db, id);
+  const current = await getApproval(db, id);
   return current ? { approval: current, changed: false, expiredNow: false } : null;
 }
 
@@ -180,7 +179,7 @@ async function decideApprovalImpl(
  * Every field given in `match` must equal the row's. Null when it is not approved, already
  * consumed, or does not match: the caller refuses the call.
  */
-async function consumeApprovalImpl(
+export async function consumeApproval(
   db: Db,
   id: string,
   match: {
@@ -207,7 +206,7 @@ async function consumeApprovalImpl(
 }
 
 /** The sweeper (every 30 s): pending approvals past `expires_at` become `expired`. */
-async function expireDueApprovalsImpl(db: Db): Promise<ApprovalRow[]> {
+export async function expireDueApprovals(db: Db): Promise<ApprovalRow[]> {
   const now = ts.enc(new Date(), db.kind);
   const rows = await db.all(
     sql`UPDATE approvals SET status = 'expired', decided_at = ${now}, updated_at = ${now}
@@ -217,7 +216,7 @@ async function expireDueApprovalsImpl(db: Db): Promise<ApprovalRow[]> {
 }
 
 /** Pending → cancelled for the given approvals, runs or automation run. Returns those changed. */
-async function cancelApprovalsImpl(
+export async function cancelApprovals(
   db: Db,
   target: { ids: string[] } | { runIds: string[] } | { automationRunId: string },
 ): Promise<ApprovalRow[]> {
@@ -238,11 +237,3 @@ async function cancelApprovalsImpl(
   );
   return rows.map((r) => toApproval(r, db.kind));
 }
-
-export const createApproval = spaceFn(createApprovalImpl);
-export const getApproval = spaceFn(getApprovalImpl);
-export const listApprovals = spaceFn(listApprovalsImpl);
-export const decideApproval = spaceFn(decideApprovalImpl);
-export const consumeApproval = spaceFn(consumeApprovalImpl);
-export const expireDueApprovals = spaceFn(expireDueApprovalsImpl);
-export const cancelApprovals = spaceFn(cancelApprovalsImpl);

@@ -18,56 +18,12 @@ import {
   REVIEW_STATES,
   TENANT_MIGRATIONS,
   THREAD_ORIGINS,
-  archiveAgentThreads,
-  bindChannel,
-  checkpointRunUsage,
-  childCost,
-  countLiveChildren,
-  countOpenReviewItems,
-  countOtherThreads,
-  createAgent,
-  createChild,
-  createReviewItem,
-  createRun,
-  createThread,
   dropSpaceSchema,
-  ensureCurrentSegment,
-  finishRun,
-  getChild,
-  getChildByThread,
-  getDefaultThread,
-  getLiveReviewItem,
-  getOrCreateAgentThread,
-  getOrCreateDefaultThread,
-  getReviewItem,
-  getSpaceSettings,
-  getThread,
-  getThreadByAgent,
-  getThreadByOriginKey,
   isUniqueViolation,
-  latestChannelBindingOfThread,
-  listAgentThreads,
-  listChildren,
-  listChildrenInStates,
-  listLeadThreadIds,
-  listOrphanChildThreads,
-  listReviewItems,
-  listThreads,
-  listUndeliveredChildren,
-  markChildrenDelivered,
   migrateLandlord,
   migrateTenant,
   pgErrorCode,
-  recordThreadActivity,
   schemaNameForSpace,
-  setChildState,
-  setReviewState,
-  setThreadArchived,
-  storeChildReport,
-  updateAgent,
-  updateSpaceSettings,
-  updateWorkspace,
-  createWorkspace,
 } from "../src/index.js";
 import { sql } from "../src/sql.js";
 import { tenantDrizzle } from "../src/pg/pool.js";
@@ -81,6 +37,51 @@ import {
   pgOnly,
 } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
+import { createAgent, updateAgent } from "../src/repos/agents.js";
+import { bindChannel } from "../src/repos/channels.js";
+import {
+  childCost,
+  countLiveChildren,
+  createChild,
+  listOrphanChildThreads,
+  getChild,
+  getChildByThread,
+  listChildren,
+  listChildrenInStates,
+  listLeadThreadIds,
+  listUndeliveredChildren,
+  markChildrenDelivered,
+  setChildState,
+  storeChildReport,
+} from "../src/repos/orchestration.js";
+import {
+  countOpenReviewItems,
+  createReviewItem,
+  getLiveReviewItem,
+  getReviewItem,
+  listReviewItems,
+  setReviewState,
+} from "../src/repos/review.js";
+import { checkpointRunUsage, createRun, finishRun } from "../src/repos/runs.js";
+import { getSpaceSettings, updateSpaceSettings } from "../src/repos/settings.js";
+import {
+  archiveAgentThreads,
+  countOtherThreads,
+  createThread,
+  ensureCurrentSegment,
+  getDefaultThread,
+  getOrCreateAgentThread,
+  getOrCreateDefaultThread,
+  getThread,
+  getThreadByAgent,
+  getThreadByOriginKey,
+  latestChannelBindingOfThread,
+  listAgentThreads,
+  listThreads,
+  recordThreadActivity,
+  setThreadArchived,
+} from "../src/repos/threads.js";
+import { createWorkspace, updateWorkspace } from "../src/repos/workspaces.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);

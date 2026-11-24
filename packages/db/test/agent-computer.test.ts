@@ -2,26 +2,26 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 // `shared` does not import `db`, and `db` has no dependency on `shared`: read the source.
 import * as shared from "../../shared/src/work.js";
-import {
-  EGRESS_REFUSALS,
-  WORK_CHECKS_STATES,
-  WORK_PR_STATES,
-  addRunEgress,
-  createAgent,
-  createRun,
-  createSession,
-  createWorkspace,
-  deleteRunEgressBefore,
-  getSessionWork,
-  listDueSessionWork,
-  listRunEgress,
-  listSessionWork,
-  listSpaceEgress,
-  upsertSessionWork,
-} from "../src/index.js";
+import { EGRESS_REFUSALS, WORK_CHECKS_STATES, WORK_PR_STATES } from "../src/index.js";
 import type { RunEgressCount, Session, TenantContext, Workspace } from "../src/index.js";
 import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
+import { createAgent } from "../src/repos/agents.js";
+import {
+  addRunEgress,
+  deleteRunEgressBefore,
+  listRunEgress,
+  listSpaceEgress,
+} from "../src/repos/egress.js";
+import { createRun } from "../src/repos/runs.js";
+import { createSession } from "../src/repos/sessions.js";
+import {
+  getSessionWork,
+  listDueSessionWork,
+  listSessionWork,
+  upsertSessionWork,
+} from "../src/repos/work.js";
+import { createWorkspace } from "../src/repos/workspaces.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -97,7 +97,12 @@ describe.skipIf(!reachable)("session_work and run_egress (tenant 0017)", () => {
         checksState: "passing",
       }),
     );
-    expect(next).toMatchObject({ remoteBranch: "polvo/x", unpushed: 2, prNumber: 42, prDraft: true });
+    expect(next).toMatchObject({
+      remoteBranch: "polvo/x",
+      unpushed: 2,
+      prNumber: 42,
+      prDraft: true,
+    });
     expect(await withSpaceDb(S, (db) => getSessionWork(db, session.id, folder.id))).toMatchObject({
       prState: "open",
       checksState: "passing",
@@ -110,7 +115,13 @@ describe.skipIf(!reachable)("session_work and run_egress (tenant 0017)", () => {
     const at = new Date("2026-11-22T10:00:00Z");
     const ids = await withSpaceDb(S, async (db) => {
       const mk = () => createSession(db, { agentId }).then((s) => s.id);
-      const [never, old, fresh, merged, local] = [await mk(), await mk(), await mk(), await mk(), await mk()];
+      const [never, old, fresh, merged, local] = [
+        await mk(),
+        await mk(),
+        await mk(),
+        await mk(),
+        await mk(),
+      ];
       await upsertSessionWork(db, never, folder.id, { remoteBranch: "polvo/a" });
       await upsertSessionWork(db, old, folder.id, {
         remoteBranch: "polvo/b",
@@ -119,7 +130,11 @@ describe.skipIf(!reachable)("session_work and run_egress (tenant 0017)", () => {
         seenAt: new Date(at.getTime() - 120_000),
       });
       await upsertSessionWork(db, fresh, folder.id, { remoteBranch: "polvo/c", seenAt: at });
-      await upsertSessionWork(db, merged, folder.id, { remoteBranch: "polvo/d", prNumber: 2, prState: "merged" });
+      await upsertSessionWork(db, merged, folder.id, {
+        remoteBranch: "polvo/d",
+        prNumber: 2,
+        prState: "merged",
+      });
       await upsertSessionWork(db, local, folder.id, { unpushed: 3 });
       return { never, old };
     });
@@ -203,7 +218,10 @@ describe.skipIf(!reachable)("session_work and run_egress (tenant 0017)", () => {
     );
     const since = new Date("2026-11-15T00:00:00Z");
     const all = await withSpaceDb(S, (db) => listSpaceEgress(db, { since }));
-    expect(all.find((r) => r.host === "registry.npmjs.org")).toMatchObject({ connects: 10, runs: 2 });
+    expect(all.find((r) => r.host === "registry.npmjs.org")).toMatchObject({
+      connects: 10,
+      runs: 2,
+    });
     expect(all.some((r) => r.host === "old.example")).toBe(false);
     const refused = await withSpaceDb(S, (db) => listSpaceEgress(db, { since, refusedOnly: true }));
     expect(refused.every((r) => !r.allowed)).toBe(true);

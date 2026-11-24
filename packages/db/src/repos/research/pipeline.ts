@@ -1,6 +1,5 @@
 import { ts } from "../../codec.js";
 import type { Db } from "../../db.js";
-import { spaceFn } from "../../scope.js";
 import { sql } from "../../sql.js";
 import { one } from "../util.js";
 import {
@@ -23,7 +22,7 @@ import type { RsRun, RsSource, RsItem, RsNewItem, RsCluster, RsSignal, Row, Cols
 
 // ── Runs and sources ───────────────────────────────────────────────────────
 
-async function startResearchRunImpl(
+export async function startResearchRun(
   db: Db,
   r: { job: string; pulseSlot: Date; trigger: string },
 ): Promise<RsRun> {
@@ -34,9 +33,8 @@ async function startResearchRunImpl(
     RETURNING *`);
   return toRun(one(row ? [row] : [], "insert rs_runs"), db.kind);
 }
-export const startResearchRun = spaceFn(startResearchRunImpl);
 
-async function finishResearchRunImpl(
+export async function finishResearchRun(
   db: Db,
   id: number,
   r: { status: "ok" | "partial" | "failed"; summary?: Record<string, unknown> },
@@ -49,10 +47,9 @@ async function finishResearchRunImpl(
     RETURNING *`);
   return row ? toRun(row, db.kind) : null;
 }
-export const finishResearchRun = spaceFn(finishResearchRunImpl);
 
 /** True when a cron slot of `job` already finished ok or partial (the slot is done). */
-async function researchSlotDoneImpl(db: Db, job: string, pulseSlot: Date): Promise<boolean> {
+export async function researchSlotDone(db: Db, job: string, pulseSlot: Date): Promise<boolean> {
   const row = await db.one(sql`
     SELECT id FROM rs_runs
     WHERE job = ${job} AND pulse_slot = ${ts.enc(pulseSlot, db.kind)} AND trigger = 'cron'
@@ -60,10 +57,9 @@ async function researchSlotDoneImpl(db: Db, job: string, pulseSlot: Date): Promi
     LIMIT 1`);
   return row !== undefined;
 }
-export const researchSlotDone = spaceFn(researchSlotDoneImpl);
 
 /** Inserts or refreshes a source by its key. */
-async function upsertSourceImpl(
+export async function upsertSource(
   db: Db,
   s: { sourceKey: string; kind: string; config: unknown },
 ): Promise<RsSource> {
@@ -74,15 +70,13 @@ async function upsertSourceImpl(
     RETURNING *`);
   return toSource(one(row ? [row] : [], "upsert rs_sources"), db.kind);
 }
-export const upsertSource = spaceFn(upsertSourceImpl);
 
-async function listSourcesImpl(db: Db): Promise<RsSource[]> {
+export async function listSources(db: Db): Promise<RsSource[]> {
   const rows = await db.all<Row>(sql`SELECT * FROM rs_sources ORDER BY source_key`);
   return rows.map((r) => toSource(r, db.kind));
 }
-export const listSources = spaceFn(listSourcesImpl);
 
-async function markSourceResultImpl(db: Db, id: number, error: string | null): Promise<void> {
+export async function markSourceResult(db: Db, id: number, error: string | null): Promise<void> {
   await db.run(
     error === null
       ? sql`UPDATE rs_sources SET last_ok_at = ${ts.enc(new Date(), db.kind)}, last_error = NULL
@@ -90,9 +84,8 @@ async function markSourceResultImpl(db: Db, id: number, error: string | null): P
       : sql`UPDATE rs_sources SET last_error = ${error.slice(0, 500)} WHERE id = ${id}`,
   );
 }
-export const markSourceResult = spaceFn(markSourceResultImpl);
 
-async function recordRunSourceImpl(
+export async function recordRunSource(
   db: Db,
   r: {
     runId: number;
@@ -118,12 +111,11 @@ async function recordRunSourceImpl(
     INSERT INTO rs_run_sources ${values(db, row, cols)}
     ON CONFLICT (run_id, source_id) DO UPDATE SET ${sql.join(fromExcluded(row, cols))}`);
 }
-export const recordRunSource = spaceFn(recordRunSourceImpl);
 
 // ── Items ──────────────────────────────────────────────────────────────────
 
 /** Inserts an item by `url_hash`; an existing one is returned unchanged with `created: false`. */
-async function upsertItemImpl(
+export async function upsertItem(
   db: Db,
   item: RsNewItem,
 ): Promise<{ item: RsItem; created: boolean }> {
@@ -138,16 +130,14 @@ async function upsertItemImpl(
     created: false,
   };
 }
-export const upsertItem = spaceFn(upsertItemImpl);
 
-async function getItemsByIdsImpl(db: Db, ids: number[]): Promise<RsItem[]> {
+export async function getItemsByIds(db: Db, ids: number[]): Promise<RsItem[]> {
   if (ids.length === 0) return [];
   const rows = await db.all<Row>(sql`SELECT * FROM rs_items WHERE id IN ${sql.in(ids)}`);
   return rows.map((r) => toItem(r, db.kind));
 }
-export const getItemsByIds = spaceFn(getItemsByIdsImpl);
 
-async function updateItemImpl(
+export async function updateItem(
   db: Db,
   id: number,
   patch: Partial<
@@ -168,18 +158,16 @@ async function updateItemImpl(
   if (set.length === 0) return;
   await db.run(sql`UPDATE rs_items SET ${sql.join(set)} WHERE id = ${id}`);
 }
-export const updateItem = spaceFn(updateItemImpl);
 
 /** Items first seen since `since`, newest first. */
-async function listItemsSinceImpl(db: Db, since: Date, limit = 500): Promise<RsItem[]> {
+export async function listItemsSince(db: Db, since: Date, limit = 500): Promise<RsItem[]> {
   const rows = await db.all<Row>(sql`
     SELECT * FROM rs_items WHERE first_seen_at >= ${ts.enc(since, db.kind)}
     ORDER BY first_seen_at DESC LIMIT ${limit}`);
   return rows.map((r) => toItem(r, db.kind));
 }
-export const listItemsSince = spaceFn(listItemsSinceImpl);
 
-async function recordItemMetricsImpl(
+export async function recordItemMetrics(
   db: Db,
   m: {
     itemId: number;
@@ -196,11 +184,10 @@ async function recordItemMetricsImpl(
             ${m.likes ?? null}, ${m.comments ?? null}, ${m.shares ?? null})
     ON CONFLICT DO NOTHING`);
 }
-export const recordItemMetrics = spaceFn(recordItemMetricsImpl);
 
 // ── Embeddings and clusters (pgvector / sqlite-vec) ────────────────────────
 
-async function upsertEmbeddingImpl(
+export async function upsertEmbedding(
   db: Db,
   itemId: number,
   model: string,
@@ -216,10 +203,9 @@ async function upsertEmbeddingImpl(
     await db.run(sql`INSERT INTO rs_embeddings_vec (rowid, embedding) VALUES (${itemId}, ${v})`);
   }
 }
-export const upsertEmbedding = spaceFn(upsertEmbeddingImpl);
 
 /** Nearest items by cosine distance (hnsw on Postgres, vec0 KNN on SQLite). */
-async function nearestItemsImpl(
+export async function nearestItems(
   db: Db,
   vec: number[],
   limit = 10,
@@ -234,9 +220,8 @@ async function nearestItemsImpl(
   );
   return rows.map((r) => ({ itemId: num(r.item_id), distance: num(r.distance) }));
 }
-export const nearestItems = spaceFn(nearestItemsImpl);
 
-async function createClusterImpl(
+export async function createCluster(
   db: Db,
   c: { label?: string | null; centroid: number[]; nItems?: number },
 ): Promise<RsCluster> {
@@ -246,9 +231,8 @@ async function createClusterImpl(
     RETURNING *`);
   return toCluster(one(row ? [row] : [], "insert rs_clusters"), db.kind);
 }
-export const createCluster = spaceFn(createClusterImpl);
 
-async function updateClusterImpl(
+export async function updateCluster(
   db: Db,
   id: number,
   patch: { label?: string | null; centroid?: number[]; nItems?: number },
@@ -256,10 +240,9 @@ async function updateClusterImpl(
   const set = assigns(db, { ...patch, lastSeenAt: new Date() }, CLUSTER_COLS);
   await db.run(sql`UPDATE rs_clusters SET ${sql.join(set)} WHERE id = ${id}`);
 }
-export const updateCluster = spaceFn(updateClusterImpl);
 
 /** Nearest clusters by cosine distance among those seen since `since`. */
-async function nearestClustersImpl(
+export async function nearestClusters(
   db: Db,
   vec: number[],
   opts: { since?: Date; limit?: number } = {},
@@ -273,12 +256,11 @@ async function nearestClustersImpl(
     ORDER BY distance LIMIT ${opts.limit ?? 5}`);
   return rows.map((r) => ({ cluster: toCluster(r, db.kind), distance: num(r.distance) }));
 }
-export const nearestClusters = spaceFn(nearestClustersImpl);
 
 // ── Signals ────────────────────────────────────────────────────────────────
 
 /** Replaces a run's signal snapshot. Several statements: call inside `inSpaceTx`. */
-async function saveSignalsImpl(
+export async function saveSignals(
   db: Db,
   runId: number,
   signals: Omit<RsSignal, "runId">[],
@@ -294,13 +276,11 @@ async function saveSignalsImpl(
     INSERT INTO rs_signals (run_id, rank, cluster_id, score, components, headline, item_ids)
     VALUES ${sql.join(rows)}`);
 }
-export const saveSignals = spaceFn(saveSignalsImpl);
 
 /** The signals of the newest run that has any, by rank. */
-async function latestSignalsImpl(db: Db): Promise<RsSignal[]> {
+export async function latestSignals(db: Db): Promise<RsSignal[]> {
   const rows = await db.all<Row>(sql`
     SELECT * FROM rs_signals WHERE run_id = (SELECT max(run_id) FROM rs_signals)
     ORDER BY rank`);
   return rows.map((r) => toSignal(r, db.kind));
 }
-export const latestSignals = spaceFn(latestSignalsImpl);

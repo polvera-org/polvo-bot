@@ -46,6 +46,6 @@ export function spaceOf(req: FastifyRequest): SpaceRef {
 export async function requireSpaceOwner(req: FastifyRequest, message: string): Promise<void> {
   const user = userOf(req);
   const space = spaceOf(req);
-  const member = await getMembership(undefined, space.id, user.id);
+  const member = await getMembership(space.id, user.id);
   if (member?.role !== "owner") throw new ApiError("forbidden", message);
 }

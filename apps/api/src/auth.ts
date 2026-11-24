@@ -69,7 +69,7 @@ export function createAuth(
       user: {
         create: {
           before: async (newUser) => {
-            if (!(await isBootstrapClaimOpenFor(undefined, newUser.email))) throw new APIError("FORBIDDEN", { message: SIGNUP_CLOSED_MESSAGE });
+            if (!(await isBootstrapClaimOpenFor(newUser.email))) throw new APIError("FORBIDDEN", { message: SIGNUP_CLOSED_MESSAGE });
           },
         },
       },

@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { json, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import type { OriginKind, PickedBy, SessionChanges, SessionKind } from "../schema/tenant.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
 import { now, sessionRow, sessionWorkspaceRow } from "./conversation-rows.js";
@@ -92,7 +91,7 @@ function setList<P extends Record<string, unknown>>(
 }
 
 /** A session outside any thread (delegated child, or a standalone session). */
-async function createSessionImpl(db: Db, input: SessionCreate): Promise<Session> {
+export async function createSession(db: Db, input: SessionCreate): Promise<Session> {
   const at = now(db.kind);
   const row = await db.one(sql`
     INSERT INTO sessions (id, kind, agent_id, title, workspace_id, harness, model, picked_by,
@@ -108,12 +107,16 @@ async function createSessionImpl(db: Db, input: SessionCreate): Promise<Session>
   return sessionRow(one(row ? [row] : [], "insert sessions"), db.kind);
 }
 
-async function getSessionImpl(db: Db, id: string): Promise<Session | null> {
+export async function getSession(db: Db, id: string): Promise<Session | null> {
   const row = await db.one(sql`SELECT * FROM sessions WHERE id = ${id}`);
   return row ? sessionRow(row, db.kind) : null;
 }
 
-async function updateSessionImpl(db: Db, id: string, patch: SessionPatch): Promise<Session | null> {
+export async function updateSession(
+  db: Db,
+  id: string,
+  patch: SessionPatch,
+): Promise<Session | null> {
   const row = await db.one(sql`
     UPDATE sessions SET ${setList(db, patch, SESSION_COLUMNS)} WHERE id = ${id} RETURNING *`);
   return row ? sessionRow(row, db.kind) : null;
@@ -126,7 +129,7 @@ async function updateSessionImpl(db: Db, id: string, patch: SessionPatch): Promi
  * without a proposal (an extra folder, a push-only publish, a session outside a thread); with
  * `isProposalPr`, every pull request Polvo's own flow opened, whichever folder it came from.
  */
-async function isSessionPrImpl(db: Db, prUrl: string): Promise<boolean> {
+export async function isSessionPr(db: Db, prUrl: string): Promise<boolean> {
   const url = prUrl.toLowerCase();
   const own = await db.one(sql`SELECT id FROM sessions WHERE lower(pr_url) = ${url} LIMIT 1`);
   if (own) return true;
@@ -137,7 +140,7 @@ async function isSessionPrImpl(db: Db, prUrl: string): Promise<boolean> {
 }
 
 /** Bumps `last_activity_at` (stale listing, WS-8). */
-async function touchSessionImpl(db: Db, id: string): Promise<void> {
+export async function touchSession(db: Db, id: string): Promise<void> {
   const at = now(db.kind);
   await db.run(
     sql`UPDATE sessions SET last_activity_at = ${at}, updated_at = ${at} WHERE id = ${id}`,
@@ -145,7 +148,7 @@ async function touchSessionImpl(db: Db, id: string): Promise<void> {
 }
 
 /** Top-level sessions (no parent), most recently active first. */
-async function listSessionsImpl(
+export async function listSessions(
   db: Db,
   opts: { agentId?: string; threadId?: string; includeArchived?: boolean; limit?: number } = {},
 ): Promise<Session[]> {
@@ -160,21 +163,21 @@ async function listSessionsImpl(
 }
 
 /** The segments of a thread, oldest first. */
-async function listThreadSegmentsImpl(db: Db, threadId: string): Promise<Session[]> {
+export async function listThreadSegments(db: Db, threadId: string): Promise<Session[]> {
   const rows = await db.all(
     sql`SELECT * FROM sessions WHERE thread_id = ${threadId} ORDER BY segment_index`,
   );
   return rows.map((r) => sessionRow(r, db.kind));
 }
 
-async function listChildSessionsImpl(db: Db, parentSessionId: string): Promise<Session[]> {
+export async function listChildSessions(db: Db, parentSessionId: string): Promise<Session[]> {
   const rows = await db.all(sql`
     SELECT * FROM sessions WHERE parent_session_id = ${parentSessionId} ORDER BY created_at, id`);
   return rows.map((r) => sessionRow(r, db.kind));
 }
 
 /** WS-8: sessions with a checkout and no activity since `before`, oldest first. */
-async function listStaleSessionsImpl(db: Db, before: Date): Promise<Session[]> {
+export async function listStaleSessions(db: Db, before: Date): Promise<Session[]> {
   const rows = await db.all(sql`
     SELECT * FROM sessions
     WHERE last_activity_at < ${ts.enc(before, db.kind)}
@@ -202,7 +205,10 @@ const SESSION_WORKSPACE_COLUMNS: Record<keyof SessionWorkspacePatch, string> = {
 };
 
 /** The session's extra checkouts, in the order they were made. */
-async function listSessionWorkspacesImpl(db: Db, sessionId: string): Promise<SessionWorkspace[]> {
+export async function listSessionWorkspaces(
+  db: Db,
+  sessionId: string,
+): Promise<SessionWorkspace[]> {
   // An extra is never the session's own default folder (a row left from before it became it).
   const rows = await db.all(sql`
     SELECT * FROM session_workspaces
@@ -213,7 +219,7 @@ async function listSessionWorkspacesImpl(db: Db, sessionId: string): Promise<Ses
 }
 
 /** Drops one extra-folder row (its checkout became the session's default one). */
-async function deleteSessionWorkspaceImpl(
+export async function deleteSessionWorkspace(
   db: Db,
   sessionId: string,
   workspaceId: string,
@@ -222,7 +228,7 @@ async function deleteSessionWorkspaceImpl(
     DELETE FROM session_workspaces WHERE session_id = ${sessionId} AND workspace_id = ${workspaceId}`);
 }
 
-async function getSessionWorkspaceImpl(
+export async function getSessionWorkspace(
   db: Db,
   sessionId: string,
   workspaceId: string,
@@ -233,7 +239,7 @@ async function getSessionWorkspaceImpl(
 }
 
 /** Records a new extra checkout, or replaces a discarded one of the same folder. */
-async function upsertSessionWorkspaceImpl(
+export async function upsertSessionWorkspace(
   db: Db,
   input: {
     sessionId: string;
@@ -258,7 +264,7 @@ async function upsertSessionWorkspaceImpl(
   return sessionWorkspaceRow(one(row ? [row] : [], "upsert session_workspaces"), db.kind);
 }
 
-async function updateSessionWorkspaceImpl(
+export async function updateSessionWorkspace(
   db: Db,
   sessionId: string,
   workspaceId: string,
@@ -275,7 +281,7 @@ async function updateSessionWorkspaceImpl(
  * Moves every extra checkout from one segment to the next: a segment change never loses the work
  * in the extra folders. Rows the target already has are left where they were.
  */
-async function moveSessionWorkspacesImpl(
+export async function moveSessionWorkspaces(
   db: Db,
   fromSessionId: string,
   toSessionId: string,
@@ -286,19 +292,3 @@ async function moveSessionWorkspacesImpl(
     WHERE session_id = ${fromSessionId}
       AND workspace_id NOT IN (SELECT workspace_id FROM session_workspaces WHERE session_id = ${toSessionId})`);
 }
-
-export const createSession = spaceFn(createSessionImpl);
-export const getSession = spaceFn(getSessionImpl);
-export const updateSession = spaceFn(updateSessionImpl);
-export const isSessionPr = spaceFn(isSessionPrImpl);
-export const touchSession = spaceFn(touchSessionImpl);
-export const listSessions = spaceFn(listSessionsImpl);
-export const listThreadSegments = spaceFn(listThreadSegmentsImpl);
-export const listChildSessions = spaceFn(listChildSessionsImpl);
-export const listStaleSessions = spaceFn(listStaleSessionsImpl);
-export const listSessionWorkspaces = spaceFn(listSessionWorkspacesImpl);
-export const deleteSessionWorkspace = spaceFn(deleteSessionWorkspaceImpl);
-export const getSessionWorkspace = spaceFn(getSessionWorkspaceImpl);
-export const upsertSessionWorkspace = spaceFn(upsertSessionWorkspaceImpl);
-export const updateSessionWorkspace = spaceFn(updateSessionWorkspaceImpl);
-export const moveSessionWorkspaces = spaceFn(moveSessionWorkspacesImpl);

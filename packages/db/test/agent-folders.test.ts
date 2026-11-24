@@ -11,22 +11,26 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   TENANT_MIGRATIONS,
   dropSpaceSchema,
-  getAgentWithGrants,
-  getSessionWorkspace,
-  isSessionPr,
-  listAgentWorkspaceIds,
-  listSessionWorkspaces,
   migrateLandlord,
   migrateTenant,
-  moveSessionWorkspaces,
   schemaNameForSpace,
-  setAgentWorkspaces,
-  updateSessionWorkspace,
-  upsertSessionWorkspace,
 } from "../src/index.js";
 import type { TenantDb } from "../src/index.js";
 import { tenantDrizzle } from "../src/pg/pool.js";
 import { BASE_URL, postgresReachable, SKIP_MESSAGE, pgOnly } from "./helpers.js";
+import {
+  getAgentWithGrants,
+  listAgentWorkspaceIds,
+  setAgentWorkspaces,
+} from "../src/repos/agents.js";
+import {
+  getSessionWorkspace,
+  isSessionPr,
+  listSessionWorkspaces,
+  moveSessionWorkspaces,
+  updateSessionWorkspace,
+  upsertSessionWorkspace,
+} from "../src/repos/sessions.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -139,7 +143,10 @@ describe.skipIf(!reachable || pgOnly)("tenant 0006: agent folders", () => {
       checkoutPath: "/x",
     });
     await updateSessionWorkspace(db, s, ws[2]!, { prUrl: "https://github.com/o/r/pull/9" });
-    await client.query(`update sessions set pr_url = $1 where id = $2`, ["https://github.com/o/r/pull/11", s]);
+    await client.query(`update sessions set pr_url = $1 where id = $2`, [
+      "https://github.com/o/r/pull/11",
+      s,
+    ]);
     expect(await isSessionPr(db, "https://github.com/O/R/pull/9")).toBe(true);
     expect(await isSessionPr(db, "https://github.com/o/r/pull/11")).toBe(true);
     expect(await isSessionPr(db, "https://github.com/o/r/pull/10")).toBe(false);

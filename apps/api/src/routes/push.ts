@@ -83,8 +83,8 @@ export function pushRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.get("/api/push", { config: none, schema: { response: { 200: pushStateSchema } } }, async (req) => {
     const user = userOf(req);
-    const rows = await listPushSubscriptions(undefined, user.id);
-    const prefs = await getPushPrefs(undefined, user.id);
+    const rows = await listPushSubscriptions(user.id);
+    const prefs = await getPushPrefs(user.id);
     return { available: publicKey !== null, publicKey, devices: rows.map(deviceDto), prefs };
   });
 
@@ -110,7 +110,7 @@ export function pushRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.delete("/api/push/subscriptions/:id", { config: none, schema: { params: idParam } }, async (req, reply) => {
     const user = userOf(req);
-    const ok = await deletePushSubscription(undefined, user.id, req.params.id);
+    const ok = await deletePushSubscription(user.id, req.params.id);
     if (!ok) throw notFound("That device");
     return reply.code(204).send();
   });
@@ -121,7 +121,7 @@ export function pushRoutes(app: ZApp, ctx: RouteContext): void {
     { config: none, schema: { body: pushUnsubscribeInputSchema } },
     async (req, reply) => {
       const user = userOf(req);
-      await deletePushSubscriptionByEndpoint(undefined, user.id, req.body.endpoint);
+      await deletePushSubscriptionByEndpoint(user.id, req.body.endpoint);
       return reply.code(204).send();
     },
   );
@@ -131,7 +131,7 @@ export function pushRoutes(app: ZApp, ctx: RouteContext): void {
     { config: none, schema: { body: pushPrefsPatchSchema, response: { 200: pushPrefsSchema } } },
     async (req) => {
       const user = userOf(req);
-      return setPushPrefs(undefined, user.id, req.body);
+      return setPushPrefs(user.id, req.body);
     },
   );
 
@@ -143,7 +143,7 @@ export function pushRoutes(app: ZApp, ctx: RouteContext): void {
       const user = userOf(req);
       const id = req.body.deviceId;
       if (id) {
-        const mine = await listPushSubscriptions(undefined, user.id);
+        const mine = await listPushSubscriptions(user.id);
         if (!mine.some((r) => r.id === id)) throw notFound("That device");
       }
       return push.test(user.id, id);

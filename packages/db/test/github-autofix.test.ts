@@ -9,6 +9,16 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
+  TENANT_MIGRATIONS,
+  dropSpaceSchema,
+  migrateLandlord,
+  migrateTenant,
+  schemaNameForSpace,
+} from "../src/index.js";
+import type { TenantDb } from "../src/index.js";
+import { tenantDrizzle } from "../src/pg/pool.js";
+import { BASE_URL, postgresReachable, SKIP_MESSAGE, pgOnly } from "./helpers.js";
+import {
   getGhChecks,
   getGhPr,
   getGhQuestions,
@@ -21,11 +31,7 @@ import {
   setGhPrCi,
   syncGhPrOpenQuestions,
   updateGhQuestion,
-} from "../src/github.js";
-import { TENANT_MIGRATIONS, dropSpaceSchema, migrateLandlord, migrateTenant, schemaNameForSpace } from "../src/index.js";
-import type { TenantDb } from "../src/index.js";
-import { tenantDrizzle } from "../src/pg/pool.js";
-import { BASE_URL, postgresReachable, SKIP_MESSAGE, pgOnly } from "./helpers.js";
+} from "../src/repos/github.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -35,7 +41,15 @@ const V1_FINDINGS = {
   version: 1,
   summary: "One thing.",
   findings: [
-    { severity: "needs_human", category: "design", path: null, line: null, title: "T", body: "B", fix: null },
+    {
+      severity: "needs_human",
+      category: "design",
+      path: null,
+      line: null,
+      title: "T",
+      body: "B",
+      fix: null,
+    },
   ],
 };
 
@@ -92,10 +106,26 @@ describe.skipIf(!reachable || pgOnly)("tenant 0016: github autofix", () => {
       [SHA],
     );
     reviewId = (
-      await client.query<{ id: string }>(run, ["review", "escalated", "needs_human", SHA, 1, V1_FINDINGS, null])
+      await client.query<{ id: string }>(run, [
+        "review",
+        "escalated",
+        "needs_human",
+        SHA,
+        1,
+        V1_FINDINGS,
+        null,
+      ])
     ).rows[0]!.id;
     fixId = (
-      await client.query<{ id: string }>(run, ["fix", "escalated", "checks_failed", SHA, 0, null, reviewId])
+      await client.query<{ id: string }>(run, [
+        "fix",
+        "escalated",
+        "checks_failed",
+        SHA,
+        0,
+        null,
+        reviewId,
+      ])
     ).rows[0]!.id;
     await migrateTenant(schemaName, undefined, BASE_URL);
     db = tenantDrizzle(client);
@@ -111,9 +141,18 @@ describe.skipIf(!reachable || pgOnly)("tenant 0016: github autofix", () => {
     const pr = await getGhPr(db, "acme/app", 7);
     expect(pr).toMatchObject({ reviews: 1, fixPrs: 1, openQuestions: 0, readySha: null });
     const review = await getGhRun(db, reviewId);
-    expect(review).toMatchObject({ state: "escalated", reason: "needs_human", attempts: 0, checks: null, delivered: null });
+    expect(review).toMatchObject({
+      state: "escalated",
+      reason: "needs_human",
+      attempts: 0,
+      checks: null,
+      delivered: null,
+    });
     expect(review?.findings).toEqual(V1_FINDINGS);
-    expect(await getGhRun(db, fixId)).toMatchObject({ reason: "checks_failed", reviewRunId: reviewId });
+    expect(await getGhRun(db, fixId)).toMatchObject({
+      reason: "checks_failed",
+      reviewRunId: reviewId,
+    });
   });
 
   it("takes the new reasons in their states only, and a delivery from the list", async () => {
@@ -129,11 +168,15 @@ describe.skipIf(!reachable || pgOnly)("tenant 0016: github autofix", () => {
       fromFork: false,
       reviewRunId: reviewId,
     };
-    await expect(insertGhRun(db, { ...base, state: "skipped", reason: "rounds_used" })).resolves.toMatchObject({
+    await expect(
+      insertGhRun(db, { ...base, state: "skipped", reason: "rounds_used" }),
+    ).resolves.toMatchObject({
       reason: "rounds_used",
     });
     for (const reason of ["checks_baseline_red", "attempts_used"]) {
-      await expect(insertGhRun(db, { ...base, state: "escalated", reason, attempts: 4 })).resolves.toMatchObject({
+      await expect(
+        insertGhRun(db, { ...base, state: "escalated", reason, attempts: 4 }),
+      ).resolves.toMatchObject({
         attempts: 4,
       });
       await expect(insertGhRun(db, { ...base, state: "failed", reason })).rejects.toThrow();
@@ -142,7 +185,9 @@ describe.skipIf(!reachable || pgOnly)("tenant 0016: github autofix", () => {
     await expect(
       insertGhRun(db, { ...base, state: "fixed", delivered: "landed", attempts: 1, checks }),
     ).resolves.toMatchObject({ delivered: "landed", checks });
-    await expect(insertGhRun(db, { ...base, state: "fixed", delivered: "merged" })).rejects.toThrow();
+    await expect(
+      insertGhRun(db, { ...base, state: "fixed", delivered: "merged" }),
+    ).rejects.toThrow();
     await expect(insertGhRun(db, { ...base, state: "fixed", attempts: -1 })).rejects.toThrow();
   });
 
@@ -160,7 +205,13 @@ describe.skipIf(!reachable || pgOnly)("tenant 0016: github autofix", () => {
     const put = (hash: string) =>
       client.query(
         `insert into gh_checks (full_name, head_sha, commands_hash, results) values ('acme/app', $1, $2, $3)`,
-        [SHA, hash, JSON.stringify([{ command: "pnpm test", exit: 0, timedOut: false, durationMs: 10, tail: "" }])],
+        [
+          SHA,
+          hash,
+          JSON.stringify([
+            { command: "pnpm test", exit: 0, timedOut: false, durationMs: 10, tail: "" },
+          ]),
+        ],
       );
     await put("h1");
     await put("h2");
@@ -170,7 +221,9 @@ describe.skipIf(!reachable || pgOnly)("tenant 0016: github autofix", () => {
   it("reads and replaces a head's cached results through the repository", async () => {
     const key = { fullName: "acme/app", headSha: SHA, commandsHash: "h3" };
     expect(await getGhChecks(db, key)).toBeNull();
-    const first = [{ command: "pnpm lint", exit: 1, timedOut: false, durationMs: 5, tail: "1 error" }];
+    const first = [
+      { command: "pnpm lint", exit: 1, timedOut: false, durationMs: 5, tail: "1 error" },
+    ];
     await saveGhChecks(db, { ...key, results: first });
     expect(await getGhChecks(db, key)).toMatchObject({ ...key, results: first });
     const second = [{ command: "pnpm lint", exit: 0, timedOut: false, durationMs: 4, tail: "" }];
@@ -193,15 +246,32 @@ describe.skipIf(!reachable || pgOnly)("tenant 0016: github autofix", () => {
       state: "escalated",
       reason: "needs_human",
     });
-    const rows = (i: number) => ({ fullName: "acme/app", prNumber: 7, reviewRunId: review.id, findingIndex: i });
+    const rows = (i: number) => ({
+      fullName: "acme/app",
+      prNumber: 7,
+      reviewRunId: review.id,
+      findingIndex: i,
+    });
     const first = await insertGhQuestions(db, [rows(0), rows(2)]);
-    expect(first.map((q) => [q.findingIndex, q.state])).toEqual([[0, "asked"], [2, "asked"]]);
+    expect(first.map((q) => [q.findingIndex, q.state])).toEqual([
+      [0, "asked"],
+      [2, "asked"],
+    ]);
     // Asked again (a retried review): the same rows, nothing new.
     const again = await insertGhQuestions(db, [rows(0), rows(2)]);
     expect(again.map((q) => q.id)).toEqual(first.map((q) => q.id));
-    const before = (await listGhQuestions(db, { fullName: "acme/app", prNumber: 7, states: ["asked"] })).length;
+    const before = (
+      await listGhQuestions(db, { fullName: "acme/app", prNumber: 7, states: ["asked"] })
+    ).length;
     const at = new Date();
-    expect(await updateGhQuestion(db, first[0]!.id, { state: "answered", answeredBy: 9, answeredAt: at }, ["asked"])).toMatchObject({ state: "answered", answeredBy: 9 });
+    expect(
+      await updateGhQuestion(
+        db,
+        first[0]!.id,
+        { state: "answered", answeredBy: 9, answeredAt: at },
+        ["asked"],
+      ),
+    ).toMatchObject({ state: "answered", answeredBy: 9 });
     expect(await updateGhQuestion(db, first[0]!.id, { state: "dropped" }, ["asked"])).toBeNull();
     expect(await syncGhPrOpenQuestions(db, "acme/app", 7)).toBe(before - 1);
     expect((await getGhPr(db, "acme/app", 7))?.openQuestions).toBe(before - 1);
@@ -211,11 +281,25 @@ describe.skipIf(!reachable || pgOnly)("tenant 0016: github autofix", () => {
 
   it("tenant 0022: keeps the CI watch's state per head, and lists the heads due a look", async () => {
     const pr = await getGhPr(db, "acme/app", 7);
-    expect(pr).toMatchObject({ ciSha: null, ciState: null, ciCheckedAt: null, ciNextAt: null, ciReranSha: null, ciFiredSha: null });
+    expect(pr).toMatchObject({
+      ciSha: null,
+      ciState: null,
+      ciCheckedAt: null,
+      ciNextAt: null,
+      ciReranSha: null,
+      ciFiredSha: null,
+    });
     const now = new Date("2026-11-23T10:00:00Z");
     expect((await listGhPrsCiDue(db, "acme/app", now)).map((p) => p.number)).toEqual([7]); // never read
     const next = new Date(now.getTime() + 30_000);
-    expect(await setGhPrCi(db, "acme/app", 7, SHA, { ciSha: SHA, ciState: "pending", ciCheckedAt: now, ciNextAt: next })).toBe(true);
+    expect(
+      await setGhPrCi(db, "acme/app", 7, SHA, {
+        ciSha: SHA,
+        ciState: "pending",
+        ciCheckedAt: now,
+        ciNextAt: next,
+      }),
+    ).toBe(true);
     expect(await listGhPrsCiDue(db, "acme/app", now)).toEqual([]);
     expect((await listGhPrsCiDue(db, "acme/app", next)).map((p) => p.number)).toEqual([7]);
     // Done with the head: not due again, until the head moves.

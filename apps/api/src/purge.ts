@@ -220,7 +220,7 @@ async function installEntries(dataDir: string): Promise<string[]> {
  * `o.kill` replaces `stopRunUser`'s kill (tests).
  */
 export async function deleteInstall(deps: ApiDeps, log: Log, o: StopOptions = {}): Promise<string[]> {
-  const all = await listSpaces(undefined, { includeArchived: true });
+  const all = await listSpaces({ includeArchived: true });
   const folders = new Map<string, string[]>();
   for (const s of all) folders.set(s.id, HEX_RE.test(s.schemaName.slice("space_".length)) ? spaceFolders(s, await runIdsOf(s)) : []);
   for (const s of all) {

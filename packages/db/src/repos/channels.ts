@@ -1,6 +1,5 @@
 import { ts } from "../codec.js";
 import type { Db } from "../db.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import { at, insertValues, strN } from "./sql-write.js";
 import type { Raw } from "./sql-write.js";
@@ -25,7 +24,7 @@ const toBinding = (r: Raw): ChannelBinding => ({
 });
 
 /** The session a channel conversation (a Slack thread) is bound to. */
-async function getChannelBindingImpl(
+export async function getChannelBinding(
   db: Db,
   channelId: string,
   conversationKey: string,
@@ -41,7 +40,7 @@ async function getChannelBindingImpl(
  * Binds (or re-binds) a channel conversation to a session. `placeId` (where replies go, e.g. a
  * Slack channel id) is stored when given; omitted, a re-bind keeps the one already stored.
  */
-async function bindChannelImpl(
+export async function bindChannel(
   db: Db,
   b: { channelId: string; conversationKey: string; sessionId: string; placeId?: string | null },
 ): Promise<ChannelBinding> {
@@ -69,7 +68,7 @@ async function bindChannelImpl(
 }
 
 /** Records where replies to a bound conversation go. Null when the conversation is not bound. */
-async function setChannelPlaceImpl(
+export async function setChannelPlace(
   db: Db,
   channelId: string,
   conversationKey: string,
@@ -83,17 +82,18 @@ async function setChannelPlaceImpl(
 }
 
 /** SLK-5 dedup: true the first time an inbound message is seen, false on every repeat. */
-async function claimInboundImpl(db: Db, channelId: string, externalId: string): Promise<boolean> {
+export async function claimInbound(
+  db: Db,
+  channelId: string,
+  externalId: string,
+): Promise<boolean> {
   const values = insertValues({
     channel_id: channelId,
     external_id: externalId,
     created_at: ts.enc(new Date(), db.kind),
   });
-  const { changes } = await db.run(sql`INSERT INTO channel_inbound ${values} ON CONFLICT DO NOTHING`);
+  const { changes } = await db.run(
+    sql`INSERT INTO channel_inbound ${values} ON CONFLICT DO NOTHING`,
+  );
   return changes > 0;
 }
-
-export const getChannelBinding = spaceFn(getChannelBindingImpl);
-export const bindChannel = spaceFn(bindChannelImpl);
-export const setChannelPlace = spaceFn(setChannelPlaceImpl);
-export const claimInbound = spaceFn(claimInboundImpl);

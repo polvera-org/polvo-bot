@@ -1,7 +1,6 @@
 import { arr, json, nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import type { CredentialType } from "../schema/tenant.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import type { Dialect } from "../sql.js";
 import {
@@ -120,7 +119,7 @@ function credentialColumns(db: Db, c: Partial<CredentialCreate>): Raw {
 const now = (db: Db) => ts.enc(new Date(), db.kind);
 
 /** Unique violation (23505) on a taken label, or a taken (plugin, slot). */
-async function createCredentialImpl(db: Db, input: CredentialCreate): Promise<CredentialMeta> {
+export async function createCredential(db: Db, input: CredentialCreate): Promise<CredentialMeta> {
   const t = now(db);
   const values = insertValues({
     id: newId(),
@@ -129,18 +128,21 @@ async function createCredentialImpl(db: Db, input: CredentialCreate): Promise<Cr
     updated_at: t,
   });
   return toMeta(
-    one(await db.all(sql`INSERT INTO credentials ${values} RETURNING ${META}`), "insert credentials"),
+    one(
+      await db.all(sql`INSERT INTO credentials ${values} RETURNING ${META}`),
+      "insert credentials",
+    ),
     db.kind,
   );
 }
 
-async function getCredentialImpl(db: Db, id: string): Promise<CredentialMeta | null> {
+export async function getCredential(db: Db, id: string): Promise<CredentialMeta | null> {
   const row = await db.one(sql`SELECT ${META} FROM credentials WHERE id = ${id}`);
   return row ? toMeta(row, db.kind) : null;
 }
 
 /** The encrypted bag. Only the engine's secrets module calls this. */
-async function getCredentialSecretImpl(db: Db, id: string): Promise<CredentialSecret | null> {
+export async function getCredentialSecret(db: Db, id: string): Promise<CredentialSecret | null> {
   const row = await db.one(
     sql`SELECT id, type, ciphertext, iv, auth_tag, key_version FROM credentials WHERE id = ${id}`,
   );
@@ -155,7 +157,7 @@ async function getCredentialSecretImpl(db: Db, id: string): Promise<CredentialSe
   };
 }
 
-async function getCredentialBySlotImpl(
+export async function getCredentialBySlot(
   db: Db,
   pluginId: string,
   slot: string,
@@ -167,7 +169,7 @@ async function getCredentialBySlotImpl(
 }
 
 /** Owner credentials and plugin slots, by label. `pluginId` narrows to one plugin's slots. */
-async function listCredentialsImpl(
+export async function listCredentials(
   db: Db,
   opts: { pluginId?: string } = {},
 ): Promise<CredentialMeta[]> {
@@ -176,7 +178,7 @@ async function listCredentialsImpl(
   return rows.map((r) => toMeta(r, db.kind));
 }
 
-async function updateCredentialImpl(
+export async function updateCredential(
   db: Db,
   id: string,
   patch: CredentialPatch,
@@ -187,7 +189,7 @@ async function updateCredentialImpl(
 }
 
 /** Writes a plugin's secret settings field (PLG-9): one row per (plugin, slot). */
-async function upsertSlotCredentialImpl(
+export async function upsertSlotCredential(
   db: Db,
   input: CredentialCreate & { pluginId: string; slot: string },
 ): Promise<CredentialMeta> {
@@ -213,20 +215,10 @@ async function upsertSlotCredentialImpl(
   );
 }
 
-async function deleteCredentialImpl(db: Db, id: string): Promise<boolean> {
+export async function deleteCredential(db: Db, id: string): Promise<boolean> {
   return (await db.run(sql`DELETE FROM credentials WHERE id = ${id}`)).changes > 0;
 }
 
-async function touchCredentialUsedImpl(db: Db, id: string): Promise<void> {
+export async function touchCredentialUsed(db: Db, id: string): Promise<void> {
   await db.run(sql`UPDATE credentials SET last_used_at = ${now(db)} WHERE id = ${id}`);
 }
-
-export const createCredential = spaceFn(createCredentialImpl);
-export const getCredential = spaceFn(getCredentialImpl);
-export const getCredentialSecret = spaceFn(getCredentialSecretImpl);
-export const getCredentialBySlot = spaceFn(getCredentialBySlotImpl);
-export const listCredentials = spaceFn(listCredentialsImpl);
-export const updateCredential = spaceFn(updateCredentialImpl);
-export const upsertSlotCredential = spaceFn(upsertSlotCredentialImpl);
-export const deleteCredential = spaceFn(deleteCredentialImpl);
-export const touchCredentialUsed = spaceFn(touchCredentialUsedImpl);

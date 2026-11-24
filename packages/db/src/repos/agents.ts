@@ -1,6 +1,5 @@
 import { arr, bool, ts } from "../codec.js";
 import type { Db } from "../db.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
 import { toSkill } from "./skills.js";
@@ -15,7 +14,6 @@ import {
   newId,
   numN,
   setList,
-  spaceTxFn,
   strN,
 } from "./sql-write.js";
 import type { Raw } from "./sql-write.js";
@@ -144,7 +142,7 @@ function agentColumns(db: Db, a: AgentPatch): Raw {
 const now = (db: Db) => ts.enc(new Date(), db.kind);
 
 /** Unique violation (23505, `agents_slug_live_uq`) on a slug taken by a live agent. */
-async function createAgentImpl(db: Db, input: AgentCreate): Promise<Agent> {
+export async function createAgent(db: Db, input: AgentCreate): Promise<Agent> {
   const t = now(db);
   const values = insertValues({
     id: newId(),
@@ -156,19 +154,19 @@ async function createAgentImpl(db: Db, input: AgentCreate): Promise<Agent> {
 }
 
 /** By id, deleted or not (history needs deleted agents). */
-async function getAgentImpl(db: Db, id: string): Promise<Agent | null> {
+export async function getAgent(db: Db, id: string): Promise<Agent | null> {
   const row = await db.one(sql`SELECT * FROM agents WHERE id = ${id}`);
   return row ? toAgent(row) : null;
 }
 
 /** Live agent by slug. */
-async function getAgentBySlugImpl(db: Db, slug: string): Promise<Agent | null> {
+export async function getAgentBySlug(db: Db, slug: string): Promise<Agent | null> {
   const row = await db.one(sql`SELECT * FROM agents WHERE slug = ${slug} AND deleted_at IS NULL`);
   return row ? toAgent(row) : null;
 }
 
-async function getAgentWithGrantsImpl(db: Db, id: string): Promise<AgentWithGrants | null> {
-  const agent = await getAgentImpl(db, id);
+export async function getAgentWithGrants(db: Db, id: string): Promise<AgentWithGrants | null> {
+  const agent = await getAgent(db, id);
   if (!agent) return null;
   // One client runs one query at a time: sequential, never Promise.all over `db`.
   const skillRows = await db.all<{ id: string }>(
@@ -177,7 +175,7 @@ async function getAgentWithGrantsImpl(db: Db, id: string): Promise<AgentWithGran
   const credRows = await db.all<{ id: string }>(
     sql`SELECT credential_id AS id FROM agent_credentials WHERE agent_id = ${id} ORDER BY credential_id`,
   );
-  const extraWorkspaceIds = await listAgentWorkspaceIdsImpl(db, id);
+  const extraWorkspaceIds = await listAgentWorkspaceIds(db, id);
   return {
     agent,
     skillIds: skillRows.map((r) => r.id),
@@ -187,7 +185,7 @@ async function getAgentWithGrantsImpl(db: Db, id: string): Promise<AgentWithGran
 }
 
 /** Live agents by name. `directChatOnly` = the ones offered in chat. */
-async function listAgentsImpl(
+export async function listAgents(
   db: Db,
   opts: { includeDeleted?: boolean; directChatOnly?: boolean } = {},
 ): Promise<Agent[]> {
@@ -201,7 +199,7 @@ async function listAgentsImpl(
 }
 
 /** Pauses (`paused`) or resumes an agent. A paused agent starts no new run. */
-async function setAgentPausedImpl(db: Db, id: string, paused: boolean): Promise<Agent | null> {
+export async function setAgentPaused(db: Db, id: string, paused: boolean): Promise<Agent | null> {
   const t = now(db);
   const pausedAt = paused ? sql`coalesce(paused_at, ${t})` : sql`NULL`;
   const row = await db.one(
@@ -210,14 +208,14 @@ async function setAgentPausedImpl(db: Db, id: string, paused: boolean): Promise<
   return row ? toAgent(row) : null;
 }
 
-async function updateAgentImpl(db: Db, id: string, patch: AgentPatch): Promise<Agent | null> {
+export async function updateAgent(db: Db, id: string, patch: AgentPatch): Promise<Agent | null> {
   const set = setList({ ...agentColumns(db, patch), updated_at: now(db) });
   const row = await db.one(sql`UPDATE agents SET ${set} WHERE id = ${id} RETURNING *`);
   return row ? toAgent(row) : null;
 }
 
 /** Soft delete. Null when missing or already deleted. Its edges and grants are removed. */
-async function deleteAgentImpl(db: Db, id: string): Promise<Agent | null> {
+export async function deleteAgent(db: Db, id: string): Promise<Agent | null> {
   const t = now(db);
   const row = await db.one(
     sql`UPDATE agents SET deleted_at = ${t}, updated_at = ${t}
@@ -235,7 +233,7 @@ async function deleteAgentImpl(db: Db, id: string): Promise<Agent | null> {
  * Replaces the agent's skills, in the given order. Several statements: one transaction when
  * called with a `SpaceRef`. A foreign-key violation (23503) names an unknown skill id.
  */
-async function setAgentSkillsImpl(db: Db, agentId: string, skillIds: string[]): Promise<void> {
+export async function setAgentSkills(db: Db, agentId: string, skillIds: string[]): Promise<void> {
   const unique = [...new Set(skillIds)];
   await db.run(sql`DELETE FROM agent_skills WHERE agent_id = ${agentId}`);
   if (unique.length === 0) return;
@@ -252,7 +250,7 @@ async function setAgentSkillsImpl(db: Db, agentId: string, skillIds: string[]): 
 }
 
 /** The agent's skills in their order, with bodies. */
-async function listAgentSkillsImpl(db: Db, agentId: string): Promise<Skill[]> {
+export async function listAgentSkills(db: Db, agentId: string): Promise<Skill[]> {
   const rows = await db.all(
     sql`SELECT s.* FROM agent_skills a JOIN skills s ON s.id = a.skill_id
         WHERE a.agent_id = ${agentId} ORDER BY a.position, s.name`,
@@ -261,7 +259,7 @@ async function listAgentSkillsImpl(db: Db, agentId: string): Promise<Skill[]> {
 }
 
 /** The skill's body when it is attached to this agent; null for an unattached or unknown name. */
-async function getAttachedSkillBodyImpl(
+export async function getAttachedSkillBody(
   db: Db,
   agentId: string,
   name: string,
@@ -276,7 +274,7 @@ async function getAttachedSkillBodyImpl(
 // ── Credential grants (AGT-5) ──────────────────────────────────────────────
 
 /** Replaces the agent's credential grants. Several statements: one transaction given a `SpaceRef`. */
-async function setAgentCredentialsImpl(
+export async function setAgentCredentials(
   db: Db,
   agentId: string,
   credentialIds: string[],
@@ -286,12 +284,16 @@ async function setAgentCredentialsImpl(
   if (unique.length === 0) return;
   const t = now(db);
   const rows = insertRows(
-    unique.map((credentialId) => ({ agent_id: agentId, credential_id: credentialId, created_at: t })),
+    unique.map((credentialId) => ({
+      agent_id: agentId,
+      credential_id: credentialId,
+      created_at: t,
+    })),
   );
   await db.run(sql`INSERT INTO agent_credentials ${rows}`);
 }
 
-async function listAgentCredentialIdsImpl(db: Db, agentId: string): Promise<string[]> {
+export async function listAgentCredentialIds(db: Db, agentId: string): Promise<string[]> {
   const rows = await db.all<{ id: string }>(
     sql`SELECT credential_id AS id FROM agent_credentials WHERE agent_id = ${agentId}`,
   );
@@ -299,7 +301,7 @@ async function listAgentCredentialIdsImpl(db: Db, agentId: string): Promise<stri
 }
 
 /** Every credential granted to at least one agent: these are agent-scoped, not space-wide. */
-async function listGrantedCredentialIdsImpl(db: Db): Promise<string[]> {
+export async function listGrantedCredentialIds(db: Db): Promise<string[]> {
   const rows = await db.all<{ id: string }>(
     sql`SELECT DISTINCT credential_id AS id FROM agent_credentials`,
   );
@@ -309,7 +311,7 @@ async function listGrantedCredentialIdsImpl(db: Db): Promise<string[]> {
 // ── Extra folders (agent_workspaces) ───────────────────────────────────────
 
 /** The agent's extra folders, in order. Never the default (`agents.default_workspace_id`). */
-async function listAgentWorkspaceIdsImpl(db: Db, agentId: string): Promise<string[]> {
+export async function listAgentWorkspaceIds(db: Db, agentId: string): Promise<string[]> {
   const rows = await db.all<{ id: string }>(
     sql`SELECT workspace_id AS id FROM agent_workspaces WHERE agent_id = ${agentId}
         ORDER BY position, workspace_id`,
@@ -318,7 +320,7 @@ async function listAgentWorkspaceIdsImpl(db: Db, agentId: string): Promise<strin
 }
 
 /** Every agent's extra folders, by agent id, in order: for lists that show many agents at once. */
-async function listAllAgentWorkspaceIdsImpl(db: Db): Promise<Map<string, string[]>> {
+export async function listAllAgentWorkspaceIds(db: Db): Promise<Map<string, string[]>> {
   const rows = await db.all<{ agent_id: string; workspace_id: string }>(
     sql`SELECT agent_id, workspace_id FROM agent_workspaces ORDER BY agent_id, position, workspace_id`,
   );
@@ -332,7 +334,7 @@ async function listAllAgentWorkspaceIdsImpl(db: Db): Promise<Map<string, string[
  * statements: one transaction given a `SpaceRef`. A foreign-key violation (23503) names an
  * unknown id.
  */
-async function setAgentWorkspacesImpl(
+export async function setAgentWorkspaces(
   db: Db,
   agentId: string,
   workspaceIds: string[],
@@ -360,7 +362,11 @@ export interface DelegationEdge {
   toAgentId: string;
 }
 
-async function addDelegationEdgeImpl(db: Db, fromAgentId: string, toAgentId: string): Promise<void> {
+export async function addDelegationEdge(
+  db: Db,
+  fromAgentId: string,
+  toAgentId: string,
+): Promise<void> {
   const values = insertValues({
     from_agent_id: fromAgentId,
     to_agent_id: toAgentId,
@@ -369,7 +375,7 @@ async function addDelegationEdgeImpl(db: Db, fromAgentId: string, toAgentId: str
   await db.run(sql`INSERT INTO delegation_edges ${values} ON CONFLICT DO NOTHING`);
 }
 
-async function removeDelegationEdgeImpl(
+export async function removeDelegationEdge(
   db: Db,
   fromAgentId: string,
   toAgentId: string,
@@ -381,18 +387,26 @@ async function removeDelegationEdgeImpl(
 }
 
 /** Replaces who `fromAgentId` may delegate to. Several statements: one transaction given a `SpaceRef`. */
-async function setDelegatesImpl(db: Db, fromAgentId: string, toAgentIds: string[]): Promise<void> {
+export async function setDelegates(
+  db: Db,
+  fromAgentId: string,
+  toAgentIds: string[],
+): Promise<void> {
   const unique = [...new Set(toAgentIds)];
   await db.run(sql`DELETE FROM delegation_edges WHERE from_agent_id = ${fromAgentId}`);
   if (unique.length === 0) return;
   const t = now(db);
   const rows = insertRows(
-    unique.map((toAgentId) => ({ from_agent_id: fromAgentId, to_agent_id: toAgentId, created_at: t })),
+    unique.map((toAgentId) => ({
+      from_agent_id: fromAgentId,
+      to_agent_id: toAgentId,
+      created_at: t,
+    })),
   );
   await db.run(sql`INSERT INTO delegation_edges ${rows}`);
 }
 
-async function listDelegationEdgesImpl(db: Db): Promise<DelegationEdge[]> {
+export async function listDelegationEdges(db: Db): Promise<DelegationEdge[]> {
   return db.all<DelegationEdge>(
     sql`SELECT from_agent_id AS "fromAgentId", to_agent_id AS "toAgentId" FROM delegation_edges
         ORDER BY from_agent_id, to_agent_id`,
@@ -400,7 +414,7 @@ async function listDelegationEdgesImpl(db: Db): Promise<DelegationEdge[]> {
 }
 
 /** Live agents `fromAgentId` may delegate to. */
-async function listDelegatesImpl(db: Db, fromAgentId: string): Promise<Agent[]> {
+export async function listDelegates(db: Db, fromAgentId: string): Promise<Agent[]> {
   const rows = await db.all(
     sql`SELECT a.* FROM delegation_edges e JOIN agents a ON a.id = e.to_agent_id
         WHERE e.from_agent_id = ${fromAgentId} AND a.deleted_at IS NULL ORDER BY a.slug`,
@@ -408,7 +422,7 @@ async function listDelegatesImpl(db: Db, fromAgentId: string): Promise<Agent[]> 
   return rows.map(toAgent);
 }
 
-async function hasDelegationEdgeImpl(
+export async function hasDelegationEdge(
   db: Db,
   fromAgentId: string,
   toAgentId: string,
@@ -421,33 +435,8 @@ async function hasDelegationEdgeImpl(
 }
 
 /** Agents by id (any state), for hydrating lists. */
-async function getAgentsByIdsImpl(db: Db, ids: string[]): Promise<Agent[]> {
+export async function getAgentsByIds(db: Db, ids: string[]): Promise<Agent[]> {
   if (ids.length === 0) return [];
   const rows = await db.all(sql`SELECT * FROM agents WHERE id IN ${sql.in(ids)}`);
   return rows.map(toAgent);
 }
-
-export const createAgent = spaceFn(createAgentImpl);
-export const getAgent = spaceFn(getAgentImpl);
-export const getAgentBySlug = spaceFn(getAgentBySlugImpl);
-export const getAgentWithGrants = spaceFn(getAgentWithGrantsImpl);
-export const listAgents = spaceFn(listAgentsImpl);
-export const setAgentPaused = spaceFn(setAgentPausedImpl);
-export const updateAgent = spaceFn(updateAgentImpl);
-export const deleteAgent = spaceTxFn(deleteAgentImpl);
-export const setAgentSkills = spaceTxFn(setAgentSkillsImpl);
-export const listAgentSkills = spaceFn(listAgentSkillsImpl);
-export const getAttachedSkillBody = spaceFn(getAttachedSkillBodyImpl);
-export const setAgentCredentials = spaceTxFn(setAgentCredentialsImpl);
-export const listAgentCredentialIds = spaceFn(listAgentCredentialIdsImpl);
-export const listGrantedCredentialIds = spaceFn(listGrantedCredentialIdsImpl);
-export const listAgentWorkspaceIds = spaceFn(listAgentWorkspaceIdsImpl);
-export const listAllAgentWorkspaceIds = spaceFn(listAllAgentWorkspaceIdsImpl);
-export const setAgentWorkspaces = spaceTxFn(setAgentWorkspacesImpl);
-export const addDelegationEdge = spaceFn(addDelegationEdgeImpl);
-export const removeDelegationEdge = spaceFn(removeDelegationEdgeImpl);
-export const setDelegates = spaceTxFn(setDelegatesImpl);
-export const listDelegationEdges = spaceFn(listDelegationEdgesImpl);
-export const listDelegates = spaceFn(listDelegatesImpl);
-export const hasDelegationEdge = spaceFn(hasDelegationEdgeImpl);
-export const getAgentsByIds = spaceFn(getAgentsByIdsImpl);

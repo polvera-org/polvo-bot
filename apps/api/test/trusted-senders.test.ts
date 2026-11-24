@@ -2,7 +2,7 @@
 // agent's computer from a channel message, so only the space's owner may change it. A plain member
 // gets 403 and nothing is stored; anything else in the plugin's settings a member may still save.
 // (An agent cannot reach the API at all: a harness has no session cookie.)
-import { addMember, listAudit, listPluginStates, withLandlordDb, withSpaceDb } from "@polvo/db";
+import { addMember, listAudit, listPluginStates } from "@polvo/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
@@ -29,21 +29,19 @@ describe.skipIf(!reachable)("a channel's trusted senders are the owner's to chan
     w.call("PATCH", "/api/plugins/echo", { cookie, space, body: { config } });
   const stored = async () => {
     const ref = await w.spaceRef(space);
-    const rows = await withSpaceDb({ spaceId: ref.id, schemaName: ref.schemaName }, (db) => listPluginStates(db));
+    const rows = await listPluginStates(ref);
     return (rows.find((r) => r.pluginId === "echo")?.config ?? {}) as Record<string, unknown>;
   };
   const audits = async () => {
     const ref = await w.spaceRef(space);
-    return withSpaceDb({ spaceId: ref.id, schemaName: ref.schemaName }, (db) =>
-      listAudit(db, { action: "plugin.trusted_senders", target: "echo" }),
-    );
+    return listAudit(ref, { action: "plugin.trusted_senders", target: "echo" });
   };
   const asMember = async (fn: () => Promise<void>) => {
-    await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "member" }));
+    await addMember({ spaceId: space, userId, role: "member" });
     try {
       await fn();
     } finally {
-      await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "owner" }));
+      await addMember({ spaceId: space, userId, role: "owner" });
     }
   };
 

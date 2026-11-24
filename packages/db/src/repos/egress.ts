@@ -1,7 +1,6 @@
 import { bool, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import type { EgressRefusal } from "../schema/tenant.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import { at, flag, insertRows, num, strN } from "./sql-write.js";
 import type { Raw } from "./sql-write.js";
@@ -50,7 +49,7 @@ const toEgress = (r: Raw): RunEgress => ({
  * Adds counts: a new (run, host, port, verdict) is inserted, a known one gets its `connects`
  * added and its first and last times widened. Host names are stored lower case.
  */
-async function addRunEgressImpl(db: Db, counts: RunEgressCount[]): Promise<void> {
+export async function addRunEgress(db: Db, counts: RunEgressCount[]): Promise<void> {
   if (counts.length === 0) return;
   const rows = insertRows(
     counts.map((c) => ({
@@ -78,7 +77,7 @@ async function addRunEgressImpl(db: Db, counts: RunEgressCount[]): Promise<void>
 }
 
 /** One run's hosts, most connections first. */
-async function listRunEgressImpl(db: Db, runId: string): Promise<RunEgress[]> {
+export async function listRunEgress(db: Db, runId: string): Promise<RunEgress[]> {
   const rows = await db.all(
     sql`SELECT * FROM run_egress WHERE run_id = ${runId} ORDER BY connects DESC, host, port`,
   );
@@ -98,7 +97,7 @@ export interface SpaceEgressRow {
 }
 
 /** The space's hosts last reached at or after `since`, most connections first. */
-async function listSpaceEgressImpl(
+export async function listSpaceEgress(
   db: Db,
   o: { since: Date; refusedOnly?: boolean; limit?: number },
 ): Promise<SpaceEgressRow[]> {
@@ -129,12 +128,7 @@ async function listSpaceEgressImpl(
 }
 
 /** Removes rows last seen before `before` (the sweep keeps 30 days). Returns how many. */
-async function deleteRunEgressBeforeImpl(db: Db, before: Date): Promise<number> {
+export async function deleteRunEgressBefore(db: Db, before: Date): Promise<number> {
   return (await db.run(sql`DELETE FROM run_egress WHERE last_at < ${ts.enc(before, db.kind)}`))
     .changes;
 }
-
-export const addRunEgress = spaceFn(addRunEgressImpl);
-export const listRunEgress = spaceFn(listRunEgressImpl);
-export const listSpaceEgress = spaceFn(listSpaceEgressImpl);
-export const deleteRunEgressBefore = spaceFn(deleteRunEgressBeforeImpl);

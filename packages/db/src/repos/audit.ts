@@ -1,7 +1,6 @@
 import { json, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import type { ActorKind } from "../schema/tenant.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import type { Dialect } from "../sql.js";
 import { at, insertValues, newId, parsed, strN } from "./sql-write.js";
@@ -30,7 +29,7 @@ const toAudit = (r: Raw, d: Dialect): AuditRow => ({
   createdAt: at(r.created_at),
 });
 
-async function writeAuditImpl(
+export async function writeAudit(
   db: Db,
   row: {
     actor: { kind: ActorKind; ref?: string | null };
@@ -55,7 +54,7 @@ async function writeAuditImpl(
 }
 
 /** Newest first; `before` pages by `created_at`. */
-async function listAuditImpl(
+export async function listAudit(
   db: Db,
   opts: { target?: string; action?: string; before?: Date; limit?: number } = {},
 ): Promise<AuditRow[]> {
@@ -69,6 +68,3 @@ async function listAuditImpl(
   );
   return rows.map((r) => toAudit(r, db.kind));
 }
-
-export const writeAudit = spaceFn(writeAuditImpl);
-export const listAudit = spaceFn(listAuditImpl);

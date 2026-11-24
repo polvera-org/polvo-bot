@@ -48,8 +48,8 @@ export function accountRoutes(app: ZApp, ctx: RouteContext): void {
 
   /** The space, when the signed-in user owns it. */
   const ownedSpace = async (user: AuthUser, spaceId: string): Promise<Space> => {
-    const member = await getMembership(undefined, spaceId, user.id);
-    const space = member ? await getSpace(undefined, spaceId) : null;
+    const member = await getMembership(spaceId, user.id);
+    const space = member ? await getSpace(spaceId) : null;
     if (!member || !space) throw notFound("That space");
     if (member.role !== "owner" || space.ownerUserId !== user.id)
       throw new ApiError("forbidden", "Only the space's owner can delete it.");
@@ -92,7 +92,7 @@ export function accountRoutes(app: ZApp, ctx: RouteContext): void {
     async (req, reply) => {
       limitTries(req, reply);
       const user = userOf(req);
-      const claim = await getBootstrap(undefined);
+      const claim = await getBootstrap();
       if (claim?.ownerUserId !== user.id) throw new ApiError("forbidden", "Only the owner can delete this account.");
       const space = await ownedSpace(user, req.body.spaceId);
       checkPhrase(req.body.confirm, space);

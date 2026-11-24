@@ -1,15 +1,12 @@
 import { randomUUID } from "node:crypto";
 
 import { arr, bool, json, ts } from "../codec.js";
-import { isDb } from "../db.js";
-import type { Db, SpaceRef } from "../db.js";
-import { inSpaceTx } from "../scope.js";
 import { sql } from "../sql.js";
 import type { Dialect, Sql } from "../sql.js";
 
 /**
  * Small pieces the raw-SQL repositories share: a column list and its values from a record, a
- * `SET` list, the row shape the port returns, and the public form of a multi-statement function.
+ * `SET` list, the row shape the port returns.
  * Keys are column names (snake_case); values must already be encoded (see `../codec.ts`).
  */
 
@@ -75,16 +72,4 @@ export const strN = (v: unknown): string | null => (v as string | null | undefin
 export const numN = (v: unknown): number | null => (v === null || v === undefined ? null : num(v));
 
 /** Driver bytes (`Buffer` on Postgres, `Uint8Array` on SQLite) → Buffer. */
-export const buf = (v: unknown): Buffer =>
-  Buffer.isBuffer(v) ? v : Buffer.from(v as Uint8Array);
-
-/**
- * The public form of a repository function that runs several statements. Given a `SpaceRef` it
- * runs in one transaction; given a handle (the shim, until s5) it joins the caller's.
- */
-export function spaceTxFn<A extends unknown[], R>(
-  fn: (db: Db, ...args: A) => Promise<R>,
-): (target: SpaceRef | Db, ...args: A) => Promise<R> {
-  return (target, ...args) =>
-    isDb(target) ? fn(target, ...args) : inSpaceTx(target, (db) => fn(db, ...args));
-}
+export const buf = (v: unknown): Buffer => (Buffer.isBuffer(v) ? v : Buffer.from(v as Uint8Array));

@@ -10,7 +10,14 @@ import path from "node:path";
 import { createAutomations } from "@polvo/automations";
 import type { Automations } from "@polvo/automations";
 import { bundles, catalog } from "@polvo/bundles";
-import { closePool, createPool, listPluginStates, migrateAll, savePluginData, savePluginState, withSpaceDb } from "@polvo/db";
+import {
+  closePool,
+  createPool,
+  listPluginStates,
+  migrateAll,
+  savePluginData,
+  savePluginState,
+} from "@polvo/db";
 import {
   DEFAULT_ENGINE_CONFIG,
   createBudgetService,
@@ -184,14 +191,14 @@ const echoPlugin = definePlugin({
 /** The kernel's plugin state in the space's `plugin_state` table (what `assemble` wires too). */
 const dbPluginStore: PluginStateStore = {
   async list(space) {
-    const rows = await withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, (db) => listPluginStates(db));
+    const rows = await listPluginStates(space);
     return rows.map((r) => ({ pluginId: r.pluginId, enabled: r.enabled, config: (r.config as Record<string, unknown>) ?? {}, data: (r.data as Record<string, unknown>) ?? {} }));
   },
   async save(space, s) {
-    await withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, (db) => savePluginState(db, s));
+    await savePluginState(space, s);
   },
   async saveData(space, pluginId, data) {
-    await withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, (db) => savePluginData(db, pluginId, data));
+    await savePluginData(space, pluginId, data);
   },
 };
 

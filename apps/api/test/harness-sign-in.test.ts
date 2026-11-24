@@ -132,12 +132,12 @@ describe.skipIf(!reachable)("harness sign-in routes", () => {
 
   it("a plain member cannot read or start it (403)", async () => {
     useLogin();
-    await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "member" }));
+    await addMember({ spaceId: space, userId, role: "member" });
     try {
       expect((await get()).statusCode).toBe(403);
       expect((await start()).statusCode).toBe(403);
     } finally {
-      await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "owner" }));
+      await addMember({ spaceId: space, userId, role: "owner" });
     }
   });
 

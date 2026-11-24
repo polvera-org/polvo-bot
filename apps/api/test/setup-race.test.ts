@@ -1,6 +1,6 @@
 // First-run setup under double submits (AUTH-1): exactly one owner, and setup closes for good.
 // Started from the reviewer's probes (two simultaneous POST /api/setup, same or different email).
-import { getBootstrap, getPool, setBootstrapOwner, withLandlordDb } from "@polvo/db";
+import { getBootstrap, getPool, setBootstrapOwner } from "@polvo/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
@@ -65,7 +65,7 @@ describe.skipIf(!reachable)("setup under double submits", () => {
     await getPool().query("insert into bootstrap (id, user_email) values (1, 'one@test.invalid')");
     const second = await w.call("POST", "/api/setup", { body: body("one@test.invalid", 2) });
     expect(second.statusCode).toBe(409);
-    const claim = await withLandlordDb((db) => getBootstrap(db));
+    const claim = await getBootstrap();
     expect(claim).toMatchObject({ userEmail: "one@test.invalid", ownerUserId: null });
   });
 
@@ -92,8 +92,8 @@ describe.skipIf(!reachable)("setup under double submits", () => {
     const res = await w.call("POST", "/api/setup", { body: body("one@test.invalid", 1) });
     const userId = res.json<{ user: { id: string } }>().user.id;
     await getPool().query("delete from bootstrap");
-    await withLandlordDb((db) => setBootstrapOwner(db, userId));
-    expect(await withLandlordDb((db) => getBootstrap(db))).toMatchObject({
+    await setBootstrapOwner(userId);
+    expect(await getBootstrap()).toMatchObject({
       ownerUserId: userId,
       userEmail: "one@test.invalid",
     });

@@ -5,15 +5,11 @@ import { existsSync } from "node:fs";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import {
-  getMembership,
-  getSpace,
-  landlordQ,
-  purgeSpace,
-} from "../src/index.js";
+import { landlordQ, purgeSpace } from "../src/index.js";
 import { activeSqlite } from "../src/sqlite/adapter.js";
 import { openTestDb, postgresReachable, SKIP_MESSAGE, SQLITE, withLandlordDb } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
+import { getMembership, getSpace } from "../src/repos/landlord.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
@@ -22,8 +18,12 @@ if (!reachable) console.warn(SKIP_MESSAGE);
 const schemaExists = async (name: string): Promise<boolean> =>
   SQLITE
     ? existsSync(activeSqlite().spacePath(name))
-    : (await landlordQ<{ n: number }>("select count(*)::int as n from information_schema.schemata where schema_name = $1", [name]))
-    .rows[0]!.n > 0;
+    : (
+        await landlordQ<{ n: number }>(
+          "select count(*)::int as n from information_schema.schemata where schema_name = $1",
+          [name],
+        )
+      ).rows[0]!.n > 0;
 
 describe.skipIf(!reachable)("purgeSpace", () => {
   let t: TestSpaces;

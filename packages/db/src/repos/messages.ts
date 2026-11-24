@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { json } from "../codec.js";
 import type { Db } from "../db.js";
 import type { AuthorKind, MessageStatus } from "../schema/tenant.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import { messageRow, nextSeq, now } from "./conversation-rows.js";
 import type { Message } from "./conversation-rows.js";
@@ -43,7 +42,7 @@ function previewOf(input: MessageAppend): string {
  * repeat returns the first message and `created: false` (no error, so it is safe inside a
  * transaction). Messages from anyone but the owner count as unread in the thread.
  */
-async function appendMessageImpl(
+export async function appendMessage(
   db: Db,
   input: MessageAppend,
 ): Promise<{ message: Message; created: boolean }> {
@@ -82,13 +81,13 @@ async function appendMessageImpl(
   return { message, created: true };
 }
 
-async function getMessageImpl(db: Db, id: string): Promise<Message | null> {
+export async function getMessage(db: Db, id: string): Promise<Message | null> {
   const row = await db.one(sql`SELECT * FROM messages WHERE id = ${id}`);
   return row ? messageRow(row, db.kind) : null;
 }
 
 /** One session's messages in transcript order. */
-async function listSessionMessagesImpl(db: Db, sessionId: string): Promise<Message[]> {
+export async function listSessionMessages(db: Db, sessionId: string): Promise<Message[]> {
   const rows = await db.all(
     sql`SELECT * FROM messages WHERE session_id = ${sessionId} ORDER BY seq`,
   );
@@ -96,7 +95,7 @@ async function listSessionMessagesImpl(db: Db, sessionId: string): Promise<Messa
 }
 
 /** CHAT-13: messages waiting for the active run to end, oldest first. */
-async function listQueuedMessagesImpl(db: Db, sessionId: string): Promise<Message[]> {
+export async function listQueuedMessages(db: Db, sessionId: string): Promise<Message[]> {
   const rows = await db.all(
     sql`SELECT * FROM messages WHERE session_id = ${sessionId} AND status = 'queued' ORDER BY seq`,
   );
@@ -107,7 +106,7 @@ async function listQueuedMessagesImpl(db: Db, sessionId: string): Promise<Messag
  * Moves a message out of `queued` (to `sent` with the run that took it, or `cancelled`).
  * Compare-and-set on `queued`: null when it was not queued.
  */
-async function settleQueuedMessageImpl(
+export async function settleQueuedMessage(
   db: Db,
   id: string,
   to: { status: "sent"; runId: string } | { status: "cancelled" },
@@ -121,25 +120,17 @@ async function settleQueuedMessageImpl(
 }
 
 /** Links a message to the run it started. */
-async function setMessageRunImpl(db: Db, id: string, runId: string): Promise<void> {
+export async function setMessageRun(db: Db, id: string, runId: string): Promise<void> {
   await db.run(
     sql`UPDATE messages SET run_id = ${runId}, updated_at = ${now(db.kind)} WHERE id = ${id}`,
   );
 }
 
 /** Replaces a message's card (a run card updated as the automation run moves). */
-async function setMessageCardImpl(db: Db, id: string, card: unknown): Promise<Message | null> {
+export async function setMessageCard(db: Db, id: string, card: unknown): Promise<Message | null> {
   const row = await db.one(sql`
     UPDATE messages SET card = ${card == null ? null : js.enc(card, db.kind)}, updated_at = ${now(db.kind)}
     WHERE id = ${id}
     RETURNING *`);
   return row ? messageRow(row, db.kind) : null;
 }
-
-export const appendMessage = spaceFn(appendMessageImpl);
-export const getMessage = spaceFn(getMessageImpl);
-export const listSessionMessages = spaceFn(listSessionMessagesImpl);
-export const listQueuedMessages = spaceFn(listQueuedMessagesImpl);
-export const settleQueuedMessage = spaceFn(settleQueuedMessageImpl);
-export const setMessageRun = spaceFn(setMessageRunImpl);
-export const setMessageCard = spaceFn(setMessageCardImpl);

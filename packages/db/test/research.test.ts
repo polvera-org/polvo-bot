@@ -3,31 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Db } from "../src/db.js";
 
 import type { TenantContext } from "../src/index.js";
-import {
-  addStoryItems,
-  addStorySource,
-  bumpSourceStats,
-  claimDossierDay,
-  createCluster,
-  createStory,
-  finishResearchRun,
-  getDossier,
-  getItemText,
-  insertHeadline,
-  latestSignals,
-  nearestClusters,
-  nearestItems,
-  putDossier,
-  putItemText,
-  researchSlotDone,
-  saveSignals,
-  startResearchRun,
-  upsertEmbedding,
-  upsertItem,
-  upsertQuote,
-  upsertSeries,
-  upsertSource,
-} from "../src/research.js";
 import { render } from "../src/sql.js";
 import type { Sql } from "../src/sql.js";
 import {
@@ -39,6 +14,33 @@ import {
   violates,
 } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
+import {
+  createCluster,
+  finishResearchRun,
+  latestSignals,
+  nearestClusters,
+  nearestItems,
+  researchSlotDone,
+  saveSignals,
+  startResearchRun,
+  upsertEmbedding,
+  upsertItem,
+  upsertSource,
+} from "../src/repos/research/pipeline.js";
+import {
+  addStoryItems,
+  addStorySource,
+  bumpSourceStats,
+  claimDossierDay,
+  createStory,
+  getDossier,
+  getItemText,
+  insertHeadline,
+  putDossier,
+  putItemText,
+  upsertQuote,
+  upsertSeries,
+} from "../src/repos/research/stories.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);

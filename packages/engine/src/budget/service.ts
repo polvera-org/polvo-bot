@@ -96,13 +96,9 @@ async function capsIn(
 }
 
 /** Monday 00:00 of this week and of the next, in the space's time zone (DST-safe). */
-async function weekBounds(
-  space: BudgetSpace,
-  timezone: string,
-  now: Date,
-): Promise<{ start: Date; next: Date }> {
-  const start = await weekStart(space, timezone, now);
-  const next = await weekStart(space, timezone, new Date(start.getTime() + 7.5 * DAY_MS));
+function weekBounds(timezone: string, now: Date): { start: Date; next: Date } {
+  const start = weekStart(timezone, now);
+  const next = weekStart(timezone, new Date(start.getTime() + 7.5 * DAY_MS));
   return { start, next };
 }
 
@@ -112,7 +108,7 @@ export function createBudgetService(o: { now?: () => Date } = {}): EngineBudget 
   const service: EngineBudget = {
     async check(space, q) {
       const caps = await capsIn(space, q);
-      const { start, next } = await weekBounds(space, space.timezone, now());
+      const { start, next } = weekBounds(space.timezone, now());
       const resetsAt = next.toISOString();
       const spaceSpent = await spaceSpendSince(space, start);
       if (wouldExceed(caps.spaceWeekMicrousd, spaceSpent, q.estimateMicrousd)) {
@@ -153,7 +149,7 @@ export function createBudgetService(o: { now?: () => Date } = {}): EngineBudget 
 
     async usage(space, q = {}) {
       const caps = await capsIn(space, q);
-      const { start, next } = await weekBounds(space, space.timezone, now());
+      const { start, next } = weekBounds(space.timezone, now());
       const usage: BudgetUsage = {
         caps,
         weekStartsAt: start.toISOString(),
@@ -169,7 +165,7 @@ export function createBudgetService(o: { now?: () => Date } = {}): EngineBudget 
 
     async planRun(space, q) {
       const caps = await capsIn(space, q);
-      const { start, next } = await weekBounds(space, space.timezone, now());
+      const { start, next } = weekBounds(space.timezone, now());
       const resetsAt = next.toISOString();
       const spaceSpent = await spaceSpendSince(space, start);
       const subscription = q.billing === "subscription";
@@ -211,12 +207,8 @@ export function createBudgetService(o: { now?: () => Date } = {}): EngineBudget 
     async checkAutomation(space, q) {
       const caps = await capsIn(space, { automationId: q.automationId });
       const at = now();
-      const today = await dayStart(space, space.timezone, at);
-      const tomorrow = await dayStart(
-        space,
-        space.timezone,
-        new Date(today.getTime() + 1.5 * DAY_MS),
-      );
+      const today = dayStart(space.timezone, at);
+      const tomorrow = dayStart(space.timezone, new Date(today.getTime() + 1.5 * DAY_MS));
       const daySpent = await automationSpendSince(space, q.automationId, today);
       if (wouldExceed(caps.automationDayMicrousd, daySpent, q.estimateMicrousd)) {
         return {
@@ -227,7 +219,7 @@ export function createBudgetService(o: { now?: () => Date } = {}): EngineBudget 
           spentMicrousd: daySpent,
         } as const;
       }
-      const { start, next } = await weekBounds(space, space.timezone, at);
+      const { start, next } = weekBounds(space.timezone, at);
       const spaceSpent = await spaceSpendSince(space, start);
       if (wouldExceed(caps.spaceWeekMicrousd, spaceSpent, q.estimateMicrousd)) {
         return {

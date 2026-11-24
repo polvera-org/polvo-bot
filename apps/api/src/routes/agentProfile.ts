@@ -125,7 +125,7 @@ async function peopleOf(space: SpaceRef, agentId: string): Promise<{ canAsk: Age
 }
 
 async function spendOf(space: SpaceRef, agent: Agent, timezone: string): Promise<AgentProfileDto["spend"]> {
-  const since = await weekStart(space, timezone);
+  const since = weekStart(timezone);
   const week = await agentSpendSince(space, agent.id, since, { includeSpend: true });
   const settings = await getSpaceSettings(space);
   const estimated = await hasEstimatedCostSince(space, since, agent.id);

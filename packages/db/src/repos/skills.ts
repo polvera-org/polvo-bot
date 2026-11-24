@@ -1,6 +1,5 @@
 import { json, ts } from "../codec.js";
 import type { Db } from "../db.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import type { Dialect } from "../sql.js";
 import { at, insertValues, newId, parsed, setList, strN } from "./sql-write.js";
@@ -68,7 +67,7 @@ const skillColumns = (db: Db, s: SkillPatch): Raw => ({
 });
 
 /** Unique violation (23505) when the name is taken in this space. */
-async function createSkillImpl(db: Db, input: SkillCreate): Promise<Skill> {
+export async function createSkill(db: Db, input: SkillCreate): Promise<Skill> {
   const t = ts.enc(new Date(), db.kind);
   const values = insertValues({
     id: newId(),
@@ -76,46 +75,41 @@ async function createSkillImpl(db: Db, input: SkillCreate): Promise<Skill> {
     created_at: t,
     updated_at: t,
   });
-  return toSkill(one(await db.all(sql`INSERT INTO skills ${values} RETURNING *`), "insert skills"), db.kind);
+  return toSkill(
+    one(await db.all(sql`INSERT INTO skills ${values} RETURNING *`), "insert skills"),
+    db.kind,
+  );
 }
 
-async function getSkillImpl(db: Db, id: string): Promise<Skill | null> {
+export async function getSkill(db: Db, id: string): Promise<Skill | null> {
   const row = await db.one(sql`SELECT * FROM skills WHERE id = ${id}`);
   return row ? toSkill(row, db.kind) : null;
 }
 
-async function getSkillByNameImpl(db: Db, name: string): Promise<Skill | null> {
+export async function getSkillByName(db: Db, name: string): Promise<Skill | null> {
   const row = await db.one(sql`SELECT * FROM skills WHERE name = ${name}`);
   return row ? toSkill(row, db.kind) : null;
 }
 
-async function listSkillsImpl(db: Db): Promise<Skill[]> {
+export async function listSkills(db: Db): Promise<Skill[]> {
   return (await db.all(sql`SELECT * FROM skills ORDER BY name`)).map((r) => toSkill(r, db.kind));
 }
 
-async function updateSkillImpl(db: Db, id: string, patch: SkillPatch): Promise<Skill | null> {
+export async function updateSkill(db: Db, id: string, patch: SkillPatch): Promise<Skill | null> {
   const set = setList({ ...skillColumns(db, patch), updated_at: ts.enc(new Date(), db.kind) });
   const row = await db.one(sql`UPDATE skills SET ${set} WHERE id = ${id} RETURNING *`);
   return row ? toSkill(row, db.kind) : null;
 }
 
 /** `agent_skills` rows cascade. False when the skill does not exist. */
-async function deleteSkillImpl(db: Db, id: string): Promise<boolean> {
+export async function deleteSkill(db: Db, id: string): Promise<boolean> {
   return (await db.run(sql`DELETE FROM skills WHERE id = ${id}`)).changes > 0;
 }
 
 /** Agents a skill is attached to (live and deleted), for "used by" and edit guards. */
-async function listAgentIdsUsingSkillImpl(db: Db, skillId: string): Promise<string[]> {
+export async function listAgentIdsUsingSkill(db: Db, skillId: string): Promise<string[]> {
   const rows = await db.all<{ id: string }>(
     sql`SELECT a.id FROM agent_skills x JOIN agents a ON a.id = x.agent_id WHERE x.skill_id = ${skillId}`,
   );
   return rows.map((r) => r.id);
 }
-
-export const createSkill = spaceFn(createSkillImpl);
-export const getSkill = spaceFn(getSkillImpl);
-export const getSkillByName = spaceFn(getSkillByNameImpl);
-export const listSkills = spaceFn(listSkillsImpl);
-export const updateSkill = spaceFn(updateSkillImpl);
-export const deleteSkill = spaceFn(deleteSkillImpl);
-export const listAgentIdsUsingSkill = spaceFn(listAgentIdsUsingSkillImpl);

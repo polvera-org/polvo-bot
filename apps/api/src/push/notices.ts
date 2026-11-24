@@ -186,7 +186,7 @@ export interface NoticeSource {
 export function createNoticeSource(o: { engine: Pick<Engine, "approvals">; now?: () => number }): NoticeSource {
   const now = o.now ?? Date.now;
   const spaceOf = async (spaceId: string) => {
-    const row = await getSpace(undefined, spaceId);
+    const row = await getSpace(spaceId);
     return row && !row.archivedAt ? row : null;
   };
 

@@ -1,10 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 import { bool, nullable, ts } from "../codec.js";
-import { isDb } from "../db.js";
-import type { Db, SpaceRef } from "../db.js";
+import type { Db } from "../db.js";
 import type { PickedBy, SegmentReason, ThreadOrigin, ThreadState } from "../schema/tenant.js";
-import { inSpaceTx, spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
 import type { ChannelBinding } from "./channels.js";
@@ -67,18 +65,6 @@ export interface SegmentStart {
 type Row = Record<string, unknown>;
 const tsN = nullable(ts);
 
-/**
- * Like `spaceFn`, but a `SpaceRef` gets one transaction instead of one connection: for the
- * segment functions, whose statements belong together. A handle runs on the caller's
- * connection (and in its transaction, if it opened one).
- */
-function spaceTxFn<A extends unknown[], R>(
-  fn: (db: Db, ...args: A) => Promise<R>,
-): (target: SpaceRef | Db, ...args: A) => Promise<R> {
-  return (target, ...args) =>
-    isDb(target) ? fn(target, ...args) : inSpaceTx(target, (db) => fn(db, ...args));
-}
-
 async function oneThread(db: Db, q: Sql): Promise<Thread | null> {
   const row = await db.one(q);
   return row ? threadRow(row, db.kind) : null;
@@ -87,7 +73,7 @@ async function oneThread(db: Db, q: Sql): Promise<Thread | null> {
 // ── Get or create ──────────────────────────────────────────────────────────
 
 /** The agent's default chat, or null. */
-function getDefaultThreadImpl(db: Db, agentId: string): Promise<Thread | null> {
+export function getDefaultThread(db: Db, agentId: string): Promise<Thread | null> {
   return oneThread(
     db,
     sql`SELECT * FROM threads WHERE agent_id = ${agentId} AND is_default = ${bool.enc(true, db.kind)}`,
@@ -98,12 +84,12 @@ function getDefaultThreadImpl(db: Db, agentId: string): Promise<Thread | null> {
  * The agent's default chat, created on first use. Safe under concurrency: the partial unique
  * index `threads_default_uq` lets exactly one insert win; the others read it.
  */
-async function getOrCreateDefaultThreadImpl(
+export async function getOrCreateDefaultThread(
   db: Db,
   agentId: string,
   opts: { title?: string } = {},
 ): Promise<Thread> {
-  const existing = await getDefaultThreadImpl(db, agentId);
+  const existing = await getDefaultThread(db, agentId);
   if (existing) return existing;
   const title =
     opts.title ??
@@ -116,7 +102,7 @@ async function getOrCreateDefaultThreadImpl(
     INSERT INTO threads (id, kind, agent_id, title, is_default, origin, last_activity_at, created_at, updated_at)
     VALUES (${randomUUID()}, 'agent', ${agentId}, ${title}, ${bool.enc(true, db.kind)}, 'owner', ${at}, ${at}, ${at})
     ON CONFLICT DO NOTHING`);
-  const row = await getDefaultThreadImpl(db, agentId);
+  const row = await getDefaultThread(db, agentId);
   return one(row ? [row] : [], "agent default thread");
 }
 
@@ -125,7 +111,7 @@ async function getOrCreateDefaultThreadImpl(
  * `origin: "channel"` needs `originKey` (check constraints). A second chat with a taken channel
  * key is a unique violation (`threads_origin_key_uq`).
  */
-async function createThreadImpl(
+export async function createThread(
   db: Db,
   input: {
     agentId: string;
@@ -149,7 +135,7 @@ async function createThreadImpl(
 }
 
 /** The chat a channel conversation made (`<channelId>:<conversationKey>`), or null. */
-function getThreadByOriginKeyImpl(db: Db, originKey: string): Promise<Thread | null> {
+export function getThreadByOriginKey(db: Db, originKey: string): Promise<Thread | null> {
   return oneThread(
     db,
     sql`SELECT * FROM threads WHERE origin = 'channel' AND origin_key = ${originKey}`,
@@ -167,7 +153,7 @@ function keysetBefore(db: Db, alias: Sql, k: { lastActivityAt: Date; id: string 
  * as `before`). `archived: false` (default) lists live chats, `true` only archived ones.
  * `children: false` (default) leaves out child chats, `true` lists them too.
  */
-async function listAgentThreadsImpl(
+export async function listAgentThreads(
   db: Db,
   agentId: string,
   o: {
@@ -191,7 +177,7 @@ async function listAgentThreadsImpl(
 }
 
 /** Chats of the agent that are not default, not archived and not children. */
-async function countOtherThreadsImpl(db: Db, agentId: string): Promise<number> {
+export async function countOtherThreads(db: Db, agentId: string): Promise<number> {
   const row = await db.one<{ n: unknown }>(sql`
     SELECT count(*) AS n FROM threads
     WHERE agent_id = ${agentId} AND is_default = ${bool.enc(false, db.kind)}
@@ -200,7 +186,7 @@ async function countOtherThreadsImpl(db: Db, agentId: string): Promise<number> {
 }
 
 /** Archives every chat of the agent that is not archived yet. Returns how many. */
-async function archiveAgentThreadsImpl(db: Db, agentId: string): Promise<number> {
+export async function archiveAgentThreads(db: Db, agentId: string): Promise<number> {
   const at = now(db.kind);
   const res = await db.run(sql`
     UPDATE threads SET archived_at = ${at}, updated_at = ${at}
@@ -209,7 +195,7 @@ async function archiveAgentThreadsImpl(db: Db, agentId: string): Promise<number>
 }
 
 /** The newest channel binding of any segment of the chat, by `created_at`. */
-async function latestChannelBindingOfThreadImpl(
+export async function latestChannelBindingOfThread(
   db: Db,
   threadId: string,
 ): Promise<ChannelBinding | null> {
@@ -230,12 +216,12 @@ async function latestChannelBindingOfThreadImpl(
 }
 
 /** The routine's thread (AUTO-14), created on first use. */
-async function getOrCreateRoutineThreadImpl(
+export async function getOrCreateRoutineThread(
   db: Db,
   automationId: string,
   opts: { title?: string } = {},
 ): Promise<Thread> {
-  const existing = await getThreadByAutomationImpl(db, automationId);
+  const existing = await getThreadByAutomation(db, automationId);
   if (existing) return existing;
   const title =
     opts.title ??
@@ -248,15 +234,15 @@ async function getOrCreateRoutineThreadImpl(
     INSERT INTO threads (id, kind, automation_id, title, last_activity_at, created_at, updated_at)
     VALUES (${randomUUID()}, 'routine', ${automationId}, ${title}, ${at}, ${at}, ${at})
     ON CONFLICT DO NOTHING`);
-  const row = await getThreadByAutomationImpl(db, automationId);
+  const row = await getThreadByAutomation(db, automationId);
   return one(row ? [row] : [], "routine thread");
 }
 
-function getThreadImpl(db: Db, id: string): Promise<Thread | null> {
+export function getThread(db: Db, id: string): Promise<Thread | null> {
   return oneThread(db, sql`SELECT * FROM threads WHERE id = ${id}`);
 }
 
-function getThreadByAutomationImpl(db: Db, automationId: string): Promise<Thread | null> {
+export function getThreadByAutomation(db: Db, automationId: string): Promise<Thread | null> {
   return oneThread(db, sql`SELECT * FROM threads WHERE automation_id = ${automationId}`);
 }
 
@@ -272,7 +258,7 @@ export const SIDEBAR_OTHER_CHATS = 5;
  * thread (recovery needs every one). Keyset paging: pass the last row's `{ lastActivityAt, id }`
  * as `after`.
  */
-async function listThreadsImpl(
+export async function listThreads(
   db: Db,
   opts: {
     limit?: number;
@@ -340,13 +326,13 @@ async function listThreadsImpl(
  * newest page). Items hidden by `/clear` (`seq < cleared_before`) are skipped unless
  * `includeCleared`. One indexed query picks the page; rows are then loaded by primary key.
  */
-async function pageThreadImpl(
+export async function pageThread(
   db: Db,
   threadId: string,
   opts: { before?: number; limit?: number; includeCleared?: boolean } = {},
 ): Promise<ThreadPage> {
   const limit = Math.max(1, Math.min(opts.limit ?? 50, 500));
-  const thread = await getThreadImpl(db, threadId);
+  const thread = await getThread(db, threadId);
   if (!thread) return { items: [], nextBefore: null, segments: [] };
   const floor = opts.includeCleared ? 0 : (thread.clearedBefore ?? 0);
   const before = opts.before ?? Number.MAX_SAFE_INTEGER;
@@ -411,7 +397,7 @@ async function pageThreadImpl(
 // ── Segments ───────────────────────────────────────────────────────────────
 
 /** The thread's segment with this index, or null. */
-async function getSegmentImpl(
+export async function getSegment(
   db: Db,
   threadId: string,
   segmentIndex: number,
@@ -422,7 +408,7 @@ async function getSegmentImpl(
 }
 
 /** The open segment, or null before the first message. */
-async function getCurrentSegmentImpl(db: Db, threadId: string): Promise<Session | null> {
+export async function getCurrentSegment(db: Db, threadId: string): Promise<Session | null> {
   const row = await db.one(sql`
     SELECT s.* FROM threads t JOIN sessions s ON s.id = t.current_session_id
     WHERE t.id = ${threadId}`);
@@ -443,7 +429,7 @@ async function getCurrentSegmentImpl(db: Db, threadId: string): Promise<Session 
  * Uncommitted work in the old segment's checkout is the engine's to resolve first
  * (direction 2: the owner commits or discards).
  */
-async function startSegmentImpl(
+export async function startSegment(
   db: Db,
   threadId: string,
   start: SegmentStart,
@@ -522,7 +508,7 @@ async function insertSegment(
   onlyIfNone: boolean,
 ): Promise<{ id: string; previous: string | null } | null> {
   for (let attempt = 0; attempt < SEGMENT_ATTEMPTS; attempt++) {
-    const thread = await getThreadImpl(db, threadId);
+    const thread = await getThread(db, threadId);
     if (!thread) return null;
     const previous = thread.currentSessionId;
     if (onlyIfNone && previous !== null) return null;
@@ -557,7 +543,7 @@ async function openedSegment(
   db: Db,
   opened: { id: string; previous: string | null },
 ): Promise<Session | null> {
-  if (opened.previous) await moveQueuedMessagesImpl(db, opened.previous, opened.id);
+  if (opened.previous) await moveQueuedMessages(db, opened.previous, opened.id);
   const row = await db.one(sql`SELECT * FROM sessions WHERE id = ${opened.id}`);
   return row ? sessionRow(row, db.kind) : null;
 }
@@ -568,7 +554,7 @@ async function openedSegment(
  * messages in their new order. `startSegment` calls it; call it yourself only for sessions
  * outside a thread.
  */
-async function moveQueuedMessagesImpl(
+export async function moveQueuedMessages(
   db: Db,
   fromSessionId: string,
   toSessionId: string,
@@ -593,12 +579,12 @@ async function moveQueuedMessagesImpl(
  * The open segment, or a `first` one opened now. Safe under concurrency: callers that race on a
  * thread with no open segment all get the same one (see `insertSegment`).
  */
-async function ensureCurrentSegmentImpl(
+export async function ensureCurrentSegment(
   db: Db,
   threadId: string,
   start: Omit<SegmentStart, "reason"> = {},
 ): Promise<Session> {
-  const current = await getCurrentSegmentImpl(db, threadId);
+  const current = await getCurrentSegment(db, threadId);
   if (current) return current;
   const opened = await insertSegment(db, threadId, { ...start, reason: null }, true);
   if (opened) {
@@ -606,34 +592,34 @@ async function ensureCurrentSegmentImpl(
     if (session) return session;
   }
   // Another caller opened it first, or the thread does not exist.
-  const now = await getCurrentSegmentImpl(db, threadId);
+  const now = await getCurrentSegment(db, threadId);
   if (now) return now;
   one(await db.all(sql`SELECT id FROM threads WHERE id = ${threadId}`), `thread ${threadId}`);
   throw new Error(`thread ${threadId}: could not start a segment`);
 }
 
 /** `/new`: a fresh segment; earlier messages stay visible above a divider. */
-function newSegmentImpl(
+export function newSegment(
   db: Db,
   threadId: string,
   start: Omit<SegmentStart, "reason"> = {},
 ): Promise<Session | null> {
-  return startSegmentImpl(db, threadId, { ...start, reason: "new" });
+  return startSegment(db, threadId, { ...start, reason: "new" });
 }
 
 /** `/clear`: a fresh segment, and everything earlier is hidden (kept in the database). */
-function clearThreadImpl(
+export function clearThread(
   db: Db,
   threadId: string,
   start: Omit<SegmentStart, "reason"> = {},
 ): Promise<Session | null> {
-  return startSegmentImpl(db, threadId, { ...start, reason: "clear" });
+  return startSegment(db, threadId, { ...start, reason: "clear" });
 }
 
 // ── Read state, presence, preview ──────────────────────────────────────────
 
 /** The owner opened the thread: unread to zero. */
-function markThreadReadImpl(db: Db, threadId: string): Promise<Thread | null> {
+export function markThreadRead(db: Db, threadId: string): Promise<Thread | null> {
   const at = now(db.kind);
   return oneThread(
     db,
@@ -643,7 +629,7 @@ function markThreadReadImpl(db: Db, threadId: string): Promise<Thread | null> {
 }
 
 /** Presence in the chat list: `working` while a run is active, `waiting` on an approval. */
-async function setThreadStateImpl(db: Db, threadId: string, state: ThreadState): Promise<void> {
+export async function setThreadState(db: Db, threadId: string, state: ThreadState): Promise<void> {
   await db.run(
     sql`UPDATE threads SET state = ${state}, updated_at = ${now(db.kind)} WHERE id = ${threadId}`,
   );
@@ -653,7 +639,7 @@ async function setThreadStateImpl(db: Db, threadId: string, state: ThreadState):
  * Activity that is not a message row, e.g. a run's final text: updates the preview and time
  * and, when `unread`, adds one to the unread count. `appendMessage` does this by itself.
  */
-async function recordThreadActivityImpl(
+export async function recordThreadActivity(
   db: Db,
   threadId: string,
   a: { preview?: string; unread?: boolean; state?: ThreadState },
@@ -668,13 +654,13 @@ async function recordThreadActivityImpl(
   await db.run(sql`UPDATE threads SET ${sql.join(set)} WHERE id = ${threadId}`);
 }
 
-async function setThreadTitleImpl(db: Db, threadId: string, title: string): Promise<void> {
+export async function setThreadTitle(db: Db, threadId: string, title: string): Promise<void> {
   await db.run(
     sql`UPDATE threads SET title = ${title}, updated_at = ${now(db.kind)} WHERE id = ${threadId}`,
   );
 }
 
-function setThreadArchivedImpl(
+export function setThreadArchived(
   db: Db,
   threadId: string,
   archived: boolean,
@@ -687,32 +673,7 @@ function setThreadArchivedImpl(
   );
 }
 
-export const getDefaultThread = spaceFn(getDefaultThreadImpl);
-export const getOrCreateDefaultThread = spaceFn(getOrCreateDefaultThreadImpl);
 /** Kept so nothing else breaks: the same function under the old name. */
 export const getOrCreateAgentThread = getOrCreateDefaultThread;
-export const createThread = spaceFn(createThreadImpl);
-export const getThreadByOriginKey = spaceFn(getThreadByOriginKeyImpl);
-export const listAgentThreads = spaceFn(listAgentThreadsImpl);
-export const countOtherThreads = spaceFn(countOtherThreadsImpl);
-export const archiveAgentThreads = spaceFn(archiveAgentThreadsImpl);
-export const latestChannelBindingOfThread = spaceFn(latestChannelBindingOfThreadImpl);
-export const getOrCreateRoutineThread = spaceFn(getOrCreateRoutineThreadImpl);
-export const getThread = spaceFn(getThreadImpl);
 /** The agent's default chat, or null. (An agent has many chats; this is the default one.) */
-export const getThreadByAgent = spaceFn(getDefaultThreadImpl);
-export const getThreadByAutomation = spaceFn(getThreadByAutomationImpl);
-export const listThreads = spaceFn(listThreadsImpl);
-export const pageThread = spaceFn(pageThreadImpl);
-export const getSegment = spaceFn(getSegmentImpl);
-export const getCurrentSegment = spaceFn(getCurrentSegmentImpl);
-export const startSegment = spaceTxFn(startSegmentImpl);
-export const moveQueuedMessages = spaceTxFn(moveQueuedMessagesImpl);
-export const ensureCurrentSegment = spaceTxFn(ensureCurrentSegmentImpl);
-export const newSegment = spaceTxFn(newSegmentImpl);
-export const clearThread = spaceTxFn(clearThreadImpl);
-export const markThreadRead = spaceFn(markThreadReadImpl);
-export const setThreadState = spaceFn(setThreadStateImpl);
-export const recordThreadActivity = spaceFn(recordThreadActivityImpl);
-export const setThreadTitle = spaceFn(setThreadTitleImpl);
-export const setThreadArchived = spaceFn(setThreadArchivedImpl);
+export const getThreadByAgent = getDefaultThread;

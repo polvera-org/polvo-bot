@@ -1,15 +1,7 @@
 // The owner's review queue and merge button over HTTP (orchestration design 12.5, 12.6): a child
 // over a limit goes to the queue from the merge button too (B4), only the signed-in owner decides,
 // and the queue notifies.
-import {
-  addMember,
-  ensureCurrentSegment,
-  getChild,
-  listChildren,
-  updateAgent,
-  withLandlordDb,
-  withSpaceDb,
-} from "@polvo/db";
+import { addMember, ensureCurrentSegment, getChild, listChildren, updateAgent } from "@polvo/db";
 import {
   MERGE_REASONS,
   QUEUE_ACTIONS as ENGINE_QUEUE_ACTIONS,
@@ -88,7 +80,6 @@ describe.skipIf(!reachable)("review routes", () => {
 
   const call = (method: "GET" | "POST", url: string, body?: unknown) =>
     w.call(method, url, { cookie, space, ...(body !== undefined ? { body } : {}) });
-  const tenant = () => ({ spaceId: ref.id, schemaName: ref.schemaName });
   const settle = async () => {
     for (let i = 0; i < 3; i++) {
       await w.engine.idle();
@@ -139,7 +130,7 @@ describe.skipIf(!reachable)("review routes", () => {
     });
     expect(a.statusCode).toBe(201);
     lead = a.json<{ id: string; name: string }>();
-    await withSpaceDb(tenant(), (db) => updateAgent(db, lead.id, { canLead: true }));
+    await updateAgent(ref, lead.id, { canLead: true });
     leadThreadId = (await w.engine.threads.open(ref, lead.id)).threadId;
   });
   afterAll(async () => {
@@ -237,7 +228,7 @@ describe.skipIf(!reachable)("review routes", () => {
     const decided = reviewDecisionResult.parse(ok.json());
     expect(decided.outcome).toBe("merged");
     expect(decided.item.state).toBe("done");
-    const row = await withSpaceDb(tenant(), (db) => getChild(db, big.id));
+    const row = await getChild(ref, big.id);
     expect(row).toMatchObject({ state: "merged" });
 
     const again = await call("POST", `/api/review/${item.id}/decision`, { decision: "approve" });
@@ -301,7 +292,7 @@ describe.skipIf(!reachable)("review routes", () => {
   it("a plain member of the space cannot decide, merge or stop (403)", async () => {
     const id = "00000000-0000-4000-8000-000000000000";
     // The same signed-in person, made a plain member for this test.
-    await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "member" }));
+    await addMember({ spaceId: space, userId, role: "member" });
     try {
       for (const [url, body] of [
         [`/api/review/${id}/decision`, { decision: "approve" }],
@@ -315,7 +306,7 @@ describe.skipIf(!reachable)("review routes", () => {
       // Reading the queue stays open to a member.
       expect((await call("GET", "/api/review")).statusCode).toBe(200);
     } finally {
-      await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "owner" }));
+      await addMember({ spaceId: space, userId, role: "owner" });
     }
     expect(
       (await call("POST", `/api/review/${id}/decision`, { decision: "approve" })).statusCode,
@@ -346,11 +337,11 @@ describe.skipIf(!reachable)("review routes", () => {
     });
     expect(found!.userIds).toHaveLength(1);
 
-    const rows = await withSpaceDb(tenant(), (db) => listChildren(db, leadThreadId));
+    const rows = await listChildren(ref, leadThreadId);
     const row = rows.find((c) => c.id === ci.id)!;
     const quiet = await source.run({
       spaceId: space,
-      sessionId: (await withSpaceDb(tenant(), (db) => ensureCurrentSegment(db, row.childThreadId)))
+      sessionId: (await ensureCurrentSegment(ref, row.childThreadId))
         .id,
       threadId: row.childThreadId,
       runId: row.lastRunId!,

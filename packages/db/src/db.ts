@@ -22,8 +22,3 @@ export interface SpaceRef {
   id: string;
   schemaName: string;
 }
-
-/** True for a `Db` handle, false for a `SpaceRef`. */
-export function isDb(x: unknown): x is Db {
-  return typeof x === "object" && x !== null && typeof (x as Db).all === "function";
-}

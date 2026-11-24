@@ -2,7 +2,7 @@
 // `x-space-id` rule, CSRF), and space isolation.
 import { randomUUID } from "node:crypto";
 
-import { addDelegationEdge, withSpaceTx } from "@polvo/db";
+import { addDelegationEdge } from "@polvo/db";
 import { setupResult, setupStatusSchema, spaceSchema } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -292,7 +292,7 @@ describe.skipIf(!reachable)("setup when a step fails", () => {
         // Before the main agent is shaped: it exists already, and Scout can ask it for help.
         const scout = await real(space, key, o);
         const lead = await real(space, "core/lead", { allowExisting: true });
-        await withSpaceTx({ spaceId: space.id, schemaName: space.schemaName }, (db) => addDelegationEdge(db, scout.id, lead.id));
+        await addDelegationEdge(space, scout.id, lead.id);
         return scout;
       }
       return real(space, key, o);

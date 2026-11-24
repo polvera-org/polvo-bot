@@ -27,12 +27,9 @@ import { getSpaceSettings } from "../repos/settings.js";
 import { inSpaceTx, onLandlord, onSpace } from "../scope.js";
 import { sql } from "../sql.js";
 
-/** A public repository function: a space or a handle first, then its own arguments. */
-type SpaceOp<A extends unknown[], R> = (target: SpaceRef | Db, ...args: A) => Promise<R>;
-
 /** `fn` with its first argument fixed to `db`: the call joins `db`'s transaction. */
 const bound =
-  <A extends unknown[], R>(db: Db, fn: SpaceOp<A, R>) =>
+  <A extends unknown[], R>(db: Db, fn: (db: Db, ...args: A) => Promise<R>) =>
   (...args: A): Promise<R> =>
     fn(db, ...args);
 

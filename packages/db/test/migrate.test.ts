@@ -8,26 +8,34 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   agents,
-  appendMessage,
   closePool,
-  createAgent,
   createPool,
-  getAgent,
-  getOrCreateAgentThread,
-  getThread,
   landlordQ,
-  listAgents,
-  listThreads,
   migrateAll,
-  pageThread,
   q,
   runWithTenant,
-  ensureCurrentSegment,
   withTenantDb,
 } from "../src/index.js";
 import type { TenantContext } from "../src/index.js";
-import { admin, BASE_URL, postgresReachable, SKIP_MESSAGE, withDatabase, withSpaceDb, pgOnly } from "./helpers.js";
+import {
+  admin,
+  BASE_URL,
+  postgresReachable,
+  SKIP_MESSAGE,
+  withDatabase,
+  withSpaceDb,
+  pgOnly,
+} from "./helpers.js";
 import { openTestSpaceIn } from "./space.js";
+import { createAgent, getAgent, listAgents } from "../src/repos/agents.js";
+import { appendMessage } from "../src/repos/messages.js";
+import {
+  ensureCurrentSegment,
+  getOrCreateAgentThread,
+  getThread,
+  listThreads,
+  pageThread,
+} from "../src/repos/threads.js";
 
 const run = promisify(execFile);
 const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");

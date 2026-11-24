@@ -160,7 +160,7 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
   engine.provide();
   await engine.start();
   const recovered = await engine.openSpace(space);
-  const landlord = await getSpace(undefined, space.id);
+  const landlord = await getSpace(space.id);
   let n = 0;
 
   return {

@@ -1,6 +1,5 @@
 import { bool, ts } from "../codec.js";
 import type { Db } from "../db.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import { at, atN, flag, insertValues, keysOf, num, numN, setExcluded, strN } from "./sql-write.js";
 import type { Raw } from "./sql-write.js";
@@ -80,7 +79,7 @@ function workColumns(db: Db, p: SessionWorkPatch): Raw {
 }
 
 /** Creates the row of this chat and folder, or updates the named columns of the one there. */
-async function upsertSessionWorkImpl(
+export async function upsertSessionWork(
   db: Db,
   sessionId: string,
   workspaceId: string,
@@ -107,7 +106,7 @@ async function upsertSessionWorkImpl(
   );
 }
 
-async function getSessionWorkImpl(
+export async function getSessionWork(
   db: Db,
   sessionId: string,
   workspaceId: string,
@@ -119,7 +118,7 @@ async function getSessionWorkImpl(
 }
 
 /** The rows of these chats (a lead and its children), oldest first. */
-async function listSessionWorkImpl(db: Db, sessionIds: string[]): Promise<SessionWork[]> {
+export async function listSessionWork(db: Db, sessionIds: string[]): Promise<SessionWork[]> {
   if (sessionIds.length === 0) return [];
   const rows = await db.all(
     sql`SELECT * FROM session_work WHERE session_id IN ${sql.in(sessionIds)}
@@ -132,7 +131,7 @@ async function listSessionWorkImpl(db: Db, sessionIds: string[]): Promise<Sessio
  * Rows the work watcher reads again on its own: pushed, with no pull request or an open one, not
  * read since `seenBefore`; least recently read first.
  */
-async function listDueSessionWorkImpl(
+export async function listDueSessionWork(
   db: Db,
   o: { seenBefore: Date; limit: number },
 ): Promise<SessionWork[]> {
@@ -145,8 +144,3 @@ async function listDueSessionWorkImpl(
   );
   return rows.map(toWork);
 }
-
-export const upsertSessionWork = spaceFn(upsertSessionWorkImpl);
-export const getSessionWork = spaceFn(getSessionWorkImpl);
-export const listSessionWork = spaceFn(listSessionWorkImpl);
-export const listDueSessionWork = spaceFn(listDueSessionWorkImpl);

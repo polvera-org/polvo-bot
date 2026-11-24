@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { SpaceRef } from "../../src/db.js";
-import { addStorySource, createStory, upsertItem } from "../../src/repos/research.js";
+import { addStorySource, createStory, upsertItem } from "../../src/research.js";
 import { useAdapter } from "../../src/scope.js";
 import { pgAdapter } from "../../src/pg/adapter.js";
 import { openSqlite } from "../../src/sqlite/adapter.js";

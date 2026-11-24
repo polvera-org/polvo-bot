@@ -16,7 +16,7 @@ export function spaceRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.get("/api/spaces", { config: none, schema: { response: { 200: z.object({ items: z.array(spaceSchema) }) } } }, async (req) => {
     const user = userOf(req);
-    const rows = await listSpacesForUser(undefined, user.id);
+    const rows = await listSpacesForUser(user.id);
     return { items: rows.map((s) => spaceDto(s, s.ownerUserId === user.id ? "owner" : "member")) };
   });
 
@@ -31,10 +31,10 @@ export function spaceRoutes(app: ZApp, ctx: RouteContext): void {
     { config: none, schema: { params: idParam, body: spacePatchInput, response: { 200: spaceSchema } } },
     async (req) => {
       const user = userOf(req);
-      const member = await getMembership(undefined, req.params.id, user.id);
+      const member = await getMembership(req.params.id, user.id);
       if (!member) throw notFound("That space");
-      const updated = await updateSpace(undefined, req.params.id, { name: req.body.name });
-      const space = updated ?? (await getSpace(undefined, req.params.id));
+      const updated = await updateSpace(req.params.id, { name: req.body.name });
+      const space = updated ?? (await getSpace(req.params.id));
       if (!space) throw notFound("That space");
       return spaceDto(space, member.role === "owner" ? "owner" : "member");
     },
@@ -49,14 +49,14 @@ export function spaceRoutes(app: ZApp, ctx: RouteContext): void {
     { config: none, schema: { params: idParam, body: z.unknown().optional(), response: { 204: z.null() } } },
     async (req, reply) => {
       const user = userOf(req);
-      const member = await getMembership(undefined, req.params.id, user.id);
-      const space = member ? await getSpace(undefined, req.params.id) : null;
+      const member = await getMembership(req.params.id, user.id);
+      const space = member ? await getSpace(req.params.id) : null;
       if (!member || !space || space.archivedAt) throw notFound("That space");
       if (member.role !== "owner") throw new ApiError("forbidden", "Only the space's owner can archive it.");
-      const active = await listSpacesForUser(undefined, user.id);
+      const active = await listSpacesForUser(user.id);
       if (active.length <= 1)
         throw conflict("This is your only space. Make another one before archiving this one.", { reason: "last_space" });
-      await setSpaceArchived(undefined, space.id, true);
+      await setSpaceArchived(space.id, true);
       await ctx.deps.spaces.close(space.id).catch((err: unknown) => {
         req.log.warn({ spaceId: space.id, err }, "spaces: archived, but closing it failed");
       });

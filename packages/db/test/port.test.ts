@@ -1,13 +1,13 @@
 // The Db port on Postgres (s1 of db-providers): the scope helpers pin the right schema, a
-// transaction commits or rolls back as one, repository functions take a SpaceRef or a handle,
-// and the old Drizzle handles carry the port (the transitional shim).
+// transaction commits or rolls back as one, and the public form of a repository function takes a
+// SpaceRef (space) or nothing (landlord).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Db, SpaceRef } from "../src/db.js";
 
-import { inSpaceTx, landlordFn, onLandlord, onSpace, spaceFn } from "../src/scope.js";
+import { inSpaceTx, landlordFns, onLandlord, onSpace, spaceFns, spaceTxFns } from "../src/scope.js";
 import { sql } from "../src/sql.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb, pgOnly } from "./helpers.js";
+import { openTestDb, postgresReachable, SKIP_MESSAGE, pgOnly } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
 const reachable = await postgresReachable();
@@ -49,9 +49,11 @@ describe.skipIf(!reachable || pgOnly)("Db port on Postgres", () => {
       );
       expect(rows.map((r) => r.id)).toEqual(["r1", "r2"]);
       expect(await db.one(sql`SELECT id FROM port_probe WHERE id = ${"none"}`)).toBeUndefined();
-      expect(await db.run(sql`DELETE FROM port_probe WHERE id IN ${sql.in(["r1", "r2"])}`)).toEqual({
-        changes: 2,
-      });
+      expect(await db.run(sql`DELETE FROM port_probe WHERE id IN ${sql.in(["r1", "r2"])}`)).toEqual(
+        {
+          changes: 2,
+        },
+      );
     });
     expect(await onSpace(b, count)).toBe(0);
   });
@@ -71,23 +73,25 @@ describe.skipIf(!reachable || pgOnly)("Db port on Postgres", () => {
     await onSpace(a, (db) => db.run(sql`DELETE FROM port_probe`));
   });
 
-  it("spaceFn takes a SpaceRef or a handle; the old handle is a Db with orm", async () => {
-    const probe = spaceFn(async (db: Db, id: string) => {
-      await db.run(sql`INSERT INTO port_probe (id) VALUES (${id})`);
-      return schemaOf(db);
-    });
+  it("spaceFns, spaceTxFns and landlordFns give each (db, …) function its public form", async () => {
+    const repo = {
+      probe: async (db: Db, id: string) => {
+        await db.run(sql`INSERT INTO port_probe (id) VALUES (${id})`);
+        return schemaOf(db);
+      },
+      failAfterInsert: async (db: Db, id: string) => {
+        await db.run(sql`INSERT INTO port_probe (id) VALUES (${id})`);
+        throw new Error("after insert");
+      },
+    };
+    const { probe } = spaceFns(repo);
     expect(await probe(a, "s1")).toBe(a.schemaName);
-    const ctx = { spaceId: b.id, schemaName: b.schemaName };
-    expect(
-      await withSpaceDb(ctx, async (db) => {
-        expect(db.orm).toBe(db);
-        expect(db.kind).toBe("pg");
-        return probe(db, "s2");
-      }),
-    ).toBe(b.schemaName);
+    expect(await probe(b, "s2")).toBe(b.schemaName);
+    const { failAfterInsert } = spaceTxFns(repo);
+    await expect(failAfterInsert(a, "s3")).rejects.toThrow("after insert");
     expect(await onSpace(a, count)).toBe(1);
     expect(await onSpace(b, count)).toBe(1);
-    const landlord = landlordFn(schemaOf);
-    expect(await landlord(undefined)).toBe("public");
+    const { schemaOf: landlordSchema } = landlordFns({ schemaOf });
+    expect(await landlordSchema()).toBe("public");
   });
 });

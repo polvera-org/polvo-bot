@@ -340,7 +340,7 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
   app.post("/api/plugins/:id/install", { schema: { params: idParam, response: { 200: harnessInstallSchema } } }, async (req) => {
     const s = await installStatus(req.params.id);
     await requireSpaceOwner(req, `Only the space's owner can install ${s.name}.`);
-    const claim = await getBootstrap(undefined);
+    const claim = await getBootstrap();
     if (claim?.ownerUserId !== userOf(req).id)
       throw new ApiError("forbidden", `Only the owner of this server can install ${s.name}: it changes what every space runs.`);
     if (!s.managed) throw conflict(`On this machine you install ${s.name} yourself; polvo uses the one on its PATH or the path in the settings.`);
@@ -379,7 +379,7 @@ function signInRoutes(app: ZApp, deps: ApiDeps): void {
 
   app.post("/api/plugins/:id/sign-in", { schema: { params: idParam, response: { 200: harnessSignInSchema } } }, async (req, reply) => {
     const { login, id, slot, owner } = await signIn(req);
-    const claim = await getBootstrap(undefined);
+    const claim = await getBootstrap();
     const manifest = deps.kernel.manifests().find((m) => m.id === id);
     const field = manifest ? fieldsOf(manifest).find((f) => f.key === slot && f.kind === "secret") : undefined;
     if (!manifest || !field) throw notFound("A sign-in for that plugin");

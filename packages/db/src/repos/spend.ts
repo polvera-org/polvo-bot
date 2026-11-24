@@ -1,7 +1,6 @@
 import { bool, ts } from "../codec.js";
-import type { Db, SpaceRef } from "../db.js";
+import type { Db } from "../db.js";
 import type { SpendKind } from "../schema/tenant.js";
-import { spaceFn } from "../scope.js";
 import { sql } from "../sql.js";
 import { at, flag, insertValues, newId, num, strN } from "./sql-write.js";
 import type { Raw } from "./sql-write.js";
@@ -33,7 +32,7 @@ const toSpend = (r: Raw): SpendRow => ({
   createdAt: at(r.created_at),
 });
 
-async function recordSpendImpl(
+export async function recordSpend(
   db: Db,
   entry: {
     kind: SpendKind;
@@ -93,25 +92,14 @@ function localMidnight(at: Date, tz: string, daysBack: (wall: Date) => number): 
   return new Date(instant);
 }
 
-/**
- * Monday 00:00 of the current week in `timezone` (IANA name), as an instant. Computed on the app
- * clock; the first argument is unused and kept for callers that pass a space or a handle.
- */
-export function weekStart(
-  _space: SpaceRef | Db | undefined,
-  timezone: string,
-  at: Date = new Date(),
-): Promise<Date> {
-  return Promise.resolve(localMidnight(at, timezone, (wall) => (wall.getUTCDay() + 6) % 7));
+/** Monday 00:00 of the current week in `timezone` (IANA name), as an instant, on the app clock. */
+export function weekStart(timezone: string, at: Date = new Date()): Date {
+  return localMidnight(at, timezone, (wall) => (wall.getUTCDay() + 6) % 7);
 }
 
 /** 00:00 of the current day in `timezone`, as an instant (automation daily caps). */
-export function dayStart(
-  _space: SpaceRef | Db | undefined,
-  timezone: string,
-  at: Date = new Date(),
-): Promise<Date> {
-  return Promise.resolve(localMidnight(at, timezone, () => 0));
+export function dayStart(timezone: string, at: Date = new Date()): Date {
+  return localMidnight(at, timezone, () => 0);
 }
 
 /** 00:00 of the first day of the current month in `timezone`, as an instant (the budget screen). */
@@ -135,7 +123,7 @@ async function sumSince(db: Db, since: Date, agentId: string | null, withSpend: 
 }
 
 /** Space spend since `since`: runs (own + tool cost) plus `spend` rows. */
-async function spaceSpendSinceImpl(db: Db, since: Date): Promise<number> {
+export async function spaceSpendSince(db: Db, since: Date): Promise<number> {
   return sumSince(db, since, null, true);
 }
 
@@ -143,7 +131,7 @@ async function spaceSpendSinceImpl(db: Db, since: Date): Promise<number> {
  * One agent's run spend since `since`. With `includeSpend`, also the `spend` rows recorded for
  * that agent (its router picks and summaries); without it, runs only, as before.
  */
-async function agentSpendSinceImpl(
+export async function agentSpendSince(
   db: Db,
   agentId: string,
   since: Date,
@@ -151,7 +139,3 @@ async function agentSpendSinceImpl(
 ): Promise<number> {
   return sumSince(db, since, agentId, opts.includeSpend ?? false);
 }
-
-export const recordSpend = spaceFn(recordSpendImpl);
-export const spaceSpendSince = spaceFn(spaceSpendSinceImpl);
-export const agentSpendSince = spaceFn(agentSpendSinceImpl);

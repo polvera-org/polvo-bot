@@ -74,8 +74,8 @@ export function createDbPagesRepo(): PagesRepo {
 
 export function createDbSpaceResolver(): SpaceResolver {
   return {
-    bySlug: async (slug) => toSpaceRef(await getSpaceBySlug(undefined, slug)),
-    byId: async (id) => toSpaceRef(await getSpace(undefined, id)),
+    bySlug: async (slug) => toSpaceRef(await getSpaceBySlug(slug)),
+    byId: async (id) => toSpaceRef(await getSpace(id)),
   };
 }
 

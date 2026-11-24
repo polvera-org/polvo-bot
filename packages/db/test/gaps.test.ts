@@ -3,39 +3,38 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import {
-  addPermissionRule,
-  agentSpendSince,
-  appendMessage,
-  bindChannel,
-  checkpointRunUsage,
-  clearThread,
-  createAgent,
-  createApproval,
-  createRun,
-  createSession,
-  createWorkspace,
-  decideApproval,
-  ensureCurrentSegment,
-  finishRun,
-  getChannelBinding,
-  getOrCreateAgentThread,
-  getRun,
-  getThread,
-  listPermissionRules,
-  listQueuedMessages,
-  markRunRunning,
-  newSegment,
-  pageThread,
-  recordSpend,
-  removePermissionRule,
-  setChannelPlace,
-  setRunHarness,
-  setRunProcess,
-} from "../src/index.js";
 import type { Agent, TenantContext } from "../src/index.js";
 import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
+import { createAgent } from "../src/repos/agents.js";
+import { createApproval, decideApproval } from "../src/repos/approvals.js";
+import { bindChannel, getChannelBinding, setChannelPlace } from "../src/repos/channels.js";
+import { appendMessage, listQueuedMessages } from "../src/repos/messages.js";
+import {
+  addPermissionRule,
+  listPermissionRules,
+  removePermissionRule,
+} from "../src/repos/permission-rules.js";
+import {
+  checkpointRunUsage,
+  createRun,
+  finishRun,
+  getRun,
+  markRunRunning,
+  setRunHarness,
+  setRunProcess,
+} from "../src/repos/runs.js";
+import { createSession } from "../src/repos/sessions.js";
+import { agentSpendSince, recordSpend } from "../src/repos/spend.js";
+import {
+  clearThread,
+  ensureCurrentSegment,
+  getOrCreateAgentThread,
+  getThread,
+  newSegment,
+  pageThread,
+} from "../src/repos/threads.js";
+import { createWorkspace } from "../src/repos/workspaces.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);

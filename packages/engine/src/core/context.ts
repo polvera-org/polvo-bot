@@ -304,9 +304,9 @@ export class Spaces {
   async resolve(space: SpaceRef): Promise<SpaceRuntime> {
     const known = this.open.get(space.id);
     if (known) return known;
-    const row = await getSpace(undefined, space.id);
+    const row = await getSpace(space.id);
     if (!row) throw new EngineError("not_found", "That space does not exist.");
-    const user = await getUser(undefined, row.ownerUserId);
+    const user = await getUser(row.ownerUserId);
     const users = this.config.isolation === "users";
     if (users && (row.harnessUid === null || row.harnessGid === null))
       throw new EngineError(

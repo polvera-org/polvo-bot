@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { inArray } from "drizzle-orm";
 import pg from "pg";
 
 import {
@@ -13,17 +12,14 @@ import {
   provisionSpace,
   destroySpace,
   isUniqueViolation,
-  withLandlordDb as pgLandlordDb,
-  withSpaceDb as pgSpaceDb,
-  withSpaceTx as pgSpaceTx,
 } from "../src/index.js";
 import type { Space, TenantContext } from "../src/index.js";
-import { ts } from "../src/codec.js";
+import { bool, ts } from "../src/codec.js";
+import type { Db } from "../src/db.js";
 import { openDatabase } from "../src/lifecycle.js";
 import type { OpenDatabase } from "../src/lifecycle.js";
 import { inLandlordTx, inSpaceTx, onLandlord, onSpace } from "../src/scope.js";
 import { sql } from "../src/sql.js";
-import { user } from "../src/schema/landlord.js";
 import { reachableOrFail, skipOrFail } from "../../../vitest.shared.js";
 
 /**
@@ -46,28 +42,19 @@ export const SQLITE = process.env.POLVO_TEST_DB === "sqlite";
 /** For `describe.skipIf`: true on SQLite, where a Postgres-only suite does not apply. */
 export const pgOnly = SQLITE;
 
-type Handle = Parameters<Parameters<typeof pgSpaceDb>[1]>[0];
-type Client = Parameters<Parameters<typeof pgSpaceDb>[1]>[1];
 const ref = (ctx: TenantContext) => ({ id: ctx.spaceId, schemaName: ctx.schemaName });
 
-/**
- * The package's `withSpaceDb` / `withSpaceTx` / `withLandlordDb` on Postgres. On SQLite the
- * callback gets the port handle instead (no client): repositories accept either, raw Drizzle
- * calls do not, so suites that use those are Postgres-only.
- */
-export function withSpaceDb<T>(ctx: TenantContext, fn: (db: Handle, client: Client) => Promise<T>) {
-  if (!SQLITE) return pgSpaceDb(ctx, fn);
-  return onSpace(ref(ctx), (db) => fn(db as unknown as Handle, undefined as unknown as Client));
+/** One connection on the space for `fn` (the repositories' `(db, …)` forms take it). */
+export function withSpaceDb<T>(ctx: TenantContext, fn: (db: Db) => Promise<T>): Promise<T> {
+  return onSpace(ref(ctx), fn);
 }
-export function withSpaceTx<T>(ctx: TenantContext, fn: (db: Handle, client: Client) => Promise<T>) {
-  if (!SQLITE) return pgSpaceTx(ctx, fn);
-  return inSpaceTx(ref(ctx), (db) => fn(db as unknown as Handle, undefined as unknown as Client));
+/** One transaction on the space for `fn`. */
+export function withSpaceTx<T>(ctx: TenantContext, fn: (db: Db) => Promise<T>): Promise<T> {
+  return inSpaceTx(ref(ctx), fn);
 }
-type LHandle = Parameters<Parameters<typeof pgLandlordDb>[0]>[0];
-type LClient = Parameters<Parameters<typeof pgLandlordDb>[0]>[1];
-export function withLandlordDb<T>(fn: (db: LHandle, client: LClient) => Promise<T>) {
-  if (!SQLITE) return pgLandlordDb(fn);
-  return onLandlord((db) => fn(db as unknown as LHandle, undefined as unknown as LClient));
+/** One landlord connection for `fn`. */
+export function withLandlordDb<T>(fn: (db: Db) => Promise<T>): Promise<T> {
+  return onLandlord(fn);
 }
 
 /**
@@ -79,20 +66,18 @@ export const violates =
   (err: unknown): boolean => {
     if (isUniqueViolation(err, name)) return true;
     const e = err as { constraint?: unknown; message?: unknown };
-    return SQLITE ? String(e?.message).endsWith(`constraint failed: ${name}`) : e?.constraint === name;
+    return SQLITE
+      ? String(e?.message).endsWith(`constraint failed: ${name}`)
+      : e?.constraint === name;
   };
 
 /** A test user (owner of the spaces a test makes) on either backend. */
 export async function insertUser(id: string): Promise<void> {
-  if (!SQLITE) {
-    await pgLandlordDb((db) => db.insert(user).values({ id, name: "Test", email: `${id}@test.invalid` }));
-    return;
-  }
-  const now = ts.enc(new Date(), "sqlite");
-  await inLandlordTx((db) =>
-    db.run(sql`INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at)
-      VALUES (${id}, 'Test', ${`${id}@test.invalid`}, 0, ${now}, ${now})`),
-  );
+  await inLandlordTx((db) => {
+    const now = ts.enc(new Date(), db.kind);
+    return db.run(sql`INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at)
+      VALUES (${id}, 'Test', ${`${id}@test.invalid`}, ${bool.enc(false, db.kind)}, ${now}, ${now})`);
+  });
 }
 
 /** The development install's own database; tests must never touch it. */
@@ -177,9 +162,9 @@ export async function openTestDb(options: { max?: number } = {}): Promise<TestSp
     async cleanup() {
       for (const id of spaceIds) await destroySpace(id).catch(() => undefined);
       if (userIds.length > 0) {
-        await pgLandlordDb((db) => db.delete(user).where(inArray(user.id, userIds))).catch(
-          () => undefined,
-        );
+        await onLandlord((db) =>
+          db.run(sql`DELETE FROM "user" WHERE id IN ${sql.in(userIds)}`),
+        ).catch(() => undefined);
       }
       await closePool();
     },

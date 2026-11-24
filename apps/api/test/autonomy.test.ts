@@ -1,7 +1,7 @@
 // "Work without asking" on an agent (workspace container design 9.3, W11): on by default for a
 // new agent where the harness allows it and the owner makes it, changed by the space's owner only, every change audited, and refused with its reason for a
 // harness that cannot (Cursor, owner's decision on D3) rather than stored and ignored.
-import { addMember, listAudit, withLandlordDb, withSpaceDb } from "@polvo/db";
+import { addMember, listAudit } from "@polvo/db";
 import { autonomyUnsupported } from "@polvo/engine";
 import { agentEditorOptions, agentSchema } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -36,9 +36,7 @@ describe.skipIf(!reachable)("work without asking", () => {
   const errorOf = (r: { json: <T>() => T }) => r.json<{ error: { code: string; message: string } }>().error;
   const audits = async () => {
     const ref = await w.spaceRef(space);
-    return withSpaceDb({ spaceId: ref.id, schemaName: ref.schemaName }, (db) =>
-      listAudit(db, { action: "agent.autonomy", target: id }),
-    );
+    return listAudit(ref, { action: "agent.autonomy", target: id });
   };
   const capable = (on: boolean) => {
     w.harness.capabilities.autonomy = on;
@@ -63,13 +61,13 @@ describe.skipIf(!reachable)("work without asking", () => {
     expect(r.statusCode).toBe(201);
     expect(agentSchema.parse(r.json()).autonomy).toBe(false);
     capable(true);
-    await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "member" }));
+    await addMember({ spaceId: space, userId, role: "member" });
     try {
       const m = await call("POST", "/api/agents", { name: "Member made", job: "Any", harness: null });
       expect(m.statusCode).toBe(201);
       expect(agentSchema.parse(m.json()).autonomy).toBe(false);
     } finally {
-      await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "owner" }));
+      await addMember({ spaceId: space, userId, role: "owner" });
     }
   });
 
@@ -113,7 +111,7 @@ describe.skipIf(!reachable)("work without asking", () => {
 
   it("a plain member cannot change it (403), and the owner can", async () => {
     capable(true);
-    await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "member" }));
+    await addMember({ spaceId: space, userId, role: "member" });
     try {
       const r = await call("PATCH", `/api/agents/${id}`, { autonomy: true });
       expect(r.statusCode).toBe(403);
@@ -121,7 +119,7 @@ describe.skipIf(!reachable)("work without asking", () => {
       // Anything else a member may still edit.
       expect((await call("PATCH", `/api/agents/${id}`, { job: "Builds and checks things" })).statusCode).toBe(200);
     } finally {
-      await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "owner" }));
+      await addMember({ spaceId: space, userId, role: "owner" });
     }
     expect((await agent()).autonomy).toBe(false);
     const on = await call("PATCH", `/api/agents/${id}`, { autonomy: true });
@@ -141,9 +139,7 @@ describe.skipIf(!reachable)("work without asking", () => {
     expect(r.statusCode).toBe(201);
     const made = agentSchema.parse(r.json()).id;
     const ref = await w.spaceRef(space);
-    const rows = await withSpaceDb({ spaceId: ref.id, schemaName: ref.schemaName }, (db) =>
-      listAudit(db, { action: "agent.autonomy", target: made }),
-    );
+    const rows = await listAudit(ref, { action: "agent.autonomy", target: made });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ actorKind: "owner", actorRef: userId, detail: { on: true, harness: "fake" } });
   });
