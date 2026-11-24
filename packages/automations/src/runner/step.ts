@@ -5,14 +5,11 @@
 // timers) and calls in.
 import {
   automationSpendSince,
-  addAutomationRunCost,
   getAutomation,
   getSpaceSettings,
-  updateNodeRun,
-  withSpaceDb,
   type AutomationNodeRun,
   type AutomationRun,
-  type TenantDb,
+  type AutomationTx,
 } from "@polvo/db";
 import {
   DEFAULT_NODE_POLICY,
@@ -98,8 +95,6 @@ export interface Step {
   cancelledApprovals: string[];
 }
 
-export const tenantOf = (space: SpaceRef) => ({ spaceId: space.id, schemaName: space.schemaName });
-
 export class ConfigProblem extends Error {}
 
 export const redactJson = <T>(core: StepCore, value: T): T =>
@@ -143,17 +138,15 @@ export async function overDailyCap(core: StepCore, job: Job): Promise<boolean> {
   const fromPlugin = lookup.nodeType(job.node.type)?.pluginId !== "core";
   const paid = extrasOf(job.type).paid?.(job.node.config, lookup) ?? fromPlugin;
   if (!paid) return false;
-  return withSpaceDb(tenantOf(job.space), async (db) => {
-    const automation = await getAutomation(db, job.run.automationId);
-    const cap =
-      automation?.dailyCapMicrousd ?? (await getSpaceSettings(db)).automationDailyCapMicrousd;
-    const spent = await automationSpendSince(
-      db,
-      job.run.automationId,
-      dayStart(core.now(), job.space.timezone),
-    );
-    return spent >= cap;
-  });
+  const automation = await getAutomation(job.space, job.run.automationId);
+  const cap =
+    automation?.dailyCapMicrousd ?? (await getSpaceSettings(job.space)).automationDailyCapMicrousd;
+  const spent = await automationSpendSince(
+    job.space,
+    job.run.automationId,
+    dayStart(core.now(), job.space.timezone),
+  );
+  return spent >= cap;
 }
 
 // ---------- a node's config ----------
@@ -231,7 +224,7 @@ export interface Failure {
  */
 export async function retryOrFail(
   core: StepCore,
-  db: TenantDb,
+  tx: AutomationTx,
   row: AutomationNodeRun,
   f: Failure,
 ): Promise<{ status: "pending" | "failed"; nextAttemptAt: Date | null } | null> {
@@ -246,8 +239,7 @@ export async function retryOrFail(
   const wait = reason === "restart" ? 0 : policy.backoffMs;
   const nextAttemptAt = again ? new Date(core.now().getTime() + wait) : null;
   const cleared = { error: text, errorReason: reason, waitKind: null, waitRef: null };
-  const updated = await updateNodeRun(
-    db,
+  const updated = await tx.updateNodeRun(
     row.automationRunId,
     row.nodeId,
     again
@@ -291,7 +283,7 @@ function checkOutput(
 /** Stores a node's result. Returns the status the row now has, or null when it was stale. */
 export async function applyResult(
   core: StepCore,
-  db: TenantDb,
+  tx: AutomationTx,
   at: { space: SpaceRef; run: AutomationRun; row: AutomationNodeRun; node: GraphNode | undefined },
   result: AnyResult,
   from: "running" | "waiting",
@@ -301,13 +293,12 @@ export async function applyResult(
   const type = node ? typeOf(core, space, node) : undefined;
   const cost = Math.max(0, Math.round(result.costMicrousd ?? 0));
   if (cost > 0) {
-    await addAutomationRunCost(db, run.id, cost);
-    await updateNodeRun(db, run.id, row.nodeId, { costMicrousd: row.costMicrousd + cost });
+    await tx.addAutomationRunCost(run.id, cost);
+    await tx.updateNodeRun(run.id, row.nodeId, { costMicrousd: row.costMicrousd + cost });
   }
 
   if (result.status === "waiting") {
-    const updated = await updateNodeRun(
-      db,
+    const updated = await tx.updateNodeRun(
       run.id,
       row.nodeId,
       { status: "waiting", waitKind: result.wait.kind, waitRef: result.wait.ref },
@@ -317,7 +308,7 @@ export async function applyResult(
   }
 
   if (result.status === "failed")
-    return retryOrFail(core, db, row, {
+    return retryOrFail(core, tx, row, {
       policy,
       error: result.error || "The step failed.",
       reason: result.reason ?? "error",
@@ -326,15 +317,14 @@ export async function applyResult(
 
   const checked = checkOutput(core, result, type);
   if ("problem" in checked)
-    return retryOrFail(core, db, row, {
+    return retryOrFail(core, tx, row, {
       policy,
       error: checked.problem,
       reason: "error",
       from: [from],
       retry: false,
     });
-  const updated = await updateNodeRun(
-    db,
+  const updated = await tx.updateNodeRun(
     run.id,
     row.nodeId,
     {

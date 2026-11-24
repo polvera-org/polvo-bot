@@ -15,18 +15,12 @@
 // ./plan-run.ts (the plan transaction) and ./resume.ts (waiting nodes, recovery) (H-19). This
 // file holds the process state and the order things happen in.
 import {
-  cancelApprovals,
-  finishAutomationRun,
-  getNodeRun,
+  inAutomationRunTx,
   listActiveAutomationRuns,
-  listNodeRuns,
   listRunningNodeRuns,
   listWaitingNodeRuns,
-  lockAutomationRun,
   setAutomationRunCard,
   updateNodeRun,
-  withSpaceDb,
-  withSpaceTx,
   type AutomationRun,
 } from "@polvo/db";
 import {
@@ -46,15 +40,7 @@ import type { SpaceLookup } from "../nodes/extras.js";
 import { MAX_PARALLEL } from "./plan.js";
 import { planRun } from "./plan-run.js";
 import { dueLater, failOrphan, loadWaiting, resumeNode, stillWaiting } from "./resume.js";
-import {
-  ACTIVE,
-  applyResult,
-  runNode,
-  tenantOf,
-  type AnyResult,
-  type Job,
-  type StepCore,
-} from "./step.js";
+import { ACTIVE, applyResult, runNode, type AnyResult, type Job, type StepCore } from "./step.js";
 
 export { OUTPUT_LIMIT_BYTES, type NodeErrorReason } from "./step.js";
 
@@ -197,12 +183,10 @@ export function createRunner(deps: RunnerDeps): Runner {
   async function link(space: SpaceRef, runId: string, nodeId: string, r: AnyResult): Promise<void> {
     if (r.status === "failed" || (!r.sessionId && !r.runId)) return;
     try {
-      await withSpaceDb(tenantOf(space), (db) =>
-        updateNodeRun(db, runId, nodeId, {
-          ...(r.sessionId ? { sessionId: r.sessionId } : {}),
-          ...(r.runId ? { agentRunId: r.runId } : {}),
-        }),
-      );
+      await updateNodeRun(space, runId, nodeId, {
+        ...(r.sessionId ? { sessionId: r.sessionId } : {}),
+        ...(r.runId ? { agentRunId: r.runId } : {}),
+      });
     } catch (err) {
       log.warn(
         { automationRunId: runId, nodeId, error: errorText(err) },
@@ -236,7 +220,7 @@ export function createRunner(deps: RunnerDeps): Runner {
       return;
     }
     try {
-      await withSpaceDb(tenantOf(space), (db) => setAutomationRunCard(db, run.id, messageId));
+      await setAutomationRunCard(space, run.id, messageId);
     } catch (err) {
       log.warn(
         { automationRunId: run.id, error: errorText(err) },
@@ -251,7 +235,7 @@ export function createRunner(deps: RunnerDeps): Runner {
     if (!alive) return;
     const step = await withLock(runId, () =>
       alive
-        ? withSpaceTx(tenantOf(space), (db) => planRun(core, db, space, runId))
+        ? inAutomationRunTx(space, runId, (tx, run) => planRun(core, tx, space, run))
         : Promise.resolve(null),
     );
     if (!step) return;
@@ -321,14 +305,13 @@ export function createRunner(deps: RunnerDeps): Runner {
     const stored = await withLock(runId, () =>
       !alive
         ? Promise.resolve(null)
-        : withSpaceTx(tenantOf(space), async (db) => {
-            const run = await lockAutomationRun(db, runId);
+        : inAutomationRunTx(space, runId, async (tx, run) => {
             // A closed run (cancelled) has already decided its nodes; a late result is dropped.
             if (!run || !ACTIVE.includes(run.status)) return null;
-            const row = await getNodeRun(db, runId, nodeId);
+            const row = await tx.getNodeRun(runId, nodeId);
             if (!row || row.status !== from || row.attempt !== attempt) return null;
             const node = readGraph(run.graph).nodes.find((n) => n.id === nodeId);
-            const applied = await applyResult(core, db, { space, run, row, node }, result, from);
+            const applied = await applyResult(core, tx, { space, run, row, node }, result, from);
             return applied ? { run, ...applied } : null;
           }),
     );
@@ -376,9 +359,7 @@ export function createRunner(deps: RunnerDeps): Runner {
 
   async function wakeBy(space: SpaceRef, kind: WaitRef["kind"], ref: string): Promise<void> {
     if (!alive) return;
-    const rows = await withSpaceDb(tenantOf(space), (db) =>
-      listWaitingNodeRuns(db, { waitKind: kind, waitRef: ref }),
-    );
+    const rows = await listWaitingNodeRuns(space, { waitKind: kind, waitRef: ref });
     await Promise.all(rows.map((r) => wake(space, r.automationRunId, r.nodeId)));
   }
 
@@ -386,7 +367,7 @@ export function createRunner(deps: RunnerDeps): Runner {
 
   /** Nodes `running` in the database that no worker of this process holds: their worker died. */
   async function failOrphans(space: SpaceRef): Promise<string[]> {
-    const rows = await withSpaceDb(tenantOf(space), (db) => listRunningNodeRuns(db));
+    const rows = await listRunningNodeRuns(space);
     const touched = new Set<string>();
     for (const orphan of rows) {
       const key = `${orphan.automationRunId}:${orphan.nodeId}`;
@@ -394,7 +375,9 @@ export function createRunner(deps: RunnerDeps): Runner {
       const done = await withLock(orphan.automationRunId, () =>
         !alive || inFlight.has(key)
           ? Promise.resolve(null)
-          : withSpaceTx(tenantOf(space), (db) => failOrphan(core, db, space, orphan)),
+          : inAutomationRunTx(space, orphan.automationRunId, (tx, run) =>
+              failOrphan(core, tx, space, orphan, run),
+            ),
       );
       if (!done) continue;
       touched.add(orphan.automationRunId);
@@ -415,10 +398,8 @@ export function createRunner(deps: RunnerDeps): Runner {
     if (!alive) return;
     await failOrphans(space);
     if (!alive) return;
-    const { waiting, active } = await withSpaceDb(tenantOf(space), async (db) => ({
-      waiting: await listWaitingNodeRuns(db),
-      active: await listActiveAutomationRuns(db),
-    }));
+    const waiting = await listWaitingNodeRuns(space);
+    const active = await listActiveAutomationRuns(space);
     // A decision taken while the app was down is picked up here; events are only a shortcut.
     if (opts.wakeInBackground)
       for (const r of waiting) background("a wake-up", wake(space, r.automationRunId, r.nodeId));
@@ -434,21 +415,20 @@ export function createRunner(deps: RunnerDeps): Runner {
     by: { userId: string },
   ): Promise<AutomationRun> {
     const done = await withLock(runId, () =>
-      withSpaceTx(tenantOf(space), async (db) => {
-        const run = await lockAutomationRun(db, runId);
+      inAutomationRunTx(space, runId, async (tx, run) => {
         if (!run) throw new AutomationError("not_found", "That run does not exist.");
         if (!ACTIVE.includes(run.status))
           throw new AutomationError(
             "wrong_state",
             `That run already ended (${run.status}), so there is nothing to cancel.`,
           );
-        const rows = await listNodeRuns(db, runId);
+        const rows = await tx.listNodeRuns(runId);
         const at = now();
         for (const row of rows) {
           if (row.status === "pending")
-            await updateNodeRun(db, runId, row.nodeId, { status: "skipped", finishedAt: at });
+            await tx.updateNodeRun(runId, row.nodeId, { status: "skipped", finishedAt: at });
           else if (row.status === "running" || row.status === "waiting")
-            await updateNodeRun(db, runId, row.nodeId, {
+            await tx.updateNodeRun(runId, row.nodeId, {
               status: "failed",
               error: "The run was cancelled before this step finished.",
               errorReason: "cancelled",
@@ -456,8 +436,8 @@ export function createRunner(deps: RunnerDeps): Runner {
               finishedAt: at,
             });
         }
-        const closed = await finishAutomationRun(db, runId, "cancelled");
-        const approvals = await cancelApprovals(db, { automationRunId: runId });
+        const closed = await tx.finishAutomationRun(runId, "cancelled");
+        const approvals = await tx.cancelApprovals({ automationRunId: runId });
         return { run: closed ?? run, rows, approvals: approvals.map((a) => a.id) };
       }),
     );
