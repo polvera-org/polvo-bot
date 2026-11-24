@@ -125,7 +125,16 @@ describe("decide: affected", () => {
     );
     assert.deepEqual(
       s.groups.map((g) => g.id),
-      ["engine-1", "engine-2", "engine-1-sqlite", "engine-2-sqlite", "api", "api-sqlite", "rest", "rest-sqlite"],
+      [
+        "engine-1",
+        "engine-2",
+        "engine-1-sqlite",
+        "engine-2-sqlite",
+        "api",
+        "api-sqlite",
+        "rest",
+        "rest-sqlite",
+      ],
     );
     const rest = s.groups.find((g) => g.group === "rest");
     assert.deepEqual(rest.packages, ["@polvo/automations", "@polvo/db", "@polvo/plugin-github"]);

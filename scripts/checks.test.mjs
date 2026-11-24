@@ -35,7 +35,10 @@ describe("plan", () => {
     const pick = (...w) => pickPackages(PACKAGES, w).map((p) => p.name);
     assert.deepEqual(pick("@polvo/ui"), ["@polvo/ui"]);
     assert.deepEqual(pick("packages/engine/"), ["@polvo/engine"]);
-    assert.deepEqual(pick("github", "engine", "@polvo/engine"), ["@polvo/plugin-github", "@polvo/engine"]);
+    assert.deepEqual(pick("github", "engine", "@polvo/engine"), [
+      "@polvo/plugin-github",
+      "@polvo/engine",
+    ]);
     assert.throws(() => pick("nope"), /no such package/);
   });
 
@@ -71,11 +74,17 @@ describe("plan", () => {
 
   test("vitest arguments: the parallel lane excludes the serial paths, the serial lane runs only them", () => {
     const base = { pkg: "@polvo/engine", dir: "packages/engine", backend: "pg" };
-    const par = vitestArgs({ ...base, shard: "1/3", lane: "parallel" }, { workers: 2, report: "r.json" });
+    const par = vitestArgs(
+      { ...base, shard: "1/3", lane: "parallel" },
+      { workers: 2, report: "r.json" },
+    );
     assert.deepEqual(par.slice(0, 3), ["run", "--maxWorkers=2", "--shard=1/3"]);
     assert.ok(par.includes("--exclude=test/sandbox/**"));
     assert.ok(par.includes("--outputFile.json=r.json"));
-    const ser = vitestArgs({ ...base, shard: "", lane: "serial" }, { workers: 2, report: "r.json" });
+    const ser = vitestArgs(
+      { ...base, shard: "", lane: "serial" },
+      { workers: 2, report: "r.json" },
+    );
     assert.ok(ser.includes("--passWithNoTests") && ser.includes("test/sandbox/"));
     assert.ok(!ser.some((a) => a.startsWith("--exclude") || a.startsWith("--shard")));
   });
@@ -83,7 +92,10 @@ describe("plan", () => {
   test("longest first, ties in input order", () => {
     const jobs = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
     const est = { a: 10, b: 50, c: 10, d: 30 };
-    assert.deepEqual(longestFirst(jobs, (j) => est[j.id]).map((j) => j.id), ["b", "d", "a", "c"]);
+    assert.deepEqual(
+      longestFirst(jobs, (j) => est[j.id]).map((j) => j.id),
+      ["b", "d", "a", "c"],
+    );
   });
 });
 
@@ -174,9 +186,33 @@ describe("summary", () => {
 
   const jobs = [
     { id: "build", kind: "static", status: "passed", secs: 40 },
-    { id: "engine-pg-1of2", kind: "test", pkg: "@polvo/engine", backend: "pg", status: "passed", secs: 100, counts: { passed: 10, failed: 0, skipped: 1 } },
-    { id: "engine-pg-2of2", kind: "test", pkg: "@polvo/engine", backend: "pg", status: "failed", secs: 90, counts: { passed: 4, failed: 1, skipped: 0 } },
-    { id: "ui", kind: "test", pkg: "@polvo/ui", backend: null, status: "passed", secs: 30, counts: { passed: 7, failed: 0, skipped: 0 } },
+    {
+      id: "engine-pg-1of2",
+      kind: "test",
+      pkg: "@polvo/engine",
+      backend: "pg",
+      status: "passed",
+      secs: 100,
+      counts: { passed: 10, failed: 0, skipped: 1 },
+    },
+    {
+      id: "engine-pg-2of2",
+      kind: "test",
+      pkg: "@polvo/engine",
+      backend: "pg",
+      status: "failed",
+      secs: 90,
+      counts: { passed: 4, failed: 1, skipped: 0 },
+    },
+    {
+      id: "ui",
+      kind: "test",
+      pkg: "@polvo/ui",
+      backend: null,
+      status: "passed",
+      secs: 30,
+      counts: { passed: 7, failed: 0, skipped: 0 },
+    },
   ];
 
   test("shards and lanes add up per package and backend", () => {

@@ -107,7 +107,13 @@ export function pickPackages(packages, only) {
   for (const want of only) {
     const w = want.replace(/\/$/, "");
     const hit = packages.filter(
-      (p) => p.name === w || p.path === w || p.name.split("/").pop().replace(/^plugin-/, "") === w,
+      (p) =>
+        p.name === w ||
+        p.path === w ||
+        p.name
+          .split("/")
+          .pop()
+          .replace(/^plugin-/, "") === w,
     );
     if (hit.length !== 1)
       throw new Error(`--only ${want}: ${hit.length === 0 ? "no such package" : "ambiguous"}`);
@@ -179,7 +185,7 @@ export async function pool(jobs, cap, onStart = () => {}, onEnd = () => {}) {
   const blockedBy = (job) => (job.after ?? []).find((d) => results.get(d)?.status !== "passed");
   return new Promise((resolve, reject) => {
     const tick = () => {
-      for (let k = 0; k < pending.length && running.size < cap; ) {
+      for (let k = 0; k < pending.length && running.size < cap;) {
         const job = pending[k];
         const deps = job.after ?? [];
         if (!deps.every((d) => results.has(d))) {
@@ -247,11 +253,21 @@ export function readReport(file, dir) {
   }
 }
 
-const fmtSecs = (s) => (s >= 60 ? `${Math.floor(s / 60)}m${String(Math.round(s % 60)).padStart(2, "0")}s` : `${Math.round(s)}s`);
+const fmtSecs = (s) =>
+  s >= 60
+    ? `${Math.floor(s / 60)}m${String(Math.round(s % 60)).padStart(2, "0")}s`
+    : `${Math.round(s)}s`;
 
 function table(rows) {
   const widths = rows[0].map((_, c) => Math.max(...rows.map((r) => String(r[c]).length)));
-  return rows.map((r) => r.map((v, c) => String(v).padEnd(widths[c])).join("  ").trimEnd()).join("\n");
+  return rows
+    .map((r) =>
+      r
+        .map((v, c) => String(v).padEnd(widths[c]))
+        .join("  ")
+        .trimEnd(),
+    )
+    .join("\n");
 }
 
 /** The summary text: stages, jobs, suites x backends, reruns, verdict. */
@@ -265,7 +281,15 @@ export function summaryText(s) {
   const rows = [["job", "lane", "status", "time", "passed", "failed", "skipped"]];
   for (const j of s.jobs) {
     const c = j.counts;
-    rows.push([j.id, j.lane ?? "", j.status, j.secs === undefined ? "-" : fmtSecs(j.secs), c?.passed ?? "", c?.failed ?? "", c?.skipped ?? ""]);
+    rows.push([
+      j.id,
+      j.lane ?? "",
+      j.status,
+      j.secs === undefined ? "-" : fmtSecs(j.secs),
+      c?.passed ?? "",
+      c?.failed ?? "",
+      c?.skipped ?? "",
+    ]);
   }
   out.push(table(rows));
   const suites = suiteRows(s.jobs);
@@ -275,19 +299,37 @@ export function summaryText(s) {
     out.push(
       table([
         ["package", ...backends],
-        ...suites.map((r) => [r.pkg, ...backends.map((b) => (r.by[b] ? `${r.by[b].passed}/${r.by[b].failed}/${r.by[b].skipped}${r.by[b].ok ? "" : " FAIL"}` : "-"))]),
+        ...suites.map((r) => [
+          r.pkg,
+          ...backends.map((b) =>
+            r.by[b]
+              ? `${r.by[b].passed}/${r.by[b].failed}/${r.by[b].skipped}${r.by[b].ok ? "" : " FAIL"}`
+              : "-",
+          ),
+        ]),
       ]),
     );
   }
   if (s.reruns?.length > 0) {
     out.push("", "failed files re-run alone");
-    for (const r of s.reruns) out.push(`  ${r.alone === "passed" ? "passes alone (load flake?)" : "fails alone"}  ${r.job}  ${r.file}`);
+    for (const r of s.reruns)
+      out.push(
+        `  ${r.alone === "passed" ? "passes alone (load flake?)" : "fails alone"}  ${r.job}  ${r.file}`,
+      );
   }
   for (const w of s.warnings ?? []) out.push(`warning: ${w}`);
   const used = s.load?.slicePeakMb ? `, the run's peak memory ${s.load.slicePeakMb} MB` : "";
-  const oom = s.load?.oomKills ? `, ${s.load.oomKills} out-of-memory kills in the slice (since boot)` : "";
-  const mem = (s.load?.minFreeMb != null ? `, memory available at least ${s.load.minFreeMb} MB` : "") + used + oom;
-  out.push("", `load: peak ${s.load?.peak ?? "?"} (1 min avg), end ${s.load?.end ?? "?"}${mem}; ${s.cpus} CPUs, cap ${s.cap}, ${s.workers} vitest workers per job${s.vitest?.length ? ` (+ ${s.vitest.join(" ")})` : ""}`);
+  const oom = s.load?.oomKills
+    ? `, ${s.load.oomKills} out-of-memory kills in the slice (since boot)`
+    : "";
+  const mem =
+    (s.load?.minFreeMb != null ? `, memory available at least ${s.load.minFreeMb} MB` : "") +
+    used +
+    oom;
+  out.push(
+    "",
+    `load: peak ${s.load?.peak ?? "?"} (1 min avg), end ${s.load?.end ?? "?"}${mem}; ${s.cpus} CPUs, cap ${s.cap}, ${s.workers} vitest workers per job${s.vitest?.length ? ` (+ ${s.vitest.join(" ")})` : ""}`,
+  );
   out.push(`limit: ${s.limit ?? "none"}`);
   out.push(`logs: ${s.runDir}`);
   out.push(`${s.ok ? "GREEN" : "RED"}  total ${fmtSecs(s.totalSecs)}`);
@@ -350,7 +392,12 @@ function killChildren(signal = "SIGTERM") {
 }
 
 const sh = (cmd, args, opts = {}) =>
-  execFileSync(cmd, args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
+  execFileSync(cmd, args, {
+    cwd: ROOT,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    ...opts,
+  });
 
 function has(tool) {
   return spawnSync(tool, ["--version"], { stdio: "ignore" }).status === 0;
@@ -378,23 +425,67 @@ async function startPostgres(name, log, slice) {
   const r = await run(
     "docker",
     [
-      "run", "-d", "--name", name, "--label", "polvo-checks=1", ...parent,
-      "-p", `127.0.0.1:${port}:5432`,
-      "-e", "POSTGRES_USER=polvo", "-e", "POSTGRES_PASSWORD=polvo", "-e", "POSTGRES_DB=polvo_check",
+      "run",
+      "-d",
+      "--name",
+      name,
+      "--label",
+      "polvo-checks=1",
+      ...parent,
+      "-p",
+      `127.0.0.1:${port}:5432`,
+      "-e",
+      "POSTGRES_USER=polvo",
+      "-e",
+      "POSTGRES_PASSWORD=polvo",
+      "-e",
+      "POSTGRES_DB=polvo_check",
       "--shm-size=256m",
       PG_IMAGE,
-      "postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off",
-      "-c", "max_connections=400",
+      "postgres",
+      "-c",
+      "fsync=off",
+      "-c",
+      "synchronous_commit=off",
+      "-c",
+      "full_page_writes=off",
+      "-c",
+      "max_connections=400",
     ],
     { log },
   );
   if (r.code !== 0) throw new Error(`docker run failed (${log})`);
   for (let i = 0; i < 90; i++) {
-    const ok = spawnSync("docker", ["exec", name, "pg_isready", "-q", "-h", "127.0.0.1", "-U", "polvo", "-d", "polvo_check"]).status === 0;
+    const ok =
+      spawnSync("docker", [
+        "exec",
+        name,
+        "pg_isready",
+        "-q",
+        "-h",
+        "127.0.0.1",
+        "-U",
+        "polvo",
+        "-d",
+        "polvo_check",
+      ]).status === 0;
     if (ok) {
       // pg_isready answers once during the image's init (a unix-socket-only server): ask twice.
       await new Promise((res) => setTimeout(res, 1000));
-      if (spawnSync("docker", ["exec", name, "pg_isready", "-q", "-h", "127.0.0.1", "-U", "polvo", "-d", "polvo_check"]).status === 0)
+      if (
+        spawnSync("docker", [
+          "exec",
+          name,
+          "pg_isready",
+          "-q",
+          "-h",
+          "127.0.0.1",
+          "-U",
+          "polvo",
+          "-d",
+          "polvo_check",
+        ]).status === 0
+      )
         return `postgres://polvo:polvo@127.0.0.1:${port}`;
     }
     await new Promise((res) => setTimeout(res, 1000));
@@ -403,12 +494,30 @@ async function startPostgres(name, log, slice) {
 }
 
 function createDatabase(name, db) {
-  const r = spawnSync("docker", ["exec", name, "psql", "-U", "polvo", "-d", "polvo_check", "-v", "ON_ERROR_STOP=1", "-qc", `create database ${db}`], { encoding: "utf8" });
+  const r = spawnSync(
+    "docker",
+    [
+      "exec",
+      name,
+      "psql",
+      "-U",
+      "polvo",
+      "-d",
+      "polvo_check",
+      "-v",
+      "ON_ERROR_STOP=1",
+      "-qc",
+      `create database ${db}`,
+    ],
+    { encoding: "utf8" },
+  );
   if (r.status !== 0) throw new Error(`create database ${db}: ${r.stderr}`);
 }
 
 function removeContainers(filter) {
-  const ids = spawnSync("docker", ["ps", "-aq", "--filter", filter], { encoding: "utf8" }).stdout?.trim();
+  const ids = spawnSync("docker", ["ps", "-aq", "--filter", filter], {
+    encoding: "utf8",
+  }).stdout?.trim();
   if (ids) spawnSync("docker", ["rm", "-f", ...ids.split(/\s+/)], { stdio: "ignore" });
 }
 
@@ -438,8 +547,12 @@ function options(argv) {
     },
   });
   if (values.all && values.changed) throw new Error("--all and --changed: pick one");
-  const backends = values.backends.split(",").map((b) => b.trim()).filter(Boolean);
-  for (const b of backends) if (b !== "pg" && b !== "sqlite") throw new Error(`--backends: ${b} is not pg or sqlite`);
+  const backends = values.backends
+    .split(",")
+    .map((b) => b.trim())
+    .filter(Boolean);
+  for (const b of backends)
+    if (b !== "pg" && b !== "sqlite") throw new Error(`--backends: ${b} is not pg or sqlite`);
   const int = (v, name) => {
     if (v === undefined) return undefined;
     const n = Number(v);
@@ -483,7 +596,9 @@ export function parseLimit(v) {
 
 /** The slice's properties for a limit (systemctl set-property). */
 export function sliceProperties(limit, { cpus, memoryMb }) {
-  const mem = memoryMb ? [`MemoryMax=${memoryMb}M`, "MemorySwapMax=0"] : ["MemoryMax=", "MemorySwapMax="];
+  const mem = memoryMb
+    ? [`MemoryMax=${memoryMb}M`, "MemorySwapMax=0"]
+    : ["MemoryMax=", "MemorySwapMax="];
   if (limit.kind === "quota")
     return [`CPUQuota=${Math.round(cpus * limit.pct)}%`, "CPUWeight=100", "IOWeight=10", ...mem];
   return ["CPUQuota=", "CPUWeight=1", "IOWeight=1", ...mem];
@@ -493,7 +608,8 @@ export function sliceProperties(limit, { cpus, memoryMb }) {
 export function limitText(limit, { cpus, memoryMb }) {
   const mem = memoryMb ? `, memory ${memoryMb} MB, no swap` : "";
   if (limit.kind === "none") return "none (no slice, no quota)";
-  if (limit.kind === "priority") return `priority: no CPU quota, CPU and IO weight 1, nice 19${mem}`;
+  if (limit.kind === "priority")
+    return `priority: no CPU quota, CPU and IO weight 1, nice 19${mem}`;
   return `${limit.pct}%: CPU ${((cpus * limit.pct) / 100).toFixed(2)} of ${cpus}${mem}, IO weight 10, nice 19`;
 }
 
@@ -560,7 +676,9 @@ function readJson(file, fallback) {
 /** The workspace packages with a test script: { name, path, db }. */
 function workspace() {
   const bin = path.join(ROOT, "node_modules", ".bin", "turbo");
-  const items = parseTurboLs(sh(bin, ["ls", "--output=json"], { env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" } }));
+  const items = parseTurboLs(
+    sh(bin, ["ls", "--output=json"], { env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" } }),
+  );
   return items
     .map((p) => ({ ...p, json: readJson(path.join(ROOT, p.path, "package.json"), {}) }))
     .filter((p) => p.json.scripts?.test)
@@ -585,7 +703,8 @@ function buildsNeeded(tasks, filters) {
     if (!t) return false;
     return (t.dependencies ?? []).some((d) => d.endsWith("#build") || reaches(d, seen));
   };
-  for (const t of dry.tasks) if (t.task === "test") testNeedsBuild.set(t.package, reaches(t.taskId));
+  for (const t of dry.tasks)
+    if (t.task === "test") testNeedsBuild.set(t.package, reaches(t.taskId));
   const builds = dry.tasks.filter((t) => t.task === "build").map((t) => t.package);
   return { builds: [...new Set(builds)].sort(), testNeedsBuild };
 }
@@ -602,18 +721,25 @@ async function inSlice(argv, o) {
     process.stderr.write(`checks: ${msg}\n`);
     return 2;
   };
-  if (!has("systemd-run")) return fail("no systemd here to hold the limit; --limit none runs without one");
+  if (!has("systemd-run"))
+    return fail("no systemd here to hold the limit; --limit none runs without one");
   if (process.getuid?.() !== 0)
     return fail(
       `the limit (${limitText(o.limit, o)}) needs root to place the run in ${SLICE}. ` +
         "Run it as root (it runs as the repository's owner), or pass --limit none.",
     );
   const { uid, gid } = statSync(ROOT);
-  const [user, , , , , home] = sh("getent", ["passwd", String(uid)]).trim().split(":");
+  const [user, , , , , home] = sh("getent", ["passwd", String(uid)])
+    .trim()
+    .split(":");
   const dir = path.resolve(o.dir ?? path.join(home, ".cache", "polvo-checks"));
-  const set = spawnSync("systemctl", ["set-property", "--runtime", SLICE, ...sliceProperties(o.limit, o)], {
-    encoding: "utf8",
-  });
+  const set = spawnSync(
+    "systemctl",
+    ["set-property", "--runtime", SLICE, ...sliceProperties(o.limit, o)],
+    {
+      encoding: "utf8",
+    },
+  );
   if (set.status !== 0) return fail(`systemctl set-property ${SLICE}: ${set.stderr.trim()}`);
 
   const id = newRunId();
@@ -631,9 +757,16 @@ async function inSlice(argv, o) {
     if (/^(POLVO_|TURBO_)/.test(k) && !(k in env)) env[k] = v;
   const args = [...argv.filter((a) => a !== "--detach"), "--dir", dir];
   const cmd = [
-    "setpriv", `--reuid=${uid}`, `--regid=${gid}`, "--init-groups",
-    "/usr/bin/env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`),
-    process.execPath, SELF, ...args,
+    "setpriv",
+    `--reuid=${uid}`,
+    `--regid=${gid}`,
+    "--init-groups",
+    "/usr/bin/env",
+    "-i",
+    ...Object.entries(env).map(([k, v]) => `${k}=${v}`),
+    process.execPath,
+    SELF,
+    ...args,
   ];
   if (o.detach) {
     const runDir = path.join(dir, "runs", id);
@@ -643,10 +776,17 @@ async function inSlice(argv, o) {
     const r = spawnSync(
       "systemd-run",
       [
-        `--unit=polvo-checks-${id}`, `--slice=${SLICE}`, "--quiet", "--collect",
+        `--unit=polvo-checks-${id}`,
+        `--slice=${SLICE}`,
+        "--quiet",
+        "--collect",
         `--working-directory=${process.cwd()}`,
-        "-p", `StandardOutput=append:${out}`, "-p", `StandardError=append:${out}`,
-        "--", ...cmd,
+        "-p",
+        `StandardOutput=append:${out}`,
+        "-p",
+        `StandardError=append:${out}`,
+        "--",
+        ...cmd,
       ],
       { encoding: "utf8" },
     );
@@ -660,9 +800,13 @@ async function inSlice(argv, o) {
     return 0;
   }
   return new Promise((resolve) => {
-    const child = spawn("systemd-run", ["--scope", "--quiet", "--collect", `--slice=${SLICE}`, "--", ...cmd], {
-      stdio: "inherit",
-    });
+    const child = spawn(
+      "systemd-run",
+      ["--scope", "--quiet", "--collect", `--slice=${SLICE}`, "--", ...cmd],
+      {
+        stdio: "inherit",
+      },
+    );
     for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => child.kill(sig));
     child.on("exit", (code, signal) => resolve(code ?? (signal ? 130 : 1)));
   });
@@ -903,7 +1047,11 @@ async function checks(o) {
     let pgUrl = null;
     const pgReady =
       tests.some((j) => j.backend === "pg") && !dry
-        ? startPostgres(container, path.join(runDir, "postgres.log"), process.env.POLVO_CHECKS_SLICE).then((u) => (pgUrl = u))
+        ? startPostgres(
+            container,
+            path.join(runDir, "postgres.log"),
+            process.env.POLVO_CHECKS_SLICE,
+          ).then((u) => (pgUrl = u))
         : Promise.resolve(null);
     pgReady.catch(() => {});
 
@@ -944,7 +1092,13 @@ async function checks(o) {
     const afterBuild = builds.length > 0 ? ["build"] : [];
     if (doStatic) {
       // --only: the builds they need ran in the build job; turbo restores nothing under the tests.
-      const tail = ["--only", ...filters, "--concurrency=1", "--output-logs=errors-only", "--continue"];
+      const tail = [
+        "--only",
+        ...filters,
+        "--concurrency=1",
+        "--output-logs=errors-only",
+        "--continue",
+      ];
       jobs.push(command("typecheck", turbo, ["run", "typecheck", ...tail], { after: afterBuild }));
       jobs.push(command("lint", turbo, ["run", "lint", ...tail], { after: afterBuild }));
     }

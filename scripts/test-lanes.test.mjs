@@ -27,7 +27,10 @@ describe("lane arguments", () => {
   });
 
   test("per package, and the union for every package", () => {
-    assert.deepEqual(parallelArgs("a", LIST), ["--exclude=test/slow/**", "--exclude=test/clock.test.ts"]);
+    assert.deepEqual(parallelArgs("a", LIST), [
+      "--exclude=test/slow/**",
+      "--exclude=test/clock.test.ts",
+    ]);
     assert.deepEqual(parallelArgs("c", LIST), []);
     assert.deepEqual(parallelArgs(undefined, LIST), [
       "--exclude=test/clock.test.ts",
@@ -54,7 +57,8 @@ function packages() {
   for (const base of ["apps", "packages", "packages/plugins"]) {
     for (const name of readdirSync(path.join(ROOT, base))) {
       const file = path.join(ROOT, base, name, "package.json");
-      if (existsSync(file)) out.push({ name: JSON.parse(readFileSync(file, "utf8")).name, dir: path.join(base, name) });
+      if (existsSync(file))
+        out.push({ name: JSON.parse(readFileSync(file, "utf8")).name, dir: path.join(base, name) });
     }
   }
   return out;
@@ -81,7 +85,8 @@ describe("the list matches the repository", () => {
     for (const [name, paths] of Object.entries(SERIAL)) {
       const pkg = all.find((p) => p.name === name);
       assert.ok(pkg, `${name} is not a workspace package`);
-      for (const p of paths) assert.ok(existsSync(path.join(ROOT, pkg.dir, p)), `${name}: ${p} does not exist`);
+      for (const p of paths)
+        assert.ok(existsSync(path.join(ROOT, pkg.dir, p)), `${name}: ${p} does not exist`);
     }
   });
 
@@ -89,7 +94,10 @@ describe("the list matches the repository", () => {
     for (const pkg of all) {
       for (const file of testFiles(pkg.dir)) {
         if (!inSerial(file)) continue;
-        assert.ok(inSerial(file, pkg.name), `${pkg.dir}/${file} matches another package's serial path`);
+        assert.ok(
+          inSerial(file, pkg.name),
+          `${pkg.dir}/${file} matches another package's serial path`,
+        );
       }
     }
   });
