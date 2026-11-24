@@ -1,9 +1,9 @@
 // The SQLite backend (s3 of db-providers): one file per space, migrations by user_version, a
 // per-file mutex that serializes transactions whose bodies await, the one-process lockfile and
 // sqlite-vec. Runs anywhere: no server needed.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -20,7 +20,11 @@ import { inSpaceTx, onLandlord, onSpace } from "../../src/scope.js";
 import { sql } from "../../src/sql.js";
 import { LOCK_FILE, activeSqlite, openSqlite } from "../../src/sqlite/adapter.js";
 import type { SqliteDatabase } from "../../src/sqlite/adapter.js";
-import { DatabaseLockedError, acquireLock } from "../../src/sqlite/lockfile.js";
+import {
+  DatabaseLockedError,
+  LockFileInvalidError,
+  acquireLock,
+} from "../../src/sqlite/lockfile.js";
 import {
   SQLITE_LANDLORD_MIGRATIONS,
   SQLITE_SPACE_MIGRATIONS,
@@ -566,6 +570,35 @@ describe("lockfile", () => {
     left.close();
     s = openSqlite(dir);
     expect(await s.adapter.onLandlord((db) => db.one(sql`SELECT 1 AS x`))).toEqual({ x: 1 });
+  });
+
+  it("replaces an older build's plain-text pid file whose process is gone", async () => {
+    await s.close();
+    const gone = spawnSync(process.execPath, ["-e", "0"]).pid;
+    writeFileSync(lockPath(), String(gone));
+    s = openSqlite(dir);
+    expect(await s.adapter.onLandlord((db) => db.one(sql`SELECT 1 AS x`))).toEqual({ x: 1 });
+    expect(statSync(lockPath()).mode & 0o777).toBe(0o600);
+  });
+
+  it("refuses an older build's pid file whose process is alive, and a file that is no lock", async () => {
+    await s.close();
+    const thrown = (): unknown => {
+      try {
+        acquireLock(lockPath())();
+      } catch (err) {
+        return err;
+      }
+      return undefined;
+    };
+    writeFileSync(lockPath(), String(process.ppid));
+    expect(thrown()).toMatchObject({ code: "database_locked", pid: process.ppid });
+    writeFileSync(lockPath(), "not a lock, not a pid\n");
+    const invalid = thrown();
+    expect(invalid).toBeInstanceOf(LockFileInvalidError);
+    expect(invalid).toMatchObject({ code: "lock_file_invalid", cause: expect.anything() });
+    rmSync(lockPath());
+    s = openSqlite(dir);
   });
 
   it("is released on close, and the file is kept 0600", async () => {
