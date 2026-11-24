@@ -5,6 +5,7 @@ import type { Db } from "../db.js";
 import { createSpaceSchema, dropSpaceSchema } from "../pg/migrate.js";
 import type { TenantSeed } from "../pg/migrate.js";
 import { inLandlordTx, landlordFn, onLandlord } from "../scope.js";
+import { activeSqlite } from "../sqlite/adapter.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
 import { SCHEMA_NAME_RE, schemaNameForSpace } from "../tenant.js";
@@ -243,7 +244,9 @@ const SPACE_PATCH_COLUMNS: Record<keyof SpacePatch, string> = {
 export async function provisionSpace(input: SpaceCreate, seed?: TenantSeed): Promise<Space> {
   const id = randomUUID();
   const schemaName = schemaNameForSpace(id);
+  let kind: Db["kind"] = "pg";
   const space = await inLandlordTx(async (db) => {
+    kind = db.kind;
     const now = ts.enc(new Date(), db.kind);
     const row = one(
       await db.all(sql`
@@ -261,9 +264,13 @@ export async function provisionSpace(input: SpaceCreate, seed?: TenantSeed): Pro
     return toSpace(row, db);
   });
   try {
-    await createSpaceSchema(id, seed);
+    if (kind === "sqlite") {
+      // A seed is a Drizzle callback on a Postgres client: no SQLite equivalent.
+      if (seed) throw new Error("provisionSpace: seed is Postgres-only");
+      activeSqlite().migrateSpace(schemaName);
+    } else await createSpaceSchema(id, seed);
   } catch (err) {
-    await dropSpaceSchema(schemaName).catch(() => undefined);
+    await dropSchemaFor(kind, schemaName).catch(() => undefined);
     await onLandlord((db) => db.run(sql`DELETE FROM spaces WHERE id = ${id}`)).catch(() => undefined);
     throw err;
   }
@@ -273,8 +280,15 @@ export async function provisionSpace(input: SpaceCreate, seed?: TenantSeed): Pro
 /** Deletes a space and drops its schema. Irreversible; v1 archives instead. */
 export async function destroySpace(id: string): Promise<void> {
   const schemaName = schemaNameForSpace(id);
-  await dropSpaceSchema(schemaName);
-  await onLandlord((db) => db.run(sql`DELETE FROM spaces WHERE id = ${id}`));
+  await onLandlord(async (db) => {
+    await dropSchemaFor(db.kind, schemaName);
+    await db.run(sql`DELETE FROM spaces WHERE id = ${id}`);
+  });
+}
+
+/** Drops a space's storage outside any transaction: its schema on Postgres, its file on SQLite. */
+function dropSchemaFor(kind: Db["kind"], schemaName: string): Promise<void> {
+  return kind === "sqlite" ? activeSqlite().destroySpace(schemaName) : dropSpaceSchema(schemaName);
 }
 
 /**
@@ -296,7 +310,9 @@ const forUpdate = (db: Db): Sql => (db.kind === "pg" ? sql` FOR UPDATE` : sql``)
  * the caller's to remove.
  */
 export async function purgeSpace(id: string): Promise<Space | null> {
-  return inLandlordTx(async (db) => {
+  let kind: Db["kind"] = "pg";
+  const space = await inLandlordTx(async (db) => {
+    kind = db.kind;
     const row = await db.one(sql`SELECT ${SPACE_COLS} FROM spaces WHERE id = ${id}${forUpdate(db)}`);
     if (!row) return null;
     const space = toSpace(row, db);
@@ -306,6 +322,9 @@ export async function purgeSpace(id: string): Promise<Space | null> {
     await db.run(sql`DELETE FROM spaces WHERE id = ${id}`);
     return space;
   });
+  // SQLite: the space is a file, removed once its rows are gone.
+  if (space && kind === "sqlite") await activeSqlite().destroySpace(space.schemaName);
+  return space;
 }
 
 /**
@@ -315,7 +334,9 @@ export async function purgeSpace(id: string): Promise<Space | null> {
  * the spaces that were deleted. Files on disk are the caller's to remove.
  */
 export async function purgeInstance(): Promise<Space[]> {
-  return inLandlordTx(async (db) => {
+  let kind: Db["kind"] = "pg";
+  const spaces = await inLandlordTx(async (db) => {
+    kind = db.kind;
     const rows = (await db.all(sql`SELECT ${SPACE_COLS} FROM spaces${forUpdate(db)}`)).map((r) =>
       toSpace(r, db),
     );
@@ -341,6 +362,9 @@ export async function purgeInstance(): Promise<Space[]> {
     }
     return rows;
   });
+  // SQLite: every space file, orphans included; the landlord file stays open, now empty.
+  if (kind === "sqlite") await activeSqlite().destroySpaceFiles();
+  return spaces;
 }
 
 export const getSpace = landlordFn(async (db: Db, id: string): Promise<Space | null> => {

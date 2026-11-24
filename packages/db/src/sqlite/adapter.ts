@@ -58,7 +58,9 @@ export interface SqliteDatabase {
   destroySpace(schemaName: string): Promise<void>;
   /** The landlord connection, for BetterAuth's `database` option (useAuthDatabase). */
   landlordConnection(): DatabaseSync;
-  /** Closes everything and deletes every file in the directory (purgeInstance). Irreversible. */
+  /** Closes every space connection and deletes every space file; the landlord stays (purgeInstance). Irreversible. */
+  destroySpaceFiles(): Promise<void>;
+  /** Closes everything and deletes every file in the directory. Irreversible. */
   destroyAll(): Promise<void>;
   /** Path of a space's file. */
   spacePath(schemaName: string): string;
@@ -257,6 +259,12 @@ export function openSqlite(dir: string, options: SqliteOptions = {}): SqliteData
       for (const suffix of ["", "-wal", "-shm"]) rmSync(path + suffix, { force: true });
     },
     landlordConnection: () => landlordFile().conn,
+    destroySpaceFiles: async () => {
+      for (const file of files.values()) await closeFile(file);
+      files.clear();
+      rmSync(join(dir, "spaces"), { recursive: true, force: true });
+      mkdirSync(join(dir, "spaces"), { recursive: true, mode: 0o700 });
+    },
     destroyAll: async () => {
       await close();
       for (const name of [LANDLORD_FILE, `${LANDLORD_FILE}-wal`, `${LANDLORD_FILE}-shm`])
