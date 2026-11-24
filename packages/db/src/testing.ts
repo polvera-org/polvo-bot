@@ -10,8 +10,17 @@
  * - Test servers: whole Postgres databases (`createDatabase`, `dropDatabase`, …), for suites that
  *   give each file a database of its own.
  */
-import { randomBytes, randomUUID } from "node:crypto";
-import { readdirSync } from "node:fs";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { bool, json, ts } from "./codec.js";
@@ -27,7 +36,8 @@ import type { Space } from "./repos/landlord.js";
 import { onLandlord, onSpace } from "./scope.js";
 import { sql } from "./sql.js";
 import type { Sql } from "./sql.js";
-import { activeSqlite } from "./sqlite/adapter.js";
+import { LANDLORD_FILE, activeSqlite, openSqlite, useSpaceTemplate } from "./sqlite/adapter.js";
+import { SQLITE_LANDLORD_MIGRATIONS, SQLITE_SPACE_MIGRATIONS } from "./sqlite/migrate.js";
 
 export {
   createDatabase,
@@ -50,7 +60,9 @@ export interface TestDatabase {
 
 /**
  * Opens `cfg` for a test file (Postgres: the pool, landlord migrated; SQLite: the directory) and
- * tracks the spaces and users the file makes. `max`: the Postgres pool size.
+ * tracks the spaces and users the file makes. `max`: the Postgres pool size. SQLite: `cfg.dir` is
+ * the file's own (deleted by `close`), and its landlord and every new space start as copies of
+ * migrated templates ({@link prepareSqliteDir}).
  */
 export async function openTestDatabase(
   cfg: DbConfig,
@@ -58,6 +70,7 @@ export async function openTestDatabase(
 ): Promise<TestDatabase> {
   await closeDatabase();
   if (cfg.kind === "postgres") await migrateLandlord(cfg.url);
+  else await prepareSqliteDir(cfg.dir);
   const open: OpenDatabase = openDatabase(cfg, { max: o.max ?? 4 });
   const spaceIds: string[] = [];
   const userIds: string[] = [];
@@ -80,6 +93,12 @@ export async function openTestDatabase(
       return space;
     },
     async close() {
+      if (cfg.kind === "sqlite") {
+        await open.close();
+        useSpaceTemplate(undefined);
+        rmSync(cfg.dir, { recursive: true, force: true });
+        return;
+      }
       for (const id of spaceIds) await destroySpace(id).catch(() => undefined);
       if (userIds.length > 0)
         await onLandlord((db) =>
@@ -88,6 +107,51 @@ export async function openTestDatabase(
       await open.close();
     },
   };
+}
+
+// ── SQLite templates ─────────────────────────────────────────────────────────────────────────
+
+let templates: Promise<{ landlord: string; space: string }> | undefined;
+
+/**
+ * The migrated landlord and space files for this code's migrations: built once, then kept under
+ * the temp dir in a folder named by a hash of the migration files (so any process, run or file
+ * reuses it, and a changed migration gets a new one).
+ */
+function sqliteTemplates(): Promise<{ landlord: string; space: string }> {
+  templates ??= (async () => {
+    const h = createHash("sha256");
+    for (const folder of [SQLITE_LANDLORD_MIGRATIONS, SQLITE_SPACE_MIGRATIONS])
+      for (const f of readdirSync(folder).sort()) h.update(f).update(readFileSync(join(folder, f)));
+    const dir = join(tmpdir(), `polvo-sqlite-template-${h.digest("hex").slice(0, 16)}`);
+    const files = { landlord: join(dir, LANDLORD_FILE), space: join(dir, "space.db") };
+    if (existsSync(dir)) return files;
+    const build = mkdtempSync(`${dir}-build-`);
+    const db = openSqlite(build);
+    const name = `space_${"0".repeat(32)}`;
+    db.migrateSpace(name);
+    const spaceFile = db.spacePath(name);
+    await db.close();
+    renameSync(spaceFile, join(build, "space.db"));
+    rmSync(join(build, "spaces"), { recursive: true, force: true });
+    try {
+      renameSync(build, dir); // atomic: a folder that exists is complete
+    } catch {
+      rmSync(build, { recursive: true, force: true }); // another process made it first
+    }
+    return files;
+  })();
+  return templates;
+}
+
+/**
+ * Readies an empty SQLite test directory: the landlord file is a copy of the migrated template,
+ * and spaces made while it is open start as copies of the space template.
+ */
+export async function prepareSqliteDir(dir: string): Promise<void> {
+  const t = await sqliteTemplates();
+  copyFileSync(t.landlord, join(dir, LANDLORD_FILE));
+  useSpaceTemplate(t.space);
 }
 
 /** A landlord user (`test_<uuid>` unless `id` is given); returns its id. */

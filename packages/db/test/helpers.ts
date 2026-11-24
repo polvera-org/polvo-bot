@@ -15,7 +15,9 @@ import { closePool, createPool, getPool, withCleanClient } from "../src/pg/pool.
 import type { OpenDatabase } from "../src/lifecycle.js";
 import { inLandlordTx, inSpaceTx, onLandlord, onSpace } from "../src/scope.js";
 import { sql } from "../src/sql.js";
-import { reachableOrFail, skipOrFail } from "../../../vitest.shared.js";
+import { useSpaceTemplate } from "../src/sqlite/adapter.js";
+import { prepareSqliteDir } from "../src/testing.js";
+import { SQLITE_TEST_DB, pgOnly, reachableOrFail, skipOrFail } from "../../../vitest.shared.js";
 
 /**
  * Test database access. Tests run against a real Postgres named by `TEST_DATABASE_URL` only
@@ -29,13 +31,12 @@ import { reachableOrFail, skipOrFail } from "../../../vitest.shared.js";
 export const BASE_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 
 /**
- * `POLVO_TEST_DB=sqlite` runs the repository suites on SQLite instead: each file opens a fresh
- * data directory under the temp dir, and no server is needed. Suites that test Postgres itself
- * (its migrations, pool, schemas, pgvector) skip with `pgOnly`.
+ * `POLVO_TEST_DB=sqlite` (vitest.shared.ts) runs the repository suites on SQLite instead: each
+ * file opens a fresh data directory under the temp dir, and no server is needed. Suites that test
+ * Postgres itself (its migrations, pool, schemas, pgvector) skip with `pgOnly`.
  */
-export const SQLITE = process.env.POLVO_TEST_DB === "sqlite";
-/** For `describe.skipIf`: true on SQLite, where a Postgres-only suite does not apply. */
-export const pgOnly = SQLITE;
+export const SQLITE = SQLITE_TEST_DB;
+export { pgOnly };
 
 /** A space as these tests name it. */
 export interface TenantContext {
@@ -193,6 +194,7 @@ export async function openTestDb(options: { max?: number } = {}): Promise<TestSp
 async function openSqliteTestDb(): Promise<TestSpaces> {
   await closePool();
   let dir = mkdtempSync(join(tmpdir(), "polvo-test-"));
+  await prepareSqliteDir(dir);
   let open: OpenDatabase = openDatabase({ kind: "sqlite", dir });
   return {
     async space(slug = "t") {
@@ -211,6 +213,7 @@ async function openSqliteTestDb(): Promise<TestSpaces> {
     },
     async cleanup() {
       await open.close();
+      useSpaceTemplate(undefined);
       rmSync(dir, { recursive: true, force: true });
       dir = "";
     },

@@ -1,5 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { chmodSync, closeSync, mkdirSync, openSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  rmSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -76,6 +84,16 @@ export function activeSqlite(): SqliteDatabase {
 /** Set by `openDatabase`. */
 export function setActiveSqlite(db: SqliteDatabase | undefined): void {
   active = db;
+}
+
+let spaceTemplate: string | undefined;
+
+/**
+ * Tests only (`@polvo/db/testing`): a migrated space file that a new space's file starts as a
+ * copy of, instead of running every migration again. `undefined` turns it off.
+ */
+export function useSpaceTemplate(path: string | undefined): void {
+  spaceTemplate = path;
 }
 
 /**
@@ -161,6 +179,7 @@ export function openSqlite(dir: string): SqliteDatabase {
   const files = new Map<string, File>();
 
   const openFile = (path: string, folder: string, space: boolean): File => {
+    if (space && spaceTemplate && !existsSync(path)) copyFileSync(spaceTemplate, path);
     closeSync(openSync(path, "a", 0o600));
     chmodSync(path, 0o600);
     const conn = new DatabaseSync(path, { allowExtension: space, timeout: 5000 });
