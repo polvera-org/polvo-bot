@@ -97,6 +97,17 @@ describe("schema rules", () => {
     });
   });
 
+  it("report a unique violation with errcode 2067 and the columns", async () => {
+    await s.adapter.onSpace(newSpace(), async (db) => {
+      const ins = () => db.run(sql`INSERT INTO agents (id, name, slug) VALUES (${randomUUID()}, 'a', 'dup')`);
+      await ins();
+      await expect(ins()).rejects.toMatchObject({
+        errcode: 2067,
+        message: expect.stringMatching(/UNIQUE constraint failed: agents\.slug/),
+      });
+    });
+  });
+
   it("enforce foreign keys and write ISO timestamps with milliseconds", async () => {
     await s.adapter.onSpace(newSpace(), async (db) => {
       await expect(
@@ -296,6 +307,8 @@ describe("sqlite-vec", () => {
         sql`SELECT rowid FROM rs_embeddings_vec WHERE embedding MATCH ${v(1)} AND k = 2 ORDER BY distance`,
       );
       expect(rows[0]!.rowid).toBe(2);
+      const d = await db.one<{ d: number }>(sql`SELECT vec_distance_cosine(${v(1)}, ${v(1)}) AS d`);
+      expect(d!.d).toBeCloseTo(0);
     });
   });
 });

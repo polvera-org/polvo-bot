@@ -2,8 +2,9 @@
 -- One file per space (spaces/<schema_name>.db). Ids are TEXT with no default (the app supplies
 -- randomUUID()); bigserial ids are INTEGER PRIMARY KEY; timestamps are fixed-width ISO-8601 UTC
 -- text with milliseconds; booleans 0/1; jsonb and arrays are JSON text. `REGEXP` is registered
--- by the adapter. Vector columns (rs_clusters.centroid, rs_embeddings.vec) live in sqlite-vec
--- tables the adapter creates when the extension loads (src/sqlite/vec.ts).
+-- by the adapter. Vector columns (rs_clusters.centroid, rs_embeddings.vec) are
+-- JSON text (sqlite-vec reads it: vec_distance_cosine); KNN over embeddings uses the vec0 table
+-- rs_embeddings_vec the adapter creates when the extension loads (src/sqlite/vec.ts).
 
 -- Postgres `transcript_seq`: one counter shared by messages.seq and runs.seq. Take the next
 -- value with `UPDATE transcript_seq SET value = value + 1 RETURNING value`.
@@ -610,6 +611,7 @@ CREATE TABLE review_items (
 CREATE TABLE rs_clusters (
   id INTEGER PRIMARY KEY,
   label TEXT,
+  centroid TEXT NOT NULL,
   n_items INTEGER DEFAULT 0 NOT NULL,
   first_seen_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,
   last_seen_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL
@@ -632,6 +634,7 @@ CREATE TABLE rs_dossiers (
 CREATE TABLE rs_embeddings (
   item_id INTEGER PRIMARY KEY NOT NULL,
   model TEXT NOT NULL,
+  vec TEXT NOT NULL,
   CONSTRAINT rs_embeddings_item_id_rs_items_id_fk FOREIGN KEY (item_id) REFERENCES rs_items(id) ON DELETE CASCADE
 ) STRICT;
 

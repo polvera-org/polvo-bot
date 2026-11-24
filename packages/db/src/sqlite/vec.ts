@@ -6,10 +6,10 @@ import type { Db } from "../db.js";
 import { sql } from "../sql.js";
 
 /**
- * sqlite-vec: the vector half of the research tables on SQLite. `rs_embeddings_vec` (rowid =
- * `rs_embeddings.item_id`) and `rs_clusters_vec` (rowid = `rs_clusters.id`) are `vec0` tables
- * with cosine distance; KNN is `WHERE embedding MATCH ? AND k = ? ORDER BY distance`. They exist
- * only when the extension loads, so the baseline migration cannot create them.
+ * sqlite-vec on SQLite. `rs_embeddings.vec` / `rs_clusters.centroid` hold JSON text; KNN over
+ * embeddings uses the `vec0` table `rs_embeddings_vec` (rowid = `rs_embeddings.item_id`, cosine):
+ * `WHERE embedding MATCH ? AND k = ? ORDER BY distance`. Clusters use `vec_distance_cosine` on the
+ * base table. The vec0 table exists only when the extension loads, so the migration cannot make it.
  */
 
 export const VECTOR_DIMS = 768;
@@ -24,12 +24,11 @@ export function loadVec(db: DatabaseSync): { ok: true } | { ok: false; reason: s
   }
 }
 
-/** Creates the space's vector tables. Call only after `loadVec` succeeded. */
+/** Creates the space's vec0 table. Call only after `loadVec` succeeded. */
 export function ensureVecTables(db: DatabaseSync): void {
-  for (const table of ["rs_embeddings_vec", "rs_clusters_vec"])
-    db.exec(
-      `CREATE VIRTUAL TABLE IF NOT EXISTS ${table} USING vec0(embedding float[${VECTOR_DIMS}] distance_metric=cosine)`,
-    );
+  db.exec(
+    `CREATE VIRTUAL TABLE IF NOT EXISTS rs_embeddings_vec USING vec0(embedding float[${VECTOR_DIMS}] distance_metric=cosine)`,
+  );
 }
 
 /** True when the space's vector tables exist (sqlite-vec loaded). Research checks this first. */

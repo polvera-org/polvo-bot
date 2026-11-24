@@ -13,7 +13,10 @@ function bind(v: unknown): SQLInputValue {
 }
 
 /**
- * The `Db` port over one `DatabaseSync`. `gate` wraps every statement: outside a transaction it
+ * The `Db` port over one `DatabaseSync`. Driver errors pass through unchanged. A unique violation
+ * is `{ code: "ERR_SQLITE_ERROR", errcode: 2067 (UNIQUE) | 1555 (PRIMARY KEY), message:
+ * "UNIQUE constraint failed: <table>.<col>[, <table>.<col>]" }`: SQLite reports the columns, not
+ * the constraint name. `gate` wraps every statement: outside a transaction it
  * takes the file's mutex for that statement; inside one the caller already holds it.
  */
 export function sqliteDb(conn: DatabaseSync, gate: <T>(fn: () => T) => Promise<T>): Db {
