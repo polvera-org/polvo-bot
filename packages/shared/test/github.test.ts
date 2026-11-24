@@ -251,6 +251,8 @@ describe("github nodes", () => {
     };
     expect(githubPullRequestPayload.safeParse(p).success).toBe(true);
     expect(githubPullRequestPayload.safeParse({ ...p, event: "merged" }).success).toBe(false);
+    // CI on the head finished red (github-loop §3.2): same shape as a head event.
+    expect(githubPullRequestPayload.safeParse({ ...p, event: "ci_failed" }).success).toBe(true);
     const answered = { ...p, event: "answered", questionIds: [ID] };
     expect(githubPullRequestPayload.safeParse(answered).success).toBe(true);
     expect(githubPullRequestPayload.safeParse({ ...answered, questionIds: ["x"] }).success).toBe(false);
