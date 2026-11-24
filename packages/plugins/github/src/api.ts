@@ -7,6 +7,7 @@
 import { z } from "zod";
 
 import type { GithubEnv } from "./env.js";
+import { isLogHost, JOB_LOG_BYTES, lastBytes } from "./log-hosts.js";
 
 export type GithubErrorKind =
   | "unauthorized"
@@ -248,36 +249,6 @@ const REPLY_MUTATION = `mutation($thread: ID!, $body: String!) {
 const RESOLVE_MUTATION = `mutation($thread: ID!) {
   resolveReviewThread(input: { threadId: $thread }) { thread { id isResolved } }
 }`;
-
-/**
- * Where GitHub keeps CI job logs: `GET /actions/jobs/:id/logs` redirects to a signed URL on one of
- * these. The log is fetched there without the token (the URL is its own credential).
- */
-export const LOG_HOST_RES: readonly RegExp[] = [
-  /^[a-z0-9-]+(\.[a-z0-9-]+)*\.actions\.githubusercontent\.com$/,
-  /^[a-z0-9-]+(\.[a-z0-9-]+)*\.blob\.core\.windows\.net$/,
-];
-/** The log hosts as the plugin page lists them. Never among the token's hosts. */
-export const LOG_HOSTS = ["*.actions.githubusercontent.com", "*.blob.core.windows.net"] as const;
-export const isLogHost = (host: string): boolean => LOG_HOST_RES.some((re) => re.test(host.toLowerCase()));
-
-/** A CI job's log is read up to this much, its end kept. */
-export const JOB_LOG_BYTES = 1024 * 1024;
-
-/** Reads a body to its end, keeping only its last `max` bytes. */
-async function lastBytes(res: Response, max: number): Promise<string> {
-  if (!res.body) return "";
-  const reader = res.body.getReader();
-  let kept = Buffer.alloc(0);
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    kept = Buffer.concat([kept, Buffer.from(value)]);
-    if (kept.length > max * 2) kept = kept.subarray(kept.length - max);
-  }
-  if (kept.length > max) kept = kept.subarray(kept.length - max);
-  return kept.toString("utf8");
-}
 
 export interface InlineComment {
   path: string;

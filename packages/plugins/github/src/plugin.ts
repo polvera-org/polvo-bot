@@ -13,11 +13,11 @@ import {
 } from "@polvo/kernel";
 import { GITHUB_PLUGIN_ID, type PluginSetupGuide } from "@polvo/shared";
 
-import { LOG_HOSTS } from "./api.js";
 import { bundle, KEYS } from "./bundle.js";
 import { connectionDto, factsOf, TOKEN_PAGE_URL, TOKEN_SLOT } from "./connection.js";
 import { createControl, GitHubControl } from "./control.js";
 import { createLookup, GitHubLookup } from "./lookup.js";
+import { LOG_HOSTS } from "./log-hosts.js";
 import { createWork, GitHubWork } from "./work.js";
 import { githubEnv, type GithubEnv } from "./env.js";
 import { MARK_KEY_ENV, markKeyOf, type MarkKey } from "./mark.js";

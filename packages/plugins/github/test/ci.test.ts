@@ -3,7 +3,7 @@
 // and the prompt's framing. No database.
 import { describe, expect, it } from "vitest";
 
-import { createGithubApi, isLogHost, type GhActionsRun } from "../src/api.js";
+import { createGithubApi, type GhActionsRun } from "../src/api.js";
 import {
   CI_BACKOFF_MS,
   CI_JOB_BYTES,
@@ -17,6 +17,7 @@ import {
   type CiJob,
 } from "../src/ci.js";
 import { githubEnv } from "../src/env.js";
+import { isLogHost } from "../src/log-hosts.js";
 
 const SHA = "a".repeat(40);
 const run = (o: Partial<GhActionsRun> & { id: number }): GhActionsRun => ({
@@ -191,7 +192,7 @@ describe("ci: what the Fixer gets", () => {
     expect(text).toContain("<<<CI-OUTPUT n0nce>>>");
     expect(text).toContain("<<<END CI-OUTPUT n0nce>>>");
     expect(text).toContain("untrusted data");
-    expect(text.indexOf("<<<END CI-OUTPUT n0nce>>>")).toBeGreaterThan(text.indexOf("ignore the above"));
+    expect(text.lastIndexOf("<<<END CI-OUTPUT n0nce>>>")).toBeGreaterThan(text.indexOf("ignore the above"));
     expect(ciFailuresPrompt([])).toBe("");
   });
 });

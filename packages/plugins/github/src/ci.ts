@@ -6,7 +6,8 @@
 // capped, and it is never posted to GitHub.
 import { randomBytes } from "node:crypto";
 
-import { isGithubError, JOB_LOG_BYTES, type GhActionsRun, type GhCheckRun, type GithubApi } from "./api.js";
+import { isGithubError, type GhActionsRun, type GhCheckRun, type GithubApi } from "./api.js";
+import { JOB_LOG_BYTES } from "./log-hosts.js";
 import { tailBytes } from "./checks.js";
 import { withApi, type Scope } from "./scope.js";
 

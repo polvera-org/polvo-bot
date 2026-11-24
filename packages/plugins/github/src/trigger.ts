@@ -81,7 +81,7 @@ type DropCache = (space: SpaceRef, pluginId: string, key: string) => Promise<voi
 /** Drops the sandbox cache of PRs that closed. Best effort: a cache left behind ages out anyway. */
 async function dropCaches(s: Scope, repo: string, closed: number[]): Promise<void> {
   if (!closed.length) return;
-  const sandbox = s.ctx.services.maybe(Sandbox) as (SandboxService & { dropCache?: DropCache }) | undefined;
+  const sandbox: (SandboxService & { dropCache?: DropCache }) | undefined = s.ctx.services.maybe(Sandbox);
   if (typeof sandbox?.dropCache !== "function") return;
   for (const n of closed)
     await sandbox.dropCache(s.space, s.ctx.pluginId, sandboxCacheKey(repo, n)).catch((err: unknown) =>
