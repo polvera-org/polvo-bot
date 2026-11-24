@@ -1,8 +1,13 @@
-import { and, asc, desc, eq, isNull, lt, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 
-import type { TenantDb } from "../pg/pool.js";
-import { sessions, sessionWorkspaces } from "../schema/tenant.js";
+import { json, ts } from "../codec.js";
+import type { Db } from "../db.js";
 import type { OriginKind, PickedBy, SessionChanges, SessionKind } from "../schema/tenant.js";
+import { spaceFn } from "../scope.js";
+import { sql } from "../sql.js";
+import type { Sql } from "../sql.js";
+import { now, sessionRow, sessionWorkspaceRow } from "./conversation-rows.js";
+import type { Session, SessionWorkspace } from "./conversation-rows.js";
 import { defined, one } from "./util.js";
 
 /**
@@ -11,7 +16,7 @@ import { defined, one } from "./util.js";
  * the ones outside threads (delegated children) and updates any session.
  */
 
-export type Session = typeof sessions.$inferSelect;
+export type { Session, SessionWorkspace } from "./conversation-rows.js";
 
 export interface SessionCreate {
   kind?: SessionKind;
@@ -51,27 +56,67 @@ export type SessionPatch = Partial<{
   archivedAt: Date | null;
 }>;
 
+/** Column of each patchable field. */
+const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
+  title: "title",
+  workspaceId: "workspace_id",
+  harness: "harness",
+  model: "model",
+  pickedBy: "picked_by",
+  pickReason: "pick_reason",
+  conversationId: "conversation_id",
+  slug: "slug",
+  branch: "branch",
+  baseSha: "base_sha",
+  tipSha: "tip_sha",
+  checkoutPath: "checkout_path",
+  changes: "changes",
+  prUrl: "pr_url",
+  summary: "summary",
+  endedAt: "ended_at",
+  archivedAt: "archived_at",
+};
+
+/** `col = value, …, updated_at = now` for the fields `patch` names. */
+function setList<P extends Record<string, unknown>>(
+  db: Db,
+  patch: P,
+  columns: Record<keyof P, string>,
+): Sql {
+  const parts = (Object.entries(defined(patch)) as [string, unknown][]).map(([k, v]) => {
+    const value = v instanceof Date ? ts.enc(v, db.kind) : v;
+    return sql`${sql.id(columns[k as keyof P])} = ${value ?? null}`;
+  });
+  parts.push(sql`updated_at = ${now(db.kind)}`);
+  return sql.join(parts);
+}
+
 /** A session outside any thread (delegated child, or a standalone session). */
-export async function createSession(db: TenantDb, input: SessionCreate): Promise<Session> {
-  return one(await db.insert(sessions).values(input).returning(), "insert sessions");
+async function createSessionImpl(db: Db, input: SessionCreate): Promise<Session> {
+  const at = now(db.kind);
+  const row = await db.one(sql`
+    INSERT INTO sessions (id, kind, agent_id, title, workspace_id, harness, model, picked_by,
+      pick_reason, parent_session_id, root_session_id, depth, origin_kind, origin_ref,
+      automation_id, last_activity_at, created_at, updated_at)
+    VALUES (${randomUUID()}, ${input.kind ?? "chat"}, ${input.agentId}, ${input.title ?? ""},
+      ${input.workspaceId ?? null}, ${input.harness ?? null}, ${input.model ?? null},
+      ${input.pickedBy ?? null}, ${input.pickReason ?? null}, ${input.parentSessionId ?? null},
+      ${input.rootSessionId ?? null}, ${input.depth ?? 0}, ${input.originKind ?? "owner"},
+      ${input.originRef == null ? null : json<unknown>().enc(input.originRef, db.kind)},
+      ${input.automationId ?? null}, ${at}, ${at}, ${at})
+    RETURNING *`);
+  return sessionRow(one(row ? [row] : [], "insert sessions"), db.kind);
 }
 
-export async function getSession(db: TenantDb, id: string): Promise<Session | null> {
-  const [row] = await db.select().from(sessions).where(eq(sessions.id, id));
-  return row ?? null;
+async function getSessionImpl(db: Db, id: string): Promise<Session | null> {
+  const row = await db.one(sql`SELECT * FROM sessions WHERE id = ${id}`);
+  return row ? sessionRow(row, db.kind) : null;
 }
 
-export async function updateSession(
-  db: TenantDb,
-  id: string,
-  patch: SessionPatch,
-): Promise<Session | null> {
-  const [row] = await db
-    .update(sessions)
-    .set({ ...defined(patch), updatedAt: new Date() })
-    .where(eq(sessions.id, id))
-    .returning();
-  return row ?? null;
+async function updateSessionImpl(db: Db, id: string, patch: SessionPatch): Promise<Session | null> {
+  const row = await db.one(sql`
+    UPDATE sessions SET ${setList(db, patch, SESSION_COLUMNS)} WHERE id = ${id} RETURNING *`);
+  return row ? sessionRow(row, db.kind) : null;
 }
 
 /**
@@ -81,87 +126,64 @@ export async function updateSession(
  * without a proposal (an extra folder, a push-only publish, a session outside a thread); with
  * `isProposalPr`, every pull request Polvo's own flow opened, whichever folder it came from.
  */
-export async function isSessionPr(db: TenantDb, prUrl: string): Promise<boolean> {
+async function isSessionPrImpl(db: Db, prUrl: string): Promise<boolean> {
   const url = prUrl.toLowerCase();
-  const [own] = await db
-    .select({ id: sessions.id })
-    .from(sessions)
-    .where(sql`lower(${sessions.prUrl}) = ${url}`)
-    .limit(1);
+  const own = await db.one(sql`SELECT id FROM sessions WHERE lower(pr_url) = ${url} LIMIT 1`);
   if (own) return true;
-  const [extra] = await db
-    .select({ id: sessionWorkspaces.sessionId })
-    .from(sessionWorkspaces)
-    .where(sql`lower(${sessionWorkspaces.prUrl}) = ${url}`)
-    .limit(1);
+  const extra = await db.one(
+    sql`SELECT session_id FROM session_workspaces WHERE lower(pr_url) = ${url} LIMIT 1`,
+  );
   return extra !== undefined;
 }
 
 /** Bumps `last_activity_at` (stale listing, WS-8). */
-export async function touchSession(db: TenantDb, id: string): Promise<void> {
-  await db
-    .update(sessions)
-    .set({ lastActivityAt: sql`now()`, updatedAt: sql`now()` })
-    .where(eq(sessions.id, id));
+async function touchSessionImpl(db: Db, id: string): Promise<void> {
+  const at = now(db.kind);
+  await db.run(
+    sql`UPDATE sessions SET last_activity_at = ${at}, updated_at = ${at} WHERE id = ${id}`,
+  );
 }
 
 /** Top-level sessions (no parent), most recently active first. */
-export function listSessions(
-  db: TenantDb,
+async function listSessionsImpl(
+  db: Db,
   opts: { agentId?: string; threadId?: string; includeArchived?: boolean; limit?: number } = {},
 ): Promise<Session[]> {
-  return db
-    .select()
-    .from(sessions)
-    .where(
-      and(
-        isNull(sessions.parentSessionId),
-        opts.agentId ? eq(sessions.agentId, opts.agentId) : undefined,
-        opts.threadId ? eq(sessions.threadId, opts.threadId) : undefined,
-        opts.includeArchived ? undefined : isNull(sessions.archivedAt),
-      ),
-    )
-    .orderBy(desc(sessions.lastActivityAt), desc(sessions.id))
-    .limit(opts.limit ?? 100);
+  const where = [sql`parent_session_id IS NULL`];
+  if (opts.agentId) where.push(sql`agent_id = ${opts.agentId}`);
+  if (opts.threadId) where.push(sql`thread_id = ${opts.threadId}`);
+  if (!opts.includeArchived) where.push(sql`archived_at IS NULL`);
+  const rows = await db.all(sql`
+    SELECT * FROM sessions WHERE ${sql.join(where, sql` AND `)}
+    ORDER BY last_activity_at DESC, id DESC LIMIT ${opts.limit ?? 100}`);
+  return rows.map((r) => sessionRow(r, db.kind));
 }
 
 /** The segments of a thread, oldest first. */
-export function listThreadSegments(db: TenantDb, threadId: string): Promise<Session[]> {
-  return db
-    .select()
-    .from(sessions)
-    .where(eq(sessions.threadId, threadId))
-    .orderBy(asc(sessions.segmentIndex));
+async function listThreadSegmentsImpl(db: Db, threadId: string): Promise<Session[]> {
+  const rows = await db.all(
+    sql`SELECT * FROM sessions WHERE thread_id = ${threadId} ORDER BY segment_index`,
+  );
+  return rows.map((r) => sessionRow(r, db.kind));
 }
 
-export function listChildSessions(db: TenantDb, parentSessionId: string): Promise<Session[]> {
-  return db
-    .select()
-    .from(sessions)
-    .where(eq(sessions.parentSessionId, parentSessionId))
-    .orderBy(asc(sessions.createdAt), asc(sessions.id));
+async function listChildSessionsImpl(db: Db, parentSessionId: string): Promise<Session[]> {
+  const rows = await db.all(sql`
+    SELECT * FROM sessions WHERE parent_session_id = ${parentSessionId} ORDER BY created_at, id`);
+  return rows.map((r) => sessionRow(r, db.kind));
 }
 
 /** WS-8: sessions with a checkout and no activity since `before`, oldest first. */
-export function listStaleSessions(db: TenantDb, before: Date): Promise<Session[]> {
-  return db
-    .select()
-    .from(sessions)
-    .where(
-      and(
-        lt(sessions.lastActivityAt, before),
-        sql`${sessions.checkoutPath} is not null`,
-        sql`${sessions.changes} <> 'discarded'`,
-        isNull(sessions.parentSessionId),
-      ),
-    )
-    .orderBy(asc(sessions.lastActivityAt));
+async function listStaleSessionsImpl(db: Db, before: Date): Promise<Session[]> {
+  const rows = await db.all(sql`
+    SELECT * FROM sessions
+    WHERE last_activity_at < ${ts.enc(before, db.kind)}
+      AND checkout_path IS NOT NULL AND changes <> 'discarded' AND parent_session_id IS NULL
+    ORDER BY last_activity_at`);
+  return rows.map((r) => sessionRow(r, db.kind));
 }
 
 // ── Extra folders (session_workspaces) ─────────────────────────────────────
-
-/** A session's checkout of one of its agent's extra folders. */
-export type SessionWorkspace = typeof sessionWorkspaces.$inferSelect;
 
 export type SessionWorkspacePatch = Partial<{
   baseSha: string;
@@ -171,55 +193,48 @@ export type SessionWorkspacePatch = Partial<{
   prUrl: string | null;
 }>;
 
+const SESSION_WORKSPACE_COLUMNS: Record<keyof SessionWorkspacePatch, string> = {
+  baseSha: "base_sha",
+  tipSha: "tip_sha",
+  checkoutPath: "checkout_path",
+  changes: "changes",
+  prUrl: "pr_url",
+};
+
 /** The session's extra checkouts, in the order they were made. */
-export function listSessionWorkspaces(
-  db: TenantDb,
-  sessionId: string,
-): Promise<SessionWorkspace[]> {
-  return db
-    .select()
-    .from(sessionWorkspaces)
-    .where(
-      and(
-        eq(sessionWorkspaces.sessionId, sessionId),
-        // An extra is never the session's own default folder (a row left from before it became it).
-        sql`${sessionWorkspaces.workspaceId} is distinct from (select s.workspace_id from sessions s where s.id = ${sessionId})`,
-      ),
-    )
-    .orderBy(asc(sessionWorkspaces.createdAt), asc(sessionWorkspaces.workspaceId));
+async function listSessionWorkspacesImpl(db: Db, sessionId: string): Promise<SessionWorkspace[]> {
+  // An extra is never the session's own default folder (a row left from before it became it).
+  const rows = await db.all(sql`
+    SELECT * FROM session_workspaces
+    WHERE session_id = ${sessionId}
+      AND workspace_id IS DISTINCT FROM (SELECT s.workspace_id FROM sessions s WHERE s.id = ${sessionId})
+    ORDER BY created_at, workspace_id`);
+  return rows.map((r) => sessionWorkspaceRow(r, db.kind));
 }
 
 /** Drops one extra-folder row (its checkout became the session's default one). */
-export async function deleteSessionWorkspace(
-  db: TenantDb,
+async function deleteSessionWorkspaceImpl(
+  db: Db,
   sessionId: string,
   workspaceId: string,
 ): Promise<void> {
-  await db
-    .delete(sessionWorkspaces)
-    .where(and(eq(sessionWorkspaces.sessionId, sessionId), eq(sessionWorkspaces.workspaceId, workspaceId)));
+  await db.run(sql`
+    DELETE FROM session_workspaces WHERE session_id = ${sessionId} AND workspace_id = ${workspaceId}`);
 }
 
-export async function getSessionWorkspace(
-  db: TenantDb,
+async function getSessionWorkspaceImpl(
+  db: Db,
   sessionId: string,
   workspaceId: string,
 ): Promise<SessionWorkspace | null> {
-  const [row] = await db
-    .select()
-    .from(sessionWorkspaces)
-    .where(
-      and(
-        eq(sessionWorkspaces.sessionId, sessionId),
-        eq(sessionWorkspaces.workspaceId, workspaceId),
-      ),
-    );
-  return row ?? null;
+  const row = await db.one(sql`
+    SELECT * FROM session_workspaces WHERE session_id = ${sessionId} AND workspace_id = ${workspaceId}`);
+  return row ? sessionWorkspaceRow(row, db.kind) : null;
 }
 
 /** Records a new extra checkout, or replaces a discarded one of the same folder. */
-export async function upsertSessionWorkspace(
-  db: TenantDb,
+async function upsertSessionWorkspaceImpl(
+  db: Db,
   input: {
     sessionId: string;
     workspaceId: string;
@@ -229,51 +244,61 @@ export async function upsertSessionWorkspace(
     checkoutPath: string;
   },
 ): Promise<SessionWorkspace> {
-  const values = { ...input, tipSha: input.baseSha, changes: "none" as const, prUrl: null };
-  return one(
-    await db
-      .insert(sessionWorkspaces)
-      .values(values)
-      .onConflictDoUpdate({
-        target: [sessionWorkspaces.sessionId, sessionWorkspaces.workspaceId],
-        set: { ...values, updatedAt: new Date() },
-      })
-      .returning(),
-    "upsert session_workspaces",
-  );
+  const at = now(db.kind);
+  const row = await db.one(sql`
+    INSERT INTO session_workspaces (session_id, workspace_id, slug, branch, base_sha, tip_sha,
+      checkout_path, changes, pr_url, created_at, updated_at)
+    VALUES (${input.sessionId}, ${input.workspaceId}, ${input.slug}, ${input.branch},
+      ${input.baseSha}, ${input.baseSha}, ${input.checkoutPath}, 'none', NULL, ${at}, ${at})
+    ON CONFLICT (session_id, workspace_id) DO UPDATE SET
+      slug = excluded.slug, branch = excluded.branch, base_sha = excluded.base_sha,
+      tip_sha = excluded.tip_sha, checkout_path = excluded.checkout_path,
+      changes = excluded.changes, pr_url = excluded.pr_url, updated_at = excluded.updated_at
+    RETURNING *`);
+  return sessionWorkspaceRow(one(row ? [row] : [], "upsert session_workspaces"), db.kind);
 }
 
-export async function updateSessionWorkspace(
-  db: TenantDb,
+async function updateSessionWorkspaceImpl(
+  db: Db,
   sessionId: string,
   workspaceId: string,
   patch: SessionWorkspacePatch,
 ): Promise<SessionWorkspace | null> {
-  const [row] = await db
-    .update(sessionWorkspaces)
-    .set({ ...defined(patch), updatedAt: new Date() })
-    .where(
-      and(
-        eq(sessionWorkspaces.sessionId, sessionId),
-        eq(sessionWorkspaces.workspaceId, workspaceId),
-      ),
-    )
-    .returning();
-  return row ?? null;
+  const row = await db.one(sql`
+    UPDATE session_workspaces SET ${setList(db, patch, SESSION_WORKSPACE_COLUMNS)}
+    WHERE session_id = ${sessionId} AND workspace_id = ${workspaceId}
+    RETURNING *`);
+  return row ? sessionWorkspaceRow(row, db.kind) : null;
 }
 
 /**
  * Moves every extra checkout from one segment to the next: a segment change never loses the work
  * in the extra folders. Rows the target already has are left where they were.
  */
-export async function moveSessionWorkspaces(
-  db: TenantDb,
+async function moveSessionWorkspacesImpl(
+  db: Db,
   fromSessionId: string,
   toSessionId: string,
 ): Promise<void> {
   if (fromSessionId === toSessionId) return;
-  await db.execute(sql`
-    update session_workspaces set session_id = ${toSessionId}, updated_at = now()
-    where session_id = ${fromSessionId}
-      and workspace_id not in (select workspace_id from session_workspaces where session_id = ${toSessionId})`);
+  await db.run(sql`
+    UPDATE session_workspaces SET session_id = ${toSessionId}, updated_at = ${now(db.kind)}
+    WHERE session_id = ${fromSessionId}
+      AND workspace_id NOT IN (SELECT workspace_id FROM session_workspaces WHERE session_id = ${toSessionId})`);
 }
+
+export const createSession = spaceFn(createSessionImpl);
+export const getSession = spaceFn(getSessionImpl);
+export const updateSession = spaceFn(updateSessionImpl);
+export const isSessionPr = spaceFn(isSessionPrImpl);
+export const touchSession = spaceFn(touchSessionImpl);
+export const listSessions = spaceFn(listSessionsImpl);
+export const listThreadSegments = spaceFn(listThreadSegmentsImpl);
+export const listChildSessions = spaceFn(listChildSessionsImpl);
+export const listStaleSessions = spaceFn(listStaleSessionsImpl);
+export const listSessionWorkspaces = spaceFn(listSessionWorkspacesImpl);
+export const deleteSessionWorkspace = spaceFn(deleteSessionWorkspaceImpl);
+export const getSessionWorkspace = spaceFn(getSessionWorkspaceImpl);
+export const upsertSessionWorkspace = spaceFn(upsertSessionWorkspaceImpl);
+export const updateSessionWorkspace = spaceFn(updateSessionWorkspaceImpl);
+export const moveSessionWorkspaces = spaceFn(moveSessionWorkspacesImpl);
