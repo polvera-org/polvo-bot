@@ -92,10 +92,14 @@ const holding = (file: File): Hold | undefined => {
   return h?.open ? h : undefined;
 };
 
+/** `x REGEXP 'p'` in CHECKs: SQLite calls `regexp(p, x)`. NULL in, NULL out (CHECK passes). */
 function regexp(pattern: unknown, value: unknown): number | null {
-  if (value === null || pattern === null) return null;
-  return new RegExp(String(pattern)).test(String(value)) ? 1 : 0;
+  if (typeof pattern !== "string" || typeof value !== "string") return null;
+  return new RegExp(pattern).test(value) ? 1 : 0;
 }
+
+/** Runs `fn` now; its result or throw as a promise. */
+const direct = <T>(fn: () => T): Promise<T> => new Promise<T>((resolve) => resolve(fn()));
 
 /**
  * Opens the SQLite directory for this process: takes the lockfile, opens and migrates the
@@ -132,7 +136,7 @@ export function openSqlite(dir: string, options: SqliteOptions = {}): SqliteData
       path,
       conn,
       mutex,
-      txDb: sqliteDb(conn, async (fn) => fn()),
+      txDb: sqliteDb(conn, direct),
       db: sqliteDb(conn, async (fn) => {
         if (holding(file)) return fn();
         const release = await mutex.lock();

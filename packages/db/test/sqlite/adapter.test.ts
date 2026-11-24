@@ -48,7 +48,7 @@ afterEach(async () => {
 describe("migrations", () => {
   it("bring a fresh landlord and space to the latest version, and are idempotent", async () => {
     const space = newSpace();
-    await s.adapter.onSpace(space, async () => undefined);
+    await s.adapter.onSpace(space, () => Promise.resolve());
     for (const [file, folder] of [
       [join(dir, "polvo.db"), SQLITE_LANDLORD_MIGRATIONS],
       [s.spacePath(space.schemaName), SQLITE_SPACE_MIGRATIONS],
@@ -124,7 +124,7 @@ describe("file per space", () => {
 
   it("rejects a schema name that is not space_<32 hex>", async () => {
     expect(() => s.spacePath("../polvo")).toThrow(/invalid space schema name/);
-    await expect(s.adapter.onSpace({ id: "x", schemaName: "space_x" }, async () => 1)).rejects.toThrow(
+    await expect(s.adapter.onSpace({ id: "x", schemaName: "space_x" }, () => Promise.resolve(1))).rejects.toThrow(
       /invalid space schema name/,
     );
   });
@@ -201,11 +201,12 @@ describe("transactions", () => {
 
   it("send work spawned in a transaction that outlives it back through the mutex", async () => {
     let late!: Promise<number>;
-    await s.adapter.inSpaceTx(sp, async () => {
+    await s.adapter.inSpaceTx(sp, () => {
       late = (async () => {
         await tick();
         return s.adapter.onSpace(sp, (db) => count(db, "probe"));
       })();
+      return Promise.resolve();
     });
     const other = s.adapter.inSpaceTx(sp, async (db) => {
       await db.run(sql`INSERT INTO probe VALUES ('y')`);

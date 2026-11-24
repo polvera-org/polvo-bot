@@ -39,6 +39,6 @@ export function sqliteDb(conn: DatabaseSync, gate: <T>(fn: () => T) => Promise<T
         return { changes: Number(stmt.run(...params).changes) };
       }),
     // A transaction holds the file's mutex and SQLite's only writer slot: nothing to add.
-    lock: async () => undefined,
+    lock: () => Promise.resolve(),
   };
 }
