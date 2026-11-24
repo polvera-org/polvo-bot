@@ -71,6 +71,7 @@ import {
   createWorkspace,
   withSpaceDb,
 } from "../src/index.js";
+import { tenantDrizzle } from "../src/pg/pool.js";
 import type { Agent, Child, TenantContext, Thread } from "../src/index.js";
 import { openTestDb, postgresReachable, SKIP_MESSAGE, BASE_URL } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
@@ -758,7 +759,7 @@ describe.skipIf(!reachable)("tenant 0009: orchestration migration", () => {
       { kind: "agent", is_default: true, origin: "owner", origin_key: null },
       { kind: "routine", is_default: false, origin: "owner", origin_key: null },
     ]);
-    const db = drizzle(client);
+    const db = tenantDrizzle(client);
     for (const id of agentIds)
       expect((await getDefaultThread(db as never, id))?.isDefault).toBe(true);
     const settings = await client.query(`select max_children, merge_max_lines from space_settings`);
