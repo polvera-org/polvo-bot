@@ -498,9 +498,9 @@ export interface CheckFailure {
   /** Redacted, at most `CHECK_OUTPUT_BYTES`. */
   output: string;
   /** What failed, by id (`failingIds`), with the last try (or before any fix). */
-  failing: string[];
-  /** Failing with the last try and not before any fix: what that try broke. Empty when unknown. */
-  newlyFailing: string[];
+  failing?: string[];
+  /** Failing with the last try and not before any fix: what that try broke. Absent when unknown. */
+  newlyFailing?: string[];
 }
 
 /**
@@ -547,8 +547,8 @@ export function checkFailuresPrompt(failures: CheckFailure[], nonce = randomByte
     command: f.command,
     beforeAnyFix: f.before,
     withLastTry: f.withLastTry ?? "not tried yet",
-    ...(f.failing.length ? { failing: f.failing } : {}),
-    ...(f.newlyFailing.length ? { newlyFailingWithLastTry: f.newlyFailing } : {}),
+    ...(f.failing?.length ? { failing: f.failing } : {}),
+    ...(f.newlyFailing?.length ? { newlyFailingWithLastTry: f.newlyFailing } : {}),
     output: tailBytes(f.output),
   }));
   const tried = failures.some((f) => f.withLastTry !== null);

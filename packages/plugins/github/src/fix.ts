@@ -61,16 +61,12 @@ import {
   baselineFailures,
   cachedBaseline,
   checkFailuresPrompt,
-  checkResultSchema,
   checksOutcome,
   failuresOf,
   failsTheSame,
   ledgerChecks,
   markEnv,
-  mechanicalOnly,
-  sameFailure,
   saveBaseline,
-  stepName,
   type CheckFailure,
   type CheckRow,
 } from "./checks.js";
@@ -89,7 +85,9 @@ import {
   sidePrAllowed,
 } from "./deliver.js";
 import { cloneUrlOf } from "./env.js";
-import { runChecks } from "./fix-checks.js";
+import { brokenWords, failedAsBefore, names, priorRows, retryIndices, runChecks } from "./fix-checks.js";
+export { modelForTry } from "./fix-checks.js";
+import { modelForTry } from "./fix-checks.js";
 import { buildFixPr, buildFixReply, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixPrChecks } from "./markdown.js";
 import { fixPrompt } from "./prompt.js";
 import { answersFor, deferAnswers, settleAnswers, type AnsweredFinding } from "./questions.js";
@@ -331,19 +329,6 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
   const budget = await ctx.services.get(Budget).check(s.space, { agentId: cfg.agentId, estimateMicrousd: FIX_ESTIMATE_MICROUSD });
   if (!budget.ok) return f.end("skipped", "budget", "The budget for this agent or the space is used up.");
   return launch(f);
-}
-
-/**
- * The model of try `attempt` (design §2.5): `retryModel` for a later try whose failures are all
- * type or lint errors (`mechanicalOnly`), when it is set; else `model` (absent: the agent's).
- */
-export function modelForTry(
-  cfg: Pick<GithubFixNodeConfig, "model" | "retryModel">,
-  attempt: number,
-  failures: readonly Pick<CheckFailure, "failing">[],
-): string | undefined {
-  if (attempt >= 2 && cfg.retryModel && failures.length && failures.every((x) => mechanicalOnly(x.failing))) return cfg.retryModel;
-  return cfg.model;
 }
 
 /** The edit run of try `attempt` (1-based), on a fresh pinned checkout of the reviewed head. */
@@ -728,49 +713,7 @@ function headCiGreen(_f: Fix): Promise<boolean> {
   return Promise.resolve(false);
 }
 
-/** The last try's rows, as `nextAttempt` saved them in `gh_runs.checks`; [] when none parse. */
-function priorRows(saved: unknown): Pick<CheckRow, "command" | "install" | "verdict" | "fix" | "baseline" | "diff">[] {
-  if (!Array.isArray(saved)) return [];
-  return saved.flatMap((x: unknown) => {
-    const r = x as Partial<CheckRow> | null;
-    const fix = checkResultSchema.safeParse(r?.fix);
-    const baseline = checkResultSchema.safeParse(r?.baseline);
-    if (!r || typeof r.command !== "string" || typeof r.verdict !== "string" || !fix.success || !baseline.success) return [];
-    return [{ command: r.command, install: r.install === true, verdict: r.verdict, fix: fix.data, baseline: baseline.data, diff: r.diff ?? null }];
-  });
-}
 
-/**
- * The commands a later try runs first (design §2.4): what the last try left to fix, as indices
- * into `commands`. Undefined (run everything) when the install was among them or nothing maps.
- */
-function retryIndices(prior: ReturnType<typeof priorRows>, commands: readonly string[], resolve: boolean): number[] | undefined {
-  const left = checksOutcome(prior.map((r) => ({ ...r, secondRun: null })), resolve).toFix.filter((r) => !failsTheSame(r));
-  if (!left.length || left.some((r) => r.install)) return undefined;
-  const idx = [...new Set(left.map((r) => commands.indexOf(r.command)))].filter((i) => i >= 0);
-  return idx.length ? idx : undefined;
-}
-
-/** A row that failed with this try exactly as it did with the last one (design §2.3). */
-const failedAsBefore = (r: CheckRow, prior: ReturnType<typeof priorRows>) => {
-  const last = prior.find((p) => p.command === r.command && p.install === r.install);
-  return last !== undefined && sameFailure(last.fix, r.fix);
-};
-
-/**
- * What the fix broke, in words: whole commands, and what newly fails in commands that already
- * failed. `ids`: name those (read from check output: the app's ledger only, never GitHub).
- */
-function brokenWords(v: { broken: CheckRow[]; regressed: CheckRow[] }, ids: boolean): string {
-  const parts: string[] = [];
-  if (v.broken.length) parts.push(`${names(v.broken)} passed before this fix and failed with it`);
-  for (const r of v.regressed) {
-    const n = r.diff!.newlyFailing;
-    const shown = ids ? `: ${n.slice(0, 3).map((x) => `\`${x.slice(0, 120)}\``).join(", ")}${n.length > 3 ? ", …" : ""}` : "";
-    parts.push(`${names([r])} already failed, and with this fix ${n.length} more ${n.length === 1 ? "thing fails" : "things fail"} in it${shown}`);
-  }
-  return parts.join("; ");
-}
 
 /**
  * The already failing checks that failed the same way before and after the last try
@@ -796,7 +739,6 @@ async function roundsUsed(f: Fix): Promise<Result> {
   return out;
 }
 
-const names = (rows: CheckRow[]) => rows.map((r) => (r.install ? stepName(r) : `\`${r.command.slice(0, 120)}\``)).join(", ");
 const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 /**

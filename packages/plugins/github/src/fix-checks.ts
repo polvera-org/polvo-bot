@@ -7,9 +7,17 @@
 // A later try runs only the commands the last one failed (github-loop design §2.4); when they all
 // pass, a confirm batch runs the rest, so a fix only lands with every command green on its commit.
 import { Sandbox } from "@polvo/kernel";
+import type { GithubFixNodeConfig } from "@polvo/shared";
 
 import {
   cachedBaseline,
+  checkResultSchema,
+  checksOutcome,
+  failsTheSame,
+  mechanicalOnly,
+  sameFailure,
+  stepName,
+  type CheckFailure,
   checkBaseOf,
   compareChecks,
   flakyRerunLength,
@@ -125,4 +133,67 @@ function mergeRows(a: { rows: CheckRow[]; order: number[] }, b: { rows: CheckRow
   a.order.forEach((i, k) => byIndex.set(i, a.rows[k + 1]!));
   b.order.forEach((i, k) => byIndex.set(i, b.rows[k + 1]!));
   return [b.rows[0]!, ...[...byIndex.keys()].sort((x, y) => x - y).map((i) => byIndex.get(i)!)];
+}
+
+// --- between tries (github-loop design §2.3–2.5) ---------------------------------------------
+
+/** Commands in words, for the ledger and comments: the owner's own text, never output. */
+export const names = (rows: Pick<CheckRow, "command" | "install">[]) =>
+  rows.map((r) => (r.install ? stepName(r) : `\`${r.command.slice(0, 120)}\``)).join(", ");
+
+/**
+ * The model of try `attempt` (design §2.5): `retryModel` for a later try whose failures are all
+ * type or lint errors (`mechanicalOnly`), when it is set; else `model` (absent: the agent's).
+ */
+export function modelForTry(
+  cfg: Pick<GithubFixNodeConfig, "model" | "retryModel">,
+  attempt: number,
+  failures: readonly Pick<CheckFailure, "failing">[],
+): string | undefined {
+  if (attempt >= 2 && cfg.retryModel && failures.length && failures.every((x) => mechanicalOnly(x.failing))) return cfg.retryModel;
+  return cfg.model;
+}
+
+/** The last try's rows, as `nextAttempt` saved them in `gh_runs.checks`; [] when none parse. */
+export function priorRows(saved: unknown): Pick<CheckRow, "command" | "install" | "verdict" | "fix" | "baseline" | "diff">[] {
+  if (!Array.isArray(saved)) return [];
+  return saved.flatMap((x: unknown) => {
+    const r = x as Partial<CheckRow> | null;
+    const fix = checkResultSchema.safeParse(r?.fix);
+    const baseline = checkResultSchema.safeParse(r?.baseline);
+    if (!r || typeof r.command !== "string" || typeof r.verdict !== "string" || !fix.success || !baseline.success) return [];
+    return [{ command: r.command, install: r.install === true, verdict: r.verdict, fix: fix.data, baseline: baseline.data, diff: r.diff ?? null }];
+  });
+}
+
+/**
+ * The commands a later try runs first (design §2.4): what the last try left to fix, as indices
+ * into `commands`. Undefined (run everything) when the install was among them or nothing maps.
+ */
+export function retryIndices(prior: ReturnType<typeof priorRows>, commands: readonly string[], resolve: boolean): number[] | undefined {
+  const left = checksOutcome(prior.map((r) => ({ ...r, secondRun: null })), resolve).toFix.filter((r) => !failsTheSame(r));
+  if (!left.length || left.some((r) => r.install)) return undefined;
+  const idx = [...new Set(left.map((r) => commands.indexOf(r.command)))].filter((i) => i >= 0);
+  return idx.length ? idx : undefined;
+}
+
+/** A row that failed with this try exactly as it did with the last one (design §2.3). */
+export const failedAsBefore = (r: CheckRow, prior: ReturnType<typeof priorRows>) => {
+  const last = prior.find((p) => p.command === r.command && p.install === r.install);
+  return last !== undefined && sameFailure(last.fix, r.fix);
+};
+
+/**
+ * What the fix broke, in words: whole commands, and what newly fails in commands that already
+ * failed. `ids`: name those (read from check output: the app's ledger only, never GitHub).
+ */
+export function brokenWords(v: { broken: CheckRow[]; regressed: CheckRow[] }, ids: boolean): string {
+  const parts: string[] = [];
+  if (v.broken.length) parts.push(`${names(v.broken)} passed before this fix and failed with it`);
+  for (const r of v.regressed) {
+    const n = r.diff!.newlyFailing;
+    const shown = ids ? `: ${n.slice(0, 3).map((x) => `\`${x.slice(0, 120)}\``).join(", ")}${n.length > 3 ? ", …" : ""}` : "";
+    parts.push(`${names([r])} already failed, and with this fix ${n.length} more ${n.length === 1 ? "thing fails" : "things fail"} in it${shown}`);
+  }
+  return parts.join("; ");
 }
