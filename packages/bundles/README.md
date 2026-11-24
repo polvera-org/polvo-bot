@@ -44,6 +44,8 @@ Automations (4), all core node types only, all installed switched off:
 
 There is no keyword-message automation: the only message trigger is `slack.message`, which belongs to the Slack plugin.
 
+Bram and Wren are also the GitHub plugin's fixer and reviewer: its automations name `core/bram` and `core/wren`, and installing one installs them when missing. Those runs are untrusted (no skills, tools or memory reach them), so what both need on a pull request is in their instructions, and the PR-specific rules are in the GitHub prompts.
+
 Team shape (`content/team.json`): Juno may hand work to Noor, Scout, Bram, Pixel, Quill and Sweep; Noor to Scout; Bram to Wren; Pixel to Quill; Quill to Scout. It is acyclic (tested).
 
 Starter picks (`content/starters.json`): Pixel, Juno, Scout, Quill, each with a one-line blurb and a suggested first message. The same file names the main agent (`lead`: `core/lead`) and its first message. First run creates it under the owner's chosen name, face and personality, and gives it a line to each starter picked as its team. The team shape in `team.json` has no lines from it: on an install that adds it later from the market, the owner draws them on the team screen.
