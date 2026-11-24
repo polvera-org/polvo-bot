@@ -305,7 +305,7 @@ describe("the agent's computer group (polvo verify, the boot log)", () => {
       config: CONTAINER,
       probeAs: { uid: 61001, gid: 61001 },
       egressPort: 4422,
-      computer: { databaseUrl: "postgres://db:5432/polvo", dataDir: "/var/lib/polvo", apiPid: 1 },
+      computer: { database: { kind: "postgres", url: "postgres://db:5432/polvo" }, dataDir: "/var/lib/polvo", apiPid: 1 },
       probes,
     });
 

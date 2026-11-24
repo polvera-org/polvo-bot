@@ -486,7 +486,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     // The computer gate's lines (design 5.1, G1 and G2): only with POLVO_COMPUTER on, since
     // nothing else reads them and the data walk adds to the boot.
     computer: engineConfig.computerOn
-      ? { databaseUrl: config.database.kind === "postgres" ? config.database.url : null, dataDir }
+      ? { database: config.database, dataDir }
       : null,
     log: log.child({ area: "isolation" }),
     ...(opts.isolationProbes ? { probes: opts.isolationProbes } : {}),
