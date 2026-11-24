@@ -9,7 +9,6 @@ import type { PagesService } from "@polvo/pages";
 import type { createAssist } from "@polvo/router";
 import type { HarnessCheck } from "@polvo/shared";
 import type { Workspaces } from "@polvo/workspaces";
-import type pg from "pg";
 import type { Logger } from "pino";
 
 import type { ApiConfig } from "./config.js";
@@ -21,8 +20,6 @@ export interface ApiDeps {
   config: ApiConfig;
   /** pino, built with `createApiLogger` so every line goes through the redactor. */
   log: Logger;
-  /** The pool `@polvo/db` uses (`createPool`), shared with BetterAuth. */
-  pool: pg.Pool;
   /** Loaded (`kernel.load`), with the engine's and automations' host contributions. */
   kernel: Kernel;
   /** Provided and started (`engine.provide()`, `await engine.start()`). */

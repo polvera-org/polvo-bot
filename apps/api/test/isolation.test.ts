@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { getPool } from "@polvo/db";
 import {
   ISOLATION_CHECK_IDS,
   createIsolationSelfTest,
@@ -462,17 +463,17 @@ describe.skipIf(!reachable)("GET /api/instance/isolation", () => {
   });
 
   it("refuses a signed-in user who is not the owner", async () => {
-    const { rows } = await w.deps.pool.query<{ owner_user_id: string }>(
+    const { rows } = await getPool().query<{ owner_user_id: string }>(
       "select owner_user_id from bootstrap where id = 1",
     );
     const owner = rows[0]!.owner_user_id;
-    await w.deps.pool.query("update bootstrap set owner_user_id = null where id = 1");
+    await getPool().query("update bootstrap set owner_user_id = null where id = 1");
     try {
       const res = await w.call("GET", "/api/instance/isolation", { cookie });
       expect(res.statusCode).toBe(403);
       expect(res.json<{ error: { code: string } }>().error.code).toBe("forbidden");
     } finally {
-      await w.deps.pool.query("update bootstrap set owner_user_id = $1 where id = 1", [owner]);
+      await getPool().query("update bootstrap set owner_user_id = $1 where id = 1", [owner]);
     }
   });
 });

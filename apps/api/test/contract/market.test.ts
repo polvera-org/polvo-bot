@@ -3,6 +3,7 @@
 // keep-a-copy, remove, the team shape; ids with `/` travel percent-encoded. "Edited" is the source
 // hash differing from the content hash; "update available" is a newer catalog version than the
 // copy's (an older copy is made by lowering its stored version, as an old install would have it).
+import { getPool } from "@polvo/db";
 import {
   agentSchema,
   marketEntryDetail,
@@ -126,7 +127,7 @@ describe.skipIf(!reachable)("market contract (web client against the composed se
     const e = (await list()).find((x) => x.kind === "agent")!;
     const r = marketInstallResult.parse(await web.installMarketEntry(e.id));
     // An older copy, as an install from an earlier catalog would have it.
-    await m.composed.deps.pool.query(`update ${schema()}.agents set source_version = '0' where id = $1`, [r.id]);
+    await getPool().query(`update ${schema()}.agents set source_version = '0' where id = $1`, [r.id]);
     expect((await list()).find((x) => x.id === e.id)).toMatchObject({ updateAvailable: true, edited: false, installedVersion: "0" });
     expect(agentSchema.parse(await agents.getAgent(r.id)).updateAvailable).toBe(true);
 
@@ -152,7 +153,7 @@ describe.skipIf(!reachable)("market contract (web client against the composed se
     const r = marketInstallResult.parse(await web.installMarketEntry(e.id));
     // Named and dressed at setup, then an older copy, as an install from an earlier catalog.
     await agents.updateAgent(r.id, { name: "Juniper", avatarSeed: "juniper-look" });
-    await m.composed.deps.pool.query(`update ${schema()}.agents set source_version = '0' where id = $1`, [r.id]);
+    await getPool().query(`update ${schema()}.agents set source_version = '0' where id = $1`, [r.id]);
     expect((await list()).find((x) => x.id === e.id)).toMatchObject({ updateAvailable: true });
 
     const u = marketUpdateResult.parse(await web.updateMarketEntry(e.id, { keepCopy: false }));

@@ -2,6 +2,7 @@
 // stand-in binaries, driven by the web app's own client (`apps/web/src/api/agents.ts`), every
 // answer parsed with the shared schemas. Ends with the owner's journey: a skill, an agent with it,
 // a message, and what the Claude plugin really handed the CLI.
+import { getPool } from "@polvo/db";
 import { agentEditorOptions, agentHelpResult, agentSchema, skillSchema, threadSchema } from "@polvo/shared";
 import type { AgentCreateInput, AgentPatch, SkillCreateInput } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -154,7 +155,7 @@ describe.skipIf(!reachable)("agents contract (web client against the composed se
     expect(z.array(agentSchema).parse(await web.listAgents()).some((x) => x.id === a.id)).toBe(false);
     // Reading an archived agent thread is the chat routes' part (`integrate-chat`); here: the
     // thread and its messages are kept, archived.
-    const kept = await m.composed.deps.pool.query<{ n: number; archived: boolean }>(
+    const kept = await getPool().query<{ n: number; archived: boolean }>(
       `select count(m.*)::int as n, bool_and(t.archived_at is not null) as archived
        from ${"space_" + m.spaceId.replace(/-/g, "")}.threads t
        left join ${"space_" + m.spaceId.replace(/-/g, "")}.sessions s on s.thread_id = t.id

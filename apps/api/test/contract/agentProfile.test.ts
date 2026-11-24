@@ -2,6 +2,7 @@
 // server (fake harness). The profile's facts come joined from the real tables; pausing really
 // stops new work: a chat message, and work handed over by another agent, are both refused with
 // the reason, and resuming lets work in again.
+import { getPool } from "@polvo/db";
 import { fakeScripts } from "@polvo/kernel/testing";
 import { agentEditorOptions, agentProfileSchema, agentSchema, agentStatusSchema, spaceSchema } from "@polvo/shared";
 import type { AgentCreateInput, AgentPatch, AgentPauseInput } from "@polvo/shared";
@@ -119,7 +120,7 @@ describe.skipIf(!reachable)("agent profile contract (web client against the comp
     await finished(m.c, runId);
     const result = m.fake!.toolResults[before]!;
     expect(JSON.stringify(result.payload)).toMatch(/paused/);
-    const runs = await m.composed.deps.pool.query(`select id from ${schema()}.runs where agent_id = $1`, [bea]);
+    const runs = await getPool().query(`select id from ${schema()}.runs where agent_id = $1`, [bea]);
     expect(runs.rowCount).toBe(0);
     await web.setAgentPaused(bea, { paused: false });
   });

@@ -329,7 +329,6 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
   const deps: ApiDeps = {
     config,
     log,
-    pool,
     kernel,
     engine,
     credentials,
@@ -358,7 +357,7 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     hostLabel: "The test runner",
   };
   market = createMarket(deps);
-  const app = await createApp(deps, { sseHeartbeatMs: 50, auth: createAuth(pool, config, { password: FAST_PASSWORDS }) });
+  const app = await createApp(deps, { sseHeartbeatMs: 50, auth: createAuth(config, { password: FAST_PASSWORDS }) });
   await app.ready();
 
   const world: World = {

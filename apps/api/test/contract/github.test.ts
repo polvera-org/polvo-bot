@@ -1,6 +1,7 @@
 // The GitHub screen's contract (§1, `docs/plans/health-github.contract.md`), live: the real GitHub
 // plugin pointed at the fake GitHub (`POLVO_GITHUB_API_BASE`), driven by the web app's own client
 // (`apps/web/src/api/github.ts`), every answer parsed with the shared schemas.
+import { getPool } from "@polvo/db";
 import { startFakeGithub, type FakeGithub } from "@polvo/plugin-github/testing";
 import {
   automationSchema,
@@ -298,7 +299,7 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     // options, so any choice is refused and a note alone answers it. Its thread is not on GitHub.
     const schema = `space_${m.spaceId.replace(/-/g, "")}`;
     const id = crypto.randomUUID();
-    await m.composed.deps.pool.query(
+    await getPool().query(
       `insert into ${schema}.gh_questions (id, full_name, pr_number, review_run_id, finding_index) values ($1, $2, 1, $3, 0)`,
       [id, APP, crypto.randomUUID()],
     );
@@ -312,7 +313,7 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     const first = await m.c.call("POST", path, { note: "Keep it in Postgres, @everyone." });
     expect(first.status).toBe(200);
     expect(githubAnswerResult.parse(first.json)).toMatchObject({ posted: false, message: expect.stringContaining("Saved in Polvo") });
-    const { rows } = await m.composed.deps.pool.query<{ state: string; answer: string }>(`select state, answer from ${schema}.gh_questions where id = $1`, [id]);
+    const { rows } = await getPool().query<{ state: string; answer: string }>(`select state, answer from ${schema}.gh_questions where id = $1`, [id]);
     expect(rows[0]).toMatchObject({ state: "answered" });
     expect(JSON.parse(rows[0]!.answer)).toEqual([{ author: "owner (in Polvo)", body: "Keep it in Postgres, @everyone." }]);
     // A double submit is a no-op.

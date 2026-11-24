@@ -1,6 +1,6 @@
 // First-run setup under double submits (AUTH-1): exactly one owner, and setup closes for good.
 // Started from the reviewer's probes (two simultaneous POST /api/setup, same or different email).
-import { getBootstrap, setBootstrapOwner, withLandlordDb } from "@polvo/db";
+import { getBootstrap, getPool, setBootstrapOwner, withLandlordDb } from "@polvo/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
@@ -28,14 +28,14 @@ describe.skipIf(!reachable)("setup under double submits", () => {
 
   /** Back to a fresh install: no accounts, no spaces, no claim. */
   async function reset(): Promise<void> {
-    await w.deps.pool.query(
+    await getPool().query(
       'delete from space_members; delete from invitations; delete from spaces; delete from bootstrap; delete from "user"',
     );
   }
   beforeEach(reset);
 
   const count = async (sql: string): Promise<number> =>
-    Number((await w.deps.pool.query<{ n: number }>(sql)).rows[0]!.n);
+    Number((await getPool().query<{ n: number }>(sql)).rows[0]!.n);
   const needed = async (): Promise<boolean> =>
     (await w.call("GET", "/api/setup")).json<{ needed: boolean }>().needed;
 
@@ -62,7 +62,7 @@ describe.skipIf(!reachable)("setup under double submits", () => {
 
   it("a claim being finished cannot be taken over by the same email", async () => {
     // The first submit holds a fresh claim; its sign-up has not finished.
-    await w.deps.pool.query("insert into bootstrap (id, user_email) values (1, 'one@test.invalid')");
+    await getPool().query("insert into bootstrap (id, user_email) values (1, 'one@test.invalid')");
     const second = await w.call("POST", "/api/setup", { body: body("one@test.invalid", 2) });
     expect(second.statusCode).toBe(409);
     const claim = await withLandlordDb((db) => getBootstrap(db));
@@ -70,7 +70,7 @@ describe.skipIf(!reachable)("setup under double submits", () => {
   });
 
   it("a claim older than two minutes may be taken over", async () => {
-    await w.deps.pool.query(
+    await getPool().query(
       "insert into bootstrap (id, user_email, claimed_at) values (1, 'gone@test.invalid', now() - interval '3 minutes')",
     );
     const res = await w.call("POST", "/api/setup", { body: body("one@test.invalid", 1) });
@@ -81,7 +81,7 @@ describe.skipIf(!reachable)("setup under double submits", () => {
   it("an owner exists and the claim row is missing: setup is closed", async () => {
     const res = await w.call("POST", "/api/setup", { body: body("one@test.invalid", 1) });
     expect(res.statusCode).toBe(201);
-    await w.deps.pool.query("delete from bootstrap");
+    await getPool().query("delete from bootstrap");
     expect(await needed()).toBe(false);
     const again = await w.call("POST", "/api/setup", { body: body("intruder@test.invalid", 2) });
     expect(again.statusCode).toBe(409);
@@ -91,7 +91,7 @@ describe.skipIf(!reachable)("setup under double submits", () => {
   it("recording the owner writes the claim row back when it is gone", async () => {
     const res = await w.call("POST", "/api/setup", { body: body("one@test.invalid", 1) });
     const userId = res.json<{ user: { id: string } }>().user.id;
-    await w.deps.pool.query("delete from bootstrap");
+    await getPool().query("delete from bootstrap");
     await withLandlordDb((db) => setBootstrapOwner(db, userId));
     expect(await withLandlordDb((db) => getBootstrap(db))).toMatchObject({
       ownerUserId: userId,

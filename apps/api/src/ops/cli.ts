@@ -1,22 +1,23 @@
 // `polvo`: host commands for the operator (AUTH-6). Password reset happens here, on the host,
 // never through the web: whoever can run this already owns the machine.
 //
-//   polvo migrate                          landlord + every space schema, to current
+//   polvo migrate                          landlord + every space, to current
 //   polvo reset-password --email <email>   new password from stdin; signs out every device
 //   polvo vapid-keys                       a fresh Web Push key pair, as env lines
 //   polvo push-test --email <email>        a test notification to every device of that user
 //   polvo verify                           the running API tests its walls again, line by line
 //
-// Development: `pnpm --filter @polvo/api polvo <command>` with DATABASE_URL in the environment.
+// Development: `pnpm --filter @polvo/api polvo <command>` with POLVO_DB (or DATABASE_URL) in the
+// environment.
 import { lstat } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { account, closePool, createPool, getUserByEmail, migrateAll, session, withLandlordDb } from "@polvo/db";
+import { dbConfigFrom, getUserByEmail, migrateAll, openDatabase, resetPasswordHash } from "@polvo/db";
+import type { DbConfig } from "@polvo/db";
 import type { Logger } from "@polvo/kernel";
 import type { PushTestResultDto } from "@polvo/shared";
 import { hashPassword } from "better-auth/crypto";
-import { and, eq } from "drizzle-orm";
 
 import { createIsolationSelfTest, isWorkspaceContainer } from "@polvo/engine";
 
@@ -37,7 +38,7 @@ Commands:
   verify                          Ask the running API to test its walls again; print each line.
                                   Exit 0 only when every line passes.
 
-Environment: DATABASE_URL; push-test also needs POLVO_VAPID_PUBLIC_KEY,
+Environment: POLVO_DB (or DATABASE_URL, or POLVO_DATA_DIR for SQLite there); push-test also needs POLVO_VAPID_PUBLIC_KEY,
 POLVO_VAPID_PRIVATE_KEY and POLVO_VAPID_SUBJECT; verify needs POLVO_DATA_DIR and runs as the
 API's own user.`;
 
@@ -59,24 +60,16 @@ async function readStdin(stdin: NodeJS.ReadableStream & { isTTY?: boolean }, out
 /** Sets the owner's password and deletes their sessions. Returns false when there is no such user. */
 export async function resetPassword(email: string, password: string): Promise<boolean> {
   if (password.length < MIN_PASSWORD) throw new Error(`The password must be at least ${MIN_PASSWORD} characters.`);
-  const user = await withLandlordDb((db) => getUserByEmail(db, email));
+  const user = await getUserByEmail(undefined, email);
   if (!user) return false;
   const hash = await hashPassword(password);
-  await withLandlordDb(async (db) => {
-    const updated = await db
-      .update(account)
-      .set({ password: hash, updatedAt: new Date() })
-      .where(and(eq(account.userId, user.id), eq(account.providerId, "credential")))
-      .returning({ id: account.id });
-    if (updated.length === 0) throw new Error("That user has no password sign-in.");
-    await db.delete(session).where(eq(session.userId, user.id));
-  });
+  if (!(await resetPasswordHash(user.id, hash))) throw new Error("That user has no password sign-in.");
   return true;
 }
 
 /** The settings screen's "Send a test", from the host. Null when there is no such user. */
 export async function pushTest(email: string, vapid: VapidKeys): Promise<PushTestResultDto | null> {
-  const user = await withLandlordDb((db) => getUserByEmail(db, email));
+  const user = await getUserByEmail(undefined, email);
   if (!user) return null;
   const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => quiet };
   const notifier = createPushNotifier({
@@ -172,14 +165,22 @@ export async function main(
     return 0;
   }
   if (command === "verify") return verify(env, out);
-  const url = env.DATABASE_URL?.trim();
-  if (!url) {
-    out.error("DATABASE_URL is not set.");
+  let cfg: DbConfig;
+  try {
+    cfg = dbConfigFrom(env);
+  } catch (err) {
+    out.error(err instanceof Error ? err.message : String(err));
     return 2;
   }
   try {
     if (command === "migrate") {
-      const { spaces } = await migrateAll(url);
+      if (cfg.kind === "sqlite") {
+        // Opening migrates the landlord; each space file migrates when it is next opened.
+        await openDatabase(cfg).close();
+        out.log("Migrations applied (landlord; each space when it is next opened).");
+        return 0;
+      }
+      const { spaces } = await migrateAll(cfg.url);
       out.log(`Migrations applied (landlord and ${spaces} space${spaces === 1 ? "" : "s"}).`);
       return 0;
     }
@@ -190,7 +191,7 @@ export async function main(
         return 2;
       }
       const password = await readStdin(io.stdin ?? process.stdin, out);
-      createPool(url);
+      const database = openDatabase(cfg);
       try {
         const done = await resetPassword(values.email, password);
         if (!done) {
@@ -198,7 +199,7 @@ export async function main(
           return 1;
         }
       } finally {
-        await closePool();
+        await database.close();
       }
       out.log(`Password changed for ${values.email}. Every device was signed out.`);
       return 0;
@@ -214,7 +215,7 @@ export async function main(
         out.error(problems.join("\n") || "Push is off: set the three POLVO_VAPID_* variables.");
         return 2;
       }
-      createPool(url);
+      const database = openDatabase(cfg);
       try {
         const res = await pushTest(values.email, vapid);
         if (!res) {
@@ -226,7 +227,7 @@ export async function main(
         );
         return res.sent > 0 ? 0 : 1;
       } finally {
-        await closePool();
+        await database.close();
       }
     }
     out.error(`Unknown command "${command}".\n\n${USAGE}`);

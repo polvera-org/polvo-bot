@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { getPool } from "@polvo/db";
 import {
   aboutSchema,
   agentSchema,
@@ -130,7 +131,7 @@ describe.skipIf(!reachable)("settings contract (web client against the composed 
     const empty = budgetSchema.parse(await web.getBudget());
     expect(empty.byAgent).toEqual([]);
     // Spend as the engine records it: router calls and summaries, per agent.
-    await m.composed.deps.pool.query(
+    await getPool().query(
       `insert into ${schema()}.spend (agent_id, microusd, kind) values ($1, 1500000, 'router'), ($2, 250000, 'assist')`,
       [a.id, b.id],
     );
@@ -147,7 +148,7 @@ describe.skipIf(!reachable)("settings contract (web client against the composed 
 
     // Each agent's own weekly limit is stored on the agent (the engine's budget reads it).
     expect(agentSchema.parse(await agents.updateAgent(a.id, { weeklyLimitUsd: 3 })).weeklyLimitUsd).toBe(3);
-    const { rows } = await m.composed.deps.pool.query<{ week_cap_microusd: string }>(
+    const { rows } = await getPool().query<{ week_cap_microusd: string }>(
       `select week_cap_microusd from ${schema()}.agents where id = $1`,
       [a.id],
     );
