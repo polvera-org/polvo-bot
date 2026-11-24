@@ -227,8 +227,8 @@ fourth then allows exactly a user and a network namespace to everyone:
 - the rule that makes `clone3` return `ENOSYS` (the C library then falls back to `clone`) no
   longer excludes holders of `CAP_SYS_ADMIN`;
 - `unshare` and `clone` are allowed to make a user and a network namespace and nothing else
-  (`(flags & 0x2E020000) == 0`: every namespace flag but `CLONE_NEWUSER` and `CLONE_NEWNET`), for
-  any process. Each sandbox step runs in a network of its own (engine `sandbox/netns.ts`,
+  (`(flags & 0x2E020000) == 0`: every namespace flag but `CLONE_NEWUSER` and `CLONE_NEWNET`; for
+  `unshare` the mask also holds `CLONE_NEWTIME`, `0x2E020080`), for any process. Each sandbox step runs in a network of its own (engine `sandbox/netns.ts`,
   `docs/plans/sandbox-netns.spike.md`). AppArmor must stay `docker-default` (compose.yaml pins
   it): on a host with `kernel.apparmor_restrict_unprivileged_userns=1`, `unconfined` refuses the
   user namespace.

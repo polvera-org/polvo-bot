@@ -44,20 +44,22 @@ const PINS = [
 
 const NAMESPACE_SYSCALLS = ["clone", "clone3", "unshare"];
 /**
- * Every namespace flag (0x7E020000) but CLONE_NEWUSER (0x10000000) and CLONE_NEWNET (0x40000000):
- * `(flags & mask) == 0` lets `unshare` and `clone` make a user and a network namespace, nothing else.
+ * Every namespace flag of `clone` (0x7E020000) but CLONE_NEWUSER (0x10000000) and CLONE_NEWNET
+ * (0x40000000): `(flags & mask) == 0` lets `clone` make a user and a network namespace, nothing
+ * else. `unshare` also takes CLONE_NEWTIME (0x80; in `clone` that bit is part of the exit signal).
  */
 const USER_NET_MASK = 0x2e020000;
-const masked = (index) => [{ index, value: USER_NET_MASK, valueTwo: 0, op: "SCMP_CMP_MASKED_EQ" }];
+const CLONE_NEWTIME = 0x80;
+const masked = (index, mask = USER_NET_MASK) => [{ index, value: mask, valueTwo: 0, op: "SCMP_CMP_MASKED_EQ" }];
 const S390 = { arches: ["s390", "s390x"] };
 /** The fourth change: sandbox steps (engine sandbox/netns.ts) run in a user and a network namespace. */
 const USER_NET_RULES = [
   {
     names: ["unshare"],
     action: "SCMP_ACT_ALLOW",
-    args: masked(0),
+    args: masked(0, USER_NET_MASK | CLONE_NEWTIME),
     comment:
-      "polvo: sandbox steps (engine sandbox/netns.ts) need a user and a network namespace. The mask is every namespace flag but CLONE_NEWUSER and CLONE_NEWNET; none of them may be set. docs/plans/sandbox-netns.spike.md",
+      "polvo: sandbox steps (engine sandbox/netns.ts) need a user and a network namespace. The mask is every namespace flag but CLONE_NEWUSER and CLONE_NEWNET (CLONE_NEWTIME included); none of them may be set. docs/plans/sandbox-netns.spike.md",
   },
   {
     names: ["clone"],

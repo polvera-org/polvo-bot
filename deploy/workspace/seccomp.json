@@ -1061,12 +1061,12 @@
 			"args": [
 				{
 					"index": 0,
-					"value": 771883008,
+					"value": 771883136,
 					"valueTwo": 0,
 					"op": "SCMP_CMP_MASKED_EQ"
 				}
 			],
-			"comment": "polvo: sandbox steps (engine sandbox/netns.ts) need a user and a network namespace. The mask is every namespace flag but CLONE_NEWUSER and CLONE_NEWNET; none of them may be set. docs/plans/sandbox-netns.spike.md"
+			"comment": "polvo: sandbox steps (engine sandbox/netns.ts) need a user and a network namespace. The mask is every namespace flag but CLONE_NEWUSER and CLONE_NEWNET (CLONE_NEWTIME included); none of them may be set. docs/plans/sandbox-netns.spike.md"
 		},
 		{
 			"names": [
