@@ -188,7 +188,7 @@ describe.skipIf(!reachable)("space resources", () => {
     expect(upd.statusCode).toBe(200);
     const u = marketUpdateResult.parse(upd.json());
     expect(u.copyId).not.toBeNull();
-    expect(u.entry).toMatchObject({ updateAvailable: false, edited: false, installedVersion: "1" });
+    expect(u.entry).toMatchObject({ updateAvailable: false, edited: false, installedVersion: "2" });
     const copy = agentSchema.parse((await call("GET", `/api/agents/${u.copyId}`)).json());
     expect(copy).toMatchObject({ instructions: "My own words.", isBundled: false });
     expect((await call("POST", `/api/market/${encodeURIComponent("core/bram")}/update`, { keepCopy: false })).statusCode).toBe(409);
