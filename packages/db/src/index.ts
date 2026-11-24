@@ -36,7 +36,7 @@ export * from "./types.js";
 export { schemaNameForSpace } from "./tenant.js";
 export { SpaceNotFoundError, isUniqueViolation, pgErrorCode } from "./errors.js";
 
-export { dbConfigFrom } from "./config.js";
+export { dbConfigFrom, describeDb, implicitSqliteWarning } from "./config.js";
 export type { DbConfig, DbEnv } from "./config.js";
 export { closeDatabase, openDatabase } from "./lifecycle.js";
 export { DatabaseLockedError } from "./sqlite/lockfile.js";

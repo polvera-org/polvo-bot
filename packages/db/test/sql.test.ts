@@ -1,7 +1,11 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { arr, bool, json, nullable, ts } from "../src/codec.js";
-import { dbConfigFrom } from "../src/index.js";
+import { dbConfigFrom, describeDb, implicitSqliteWarning } from "../src/index.js";
 import { render, sql } from "../src/sql.js";
 
 describe("sql tag", () => {
@@ -107,5 +111,35 @@ describe("dbConfigFrom", () => {
     expect(() => dbConfigFrom({})).toThrow(/POLVO_DATA_DIR/);
     expect(() => dbConfigFrom({ POLVO_DB: "sqlite:rel/dir" })).toThrow(/absolute/);
     expect(() => dbConfigFrom({ POLVO_DB: "mysql://h/d" })).toThrow(/postgres:\/\/ or sqlite:/);
+  });
+});
+
+describe("the boot log's database line and warning", () => {
+  it("names the backend and where, never the credentials", () => {
+    expect(describeDb({ kind: "sqlite", dir: "/data/db" })).toBe("sqlite /data/db");
+    const line = describeDb({ kind: "postgres", url: "postgres://polvo:s3cret@db:5432/polvo" });
+    expect(line).toBe("postgres db:5432/polvo");
+    expect(describeDb({ kind: "postgres", url: "not a url s3cret" })).toBe("postgres");
+  });
+
+  it("warns when SQLite is only the default and the host looks like it meant Postgres", () => {
+    const data = mkdtempSync(join(tmpdir(), "polvo-data-"));
+    try {
+      const env = { POLVO_DATA_DIR: data };
+      const cfg = dbConfigFrom(env);
+      expect(implicitSqliteWarning(env, cfg)).toBeUndefined(); // a fresh install
+      expect(implicitSqliteWarning({ ...env, PGHOST: "db" }, cfg)).toMatch(
+        /POLVO_DB and DATABASE_URL are unset.*PGHOST is set/,
+      );
+      mkdirSync(join(data, "repos"));
+      expect(implicitSqliteWarning(env, cfg)).toMatch(/already holds data but no SQLite database/);
+      // Explicit SQLite, or a database already there: nothing to say.
+      expect(implicitSqliteWarning({ ...env, POLVO_DB: `sqlite:${join(data, "db")}` }, cfg)).toBeUndefined();
+      mkdirSync(join(data, "db"));
+      writeFileSync(join(data, "db", "polvo.db"), "");
+      expect(implicitSqliteWarning(env, cfg)).toBeUndefined();
+    } finally {
+      rmSync(data, { recursive: true, force: true });
+    }
   });
 });

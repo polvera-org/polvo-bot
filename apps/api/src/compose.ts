@@ -17,7 +17,17 @@ import { fileURLToPath } from "node:url";
 import { createAutomations } from "@polvo/automations";
 import type { Automations, AutomationsDeps } from "@polvo/automations";
 import { catalog } from "@polvo/bundles";
-import { closeDatabase, listPluginStates, listSpaces, migrateAll, openDatabase, savePluginData, savePluginState } from "@polvo/db";
+import {
+  closeDatabase,
+  describeDb,
+  implicitSqliteWarning,
+  listPluginStates,
+  listSpaces,
+  migrateAll,
+  openDatabase,
+  savePluginData,
+  savePluginState,
+} from "@polvo/db";
 import type { DbConfig, OpenDatabase } from "@polvo/db";
 import {
   createBudgetService,
@@ -427,7 +437,10 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     );
 
   // Migrations run before anything opens a space (architecture 11.4).
+  const dbWarning = implicitSqliteWarning(env, config.database);
+  if (dbWarning) log.warn({ database: describeDb(config.database) }, dbWarning);
   const database = await openMigrated(config.database);
+  log.info({ database: describeDb(config.database) }, `database: ${describeDb(config.database)}`);
 
   const credentials = createCredentialStore({ masterKey: config.credentialsMasterKey, redactor });
   const budget = createBudgetService();
