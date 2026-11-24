@@ -131,6 +131,18 @@ export const ghPrs = pgTable(
     openQuestions: integer("open_questions").notNull().default(0),
     /** The head a review found clean with no open question and green checks. */
     readySha: text("ready_sha"),
+    /**
+     * GitHub CI on the head (github-loop design §3.2): the head `ci_state` was read for, and its
+     * state (`pending`, `green`, `red`, `none`, `unknown`). Read again at `ci_next_at` while pending.
+     */
+    ciSha: text("ci_sha"),
+    ciState: text("ci_state"),
+    ciCheckedAt: ts("ci_checked_at"),
+    ciNextAt: ts("ci_next_at"),
+    /** The head whose failed CI jobs were re-run (once per head). */
+    ciReranSha: text("ci_reran_sha"),
+    /** The head `ci_failed` fired for (once per head). */
+    ciFiredSha: text("ci_fired_sha"),
     closedAt: ts("closed_at"),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },

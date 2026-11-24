@@ -192,7 +192,7 @@ This is the first version. Please read it as early software.
 - The Linux home-server setup in [deploy/homelab](deploy/homelab/README.md) is written and has
   never been run.
 
-There is no public roadmap yet. Open an issue to see or propose what comes next.
+[docs/roadmap.md](docs/roadmap.md) says what comes next. Open an issue to propose a change.
 [CHANGELOG.md](CHANGELOG.md) says what has changed.
 
 ## Contributing

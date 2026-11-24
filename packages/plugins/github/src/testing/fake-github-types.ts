@@ -13,7 +13,7 @@ export interface FakeToken {
   /** `github-authentication-token-expiration`, e.g. "2026-12-01 00:00:00 UTC". */
   expiration?: string;
   /** Permission → access. Absent permission: write. */
-  permissions?: Partial<Record<"contents" | "pull_requests" | "issues" | "metadata", "none" | "read" | "write">>;
+  permissions?: Partial<Record<"contents" | "pull_requests" | "issues" | "metadata" | "actions", "none" | "read" | "write">>;
   /** Classic token scopes header. */
   oauthScopes?: string;
 }
@@ -76,6 +76,25 @@ export interface FakeRepo {
       denied?: ("runs" | "statuses")[];
     }
   >;
+  /**
+   * Actions runs, every commit. `POST /actions/runs/:id/rerun-failed-jobs` puts a run back to
+   * `queued` with its attempt raised. `GET /actions/jobs/:id/logs` redirects to `logUrl(jobId)`.
+   */
+  actions?: FakeActionsRun[];
+}
+
+/** An Actions workflow run on a commit, for `GET /actions/runs?head_sha=`. */
+export interface FakeActionsRun {
+  id: number;
+  name?: string;
+  workflow_id?: number;
+  event?: string;
+  head_sha: string;
+  status: "queued" | "in_progress" | "completed";
+  conclusion?: string | null;
+  run_attempt?: number;
+  /** The run's jobs, for `GET /actions/runs/:id/jobs`. */
+  jobs?: { id: number; name: string; status: string; conclusion?: string | null }[];
 }
 
 export interface FakeWrite {

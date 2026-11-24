@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
 
 import type { TenantDb } from "../pool.js";
 import { ghChecks, ghDaily, ghIdentity, ghPrs, ghQuestions, ghRepos, ghRuns } from "../schema/github.js";
@@ -197,6 +197,49 @@ export async function setGhPrReady(db: TenantDb, fullName: string, number: numbe
     .where(and(eq(ghPrs.fullName, fullName), eq(ghPrs.number, number), eq(ghPrs.headSha, headSha)))
     .returning({ number: ghPrs.number });
   return rows.length > 0;
+}
+
+/** What `setGhPrCi` may change: the CI watch's columns (github-loop design §3.2). */
+export type GhPrCiPatch = Partial<
+  Pick<GhPr, "ciSha" | "ciState" | "ciCheckedAt" | "ciNextAt" | "ciReranSha" | "ciFiredSha">
+>;
+
+/**
+ * Records what the CI watch learned of a PR's head. Only while the PR is still at `headSha`: a
+ * newer head is the next tick's business, so a slow read never lands on it.
+ */
+export async function setGhPrCi(
+  db: TenantDb,
+  fullName: string,
+  number: number,
+  headSha: string,
+  patch: GhPrCiPatch,
+): Promise<boolean> {
+  const rows = await db
+    .update(ghPrs)
+    .set(patch)
+    .where(and(eq(ghPrs.fullName, fullName), eq(ghPrs.number, number), eq(ghPrs.headSha, headSha)))
+    .returning({ number: ghPrs.number });
+  return rows.length > 0;
+}
+
+/**
+ * Open PRs whose CI is due a look at `now`, oldest look first: a head never read, or one whose
+ * `ci_next_at` has come (the watch sets it while CI is pending, and while a red head waits to fire;
+ * null when it is done with the head). Forks too: the caller decides what a fork gets.
+ */
+export function listGhPrsCiDue(db: TenantDb, fullName: string, now: Date): Promise<GhPr[]> {
+  return db
+    .select()
+    .from(ghPrs)
+    .where(
+      and(
+        eq(ghPrs.fullName, fullName),
+        isNull(ghPrs.closedAt),
+        or(isNull(ghPrs.ciSha), sql`${ghPrs.ciSha} <> ${ghPrs.headSha}`, lte(ghPrs.ciNextAt, now)),
+      ),
+    )
+    .orderBy(sql`${ghPrs.ciCheckedAt} asc nulls first`, desc(ghPrs.number));
 }
 
 export async function setGhPrRerun(

@@ -1,0 +1,31 @@
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Close the review → fix → green loop — Execution Plan
+
+Most of the loop already ships (review, needs_human rubric, fix, land on same PR, "Ready to merge").
+Gaps that keep you babysitting: real GitHub CI is ignored, base conflicts stall, questions get answered only on GitHub, loop state is invisible. Start with a soak to find what really breaks.
+
+<PhaseTimeline src="./github-loop.flow.yaml" />
+
+## Flow
+
+<ExecutionFlowchart src="./github-loop.flow.yaml" />
+
+## Work
+
+<TodoList src="./github-loop.flow.yaml" />
+
+## Decisions to confirm
+
+- **Soak first.** Design waits on a real run so we fix observed stalls, not guesses. Soak PR = a small real change on polvo-bot with `same_repo` on.
+- **CI source of truth = GitHub check runs** on the head. Sandbox checks stay as the pre-push gate. Needs Checks: read on the token — connection already reports Actions access.
+- **CI logs into prompts** only as marked, redacted, capped data (same rule as sandbox check output).
+- **Base sync = merge, not rebase** (no force-push rule). Conflicts the agent can't resolve → needs_human.
+- **Answers in-app** are authenticated by the app session; the bot posts "answered in Polvo by owner" and resolves.
+- Max 2 implementers at once: s1‖s2, then s3‖s4.
+
+## Risks & open questions
+
+- Long CI (≈4 min) × rounds → slow loop; ci-speed work helps here.
+- Flaky CI jobs → one re-run allowed before treating red as real.
+- Round/budget caps: default 3 rounds per head-chain?

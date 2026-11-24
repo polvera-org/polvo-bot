@@ -1,14 +1,24 @@
 // "Ready to merge" (github-autofix design §2.6): the review loop of "Review and fix issues" stops
 // when a review of the PR's head finds nothing, no question is open or waiting for its fix, and the
 // checks Polvo ran on that very head (`gh_checks`: a baseline, or the checks of the fix that landed
-// it) are green. Checks of an older head never count (review m2); where none were ever declared the
+// it) are green, and GitHub CI on that head finished green or the head has no CI (github-loop
+// design §3.3: never while CI is red, pending or unreadable; the trigger's CI watch asks again when
+// it turns green). Checks of an older head never count (review m2); where none were ever declared the
 // comment says they were not run, and where they were declared but none ran on this head it holds back (N2). Then the bot says so once on the PR, and `gh_prs` keeps the head
 // (`ready_sha`), which the Review page reads. A new head leaves it behind, so the entry closes by
 // itself. Polvo never merges.
-import { getGhPr, latestGhChecksOfHead, listGhQuestions, listGhRuns, setGhPrReady, type GhRun } from "@polvo/db/github";
+import {
+  getGhPr,
+  latestGhChecksOfHead,
+  listGhQuestions,
+  listGhRuns,
+  setGhPrReady,
+  type GhRun,
+} from "@polvo/db/github";
 import { githubFindingsSchema } from "@polvo/shared";
 import { z } from "zod";
 
+import { ciLetsReady, ciOf, ciReadyLine, type CiState } from "./ci.js";
 import { buildReady, READY_MARKER_RE } from "./markdown.js";
 import { botUserId, withApi, type Scope } from "./scope.js";
 
@@ -68,13 +78,34 @@ export function fixTally(runs: GhRun[]): { fixed: number; decisions: number } {
 }
 
 /**
+ * The latest review of `headSha` when it was clean under the autonomous rubric (findings version
+ * 2, posted, nothing kept): the review `sayReady` acts on. Null otherwise.
+ */
+export function cleanReviewOf(runs: GhRun[], headSha: string): GhRun | null {
+  const latest = runs
+    .filter((r) => r.kind === "review" && r.headSha === headSha && r.state !== "skipped" && r.state !== "failed" && r.state !== "queued" && r.state !== "running")
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+  if (!latest || latest.state !== "posted") return null;
+  const parsed = githubFindingsSchema.safeParse(latest.findings);
+  return parsed.success && parsed.data.version === 2 && parsed.data.findings.length === 0 ? latest : null;
+}
+
+/** The ready body with the CI line before its marker (the marker stays last). */
+function withCiLine(body: string, ci: CiState): string {
+  const lines = body.split("\n");
+  const marker = lines.pop() ?? "";
+  return [...lines, ciReadyLine(ci), "", marker].join("\n");
+}
+
+/**
  * After a clean review of `review.headSha` under the autonomous rubric: when nothing is open and
  * the head's own checks are green (or none were ever declared, which the comment says), the one ready
  * comment and `ready_sha`. Answers whether the head is
  * ready. Never twice for one head: `ready_sha` is read first, and a comment of the bot's with the
- * marker and the head's sha already there is not posted again (a retry after a crash).
+ * marker and the head's sha already there is not posted again (a retry after a crash). `o.ci`: CI
+ * on the head as the caller just read it (the CI watch); absent, it is read here.
  */
-export async function sayReady(s: Scope, review: GhRun): Promise<boolean> {
+export async function sayReady(s: Scope, review: GhRun, o: { ci?: CiState } = {}): Promise<boolean> {
   if (review.fromFork) return false;
   const { fullName, prNumber, headSha } = review;
   const { pr, runs, waiting } = await s.deps.store.run(s.space, async (db) => ({
@@ -93,17 +124,27 @@ export async function sayReady(s: Scope, review: GhRun): Promise<boolean> {
     s.ctx.log.info({ fullName, prNumber, headSha }, "github: not ready, the repo's checks have not run on this head");
     return false;
   }
+  // GitHub CI on this very head is the gate (github-loop §3.3). The trigger's CI watch keeps its
+  // state in `gh_prs` and passes what it read; anyone else reads it here.
+  const ci = o.ci ?? (await ciOf(s, fullName, headSha));
+  if (!ciLetsReady(ci)) {
+    s.ctx.log.info({ fullName, prNumber, headSha, ci: ci.state }, "github: not ready, CI on this head is not green");
+    return false;
+  }
   const bot = await botUserId(s).catch(() => null);
   const said = await withApi(s, (api) => api.comments(fullName, prNumber));
   const sha12 = headSha.slice(0, 12);
   const already = said.some((k) => k.user?.id === bot && READY_MARKER_RE.test(k.body ?? "") && (k.body ?? "").includes(sha12));
   if (!already) {
-    const body = buildReady({
-      ...fixTally(runs),
-      checks,
-      headSha,
-      ledgerId: review.id,
-    });
+    const body = withCiLine(
+      buildReady({
+        ...fixTally(runs),
+        checks,
+        headSha,
+        ledgerId: review.id,
+      }),
+      ci,
+    );
     await withApi(s, (api) => api.comment(fullName, prNumber, body));
   }
   return s.deps.store.run(s.space, (db) => setGhPrReady(db, fullName, prNumber, headSha));

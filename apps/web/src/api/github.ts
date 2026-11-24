@@ -1,5 +1,7 @@
 import {
   isTerminalGithubRunState,
+  type GithubAnswerInput,
+  type GithubAnswerResult,
   type GithubAutomationResetInput,
   type GithubCheckSuggestionsDto,
   type GithubConnectInput,
@@ -66,6 +68,21 @@ export const resetGithubAutomation = (fullName: string) => {
     body,
   });
 };
+
+/**
+ * Answers a bot's question from the Review page (github-loop design §5): recorded once (a second
+ * answer is a 409), then posted in its thread on GitHub. `posted: false`: saved, not on GitHub yet;
+ * `retryGithubAnswerPost` tries again.
+ */
+export const answerGithubQuestion = (id: string, body: GithubAnswerInput) =>
+  request<GithubAnswerResult>(`${BASE}/questions/${encodeURIComponent(id)}/answer`, {
+    method: "POST",
+    body,
+  });
+export const retryGithubAnswerPost = (id: string) =>
+  request<GithubAnswerResult>(`${BASE}/questions/${encodeURIComponent(id)}/answer/post`, {
+    method: "POST",
+  });
 
 /** Check commands named after the repo's own scripts; the owner picks what to add. */
 export const getGithubCheckSuggestions = (fullName: string) =>
@@ -160,6 +177,19 @@ export const usePauseGithubRepo = () =>
 export const usePauseGithub = () => useGithubMutation((paused: boolean) => pauseGithub({ paused }));
 export const useResetGithubAutomation = () =>
   useGithubMutation((fullName: string) => resetGithubAutomation(fullName));
+
+/** Answering a question changes the review queue: it is read again whatever the outcome. */
+export function useAnswerGithubQuestion() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: GithubAnswerInput }) =>
+      answerGithubQuestion(id, body),
+    onSettled: async () => {
+      await invalidate("review");
+      await invalidate("github");
+    },
+  });
+}
 
 /** True while the demo data is on: the GitHub screen then offers its demo states. */
 export const canPretendGithubStates = isMockTransport;

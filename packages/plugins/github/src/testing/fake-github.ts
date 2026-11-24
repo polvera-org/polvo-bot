@@ -25,9 +25,10 @@ import type {
   FakeRepo,
   FakeToken,
 } from "./fake-github-types.js";
-import { fakeThreads, threadsAnswer } from "./fake-threads.js";
+import { fakeThreads, threadMutation, threadsAnswer } from "./fake-threads.js";
 
 export type {
+  FakeActionsRun,
   FakeCommit,
   FakeGithub,
   FakeGithubState,
@@ -83,7 +84,9 @@ function pullJson(repo: FakeRepo, p: FakePull, url: string) {
   };
 }
 
-export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {}): Promise<FakeGithub> {
+export async function startFakeGithub(
+  o: { gitRoot?: string; port?: number; logUrl?: (jobId: number) => string | null } = {},
+): Promise<FakeGithub> {
   const state: FakeGithubState = { tokens: {}, repos: {}, requests: [], writes: [], rateRemaining: 5000, failNext: [], pushes: [], refUpdates: [], threads: [], users: [] };
   /** Push access: the repo says so, else the token's Contents permission. */
   const canPush = (repo: FakeRepo, t: FakeToken) => repo.push ?? RANK[t.permissions?.contents ?? "write"] >= RANK.write;
@@ -144,6 +147,8 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
       });
     }
     if (path === "/graphql" && method === "POST") {
+      const m = threadMutation(state.threads, body, t.user, () => nextId++);
+      if (m) return send(res, m.status, m.body, h);
       const a = threadsAnswer(state.threads, body, (full) => !!state.repos[full]);
       return send(res, a.status, a.body, h);
     }
@@ -207,6 +212,53 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
       if (c.denied?.includes("statuses")) return send(res, 403, { message: "Resource not accessible by personal access token" }, h);
       const statuses = c.statuses ?? [];
       return send(res, 200, { state: statuses.length ? statuses[0]!.state : "pending", total_count: statuses.length, statuses }, h);
+    }
+    if (rest === "/actions/runs" && method === "GET") {
+      const head = query.get("head_sha");
+      const runs = (repo.actions ?? []).filter((r) => !head || r.head_sha === head);
+      return send(res, 200, {
+        total_count: runs.length,
+        workflow_runs: runs.map((r) => ({
+          id: r.id,
+          name: r.name ?? "CI",
+          workflow_id: r.workflow_id ?? 1,
+          event: r.event ?? "pull_request",
+          head_sha: r.head_sha,
+          status: r.status,
+          conclusion: r.conclusion ?? null,
+          run_attempt: r.run_attempt ?? 1,
+          html_url: `${url}/${repo.full_name}/actions/runs/${r.id}`,
+        })),
+      }, h);
+    }
+    const ar = /^\/actions\/runs\/(\d+)\/(jobs|rerun-failed-jobs)$/.exec(rest);
+    if (ar) {
+      const run = (repo.actions ?? []).find((r) => r.id === Number(ar[1]));
+      if (!run) return send(res, 404, { message: "Not Found" }, h);
+      if (ar[2] === "jobs" && method === "GET")
+        return send(res, 200, {
+          total_count: run.jobs?.length ?? 0,
+          jobs: (run.jobs ?? []).map((j) => ({
+            run_id: run.id,
+            run_attempt: run.run_attempt ?? 1,
+            html_url: `${url}/${repo.full_name}/actions/runs/${run.id}/job/${j.id}`,
+            ...j,
+          })),
+        }, h);
+      if (ar[2] === "rerun-failed-jobs" && method === "POST") {
+        if (run.status !== "completed") return send(res, 403, { message: "This workflow is already running" }, h);
+        run.status = "queued";
+        run.conclusion = null;
+        run.run_attempt = (run.run_attempt ?? 1) + 1;
+        return send(res, 201, null, h);
+      }
+    }
+    const lg = /^\/actions\/jobs\/(\d+)\/logs$/.exec(rest);
+    if (lg && method === "GET") {
+      const target = o.logUrl?.(Number(lg[1]));
+      if (!target) return send(res, 404, { message: "Not Found" }, h);
+      res.writeHead(302, { ...h, location: target });
+      return void res.end();
     }
     if (rest === "/pulls" && method === "POST") {
       const b = (body ?? {}) as { title?: unknown; head?: unknown; base?: unknown; body?: unknown; draft?: unknown };

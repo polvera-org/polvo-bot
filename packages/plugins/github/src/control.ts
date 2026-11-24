@@ -37,6 +37,7 @@ import {
   storedScopes,
   type ConnectionFacts,
 } from "./connection.js";
+import { answerInApp, repostInAppAnswer, type InAppAnswer } from "./questions.js";
 import { githubQueue, type GithubQueueItem } from "./queue.js";
 import { seenOf } from "./review.js";
 import { hasToken, withApi, type PluginDeps, type Scope } from "./scope.js";
@@ -115,6 +116,13 @@ export interface GitHubControlService {
    * rounds used. Read from the plugin's tables only; GitHub is not called.
    */
   queue(space: SpaceRef): Promise<GithubQueueItem[]>;
+  /**
+   * The owner answers a bot's question on the Review page (github-loop design §5): recorded once
+   * (a second answer is a conflict), then posted in its thread on GitHub, best effort.
+   */
+  answerQuestion(space: SpaceRef, id: string, input: { choice?: string | undefined; note?: string | undefined }): Promise<InAppAnswer>;
+  /** Posts an answer given in Polvo on GitHub again, after its first post failed. */
+  repostAnswer(space: SpaceRef, id: string): Promise<InAppAnswer>;
   /** `POLVO_ISOLATION=none`. */
   devMode(): boolean;
   /** The hosts the token may go to: the saved credential's allowed hosts. */
@@ -267,6 +275,12 @@ export function createControl(scopes: Map<string, Scope>, deps: Pick<PluginDeps,
     },
     queue(space) {
       return githubQueue(scope(space));
+    },
+    answerQuestion(space, id, input) {
+      return answerInApp(scope(space), id, input);
+    },
+    repostAnswer(space, id) {
+      return repostInAppAnswer(scope(space), id);
     },
     async prepareRerun(space, fullName, prNumber) {
       const s = scope(space);

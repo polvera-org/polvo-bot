@@ -6,18 +6,26 @@
 // Every tick (after a sleep too) at most `catchUp` PRs fire, newest head first; the rest fire on
 // later ticks. With `answered` in its events (github-autofix design §2.4), a PR with open questions
 // also has its review threads read each tick (`questions.ts`); answers that settled for the
-// debounce fire once, as one run, keyed by the questions they answer. Polling only, no webhook.
+// debounce fire once, as one run, keyed by the questions they answer. The CI watch (github-loop
+// design §3.2) reads GitHub CI on each open PR's head until it finishes: green asks `sayReady` again
+// for a clean review of that head; red re-runs the failed jobs once (Actions write) and, still red,
+// fires `ci_failed` once per head for automations that list it. Polling only, no webhook.
 import {
   closeGhPrsExcept,
+  getGhIdentity,
   getGhRepo,
+  listGhPrsCiDue,
+  listGhRuns,
   listOpenGhPrs,
   markGhQuestionsFired,
   seeGhPr,
+  setGhPrCi,
   setGhPrHeadOwn,
   upsertGhRepo,
   type GhPr,
+  type GhPrCiPatch,
 } from "@polvo/db/github";
-import type { Disposable, TriggerContext } from "@polvo/kernel";
+import { Sandbox, type Disposable, type TriggerContext } from "@polvo/kernel";
 import {
   GITHUB_FIX_BRANCH_RE,
   githubPullRequestPayload,
@@ -26,7 +34,11 @@ import {
 } from "@polvo/shared";
 
 import { isGithubError } from "./api.js";
+import { sandboxCacheKey } from "./checks.js";
+import { ciBackoff, ciOf, type CiState } from "./ci.js";
+import { mayRerunCi, storedScopes } from "./connection.js";
 import { dueAnswers, readAnswers } from "./questions.js";
+import { cleanReviewOf, sayReady } from "./ready.js";
 import { landedHead, seenOf } from "./review.js";
 import { botUserId, hasToken, ownCommit, withApi, type Scope } from "./scope.js";
 
@@ -61,16 +73,31 @@ async function note(
   );
 }
 
+/** Drops the sandbox cache of PRs that closed. Best effort: a cache left behind ages out anyway. */
+async function dropCaches(s: Scope, repo: string, closed: number[]): Promise<void> {
+  if (!closed.length) return;
+  const sandbox = s.ctx.services.maybe(Sandbox);
+  if (!sandbox) return;
+  for (const n of closed)
+    await sandbox.dropCache(s.space, { pluginId: s.ctx.pluginId, key: sandboxCacheKey(repo, n) }).catch((err: unknown) =>
+      s.ctx.log.warn({ err: err instanceof Error ? err.message.slice(0, 300) : String(err), pr: n }, "github: could not drop a closed PR's sandbox cache"),
+    );
+}
+
 /** Refreshes the stored open PRs from GitHub. Null when GitHub said nothing changed (304). */
 async function refresh(s: Scope, repo: string): Promise<{ etag: string | null } | null> {
   const row = await s.deps.store.run(s.space, (db) => getGhRepo(db, repo));
   const answer = await withApi(s, (api) => api.openPulls(repo, row?.etag ?? null));
   if (!answer) return null;
   const now = s.deps.now();
-  await s.deps.store.tx(s.space, async (db) => {
+  const open = new Set(answer.pulls.map((p) => p.number));
+  const closed = await s.deps.store.tx(s.space, async (db) => {
+    const before = await listOpenGhPrs(db, repo);
     for (const p of answer.pulls) await seeGhPr(db, seenOf(repo, p), now);
-    await closeGhPrsExcept(db, repo, answer.pulls.map((p) => p.number), now);
+    await closeGhPrsExcept(db, repo, [...open], now);
+    return before.filter((p) => !open.has(p.number)).map((p) => p.number);
   });
+  await dropCaches(s, repo, closed);
   return { etag: answer.etag };
 }
 
@@ -164,7 +191,101 @@ export async function pollOnce(
     armed.fired.set(pr.number, pr.headSha);
   }
   if ((config.events as readonly string[]).includes("answered")) await answers(s, tctx, armed, open, now);
+  await watchCi(s, tctx, now);
   await note(s, repo, { outcome, message: null, openPrs: open.length, nextInMs: interval });
+}
+
+/** A PR with a review or fix still queued or running: `ci_failed` waits (that run gets CI data). */
+async function busy(s: Scope, pr: GhPr): Promise<boolean> {
+  const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: pr.fullName, prNumber: pr.number, limit: 50 }));
+  return runs.some((r) => r.state === "queued" || r.state === "running");
+}
+
+/**
+ * The CI watch (github-loop design §3.2). Every automation's tick runs it; the state lives in
+ * `gh_prs`, so a head is read, re-run and fired for once whichever automation gets there first.
+ * Without `ci_failed` in the events it still reads CI, so a clean review held back while CI ran is
+ * said ready when CI turns green. At most `catchUp` PRs a tick; forks and polvo's fix branches
+ * are left alone (no ready and no fix for them).
+ */
+async function watchCi(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerConfig>, now: Date): Promise<void> {
+  const { config } = tctx;
+  const due = await s.deps.store.run(s.space, (db) => listGhPrsCiDue(db, config.repo, now));
+  let read = 0;
+  for (const pr of due) {
+    if (read >= config.catchUp) break;
+    if (pr.fromFork || GITHUB_FIX_BRANCH_RE.test(pr.headRef)) continue;
+    if (config.baseBranch && pr.baseRef !== config.baseBranch) continue;
+    if (pr.draft && !config.includeDrafts) continue;
+    read++;
+    try {
+      await watchOne(s, tctx, pr, now);
+    } catch (err) {
+      s.ctx.log.warn({ err: err instanceof Error ? err.message.slice(0, 300) : String(err), pr: pr.number }, "github: could not read CI");
+      if (isGithubError(err) && err.kind === "rate_limited") return;
+    }
+  }
+}
+
+async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerConfig>, pr: GhPr, now: Date): Promise<void> {
+  const head = pr.headSha;
+  const same = pr.ciSha === head;
+  const save = (patch: GhPrCiPatch) => s.deps.store.run(s.space, (db) => setGhPrCi(db, pr.fullName, pr.number, head, patch));
+  const again = () => new Date(now.getTime() + ciBackoff(same ? { checkedAt: pr.ciCheckedAt, nextAt: pr.ciNextAt } : null));
+  // A red head waiting for a busy PR: CI is known, only the firing is left.
+  let ci: CiState | null = null;
+  if (!(same && pr.ciState === "red")) {
+    ci = await ciOf(s, pr.fullName, head);
+    const waiting = ci.state === "pending" || ci.state === "unknown";
+    await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: waiting ? again() : null });
+    if (waiting) return;
+    if (ci.state === "green" || ci.state === "none") return ready(s, pr, ci);
+    if (await rerun(s, pr, ci, now, save)) return;
+  }
+  if (!(tctx.config.events as readonly string[]).includes("ci_failed") || pr.ciFiredSha === head) return;
+  if (await busy(s, pr)) {
+    await save({ ciNextAt: again() });
+    return;
+  }
+  const payload = githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "ci_failed" });
+  await tctx.fire({ key: `${pr.fullName}#${pr.number}@${head}:ci`, payload, overlap: "allow" });
+  await save({ ciFiredSha: head, ciNextAt: null });
+}
+
+/** Green (or no CI): the ready comment, when the latest review of this head was clean. */
+async function ready(s: Scope, pr: GhPr, ci: CiState): Promise<void> {
+  if (pr.readySha === pr.headSha) return;
+  const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: pr.fullName, prNumber: pr.number, limit: 100 }));
+  const review = cleanReviewOf(runs, pr.headSha);
+  if (review) await sayReady(s, review, { ci });
+}
+
+/**
+ * Red: the failed jobs re-run once per head, where the token may (`mayRerunCi`; a 403 teaches
+ * that it may not, and the red is then real at once). True when a re-run started: CI is pending
+ * again.
+ */
+async function rerun(s: Scope, pr: GhPr, ci: CiState, now: Date, save: (patch: GhPrCiPatch) => Promise<boolean>): Promise<boolean> {
+  if (pr.ciReranSha === pr.headSha || ci.reran) return false;
+  const runIds = [...new Set(ci.failed.map((j) => j.runId).filter((id) => id > 0))];
+  if (!runIds.length) return false;
+  const identity = await s.deps.store.run(s.space, (db) => getGhIdentity(db));
+  if (!mayRerunCi(storedScopes(identity?.scopes))) return false;
+  let started = 0;
+  for (const id of runIds) {
+    try {
+      await withApi(s, (api) => api.rerunFailedJobs(pr.fullName, id));
+      started++;
+    } catch (err) {
+      s.ctx.log.warn({ err: err instanceof Error ? err.message.slice(0, 300) : String(err), pr: pr.number, runId: id }, "github: could not re-run a failed CI job");
+      if (isGithubError(err) && err.kind === "forbidden") break;
+    }
+  }
+  await save({
+    ciReranSha: pr.headSha,
+    ...(started ? { ciState: "pending", ciNextAt: new Date(now.getTime() + ciBackoff(null)) } : {}),
+  });
+  return started > 0;
 }
 
 /**

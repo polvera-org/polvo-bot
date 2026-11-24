@@ -11,6 +11,19 @@
 //   slot-<uid>/     polvo 0711: the slot may enter, never list or create
 //     home/         <uid>:<uid> 0700: HOME, TMPDIR, the pnpm caches
 //     work/         <uid>:<uid> 0700: the copy of the committed tree the commands run in
+//     cache/        <uid>:<uid> 0700: turbo's cache and the pnpm store (TURBO_CACHE_DIR,
+//                   npm_config_store_dir); empty, or a pull request's cache lent for the batch
+// and under DATA/untrusted-cache/ (polvo:polvo 0700, made by the engine):
+//   <sha256>/       polvo-owned: one pull request's cache between batches (github-loop §2.1)
+//
+// A pull request's cache (`exec`'s `cache.key`): between batches it is the host's, in a folder no
+// slot can reach. For a batch it is renamed into the slot's `cache/` (one rename, same file
+// system) and chowned to the slot, a tree the host owns and nobody else can write. After the
+// batch, once every process of the slot is dead and its HOME and copy are wiped, the slot's own
+// `find` checks that every entry is the slot's (or the host's) and that no file has a second
+// link (a link to a file elsewhere would carry that file's inode into the host's folder); then
+// the host takes the tree back (chown to itself, a walk that never follows a link) and renames it
+// home. Anything off, or over CACHE_MAX_BYTES, and the cache is dropped: wiped as the slot.
 //
 // The copy: `git archive <HEAD>` of the session's checkout, run as the SPACE's uid (who may read
 // it), piped into `tar -x` run as the SLOT uid. No chown of the checkout, no walk, no link
@@ -27,7 +40,8 @@
 // another branch's commit as a parent and so ship that commit's tree.
 import { spawn } from "node:child_process";
 import type { Stats } from "node:fs";
-import { chmod, lchown, lstat, mkdir, rename, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { chmod, lchown, lstat, mkdir, readdir, rename, rm, rmdir, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { holdRunUser } from "@polvo/kernel/harness";
@@ -210,13 +224,26 @@ export interface SlotPaths {
   home: string;
   work: string;
   tmp: string;
+  /** turbo's cache and the pnpm store: empty, or a pull request's cache for this batch. */
+  cache: string;
 }
 
 export const slotPaths = (dataDir: string, uid: number): SlotPaths => {
   const dir = path.join(dataDir, "untrusted", `slot-${uid}`);
   const home = path.join(dir, "home");
-  return { dir, home, work: path.join(dir, "work"), tmp: path.join(home, ".tmp") };
+  return { dir, home, work: path.join(dir, "work"), tmp: path.join(home, ".tmp"), cache: path.join(dir, "cache") };
 };
+
+/** Where pull requests' caches wait between batches: the host's, mode 0700. */
+export const cacheRoot = (dataDir: string) => path.join(dataDir, "untrusted-cache");
+/** A cache that grew past this is dropped after its batch, not kept (github-loop §2.1). */
+export const CACHE_MAX_BYTES = 2 * 1024 ** 3;
+/** A cache no batch used for this long is dropped. */
+export const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+
+/** The folder of one cache: per space, plugin and the plugin's key (a pull request). */
+export const cacheDirOf = (dataDir: string, q: { spaceId: string; pluginId: string; key: string }) =>
+  path.join(cacheRoot(dataDir), createHash("sha256").update(JSON.stringify([q.spaceId, q.pluginId, q.key])).digest("hex"));
 
 export const shimDir = (dataDir: string) => path.join(dataDir, "untrusted", "bin");
 
@@ -251,6 +278,14 @@ export function sandboxEnv(dataDir: string, p: SlotPaths, nodeBin?: string): Rec
     PNPM_MAX_WORKERS: "4",
     // turbo phones home on every run; with no network it only fails, but it should not try.
     TURBO_TELEMETRY_DISABLED: "1",
+    // The slot's cache folder (a pull request's cache when one is lent): turbo's task cache and
+    // pnpm's store, so a later batch of the same pull request reuses what an earlier one built.
+    TURBO_CACHE_DIR: path.join(p.cache, "turbo"),
+    npm_config_store_dir: path.join(p.cache, "pnpm-store"),
+    // Plain output: the failure text is compared from try to try, and colour codes in it made the
+    // same failure read differently (github-loop §0).
+    NO_COLOR: "1",
+    FORCE_COLOR: "0",
   };
 }
 
@@ -266,6 +301,14 @@ export interface SlotOps {
   lchown(p: string, uid: number, gid: number): Promise<void>;
   writeFile(p: string, data: string, mode: number): Promise<void>;
   rename(from: string, to: string): Promise<void>;
+  /** The names in a folder. Only ever called on a folder the host owns. */
+  readdir(p: string): Promise<string[]>;
+  /** Removes an empty folder. */
+  rmdir(p: string): Promise<void>;
+  /** Removes a tree the host owns, never following a link. */
+  rmTree(p: string): Promise<void>;
+  /** Sets a folder's times (a cache's last use). */
+  touch(p: string, at: Date): Promise<void>;
   /** Kills every process of `uid`, as `uid`. True when none is left. */
   killUid(uid: number): Promise<boolean>;
   /** The API's own uid: the owner the host expects of the folders it keeps. */
@@ -287,6 +330,10 @@ export function defaultSlotOps(): SlotOps {
     lchown: (p, uid, gid) => lchown(p, uid, gid),
     writeFile: (p, data, mode) => writeFile(p, data, { mode, flag: "wx" }),
     rename: (a, b) => rename(a, b),
+    readdir: (p) => readdir(p),
+    rmdir: (p) => rmdir(p),
+    rmTree: (p) => rm(p, { recursive: true, force: true }),
+    touch: (p, at) => utimes(p, at, at),
     killUid: (uid) => killUidProcesses(uid),
     selfUid: process.getuid?.() ?? 0,
   };
@@ -473,12 +520,16 @@ const housekeeping = (p: SlotPaths) => ({
   timeoutMs: HOUSEKEEPING_TIMEOUT_MS,
 });
 
+/** Empties `dirs` of the slot, as the slot (WIPE_SCRIPT). */
+async function wipe(ops: SlotOps, p: SlotPaths, uid: number, dirs: string[]): Promise<boolean> {
+  const r = await run(ops.command(["/bin/sh", "-c", WIPE_SCRIPT, "polvo-wipe", ...dirs], { uid, gid: uid }, false), housekeeping(p));
+  return r.code === 0;
+}
+
 /** Kills what the slot left and empties its folders, as the slot. False: the slot is not clean. */
 export async function cleanSlot(ops: SlotOps, p: SlotPaths, uid: number): Promise<boolean> {
-  const slot: RunAs = { uid, gid: uid };
   if (!(await ops.killUid(uid).catch(() => false))) return false;
-  const r = await run(ops.command(["/bin/sh", "-c", WIPE_SCRIPT, "polvo-wipe", p.home, p.work], slot, false), housekeeping(p));
-  return r.code === 0;
+  return wipe(ops, p, uid, [p.home, p.work, p.cache]);
 }
 
 /** Makes the slot's folders and cleans them. Throws SlotError when the slot cannot be made clean. */
@@ -488,8 +539,109 @@ export async function prepareSlot(ops: SlotOps, dataDir: string, uid: number): P
   await ensureHostDir(ops, p.dir, 0o711);
   await ensureSlotDir(ops, p.home, uid);
   await ensureSlotDir(ops, p.work, uid);
+  await ensureSlotDir(ops, p.cache, uid);
   if (!(await cleanSlot(ops, p, uid))) throw new SlotError(`slot ${uid} could not be cleaned`);
   return p;
+}
+
+// --- a pull request's cache -------------------------------------------------------------------
+
+/**
+ * As the slot, every process of it dead: `bad` when an entry of the cache ($1) belongs to neither
+ * the slot ($2) nor the host ($3), or a file in it has a second link; else its size in KiB. `find`
+ * and `du` never follow a link.
+ */
+const CACHE_CHECK_SCRIPT = [
+  'd=$1; u=$2; h=$3',
+  'if [ -L "$d" ] || [ ! -d "$d" ]; then exit 2; fi',
+  'x=$(find "$d" ! -uid "$u" ! -uid "$h" -print -quit) || exit 1',
+  'y=$(find "$d" ! -type d -links +1 -print -quit) || exit 1',
+  'if [ -n "$x$y" ]; then echo bad; exit 0; fi',
+  'du -sk "$d" | cut -f1',
+].join("\n");
+
+/** Chowns a tree the host owns to `uid`, children first, never following a link. */
+async function chownTreeTo(ops: SlotOps, p: string, uid: number): Promise<void> {
+  const st = await ops.lstat(p);
+  if (!st) return;
+  if (st.isDirectory() && !st.isSymbolicLink())
+    for (const name of await ops.readdir(p)) await chownTreeTo(ops, path.join(p, name), uid);
+  await ops.lchown(p, uid, uid);
+}
+
+/** Takes a tree the slot owns for the host: each folder chowned and opened before it is read. */
+async function chownTreeToHost(ops: SlotOps, p: string): Promise<void> {
+  const st = await ops.lstat(p);
+  if (!st) return;
+  await ops.lchown(p, ops.selfUid, ops.selfUid);
+  if (!st.isDirectory() || st.isSymbolicLink()) return;
+  await ops.chmod(p, 0o700);
+  for (const name of await ops.readdir(p)) await chownTreeToHost(ops, path.join(p, name));
+}
+
+/** Drops caches no batch used for `CACHE_MAX_AGE_MS`. Best effort. */
+export async function sweepCaches(ops: SlotOps, dataDir: string, now: Date): Promise<void> {
+  const root = cacheRoot(dataDir);
+  await ensureHostDir(ops, root, 0o700);
+  for (const name of await ops.readdir(root)) {
+    const p = path.join(root, name);
+    const st = await ops.lstat(p);
+    if (st && now.getTime() - st.mtimeMs > CACHE_MAX_AGE_MS) await ops.rmTree(p);
+  }
+}
+
+/**
+ * Lends the cache at `from` to the slot: into its (empty) cache folder, chowned to it. False when
+ * there is none. Called after `prepareSlot`.
+ */
+export async function lendCache(ops: SlotOps, p: SlotPaths, uid: number, from: string): Promise<boolean> {
+  await ensureHostDir(ops, path.dirname(from), 0o700);
+  const st = await ops.lstat(from);
+  if (!st) return false;
+  if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== ops.selfUid) {
+    await ops.rmTree(from);
+    return false;
+  }
+  await ops.rmdir(p.cache);
+  await ops.rename(from, p.cache);
+  await chownTreeTo(ops, p.cache, uid);
+  return true;
+}
+
+export type StowResult = "kept" | "too_large" | "refused" | "not_clean";
+
+/**
+ * After a batch: the slot's cache folder goes back to `to` (see the header), or is left for the
+ * wipe. The slot's processes are killed and its HOME and copy wiped first. The slot gets a new
+ * empty cache folder either way.
+ */
+export async function stowCache(
+  ops: SlotOps,
+  p: SlotPaths,
+  uid: number,
+  to: string,
+  o: { maxBytes?: number; now: Date },
+): Promise<StowResult> {
+  if (!(await ops.killUid(uid).catch(() => false))) return "not_clean";
+  if (!(await wipe(ops, p, uid, [p.home, p.work]))) return "not_clean";
+  const checked = await run(
+    ops.command(["/bin/sh", "-c", CACHE_CHECK_SCRIPT, "polvo-cache", p.cache, String(uid), String(ops.selfUid)], { uid, gid: uid }, false),
+    housekeeping(p),
+  );
+  const answer = checked.output.trim();
+  if (checked.code !== 0 || !/^(bad|\d+)$/.test(answer)) return "refused";
+  if (answer === "bad") return "refused";
+  if (Number(answer) * 1024 > (o.maxBytes ?? CACHE_MAX_BYTES)) return "too_large";
+  await chownTreeToHost(ops, p.cache);
+  try {
+    await ops.rename(p.cache, to);
+  } catch {
+    // Another batch of the same pull request put its cache back first: this one goes.
+    await ops.rmTree(p.cache);
+  }
+  await ops.touch(to, o.now).catch(() => undefined);
+  await ensureSlotDir(ops, p.cache, uid);
+  return "kept";
 }
 
 interface PipeEnd {
