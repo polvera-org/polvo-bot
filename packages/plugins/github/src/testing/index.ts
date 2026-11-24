@@ -1,6 +1,7 @@
 // Test helpers: the fake GitHub server. Not for production code.
 export {
   startFakeGithub,
+  type FakeActionsRun,
   type FakeCommit,
   type FakeGithub,
   type FakeGithubState,
