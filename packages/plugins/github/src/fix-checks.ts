@@ -150,7 +150,7 @@ export function modelForTry(
   attempt: number,
   failures: readonly Pick<CheckFailure, "failing">[],
 ): string | undefined {
-  if (attempt >= 2 && cfg.retryModel && failures.length && failures.every((x) => mechanicalOnly(x.failing))) return cfg.retryModel;
+  if (attempt >= 2 && cfg.retryModel && failures.length && failures.every((x) => mechanicalOnly(x.failing ?? []))) return cfg.retryModel;
   return cfg.model;
 }
 

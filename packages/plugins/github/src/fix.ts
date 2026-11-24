@@ -36,7 +36,6 @@ import {
 } from "@polvo/db/github";
 import { isUniqueViolation } from "@polvo/db";
 import {
-  Approvals,
   Audit,
   Budget,
   ManagedWorkspaces,
@@ -47,10 +46,8 @@ import {
   type WaitRef,
 } from "@polvo/kernel";
 import {
-  githubFindingsSchema,
   githubFixBranch,
   githubFixCheckoutBranch,
-  type GithubFinding,
   type GithubFixNodeConfig,
   type GithubFixNodeOutput,
   type GithubRunReason,
@@ -85,6 +82,8 @@ import {
   sidePrAllowed,
 } from "./deliver.js";
 import { ciOf } from "./ci.js";
+import { answer, approvedFor, findingsInScope, isTerminal, startError } from "./fix-result.js";
+export { findingsInScope } from "./fix-result.js";
 import { cloneUrlOf } from "./env.js";
 import { brokenWords, failedAsBefore, names, priorRows, retryIndices, runChecks } from "./fix-checks.js";
 export { modelForTry } from "./fix-checks.js";
@@ -105,46 +104,7 @@ type Ended = "fixed" | "skipped" | "escalated" | "failed";
 export const FIX_ESTIMATE_MICROUSD = 500_000;
 const CURSOR_REFUSED_FIX = CURSOR_REFUSED.replace("reviews", "fixes");
 
-/** The findings a fix of this scope would act on. `all`: every finding that is not a question. */
-export function findingsInScope(review: GhRun, scope: GithubFixNodeConfig["findings"]): GithubFinding[] {
-  const parsed = githubFindingsSchema.safeParse(review.findings);
-  if (!parsed.success) return [];
-  const severities: GithubFinding["severity"][] =
-    scope === "minor" ? ["minor"] : scope === "all" ? ["minor", "major"] : ["needs_human"];
-  return parsed.data.findings.filter((f) => severities.includes(f.severity));
-}
 
-const isTerminal = (r: GhRun) => !["queued", "running"].includes(r.state);
-
-/** The node's answer for a ledger row. */
-function answer(row: GhRun): Result {
-  if (!isTerminal(row)) {
-    if (!row.runId) return { status: "failed", error: "The fix never started.", reason: "error" };
-    return {
-      status: "waiting",
-      wait: { kind: "run", ref: row.runId },
-      ...(row.sessionId ? { sessionId: row.sessionId } : {}),
-      runId: row.runId,
-    };
-  }
-  return {
-    status: "succeeded",
-    port: row.state === "fixed" ? "fixed" : "not_fixed",
-    output: {
-      fixId: row.id,
-      state: row.state as Ended,
-      reason: row.reason,
-      fixPrUrl: row.fixPrUrl,
-      branch: row.fixBranch,
-    },
-    summary: row.message ?? row.state,
-    ...(row.costUsd ? { costMicrousd: Math.round(row.costUsd * 1e6) } : {}),
-    ...(row.sessionId ? { sessionId: row.sessionId } : {}),
-    ...(row.runId ? { runId: row.runId } : {}),
-  };
-}
-
-class Fix {
   constructor(
     readonly s: Scope,
     readonly ctx: Ctx,
@@ -234,17 +194,6 @@ const earlier = (s: Scope, ctx: Ctx) =>
     findGhRunOfNode(db, { automationRunId: ctx.automationRunId, nodeId: ctx.nodeId, kind: "fix" }),
   );
 
-/** `findings: "approved"`: the review's escalation was approved, for this review. */
-async function approvedFor(ctx: Ctx, review: GhRun): Promise<boolean> {
-  if (!review.approvalId) return false;
-  const approval = await ctx.services
-    .get(Approvals)
-    .get(ctx.space, review.approvalId)
-    .catch(() => null);
-  if (!approval || approval.status !== "approved") return false;
-  const binding = approval.binding as { reviewId?: unknown; headSha?: unknown } | null;
-  return binding?.reviewId === review.id && binding.headSha === review.headSha;
-}
 
 /** Reads the PR, or the gate's answer for why it cannot. */
 async function readPull(f: Fix): Promise<GhPull | Result> {
@@ -372,14 +321,6 @@ async function startAttempt(f: Fix, o: { workspaceId: string; attempt: number; f
   });
 }
 
-/** Maps a failed `Runs.start` to the ledger's words. */
-function startError(err: unknown): { state: "skipped" | "failed"; reason: GithubRunReason; message: string } {
-  const code = (err as { code?: string }).code;
-  if (code === "conflict" && /stale/i.test(errorText(err)))
-    return { state: "skipped", reason: "stale_head", message: "The pull request moved on before the fix started." };
-  if (code === "unavailable" || code === "harness_unavailable") return { state: "failed", reason: "harness_error", message: errorText(err) };
-  return { state: "failed", reason: "checkout_failed", message: errorText(err) };
-}
 
 /** The repo's managed workspace (one per repo), made on first use. */
 const workspaceOf = (f: Fix) =>
