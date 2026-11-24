@@ -17,6 +17,9 @@
 # - Guardrails: nightly a full run on dev with the cache (catches scope mistakes); Sunday a full run
 #   with --force (catches inputs turbo does not know about). Schedules run from the default
 #   branch's copy of this file and check out dev.
+# - PRs: into dev or main, and polvo's stacked fix PRs (head `polvo/fix-*`, base the PR it fixes),
+#   so a fix the review loop could not land still gets an outside signal (github-loop soak, gap 6).
+#   Any other PR triggers the workflow but every job is skipped.
 # - Nothing here names a secret or asks for an identity token: a PR's run holds a read-only token for
 #   this repo and nothing else. No pull_request_target, workflow_run or issue_comment.
 # - Every action is pinned by full commit SHA (Dependabot proposes updates monthly).
@@ -24,7 +27,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [dev, main]
+    # Any base: `scope` and `ci ok` narrow it to dev, main and polvo's fix branches (header).
     # No `edited`: a retargeted PR keeps the scope of its old base until the next push, or a close
     # and reopen. A skipped run on every title edit would post a `skipped` "ci ok" (which counts as
     # passing) over a red one (ci-speed.design.md, section 6).
@@ -66,10 +69,12 @@ env:
 jobs:
   scope:
     name: scope
-    # Not drafts. Not the dev → main PR: its head commit already carries dev's push run.
+    # Not drafts. Not the dev → main PR: its head commit already carries dev's push run. Only PRs
+    # into dev or main, or polvo's stacked fix PRs.
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.pull_request.draft == false && github.head_ref != 'dev')
+      (github.event.pull_request.draft == false && github.head_ref != 'dev' &&
+      (github.base_ref == 'dev' || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-')))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -496,14 +501,16 @@ jobs:
 
   # The one status: green only when scope succeeded and every job above succeeded or was skipped
   # because the scope did not ask for it. Runs whatever happened above (always()), except where
-  # scope itself is not meant to run (drafts, the dev → main PR).
+  # scope itself is not meant to run (drafts, the dev → main PR, PRs into another base that are not
+  # polvo's fix PRs).
   ci-ok:
     name: ci ok
     needs: [scope, static, test, isolation, scripts, scripts-macos, audit]
     if: >-
       always() &&
       (github.event_name != 'pull_request' ||
-      (github.event.pull_request.draft == false && github.head_ref != 'dev'))
+      (github.event.pull_request.draft == false && github.head_ref != 'dev' &&
+      (github.base_ref == 'dev' || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

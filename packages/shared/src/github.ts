@@ -76,7 +76,8 @@ export const GITHUB_EXPIRING_DAYS = 7;
 /**
  * The repository permissions the bot's token is checked for. `statuses` (Commit statuses) and
  * `actions` are wanted, not required: without them the Work strip's checks line says "not
- * readable" and an agent cannot read why CI failed.
+ * readable" and an agent cannot read why CI failed. `actions` write is wanted too: it lets the
+ * review loop re-run a failed CI job once per head.
  */
 export const GITHUB_PERMISSIONS = [
   "metadata",
@@ -260,9 +261,11 @@ const harnessField = githubHarness.default("claude").meta({
 export const GITHUB_PR_HEAD_EVENTS = ["opened", "new_commit", "ready_for_review"] as const;
 /**
  * Every event the trigger can fire. `answered`: an answerer resolved one or more of the bot's
- * question threads (`gh_questions`); only automations that list it get it.
+ * question threads (`gh_questions`); only automations that list it get it. `ci_failed`: GitHub CI
+ * on the PR's head finished red (after its one re-run, where the token may re-run jobs); fired
+ * once per head, keyed `<repo>#<n>@<sha>:ci`.
  */
-export const GITHUB_PR_EVENTS = [...GITHUB_PR_HEAD_EVENTS, "answered"] as const;
+export const GITHUB_PR_EVENTS = [...GITHUB_PR_HEAD_EVENTS, "answered", "ci_failed"] as const;
 
 /** `github.pull_request` (trigger). Polls the repo's open PRs through the kernel poller. */
 export const githubPullRequestTriggerConfig = z.strictObject({
@@ -303,8 +306,9 @@ export const githubPullRequestTriggerConfig = z.strictObject({
 export type GithubPullRequestTriggerConfig = z.infer<typeof githubPullRequestTriggerConfig>;
 
 /**
- * The trigger's payload, `{{trigger.…}}`. Fired with key `<repo>#<prNumber>@<headSha>`, or
- * `<repo>#<prNumber>@answers:<hash of the answered question ids>` for `answered`.
+ * The trigger's payload, `{{trigger.…}}`. Fired with key `<repo>#<prNumber>@<headSha>`,
+ * `<repo>#<prNumber>@answers:<hash of the answered question ids>` for `answered`, or
+ * `<repo>#<prNumber>@<headSha>:ci` for `ci_failed`.
  */
 export const githubPullRequestPayload = z.strictObject({
   repo: githubFullName,
