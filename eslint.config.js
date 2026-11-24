@@ -91,10 +91,12 @@ const healthRatchet = [
 //
 // No SQL and no database handle outside packages/db: other packages call its repositories and
 // usecases. Inside it, each driver stays in its adapter folder. The dependency half is
-// scripts/db-boundary.mjs. Warnings while the repositories move to the Db port; errors once
-// the transitional shim is gone.
-const DB_LEVEL = "warn";
-const SQL_START = String.raw`/^\s*(select|insert|update|delete|with|begin)\b/i`;
+// scripts/db-boundary.mjs.
+const DB_LEVEL = "error";
+// A string that starts like a statement, by its shape, not its first word: "with conflicts",
+// "Select the folder from the list" or `git update-ref` are not SQL; "SELECT id FROM",
+// "UPDATE runs SET" and "WITH t AS (" are.
+const SQL_START = String.raw`/^\s*(select\s+(distinct\s+)?(\*|\w+\(|[\w."]+\s*(,|\sas\s|\sfrom\s))|insert\s+into\s|update\s+\S+\s+set\s|delete\s+from\s|with\s+(recursive\s+)?\w+\s+as\s*\(|begin\s*(;|$))/i`;
 const DRIVER = {
   drizzle: { patterns: [{ group: ["drizzle-orm", "drizzle-orm/*"], message: "Only @polvo/db uses Drizzle." }] },
   pg: { paths: [{ name: "pg", message: "Only @polvo/db's Postgres adapter (src/pg) uses pg." }] },

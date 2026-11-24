@@ -3,8 +3,8 @@
 // database through @polvo/db's repositories and usecases. (The import half is ESLint's
 // no-restricted-imports in eslint.config.js.)
 //
-// One line per package that lists a banned dependency. Warn-only while the migration to the
-// Db port is underway: exit 0 unless --strict. `pnpm lint:root` runs it.
+// One line per package that lists a banned dependency; with --strict (as `pnpm lint:root` runs
+// it) any such line fails the run.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
