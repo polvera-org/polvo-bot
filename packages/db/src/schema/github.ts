@@ -212,6 +212,10 @@ export const ghRuns = pgTable(
     findings: jsonb("findings"),
     /** A fix: edit runs made so far (one per try after red checks). 0 for reviews. */
     attempts: integer("attempts").notNull().default(0),
+    /** A fix or sync: the most edit runs it may make (`attempts` of its config), for "Try k of n". */
+    attemptsMax: integer("attempts_max"),
+    /** A fix: the fix rounds a PR gets (`fixPrsPerPr` of its config), for "Round k of n". */
+    roundsMax: integer("rounds_max"),
     /** A fix: each check's baseline and fix result, `[{ command, baseline, fix, … }]`. */
     checks: jsonb("checks"),
     /** A fix that reached GitHub: how (`GH_FIX_DELIVERIES`). */

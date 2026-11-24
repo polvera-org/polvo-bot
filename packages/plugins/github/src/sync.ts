@@ -103,6 +103,7 @@ class Sync {
       automationId: this.ctx.automation.id,
       automationRunId: this.ctx.automationRunId,
       nodeId: this.ctx.nodeId,
+      attemptsMax: this.cfg.attempts,
     };
   }
 

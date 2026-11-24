@@ -60,6 +60,8 @@ const ghRun = (o: Partial<GhRun> = {}): GhRun => ({
   reviewRunId: null,
   findings: null,
   attempts: 0,
+  attemptsMax: null,
+  roundsMax: null,
   checks: null,
   delivered: null,
   costUsd: null,
