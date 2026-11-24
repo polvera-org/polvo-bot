@@ -62,3 +62,56 @@ Output of `pnpm check:changed`, ANSI stripped (gh_runs.checks of the fix):
 ## Left behind
 
 - PR #32 and #33 open (owner decides). Local worktree removed; remote branch `soak/loop-baseline` kept for the PR.
+
+# soak1 — loop after s1–s4 (2026-11-24), **invalid, re-run needed**
+
+- VPS build `2abcafb564e8`. Deploy checks passed: "Migrations applied", "Isolation self-test passed", "Agent's computer: passed", "slack socket connected", https://local.polvo.work 200.
+- Automation "Review and fix issues · polvera-org/polvo-bot": `enabled=t`, `landFixes: same_repo`, checks `["pnpm check:changed"]`. The owner had to set it twice. After the first re-enable it read `own_prs`. See defect 5.
+- PRs into `dev`, opened 02:18:21–02:18:27 UTC:
+  - **A** #38 `soak/loop-a`: `truncateText` (can return `max+1` chars) and `clampInt` (`hi - 1`), no tests. GitHub CI green.
+  - **B** #39 `soak/loop-b`: `backoffDelay` returns a string from a `number` function (TS2322) and doubles from `2**attempt` instead of `2**(attempt-1)`. GitHub CI red: `static` and `test (api)`.
+  - **C** #40 `soak/loop-c`: based on `b631792`. It edits the `hosts:` line of `plugin.ts`, which dev has changed since then, so it is `CONFLICTING`. GitHub CI did not run while it was conflicted.
+- I stopped at 02:48 (30 min in), on the coordinator's call. Two things made the results invalid: the PAT could not read CI, and the VPS was running out of memory. All 5 soak PRs (#32, #33, #38–#40) were closed without merging, and their branches were deleted.
+
+## Timeline (UTC)
+
+| Time | Stage | Evidence |
+|---|---|---|
+| 02:19:25 | Poller saw all 3 PRs (~1 min) | gh_prs.first_seen_head_at |
+| 02:22:46 | Automation run: review A and B, sync C. **3m20s debounce** (baseline was ~4 min) | gh_runs.created_at |
+| 02:23:19 / 02:23:31 | Reviews posted on B (29 s) and A (39 s): "3 things to fix" each | gh_runs review rows |
+| 02:23:20 / 02:23:33 | Fix B and fix A start | gh_runs fix rows |
+| 02:42–02:45 | VPS out of memory, see defect 4 | dmesg |
+| 02:42:46 | `ciOf` on #38–#40 → `unknown`, retried every 5 min | gh_prs.ci_checked_at / ci_next_at |
+| 02:46:42 | **C: sync merged dev into `soak/loop-c` (`ae015359`). Landed on the PR branch** (23m53s, slowed by the memory pressure). #40 went to `MERGEABLE` and CI started | gh_runs sync row; gh pr view |
+| 02:48 | A and B fixes on "Try 2 of 4: `pnpm check:changed` failed". No commits on the PR branch, no ready comment on any PR | gh_runs; gh pr view |
+
+## Per-PR outcome
+
+| PR | Reached "Ready to merge"? | What happened |
+|---|---|---|
+| A #38 | **no** (stopped) | Reviewed in 39 s. The fix was on try 2 after 25 min. Ready was blocked by `ci_state=unknown` even though GitHub CI was green |
+| B #39 | **no** (stopped) | Reviewed in 29 s. The CI-log path could not work: CI was unreadable (`unknown`), so the `ci_failed` trigger never fired. The fix ran only from the review findings |
+| C #40 | **no** (stopped) | The conflict was resolved and landed on the PR branch (good). Ready was then blocked by `unknown` CI |
+
+## Defects
+
+1. **critical (setup): the bot's PAT cannot read CI.** I ran a probe in the workspace container. It decrypted the stored token in-process and printed only endpoint, status and message. Every CI source returned 403 "Resource not accessible by personal access token":
+   - `actions/runs?head_sha=…`: GitHub asks for `actions=read`
+   - `commits/{sha}/check-runs`: GitHub asks for `checks=read`
+   - `commits/{sha}/status`: GitHub asks for `statuses=read`
+
+   The control call `pulls/38` returned 200. `gh_identity` shows `token_kind=fine_grained`, with actions and statuses `"unknown"`. Owner fix: grant **Actions: Read** and **Commit statuses: Read**. As far as I know, fine-grained PATs can't be given Checks, so check-runs will stay 403. Actions alone is enough.
+2. **major: `ci.ts:80-87, 161-168`.** `orNull` swallows the 403 inside the `withApi` callback, so the learn-on-403 path in `scope.ts:67-70` never runs. The missing permissions are never saved, and Settings → GitHub "check again" keeps showing Connected. Fix: learn the 403's `x-accepted-github-permissions` before returning null.
+3. **major: `trigger.ts:319-321`.** `unknown` is handled like `pending`: retry in 5 min and return, with nothing logged and nothing on the PR. Ready can never post and the owner is not told why. Fix: log a warning and post a one-time status to the owner when the state is `unknown` (s4-status).
+4. **critical (capacity): the VPS runs out of memory with 3 parallel sandbox checks.** The workspace container hit 5.998/6 GiB. The host had 0 GiB available and a load average of 25–27. From 02:42:28 to 02:45:39, dmesg shows 12 kills: 8 host-wide "Out of memory: Killed process" (one hit `sd-pam` on the host) and 4 "Memory cgroup out of memory" kills of sandbox `node-MainThread` processes (uid 62001/62002, ~650 MB RSS each). Postgres connections timed out in the app ("Connection terminated due to connection timeout", "job tick failed"). Each slot was running several `tsc` and `eslint` at once. The killed checks show up as failed tries, which burns retries. Fix: limit concurrent sandbox check runs by memory (1–2 on this 8 GB host), and tell an out-of-memory kill apart from a real check failure.
+5. **major (possible, owner to confirm): `landFixes` changed when the automation was re-enabled.** It went from `same_repo` to `own_prs` without the owner choosing it. `e8499f7` ("keep the landFixes choice across preset switches and disable/enable") on this branch looks like the fix. Verify it in the re-run.
+6. **note:** conflicted PRs get no GitHub CI until they're synced, so #40 had no CI signal for 28 min. That is expected, but it adds the whole sync time to C's time to ready.
+
+## Compared to baseline (57 min, nothing landed)
+
+Better: debounce 4 min → 3m20s. A dev merge landed on the PR branch for the first time (C), and no side PR was opened. Not measurable yet: ready, the CI-log path, the CI gate. All of these are blocked by defects 1–4.
+
+## Re-run preconditions
+
+The PAT has Actions:read and Commit statuses:read. Defects 2 and 3 are fixed. Sandbox concurrency is capped. `landFixes=same_repo` is still set after any re-enable.
