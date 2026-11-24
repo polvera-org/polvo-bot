@@ -11,11 +11,15 @@
 //
 // Plain HTTP requests are refused (405): everything goes through TLS tunnels it does not open.
 // Revoking a token closes that run's tunnels.
+//
+// `listenUnix` adds a unix socket with the same rules, for sandbox steps: they run in a network
+// namespace of their own, where 127.0.0.1:4422 is a relay to that socket (sandbox/netns.ts).
 import { createHash, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { createServer } from "node:http";
 import type { IncomingMessage } from "node:http";
-import { connect, isIP } from "node:net";
+import { chmod, lstat, unlink } from "node:fs/promises";
+import { connect, createServer as createNetServer, isIP } from "node:net";
 import type { AddressInfo, Socket } from "node:net";
 
 import type { Disposable, Logger } from "@polvo/kernel";
@@ -70,6 +74,13 @@ export interface EgressProxyOptions {
 
 export interface EgressProxy {
   listen(): Promise<{ host: string; port: number }>;
+  /**
+   * Also accept on a unix socket at `file` (mode 0666; the folder it is in decides who reaches
+   * it). A stale socket there is replaced; anything else there is an error.
+   */
+  listenUnix(file: string): Promise<void>;
+  /** The unix socket's path once `listenUnix` resolved, else null. */
+  socketPath(): string | null;
   /** Lets `token` open tunnels under `policy` until the disposer or `revoke` runs. */
   grant(token: string, policy: EgressPolicy): Disposable;
   /** Ends the grant and closes the run's open tunnels. */
@@ -173,6 +184,9 @@ export function createEgressProxy(o: EgressProxyOptions = {}): EgressProxy {
   const grants = new Map<string, Grant>(); // sha256(token) hex -> grant
   const all = new Set<Socket>();
   let bound: { host: string; port: number } | null = null;
+  let unixPath: string | null = null;
+  // Connections on the unix socket are handed to the same HTTP server: one set of rules.
+  const unixServer = createNetServer((socket) => server.emit("connection", socket));
 
   const find = (token: string | null): Grant | null => {
     if (!token || token.length < MIN_TOKEN_LENGTH) return null;
@@ -307,6 +321,21 @@ export function createEgressProxy(o: EgressProxyOptions = {}): EgressProxy {
         });
       });
     },
+    async listenUnix(file) {
+      const st = await lstat(file).catch(() => null);
+      if (st && !st.isSocket()) throw new Error(`${file} exists and is not a socket`);
+      if (st) await unlink(file);
+      await new Promise<void>((resolveListen, reject) => {
+        unixServer.once("error", reject);
+        unixServer.listen(file, () => {
+          unixServer.off("error", reject);
+          resolveListen();
+        });
+      });
+      await chmod(file, 0o666);
+      unixPath = file;
+    },
+    socketPath: () => unixPath,
     grant(token, policy) {
       if (token.length < MIN_TOKEN_LENGTH) throw new Error("egress token too short");
       const hash = digest(token);
@@ -324,7 +353,11 @@ export function createEgressProxy(o: EgressProxyOptions = {}): EgressProxy {
       for (const s of all) s.destroy();
       all.clear();
       grants.clear();
-      return new Promise((r) => server.close(() => r()));
+      const closeUnix = unixPath
+        ? new Promise<void>((r) => unixServer.close(() => r()))
+        : Promise.resolve();
+      unixPath = null;
+      return Promise.all([closeUnix, new Promise<void>((r) => server.close(() => r()))]).then(() => undefined);
     },
   };
 }
