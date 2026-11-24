@@ -6,7 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RunEvent } from "@polvo/kernel";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
-import { LIVE_SERVER_MESSAGE, createTestDatabases, serverIdentity } from "@polvo/db";
+import { LIVE_SERVER_MESSAGE, createTestDatabases } from "@polvo/db";
+import { pingServer } from "@polvo/db/testing";
 import type { TestDatabases } from "@polvo/db";
 
 import { createSecretRedactor } from "../../src/index.js";
@@ -25,7 +26,7 @@ const silent = { debug() {}, info() {}, warn() {}, error() {}, child: () => sile
 
 /** True when the address takes a connection and answers a query. */
 const connects = (url: string) =>
-  serverIdentity(url, "select 1 as v").then(
+  pingServer(url).then(
     () => true,
     () => false,
   );
