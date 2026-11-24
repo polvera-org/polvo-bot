@@ -176,7 +176,8 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
       uses: {
         services: SERVICES,
         secrets: [TOKEN_SLOT],
-        hosts: env.allowedHosts,
+        // A host listed twice in POLVO_GITHUB_HOSTS is kept once.
+        hosts: [...new Set(env.allowedHosts)],
         emits: [GITHUB_EVENT],
       },
       settings: {
