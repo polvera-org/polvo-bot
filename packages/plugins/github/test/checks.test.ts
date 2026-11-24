@@ -121,6 +121,26 @@ describe("a batch of checks", () => {
     expect(knownBaseline([{ ...failedInstall.results[0]!, status: "passed" }, { ...failedInstall.results[1]!, status: "failed" }])).toBe(true);
   });
 
+  // Soak1 re-run: the bound started before the batch got a slot, so a fix queued behind another
+  // PR's batch was cut short before anything ran. It is the sandbox's now, from the slot on.
+  it("hands the bound and the node's clock hold to the sandbox; a bound hit is an aborted batch", async () => {
+    const seen: Parameters<SandboxService["exec"]>[1][] = [];
+    const hold = () => () => {};
+    const bounded: SandboxService = {
+      available: () => ({ ok: true }),
+      exec: (_s, q) => {
+        seen.push(q);
+        return Promise.resolve({ steps: [{ command: INSTALL_COMMAND, exitCode: null, timedOut: false, output: "", durationMs: 5 }], boundHit: true });
+      },
+      dropCache: () => Promise.resolve(),
+    };
+    const signal = new AbortController().signal;
+    const out = await runBatch(bounded, scope, { pluginId: "github", sessionId: "s", rev: REV, commands: ["pnpm test"], signal, redact: (t) => t, holdTimeout: hold });
+    expect(seen[0]).toMatchObject({ boundMs: BATCH_TIMEOUT_MS, onQueued: hold, signal });
+    expect(out.aborted).toBe(true);
+    expect(knownBaseline(out.results)).toBe(false);
+  });
+
   it("keys the cache on the install and the ordered commands", () => {
     expect(commandsHash(["a", "b"])).toMatch(/^[0-9a-f]{64}$/);
     expect(commandsHash(["a", "b"])).toBe(commandsHash(["a", "b"]));

@@ -32,7 +32,7 @@ import {
 } from "../../api/github";
 import { Disclosure } from "../../components/Disclosure";
 import { QueryView } from "../../components/QueryView";
-import { FixMode, FixSettings, ForRepo, LandFixes } from "./GithubFixSettings";
+import { ChecksMode, FixMode, FixSettings, ForRepo, LandFixes } from "./GithubFixSettings";
 import {
   SEARCH_FROM,
   checkLimit,
@@ -216,7 +216,10 @@ function RepoRow({
             />
             <FixMode repo={repo} blocked={blocked} busy={busy} onChange={(fixMode) => change({ fixMode })} />
             {s.fixMode === "all" ? (
-              <LandFixes repo={repo} busy={busy} onChange={(landFixes) => change({ landFixes })} />
+              <>
+                <LandFixes repo={repo} busy={busy} onChange={(landFixes) => change({ landFixes })} />
+                <ChecksMode repo={repo} busy={busy} onChange={(checksMode) => change({ checksMode })} />
+              </>
             ) : null}
             {s.autoReview ? (
               <>

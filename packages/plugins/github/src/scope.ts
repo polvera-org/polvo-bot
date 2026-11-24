@@ -72,7 +72,8 @@ export async function withApi<T>(
   }
 }
 
-async function learn(s: Scope, header: string): Promise<void> {
+/** Saves what a 403's `x-accepted-github-permissions` says the token lacks. */
+export async function learn(s: Scope, header: string): Promise<void> {
   const learned = learnFromForbidden(header);
   if (!learned.length) return;
   await s.deps.store.run(s.space, async (db) => {

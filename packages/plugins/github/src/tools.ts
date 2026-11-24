@@ -4,6 +4,7 @@
 import { getGhRun } from "@polvo/db/github";
 import { Audit, BundledAgents, Runs, defineTool, type ToolCallContext, type ToolDef } from "@polvo/kernel";
 import {
+  GITHUB_AGENT_SOURCE,
   GITHUB_BUNDLE_KEYS,
   GITHUB_DEFAULT_CAPS,
   GITHUB_FULL_NAME_RE,
@@ -20,7 +21,7 @@ import { z } from "zod";
 
 import { inlineText, toGithubMarkdown } from "./markdown.js";
 import { reviewOutput } from "./nodes.js";
-import { CURSOR_REFUSED, finishReview, PLUGIN_ID, REVIEW_ESTIMATE_MICROUSD, isFork, startReview, UNTRUSTED_HARNESSES } from "./review.js";
+import { CURSOR_REFUSED, finishReview, REVIEW_ESTIMATE_MICROUSD, isFork, startReview, UNTRUSTED_HARNESSES } from "./review.js";
 import { redactorOf, withApi, type Scope } from "./scope.js";
 import type { ScopeOf } from "./nodes.js";
 
@@ -209,7 +210,7 @@ export function buildTools(scopeOf: ScopeOf): ToolDef[] {
       const b = bound(reviewBinding, ctx);
       const { agentId } = await ctx.services
         .get(BundledAgents)
-        .ensure(ctx.space, { pluginId: PLUGIN_ID, key: GITHUB_BUNDLE_KEYS.reviewer });
+        .ensure(ctx.space, { pluginId: GITHUB_AGENT_SOURCE, key: GITHUB_BUNDLE_KEYS.reviewer });
       let step = await startReview(s, ctx.services, {
         repo: b.repo,
         prNumber: b.prNumber,

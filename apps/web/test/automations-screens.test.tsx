@@ -155,6 +155,27 @@ describe("one automation", () => {
     ).toBeInTheDocument();
   });
 
+  it("takes a newer ready-made version from the notice", async () => {
+    const user = userEvent.setup();
+    renderApp(`/automations/${AUTOMATION.digest}`, polvera);
+    const p = await inPage();
+    await p.findByText("A newer version of this ready-made automation is out");
+    await user.click(p.getByRole("button", { name: "Take version 2" }));
+    await waitFor(() =>
+      expect(p.queryByText("A newer version of this ready-made automation is out")).toBeNull(),
+    );
+  });
+
+  it("opens the editor on the update when asked what changed", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp(`/automations/${AUTOMATION.digest}`, polvera);
+    const p = await inPage();
+    await p.findByText("A newer version of this ready-made automation is out");
+    await user.click(p.getByRole("button", { name: "See what changed" }));
+    await waitFor(() => expect(router.state.location.search).toBe("?update=1"));
+    expect(await screen.findByRole("button", { name: "Take version 2" })).toBeInTheDocument();
+  });
+
   it("shows a missed run as missed, with the reason", async () => {
     renderApp(`/automations/${REVIEW}`, polvera);
     const p = await inPage();

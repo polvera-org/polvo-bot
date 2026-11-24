@@ -48,7 +48,7 @@ function kitPlugin(): Plugin {
       provides: ["bundled_content"],
       defaultEnabled: true,
       uses: { services: [BundledAgents.id] },
-      settings: { fields: [], actions: [{ id: "install", label: "Install" }] },
+      settings: { fields: [], actions: [{ id: "install", label: "Install" }, { id: "core", label: "Core" }] },
     },
     bundle: {
       agents: [
@@ -67,6 +67,13 @@ function kitPlugin(): Plugin {
       ],
     },
     async action(ctx, id) {
+      if (id === "core") {
+        // A core catalog agent by key, as GitHub asks for Wren: installed once, then reused.
+        const agents = ctx.services.get(BundledAgents);
+        const q = { pluginId: "bundles", key: "core/wren" };
+        const ids = await Promise.all([agents.ensure(ctx.space, q), agents.ensure(ctx.space, q)]);
+        return { ok: true, message: ids.map((r) => r.agentId).join(",") };
+      }
       if (id !== "install") return { ok: false, message: "unknown" };
       const agents = ctx.services.get(BundledAgents);
       const q = { pluginId: "kit", key: "kit/helper" };
@@ -144,6 +151,16 @@ describe.skipIf(!reachable)("kernel through the composed process", () => {
     const agents = await c.get<{ items: { id: string; name: string }[] }>("/api/agents");
     expect(agents.json.items.filter((a) => a.name === "Kit helper")).toHaveLength(1);
     expect(agents.json.items.some((a) => ids.has(a.id))).toBe(true);
+  });
+
+  it("BundledAgents.ensure installs a core catalog agent (pluginId bundles) once", async () => {
+    const res = await c.post<{ ok: boolean; message: string }>("/api/plugins/kit/actions/core");
+    expect(res.status, res.text).toBe(200);
+    expect(res.json.ok, res.json.message).toBe(true);
+    const ids = new Set(res.json.message.split(","));
+    expect(ids.size).toBe(1);
+    const agents = await c.get<{ items: { id: string; name: string }[] }>("/api/agents");
+    expect(agents.json.items.filter((a) => a.name === "Wren").map((a) => a.id)).toEqual([...ids]);
   });
 
   it("a space that cannot open at boot is degraded; the app boots, and the space recovers on its next request", async () => {

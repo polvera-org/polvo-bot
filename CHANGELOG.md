@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### GitHub: the review loop runs to "Ready to merge"
+
+- **Review → fix → land → CI → ready.** Under "Review and fix issues", a pull request goes round
+  until it is ready or needs you: base sync, review by **Wren**, fix by **Bram** (core agents,
+  installed when missing), landed per **Fixes go onto** (`landFixes`: `own_prs`, `same_repo`),
+  GitHub CI watched on the new head, a red CI re-run once then fixed from its logs, and one
+  "Ready to merge" comment only with CI green on that exact commit.
+  [docs/github.md](docs/github.md#the-review-loop-review-and-fix-issues)
+- **Checks before landing** (`checksMode`): `ci` (default; GitHub CI decides, sandbox only where
+  CI never ran) or `sandbox`. A check red only in the sandbox with CI green no longer blocks.
+- **Base sync.** Behind → GitHub's update branch; conflict → Bram's merge commit, landed under
+  the land rules. Conflicts in lockfiles, manifests, CI or agent settings come to you.
+- **Caps:** fix rounds (`fixPrsPerPr`, a CI fix is one), tries (`attempts`), syncs (`syncsPerPr`,
+  default 3), one CI re-run and one CI fix per commit.
+- **Stops are never silent.** A fix or sync that stops short posts one "polvo stopped" comment
+  with the reason and adds `needs-human`.
+- **Answer in Polvo.** Questions get an answer form on the Review page; the reply on GitHub is
+  redacted. The Review page also shows each pull request in the loop (waiting on, round, try,
+  CI, last stop).
+- **Token:** Actions **read and write** (read CI logs, re-run once) and Commit statuses read.
+  Without Actions read the loop cannot see CI and says so.
+
 ### The agent's computer, slice 1 (new, off by default)
 
 - **Computer runs.** With `POLVO_COMPUTER=on` in `polvo.env`, an agent that works without asking

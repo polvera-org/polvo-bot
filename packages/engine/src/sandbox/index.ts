@@ -15,6 +15,8 @@
 // In development (`isolation=none`) there is no second uid, so `available()` says no and nothing
 // runs. See `slot.ts` for the folder layout and the reasons.
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { totalmem } from "node:os";
 import path from "node:path";
 
 import type { Logger, SandboxService, SandboxStep, SandboxStepResult, SpaceRef } from "@polvo/kernel";
@@ -94,6 +96,60 @@ export interface SandboxDeps {
   cacheMaxBytes?: number;
   /** Default: the clock. */
   now?: () => Date;
+  /** Batches that run at once, across spaces; more wait. Default `sandboxConcurrency()`. */
+  concurrency?: number;
+}
+
+/** The memory a sandbox batch is given room for (a monorepo's `check:changed` peaks near 2 GiB). */
+export const SANDBOX_BATCH_MEMORY = 2.5 * 1024 ** 3;
+
+/** The container's memory limit: cgroup v2 `memory.max`, else v1, else the host's memory. */
+export function memoryLimit(read: (file: string) => string = (f) => readFileSync(f, "utf8"), total = totalmem()): number {
+  for (const file of ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"]) {
+    try {
+      const n = Number(read(file).trim());
+      // "max", or v1's "unlimited" (a huge number): no limit of the container's own.
+      if (Number.isFinite(n) && n > 0 && n < total) return n;
+    } catch {
+      // not there
+    }
+  }
+  return total;
+}
+
+/**
+ * How many batches run at once: POLVO_SANDBOX_CONCURRENCY when a positive integer, else one per
+ * `SANDBOX_BATCH_MEMORY` of the memory limit, at least 1. Parallel checks past the memory limit
+ * get OOM-killed, and take the database connections of the container with them.
+ */
+export function sandboxConcurrency(env: Record<string, string | undefined> = process.env, memory: () => number = memoryLimit): number {
+  const set = Number(env.POLVO_SANDBOX_CONCURRENCY);
+  if (Number.isInteger(set) && set > 0) return set;
+  return Math.max(1, Math.floor(memory() / SANDBOX_BATCH_MEMORY));
+}
+
+/** At most `size` holders at once; the rest wait in order. */
+export class Gate {
+  private held = 0;
+  private waiting: (() => void)[] = [];
+  constructor(private readonly size: number) {}
+  /** In at once when there is room. */
+  tryEnter(): boolean {
+    if (this.held >= this.size) return false;
+    this.held++;
+    return true;
+  }
+  async enter(): Promise<void> {
+    if (!this.tryEnter()) await new Promise<void>((resolve) => this.waiting.push(resolve));
+  }
+  leave(): void {
+    const next = this.waiting.shift();
+    if (next) next();
+    else this.held--;
+  }
+  get queued(): number {
+    return this.waiting.length;
+  }
 }
 
 /** Slot uids of the untrusted pool, leased one batch at a time; waiters queue. */
@@ -152,6 +208,7 @@ export function createSandbox(d: SandboxDeps): SandboxService {
   const pool = config.untrustedPool
     ? new SlotPool(config.untrustedPool.first, config.untrustedPool.last)
     : null;
+  const gate = new Gate(d.concurrency ?? sandboxConcurrency());
 
   const available: SandboxService["available"] = () => {
     if (config.isolation === "none")
@@ -253,70 +310,26 @@ export function createSandbox(d: SandboxDeps): SandboxService {
         throw new EngineError("invalid", "A cache key is 1 to 200 printable characters.");
       const gitDir = await checkSession(space, q);
       const rt = await d.spaces.resolve(space);
-      const signal = q.signal ? { signal: q.signal } : {};
 
-      const uid = await pool!.lease();
-      let p: SlotPaths = slotPaths(config.dataDir, uid);
-      const results: SandboxStepResult[] = [];
-      const cacheDir = q.cache ? cacheOf(space, q.pluginId, q.cache.key) : null;
-      let keepCache = false;
+      if (!gate.tryEnter()) {
+        d.log.info({ queued: gate.queued + 1 }, "sandbox: waiting for a running batch to end");
+        const queued = q.onQueued?.();
+        try {
+          await gate.enter();
+        } finally {
+          queued?.();
+        }
+      }
       try {
-        await ensureShim(ops, config.dataDir);
-        p = await prepareSlot(ops, config.dataDir, uid);
-        if (cacheDir) {
-          // A cache that cannot be lent is only slower: the batch runs without it.
-          await sweepCaches(ops, config.dataDir, now()).catch((err: unknown) =>
-            d.log.warn({ err: errText(err) }, "sandbox: could not sweep old caches"),
-          );
-          await lendCache(ops, p, uid, cacheDir).catch((err: unknown) =>
-            d.log.warn({ uid, err: errText(err) }, "sandbox: could not lend a cache to the slot"),
-          );
-          keepCache = true;
-        }
-        const rev = q.rev ?? (await resolveHead(ops, { gitDir, sourceAs: rt.runAs }));
-        await copyCommitted(ops, { gitDir, rev, sourceAs: rt.runAs, p, uid, ...signal });
-        const history = await copyHistory(ops, {
-          gitDir,
-          rev,
-          ...(q.base ? { base: q.base } : {}),
-          ...(q.baseRef ? { baseRef: q.baseRef } : {}),
-          sourceAs: rt.runAs,
-          p,
-          uid,
-          ...signal,
-        });
-        const env = { ...sandboxEnv(config.dataDir, p), ...(history.base ? { [CHECK_BASE_ENV]: history.base } : {}) };
-        for (const s of q.steps) {
-          if (q.signal?.aborted) break;
-          const r = await step(p, uid, s, env, q.signal);
-          results.push(r);
-          if ((r.timedOut || r.exitCode !== 0) && !s.continueOnFailure) break;
-        }
-        return { steps: results };
-      } catch (err) {
-        if (err instanceof SlotError) {
-          d.log.warn({ uid, err: err.message }, "sandbox: could not prepare the slot");
-          throw new EngineError("unavailable", `The sandbox could not be prepared: ${d.redactor.redact(err.message)}`);
-        }
-        throw err;
+        // Stopped while it waited: nothing runs, and nothing is prepared only to fail as aborted.
+        if (q.signal?.aborted) return { steps: [] };
+        // The bound starts now that the batch has its slot (soak1 re-run defect 2).
+        const bound = q.boundMs !== undefined ? AbortSignal.timeout(q.boundMs) : null;
+        const both = bound ? (q.signal ? AbortSignal.any([q.signal, bound]) : bound) : q.signal;
+        const out = await batch(space, { ...q, ...(both ? { signal: both } : {}) }, gitDir, rt, both ? { signal: both } : {});
+        return bound?.aborted ? { ...out, boundHit: true } : out;
       } finally {
-        // The cache goes back before the wipe; a slot that cannot be cleaned loses it.
-        if (cacheDir && keepCache) {
-          const kept = await stowCache(ops, p, uid, cacheDir, {
-            now: now(),
-            ...(d.cacheMaxBytes !== undefined ? { maxBytes: d.cacheMaxBytes } : {}),
-          }).catch((err: unknown) => {
-            d.log.warn({ uid, err: errText(err) }, "sandbox: could not keep the slot's cache");
-            return "refused" as const;
-          });
-          if (kept !== "kept") d.log.info({ uid, why: kept }, "sandbox: the slot's cache was dropped");
-        }
-        const clean = await cleanSlot(ops, p, uid).catch(() => false);
-        if (clean) pool!.release(uid);
-        else {
-          pool!.quarantine(uid);
-          d.log.error({ uid }, "sandbox: a slot could not be cleaned; it is out of use until polvo-api restarts");
-        }
+        gate.leave();
       }
     },
 
@@ -326,6 +339,78 @@ export function createSandbox(d: SandboxDeps): SandboxService {
       await ops.rmTree(cacheOf(space, q.pluginId, q.key));
     },
   };
+
+  async function batch(
+    space: SpaceRef,
+    q: Parameters<SandboxService["exec"]>[1],
+    gitDir: string,
+    rt: Pick<SpaceRuntime, "runAs">,
+    signal: { signal?: AbortSignal },
+  ): Promise<Awaited<ReturnType<SandboxService["exec"]>>> {
+    const uid = await pool!.lease();
+    let p: SlotPaths = slotPaths(config.dataDir, uid);
+    const results: SandboxStepResult[] = [];
+    const cacheDir = q.cache ? cacheOf(space, q.pluginId, q.cache.key) : null;
+    let keepCache = false;
+    try {
+      await ensureShim(ops, config.dataDir);
+      p = await prepareSlot(ops, config.dataDir, uid);
+      if (cacheDir) {
+        // A cache that cannot be lent is only slower: the batch runs without it.
+        await sweepCaches(ops, config.dataDir, now()).catch((err: unknown) =>
+          d.log.warn({ err: errText(err) }, "sandbox: could not sweep old caches"),
+        );
+        await lendCache(ops, p, uid, cacheDir).catch((err: unknown) =>
+          d.log.warn({ uid, err: errText(err) }, "sandbox: could not lend a cache to the slot"),
+        );
+        keepCache = true;
+      }
+      const rev = q.rev ?? (await resolveHead(ops, { gitDir, sourceAs: rt.runAs }));
+      await copyCommitted(ops, { gitDir, rev, sourceAs: rt.runAs, p, uid, ...signal });
+      const history = await copyHistory(ops, {
+        gitDir,
+        rev,
+        ...(q.base ? { base: q.base } : {}),
+        ...(q.baseRef ? { baseRef: q.baseRef } : {}),
+        sourceAs: rt.runAs,
+        p,
+        uid,
+        ...signal,
+      });
+      const env = { ...sandboxEnv(config.dataDir, p), ...(history.base ? { [CHECK_BASE_ENV]: history.base } : {}) };
+      for (const s of q.steps) {
+        if (q.signal?.aborted) break;
+        const r = await step(p, uid, s, env, q.signal);
+        results.push(r);
+        if ((r.timedOut || r.exitCode !== 0) && !s.continueOnFailure) break;
+      }
+      return { steps: results };
+    } catch (err) {
+      if (err instanceof SlotError) {
+        d.log.warn({ uid, err: err.message }, "sandbox: could not prepare the slot");
+        throw new EngineError("unavailable", `The sandbox could not be prepared: ${d.redactor.redact(err.message)}`);
+      }
+      throw err;
+    } finally {
+      // The cache goes back before the wipe; a slot that cannot be cleaned loses it.
+      if (cacheDir && keepCache) {
+        const kept = await stowCache(ops, p, uid, cacheDir, {
+          now: now(),
+          ...(d.cacheMaxBytes !== undefined ? { maxBytes: d.cacheMaxBytes } : {}),
+        }).catch((err: unknown) => {
+          d.log.warn({ uid, err: errText(err) }, "sandbox: could not keep the slot's cache");
+          return "refused" as const;
+        });
+        if (kept !== "kept") d.log.info({ uid, why: kept }, "sandbox: the slot's cache was dropped");
+      }
+      const clean = await cleanSlot(ops, p, uid).catch(() => false);
+      if (clean) pool!.release(uid);
+      else {
+        pool!.quarantine(uid);
+        d.log.error({ uid }, "sandbox: a slot could not be cleaned; it is out of use until polvo-api restarts");
+      }
+    }
+  }
 }
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));

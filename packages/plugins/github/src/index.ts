@@ -31,9 +31,7 @@ export {
 export { createLookup, GitHubLookup, SUGGESTED_SCRIPTS, suggestChecks, type GitHubLookupService } from "./lookup.js";
 export {
   bundle,
-  fixer,
   KEYS,
-  reviewer,
   reviewFixPrs,
   reviewFixPrsGraph,
   reviewPrs,

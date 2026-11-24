@@ -228,6 +228,7 @@ export const GITHUB_NODE_TYPES = {
   pullRequest: "github.pull_request",
   review: "github.review",
   fix: "github.fix",
+  sync: "github.sync",
   escalate: "github.escalate",
   comment: "github.comment",
   label: "github.label",
@@ -263,9 +264,11 @@ export const GITHUB_PR_HEAD_EVENTS = ["opened", "new_commit", "ready_for_review"
  * Every event the trigger can fire. `answered`: an answerer resolved one or more of the bot's
  * question threads (`gh_questions`); only automations that list it get it. `ci_failed`: GitHub CI
  * on the PR's head finished red (after its one re-run, where the token may re-run jobs); fired
- * once per head, keyed `<repo>#<n>@<sha>:ci`.
+ * once per head, keyed `<repo>#<n>@<sha>:ci`. `base_sync` (github-loop design §4.2): a new head
+ * is behind its base where branch protection wants it up to date, or conflicts with it; fired
+ * instead of the review, keyed `<repo>#<n>@<sha>:base:<base sha>`.
  */
-export const GITHUB_PR_EVENTS = [...GITHUB_PR_HEAD_EVENTS, "answered", "ci_failed"] as const;
+export const GITHUB_PR_EVENTS = [...GITHUB_PR_HEAD_EVENTS, "answered", "ci_failed", "base_sync"] as const;
 
 /** `github.pull_request` (trigger). Polls the repo's open PRs through the kernel poller. */
 export const githubPullRequestTriggerConfig = z.strictObject({
@@ -326,8 +329,14 @@ export const githubPullRequestPayload = z.strictObject({
   seenAt: isoDate,
   /** `answered` only: the `gh_questions` rows this firing answers. */
   questionIds: z.array(z.uuid()).min(1).max(50).optional(),
-  /** `answered` only: the newest review those questions came from, for the fix step's `reviewId`. */
+  /**
+   * `answered`: the newest review those questions came from, for the fix step's `reviewId`.
+   * `ci_failed`: the newest review of the PR, if any.
+   */
   reviewId: z.uuid().optional(),
+  /** `base_sync` only: the base commit to bring in, and how the head stands against it. */
+  baseSha: gitSha.optional(),
+  baseState: z.enum(["behind", "dirty"]).optional(),
 });
 export type GithubPullRequestPayload = z.infer<typeof githubPullRequestPayload>;
 
@@ -339,7 +348,7 @@ export const githubReviewNodeConfig = z.strictObject({
   repo: repoField,
   prNumber: prNumberField,
   headSha: headShaField,
-  /** A bundle key (`github/reviewer`) in the bundle; an agent id once installed. */
+  /** A bundle key (`core/wren`) in the bundle; an agent id once installed. */
   agentId: z.string().min(1).meta({ title: "Reviewer", widget: "agent" }),
   harness: harnessField,
   model: z.string().min(1).optional().meta({ title: "Model", widget: "model", advanced: true }),
@@ -398,9 +407,10 @@ export type GithubReviewNodeOutput = z.infer<typeof githubReviewNodeOutput>;
 /**
  * `minor`: the review's minor findings. `approved`: its needs-human findings, after an approval.
  * `all`: every finding that is not a question (minor and major). `answered`: the questions in
- * `questionIds`, with the owner's answers.
+ * `questionIds`, with the owner's answers. `ci`: no finding; GitHub CI failed on the head, and its
+ * failed jobs are what to fix (github-loop design §4.1).
  */
-export const GITHUB_FIX_SCOPES = ["minor", "approved", "all", "answered"] as const;
+export const GITHUB_FIX_SCOPES = ["minor", "approved", "all", "answered", "ci"] as const;
 
 /**
  * Where a green fix goes: onto the PR's own branch when Polvo opened it (`own_prs`), onto the
@@ -410,6 +420,16 @@ export const GITHUB_FIX_SCOPES = ["minor", "approved", "all", "answered"] as con
 export const GITHUB_LAND_FIXES = ["own_prs", "same_repo", "never"] as const;
 export const githubLandFixes = z.enum(GITHUB_LAND_FIXES);
 export type GithubLandFixes = z.infer<typeof githubLandFixes>;
+
+/**
+ * What gates a fix or a base merge before it lands (soak1 re-run, owner direction): `ci`: no
+ * sandbox check, the change lands and GitHub CI on the pull request decides (a red CI is the next
+ * round); `sandbox`: the repo's checks in Polvo's sandbox first. `ci` falls back to `sandbox` on a
+ * repo whose CI was never seen to run (`ghRepoHasCi`), and applies only where a fix lands.
+ */
+export const GITHUB_CHECKS_MODES = ["ci", "sandbox"] as const;
+export const githubChecksMode = z.enum(GITHUB_CHECKS_MODES);
+export type GithubChecksMode = z.infer<typeof githubChecksMode>;
 
 /** With no checks declared: open the fix PR as a draft that says so, or do not fix at all. */
 export const GITHUB_NO_CHECKS = ["draft", "refuse"] as const;
@@ -445,6 +465,11 @@ export const githubFixNodeConfig = z.strictObject({
     title: "Land fixes",
     description:
       "Push a checked fix onto the pull request's branch instead of a stacked PR: on pull requests Polvo opened, or on any pull request from this repository.",
+    advanced: true,
+  }),
+  checksMode: githubChecksMode.default("ci").meta({
+    title: "Checks before landing",
+    description: "GitHub CI: land the fix and let CI on the pull request decide. Polvo sandbox: run the checks below first.",
     advanced: true,
   }),
   noChecks: z.enum(GITHUB_NO_CHECKS).default("draft").meta({
@@ -498,6 +523,71 @@ export const githubFixNodeOutput = z.strictObject({
   branch: z.string().nullable(),
 });
 export type GithubFixNodeOutput = z.infer<typeof githubFixNodeOutput>;
+
+/** Base syncs per pull request: each is a merge of the base into it (github-loop design §4.3). */
+export const GITHUB_DEFAULT_SYNCS_PER_PR = 3;
+
+/**
+ * `github.sync` (action, github-loop design §4.3). Brings a pull request up to date with its base:
+ * GitHub's update-branch when it is only behind, else an edit run that resolves the conflicts of
+ * the base merged in, checked and landed as a merge commit. Never a rebase, never forced. Ports:
+ * `synced`, `not_synced`.
+ */
+export const githubSyncNodeConfig = z.strictObject({
+  repo: repoField,
+  prNumber: prNumberField,
+  headSha: headShaField,
+  /** The base commit to bring in. Usually {{trigger.baseSha}}. */
+  baseSha: gitSha.meta({ title: "Base commit", description: "Usually {{trigger.baseSha}}.", advanced: true }),
+  agentId: z.string().min(1).meta({ title: "Fixer", widget: "agent" }),
+  harness: harnessField,
+  model: z.string().min(1).optional().meta({ title: "Model", widget: "model", advanced: true }),
+  landFixes: githubLandFixes.default("never").meta({
+    title: "Land fixes",
+    description: "A conflict is resolved only where fixes may land on the pull request's branch.",
+    advanced: true,
+  }),
+  checksMode: githubChecksMode.default("ci").meta({
+    title: "Checks before landing",
+    description: "GitHub CI: land the merge and let CI on the pull request decide. Polvo sandbox: run the checks below first.",
+    advanced: true,
+  }),
+  attempts: z
+    .number()
+    .int()
+    .min(1)
+    .max(GITHUB_MAX_FIX_ATTEMPTS)
+    .default(GITHUB_DEFAULT_FIX_ATTEMPTS)
+    .meta({ title: "Tries when the checks fail", advanced: true }),
+  syncsPerPr: z.number().int().min(1).max(10).default(GITHUB_DEFAULT_SYNCS_PER_PR).meta({
+    title: "Base syncs per pull request",
+    advanced: true,
+  }),
+  fixesPerDay: z
+    .number()
+    .int()
+    .min(0)
+    .max(GITHUB_MAX_CAPS.fixesPerDay)
+    .default(GITHUB_DEFAULT_CAPS.fixesPerDay)
+    .meta({ title: "Fix runs a day for this repository" }),
+  checks: z.array(githubCheckCommand).max(5).default([]).meta({
+    title: "Checks",
+    description: "Commands that must pass, with no network and no secrets, before a merge lands.",
+    widget: "lines",
+  }),
+});
+export type GithubSyncNodeConfig = z.infer<typeof githubSyncNodeConfig>;
+
+export const GITHUB_SYNC_PORTS = ["synced", "not_synced"] as const;
+
+export const githubSyncNodeOutput = z.strictObject({
+  syncId: z.uuid(),
+  state: z.enum(["fixed", "skipped", "escalated", "failed"]),
+  reason: z.string().nullable(),
+  /** The head after the sync, when it landed. */
+  headSha: gitSha.nullable(),
+});
+export type GithubSyncNodeOutput = z.infer<typeof githubSyncNodeOutput>;
 
 /** `github.escalate` (action). Posts, labels, asks the owner, waits. Ports: `approved`, `denied`. */
 export const githubEscalateNodeConfig = z.strictObject({
@@ -577,13 +667,17 @@ export const githubReviewPrToolInput = z.strictObject({
 // --- bundled automations -------------------------------------------------------------------------
 
 export const GITHUB_BUNDLE_KEYS = {
-  reviewer: "github/reviewer",
-  /** The agent that fixes for "Review and fix issues", so it can have its own model. */
-  fixer: "github/fixer",
+  /** The roster's reviewer, Wren, from the core catalog: PR reviews use its rubric, model and caps. */
+  reviewer: "core/wren",
+  /** The roster's builder, Bram: fixes and base syncs, under its own model and caps. */
+  fixer: "core/bram",
   reviewPrs: "github/review-prs",
   reviewFixPrs: "github/review-fix-prs",
   reviewResolvePrs: "github/review-resolve-prs",
 } as const;
+
+/** Where the reviewer and fixer come from: the core catalog's plugin id, for `BundledAgents.ensure`. */
+export const GITHUB_AGENT_SOURCE = "bundles";
 
 /**
  * What the switches turn on for a repo. `none`: no managed automation is enabled. `review_fix`
@@ -606,6 +700,7 @@ export const githubAutomationParams = z.strictObject({
   checks: z.array(githubCheckCommand).max(5),
   answerers: answerersField.default([]),
   landFixes: githubLandFixes.default("never"),
+  checksMode: githubChecksMode.default("ci"),
 });
 export type GithubAutomationParams = z.infer<typeof githubAutomationParams>;
 
@@ -647,6 +742,8 @@ export const githubRepoSettingsSchema = z.object({
    * (`own_prs`), the preset's behaviour. Other presets never land.
    */
   landFixes: githubLandFixes,
+  /** "Everything it can": what gates a fix before it lands (`GITHUB_CHECKS_MODES`). */
+  checksMode: githubChecksMode,
 });
 export type GithubRepoSettings = z.infer<typeof githubRepoSettingsSchema>;
 
@@ -661,6 +758,7 @@ export const githubRepoSettingsDefaults: GithubRepoSettings = {
   checks: [],
   answerers: [],
   landFixes: "never",
+  checksMode: "ci",
 };
 
 export const presetOf = (s: Pick<GithubRepoSettings, "autoReview" | "fixMode">): GithubPreset =>
@@ -815,6 +913,7 @@ export const paramsOf = (repo: string, s: GithubRepoSettings): GithubAutomationP
   // Landing is part of "Review and fix issues" only (design §2.2); `same_repo` is the owner's
   // choice there, anything else the preset's `own_prs`.
   landFixes: s.fixMode !== "all" ? "never" : s.landFixes === "same_repo" ? "same_repo" : "own_prs",
+  checksMode: s.checksMode,
 });
 
 // --- findings ------------------------------------------------------------------------------------
@@ -921,7 +1020,8 @@ export type GithubFindings = z.infer<typeof githubFindingsSchema>;
 
 // --- runs (the plugin's ledger of reviews and fixes) ---------------------------------------------
 
-export const GITHUB_RUN_KINDS = ["review", "fix"] as const;
+/** `sync`: a base sync (github-loop design §4.3), GitHub's update-branch or a resolved merge. */
+export const GITHUB_RUN_KINDS = ["review", "fix", "sync"] as const;
 export const githubRunKind = z.enum(GITHUB_RUN_KINDS);
 export type GithubRunKind = z.infer<typeof githubRunKind>;
 
@@ -974,6 +1074,8 @@ export const GITHUB_RUN_REASONS = {
     "nothing_to_fix",
     /** The PR used its fix rounds (`fixPrsPerPr`) with findings left. */
     "rounds_used",
+    /** The PR used its base syncs (`syncsPerPr`). */
+    "sync_cap",
   ],
   failed: [
     "checkout_failed",
@@ -994,6 +1096,8 @@ export const GITHUB_RUN_REASONS = {
     "checks_baseline_red",
     /** Every attempt left a check red that was green before; nothing was pushed. */
     "attempts_used",
+    /** The base conflicts in a way polvo leaves to a person (a lockfile, CI, or markers left). */
+    "base_conflict",
   ],
 } as const;
 export const GITHUB_RUN_REASON_LIST = [

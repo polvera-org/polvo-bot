@@ -32,7 +32,7 @@ const ts = (name: string) => timestamp(name, { withTimezone: true });
 const oneOf = (col: AnyPgColumn, values: readonly string[]): SQL =>
   sql`${col} in (${sql.raw(values.map((v) => `'${v}'`).join(", "))})`;
 
-export const GH_RUN_KINDS = ["review", "fix"] as const;
+export const GH_RUN_KINDS = ["review", "fix", "sync"] as const;
 export const GH_RUN_STATES = [
   "queued",
   "running",
@@ -58,6 +58,7 @@ export const GH_RUN_REASONS = {
     "too_large",
     "nothing_to_fix",
     "rounds_used",
+    "sync_cap",
   ],
   failed: [
     "checkout_failed",
@@ -67,7 +68,14 @@ export const GH_RUN_REASONS = {
     "push_failed",
     "token_problem",
   ],
-  escalated: ["needs_human", "checks_failed", "fix_refused", "checks_baseline_red", "attempts_used"],
+  escalated: [
+    "needs_human",
+    "checks_failed",
+    "fix_refused",
+    "checks_baseline_red",
+    "attempts_used",
+    "base_conflict",
+  ],
 } as const;
 /** How a fix reached GitHub: a stacked PR, a commit on the PR's own branch, or a draft PR. */
 export const GH_FIX_DELIVERIES = ["stacked", "landed", "draft"] as const;
@@ -125,6 +133,8 @@ export const ghPrs = pgTable(
     /** Reviews of this PR, all heads, all automations. */
     reviews: integer("reviews").notNull().default(0),
     fixPrs: integer("fix_prs").notNull().default(0),
+    /** Base syncs of this PR (github-loop design §4.3), all heads, all automations. */
+    syncs: integer("syncs").notNull().default(0),
     /** A manual re-run was asked for this head: the next review of it is not a duplicate. */
     rerunSha: text("rerun_sha"),
     /** Questions in state `asked`: the trigger reads review threads only while this is above 0. */
@@ -150,7 +160,7 @@ export const ghPrs = pgTable(
     primaryKey({ columns: [t.fullName, t.number] }),
     check(
       "gh_prs_counts_check",
-      sql`${t.reviews} >= 0 and ${t.fixPrs} >= 0 and ${t.openQuestions} >= 0`,
+      sql`${t.reviews} >= 0 and ${t.fixPrs} >= 0 and ${t.openQuestions} >= 0 and ${t.syncs} >= 0`,
     ),
   ],
 );
@@ -202,6 +212,10 @@ export const ghRuns = pgTable(
     findings: jsonb("findings"),
     /** A fix: edit runs made so far (one per try after red checks). 0 for reviews. */
     attempts: integer("attempts").notNull().default(0),
+    /** A fix or sync: the most edit runs it may make (`attempts` of its config), for "Try k of n". */
+    attemptsMax: integer("attempts_max"),
+    /** A fix: the fix rounds a PR gets (`fixPrsPerPr` of its config), for "Round k of n". */
+    roundsMax: integer("rounds_max"),
     /** A fix: each check's baseline and fix result, `[{ command, baseline, fix, … }]`. */
     checks: jsonb("checks"),
     /** A fix that reached GitHub: how (`GH_FIX_DELIVERIES`). */

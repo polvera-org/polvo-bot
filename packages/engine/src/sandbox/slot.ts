@@ -286,6 +286,9 @@ export function sandboxEnv(dataDir: string, p: SlotPaths, nodeBin?: string): Rec
     // same failure read differently (github-loop §0).
     NO_COLOR: "1",
     FORCE_COLOR: "0",
+    // Says "this is Polvo's check sandbox" to a repo's own scripts, so one can run lighter here:
+    // this repo's `pnpm check:changed` runs turbo one task at a time (soak1 re-run, OOM kills).
+    POLVO_SANDBOX: "1",
   };
 }
 

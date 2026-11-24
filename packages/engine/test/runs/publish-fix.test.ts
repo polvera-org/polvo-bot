@@ -13,7 +13,7 @@ import { getSession, updateWorkspace } from "@polvo/db";
 import type { Workspace } from "@polvo/db";
 import { createWorkspaces, type CheckoutRef } from "@polvo/workspaces";
 
-import { fixRefusal, fixRemoteBranch, landRefusal } from "../../src/publish.js";
+import { fixRefusal, fixRemoteBranch, landRefusal, mergeRefusal } from "../../src/publish.js";
 import { owner, startEngine } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -73,6 +73,30 @@ describe("fixRefusal", () => {
     expect(landRefusal(["package.json"], ["package.json"])).toEqual({ reason: "dependencies", paths: ["package.json"] });
     for (const f of ["pnpm-lock.yaml", "web/package-lock.json", "yarn.lock", "pnpm-workspace.yaml", ".pnpmfile.cjs", "requirements-dev.txt", "go.sum", "Cargo.lock"])
       expect(landRefusal(["src/a.ts", f], [])).toEqual({ reason: "dependencies", paths: [f] });
+  });
+});
+
+// github-loop design §4.4: a base sync's merge carries the base's changes; a guarded path it
+// changes against the head passes only as the base has it.
+describe("mergeRefusal", () => {
+  const no = () => false;
+  const changes = (files: string[], scripts: string[] = [], deps: string[] = []) => ({
+    files,
+    packageScriptsChanged: scripts,
+    packageDepsChanged: deps,
+  });
+  it("accepts guarded paths that came from the base untouched", () => {
+    const files = ["src/a.ts", ".github/workflows/ci.yml", "AGENTS.md", "pnpm-lock.yaml", "package.json"];
+    expect(mergeRefusal(changes(files, ["package.json"], ["package.json"]), ["src/a.ts"], no)).toBeNull();
+  });
+  it("refuses each guarded path that is not as the base has it", () => {
+    for (const f of [".github/workflows/ci.yml", ".husky/pre-commit", "CLAUDE.md", ".claude/settings.json", "pnpm-lock.yaml", "go.sum"])
+      expect(mergeRefusal(changes(["src/a.ts", f]), ["src/a.ts", f], no)).toEqual({ reason: "merge_touches_guarded", paths: [f] });
+    expect(mergeRefusal(changes(["package.json"], ["package.json"]), ["package.json"], no)?.paths).toEqual(["package.json"]);
+    expect(mergeRefusal(changes(["package.json"], [], ["package.json"]), ["package.json"], no)?.paths).toEqual(["package.json"]);
+    expect(mergeRefusal(changes([".env"]), [".env"], (p) => p === ".env")?.paths).toEqual([".env"]);
+    // A package.json whose scripts and dependencies are the head's: an ordinary file.
+    expect(mergeRefusal(changes(["package.json"]), ["package.json"], no)).toBeNull();
   });
 });
 

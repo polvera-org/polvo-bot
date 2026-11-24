@@ -4,6 +4,7 @@ import {
   GITHUB_MAX_CAPS,
   githubCheckCommand,
   githubLogin,
+  type GithubChecksMode,
   type GithubConnectionDto,
   type GithubFixMode,
   type GithubRepoDto,
@@ -196,6 +197,16 @@ export const LAND_FIXES_TEXT: Record<"own_prs" | "same_repo", string> = {
   own_prs: "A fix that passes its checks goes onto the branch of pull requests polvo opened. Everywhere else it opens a small pull request into the branch.",
   same_repo:
     "A fix that passes its checks is committed straight onto the branch of any pull request from this repository, yours too. Pull before you push again. Default and protected branches, forks and dependency changes still get a pull request.",
+};
+
+export const CHECKS_MODES: { value: GithubChecksMode; label: string }[] = [
+  { value: "ci", label: "GitHub CI" },
+  { value: "sandbox", label: "Polvo sandbox" },
+];
+
+export const CHECKS_MODE_TEXT: Record<GithubChecksMode, string> = {
+  ci: "A fix goes onto the branch without polvo running anything, and GitHub CI on the pull request decides. If CI fails, polvo fixes that next. On a repository where CI never ran, polvo runs your checks instead.",
+  sandbox: "polvo runs your checks in its own sandbox, with no network and no secrets, before a fix goes onto the branch.",
 };
 
 /** What each fix mode does, in a sentence or three. */

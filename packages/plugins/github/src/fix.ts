@@ -23,6 +23,8 @@
 // as it did with the last try; a try with only type and lint errors to fix runs on `retryModel`
 // (`modelForTry`); and under `landFixes: "same_repo"` a fix that does not land opens no PR: it
 // is thrown away and one comment on the PR says why (`stopWithoutPr`).
+// GitHub CI (github-loop design §4.1, `fix-ci.ts`): every "Review and fix issues" try gets the
+// head's failed CI jobs as marked data; the `ci` scope fixes only those, and needs CI red to start.
 import {
   findGhRunOfNode,
   getGhDaily,
@@ -60,17 +62,16 @@ import {
   checkFailuresPrompt,
   checksOutcome,
   failuresOf,
-  failsTheSame,
   ledgerChecks,
   markEnv,
   saveBaseline,
   type CheckFailure,
-  type CheckRow,
 } from "./checks.js";
 import { TOKEN_SLOT } from "./connection.js";
 import {
   actedOn,
   cannotPush,
+  ciGated,
   isGreen,
   landedText,
   landing,
@@ -78,17 +79,19 @@ import {
   roundsText,
   sayLanded,
   sayRoundsUsed,
+  sayFixStop,
   sayStopped,
+  stopPatch,
   sidePrAllowed,
 } from "./deliver.js";
-import { ciOf } from "./ci.js";
+import { ciBlockFor, nothingToFix } from "./fix-ci.js";
 import { answer, approvedFor, findingsInScope, isTerminal, startError } from "./fix-result.js";
 export { findingsInScope } from "./fix-result.js";
 import { cloneUrlOf } from "./env.js";
-import { brokenWords, failedAsBefore, names, priorRows, retryIndices, runChecks } from "./fix-checks.js";
+import { brokenWords, failedAsBefore, headCiGreen, names, priorRows, retryIndices, runChecks, stuckChecks, type Checks } from "./fix-checks.js";
 export { modelForTry } from "./fix-checks.js";
 import { modelForTry } from "./fix-checks.js";
-import { buildFixPr, buildFixReply, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixPrChecks } from "./markdown.js";
+import { buildFixPr, buildFixReply, CI_CHECKS, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixPrChecks } from "./markdown.js";
 import { fixPrompt } from "./prompt.js";
 import { answersFor, deferAnswers, settleAnswers, type AnsweredFinding } from "./questions.js";
 import { CURSOR_REFUSED, errorText, isFork, PLUGIN_ID, UNTRUSTED_HARNESSES } from "./review.js";
@@ -135,6 +138,7 @@ class Fix {
       headSha: r.headSha,
       fromFork,
       reviewRunId: r.id,
+      ...{ attemptsMax: this.ctx.config.attempts, roundsMax: this.ctx.config.fixPrsPerPr },
       reviewUrl: r.reviewUrl,
       minor: minorScope ? n : 0,
       needsHuman: minorScope ? 0 : n,
@@ -153,8 +157,9 @@ class Fix {
   /** A gate refusal: one terminal row. A retry of the same node finds it again. */
   async end(state: "skipped" | "failed" | "escalated", reason: GithubRunReason, message: string, fromFork?: boolean): Promise<Result> {
     try {
-      const row = await this.record({ ...this.base(fromFork), state, reason, message, finishedAt: this.s.deps.now() });
+      const row = await this.record({ ...this.base(fromFork), state, reason, message, finishedAt: this.s.deps.now(), ...stopPatch(this.base().needsHuman, state) });
       await this.audit("github.run.skip", row, { reason });
+      if (state === "escalated") await sayFixStop(this, row);
       await deferAnswers(this.s, row, this.answered.map((a) => a.question.id));
       return answer(row);
     } catch (err) {
@@ -232,7 +237,8 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
   if (review.fromFork) return f.end("skipped", "fork", "This PR comes from a fork, so it gets a review only.");
   if (cfg.findings === "approved" && !(await approvedFor(ctx, review)))
     return f.end("skipped", "nothing_to_fix", "Nothing was approved for a fix on this review.");
-  if (f.findings.length === 0) return f.end("skipped", "nothing_to_fix", "Nothing to fix.");
+  const nothing = await nothingToFix(f);
+  if (nothing) return f.end("skipped", "nothing_to_fix", nothing);
 
   const read = await readPull(f);
   if (!("number" in read)) return read;
@@ -273,7 +279,7 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
   // `noChecks: "refuse"`: no fix without checks, except in development mode, where none ever run.
   const ready = ctx.services.maybe(Sandbox)?.available();
   const devMode = ready !== undefined && !ready.ok && ready.kind === "development";
-  if (cfg.checks.length === 0 && cfg.noChecks === "refuse" && !devMode)
+  if (cfg.checks.length === 0 && cfg.noChecks === "refuse" && !devMode && !(resolves(cfg) && (await ciGated(s, cfg, review.fullName))))
     return f.end("escalated", "checks_failed", "This automation fixes only with checks, and the repo declares none. Add them on the GitHub screen.");
 
   const budget = await ctx.services.get(Budget).check(s.space, { agentId: cfg.agentId, estimateMicrousd: FIX_ESTIMATE_MICROUSD });
@@ -297,6 +303,7 @@ async function startAttempt(f: Fix, o: { workspaceId: string; attempt: number; f
     findings: f.findings,
     scope: cfg.findings,
     checks: checkFailuresPrompt(o.failures),
+    ci: await ciBlockFor(f),
     ...(f.answered.length ? { answers: f.answered.map((a) => ({ askedOn: a.askedOn, comments: a.comments })) } : {}),
   });
   const model = modelForTry(cfg, o.attempt, o.failures);
@@ -355,10 +362,11 @@ async function launch(f: Fix): Promise<Result> {
   let took = false;
   const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
     const done = await s.deps.store.run(s.space, async (db) =>
-      (await updateGhRun(db, row.id, { state, reason, message, finishedAt: s.deps.now(), ...patch })) ?? (await getGhRun(db, row.id)),
+      (await updateGhRun(db, row.id, { state, reason, message, finishedAt: s.deps.now(), ...stopPatch(f.base().needsHuman, state), ...patch })) ?? (await getGhRun(db, row.id)),
     );
     if (!done) throw new Error("The fix's ledger row is gone.");
     emitRun(s, done);
+    if (state === "escalated" || (took && state === "failed")) await sayFixStop(f, done);
     // A round that was taken gives its answers back; a refused quota puts them off (`deferAnswers`).
     await (took ? settleAnswers : deferAnswers)(s, done, f.answered.map((a) => a.question.id));
     return answer(done);
@@ -450,12 +458,13 @@ async function finish(
   const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
     await discard();
     const done = await s.deps.store.run(s.space, async (db) =>
-      (await updateGhRun(db, row.id, { state, reason, message, costUsd, finishedAt: s.deps.now(), ...patch })) ??
+      (await updateGhRun(db, row.id, { state, reason, message, costUsd, finishedAt: s.deps.now(), ...stopPatch(f.base().needsHuman, state), ...patch })) ??
       (await getGhRun(db, row.id)),
     );
     if (!done) throw new Error("The fix's ledger row is gone.");
     emitRun(s, done);
     if (state !== "fixed") await f.audit("github.run.skip", done, { reason });
+    if (state === "escalated" || state === "failed") await sayFixStop(f, done);
     await settleAnswers(s, done, f.answered.map((a) => a.question.id));
     return answer(done);
   };
@@ -483,10 +492,13 @@ async function finish(
   if (!committed.sha) return settle("escalated", "fix_refused", "The Fixer changed nothing, so there is nothing to publish.");
 
   // 2. Checks, in the sandbox: the baseline, then the fix commit; none in development mode. A
-  // later try runs what the last one left failing first (design §2.4).
+  // later try runs what the last one left failing first (design §2.4). With `checksMode: "ci"`
+  // none: the fix lands and GitHub CI on the pull request is the gate; red CI is the next round.
   const resolve = resolves(cfg);
   const prior = attempt >= 2 ? priorRows(row.checks) : [];
-  const checks = await runChecks(f, sessionId, committed.sha, attempt >= 2 ? retryIndices(prior, cfg.checks, resolve) : undefined);
+  const ci = resolve && (await ciGated(s, cfg, review.fullName));
+  const only = attempt >= 2 ? retryIndices(prior, cfg.checks, resolve) : undefined;
+  const checks: Checks | { kind: "ci" } = ci ? { kind: "ci" } : await runChecks(f, sessionId, committed.sha, only);
   if (checks.kind === "failed") return settle("escalated", "checks_failed", checks.message, { attempts: attempt });
   // A check red in the sandbox on the head while GitHub's CI is green there fails only here.
   const rows =
@@ -537,14 +549,14 @@ async function finish(
   // 5. Deliver. Landing first (design §2.2): only "Review and fix issues" with `landFixes` on, all
   // checks green, the bot's own PR on a branch Polvo's server named; anything else is a stacked
   // PR into the PR's own branch (G8), a draft when no check ran or a broken check stayed broken.
-  let land = await landing(f, pull, checks.kind === "ran" && isGreen(rows));
+  let land = await landing(f, pull, ci || (checks.kind === "ran" && isGreen(rows)));
   if (land.kind === "refuse") return settle("escalated", "fix_refused", land.message, { attempts: attempt, ...ledger });
   /** Set when the engine would not land the fix (review M3) and it went out as a stacked PR. */
   let notLanded: string | null = null;
   const draft = checks.kind !== "ran" || brokenAfterTries;
   const prChecks: FixPrChecks =
     checks.kind === "ran" ? { kind: "ran", rows, tries: attempt, brokenAfterTries } : { kind: checks.kind };
-  const bodyOf = (o: { landed?: { sha: string; branch: string }; stopped?: string } = {}) =>
+  const bodyOf = (o: { landed?: { sha: string; branch: string; opened: boolean }; stopped?: string } = {}) =>
     buildFixPr({
       prNumber: review.prNumber,
       reviewUrl: review.reviewUrl,
@@ -565,7 +577,8 @@ async function finish(
     return settle("escalated", reason, `${why} Nothing was pushed.`, { attempts: attempt, ...ledger });
   };
   if (land.kind === "stacked" && !sidePrAllowed(cfg)) {
-    if (checks.kind !== "ran") return stopWithoutPr("checks_failed", `The fix was not added to ${pull.head.ref}: ${checks.kind === "dev_mode" ? DEV_MODE_CHECKS : NO_CHECKS}`);
+    const unchecked = checks.kind === "dev_mode" ? DEV_MODE_CHECKS : checks.kind === "ci" ? "its branch could not be read before landing." : NO_CHECKS;
+    if (checks.kind !== "ran") return stopWithoutPr("checks_failed", `The fix was not added to ${pull.head.ref}: ${unchecked}`);
     // Posted on GitHub: host words only, never a test name read from the output.
     if (brokenAfterTries) return stopWithoutPr("attempts_used", `${capitalize(brokenWords(verdict!, false))}, after ${tries}.${repeatText}`);
     if (already.length && resolve)
@@ -614,9 +627,9 @@ async function finish(
         commands: ctx.config.checks,
         results: checks.rows.map((r) => r.secondRun ?? r.fix),
       }).catch((err: unknown) => ctx.log.warn({ err: errorText(err) }, "github: could not record the landed head's checks"));
-    await sayLanded(f, bodyOf({ landed: { sha: published.pushedSha, branch: pull.head.ref } }));
+    await sayLanded(f, bodyOf({ landed: { sha: published.pushedSha, branch: pull.head.ref, opened: land.opened } }));
     const repaired = names(rows.filter((r) => r.verdict === "repaired"));
-    return settle("fixed", null, `${landedText(published.pushedSha, pull.head.ref, repaired)}${envText}`, {
+    return settle("fixed", null, `${landedText(published.pushedSha, pull.head.ref, repaired, ci)}${envText}`, {
       attempts: attempt,
       delivered: "landed",
       ...ledger,
@@ -633,6 +646,7 @@ async function finish(
   const patch: Patch = { fixPrUrl: published.prUrl, attempts: attempt, delivered: draft ? "draft" : "stacked", ...ledger };
   if (checks.kind === "dev_mode") return settle("fixed", null, `${opened} ${DEV_MODE_CHECKS}`, patch);
   if (checks.kind === "none") return settle("fixed", null, `${opened} ${NO_CHECKS}`, patch);
+  if (checks.kind === "ci") return settle("fixed", null, `${opened} ${CI_CHECKS}`, patch);
   if (brokenAfterTries) return settle("escalated", "attempts_used", `${opened} ${capitalize(brokenText)}.${repeatText}`, patch);
   if (already.length && resolve)
     return settle(
@@ -643,31 +657,6 @@ async function finish(
     );
   if (already.length) return settle("fixed", null, `${opened} Already failing before this fix: ${names(already)}.${envText}`, patch);
   return settle("fixed", null, `${opened} Its checks passed.${envText}`, patch);
-}
-
-/**
- * Whether GitHub's CI is green on the reviewed head (the sandbox-environment rule, `markEnv`).
- * Anything else (pending, red, unknown, no CI, or GitHub unreadable) is not green.
- */
-async function headCiGreen(f: Fix): Promise<boolean> {
-  try {
-    return (await ciOf(f.s, f.review.fullName, f.review.headSha)).state === "green";
-  } catch (err) {
-    f.ctx.log.warn({ err: errorText(err) }, "github: could not read CI on the head; no check counts as sandbox-only");
-    return false;
-  }
-}
-
-
-
-/**
- * The already failing checks that failed the same way before and after the last try
- * (`failsTheSame`). The first try counts too, shown the failure or not: a check red on the reviewed
- * head that fails the same way with the fix most often cannot run in the sandbox, and three more
- * tries would only spend the budget on it (a live run did exactly that).
- */
-function stuckChecks(alreadyFailing: CheckRow[]): CheckRow[] {
-  return alreadyFailing.filter(failsTheSame);
 }
 
 /** Why a fix that could have landed went out as a PR instead (review M3). */
@@ -707,6 +696,7 @@ async function nextAttempt(
     if (!saved) throw new Error("The fix's ledger row is gone.");
     emitRun(s, saved);
     if (isTerminal(saved)) await settleAnswers(s, saved, f.answered.map((a) => a.question.id));
+    if (saved.state === "escalated" || saved.state === "failed") await sayFixStop(f, saved);
     return answer(saved);
   };
   try {
@@ -723,3 +713,4 @@ async function nextAttempt(
     return save({ state: e.state, reason: e.reason, message: e.message, finishedAt: s.deps.now() });
   }
 }
+

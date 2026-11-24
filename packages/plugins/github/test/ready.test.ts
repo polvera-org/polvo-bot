@@ -1,8 +1,10 @@
 // "Ready to merge" waits for GitHub CI on the very head (github-loop design §3.3): pending, red and
 // unreadable CI hold it back; green (or no CI at all) lets it through, and the comment says so.
-import { getGhPr, insertGhRun, seeGhPr, type GhRun } from "@polvo/db/github";
+import { getGhPr, insertGhRun, saveGhChecks, seeGhPr, setGhPrCi, type GhRun } from "@polvo/db/github";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { commandsHash } from "../src/checks.js";
+import { CI_NONE_GRACE_MS } from "../src/ci.js";
 import { cleanReviewOf, sayReady } from "../src/ready.js";
 import type { FakeActionsRun } from "../src/testing/index.js";
 import { databaseAvailable, openTestDb, REPO, sha, SKIP_MESSAGE, TOKEN, world, type TestDb, type World } from "./support.js";
@@ -84,7 +86,67 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     expect(await readySha()).toBe(HEAD);
     const body = comments()[0]!.body;
     expect(body).toContain("CI: green (2 jobs).");
+    // No sandbox check ran: CI was the check, not "not run on this head" (soak 2 note 3).
+    expect(body).toContain("checks: GitHub CI.");
+    expect(body).not.toContain("not run on this head");
     expect(body.trimEnd().split("\n").at(-1)).toMatch(/^<!-- polvo:ready run=/);
+  });
+
+  // github-loop §4.1: red in Polvo's sandbox while CI is green there is the sandbox's failure.
+  it("a check that fails only in the sandbox, with CI green, does not hold it back and is named so", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    const commands = ["pnpm test"];
+    await w.scope.deps.store.run(w.space, (d) =>
+      saveGhChecks(d, {
+        fullName: REPO,
+        headSha: HEAD,
+        commandsHash: commandsHash(commands),
+        results: [
+          { command: "pnpm install", status: "passed" },
+          { command: "pnpm test", status: "failed" },
+        ],
+      }),
+    );
+    expect(await sayReady(w.scope, review)).toBe(true);
+    expect(comments()[0]!.body).toContain("failed only in polvo's sandbox (GitHub CI is green)");
+  });
+
+  it("the same red sandbox check holds it back while CI is not green", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "in_progress" }]);
+    await w.scope.deps.store.run(w.space, (d) =>
+      saveGhChecks(d, {
+        fullName: REPO,
+        headSha: HEAD,
+        commandsHash: commandsHash(["pnpm test"]),
+        results: [
+          { command: "pnpm install", status: "passed" },
+          { command: "pnpm test", status: "failed" },
+        ],
+      }),
+    );
+    expect(await sayReady(w.scope, review)).toBe(false);
+  });
+
+  // s1 gap: a head read before GitHub queued its workflows has no CI yet.
+  it("no CI on a young head, in a repo whose PRs have CI, waits; after the grace it is no CI", async () => {
+    const review = await setup([]);
+    await w.scope.deps.store.run(w.space, async (d) => {
+      await seeGhPr(
+        d,
+        { fullName: REPO, number: 2, headSha: sha("c"), headRef: "feature-2", baseRef: "main", fromFork: false, draft: false, title: "PR 2", url: `${w.gh.url}/${REPO}/pull/2`, authorLogin: "dev" },
+        w.clock.now,
+      );
+      await setGhPrCi(d, REPO, 2, sha("c"), { ciSha: sha("c"), ciState: "green" });
+    });
+    expect(await sayReady(w.scope, review)).toBe(false);
+    w.clock.now = new Date(w.clock.now.getTime() + CI_NONE_GRACE_MS);
+    expect(await sayReady(w.scope, review)).toBe(true);
+    expect(comments()[0]!.body).toContain("CI: none on this head.");
+  });
+
+  it("no CI at all in a repo that never had CI: ready at once", async () => {
+    const review = await setup([]);
+    expect(await sayReady(w.scope, review)).toBe(true);
   });
 
   it("picks the latest review of the head only when it was clean under the autonomous rubric", async () => {

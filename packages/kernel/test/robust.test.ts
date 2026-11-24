@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   Approvals,
   Audit,
+  BundledAgents,
   definePlugin,
   KernelError,
   Runs,
@@ -16,7 +17,7 @@ import {
   type SpaceContext,
   validateManifest,
 } from "../src/index.js";
-import { createFakeSandbox, createTestHost, type TestHost } from "../src/testing/index.js";
+import { createFakeBundledAgents, createFakeSandbox, createTestHost, type TestHost } from "../src/testing/index.js";
 import { createSamplePlugin, echoTool } from "./support/samples.js";
 
 const DEADLINES = { load: 40, enable: 40, dispose: 40, health: 40, action: 40, event: 40 };
@@ -373,6 +374,15 @@ describe("scoped services (H-05, design §5.2)", () => {
     await expect(sandbox.exec(host.space, { pluginId: "scoped", sessionId: "s", steps })).resolves.toEqual({
       steps: [{ command: "true", exitCode: 0, timedOut: false, output: "", durationMs: 0 }],
     });
+  });
+
+  it("ensures bundled agents of the calling plugin or of the core catalog only", async () => {
+    const { host, ctx } = await scoped(["bundled-agents"]);
+    host.kernel.services.provide(BundledAgents, createFakeBundledAgents());
+    const agents = ctx.services.get(BundledAgents);
+    await expect(agents.ensure(host.space, { pluginId: "github", key: "github/x" })).rejects.toMatchObject({ code: "foreign_space" });
+    await expect(agents.ensure(host.space, { pluginId: "scoped", key: "scoped/x" })).resolves.toHaveProperty("agentId");
+    await expect(agents.ensure(host.space, { pluginId: "bundles", key: "core/wren" })).resolves.toHaveProperty("agentId");
   });
 
   it("audits an undeclared service once, and refuses it in strict mode", async () => {

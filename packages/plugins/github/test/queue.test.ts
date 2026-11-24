@@ -189,7 +189,9 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     return { poll: () => pollOnce(w.scope, tctx, armed, { overdueBy: 0 }), answered: () => fired.filter((f) => f.payload.event === "answered") };
   }
 
-  const queue = () => githubQueue(w.scope);
+  // What waits on the owner; `all` adds the in-progress `loop` entry.
+  const all = () => githubQueue(w.scope);
+  const queue = async () => (await all()).filter((i) => i.kind !== "loop");
   const kinds = async () => (await queue()).map((e) => e.kind).sort();
   const later = (ms: number) => {
     w.clock.now = new Date(w.clock.now.getTime() + ms);
@@ -210,6 +212,9 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "fixed" } });
     const head = prHead();
     expect(await kinds()).toEqual([]); // fixed and landed: nothing waits yet
+    expect(await all()).toEqual([
+      expect.objectContaining({ kind: "loop", loop: expect.objectContaining({ waitingOn: "idle", round: { used: 1, of: 3 }, tries: null }) }),
+    ]);
 
     const verifying = await review(head, v2([]));
     expect(verifying).toMatchObject({ state: "posted", headSha: head });

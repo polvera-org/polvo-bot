@@ -25,7 +25,7 @@ import {
   useToast,
 } from "@polvo/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useBlocker, useNavigate } from "react-router";
+import { Link, useBlocker, useNavigate, useSearchParams } from "react-router";
 
 import {
   ApiError,
@@ -142,7 +142,9 @@ export function Editor({
 
   const [selected, setSelected] = useState<string | null>(null);
   const [addSlot, setAddSlot] = useState<Slot | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // `?update=1` (the detail page's "See what changed"): open where the update can be taken.
+  const [search] = useSearchParams();
+  const [settingsOpen, setSettingsOpen] = useState(() => search.get("update") === "1");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [onRefused, setOnRefused] = useState<GraphIssue[] | null>(null);
   const [saving, setSaving] = useState(false);
