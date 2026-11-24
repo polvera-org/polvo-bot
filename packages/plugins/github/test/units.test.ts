@@ -13,6 +13,8 @@ import { describe, expect, it } from "vitest";
 import { createGithubApi } from "../src/api.js";
 import { connectionDto, parseExpiry, tokenKindOf } from "../src/connection.js";
 import { githubEnv } from "../src/env.js";
+import { LOG_HOSTS } from "../src/log-hosts.js";
+import { createGithubPlugin } from "../src/plugin.js";
 import { countFindings, findingKeys, parseFindings, scopeReReview } from "../src/findings.js";
 import { isOwnCommit, markKeyOf, runMark } from "../src/mark.js";
 import { reviewOutput } from "../src/nodes.js";
@@ -417,6 +419,19 @@ describe("env", () => {
   it("never sends the token to a host it does not allow", () => {
     const env = { ...githubEnv({}), apiBase: "https://evil.example" };
     expect(() => createGithubApi({ env, token: "ghp_x" })).toThrow(/may not be sent/);
+  });
+
+  it("declares each of the plugin's hosts once: GitHub's, then the CI log hosts", () => {
+    const hosts = createGithubPlugin().manifest.uses?.hosts ?? [];
+    expect(hosts.filter((h) => h === "api.github.com")).toHaveLength(1);
+    expect(hosts.filter((h) => h === "github.com")).toHaveLength(1);
+    for (const h of LOG_HOSTS) expect(hosts).toContain(h);
+    expect(new Set(hosts).size).toBe(hosts.length);
+
+    const local = createGithubPlugin({ apiBase: "http://127.0.0.1:5480", gitBase: "http://127.0.0.1:5480/git" });
+    const localHosts = local.manifest.uses?.hosts ?? [];
+    expect(localHosts).toEqual(expect.arrayContaining(["api.github.com", "github.com", "127.0.0.1:5480", ...LOG_HOSTS]));
+    expect(new Set(localHosts).size).toBe(localHosts.length);
   });
 });
 

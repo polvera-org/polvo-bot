@@ -178,7 +178,8 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
         services: SERVICES,
         secrets: [TOKEN_SLOT],
         // The token's hosts, then the CI log hosts, which never get the token (github-loop §3.1).
-        hosts: [...env.allowedHosts, "api.github.com", ...LOG_HOSTS],
+        // `githubEnv` always allows api.github.com and github.com (env.ts), so they are not repeated here.
+        hosts: [...env.allowedHosts, ...LOG_HOSTS],
         emits: [GITHUB_EVENT],
       },
       settings: {
