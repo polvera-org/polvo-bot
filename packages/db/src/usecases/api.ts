@@ -12,7 +12,6 @@ import { bool, ts } from "../codec.js";
 import type { Db, SpaceRef } from "../db.js";
 import {
   addDelegationEdge,
-  archiveAgentThreads,
   createAgent,
   deleteAgent,
   getAgent,
@@ -26,6 +25,7 @@ import {
 } from "../repos/agents.js";
 import type { Agent, AgentCreate, AgentPatch, AgentWithGrants } from "../repos/agents.js";
 import { writeAudit } from "../repos/audit.js";
+import { archiveAgentThreads } from "../repos/threads.js";
 import { sessionRow } from "../repos/conversation-rows.js";
 import type { Session } from "../repos/conversation-rows.js";
 import { getMembership, getSpace } from "../repos/landlord.js";
