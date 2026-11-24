@@ -17,7 +17,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { chmod, lstat, mkdir, rename, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, rename, rm, rmdir, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -27,6 +27,8 @@ import { createMemoryLogger } from "@polvo/kernel/testing";
 import type { RunAs } from "@polvo/workspaces";
 
 import {
+  CACHE_MAX_AGE_MS,
+  cacheDirOf,
   createSandbox,
   killUidProcesses,
   SLOT_LIMITS,
@@ -68,6 +70,10 @@ function recordingOps(o: { kill?: () => boolean } = {}) {
     lchown: (p, uid, gid) => Promise.resolve(void lchowns.push({ path: p, uid, gid })),
     writeFile: (p, data, mode) => writeFile(p, data, { mode, flag: "wx" }),
     rename: (a, b) => rename(a, b),
+    readdir: (p) => readdir(p),
+    rmdir: (p) => rmdir(p),
+    rmTree: (p) => rm(p, { recursive: true, force: true }),
+    touch: (p, at) => utimes(p, at, at),
     killUid: (uid) => {
       kills.push(uid);
       return Promise.resolve(o.kill ? o.kill() : true);
@@ -169,6 +175,8 @@ function sandbox(
     pool?: { first: number; last: number } | null;
     isolation?: "users" | "none";
     egress?: EgressProxy;
+    cacheMaxBytes?: number;
+    now?: () => Date;
   } = {},
 ) {
   const session = o.session === undefined ? { checkoutPath: checkout, managedByPlugin: "github" } : o.session;
@@ -186,6 +194,8 @@ function sandbox(
     log: createMemoryLogger(),
     session: () => Promise.resolve(session),
     ops: o.ops ?? recordingOps().ops,
+    ...(o.cacheMaxBytes !== undefined ? { cacheMaxBytes: o.cacheMaxBytes } : {}),
+    ...(o.now ? { now: o.now } : {}),
   });
 }
 
@@ -277,6 +287,7 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     expect(rec.lchowns).toEqual([
       { path: p.home, uid: SLOT, gid: SLOT },
       { path: p.work, uid: SLOT, gid: SLOT },
+      { path: p.cache, uid: SLOT, gid: SLOT },
     ]);
     // Who each command ran as: the archive as the space, everything in the slot as the slot.
     const label = (c: Recorded) => (c.argv.includes("archive") ? "archive" : c.argv[0] === "tar" ? "extract" : c.argv[3]);
@@ -301,7 +312,7 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     // R-08: every process of the slot is killed before, after each step, and at the end.
     expect(rec.kills).toEqual([SLOT, SLOT, SLOT, SLOT, SLOT]);
     // The slot is empty again, its folders still real directories of mode 0700.
-    for (const d of [p.home, p.work]) {
+    for (const d of [p.home, p.work, p.cache]) {
       expect(lstatSync(d).isDirectory()).toBe(true);
       expect(readdirSync(d)).toEqual([]);
       expect(statSync(d).mode & 0o777).toBe(0o700);
@@ -532,9 +543,87 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     expect(env.PNPM_MAX_WORKERS).toBe("4");
     expect(env.TURBO_TELEMETRY_DISABLED).toBe("1");
     expect(env.NODE_OPTIONS).toBe("--max-old-space-size=3072");
+    // Plain output (github-loop §2.2), and turbo's cache and pnpm's store in the slot's cache folder.
+    expect(env.NO_COLOR).toBe("1");
+    expect(env.FORCE_COLOR).toBe("0");
+    expect(env.TURBO_CACHE_DIR).toBe(path.join(slotPaths(dataDir, SLOT).cache, "turbo"));
+    expect(env.npm_config_store_dir).toBe(path.join(slotPaths(dataDir, SLOT).cache, "pnpm-store"));
     expect(SLOT_LIMITS).toEqual(["--nproc=1024", "--data=8589934592", "--fsize=1073741824", "--nofile=4096"]);
     expect(Object.keys(env).some((k) => k.startsWith("COREPACK_"))).toBe(false);
     expect(Object.keys(env).some((k) => /TOKEN|KEY|SECRET|DATABASE/.test(k))).toBe(false);
+  });
+});
+
+describe("a pull request's cache (github-loop §2.1)", () => {
+  const KEY = "github:acme/app#7";
+  const put = step('mkdir -p "$TURBO_CACHE_DIR" && echo built > "$TURBO_CACHE_DIR/entry"');
+  const read = step('cat "$TURBO_CACHE_DIR/entry" 2>/dev/null || echo none');
+  const exec = (sb: ReturnType<typeof sandbox>, s: SandboxStep, key: string | null, space = SPACE) =>
+    sb.exec(space, { pluginId: "github", sessionId: "s", steps: [s], ...(key ? { cache: { key } } : {}) });
+
+  it("keeps a key's cache for its next batch, and only for that key, space and plugin", async () => {
+    const rec = recordingOps();
+    const sb = sandbox({ ops: rec.ops });
+    await exec(sb, put, KEY);
+    const dir = cacheDirOf(dataDir, { spaceId: SPACE.id, pluginId: "github", key: KEY });
+    // Between batches the cache is the host's, outside every slot, and the slot's folder is empty.
+    expect(readFileSync(path.join(dir, "turbo", "entry"), "utf8")).toBe("built\n");
+    expect(statSync(path.join(dataDir, "untrusted-cache")).mode & 0o777).toBe(0o700);
+    expect(readdirSync(slotPaths(dataDir, SLOT).cache)).toEqual([]);
+    // The host took the tree back: every entry chowned to itself.
+    const self = process.getuid!();
+    expect(rec.lchowns.filter((c) => c.path.startsWith(slotPaths(dataDir, SLOT).cache + path.sep)).every((c) => c.uid === self)).toBe(true);
+
+    expect((await exec(sb, read, KEY)).steps[0]!.output.trim()).toBe("built");
+    expect((await exec(sb, read, "github:acme/app#8")).steps[0]!.output.trim()).toBe("none");
+    expect((await exec(sb, read, KEY, OTHER_SPACE)).steps[0]!.output.trim()).toBe("none");
+    // No key: an empty folder, wiped with the batch.
+    expect((await exec(sb, read, null)).steps[0]!.output.trim()).toBe("none");
+    expect((await exec(sb, read, KEY)).steps[0]!.output.trim()).toBe("built");
+  });
+
+  it("drops a cache over its size cap, one with a second link to a file, and one dropCache names", async () => {
+    const big = sandbox({ cacheMaxBytes: 1024 });
+    await exec(big, step('mkdir -p "$TURBO_CACHE_DIR" && head -c 65536 /dev/zero > "$TURBO_CACHE_DIR/big"'), KEY);
+    expect((await exec(big, read, KEY)).steps[0]!.output.trim()).toBe("none");
+
+    const sb = sandbox();
+    await exec(sb, step('mkdir -p "$TURBO_CACHE_DIR" && echo built > "$TURBO_CACHE_DIR/entry" && ln "$TURBO_CACHE_DIR/entry" "$TURBO_CACHE_DIR/twin"'), KEY);
+    expect((await exec(sb, read, KEY)).steps[0]!.output.trim()).toBe("none");
+
+    await exec(sb, put, KEY);
+    await sb.dropCache(SPACE, { pluginId: "github", key: KEY });
+    expect((await exec(sb, read, KEY)).steps[0]!.output.trim()).toBe("none");
+    await expect(sb.dropCache(SPACE, { pluginId: "github", key: "" })).rejects.toMatchObject({ code: "invalid" });
+  });
+
+  it("loses the cache of a slot that cannot be cleaned, and drops one unused for 7 days", async () => {
+    // Kills from the `failFrom`th of a batch on leave a process alive.
+    let kills = 0;
+    let failFrom = Infinity;
+    const rec = recordingOps({ kill: () => ++kills < failFrom });
+    const sb = sandbox({ ops: rec.ops, pool: { first: SLOT, last: SLOT + 1 } });
+    await exec(sb, put, KEY);
+    // The next batch's slot is prepared, then a process of it survives: it is quarantined with
+    // the cache it was lent.
+    kills = 0;
+    failFrom = 2;
+    await exec(sb, read, KEY);
+    failFrom = Infinity;
+    expect((await exec(sb, read, KEY)).steps[0]!.output.trim()).toBe("none");
+
+    let now = new Date("2026-11-01T00:00:00Z");
+    const aging = sandbox({ now: () => now, pool: { first: SLOT + 2, last: SLOT + 2 } });
+    await exec(aging, put, KEY);
+    now = new Date(now.getTime() + CACHE_MAX_AGE_MS + 60_000);
+    expect((await exec(aging, read, KEY)).steps[0]!.output.trim()).toBe("none");
+  });
+
+  it("refuses a cache key that is empty or not printable", async () => {
+    for (const key of ["", "a\nb", "x".repeat(201)])
+      await expect(
+        sandbox().exec(SPACE, { pluginId: "github", sessionId: "s", steps: [read], cache: { key } }),
+      ).rejects.toMatchObject({ code: "invalid" });
   });
 });
 

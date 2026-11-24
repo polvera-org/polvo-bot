@@ -13,16 +13,24 @@ import {
   checkSteps,
   commandsHash,
   compareChecks,
+  failingIds,
   failsTheSame,
+  failureDiff,
+  failureExcerpt,
   failuresOf,
   failureSignature,
   flakyRerunLength,
   INSTALL_COMMAND,
   knownBaseline,
+  markEnv,
+  mechanicalOnly,
   runBatch,
+  stripAnsi,
   tailBytes,
   type CheckResult,
 } from "../src/checks.js";
+import { isGreen, sidePrAllowed } from "../src/deliver.js";
+import { modelForTry } from "../src/fix.js";
 import { buildChecksTable, buildFixPr, duration, SANDBOX_LIMITS } from "../src/markdown.js";
 import type { Scope } from "../src/scope.js";
 
@@ -51,7 +59,7 @@ describe("a batch of checks", () => {
     ]);
   });
 
-  it("gives every command its own result, on the commit asked for, redacted and cut to 8 KiB", async () => {
+  it("gives every command its own result, on the commit asked for, redacted and cut to 16 KiB", async () => {
     const sandbox = createFakeSandbox({
       exec: (_s, q) =>
         q.command === "pnpm lint"
@@ -101,6 +109,7 @@ describe("a batch of checks", () => {
         expect(q.signal?.aborted).toBe(true);
         return Promise.resolve({ steps: [{ command: INSTALL_COMMAND, exitCode: null, timedOut: false, output: "", durationMs: 5 }] });
       },
+      dropCache: () => Promise.resolve(),
     };
     const cut = await runBatch(slow, scope, { pluginId: "github", sessionId: "s", rev: REV, commands: ["pnpm test"], signal: stop.signal, redact: (t) => t });
     expect(cut.aborted).toBe(true);
@@ -246,7 +255,7 @@ describe("failsTheSame", () => {
   it("reads turbo's failing tasks, in any order, whatever else the output says", () => {
     const a = "@polvo/api#test: exited (1)\n Time: 41.2s\n Failed:    @polvo/api#test, @polvo/pages#test\n";
     const b = "other noise\n Time: 3m 2s\n Failed:    @polvo/pages#test, @polvo/api#test";
-    expect(failureSignature(a)).toBe("tasks:@polvo/api#test,@polvo/pages#test");
+    expect(failureSignature(a)).toBe("ids:task:@polvo/api#test\ntask:@polvo/pages#test");
     expect(failsTheSame({ baseline: res(a), fix: res(b) })).toBe(true);
     expect(failsTheSame({ baseline: res(a), fix: res("Failed:    @polvo/api#test") })).toBe(false);
   });
@@ -256,5 +265,123 @@ describe("failsTheSame", () => {
     expect(failsTheSame({ baseline: res(at("10:01:02", "1.5s", 1)), fix: res(at("10:09:13", "480ms", 3)) })).toBe(true);
     expect(failsTheSame({ baseline: res("expected 1 got 2"), fix: res("expected 1 got 3") })).toBe(false);
     expect(failsTheSame({ baseline: res("same", 1), fix: res("same", 2) })).toBe(false);
+  });
+});
+
+describe("failure text that compares and teaches (github-loop §2.2)", () => {
+  const res = (tail: string, o: Partial<CheckResult> = {}): CheckResult => ({
+    command: "pnpm check:changed",
+    status: "failed",
+    exit: 1,
+    timedOut: false,
+    durationMs: 1,
+    tail,
+    ...o,
+  });
+  // As stored by soak 0 (PR #32): vitest's colours put a code between a number and its unit.
+  const soak = (ms: number) =>
+    `@polvo/web:test: \x1b[32m✓\x1b[39m test/roster.test.tsx \x1b[2m(12 tests)\x1b[22m ${ms}\x1b[2mms\x1b[22m\n` +
+    `@polvo/plugin-github#test: \x1b[31mERROR\x1b[39m command exited (1)\n Time: ${ms / 100}s\n`;
+
+  it("takes colour codes out, so the soak's tail reads the same twice", () => {
+    expect(stripAnsi("431\x1b[2mms\x1b[22m done\r\n")).toBe("431ms done\n");
+    expect(failureSignature(soak(431))).toBe(failureSignature(soak(987)));
+    expect(failsTheSame({ baseline: res(soak(431)), fix: res(soak(987)) })).toBe(true);
+  });
+
+  it("keeps a FAIL block the end of the output would cut, then the end", () => {
+    const fail = "@polvo/web:test:  FAIL  test/plugins.test.tsx > GitHub > logs in\nAssertionError: expected 1 to be 2";
+    const output = [`${"passing line\n".repeat(200)}`, fail, `${"✓ another passing test\n".repeat(2000)}`, "Tests  1 failed | 894 passed"].join("\n");
+    expect(Buffer.byteLength(output)).toBeGreaterThan(CHECK_OUTPUT_BYTES);
+    expect(tailBytes(output)).not.toContain("logs in");
+    const kept = failureExcerpt(output);
+    expect(Buffer.byteLength(kept)).toBeLessThanOrEqual(CHECK_OUTPUT_BYTES);
+    expect(kept).toContain("FAIL  test/plugins.test.tsx > GitHub > logs in");
+    expect(kept).toContain("AssertionError");
+    expect(kept.endsWith("Tests  1 failed | 894 passed")).toBe(true);
+    // Short output is kept whole.
+    expect(failureExcerpt("small")).toBe("small");
+  });
+
+  it("names what failed: turbo tasks, tests, type errors and lint errors", () => {
+    const out = [
+      "@polvo/shared:build: src/index.ts(3,1): error TS2308: Module './common' has already exported a member named 'pageOf'.",
+      "@polvo/api:typecheck: src/a.ts:12:5 - error TS2322: Type 'string' is not assignable to type 'number'.",
+      "@polvo/web:lint: /var/lib/polvo/untrusted/slot-62001/work/apps/web/src/x.tsx",
+      "@polvo/web:lint:   12:5  error  'y' is defined but never used  @typescript-eslint/no-unused-vars",
+      "@polvo/web:test:  FAIL  test/plugins.test.tsx > GitHub > logs in 431ms",
+      " Failed:    @polvo/web#test, @polvo/shared#build",
+    ].join("\n");
+    expect(failingIds(out)).toEqual([
+      "lint:@polvo/web:lint apps/web/src/x.tsx:12 @typescript-eslint/no-unused-vars",
+      "task:@polvo/shared#build",
+      "task:@polvo/web#test",
+      "test:@polvo/web:test test/plugins.test.tsx > GitHub > logs in",
+      "ts:@polvo/api:typecheck src/a.ts:12 TS2322",
+      "ts:@polvo/shared:build src/index.ts:3 TS2308",
+    ]);
+    expect(failingIds("just text")).toEqual([]);
+    // Type and lint errors only: a cheaper model is enough. A test failure or nothing named: not.
+    expect(mechanicalOnly(failingIds(out.split("\n").slice(0, 4).join("\n")))).toBe(true);
+    expect(mechanicalOnly(failingIds(out))).toBe(false);
+    expect(mechanicalOnly([])).toBe(false);
+  });
+
+  it("tells what a fix made better and what it newly broke in a command that already failed", () => {
+    const before = res("x", { failing: ["task:@polvo/shared#build", "task:@polvo/plugin-github#test"] });
+    const after = res("y", { failing: ["task:@polvo/plugin-github#test", "task:@polvo/web#test"] });
+    expect(failureDiff(before, after)).toEqual({ fixed: ["task:@polvo/shared#build"], newlyFailing: ["task:@polvo/web#test"] });
+    expect(failureDiff(before, res("no ids"))).toBeNull();
+    const rows = compareChecks([r(INSTALL_COMMAND, "passed"), before], [r(INSTALL_COMMAND, "passed"), after]);
+    expect(rows[1]!.diff?.newlyFailing).toEqual(["task:@polvo/web#test"]);
+    // The small fixer gets the regression; it is never `env`, and it does not land.
+    expect(checksOutcome(rows, false).toFix.map((x) => x.command)).toEqual(["pnpm check:changed"]);
+    expect(markEnv(rows, true)[1]!.verdict).toBe("already_failing");
+    expect(isGreen(markEnv(rows, true))).toBe(false);
+    const text = buildChecksTable({ rows, tries: 2, brokenAfterTries: true }).join("\n");
+    expect(text).toContain("**Newly failing with this fix**");
+    expect(text).not.toContain("web#test"); // never what the output said, on GitHub
+  });
+
+  it("marks a check red in the sandbox but green on GitHub's CI as env: no blocker, not the fixer's", () => {
+    const same = res("x", { failing: ["task:@polvo/plugin-github#test"] });
+    const rows = compareChecks([r(INSTALL_COMMAND, "passed"), same], [r(INSTALL_COMMAND, "passed"), same]);
+    expect(isGreen(rows)).toBe(false);
+    expect(markEnv(rows, false)).toBe(rows);
+    const env = markEnv(rows, true);
+    expect(env[1]!.verdict).toBe("env");
+    expect(isGreen(env)).toBe(true);
+    expect(checksOutcome(env, true).toFix).toEqual([]);
+    expect(checksOutcome(env, true).env).toHaveLength(1);
+    expect(buildChecksTable({ rows: env, tries: 1, brokenAfterTries: false }).join("\n")).toContain("Failing only in Polvo's sandbox");
+  });
+
+  it("passes the pull request's cache key to the sandbox", async () => {
+    const sandbox = createFakeSandbox();
+    await runBatch(sandbox, scope, {
+      pluginId: "github", sessionId: "s", rev: REV, cacheKey: "github:acme/app#7", commands: ["pnpm test"], signal: new AbortController().signal, redact: (t) => t,
+    });
+    expect(sandbox.calls.map((c) => c.cacheKey)).toEqual(["github:acme/app#7", "github:acme/app#7"]);
+  });
+});
+
+describe("cheaper tries (github-loop §2.5, §2.6)", () => {
+  const ts = { failing: ["ts:src/a.ts:3 TS2322"] };
+  const test = { failing: ["test:test/a.test.ts > a"] };
+
+  it("picks retryModel for a later try with only type or lint errors, else the model", () => {
+    const cfg = { model: "claude-opus-5-5", retryModel: "claude-sonnet-5-5" };
+    expect(modelForTry(cfg, 1, [ts])).toBe("claude-opus-5-5");
+    expect(modelForTry(cfg, 2, [ts])).toBe("claude-sonnet-5-5");
+    expect(modelForTry(cfg, 2, [ts, test])).toBe("claude-opus-5-5");
+    expect(modelForTry(cfg, 3, [])).toBe("claude-opus-5-5");
+    expect(modelForTry({}, 2, [ts])).toBeUndefined();
+    expect(modelForTry({ model: "m" }, 2, [ts])).toBe("m");
+  });
+
+  it("opens no side PR under same_repo", () => {
+    expect(sidePrAllowed({ landFixes: "same_repo" })).toBe(false);
+    expect(sidePrAllowed({ landFixes: "own_prs" })).toBe(true);
+    expect(sidePrAllowed({ landFixes: "never" })).toBe(true);
   });
 });

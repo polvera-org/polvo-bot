@@ -395,6 +395,13 @@ export interface SandboxService {
    * commit, and every commit between them, go in too, and each step gets `POLVO_CHECK_BASE=<merge
    * base>`, so "what changed against the base" can be answered. `baseRef` (the base's branch
    * name): `refs/remotes/origin/<baseRef>` points at that merge base.
+   *
+   * `cache.key` (opaque to the engine; the GitHub plugin passes `github:<repo>#<pr>`): the batch
+   * gets this key's cache folder, kept by the host between batches of the same space, plugin and
+   * key, and named to the steps as `TURBO_CACHE_DIR` and `npm_config_store_dir`. Repository code
+   * writes it, so a key must never be shared by code of different trust (one pull request each).
+   * Dropped when it grows past 2 GiB, after 7 days without a batch, or by `dropCache`. Without a
+   * key the folder is empty and wiped with the batch. Steps also get `NO_COLOR=1`.
    */
   exec(
     space: SpaceRef,
@@ -405,7 +412,10 @@ export interface SandboxService {
       rev?: string;
       base?: string;
       baseRef?: string;
+      cache?: { key: string };
       signal?: AbortSignal;
     },
   ): Promise<{ steps: SandboxStepResult[] }>;
+  /** Drops `key`'s cache (a pull request closed). Nothing when there is none. */
+  dropCache(space: SpaceRef, q: { pluginId: string; key: string }): Promise<void>;
 }

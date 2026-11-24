@@ -8,6 +8,10 @@
 // that cannot be cleaned is never leased again. Output is redacted and only its last 64 KiB kept.
 // The copy is a git repository of its own with the change's commits only (`copyHistory`), so a
 // check can ask what changed; with a `base`, POLVO_CHECK_BASE names the merge base.
+// With a `cache` key (github-loop design §2.1) the slot gets that key's cache for the batch:
+// turbo's task cache and the pnpm store, kept between batches by the host (`lendCache`,
+// `stowCache`). The key is per pull request, so what one pull request's code wrote reaches only
+// that pull request's later checks.
 // In development (`isolation=none`) there is no second uid, so `available()` says no and nothing
 // runs. See `slot.ts` for the folder layout and the reasons.
 import { randomBytes } from "node:crypto";
@@ -24,22 +28,29 @@ import { egressPolicy } from "../egress/index.js";
 import type { EgressProxy } from "../egress/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import {
+  cacheDirOf,
   cleanSlot,
   copyCommitted,
   copyHistory,
   defaultSlotOps,
   ensureShim,
+  lendCache,
   prepareSlot,
   resolveHead,
   runStep,
   sandboxEnv,
   slotPaths,
   SlotError,
+  stowCache,
+  sweepCaches,
   type SlotOps,
   type SlotPaths,
 } from "./slot.js";
 
 export {
+  CACHE_MAX_AGE_MS,
+  CACHE_MAX_BYTES,
+  cacheDirOf,
   SANDBOX_OUTPUT_BYTES,
   SLOT_LIMITS,
   defaultSlotOps,
@@ -56,6 +67,8 @@ export const MAX_SANDBOX_STEPS = 20;
 const REV_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** `exec`'s `baseRef`: a plain branch name, which becomes `refs/remotes/origin/<baseRef>` in the copy. */
 const BASE_REF_RE = /^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$/;
+/** `exec`'s `cache.key`: opaque to the engine, printable, at most 200 characters. */
+const CACHE_KEY_RE = /^[\x21-\x7e]{1,200}$/;
 /** The step env variable that names the merge base of the copy's head with `exec`'s `base`. */
 export const CHECK_BASE_ENV = "POLVO_CHECK_BASE";
 
@@ -77,6 +90,10 @@ export interface SandboxDeps {
   session?: (space: SpaceRef, sessionId: string) => Promise<SandboxSession | null>;
   /** Default: the real host (setpriv, prlimit, node:fs). */
   ops?: SlotOps;
+  /** Default `CACHE_MAX_BYTES`. */
+  cacheMaxBytes?: number;
+  /** Default: the clock. */
+  now?: () => Date;
 }
 
 /** Slot uids of the untrusted pool, leased one batch at a time; waiters queue. */
@@ -129,6 +146,9 @@ export function createSandbox(d: SandboxDeps): SandboxService {
   const { config } = d;
   const ops = d.ops ?? defaultSlotOps();
   const lookup = d.session ?? dbSession;
+  const now = d.now ?? (() => new Date());
+  const cacheOf = (space: SpaceRef, pluginId: string, key: string) =>
+    cacheDirOf(config.dataDir, { spaceId: space.id, pluginId, key });
   const pool = config.untrustedPool
     ? new SlotPool(config.untrustedPool.first, config.untrustedPool.last)
     : null;
@@ -229,6 +249,8 @@ export function createSandbox(d: SandboxDeps): SandboxService {
         throw new EngineError("invalid", "A base is a full commit id.");
       if (q.baseRef !== undefined && (!BASE_REF_RE.test(q.baseRef) || !isBranchName(q.baseRef)))
         throw new EngineError("invalid", "A base branch is a plain branch name.");
+      if (q.cache !== undefined && !CACHE_KEY_RE.test(q.cache.key))
+        throw new EngineError("invalid", "A cache key is 1 to 200 printable characters.");
       const gitDir = await checkSession(space, q);
       const rt = await d.spaces.resolve(space);
       const signal = q.signal ? { signal: q.signal } : {};
@@ -236,9 +258,21 @@ export function createSandbox(d: SandboxDeps): SandboxService {
       const uid = await pool!.lease();
       let p: SlotPaths = slotPaths(config.dataDir, uid);
       const results: SandboxStepResult[] = [];
+      const cacheDir = q.cache ? cacheOf(space, q.pluginId, q.cache.key) : null;
+      let keepCache = false;
       try {
         await ensureShim(ops, config.dataDir);
         p = await prepareSlot(ops, config.dataDir, uid);
+        if (cacheDir) {
+          // A cache that cannot be lent is only slower: the batch runs without it.
+          await sweepCaches(ops, config.dataDir, now()).catch((err: unknown) =>
+            d.log.warn({ err: errText(err) }, "sandbox: could not sweep old caches"),
+          );
+          await lendCache(ops, p, uid, cacheDir).catch((err: unknown) =>
+            d.log.warn({ uid, err: errText(err) }, "sandbox: could not lend a cache to the slot"),
+          );
+          keepCache = true;
+        }
         const rev = q.rev ?? (await resolveHead(ops, { gitDir, sourceAs: rt.runAs }));
         await copyCommitted(ops, { gitDir, rev, sourceAs: rt.runAs, p, uid, ...signal });
         const history = await copyHistory(ops, {
@@ -266,6 +300,17 @@ export function createSandbox(d: SandboxDeps): SandboxService {
         }
         throw err;
       } finally {
+        // The cache goes back before the wipe; a slot that cannot be cleaned loses it.
+        if (cacheDir && keepCache) {
+          const kept = await stowCache(ops, p, uid, cacheDir, {
+            now: now(),
+            ...(d.cacheMaxBytes !== undefined ? { maxBytes: d.cacheMaxBytes } : {}),
+          }).catch((err: unknown) => {
+            d.log.warn({ uid, err: errText(err) }, "sandbox: could not keep the slot's cache");
+            return "refused" as const;
+          });
+          if (kept !== "kept") d.log.info({ uid, why: kept }, "sandbox: the slot's cache was dropped");
+        }
         const clean = await cleanSlot(ops, p, uid).catch(() => false);
         if (clean) pool!.release(uid);
         else {
@@ -274,5 +319,13 @@ export function createSandbox(d: SandboxDeps): SandboxService {
         }
       }
     },
+
+    async dropCache(space, q) {
+      if (!CACHE_KEY_RE.test(q.key)) throw new EngineError("invalid", "A cache key is 1 to 200 printable characters.");
+      // A cache lent to a running batch is not here; it comes back after it and ages out.
+      await ops.rmTree(cacheOf(space, q.pluginId, q.key));
+    },
   };
 }
+
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));

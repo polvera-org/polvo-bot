@@ -455,6 +455,16 @@ export const githubFixNodeConfig = z.strictObject({
   agentId: z.string().min(1).meta({ title: "Fixer", widget: "agent" }),
   harness: harnessField,
   model: z.string().min(1).optional().meta({ title: "Model", widget: "model", advanced: true }),
+  /**
+   * Tries after the first whose failures are all type or lint errors run on this model (a
+   * cheaper one is enough for those). Absent: every try runs on `model`.
+   */
+  retryModel: z.string().min(1).optional().meta({
+    title: "Model for type and lint retries",
+    description: "A later try that only has type or lint errors to fix runs on this model. Leave empty to use the Model above.",
+    widget: "model",
+    advanced: true,
+  }),
   fixesPerDay: z
     .number()
     .int()

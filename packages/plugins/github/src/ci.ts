@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 
 import { isGithubError, type GhActionsRun, type GhCheckRun, type GithubApi } from "./api.js";
 import { JOB_LOG_BYTES } from "./log-hosts.js";
-import { tailBytes } from "./checks.js";
+import { stripAnsi, tailBytes } from "./checks.js";
 import { withApi, type Scope } from "./scope.js";
 
 /** One failed CI job (or a failed check run or status from outside Actions: `jobId` null). */
@@ -167,12 +167,10 @@ export async function ciOf(s: Scope, fullName: string, sha: string): Promise<CiS
   });
 }
 
-/** ANSI colour and cursor codes, and GitHub's per-line log timestamps. */
-// eslint-disable-next-line no-control-regex
-const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
+/** GitHub's per-line log timestamps. ANSI codes: `stripAnsi` of `checks.ts`. */
 const STAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?/;
 
-export const stripAnsi = (text: string): string => text.replace(ANSI_RE, "");
+export { stripAnsi };
 
 /** Lines that say what failed, in the tools this kind of repo runs. */
 const FAILURE_LINE_RE =

@@ -199,6 +199,8 @@ describe.skipIf(!available)("github.fix", () => {
     // request's base, so the copy's git can say what the change changed.
     expect(w.sandbox.calls.every((x) => x.pluginId === "github" && x.sessionId === row.sessionId)).toBe(true);
     expect(w.sandbox.calls.every((x) => x.base === "0".repeat(40) && x.baseRef === "main")).toBe(true);
+    // Every batch of this pull request shares its sandbox cache (github-loop §2.1).
+    expect(w.sandbox.calls.every((x) => x.cacheKey === `github:${REPO}#1`)).toBe(true);
     // The stacked PR into the PR's own branch, escaped, linking the review.
     const opened = w.gh.openedPulls(REPO);
     expect(opened).toHaveLength(1);
@@ -575,7 +577,7 @@ describe.skipIf(!available)("github.fix", () => {
 
   it("green before, red with the fix: the small fix retries `attempts` times, then pushes nothing", async () => {
     const review = await setup();
-    checksSay((c, before) => before || c !== "pnpm test");
+    checksSay((c, before) => before || c !== "pnpm test", { varies: true });
     const c = ctx({ reviewId: review.id, checks: ["pnpm test"], ...PRESETS.small });
     const out = await fixAll(c);
     expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "attempts_used", fixPrUrl: null } });
@@ -597,14 +599,14 @@ describe.skipIf(!available)("github.fix", () => {
     // A custom count is kept to exactly.
     await w.close();
     const again = await setup();
-    checksSay((cmd, before) => before || cmd !== "pnpm test");
+    checksSay((cmd, before) => before || cmd !== "pnpm test", { varies: true });
     await fixAll(ctx({ reviewId: again.id, checks: ["pnpm test"], attempts: 3 }));
     expect(editRuns()).toHaveLength(3);
   });
 
   it("green before, red with the fix: 'Review and fix issues' iterates, then opens a draft that says so", async () => {
     const review = await setup();
-    checksSay((c, before) => before || c !== "pnpm test");
+    checksSay((c, before) => before || c !== "pnpm test", { varies: true });
     const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test"], ...PRESETS.resolve }));
     expect(editRuns()).toHaveLength(4);
     expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "attempts_used" } });
@@ -626,6 +628,78 @@ describe.skipIf(!available)("github.fix", () => {
     expect(editRuns()).toHaveLength(2);
     expect(prBody()!.draft).toBeUndefined();
     expect(await ledger(fixId(out))).toMatchObject({ attempts: 2, delivered: "stacked" });
+  });
+
+  // ── cheaper tries (github-loop §2.3–2.5) ──────────────────────────────────────────────────
+
+  it("stops when every check left fails exactly as it did with the last try", async () => {
+    const review = await setup();
+    checksSay((c, before) => before || c !== "pnpm test"); // the same failure every time
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test"], ...PRESETS.resolve }));
+    expect(editRuns()).toHaveLength(2);
+    expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "attempts_used" } });
+    expect((out as { summary: string }).summary).toContain("`pnpm test` failed the same way twice; stopped after try 2 of 4.");
+    expect(await ledger(fixId(out))).toMatchObject({ attempts: 2 });
+  });
+
+  it("a later try runs what failed first, then the rest to confirm before anything goes out", async () => {
+    const review = await setup();
+    // `pnpm test` fails with the first try (and its re-run), passes with the second.
+    checksSay((c, before, nth) => before || c !== "pnpm test" || nth >= 3);
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm build", "pnpm test", "pnpm lint"], ...PRESETS.small }));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    expect(editRuns()).toHaveLength(2);
+    const second = editRuns()[1]!.run.sessionId;
+    const calls = w.sandbox.calls.filter((x) => x.sessionId === second).map((x) => x.command);
+    expect(calls).toEqual([INSTALL_COMMAND, "pnpm test", INSTALL_COMMAND, "pnpm build", "pnpm lint"]);
+    // The table has every command, in declared order.
+    for (const cmd of ["pnpm build", "pnpm test", "pnpm lint"]) expect(prBody()!.body).toContain(`| \`${cmd}\` |`);
+    expect(prBody()!.body.indexOf("`pnpm build`")).toBeLessThan(prBody()!.body.indexOf("`pnpm lint`"));
+  });
+
+  it("a try with only type errors left runs on retryModel; the first try and test failures do not", async () => {
+    const review = await setup();
+    const seen = new Map<string, number>();
+    w.sandbox.onExec((_s, q) => {
+      if (q.command === INSTALL_COMMAND || q.rev === sha("a")) return { exitCode: 0, timedOut: false, output: "ok", durationMs: 1 };
+      const nth = (seen.get(q.command) ?? 0) + 1;
+      seen.set(q.command, nth);
+      return { exitCode: 2, timedOut: false, output: `src/a.ts(${nth},5): error TS2322: Type 'string' is not assignable.`, durationMs: 1 };
+    });
+    await fixAll(ctx({ reviewId: review.id, checks: ["pnpm typecheck"], ...PRESETS.resolve, model: "claude-opus-5-5", retryModel: "claude-sonnet-5-5" }));
+    expect(editRuns().length).toBeGreaterThanOrEqual(2);
+    expect(editRuns()[0]!.input.model).toBe("claude-opus-5-5");
+    expect(editRuns()[1]!.input.model).toBe("claude-sonnet-5-5");
+
+    await w.close();
+    const again = await setup();
+    checksSay((c, before) => before || c !== "pnpm test", { varies: true });
+    await fixAll(ctx({ reviewId: again.id, checks: ["pnpm test"], ...PRESETS.resolve, retryModel: "claude-sonnet-5-5" }));
+    expect(editRuns()[1]!.input.model).toBeUndefined();
+  });
+
+  it("names what a fix newly broke inside a command that already failed, and does not push it (soak 0, gap 4)", async () => {
+    const review = await setup();
+    w.sandbox.onExec((_s, q) => {
+      if (q.command === INSTALL_COMMAND) return { exitCode: 0, timedOut: false, output: "ok", durationMs: 1 };
+      const before = q.rev === sha("a");
+      const output = [
+        "@polvo/web:test:  FAIL  test/a.test.tsx > roster > shows the slots",
+        ...(before ? [] : ["@polvo/web:test:  FAIL  test/plugins.test.tsx > GitHub > logs in"]),
+        " Failed:    @polvo/web#test",
+      ].join("\n");
+      return { exitCode: 1, timedOut: false, output, durationMs: 1 };
+    });
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test"], ...PRESETS.small }));
+    expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "attempts_used", fixPrUrl: null } });
+    const summary = (out as { summary: string }).summary;
+    expect(summary).toContain("`pnpm test` already failed, and with this fix 1 more thing fails in it");
+    expect(summary).toContain("test/plugins.test.tsx > GitHub > logs in");
+    expect(w.gh.openedPulls()).toHaveLength(0);
+    // The ledger keeps the comparison; the next try was told what it broke.
+    const row = (await ledger(fixId(out)))!;
+    expect(JSON.stringify(row.checks)).toContain("newlyFailing");
+    expect(editRuns()[1]!.input.prompt).toContain("newlyFailingWithLastTry");
   });
 
   it("runs the baseline once per head, cached in gh_checks", async () => {
