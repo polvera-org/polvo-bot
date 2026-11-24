@@ -1,5 +1,5 @@
 // The queue's `github` entries (github-autofix design 2.6): each kind of what the GitHub plugin's
-// loop leaves on GitHub in words, read-only (only `open`), linking out with `url`, and counted with
+// loop leaves on GitHub in words, read-only (only `open`) but a question (`answer` too), linking out with `url`, and counted with
 // what waits on the owner, so the badge, the pill and the page agree. A plugin that is off gives
 // none; the rest of the queue still shows.
 import { randomUUID } from "node:crypto";
@@ -37,7 +37,7 @@ const checks = [
 ];
 
 describe("github entries", () => {
-  it("each row of the table: read-only, linking out, counted", () => {
+  it("each row of the table: linking out, counted, a question answerable", () => {
     const rows = [
       item({ kind: "question", url: `${PR}#discussion_r11`, question: { text: "Should sessions live in Postgres?", options: ["Postgres", "Valkey"], recommended: "Postgres" } }),
       item({ kind: "answered", count: 2, reason: "daily_cap", message: "Today's 5 fix runs for this repo are used. More tomorrow." }),
@@ -60,7 +60,7 @@ describe("github entries", () => {
         id: `github:${rows[i]!.id}`,
         kind: "github",
         sourceId: rows[i]!.id,
-        actions: ["open"],
+        actions: i === 0 ? ["answer", "open"] : ["open"],
         url: rows[i]!.url,
         link: "/settings/github",
         blocking: false,
@@ -73,6 +73,8 @@ describe("github entries", () => {
     expect(waitingCount(entries)).toBe(6);
     const [question, answered, ready, fix, failed] = entries;
     expect(question!.details).toContainEqual({ label: "Options", value: "Postgres (polvo would pick this); Valkey" });
+    expect(question!.question).toEqual(rows[0]!.question);
+    expect(entries.slice(1).every((e) => e.question === undefined)).toBe(true);
     expect(answered!.problem).toBe("Answered, not started: Today's 5 fix runs for this repo are used. More tomorrow.");
     expect(answered!.asks).toContain("starts it again by itself");
     expect(ready!.asks).toContain("Polvo never merges");
