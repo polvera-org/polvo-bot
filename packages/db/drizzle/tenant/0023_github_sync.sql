@@ -1,0 +1,7 @@
+ALTER TABLE "gh_prs" DROP CONSTRAINT "gh_prs_counts_check";--> statement-breakpoint
+ALTER TABLE "gh_runs" DROP CONSTRAINT "gh_runs_kind_check";--> statement-breakpoint
+ALTER TABLE "gh_runs" DROP CONSTRAINT "gh_runs_reason_check";--> statement-breakpoint
+ALTER TABLE "gh_prs" ADD COLUMN "syncs" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "gh_prs" ADD CONSTRAINT "gh_prs_counts_check" CHECK ("gh_prs"."reviews" >= 0 and "gh_prs"."fix_prs" >= 0 and "gh_prs"."open_questions" >= 0 and "gh_prs"."syncs" >= 0);--> statement-breakpoint
+ALTER TABLE "gh_runs" ADD CONSTRAINT "gh_runs_kind_check" CHECK ("gh_runs"."kind" in ('review', 'fix', 'sync'));--> statement-breakpoint
+ALTER TABLE "gh_runs" ADD CONSTRAINT "gh_runs_reason_check" CHECK ("gh_runs"."reason" is null or ("gh_runs"."state" = 'skipped' and "gh_runs"."reason" in ('own_commit', 'fork', 'duplicate', 'stale_head', 'paused', 'daily_cap', 'pr_cap', 'budget', 'draft', 'too_large', 'nothing_to_fix', 'rounds_used', 'sync_cap')) or ("gh_runs"."state" = 'failed' and "gh_runs"."reason" in ('checkout_failed', 'harness_error', 'invalid_output', 'post_failed', 'push_failed', 'token_problem')) or ("gh_runs"."state" = 'escalated' and "gh_runs"."reason" in ('needs_human', 'checks_failed', 'fix_refused', 'checks_baseline_red', 'attempts_used', 'base_conflict')));

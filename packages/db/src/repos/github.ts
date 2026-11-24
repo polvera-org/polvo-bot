@@ -205,6 +205,33 @@ export type GhPrCiPatch = Partial<
 >;
 
 /**
+ * Takes one base sync of a PR (github-loop design §4.3): `gh_prs.syncs` under `perPr` and, for a
+ * sync that runs an agent (`daily`), one of the day's fix runs under `perDay`. Both or neither, in
+ * the caller's transaction. A PR the trigger never saw has no row and is under its cap.
+ */
+export async function takeGhSync(
+  db: TenantDb,
+  q: { fullName: string; prNumber: number; perPr: number; daily?: { day: string; perDay: number } },
+): Promise<"daily_cap" | "sync_cap" | null> {
+  if (q.perPr <= 0) return "sync_cap";
+  if (q.daily) {
+    if (q.daily.perDay <= 0) return "daily_cap";
+    const daily = await db.execute<{ n: number }>(sql`
+      insert into gh_daily (full_name, day, fixes) values (${q.fullName}, ${q.daily.day}, 1)
+      on conflict (full_name, day) do update set fixes = gh_daily.fixes + 1
+        where gh_daily.fixes < ${q.daily.perDay}
+      returning fixes as n`);
+    if (daily.rows.length === 0) return "daily_cap";
+  }
+  const pr = await db.execute<{ n: number }>(sql`
+    update gh_prs set syncs = syncs + 1
+     where full_name = ${q.fullName} and number = ${q.prNumber} and syncs < ${q.perPr}
+    returning syncs as n`);
+  if (pr.rows.length === 0 && (await getGhPr(db, q.fullName, q.prNumber))) return "sync_cap";
+  return null;
+}
+
+/**
  * Records what the CI watch learned of a PR's head. Only while the PR is still at `headSha`: a
  * newer head is the next tick's business, so a slow read never lands on it.
  */

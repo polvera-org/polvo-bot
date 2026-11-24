@@ -45,6 +45,7 @@ const FIX_SUMMARY = {
   approved: "Fix what I approved",
   all: "Fix what the review found",
   answered: "Fix what I answered",
+  ci: "Fix what CI found",
 } as const;
 
 const off = { status: "failed", error: "The GitHub plugin is switched off in this space.", reason: "error" } as const;
