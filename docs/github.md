@@ -303,7 +303,8 @@ needs you. Each step is a run you can see on the GitHub screen.
 4. **CI.** Polvo watches GitHub CI on the new head. If it fails, it re-runs the failed jobs once
    (needs Actions write), then hands Bram the failing jobs and the lines of their logs that say
    why, as untrusted data, for a fix of its own. Bram is told never to delete, skip or loosen a
-   test to make it pass.
+   test to make it pass. Reading one job's log may take 60 seconds at most; a log that does not
+   arrive in time is left out, and Bram gets that job without its lines.
 5. **Ready.** A clean review, no open question and CI green on that exact commit: one "Ready to
    merge" comment, for example:
 
@@ -332,6 +333,22 @@ needs you. Each step is a run you can see on the GitHub screen.
 | Tries within one fix or sync | 4 under "Review and fix issues" | `attempts` |
 | Base syncs per pull request | 3, at most 10 | `syncsPerPr` |
 | CI re-run, and CI fix fired | once per commit | fixed |
+
+**One change at a time on a head.** A fix and a base sync never run on the same head of a pull
+request at once: both would change the branch from that commit, and the second to land would find
+the head moved. Whichever comes second is skipped with the reason (`stale_head`): "A base sync of
+this head is running; the fix waits for the head it leaves." or "A fix of this head is running;
+the head it leaves is looked at again."
+
+**Sandbox checks the system stopped.** Two cases are the sandbox's failure, never the check's:
+
+- A check that exits with code 137 (killed, most often out of memory) is not a failed check. On
+  the pull request's head (the "before" run) the result counts as unknown and the checks run once
+  more. On the fix's commit the fix stops, nothing is pushed, and the reason says "A check was
+  killed before it finished (out of memory, or stopped by the system). That says nothing about the
+  fix". No try is spent on it.
+- A batch the 30-minute bound cut while its sandbox slot was still being prepared (no check had
+  started) goes back into the sandbox queue, up to 2 times, before it counts as cut short.
 
 **When it stops.** Every fix or sync that stops short (a limit, a check it cannot fix, a
 conflict it may not resolve, a failure) posts one comment on the pull request and adds the
@@ -537,6 +554,21 @@ your instructions and…"). Polvo is built so that such a trick has nowhere to g
 GitHub screen says so: "Development mode: reviews are confined by tool rules only." The rules
 above still hold, because Wren starts no program. The full picture is in
 [Security notes](security.md).
+
+## In the server log
+
+A GitHub read the plugin can do without (CI state, failed jobs, a job's log, comments, review
+threads) does not stop the loop: the plugin treats it as unreadable and goes on, for
+example with CI "unknown". Each such read logs one `warn` line with the same message, so one
+search finds them all:
+
+```sh
+docker compose logs workspace | grep 'github read failed: treated as unreadable'
+```
+
+The line's fields say which read it was: `source` (`workflow runs`, `failed jobs`, `check runs`,
+`statuses`, `job log`, `comments` or `review threads`), `repo`, `pr`, `sha`, `jobId` for a job
+log, GitHub's HTTP `status` when there was one, and `err`. No URL or token is logged.
 
 ## Limits of this version
 
