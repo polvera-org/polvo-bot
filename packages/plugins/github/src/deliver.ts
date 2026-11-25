@@ -16,9 +16,9 @@ import {
 
 import type { GhPull } from "./api.js";
 import type { CheckRow } from "./checks.js";
+import { isFork, shortError } from "./common.js";
 import { storedScopes } from "./connection.js";
 import { buildFixStopped, buildRoundsUsed, roundsMarker, stoppedMarker } from "./markdown.js";
-import { errorText, isFork } from "./review.js";
 import { botUserId, redactorOf, withApi, type Scope } from "./scope.js";
 
 /** What delivery reads of a fix in progress (`fix.ts`'s `Fix`). */
@@ -120,7 +120,7 @@ export async function landing(f: FixScope, pull: GhPull, green: boolean): Promis
       };
     return { kind: "land", defaultBranch: repo.default_branch, anyBranch: mode === "same_repo", opened };
   } catch (err) {
-    ctx.log.warn({ err: errorText(err) }, "github: could not read the branch before landing; opening a stacked PR");
+    ctx.log.warn({ err: shortError(err) }, "github: could not read the branch before landing; opening a stacked PR");
     return { kind: "stacked" };
   }
 }
@@ -155,7 +155,7 @@ export async function sayStop(
   pr: { fullName: string; prNumber: number },
   o: { marker: string; body: string | null },
 ): Promise<void> {
-  const log = (what: string) => (err: unknown) => ctx.log.warn({ err: errorText(err) }, `github: could not ${what}`);
+  const log = (what: string) => (err: unknown) => ctx.log.warn({ err: shortError(err) }, `github: could not ${what}`);
   if (o.body) {
     const said = await withApi(s, (api) => api.comments(pr.fullName, pr.prNumber)).catch(() => null);
     if (said && !said.some((k) => (k.body ?? "").includes(o.marker)))
@@ -167,7 +167,7 @@ export async function sayStop(
 /** The comment on the PR a fix landed on (`buildFixPr` with `landed`). A failure is only logged. */
 export async function sayLanded(f: FixScope, body: string): Promise<void> {
   await withApi(f.s, (api) => api.comment(f.review.fullName, f.review.prNumber, body)).catch((err: unknown) =>
-    f.ctx.log.warn({ err: errorText(err) }, "github: could not say where the fix landed"),
+    f.ctx.log.warn({ err: shortError(err) }, "github: could not say where the fix landed"),
   );
 }
 
@@ -181,7 +181,7 @@ export async function sayStopped(f: FixScope, ledgerId: string, body: string): P
   const said = await withApi(s, (api) => api.comments(review.fullName, review.prNumber)).catch(() => []);
   if (said.some((k) => (k.body ?? "").includes(stoppedMarker(ledgerId)))) return;
   await withApi(s, (api) => api.comment(review.fullName, review.prNumber, body)).catch((err: unknown) =>
-    ctx.log.warn({ err: errorText(err) }, "github: could not say why the fix stopped"),
+    ctx.log.warn({ err: shortError(err) }, "github: could not say why the fix stopped"),
   );
 }
 
@@ -201,7 +201,7 @@ export async function sayRoundsUsed(f: FixScope, ledgerId: string): Promise<void
   if (said.some((k) => (k.body ?? "").includes(roundsMarker(ledgerId)))) return;
   const body = buildRoundsUsed({ rounds: ctx.config.fixPrsPerPr, findings: f.findings, ledgerId, redact: redactorOf(ctx.services) });
   await withApi(s, (api) => api.comment(review.fullName, review.prNumber, body)).catch((err: unknown) =>
-    ctx.log.warn({ err: errorText(err) }, "github: could not say the fix rounds are used"),
+    ctx.log.warn({ err: shortError(err) }, "github: could not say the fix rounds are used"),
   );
 }
 

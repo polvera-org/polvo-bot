@@ -26,13 +26,14 @@ import type { GithubRunReason, GithubSyncNodeConfig, GithubSyncNodeOutput } from
 
 import { isGithubError, type GhPull } from "./api.js";
 import { checkFailuresPrompt, checksOutcome, failuresOf, ledgerChecks, saveBaseline, type CheckFailure } from "./checks.js";
+import { isFork, PLUGIN_ID, shortError } from "./common.js";
 import { TOKEN_SLOT } from "./connection.js";
 import { cannotPush, ciGated, isOwnBranch, openedByPolvo, sayStop } from "./deliver.js";
 import { cloneUrlOf } from "./env.js";
 import { names, runChecks } from "./fix-checks.js";
 import { FIX_ESTIMATE_MICROUSD } from "./fix.js";
 import { syncPrompt } from "./prompt.js";
-import { errorText, isFork, PLUGIN_ID, UNTRUSTED_HARNESSES } from "./review.js";
+import { UNTRUSTED_HARNESSES } from "./review.js";
 import { botUserId, emitRun, markOf, pauseOf, withApi, type Scope } from "./scope.js";
 import { dayOf } from "./store.js";
 
@@ -248,7 +249,7 @@ async function launch(y: Sync, pull: GhPull, state: "behind" | "dirty"): Promise
       await withApi(s, (api) => api.updateBranch(cfg.repo, cfg.prNumber, pull.head.sha.toLowerCase()));
     } catch (err) {
       if (isGithubError(err) && (err.kind === "unauthorized" || err.kind === "forbidden")) return settle("failed", "token_problem", err.message);
-      return settle("failed", "push_failed", `GitHub did not update the branch: ${errorText(err)}`);
+      return settle("failed", "push_failed", `GitHub did not update the branch: ${shortError(err)}`);
     }
     await y.audit("github.sync.update_branch", row, { base: pull.base.ref });
     return settle("fixed", null, `Asked GitHub to update ${pull.head.ref} from ${pull.base.ref}.`, { delivered: "landed" });
@@ -267,10 +268,10 @@ async function launch(y: Sync, pull: GhPull, state: "behind" | "dirty"): Promise
 function startFailure(err: unknown): [Ended, GithubRunReason, string] {
   const e = err as { code?: string; detail?: { reason?: string } };
   if (e.code === "refused" && e.detail?.reason === "merge_refused")
-    return ["escalated", "base_conflict", `${errorText(err)}. A person resolves these.`];
-  if (e.code === "conflict" && /stale/i.test(errorText(err)))
+    return ["escalated", "base_conflict", `${shortError(err)}. A person resolves these.`];
+  if (e.code === "conflict" && /stale/i.test(shortError(err)))
     return ["skipped", "stale_head", "The pull request or its base moved before the sync started."];
-  return ["failed", "checkout_failed", errorText(err)];
+  return ["failed", "checkout_failed", shortError(err)];
 }
 
 async function settleRow(
@@ -350,7 +351,7 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
   const costUsd = (row.costUsd ?? 0) + outcome.costMicrousd / 1e6;
   const discard = () =>
     managed.discardFix(s.space, { pluginId: PLUGIN_ID, sessionId }).catch((err: unknown) => {
-      ctx.log.warn({ err: errorText(err) }, "github: could not remove a sync checkout");
+      ctx.log.warn({ err: shortError(err) }, "github: could not remove a sync checkout");
     });
   const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
     await discard();
@@ -374,7 +375,7 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
     if (!committed.sha) return settle("escalated", "base_conflict", "The merge could not be committed.");
     sha = committed.sha;
   } catch (err) {
-    return settle("escalated", "base_conflict", `The conflicts were not resolved: ${errorText(err)}`);
+    return settle("escalated", "base_conflict", `The conflicts were not resolved: ${shortError(err)}`);
   }
 
   // 2. Checks against the head: a merge may leave a check failing as it failed before, never break
@@ -399,11 +400,11 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
   try {
     pull = await withApi(s, (api) => api.pull(cfg.repo, cfg.prNumber));
   } catch (err) {
-    return settle("failed", "push_failed", `The pull request could not be read before pushing: ${errorText(err)}`, ledger);
+    return settle("failed", "push_failed", `The pull request could not be read before pushing: ${shortError(err)}`, ledger);
   }
   if (isFork(pull) || pull.state !== "open" || pull.head.sha.toLowerCase() !== row.headSha)
     return settle("skipped", "stale_head", "The pull request moved on while the sync ran; the merge was thrown away.", ledger);
-  const refused = await mayChange(y, pull).catch((err: unknown) => `its branch could not be read (${errorText(err)}).`);
+  const refused = await mayChange(y, pull).catch((err: unknown) => `its branch could not be read (${shortError(err)}).`);
   if (refused) return settle("escalated", "base_conflict", `The merge was not pushed: ${refused}`, ledger);
   const repo = await withApi(s, (api) => api.repo(cfg.repo));
   let pushed: string;
@@ -423,14 +424,14 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
   } catch (err) {
     const e = err as { code?: string; detail?: { reason?: string } };
     if (e.detail?.reason === "head_moved") return settle("skipped", "stale_head", "The pull request moved on while the sync ran; the merge was thrown away.", ledger);
-    if (e.code === "refused") return settle("escalated", "base_conflict", `The merge was not pushed: ${errorText(err)}`, ledger);
-    return settle("failed", "push_failed", errorText(err), ledger);
+    if (e.code === "refused") return settle("escalated", "base_conflict", `The merge was not pushed: ${shortError(err)}`, ledger);
+    return settle("failed", "push_failed", shortError(err), ledger);
   }
   await y.audit("github.sync.land", row, { branch: pull.head.ref, pushedSha: pushed });
   // The merge is the head now, and these are its checks.
   if (checks)
     await saveBaseline(s, { fullName: cfg.repo, headSha: pushed, commands: cfg.checks, results: checks.rows.map((r) => r.secondRun ?? r.fix) }).catch((err: unknown) =>
-      ctx.log.warn({ err: errorText(err) }, "github: could not record the merge's checks"),
+      ctx.log.warn({ err: shortError(err) }, "github: could not record the merge's checks"),
     );
   const gate = ci ? " GitHub CI on the pull request checks it." : "";
   return settle("fixed", null, `Merged ${pull.base.ref} into ${pull.head.ref} as ${pushed}.${gate}`, { delivered: "landed", ...ledger });

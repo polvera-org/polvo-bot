@@ -31,7 +31,7 @@ import {
   type CheckRow,
 } from "./checks.js";
 import { ciOf } from "./ci.js";
-import { errorText, PLUGIN_ID } from "./review.js";
+import { PLUGIN_ID, shortError } from "./common.js";
 import { redactorOf, withApi, type Scope } from "./scope.js";
 
 /** What the checks read of a fix, or of a base sync (`sync.ts`), in progress. */
@@ -48,7 +48,7 @@ async function baseOf(f: ChecksScope): Promise<CheckBase | null> {
     const pull = await withApi(f.s, (api) => api.pull(f.review.fullName, f.review.prNumber));
     return checkBaseOf(pull.base);
   } catch (err) {
-    f.ctx.log.warn({ err: errorText(err) }, "github: could not read the pull request's base; the checks run without it");
+    f.ctx.log.warn({ err: shortError(err) }, "github: could not read the pull request's base; the checks run without it");
     return null;
   }
 }
@@ -132,7 +132,7 @@ export async function runChecks(f: ChecksScope, sessionId: string, fixSha: strin
     if (!confirm) return stopped;
     return { kind: "ran", rows: mergeRows(ran, confirm) };
   } catch (err) {
-    return { kind: "failed", message: `The checks could not run: ${errorText(err)} Nothing was pushed.` };
+    return { kind: "failed", message: `The checks could not run: ${shortError(err)} Nothing was pushed.` };
   }
 }
 
@@ -215,7 +215,7 @@ export async function headCiGreen(f: ChecksScope): Promise<boolean> {
   try {
     return (await ciOf(f.s, f.review.fullName, f.review.headSha)).state === "green";
   } catch (err) {
-    f.ctx.log.warn({ err: errorText(err) }, "github: could not read CI on the head; no check counts as sandbox-only");
+    f.ctx.log.warn({ err: shortError(err) }, "github: could not read CI on the head; no check counts as sandbox-only");
     return false;
   }
 }

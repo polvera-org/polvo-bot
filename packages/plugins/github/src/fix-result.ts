@@ -10,7 +10,7 @@ import {
   type GithubRunReason,
 } from "@polvo/shared";
 
-import { errorText } from "./review.js";
+import { shortError } from "./common.js";
 
 type Ctx = NodeRunContext<GithubFixNodeConfig>;
 type Result = NodeResult<GithubFixNodeOutput>;
@@ -71,8 +71,8 @@ export async function approvedFor(ctx: Ctx, review: GhRun): Promise<boolean> {
 /** Maps a failed `Runs.start` to the ledger's words. */
 export function startError(err: unknown): { state: "skipped" | "failed"; reason: GithubRunReason; message: string } {
   const code = (err as { code?: string }).code;
-  if (code === "conflict" && /stale/i.test(errorText(err)))
+  if (code === "conflict" && /stale/i.test(shortError(err)))
     return { state: "skipped", reason: "stale_head", message: "The pull request moved on before the fix started." };
-  if (code === "unavailable" || code === "harness_unavailable") return { state: "failed", reason: "harness_error", message: errorText(err) };
-  return { state: "failed", reason: "checkout_failed", message: errorText(err) };
+  if (code === "unavailable" || code === "harness_unavailable") return { state: "failed", reason: "harness_error", message: shortError(err) };
+  return { state: "failed", reason: "checkout_failed", message: shortError(err) };
 }

@@ -41,9 +41,9 @@ export {
 } from "./bundle.js";
 export { buildNodes, reviewOutput, reviewResult, type ScopeOf } from "./nodes.js";
 export { buildTools, REVIEW_TOOL_WAIT_MS } from "./tools.js";
+export { PLUGIN_ID } from "./common.js";
 export {
   CURSOR_REFUSED,
-  PLUGIN_ID,
   UNTRUSTED_HARNESSES,
   finishReview,
   ledgerOf,
