@@ -84,8 +84,11 @@ export interface ApiDeps {
    * deps): the sign-in routes answer 404.
    */
   harnessLogin?: HarnessLogin;
-  /** Each sign-in recipe's secret slot, by plugin id: where the token is stored. */
-  harnessLoginSlots?: Record<string, string>;
+  /**
+   * Each sign-in recipe's secret slot, by plugin id: where the token is stored. Null: the sign-in
+   * keeps a login file in the space's state folder instead (Codex, Antigravity).
+   */
+  harnessLoginSlots?: Record<string, string | null>;
   /** The app version, for `GET /about` and `GET /health`. */
   version: string;
   /** Where the server runs, in plain words, for Settings › About. Default "This computer". */

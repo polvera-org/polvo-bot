@@ -262,11 +262,25 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
 
   const buildPath = harnessBuildPath(config, dataDir);
 
+  let spaceStates: Engine["internals"]["spaces"] | null = null;
   const { harnessInstaller, managedBins, harnessLogin, loginRecipes } = createHarnessServices({
     config,
     dataDir,
     egress,
     log,
+    // Where a file sign-in (Codex, Antigravity) is kept: the folder the engine hands that space's
+    // runs as `stateDir`, and their user. Read when a sign-in asks, long after the engine exists.
+    spaceState: async (spaceId) => {
+      const open = spaceStates;
+      if (!open) throw new Error("the engine is not built yet");
+      let rt = open.get(spaceId);
+      if (!rt) {
+        const row = (await listSpaces()).find((s) => s.id === spaceId);
+        if (!row) throw new Error("that space does not exist");
+        rt = await open.resolve(spaceRefOf(row));
+      }
+      return { dir: open.paths(rt).harnessState, runAs: rt.runAs };
+    },
     ...(opts.harnessInstaller ? { installer: opts.harnessInstaller } : {}),
     ...(opts.harnessLogin ? { login: opts.harnessLogin } : {}),
   });
@@ -337,6 +351,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     router: routerHook(createRouter({ ...routerCfg, redact })),
   };
   const engine = createEngine(engineOptions);
+  spaceStates = engine.internals.spaces;
   onEgressDecision = (d) => engine.runs.recordEgress(d);
   const delegation = createDelegation(engine, engineOptions);
   engine.extend(delegation);

@@ -26,6 +26,7 @@
   "dependencies": {
     "@fastify/multipart": "10.1.4",
     "@fastify/static": "10.1.8",
+    "@polvo/acp": "workspace:*",
     "@polvo/automations": "workspace:*",
     "@polvo/base": "workspace:*",
     "@polvo/bundles": "workspace:*",
@@ -33,7 +34,9 @@
     "@polvo/engine": "workspace:*",
     "@polvo/kernel": "workspace:*",
     "@polvo/pages": "workspace:*",
+    "@polvo/plugin-antigravity": "workspace:*",
     "@polvo/plugin-claude": "workspace:*",
+    "@polvo/plugin-codex": "workspace:*",
     "@polvo/plugin-cursor": "workspace:*",
     "@polvo/plugin-github": "workspace:*",
     "@polvo/plugin-research": "workspace:*",

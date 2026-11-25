@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { firstPartyPlugins, harnessLoginRecipes, harnessRecipes, harnessesForProbe } from "../src/plugins/registry.js";
+
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src");
 const REGISTRY = path.join("plugins", "registry.ts");
 
@@ -28,8 +30,55 @@ describe("plugin registry (H-06)", () => {
 
   it("no route names a first-party plugin id to branch on", () => {
     const offenders = sources(path.join(SRC, "routes"))
-      .filter((f) => /===?\s*["'](slack|claude|cursor|research)["']/.test(readFileSync(f, "utf8")))
+      .filter((f) => /===?\s*["'](slack|claude|cursor|codex|antigravity|research)["']/.test(readFileSync(f, "utf8")))
       .map((f) => path.relative(SRC, f));
     expect(offenders).toEqual([]);
+  });
+
+  it("ships four harness plugins; Codex and Antigravity are off until switched on", () => {
+    const harnesses = firstPartyPlugins().filter((p) => p.manifest.provides.includes("harness"));
+    expect(harnesses.map((p) => p.manifest.id)).toEqual(["claude", "cursor", "codex", "antigravity"]);
+    expect(harnesses.filter((p) => p.manifest.defaultEnabled).map((p) => p.manifest.id)).toEqual(["claude"]);
+    // Approvals ask unless the owner says otherwise; Claude Code stays on its CLI transport.
+    for (const id of ["claude", "codex", "antigravity"]) {
+      const fields = harnesses.find((p) => p.manifest.id === id)!.manifest.settings?.fields ?? [];
+      expect(fields.find((f) => f.key === "approvals")).toMatchObject({ kind: "select", default: "ask" });
+    }
+    const claude = harnesses[0]!.manifest.settings?.fields ?? [];
+    expect(claude.find((f) => f.key === "transport")).toMatchObject({ kind: "select", default: "cli" });
+  });
+
+  it("every harness plugin has an install recipe; Claude Code owns its CLI and its ACP adapter", () => {
+    const recipes = harnessRecipes();
+    expect(recipes.map((r) => [r.id, r.plugin ?? r.id])).toEqual([
+      ["claude", "claude"],
+      ["claude-acp", "claude"],
+      ["cursor", "cursor"],
+      ["codex", "codex"],
+      ["antigravity", "antigravity"],
+    ]);
+    const plugins = new Set(firstPartyPlugins().map((p) => p.manifest.id));
+    for (const r of recipes) expect(plugins.has(r.plugin ?? r.id)).toBe(true);
+  });
+
+  it("sign-ins: Claude Code's token goes to its secret field; Codex and Antigravity keep a login file", () => {
+    const logins = harnessLoginRecipes({ node: "/usr/bin/node" });
+    expect(logins.map((l) => [l.recipe.id, l.recipe.kind ?? "token", l.slot])).toEqual([
+      ["claude", "token", "token"],
+      ["codex", "file", null],
+      ["antigravity", "file", null],
+    ]);
+    // A sign-in runs the installed artifact of the recipe with its own id.
+    const installable = new Set(harnessRecipes().map((r) => r.id));
+    for (const l of logins) expect(installable.has(l.recipe.id)).toBe(true);
+    // Codex types a code on OpenAI's page (nothing pasted back); Antigravity takes a pasted code.
+    const [, codex, antigravity] = logins.map((l) => l.recipe);
+    expect(codex).not.toHaveProperty("checkCode");
+    expect(antigravity).toHaveProperty("checkCode");
+  });
+
+  it("the setup screen probes by recipe id, from the bins it is given", () => {
+    const probes = harnessesForProbe({ bins: { claude: "/opt/x/claude" }, searchPath: null, devLogin: null, buildPath: [] });
+    expect(probes.map((h) => h.id)).toEqual(["claude", "cursor"]);
   });
 });

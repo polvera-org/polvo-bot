@@ -485,7 +485,14 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
         req.log.debug({ err, pluginId }, "harness model list failed: shown empty");
         models = [];
       }
-      items.push({ id: h.id, name: h.name, models, reportsCost: h.capabilities.cost !== "none", pluginId });
+      items.push({
+        id: h.id,
+        name: h.name,
+        models,
+        reportsCost: h.capabilities.cost !== "none",
+        untrusted: h.capabilities.untrusted === true,
+        pluginId,
+      });
     }
     return { items };
   });
