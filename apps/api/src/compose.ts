@@ -209,6 +209,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     dataDir,
     isSensitivePath,
     knownHostsFile: path.join(dataDir, "known_hosts"),
+    log: log.child({ area: "workspaces" }),
     ...(loopbackGitBase ? { allowLoopbackHttp: { base: loopbackGitBase } } : {}),
   });
   let egress: EgressProxy | null = null;

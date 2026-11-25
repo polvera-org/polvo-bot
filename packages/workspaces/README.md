@@ -20,7 +20,8 @@ set. Errors are `WorkspaceError` with a `code` (`confinement`, `notfound`, `busy
 Two options are worth knowing (the full list is `WorkspacesOptions` in `src/types.ts`):
 
 - `log` (optional, a kernel `Logger`): where handled failures go, such as a best-effort cleanup
-  that left a folder behind or a GitHub call that answered `failed`. Default: nothing is logged.
+  that left a folder behind or a GitHub call that answered `failed`. Default: nothing is logged;
+  the API passes its logger (area `workspaces`).
 - `allowLoopbackHttp: { base }` (dev and test only): remotes under a loopback `http://` base (a
   fake GitHub) may use plain http. The package reads no environment: the caller decides when to
   pass it. The API passes it only outside production, from `POLVO_GITHUB_GIT_BASE`. The base must
