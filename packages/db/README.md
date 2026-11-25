@@ -205,9 +205,9 @@ One polvo process per SQLite directory: `polvo.db.lock` is a small SQLite databa
 process holds a write lock for its lifetime. The kernel drops it when the process dies (crash,
 `kill -9`, OOM), so a restart never finds a stale lock; a second process gets
 `DatabaseLockedError` (`code: "database_locked"`, with the holder's pid when readable). The file
-stays in the directory and is never deleted. A plain-text pid file left by an earlier build is
-replaced in place when its process is gone; any other non-lock file there fails with
-`LockFileInvalidError` (`code: "lock_file_invalid"`).
+stays in the directory and is never deleted. Any other file there (a plain-text pid file of an
+unreleased earlier build included) fails with `LockFileInvalidError`
+(`code: "lock_file_invalid"`): delete it once no polvo process runs.
 
 ## Running migrations
 

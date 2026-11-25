@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, openSync, readFileSync, statSync, truncateSync } from "node:fs";
+import { chmodSync, closeSync, openSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { isErrno } from "@polvo/base/node";
@@ -23,7 +23,7 @@ export class DatabaseLockedError extends DbError<"database_locked"> {
   }
 }
 
-/** The lock file is neither a polvo lock nor an older polvo's pid file. */
+/** The lock file is not a polvo lock. */
 export class LockFileInvalidError extends DbError<"lock_file_invalid"> {
   constructor(
     readonly path: string,
@@ -58,10 +58,6 @@ const resultCode = (err: unknown): number =>
  * process's POSIX locks).
  */
 export function acquireLock(path: string): () => void {
-  return take(path, false);
-}
-
-function take(path: string, legacyReplaced: boolean): () => void {
   create(path);
   const conn = new DatabaseSync(path); // timeout 0: a held lock fails at once
   try {
@@ -78,44 +74,14 @@ function take(path: string, legacyReplaced: boolean): () => void {
     const pid = code === SQLITE_BUSY ? holderPid(conn) : undefined;
     conn.close();
     if (code === SQLITE_BUSY) throw new DatabaseLockedError(path, pid, { cause: err });
-    if (code !== SQLITE_NOTADB) throw err;
-    const legacy = legacyPid(path);
-    if (legacy === undefined || legacyReplaced)
-      throw new LockFileInvalidError(path, { cause: err });
-    if (legacy !== process.pid && pidAlive(legacy))
-      throw new DatabaseLockedError(path, legacy, { cause: err });
-    // A pid file left by an older polvo whose process is gone: empty it in place (never delete,
-    // see above); SQLite takes an empty file as a new database. Nothing in this process holds a
-    // SQLite lock on it, since it was not a database, so the descriptor this opens drops none.
-    truncateSync(path, 0);
-    return take(path, true);
+    if (code === SQLITE_NOTADB) throw new LockFileInvalidError(path, { cause: err });
+    throw err;
   }
   return () => {
     if (!conn.isOpen) return;
     if (conn.isTransaction) conn.exec("ROLLBACK");
     conn.close();
   };
-}
-
-/**
- * The pid in an older polvo's lock: a plain-text file holding only the owner's pid (written with
- * O_EXCL, never a SQLite database). `undefined` when the file is anything else.
- */
-function legacyPid(path: string): number | undefined {
-  if (statSync(path).size > 20) return undefined;
-  const text = readFileSync(path, "utf8").trim();
-  return /^[1-9]\d*$/.test(text) ? Number(text) : undefined;
-}
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    if (isErrno(err, "EPERM")) return true;
-    if (isErrno(err, "ESRCH")) return false;
-    throw err;
-  }
 }
 
 /** Creates the lock file 0600 if it is missing; an existing one is left untouched. */
