@@ -25,6 +25,7 @@ export function addRunUserHold(fn: RunUserHold): () => void {
  */
 export async function holdRunUser(runAs: RunAs | null | undefined): Promise<() => void> {
   if (!runAs || holders.size === 0) return () => {};
+  // ignore: a holder that fails holds nothing, so there is nothing to release
   const releases = await Promise.all([...holders].map((h) => h(runAs).catch(() => () => {})));
   let done = false;
   return () => {
