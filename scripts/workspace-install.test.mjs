@@ -94,12 +94,26 @@ case $1 in
         exit 0 ;;
       stop) rm -f "$S/up" "$S/crash-loop"; objects | awk -v p="$proj" '$1 == "container" && $4 == p { $7 = "exited" } { print }' | set_objects; exit 0 ;;
       down) rm -f "$S/up" "$S/crash-loop"; objects | awk -v p="$proj" '$4 != p' | set_objects; exit 0 ;;
+      run)
+        # A one-off container of the workspace image (SQLite backup and restore, stack stopped).
+        case "$*" in
+          *db-user-count*)
+            if [ -f "$S/accounts-fail" ]; then cat "$S/accounts-fail" >&2; exit 2; fi
+            cat "$S/accounts" 2>/dev/null || echo 0; exit 0 ;;
+          *db-restore*)
+            if [ -f "$S/db-restore-fail" ]; then echo "/var/lib/polvo/tmp/x has no plain manifest.json: not a polvo SQLite backup" >&2; exit 1; fi
+            echo "Restored 2 database files from x (backup of 2026-11-25T00:00:00.000Z) into /var/lib/polvo/db."
+            echo "The database as it was is in /var/lib/polvo/db.before-restore-20261125T000000Z; delete it once you are satisfied."
+            exit 0 ;;
+          *) exit 0 ;;
+        esac ;;
       logs) [ -f "$S/boot-isolation-fail" ] && echo "workspace-1  | Error: POLVO_REQUIRE_ISOLATION=1 and the isolation self-test did not pass, so the API does not start."; exit 0 ;;
       exec)
         case "$*" in
           *verify*) if [ -f "$S/verify-fail" ] && [ "$(grep -c '^POLVO_VERSION=0.2.0' "$STUB_DIR_ENV" 2>/dev/null)" != 0 ]; then echo "FAIL a pool uid reached 1.1.1.1:443"; exit 1; fi; echo "ok  every wall"; exit 0 ;;
           *pg_dump*) printf 'PGDMP-stub'; exit 0 ;;
-          *"select count"*)
+          *db-backup*) exit 0 ;;
+          *"select count"* | *db-user-count*)
             if [ -f "$S/accounts-fail" ]; then cat "$S/accounts-fail" >&2; exit 2; fi
             cat "$S/accounts" 2>/dev/null || echo 0; exit 0 ;;
           *) cat >/dev/null; exit 0 ;;
@@ -180,6 +194,12 @@ case $1 in
     exit 0 ;;
   run)
     case "$*" in
+      *"-C /var/lib/polvo/tmp/db-backup."*)
+        # What polvo db-backup leaves in the volume's tmp/, as tar streams it out.
+        d="$S/sqlite-copy"; rm -rf "$d"; mkdir -p "$d/spaces"
+        echo '{}' >"$d/manifest.json"; printf 'SQLite format 3' >"$d/polvo.db"
+        printf 'SQLite format 3' >"$d/spaces/space_0123456789abcdef0123456789abcdef.db"
+        COPYFILE_DISABLE=1 tar -cf - -C "$d" .; exit 0 ;;
       *--create*)
         # The real tar of this machine, with the excludes it was given, over $S/volume.
         excl=(); for a in "$@"; do case $a in --exclude=*) excl+=("$a") ;; esac; done
@@ -428,20 +448,23 @@ test("runtime present: uses it as it is, scoped to its own processes, and instal
   assert.equal(env.POLVO_COMPOSE, "plugin");
   assert.equal(env.COMPOSE_PROJECT_NAME, "t1");
   assert.equal(env.POLVO_DATA_VOLUME, "t1_data");
-  // The installer's installs run on Postgres: by hand, `docker compose` names both files too.
-  assert.equal(env.COMPOSE_FILE, "compose.yaml:compose.postgres.yaml");
+  // SQLite, the default: in the data volume, no Postgres overlay, no database volume.
+  assert.equal(env.COMPOSE_FILE, undefined);
+  assert.equal(env.POLVO_PG_VOLUME, undefined);
   assert.equal(env.POLVO_HOST_PORT, String(p1));
   assert.equal(env.POLVO_MEMORY, "5g");
   const l = log(w);
   assert.match(env.POLVO_INSTALL_ID, /^[0-9a-f]{32}$/);
   const label = `--label org.polvera.polvo.install=${env.POLVO_INSTALL_ID} --label org.polvera.polvo.dir=${w.dir}`;
   assert.ok(l.includes(`docker volume create ${label} t1_data`), l);
-  assert.ok(l.includes(`docker volume create ${label} t1_pgdata`), l);
+  assert.ok(l.includes(`docker volume create ${label} t1_harness`), l);
+  assert.doesNotMatch(l, /volume create .*t1_pgdata/);
   assert.match(l, /docker pull ghcr\.io\/polvera-org\/polvo:0\.1\.0/);
   assert.match(
     l,
-    /docker compose --project-directory \S+ -f \S+compose\.yaml -f \S+compose\.postgres\.yaml -p t1 up -d --wait --no-build/,
+    /docker compose --project-directory \S+ -f \S+compose\.yaml -p t1 up -d --wait --no-build/,
   );
+  assert.doesNotMatch(l, /compose\.postgres\.yaml/);
   assert.match(
     l,
     /exec -T -u polvo workspace node \/opt\/polvo\/current\/apps\/api\/bin\/polvo\.mjs verify/,
@@ -454,8 +477,9 @@ test("runtime present: uses it as it is, scoped to its own processes, and instal
   for (const c of scoped) assert.match(c, /DOCKER_CONTEXT=desktop-linux/, c);
   // Secrets: 0600 in a 0700 dir, isolation required, never printed.
   assert.equal(mode(w.dir), 0o700);
-  for (const f of ["polvo.env", "postgres.env", "test-postgres.env", ".env"])
+  for (const f of ["polvo.env", "test-postgres.env", ".env"])
     assert.equal(mode(path.join(w.dir, f)), 0o600, f);
+  assert.ok(!existsSync(path.join(w.dir, "postgres.env")), "postgres.env on a SQLite install");
   const pe = envOf(path.join(w.dir, "polvo.env"));
   assert.match(pe.CREDENTIALS_MASTER_KEY, /^[0-9a-f]{64}$/);
   assert.match(pe.BETTER_AUTH_SECRET, /^[0-9a-f]{64}$/);
@@ -463,19 +487,59 @@ test("runtime present: uses it as it is, scoped to its own processes, and instal
   assert.equal(pe.POLVO_REQUIRE_ISOLATION, "1");
   assert.equal(pe.POLVO_PUBLIC_URL, `http://localhost:${p1}`);
   assert.equal(pe.POLVO_MAX_RUNS, "2");
-  const pg = envOf(path.join(w.dir, "postgres.env")).POSTGRES_PASSWORD;
-  assert.equal(pe.DATABASE_URL, `postgres://polvo:${pg}@db:5432/polvo`);
+  assert.equal(pe.DATABASE_URL, undefined);
+  assert.equal(pe.POLVO_DB, undefined);
+  const tpg = envOf(path.join(w.dir, "test-postgres.env")).POSTGRES_PASSWORD;
+  assert.match(pe.POLVO_TEST_PG_URL, new RegExp(`^postgres://postgres:${tpg}@127\\.0\\.0\\.1:5442/postgres$`));
   for (const secret of [
     pe.CREDENTIALS_MASTER_KEY,
     pe.BETTER_AUTH_SECRET,
     pe.POLVO_SETUP_TOKEN,
-    pg,
+    tpg,
   ]) {
     assert.ok(!r.all.includes(secret), "a secret was printed");
     assert.ok(!l.includes(secret), "a secret reached a command line");
   }
   assert.ok(existsSync(path.join(w.dir, "bin/polvo")));
   assert.match(r.out, /POLVO_SETUP_TOKEN/);
+});
+
+test("--postgres: postgres.env, DATABASE_URL, the overlay and the database volume; an existing install keeps its database", async () => {
+  const w = world();
+  const [p1, p2] = await ports();
+  const args = ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)];
+  const r = run(w, [...args, "--postgres", "--project", "t2"]);
+  assert.equal(r.code, 0, r.all);
+  const env = envOf(path.join(w.dir, ".env"));
+  // By hand, `docker compose` names both files too.
+  assert.equal(env.COMPOSE_FILE, "compose.yaml:compose.postgres.yaml");
+  assert.equal(env.POLVO_PG_VOLUME, "t2_pgdata");
+  const l = log(w);
+  assert.match(l, /docker volume create .* t2_pgdata$/m);
+  assert.match(
+    l,
+    /docker compose --project-directory \S+ -f \S+compose\.yaml -f \S+compose\.postgres\.yaml -p t2 up -d --wait --no-build/,
+  );
+  for (const f of ["polvo.env", "postgres.env", "test-postgres.env"])
+    assert.equal(mode(path.join(w.dir, f)), 0o600, f);
+  const pe = envOf(path.join(w.dir, "polvo.env"));
+  const pg = envOf(path.join(w.dir, "postgres.env")).POSTGRES_PASSWORD;
+  assert.match(pg, /^[0-9a-f]{48}$/);
+  assert.equal(pe.DATABASE_URL, `postgres://polvo:${pg}@db:5432/polvo`);
+  assert.ok(!r.all.includes(pg) && !l.includes(pg), "the database password was printed");
+  // A re-run without the flag stays on Postgres (postgres.env decides).
+  assert.equal(run(w, ["--yes", "--no-open"]).code, 0);
+  assert.equal(envOf(path.join(w.dir, ".env")).COMPOSE_FILE, "compose.yaml:compose.postgres.yaml");
+  // A SQLite install is not moved by the flag: refused, nothing written.
+  const w2 = world();
+  const [q1, q2] = await ports();
+  assert.equal(run(w2, ["--yes", "--no-open", "--port", String(q1), "--pages-port", String(q2)]).code, 0);
+  const before = sha(path.join(w2.dir, "polvo.env"));
+  const r2 = run(w2, ["--yes", "--no-open", "--postgres"]);
+  assert.equal(r2.code, 1, r2.all);
+  assert.match(r2.all, /this install runs on SQLite .* --postgres is for a new install/);
+  assert.ok(!existsSync(path.join(w2.dir, "postgres.env")));
+  assert.equal(sha(path.join(w2.dir, "polvo.env")), before);
 });
 
 test("runtime present but stopped: says how to start it, changes nothing, exits 3", async () => {
@@ -543,7 +607,7 @@ test("no runtime, colima: Homebrew, own profile, context and ~/.ssh/config untou
   assert.equal(env.POLVO_COMPOSE, "standalone");
   assert.match(
     l,
-    /^docker-compose --project-directory \S+ -f \S+ -f \S+compose\.postgres\.yaml -p polvo-ws up -d --wait --no-build$/m,
+    /^docker-compose --project-directory \S+ -f \S+compose\.yaml -p polvo-ws up -d --wait --no-build$/m,
   );
 });
 
@@ -667,7 +731,7 @@ test("re-run: an idempotent repair; secrets and settings untouched", async () =>
   const [p1, p2] = await ports();
   const args = ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)];
   assert.equal(run(w, args).code, 0);
-  const files = ["polvo.env", "postgres.env", "test-postgres.env", ".env"].map((f) =>
+  const files = ["polvo.env", "test-postgres.env", ".env"].map((f) =>
     path.join(w.dir, f),
   );
   const before = files.map(sha);
@@ -676,7 +740,8 @@ test("re-run: an idempotent repair; secrets and settings untouched", async () =>
   assert.match(r.all, /existing install/);
   assert.match(r.all, /kept the existing secrets/);
   assert.deepEqual(files.map(sha), before);
-  assert.equal(log(w).match(/volume create/g).length, 3, "volumes created once");
+  // Data and harness: SQLite has no database volume.
+  assert.equal(log(w).match(/volume create/g).length, 2, "volumes created once");
 });
 
 test("dry run: prints every action and touches nothing", async () => {
@@ -1442,10 +1507,19 @@ test("N4: --delete-orphan-volumes never deletes an unlabelled volume, a live ins
 
 // ── The polvo command: backup, restore, upgrade, uninstall ──────────────────────────────────
 
-async function installed() {
+/** An installed world; on Postgres unless `postgres: false` (SQLite, the installer's default). */
+async function installed({ postgres = true } = {}) {
   const w = world();
   const [p1, p2] = await ports();
-  const r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+  const r = run(w, [
+    "--yes",
+    "--no-open",
+    "--port",
+    String(p1),
+    "--pages-port",
+    String(p2),
+    ...(postgres ? ["--postgres"] : []),
+  ]);
   assert.equal(r.code, 0, r.all);
   return w;
 }
@@ -1715,6 +1789,121 @@ test("m6: an account count that fails for any reason but a missing table stops t
   writeFileSync(path.join(w.state, "accounts-fail"), 'ERROR:  relation "user" does not exist\n');
   r = polvo(w, ["restore", a, "--yes"]);
   assert.equal(r.code, 0, r.all);
+});
+
+// ── SQLite (the default): backup and restore through polvo db-backup / db-restore ──────────────
+
+test("SQLite backup: the database is copied by polvo db-backup, the data archive leaves db/ out", async () => {
+  const w = await installed({ postgres: false });
+  const vol = path.join(w.state, "volume");
+  for (const f of ["db/polvo.db", "db/spaces/space_0123456789abcdef0123456789abcdef.db", "db.before-restore-20260101T000000Z/polvo.db", "repos/s/w.git/HEAD"]) {
+    mkdirSync(path.dirname(path.join(vol, f)), { recursive: true });
+    writeFileSync(path.join(vol, f), "x");
+  }
+  const a = path.join(w.base, "a.tar");
+  let r = polvo(w, ["backup", a]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(mode(a), 0o600);
+  assert.deepEqual(members(a), ["data.tar.gz", "manifest", "sqlite.tar"]);
+  const manifest = spawnSync("tar", ["-xOf", a, "manifest"], { encoding: "utf8" }).stdout;
+  assert.match(manifest, /^database=sqlite$/m);
+  let l = log(w);
+  // Through the running workspace, as the API's user, into the volume's tmp/; removed after.
+  assert.match(
+    l,
+    /compose .* exec -T -u polvo workspace node \/opt\/polvo\/current\/apps\/api\/bin\/polvo\.mjs db-backup \/var\/lib\/polvo\/tmp\/db-backup\.\S+$/m,
+  );
+  const copy = /db-backup (\/var\/lib\/polvo\/tmp\/db-backup\.\S+)$/m.exec(l)[1];
+  assert.match(l, new RegExp(`^docker run --rm --network none --entrypoint rm -v polvo-ws_data:/var/lib/polvo \\S+ -rf -- ${copy.replace(/\./g, "\\.")}$`, "m"));
+  const data = spawnSync("/bin/sh", ["-c", `tar -xOf "$1" data.tar.gz | tar -tzf -`, "sh", a], {
+    encoding: "utf8",
+  }).stdout;
+  assert.match(data, /repos\/s\/w\.git\/HEAD/);
+  assert.doesNotMatch(data, /(^|\/)db(\.before-restore-[^/]*)?\/polvo\.db/m);
+  const copied = spawnSync("/bin/sh", ["-c", `tar -xOf "$1" sqlite.tar | tar -tf -`, "sh", a], {
+    encoding: "utf8",
+  }).stdout;
+  assert.match(copied, /^\.\/polvo\.db$/m);
+  assert.match(copied, /^\.\/manifest\.json$/m);
+  // Stopped: a one-off container of the workspace image takes the copy.
+  rmSync(path.join(w.state, "up"));
+  r = polvo(w, ["backup", path.join(w.base, "b.tar")]);
+  assert.equal(r.code, 0, r.all);
+  l = log(w);
+  assert.match(
+    l,
+    /compose .* run --rm --no-deps -T workspace node \/opt\/polvo\/current\/apps\/api\/bin\/polvo\.mjs db-backup /,
+  );
+  assert.doesNotMatch(l, /pg_dump/);
+});
+
+test("SQLite restore: db-user-count guards an install in use; db-restore loads the copy; the wipe keeps db/", async () => {
+  const w = await installed({ postgres: false });
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a]).code, 0);
+  writeFileSync(path.join(w.state, "accounts"), "1\n");
+  let r = polvo(w, ["restore", a, "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /has 1 account\(s\)/);
+  assert.match(log(w), /exec -T -u polvo workspace node \S+ db-user-count$/m);
+  assert.doesNotMatch(log(w), /stop workspace test-db/);
+  r = polvo(w, ["restore", a, "--force", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /move the database folder db\/ in the volume aside/);
+  const l = log(w);
+  assert.match(l, /stop workspace test-db/);
+  assert.match(
+    l,
+    /compose .* run --rm --no-deps -T workspace node \/opt\/polvo\/current\/apps\/api\/bin\/polvo\.mjs db-restore \/var\/lib\/polvo\/tmp\/db-restore\.\S+$/m,
+  );
+  assert.match(l, /find \/var\/lib\/polvo -mindepth 1 -maxdepth 1 ! -name db ! -name "db\.before-restore-\*"/);
+  assert.match(r.all, /the database as it was, \/var\/lib\/polvo\/db\.before-restore-20261125T000000Z in the volume polvo-ws_data/);
+  assert.ok(
+    spawnSync("/bin/sh", ["-c", `ls ${w.dir}/backups/pre-restore-*.tar`]).status === 0,
+    "no safety backup",
+  );
+  // db-restore refuses: the data volume is not touched.
+  writeFileSync(path.join(w.state, "db-restore-fail"), "");
+  writeFileSync(path.join(w.state, "log"), "");
+  r = polvo(w, ["restore", a, "--force", "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /has no plain manifest\.json/);
+  assert.match(r.all, /restore of the database failed .* the data volume are as they were/);
+  assert.doesNotMatch(log(w), /find \/var\/lib\/polvo -mindepth 1/);
+});
+
+test("restore refuses a backup of the other database, and a SQLite copy with a name no backup has", async () => {
+  const pg = await installed();
+  const lite = await installed({ postgres: false });
+  const fromPg = path.join(pg.base, "pg.tar");
+  const fromLite = path.join(lite.base, "lite.tar");
+  assert.equal(polvo(pg, ["backup", fromPg]).code, 0);
+  assert.equal(polvo(lite, ["backup", fromLite]).code, 0);
+  let r = polvo(lite, ["restore", fromPg, "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /is a backup of a postgres install, and this install runs on sqlite/);
+  r = polvo(pg, ["restore", fromLite, "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /is a backup of a sqlite install, and this install runs on postgres/);
+  const evil = repack(
+    lite,
+    fromLite,
+    "evil",
+    (d) => {
+      const inner = path.join(d, "inner");
+      mkdirSync(inner);
+      spawnSync("tar", ["-xf", path.join(d, "sqlite.tar"), "-C", inner]);
+      writeFileSync(path.join(inner, "run.sh"), "x");
+      spawnSync("tar", ["-cf", path.join(d, "sqlite.tar"), "-C", inner, "."], {
+        env: { ...process.env, COPYFILE_DISABLE: "1" },
+      });
+    },
+    ["manifest", "sqlite.tar", "data.tar.gz"],
+  );
+  r = polvo(lite, ["restore", evil, "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /the database copy in .* holds "\.\/run\.sh", which no polvo backup has/);
+  assert.doesNotMatch(log(lite), /stop workspace test-db/);
 });
 
 test("upgrade: backup first; a failed wall check rolls back to the previous version", async () => {

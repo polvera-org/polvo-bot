@@ -29,13 +29,23 @@
 # Volume mode (--volume) is for an install whose data is a named volume, which tar on the host
 # cannot read (design 5.2). It runs as you, not root, on macOS (bash 3.2) or Linux, and writes ONE
 # file, mode 0600, an uncompressed tar of:
-#   manifest        format, time, version, volume, whether secrets are in, the master key's
-#                   fingerprint (16 hex of a sha256 of it: tells a restore whether its key matches)
-#   db.dump         pg_dump -Fc through `compose exec db`, as above
+#   manifest        format, time, version, volume, database (postgres or sqlite), whether secrets
+#                   are in, the master key's fingerprint (16 hex of a sha256 of it: tells a restore
+#                   whether its key matches)
+#   db.dump         on Postgres (postgres.env beside polvo.env): pg_dump -Fc through `compose exec
+#                   db`, as above
+#   sqlite.tar      on SQLite (no postgres.env): the folder `polvo db-backup` writes inside the
+#                   workspace container (packages/db/src/sqlite/backup.ts): manifest.json with the
+#                   schema versions, polvo.db and spaces/<schema>.db, each an online consistent
+#                   copy of one file, checked with integrity_check. Taken through the running
+#                   workspace (`compose exec`), or a one-off `compose run` of its image when it is
+#                   stopped, into the volume's tmp/ (never archived), streamed out, then removed
 #   data.tar.gz     the data volume, by GNU tar in a throwaway container of POLVO_PG_IMAGE (it has
-#                   GNU tar and is always present), streamed out on stdout: the same flags and
-#                   excludes as the data archive above. The harness volume is not in it (the CLIs
-#                   are installed again from the plugin's page), nor runs/ and tmp/. Without
+#                   GNU tar and is always present: test-db runs it), streamed out on stdout: the
+#                   same flags and excludes as the data archive above. The harness volume is not in
+#                   it (the CLIs are installed again from the plugin's page), nor runs/ and tmp/,
+#                   nor db/ and db.before-restore-*/ (SQLite's live files: sqlite.tar has the
+#                   database, copied consistently). Without
 #                   --include-secrets it also leaves out the sign-in files the CLIs and agents
 #                   write in their HOMEs (SIGN_IN_FILES below, under agent-home/*/ and
 #                   untrusted/*/): Cursor's exchanged tokens, Claude's, git, gh, SSH, npm, netrc,
@@ -132,6 +142,25 @@ SIGN_IN_FILES=".config/cursor .cursor/auth.json .claude/.credentials.json .git-c
 .config/glab-cli .pypirc .cargo/credentials.toml .gem/credentials .terraform.d/credentials.tfrc.json
 .yarnrc.yml .codex/auth.json .gemini"
 BACKUP_WORK=""
+# docker|volume|image|folder of the SQLite copy in the volume while it exists; removed on exit.
+BACKUP_COPY=""
+remove_copy() {
+  local d v i f
+  [[ -n $BACKUP_COPY ]] || return 0
+  IFS='|' read -r d v i f <<<"$BACKUP_COPY"
+  BACKUP_COPY=""
+  "$d" run --rm --network none --entrypoint rm -v "$v:/var/lib/polvo" "$i" -rf -- "$f" ||
+    warn "could not remove the database copy $f from the volume $v (it is in tmp/, never archived)"
+}
+# workspace_cli <command> [args]: the in-container polvo command, as the API's user: through the
+# running workspace, or a one-off container of its image (same settings and volume) when stopped.
+workspace_cli() {
+  if [[ -n $(vc ps --status running -q workspace 2>/dev/null) ]]; then
+    vc exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs "$@"
+  else
+    vc run --rm --no-deps -T workspace node /opt/polvo/current/apps/api/bin/polvo.mjs "$@"
+  fi
+}
 volume_backup() {
   local compose_file=${POLVO_COMPOSE_FILE:-} conf=${POLVO_CONFIG_DIR:-}
   local vol=${POLVO_DATA_VOLUME:-polvo_data} img=${POLVO_PG_IMAGE:-pgvector/pgvector:0.8.0-pg17}
@@ -146,17 +175,22 @@ volume_backup() {
   case $file in /*) ;; *) file=$PWD/$file ;; esac
   [[ -d $(dirname "$file") ]] || die "$(dirname "$file") does not exist"
   [[ ! -e $file ]] || die "$file exists; choose another name"
-  # On Postgres (postgres.env beside polvo.env) the install's db service is in compose.postgres.yaml.
+  # On Postgres (postgres.env beside polvo.env) the install's db service is in compose.postgres.yaml;
+  # without it the install runs on SQLite, in the data volume.
   local -a vfiles=(-f "$compose_file")
-  [[ -f $conf/postgres.env ]] || die "this install has no postgres.env, so it runs on SQLite, which polvo backup does not cover yet. Stop polvo (polvo stop) and copy the data volume $vol, or move the settings with polvo export-settings"
-  [[ -f $(dirname "$compose_file")/compose.postgres.yaml ]] && vfiles+=(-f "$(dirname "$compose_file")/compose.postgres.yaml")
+  local database=sqlite db_member=sqlite.tar copy_dir
+  if [[ -f $conf/postgres.env ]]; then
+    database=postgres
+    db_member=db.dump
+    [[ -f $(dirname "$compose_file")/compose.postgres.yaml ]] && vfiles+=(-f "$(dirname "$compose_file")/compose.postgres.yaml")
+  fi
   vc() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" "${vfiles[@]}" ${POLVO_COMPOSE_PROJECT:+-p "$POLVO_COMPOSE_PROJECT"} "$@"; }
 
   work=$(mktemp -d "$(dirname "$file")/.polvo-backup.XXXXXX") || die "cannot write in $(dirname "$file")"
   BACKUP_WORK=$work
   # Expanded when it fires, never pasted into the trap's text. The archive is written inside
   # $work (mode 0700, a fresh name) and renamed into place: no predictable file beside $file.
-  trap 'rm -rf -- "$BACKUP_WORK"' EXIT
+  trap 'rm -rf -- "$BACKUP_WORK"; remove_copy' EXIT
   if [[ $include_secrets -eq 1 ]]; then
     sign_ins=included
   else
@@ -165,10 +199,22 @@ volume_backup() {
     done
   fi
 
-  log "dumping the database"
-  vc exec -T db pg_dump -U polvo -d polvo -Fc >"$work/db.dump" || die "pg_dump failed (is the stack running? polvo status)"
-  [[ -s $work/db.dump ]] || die "pg_dump wrote nothing"
-  vc exec -T db pg_restore --list <"$work/db.dump" >/dev/null || die "the new dump does not read back; kept nothing"
+  if [[ $database == postgres ]]; then
+    log "dumping the database"
+    vc exec -T db pg_dump -U polvo -d polvo -Fc >"$work/db.dump" || die "pg_dump failed (is the stack running? polvo status)"
+    [[ -s $work/db.dump ]] || die "pg_dump wrote nothing"
+    vc exec -T db pg_restore --list <"$work/db.dump" >/dev/null || die "the new dump does not read back; kept nothing"
+  else
+    # A fresh name in the volume's tmp/, which the data archive leaves out.
+    copy_dir=/var/lib/polvo/tmp/db-backup.$(date -u +%Y%m%dT%H%M%SZ).$$
+    BACKUP_COPY="$docker|$vol|$img|$copy_dir"
+    log "copying the SQLite database"
+    workspace_cli db-backup "$copy_dir" || die "polvo db-backup failed; kept nothing"
+    "$docker" run --rm --network none --entrypoint tar -v "$vol:/var/lib/polvo:ro" "$img" \
+      --create --file - -C "$copy_dir" . >"$work/sqlite.tar" || die "reading the database copy out of the volume failed; kept nothing"
+    [[ -s $work/sqlite.tar ]] || die "the database copy is empty; kept nothing"
+    remove_copy
+  fi
 
   log "archiving the volume $vol"
   rc=0
@@ -177,6 +223,8 @@ volume_backup() {
     --numeric-owner --acls --xattrs \
     --exclude=./runs \
     --exclude=./tmp \
+    --exclude=./db \
+    --exclude='./db.before-restore-*' \
     ${excl[@]+"${excl[@]}"} \
     --warning=no-file-changed --warning=no-file-removed \
     -C /var/lib/polvo . >"$work/data.tar.gz" || rc=$?
@@ -187,7 +235,7 @@ volume_backup() {
   esac
   [[ -s $work/data.tar.gz ]] || die "the volume archive is empty; kept nothing"
 
-  members="manifest db.dump data.tar.gz"
+  members="manifest $db_member data.tar.gz"
   if [[ $include_secrets -eq 1 ]]; then
     grep -E '^(CREDENTIALS_MASTER_KEY|BETTER_AUTH_SECRET)=' "$conf/polvo.env" >"$work/secrets.env" || true
     [[ $(grep -c . "$work/secrets.env") -eq 2 ]] || die "polvo.env lacks CREDENTIALS_MASTER_KEY or BETTER_AUTH_SECRET"
@@ -201,6 +249,7 @@ volume_backup() {
     echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "polvo_version=${POLVO_VERSION_LABEL:-unknown}"
     echo "data_volume=$vol"
+    echo "database=$database"
     echo "includes_secrets=$secrets_in"
     echo "agent_sign_ins=$sign_ins"
     echo "master_key_fingerprint=$fp"

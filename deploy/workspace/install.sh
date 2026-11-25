@@ -6,6 +6,7 @@
 #
 #   ./install.sh                      asks before anything that changes your machine
 #   ./install.sh --dry-run            prints every action and changes nothing
+#   ./install.sh --postgres           a new install on Postgres instead of SQLite (the default)
 #   ./install.sh --yes --no-open      unattended. --yes answers the questions about polvo's own
 #                                     files and ports; it never installs a container runtime
 #                                     (that needs --install-runtime=<choice>). It deletes data only
@@ -19,8 +20,8 @@
 # one JSON line on stdout ({"step":..,"status":..,"message":..}) and everything else goes to
 # stderr, so a GUI can follow along.
 #
-# On your machine it only ever writes: the install dir (default ~/.polvo, mode 0700), the three
-# Docker volumes and the containers of its own Compose project, each labelled with this install's
+# On your machine it only ever writes: the install dir (default ~/.polvo, mode 0700), its Docker
+# volumes (data and harness; a third for the database with --postgres) and the containers of its own Compose project, each labelled with this install's
 # id (org.polvera.polvo.install=<POLVO_INSTALL_ID in .env>). A project, network or volume of that
 # name it did not create is never adopted, stopped or removed: it stops with exit 6 instead, and
 # --project <name> picks other names. It never: changes your current
@@ -178,6 +179,7 @@ WAIT_RUNTIME=""
 UNINSTALL=0
 DELETE_DATA=0
 ORPHANS=0
+POSTGRES=0
 ALLOW_ROOT=0
 ALLOW_UNPINNED=0
 ALLOW_UNVERIFIED=0
@@ -197,6 +199,9 @@ install.sh: install, repair, upgrade or remove polvo in a container (deploy/work
   --port <n>                host port of the app on 127.0.0.1 (default 4420)
   --pages-port <n>          host port of published pages on 127.0.0.1 (default 4430)
   --subnet <a.b.c.0/24>     the stack's bridge network (default 172.30.44.0/24)
+  --postgres                a new install on Postgres (compose.postgres.yaml, postgres.env, the
+                            volume <name>_pgdata) instead of SQLite in the data volume, the
+                            default. An existing install keeps the database it has
   --install-runtime=<x>     with no runtime present, install: colima or docker-desktop (macOS),
                             get-docker (Linux), or none. This is your consent; --yes is not.
   --wait-runtime[=<secs>]   when the runtime is installed but not running, wait for it (300 s)
@@ -267,6 +272,7 @@ while [ $# -gt 0 ]; do
     --uninstall) UNINSTALL=1 ;;
     --delete-data) DELETE_DATA=1 ;;
     --delete-orphan-volumes) ORPHANS=1 ;;
+    --postgres) POSTGRES=1 ;;
     --allow-root) ALLOW_ROOT=1 ;;
     --allow-unpinned) ALLOW_UNPINNED=1 ;;
     --allow-unverified) ALLOW_UNVERIFIED=1 ;;
@@ -1017,7 +1023,7 @@ prepare_dir() {
   run mkdir -p "$DIR/bin" "$DIR/backups"
   run chmod 0700 "$DIR" "$DIR/backups"
   if [ "$DRY" -eq 0 ] && [ ! -f "$DIR/.polvo-install" ]; then
-    printf 'This folder is a polvo install (install.sh). Settings and secrets: .env, polvo.env, postgres.env,\ntest-postgres.env. Its containers, network and volumes carry the label %s=<POLVO_INSTALL_ID in .env>.\nCommands: bin/polvo help. Remove the stack first: bin/polvo uninstall\n' "$INSTALL_LABEL" >"$DIR/.polvo-install"
+    printf 'This folder is a polvo install (install.sh). Settings and secrets: .env, polvo.env,\ntest-postgres.env (and postgres.env on Postgres). Its containers, network and volumes carry the label %s=<POLVO_INSTALL_ID in .env>.\nCommands: bin/polvo help. Remove the stack first: bin/polvo uninstall\n' "$INSTALL_LABEL" >"$DIR/.polvo-install"
   fi
   [ "$EXISTING" -eq 1 ] || step dir ok "created, readable by you only"
 }
@@ -1073,7 +1079,13 @@ fetch_files() {
 # ── 4b. Ownership: never adopt what this install did not create ─────────────────────────────
 INSTALL_ID=""
 LEGACY=0
-# The three volume names: as .env records them, else <project>_data, _harness, _pgdata.
+# The volumes this install creates: data and harness, and the database's on Postgres.
+run_volume_names() {
+  if [ "$DATABASE" = postgres ]; then volume_names; else volume_names | sed '3d'; fi
+}
+
+# The three volume names: as .env records them, else <project>_data, _harness, _pgdata. All three
+# are checked for ownership whatever the database, so a later move to Postgres finds its name free.
 volume_names() {
   local data harness pgdata
   data=$(kv_get "$DIR/.env" POLVO_DATA_VOLUME)
@@ -1379,6 +1391,22 @@ warn_routes() {
 }
 
 # ── 6. Settings (.env) and secrets ──────────────────────────────────────────────────────────
+# DATABASE: postgres when the install has postgres.env (every install made before SQLite became
+# the default, and --postgres), sqlite otherwise. An existing install keeps its database: moving
+# one is export-settings / import-settings (README.md, Database), never a flag.
+DATABASE=sqlite
+choose_database() {
+  CUR_STEP=database
+  if [ -f "$DIR/postgres.env" ]; then
+    DATABASE=postgres
+  elif [ -f "$DIR/polvo.env" ]; then
+    [ "$POSTGRES" -eq 0 ] || fail "this install runs on SQLite (it has polvo.env and no postgres.env); --postgres is for a new install. To move it to Postgres: README.md, Database"
+    DATABASE=sqlite
+  elif [ "$POSTGRES" -eq 1 ]; then
+    DATABASE=postgres
+  fi
+}
+
 write_settings() {
   local env=$DIR/.env old_version old_digest gw
   CUR_STEP=config
@@ -1407,11 +1435,14 @@ write_settings() {
   [ -n "$(kv_get "$env" POLVO_MEMORY)" ] || kv_set "$env" POLVO_MEMORY "$POLVO_MEMORY"
   [ -n "$(kv_get "$env" POLVO_DATA_VOLUME)" ] || kv_set "$env" POLVO_DATA_VOLUME "${PROJECT}_data"
   [ -n "$(kv_get "$env" POLVO_HARNESS_VOLUME)" ] || kv_set "$env" POLVO_HARNESS_VOLUME "${PROJECT}_harness"
-  [ -n "$(kv_get "$env" POLVO_PG_VOLUME)" ] || kv_set "$env" POLVO_PG_VOLUME "${PROJECT}_pgdata"
+  # The image of test-db (and of the live database on Postgres).
   [ -n "$(kv_get "$env" POLVO_PG_IMAGE)" ] || kv_set "$env" POLVO_PG_IMAGE "$PG_IMAGE_DEFAULT"
-  # The installer's installs run on Postgres (postgres.env; bin/polvo adds compose.postgres.yaml
-  # itself): a plain `docker compose` in this folder names the same two files.
-  kv_set "$env" COMPOSE_FILE "compose.yaml:compose.postgres.yaml"
+  if [ "$DATABASE" = postgres ]; then
+    [ -n "$(kv_get "$env" POLVO_PG_VOLUME)" ] || kv_set "$env" POLVO_PG_VOLUME "${PROJECT}_pgdata"
+    # bin/polvo adds compose.postgres.yaml itself; a plain `docker compose` in this folder names the
+    # same two files.
+    kv_set "$env" COMPOSE_FILE "compose.yaml:compose.postgres.yaml"
+  fi
   # How the polvo command reaches the runtime: for its own processes only.
   kv_set "$env" POLVO_RUNTIME "$RT_KIND"
   kv_set "$env" POLVO_RUNTIME_CLI "$RT_CLI"
@@ -1420,23 +1451,29 @@ write_settings() {
   kv_set "$env" POLVO_COMPOSE "$RT_COMPOSE"
   kv_set "$env" POLVO_RUNTIME_OWNED "$RT_OWNED"
   kv_set "$env" POLVO_SOURCE "$SOURCE"
-  step config ok "settings in $env (polvo $VERSION${DIGEST:+@$DIGEST}, project $PROJECT)"
+  step config ok "settings in $env (polvo $VERSION${DIGEST:+@$DIGEST}, project $PROJECT, database $DATABASE)"
 }
 
-# Writes the three secret files once, 0600. Secrets go through the environment of awk, never
-# its arguments (visible to ps), and are never printed. A re-run never rewrites a secret.
+# Writes the secret files once, 0600: polvo.env and test-postgres.env, and postgres.env on Postgres.
+# Secrets go through the environment of awk, never its arguments (visible to ps), and are never
+# printed. A re-run never rewrites a secret.
 write_secrets() {
-  local have_n=0 f pg tpg auth key token stage
+  local have_n=0 f pg tpg auth key token stage files="polvo.env test-postgres.env" want=2 list
   CUR_STEP=secrets
-  for f in polvo.env postgres.env test-postgres.env; do [ -f "$DIR/$f" ] && have_n=$((have_n + 1)); done
-  if [ "$have_n" -eq 3 ]; then
+  if [ "$DATABASE" = postgres ]; then
+    files="polvo.env postgres.env test-postgres.env"
+    want=3
+  fi
+  list=$(printf '%s' "$files" | sed 's/ /, /g')
+  for f in $files; do [ -f "$DIR/$f" ] && have_n=$((have_n + 1)); done
+  if [ "$have_n" -eq "$want" ]; then
     update_urls
-    step secrets ok "kept the existing secrets (polvo.env, postgres.env, test-postgres.env; never rewritten)"
+    step secrets ok "kept the existing secrets ($list; never rewritten)"
     return 0
   fi
-  [ "$have_n" -eq 0 ] || fail "only some of polvo.env, postgres.env, test-postgres.env are in $DIR. Not overwriting any: restore the missing ones from your copy, or move all three away to make new ones (saved logins in the database then become unreadable)"
+  [ "$have_n" -eq 0 ] || fail "only some of $list are in $DIR. Not overwriting any: restore the missing ones from your copy, or move them all away to make new ones (saved logins in the database then become unreadable)"
   if [ "$DRY" -eq 1 ]; then
-    note "[dry-run] would generate the database passwords, BETTER_AUTH_SECRET, CREDENTIALS_MASTER_KEY and POLVO_SETUP_TOKEN with openssl rand into polvo.env, postgres.env and test-postgres.env (0600)"
+    note "[dry-run] would generate the database passwords, BETTER_AUTH_SECRET, CREDENTIALS_MASTER_KEY and POLVO_SETUP_TOKEN with openssl rand into $list (0600)"
     return 0
   fi
   pg=$(openssl rand -hex 24)
@@ -1448,9 +1485,10 @@ write_secrets() {
     fail "openssl rand did not give the expected output"
   stage=$(mktemp -d "$DIR/.secrets.XXXXXX")
   SECRETS_STAGE=$stage
-  PG="$pg" TPG="$tpg" AUTH="$auth" KEY="$key" TOKEN="$token" PORT="$PORT" PAGES="$PAGES_PORT" RUNS="$MAX_RUNS" \
+  # On SQLite the DATABASE_URL line stays commented out, as env.example has it.
+  PG="$pg" TPG="$tpg" AUTH="$auth" KEY="$key" TOKEN="$token" PORT="$PORT" PAGES="$PAGES_PORT" RUNS="$MAX_RUNS" DB="$DATABASE" \
     awk '
-      /^#?DATABASE_URL=/ { print "DATABASE_URL=postgres://polvo:" ENVIRON["PG"] "@db:5432/polvo"; next }
+      /^#?DATABASE_URL=/ && ENVIRON["DB"] == "postgres" { print "DATABASE_URL=postgres://polvo:" ENVIRON["PG"] "@db:5432/polvo"; next }
       /^POLVO_TEST_PG_URL=/ { print "POLVO_TEST_PG_URL=postgres://postgres:" ENVIRON["TPG"] "@127.0.0.1:5442/postgres"; next }
       /^POLVO_PUBLIC_URL=/ { print "POLVO_PUBLIC_URL=http://localhost:" ENVIRON["PORT"]; next }
       /^POLVO_PAGES_URL=/ { print "POLVO_PAGES_URL=http://localhost:" ENVIRON["PAGES"]; next }
@@ -1461,20 +1499,26 @@ write_secrets() {
       /^#POLVO_REQUIRE_ISOLATION=1/ { print "POLVO_REQUIRE_ISOLATION=1"; next }
       { print }
     ' "$DIR/env.example" >"$stage/polvo.env"
-  PG="$pg" awk '/^POSTGRES_PASSWORD=/ { print "POSTGRES_PASSWORD=" ENVIRON["PG"]; next } { print }' "$DIR/postgres.env.example" >"$stage/postgres.env"
+  if [ "$DATABASE" = postgres ]; then
+    PG="$pg" awk '/^POSTGRES_PASSWORD=/ { print "POSTGRES_PASSWORD=" ENVIRON["PG"]; next } { print }' "$DIR/postgres.env.example" >"$stage/postgres.env"
+  fi
   TPG="$tpg" awk '/^POSTGRES_PASSWORD=/ { print "POSTGRES_PASSWORD=" ENVIRON["TPG"]; next } { print }' "$DIR/test-postgres.env.example" >"$stage/test-postgres.env"
   pg="" tpg="" auth="" key="" token=""
-  if ! grep -q '^CREDENTIALS_MASTER_KEY=[0-9a-f]\{64\}$' "$stage/polvo.env" || ! grep -q '^POLVO_REQUIRE_ISOLATION=1$' "$stage/polvo.env" ||
-    ! grep -q '^DATABASE_URL=postgres://polvo:[0-9a-f]\{48\}@db:5432/polvo$' "$stage/polvo.env"; then
+  if ! grep -q '^CREDENTIALS_MASTER_KEY=[0-9a-f]\{64\}$' "$stage/polvo.env" || ! grep -q '^POLVO_REQUIRE_ISOLATION=1$' "$stage/polvo.env"; then
     fail "env.example has an unexpected shape; secrets not written"
   fi
-  for f in polvo.env postgres.env test-postgres.env; do
+  if [ "$DATABASE" = postgres ]; then
+    grep -q '^DATABASE_URL=postgres://polvo:[0-9a-f]\{48\}@db:5432/polvo$' "$stage/polvo.env" || fail "env.example has an unexpected shape; secrets not written"
+  else
+    ! grep -q '^DATABASE_URL=\|^POLVO_DB=' "$stage/polvo.env" || fail "env.example names a database; on SQLite it must not. Secrets not written"
+  fi
+  for f in $files; do
     chmod 0600 "$stage/$f"
     mv "$stage/$f" "$DIR/$f"
   done
   rm -rf -- "$stage"
   SECRETS_STAGE=""
-  step secrets ok "generated in $DIR (polvo.env, postgres.env, test-postgres.env; 0600, never printed)"
+  step secrets ok "generated in $DIR ($list; 0600, never printed)"
   step secrets warn "keep a copy of $DIR/polvo.env in your password manager: its CREDENTIALS_MASTER_KEY is the only key to the saved logins, and backups leave it out unless you ask (polvo backup --include-secrets)"
 }
 
@@ -1498,7 +1542,7 @@ start_stack() {
   run "$POLVO_CMD" pull || fail "the image could not be pulled (see above). Nothing was started; volumes were not created"
   step image ok "image ready"
   CUR_STEP=volumes
-  for v in $(volume_names); do
+  for v in $(run_volume_names); do
     if rt volume inspect "$v" >/dev/null 2>&1; then
       note "volume $v exists and is this install's (kept)"
     elif [ "$DRY" -eq 1 ]; then
@@ -1725,6 +1769,8 @@ main() {
     fi
     exec "$DIR/bin/polvo" upgrade "$VERSION" ${DIGEST:+--digest "$DIGEST"}
   fi
+  # Before anything changes: --postgres on a SQLite install is refused here.
+  choose_database
   # An existing install is locked before anything is read for a change; a new one once its
   # folder exists (a lock inside an empty folder would make it look taken).
   [ "$EXISTING_DIR" -eq 0 ] || take_lock
