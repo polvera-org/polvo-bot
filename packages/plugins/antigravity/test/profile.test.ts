@@ -131,6 +131,16 @@ describe("session", () => {
     expect(JSON.stringify(resumed._meta)).toBe(JSON.stringify(created._meta));
   });
 
+  it("per-run text (context, a strip notice) goes with the prompt, never into the persona", async () => {
+    const req = request({ request: { context: "It is Tuesday." } });
+    mkdirSync(join(req.workdir, ".agents"));
+    await run(req);
+    expect(sent(req, "session/new")[0]!._meta).toEqual({ antigravity: { systemPrompt: { append: "You are Ada. Be brief." } } });
+    const prompt = JSON.stringify(sent(req, "session/prompt")[0]!.prompt);
+    expect(prompt).toContain("It is Tuesday.");
+    expect(prompt).toContain("polvo removed .agents");
+  });
+
   it("no instructions, no _meta", async () => {
     const req = request({ request: { instructions: "" } });
     await run(req);
