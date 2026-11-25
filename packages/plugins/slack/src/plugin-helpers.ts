@@ -3,7 +3,7 @@
 import { errorMessage } from "@polvo/base";
 import { z } from "zod";
 
-import { SlackApiError } from "./api.js";
+import { SlackApiError, SlackError } from "./api.js";
 import type { SocketFactory, SocketLike } from "./hub.js";
 import { SLACK_APP_TOKEN_SCOPE } from "./setup.js";
 
@@ -24,7 +24,11 @@ export function recent(max: number) {
 
 export const defaultSocket: SocketFactory = (url) => {
   const Ctor = (globalThis as { WebSocket?: new (url: string) => SocketLike }).WebSocket;
-  if (!Ctor) throw new Error("this Node has no global WebSocket (Node 22 or later is needed)");
+  if (!Ctor)
+    throw new SlackError(
+      "unsupported",
+      "this Node has no global WebSocket (Node 22 or later is needed)",
+    );
   return new Ctor(url);
 };
 

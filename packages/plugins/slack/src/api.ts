@@ -45,6 +45,24 @@ export class SlackApiError extends CodedError<string> {
   }
 }
 
+/** What the plugin refuses or cannot do itself, apart from a failed Slack call (`SlackApiError`). */
+export type SlackErrorCode =
+  /** Asked of the plugin while it is switched off. */
+  | "switched_off"
+  /** An argument the plugin cannot use (a message id that is not Slack's, a size too small). */
+  | "invalid_input"
+  /** A post failed for a reason other than a Slack answer (`cause` holds it). */
+  | "post_failed"
+  /** This Node cannot open the Socket Mode connection. */
+  | "unsupported";
+
+export class SlackError extends CodedError<SlackErrorCode> {
+  constructor(code: SlackErrorCode, message: string, options: { cause?: unknown } = {}) {
+    super(code, message, options);
+    this.name = "SlackError";
+  }
+}
+
 /** Token problems: retrying changes nothing until the owner pastes a new token. */
 export const AUTH_ERRORS = new Set([
   "invalid_auth",
