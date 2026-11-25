@@ -17,7 +17,7 @@
 // refreshes its token through the link). No run user can replace it or the folders above it, and
 // no other space's run user can enter. Development (no run user): polvo's own, 0600.
 import { spawn } from "node:child_process";
-import { chmod, chown, lstat, mkdir, open, rename, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { isErrno } from "@polvo/base/node";

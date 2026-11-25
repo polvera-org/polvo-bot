@@ -31,7 +31,7 @@ describe("codexLoginRecipe", () => {
     expect(codexCliOf(ENTRY)).toBe("/opt/polvo-harness/codex/current/node_modules/@openai/codex/bin/codex.js");
     const r = codexLoginRecipe({ node: "/usr/local/bin/node" });
     expect(r).toMatchObject({ kind: "file", id: "codex", file: "codex-home/auth.json", store: CODEX_LOGIN_STORE });
-    expect(r.checkCode).toBeUndefined();
+    expect("checkCode" in r).toBe(false);
     expect(r.hosts).toEqual(["auth.openai.com"]);
     const cmd = r.command({ bin: ENTRY, home: "/data/harness-login/home-x", proxyUrl: "http://polvo:t@127.0.0.1:4422" });
     expect(cmd.bin).toBe("/bin/sh");
