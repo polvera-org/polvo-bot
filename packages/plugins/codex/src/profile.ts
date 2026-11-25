@@ -1,0 +1,259 @@
+// The Codex profile (design §2.1, as spike 3 corrected it): the pinned `@agentclientprotocol/codex-acp`
+// adapter, launched as `node <entry>`, driving the Codex CLI it bundles. A profile is data and pure
+// functions: it never spawns and never reads the disk. `@polvo/acp` makes the homes and builds the
+// launch from what it returns.
+//
+// Per run (spike 3, X1):
+// - HOME is a fresh empty folder in the run's folder: Codex writes nothing there.
+// - CODEX_HOME is the space's `<stateDir>/codex/home`, kept across runs (sessions, sqlite state,
+//   logs: resume needs it). It is secret: its log database holds token-shaped strings.
+// - `CODEX_HOME/auth.json` is a link to the one sign-in file the run was lent, never a copy (Codex
+//   refreshes a ChatGPT login and rewrites it through the link). With an API key it points into
+//   the run's folder, so the key Codex writes there goes with the run.
+// - Codex's own sandbox (bwrap) needs user namespaces a run user does not get, so Codex always runs
+//   in `read-only`: every write and every command arrives as a request the host answers. Never
+//   `agent`, `agent-full-access` or `workspace-write`.
+//
+// The launch is a small `/bin/sh` step, run as the run user before it execs the adapter: it removes
+// what in CODEX_HOME can start programs or steer the agent (a run's shell command can write there,
+// and the next run would load it without asking), and links the sign-in. The script is a constant;
+// the paths travel as arguments.
+import { delimiter, join } from "node:path";
+
+import { isRecord } from "@polvo/base";
+import type { AcpAuth, AcpHomes, AcpProfile, LaunchInput, ToolCallView } from "@polvo/acp";
+import type { HarnessCapabilities, RunRequest } from "@polvo/kernel";
+
+import { CODEX_MODELS } from "./models.js";
+import { CODEX_RECIPE_ID } from "./pin.js";
+
+export const CODEX_HARNESS_ID = "codex";
+/** `bins` keys: the adapter's entry (the recipe id) and node. */
+export const CODEX_ADAPTER_BIN = CODEX_RECIPE_ID;
+export const NODE_BIN = "node";
+
+/** Both run kinds use `read-only`: polvo's read/edit is enforced by the host's answers. */
+export const CODEX_MODES = { read: "read-only", edit: "read-only" } as const;
+/** `agent` lets a model approve; the other two need the sandbox, or none at all. */
+export const CODEX_FORBIDDEN_MODES = ["agent", "agent-full-access", "workspace-write"];
+
+/**
+ * Spike 3 (C4), ChatGPT login: chatgpt.com and the oaiusercontent.com hosts in a turn,
+ * auth.openai.com for a token refresh (read, not seen). api.openai.com: the API-key route, read
+ * only (O-4 is open for it).
+ */
+export const CODEX_MODEL_HOSTS = ["chatgpt.com", "*.oaiusercontent.com", "auth.openai.com", "api.openai.com"];
+
+/**
+ * Spike 3 (C5): a held permission waited 360 s and a 200 s MCP tool finished, with no limit hit.
+ * The real limit is higher and unknown; this stays under what was seen.
+ */
+export const CODEX_TOOL_CALL_HOLD_MS = 180_000;
+
+export const CODEX_CAPABILITIES: HarnessCapabilities = {
+  resume: true,
+  tools: true,
+  cost: "none",
+  usage: true,
+  textDeltas: true,
+  images: false,
+  hardBudget: false,
+  toolCallHoldMs: CODEX_TOOL_CALL_HOLD_MS,
+  contextUsage: true,
+  compaction: "engine",
+  permissionPrompt: true,
+  extraDirs: true,
+};
+
+/** Where the API-key sign-in is read from (the adapter checks `CODEX_API_KEY`, then `OPENAI_API_KEY`). */
+export const CODEX_API_KEY_ENV = "CODEX_API_KEY";
+/**
+ * The adapter logs in with the env's key when a session finds no login. No secret in it: the
+ * adapter logs this variable at startup.
+ */
+export const API_KEY_AUTH_REQUEST = JSON.stringify({ methodId: "api-key" });
+
+export const NOT_SIGNED_IN =
+  "Codex is not signed in. Paste an OpenAI API key on the Codex plugin page. In development, sign in on this computer with `codex login`.";
+
+/**
+ * What in CODEX_HOME is removed before each run: user config (MCP servers, hooks, `notify`,
+ * providers, permission profiles), its dotenv, instructions, exec-policy rules, plugins, skills,
+ * prompts, and the old sign-in link. Codex recreates what it needs (its own skills and plugins).
+ */
+export const CODEX_HOME_CONTROL = [
+  "config.toml",
+  "managed_config.toml",
+  ".env",
+  "AGENTS.md",
+  "AGENTS.override.md",
+  "instructions.md",
+  "hooks.json",
+  "hooks",
+  "rules",
+  "plugins",
+  "skills",
+  "prompts",
+  "auth.json",
+];
+
+/** `/bin/sh -c LAUNCH_SCRIPT codex-launch <sign-in file> <node> <adapter>`, as the run user. */
+export const LAUNCH_SCRIPT = [
+  "set -e",
+  'h="${CODEX_HOME:?}"',
+  `rm -rf -- ${CODEX_HOME_CONTROL.map((f) => `"$h/${f}"`).join(" ")}`,
+  'ln -sfn -- "$1" "$h/auth.json"',
+  "shift",
+  'exec "$@"',
+].join("\n");
+
+export interface CodexProfileOptions {
+  /** Directories of node, npm/pnpm and git, put first on the run's PATH. */
+  buildPath: string[];
+}
+
+/** `buildPath` first, then the run's own PATH; duplicates and empty entries dropped. */
+function runPath(buildPath: string[], own: string | undefined): string | undefined {
+  if (buildPath.length === 0) return own;
+  return [...new Set([...buildPath, ...(own ? own.split(delimiter) : [])].filter(Boolean))].join(delimiter);
+}
+
+/** The run's folders (see the top of this file). Without `stateDir` nothing survives the run. */
+export function codexHomes(req: RunRequest): AcpHomes {
+  const home = join(req.runDir, "codex-user");
+  const login = join(req.runDir, "codex-login");
+  const codexHome = req.stateDir ? join(req.stateDir, "codex", "home") : join(req.runDir, "codex-home");
+  return {
+    env: { HOME: home, CODEX_HOME: codexHome },
+    args: [],
+    make: req.stateDir ? [codexHome] : [],
+    perRun: [home, login, ...(req.stateDir ? [] : [codexHome])],
+  };
+}
+
+/**
+ * The file `CODEX_HOME/auth.json` links to: a login's own file (development: the owner's
+ * `~/.codex/auth.json`), else a file in the run's folder that the API-key login writes, or that
+ * stays absent with no sign-in.
+ */
+export function signInFile(req: RunRequest, auth: AcpAuth): string {
+  return auth.kind === "login" ? join(auth.home, ".codex", "auth.json") : join(req.runDir, "codex-login", "auth.json");
+}
+
+const MCP_TITLE = /^mcp\.([^.]+)\.(.+)$/;
+
+/** The MCP server and tool of a call Codex marked as an MCP call, or null (spike 2, 3: C5). */
+function mcpOf(call: ToolCallView): { server: string; tool: string } | null {
+  const meta = call.meta ?? {};
+  if (meta.is_mcp_tool_call !== true && meta.is_mcp_tool_approval !== true) return null;
+  const input = call.rawInput ?? {};
+  if (typeof input.server === "string" && typeof input.tool === "string" && input.tool)
+    return { server: input.server, tool: input.tool };
+  const m = MCP_TITLE.exec(call.title);
+  return m ? { server: m[1]!, tool: m[2]! } : null;
+}
+
+/**
+ * The polvo tool behind a call (`mcp.polvo.<tool>`), or null. Codex's approval request carries only
+ * the call id, so this reads the view the base merged from the earlier `tool_call`.
+ */
+export function codexAppTool(call: ToolCallView): string | null {
+  const mcp = mcpOf(call);
+  return mcp?.server === "polvo" ? mcp.tool : null;
+}
+
+/** A command as one string: Codex sends a string; an argv list is joined. */
+function commandOf(v: unknown): string | null {
+  if (typeof v === "string") return v;
+  if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v.join(" ");
+  return null;
+}
+
+function stringField(o: Record<string, unknown>, key: string): Record<string, string> {
+  const v = o[key];
+  return typeof v === "string" ? { [key]: v } : {};
+}
+
+/** A stable tool name by kind, and the card's input under the canonical keys. */
+export function codexDescribe(call: ToolCallView): { toolName: string; input: Record<string, unknown> } {
+  const raw = call.rawInput ?? {};
+  const mcp = mcpOf(call);
+  if (mcp) return { toolName: `mcp.${mcp.server}.${mcp.tool}`, input: isRecord(raw.arguments) ? raw.arguments : {} };
+  const path = call.locations?.[0]?.path ?? call.diff?.path;
+  const file = path ? { file_path: path } : {};
+  switch (call.kind) {
+    case "execute":
+      return { toolName: "shell", input: { command: commandOf(raw.command) ?? call.title } };
+    case "edit":
+    case "delete":
+    case "move":
+      return { toolName: "edit", input: file };
+    case "read":
+      return { toolName: "read", input: file };
+    case "search":
+      return { toolName: "search", input: stringField(raw, "query") };
+    case "fetch":
+      return { toolName: "fetch", input: stringField(raw, "url") };
+    default:
+      return { toolName: call.kind || "tool", input: raw };
+  }
+}
+
+/** Lines the adapter or Codex writes into the agent's text that are not the model's. */
+const NOISE = /^Warning: (This session was recorded with model|Falling back from WebSockets to HTTPS transport)/;
+
+function launch(o: CodexProfileOptions, i: LaunchInput): { argv: string[]; env: Record<string, string> } {
+  const { req, bins } = i;
+  const path = runPath(o.buildPath, req.env.PATH);
+  return {
+    argv: [
+      "/bin/sh",
+      "-c",
+      LAUNCH_SCRIPT,
+      "codex-launch",
+      signInFile(req, i.auth),
+      bins[NODE_BIN] ?? NODE_BIN,
+      bins[CODEX_ADAPTER_BIN] ?? CODEX_ADAPTER_BIN,
+    ],
+    env: {
+      ...(path !== undefined && path !== req.env.PATH ? { PATH: path } : {}),
+      // The mode a new or loaded session starts in (spike 2: load resets to it); set again after.
+      INITIAL_AGENT_MODE: CODEX_MODES.read,
+    },
+  };
+}
+
+export function codexProfile(o: CodexProfileOptions): AcpProfile {
+  return {
+    id: CODEX_HARNESS_ID,
+    name: "Codex",
+    modelHosts: [...CODEX_MODEL_HOSTS],
+    capabilities: { ...CODEX_CAPABILITIES },
+    models: CODEX_MODELS,
+    probeBin: CODEX_ADAPTER_BIN,
+    launch: (i) => launch(o, i),
+    homes: codexHomes,
+    modes: { ...CODEX_MODES },
+    forbiddenModes: [...CODEX_FORBIDDEN_MODES],
+    modelOptions: () => [],
+    sessionMeta: () => undefined,
+    persona: "std",
+    mcpServer: (mcp) => ({
+      type: "http",
+      name: mcp.name,
+      url: mcp.url,
+      headers: [{ name: "Authorization", value: `Bearer ${mcp.token}` }],
+    }),
+    appTool: codexAppTool,
+    describe: codexDescribe,
+    noise: (text) => NOISE.test(text),
+    controlFiles: [".codex"],
+    auth: {
+      env: (a): Record<string, string> =>
+        a.kind === "secret" ? { [CODEX_API_KEY_ENV]: a.value, DEFAULT_AUTH_REQUEST: API_KEY_AUTH_REQUEST } : {},
+      metered: (a) => a.kind === "secret",
+      notSignedIn: NOT_SIGNED_IN,
+    },
+    // No model-proxy route (README, "Model proxy"): a run carries its sign-in.
+  };
+}
