@@ -12,8 +12,9 @@
 // never posted on GitHub: it reaches the app's ledger and, as marked data, the next try's prompt.
 // Each batch of a pull request gets that pull request's sandbox cache (turbo, the pnpm store:
 // github-loop design §2.1).
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 
+import { sha256Hex } from "@polvo/base/node";
 import { getGhChecks, saveGhChecks } from "@polvo/db/github";
 import type { SandboxService, SandboxStep, SandboxStepResult } from "@polvo/kernel";
 import { z } from "zod";
@@ -243,8 +244,7 @@ const COPY_KIND = "git-history-2";
 export const sandboxCacheKey = (fullName: string, prNumber: number) => `github:${fullName}#${prNumber}`;
 
 /** The cache key: what the copy holds, the install command and the checks, in order. */
-export const commandsHash = (commands: readonly string[]): string =>
-  createHash("sha256").update(JSON.stringify([COPY_KIND, INSTALL_COMMAND, ...commands])).digest("hex");
+export const commandsHash = (commands: readonly string[]): string => sha256Hex(JSON.stringify([COPY_KIND, INSTALL_COMMAND, ...commands]));
 
 /** The install (registry, stops the batch when it fails), then each check (no network, goes on). */
 export function checkSteps(commands: readonly string[]): SandboxStep[] {

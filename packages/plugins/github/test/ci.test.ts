@@ -163,6 +163,18 @@ describe("ci: a job's log", () => {
     expect(await api.jobLog("acme/app", 11, 100)).toBe(big.slice(-100));
     expect(await apiWith(null).api.jobLog("acme/app", 11)).toBeNull();
   });
+
+  it("stops reading a log host that stalls, at the caller's signal", async () => {
+    const fetch = ((input: URL | string) =>
+      Promise.resolve(
+        String(input).includes("/actions/jobs/")
+          ? new Response(null, { status: 302, headers: { location: "https://r.actions.githubusercontent.com/l" } })
+          : // A body that sends a little, then nothing more and never ends.
+            new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode("partial")) }), { status: 200 }),
+      )) as typeof globalThis.fetch;
+    const api = createGithubApi({ env: githubEnv({}), token: TOKEN, fetch, signal: AbortSignal.timeout(50) });
+    await expect(api.jobLog("acme/app", 11)).rejects.toThrow();
+  });
 });
 
 describe("ci: what the Fixer gets", () => {

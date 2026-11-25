@@ -22,7 +22,7 @@ import { createWork, GitHubWork } from "./work.js";
 import { githubEnv, type GithubEnv } from "./env.js";
 import { MARK_KEY_ENV, markKeyOf, type MarkKey } from "./mark.js";
 import { buildNodes, type ScopeOf } from "./nodes.js";
-import { errorText } from "./review.js";
+import { shortError } from "./common.js";
 import { hasToken, type PluginDeps, type Scope } from "./scope.js";
 import { buildTools, finishLater } from "./tools.js";
 
@@ -142,7 +142,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
     try {
       row = await getGhIdentity(s.space);
     } catch (err) {
-      return { status: "degraded", message: `Could not read the plugin's tables: ${errorText(err)}`, detail };
+      return { status: "degraded", message: `Could not read the plugin's tables: ${shortError(err)}`, detail };
     }
     if (ctx.config.paused === true) detail.paused = "every repository";
     if (!row) return { status: "ok", message: "Token saved; not checked yet.", detail };
@@ -217,7 +217,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
       for (const t of tools) ctx.register.tool(t);
       for (const n of buildNodes(scopeOf, new Map(tools.map((t) => [t.name, t])))) ctx.register.node(n);
       await recover(s).catch((err: unknown) =>
-        ctx.log.warn({ err: err instanceof Error ? err.message : String(err) }, "github: could not recover reviews"),
+        ctx.log.warn({ err }, "github: could not recover reviews"),
       );
     },
     health,

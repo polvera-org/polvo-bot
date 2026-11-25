@@ -224,7 +224,7 @@ function safeUrl(u: string | null): string | null {
   try {
     return new URL(u).protocol === "https:" || new URL(u).protocol === "http:" ? u : null;
   } catch {
-    return null; // not a URL: no avatar
+    return null; // ignore: not a URL, so no avatar
   }
 }
 

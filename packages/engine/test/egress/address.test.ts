@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   checkHost,
-  egressAllowFromEnv,
   egressPolicy,
   embeddedV4,
   isLocalName,
   isPublicAddress,
   normalizeHost,
+  normalizeHostPattern,
 } from "../../src/index.js";
 
 describe("isPublicAddress", () => {
@@ -66,11 +66,17 @@ describe("egress policy", () => {
     expect(normalizeHost("a..b")).toBeNull();
   });
 
+  it("normalizes host patterns: a host, or *.domain, else null", () => {
+    expect(normalizeHostPattern(" Registry.NPMjs.org. ")).toBe("registry.npmjs.org");
+    expect(normalizeHostPattern("*.PyPI.org")).toBe("*.pypi.org");
+    expect(normalizeHostPattern("bad_host!")).toBeNull();
+    expect(normalizeHostPattern("*.10.0.0.1")).toBeNull();
+    expect(normalizeHostPattern("")).toBeNull();
+  });
+
   it("builds the allowlist from model hosts and POLVO_EGRESS_ALLOW", () => {
-    const allow = egressAllowFromEnv({
-      POLVO_EGRESS_ALLOW: "registry.npmjs.org, *.pypi.org  bad_host! ",
-    });
-    expect(allow).toEqual(["registry.npmjs.org", "*.pypi.org"]);
+    // The API parses POLVO_EGRESS_ALLOW (apps/api/src/config/network.ts) into normalized entries.
+    const allow = ["registry.npmjs.org", "*.pypi.org"];
     const p = egressPolicy({
       runId: "r",
       network: "off",

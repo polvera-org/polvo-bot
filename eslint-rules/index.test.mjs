@@ -1,9 +1,10 @@
-// The local lint rules in eslint-rules/ (health design 4.3), under ESLint's RuleTester.
+// The local lint rules (health design 4.3), under ESLint's RuleTester. Run by `lint:root`
+// (it needs the installed eslint, which the script-tests CI job does not install).
 import { describe, it } from "node:test";
 
 import { RuleTester } from "eslint";
 
-import polvo from "../eslint-rules/index.js";
+import polvo from "./index.js";
 
 RuleTester.describe = describe;
 RuleTester.it = it;

@@ -4,7 +4,8 @@
 // untrusted text, cut to the fields the Work strip shows.
 import { serviceKey, type SpaceRef } from "@polvo/kernel";
 
-import { isGithubError, type GhPull } from "./api.js";
+import type { GhPull } from "./api.js";
+import { FAILED, orNull } from "./ci.js";
 import { GitHubOff } from "./control.js";
 import { botUserId, withApi, type Scope } from "./scope.js";
 
@@ -40,13 +41,6 @@ export interface GitHubWorkService {
 }
 
 export const GitHubWork = serviceKey<GitHubWorkService>("github-work");
-
-/** Conclusions that make a finished check run red. */
-const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure"]);
-
-/** A list read the token may not make: 403 (no checks permission) or 404 (no access). */
-const unreadable = (err: unknown) =>
-  isGithubError(err) && (err.kind === "forbidden" || err.kind === "not_found" || err.kind === "unauthorized");
 
 export function workPullOf(p: GhPull): WorkPull {
   const merged = p.merged === true || (typeof p.merged_at === "string" && p.merged_at !== "");
@@ -87,14 +81,6 @@ export function createWork(scopes: Map<string, Scope>): GitHubWorkService {
     if (!s) throw new GitHubOff();
     return s;
   };
-  const orNull = async <T>(p: Promise<T>): Promise<T | null> => {
-    try {
-      return await p;
-    } catch (err) {
-      if (unreadable(err)) return null;
-      throw err;
-    }
-  };
   return {
     // Async, so a space with the plugin off rejects with GitHubOff rather than throwing.
     botId: async (space) => botUserId(scope(space)),
@@ -108,8 +94,9 @@ export function createWork(scopes: Map<string, Scope>): GitHubWorkService {
     },
     async checks(space, fullName, sha) {
       const s = scope(space);
-      const runs = await orNull(withApi(s, (api) => api.checkRuns(fullName, sha)));
-      const statuses = await orNull(withApi(s, (api) => api.statuses(fullName, sha)));
+      // CI's one reader (`ci.ts`): a list the token may not read is null, logged.
+      const runs = await withApi(s, (api) => orNull(s, api.checkRuns(fullName, sha), { source: "check runs", repo: fullName, sha }));
+      const statuses = await withApi(s, (api) => orNull(s, api.statuses(fullName, sha), { source: "statuses", repo: fullName, sha }));
       return checksStateOf(runs, statuses);
     },
   };

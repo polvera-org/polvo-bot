@@ -36,7 +36,7 @@ export function suggestChecks(packageJson: string | null): string[] {
   try {
     parsed = JSON.parse(packageJson);
   } catch {
-    return []; // not JSON: nothing to suggest
+    return []; // ignore: not JSON, so nothing to suggest
   }
   if (!parsed || typeof parsed !== "object") return [];
   const pkg = parsed as { scripts?: unknown; packageManager?: unknown };

@@ -474,6 +474,27 @@ describe.skipIf(!available)("github.pull_request: the base watch (github-loop §
     expect(t.fired[1]!.payload.event).not.toBe("base_sync");
   });
 
+  it("a fix still running on the head holds its base_sync back until it ends (github-loop review #4)", async () => {
+    const t = await setup("dirty");
+    const fix = await insertGhRun(w.space, {
+      kind: "fix",
+      state: "running",
+      source: "automation",
+      harness: "claude",
+      fullName: REPO,
+      prNumber: 1,
+      prTitle: "PR 1",
+      prUrl: `${w.gh.url}/${REPO}/pull/1`,
+      headSha: HEAD,
+      fromFork: false,
+    });
+    await t.poll();
+    expect(t.fired).toHaveLength(0);
+    await updateGhRun(w.space, fix.id, { state: "escalated", reason: "attempts_used" });
+    await t.poll();
+    expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${HEAD}:base:${BASE}`]);
+  });
+
   it("a base_sync that never wrote its ledger row gives way to the review after SYNC_SETTLE_MS", async () => {
     const t = await setup("dirty");
     await t.poll();

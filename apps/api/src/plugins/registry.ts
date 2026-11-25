@@ -77,21 +77,27 @@ export function firstPartyPlugins(o: FirstPartyOverrides = {}): Plugin[] {
  * `kernel.health`). Built from the harness plugins' own adapters.
  */
 export function harnessesForProbe(o: {
-  env: Readonly<Record<string, string | undefined>>;
+  /** `POLVO_CLAUDE_BIN` (or the installed CLI). Null: `claude` on the search path. */
+  claudeBin: string | null;
+  /** `POLVO_CURSOR_BIN` (or the installed CLI). Null: `cursor-agent` on the search path. */
+  cursorBin: string | null;
+  /** The host's PATH. */
+  searchPath: string | null;
   devLogin: { home: string; user: string } | null;
   buildPath: string[];
 }): Harness[] {
   const signIn = o.devLogin ? { kind: "login" as const, ...o.devLogin } : { kind: "none" as const };
+  const searchPath = o.searchPath ?? undefined;
   return [
     createClaudeHarness({
-      bin: o.env.POLVO_CLAUDE_BIN?.trim() || "claude",
-      searchPath: o.env.PATH,
+      bin: o.claudeBin ?? "claude",
+      searchPath,
       auth: fixedClaudeAuth(signIn),
       buildPath: o.buildPath,
     }),
     createCursorHarness({
-      bin: o.env.POLVO_CURSOR_BIN?.trim() || "cursor-agent",
-      searchPath: o.env.PATH,
+      bin: o.cursorBin ?? "cursor-agent",
+      searchPath,
       auth: fixedCursorAuth(signIn),
       buildPath: o.buildPath,
     }),

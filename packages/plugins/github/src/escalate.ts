@@ -18,6 +18,7 @@ import {
 } from "@polvo/shared";
 
 import { buildEscalation, escalateMarker } from "./markdown.js";
+import { unreadableAs } from "./reads.js";
 import { botUserId, emitRun, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
 
 type Ctx = NodeRunContext<GithubEscalateNodeConfig>;
@@ -105,7 +106,9 @@ export async function resumeEscalate(s: Scope, ctx: Ctx, wait: WaitRef): Promise
   if (approval.status === "pending") return { status: "waiting", wait };
   const row = await getGhRun(s.space, ctx.config.reviewId);
   if (!row) return { status: "failed", error: "That review is not in the ledger.", reason: "error" };
-  const commentUrl = await findComment(s, row).catch(() => null);
+  const commentUrl = await findComment(s, row).catch(
+    unreadableAs(s, { source: "comments", repo: row.fullName, pr: row.prNumber, sha: row.headSha }, null),
+  );
   if (approval.status === "approved")
     return {
       status: "succeeded",

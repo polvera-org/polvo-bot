@@ -25,6 +25,7 @@ import {
   upsertGhRepo,
   type GhPr,
   type GhPrCiPatch,
+  type GhRun,
 } from "@polvo/db/github";
 import { recordGhPoll } from "@polvo/db";
 import { Sandbox, type Disposable, type TriggerContext } from "@polvo/kernel";
@@ -37,12 +38,14 @@ import {
 
 import { isGithubError, type GhPull } from "./api.js";
 import { sandboxCacheKey } from "./checks.js";
+import { shortError } from "./common.js";
 import { ciBackoff, ciOfHead, CI_UNREADABLE_RETRY_MS, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
 import { dueAnswers, readAnswers } from "./questions.js";
+import { readFailed } from "./reads.js";
 import { cleanReviewOf, sayReady } from "./ready.js";
 import { landedHead, seenOf } from "./review.js";
-import { botUserId, hasToken, ownCommit, withApi, type Scope } from "./scope.js";
+import { botIdOrNull, hasToken, ownCommit, withApi, type Scope } from "./scope.js";
 
 type Outcome = "ok" | "not_modified" | "rate_limited" | "error";
 
@@ -84,7 +87,7 @@ async function dropCaches(s: Scope, repo: string, closed: number[]): Promise<voi
   if (!sandbox) return;
   for (const n of closed)
     await sandbox.dropCache(s.space, { pluginId: s.ctx.pluginId, key: sandboxCacheKey(repo, n) }).catch((err: unknown) =>
-      s.ctx.log.warn({ err: err instanceof Error ? err.message.slice(0, 300) : String(err), pr: n }, "github: could not drop a closed PR's sandbox cache"),
+      s.ctx.log.warn({ err, repo, pr: n }, "github: could not drop a closed PR's sandbox cache"),
     );
 }
 
@@ -168,15 +171,14 @@ export async function pollOnce(
       await note(s, repo, { outcome: "rate_limited", message: err.message, nextInMs: wait });
       return { nextInMs: wait };
     }
-    const message = err instanceof Error ? err.message : String(err);
-    await note(s, repo, { outcome: "error", message: message.slice(0, 300), nextInMs: interval });
+    await note(s, repo, { outcome: "error", message: shortError(err), nextInMs: interval });
     throw err; // the kernel backs off and counts the failure
   }
   const now = s.deps.now();
   const open = await listOpenGhPrs(s.space, repo);
   armed.ticks++;
   const candidates = open.filter((pr) => armed.fired.get(pr.number) !== pr.headSha && wanted(pr, config, now));
-  const bot = candidates.length ? await botUserId(s).catch(() => null) : null;
+  const bot = candidates.length ? await botIdOrNull(s) : null;
   // At most `catchUp` PRs per tick, every tick (R-13): 30 PRs from a dependency bot fire over
   // several ticks, newest head first, never all at once. The rest stay for the next ticks.
   const firing: GhPr[] = [];
@@ -212,7 +214,8 @@ type BaseWatch = { kind: "review" } | { kind: "wait" } | { kind: "sync"; state: 
 /**
  * Whether a new head needs its base first (github-loop design §4.2). A sync of this head that is
  * queued or running, or one that updated it in the last `SYNC_SETTLE_MS`: wait (the head is about
- * to move). One that ended otherwise, or long ago: review.
+ * to move). So does a fix of this head still queued or running: a sync beside it would be wasted
+ * (github-loop review #4). A sync that ended otherwise, or long ago: review.
  * Else GitHub's word: `dirty` (a conflict) or `behind` (protection wants it up to date) syncs;
  * still computing (`mergeable: null`) waits up to `MERGEABLE_WAIT_TICKS` ticks; anything else, or
  * a pull GitHub would not give, reviews. Forks never sync.
@@ -221,7 +224,8 @@ async function baseWatch(s: Scope, pr: GhPr, armed: Armed): Promise<BaseWatch> {
   if (pr.fromFork) return { kind: "review" };
   const runs = await listGhRuns(s.space, { fullName: pr.fullName, prNumber: pr.number, limit: 50 });
   const synced = runs.filter((r) => r.kind === "sync" && r.headSha === pr.headSha);
-  if (synced.some((r) => r.state === "queued" || r.state === "running")) return { kind: "wait" };
+  const live = (r: GhRun) => r.headSha === pr.headSha && (r.state === "queued" || r.state === "running");
+  if (runs.some((r) => (r.kind === "sync" || r.kind === "fix") && live(r))) return { kind: "wait" };
   // GitHub's update-branch answers before it moves the head: give it a while.
   const now = s.deps.now().getTime();
   if (synced.some((r) => r.state === "fixed" && now - (r.finishedAt ?? r.createdAt).getTime() < SYNC_SETTLE_MS)) return { kind: "wait" };
@@ -230,7 +234,7 @@ async function baseWatch(s: Scope, pr: GhPr, armed: Armed): Promise<BaseWatch> {
   try {
     pull = await withApi(s, (api) => api.pull(pr.fullName, pr.number));
   } catch (err) {
-    s.ctx.log.warn({ err: err instanceof Error ? err.message.slice(0, 300) : String(err), pr: pr.number }, "github: could not read whether the head merges");
+    s.ctx.log.warn({ err, repo: pr.fullName, pr: pr.number, sha: pr.headSha }, "github: could not read whether the head merges");
     return { kind: "review" };
   }
   if (pull.head.sha.toLowerCase() !== pr.headSha) return { kind: "wait" };
@@ -253,7 +257,7 @@ async function baseWatch(s: Scope, pr: GhPr, armed: Armed): Promise<BaseWatch> {
   if (at === undefined) fired.set(firedKey, now);
   else if (now - at >= SYNC_SETTLE_MS) {
     fired.delete(firedKey);
-    s.ctx.log.warn({ pr: pr.number, head: pr.headSha }, "github: the base sync left no trace; reviewing the head as it is");
+    s.ctx.log.warn({ repo: pr.fullName, pr: pr.number, sha: pr.headSha }, "github: the base sync left no trace; reviewing the head as it is");
     return { kind: "review" };
   }
   return { kind: "sync", state, baseSha };
@@ -293,7 +297,7 @@ async function watchCi(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerCo
     try {
       await watchOne(s, tctx, pr, now);
     } catch (err) {
-      s.ctx.log.warn({ err: err instanceof Error ? err.message.slice(0, 300) : String(err), pr: pr.number }, "github: could not read CI");
+      s.ctx.log.warn({ err, repo: pr.fullName, pr: pr.number, sha: pr.headSha }, "github: could not read CI");
       if (isGithubError(err) && err.kind === "rate_limited") return;
     }
   }
@@ -307,10 +311,10 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
   // A red head waiting for a busy PR: CI is known, only the firing is left.
   let ci: CiState | null = null;
   if (!(same && pr.ciState === "red")) {
-    ci = await ciOfHead(s, pr.fullName, head, pr.firstSeenHeadAt);
+    ci = await ciOfHead(s, pr.fullName, head, pr.firstSeenHeadAt, pr.number);
     if (ci.state === "unknown") {
       // Not pending: the token cannot read CI. Said in the log and on the loop entry; read again slowly.
-      s.ctx.log.warn({ pr: pr.number, repo: pr.fullName, unreadable: ci.unreadable ?? [] }, "github: CI unreadable, token lacks Actions: Read or Commit statuses: Read");
+      s.ctx.log.warn({ repo: pr.fullName, pr: pr.number, sha: head, unreadable: ci.unreadable ?? [] }, "github: CI unreadable, token lacks Actions: Read or Commit statuses: Read");
       await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: new Date(now.getTime() + CI_UNREADABLE_RETRY_MS) });
       return;
     }
@@ -356,7 +360,7 @@ async function rerun(s: Scope, pr: GhPr, ci: CiState, now: Date, save: (patch: G
       await withApi(s, (api) => api.rerunFailedJobs(pr.fullName, id));
       started++;
     } catch (err) {
-      s.ctx.log.warn({ err: err instanceof Error ? err.message.slice(0, 300) : String(err), pr: pr.number, runId: id }, "github: could not re-run a failed CI job");
+      s.ctx.log.warn({ err, repo: pr.fullName, pr: pr.number, sha: pr.headSha, ciRunId: id }, "github: could not re-run a failed CI job");
       if (isGithubError(err) && err.kind === "forbidden") break;
     }
   }
@@ -384,7 +388,7 @@ async function answers(
     if (pr.fromFork || (config.baseBranch && pr.baseRef !== config.baseBranch)) continue;
     if (pr.openQuestions > 0)
       await readAnswers(s, pr, config.answerers).catch((err: unknown) =>
-        s.ctx.log.warn({ err: err instanceof Error ? err.message.slice(0, 300) : String(err), pr: pr.number }, "github: could not read the review threads"),
+        readFailed(s, err, { source: "review threads", repo: pr.fullName, pr: pr.number }),
       );
     const due = await dueAnswers(s, pr, { settleMs: config.debounceMinutes * 60_000, now, skip });
     if (!due) continue;

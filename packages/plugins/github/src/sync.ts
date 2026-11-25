@@ -26,14 +26,16 @@ import type { GithubRunReason, GithubSyncNodeConfig, GithubSyncNodeOutput } from
 
 import { isGithubError, type GhPull } from "./api.js";
 import { checkFailuresPrompt, checksOutcome, failuresOf, ledgerChecks, saveBaseline, type CheckFailure } from "./checks.js";
+import { isFork, PLUGIN_ID, shortError } from "./common.js";
 import { TOKEN_SLOT } from "./connection.js";
 import { cannotPush, ciGated, isOwnBranch, openedByPolvo, sayStop } from "./deliver.js";
 import { cloneUrlOf } from "./env.js";
 import { names, runChecks } from "./fix-checks.js";
+import { claimHead } from "./head-claim.js";
 import { FIX_ESTIMATE_MICROUSD } from "./fix.js";
 import { syncPrompt } from "./prompt.js";
-import { errorText, isFork, PLUGIN_ID, UNTRUSTED_HARNESSES } from "./review.js";
-import { botUserId, emitRun, markOf, pauseOf, withApi, type Scope } from "./scope.js";
+import { UNTRUSTED_HARNESSES } from "./review.js";
+import { botIdOrNull, emitRun, markOf, pauseOf, withApi, type Scope } from "./scope.js";
 import { dayOf } from "./store.js";
 
 type Ctx = NodeRunContext<GithubSyncNodeConfig>;
@@ -43,6 +45,9 @@ type Ended = "fixed" | "skipped" | "escalated" | "failed";
 
 /** The sync checkout's local branch, `agent/sync-<pr>-<sha12>`. */
 export const syncCheckoutBranch = (prNumber: number, headSha: string) => `agent/sync-${prNumber}-${headSha.slice(0, 12)}`;
+
+/** A fix of the head is queued or running: the sync does not start beside it. */
+export const FIX_ON_HEAD = "A fix of this head is running; the head it leaves is looked at again.";
 
 /** Marks the one comment a base sync that stopped leaves on the PR. */
 const SYNC_MARKER_PREFIX = "<!-- polvo:sync run=";
@@ -167,7 +172,7 @@ async function mayChange(y: Sync, pull: GhPull): Promise<string | null> {
   if (pull.head.ref === repo.default_branch || branch.protected)
     return `${pull.head.ref} is ${pull.head.ref === repo.default_branch ? "the default" : "a protected"} branch. ${ask}`;
   if (cfg.landFixes === "own_prs") {
-    const bot = await botUserId(s).catch(() => null);
+    const bot = await botIdOrNull(s);
     const own = bot !== null && pull.user?.id === bot && isOwnBranch(pull.head.ref) && (await openedByPolvo(s, cfg.repo, pull));
     if (!own) return `polvo changes only the pull requests it opened. ${ask}`;
   }
@@ -221,16 +226,23 @@ export async function runSync(s: Scope, ctx: Ctx): Promise<Result> {
 /** Claims the row, takes the quota, then the update-branch or the edit run. */
 async function launch(y: Sync, pull: GhPull, state: "behind" | "dirty"): Promise<Result> {
   const { s, ctx, cfg } = y;
-  let row: GhRun;
+  let row: GhRun | null = null;
   try {
-    row = await insertGhRun(s.space, { ...y.base(), state: "queued" });
-    emitRun(s, row);
+    // Never beside a fix of the same head (`head-claim.ts`): one of the two would be wasted.
+    const claim = await claimHead(s, { repo: cfg.repo, prNumber: cfg.prNumber, headSha: cfg.headSha, kind: "sync" }, () =>
+      insertGhRun(s.space, { ...y.base(), state: "queued" }),
+    );
+    if ("claimed" in claim) {
+      row = claim.claimed;
+      emitRun(s, row);
+    }
   } catch (err) {
     if (!isUniqueViolation(err)) throw err;
     const prior = await earlier(s, ctx);
     if (!prior) throw err;
     return answer(prior);
   }
+  if (!row) return y.end("skipped", "stale_head", FIX_ON_HEAD);
   const settle = (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) =>
     settleRow(y, row, { state, reason, message, patch });
   const day = dayOf(s.deps.now(), s.space.timezone);
@@ -248,7 +260,7 @@ async function launch(y: Sync, pull: GhPull, state: "behind" | "dirty"): Promise
       await withApi(s, (api) => api.updateBranch(cfg.repo, cfg.prNumber, pull.head.sha.toLowerCase()));
     } catch (err) {
       if (isGithubError(err) && (err.kind === "unauthorized" || err.kind === "forbidden")) return settle("failed", "token_problem", err.message);
-      return settle("failed", "push_failed", `GitHub did not update the branch: ${errorText(err)}`);
+      return settle("failed", "push_failed", `GitHub did not update the branch: ${shortError(err)}`);
     }
     await y.audit("github.sync.update_branch", row, { base: pull.base.ref });
     return settle("fixed", null, `Asked GitHub to update ${pull.head.ref} from ${pull.base.ref}.`, { delivered: "landed" });
@@ -267,10 +279,10 @@ async function launch(y: Sync, pull: GhPull, state: "behind" | "dirty"): Promise
 function startFailure(err: unknown): [Ended, GithubRunReason, string] {
   const e = err as { code?: string; detail?: { reason?: string } };
   if (e.code === "refused" && e.detail?.reason === "merge_refused")
-    return ["escalated", "base_conflict", `${errorText(err)}. A person resolves these.`];
-  if (e.code === "conflict" && /stale/i.test(errorText(err)))
+    return ["escalated", "base_conflict", `${shortError(err)}. A person resolves these.`];
+  if (e.code === "conflict" && /stale/i.test(shortError(err)))
     return ["skipped", "stale_head", "The pull request or its base moved before the sync started."];
-  return ["failed", "checkout_failed", errorText(err)];
+  return ["failed", "checkout_failed", shortError(err)];
 }
 
 async function settleRow(
@@ -350,7 +362,7 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
   const costUsd = (row.costUsd ?? 0) + outcome.costMicrousd / 1e6;
   const discard = () =>
     managed.discardFix(s.space, { pluginId: PLUGIN_ID, sessionId }).catch((err: unknown) => {
-      ctx.log.warn({ err: errorText(err) }, "github: could not remove a sync checkout");
+      ctx.log.warn({ err, repo: cfg.repo, pr: cfg.prNumber, sessionId }, "github: could not remove a sync checkout");
     });
   const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
     await discard();
@@ -374,7 +386,7 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
     if (!committed.sha) return settle("escalated", "base_conflict", "The merge could not be committed.");
     sha = committed.sha;
   } catch (err) {
-    return settle("escalated", "base_conflict", `The conflicts were not resolved: ${errorText(err)}`);
+    return settle("escalated", "base_conflict", `The conflicts were not resolved: ${shortError(err)}`);
   }
 
   // 2. Checks against the head: a merge may leave a check failing as it failed before, never break
@@ -399,11 +411,11 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
   try {
     pull = await withApi(s, (api) => api.pull(cfg.repo, cfg.prNumber));
   } catch (err) {
-    return settle("failed", "push_failed", `The pull request could not be read before pushing: ${errorText(err)}`, ledger);
+    return settle("failed", "push_failed", `The pull request could not be read before pushing: ${shortError(err)}`, ledger);
   }
   if (isFork(pull) || pull.state !== "open" || pull.head.sha.toLowerCase() !== row.headSha)
     return settle("skipped", "stale_head", "The pull request moved on while the sync ran; the merge was thrown away.", ledger);
-  const refused = await mayChange(y, pull).catch((err: unknown) => `its branch could not be read (${errorText(err)}).`);
+  const refused = await mayChange(y, pull).catch((err: unknown) => `its branch could not be read (${shortError(err)}).`);
   if (refused) return settle("escalated", "base_conflict", `The merge was not pushed: ${refused}`, ledger);
   const repo = await withApi(s, (api) => api.repo(cfg.repo));
   let pushed: string;
@@ -423,20 +435,24 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
   } catch (err) {
     const e = err as { code?: string; detail?: { reason?: string } };
     if (e.detail?.reason === "head_moved") return settle("skipped", "stale_head", "The pull request moved on while the sync ran; the merge was thrown away.", ledger);
-    if (e.code === "refused") return settle("escalated", "base_conflict", `The merge was not pushed: ${errorText(err)}`, ledger);
-    return settle("failed", "push_failed", errorText(err), ledger);
+    if (e.code === "refused") return settle("escalated", "base_conflict", `The merge was not pushed: ${shortError(err)}`, ledger);
+    return settle("failed", "push_failed", shortError(err), ledger);
   }
   await y.audit("github.sync.land", row, { branch: pull.head.ref, pushedSha: pushed });
   // The merge is the head now, and these are its checks.
   if (checks)
     await saveBaseline(s, { fullName: cfg.repo, headSha: pushed, commands: cfg.checks, results: checks.rows.map((r) => r.secondRun ?? r.fix) }).catch((err: unknown) =>
-      ctx.log.warn({ err: errorText(err) }, "github: could not record the merge's checks"),
+      ctx.log.warn({ err, repo: cfg.repo, pr: cfg.prNumber, sha: pushed }, "github: could not record the merge's checks"),
     );
   const gate = ci ? " GitHub CI on the pull request checks it." : "";
   return settle("fixed", null, `Merged ${pull.base.ref} into ${pull.head.ref} as ${pushed}.${gate}`, { delivered: "landed", ...ledger });
 }
 
-/** Another try from the head, with the checks the last one broke as data. Null: it cannot start. */
+/**
+ * Another try from the head, with the checks the last one broke as data. Null: it cannot start.
+ * A try whose run will not start ends the row as `settleRow` does: its audit entry, and the comment
+ * on the PR when it escalates (github-loop review #3).
+ */
 async function nextTry(
   y: Sync,
   row: GhRun,
@@ -449,7 +465,8 @@ async function nextTry(
   let pull: GhPull;
   try {
     pull = await withApi(s, (api) => api.pull(cfg.repo, cfg.prNumber));
-  } catch {
+  } catch (err) {
+    ctx.log.warn({ err, repo: cfg.repo, pr: cfg.prNumber }, "github: could not read the pull request for another sync try; the sync ends");
     return null;
   }
   if (pull.head.sha.toLowerCase() !== row.headSha) return null;
@@ -465,6 +482,6 @@ async function nextTry(
     return await save({ runId: started.runId, sessionId: started.sessionId, attempts: o.attempt, message: `Try ${o.attempt} of ${cfg.attempts}: the merge broke ${o.failures.map((x) => `\`${x.command.slice(0, 120)}\``).join(", ")}.` });
   } catch (err) {
     const [state, reason, message] = startFailure(err);
-    return save({ state, reason, message, finishedAt: s.deps.now() });
+    return settleRow(y, row, { state, reason, message, patch: { costUsd: o.costUsd, ...o.ledger } });
   }
 }

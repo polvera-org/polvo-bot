@@ -168,9 +168,9 @@ export interface WorkspacesOptions {
   /** Allow `file://` and absolute-path remotes for clone URLs and push (tests, local setups). */
   allowLocalRemotes?: boolean;
   /**
-   * Dev and test only: a loopback `http://` git base (a fake GitHub's `POLVO_GITHUB_GIT_BASE`, see
-   * `loopbackGitBaseFromEnv`). Remotes under it may use plain http, with a token credential. Every
-   * other http remote stays refused. Ignored when NODE_ENV is "production". Default: none.
+   * Dev and test only: a loopback `http://` git base (a fake GitHub's `POLVO_GITHUB_GIT_BASE`; the
+   * API passes it only outside production). Remotes under it may use plain http, with a token
+   * credential. Every other http remote stays refused. Default: none.
    */
   allowLoopbackHttp?: { base: string } | null;
   /** Extra sensitive-path rule, e.g. the redactor's `isSensitivePath`. */
@@ -313,11 +313,10 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
   const maxAdoptBytes = opts.maxAdoptBytes ?? 64 * MB;
   const netTimeout = opts.networkTimeoutMs ?? 600_000;
   const allowLocal = Boolean(opts.allowLocalRemotes);
-  // Loopback http: an explicit base, never in production, and only a loopback literal.
-  const loopbackBase =
-    opts.allowLoopbackHttp?.base && process.env.NODE_ENV !== "production"
-      ? opts.allowLoopbackHttp.base.trim().replace(/\/+$/, "")
-      : null;
+  // Loopback http: an explicit base (the caller decides production), and only a loopback literal.
+  const loopbackBase = opts.allowLoopbackHttp?.base
+    ? opts.allowLoopbackHttp.base.trim().replace(/\/+$/, "")
+    : null;
   if (loopbackBase !== null && !isLoopbackHttpUrl(loopbackBase))
     throw new WorkspaceError("config", "allowLoopbackHttp needs an http URL to a loopback host");
   const allowHttp = (url: string): boolean =>

@@ -15,18 +15,33 @@ export const isLogHost = (host: string): boolean => LOG_HOST_RES.some((re) => re
 
 /** A CI job's log is read up to this much, its end kept. */
 export const JOB_LOG_BYTES = 1024 * 1024;
+/** How long reading one CI job's log may take, the redirect and the whole body included. */
+export const JOB_LOG_TIMEOUT_MS = 60_000;
 
-/** Reads a body to its end, keeping only its last `max` bytes. */
-export async function lastBytes(res: Response, max: number): Promise<string> {
+/**
+ * Reads a body to its end, keeping only its last `max` bytes. `signal` stops the read even where
+ * the fetch does not tie the body to it (a stalled log host ends there); it then throws its reason.
+ */
+export async function lastBytes(res: Response, max: number, signal?: AbortSignal): Promise<string> {
   if (!res.body) return "";
+  signal?.throwIfAborted();
   const reader = res.body.getReader();
+  // A cancelled read ends as done; `throwIfAborted` below turns that into the signal's error.
+  // ignore: the reader is already being dropped, and the signal's reason is what is thrown
+  const stop = () => void reader.cancel(signal?.reason).catch(() => undefined);
+  signal?.addEventListener("abort", stop, { once: true });
   let kept = Buffer.alloc(0);
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    kept = Buffer.concat([kept, Buffer.from(value)]);
-    if (kept.length > max * 2) kept = kept.subarray(kept.length - max);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      kept = Buffer.concat([kept, Buffer.from(value)]);
+      if (kept.length > max * 2) kept = kept.subarray(kept.length - max);
+    }
+  } finally {
+    signal?.removeEventListener("abort", stop);
   }
+  signal?.throwIfAborted();
   if (kept.length > max) kept = kept.subarray(kept.length - max);
   return kept.toString("utf8");
 }

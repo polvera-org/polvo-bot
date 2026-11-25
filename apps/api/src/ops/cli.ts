@@ -38,9 +38,9 @@ import type { Logger } from "@polvo/kernel";
 import type { PushTestResultDto } from "@polvo/shared";
 import { hashPassword } from "better-auth/crypto";
 
-import { MASTER_KEY_ENV, createIsolationSelfTest, isWorkspaceContainer, masterKeyFromEnv, openSecrets } from "@polvo/engine";
+import { MASTER_KEY_ENV, createIsolationSelfTest, masterKeyFromEnv, openSecrets } from "@polvo/engine";
 
-import { vapidFromEnv } from "../config.js";
+import { isWorkspaceContainer, isolationOf, vapidFromEnv } from "../config.js";
 import { askIsolation, opsSocketPath, reportLines } from "./isolation.js";
 import { createPushNotifier } from "../push/notifier.js";
 import { dbPushStore } from "../push/store.js";
@@ -155,7 +155,7 @@ export async function verify(env: Env, out: Out, o: { timeoutMs?: number } = {})
   const dataDir = env.POLVO_DATA_DIR?.trim();
   const socket = dataDir ? opsSocketPath(dataDir) : null;
   if (!socket || !(await present(socket))) {
-    const isolation = env.POLVO_ISOLATION?.trim() === "none" ? "none" : "users";
+    const isolation = isolationOf(env.POLVO_ISOLATION);
     if (isolation === "none" || !isWorkspaceContainer(env)) {
       // Not applicable: the self-test decides that without running anything.
       const r = await createIsolationSelfTest({
