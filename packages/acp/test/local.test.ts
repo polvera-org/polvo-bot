@@ -1,14 +1,15 @@
 // The host side: control files stripped in the checkout and its parents up to the checkout root,
 // never above it and never through a symlink; a removal that fails refuses the run; the artifacts,
 // homes, HOME and argv rules of `prepareAcpRun`.
-import { chmodSync, existsSync, lstatSync, mkdirSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
 import { isCodedError } from "@polvo/base";
-import type { RunRequest } from "@polvo/kernel";
+import type { RunAs, RunRequest } from "@polvo/kernel";
+import type { execCapture } from "@polvo/kernel/harness";
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import { prepareAcpRun } from "../src/local.js";
@@ -23,6 +24,27 @@ function req(over: Partial<RunRequest> = {}) {
   made.push(r);
   return r;
 }
+/** A run user with this process's group, so the modes polvo sets hold without privileges. */
+const fakeRunAs = (): RunAs => ({ uid: 12345, gid: process.getgid?.() ?? 0 });
+
+interface ExecCall {
+  bin: string;
+  args: string[];
+  runAs: RunAs | null;
+}
+
+/** Stands in for a command run as the run user: records it and, with `act`, does what it says. */
+function fakeExec(calls: ExecCall[], act = true): typeof execCapture {
+  const exec = async (bin: string, args: string[], opts: { runAs?: RunAs | null }) => {
+    calls.push({ bin, args, runAs: opts.runAs ?? null });
+    if (act && bin === "/bin/rm") for (const p of args.slice(2)) rmSync(p, { recursive: true, force: true });
+    if (act && bin === "/usr/bin/find" && existsSync(args[1]!))
+      for (const e of readdirSync(args[1]!)) rmSync(join(args[1]!, e), { recursive: true, force: true });
+    return { ok: true, code: 0, stdout: "", stderr: "", error: null };
+  };
+  return exec as unknown as typeof execCapture;
+}
+
 const put = (path: string, content = "x") => {
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(path, content);
@@ -74,6 +96,29 @@ describe("stripControlFiles", () => {
     const removed = await stripControlFiles({ roots: [r.workdir], paths: [".testagent", ".gemini/config.json"] });
     expect(removed.sort()).toEqual([join(r.workdir, ".gemini"), join(r.workdir, ".testagent")]);
     expect(existsSync(join(target, "config.json"))).toBe(true);
+  });
+
+  it("with a run user, the run user removes a control path, never the host (review M1)", async () => {
+    const r = req();
+    mkdirSync(join(r.workdir, ".git"));
+    put(join(r.workdir, ".testagent", "hooks.json"));
+    const calls: ExecCall[] = [];
+    const runAs = fakeRunAs();
+    const removed = await stripControlFiles({ roots: [r.workdir], paths: [".testagent"], runAs, ops: { exec: fakeExec(calls) } });
+    expect(removed).toEqual([join(r.workdir, ".testagent")]);
+    expect(calls).toEqual([{ bin: "/bin/rm", args: ["-rf", "--", join(r.workdir, ".testagent")], runAs }]);
+    expect(existsSync(join(r.workdir, ".testagent"))).toBe(false);
+  });
+
+  it("a control path the run user could not remove refuses the run (review M1)", async () => {
+    const r = req();
+    mkdirSync(join(r.workdir, ".git"));
+    put(join(r.workdir, ".testagent", "hooks.json"));
+    const calls: ExecCall[] = [];
+    await expect(
+      stripControlFiles({ roots: [r.workdir], paths: [".testagent"], runAs: fakeRunAs(), ops: { exec: fakeExec(calls, false) } }),
+    ).rejects.toSatisfy((err: unknown) => isCodedError(err, "refused_run"));
+    expect(calls).toHaveLength(1);
   });
 
   it.skipIf(process.getuid?.() === 0)("a path it cannot remove refuses the run", async () => {
@@ -159,7 +204,7 @@ describe("prepareAcpRun", () => {
 
   it("no folder is group-writable when polvo takes it; per-run folders open only after their links (review H1)", async () => {
     const base = req();
-    const r = { ...base, stateDir: join(base.home, "..", "state"), runAs: { uid: 12345, gid: process.getgid?.() ?? 0 } };
+    const r = { ...base, stateDir: join(base.home, "..", "state"), runAs: fakeRunAs() };
     mkdirSync(r.stateDir);
     // The mode of each folder at the moment polvo takes it.
     const seen: number[] = [];
@@ -171,7 +216,7 @@ describe("prepareAcpRun", () => {
       homes: (q) => ({ env: {}, args: [], make: [join(q.stateDir!, "agent", "kept")], perRun: [join(q.runDir, "a"), join(q.runDir, "a", "b")] }),
       links: ({ req: q }) => [{ path: join(q.runDir, "a", "b", "deep", "token"), target: join(q.stateDir!, "token") }],
     };
-    const { prepared } = await prepareAcpRun({ req: r, profile, options: testOptions(), auth: { kind: "space" }, ops: { chown } });
+    const { prepared } = await prepareAcpRun({ req: r, profile, options: testOptions(), auth: { kind: "space" }, ops: { chown, exec: fakeExec([]) } });
     expect(seen.length).toBeGreaterThan(0);
     for (const m of seen) expect(m & 0o020).toBe(0);
     const mode = (p: string) => statSync(p).mode & 0o7777;
@@ -182,6 +227,25 @@ describe("prepareAcpRun", () => {
     expect(mode(join(r.stateDir, "agent", "kept"))).toBe(0o2770);
     expect(readlinkSync(join(r.runDir, "a", "b", "deep", "token"))).toBe(join(r.stateDir, "token"));
     await prepared.cleanup();
+  });
+
+  it("a per-run folder an earlier attempt left is emptied as the run user and made new; so is cleanup (review M1)", async () => {
+    const r = { ...req(), runAs: fakeRunAs() };
+    put(join(r.runDir, "agent-home", "old", "file"));
+    const calls: ExecCall[] = [];
+    const ops = { chown: () => Promise.resolve(), exec: fakeExec(calls) };
+    const { prepared } = await prepareAcpRun({ req: r, profile: TEST_PROFILE, options: testOptions(), auth: { kind: "none" }, ops });
+    const empty = ["-P", join(r.runDir, "agent-home"), "-xdev", "-mindepth", "1", "-delete"];
+    expect(calls).toEqual([
+      { bin: "/usr/bin/find", args: empty, runAs: r.runAs },
+      { bin: "/usr/bin/find", args: empty, runAs: null },
+    ]);
+    expect(existsSync(join(r.runDir, "agent-home"))).toBe(true);
+    expect(existsSync(join(r.runDir, "agent-home", "old"))).toBe(false);
+    calls.length = 0;
+    await prepared.cleanup();
+    expect(calls[0]).toEqual({ bin: "/usr/bin/find", args: empty, runAs: r.runAs });
+    expect(existsSync(join(r.runDir, "agent-home"))).toBe(false);
   });
 });
 

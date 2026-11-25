@@ -5,8 +5,14 @@
 // Per run, before anything is spawned: every pinned artifact must be there, the agent's homes are
 // made (and the per-run ones removed by cleanup), and the profile's control files are stripped
 // from the checkout. A failure refuses the run (`retry: false`).
+//
+// Review N1 (engine `run-dir.ts`), here too: the host never deletes recursively by path inside a
+// tree a run user can write (the checkout, a per-run folder). Another run of the space (the same
+// uid) could swap a folder for a link mid-walk. Those deletes run as the run user, who can only
+// delete what it could delete anyway; the host then checks, or removes what is left without
+// following a link.
 import { constants } from "node:fs";
-import { lstat, mkdir, mkdtemp, open, rm, symlink, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, rm, rmdir, symlink, unlink, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -16,10 +22,11 @@ import {
   DEFAULT_RUN_LIMITS,
   type HarnessHealth,
   type PreparedRun,
+  type RunAs,
   type RunHandle,
   type RunRequest,
 } from "@polvo/kernel";
-import { runHarnessDuplex } from "@polvo/kernel/harness";
+import { execCapture, runHarnessDuplex } from "@polvo/kernel/harness";
 
 import { AcpError } from "./errors.js";
 import { PROBE_TIMEOUT_MS, createProbeDriver } from "./probe.js";
@@ -36,6 +43,11 @@ const CLOSED_MODE = 0o700;
 const FOLDER_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 /** How deep `stripControlFiles` climbs looking for the checkout root. */
 const MAX_CLIMB = 64;
+const RM_BIN = "/bin/rm";
+const FIND_BIN = "/usr/bin/find";
+/** The env of a delete run as the run user: nothing but a PATH. */
+const DELETE_ENV = { PATH: "/usr/bin:/bin" };
+const DELETE_TIMEOUT_MS = 60_000;
 
 /** `path` is `dir` or inside it. */
 const within = (dir: string, path: string) => {
@@ -56,9 +68,54 @@ async function checkBins(bins: Record<string, string>): Promise<Record<string, s
 export interface LocalOps {
   /** `fchown` of an open folder (polvo has CAP_CHOWN in the container). */
   chown(fh: FileHandle, uid: number, gid: number): Promise<void>;
+  /** The kernel's `execCapture`: how a delete runs as the run user. */
+  exec: typeof execCapture;
 }
 
-const defaultOps: LocalOps = { chown: (fh, uid, gid) => fh.chown(uid, gid) };
+const defaultOps: LocalOps = { chown: (fh, uid, gid) => fh.chown(uid, gid), exec: execCapture };
+
+/** `bin args` as `runAs` (null: the host), for a delete. Never throws: the caller checks what is left. */
+const runDelete = (ops: LocalOps, bin: string, args: string[], runAs: RunAs | null) =>
+  ops.exec(bin, args, { env: DELETE_ENV, runAs, cwd: "/", timeoutMs: DELETE_TIMEOUT_MS });
+
+/** Whether anything is at `path` (a link counts, never followed). */
+async function present(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (err) {
+    if (isErrno(err, "ENOENT", "ENOTDIR")) return false;
+    throw err;
+  }
+}
+
+/**
+ * Removes a per-run folder: one an earlier attempt of the run left, or at cleanup. Its parent is
+ * the runDir or a folder polvo made 2750, which no run user can write, so the folder itself
+ * cannot be swapped. Inside it, the run user empties what it made first, then the host removes
+ * what is left without following a link (`find -P`), then the folder with `rmdir`, as the
+ * engine's `removeRunDir` does. Without a run user the host is that user: `rm -r`.
+ */
+async function removeRunFolder(path: string, runAs: RunAs | null, ops: LocalOps): Promise<void> {
+  let folder: boolean;
+  try {
+    const st = await lstat(path);
+    folder = st.isDirectory();
+  } catch (err) {
+    if (isErrno(err, "ENOENT")) return;
+    throw err;
+  }
+  if (!folder) return unlink(path);
+  if (!runAs) return rm(path, { recursive: true, force: true });
+  const empty = ["-P", path, "-xdev", "-mindepth", "1", "-delete"];
+  await runDelete(ops, FIND_BIN, empty, runAs);
+  await runDelete(ops, FIND_BIN, empty, null);
+  await rmdir(path);
+}
+
+/** The per-run folders that are not inside another one: removing these removes them all. */
+const perRunRoots = (homes: AcpHomes) =>
+  homes.perRun.filter((p) => !homes.perRun.some((q) => resolve(q) !== resolve(p) && within(q, p)));
 
 /**
  * Owner (the host), group (the run's) and `mode` of the folder at `path`, set through a
@@ -157,7 +214,7 @@ function checkHomes(homes: AcpHomes, req: RunRequest): void {
 /**
  * The profile's links (`AcpLink`), each checked: the link inside a per-run folder, its target in
  * the space's state folder, or (development, no run user) in the developer's own login home.
- * `makeLinks` then removes whatever is at the link's place (never followed) and makes the link.
+ * `makeFolders` makes them in the new per-run folders.
  */
 function checkLinks(links: AcpLink[], homes: AcpHomes, req: RunRequest, auth: AcpAuth): AcpLink[] {
   const devHome = !req.runAs && auth.kind === "login" ? auth.home : null;
@@ -174,15 +231,17 @@ function checkLinks(links: AcpLink[], homes: AcpHomes, req: RunRequest, auth: Ac
 
 /**
  * The run's folders and links (design §7): the kept ones made and opened at once; the per-run ones
- * made closed, the links made in them while no run user can write there, then opened.
+ * made new (what an earlier attempt left is removed first), closed, the links made in them while
+ * no run user can write there, then opened.
  */
 async function makeFolders(homes: AcpHomes, links: AcpLink[], req: RunRequest, ops: LocalOps): Promise<void> {
   for (const p of homes.make) await makeKept(p, req, ops);
+  for (const p of perRunRoots(homes)) await removeRunFolder(p, req.runAs, ops);
   const closed = new Map<string, number>();
   for (const p of homes.perRun) await makeClosed(p, HOME_MODE, req, ops, closed);
+  // The folders are new and polvo's alone: nothing is at a link's place, and nothing can be put there.
   for (const l of links) {
     await makeClosed(dirname(l.path), HOME_MODE, req, ops, closed);
-    await rm(l.path, { recursive: true, force: true });
     await symlink(resolve(l.target), resolve(l.path));
   }
   await openFolders(closed, req, ops);
@@ -204,10 +263,21 @@ async function foldersUpToCheckout(root: string): Promise<string[]> {
 }
 
 /**
+ * Removes one control path from the checkout: as the run user, whose tree it is (a link swapped in
+ * mid-walk only reaches what that user could delete anyway), and then it must be gone, else the
+ * run is refused. Without a run user the host is that user.
+ */
+async function removeInCheckout(path: string, runAs: RunAs | null, ops: LocalOps): Promise<void> {
+  if (runAs) await runDelete(ops, RM_BIN, ["-rf", "--", path], runAs);
+  else await rm(path, { recursive: true, force: true });
+  if (await present(path)) throw new Error("it is still there");
+}
+
+/**
  * Removes `rel` under `dir` without following a symlink: a link on the way (`.gemini` → elsewhere)
  * is removed itself, never its target. Returns what was removed, or null when nothing was there.
  */
-async function removeControlPath(dir: string, rel: string): Promise<string | null> {
+async function removeControlPath(dir: string, rel: string, runAs: RunAs | null, ops: LocalOps): Promise<string | null> {
   const parts = rel.split("/").filter(Boolean);
   let path = dir;
   for (const [i, part] of parts.entries()) {
@@ -225,7 +295,7 @@ async function removeControlPath(dir: string, rel: string): Promise<string | nul
     if (i < parts.length - 1 && !link && !folder) return null;
     if (i < parts.length - 1 && !link) continue;
     try {
-      await rm(path, { recursive: true, force: true });
+      await removeInCheckout(path, runAs, ops);
     } catch (err) {
       throw new AcpError("refused_run", `polvo could not remove ${path}, which can start programs, so the run was not started.`, { cause: err });
     }
@@ -236,16 +306,23 @@ async function removeControlPath(dir: string, rel: string): Promise<string | nul
 
 /**
  * Removes each of `paths` (relative, `.codex`, `.gemini/config.json`) from every root and each of
- * its parents up to its checkout root, never above it (design §7). Returns the removed paths.
- * Throws `AcpError("refused_run")` when one cannot be removed.
+ * its parents up to its checkout root, never above it (design §7), as `runAs` (null: the host).
+ * Returns the removed paths. Throws `AcpError("refused_run")` when one cannot be removed.
  */
-export async function stripControlFiles(o: { roots: string[]; paths: string[] }): Promise<string[]> {
+export async function stripControlFiles(o: {
+  roots: string[];
+  paths: string[];
+  runAs?: RunAs | null;
+  /** Tests. */
+  ops?: Partial<LocalOps>;
+}): Promise<string[]> {
   const removed = new Set<string>();
   if (o.paths.length === 0) return [];
+  const ops = { ...defaultOps, ...o.ops };
   for (const root of o.roots)
     for (const dir of await foldersUpToCheckout(root))
       for (const p of o.paths) {
-        const gone = await removeControlPath(dir, p);
+        const gone = await removeControlPath(dir, p, o.runAs ?? null, ops);
         if (gone) removed.add(gone);
       }
   return [...removed];
@@ -279,17 +356,21 @@ export async function prepareAcpRun(i: PrepareInput): Promise<{ prepared: Prepar
   const { profile, options, auth } = i;
   const bins = await checkBins(options.bins);
   const homes = i.profile.homes(i.req);
+  const ops = { ...defaultOps, ...i.ops };
   const removed =
     profile.controlFiles.length > 0
-      ? await stripControlFiles({ roots: [i.req.workdir, ...(i.req.extraDirs ?? [])], paths: profile.controlFiles })
+      ? await stripControlFiles({ roots: [i.req.workdir, ...(i.req.extraDirs ?? [])], paths: profile.controlFiles, runAs: i.req.runAs, ops })
       : [];
   // Per run, so with the prompt (`context`): the instructions stay the session's own bytes.
   const req = removed.length ? { ...i.req, context: [i.req.context?.trim(), strippedLine(i.req, removed)].filter(Boolean).join("\n\n") } : i.req;
   checkHomes(homes, req);
   const links = profile.links ? checkLinks(profile.links({ req, bins, homes, auth }), homes, req, auth) : [];
-  const ops = { ...defaultOps, ...i.ops };
-  const cleanup = () =>
-    Promise.all(homes.perRun.map((p) => rm(p, { recursive: true, force: true }))).then(() => undefined);
+  // Never throws: a cleanup error must not fail a finished run; the engine's `removeRunDir` and
+  // the next attempt's `makeFolders` try again.
+  const cleanup = async () => {
+    for (const p of perRunRoots(homes))
+      await removeRunFolder(p, req.runAs, ops).catch((err: unknown) => options.log.warn({ err, runId: req.runId }, "acp per-run folder not removed"));
+  };
   try {
     await makeFolders(homes, links, req, ops);
     const launch = profile.launch({ req, bins, homes, auth });

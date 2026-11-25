@@ -120,15 +120,22 @@ Options are picked by kind: `allow_once` to allow (none offered: reject), `rejec
   links are in, then open deepest first. HOME may be replaced only by a folder inside `req.runDir`.
 - `profile.links(i)` (optional): symlinks made after the folders, each `path` strictly inside a
   `perRun` folder and each `target` inside `req.stateDir` (or, in development with no run user,
-  the developer's own login home). Anything else refuses the run (`bad_path`). What is at `path`
-  is removed first, never followed. Antigravity links its conversations and its token file.
+  the developer's own login home). Anything else refuses the run (`bad_path`). They are made in
+  the new, still closed per-run folders. Antigravity links its conversations and its token file.
+- Deletes (review N1, as the engine's `removeRunDir`): the host never deletes recursively by path
+  inside a tree a run user can write. A per-run folder an earlier attempt left, and every per-run
+  folder at cleanup, is emptied as the run user (`find -P … -delete`), then by the host (`find -P`,
+  never following a link), then removed with `rmdir`; its parent is the runDir or a 2750 folder,
+  which no run user can write. A cleanup error is logged, never fatal.
 - Env: `req.env`, then the homes' env, then the sign-in (`profile.auth.env`, or
   `profile.proxyEnv` through the model proxy), then `launch().env`. argv is `launch().argv` plus
   the homes' args; a secret on it refuses the run.
 - `stripControlFiles`: before the spawn, each of `profile.controlFiles` is removed from the run's
   folder and its extra folders, and from each parent up to the folder holding `.git` (never above
-  it; with no checkout found, the folder alone). A symlink is removed itself, never followed. A
-  path that cannot be removed refuses the run. When something was removed, the agent's
+  it; with no checkout found, the folder alone). A symlink is removed itself, never followed. With
+  a run user the delete runs as that user (`rm -rf`), whose checkout it is, so one it made 0700
+  cannot block later runs; the host only checks the path is gone. A path that cannot be removed
+  refuses the run. When something was removed, the agent's
   instructions get one line saying so.
 
 ## Sign-in kinds
