@@ -325,7 +325,7 @@ describe("Sandbox.exec stopped while the slot is prepared (github loop: a bound 
   /** The copy into the slot runs `archive` instead of `git archive`: it never ends on its own. */
   function copyRuns(archive: string[]) {
     const rec = recordingOps();
-    const command = rec.ops.command;
+    const command = rec.ops.command.bind(rec.ops);
     rec.ops.command = (argv, as, limits, o) =>
       argv.includes("archive") ? { bin: archive[0]!, args: archive.slice(1) } : command(argv, as, limits, o);
     return rec.ops;
