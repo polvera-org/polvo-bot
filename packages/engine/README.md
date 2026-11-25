@@ -280,8 +280,8 @@ directly. Starting the proxy there only exercises the code path; it is not a bou
   text deltas of one message through one `createStreamRedactor` so a split secret is still masked,
   and `flush()` it on `text.done`.
 - Run start: `budget.planRun` (refusal → refuse with `describeRefusal`), `createRunMeter({ capMicrousd })`,
-  `createCostEstimator({ models, model, estimateFactor })`, `seed` the prompt, instructions and
-  skills; on every `HarnessEvent`: `estimator.observe`, then `meter.setOwn(snapshot.costMicrousd,
+  `createCostEstimator({ models, model, estimateFactor })`, `seed` the prompt, instructions,
+  context and skills; on every `HarnessEvent`: `estimator.observe`, then `meter.setOwn(snapshot.costMicrousd,
 snapshot.estimated)`; on `onCap` stop the harness and end with `BUDGET_END`. Pass
   `RunLimits.maxCostMicrousd = plan.capMicrousd` for harnesses with `hardBudget`.
 - Run start and end: `redactor.refreshDotenv(checkoutPath)`.
@@ -465,9 +465,10 @@ reason: "unsaved_work", files, additions, deletions, appCommits, options: ["comm
     0.8) the thread is flagged before the run's terminal event is written. After the run, under the
     thread's mutex, the engine asks for the summary and opens a `compact` segment seeded with it:
     same pinned harness and model, same folder whatever its state (a compaction never asks about
-    unsaved work and never loses it). The summary is added to the new conversation's instructions,
-    next to the pointer to agent memory. A message that arrives meanwhile is stored at once, in
+    unsaved work and never loses it). The summary goes in the first run's `context` (with the
+    prompt), never in its instructions. A message that arrives meanwhile is stored at once, in
     order, and starts in the new segment; commands answer `busy`; the thread shows `working`.
+- **Instructions and context.** `RunRequest.instructions` (`runInstructions`, `untrustedInstructions`, plus guides) holds only what is the same on every run of a session: the agent's own text, who it works for, the folder, branch and extra folders, memory, the tool lines. Harnesses send it as the system prompt each time, byte-identical, so the model's prompt cache holds. `RunRequest.context` (`runContext`) holds what changes per run: the time (`nowLine`), and on a fresh harness conversation the carried summary or hand-over note and the record of earlier turns. Harnesses put it with the prompt, at its start.
 - **Thread state** is derived from rows by `presence.refresh`: `waiting` (a pending approval shows
   in the thread), `working` (an active run, or a summary in flight), `error` (the last run failed,
   timed out or was capped), else `idle`. Preview and unread count are updated at the end of each

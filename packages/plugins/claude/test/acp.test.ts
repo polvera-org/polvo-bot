@@ -170,15 +170,20 @@ describe("the session claude-agent-acp gets", () => {
     expect(optionsSent(req)).toMatchObject({ model: "claude-haiku-5-5" });
   });
 
-  it("a resumed session gets the options, the model again and the current instructions", async () => {
+  it("a resumed session gets the options, the model again and the same system prompt; context in the prompt", async () => {
+    const first = request({ request: { instructions: "Be brief.", context: "Now: 1" } });
+    await run(harness(), first);
     const req = request({
-      request: { conversationId: "sess-9", model: "claude-opus-5-5", instructions: "Be brief now." },
+      request: { conversationId: "sess-9", model: "claude-opus-5-5", instructions: "Be brief.", context: "Now: 2" },
       script: { modelAfterLoad: "fable" },
     });
     const { events } = await run(harness(), req);
     expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
     const resumed = sent(req, "session/resume")[0]!;
-    expect(resumed.systemPrompt).toEqual({ mode: "append", content: [{ type: "text", text: "Be brief now." }] });
+    expect(JSON.stringify(resumed.systemPrompt)).toBe(JSON.stringify(sent(first, "session/new")[0]!.systemPrompt));
+    expect(resumed.systemPrompt).toEqual({ mode: "append", content: [{ type: "text", text: "Be brief." }] });
+    const prompt = sent(req, "session/prompt")[0]!.prompt as { text: string }[];
+    expect(prompt[0]!.text).toMatch(/^<polvo-context-[0-9a-f]{16}>\n[\s\S]*\nNow: 2\n/);
     expect(optionsSent(req, "session/resume")).toMatchObject({ allowDangerouslySkipPermissions: false });
     expect(sent(req, "session/set_config_option")[0]).toMatchObject({ value: "opus" });
   });

@@ -16,7 +16,7 @@ import type {
   RunRequest,
   UpstreamAuth,
 } from "@polvo/kernel";
-import { execCapture, failedHandle, runHarnessProcess } from "@polvo/kernel/harness";
+import { execCapture, failedHandle, runHarnessProcess, withRunContext } from "@polvo/kernel/harness";
 
 import { ClaudeError } from "./errors.js";
 
@@ -228,11 +228,18 @@ export function runPath(buildPath: string[], runPathValue: string | undefined): 
 export const CLAUDE_ATTACHMENTS_LINE =
   "Attached files, relative to the working directory. Open them with the Read tool:";
 
-/** The prompt, plus the attachments as paths the Read tool opens (images included). */
-export function promptWithAttachments(req: RunRequest): string {
-  if (req.attachments.length === 0) return req.prompt;
-  const list = req.attachments.map((a) => `- ${a.path} (${a.mime})`).join("\n");
-  return `${req.prompt}\n\n${CLAUDE_ATTACHMENTS_LINE}\n${list}`;
+/**
+ * The prompt, plus the attachments as paths the Read tool opens (images included), behind the
+ * run's framed context (`req.context`: the time, a carried summary, the record) when it has one.
+ * The instructions stay in the system prompt file, the same bytes every run. `nonce`: for tests.
+ */
+export function promptWithAttachments(req: RunRequest, nonce?: string): string {
+  let message = req.prompt;
+  if (req.attachments.length > 0) {
+    const list = req.attachments.map((a) => `- ${a.path} (${a.mime})`).join("\n");
+    message = `${message}\n\n${CLAUDE_ATTACHMENTS_LINE}\n${list}`;
+  }
+  return withRunContext(req, message, nonce);
 }
 
 /**

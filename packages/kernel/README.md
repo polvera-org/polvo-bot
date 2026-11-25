@@ -207,7 +207,8 @@ interface Harness {
 | `stateDir?` | The space's folder for state a harness keeps across runs (a chat store), host-owned, outside `home`; the run's group may enter it, not write it. The adapter makes its own folder inside (named for the harness) and gives it to `runAs.gid`. Never for an untrusted run |
 | `extraDirs?` | The session's checkouts of the agent's extra folders, absolute. Only for a harness with `capabilities.extraDirs`; allow each like `workdir` |
 | `conversationId` | Null on the first run of a session (a thread segment) |
-| `model`, `instructions`, `skills` | Where each goes is the adapter's knowledge |
+| `model`, `instructions`, `skills` | Where each goes is the adapter's knowledge. `instructions` is the same bytes on every run of a session (send it as the system prompt each time; the model's prompt cache holds) |
+| `context?` | What changes between runs of a session (the time, a carried summary or hand-over note, the record of earlier turns). Goes with this run's prompt, at its start, in a framed block; never in the system prompt |
 | `mcp` | `{ name: "polvo", url, token, tools }` or null. The token goes in a private file, never on argv. Tools reach the model as `mcpToolName(name)` = `mcp__polvo__<name>` |
 | `permission`, `network` | `network: false` also removes the CLI's own web tools |
 | `env` | The exact child env. `prepare` may add adapter variables (the auth token) but never inherits |
@@ -590,7 +591,7 @@ A segment can begin with no run yet (the owner types `/new` and nothing else), s
 1. `harness.resume(summaryRequest(req))` on the old conversation. `summaryRequest` keeps the env, workdir and conversation id and sets `purpose: "summary"`, the fixed `SUMMARY_PROMPT`, `permission: "read"`, `mcp: null`, no skills, no attachments, at most 4 turns and 5 minutes.
 2. The summary is the `text` of that run's `result` event. Its cost is real and is recorded.
 3. `Sessions.startSegment(space, threadId, { reason: "compact", summary })`.
-4. The next run starts with `conversationId: null` and the summary in `instructions`. Its log has `segment.started` with `reason: "compact"`.
+4. The next run starts with `conversationId: null` and the summary in `context`. Its log has `segment.started` with `reason: "compact"`.
 
 A harness that cannot resume cannot be asked; the engine then writes the summary from the stored transcript. A harness with `compaction: "self"` needs none of this: the engine turns its `compacted` event into `context.compacted`.
 

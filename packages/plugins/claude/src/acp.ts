@@ -6,7 +6,7 @@
 // `acp-harness.ts`, the homes and the launch by `@polvo/acp`).
 //
 // Read from the adapter's 0.112.0 source, not run here: `systemPrompt` is applied on load and
-// resume too (so `personaOnResume`), the current models are listed under their aliases and the
+// resume too (the base resends it, byte-identical, so the cache holds), the current models are listed under their aliases and the
 // alias is what `set_config_option` echoes (so `modelValue`), and with `CLAUDE_CODE_EXECUTABLE` set
 // MCP servers go on the CLI's argv unless `mcpServersDelivery: "initialize"` (spike 2: verified).
 import { join } from "node:path";
@@ -184,7 +184,6 @@ export function claudeAcpProfile(o: ClaudeAcpProfileOptions): AcpProfile {
     modelValue: claudeModelValue,
     sessionMeta: ({ req }) => ({ claudeCode: { options: claudeAcpOptions(req, o) } }),
     persona: "std",
-    personaOnResume: true,
     attachmentsLine: CLAUDE_ATTACHMENTS_LINE,
     mcpServer: (mcp) => ({
       type: "http",

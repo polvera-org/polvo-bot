@@ -5,18 +5,21 @@
 // mode a non-TTY stdin is read to the end and, when not empty, replaces the prompt arguments.
 //
 // The frame's tags carry a fresh nonce for each run. The instructions hold text the host does not
-// vouch for (the record of earlier turns, a hand-over note, skill descriptions); with plain tags,
-// a quoted `</polvo-instructions><owner-message>` would forge the owner's channel.
+// vouch for (skill descriptions), and so does the run's context (the record of earlier turns, a
+// hand-over note); with plain tags, a quoted `</polvo-instructions><owner-message>` would forge
+// the owner's channel.
 import { randomBytes } from "node:crypto";
 
 import type { RunRequest } from "@polvo/kernel";
+import { runContextBlock } from "@polvo/kernel/harness";
 
 import type { RunFiles } from "./files.js";
 
 /**
- * The text for stdin. Instructions go with the first message of a conversation only: a resumed
- * chat already holds them. The skills index goes with every message, because the files are
- * rewritten for each run. `nonce`: for tests; a fresh one otherwise.
+ * The text for stdin. The run's context (`req.context`: the time, a carried summary, the record)
+ * comes first, with every message. Instructions go with the first message of a conversation only:
+ * a resumed chat already holds them. The skills index goes with every message, because the files
+ * are rewritten for each run. `nonce`: for tests; a fresh one otherwise.
  */
 export function composePrompt(
   req: RunRequest,
@@ -26,6 +29,8 @@ export function composePrompt(
   if (req.purpose === "summary") return req.prompt;
   const tag = (name: string) => `${name}-${nonce}`;
   const parts: string[] = [];
+  const context = runContextBlock(req.context, nonce);
+  if (context) parts.push(context);
   if (!req.conversationId && req.instructions.trim())
     parts.push(
       [

@@ -46,9 +46,8 @@ One process per run; a run is one `session/prompt`.
    the bearer token travels only inside this message, never on argv or in env), `_meta` from
    `profile.sessionMeta`, and for `persona: "std"` the instructions as `systemPrompt` (append).
    A resume uses `session/resume`, or `session/load` when resume is not offered (the replayed
-   updates are ignored); it carries the `std` persona too when the profile sets
-   `personaOnResume` (its agent applies it there), so a resumed session gets the current
-   instructions. No MCP server for a summary run.
+   updates are ignored); it carries the same `std` persona, byte-identical (`req.instructions`
+   is the session's own, so the model's prompt cache holds). No MCP server for a summary run.
 3. The conversation id is reported.
 4. **Hardening, every time, new or resumed.** `session/set_mode` to `modes.edit` (an edit run) or
    `modes.read`; the mode the agent then reports (in the answer, else the next
@@ -58,7 +57,8 @@ One process per run; a run is one `session/prompt`.
    each answer must echo the value. Any mismatch, error or timeout kills the agent with a fatal
    `retry: false` error, before any prompt. A mode reported later in the turn that is not the one
    set kills the run.
-5. `session/prompt` with the prompt and the attachments as paths, under `profile.attachmentsLine`
+5. `session/prompt` with `req.context` first, in a nonce-tagged frame (`withRunContext`; per-run
+   text never goes in the system prompt), then the prompt and the attachments as paths, under `profile.attachmentsLine`
    (default: no tool named).
 6. The answer: a `usage` event (when the agent reports tokens), every open tool call ended with
    `ok: false`, one non-fatal error if lines were dropped, then the `result`. `ok` is

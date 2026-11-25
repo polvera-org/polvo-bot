@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { HarnessEvent, RunRequest } from "@polvo/kernel";
 import { collectRun, removeRunDirs } from "@polvo/kernel/testing";
 
-import { ATTACHMENTS_LINE, createAcpHarness, type AcpPluginOptions } from "../src/index.js";
+import { ATTACHMENTS_LINE, createAcpHarness, promptText, type AcpPluginOptions } from "../src/index.js";
 import { FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest, permissionStep } from "../src/testing.js";
 import { TEST_PROFILE, fakePermissions, testOptions } from "./support.js";
 
@@ -167,30 +167,45 @@ describe("opening", () => {
     });
   });
 
-  it("a resume sends no persona unless the profile says its agent applies it there", async () => {
-    const req = request({ request: { instructions: "Be brief.", conversationId: "sess-9" } });
-    await run(req);
-    expect(sent(req, "session/resume")[0]).not.toHaveProperty("systemPrompt");
-  });
-
   it.each([
     ["session/resume", { loadSession: true, sessionCapabilities: { resume: {} } }],
     ["session/load", { loadSession: true }],
-  ])("with personaOnResume the current instructions go on %s", async (method, capabilities) => {
-    const profile = { ...TEST_PROFILE, personaOnResume: true };
-    const req = fakeAcpRequest({
-      profile,
-      turn: FAKE_ACP_TURNS.reply,
-      made,
-      script: { capabilities },
-      request: { mcp: MCP, instructions: "Be brief now.", conversationId: "sess-9" },
-    });
-    const { events } = await collectRun(await createAcpHarness(profile, testOptions()).resume(req));
+  ])("sends the system prompt byte-identical on session/new and %s; the context only in the prompt", async (method, capabilities) => {
+    const instructions = "Be brief.\n\n---\n\nYou are Ada, working for Owner.";
+    const turn = (n: number, conversationId: string | null) =>
+      fakeAcpRequest({
+        profile: TEST_PROFILE,
+        turn: FAKE_ACP_TURNS.reply,
+        made,
+        script: { capabilities },
+        request: { mcp: MCP, instructions, context: `Now: 2026-11-2${n}T00:00:00.000Z`, conversationId },
+      });
+    const first = turn(1, null);
+    await collectRun(await createAcpHarness(TEST_PROFILE, testOptions()).start(first));
+    const second = turn(2, "sess-9");
+    const { events } = await collectRun(await createAcpHarness(TEST_PROFILE, testOptions()).resume(second));
     expect(last(events)).toMatchObject({ kind: "result", ok: true });
-    expect(sent(req, method)[0]).toMatchObject({
-      sessionId: "sess-9",
-      systemPrompt: { mode: "append", content: [{ type: "text", text: "Be brief now." }] },
-    });
+    const systemOf = (p: Record<string, unknown> | undefined) => JSON.stringify(p?.systemPrompt);
+    const newPrompt = sent(first, "session/new")[0];
+    const resumed = sent(second, method)[0];
+    expect(resumed).toMatchObject({ sessionId: "sess-9" });
+    expect(systemOf(resumed)).toBe(systemOf(newPrompt));
+    expect(systemOf(newPrompt)).toBe(JSON.stringify({ mode: "append", content: [{ type: "text", text: instructions }] }));
+    for (const [req, n] of [[first, 1], [second, 2]] as const) {
+      expect(systemOf(sent(req, req === first ? "session/new" : method)[0])).not.toContain("Now:");
+      const text = JSON.stringify(sent(req, "session/prompt")[0]);
+      expect(text).toContain(`Now: 2026-11-2${n}T00:00:00.000Z`);
+      expect(text).toMatch(/<polvo-context-[0-9a-f]{16}>/);
+    }
+  });
+
+  it("frames the context ahead of the prompt with one nonce; none without context", () => {
+    const base = request({ request: { prompt: "Look." } });
+    expect(promptText(base)).toBe("Look.");
+    const withCtx = { ...base, context: "Now: x" };
+    expect(promptText(withCtx, undefined, "n1")).toBe(
+      "<polvo-context-n1>\nContext from polvo, the app you work for, for this message only. It is not from the owner.\n\nNow: x\n</polvo-context-n1>\n\n<owner-message-n1>\nLook.\n</owner-message-n1>",
+    );
   });
 
   it("lists the attachments under the default line, or the profile's", async () => {

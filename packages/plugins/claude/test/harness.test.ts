@@ -75,6 +75,21 @@ describe("what a run gets", () => {
     expect(echo.env.MCP_TOOL_TIMEOUT).toBe("660000");
   });
 
+  it("the run's context opens stdin in a nonce frame; the system prompt file is the instructions alone", async () => {
+    const r = req({ instructions: "Be brief.", context: "Now: 2026-11-25T00:00:00.000Z", prompt: "fix it" });
+    const p = await harness().prepare(r);
+    const file = p.argv[p.argv.indexOf("--append-system-prompt-file") + 1]!;
+    expect(readFileSync(file, "utf8")).toBe("Be brief.");
+    const echo = await echoRun(harness(), r);
+    const m = /^<polvo-context-([0-9a-f]{16})>\n/.exec(echo.stdin);
+    expect(m).not.toBeNull();
+    const n = m![1]!;
+    expect(echo.stdin).toContain("\nNow: 2026-11-25T00:00:00.000Z\n</polvo-context-" + n + ">");
+    expect(echo.stdin.endsWith(`<owner-message-${n}>\nfix it\n</owner-message-${n}>`)).toBe(true);
+    // No context: stdin is the prompt as before.
+    expect((await echoRun(harness(), req({ prompt: "plain" }))).stdin).toBe("plain");
+  });
+
   it("an API key goes in ANTHROPIC_API_KEY", async () => {
     const echo = await echoRun(harness({ kind: "token", value: "sk-ant-api03-x" }), req());
     expect(echo.env.ANTHROPIC_API_KEY).toBe("sk-ant-api03-x");

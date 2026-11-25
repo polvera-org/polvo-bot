@@ -52,6 +52,30 @@ describe("composePrompt", () => {
     expect(out).not.toMatch(new RegExp(`<\\/?(polvo-instructions|owner-message)-(?!${nonce})`));
   });
 
+  it("puts the run's context first, framed, on every message; instructions only on the first", () => {
+    const nonce = "0123456789abcdef";
+    const first = composePrompt(
+      req({ instructions: "Be brief.", context: "Now: 2026-11-25", prompt: "hi" }),
+      [],
+      nonce,
+    );
+    expect(first.startsWith(`<polvo-context-${nonce}>\n`)).toBe(true);
+    expect(first.indexOf(`</polvo-context-${nonce}>`)).toBeLessThan(
+      first.indexOf(`<polvo-instructions-${nonce}>`),
+    );
+    expect(first).toContain("\nNow: 2026-11-25\n");
+    const resumed = composePrompt(
+      req({ instructions: "Be brief.", context: "Now: 2026-11-26", prompt: "again", conversationId: "c1" }),
+      [],
+      nonce,
+    );
+    expect(resumed).toContain("Now: 2026-11-26");
+    expect(resumed).not.toContain("Be brief.");
+    expect(resumed.endsWith(`<owner-message-${nonce}>\nagain\n</owner-message-${nonce}>`)).toBe(true);
+    // No context, no frame of its own.
+    expect(composePrompt(req({ prompt: "x", instructions: "" }), [], nonce)).toBe("x");
+  });
+
   it("uses a fresh nonce for each run", () => {
     const tagOf = (s: string) => /<owner-message-([0-9a-f]{16})>/.exec(s)?.[1];
     const a = tagOf(composePrompt(req(), []));

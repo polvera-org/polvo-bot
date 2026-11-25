@@ -115,7 +115,9 @@ default stays `cli`, whose code is unchanged.
   removed. A missing adapter, CLI or node refuses the run (`retry: false`).
 - **Session.** On every `session/new`, `session/resume` and `session/load`: polvo's MCP server
   (`http`, bearer header; the token is only in that JSON-RPC message), the instructions as
-  `systemPrompt` append (on resume and load too, so a resumed session gets the current ones), and
+  `systemPrompt` append, byte-identical on resume and load (`req.instructions` is the same every
+  run of a session, so the prompt cache holds; per-run `req.context` opens the prompt in a
+  nonce-tagged frame instead), and
   `_meta.claudeCode.options` (`claudeAcpOptions`): `settingSources: []`,
   `allowDangerouslySkipPermissions: false`, `mcpServersDelivery: "initialize"` (else the CLI gets
   the MCP headers on argv), `strictMcpConfig: true`, `tools`/`allowedTools`/`disallowedTools` from

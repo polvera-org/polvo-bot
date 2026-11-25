@@ -137,9 +137,9 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
     expect(second.calls[0]!.req.conversationId).toBe(conversationId);
     const retry = second.calls[1]!.req;
     expect(retry.conversationId ?? null).toBeNull();
-    expect(retry.instructions).toContain("conversation-record");
-    expect(retry.instructions).toContain("Owner: what is 2+2?");
-    expect(retry.instructions).toContain("You: It is 4.");
+    expect(retry.context).toContain("conversation-record");
+    expect(retry.context).toContain("Owner: what is 2+2?");
+    expect(retry.context).toContain("You: It is 4.");
     expect(notices(second.events)).toContain(NOTICE);
     // The failed resume's error is not shown: the run did not fail.
     expect(second.events.some((e) => e.type === "error")).toBe(false);
