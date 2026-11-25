@@ -298,7 +298,12 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
         "--permission-mode",
         edit ? "acceptEdits" : "dontAsk",
         ...(routePrompts
-          ? ["--permission-prompts", "host", "--permission-prompt-tool", mcpToolName(PERMISSION_TOOL)]
+          ? [
+              "--permission-prompts",
+              "host",
+              "--permission-prompt-tool",
+              mcpToolName(PERMISSION_TOOL),
+            ]
           : ["--permission-prompts", "none"]),
       ];
 

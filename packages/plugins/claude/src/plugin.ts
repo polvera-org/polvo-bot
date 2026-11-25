@@ -118,7 +118,9 @@ const splitRules = (v: unknown): string[] =>
  * what `fn` returns, and the token is never handed back out of the callback.
  */
 function authLender(ctx: SpaceContext, host: HostSettings): AuthLender {
-  const fallback: ClaudeAuth = host.devLogin ? { kind: "login", ...host.devLogin } : { kind: "none" };
+  const fallback: ClaudeAuth = host.devLogin
+    ? { kind: "login", ...host.devLogin }
+    : { kind: "none" };
   return async (fn) => {
     if (await ctx.secrets.has(TOKEN_SLOT))
       return ctx.secrets.use(TOKEN_SLOT, (s) => {
@@ -257,7 +259,10 @@ export function createClaudePlugin(): Plugin {
           : host.defaultBin;
       const bin = resolveBin(configured, [host.searchPath]);
       // The test prompt runs inside the loan; only its ok/message comes back.
-      return authLender(ctx, host)((auth) =>
+      return authLender(
+        ctx,
+        host,
+      )((auth) =>
         auth.kind === "none"
           ? Promise.resolve({ ok: false, message: NOT_SIGNED_IN })
           : withProbeEnv((env) => deepCheck({ bin, env: { ...env, ...authEnv(auth) } })),
