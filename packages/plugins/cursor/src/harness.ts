@@ -26,7 +26,7 @@ import {
 } from "@polvo/kernel/harness";
 
 import { binIdentity, createCursorCli, type CliSeen, type CursorCli } from "./cli.js";
-import { CursorError } from "./errors.js";
+import { CursorError, RESUME_UNVERIFIED } from "./errors.js";
 export { createCursorCli, type CursorCli } from "./cli.js";
 import {
   authEnv,
@@ -371,10 +371,7 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
   async function run(req: RunRequest, mode: "start" | "resume"): Promise<RunHandle> {
     if (mode === "resume") {
       if (!capabilities.resume)
-        throw new CursorError(
-          "refused_run",
-          "cursor: resuming a chat is not verified for this CLI yet",
-        );
+        throw new CursorError("refused_run", RESUME_UNVERIFIED);
       if (!req.conversationId) return failedHandle("cannot resume: no conversation id");
     }
     const chosen = await usableModel(req.model ?? o.defaultModel ?? null, modelCache);
@@ -566,7 +563,6 @@ export async function listLiveModels(o: {
   lend: AuthLender;
   buildPath?: string[] | undefined;
   timeoutMs?: number;
-  log?: Pick<Logger, "debug"> | undefined;
 }): Promise<HarnessModel[] | null> {
   const home = await mkdtemp(join(tmpdir(), "polvo-cursor-models-"));
   try {
@@ -593,8 +589,8 @@ export async function listLiveModels(o: {
       );
     });
     return live.length ? mergeModels(live) : null;
-  } catch (err) {
-    o.log?.debug({ err }, "cursor: the live model list could not be read; the curated one is used");
+  } catch {
+    // ignore: a CLI that cannot list answers null, as documented; the curated list is used
     return null;
   } finally {
     await rm(home, { recursive: true, force: true });
@@ -687,7 +683,6 @@ export async function readCliVersion(o: {
   bin: string;
   searchPath?: string | undefined;
   timeoutMs?: number;
-  log?: Pick<Logger, "debug"> | undefined;
 }): Promise<{ version: string | null; seen: CliSeen } | null> {
   const home = await mkdtemp(join(tmpdir(), "polvo-cursor-version-"));
   try {
@@ -704,8 +699,8 @@ export async function readCliVersion(o: {
       version: out.ok ? parseVersion(out.stdout) : null,
       seen: { bin, id, at: Date.now() },
     };
-  } catch (err) {
-    o.log?.debug({ err }, "cursor: the CLI version could not be read");
+  } catch {
+    // ignore: a version that cannot be read is unknown (null), as documented
     return null;
   } finally {
     await rm(home, { recursive: true, force: true });

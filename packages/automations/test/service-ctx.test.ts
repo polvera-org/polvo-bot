@@ -25,7 +25,7 @@ describe("lookup", () => {
     const closed = new KernelError("unknown_space", 'space "s1" is not open');
     const l = lookup({ kernel: kernelFailing(closed), log }, "s1");
     expect(l.nodeType("core.manual")).toBeUndefined();
-    expect(l.tool("anything")).toBeUndefined();
+    expect(l.tool?.("anything")).toBeUndefined();
     expect(warn).not.toHaveBeenCalled();
   });
 

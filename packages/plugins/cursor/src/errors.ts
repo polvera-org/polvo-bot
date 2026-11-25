@@ -13,6 +13,9 @@ export type CursorErrorCode =
   /** The kept chat folder could not be prepared (`ChatStoreError`). */
   | "chat_store";
 
+/** A resume asked of a CLI version whose resume was not verified. */
+export const RESUME_UNVERIFIED = "cursor: resuming a chat is not verified for this CLI yet";
+
 export class CursorError extends CodedError<CursorErrorCode> {
   constructor(
     code: CursorErrorCode,
