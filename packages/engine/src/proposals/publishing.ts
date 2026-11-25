@@ -142,7 +142,9 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
           lines: [row.lines, m.lines],
         },
       });
-      await say(space, pin.session.id, `Nothing was pushed: ${BASE_MOVED_NOTE}`).catch(() => undefined);
+      await say(space, pin.session.id, `Nothing was pushed: ${BASE_MOVED_NOTE}`).catch((err: unknown) => {
+        c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
+      });
       return;
     }
     // An update whose branch gained commits on GitHub (a fix landed on it) would be refused as not
@@ -155,7 +157,9 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
         action: "proposal.remote_moved",
         detail: { pushedSha: row.pushedSha },
       });
-      await say(space, pin.session.id, `Nothing was pushed: ${REMOTE_MOVED_NOTE}`).catch(() => undefined);
+      await say(space, pin.session.id, `Nothing was pushed: ${REMOTE_MOVED_NOTE}`).catch((err: unknown) => {
+        c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
+      });
       return;
     }
     const out = await publishBranch(c.d, space, {
@@ -198,7 +202,9 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
       link
         ? { kind: "link", title: out.prUrl ? row.title : `Compare ${out.remoteBranch}`, url: link }
         : undefined,
-    ).catch(() => undefined);
+    ).catch((err: unknown) => {
+      c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
+    });
     const open = await move(c, space, row, "open", {
       from: ["publishing"],
       patch: {
@@ -241,7 +247,7 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
     if (open) await publishAbove(c, space, open);
   } catch (err) {
     const message = shortReason(c.redactErr(err));
-    c.log.warn({ proposalId: row.id, err: message }, "push failed");
+    c.log.warn({ proposalId: row.id, err }, "push failed");
     // An update of an open pull request stays open (the pull request is there); a first push fails.
     await move(c, space, row, update ? "open" : "failed", {
       from: ["publishing"],
@@ -251,7 +257,9 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
       detail: { ok: false, error: message, update },
     });
     if (sessionId) {
-      await say(space, sessionId, `The push did not go through: ${message}`).catch(() => undefined);
+      await say(space, sessionId, `The push did not go through: ${message}`).catch((err: unknown) => {
+        c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
+      });
       await c.audit.record(space, {
         actor: by,
         action: "session.pr",

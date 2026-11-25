@@ -115,8 +115,9 @@ export async function viewOf(ctx: Ctx, space: SpaceRef, child: Child): Promise<C
         commits = s.status.appCommits;
         tip = s.status.tipSha;
       }
-    } catch {
+    } catch (err) {
       // The numbers the chat header shows; zeros when they cannot be read, and said so.
+      ctx.log.debug({ err, childId: child.id }, "could not read a child's copy for its view");
       statusError = true;
     }
   }
@@ -133,7 +134,8 @@ export async function viewOf(ctx: Ctx, space: SpaceRef, child: Child): Promise<C
           into,
         })
       ).behind;
-    } catch {
+    } catch (err) {
+      ctx.log.debug({ err, childId: child.id }, "could not count how far a child is behind");
       behind = 0;
     }
   }

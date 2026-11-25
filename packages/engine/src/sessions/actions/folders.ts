@@ -42,9 +42,9 @@ export async function prepareWorkspace(c: SessionActionsCtx, space: SpaceRef, wo
     // Mirrors are host-owned; the space's harness group may read them (architecture 6.1).
     await mkdir(path.dirname(mirrorPath), { recursive: true, mode: 0o750 });
     if (rt.gid !== null)
-      await chown(path.dirname(mirrorPath), process.getuid?.() ?? -1, rt.gid).catch(
-        () => undefined,
-      );
+      await chown(path.dirname(mirrorPath), process.getuid?.() ?? -1, rt.gid).catch((err: unknown) => {
+        c.d.log.warn({ err, workspaceId }, "could not give the mirrors' folder to the space's group");
+      });
     const clone = (auth?: Parameters<Workspaces["createMirror"]>[0]["auth"]) =>
       c.workspaces.createMirror({ source, mirrorPath, gid: rt.gid, ...(auth ? { auth } : {}) });
     let made: { defaultBranch: string; remoteUrl: string | null } | null = null;
@@ -61,8 +61,9 @@ export async function prepareWorkspace(c: SessionActionsCtx, space: SpaceRef, wo
       });
     return setWorkspaceStatus(space, workspace.id, "ready");
   } catch (err) {
-    const detail = c.redactor.redactError(asEngineError(err, c.redactor));
-    c.d.log.warn({ workspaceId, err: detail }, "workspace clone failed");
+    const shown = asEngineError(err, c.redactor);
+    const detail = c.redactor.redactError(shown);
+    c.d.log.warn({ workspaceId, err: shown }, "workspace clone failed");
     return setWorkspaceStatus(
       space,
       workspace.id,
@@ -102,7 +103,7 @@ export async function fetchBase(
     return null;
   } catch (err) {
     const detail = c.redactor.redactError(err);
-    c.d.log.warn({ workspaceId: workspace.id, err: detail }, "could not fetch the folder's base");
+    c.d.log.warn({ workspaceId: workspace.id, err }, "could not fetch the folder's base");
     return shortReason(detail);
   }
 }
@@ -132,7 +133,10 @@ export async function freshness(c: SessionActionsCtx, space: SpaceRef, sessionId
         baseBranch: workspace.baseBranch,
         baseSha: f.baseSha,
       })
-      .catch(() => null);
+      .catch((err: unknown) => {
+        c.d.log.debug({ err, workspaceId: workspace.id }, "could not count how far a folder is behind");
+        return null;
+      });
     items.push({ workspaceId: workspace.id, name: workspace.name, baseBranch: workspace.baseBranch, behind });
   }
   return items;
@@ -174,7 +178,10 @@ export async function sync(
         baseBranch: workspace.baseBranch,
         baseSha: ref.baseSha,
       })
-      .catch(() => null);
+      .catch((err: unknown) => {
+        c.d.log.debug({ err, workspaceId: workspace.id }, "could not count how far a folder is behind");
+        return null;
+      });
     return res.status === "conflicts"
       ? { status: res.status, behind, conflicts: res.conflicts, ...fetched }
       : { status: res.status, behind, ...fetched };

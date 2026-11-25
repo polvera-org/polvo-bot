@@ -73,7 +73,12 @@ export async function writeupOf(
   ref: CheckoutRef,
   o: Pick<WriteupFacts, "kind" | "files" | "baseBranch"> & { lease?: Release | undefined },
 ): Promise<{ writeup: Writeup; agentName: string }> {
-  const agent = session.agentId ? await getAgent(space, session.agentId).catch(() => null) : null;
+  const agent = session.agentId
+    ? await getAgent(space, session.agentId).catch((err: unknown) => {
+        c.d.log.warn({ err, sessionId: session.id }, "could not read a chat's agent: the writeup names none");
+        return null;
+      })
+    : null;
   const facts: WriteupFacts = {
     ...o,
     chatTitle: session.title ?? "",
@@ -87,12 +92,19 @@ export async function writeupOf(
 }
 
 /** The newest folder check recorded for the session by `run_checks`. */
-export async function checksOf(space: SpaceRef, sessionId: string): Promise<ChecksNote | null> {
+export async function checksOf(
+  c: SessionActionsCtx,
+  space: SpaceRef,
+  sessionId: string,
+): Promise<ChecksNote | null> {
   const rows = await listAudit(space, {
     target: sessionId,
     action: CHECKS_AUDIT_ACTION,
     limit: 1,
-  }).catch(() => []);
+  }).catch((err: unknown) => {
+    c.d.log.warn({ err, sessionId }, "could not read a chat's folder checks: none shown");
+    return [];
+  });
   const row = rows[0];
   if (!row) return null;
   const x = row.detail as { result?: unknown; sha?: unknown; dirty?: unknown; detail?: unknown };
@@ -187,6 +199,8 @@ export async function redactedPatches<T extends { patches: FilePatch[] }>(
   checkout: CheckoutRef,
   found: T,
 ): Promise<T> {
-  await c.redactor.refreshDotenv(checkout.checkoutPath).catch(() => undefined);
+  await c.redactor.refreshDotenv(checkout.checkoutPath).catch((err: unknown) => {
+    c.d.log.warn({ err }, "could not read the copy's .env: its values are not masked");
+  });
   return { ...found, patches: found.patches.map(c.redactPatch) };
 }

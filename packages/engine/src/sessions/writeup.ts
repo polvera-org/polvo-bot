@@ -9,7 +9,7 @@
 // GitHub as a JSON body. It is redacted before it is stored or sent.
 import { z } from "zod";
 
-import type { SpaceRef } from "@polvo/kernel";
+import type { Logger, SpaceRef } from "@polvo/kernel";
 import { slugify } from "@polvo/workspaces";
 
 import type { SecretRedactor } from "../redact/index.js";
@@ -319,6 +319,7 @@ function jsonOf(text: string): unknown {
   try {
     return JSON.parse(text.slice(start, end + 1));
   } catch {
+    // ignore: the model's answer is not JSON; the caller falls back to the plain writeup
     return null;
   }
 }
@@ -523,6 +524,8 @@ export function composePrBody(
 export const WRITEUP_ASK_TIMEOUT_MS = 90_000;
 
 export interface WriteupDeps {
+  /** Where a failed ask is logged. Absent: it is not. */
+  log?: Logger;
   /**
    * `runs.ask`: one short run of the session's agent. `fork`: on a copy of its conversation, and
    * null (no run) when the harness cannot fork. Absent in setups without runs.
@@ -575,7 +578,10 @@ export function createWriteups(d: WriteupDeps) {
           fork: true,
           timeoutMs: WRITEUP_ASK_TIMEOUT_MS,
         })
-        .catch(() => null);
+        .catch((err: unknown) => {
+          d.log?.warn({ err, sessionId }, "the writeup ask failed: the plain writeup is used");
+          return null;
+        });
     const w = parseWriteup(answer, redact) ?? fallbackWriteup(facts);
     const clean = cleaned(w, d.redactor);
     // A redaction or a defused mention can break the subject's shape: the fallback then.

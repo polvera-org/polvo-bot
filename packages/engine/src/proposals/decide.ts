@@ -20,7 +20,10 @@ import type {
 
 /** The chat's copy as it is now, read from the chat's current segment. */
 export async function pinOf(c: ProposalCtx, space: SpaceRef, row: Proposal): Promise<Pin> {
-  const session = await ensureCurrentSegment(space, row.sourceThreadId).catch(() => null);
+  const session = await ensureCurrentSegment(space, row.sourceThreadId).catch((err: unknown) => {
+    c.log.warn({ err, proposalId: row.id }, "could not read a proposal's chat: its copy reads as moved");
+    return null;
+  });
   if (!session || session.workspaceId !== row.workspaceId) return { session, ref: null, rt: null };
   const loaded = await c.session.load(space, session.id);
   const ref = loaded.ref && loaded.ref.branch === row.branch ? loaded.ref : null;
@@ -34,7 +37,10 @@ export async function pinOf(c: ProposalCtx, space: SpaceRef, row: Proposal): Pro
 export async function pinState(c: ProposalCtx, space: SpaceRef, row: Proposal): Promise<"pinned" | "unsaved" | "moved"> {
   const pin = await pinOf(c, space, row);
   if (!pin.ref) return "moved";
-  const st = await c.workspaces.status(pin.ref).catch(() => null);
+  const st = await c.workspaces.status(pin.ref).catch((err: unknown) => {
+    c.log.debug({ err, proposalId: row.id }, "could not read a proposal's copy: it reads as moved");
+    return null;
+  });
   if (!st || st.tipSha !== row.tipSha) return "moved";
   return st.clean ? "pinned" : "unsaved";
 }

@@ -257,6 +257,7 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
       try {
         assertRemoteBranch(q.base, q.defaultBranch, q.anyBranch === true);
       } catch {
+        // ignore: the owner's refusal below says the same, in the words the tool's caller reads
         refuse("not_own_branch", [q.base]);
       }
     }
@@ -283,6 +284,7 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
     // created, never updated. The name is public (`polvo/fix-<pr>-<sha12>`): someone could make it
     // at the head first, and a fast-forward of theirs would adopt their pull request as Polvo's.
     const fixBranch = fixRemoteBranch(ref.branch);
+    // ignore: unreadable reads as not recorded, so the push only creates (it never overwrites)
     const recorded = land ? null : await d.workspaces.remoteBranchOf(ref).catch(() => null);
     const createOnly = !land && POLVO_REMOTE_BRANCH_RE.test(fixBranch) && fixBranch !== recorded;
     const publish = async (auth?: GitAuth) => {

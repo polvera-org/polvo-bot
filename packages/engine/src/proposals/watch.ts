@@ -330,7 +330,9 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
               reason: err instanceof Error && err.name === "AbortError" ? "aborted" : "unknown",
               status: null,
             })
-            .catch(() => undefined);
+            .catch((recordErr: unknown) => {
+              log.warn({ err: recordErr, proposalId: up.id }, "could not record a stopped base change");
+            });
           throw err;
         }
         // Every base change asked of GitHub is on record, whatever it answered (review m3).

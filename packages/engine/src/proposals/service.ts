@@ -143,7 +143,7 @@ export function createProposals(d: ProposalDeps) {
     waiting: bind(waiting),
     get,
     diff: bind(diff),
-    liveOf,
+    liveOf: bind(liveOf),
     onChanged: bind(onChanged),
     /** For tests and shutdown: resolves when no publish is in flight. */
     idle: () => c.tasks.idle(),

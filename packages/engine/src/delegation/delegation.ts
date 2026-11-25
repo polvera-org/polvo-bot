@@ -156,10 +156,14 @@ export function createDelegation(
   /** What to call the agent that was asked for, when the caller has no line to it. */
   async function nameAsked(space: SpaceRef, asked: string): Promise<string> {
     const wanted = asked.trim().toLowerCase();
+    const unread = (err: unknown) => {
+      log.warn({ err, spaceId: space.id }, "could not read the agent asked for: named as asked");
+      return null;
+    };
     const known = UUID.test(wanted)
-      ? await getAgent(space, wanted).catch(() => null)
+      ? await getAgent(space, wanted).catch(unread)
       : SLUG.test(wanted)
-        ? await getAgentBySlug(space, wanted).catch(() => null)
+        ? await getAgentBySlug(space, wanted).catch(unread)
         : null;
     if (known && !known.deletedAt) return known.name;
     return UUID.test(wanted) ? "that agent" : clip(asked.trim(), 80);
@@ -509,6 +513,7 @@ export function createDelegation(
     await flight.launched.promise;
     if (!flight.child) return;
     await engine.runs.cancel(flight.parent.space, flight.child.runId, "parent");
+    // ignore: the helper's outcome is reported by the call that waits on it; this only waits for the end
     await flight.result.catch(() => undefined);
   }
 

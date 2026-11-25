@@ -170,7 +170,7 @@ export function mergeTools(ctx: Ctx): HostTool[] {
         const child = await childOf(scope.space, lead.thread.id, input.child!);
         if ("ok" in child) return child;
         if (isClosed(child)) return refuse("closed", sentences.closed(child.title));
-        if (isScratch(child)) return noFolder(scope.space, child);
+        if (isScratch(child)) return noFolder(ctx, scope.space, child);
         if (isBusy(child)) return refuse("child_busy", sentences.mergeBusy(child.title));
         const copies = await copiesOf(ctx, scope.space, child);
         try {
@@ -238,7 +238,8 @@ async function childMoved(
   if (!before.ref || !sha) return true;
   try {
     return (await ctx.workspaces.status(before.ref)).tipSha !== sha;
-  } catch {
+  } catch (err) {
+    ctx.log.debug({ err, childId: before.child.id }, "could not read a checked child's copy: treated as moved");
     return true;
   }
 }
@@ -263,7 +264,7 @@ async function mergeLocked(
 
   // Refusals before anything changes.
   if (isClosed(child)) return refuse("closed", sentences.closed(child.title));
-  if (isScratch(child)) return noFolder(space, child);
+  if (isScratch(child)) return noFolder(ctx, space, child);
   if (child.state === "done")
     return refuse("nothing_to_merge", sentences.nothingToMerge(child.title));
   if (isBusy(child)) return refuse("child_busy", sentences.mergeBusy(child.title));
@@ -311,7 +312,7 @@ async function mergeLocked(
     if (pending.from !== childRef.branch)
       return refuse(
         "merge_in_progress",
-        sentences.mergeInProgress(await titleOfBranch(space, leadThreadId, pending.from)),
+        sentences.mergeInProgress(await titleOfBranch(ctx, space, leadThreadId, pending.from)),
       );
     const stop = ending();
     if (stop) return stop;
@@ -499,6 +500,7 @@ async function merged(
 
 /** The title of the lead's child on `branch`, or the branch itself. */
 async function titleOfBranch(
+  ctx: Ctx,
   space: SpaceRef,
   leadThreadId: string,
   branch: string,
@@ -509,7 +511,10 @@ async function titleOfBranch(
       if (s.branch === branch) return c.title;
     }
     return null;
-  })().catch(() => null);
+  })().catch((err: unknown) => {
+    ctx.log.warn({ err, leadThreadId }, "could not name the child on a branch: the branch is named");
+    return null;
+  });
   return found ?? branch;
 }
 
@@ -527,7 +532,7 @@ async function syncLocked(
   if ("ok" in found) return found;
   let child: Child = found;
   if (isClosed(child)) return refuse("closed", sentences.closed(child.title));
-  if (isScratch(child)) return noFolder(space, child);
+  if (isScratch(child)) return noFolder(ctx, space, child);
   if (isBusy(child)) return refuse("child_busy", sentences.mergeBusy(child.title));
   if (child.state === "in_review") return refuse("in_review", sentences.inReview);
   if (child.kind === "independent") return refuse("independent", sentences.independent);
@@ -542,7 +547,7 @@ async function syncLocked(
   // markers on its branch and sync them into this child (as spawn and merge_child step 1 refuse).
   const leadPending = await ctx.workspaces.pendingMerge(leadRef);
   if (leadPending) {
-    const what = await titleOfBranch(space, leadThreadId, leadPending.from);
+    const what = await titleOfBranch(ctx, space, leadThreadId, leadPending.from);
     if (!leadPending.written) {
       await ctx.workspaces.dropPendingMerge(leadRef);
       return refuse("merge_interrupted", sentences.takeInterrupted(what));
@@ -593,7 +598,10 @@ async function syncLocked(
           from: childRef.branch,
           into: leadRef.branch,
         })
-        .catch(() => ({ behind: 0 }))
+        .catch((err: unknown) => {
+          ctx.log.debug({ err, childId: child.id }, "could not count how far a child is behind its lead");
+          return { behind: 0 };
+        })
     ).behind;
 
   try {

@@ -196,7 +196,10 @@ export async function proposeLocked(c: ProposalCtx, space: SpaceRef, input: Prop
     // pull request's title and body are updated with its next push, S8).
     const keepText = !!live && needsText && !tipMoved;
     const pushedBefore = !!session.prUrl;
-    const recorded = await c.workspaces.remoteBranchOf(ref).catch(() => null);
+    const recorded = await c.workspaces.remoteBranchOf(ref).catch((err: unknown) => {
+      c.log.debug({ err, sessionId: session.id }, "could not read the recorded remote branch");
+      return null;
+    });
     const needsName = !live?.remoteBranch && !recorded && !pushedBefore && !given;
     let written: { writeup: Writeup; agentName: string } | null = null;
     if ((needsText && !keepText) || needsName)

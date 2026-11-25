@@ -196,6 +196,7 @@ export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): Hos
   const { actions, deps } = engine.internals;
   const proposals = actions.proposals;
   const redact = (s: string) => deps.redactor.redact(s);
+  const log = deps.log.child({ area: "proposals" });
   const locked = <T>(key: string, fn: () => Promise<T>): Promise<T> =>
     o.leadLocks ? o.leadLocks.run(key, fn) : fn();
 
@@ -270,11 +271,18 @@ export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): Hos
         const behind = base
           ? await deps.workspaces
               .behind({ mirrorPath: ref.mirrorPath, baseBranch: base, baseSha: ref.baseSha })
-              .catch(() => null)
+              .catch((err: unknown) => {
+                log.debug({ err, threadId: chat.thread.id }, "could not count how far a chat is behind");
+                return null;
+              })
           : null;
         const live = await proposals.liveOf(scope.space, chat.thread.id);
         const remoteBranch =
-          live?.remoteBranch ?? (await deps.workspaces.remoteBranchOf(ref).catch(() => null));
+          live?.remoteBranch ??
+          (await deps.workspaces.remoteBranchOf(ref).catch((err: unknown) => {
+            log.debug({ err, threadId: chat.thread.id }, "could not read the recorded remote branch");
+            return null;
+          }));
         const unsaved = st.stat.files.map((f) => f.path);
         const stacked = chat.child?.kind === "stacked";
         const parts = [

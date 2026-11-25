@@ -332,8 +332,12 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
         : null;
 
     // 1. The hint: the checkout's upstream, else the name the host pushed to, else the default.
-    const hint = ref ? await d.workspaces.upstreamOf(ref).catch(() => null) : null;
-    const recorded = ref ? await d.workspaces.remoteBranchOf(ref).catch(() => null) : null;
+    const unread = (err: unknown) => {
+      log.debug({ err, sessionId, workspaceId: f.workspaceId }, "could not read a folder's remote branch name");
+      return null;
+    };
+    const hint = ref ? await d.workspaces.upstreamOf(ref).catch(unread) : null;
+    const recorded = ref ? await d.workspaces.remoteBranchOf(ref).catch(unread) : null;
     const branch = hint ?? recorded ?? `polvo/${f.branch.slice("agent/".length)}`;
 
     // 2. The truth: what GitHub has on that branch.

@@ -169,11 +169,14 @@ async function spawnLocked(
   if (kind === "stacked") {
     const leadRef = checkoutRefOf(ctx.spaces, rt, leadSession);
     if (!leadRef) return refuse("needs_repository", sentences.noCopy);
-    const pending = await workspaces.pendingMerge(leadRef).catch(() => null);
+    const pending = await workspaces.pendingMerge(leadRef).catch((err: unknown) => {
+      ctx.log.warn({ err, leadThreadId }, "could not read the lead's pending merge: none assumed");
+      return null;
+    });
     if (pending)
       return refuse(
         "merge_in_progress",
-        sentences.mergeInProgress(await whoseBranch(space, leadThreadId, pending.from)),
+        sentences.mergeInProgress(await whoseBranch(ctx, space, leadThreadId, pending.from)),
       );
     const lease = engine.runs.leaseOf(scope.runId);
     if (!lease) return refuse("unavailable", sentences.noLease);
@@ -306,13 +309,21 @@ async function abandon(ctx: Ctx, space: SpaceRef, child: Child, wd: Workdir): Pr
 const isNone = (folder: string | undefined): boolean => folder?.trim().toLowerCase() === "none";
 
 /** The title of the lead's child on `branch`, or the branch itself. */
-async function whoseBranch(space: SpaceRef, leadThreadId: string, branch: string): Promise<string> {
+async function whoseBranch(
+  ctx: Ctx,
+  space: SpaceRef,
+  leadThreadId: string,
+  branch: string,
+): Promise<string> {
   const found = await (async () => {
     for (const c of await listChildren(space, leadThreadId)) {
       const s = await ensureCurrentSegment(space, c.childThreadId);
       if (s.branch === branch) return c.title;
     }
     return null;
-  })().catch(() => null);
+  })().catch((err: unknown) => {
+    ctx.log.warn({ err, leadThreadId }, "could not name the child on a branch: the branch is named");
+    return null;
+  });
   return found ?? branch;
 }

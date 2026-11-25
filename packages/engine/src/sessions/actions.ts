@@ -66,7 +66,7 @@ export function createSessionActions(d: SessionActionsDeps) {
     audit,
     redactor,
     isComputerRun: d.isComputerRun ?? neverComputerRun,
-    writeups: createWriteups({ ...(d.ask ? { ask: d.ask } : {}), redactor }),
+    writeups: createWriteups({ ...(d.ask ? { ask: d.ask } : {}), redactor, log: d.log }),
     redactPatch: (p: FilePatch): FilePatch =>
       p.patch === null ? p : { ...p, patch: redactor.redact(p.patch) },
     state: { fetchedAt: new Map(), published: new Set() } satisfies SessionActionsCtx["state"],
@@ -106,7 +106,7 @@ export function createSessionActions(d: SessionActionsDeps) {
       load: bind(load),
       commitRef: commitRefOf,
       writeupOf: bind(writeupOf),
-      checksOf,
+      checksOf: bind(checksOf),
       remoteNameFor: bind(remoteNameFor),
       refuseOnMergedChild,
       rangeDiff: bind(rangeDiff),

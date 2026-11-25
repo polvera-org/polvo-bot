@@ -551,7 +551,7 @@ async function ownerMergeLocked(
   o: { by: { userId: string } },
 ): Promise<MergeOutcome> {
   if (isClosed(child)) throw new EngineError("closed", sentences.closed(child.title));
-  if (isScratch(child)) throw refusalError(await noFolder(space, child));
+  if (isScratch(child)) throw refusalError(await noFolder(ctx, space, child));
   if (child.state === "done")
     throw refusalError(refuse("nothing_to_merge", sentences.nothingToMerge(child.title)));
   if (isBusy(child)) throw new EngineError("child_busy", sentences.childBusy(child.title));

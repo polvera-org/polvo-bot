@@ -178,7 +178,12 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
         );
       if (
         pick.model !== null &&
-        !(await harness.models().catch(() => [])).some((m) => m.id === pick.model)
+        !(
+          await harness.models().catch((err: unknown) => {
+            c.log.warn({ err, harness: pick.harness }, "could not list a harness's models: the pick is refused");
+            return [];
+          })
+        ).some((m) => m.id === pick.model)
       )
         throw new EngineError(
           "harness_unavailable",

@@ -183,7 +183,10 @@ export async function remoteHeadOf(c: ProposalCtx, space: SpaceRef, workspace: W
 
 /** The row's remote branch holds a commit other than the one Polvo last pushed. */
 export async function remoteMovedOn(c: ProposalCtx, space: SpaceRef, workspace: Workspace, row: Proposal): Promise<boolean> {
-  const head = await remoteHeadOf(c, space, workspace, row).catch(() => null);
+  const head = await remoteHeadOf(c, space, workspace, row).catch((err: unknown) => {
+    c.log.debug({ err, proposalId: row.id }, "could not read a proposal's remote branch: not moved");
+    return null;
+  });
   return head !== null && head !== row.pushedSha;
 }
 
@@ -213,7 +216,9 @@ export async function remoteMoved(c: ProposalCtx, space: SpaceRef, id: string, o
       space,
       pin.session.id,
       `New commits landed on ${row.remoteBranch} on GitHub${row.prNumber ? ` (pull request #${row.prNumber})` : ""}. Sync with GitHub from its card before the next update.`,
-    ).catch(() => undefined);
+    ).catch((err: unknown) => {
+      c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
+    });
   return true;
 }
 
@@ -288,7 +293,9 @@ export async function syncRemote(c: ProposalCtx, space: SpaceRef, id: string, o:
         : ok.tipSha === ok.remoteSha
           ? `Synced with ${row.remoteBranch} on GitHub: this chat has what landed there.`
           : `Synced with ${row.remoteBranch} on GitHub: what landed there is merged in. Approve the update to send this chat's commits on top.`,
-    ).catch(() => undefined);
+    ).catch((err: unknown) => {
+      c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
+    });
     return now;
   });
   return c.ops.viewOf(space, row);

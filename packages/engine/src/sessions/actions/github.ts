@@ -13,6 +13,7 @@ export function isGithubUrl(url: string, gitBase?: string | null): boolean {
     const u = new URL(url);
     return u.protocol === "https:" && u.hostname.toLowerCase() === "github.com";
   } catch {
+    // ignore: not a URL, so not GitHub
     return false;
   }
 }

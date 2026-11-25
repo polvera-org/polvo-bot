@@ -60,7 +60,10 @@ export async function rangeDiff(
 ) {
   const rt = await c.spaces.resolve(space);
   try {
-    if (o.checkoutPath) await c.redactor.refreshDotenv(o.checkoutPath).catch(() => undefined);
+    if (o.checkoutPath)
+      await c.redactor.refreshDotenv(o.checkoutPath).catch((err: unknown) => {
+        c.d.log.warn({ err }, "could not read the copy's .env: its values are not masked");
+      });
     const range = await c.workspaces.rangeDiff({
       mirrorPath: c.spaces.paths(rt).mirror(o.workspaceId),
       base: o.base,

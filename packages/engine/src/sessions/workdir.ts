@@ -2,8 +2,8 @@
 // scratch folder when the session has no workspace (WS-6). Created on the session's first run
 // and kept until the owner discards it; a new thread segment may carry it over.
 import { randomUUID } from "node:crypto";
-import { access } from "node:fs/promises";
 
+import { exists } from "@polvo/base/node";
 import type { Logger, PinnedCheckout, SpaceRef } from "@polvo/kernel";
 import {
   getThread,
@@ -80,12 +80,6 @@ export interface WorkdirDeps {
   redactor: SecretRedactor;
   log: Logger;
 }
-
-const exists = (p: string): Promise<boolean> =>
-  access(p).then(
-    () => true,
-    () => false,
-  );
 
 /** The session's checkout as `@polvo/workspaces` wants it. Null for scratch or before the first run. */
 export function checkoutRefOf(
@@ -198,7 +192,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
       const workspace = await getWorkspace(space, id);
       if (!workspace || workspace.archivedAt) continue;
       const row = rows.find((r) => r.workspaceId === id);
-      if (row?.checkoutPath && (await exists(row.checkoutPath))) {
+      if (row?.checkoutPath && (await exists(row.checkoutPath, { follow: true }))) {
         await workspaces
           .linkMemory({
             path: row.checkoutPath,
@@ -293,7 +287,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
     const paths = spaces.paths(rt);
     const workspace = session.workspaceId ? await getWorkspace(space, session.workspaceId) : null;
 
-    if (session.checkoutPath && (await exists(session.checkoutPath))) {
+    if (session.checkoutPath && (await exists(session.checkoutPath, { follow: true }))) {
       // A carried checkout may belong to a thread whose agent memory link predates it; relinking is idempotent.
       await workspaces
         .linkMemory({

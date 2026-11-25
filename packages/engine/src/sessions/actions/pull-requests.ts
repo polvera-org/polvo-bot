@@ -39,7 +39,10 @@ export async function remoteNameFor(
   ref: CheckoutRef,
   o: { slug: string; tipSha: string; pushedBefore: boolean },
 ): Promise<string> {
-  const recorded = await c.workspaces.remoteBranchOf(ref).catch(() => null);
+  const recorded = await c.workspaces.remoteBranchOf(ref).catch((err: unknown) => {
+    c.d.log.debug({ err, workspaceId: workspace.id }, "could not read the recorded remote branch");
+    return null;
+  });
   if (recorded) return recorded;
   if (o.pushedBefore) return ref.branch;
   const candidates = remoteNameCandidates(`polvo/${o.slug}`, o.tipSha);
@@ -164,7 +167,10 @@ export async function requestPr(
   // The writeup (decisions 11-15): asked before the card, so the owner approves what goes out.
   // An explicit title and body (an owner's, or a lead's for its child) win; then no run is needed.
   const title = o.title?.trim() || null;
-  const recorded = await c.workspaces.remoteBranchOf(ref).catch(() => null);
+  const recorded = await c.workspaces.remoteBranchOf(ref).catch((err: unknown) => {
+    c.d.log.debug({ err, sessionId }, "could not read the recorded remote branch");
+    return null;
+  });
   const pushedBefore = !!at.prUrl;
   const needsText = !o.pushOnly && (!title || o.body === undefined);
   const needsName = !recorded && !pushedBefore && !title;
@@ -173,7 +179,10 @@ export async function requestPr(
     const files = await c.workspaces
       .branchChanges(ref)
       .then((changes) => changes.files)
-      .catch(() => [] as string[]);
+      .catch((err: unknown) => {
+        c.d.log.warn({ err, sessionId }, "could not list the branch's files: the writeup goes without");
+        return [] as string[];
+      });
     written = await writeupOf(c, space, session, ref, {
       kind: "pr",
       files,
@@ -190,7 +199,7 @@ export async function requestPr(
     o.body ??
     (written
       ? composePrBody(written.writeup, {
-          checks: await checksOf(space, session.id),
+          checks: await checksOf(c, space, session.id),
           tipSha: st.tipSha,
           chatTitle: c.redactor.redact(session.title ?? ""),
           agentName: written.agentName,
@@ -327,10 +336,12 @@ export async function executeApproved(
   } catch (err) {
     const shown = asEngineError(err, c.redactor);
     const message = c.redactor.redactError(shown);
-    c.d.log.warn({ sessionId: b.sessionId, err: message }, "push failed");
+    c.d.log.warn({ sessionId: b.sessionId, err: shown }, "push failed");
     outcome.ok = false;
     outcome.error = message;
-    await say(`The push did not go through: ${message}`).catch(() => undefined);
+    await say(`The push did not go through: ${message}`).catch((sayErr: unknown) => {
+      c.d.log.warn({ err: sayErr, sessionId: b.sessionId }, "could not tell the chat about its push");
+    });
     await c.audit.record(space, {
       actor: by,
       action: b.kind === "pr" ? "session.pr" : "session.push",
@@ -338,7 +349,10 @@ export async function executeApproved(
       detail: { approvalId: approval.id, ok: false, error: message },
     });
   } finally {
-    const session = await getSession(space, b.sessionId).catch(() => null);
+    const session = await getSession(space, b.sessionId).catch((readErr: unknown) => {
+      c.d.log.warn({ err: readErr, sessionId: b.sessionId }, "could not read a pushed chat: its thread is not refreshed");
+      return null;
+    });
     if (session?.threadId)
       c.d.events.emit("thread.changed", { spaceId: space.id, threadId: session.threadId });
     await tellPublished(c, space, {
@@ -383,12 +397,18 @@ export async function approvedProposal(
       await say("Approved. It goes out once the pull request under it is open.");
     return;
   } catch (err) {
-    error = c.redactor.redactError(asEngineError(err, c.redactor));
-    c.d.log.warn({ sessionId: b.sessionId, err: error }, "push failed");
-    await say(`The push did not go through: ${error}`).catch(() => undefined);
+    const shown = asEngineError(err, c.redactor);
+    error = c.redactor.redactError(shown);
+    c.d.log.warn({ sessionId: b.sessionId, err: shown }, "push failed");
+    await say(`The push did not go through: ${error}`).catch((sayErr: unknown) => {
+      c.d.log.warn({ err: sayErr, sessionId: b.sessionId }, "could not tell the chat about its push");
+    });
   } finally {
     if (error) {
-      const session = await getSession(space, b.sessionId).catch(() => null);
+      const session = await getSession(space, b.sessionId).catch((readErr: unknown) => {
+        c.d.log.warn({ err: readErr, sessionId: b.sessionId }, "could not read a pushed chat: its listeners get no thread");
+        return null;
+      });
       await tellPublished(c, space, {
         sessionId: b.sessionId,
         threadId: session?.threadId ?? null,

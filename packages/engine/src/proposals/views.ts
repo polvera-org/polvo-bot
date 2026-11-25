@@ -91,7 +91,10 @@ export async function diff(
 ): Promise<{ proposal: ProposalView; diff: ProposalDiff } | null> {
   const row = await getProposal(space, id);
   if (!row) return null;
-  const pin = await c.ops.pinOf(space, row).catch(() => null);
+  const pin = await c.ops.pinOf(space, row).catch((err: unknown) => {
+    c.log.debug({ err, proposalId: row.id }, "could not read a proposal's copy: the diff reads the mirror");
+    return null;
+  });
   const d = await c.session.rangeDiff(space, {
     workspaceId: row.workspaceId,
     base: row.baseSha,
@@ -107,8 +110,15 @@ export async function get(space: SpaceRef, id: string): Promise<ProposalView | n
 }
 
 /** The live proposal of a chat's main folder, if any. */
-export async function liveOf(space: SpaceRef, threadId: string): Promise<ProposalView | null> {
-  const session = await ensureCurrentSegment(space, threadId).catch(() => null);
+export async function liveOf(
+  c: ProposalCtx,
+  space: SpaceRef,
+  threadId: string,
+): Promise<ProposalView | null> {
+  const session = await ensureCurrentSegment(space, threadId).catch((err: unknown) => {
+    c.log.warn({ err, threadId }, "could not read a chat's current segment: no live proposal");
+    return null;
+  });
   const row = session?.workspaceId
     ? await getLiveProposal(space, threadId, session.workspaceId)
     : null;
