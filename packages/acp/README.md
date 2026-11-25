@@ -34,6 +34,7 @@ const harness = createAcpHarness(codexProfile, {
 | `src/local.ts` | **the only file that touches the host**: pinned artifacts, homes, the control-file strip, argv and env, and the kernel's duplex launcher. Sandcrab replaces this file and the transport. |
 | `src/harness.ts` | `createAcpHarness`: start, resume, prepare, probe, models, billing, approvals, `withUpstreamAuth`, the sign-in loan. |
 | `src/settings.ts` | the `approvals` plugin setting, shared by every ACP plugin. |
+| `src/login.ts` | `AcpLoginRecipe`: the shape of the engine's file sign-in recipe, which a plugin exports for `apps/api` (a plugin never imports the engine), with `plainText` and `loginEnv` for writing one. |
 | `src/testing.ts` | `@polvo/acp/testing`: scripts for the kernel's fake agent and conformance fixtures. |
 
 ## A run
@@ -112,7 +113,13 @@ Options are picked by kind: `allow_once` to allow (none offered: reject), `rejec
 - Every artifact in `bins` must be an absolute path that exists; otherwise the run is refused.
 - `profile.homes(req)`: `perRun` folders (inside `req.runDir`, removed by cleanup) and `make`
   folders (inside `req.stateDir` or `req.runDir`, kept) are made with mode 2770, group the run's.
-  HOME may be replaced only by a folder inside `req.runDir`.
+  Every folder made above one is 2750 (the run's group enters, never writes), whatever the umask:
+  a group-writable parent would let a run user swap the home for a link. HOME may be replaced
+  only by a folder inside `req.runDir`.
+- `profile.links(i)` (optional): symlinks made after the folders, each `path` strictly inside a
+  `perRun` folder and each `target` inside `req.stateDir` (or, in development with no run user,
+  the developer's own login home). Anything else refuses the run (`bad_path`). What is at `path`
+  is removed first, never followed. Antigravity links its conversations and its token file.
 - Env: `req.env`, then the homes' env, then the sign-in (`profile.auth.env`, or
   `profile.proxyEnv` through the model proxy), then `launch().env`. argv is `launch().argv` plus
   the homes' args; a secret on it refuses the run.
@@ -121,6 +128,21 @@ Options are picked by kind: `allow_once` to allow (none offered: reject), `rejec
   it; with no checkout found, the folder alone). A symlink is removed itself, never followed. A
   path that cannot be removed refuses the run. When something was removed, the agent's
   instructions get one line saying so.
+
+## Sign-in kinds
+
+`AcpAuth`, lent by the plugin per call:
+
+| Kind | What | Billing (`profile.auth.metered`) |
+| --- | --- | --- |
+| `secret` | a stored key or token, in env through `profile.auth.env` | the profile's answer (a key: metered) |
+| `login` | development: the developer's own CLI login under `home` | the profile's answer |
+| `space` | the space's own subscription login, a file polvo's sign-in stored under `req.stateDir`; the profile links the run to it | the profile's answer: not metered for Codex and Antigravity, so `subscription` applies |
+| `none` | nothing | never asked: billing stays metered |
+
+A probe has no state folder, so with `space` it stops after `initialize` and reports the agent
+ready ("a run without one says so"); the owner's sign-in state comes from the engine's
+`HarnessLogin.signedIn`.
 
 ## Tests
 

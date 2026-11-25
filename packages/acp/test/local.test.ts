@@ -1,7 +1,7 @@
 // The host side: control files stripped in the checkout and its parents up to the checkout root,
 // never above it and never through a symlink; a removal that fails refuses the run; the artifacts,
 // homes, HOME and argv rules of `prepareAcpRun`.
-import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
@@ -11,7 +11,7 @@ import type { RunRequest } from "@polvo/kernel";
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import { prepareAcpRun } from "../src/local.js";
-import { stripControlFiles, type AcpProfile } from "../src/index.js";
+import { stripControlFiles, type AcpAuth, type AcpLink, type AcpProfile } from "../src/index.js";
 import { TEST_PROFILE, testOptions } from "./support.js";
 
 const made: RunRequest[] = [];
@@ -130,5 +130,73 @@ describe("prepareAcpRun", () => {
     expect(prepared.argv.slice(1)).toEqual(["--dir", join(r.runDir, "g")]);
     await prepared.cleanup();
   });
+
+  it("makes every missing folder above a home too, none of them writable by the group", async () => {
+    const base = req();
+    const r = { ...base, stateDir: join(base.home, "..", "state") };
+    mkdirSync(r.stateDir);
+    const deep: AcpProfile = { ...TEST_PROFILE, homes: (q) => ({ env: {}, args: [], make: [join(q.stateDir!, "agent", "sub", "home")], perRun: [] }) };
+    await prepare(r, deep);
+    const mode = (p: string) => statSync(p).mode & 0o7777;
+    expect(mode(join(r.stateDir, "agent"))).toBe(0o2750);
+    expect(mode(join(r.stateDir, "agent", "sub"))).toBe(0o2750);
+    expect(mode(join(r.stateDir, "agent", "sub", "home"))).toBe(0o2770);
+  });
 });
 
+describe("profile links", () => {
+  const linked = (links: (r: RunRequest, auth: AcpAuth) => AcpLink[]): AcpProfile => ({
+    ...TEST_PROFILE,
+    homes: (r) => ({ env: {}, args: [], make: [], perRun: [join(r.runDir, "agent-home")] }),
+    links: ({ req: r, auth }) => links(r, auth),
+  });
+  const run = (r: RunRequest, profile: AcpProfile, auth: AcpAuth = { kind: "space" }) =>
+    prepareAcpRun({ req: r, profile, options: testOptions(), auth });
+  const stateReq = () => {
+    const r = req();
+    const stateDir = join(r.home, "..", "state");
+    mkdirSync(stateDir);
+    return { ...r, stateDir };
+  };
+
+  it("links a per-run path to the state folder, making the folders on the way; cleanup removes it", async () => {
+    const r = stateReq();
+    const path = join(r.runDir, "agent-home", "deep", "token");
+    const target = join(r.stateDir, "agent", "token");
+    const { prepared } = await run(r, linked(() => [{ path, target }]));
+    expect(lstatSync(path).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(path)).toBe(target);
+    await prepared.cleanup();
+    expect(existsSync(join(r.runDir, "agent-home"))).toBe(false);
+  });
+
+  it("refuses a link outside a per-run folder, or the per-run folder itself", async () => {
+    for (const path of [(r: RunRequest) => join(r.runDir, "elsewhere"), (r: RunRequest) => join(r.runDir, "agent-home"), () => "relative/link"]) {
+      const r = stateReq();
+      await expect(run(r, linked((q) => [{ path: path(q), target: join(r.stateDir, "x") }]))).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
+    }
+  });
+
+  it("refuses a target outside the state folder; the developer's login home only without a run user", async () => {
+    const r = stateReq();
+    const path = join(r.runDir, "agent-home", "token");
+    await expect(run(r, linked(() => [{ path, target: join(r.workdir, "token") }]))).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
+    await expect(run(r, linked(() => [{ path, target: join(r.stateDir, "..", "token") }]))).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
+    const login: AcpAuth = { kind: "login", home: r.home, user: "dev" };
+    const dev = linked(() => [{ path, target: join(r.home, ".agent", "token") }]);
+    const { prepared } = await run(r, dev, login);
+    expect(readlinkSync(path)).toBe(join(r.home, ".agent", "token"));
+    await prepared.cleanup();
+    const withUser = { ...stateReq(), runAs: { uid: 12345, gid: 12345 } };
+    const p2 = join(withUser.runDir, "agent-home", "token");
+    await expect(
+      run(withUser, linked(() => [{ path: p2, target: join(withUser.home, ".agent", "token") }]), { kind: "login", home: withUser.home, user: "dev" }),
+    ).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
+  });
+
+  it("without a state folder only the developer's home is a target", async () => {
+    const r = req();
+    const path = join(r.runDir, "agent-home", "token");
+    await expect(run(r, linked(() => [{ path, target: join(r.home, "token") }]))).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
+  });
+});
