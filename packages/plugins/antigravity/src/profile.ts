@@ -111,11 +111,13 @@ export function antigravityLinks(i: Pick<LaunchInput, "req" | "auth">): AcpLink[
 const APP_PREFIX = "mcp_polvo_";
 
 /**
- * The polvo tool behind an agy tool call: its `name` (`mcp_polvo_<tool>`), else its title
- * (`Run mcp_polvo_<tool>`). agy marks MCP calls no other way: `kind` is `other`, no `_meta`.
+ * The polvo tool behind an agy tool call: its `name` (`mcp_polvo_<tool>`), else, for kind `other`
+ * only, its title (`Run mcp_polvo_<tool>`). agy marks MCP calls no other way: `kind` is `other`,
+ * no `_meta`. A command titled `Run mcp_polvo_<tool>` is not one (review L7).
  */
 export function antigravityAppTool(call: ToolCallView): string | null {
-  const name = call.name ?? (call.title.startsWith("Run ") ? call.title.slice("Run ".length) : "");
+  const titled = call.kind === "other" && call.title.startsWith("Run ") ? call.title.slice("Run ".length) : "";
+  const name = call.name ?? titled;
   return name.startsWith(APP_PREFIX) && name.length > APP_PREFIX.length ? name.slice(APP_PREFIX.length) : null;
 }
 

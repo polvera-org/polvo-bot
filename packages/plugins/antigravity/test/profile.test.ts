@@ -323,6 +323,9 @@ describe("appTool and describe on agy's shapes", () => {
     expect(antigravityAppTool(view({ ...AGY_CALLS.mcp, name: "mcp_spike_secret_word", title: "Run mcp_spike_secret_word" }))).toBeNull();
     expect(antigravityAppTool(view(AGY_CALLS.shell))).toBeNull();
     expect(antigravityAppTool(view({ ...AGY_CALLS.mcp, name: "mcp_polvo_" }))).toBeNull();
+    // The title alone counts only for kind `other` (MCP calls): a shell command titled
+    // `Run mcp_polvo_page_publish` is not polvo's tool (review L7).
+    expect(antigravityAppTool(view({ ...untitled, kind: "execute" }))).toBeNull();
   });
 
   it("describes a write by its path and a tool call by agy's summary", () => {
