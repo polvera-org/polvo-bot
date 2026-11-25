@@ -1140,6 +1140,9 @@ async function checks(o) {
     /** Runs vitest for a test job: `files` replaces the lane's arguments (a re-run). */
     const vitest = async (j, files) => {
       const env = { ...process.env, NO_COLOR: "1", POLVO_REQUIRE_TEST_DB: "1" };
+      // Under a CPU quota the UI suites' waits get room (their test setup reads it); never else.
+      if (limited && o.limit.kind === "quota") env.POLVO_TEST_SLOW_CPU = "1";
+      else delete env.POLVO_TEST_SLOW_CPU;
       env.TMPDIR = path.join(tmpRoot, j.id);
       delete env.TEST_DATABASE_URL;
       delete env.POLVO_TEST_DATABASE_URL;
