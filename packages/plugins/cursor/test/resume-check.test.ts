@@ -397,11 +397,11 @@ describe("the Check continue button", () => {
       expect(stored(host)).toBe(false);
       // Pressed again until the check is done: a press meanwhile joins the running check, and a
       // loaded machine may take longer than the stand-in's 1 s.
+      const end = Date.now() + 15_000;
       let second = first;
-      for (const end = Date.now() + 20_000; Date.now() < end; ) {
+      do {
         second = await host.kernel.action(host.space.id, "cursor", "checkResume");
-        if (!/Still checking/.test(second.message)) break;
-      }
+      } while (/Still checking/.test(second.message) && Date.now() < end);
       expect(second).toEqual({
         ok: true,
         message: expect.stringMatching(/Switch on Continue chats/),
