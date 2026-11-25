@@ -365,6 +365,7 @@ function run(cmd, args, { cwd = ROOT, env = process.env, log }) {
   return new Promise((resolve) => {
     const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", fd, fd], detached: true });
     children.add(child);
+    if (child.pid) writeFileSync(fd, `(pid ${child.pid})\n`);
     let ended = false;
     const done = (code, signal) => {
       if (ended) return;
@@ -728,8 +729,8 @@ async function inSlice(argv, o) {
       `the limit (${limitText(o.limit, o)}) needs root to place the run in ${SLICE}. ` +
         "Run it as root (it runs as the repository's owner), or pass --limit none.",
     );
-  const { uid, gid } = statSync(ROOT);
-  const [user, , , , , home] = sh("getent", ["passwd", String(uid)])
+  const { uid } = statSync(ROOT);
+  const [user, , , gid, , home] = sh("getent", ["passwd", String(uid)])
     .trim()
     .split(":");
   const dir = path.resolve(o.dir ?? path.join(home, ".cache", "polvo-checks"));
@@ -771,7 +772,7 @@ async function inSlice(argv, o) {
   if (o.detach) {
     const runDir = path.join(dir, "runs", id);
     mkdirSync(runDir, { recursive: true });
-    for (const d of [dir, path.join(dir, "runs"), runDir]) chownSync(d, uid, gid);
+    for (const d of [dir, path.join(dir, "runs"), runDir]) chownSync(d, uid, Number(gid));
     const out = path.join(runDir, "output.txt");
     const r = spawnSync(
       "systemd-run",
@@ -781,6 +782,9 @@ async function inSlice(argv, o) {
         "--quiet",
         "--collect",
         `--working-directory=${process.cwd()}`,
+        // A job killed for memory fails on its own; the run goes on and reports it.
+        "-p",
+        "OOMPolicy=continue",
         "-p",
         `StandardOutput=append:${out}`,
         "-p",
@@ -802,7 +806,7 @@ async function inSlice(argv, o) {
   return new Promise((resolve) => {
     const child = spawn(
       "systemd-run",
-      ["--scope", "--quiet", "--collect", `--slice=${SLICE}`, "--", ...cmd],
+      ["--scope", "--quiet", "--collect", `--slice=${SLICE}`, "-p", "OOMPolicy=continue", "--", ...cmd],
       {
         stdio: "inherit",
       },
@@ -844,7 +848,13 @@ async function checks(o) {
   const dry = o["dry-run"];
   const id = process.env.POLVO_CHECKS_RUN ?? newRunId();
   const runDir = path.join(o.dir, "runs", id);
-  const tmpRoot = path.join(o.dir, "tmp", id);
+  // Temp files outside any home folder: tests that look for a user's own config files up the
+  // tree (the Cursor plugin refuses a folder under ~/.claude/settings.json) must not find one.
+  // On the main disk (/var/tmp), not a tmpfs.
+  const tmpBase =
+    process.env.POLVO_CHECKS_TMP ??
+    (existsSync("/var/tmp") ? `/var/tmp/polvo-checks-${os.userInfo().username}` : path.join(o.dir, "tmp"));
+  const tmpRoot = path.join(tmpBase, id);
   const container = `polvo-checks-${id}`;
   const say = (line = "") => process.stdout.write(`${line}\n`);
   const stages = [];
@@ -952,7 +962,6 @@ async function checks(o) {
       pruneRuns(o.dir);
       // Leftovers of a run that was killed: we hold the lock, so no other run is alive.
       if (has("docker")) removeContainers("label=polvo-checks=1");
-      const tmpBase = path.join(o.dir, "tmp");
       for (const old of existsSync(tmpBase) ? readdirSync(tmpBase) : [])
         if (old !== id) rmSync(path.join(tmpBase, old), { recursive: true, force: true });
     }
@@ -968,13 +977,15 @@ async function checks(o) {
     summary.head = sh("git", ["log", "--oneline", "-1"]).trim();
     summary.dirty = sh("git", ["status", "--porcelain", "--untracked-files=no"]).trim() !== "";
 
-    const fs = statfsSync(o.dir);
-    const free = fs.bavail * fs.bsize;
-    if (free < MIN_FREE_BYTES) {
-      summary.warnings.push(`${(free / 1024 ** 3).toFixed(1)} GB free under ${o.dir}: needs 5 GB`);
-      return dry ? 2 : finish(2);
-    }
     mkdirSync(tmpRoot, { recursive: true });
+    for (const where of [o.dir, tmpRoot]) {
+      const fs = statfsSync(where);
+      const free = fs.bavail * fs.bsize;
+      if (free < MIN_FREE_BYTES) {
+        summary.warnings.push(`${(free / 1024 ** 3).toFixed(1)} GB free under ${where}: needs 5 GB`);
+        return dry ? 2 : finish(2);
+      }
+    }
     stage("setup");
 
     // Install: skipped when the lockfile, the workspace file and Node are what the last install saw.
@@ -1174,8 +1185,16 @@ async function checks(o) {
       const secs = r.secs !== undefined ? ` ${fmtSecs(r.secs)}` : "";
       say(`${r.status.padEnd(7)} ${j.id}${secs}${r.why ? ` (${r.why})` : ""}`);
     };
-    const parallel = await pool(ordered, o.cap, (j) => say(`start   ${j.id}`), line);
-    for (const j of ordered) summary.jobs.push({ ...strip(j), ...parallel.get(j.id) });
+    // Each result goes into the summary as it ends, so a stopped run still shows what finished.
+    const parallel = await pool(
+      ordered,
+      o.cap,
+      (j) => say(`start   ${j.id}`),
+      (j, r) => {
+        line(j, r);
+        summary.jobs.push({ ...strip(j), ...r });
+      },
+    );
     stage("parallel");
 
     // The serial lane: one job at a time, nothing else running.
