@@ -32,6 +32,7 @@ export {
   type SpawnedHarness,
 } from "./proc.js";
 export { createJsonLineParser, parseJsonLine } from "./jsonl.js";
+export { frameNonce, runContextBlock, withRunContext } from "./context.js";
 export { failedHandle, runHarnessProcess, type ProcessRunOptions } from "./run.js";
 export { runHarnessDuplex, type DuplexRunOptions, type HarnessTransport } from "./duplex.js";
 export { createRunWatchdog, type RunWatchdog } from "./watchdog.js";
