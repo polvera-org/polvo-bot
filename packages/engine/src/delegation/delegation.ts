@@ -13,6 +13,7 @@
 // request instead joins the flight; it never starts a second child (risk 2).
 import { randomUUID } from "node:crypto";
 
+import { clip, sleep } from "@polvo/base";
 import type { RunEvent, RunOutcome, RunState, SpaceRef } from "@polvo/kernel";
 import {
   getAgent,
@@ -30,7 +31,7 @@ import type { BudgetRefusal } from "../budget/index.js";
 import type { Engine } from "../compose/index.js";
 import type { EngineConfig, EngineDeps } from "../core/context.js";
 import { isEngineError } from "../core/errors.js";
-import { clip, deferred, firstLine, raceTimeout, sleep } from "../core/util.js";
+import { deferred, firstLine, raceTimeout } from "../core/util.js";
 import type { Deferred } from "../core/util.js";
 import type {
   EngineExtension,

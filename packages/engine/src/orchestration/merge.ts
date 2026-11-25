@@ -5,6 +5,7 @@
 //
 // Every function here that changes a child runs inside `leadLocks` of its lead, except the event
 // listeners at the end (`listenMerge`), which take `eventLocks` of the child chat.
+import { clip, errorMessage } from "@polvo/base";
 import type { Disposable, SpaceRef } from "@polvo/kernel";
 import {
   createReviewItem,
@@ -30,7 +31,6 @@ import type { CheckoutRef, MergeStat, TrialMerge } from "@polvo/workspaces";
 
 import type { SpaceRuntime } from "../core/context.js";
 import { EngineError, isEngineError } from "../core/errors.js";
-import { clip } from "../core/util.js";
 import type { RunLog } from "../events/index.js";
 import type { ProposalActor, ProposalView } from "../proposals/service.js";
 import { defuse } from "../sessions/writeup.js";
@@ -66,14 +66,14 @@ export const limitsOf = (s: SpaceSettings): MergeLimits => ({
 export const ownerAuthor = (rt: SpaceRuntime) => ({ name: rt.owner.name, email: rt.owner.email });
 
 export const redactOf = (ctx: Ctx) => (err: unknown) =>
-  ctx.deps.redactor.redact(err instanceof Error ? err.message : String(err));
+  ctx.deps.redactor.redact(errorMessage(err));
 
 export const isBusyError = (err: unknown): boolean =>
   isEngineError(err, "busy") || isWorkspaceError(err, "busy");
 
 /** The paths a `conflict` error of `finishMerge` names ("conflict markers left in: a, b"). */
 export const pathsOf = (err: unknown): string => {
-  const m = err instanceof Error ? err.message : String(err);
+  const m = errorMessage(err);
   const i = m.indexOf(":");
   return i >= 0 ? m.slice(i + 1).trim() : m;
 };

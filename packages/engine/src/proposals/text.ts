@@ -1,7 +1,6 @@
 // Pull request proposals: the text a proposal carries, cleaned and versioned, and the sentence the
 // lead chat hears when one moves onto the next base down. Pure functions.
-import { createHash } from "node:crypto";
-
+import { sha256Hex } from "@polvo/base/node";
 import type { Proposal } from "@polvo/db";
 
 import type { SecretRedactor } from "../redact/index.js";
@@ -14,10 +13,7 @@ import type { ProposalSeen } from "./types.js";
  * approval of one text is `changed` for another.
  */
 export function proposalTextVersion(p: { title: string; body: string; draft: boolean }): string {
-  return createHash("sha256")
-    .update(JSON.stringify([p.title, p.body, p.draft]))
-    .digest("hex")
-    .slice(0, 16);
+  return sha256Hex(JSON.stringify([p.title, p.body, p.draft])).slice(0, 16);
 }
 
 /** The row is still what the owner saw. */

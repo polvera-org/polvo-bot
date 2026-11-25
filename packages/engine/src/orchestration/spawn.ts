@@ -1,6 +1,7 @@
 // What `spawn` does (design 11.4): a child chat with its own copy, cut from the lead's tip
 // (stacked, after the lead's unsaved work is committed under the lead's run lease) or from the
 // base branch (independent), and its task sent. The call does not wait for the child's run.
+import { clip, errorMessage } from "@polvo/base";
 import type { SpaceRef } from "@polvo/kernel";
 import {
   countLiveChildren,
@@ -23,7 +24,7 @@ import type { Agent, Child, ChildKind, Workspace } from "@polvo/db";
 
 import { billingQuery, describeRefusal } from "../budget/index.js";
 import { isEngineError } from "../core/errors.js";
-import { clip, firstLine } from "../core/util.js";
+import { firstLine } from "../core/util.js";
 import { helperKeeps, intersectGrants, ownGrants } from "../delegation/grants.js";
 import type { HostToolContext, HostToolResult } from "../extension/index.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
@@ -82,7 +83,7 @@ async function spawnLocked(
   const rt = scope.rt;
   const leadThreadId = lead.thread.id;
   const redact = (err: unknown) =>
-    deps.redactor.redact(err instanceof Error ? err.message : String(err));
+    deps.redactor.redact(errorMessage(err));
 
   const facts = {
     agents: await listAgents(space),

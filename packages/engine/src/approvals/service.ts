@@ -1,6 +1,7 @@
 // Approvals (architecture 7.3). The row is the truth: bound to the exact action, decided by one
 // compare-and-set statement, consumed at most once. Everything in memory here is a wake-up for
 // someone waiting on a row, never the decision itself.
+import { errorMessage } from "@polvo/base";
 import type {
   Approval,
   ApprovalDraft,
@@ -353,7 +354,7 @@ export function createApprovals(deps: {
           try {
             checkRemember(current, opts.remember);
           } catch (err) {
-            throw new EngineError("invalid", err instanceof Error ? err.message : "Invalid rule.");
+            throw new EngineError("invalid", errorMessage(err));
           }
         }
       }

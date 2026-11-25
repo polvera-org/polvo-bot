@@ -4,6 +4,7 @@
 //
 // Lock order (design 11.2): `flushLocks`, then `leadLocks`, then `eventLocks`. Code that holds one
 // of them never waits for one earlier in that list.
+import { errorMessage } from "@polvo/base";
 import type { Disposable, Logger, SpaceRef } from "@polvo/kernel";
 import {
   BUSY_CHILD_STATES,
@@ -449,7 +450,7 @@ export async function closeChild(
       await ctx.workspaces.removeChild(childRef, { keepBranch: true });
     } catch (err) {
       if (isBusyError(err)) return refuse("child_busy", sentences.childBusy(child.title));
-      const why = ctx.deps.redactor.redact(err instanceof Error ? err.message : String(err));
+      const why = ctx.deps.redactor.redact(errorMessage(err));
       return refuse("unavailable", `${child.title} could not be closed: ${why}`);
     }
     await updateSession(space, childSession.id, { checkoutPath: null });
@@ -460,7 +461,7 @@ export async function closeChild(
     try {
       await ctx.workspaces.removeDirectory({ path: childSession.checkoutPath, runAs: rt.runAs });
     } catch (err) {
-      const why = ctx.deps.redactor.redact(err instanceof Error ? err.message : String(err));
+      const why = ctx.deps.redactor.redact(errorMessage(err));
       return refuse("unavailable", `${child.title} could not be closed: ${why}`);
     }
     await updateSession(space, childSession.id, { checkoutPath: null });

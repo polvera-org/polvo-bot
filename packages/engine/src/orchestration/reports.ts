@@ -2,8 +2,9 @@
 // only when its chat is idle, in one host message per batch, with an idempotency key made from
 // the batch. A report or note stored while a delivery is under way stays undelivered and goes in
 // the next message (review B2: `markChildrenDelivered` compares `reported_at`).
-import { createHash } from "node:crypto";
 
+import { clip, sleep } from "@polvo/base";
+import { sha256Hex } from "@polvo/base/node";
 import type { SpaceRef } from "@polvo/kernel";
 import {
   getActiveRun,
@@ -17,7 +18,6 @@ import {
 } from "@polvo/db";
 import type { Child, Message } from "@polvo/db";
 
-import { clip, sleep } from "../core/util.js";
 import { reportMessage, reportText } from "./prompts.js";
 import type { ReportEntry } from "./prompts.js";
 import { BUSY, changedNothing, stateAfter, stateOf } from "./service.js";
@@ -34,7 +34,7 @@ export function batchKey(rows: Pick<Child, "id" | "reportedAt">[]): string {
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .map((r) => `${r.id}@${r.reportedAt?.toISOString() ?? ""}`)
     .join(",");
-  return `${REPORT_KEY_PREFIX}${createHash("sha256").update(flat).digest("hex").slice(0, 32)}`;
+  return `${REPORT_KEY_PREFIX}${sha256Hex(flat).slice(0, 32)}`;
 }
 
 /**

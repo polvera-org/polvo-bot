@@ -1,10 +1,10 @@
 // The `delegate` tool as the model sees it: its input, its description, the prompt the helper
 // gets and the report the caller gets back (architecture 8).
+import { clip } from "@polvo/base";
 import type { EndReason, RunOutcome, RunState } from "@polvo/kernel";
 import type { Agent } from "@polvo/db";
 import { z } from "zod";
 
-import { clip } from "../core/util.js";
 
 export const DELEGATE_TOOL = "delegate";
 
