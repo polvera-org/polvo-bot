@@ -152,15 +152,15 @@ It runs as root, and every failure exits non-zero before any app code runs.
 3. Data folder `/var/lib/polvo`: when root owns it (a new volume), `chmod 0711` and then
    `chown polvo:polvo`, in that order, because root has no `CAP_FOWNER` once `polvo` owns it.
    When another uid than `polvo` owns it, it stops and says to set `POLVO_UID`/`POLVO_GID`. The
-   subfolders `deploy.sh install` makes are created as `polvo` when missing; existing ones are
+   data folder's roots are created as `polvo` when missing; existing ones are
    not touched, and nothing is changed recursively. polvo's TMPDIR is `/run/polvo-tmp`, a 256 MB
    tmpfs of its own (compose.yaml): the entrypoint stops unless it is a tmpfs mount, then makes
    it `polvo` 0700. Never in the data volume, which is backed up and outlives the container. A
    `/var/lib/polvo/tmp` left by an older image is emptied as `polvo` and removed.
 4. Renders `polvo.nft` into `/run/polvo/polvo.nft` from `POLVO_AGENT_POOL` (required),
    `POLVO_UNTRUSTED_POOL`, `POLVO_MAX_RUNS` (default 4), the port of `POLVO_TEST_PG_URL` (which
-   must name a loopback address) and the container's `net.ipv4.ip_local_port_range`, with the same
-   refusals as `deploy.sh install`, and fills in the image's two reserved uids:
+   must name a loopback address) and the container's `net.ipv4.ip_local_port_range` (refused when
+   it overlaps polvo's ports, the test Postgres port or the run slots), and fills in the image's two reserved uids:
    `polvo-harness-check` (`IMAGE_CHECK_UID`, refused every packet) and `polvo-harness-login`
    (`IMAGE_LOGIN_UID`, the egress proxy on 127.0.0.1/::1 port 4422 only). Then `nft -c -f`,
    `nft -f` and `nft list table inet polvo`. Both uids are passed to the API as
