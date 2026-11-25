@@ -5,7 +5,9 @@
 // against the new CLI (README.md, "Checked against").
 
 export const CLAUDE_CLI_PIN = {
-  version: "2.1.322",
+  // 2.1.332: the `acp` transport needs ≥ 2.1.323 (`mcpServersDelivery: "initialize"`); spike 2 ran
+  // the adapter on it. Its manifest was checked with gpgv against the key below on 2026-11-25.
+  version: "2.1.332",
   /**
    * The release signing key's fingerprint, as printed in Anthropic's setup docs. A manifest counts
    * as signed only when gpgv reports a valid signature by this primary key.
