@@ -34,7 +34,7 @@ import {
   type WaitRef,
 } from "@polvo/kernel";
 
-import { AutomationError, errorText } from "../errors.js";
+import { AutomationError } from "../errors.js";
 import { readGraph } from "../graph/validate.js";
 import type { SpaceLookup } from "../nodes/extras.js";
 import { MAX_PARALLEL } from "./plan.js";
@@ -143,13 +143,13 @@ export function createRunner(deps: RunnerDeps): Runner {
     pending.add(p);
     void p.then(
       () => pending.delete(p),
-      () => pending.delete(p),
+      () => pending.delete(p), // ignore: the caller holds `p` and handles its failure
     );
     return p;
   };
   const background = (what: string, p: Promise<unknown>): void => {
     void track(p).catch((err) => {
-      if (alive) log.error({ error: errorText(err) }, `automations: ${what} failed`);
+      if (alive) log.error({ err, task: what }, "automations: background work failed");
     });
   };
 
@@ -160,7 +160,7 @@ export function createRunner(deps: RunnerDeps): Runner {
     locks.set(runId, mine);
     void mine.then(
       () => locks.get(runId) === mine && locks.delete(runId),
-      () => locks.get(runId) === mine && locks.delete(runId),
+      () => locks.get(runId) === mine && locks.delete(runId), // ignore: the caller holds `mine`
     );
     return mine;
   }
@@ -169,7 +169,7 @@ export function createRunner(deps: RunnerDeps): Runner {
     try {
       deps.onTransition?.(t);
     } catch (err) {
-      log.warn({ error: errorText(err) }, "automations: onTransition threw");
+      log.warn({ err }, "automations: onTransition threw");
     }
   };
   const changed = (space: SpaceRef, run: Pick<AutomationRun, "id" | "automationId">): void =>
@@ -189,7 +189,7 @@ export function createRunner(deps: RunnerDeps): Runner {
       });
     } catch (err) {
       log.warn(
-        { automationRunId: runId, nodeId, error: errorText(err) },
+        { automationRunId: runId, nodeId, err },
         "automations: could not link the node to its session",
       );
     }
@@ -213,19 +213,13 @@ export function createRunner(deps: RunnerDeps): Runner {
       }));
     } catch (err) {
       cardAttempted.delete(run.id); // posting is idempotent, so the next step tries again
-      log.warn(
-        { automationRunId: run.id, error: errorText(err) },
-        "automations: could not post the run card",
-      );
+      log.warn({ automationRunId: run.id, err }, "automations: could not post the run card");
       return;
     }
     try {
       await setAutomationRunCard(space, run.id, messageId);
     } catch (err) {
-      log.warn(
-        { automationRunId: run.id, error: errorText(err) },
-        "automations: could not remember the run card",
-      );
+      log.warn({ automationRunId: run.id, err }, "automations: could not remember the run card");
     }
   }
 
@@ -459,7 +453,7 @@ export function createRunner(deps: RunnerDeps): Runner {
             .decide(space, row.waitRef, "deny", { userId: by.userId, via: "app" });
       } catch (err) {
         log.warn(
-          { automationRunId: runId, nodeId: row.nodeId, error: errorText(err) },
+          { automationRunId: runId, nodeId: row.nodeId, err },
           "automations: could not stop what a cancelled step was waiting for",
         );
       }

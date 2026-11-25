@@ -25,9 +25,11 @@
 import { lstat, readdir } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
+import { exists } from "@polvo/base/node";
 import type { RunRequest } from "@polvo/kernel";
 import { execCapture, type SpawnFn } from "@polvo/kernel/harness";
 
+import { CursorError } from "./errors.js";
 import { checkToolNames, mcpAllow } from "./mcp.js";
 
 const unique = <T>(list: T[]): T[] => [...new Set(list)];
@@ -322,6 +324,7 @@ export async function repoPermissionFiles(
   const found: string[] = [];
   const stops = new Set(stopAt.map((s) => resolve(s)));
   const jsonIn = async (dir: string, match: (name: string) => boolean): Promise<string[]> => {
+    // ignore: no folder (or none readable) holds no permission files
     const names = await readdir(dir).catch(() => [] as string[]);
     return names.filter(match).map((n) => join(dir, n));
   };
@@ -330,13 +333,7 @@ export async function repoPermissionFiles(
     if (stops.has(dir)) break;
     found.push(...(await jsonIn(join(dir, ".cursor"), (n) => n.endsWith(".json"))));
     found.push(...(await jsonIn(join(dir, ".claude"), (n) => /^settings.*\.json$/.test(n))));
-    if (
-      await lstat(join(dir, ".git")).then(
-        () => true,
-        () => false,
-      )
-    )
-      break;
+    if (await exists(join(dir, ".git"))) break;
     const up = dirname(dir);
     if (up === dir) break;
     dir = up;
@@ -361,7 +358,8 @@ export async function refuseRepoPermissions(
     )
   ).flat();
   if (planted.length)
-    throw new Error(
+    throw new CursorError(
+      "refused_run",
       repoPermissionsRefused(
         planted.map((f) => (f.startsWith(req.workdir + sep) ? relative(req.workdir, f) : f)),
       ),
@@ -406,12 +404,14 @@ export const homeExecUnchecked = (file: string, why: string): string =>
   `polvo could not check whether ${file} exists (${why}), so it does not run Cursor: a file there would make Cursor start another program on every run. Make the folder readable by the user Cursor runs as, then try again.`;
 
 /** Thrown by `pathPresent` when the answer is neither "there" nor "no such file". */
-export class PathUncheckedError extends Error {
+export class PathUncheckedError extends CursorError {
   constructor(
     readonly path: string,
     readonly why: string,
+    options?: { cause?: unknown },
   ) {
-    super(`could not check ${path} (${why})`);
+    super("path_unchecked", `could not check ${path} (${why})`, options);
+    this.name = "PathUncheckedError";
   }
 }
 
@@ -428,7 +428,7 @@ export async function pathPresent(file: string, o: HomeCheckOptions = {}): Promi
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? "";
       if (ABSENT_CODES.has(code)) return false;
-      throw new PathUncheckedError(file, code || String(err));
+      throw new PathUncheckedError(file, code || String(err), { cause: err });
     }
   }
   const out = await execCapture(STAT_BIN, ["--printf=%F", "--", file], {
@@ -460,7 +460,9 @@ async function execFilesIn(dir: string, o: HomeCheckOptions): Promise<string[]> 
     files.map((f) =>
       pathPresent(f, o).catch((err: unknown) => {
         if (err instanceof PathUncheckedError)
-          throw new Error(homeExecUnchecked(err.path, err.why));
+          throw new CursorError("path_unchecked", homeExecUnchecked(err.path, err.why), {
+            cause: err,
+          });
         throw err;
       }),
     ),
@@ -488,7 +490,10 @@ export const homeExecRefused = (files: string[], o: { space: boolean }): string 
 export async function refuseHomeExec(homes: string[], o: HomeCheckOptions = {}): Promise<void> {
   const found = (await Promise.all([...new Set(homes)].map((h) => homeExecFiles(h, o)))).flat();
   if (found.length)
-    throw new Error(homeExecRefused([...new Set(found)], { space: Boolean(o.runAs) }));
+    throw new CursorError(
+      "refused_run",
+      homeExecRefused([...new Set(found)], { space: Boolean(o.runAs) }),
+    );
 }
 
 /**
@@ -518,7 +523,7 @@ export async function refuseConfigDirExec(
   o: HomeCheckOptions = {},
 ): Promise<void> {
   const found = await execFilesIn(resolve(configDir), o);
-  if (found.length) throw new Error(configDirExecRefused(found));
+  if (found.length) throw new CursorError("refused_run", configDirExecRefused(found));
 }
 
 /**

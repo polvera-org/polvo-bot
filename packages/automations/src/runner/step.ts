@@ -3,6 +3,7 @@
 // nodes is in ./plan-run.ts, and resuming and recovery in ./resume.ts. Everything here works on
 // what it is given: the runner (./runner.ts) keeps the process state (locks, in-flight handles,
 // timers) and calls in.
+import { errorMessage } from "@polvo/base";
 import {
   automationSpendSince,
   getAutomation,
@@ -27,7 +28,6 @@ import {
   type SpaceRef,
 } from "@polvo/kernel";
 
-import { errorText } from "../errors.js";
 import {
   isWholeTemplate,
   resolveConfig,
@@ -266,7 +266,7 @@ function checkOutput(
     output = redactJson(core, JSON.parse(text) as unknown);
   } catch (err) {
     return {
-      problem: `The step returned something that cannot be stored as JSON: ${errorText(err)}.`,
+      problem: `The step returned something that cannot be stored as JSON: ${errorMessage(err)}.`,
     };
   }
   if (size > OUTPUT_LIMIT_BYTES)
@@ -368,7 +368,7 @@ export function timed(
 ): Promise<Timed> {
   return new Promise<Timed>((resolve) => {
     const thrown = (err: unknown): Timed => ({
-      result: { status: "failed", error: errorText(err), reason: "error" },
+      result: { status: "failed", error: errorMessage(err), reason: "error" },
       fault: { error: err },
     });
     let left = ms;
@@ -487,6 +487,6 @@ export async function runNode(
     reportNode(core, job, "node.run", done);
     return done.result;
   } catch (err) {
-    return { status: "failed", error: errorText(err), reason: "error" };
+    return { status: "failed", error: errorMessage(err), reason: "error" };
   }
 }

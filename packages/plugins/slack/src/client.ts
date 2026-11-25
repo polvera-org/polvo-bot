@@ -1,6 +1,7 @@
 // The Slack calls of one space: tokens lent by the kernel's secrets for each request, posting
 // paced (Slack allows about one message per second per channel), long text split, markdown
 // converted.
+import { sleep } from "@polvo/base";
 import type { PluginSecrets, SecretValue } from "@polvo/kernel";
 
 import type { SlackApi, SlackBody, SlackParams, TokenSource } from "./api.js";
@@ -54,11 +55,11 @@ export function createSpaceSlack(o: {
   const paced = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = tail.then(async () => {
       const wait = lastAt + o.postGapMs - Date.now();
-      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      if (wait > 0) await sleep(wait);
       lastAt = Date.now();
       return fn();
     });
-    tail = run.catch(() => undefined);
+    tail = run.catch(() => undefined); // ignore: the caller gets the failure from `run`
     return run;
   };
 

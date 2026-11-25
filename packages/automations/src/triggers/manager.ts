@@ -8,6 +8,7 @@
 // is recorded as skipped: `missed` (the slot is too old), `overlap` (a run is still going,
 // AUTO-7, unless the firing says `overlap: "allow"`, G9) or `budget` (the space's week or the
 // automation's day is used up, AUTO-13).
+import { errorMessage } from "@polvo/base";
 import {
   getAutomation,
   inAutomationTx,
@@ -31,7 +32,7 @@ import {
   type TriggerContext,
 } from "@polvo/kernel";
 
-import { AutomationError, errorText } from "../errors.js";
+import { AutomationError } from "../errors.js";
 import { graphFacts } from "../graph/validate.js";
 import { budgetMessage } from "../nodes/actions.js";
 import type { SpaceLookup } from "../nodes/extras.js";
@@ -138,7 +139,7 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
     try {
       await guard(pluginId, "dispose", () => disposable.dispose());
     } catch (err) {
-      log.warn({ automationId, error: errorText(err) }, "automations: a trigger failed to disarm");
+      log.warn({ automationId, err }, "automations: a trigger failed to disarm");
     }
   }
 
@@ -200,7 +201,7 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
       const text =
         err instanceof PluginTimeout
           ? `its trigger did not start listening within ${err.ms >= 1000 ? `${Math.round(err.ms / 1000)} s` : `${err.ms} ms`}`
-          : errorText(err);
+          : errorMessage(err);
       armErrors.set(key, text);
       if (pluginId) failures()?.report(space.id, pluginId, "trigger.arm", err);
       log.error(
@@ -284,7 +285,7 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
       // The run starts in the background: a trigger is not held up by the first node.
       void deps.runner.advance(space, run.id).catch((err) => {
         log.error(
-          { automationRunId: run.id, error: errorText(err) },
+          { automationRunId: run.id, err },
           "automations: a new run could not be started; the next tick tries again",
         );
       });
@@ -301,10 +302,7 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
           idempotencyKey: `${run.id}:card`,
         });
       } catch (err) {
-        log.warn(
-          { automationRunId: run.id, error: errorText(err) },
-          "automations: could not post the skip note",
-        );
+        log.warn({ automationRunId: run.id, err }, "automations: could not post the skip note");
       }
     }
     return { run, created };

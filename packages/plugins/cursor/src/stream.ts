@@ -115,6 +115,7 @@ export function toolOf(toolCall: unknown): CursorTool | null {
       try {
         input = JSON.parse(raw);
       } catch {
+        // ignore: arguments that are not JSON are shown as the CLI sent them
         input = raw;
       }
     }

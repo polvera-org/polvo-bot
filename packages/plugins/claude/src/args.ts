@@ -4,6 +4,8 @@ import { resolve, sep } from "node:path";
 
 import { mcpToolName, type RunRequest } from "@polvo/kernel";
 
+import { ClaudeError } from "./errors.js";
+
 /** The MCP tool the CLI asks when a harness tool would need a person's yes (`--permission-prompt-tool`). */
 export const PERMISSION_TOOL = "permission";
 
@@ -224,7 +226,7 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
   // request's other fields say.
   const untrusted = req.profile === "untrusted";
   if (untrusted && o.mode === "resume")
-    throw new Error("an untrusted run never resumes a conversation");
+    throw new ClaudeError("refused_run", "an untrusted run never resumes a conversation");
   const summary = req.purpose === "summary";
   const edit = req.permission === "edit" && !summary;
   // A computer run has the internet (design 7): the web tools are offered with it.
@@ -272,7 +274,10 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
   // Every Write deny has its Edit twin, or the run is not started (spike S8).
   const alone = writeDeniesWithoutEdit(deny);
   if (alone.length > 0)
-    throw new Error(`a Write deny rule without its Edit twin: ${alone.join(", ")}`);
+    throw new ClaudeError(
+      "refused_run",
+      `a Write deny rule without its Edit twin: ${alone.join(", ")}`,
+    );
   // Work without asking (design 9.3): the flag replaces the permission mode, the prompts and the
   // allow list; the tools, the deny list, the limits and the model proxy stay. Never with
   // `--restricted`, which refuses it.
@@ -335,6 +340,9 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
   if (o.pluginDir && !untrusted) args.push("--plugin-dir", o.pluginDir);
   // The CLI refuses the two together (spike S8): a run that would carry both is not started.
   if (autonomous && args.includes("--restricted"))
-    throw new Error("--dangerously-skip-permissions cannot be combined with --restricted");
+    throw new ClaudeError(
+      "refused_run",
+      "--dangerously-skip-permissions cannot be combined with --restricted",
+    );
   return args;
 }

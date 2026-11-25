@@ -1,7 +1,9 @@
 // URL and headline helpers. Ported from cib `packages/db/src/url.ts` (canonical form and hash),
 // `apps/pulse/src/urls.ts` (what a collected article is) and `packages/research/src/urls.ts`
 // (outlet identity, headline overlap). Pure; no IO.
-import { createHash } from "node:crypto";
+import { sha256Hex } from "@polvo/base/node";
+
+import { ResearchError } from "../errors.js";
 
 const TRACKING_PARAMS = /^(utm_.*|fbclid|gclid|igshid|si|ref|ref_src|feature|mc_cid|mc_eid)$/;
 const STRIP_SUBDOMAINS = /^(www|m|mobile)\./;
@@ -15,7 +17,7 @@ function canonicalHost(hostname: string): string {
 export function canonicalUrl(raw: string): string {
   const url = new URL(raw.trim());
   if (url.protocol !== "http:" && url.protocol !== "https:")
-    throw new Error(`unsupported URL scheme: ${url.protocol}`);
+    throw new ResearchError("unsupported", `unsupported URL scheme: ${url.protocol}`);
   const host = canonicalHost(url.hostname);
   let path = url.pathname;
   let params = [...url.searchParams.entries()].filter(
@@ -48,10 +50,8 @@ export function canonicalUrl(raw: string): string {
 }
 
 /** The dedup key of a canonical URL (`rs_items.url_hash`). */
-export const urlHash = (canonical: string): string =>
-  createHash("sha256").update(canonical).digest("hex");
+export const urlHash = (canonical: string): string => sha256Hex(canonical);
 
-export const sha256Hex = (text: string): string => createHash("sha256").update(text).digest("hex");
 export const hash8 = (text: string): string => sha256Hex(text).slice(0, 8);
 
 /** Canonical form, or null when the URL is unusable. */
@@ -59,6 +59,7 @@ export function normalizeUrl(url: string): string | null {
   try {
     return canonicalUrl(url);
   } catch {
+    // ignore: unusable is answered null, as documented
     return null;
   }
 }
@@ -69,6 +70,7 @@ export function urlKey(url: string): string {
     const { hostname, pathname } = new URL(url);
     return `${hostname.replace(/^www\./, "")}${pathname.replace(/\/+$/, "")}`.toLowerCase();
   } catch {
+    // ignore: not a URL, so the text itself is the key
     return url.trim().toLowerCase();
   }
 }
@@ -78,6 +80,7 @@ export function domainOf(url: string): string {
   try {
     return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
   } catch {
+    // ignore: unparseable is answered '', as documented
     return "";
   }
 }
@@ -167,6 +170,7 @@ export function isArticleUrl(url: string, { feed = false }: { feed?: boolean } =
   try {
     parsed = new URL(url);
   } catch {
+    // ignore: not a URL is not an article
     return false;
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
@@ -197,6 +201,7 @@ export function isCorroborationArticle(url: string): boolean {
     const last = segments.at(-1)!;
     return segments.length >= 3 || last.length >= 25 || /\d{4,}/.test(last);
   } catch {
+    // ignore: not a URL is not an article
     return false;
   }
 }
