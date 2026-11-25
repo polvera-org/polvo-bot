@@ -74,17 +74,22 @@ describe.skipIf(!reachable)("the RunPermissions service", () => {
     expect(typeof service.allowed).toBe("function");
   });
 
+  /** One MCP call on the run's own server, as its agent (or its model) would make it. */
+  const rpcOf = (runId: string) => async (body: Record<string, unknown>) => {
+    const req = fake.runs.find((r) => r.runId === runId)!;
+    const res = await fetch(req.mcp!.url, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${req.mcp!.token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...body }),
+    });
+    return (await res.json()) as { result: Record<string, unknown> };
+  };
+  const listed = async (runId: string) =>
+    ((await rpcOf(runId)({ method: "tools/list" })).result.tools as { name: string }[]).map((x) => x.name);
+
   it("its runs are neither listed nor served the MCP `permission` tool (review M2)", async () => {
     const runId = await live();
-    const req = fake.runs.find((r) => r.runId === runId)!;
-    const rpc = async (body: Record<string, unknown>) => {
-      const res = await fetch(req.mcp!.url, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${req.mcp!.token}` },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...body }),
-      });
-      return (await res.json()) as { result: Record<string, unknown> };
-    };
+    const rpc = rpcOf(runId);
     try {
       const list = await rpc({ method: "tools/list" });
       expect((list.result.tools as { name: string }[]).map((x) => x.name)).not.toContain("permission");
@@ -96,6 +101,30 @@ describe.skipIf(!reachable)("the RunPermissions service", () => {
       expect(await t.engine.approvals.list(t.space, { status: "pending", runId })).toEqual([]);
     } finally {
       await end(runId);
+    }
+  });
+
+  it("a harness that decides per run (`permissionToolFor`): only the runs it names get the tool (review M2)", async () => {
+    // As Claude with `transport: acp`: the capability is the CLI's, the answer the run's route.
+    fake.capabilities.permissionPrompt = true;
+    let onCli = false;
+    fake.permissionToolFor = () => onCli;
+    try {
+      const acpRun = await live();
+      expect(await listed(acpRun)).not.toContain("permission");
+      const called = await rpcOf(acpRun)({
+        method: "tools/call",
+        params: { name: "permission", arguments: { tool_name: "Bash", input: { command: "npm test" } } },
+      });
+      expect(called.result.isError).toBe(true);
+      await end(acpRun);
+      onCli = true;
+      const cliRun = await live();
+      expect(await listed(cliRun)).toContain("permission");
+      await end(cliRun);
+    } finally {
+      delete fake.capabilities.permissionPrompt;
+      delete fake.permissionToolFor;
     }
   });
 

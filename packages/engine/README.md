@@ -563,7 +563,8 @@ to the proxy, and the owner answers on an approval card in the thread.
   harness whose `capabilities.permissionPrompt` is true (the Claude adapter sets it when it passes
   the prompt tool), and served for any run that calls it, except a run of a harness that asks
   through `RunPermissions` instead (`capabilities.hostPrompts`, ACP) without `permissionPrompt`:
-  there only the model could call it.
+  there only the model could call it. A harness with `permissionToolFor(req)` decides per run,
+  once the request is built (Claude on `transport: acp`: only the runs that stay on the CLI).
 - Request `{ tool_name, input, tool_use_id }`. Reply: one text block of JSON, either
   `{"behavior":"allow","updatedInput":{...}}` (`updatedInput` echoes `input`) or
   `{"behavior":"deny","message":"..."}`. There is no pending reply: the call is held open.

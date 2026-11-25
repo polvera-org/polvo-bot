@@ -174,6 +174,7 @@ interface Harness {
   resume(req: RunRequest): Promise<RunHandle>;      // req.conversationId is set
   billing?: HarnessBilling;                         // the owner's declaration, read every run
   approvals?: "ask" | "auto";                       // the same: who answers the agent's permission requests
+  permissionToolFor?(req: RunRequest): boolean;     // per run: offered the MCP `permission` tool (default: capabilities.permissionPrompt)
 }
 ```
 

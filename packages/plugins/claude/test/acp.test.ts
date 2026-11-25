@@ -456,9 +456,26 @@ describe("the plugin's transport setting", () => {
     await dispose();
   });
 
-  it("acp keeps the cli's permission tool for the runs that stay on cli (review M2)", async () => {
+  it("acp keeps the cli's permission tool for the runs that stay on cli, per run (review M2)", async () => {
     const { h, dispose } = await registered({ transport: "acp", permissionTool: true });
     expect(h.capabilities).toMatchObject({ hostPrompts: true, permissionPrompt: true });
+    const base = tempRunRequest();
+    made.push(base);
+    // Served over ACP: never offered the MCP `permission` tool.
+    expect(h.permissionToolFor?.(base)).toBe(false);
+    // Fork, untrusted and computer runs go to `cli`, which passes --permission-prompt-tool.
+    expect(h.permissionToolFor?.({ ...base, fork: true, conversationId: "c-1" })).toBe(true);
+    expect(h.permissionToolFor?.({ ...base, profile: "untrusted" })).toBe(true);
+    await dispose();
+    const off = await registered({ transport: "acp", permissionTool: false });
+    expect(off.h.permissionToolFor?.({ ...base, fork: true, conversationId: "c-1" })).toBe(false);
+    await off.dispose();
+  });
+
+  it("cli: no per-run hook, the capability decides as before (review M2)", async () => {
+    const { h, dispose } = await registered({ permissionTool: true });
+    expect(h.permissionToolFor).toBeUndefined();
+    expect(h.capabilities.permissionPrompt).toBe(true);
     await dispose();
   });
 
