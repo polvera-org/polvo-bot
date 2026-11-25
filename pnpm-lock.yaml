@@ -234,6 +234,25 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.6)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
 
+  packages/acp:
+    dependencies:
+      '@agentclientprotocol/sdk':
+        specifier: 2.12.0
+        version: 2.12.0(zod@4.6.7)
+      '@polvo/base':
+        specifier: workspace:*
+        version: link:../base
+      '@polvo/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.6)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
+
   packages/automations:
     dependencies:
       '@polvo/base':
@@ -366,8 +385,40 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.6)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
 
+  packages/plugins/antigravity:
+    dependencies:
+      '@polvo/acp':
+        specifier: workspace:*
+        version: link:../../acp
+      '@polvo/base':
+        specifier: workspace:*
+        version: link:../../base
+      '@polvo/kernel':
+        specifier: workspace:*
+        version: link:../../kernel
+    devDependencies:
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.6)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
+
   packages/plugins/claude:
     dependencies:
+      '@polvo/base':
+        specifier: workspace:*
+        version: link:../../base
+      '@polvo/kernel':
+        specifier: workspace:*
+        version: link:../../kernel
+    devDependencies:
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.6)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/plugins/codex:
+    dependencies:
+      '@polvo/acp':
+        specifier: workspace:*
+        version: link:../../acp
       '@polvo/base':
         specifier: workspace:*
         version: link:../../base
@@ -633,6 +684,15 @@ packages:
 
   '@adobe/css-tools@4.5.0':
     resolution: {integrity: sha512-6OzddxPio9UiWTCemp4N8cYLV2ZN1ncRnV1cVGtve7dhPOtRkleRyx32GQCYSwDYgaHU3USMm84tNsvKzRCa1Q==}
+
+  '@agentclientprotocol/sdk@2.12.0':
+    resolution: {integrity: sha512-nSkamfY4Lw9/AVBU5G5V9p82ScXhANDMBybQwcPH/9+euUtZm04/VFUMaLj4gLFEXxQEy+QP1VQiKgSRbYVIPg==}
+    peerDependencies:
+      '@modelcontextprotocol/server': ^2.4.0
+      zod: ^3.25.76 || ^4.0.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/server':
+        optional: true
 
   '@antfu/install-pkg@2.1.0':
     resolution: {integrity: sha512-sdg9NxU3zR4Mnawfbc/x6GB5Wf17WYud5qOuEuxXjaKpYpMkISSJEjItGebXJ2bQ4DIcly4NYH23mtkGJjvKUw==}
@@ -4203,6 +4263,10 @@ packages:
 snapshots:
 
   '@adobe/css-tools@4.5.0': {}
+
+  '@agentclientprotocol/sdk@2.12.0(zod@4.6.7)':
+    dependencies:
+      zod: 4.6.7
 
   '@antfu/install-pkg@2.1.0':
     dependencies:
