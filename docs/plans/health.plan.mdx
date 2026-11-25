@@ -1,0 +1,37 @@
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Health pass — Execution Plan
+
+After db-providers: make polvo-bot simpler, more composable and easier to debug, without changing what it does. One typed config, shared helpers, coded errors with causes, no silent failures, structured logs (incl. when CI can't be read), big files split, flaky tests fixed.
+
+<PhaseTimeline src="./health.flow.yaml" />
+
+## Flow
+
+<ExecutionFlowchart src="./health.flow.yaml" />
+
+## Work
+
+<TodoList src="./health.flow.yaml" />
+
+## What the survey found (origin/dev @3fb23aa)
+
+- **Big closures:** `engine/runs/runner.ts` 3062 lines, `workspaces/workspaces.ts` 2964, `engine/proposals/service.ts` 2140, `automations.ts` 1310, `engine/threads/service.ts` 1178, `isolation/self-test.ts` 1174, `api/market/service.ts` 962, `api/compose.ts` 843.
+- **Copies:** error→message helper in 7 places + 56 inline, sleep ×10, clip ×5, isRecord ×6, fs-exists ×4, git wrappers ×3, rate-limit watcher ×2, GitHub CI reader ×2, sha256 inline ×20.
+- **Config drift:** six config modules; `POLVO_ISOLATION` parsed 6 ways, `EGRESS_ALLOW` / `MAX_RUNS` / `DATA_DIR` differ between API and engine; compose passes raw env so the engine re-parses validated values.
+- **Errors:** ~200 `.catch(() => x)` + ~145 bare `catch {}` that never log; no error base takes `cause`; plain `throw new Error` dominates in db, research, claude, cursor.
+- **Logs:** pino + redaction is solid; gaps are interpolated messages, `err` logged as a string (stack/cause lost), and the GitHub plugin dropping unreadable CI/comments silently.
+- **Healthy already:** no deep imports, acyclic package graph (one file cycle in engine), no unused files, almost no commented-out code.
+
+## Rules for every step
+
+- Behaviour unchanged unless the step says so; public package APIs kept (re-export from the old path when splitting).
+- Every swallowed failure is either logged with structured fields, turned into a typed error, or carries a one-line reason it is safe to ignore.
+- Files ≲ 500 lines after a split; one concern per module.
+- Checks on the VPS via `polvo-checks`, changed packages only, both backends for DB packages.
+
+## Open questions
+
+- **Roster:** what should change for Juno / Noor / Quill? Kepler will propose; the owner decides before `roster-impl`.
+- **GitHub schemas** (`shared/src/github.ts`, 1233 lines) stay in `shared` (web needs them) but split by area — unless design finds a cleaner home.
+- **Web screens** (`ThreadScreen`, `cards`, `Welcome`, `Editor`, ~850–1000 lines each) are out of scope this pass unless time allows.

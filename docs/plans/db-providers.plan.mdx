@@ -1,0 +1,35 @@
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# DB providers — Execution Plan
+
+Postgres or SQLite behind one Db port, raw SQL only. Most installs are one person on a Mac or VPS, so SQLite should be a first-class, zero-setup option.
+
+<PhaseTimeline src="./db-providers.flow.yaml" />
+
+## Flow
+
+<ExecutionFlowchart src="./db-providers.flow.yaml" />
+
+## Work
+
+<TodoList src="./db-providers.flow.yaml" />
+
+## Defaults (owner: simplest first)
+
+- **Hard boundary:** no SQL, no DB handle, no driver outside `packages/db`. Services call repos/usecases with a `SpaceRef`. Enforced by lint + `scripts/db-boundary.mjs` (only `packages/db` may depend on drizzle/pg/sqlite).
+- Own ~60-line `sql` tag (not Drizzle's); Drizzle kept only for the existing PG migrator. `node:sqlite` driver.
+- Two waves: A converts repos (parallel by group), B strips handles from each consuming package (parallel by package, new compound ops in `usecases/<pkg>.ts`).
+- Design: [db-providers.design.md](./db-providers.design.md) · Inventory: [db-providers.inventory.md](./db-providers.inventory.md)
+
+- Portable SQL by default; per-dialect override only where needed (JSON ops, arrays, upserts, time).
+- Hand-written per-dialect SQL migrations.
+- SQLite: landlord `polvo.db`, `spaces/<id>.db` per space, WAL mode.
+- Vectors: sqlite-vec on SQLite.
+- SQLite ⇒ single process (locks/LISTEN become in-process).
+- No PG↔SQLite data migration tool. Backend chosen at install.
+- Ids generated in app; arrays as JSON on SQLite.
+
+## Risks
+
+- ~900 builder call sites → biggest cost; parallel by repo group.
+- Postgres-only tests (isolation, RLS-like schema checks) stay PG-only.

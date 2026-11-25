@@ -34,7 +34,7 @@ steps:
     title: Cheaper, faster fix tries — cached install, rerun only failing cmd, stop on repeat failure, cheaper retry model, no side PR in same_repo
     depends_on: [design]
     artifacts: [packages/plugins/github/src/fix.ts, packages/plugins/github/src/fix-checks.ts, packages/workspaces/src/]
-    status: doing
+    status: done
 
   - id: s1-ci
     phase: implement
@@ -42,7 +42,7 @@ steps:
     title: GitHub CI as input — wait for check runs on the head, red jobs + log tail → fixer, ready needs CI green
     depends_on: [design]
     artifacts: [packages/plugins/github/src/ci.ts, packages/plugins/github/src/ready.ts, packages/plugins/github/src/trigger.ts]
-    status: doing
+    status: done
 
   - id: s2-base
     phase: implement
@@ -50,7 +50,7 @@ steps:
     title: Base sync — PR behind or conflicted → merge base in sandbox, agent resolves, land under same rules
     depends_on: [s0-cost, s1-ci]
     artifacts: [packages/plugins/github/src/sync.ts, packages/plugins/github/src/fix.ts]
-    status: todo
+    status: done
 
   - id: s3-answers
     phase: implement
@@ -58,7 +58,7 @@ steps:
     title: Answer needs_human in the Review page — bot posts the choice, resolves thread, loop resumes
     depends_on: [s1-ci]
     artifacts: [apps/web/src/routes/review/, packages/plugins/github/src/questions.ts]
-    status: todo
+    status: done
 
   - id: s4-status
     phase: implement
@@ -66,7 +66,7 @@ steps:
     title: Loop state per PR in the app — round n/cap, waiting on (CI | answer | fix), last stop reason
     depends_on: [s2-base, s3-answers]
     artifacts: [apps/web/src/routes/review/, packages/db/src/github.ts]
-    status: todo
+    status: done
 
   - id: review
     phase: verify
@@ -74,7 +74,7 @@ steps:
     title: QA + security review (land rules, CI log injection, answer auth) — light and dark theme
     depends_on: [s4-status]
     artifacts: [docs/plans/github-loop.review.md]
-    status: todo
+    status: done
 
   - id: soak1
     phase: verify
@@ -82,12 +82,28 @@ steps:
     title: Live soak on VPS — 3 real PRs (clean, red CI, conflict) reach Ready to merge unattended
     depends_on: [review]
     artifacts: [docs/plans/github-loop.soak.md]
-    status: todo
+    status: done
+
+  - id: s5-roster
+    phase: implement
+    agent: ada
+    title: Roster from ministack — improve core agent prompts/skills/rubrics (Bram←Ada, Wren←Nebula, Juno←Nova, Noor←Kepler, Quill←Rosetta); github plugin fixer runs as Bram, reviewer as Wren
+    depends_on: [soak1]
+    artifacts: [packages/bundles/content/, packages/plugins/github/src/prompt.ts, packages/plugins/github/src/fix.ts]
+    status: done
+
+  - id: soak2
+    phase: verify
+    agent: nebula
+    title: Short live re-check — one PR reviewed by Wren, fixed by Bram, reaches Ready
+    depends_on: [s5-roster]
+    artifacts: [docs/plans/github-loop.soak.md]
+    status: done
 
   - id: docs
     phase: document
     agent: rosetta
     title: docs/github.md loop section, CHANGELOG
-    depends_on: [soak1]
+    depends_on: [soak2]
     artifacts: [docs/github.md, CHANGELOG.md]
-    status: todo
+    status: done

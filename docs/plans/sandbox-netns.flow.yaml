@@ -1,0 +1,75 @@
+# ministack execution flow — a private network namespace per sandbox run.
+# RULE: parallelism is the ABSENCE of a dependency edge.
+
+slug: sandbox-netns
+name: Sandbox network namespace per run
+summary: >-
+  Each sandbox run gets its own network namespace: private loopback (tests can talk to themselves),
+  no interfaces besides lo, egress only through the proxy via a bind-mounted unix socket. Replaces
+  the shared-loopback nftables wall as the primary control; nftables stays as a second layer.
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: spike
+    phase: plan
+    agent: ada
+    title: Spike on VPS (throwaway container, live stack untouched) — userns+netns as a slot uid under our seccomp/AppArmor/no-new-privileges; loopback self-connect; unix-socket proxy forwarder; measure startup cost
+    depends_on: []
+    artifacts: [docs/plans/sandbox-netns.spike.md]
+    status: done
+
+  - id: design
+    phase: plan
+    agent: turing
+    title: Design — launcher (unshare vs bwrap), forwarder, seccomp/AppArmor deltas, nft second layer, shared with agent's computer?
+    depends_on: [spike]
+    artifacts: [docs/plans/sandbox-netns.design.md]
+    status: done
+
+  - id: s1-launcher
+    phase: implement
+    agent: ada
+    title: Sandbox launcher runs each batch in a fresh user+net namespace; in-namespace forwarder 127.0.0.1:4422 → proxy unix socket
+    depends_on: [design]
+    artifacts: [packages/engine/src/sandbox/, packages/workspaces/src/proc.ts]
+    status: done
+
+  - id: s2-profile
+    phase: implement
+    agent: ada
+    title: Deploy — seccomp.json and AppArmor delta (userns+netns only), compose, entrypoint self-test, nft kept as second layer
+    depends_on: [design]
+    artifacts: [deploy/workspace/, deploy/homelab/polvo.nft, deploy/homelab/compose.yaml]
+    status: done
+
+  - id: s3-tests
+    phase: implement
+    agent: ada
+    title: Isolation tests — run has no route except lo; self-connect works; 4420/4421/4423/Postgres/LAN unreachable; proxy works; cross-slot unreachable
+    depends_on: [s1-launcher, s2-profile]
+    artifacts: [packages/engine/test/isolation/]
+    status: done
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: Security review — namespace escape surface, seccomp delta, forwarder, regressions vs old wall
+    depends_on: [s3-tests]
+    artifacts: [docs/plans/sandbox-netns.review.md]
+    status: done
+
+  - id: live
+    phase: verify
+    agent: nebula
+    title: Deploy to VPS; plugin-research + plugin-github tests pass inside a fix sandbox; boot self-test passes
+    depends_on: [review]
+    artifacts: [docs/plans/sandbox-netns.review.md]
+    status: done
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: docs/security.md isolation model, deploy notes, CHANGELOG
+    depends_on: [live]
+    artifacts: [docs/security.md, CHANGELOG.md]
+    status: done

@@ -1,0 +1,165 @@
+# ministack execution flow — health refactor pass after db-providers.
+# RULE: parallelism is the ABSENCE of a dependency edge. Each implement step owns disjoint files.
+
+slug: health
+name: Health pass — simpler, composable, observable
+summary: >-
+  Leave polvo-bot healthier: one typed config module (no env re-parsing), shared helpers instead of
+  copies, a coded error base with `cause`, no silent catches (log or type every swallowed failure),
+  structured logs everywhere incl. unreadable CI, big closures split into composable modules, dead
+  and legacy code removed, flaky timing tests fixed, deploy leftovers retired. Behaviour unchanged
+  unless a step says otherwise. Branch feat/health, one PR.
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: design
+    phase: plan
+    agent: turing
+    title: "Conventions + seams — config shape (api config → typed slices to engine/plugins), error base (code + cause), log field rules (err as Error, no interpolated msgs), catch policy (log/typed/justified-ignore), helper home (@polvo/shared vs kernel), split plans for runner/workspaces/proposals/threads/automations/market/compose; refine implement steps"
+    depends_on: []
+    artifacts: [docs/plans/health.design.md]
+    status: done
+
+  - id: roster
+    phase: plan
+    agent: kepler
+    title: "Roster — Juno / Noor / Quill improvements: what's weak in their prompts, skills, delegation edges; dedupe avatar traits (ui vs www); acceptance criteria (owner input)"
+    depends_on: []
+    artifacts: [docs/plans/health.roster.md]
+    status: done
+
+  - id: foundation
+    phase: implement
+    agent: ada
+    title: "Shared base — new @polvo/base (errorMessage/sleep/clip/isRecord/slugify, ./node: exists/isErrno/sha256Hex) + CodedError with cause; adopt in Kernel/Engine/Workspace/Pages/Automation/Api errors; redactor keeps err code/stack/cause/details; eslint-rules plugin (catch-policy, log-shape, no-helper-copies, no-process-env) at warn; @polvo/base dep in every package.json"
+    depends_on: [design]
+    artifacts: [packages/base/, eslint-rules/, eslint.config.js, packages/engine/src/redact/redactor.ts, packages/kernel/src/errors.ts, packages/engine/src/core/errors.ts, apps/api/src/http/errors.ts]
+    status: done
+
+  - id: config
+    phase: implement
+    agent: ada
+    title: "One typed config — loadConfig parses every POLVO_* once (config/ read, isolation, network, engine, plugins, vapid); engineConfigOf / pluginHostEnv slices; delete engine/workspaces env parsers; fix EGRESS_ALLOW / MAX_RUNS / ISOLATION / DATA_DIR / GITHUB_*_BASE / UNTRUSTED_POOL drift; bin/polvo.mjs .env merge with DB pair precedence"
+    depends_on: [design]
+    artifacts: [apps/api/src/config.ts, apps/api/src/config/, apps/api/src/compose.ts, apps/api/bin/polvo.mjs, packages/engine/src/core/context.ts]
+    status: done
+
+  - id: deploy
+    phase: implement
+    agent: ada
+    title: "Deploy leftovers — retire deploy/homelab systemd path (move polvo.nft, backup.sh, restore.sh into deploy/workspace; drop renderer-parity test), stale homelab/README wording, checks launcher starts Postgres only when the scope needs it"
+    depends_on: [design]
+    artifacts: [deploy/, scripts/checks.mjs, README.md]
+    status: done
+
+  - id: db
+    phase: implement
+    agent: ada
+    title: "packages/db — DbError (CodedError) base for its errors, plain throws typed (sqlite adapter, config, pool), console.warn → logger, catches per policy, dead exports, advisory-lock keys per space, legacy pid lockfile path; cli.ts via dbConfigFrom"
+    depends_on: [foundation]
+    artifacts: [packages/db/src/]
+    status: done
+
+  - id: leaves
+    phase: implement
+    agent: ada
+    title: "Leaf packages — kernel, pages, router, web-tools, site-kit, shared (not github), bundles/src: adopt @polvo/base helpers, catches per policy, log shape; zero polvo/* warnings"
+    depends_on: [foundation]
+    artifacts: [packages/kernel/src/, packages/pages/src/, packages/router/src/, packages/web-tools/src/, packages/shared/src/]
+    status: done
+
+  - id: engine-runs
+    phase: implement
+    agent: ada
+    title: "Engine runs side — split runs/runner.ts, sandbox/slot.ts, isolation/self-test.ts (RunCtx + ops); helpers, catches, logs in core/compose/runs/sandbox/isolation/checks/recovery/egress/…; sandbox 'aborted' → boundHit; requeue run when slot prep aborts; exit 137 counts as infra; legacy permission-rule file"
+    depends_on: [foundation, config]
+    artifacts: [packages/engine/src/runs/, packages/engine/src/sandbox/, packages/engine/src/isolation/, packages/engine/src/core/]
+    status: done
+
+  - id: engine-chat
+    phase: implement
+    agent: ada
+    title: "Engine chat side — split proposals/service.ts + threads/service.ts; break sessions↔proposals cycle (sessions/errors.ts); one rate-limit backoff for work/ and proposals/ watchers; legacy approval cards; helpers, catches, logs in proposals/threads/sessions/orchestration/delegation/approvals/work/audit"
+    depends_on: [foundation]
+    artifacts: [packages/engine/src/proposals/, packages/engine/src/threads/, packages/engine/src/sessions/, packages/engine/src/work/]
+    status: done
+
+  - id: workspaces
+    phase: implement
+    agent: ada
+    title: "Workspaces — split workspaces.ts (core, snapshot, agent-git, mirrors, checkouts, pinned, actions, sync, remotes, ranges, memory); one git wrapper (hostGit, also apps/api settings/folders.ts); catches, logs"
+    depends_on: [foundation, config]
+    artifacts: [packages/workspaces/src/, apps/api/src/settings/folders.ts]
+    status: done
+
+  - id: github
+    phase: implement
+    agent: ada
+    title: "GitHub plugin — log every unreadable CI/comments/threads/job-log read (one message, source field); one CI reader; helpers out of review.ts; split shared/src/github.ts behind a barrel; loop leftovers: sync nextTry audit entry, sync/fix race on same head, jobLog timeout"
+    depends_on: [foundation]
+    artifacts: [packages/plugins/github/src/, packages/shared/src/github/]
+    status: done
+
+  - id: services
+    phase: implement
+    agent: ada
+    title: "Automations + cursor/claude/slack/research — split automations.ts (service/ ctx, save, runs, installs, instances); typed errors with cause; catches per policy; log shape"
+    depends_on: [foundation]
+    artifacts: [packages/automations/src/, packages/plugins/cursor/src/, packages/plugins/claude/src/, packages/plugins/slack/src/, packages/plugins/research/src/]
+    status: done
+
+  - id: api
+    phase: implement
+    agent: ada
+    title: "apps/api — split compose.ts (compose/ build-path, router-hook, harness, spaces, plugin-store) and market/service.ts; ConfigError → CodedError; 500 path logs err; catches per policy; interpolated messages → fields"
+    depends_on: [foundation, config]
+    artifacts: [apps/api/src/compose/, apps/api/src/market/, apps/api/src/]
+    status: done
+
+  - id: flaky
+    phase: implement
+    agent: ada
+    title: "Flaky tests — fake timers or event-driven waits for kernel guard/jobs/harness/robust, cursor resume-check, slack hub, automations timed, engine approvals/autonomy-sweep/recovery/handover/sandbox; serial lane only where real time is the point"
+    depends_on: [engine-runs, engine-chat, services, leaves]
+    artifacts: [packages/*/test/, scripts/test-lanes.mjs]
+    status: done
+
+  - id: gate
+    phase: implement
+    agent: ada
+    title: "Lint gate — polvo/* rules warn → error, drop transitional re-exports (engine core/util sleep/clip), fix stragglers"
+    depends_on: [db, leaves, engine-runs, engine-chat, workspaces, github, services, api]
+    artifacts: [eslint.config.js]
+    status: done
+
+  - id: roster-impl
+    phase: implement
+    agent: ada
+    title: "Roster — apply the agreed Juno / Noor / Quill changes in packages/bundles content; one avatar traits source for ui + www"
+    depends_on: [roster]
+    artifacts: [packages/bundles/content/, packages/ui/src/components/AgentAvatar/, apps/www/src/cast.ts]
+    status: done
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "QA + security — behaviour unchanged (full changed-package checks both backends), no new silent catches, config parity (every env var same meaning as before), error/log shape, splits keep public APIs"
+    depends_on: [gate, flaky, deploy, roster-impl]
+    artifacts: [docs/plans/health.review.md]
+    status: done
+
+  - id: live
+    phase: verify
+    agent: nebula
+    title: "Live — deploy branch build to a VPS scratch stack: boot self-tests, chat-free automation, GitHub poll + CI read logs, Slack connect; unreadable-CI log lines visible"
+    depends_on: [review]
+    artifacts: [docs/plans/health.review.md]
+    status: done
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Docs — config reference (one table of POLVO_* vars), error + logging conventions (coding-standards), module maps for split files, CHANGELOG"
+    depends_on: [live]
+    artifacts: [docs/, CHANGELOG.md]
+    status: done

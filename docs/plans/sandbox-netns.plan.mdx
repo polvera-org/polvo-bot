@@ -1,0 +1,31 @@
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Sandbox network namespace per run — Execution Plan
+
+Give every sandbox run a private network: its own loopback, no other interfaces, egress only via the proxy socket. Tests that talk to themselves work; the seven doors (model proxy, MCP proxy, API, Postgres, internet, LAN, other slots) stay shut by construction.
+
+<PhaseTimeline src="./sandbox-netns.flow.yaml" />
+
+## Flow
+
+<ExecutionFlowchart src="./sandbox-netns.flow.yaml" />
+
+## Work
+
+<TodoList src="./sandbox-netns.flow.yaml" />
+
+## What we know (probed on the VPS)
+
+- Kernel 7.0, unprivileged userns enabled, but `apparmor_restrict_unprivileged_userns=1` (Ubuntu default).
+- Workspace container: our own `seccomp.json` blocks `unshare` and masks clone namespace flags; `no-new-privileges`; caps CHOWN KILL NET_ADMIN SETGID SETPCAP SETUID.
+- `unshare -rn` inside the container today → Operation not permitted. Expected.
+
+## Open questions (recommendation first)
+
+1. **Mechanism:** plain `unshare` via the launcher (no new binary) vs **bubblewrap** (`bwrap --unshare-net`, battle-tested, also gives mount/pid isolation for free). Rec: bwrap if it works under no-new-privileges + userns; else unshare.
+2. **Kernel gate:** custom AppArmor profile for the workspace container with `userns,` vs sysctl `apparmor_restrict_unprivileged_userns=0` host-wide. Rec: container profile — scoped, not host-wide.
+3. **Seccomp delta:** allow `unshare`/`clone` with CLONE_NEWUSER|CLONE_NEWNET only (not NEWNS/NEWPID unless bwrap needs them). Rec: smallest set the spike proves.
+4. **Forwarder:** tiny in-namespace TCP→unix relay (part of the launcher, Node or socat) vs teaching the proxy a unix listener only. Rec: proxy gets a unix listener; relay inside ns is a few lines.
+5. **Keep nftables?** Rec: yes, as a second layer; untrusted uids still reject everything, so a namespace bug is not an open door.
+6. **Agent's computer:** reuse the same launcher for B/C/D later. Rec: design for it, don't build it now.
+7. **Test Postgres:** checks that need the test DB lose it inside the ns. Rec: expose it as a second unix socket + forwarder, same pattern.

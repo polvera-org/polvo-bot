@@ -1,0 +1,203 @@
+# ministack execution flow — configurable SQL backend (Postgres | SQLite), raw SQL only.
+# RULE: parallelism is the ABSENCE of a dependency edge. Implement steps are refined by `design`.
+
+slug: db-providers
+name: DB providers — Postgres and SQLite
+summary: >-
+  Hard boundary: no SQL or DB handle outside packages/db (services call repos/usecases with a SpaceRef). One Db port in packages/db; every query is raw SQL through Drizzle's sql`` tag (no query builder,
+  no ORM reads; lint-enforced). Postgres adapter: space = schema. SQLite adapter: landlord polvo.db,
+  space = spaces/<id>.db. Hand-written per-dialect SQL migrations. Target: single-user Mac/VPS installs.
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: inventory
+    phase: plan
+    agent: turing
+    title: Inventory every query (builder vs sql``, callers outside packages/db), every PG-only feature, migration set; propose repo groups for parallel conversion
+    depends_on: []
+    artifacts: [docs/plans/db-providers.inventory.md]
+    status: done
+
+  - id: design
+    phase: plan
+    agent: turing
+    title: Design — Db port, driver choice, portable-SQL rules + dialect overrides, migrations, tenancy files, sqlite-vec, in-process locks/events, test matrix; refine implement steps
+    depends_on: [inventory]
+    artifacts: [docs/plans/db-providers.design.md]
+    status: done
+
+  - id: s1-port
+    phase: implement
+    agent: ada
+    title: Db port (internal) + own sql tag + codecs + pg adapter (pool→src/pg) + onSpace/inSpaceTx/onLandlord + SpaceRef|Db shim + usecases/ skeleton + testdb moved into db + boundary lint and db-boundary.mjs at warn
+    depends_on: [design]
+    artifacts: [packages/db/src/, packages/engine/src/core/context.ts, eslint.config.js, scripts/db-boundary.mjs]
+    status: done
+
+  - id: a-landlord
+    phase: implement
+    agent: ada
+    title: Wave A — landlord + push repos to raw SQL; repos/auth.ts; authDatabase()
+    depends_on: [s1-port]
+    artifacts: [packages/db/src/repos/landlord.ts, packages/db/src/repos/push.ts, packages/db/src/repos/auth.ts, packages/db/src/auth.ts]
+    status: done
+
+  - id: a-conversation
+    phase: implement
+    agent: ada
+    title: Wave A — threads/sessions/messages/runs repos to raw SQL
+    depends_on: [s1-port]
+    artifacts: [packages/db/src/repos/threads.ts, packages/db/src/repos/sessions.ts, packages/db/src/repos/messages.ts, packages/db/src/repos/runs.ts]
+    status: done
+
+  - id: a-agents
+    phase: implement
+    agent: ada
+    title: Wave A — agents, skills, credentials, plugin-state, permission-rules, settings, workspaces, channels, approvals, audit, spend, egress, work repos to raw SQL
+    depends_on: [s1-port]
+    artifacts: [packages/db/src/repos/]
+    status: done
+
+  - id: a-automations
+    phase: implement
+    agent: ada
+    title: Wave A — automations/orchestration/proposals/review/pages repos to raw SQL
+    depends_on: [s1-port]
+    artifacts: [packages/db/src/repos/automations.ts, packages/db/src/repos/orchestration.ts, packages/db/src/repos/proposals.ts, packages/db/src/repos/review.ts, packages/db/src/repos/pages.ts]
+    status: done
+
+  - id: a-github
+    phase: implement
+    agent: ada
+    title: Wave A — github repo to raw SQL
+    depends_on: [s1-port]
+    artifacts: [packages/db/src/repos/github.ts]
+    status: done
+
+  - id: a-research
+    phase: implement
+    agent: ada
+    title: Wave A — research repo to raw SQL; pgvector + sqlite-vec branches
+    depends_on: [s1-port]
+    artifacts: [packages/db/src/repos/research.ts]
+    status: done
+
+  - id: s3-sqlite
+    phase: implement
+    agent: ada
+    title: SQLite adapter (node:sqlite, polvo.db + spaces/<schema_name>.db, WAL, per-file mutex, lockfile), sqlite baseline migrations + user_version runner, sqlite-vec loader, POLVO_DB parse
+    depends_on: [s1-port]
+    artifacts: [packages/db/src/sqlite/, packages/db/migrations/sqlite/, packages/db/test/sqlite/, apps/api/src/config.ts]
+    status: done
+
+  - id: b-engine
+    phase: implement
+    agent: ada
+    title: "Wave B — engine: drop inSpace/handles (54 files), tx blocks → usecases/engine.ts, remove pg dep"
+    depends_on: [a-landlord, a-conversation, a-agents, a-automations, a-github, a-research, s3-sqlite]
+    artifacts: [packages/engine/, packages/db/src/usecases/engine.ts]
+    status: done
+
+  - id: b-api
+    phase: implement
+    agent: ada
+    title: "Wave B — api: routes/dto/market/push/ops/purge/compose off handles + drizzle; auth via authDatabase(); drop pg dep; usecases/api.ts"
+    depends_on: [b-engine]
+    artifacts: [apps/api/src/, packages/db/src/usecases/api.ts]
+    status: done
+
+  - id: b-automations
+    phase: implement
+    agent: ada
+    title: Wave B — automations package off handles; runner/trigger tx → usecases/automations.ts
+    depends_on: [a-landlord, a-conversation, a-agents, a-automations, a-github, a-research, s3-sqlite]
+    artifacts: [packages/automations/, packages/db/src/usecases/automations.ts]
+    status: done
+
+  - id: b-pages
+    phase: implement
+    agent: ada
+    title: Wave B — pages repo.ts raw SQL + advisory lock → usecases/pages.ts (db.lock)
+    depends_on: [a-landlord, a-conversation, a-agents, a-automations, a-github, a-research, s3-sqlite]
+    artifacts: [packages/pages/, packages/db/src/usecases/pages.ts]
+    status: done
+
+  - id: b-github
+    phase: implement
+    agent: ada
+    title: Wave B — github plugin store off handles → usecases/github.ts
+    depends_on: [a-landlord, a-conversation, a-agents, a-automations, a-github, a-research, s3-sqlite]
+    artifacts: [packages/plugins/github/, packages/db/src/usecases/github.ts]
+    status: done
+
+  - id: b-research
+    phase: implement
+    agent: ada
+    title: Wave B — research plugin pipeline SQL → usecases/research.ts; dbNow → app clock
+    depends_on: [a-landlord, a-conversation, a-agents, a-automations, a-github, a-research, s3-sqlite]
+    artifacts: [packages/plugins/research/, packages/db/src/usecases/research.ts]
+    status: done
+
+  - id: s5-cleanup
+    phase: implement
+    agent: ada
+    title: Remove shim + drizzle schema/kit + schema re-exports; leftover shared tests; boundary lint + dependency rule → error; boundary.test.ts
+    depends_on: [b-api, b-automations, b-pages, b-github, b-research]
+    artifacts: [packages/db/, eslint.config.js, scripts/db-boundary.mjs, apps/api/test/support/]
+    status: done
+
+  - id: s4-matrix
+    phase: implement
+    agent: ada
+    title: Test matrix — POLVO_TEST_DB=pg|sqlite, sqlite template copy, PG-only tags, CI matrix (full runs only here + PR CI)
+    depends_on: [s5-cleanup]
+    artifacts: [packages/db/test/, apps/api/test/, .github/workflows/]
+    status: done
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "QA + security (tenancy isolation per file, SQL injection — bound params only, db boundary: no SQL/handle/driver outside packages/db, tx atomicity of the 10 former withSpaceTx files)"
+    depends_on: [s4-matrix]
+    artifacts: [docs/plans/db-providers.review.md]
+    status: done
+
+  - id: checks
+    phase: implement
+    agent: ada
+    title: "Smart VPS checks command — PG + SQLite legs in parallel, flaky/timing tests serialized in their own lane, CPU-aware concurrency, per-stage timing report; target full suite < 12 min"
+    depends_on: [s4-matrix]
+    artifacts: [scripts/checks.mjs, vitest.shared.ts, docs/]
+    status: done
+
+  - id: live
+    phase: verify
+    agent: nebula
+    title: E2E — fresh SQLite install on VPS scratch container (chat, automation, github review) + live PG stack unaffected after deploy
+    depends_on: [review, checks]
+    artifacts: [docs/plans/db-providers.review.md]
+    status: done
+
+  - id: s6-default
+    phase: implement
+    agent: ada
+    title: SQLite becomes the default — POLVO_DB unset → sqlite:<data dir>; compose/install/homelab drop the db service by default (PG opt-in); polvo CLI export/import of settings data (account, space, agents, skills, credentials, connections, plugin installs + state, automations, settings, permission rules)
+    depends_on: [live]
+    artifacts: [packages/db/src/config.ts, deploy/, apps/api/src/ops/]
+    status: done
+
+  - id: vps-sqlite
+    phase: verify
+    agent: nebula
+    title: Move VPS polvo to SQLite — export settings data from PG (no conversations/runs/sandbox state), deploy SQLite build, import, verify login + GitHub/Slack connections + automations + plugins, then drop the PG db service + volume
+    depends_on: [s6-default]
+    artifacts: [docs/plans/db-providers.review.md]
+    status: done
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: Install/config docs (POLVO_DB, SQLite default, PG opt-in, PG→SQLite move), architecture note, CHANGELOG
+    depends_on: [vps-sqlite]
+    artifacts: [docs/, CHANGELOG.md]
+    status: done
