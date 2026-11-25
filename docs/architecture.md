@@ -43,7 +43,8 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 
 | Path | Package | What it is |
 | --- | --- | --- |
-| `packages/kernel` | `@polvo/kernel` | The plugin runtime and every contract a plugin, the engine or the automation runner builds against: harness, tool, channel, automation node, bundle, service keys, run events. Depends on `zod` only ([README](../packages/kernel/README.md)) |
+| `packages/kernel` | `@polvo/kernel` | The plugin runtime and every contract a plugin, the engine or the automation runner builds against: harness, tool, channel, automation node, bundle, service keys, run events. Depends on `zod` and `@polvo/base` only ([README](../packages/kernel/README.md)) |
+| `packages/base` | `@polvo/base` | The error base (`CodedError`) and the small helpers every package shares (`errorMessage`, `sleep`, `clip`, `isRecord`, `slugify`; node-only `exists`, `isErrno`, `sha256Hex` in `@polvo/base/node`). Imports nothing ([README](../packages/base/README.md)) |
 | `packages/engine` | `@polvo/engine` | Runs, run slots, threads and sessions, the run event log, the MCP tool proxy, approvals, delegation, orchestration (leads and children), the check command, per-slot test databases, and the safety layer under them: secrets, redaction, budget, egress proxy ([README](../packages/engine/README.md)) |
 | `packages/db` | `@polvo/db` | The only package that touches the database: SQLite (default) and Postgres adapters behind one port, hand-written migrations for each, repositories and usecases. No SQL, driver or handle leaves it ([README](../packages/db/README.md)) |
 | `packages/workspaces` | `@polvo/workspaces` | Git and files: mirrors of your repositories, per-session checkouts, scratch folders, agent memory, attachments ([README](../packages/workspaces/README.md)) |
@@ -70,12 +71,14 @@ agent's computer gets inside the image, [README](../deploy/agent/README.md)) and
 
 ### Who may import whom
 
-- `kernel` imports nothing of ours. Plugins import `kernel` and never the engine.
+- `base` imports nothing. Every other package may import it; its `.` entry runs in the browser
+  too, and `@polvo/base/node` is for server code only.
+- `kernel` imports `base` only. Plugins import `kernel` and never the engine.
 - `engine` imports `kernel`, `db` and `workspaces`. It does not import Fastify, a plugin or
   `shared`.
 - `automations` and `pages` import `kernel` and `db`. They reach the engine only through the
   kernel's service keys.
-- `shared` and `router` import `zod` only.
+- `shared` and `router` import `zod` and `base` only.
 - `apps/api` is the only place that imports everything and wires it together.
 - `apps/web` imports `shared` and `ui`. It never imports a server package.
 
@@ -105,11 +108,12 @@ test databases ([orchestration.md](orchestration.md#a-test-database-per-slot)).
 
 ## Boot
 
-`apps/api/src/main.ts` reads the configuration (`src/config.ts`, every problem reported together),
-then `compose()` builds the process in this order:
+`apps/api/src/main.ts` reads the configuration (`src/config.ts`, the one parser of the server's
+environment; every problem is reported together and the process exits with code 2), then `compose()` builds the process in this order:
 
 1. The redactor, and a logger that writes through it.
-2. The database from `POLVO_DB` (`dbConfigFrom`): the boot log line `database: …`, a warning when
+2. The database from `POLVO_DB` (`dbConfigFrom`): the boot log line `database opened` (its
+   `database` field is `sqlite <dir>` or `postgres <host>/<db>`), a warning when
    SQLite was picked only by default but the host looks like it meant Postgres, then the
    migrations and the open. Postgres: every schema migrated (`migrateAll`), then the pool.
    SQLite: the landlord migrates as it opens, each space file on first use; the process lock
