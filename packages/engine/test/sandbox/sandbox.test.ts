@@ -231,10 +231,10 @@ describe("sandbox concurrency (soak: parallel checks OOM-killed the container)",
   const GiB = 1024 ** 3;
   it("is one batch per 2.5 GiB of the memory limit, at least 1, or POLVO_SANDBOX_CONCURRENCY", () => {
     expect(SANDBOX_BATCH_MEMORY).toBe(2.5 * GiB);
-    expect(sandboxConcurrency({}, () => 6 * GiB)).toBe(2);
-    expect(sandboxConcurrency({}, () => 1 * GiB)).toBe(1);
-    expect(sandboxConcurrency({ POLVO_SANDBOX_CONCURRENCY: "3" }, () => 1 * GiB)).toBe(3);
-    for (const bad of ["0", "-1", "1.5", "lots", ""]) expect(sandboxConcurrency({ POLVO_SANDBOX_CONCURRENCY: bad }, () => 6 * GiB)).toBe(2);
+    expect(sandboxConcurrency(undefined, () => 6 * GiB)).toBe(2);
+    expect(sandboxConcurrency(undefined, () => 1 * GiB)).toBe(1);
+    expect(sandboxConcurrency(3, () => 1 * GiB)).toBe(3);
+    for (const bad of [0, -1, 1.5]) expect(sandboxConcurrency(bad, () => 6 * GiB)).toBe(2);
   });
 
   it("reads the cgroup's memory.max, v1's limit, else the host's memory", () => {

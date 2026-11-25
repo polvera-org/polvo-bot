@@ -43,7 +43,6 @@ export {
   compareUrl,
   getPr,
   isLoopbackHttpUrl,
-  loopbackGitBaseFromEnv,
   parseGithubRemote,
   pushFailureDetail,
   pushFailureHint,

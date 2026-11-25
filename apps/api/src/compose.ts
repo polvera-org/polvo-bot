@@ -8,7 +8,7 @@
 //
 // Nothing here is a fake. Tests inject fakes through `ComposeOptions` (a harness plugin in place of
 // Claude and Cursor, the Slack plugin pointed at its fake, a clock for the scheduler).
-import { createHmac, hkdfSync } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -43,9 +43,7 @@ import {
   createHarnessInstaller,
   createHarnessLogin,
   createSecretRedactor,
-  engineConfigFromEnv,
   isSensitivePath,
-  isWorkspaceContainer,
   killUidProcesses,
 } from "@polvo/engine";
 import type {
@@ -53,7 +51,6 @@ import type {
   EgressProxy,
   Engine,
   EngineConfig,
-  HarnessInstaller,
   HarnessLogin,
   IsolationProbes,
   OrchestrationConfig,
@@ -73,18 +70,19 @@ import {
   pagesHost,
 } from "@polvo/pages";
 import type { PagesServer, PagesService } from "@polvo/pages";
-import { createAssist, createRouter, routerConfigFromEnv } from "@polvo/router";
+import { createAssist, createRouter } from "@polvo/router";
 import type { Candidate } from "@polvo/router";
 import type { HarnessCheck } from "@polvo/shared";
 import { webToolsHost, type FetchLike } from "@polvo/web-tools";
-import { createWorkspaces, loopbackGitBaseFromEnv } from "@polvo/workspaces";
+import { createWorkspaces } from "@polvo/workspaces";
 import type { DestinationStream, Logger } from "pino";
 
 import { createApp } from "./app.js";
 import type { App } from "./app.js";
 import { createAuth, toHeaders } from "./auth.js";
 import type { Auth } from "./auth.js";
-import type { ApiConfig } from "./config.js";
+import { ConfigError, createReader, engineConfigOf, harnessBins, pluginHostEnv, sidePortsFrom } from "./config.js";
+import type { ApiConfig, SidePorts } from "./config.js";
 import type { ApiDeps } from "./deps.js";
 import { createApiLogger } from "./logger.js";
 import { MARKET_PLUGIN, createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
@@ -99,7 +97,10 @@ import { webKeys } from "./web-keys.js";
 type Env = Readonly<Record<string, string | undefined>>;
 
 export interface ComposeOptions {
-  /** The host environment: HOME, USER, PATH, POLVO_* ports and binaries. Default `process.env`. */
+  /**
+   * The host environment, for the redactor only (it must know every secret value in it) and the
+   * implicit-SQLite warning's `PG*` hints. Every setting comes from `config`. Default `process.env`.
+   */
   env?: Env;
   /** Replaces the harness plugins (Claude Code and Cursor). Tests pass the kernel's fake harness. */
   harnessPlugins?: Plugin[];
@@ -157,21 +158,18 @@ export interface Composed {
   stop(): Promise<void>;
 }
 
-/** Ports beside the API's own, from the env (architecture 14.1). 0 picks a free one. */
-export function sidePorts(env: Env): { mcp: number; pages: number; egress: number } {
-  const port = (name: string, def: number): number => {
-    const raw = env[name]?.trim();
-    if (!raw) return def;
-    const n = Number(raw);
-    if (!Number.isInteger(n) || n < 0 || n > 65535) throw new Error(`${name} must be a port number (got "${raw}").`);
-    return n;
-  };
-  return { mcp: port("POLVO_MCP_PORT", 4421), pages: port("POLVO_PAGES_PORT", 4430), egress: port("POLVO_EGRESS_PORT", 4422) };
+/**
+ * Ports beside the API's own, from an env (architecture 14.1). 0 picks a free one. `loadConfig`
+ * reads them into `config.ports`; this stays for callers that hold only an env.
+ */
+export function sidePorts(env: Env): SidePorts {
+  const problems: string[] = [];
+  const ports = sidePortsFrom(createReader(env, problems, []));
+  if (problems.length) throw new ConfigError(problems);
+  return ports;
 }
 
 const API_VERSION = "0.1.0";
-/** Bounds the research stages (15 min) and anything else an automation step runs. */
-const TOOL_TIMEOUT_MS = 16 * 60_000;
 const PROBE_CACHE_MS = 60_000;
 
 /** The kernel's plugin state (settings and each plugin's own data) in the space's `plugin_state` table. */
@@ -218,16 +216,14 @@ const realDir = (p: string): string => {
  * pnpm's package store. The Claude plugin puts these first on every run's PATH and makes them
  * readable inside its sandbox, so an agent can build a page with nothing installed in its folder.
  */
-export function harnessBuildPath(env: Env, dataDir: string): string[] {
-  const base = env.POLVO_BUILD_PATH?.trim()
-    ? env.POLVO_BUILD_PATH.split(path.delimiter).filter(Boolean)
-    : [
-        path.dirname(process.execPath),
-        ...["pnpm", "npm", "git"].flatMap((b) => {
-          const found = which(b, env.PATH);
-          return found ? [path.dirname(found)] : [];
-        }),
-      ];
+export function harnessBuildPath(config: Pick<ApiConfig, "harness" | "hostEnv">, dataDir: string): string[] {
+  const base = config.harness.buildPath ?? [
+    path.dirname(process.execPath),
+    ...["pnpm", "npm", "git"].flatMap((b) => {
+      const found = which(b, config.hostEnv.path ?? undefined);
+      return found ? [path.dirname(found)] : [];
+    }),
+  ];
   const kit = siteKitPaths(dataDir);
   return [...new Set([...(kit ? [kit.wrapperBin] : []), ...base, ...(kit ? kit.readable : [])])];
 }
@@ -268,49 +264,6 @@ function siteKitPaths(dataDir: string): { wrapperBin: string; readable: string[]
     if (at > 0) readable.push(real.slice(0, at + "/.pnpm".length));
   }
   return { wrapperBin, readable };
-}
-
-/** POLVO_CLAUDE_BIN and POLVO_CURSOR_BIN default to the installed CLIs' `current` paths. */
-function withInstalledBins(env: Env, installer: HarnessInstaller): Env {
-  const out: Record<string, string | undefined> = { ...env };
-  for (const [name, id] of [
-    ["POLVO_CLAUDE_BIN", "claude"],
-    ["POLVO_CURSOR_BIN", "cursor"],
-  ] as const)
-    if (!env[name]?.trim()) out[name] = installer.binPath(id) ?? undefined;
-  return out;
-}
-
-/** What plugins see as `HostContext.env` (the harness plugins' table in their READMEs). */
-function kernelEnv(env: Env, config: ApiConfig, buildPath: string[]): Record<string, string | undefined> {
-  const out: Record<string, string | undefined> = {
-    POLVO_ISOLATION: config.isolation,
-    HOME: env.HOME,
-    USER: env.USER,
-    PATH: env.PATH,
-    POLVO_BUILD_PATH: buildPath.join(path.delimiter),
-  };
-  // POLVO_GITHUB_*: host env only (design §6.8), never plugin settings, so a settings edit cannot
-  // redirect the GitHub token; the live check points them at a fake GitHub.
-  for (const k of [
-    "POLVO_CLAUDE_BIN",
-    "POLVO_CURSOR_BIN",
-    "POLVO_SANDBOX_DOMAINS",
-    "POLVO_SLACK_API_BASE",
-    "POLVO_GITHUB_API_BASE",
-    "POLVO_GITHUB_GIT_BASE",
-  ])
-    if (env[k]?.trim()) out[k] = env[k];
-  // The GitHub plugin's loop-guard mark key (review R-05): HKDF-SHA256 of the credentials master
-  // key, like the per-space credential keys, under its own label. Plugins never see the master key.
-  if (config.credentialsMasterKey) out.POLVO_GITHUB_MARK_KEY = githubMarkKey(config.credentialsMasterKey);
-  // Never POLVO_PERMISSION_TOOL=unavailable: the engine always serves `permission`.
-  return out;
-}
-
-function githubMarkKey(masterKeyHex: string): string {
-  const ikm = Buffer.from(masterKeyHex, "hex");
-  return Buffer.from(hkdfSync("sha256", ikm, Buffer.alloc(0), "polvo/github/run-mark/v1", 32)).toString("hex");
 }
 
 // ── Router hook ───────────────────────────────────────────────────────────────────────────────
@@ -355,17 +308,25 @@ export function routerHook(router: ReturnType<typeof createRouter>): RouterHook 
 
 // ── Harness probe for the setup screen ────────────────────────────────────────────────────────
 
-function createHarnessProbe(env: Env, config: ApiConfig, buildPath: string[]): ApiDeps["harnessProbe"] {
+function createHarnessProbe(
+  config: ApiConfig,
+  bins: { claude: string | null; cursor: string | null },
+  buildPath: string[],
+): ApiDeps["harnessProbe"] {
   let cached: { at: number; value: HarnessCheck[] } | null = null;
   let inFlight: Promise<HarnessCheck[]> | null = null;
-  const devLogin = config.isolation === "none" && env.HOME && env.USER ? { home: env.HOME, user: env.USER } : null;
+  const host = config.hostEnv;
+  const searchPath = host.path;
+  const devLogin = config.isolation === "none" && host.home && host.user ? { home: host.home, user: host.user } : null;
 
   async function probeAll(): Promise<HarnessCheck[]> {
     const home = mkdtempSync(path.join(tmpdir(), "polvo-probe-"));
     try {
       const probeEnv = buildHarnessEnv({ home, tmpdir: home });
       const results = await Promise.all(
-        harnessesForProbe({ env, devLogin, buildPath }).map(async (h) => ({ h, health: await h.probe({ env: probeEnv }) })),
+        harnessesForProbe({ claudeBin: bins.claude, cursorBin: bins.cursor, searchPath, devLogin, buildPath }).map(
+          async (h) => ({ h, health: await h.probe({ env: probeEnv }) }),
+        ),
       );
       return results.map(({ h, health }) => ({
         id: h.id,
@@ -423,21 +384,25 @@ async function openMigrated(cfg: DbConfig): Promise<OpenDatabase> {
 // ── The composition ───────────────────────────────────────────────────────────────────────────
 
 export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Promise<Composed> {
-  const env: Env = opts.env ?? process.env;
-  const ports = sidePorts(env);
+  // The raw host env: only for the redactor's secrets and the implicit-SQLite warning's hints.
+  const hostEnv: Env = opts.env ?? process.env;
+  // The data folder by its real path, before anything reads it: the engine, workspaces, purge and
+  // the harness users all see the same one.
   mkdirSync(config.dataDir, { recursive: true });
-  const dataDir = realpathSync(config.dataDir);
+  config = { ...config, dataDir: realpathSync(config.dataDir) };
+  const { dataDir, ports } = config;
 
   // Safety first: everything below logs through the redactor.
-  const redactor = createSecretRedactor({ hostEnv: env });
+  const redactor = createSecretRedactor({ hostEnv });
   const log: Logger = createApiLogger({ level: config.logLevel, redactor }, opts.logDestination);
+  for (const warning of config.warnings) log.warn({ warning }, "configuration warning");
   if (config.isolation === "none")
     log.warn(
       "UNSAFE: no isolation (POLVO_ISOLATION=none with POLVO_UNSAFE_NO_ISOLATION=1). Agents run as this OS user with its own files, logins and network. Only the no-credentials wall applies; there is no separate user and no egress filter.",
     );
 
   // Migrations run before anything opens a space (architecture 11.4).
-  const dbWarning = implicitSqliteWarning(env, config.database);
+  const dbWarning = implicitSqliteWarning(hostEnv, config.database);
   if (dbWarning) log.warn({ database: describeDb(config.database) }, dbWarning);
   const database = await openMigrated(config.database);
   log.info({ database: describeDb(config.database) }, `database: ${describeDb(config.database)}`);
@@ -445,7 +410,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   const credentials = createCredentialStore({ masterKey: config.credentialsMasterKey, redactor });
   const budget = createBudgetService();
   // Plain http only to a loopback fake GitHub (POLVO_GITHUB_GIT_BASE), never in production.
-  const loopbackGitBase = loopbackGitBaseFromEnv(env);
+  const loopbackGitBase = config.github.loopbackGitBase;
   const workspaces = createWorkspaces({
     dataDir,
     isSensitivePath,
@@ -470,19 +435,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     if (existsSync(untrustedDir)) await egress.listenUnix(path.join(untrustedDir, "egress.sock"));
   }
 
-  const engineConfig = engineConfigFromEnv(
-    { ...env, POLVO_ISOLATION: config.isolation },
-    {
-      dataDir,
-      isolation: config.isolation,
-      maxRuns: config.maxRuns,
-      mcpPort: ports.mcp,
-      egressAllow: config.egressAllow,
-      toolTimeoutMs: TOOL_TIMEOUT_MS,
-      agentPool: config.agentPool,
-      ...opts.engine,
-    },
-  );
+  const engineConfig = engineConfigOf(config, dataDir, opts.engine);
   // The walls, tested as the first pool uid now that the egress proxy listens (design 9.3). Not
   // applicable (nothing privileged runs) with isolation none or outside the workspace container.
   // Reported only, unless POLVO_REQUIRE_ISOLATION=1.
@@ -512,13 +465,13 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     throw err;
   }
 
-  const buildPath = harnessBuildPath(env, dataDir);
+  const buildPath = harnessBuildPath(config, dataDir);
 
   // The harness CLIs: in the workspace container this process installs them (design amendment
   // 1), and the plugins run `/opt/polvo-harness/<id>/current/<bin>` unless POLVO_*_BIN says
   // otherwise. The new CLI's `--version` runs as the reserved check uid, never a space's (review
   // M3): the entrypoint always sets it in the container. Elsewhere the owner installs.
-  const managedHarness = isWorkspaceContainer(env);
+  const managedHarness = config.workspaceContainer;
   const checkUid = config.harnessCheckUid ?? null;
   if (managedHarness && config.isolation === "users" && checkUid === null)
     throw new Error("POLVO_HARNESS_CHECK_UID is not set: the workspace entrypoint sets it from the image. Rebuild the image.");
@@ -531,7 +484,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       versionAs: managedHarness && checkUid !== null ? { uid: checkUid, gid: checkUid } : null,
       stopUid: killUidProcesses,
     });
-  const harnessEnv = managedHarness ? withInstalledBins(env, harnessInstaller) : env;
+  const managedBins = managedHarness ? harnessInstaller : null;
 
   // "Log in with your Claude account": the CLI's own sign-in, run on this server as the reserved
   // sign-in uid (POLVO_HARNESS_LOGIN_UID, the image's `polvo-harness-login`), through the egress
@@ -595,16 +548,16 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       // `search_web` and `ask_web`: every agent has them (a sandboxed run cannot reach the web).
       webToolsHost({ keys: webKeys(config, credentials, log), ...(opts.webFetch ? { fetch: opts.webFetch } : {}) }),
     ],
-    env: kernelEnv(harnessEnv, config, buildPath),
+    env: pluginHostEnv(config, { buildPath, installer: managedBins }),
     // Plugin `uses` declarations are audited; POLVO_PLUGIN_STRICT=1 refuses undeclared services.
-    strictPlugins: env.POLVO_PLUGIN_STRICT === "1",
+    strictPlugins: config.pluginStrict,
   });
 
-  const routerCfg = routerConfigFromEnv({
-    POLVO_OPENROUTER_API_KEY: config.openrouterApiKey ?? undefined,
-    POLVO_ROUTER_MODEL: config.routerModel ?? undefined,
-    POLVO_ROUTER_FALLBACK: config.routerFallback ?? undefined,
-  });
+  const routerCfg = {
+    apiKey: config.openrouterApiKey,
+    ...(config.routerModel ? { primary: config.routerModel } : {}),
+    ...(config.routerFallback ? { fallback: config.routerFallback } : {}),
+  };
   const redact = (t: string) => redactor.redact(t);
   const engineOptions = {
     config: engineConfig,
@@ -727,7 +680,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       degraded: () => [...degraded.values()].map((d) => ({ spaceId: d.space.id, error: d.error, since: d.since })),
     },
     isolation,
-    harnessProbe: opts.harnessProbe ?? createHarnessProbe(harnessEnv, config, buildPath),
+    harnessProbe: opts.harnessProbe ?? createHarnessProbe(config, harnessBins(config, managedBins), buildPath),
     harnessInstaller,
     harnessLogin,
     harnessLoginSlots: Object.fromEntries(loginRecipes.map((r) => [r.recipe.id, r.slot])),

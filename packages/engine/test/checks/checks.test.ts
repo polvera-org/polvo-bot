@@ -16,7 +16,6 @@ import {
   DEFAULT_CHECK_TIMEOUT_MS,
   DEFAULT_ENGINE_CONFIG,
   Spaces,
-  checkTimeoutFromEnv,
   childCheckEnv,
   createChecks,
   isSensitivePath,
@@ -50,11 +49,8 @@ describe("childCheckEnv", () => {
     expect(lead.HTTPS_PROXY).toBeDefined();
   });
 
-  it("reads POLVO_CHECK_TIMEOUT_MS, else 20 minutes", () => {
+  it("times out after 20 minutes unless configured (the API parses POLVO_CHECK_TIMEOUT_MS)", () => {
     expect(DEFAULT_CHECK_TIMEOUT_MS).toBe(20 * 60_000);
-    expect(checkTimeoutFromEnv({ POLVO_CHECK_TIMEOUT_MS: "1500" })).toBe(1500);
-    expect(checkTimeoutFromEnv({ POLVO_CHECK_TIMEOUT_MS: "nope" })).toBe(DEFAULT_CHECK_TIMEOUT_MS);
-    expect(checkTimeoutFromEnv({})).toBe(DEFAULT_CHECK_TIMEOUT_MS);
   });
 });
 
@@ -188,7 +184,11 @@ describe.skipIf(!reachable)("checks", () => {
   });
 
   it("times out, kills the group and says so", async () => {
-    const quick = createChecks({ ...deps, timeoutMs: 300 });
+    // The engine config's checkTimeoutMs (POLVO_CHECK_TIMEOUT_MS) sets the timeout.
+    const quick = createChecks({
+      ...deps,
+      spaces: new Spaces({ ...DEFAULT_ENGINE_CONFIG, dataDir: t.dataDir, isolation: "none", checkTimeoutMs: 300 }),
+    });
     await setCommand("echo started; sleep 30");
     const t0 = Date.now();
     const out = await run({}, quick);

@@ -12,16 +12,6 @@ export interface EgressPolicy {
   allow: readonly string[];
 }
 
-export const EGRESS_ALLOW_ENV = "POLVO_EGRESS_ALLOW";
-
-/** Hosts from POLVO_EGRESS_ALLOW (comma or space separated). Invalid entries are dropped. */
-export function egressAllowFromEnv(env: Readonly<Record<string, string | undefined>>): string[] {
-  return (env[EGRESS_ALLOW_ENV] ?? "")
-    .split(/[\s,]+/)
-    .map((h) => normalizePattern(h))
-    .filter((h): h is string => h !== null);
-}
-
 /** The policy for one run. */
 export function egressPolicy(o: {
   runId: string;
@@ -30,7 +20,7 @@ export function egressPolicy(o: {
   extraAllow?: readonly string[];
 }): EgressPolicy {
   const allow = [...o.modelHosts, ...(o.extraAllow ?? [])]
-    .map((h) => normalizePattern(h))
+    .map((h) => normalizeHostPattern(h))
     .filter((h): h is string => h !== null);
   return { runId: o.runId, network: o.network, allow: [...new Set(allow)] };
 }
@@ -47,7 +37,11 @@ export function normalizeHost(raw: string): string | null {
   return h.split(".").every((l) => LABEL.test(l)) ? h : null;
 }
 
-function normalizePattern(raw: string): string | null {
+/**
+ * A host pattern as an allowlist holds it: a host name (normalized like `normalizeHost`), or
+ * `*.domain` for any subdomain. Null when it is neither. The API's `POLVO_EGRESS_ALLOW` uses it.
+ */
+export function normalizeHostPattern(raw: string): string | null {
   const t = raw.trim();
   if (!t) return null;
   if (t.startsWith("*.")) {
