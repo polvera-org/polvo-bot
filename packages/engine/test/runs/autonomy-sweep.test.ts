@@ -4,7 +4,7 @@
 // run user, and a claim that would mix the two kinds in time needs that sweep to have confirmed an
 // empty user. These tests never signal a process they did not start: the "run user's processes"
 // are a fake process table, and on Linux the real `setsid` process in it is one the test spawned.
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync, type ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { addRunUserHold, withRunUser } from "@polvo/kernel/harness";
 
@@ -52,7 +52,7 @@ const waitGone = async (pid: number, ms: number): Promise<boolean> => {
  * A fake process table: the pids the test says belong to each uid. `stop` signals only those, and
  * only pids this test spawned (`spawned`), never anything else.
  */
-function processTable(o: { fail?: boolean | "throw"; slowMs?: number } = {}) {
+function processTable(o: { fail?: boolean | "throw"; until?: Promise<void> } = {}) {
   const table = new Map<number, Set<number>>();
   const spawned = new Set<number>();
   const calls: number[] = [];
@@ -69,7 +69,8 @@ function processTable(o: { fail?: boolean | "throw"; slowMs?: number } = {}) {
     pool: POOL,
     async stop(uid) {
       calls.push(uid);
-      if (o.slowMs) await new Promise((r) => setTimeout(r, o.slowMs));
+      // A sweep in progress: it ends when the test says, however slow the machine.
+      if (o.until) await o.until;
       if (o.fail === "throw") throw new Error("setpriv: not permitted");
       if (o.fail) return false;
       for (const pid of table.get(uid) ?? []) {
@@ -90,6 +91,13 @@ function processTable(o: { fail?: boolean | "throw"; slowMs?: number } = {}) {
     },
   };
   return { table, sweep, calls, add, left };
+}
+
+/** A promise the test resolves. */
+function gate() {
+  let open!: () => void;
+  const promise = new Promise<void>((r) => (open = r));
+  return { promise, open };
 }
 
 /** A `setsid` process the test starts and owns; its parent shell exits at once, like an escape. */
@@ -364,7 +372,8 @@ describe("the sweep of a space's run user (review N2)", () => {
   });
 
   it("a run waits for a sweep in progress; a claim that never entered is refused while it runs", async () => {
-    const t = processTable({ slowMs: 150 });
+    const sweeping = gate();
+    const t = processTable({ until: sweeping.promise });
     const g = createRunEnvGuard({ sweep: t.sweep });
     await g.enter("s1", "r1", S1);
     g.release("s1", "r1");
@@ -380,6 +389,7 @@ describe("the sweep of a space's run user (review N2)", () => {
     });
     await new Promise((r) => setTimeout(r, 50));
     expect(entered).toBe(false);
+    sweeping.open();
     await entering;
     expect(entered).toBe(true);
     expect(g.claim("s1", "r2", { ...GRANT, runAs: S1 }, ON)).toEqual({ ok: true, autonomy: ON });
@@ -414,25 +424,30 @@ describe("polvo's own tasks as the run user hold off the sweep (review N2)", () 
       await g.enter("s1", "r1", S1);
       g.claim("s1", "r1", { ...GRANT, runAs: S1 }, NOT_ASKED);
       const before = t.calls.length;
-      // A real process the test starts, held as the space's run user from before it spawns.
+      // A real process the test starts, held as the space's run user from before it spawns. It
+      // runs until the test closes its stdin (not a timed sleep a loaded machine could outrun).
       let exited = false;
+      let child!: ChildProcess;
+      const running = gate();
       const helper = withRunUser(
         S1,
         () =>
-          new Promise<void>((resolve, reject) =>
-            execFile("/bin/sleep", ["0.4"], (err) =>
+          new Promise<void>((resolve, reject) => {
+            child = execFile("/bin/cat", [], (err) =>
               err ? reject(new Error(err.message)) : resolve(),
-            ),
-          ),
+            );
+            running.open();
+          }),
       ).then(() => {
         exited = true;
       });
-      await new Promise((r) => setTimeout(r, 100));
+      await running.promise;
       g.release("s1", "r1");
       await new Promise((r) => setTimeout(r, 50));
       // The last run ended while the helper ran: no sweep yet.
       expect(t.calls.length).toBe(before);
       expect(exited).toBe(false);
+      child.stdin!.end();
       await helper;
       await g.settled("s1");
       // It exited on its own, and then the sweep ran, once.
@@ -443,7 +458,8 @@ describe("polvo's own tasks as the run user hold off the sweep (review N2)", () 
   });
 
   it("a hold taken while a sweep runs waits for the sweep, so the sweep never stops it", async () => {
-    const t = processTable({ slowMs: 150 });
+    const sweeping = gate();
+    const t = processTable({ until: sweeping.promise });
     const g = createRunEnvGuard({ sweep: t.sweep });
     await g.enter("s1", "r1", S1);
     g.release("s1", "r1");
@@ -454,6 +470,7 @@ describe("polvo's own tasks as the run user hold off the sweep (review N2)", () 
     });
     await new Promise((r) => setTimeout(r, 50));
     expect(held).toBe(false);
+    sweeping.open();
     const release = await holding;
     expect(held).toBe(true);
     release();
@@ -462,13 +479,14 @@ describe("polvo's own tasks as the run user hold off the sweep (review N2)", () 
 
   it("a helper task does not block or downgrade an autonomous claim", async () => {
     const t = processTable();
-    const g = createRunEnvGuard({ sweep: t.sweep, holdWaitMs: 5_000 });
+    const g = createRunEnvGuard({ sweep: t.sweep, holdWaitMs: 20_000 });
     expect(await g.sweepIdle("s1", S1)).toBe(true);
     const release = await g.hold(S1);
     try {
       const started = Date.now();
       await g.enter("s1", "auto", S1);
-      expect(Date.now() - started).toBeLessThan(1_000);
+      // Not held up to the hold wait (20 s); loose for a loaded machine.
+      expect(Date.now() - started).toBeLessThan(10_000);
       expect(g.claim("s1", "auto", { ...GRANT, runAs: S1 }, ON)).toEqual({
         ok: true,
         autonomy: ON,
