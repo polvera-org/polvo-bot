@@ -21,8 +21,8 @@ answers 400 `validation_error`; a wrong password answers 403.
 
 ## What gets deleted
 
-**A space.** Its runs and automations stop first. Then its database schema and its rows go in one
-transaction. Then its folders under the data folder:
+**A space.** Its runs and automations stop first. Then its database schema (on SQLite, its file
+`db/spaces/<schema>.db`) and its rows go. Then its folders under the data folder:
 
 | Folder | What it held |
 | --- | --- |

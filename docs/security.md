@@ -262,7 +262,7 @@ pass, in this process, or no run gets the computer:
 | Line | What it proves |
 | --- | --- |
 | `api-environ-refused` | A run user cannot read the API process's environment (`/proc/<pid>/environ`) |
-| `db-refused` | A run user cannot reach the database at `DATABASE_URL`'s host and port |
+| `db-refused` | A run user cannot reach the database: on Postgres its host and port, on SQLite the file `polvo.db` (read refused) |
 | `api-port-refused` | A run user cannot reach the API (4420) or published pages (4430) |
 | `data-not-readable` | Two levels of the data folder, `/run` and `/opt/polvo-harness` hold nothing a run user can read that is not its own or known public |
 
