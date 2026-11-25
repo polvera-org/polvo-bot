@@ -153,16 +153,17 @@ export function withKnownMergeBase(r, mergeBase) {
 
 /**
  * The environment for the test run, as CI's test jobs set it: { env, note }. With a test database
- * configured, POLVO_REQUIRE_TEST_DB=1 (unless already set). Without one, the database suites skip:
- * `note` says so.
+ * configured, POLVO_REQUIRE_TEST_DB=1 (unless already set). On SQLite (POLVO_TEST_DB=sqlite) they
+ * need nothing. Otherwise the database suites skip: `note` says so.
  */
 export function testEnv(env) {
+  if (env.POLVO_TEST_DB === "sqlite") return { env, note: null };
   if (env.TEST_DATABASE_URL || env.POLVO_TEST_DATABASE_URL) {
     return { env: { POLVO_REQUIRE_TEST_DB: "1", ...env }, note: null };
   }
   return {
     env,
-    note: "no TEST_DATABASE_URL: the database suites skip here (CI runs them against Postgres)",
+    note: "no TEST_DATABASE_URL: the database suites skip here (set POLVO_TEST_DB=sqlite to run them on SQLite)",
   };
 }
 
