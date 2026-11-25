@@ -50,7 +50,14 @@ import { dropPrivileges, execCapture, type SpawnFn } from "@polvo/kernel/harness
 
 import type { EgressProxy } from "../egress/index.js";
 
-import { isInnerPath, loginFilePresent, loginFileStored, storeLoginFile, type SpaceState } from "./file.js";
+import {
+  isInnerPath,
+  loginFilePresent,
+  loginFileStored,
+  removeLoginFile,
+  storeLoginFile,
+  type SpaceState,
+} from "./file.js";
 
 /** What the recipe's reader made of the terminal so far. */
 export interface LoginView {
@@ -224,6 +231,11 @@ export interface HarnessLogin {
   ): Promise<LoginStatus | null>;
   /** File recipes: whether the space has a stored login. Null for any other plugin. */
   signedIn(id: string, spaceId: string): Promise<boolean | null>;
+  /**
+   * File recipes: removes the space's stored login. True when there was one; null for any other
+   * plugin. A sign-in of that space still running is not touched: cancel it first.
+   */
+  signOut(id: string, spaceId: string): Promise<boolean | null>;
   /** Types the checked code into the CLI. Throws `bad_code` with a message, the sign-in still waiting. */
   submit(
     id: string,
@@ -742,6 +754,14 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       const r = recipes.get(id);
       if (!r || r.kind !== "file" || !o.spaceState) return null;
       return loginFileStored(await o.spaceState(spaceId), r.store);
+    },
+
+    async signOut(id, spaceId) {
+      const r = recipes.get(id);
+      if (!r || r.kind !== "file" || !o.spaceState) return null;
+      const had = await removeLoginFile(await o.spaceState(spaceId), r.store);
+      o.log.info({ harness: r.id, had }, "harness sign-in removed");
+      return had;
     },
 
     async settled(id) {
