@@ -77,9 +77,7 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
       head: { ref: "feature-1", sha: sha("a"), repo: { full_name: o.fork ? "stranger/app" : REPO } },
       files: [{ filename: "src/a.ts", patch: PATCH }],
     });
-    await w.scope.deps.store.run(w.space, (d) =>
-      saveGhIdentity(d, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() }),
-    );
+    await saveGhIdentity(w.space, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() });
     wirePublish();
     w.fakes.runs.respond(() => null);
     const tools = buildTools(() => w.scope);
@@ -155,7 +153,7 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
   const later = (ms: number) => {
     w.clock.now = new Date(w.clock.now.getTime() + ms);
   };
-  const questions = () => w.scope.deps.store.run(w.space, (d) => listGhQuestions(d, { fullName: REPO, prNumber: 1 }));
+  const questions = () => listGhQuestions(w.space, { fullName: REPO, prNumber: 1 });
   const threadOf = async (index: number) => {
     const q = (await questions()).find((x) => x.findingIndex === index)!;
     return w.gh.threads(REPO, 1).find((t) => t.comments[0]!.body.includes(questionMarker(q.id)))!;
@@ -224,7 +222,7 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
       [0, "asked", true],
       [2, "asked", true],
     ]);
-    expect((await w.scope.deps.store.run(w.space, (d) => getGhPr(d, REPO, 1)))?.openQuestions).toBe(2);
+    expect((await getGhPr(w.space, REPO, 1))?.openQuestions).toBe(2);
     expect(labels()).toEqual([QUESTION_LABEL]);
     // Asked again (a retry): nothing new is posted.
     await askQuestions(w.scope, w.fakes.services, { review: row, findings: row.findings as never, files: [{ filename: "src/a.ts", patch: PATCH, status: "modified" }] });

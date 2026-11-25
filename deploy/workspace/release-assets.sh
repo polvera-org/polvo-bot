@@ -7,12 +7,12 @@
 #   deploy/workspace/release-assets.sh <version> <sha256:digest> <out dir>
 #
 # Writes into <out dir> (which must not exist):
-#   the nine files install.sh ships (its SHIPPED_FILES), install.sh stamped with
+#   the ten files install.sh ships (its SHIPPED_FILES), install.sh stamped with
 #     DEFAULT_VERSION=<version>        what it installs by default
 #     DEFAULT_DIGEST=<digest>          the image it pins when no --digest is given
-#     RELEASE_SUMS="<sha256>:<file> ..." the sha256 of the eight other files, so the one file a
+#     RELEASE_SUMS="<sha256>:<file> ..." the sha256 of the nine other files, so the one file a
 #                                      user fetched over TLS anchors the rest
-#   SHA256SUMS                         sha256 of all nine, in `sha256sum` format
+#   SHA256SUMS                         sha256 of all ten, in `sha256sum` format
 # Nothing here signs or uploads; the workflow does.
 set -euo pipefail
 umask 022

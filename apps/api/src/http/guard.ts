@@ -1,7 +1,7 @@
 // The global `onRequest` guard (architecture 12.1). Ported from dex `plugins/api-guard.ts`:
 // normal-form path check, public list on the decoded path, CSRF by origin, session, then the
 // `x-space-id` rule. Dex's bearer tokens and `?access_token=` are dropped (one cookie client).
-import { enterEmptyTenant, landlordQ, setTenant } from "@polvo/db";
+import { getMemberSpace } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import { isAllowedHost } from "@polvo/pages";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -64,13 +64,6 @@ function sameOrigin(request: FastifyRequest, origin: string): boolean {
 const firstString = (v: string | string[] | undefined): string | undefined =>
   Array.isArray(v) ? v[0] : v;
 
-interface SpaceRow {
-  id: string;
-  schema_name: string;
-  slug: string;
-  timezone: string;
-}
-
 /** Same answer for a missing, malformed, unknown or foreign space: no existence leak. */
 export const SPACE_FORBIDDEN = "No access to this space.";
 
@@ -79,8 +72,6 @@ export const WRONG_HOST = "This server does not answer for that address.";
 export function createGuard(auth: Auth, opts: { publicOrigin: string; allowedHosts?: readonly string[] }) {
   const allowedHosts = opts.allowedHosts ?? [];
   return async function guard(request: FastifyRequest, reply: FastifyReply): Promise<void> {
-    // Before any await: AsyncLocalStorage.enterWith reaches the handler only from here.
-    enterEmptyTenant();
     request.authUser = null;
     request.space = null;
 
@@ -132,22 +123,15 @@ export function createGuard(auth: Auth, opts: { publicOrigin: string; allowedHos
     if (!rawSpace || !UUID_RE.test(rawSpace)) return void (await deny());
     const spaceId = rawSpace.toLowerCase();
 
-    const { rows } = await landlordQ<SpaceRow>(
-      `SELECT s.id, s.schema_name, s.slug, s.timezone
-         FROM space_members m JOIN spaces s ON s.id = m.space_id
-        WHERE m.space_id = $1 AND m.user_id = $2 AND s.archived_at IS NULL`,
-      [spaceId, result.user.id],
-    );
-    const row = rows[0];
+    const row = await getMemberSpace(spaceId, result.user.id);
     if (!row) return void (await deny());
 
     const space: SpaceRef = {
       id: row.id,
-      schemaName: row.schema_name,
+      schemaName: row.schemaName,
       slug: row.slug,
       timezone: row.timezone,
     };
-    setTenant({ spaceId: space.id, schemaName: space.schemaName });
     request.space = space;
   };
 }

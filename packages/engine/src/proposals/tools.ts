@@ -14,7 +14,6 @@ import type { KeyedMutex } from "@polvo/workspaces";
 import { z } from "zod";
 
 import type { Engine } from "../compose/index.js";
-import { inSpace } from "../core/context.js";
 import type { EngineExtension, HostTool, HostToolResult } from "../extension/index.js";
 import { reasonsInWords } from "../orchestration/limits.js";
 import { childOf } from "../orchestration/service.js";
@@ -180,11 +179,9 @@ async function chatOf(scope: RunScope): Promise<Chat | null> {
   if (scope.untrusted) return null;
   if (scope.depth !== 0 || !scope.threadId || !scope.checkoutPath) return null;
   const threadId = scope.threadId;
-  return inSpace(scope.space, async (d) => {
-    const thread = await getThread(d, threadId);
-    if (!thread || thread.kind !== "agent" || thread.agentId !== scope.agentId) return null;
-    return { thread, child: await getChildByThread(d, threadId) };
-  });
+  const thread = await getThread(scope.space, threadId);
+  if (!thread || thread.kind !== "agent" || thread.agentId !== scope.agentId) return null;
+  return { thread, child: await getChildByThread(scope.space, threadId) };
 }
 
 export interface ProposalToolsOptions {
@@ -267,7 +264,7 @@ export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): Hos
         const { session, ref } = await actions.load(scope.space, scope.sessionId);
         if (!ref || !session.workspaceId) return refuse("no_checkout", sentences.noCheckout);
         const workspaceId = session.workspaceId;
-        const workspace = await inSpace(scope.space, (d) => getWorkspace(d, workspaceId));
+        const workspace = await getWorkspace(scope.space, workspaceId);
         const st = await deps.workspaces.status(ref);
         const base = workspace?.baseBranch ?? null;
         const behind = base
@@ -421,9 +418,7 @@ export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): Hos
             // lease in its own copy; a child's copy only while the child is not working.
             const lease = own ? engine.runs.leaseOf(scope.runId) : null;
             if (own && !lease) return refuse("unavailable", sentences.noLease);
-            const session = own
-              ? null
-              : await inSpace(space, (d) => ensureCurrentSegment(d, before.source.threadId));
+            const session = own ? null : await ensureCurrentSegment(space, before.source.threadId);
             const loaded = await actions.load(space, own ? scope.sessionId : session!.id);
             if (loaded.ref && loaded.ref.branch === before.branch)
               await actions.commitRef(space, loaded.rt, loaded.session, loaded.ref, {

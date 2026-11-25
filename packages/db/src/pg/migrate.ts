@@ -6,10 +6,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 
 import { getDatabaseUrl } from "./pool.js";
-import type { TenantDb } from "./pool.js";
-import * as researchSchema from "./schema/research.js";
-import * as tenantSchema from "./schema/tenant.js";
-import { SCHEMA_NAME_RE, schemaNameForSpace } from "./tenant.js";
+import { SCHEMA_NAME_RE, schemaNameForSpace } from "../tenant.js";
 
 /**
  * Migration runner, ported from `dex:packages/db/src/migrate.ts`. Two drizzle-kit folders:
@@ -25,7 +22,7 @@ import { SCHEMA_NAME_RE, schemaNameForSpace } from "./tenant.js";
 const { Client } = pg;
 
 // Resolves from both `src/` and `dist/`.
-const drizzleRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "drizzle");
+const drizzleRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "drizzle");
 export const LANDLORD_MIGRATIONS = resolve(drizzleRoot, "landlord");
 export const TENANT_MIGRATIONS = resolve(drizzleRoot, "tenant");
 
@@ -65,20 +62,12 @@ export async function migrateLandlord(url: string = getDatabaseUrl()): Promise<v
   });
 }
 
-/** Optional work run after a space's migrations, in one transaction on the same client. */
-export type TenantSeed = (db: TenantDb) => Promise<void>;
-
 /**
  * Creates `schemaName` if missing, applies tenant migrations into it, and makes sure the
  * `space_settings` singleton exists. Needs the landlord migrated first (the `vector` type).
- *
- * `seed` runs after migration on the SAME dedicated client, inside one transaction, with
- * `search_path` pinned to the space. Callers never need a second pooled client (holding
- * one pooled client while acquiring another deadlocks the pool under load).
  */
 export async function migrateTenant(
   schemaName: string,
-  seed?: TenantSeed,
   url: string = getDatabaseUrl(),
 ): Promise<void> {
   if (!SCHEMA_NAME_RE.test(schemaName)) {
@@ -92,27 +81,16 @@ export async function migrateTenant(
       migrationsSchema: schemaName,
     });
     await client.query("INSERT INTO space_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING");
-    if (seed) {
-      await client.query("BEGIN");
-      try {
-        await seed(drizzle(client, { schema: { ...tenantSchema, ...researchSchema } }));
-        await client.query("COMMIT");
-      } catch (err) {
-        await client.query("ROLLBACK").catch(() => undefined);
-        throw err;
-      }
-    }
   });
 }
 
 /** Provisioning: derive the schema name for a space id and migrate it. Returns the name. */
 export async function createSpaceSchema(
   spaceId: string,
-  seed?: TenantSeed,
   url: string = getDatabaseUrl(),
 ): Promise<string> {
   const schemaName = schemaNameForSpace(spaceId);
-  await migrateTenant(schemaName, seed, url);
+  await migrateTenant(schemaName, url);
   return schemaName;
 }
 
@@ -159,7 +137,7 @@ export async function migrateAllSpaces(url: string = getDatabaseUrl()): Promise<
   }
   for (const { id, schema_name } of rows) {
     try {
-      await migrateTenant(schema_name, undefined, url);
+      await migrateTenant(schema_name, url);
     } catch (err) {
       throw new SpaceMigrationError(id, schema_name, err);
     }

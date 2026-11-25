@@ -97,6 +97,8 @@ const compose = (...a) => [
   "-f",
   path.join(COMPOSE_DIR, "compose.yaml"),
   "-f",
+  path.join(COMPOSE_DIR, "compose.postgres.yaml"),
+  "-f",
   path.join(COMPOSE_DIR, "compose.isolation.yaml"),
   ...a,
 ];

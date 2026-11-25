@@ -24,7 +24,6 @@ import { KeyedMutex, isWorkspaceError } from "@polvo/workspaces";
 import type { CheckoutRef, Workspaces } from "@polvo/workspaces";
 
 import type { Engine } from "../compose/index.js";
-import { inSpace } from "../core/context.js";
 import type { EngineDeps, SpaceRuntime, Spaces } from "../core/context.js";
 import { EngineError, isEngineError } from "../core/errors.js";
 import type { Tasks } from "../core/util.js";
@@ -109,10 +108,10 @@ export const isScratch = (c: Pick<Child, "kind">): boolean => c.kind === "scratc
 
 /** The refusal of a merge, a sync or checks for a scratch child, naming its agent. */
 export async function noFolder(space: SpaceRef, child: Child): Promise<OrchestrationRefusal> {
-  const name = await inSpace(space, async (d) => {
-    const thread = await getThread(d, child.childThreadId);
-    return thread?.agentId ? ((await getAgent(d, thread.agentId))?.name ?? null) : null;
-  }).catch(() => null);
+  const thread = await getThread(space, child.childThreadId).catch(() => null);
+  const name = thread?.agentId
+    ? ((await getAgent(space, thread.agentId).catch(() => null))?.name ?? null)
+    : null;
   return refuse("no_folder", sentences.noFolder(name || child.title));
 }
 
@@ -147,10 +146,10 @@ export interface Lead {
 export async function leadOf(scope: RunScope): Promise<Lead | null> {
   if (scope.depth !== 0 || !scope.threadId) return null;
   const threadId = scope.threadId;
-  const found = await inSpace(scope.space, async (d) => ({
-    thread: await getThread(d, threadId),
-    agent: await getAgent(d, scope.agentId),
-  }));
+  const found = {
+    thread: await getThread(scope.space, threadId),
+    agent: await getAgent(scope.space, scope.agentId),
+  };
   const { thread, agent } = found;
   if (!thread || thread.kind !== "agent" || thread.parentThreadId) return null;
   if (thread.agentId !== scope.agentId) return null;
@@ -191,7 +190,7 @@ export async function childOf(
   leadThreadId: string,
   asked: string,
 ): Promise<Child | OrchestrationRefusal> {
-  const all = await inSpace(space, (d) => listChildren(d, leadThreadId));
+  const all = await listChildren(space, leadThreadId);
   const found = pickChild(all, asked);
   if (found) return found;
   return refuse("unknown_child", sentences.unknownChild(asked, childList(all)));
@@ -210,10 +209,10 @@ export interface Copies {
 
 export async function copiesOf(ctx: Ctx, space: SpaceRef, child: Child): Promise<Copies> {
   const rt = await ctx.spaces.resolve(space);
-  const { leadSession, childSession } = await inSpace(space, async (d) => ({
-    leadSession: await ensureCurrentSegment(d, child.parentThreadId),
-    childSession: await ensureCurrentSegment(d, child.childThreadId),
-  }));
+  const { leadSession, childSession } = {
+    leadSession: await ensureCurrentSegment(space, child.parentThreadId),
+    childSession: await ensureCurrentSegment(space, child.childThreadId),
+  };
   return {
     rt,
     leadSession,
@@ -245,7 +244,7 @@ export function listen(ctx: Ctx): Disposable[] {
     fn: (child: Child) => Promise<void>,
   ): Promise<void> =>
     eventLocks.run(threadId, async () => {
-      const child = await inSpace(space, (d) => getChildByThread(d, threadId));
+      const child = await getChildByThread(space, threadId);
       if (!child || isClosed(child)) return;
       await fn(child);
     });
@@ -264,14 +263,12 @@ export function listen(ctx: Ctx): Disposable[] {
             // Design 12.5: an approval holds only while the child stays as it was measured. A run
             // of the child (the owner wrote to it) withdraws its merge item. Before the check
             // below: `onSlot` may have recorded this run first.
-            const item = await inSpace(space, (d) => getLiveReviewItem(d, child.id, "child_merge"));
+            const item = await getLiveReviewItem(space, child.id, "child_merge");
             if (item) {
-              const withdrawn = await inSpace(space, (d) =>
-                setReviewState(d, item.id, "done", {
-                  from: ["open", "approved"],
-                  note: "The child changed after the request.",
-                }),
-              );
+              const withdrawn = await setReviewState(space, item.id, "done", {
+                from: ["open", "approved"],
+                note: "The child changed after the request.",
+              });
               if (withdrawn)
                 await ctx.reports.note(
                   space,
@@ -280,12 +277,10 @@ export function listen(ctx: Ctx): Disposable[] {
                 );
             }
             if (child.lastRunId === e.runId) return;
-            await inSpace(space, (d) =>
-              setChildState(d, child.id, "queued", {
-                from: OPEN_STATES,
-                patch: { lastRunId: e.runId },
-              }),
-            );
+            await setChildState(space, child.id, "queued", {
+              from: OPEN_STATES,
+              patch: { lastRunId: e.runId },
+            });
           }),
         failed("orchestration: run.started"),
       );
@@ -300,14 +295,12 @@ export function listen(ctx: Ctx): Disposable[] {
       ctx.tasks.spawn(
         () =>
           onChild(info.space, threadId, async (child) => {
-            await inSpace(info.space, (d) =>
-              child.lastRunId === info.runId
-                ? setChildState(d, child.id, "running", { from: ["queued"] })
-                : setChildState(d, child.id, "running", {
-                    from: OPEN_STATES,
-                    patch: { lastRunId: info.runId },
-                  }),
-            );
+            await (child.lastRunId === info.runId
+              ? setChildState(info.space, child.id, "running", { from: ["queued"] })
+              : setChildState(info.space, child.id, "running", {
+                  from: OPEN_STATES,
+                  patch: { lastRunId: info.runId },
+                }));
           }),
         failed("orchestration: run slot"),
       );
@@ -319,9 +312,7 @@ export function listen(ctx: Ctx): Disposable[] {
     engine.approvals.onRequested((space, approval) => {
       if (!approval.runId || !approval.threadId) return;
       return onChild(space, approval.threadId, async (child) => {
-        await inSpace(space, (d) =>
-          setChildState(d, child.id, "waiting", { from: ["queued", "running"] }),
-        );
+        await setChildState(space, child.id, "waiting", { from: ["queued", "running"] });
       }).catch(failed("orchestration: approval requested"));
     }),
   );
@@ -335,7 +326,7 @@ export function listen(ctx: Ctx): Disposable[] {
         if (child.state !== "waiting") return;
         const pending = await engine.approvals.list(space, { status: "pending", threadId });
         if (pending.length > 0) return;
-        await inSpace(space, (d) => setChildState(d, child.id, "running", { from: ["waiting"] }));
+        await setChildState(space, child.id, "running", { from: ["waiting"] });
       }).catch(failed("orchestration: approval resolved"));
     }),
   );
@@ -348,7 +339,7 @@ export function listen(ctx: Ctx): Disposable[] {
       const space = run.space;
       const asChild = onChild(space, threadId, (child) => ctx.reports.stored(space, child, run));
       return asChild.then(async () => {
-        const leads = await inSpace(space, (d) => listChildren(d, threadId));
+        const leads = await listChildren(space, threadId);
         if (leads.length > 0) await ctx.reports.flush(space, threadId);
       });
     }),
@@ -407,15 +398,15 @@ export async function stopChild(
     const ended = !engine.runs.isActive(childSession.id);
     if (ended)
       await ctx.eventLocks.run(threadId, () =>
-        inSpace(space, (d) => setChildState(d, child.id, "stopped", { from: BUSY })),
+        setChildState(space, child.id, "stopped", { from: BUSY }),
       );
   } else if (isBusy(child)) {
     // Busy in the database with no run in this process: a run that never started (its send failed).
     await ctx.eventLocks.run(threadId, () =>
-      inSpace(space, (d) => setChildState(d, child.id, "stopped", { from: BUSY })),
+      setChildState(space, child.id, "stopped", { from: BUSY }),
     );
   }
-  let now = (await inSpace(space, (d) => getChildByThread(d, threadId))) ?? child;
+  let now = (await getChildByThread(space, threadId)) ?? child;
   if (!o.discard) return { ok: true, child: now };
 
   // 3. Discard: only a child that is not working.
@@ -428,14 +419,12 @@ export async function stopChild(
   });
   if (!closed.ok) return closed;
   now = closed.child;
-  const item = await inSpace(space, (d) => getLiveReviewItem(d, child.id));
+  const item = await getLiveReviewItem(space, child.id);
   if (item)
-    await inSpace(space, (d) =>
-      setReviewState(d, item.id, "done", {
-        from: ["open", "approved"],
-        note: "The child was dropped.",
-      }),
-    );
+    await setReviewState(space, item.id, "done", {
+      from: ["open", "approved"],
+      note: "The child was dropped.",
+    });
   return { ok: true, child: now };
 }
 
@@ -463,7 +452,7 @@ export async function closeChild(
       const why = ctx.deps.redactor.redact(err instanceof Error ? err.message : String(err));
       return refuse("unavailable", `${child.title} could not be closed: ${why}`);
     }
-    await inSpace(space, (d) => updateSession(d, childSession.id, { checkoutPath: null }));
+    await updateSession(space, childSession.id, { checkoutPath: null });
   } else if (isScratch(child) && childSession.checkoutPath && !childSession.workspaceId) {
     // A scratch child's folder holds no branch: its report is the result, so the files go (m4).
     if (ctx.workspaces.isRunning(childSession.checkoutPath))
@@ -474,7 +463,7 @@ export async function closeChild(
       const why = ctx.deps.redactor.redact(err instanceof Error ? err.message : String(err));
       return refuse("unavailable", `${child.title} could not be closed: ${why}`);
     }
-    await inSpace(space, (d) => updateSession(d, childSession.id, { checkoutPath: null }));
+    await updateSession(space, childSession.id, { checkoutPath: null });
   }
   try {
     await ctx.engine.threads.archive(space, child.childThreadId, { host: true });
@@ -482,9 +471,10 @@ export async function closeChild(
     if (isBusyError(err)) return refuse("child_busy", sentences.childBusy(child.title));
     throw err;
   }
-  const row = await inSpace(space, (d) =>
-    setChildState(d, child.id, o.state, { from: OPEN_STATES, patch: { closedAt: new Date() } }),
-  );
+  const row = await setChildState(space, child.id, o.state, {
+    from: OPEN_STATES,
+    patch: { closedAt: new Date() },
+  });
   return { ok: true, child: row ?? child };
 }
 
@@ -498,7 +488,7 @@ export async function activeRunOf(
   session: Session,
 ): Promise<string | null> {
   if (!ctx.engine.runs.isActive(session.id)) return null;
-  const row = await inSpace(space, (d) => getActiveRun(d, session.id));
+  const row = await getActiveRun(space, session.id);
   if (row) return row.id;
   return null;
 }

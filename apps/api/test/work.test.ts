@@ -10,8 +10,6 @@ import {
   ensureCurrentSegment,
   getOrCreateDefaultThread,
   upsertSessionWork,
-  withLandlordDb,
-  withSpaceDb,
 } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import { runEgressListSchema, sessionWorkListSchema, spaceEgressListSchema } from "@polvo/shared";
@@ -38,7 +36,6 @@ describe.skipIf(!reachable)("work and egress routes", () => {
   let folderId: string;
 
   const call = (url: string) => w.call("GET", url, { cookie, space });
-  const tenant = () => ({ spaceId: ref.id, schemaName: ref.schemaName });
 
   beforeAll(async () => {
     w = await startWorld();
@@ -47,44 +44,45 @@ describe.skipIf(!reachable)("work and egress routes", () => {
     space = s.spaceId;
     userId = s.userId;
     ref = await w.spaceRef(space);
-    ({ threadId, runId, sessionId, folderId } = await withSpaceDb(tenant(), async (db) => {
-      const agent = await createAgent(db, { name: "Worker", slug: "worker" });
-      const thread = await getOrCreateDefaultThread(db, agent.id);
-      const session = await ensureCurrentSegment(db, thread.id);
-      const folder = await createWorkspace(db, {
-        name: "app",
-        sourceKind: "path",
-        sourcePath: "/x",
-        remoteUrl: "https://github.com/acme/app.git",
-      });
-      const other = await createWorkspace(db, { name: "docs", sourceKind: "path", sourcePath: "/y" });
-      await upsertSessionWork(db, session.id, folder.id, {
-        remoteBranch: "feature/login",
-        remoteSha: sha("b"),
-        tipSha: sha("c"),
-        unpushed: 1,
-        prNumber: 42,
-        prUrl: "https://github.com/acme/app/pull/42",
-        prState: "open",
-        prDraft: true,
-        prTitle: "Fix login",
-        prBase: "main",
-        checksState: "passing",
-        seenAt: new Date(),
-      });
-      // Nothing pushed, nothing to push: not on the strip.
-      await upsertSessionWork(db, session.id, other.id, {});
-      const created = await createRun(db, { sessionId: session.id, agentId: agent.id, harness: "fake" });
-      if (!created.ok) throw new Error("no run");
-      const now = new Date();
-      const old = new Date(Date.now() - 10 * 24 * 60 * 60_000);
-      await addRunEgress(db, [
-        { runId: created.run.id, host: "registry.npmjs.org", port: 443, allowed: true, reason: null, connects: 9, firstAt: now, lastAt: now },
-        { runId: created.run.id, host: "10.0.0.5", port: 443, allowed: false, reason: "private_address", connects: 2, firstAt: now, lastAt: now },
-        { runId: created.run.id, host: "old.example", port: 443, allowed: true, reason: null, connects: 1, firstAt: old, lastAt: old },
-      ]);
-      return { threadId: thread.id, runId: created.run.id, sessionId: session.id, folderId: folder.id };
-    }));
+    const agent = await createAgent(ref, { name: "Worker", slug: "worker" });
+    const thread = await getOrCreateDefaultThread(ref, agent.id);
+    const session = await ensureCurrentSegment(ref, thread.id);
+    const folder = await createWorkspace(ref, {
+      name: "app",
+      sourceKind: "path",
+      sourcePath: "/x",
+      remoteUrl: "https://github.com/acme/app.git",
+    });
+    const other = await createWorkspace(ref, { name: "docs", sourceKind: "path", sourcePath: "/y" });
+    await upsertSessionWork(ref, session.id, folder.id, {
+      remoteBranch: "feature/login",
+      remoteSha: sha("b"),
+      tipSha: sha("c"),
+      unpushed: 1,
+      prNumber: 42,
+      prUrl: "https://github.com/acme/app/pull/42",
+      prState: "open",
+      prDraft: true,
+      prTitle: "Fix login",
+      prBase: "main",
+      checksState: "passing",
+      seenAt: new Date(),
+    });
+    // Nothing pushed, nothing to push: not on the strip.
+    await upsertSessionWork(ref, session.id, other.id, {});
+    const created = await createRun(ref, { sessionId: session.id, agentId: agent.id, harness: "fake" });
+    if (!created.ok) throw new Error("no run");
+    const now = new Date();
+    const old = new Date(Date.now() - 10 * 24 * 60 * 60_000);
+    await addRunEgress(ref, [
+      { runId: created.run.id, host: "registry.npmjs.org", port: 443, allowed: true, reason: null, connects: 9, firstAt: now, lastAt: now },
+      { runId: created.run.id, host: "10.0.0.5", port: 443, allowed: false, reason: "private_address", connects: 2, firstAt: now, lastAt: now },
+      { runId: created.run.id, host: "old.example", port: 443, allowed: true, reason: null, connects: 1, firstAt: old, lastAt: old },
+    ]);
+    threadId = thread.id;
+    runId = created.run.id;
+    sessionId = session.id;
+    folderId = folder.id;
   });
   afterAll(async () => {
     await w?.close();
@@ -140,12 +138,12 @@ describe.skipIf(!reachable)("work and egress routes", () => {
   });
 
   it("is open to a plain member of the space", async () => {
-    await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "member" }));
+    await addMember({ spaceId: space, userId, role: "member" });
     try {
       expect((await call(`/api/threads/${threadId}/work`)).statusCode).toBe(200);
       expect((await call("/api/space/egress")).statusCode).toBe(200);
     } finally {
-      await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "owner" }));
+      await addMember({ spaceId: space, userId, role: "owner" });
     }
   });
 });

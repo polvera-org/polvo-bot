@@ -3,10 +3,9 @@
 // the pill and the queue agree. Decided at `POST /api/approvals/:id/decision`.
 import type { SpaceRef } from "@polvo/kernel";
 import { getAgent, getAutomation, getChildByThread, getThread } from "@polvo/db";
-import type { TenantDb, Thread } from "@polvo/db";
+import type { Thread } from "@polvo/db";
 
 import type { ApprovalView, EngineApprovals } from "../approvals/index.js";
-import { inSpace } from "../core/context.js";
 import { chatTitle } from "../orchestration/service.js";
 import type { QueueEntry, QueueFrom, QueueSource } from "./types.js";
 
@@ -43,19 +42,19 @@ export function approvalEntry(a: ApprovalView, o: ApprovalOrigin): QueueEntry {
 }
 
 const nameOf = async (
-  db: TenantDb,
+  space: SpaceRef,
   id: string | null,
   get: typeof getAgent | typeof getAutomation,
-) => (id ? ((await get(db, id))?.name ?? null) : null);
+) => (id ? ((await get(space, id))?.name ?? null) : null);
 
 /** An automation step's approval: named after the automation, linked to its run. */
 async function automationOrigin(
-  db: TenantDb,
+  space: SpaceRef,
   origin: { automationId: string; automationRunId: string },
   thread: Thread | null,
 ): Promise<ApprovalOrigin> {
   const { automationId, automationRunId } = origin;
-  const name = await nameOf(db, automationId || null, getAutomation);
+  const name = await nameOf(space, automationId || null, getAutomation);
   return {
     from: {
       kind: "automation",
@@ -74,20 +73,20 @@ async function automationOrigin(
 
 /** A run's or a chat's approval: named after the chat it shows in. */
 async function chatOrigin(
-  db: TenantDb,
+  space: SpaceRef,
   agentId: string | null,
   thread: Thread,
 ): Promise<ApprovalOrigin> {
   const link = `/chat/${thread.id}`;
   if (thread.kind === "routine") {
-    const name = await nameOf(db, thread.automationId, getAutomation);
+    const name = await nameOf(space, thread.automationId, getAutomation);
     return {
       from: { kind: "routine", threadId: thread.id, agentId, label: name ?? thread.title },
       link,
     };
   }
-  const owner = await nameOf(db, thread.agentId, getAgent);
-  const child = await getChildByThread(db, thread.id);
+  const owner = await nameOf(space, thread.agentId, getAgent);
+  const child = await getChildByThread(space, thread.id);
   return {
     from: {
       kind: child ? "child" : "chat",
@@ -99,12 +98,12 @@ async function chatOrigin(
   };
 }
 
-async function originOf(db: TenantDb, a: ApprovalView): Promise<ApprovalOrigin> {
-  const thread = a.threadId ? await getThread(db, a.threadId) : null;
-  if (a.origin.kind === "automation") return automationOrigin(db, a.origin, thread);
+async function originOf(space: SpaceRef, a: ApprovalView): Promise<ApprovalOrigin> {
+  const thread = a.threadId ? await getThread(space, a.threadId) : null;
+  if (a.origin.kind === "automation") return automationOrigin(space, a.origin, thread);
   const agentId = a.agentId ?? thread?.agentId ?? null;
-  if (thread) return chatOrigin(db, agentId, thread);
-  const label = (await nameOf(db, agentId, getAgent)) ?? "";
+  if (thread) return chatOrigin(space, agentId, thread);
+  const label = (await nameOf(space, agentId, getAgent)) ?? "";
   return { from: { kind: "chat", threadId: null, agentId, label }, link: "/review" };
 }
 
@@ -115,11 +114,9 @@ export function approvalSource(approvals: Pick<EngineApprovals, "list">): QueueS
     async entries(space: SpaceRef) {
       const pending = await approvals.list(space, { status: "pending" });
       if (pending.length === 0) return [];
-      return inSpace(space, async (db) => {
-        const out: QueueEntry[] = [];
-        for (const a of pending) out.push(approvalEntry(a, await originOf(db, a)));
-        return out;
-      });
+      const out: QueueEntry[] = [];
+      for (const a of pending) out.push(approvalEntry(a, await originOf(space, a)));
+      return out;
     },
   };
 }

@@ -6,14 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import {
-  addMember,
-  ensureCurrentSegment,
-  updateAgent,
-  updateWorkspace,
-  withLandlordDb,
-  withSpaceDb,
-} from "@polvo/db";
+import { addMember, ensureCurrentSegment, updateAgent, updateWorkspace } from "@polvo/db";
 import type { Orchestration } from "@polvo/engine";
 import type { SpaceRef } from "@polvo/kernel";
 import { fakeScripts } from "@polvo/kernel/testing";
@@ -59,7 +52,6 @@ describe.skipIf(!reachable)("proposal routes", () => {
 
   const call = (method: "GET" | "POST" | "PATCH", url: string, body?: unknown) =>
     w.call(method, url, { cookie, space, ...(body !== undefined ? { body } : {}) });
-  const tenant = () => ({ spaceId: ref.id, schemaName: ref.schemaName });
   const settle = async () => {
     for (let i = 0; i < 3; i++) {
       await w.engine.idle();
@@ -118,7 +110,7 @@ describe.skipIf(!reachable)("proposal routes", () => {
     remote = path.join(w.dataDir, "remotes", "origin.git");
     mkdirSync(remote, { recursive: true });
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
-    await withSpaceDb(tenant(), (db) => updateWorkspace(db, wsId, { remoteUrl: remote }));
+    await updateWorkspace(ref, wsId, { remoteUrl: remote });
     const git = w.engine.internals.deps.workspaces;
     const real = git.openPr.bind(git);
     git.openPr = (i) => {
@@ -140,7 +132,7 @@ describe.skipIf(!reachable)("proposal routes", () => {
     });
     expect(a.statusCode).toBe(201);
     lead = a.json<{ id: string; name: string }>();
-    await withSpaceDb(tenant(), (db) => updateAgent(db, lead.id, { canLead: true }));
+    await updateAgent(ref, lead.id, { canLead: true });
     leadThreadId = (await w.engine.threads.open(ref, lead.id)).threadId;
   });
   afterAll(async () => {
@@ -340,7 +332,7 @@ describe.skipIf(!reachable)("proposal routes", () => {
 
     // A new commit was pinned after the card was drawn.
     const shown = proposalSchema.parse(edited.json());
-    const session = await withSpaceDb(tenant(), (db) => ensureCurrentSegment(db, kid.threadId));
+    const session = await ensureCurrentSegment(ref, kid.threadId);
     writeFileSync(path.join(session.checkoutPath!, "late.md"), "late\n");
     const kept = await call("POST", `/api/sessions/${session.id}/commit`, { message: "docs: late" });
     expect(kept.statusCode, kept.body).toBe(200);
@@ -399,7 +391,7 @@ describe.skipIf(!reachable)("proposal routes", () => {
   });
 
   it("a plain member reads proposals but cannot propose, edit, decide, approve a stack or withdraw (403)", async () => {
-    await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "member" }));
+    await addMember({ spaceId: space, userId, role: "member" });
     try {
       for (const [method, url, body] of [
         ["POST", `/api/threads/${leadThreadId}/proposals`, {}],
@@ -417,7 +409,7 @@ describe.skipIf(!reachable)("proposal routes", () => {
       const any = proposalListSchema.parse((await call("GET", "/api/proposals")).json()).items[0];
       if (any) expect((await call("GET", `/api/proposals/${any.id}/diff`)).statusCode).toBe(200);
     } finally {
-      await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "owner" }));
+      await addMember({ spaceId: space, userId, role: "owner" });
     }
     const anon = await w.call("POST", `/api/proposals/${NONE}/decision`, {
       space,

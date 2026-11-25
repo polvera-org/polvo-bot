@@ -164,10 +164,12 @@ describe.skipIf(!reachable)("the tool pipeline", () => {
       secrets: [SECRET],
       config: { holdMs: 150 },
     });
-    const automation = await t.db((d) => createAutomation(d, { name: "Auto" }));
-    const fired = await t.db((d) =>
-      fireAutomation(d, { automationId: automation.id, triggerType: "manual", triggerKey: "k1" }),
-    );
+    const automation = await createAutomation(t.space, { name: "Auto" });
+    const fired = await fireAutomation(t.space, {
+      automationId: automation.id,
+      triggerType: "manual",
+      triggerKey: "k1",
+    });
     origin = {
       kind: "automation",
       automationId: automation.id,
@@ -222,13 +224,13 @@ describe.skipIf(!reachable)("the tool pipeline", () => {
   });
 
   it("refuses on budget when the space's week is used up", async () => {
-    await t.db((d) => updateSpaceSettings(d, { weekCapMicrousd: 0 }));
+    await updateSpaceSettings(t.space, { weekCapMicrousd: 0 });
     try {
       const out = await invoke("test_read", { text: "x" });
       expect(out).toMatchObject({ status: "refused", reason: "budget" });
       expect(out.status === "refused" && out.message).toMatch(/weekly budget/i);
     } finally {
-      await t.db((d) => updateSpaceSettings(d, { weekCapMicrousd: 20_000_000 }));
+      await updateSpaceSettings(t.space, { weekCapMicrousd: 20_000_000 });
     }
   });
 
@@ -291,7 +293,7 @@ describe.skipIf(!reachable)("the tool pipeline", () => {
     const again = await invoke("test_post", { text: "hello" }, { approvalId: asked.approvalId });
     expect(again).toMatchObject({ status: "refused", reason: "denied" });
     expect(posted).toEqual(["hello"]);
-    const audit = await t.db((d) => listAudit(d, { target: asked.approvalId }));
+    const audit = await listAudit(t.space, { target: asked.approvalId });
     expect(audit[0]).toMatchObject({ action: "tool.test_post", actorKind: "automation" });
   });
 
@@ -505,7 +507,7 @@ describe.skipIf(!reachable)("the tool pipeline", () => {
       ["test_read", true],
     ]);
     // The tool's cost went to the run.
-    expect(await t.db((d) => getRun(d, sent.runId))).toMatchObject({ toolCostMicrousd: 500 });
+    expect(await getRun(t.space, sent.runId)).toMatchObject({ toolCostMicrousd: 500 });
   }
 
   it("a tool that fails after spending: the cost still goes to the run, once", async () => {
@@ -522,7 +524,7 @@ describe.skipIf(!reachable)("the tool pipeline", () => {
       await t.engine.runs.stop(t.space, sent.runId, { userId: t.ownerId });
       await t.done(sent.runId);
     }
-    expect(await t.db((d) => getRun(d, sent.runId))).toMatchObject({ toolCostMicrousd: 700 });
+    expect(await getRun(t.space, sent.runId)).toMatchObject({ toolCostMicrousd: 700 });
   });
 
   it("holds an approval past the hold limit and completes it through wait", async () => {
@@ -545,7 +547,7 @@ describe.skipIf(!reachable)("the tool pipeline", () => {
     ).toContain(pending.id);
     // The thread waits on the owner while the approval is pending.
     await until(
-      async () => (await t.db((d) => getThread(d, sent.threadId)))?.state === "waiting",
+      async () => (await getThread(t.space, sent.threadId))?.state === "waiting",
       "waiting state",
     );
     await new Promise((r) => setTimeout(r, 400)); // well past holdMs (150)
@@ -572,8 +574,8 @@ describe.skipIf(!reachable)("the tool pipeline", () => {
       status: "approved",
       via: "app",
     });
-    expect((await t.db((d) => getThread(d, sent.threadId)))?.state).toBe("idle");
-    expect(await t.db((d) => getRun(d, sent.runId))).toMatchObject({ toolCostMicrousd: 1000 });
+    expect((await getThread(t.space, sent.threadId))?.state).toBe("idle");
+    expect(await getRun(t.space, sent.runId)).toMatchObject({ toolCostMicrousd: 1000 });
   });
 
   it("tells the agent when the owner said no, and cancels what a stopped run was waiting on", async () => {

@@ -114,7 +114,7 @@ describe.skipIf(!available)("github.review", () => {
     expect(body.body).toContain(`<!-- polvo:review run=${row.id} -->`);
     expect(row.reviewUrl).toContain("pullrequestreview");
     expect(w.fakes.audit.rows.map((r) => r.action)).toContain("github.review.post");
-    const day = await w.scope.deps.store.run(w.space, (d) => getGhDaily(d, REPO, "2026-11-10"));
+    const day = await getGhDaily(w.space, REPO, "2026-11-10");
     expect(day.reviews).toBe(1);
     expect(w.emitted.filter((e) => e.key === "github.run.changed").length).toBeGreaterThanOrEqual(3);
   });
@@ -130,7 +130,7 @@ describe.skipIf(!available)("github.review", () => {
     await setup();
     expect((await review()).state).toBe("escalated");
     expect(await review()).toMatchObject({ state: "skipped", reason: "duplicate" });
-    await w.scope.deps.store.run(w.space, (d) => setGhPrRerun(d, REPO, 1, sha("a")));
+    await setGhPrRerun(w.space, REPO, 1, sha("a"));
     const again = await review();
     expect(again).toMatchObject({ state: "escalated", source: "manual" });
     expect(w.gh.reviews(REPO)).toHaveLength(2);

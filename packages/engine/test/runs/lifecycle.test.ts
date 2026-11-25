@@ -56,7 +56,7 @@ describe.skipIf(!reachable)("runs", () => {
     const events = await t.events(sent.runId);
     assertRunLog(events);
     expect(status(events)).toMatchObject({ status: "cancelled", endReason: "user" });
-    const audit = await t.db((d) => listAudit(d, { target: sent.runId }));
+    const audit = await listAudit(t.space, { target: sent.runId });
     expect(audit.map((a) => a.action)).toContain("run.stop");
     expect(fake.open).toBe(0);
     // A stopped thread is idle again and takes the next message in the same conversation.
@@ -101,7 +101,7 @@ describe.skipIf(!reachable)("runs", () => {
     expect(await t.engine.threads.queued(t.space, sent.threadId)).toHaveLength(1);
     await t.done(sent.runId);
     const messages = await until(async () => {
-      const all = await t.db((d) => listSessionMessages(d, sent.sessionId));
+      const all = await listSessionMessages(t.space, sent.sessionId);
       return all.length === 2 && all[1]!.status === "sent" && all[1]!.runId ? all : null;
     }, "the queued message to start");
     const second = await t.done(messages[1]!.runId!);
@@ -126,7 +126,7 @@ describe.skipIf(!reachable)("runs", () => {
     assertRunLog(events);
     expect(events.some((e) => e.type === "notice" && e.code === "budget_warning")).toBe(true);
     expect(status(events)?.error).toMatch(/budget/);
-    const run = await t.db((d) => getRun(d, sent.runId));
+    const run = await getRun(t.space, sent.runId);
     expect(run).toMatchObject({ status: "capped", endReason: "budget", costMicrousd: 12_500 });
   });
 
@@ -173,7 +173,7 @@ describe.skipIf(!reachable)("runs", () => {
     const st = await t.engine.sessions.status(t.space, sent.sessionId);
     expect(st).toMatchObject({ kind: "checkout", running: false });
     expect(st.status).toMatchObject({ clean: false, appCommits: 0 });
-    const session = await t.db((d) => getSession(d, sent.sessionId));
+    const session = await getSession(t.space, sent.sessionId);
     expect(session).toMatchObject({ changes: "uncommitted" });
     expect(session?.branch).toMatch(/^agent\//);
 
@@ -192,7 +192,7 @@ describe.skipIf(!reachable)("runs", () => {
   it("runs outside any thread for a caller that names no thread", async () => {
     const agent = await t.agent();
     fake.script(fakeScripts.reply("node result"));
-    const automation = await t.db((d) => createAutomation(d, { name: "Nightly" }));
+    const automation = await createAutomation(t.space, { name: "Nightly" });
     const origin = {
       kind: "automation" as const,
       automationId: automation.id,
@@ -284,7 +284,7 @@ describe.skipIf(!reachable)("run limits", () => {
     const sent = await begin(t, agent.id);
     await until(() => fake.runs.length === 1, "the harness to start");
     await t.engine.shutdown();
-    const run = await t.db((d) => getRun(d, sent.runId));
+    const run = await getRun(t.space, sent.runId);
     expect(run).toMatchObject({ status: "cancelled", endReason: "shutdown" });
     assertRunLog(await t.events(sent.runId));
     await expect(begin(t, agent.id)).rejects.toSatisfy((e) => isEngineError(e, "shutting_down"));
@@ -331,13 +331,13 @@ describe.skipIf(!reachable)("the router hook", () => {
         reason: "A hard task.",
       });
       expect(other.runs).toHaveLength(1);
-      expect(await t.db((d) => getSession(d, picked.sessionId))).toMatchObject({
+      expect(await getSession(t.space, picked.sessionId)).toMatchObject({
         harness: "other",
         model: "fake-deep",
         pickedBy: "router",
       });
       // Pinned: the follow-up does not route again.
-      const pinned = await t.db((d) => getSession(d, picked.sessionId));
+      const pinned = await getSession(t.space, picked.sessionId);
       const follow = await begin(t, pinned!.agentId!, "more");
       await t.done(follow.runId);
       expect(seen).toHaveLength(1);

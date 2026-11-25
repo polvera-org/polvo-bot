@@ -18,10 +18,9 @@ import {
   listSessionMessages,
   listThreadSegments,
 } from "@polvo/db";
-import type { TenantDb, Thread } from "@polvo/db";
+import type { Thread } from "@polvo/db";
 
 import type { EngineAudit } from "../audit/index.js";
-import { inSpace } from "../core/context.js";
 import type { EngineDeps, Spaces } from "../core/context.js";
 import { clip } from "../core/util.js";
 import type { EngineRuns, FinishedRun } from "../runs/index.js";
@@ -77,12 +76,12 @@ const answersTopLevel = (
 
 /** The newest message a person wrote in the chat (owner or channel), from its recent segments. */
 async function lastPersonMessageKind(
-  db: TenantDb,
+  space: SpaceRef,
   threadId: string,
 ): Promise<"owner" | "channel" | null> {
-  const segments = (await listThreadSegments(db, threadId)).slice(-4).reverse();
+  const segments = (await listThreadSegments(space, threadId)).slice(-4).reverse();
   for (const s of segments) {
-    const msgs = await listSessionMessages(db, s.id);
+    const msgs = await listSessionMessages(space, s.id);
     for (let i = msgs.length - 1; i >= 0; i -= 1) {
       const m = msgs[i]!;
       if (m.status === "cancelled") continue;
@@ -130,9 +129,9 @@ export function createIntake(d: {
     let placeId = places.get(k);
     if (!placeId) {
       // After a restart the cache is empty; the binding remembers.
-      const stored = await inSpace(space, (db) =>
-        getChannelBinding(db, msg.channelId, msg.conversationKey),
-      ).catch(() => null);
+      const stored = await getChannelBinding(space, msg.channelId, msg.conversationKey).catch(
+        () => null,
+      );
       if (stored?.placeId) places.set(k, (placeId = stored.placeId));
     }
     if (!channel || !registered || !placeId) return;
@@ -187,26 +186,22 @@ export function createIntake(d: {
     } catch (err) {
       log.warn({ channelId, err: redactor.redactError(err) }, "channel answering agent failed");
     }
-    return inSpace(space, async (db) => {
-      const agents = await listAgents(db, { directChatOnly: true });
-      const ok = (id: string | null | undefined) => !!id && agents.some((a) => a.id === id);
-      if (ok(configured)) return configured;
-      const settings = await getSpaceSettings(db);
-      if (ok(settings.defaultAgentId)) return settings.defaultAgentId;
-      return (agents.find((a) => a.canLead) ?? agents[0])?.id ?? null;
-    });
+    const agents = await listAgents(space, { directChatOnly: true });
+    const ok = (id: string | null | undefined) => !!id && agents.some((a) => a.id === id);
+    if (ok(configured)) return configured;
+    const settings = await getSpaceSettings(space);
+    if (ok(settings.defaultAgentId)) return settings.defaultAgentId;
+    return (agents.find((a) => a.canLead) ?? agents[0])?.id ?? null;
   }
 
   /** Binds the conversation key to the segment (an upsert): replies find their place by it. */
   function bind(space: SpaceRef, msg: InboundMessage, sessionId: string) {
-    return inSpace(space, (db) =>
-      bindChannel(db, {
-        channelId: msg.channelId,
-        conversationKey: msg.conversationKey,
-        sessionId,
-        placeId: msg.place.id,
-      }),
-    );
+    return bindChannel(space, {
+      channelId: msg.channelId,
+      conversationKey: msg.conversationKey,
+      sessionId,
+      placeId: msg.place.id,
+    });
   }
 
   /**
@@ -223,7 +218,7 @@ export function createIntake(d: {
     const originKey = dm
       ? dmOriginKey(msg.channelId, msg.place.id)
       : `${msg.channelId}:${msg.conversationKey}`;
-    let thread: Thread | null = await inSpace(space, (db) => getThreadByOriginKey(db, originKey));
+    let thread: Thread | null = await getThreadByOriginKey(space, originKey);
     if (!thread) {
       const agentId = await defaultAgent(space, msg.channelId);
       if (!agentId) return null;
@@ -244,13 +239,13 @@ export function createIntake(d: {
         return ref.threadId;
       } catch (err) {
         // Two first messages of one Slack thread or DM raced (`threads_origin_key_uq`): use the winner's.
-        thread = await inSpace(space, (db) => getThreadByOriginKey(db, originKey));
+        thread = await getThreadByOriginKey(space, originKey);
         if (!thread) throw err;
       }
     }
     if (thread.archivedAt) await threads.unarchive(space, thread.id);
     const threadId = thread.id;
-    const segment = await inSpace(space, (db) => ensureCurrentSegment(db, threadId));
+    const segment = await ensureCurrentSegment(space, threadId);
     await bind(space, msg, segment.id);
     return threadId;
   }
@@ -277,7 +272,7 @@ export function createIntake(d: {
       return;
     }
     // Dedup (SLK-5): a transport retry never starts a second run.
-    if (!(await inSpace(space, (db) => claimInbound(db, msg.channelId, msg.externalId)))) return;
+    if (!(await claimInbound(space, msg.channelId, msg.externalId))) return;
     if (!allowed(space, msg.channelId)) {
       log.warn({ channelId: msg.channelId }, "inbound rate limit reached; message dropped");
       return;
@@ -312,16 +307,14 @@ export function createIntake(d: {
     const by = { userId: rt.owner.userId };
     const cmd = parseCommand(msg.text);
     if (cmd?.command === "stop") {
-      const active = await inSpace(space, async (db) => {
-        const segment = await getCurrentSegment(db, chat);
-        return segment ? getActiveRun(db, segment.id) : null;
-      });
+      const segment = await getCurrentSegment(space, chat);
+      const active = segment ? await getActiveRun(space, segment.id) : null;
       if (!active) return answer("Nothing is running.");
       await runs.stop(space, active.id, by);
       return answer("Stopped.");
     }
     if (cmd?.command === "status") {
-      const thread = await inSpace(space, (db) => getThread(db, chat));
+      const thread = await getThread(space, chat);
       return answer(`Status: ${thread?.state ?? "idle"}.`);
     }
     if (cmd?.command === "clear") {
@@ -365,9 +358,7 @@ export function createIntake(d: {
     if (run.origin.kind === "channel") {
       if (!run.origin.conversationKey) return;
       const threadId = run.threadId;
-      const thread = threadId
-        ? await inSpace(run.space, (db) => getThread(db, threadId)).catch(() => null)
-        : null;
+      const thread = threadId ? await getThread(run.space, threadId).catch(() => null) : null;
       await reply(run.space, run.origin, finalText(run), {
         topLevel: answersTopLevel(thread, run.origin.channelId),
       });
@@ -378,19 +369,16 @@ export function createIntake(d: {
     if (run.origin.kind !== "delegation" || run.run.parentRunId || !run.threadId) return;
     const threadId = run.threadId;
     try {
-      const target = await inSpace(run.space, async (db) => {
-        const thread = await getThread(db, threadId);
-        if (!thread || thread.kind !== "agent" || thread.parentThreadId) return null;
-        if ((await lastPersonMessageKind(db, threadId)) !== "channel") return null;
-        const b = await latestChannelBindingOfThread(db, threadId);
-        return b ? { thread, b } : null;
-      });
-      if (!target) return;
+      const thread = await getThread(run.space, threadId);
+      if (!thread || thread.kind !== "agent" || thread.parentThreadId) return;
+      if ((await lastPersonMessageKind(run.space, threadId)) !== "channel") return;
+      const b = await latestChannelBindingOfThread(run.space, threadId);
+      if (!b) return;
       await reply(
         run.space,
-        { channelId: target.b.channelId, conversationKey: target.b.conversationKey },
+        { channelId: b.channelId, conversationKey: b.conversationKey },
         finalText(run),
-        { topLevel: answersTopLevel(target.thread, target.b.channelId) },
+        { topLevel: answersTopLevel(thread, b.channelId) },
       );
     } catch (err) {
       log.warn({ threadId, err: redactor.redactError(err) }, "could not answer a host run in its channel");

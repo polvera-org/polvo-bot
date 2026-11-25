@@ -1,5 +1,5 @@
 // What every node, tool and route call needs for one (space, plugin) while it is enabled: the
-// space context (secrets, config, events, log), the store, the clock and where GitHub is. The token
+// space context (secrets, config, events, log), the clock and where GitHub is. The token
 // is only ever touched inside `withApi`.
 import { getGhIdentity, getGhRepo, saveGhIdentity, type GhRun } from "@polvo/db/github";
 import { Redact, type ScopedServices, type SpaceContext, type SpaceRef } from "@polvo/kernel";
@@ -8,7 +8,6 @@ import { createGithubApi, isGithubError, type GithubApi, type RateLimit } from "
 import { learnFromForbidden, mergeScopes, storedScopes, tokenKindOf, TOKEN_SLOT } from "./connection.js";
 import type { GithubEnv } from "./env.js";
 import { isOwnCommit, runMark, type MarkInput, type MarkKey } from "./mark.js";
-import type { Store } from "./store.js";
 
 declare module "@polvo/kernel" {
   interface KernelEvents {
@@ -18,7 +17,6 @@ declare module "@polvo/kernel" {
 }
 
 export interface PluginDeps {
-  store: Store;
   now: () => Date;
   env: () => GithubEnv;
   /** The space's loop-guard mark key (`mark.ts`). Absent: no commit counts as polvo's own by mark. */
@@ -76,16 +74,14 @@ export async function withApi<T>(
 export async function learn(s: Scope, header: string): Promise<void> {
   const learned = learnFromForbidden(header);
   if (!learned.length) return;
-  await s.deps.store.run(s.space, async (db) => {
-    const row = await getGhIdentity(db);
-    if (!row) return;
-    await saveGhIdentity(db, { ...row, scopes: mergeScopes(storedScopes(row.scopes), learned) });
-  });
+  const row = await getGhIdentity(s.space);
+  if (!row) return;
+  await saveGhIdentity(s.space, { ...row, scopes: mergeScopes(storedScopes(row.scopes), learned) });
 }
 
 /** The bot account's numeric id, from the last check; asked of GitHub once when never checked. */
 export async function botUserId(s: Scope): Promise<number | null> {
-  const row = await s.deps.store.run(s.space, (db) => getGhIdentity(db));
+  const row = await getGhIdentity(s.space);
   if (row?.userId) return row.userId;
   // Never checked (a token saved through the generic settings field): ask, and let the screen's
   // next check record the rest.
@@ -115,7 +111,7 @@ export async function ownCommit(s: Scope, repo: string, sha: string, bot: number
 /** The global pause (plugin setting) or the repo's own. */
 export async function pauseOf(s: Scope, repo: string): Promise<"global" | "repo" | null> {
   if (s.ctx.config.paused === true) return "global";
-  const row = await s.deps.store.run(s.space, (db) => getGhRepo(db, repo));
+  const row = await getGhRepo(s.space, repo);
   return row?.paused ? "repo" : null;
 }
 

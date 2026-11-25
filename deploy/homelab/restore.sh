@@ -30,17 +30,24 @@
 # 3.2) or Linux, with the settings `polvo restore` passes (POLVO_COMPOSE_FILE, POLVO_CONFIG_DIR,
 # POLVO_DATA_VOLUME, POLVO_PG_IMAGE, POLVO_DOCKER_BIN, POLVO_COMPOSE_BIN, POLVO_BACKUP_DIR,
 # POLVO_HEALTH_URL, POLVO_COMPOSE_PROJECT) and the runtime from DOCKER_CONTEXT/DOCKER_HOST. In order:
-#   1. reads the archive as untrusted input: only its four known members, each once and each a
-#      plain file (no link, folder or device); refuses a backup of a newer polvo than this one;
-#      in secrets.env takes only CREDENTIALS_MASTER_KEY and BETTER_AUTH_SECRET, each once and
-#      64 hex (any other line is ignored and named); checks the dump and the data archive;
+#   1. reads the archive as untrusted input: only its known members (manifest, data.tar.gz, the
+#      database as db.dump or sqlite.tar, secrets.env), each once and each a plain file (no link,
+#      folder or device); refuses a backup of a newer polvo than this one, and one of the other
+#      database (a Postgres backup onto a SQLite install, or the reverse); in secrets.env takes
+#      only CREDENTIALS_MASTER_KEY and BETTER_AUTH_SECRET, each once and 64 hex (any other line
+#      is ignored and named); checks the dump (or the names and kinds in sqlite.tar) and the
+#      data archive;
 #   2. refuses when this install already has an account, unless --force; with --force it first
 #      takes a full backup of this install (polvo backup) into POLVO_BACKUP_DIR. When the
 #      accounts cannot be counted (any error but "no such table") it stops;
 #   3. prints the plan, including whether the archive's master key matches this install's, and
 #      asks you to type "restore" (--yes skips the question, for a script or a GUI);
-#   4. stops workspace and test-db; the database as in step 2 above (renamed, not deleted);
-#   5. empties the data volume and unpacks the archive into it, keeping numeric owners;
+#   4. stops workspace and test-db; Postgres: the database as in step 2 above (renamed, not
+#      deleted). SQLite: unpacks sqlite.tar into the volume's tmp/ and runs `polvo db-restore` in a
+#      one-off container of the workspace image, which checks every file, moves db/ aside to
+#      db.before-restore-<time>/ and puts the copy in its place (packages/db/src/sqlite/backup.ts);
+#   5. empties the data volume but db/ and db.before-restore-*/, and unpacks the archive into it,
+#      keeping numeric owners;
 #   6. with secrets.env in the archive: puts those two keys, and nothing else, into polvo.env (the
 #      old polvo.env is kept as polvo.env.before-restore-<time>);
 #   7. starts the whole stack and waits for health.
@@ -109,28 +116,48 @@ volume_restore() {
   local docker=${POLVO_DOCKER_BIN:-docker} bdir=${POLVO_BACKUP_DIR:-}
   local health=${POLVO_HEALTH_URL:-http://127.0.0.1:4420/health} here=${POLVO_VERSION_LABEL:-}
   local work m names listing accounts count_out rc fp_archive fp_here key_line has_secrets=0 ts
-  local old_db safety="" answer ok i made made_by ignored="" k
+  local old_db safety="" answer ok i made made_by ignored="" k has_dump=0 has_sqlite=0
+  local database=sqlite db_member=sqlite.tar backup_db stage restored previous=""
   local -a vcompose
   read -r -a vcompose <<<"${POLVO_COMPOSE_BIN:-docker compose}"
   [[ -r $compose_file ]] || die "POLVO_COMPOSE_FILE must name the install's compose.yaml (run it as: polvo restore)"
   [[ -r $conf/polvo.env ]] || die "POLVO_CONFIG_DIR must hold polvo.env (run it as: polvo restore)"
   [[ -f $file && -r $file ]] || die "cannot read $file"
   [[ -n $bdir ]] || bdir=$(dirname "$compose_file")/backups
-  compose() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" -f "$compose_file" ${POLVO_COMPOSE_PROJECT:+-p "$POLVO_COMPOSE_PROJECT"} "$@"; }
+  # On Postgres (postgres.env beside polvo.env) the install's db service is in compose.postgres.yaml;
+  # without it the install runs on SQLite, in the data volume.
+  local -a cfiles=(-f "$compose_file")
+  if [[ -f $conf/postgres.env ]]; then
+    database=postgres
+    db_member=db.dump
+    [[ -f $(dirname "$compose_file")/compose.postgres.yaml ]] && cfiles+=(-f "$(dirname "$compose_file")/compose.postgres.yaml")
+  fi
+  compose() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" "${cfiles[@]}" ${POLVO_COMPOSE_PROJECT:+-p "$POLVO_COMPOSE_PROJECT"} "$@"; }
   psql_admin() { compose exec -T db psql -U polvo -d postgres -v ON_ERROR_STOP=1 -q; }
+  # The in-container polvo command as the API's user: through the running workspace, or a one-off
+  # container of its image (same settings and volume) when it is stopped.
+  workspace_cli() {
+    if [[ -n $(compose ps --status running -q workspace 2>/dev/null) ]]; then
+      compose exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs "$@"
+    else
+      compose run --rm --no-deps -T workspace node /opt/polvo/current/apps/api/bin/polvo.mjs "$@"
+    fi
+  }
 
   # Without --yes the plan is confirmed on the terminal: refuse now, before anything starts.
   if [[ $yes -eq 0 ]]; then
     { : </dev/tty; } 2>/dev/null || die "needs a terminal to confirm, or --yes; nothing was changed"
   fi
 
-  # 1. The archive is untrusted. Only the four names polvo backup writes, each once and each a
-  #    plain file: nothing with a path, a link, a folder or a device in it is ever unpacked.
+  # 1. The archive is untrusted. Only the names polvo backup writes, each once and each a plain
+  #    file: nothing with a path, a link, a folder or a device in it is ever unpacked.
   names=$(tar -tf "$file" 2>/dev/null) || die "$file is not a tar archive"
   listing=$(tar -tvf "$file" 2>/dev/null) || die "$file is not a tar archive"
   while IFS= read -r m; do
     case $m in
-      manifest | db.dump | data.tar.gz) ;;
+      manifest | data.tar.gz) ;;
+      db.dump) has_dump=1 ;;
+      sqlite.tar) has_sqlite=1 ;;
       secrets.env) has_secrets=1 ;;
       *) die "$file holds \"$(printable "$m")\", which no polvo backup has; not using it" ;;
     esac
@@ -140,19 +167,45 @@ volume_restore() {
   while IFS= read -r m; do
     [[ ${m:0:1} == - ]] || die "$file holds a member that is not a plain file (a link, a folder or a device); not using it"
   done <<<"$listing"
+  # One database, and the one this install runs on.
+  [[ $has_dump -eq 0 || $has_sqlite -eq 0 ]] || die "$file holds both db.dump and sqlite.tar, which no polvo backup has; not using it"
+  backup_db=none
+  [[ $has_dump -eq 0 ]] || backup_db=postgres
+  [[ $has_sqlite -eq 0 ]] || backup_db=sqlite
+  [[ $backup_db != none ]] || die "$file is not a polvo backup (manifest, db.dump or sqlite.tar, data.tar.gz)"
+  if [[ $backup_db != "$database" ]]; then
+    die "$file is a backup of a $backup_db install, and this install runs on $database. Restore it onto a $backup_db install$([[ $backup_db == postgres ]] && echo ' (install.sh --postgres)'), or carry the settings across with polvo export-settings and import-settings (README.md, Database). Nothing was changed."
+  fi
   mkdir -p "$bdir"
   work=$(mktemp -d "$bdir/.polvo-restore.XXXXXX")
   RESTORE_WORK=$work
   trap 'rm -rf -- "$RESTORE_WORK"' EXIT
   if [[ $has_secrets -eq 1 ]]; then
-    tar -xf "$file" -C "$work" manifest db.dump data.tar.gz secrets.env || die "$file cannot be read"
+    tar -xf "$file" -C "$work" manifest "$db_member" data.tar.gz secrets.env || die "$file cannot be read"
   else
-    tar -xf "$file" -C "$work" manifest db.dump data.tar.gz || die "$file is not a polvo backup (manifest, db.dump, data.tar.gz)"
+    tar -xf "$file" -C "$work" manifest "$db_member" data.tar.gz || die "$file is not a polvo backup (manifest, $db_member, data.tar.gz)"
   fi
-  for m in manifest db.dump data.tar.gz; do
+  for m in manifest "$db_member" data.tar.gz; do
     [[ -f $work/$m && ! -L $work/$m ]] || die "$file has no plain $m; not using it"
   done
   grep -qx 'format=polvo-volume-backup/1' "$work/manifest" || die "$file is not a polvo volume backup (manifest format)"
+  # A manifest without the line is a backup made before SQLite: Postgres.
+  m=$(sed -n 's/^database=//p' "$work/manifest" | head -n 1)
+  [[ ${m:-postgres} == "$backup_db" ]] || die "$file says database=$(printable "$m") but holds $db_member; not using it"
+  if [[ $database == sqlite ]]; then
+    # The names polvo db-backup writes, files and folders only: nothing else is unpacked.
+    names=$(tar -tf "$work/sqlite.tar" 2>/dev/null) || die "the database copy in $file is not a tar archive"
+    listing=$(tar -tvf "$work/sqlite.tar" 2>/dev/null) || die "the database copy in $file is not a tar archive"
+    while IFS= read -r m; do
+      [[ $m =~ ^(\./?|\./manifest\.json|\./polvo\.db|\./spaces/?|\./spaces/space_[0-9a-f]{32}\.db)$ ]] ||
+        die "the database copy in $file holds \"$(printable "$m")\", which no polvo backup has; not using it"
+    done <<<"$names"
+    while IFS= read -r m; do
+      [[ ${m:0:1} == - || ${m:0:1} == d ]] || die "the database copy in $file holds a link or a device; not using it"
+    done <<<"$listing"
+    grep -qxF './polvo.db' <<<"$names" && grep -qxF './manifest.json' <<<"$names" ||
+      die "the database copy in $file has no polvo.db or manifest.json; not using it"
+  fi
   tar -tzf "$work/data.tar.gz" >/dev/null || die "the data archive in $file is not readable"
   made=$(printable "$(sed -n 's/^created=//p' "$work/manifest" | head -n 1)")
   made_by=$(printable "$(sed -n 's/^polvo_version=//p' "$work/manifest" | head -n 1)")
@@ -178,20 +231,27 @@ volume_restore() {
     rm -f -- "$work/secrets.env"
   fi
 
-  if [[ -z $(compose ps --status running -q db 2>/dev/null) ]]; then
-    log "starting the database"
-    compose up -d --wait --no-build db || die "the database did not start"
+  if [[ $database == postgres ]]; then
+    if [[ -z $(compose ps --status running -q db 2>/dev/null) ]]; then
+      log "starting the database"
+      compose up -d --wait --no-build db || die "the database did not start"
+    fi
+    compose exec -T db pg_restore --list <"$work/db.dump" >/dev/null || die "the dump in $file is not a readable pg_dump -Fc file"
   fi
-  compose exec -T db pg_restore --list <"$work/db.dump" >/dev/null || die "the dump in $file is not a readable pg_dump -Fc file"
 
-  # 2. An install with an account is not empty. Only "no such table" counts as none: any other
-  #    error stops here, so a broken query never passes for an empty install.
+  # 2. An install with an account is not empty. On Postgres only "no such table" counts as none:
+  #    any other error stops here, so a broken query never passes for an empty install. On SQLite
+  #    polvo db-user-count says 0 for no database or no table itself, and fails on anything else.
   rc=0
-  count_out=$(compose exec -T db psql -U polvo -d polvo -tA -c 'select count(*) from "user"' 2>&1) || rc=$?
+  if [[ $database == postgres ]]; then
+    count_out=$(compose exec -T db psql -U polvo -d polvo -tA -c 'select count(*) from "user"' 2>&1) || rc=$?
+  else
+    count_out=$(workspace_cli db-user-count 2>&1) || rc=$?
+  fi
   if [[ $rc -eq 0 ]]; then
-    accounts=$(printf '%s' "$count_out" | tr -d '[:space:]')
+    accounts=$(printf '%s' "$count_out" | tail -n 1 | tr -d '[:space:]')
     [[ $accounts =~ ^[0-9]+$ ]] || die "could not count this install's accounts (got \"$(printable "$accounts")\"); nothing was changed"
-  elif grep -q 'relation "user" does not exist' <<<"$count_out"; then
+  elif [[ $database == postgres ]] && grep -q 'relation "user" does not exist' <<<"$count_out"; then
     accounts=0
   else
     die "could not count this install's accounts ($(printable "$(printf '%s' "$count_out" | head -n 1)")); nothing was changed"
@@ -215,8 +275,14 @@ volume_restore() {
     echo "  0. back up this install first: $safety"
   fi
   echo "  1. stop workspace and test-db (agent runs in progress end)"
-  echo "  2. rename database polvo -> $old_db, create an empty polvo and load the backup's dump"
-  echo "  3. EMPTY the volume $vol and unpack the backup's data into it"
+  if [[ $database == postgres ]]; then
+    echo "  2. rename database polvo -> $old_db, create an empty polvo and load the backup's dump"
+    echo "  3. EMPTY the volume $vol and unpack the backup's data into it"
+  else
+    echo "  2. check the backup's SQLite copy, move the database folder db/ in the volume aside to"
+    echo "     db.before-restore-<time>/ and put the copy in its place (polvo db-restore)"
+    echo "  3. EMPTY the volume $vol (but db/ and db.before-restore-*/) and unpack the backup's data into it"
+  fi
   if [[ $has_secrets -eq 1 ]]; then
     echo "  4. put the backup's CREDENTIALS_MASTER_KEY and BETTER_AUTH_SECRET into polvo.env, nothing else"
     echo "     (the current file is kept as polvo.env.before-restore-$ts)"
@@ -250,12 +316,30 @@ volume_restore() {
 
   log "stopping workspace and test-db"
   compose stop workspace test-db
-  restore_database "$work/db.dump" "$old_db" \
-    "restore of the database failed; the previous database is back and the data volume untouched. Start again with: polvo start"
+  if [[ $database == postgres ]]; then
+    restore_database "$work/db.dump" "$old_db" \
+      "restore of the database failed; the previous database is back and the data volume untouched. Start again with: polvo start"
+  else
+    # The copy goes into the volume's tmp/ (the workspace reads it there), owned by the API's user
+    # (the owner of the volume's top folder), 0700.
+    stage=/var/lib/polvo/tmp/db-restore.$ts.$$
+    log "loading the SQLite copy"
+    "$docker" run --rm -i --network none --entrypoint sh -v "$vol:/var/lib/polvo" "$img" -c \
+      'set -e; d=$1; o=$(stat -c %u:%g /var/lib/polvo); mkdir -p /var/lib/polvo/tmp "$d"; tar --extract --file - --no-same-owner --no-same-permissions -C "$d"; chown "$o" /var/lib/polvo/tmp; chown -R "$o" "$d"; chmod 0700 /var/lib/polvo/tmp "$d"' \
+      sh "$stage" <"$work/sqlite.tar" || die "putting the database copy into the volume failed; the database and the data volume are as they were. Start again with: polvo start"
+    restored=$(workspace_cli db-restore "$stage" 2>&1) || {
+      printf '%s\n' "$restored" >&2
+      die "restore of the database failed (above); the database and the data volume are as they were. Start again with: polvo start"
+    }
+    printf '%s\n' "$restored"
+    previous=$(printf '%s\n' "$restored" | sed -n 's/^The database as it was is in \(\/var\/lib\/polvo\/db\.before-restore-[0-9TZ]*\);.*/\1/p' | head -n 1)
+  fi
 
   log "replacing the contents of the volume $vol"
+  # db/ is the database (restored above, or none on Postgres) and db.before-restore-*/ earlier ones:
+  # kept, and never taken from the archive.
   "$docker" run --rm -i --network none --entrypoint sh -v "$vol:/var/lib/polvo" "$img" -c \
-    'set -e; find /var/lib/polvo -mindepth 1 -delete; tar --extract --gzip --file - --numeric-owner --same-permissions --acls --xattrs -C /var/lib/polvo' \
+    'set -e; find /var/lib/polvo -mindepth 1 -maxdepth 1 ! -name db ! -name "db.before-restore-*" -exec rm -rf -- {} +; tar --extract --gzip --file - --numeric-owner --same-permissions --acls --xattrs --exclude=./db --exclude="./db.before-restore-*" -C /var/lib/polvo' \
     <"$work/data.tar.gz" || die "unpacking the data failed; the volume may be partly restored. ${safety:+The install as it was: $safety. }The database is restored; polvo is stopped."
   log "data volume restored"
 
@@ -288,9 +372,15 @@ volume_restore() {
   if [[ $ok -eq 1 ]]; then log "polvo is healthy"; else warn "$health did not answer within 120 s: polvo logs workspace"; fi
   echo
   log "kept for you to check, then remove when you are satisfied:"
-  log "  database $old_db:"
-  log "    ${vcompose[*]} --project-directory $(dirname "$compose_file") ${POLVO_COMPOSE_PROJECT:+-p $POLVO_COMPOSE_PROJECT }exec -T db dropdb -U polvo $old_db"
-  log "    (with the same DOCKER_CONTEXT or DOCKER_HOST as POLVO_DOCKER_CONTEXT/POLVO_DOCKER_HOST in .env)"
+  if [[ $database == postgres ]]; then
+    log "  database $old_db:"
+    log "    ${vcompose[*]} --project-directory $(dirname "$compose_file") ${POLVO_COMPOSE_PROJECT:+-p $POLVO_COMPOSE_PROJECT }exec -T db dropdb -U polvo $old_db"
+    log "    (with the same DOCKER_CONTEXT or DOCKER_HOST as POLVO_DOCKER_CONTEXT/POLVO_DOCKER_HOST in .env)"
+  elif [[ -n $previous ]]; then
+    log "  the database as it was, $previous in the volume $vol:"
+    log "    $docker run --rm --network none --entrypoint rm -v $vol:/var/lib/polvo $img -rf -- $previous"
+    log "    (with the same DOCKER_CONTEXT or DOCKER_HOST as POLVO_DOCKER_CONTEXT/POLVO_DOCKER_HOST in .env)"
+  fi
   [[ -z $safety ]] || log "  the install as it was before: $safety"
   [[ $has_secrets -eq 0 ]] || log "  the previous settings: $conf/polvo.env.before-restore-$ts (holds the old secrets)"
 }

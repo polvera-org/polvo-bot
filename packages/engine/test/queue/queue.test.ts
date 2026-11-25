@@ -203,7 +203,7 @@ describe.skipIf(!reachable)("the one review queue", () => {
   it("lists a failed stacked child that changed files, saying it failed", async () => {
     const f = await family(t);
     put(f.childDir, "half.txt", lines(2));
-    await t.db((d) => setChildState(d, f.child.id, "failed", { from: ["reported"] }));
+    await setChildState(t.space, f.child.id, "failed", { from: ["reported"] });
     expect(await find(f.child.id)).toMatchObject({
       kind: "ready_child",
       problem: "Its run failed.",
@@ -238,7 +238,7 @@ describe.skipIf(!reachable)("the one review queue", () => {
     const f = await family(t);
     put(f.childDir, "big.txt", lines(1001));
     await leadRun(t, f.lead, [toolStep("merge_child", { child: f.child.id })]);
-    const item = (await t.db((d) => getLiveReviewItem(d, f.child.id)))!;
+    const item = (await getLiveReviewItem(t.space, f.child.id))!;
     const e = (await find(item.id))!;
     expect(e).toMatchObject({
       id: `merge:${item.id}`,
@@ -290,16 +290,14 @@ describe.skipIf(!reachable)("the one review queue", () => {
   });
 
   it("lists an automation step's approval as blocking, named after the automation, linked to its run", async () => {
-    const { automation, run } = await t.db(async (d) => {
-      const a = await createAutomation(d, { name: "Review and fix PRs" });
-      await getOrCreateRoutineThread(d, a.id);
-      const fired = await fireAutomation(d, {
-        automationId: a.id,
-        triggerType: "manual",
-        triggerKey: "queue-test",
-      });
-      return { automation: a, run: fired!.run };
+    const a = await createAutomation(t.space, { name: "Review and fix PRs" });
+    await getOrCreateRoutineThread(t.space, a.id);
+    const fired = await fireAutomation(t.space, {
+      automationId: a.id,
+      triggerType: "manual",
+      triggerKey: "queue-test",
     });
+    const { automation, run } = { automation: a, run: fired!.run };
     const { approvalId } = await t.engine.approvals.request(t.space, {
       origin: {
         kind: "automation",
@@ -330,7 +328,7 @@ describe.skipIf(!reachable)("the one review queue", () => {
     const remote = path.join(t.dataDir, "remotes", `${Math.random().toString(36).slice(2)}.git`);
     mkdirSync(remote, { recursive: true });
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
-    await t.db((d) => updateWorkspace(d, t.ws.id, { remoteUrl: remote }));
+    await updateWorkspace(t.space, t.ws.id, { remoteUrl: remote });
     try {
       const f = await family(t, { base: "branch" });
       expect(f.child.kind).toBe("independent");
@@ -374,10 +372,10 @@ describe.skipIf(!reachable)("the one review queue", () => {
         "the child to wait again",
       );
       // Without a remote there is nowhere to push: not listed.
-      await t.db((d) => updateWorkspace(d, t.ws.id, { remoteUrl: null }));
+      await updateWorkspace(t.space, t.ws.id, { remoteUrl: null });
       expect(await find(f.child.id)).toBeUndefined();
     } finally {
-      await t.db((d) => updateWorkspace(d, t.ws.id, { remoteUrl: null }));
+      await updateWorkspace(t.space, t.ws.id, { remoteUrl: null });
     }
   });
 });

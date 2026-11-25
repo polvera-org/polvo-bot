@@ -4,7 +4,7 @@
 // would give (abilities, needs, contributions) comes from `../plugins/facts.ts`. A harness
 // plugin's CLI install (the workspace container's one-click install) is `/install`, and signing
 // that CLI in from the page ("Log in with your Claude account") is `/sign-in`.
-import { getBootstrap, listPluginStates, withLandlordDb, writeAudit } from "@polvo/db";
+import { getBootstrap, listPluginStates, writeAudit } from "@polvo/db";
 import { TRUSTED_SENDERS_KEY, guard, parseTrustedSenders, validatePluginConfig } from "@polvo/kernel";
 import type { PluginHealth as KernelHealth, PluginManifest as KernelManifest, SecretValue, SpaceRef } from "@polvo/kernel";
 import {
@@ -24,7 +24,7 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../app.js";
 import type { ApiDeps } from "../deps.js";
 import { harnessInstallDto, harnessSignInDto } from "../dto/map.js";
-import { inSpace, requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
+import { requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
 import { ApiError, SETTINGS_ISSUES_MESSAGE, conflict, notFound } from "../http/errors.js";
 import { createRateLimiter } from "../http/rate-limit.js";
 import { MARKET_PLUGIN } from "../market/service.js";
@@ -212,8 +212,8 @@ function slotSecret(key: string, type: string, value: string): SecretValue {
 export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
   const { deps } = ctx;
 
-  const stateMap = async (req: Parameters<typeof inSpace>[0]) =>
-    new Map((await inSpace(req, (db) => listPluginStates(db))).map((r) => [r.pluginId, { enabledAt: r.enabledAt, config: r.config }]));
+  const stateMap = async (req: FastifyRequest) =>
+    new Map((await listPluginStates(spaceOf(req))).map((r) => [r.pluginId, { enabledAt: r.enabledAt, config: r.config }]));
 
   app.get("/api/plugins", { schema: { response: { 200: z.object({ items: z.array(pluginDtoSchema) }) } } }, async (req) => {
     const space = spaceOf(req);
@@ -282,14 +282,12 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
     // who changed it, on which plugin, the member ids before and after.
     if (senders) {
       const change = senders;
-      await inSpace(req, (db) =>
-        writeAudit(db, {
-          actor: { kind: "owner", ref: userOf(req).id },
-          action: "plugin.trusted_senders",
-          target: id,
-          detail: deps.redactor.redactJson(change),
-        }),
-      );
+      await writeAudit(space, {
+        actor: { kind: "owner", ref: userOf(req).id },
+        action: "plugin.trusted_senders",
+        target: id,
+        detail: deps.redactor.redactJson(change),
+      });
     }
     if (b.enabled === true) await deps.kernel.enable(space.id, id);
     if (b.enabled === false) await deps.kernel.disable(space.id, id);
@@ -342,7 +340,7 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
   app.post("/api/plugins/:id/install", { schema: { params: idParam, response: { 200: harnessInstallSchema } } }, async (req) => {
     const s = await installStatus(req.params.id);
     await requireSpaceOwner(req, `Only the space's owner can install ${s.name}.`);
-    const claim = await withLandlordDb((db) => getBootstrap(db));
+    const claim = await getBootstrap();
     if (claim?.ownerUserId !== userOf(req).id)
       throw new ApiError("forbidden", `Only the owner of this server can install ${s.name}: it changes what every space runs.`);
     if (!s.managed) throw conflict(`On this machine you install ${s.name} yourself; polvo uses the one on its PATH or the path in the settings.`);
@@ -381,7 +379,7 @@ function signInRoutes(app: ZApp, deps: ApiDeps): void {
 
   app.post("/api/plugins/:id/sign-in", { schema: { params: idParam, response: { 200: harnessSignInSchema } } }, async (req, reply) => {
     const { login, id, slot, owner } = await signIn(req);
-    const claim = await withLandlordDb((db) => getBootstrap(db));
+    const claim = await getBootstrap();
     const manifest = deps.kernel.manifests().find((m) => m.id === id);
     const field = manifest ? fieldsOf(manifest).find((f) => f.key === slot && f.kind === "secret") : undefined;
     if (!manifest || !field) throw notFound("A sign-in for that plugin");

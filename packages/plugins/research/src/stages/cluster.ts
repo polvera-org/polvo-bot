@@ -1,18 +1,7 @@
 // Stage `cluster`: theme clusters, then stories. Ported from cib `apps/pulse/src/cluster.ts`
 // (online clustering with running-mean centroids, topic fit) and `packages/research/src/stories.ts`
 // (items about one event become one story; social posts join as reactions).
-import {
-  addStoryItems,
-  createCluster,
-  createStory,
-  nearestClusters,
-  updateCluster,
-  updateItem,
-  upsertEmbedding,
-} from "@polvo/db/research";
-
 import { BudgetRefused } from "../spend.js";
-import { dbNow } from "../store/db.js";
 import { fence, parseJsonObject } from "../text/prompt.js";
 import { cosine, PREFIX, runningMean } from "../text/vec.js";
 import { isSocialPlatform, mutualOverlap, urlKey } from "../text/urls.js";
@@ -42,16 +31,11 @@ export function clusterText(e: Pick<Enrichment, "summary" | "topic_label" | "ent
 const judgesFit = (model: string) => !model.startsWith("local-");
 
 async function themeClusters(env: StageEnv, counts: Counts): Promise<void> {
-  const { rows, since } = await env.store.run(env.space, async (h) => ({
-    since: new Date((await dbNow(h)).getTime() - CLUSTER_WINDOW_DAYS * 86_400_000),
-    rows: await h.sql<{ id: string; enrichment: Enrichment }>(
-      `select id, enrichment from rs_items
-        where enrichment is not null and duplicate_of is null and cluster_id is null
-          and first_seen_at >= now() - make_interval(days => $1)
-        order by first_seen_at, id limit 500`,
-      [OPEN_WINDOW_DAYS],
-    ),
-  }));
+  const since = new Date(Date.now() - CLUSTER_WINDOW_DAYS * 86_400_000);
+  const rows = (await env.store.unclusteredItems(env.space, {
+    days: OPEN_WINDOW_DAYS,
+    limit: 500,
+  })) as { id: number; enrichment: Enrichment }[];
   if (!rows.length) return;
   const embed = env.clients.embed;
   // An unreachable embedding service fails the step, so its retries apply.
@@ -68,26 +52,18 @@ async function themeClusters(env: StageEnv, counts: Counts): Promise<void> {
       : [];
   for (const [i, row] of rows.entries()) {
     const vec = vecs[i]!;
-    const itemId = Number(row.id);
-    await env.store.tx(env.space, async ({ db }) => {
-      await upsertEmbedding(db, itemId, embed.model, vec);
-      const fit = topicVecs.length ? Math.max(...topicVecs.map((t) => cosine(vec, t))) : null;
-      const [near] = await nearestClusters(db, vec, { since, limit: 1 });
-      let clusterId: number;
-      if (near && 1 - near.distance >= CLUSTER_COSINE) {
-        clusterId = near.cluster.id;
-        await updateCluster(db, clusterId, {
-          centroid: runningMean(near.cluster.centroid, near.cluster.nItems, vec),
-          nItems: near.cluster.nItems + 1,
-        });
-      } else {
-        clusterId = (
-          await createCluster(db, { label: row.enrichment.topic_label, centroid: vec, nItems: 1 })
-        ).id;
-        add(counts, "clusters_created");
-      }
-      await updateItem(db, itemId, { clusterId, brandFit: fit });
+    const fit = topicVecs.length ? Math.max(...topicVecs.map((t) => cosine(vec, t))) : null;
+    const { created } = await env.store.clusterResearchItem(env.space, {
+      itemId: row.id,
+      model: embed.model,
+      vec,
+      fit,
+      label: row.enrichment.topic_label,
+      since,
+      minCosine: CLUSTER_COSINE,
+      merge: runningMean,
     });
+    if (created) add(counts, "clusters_created");
     add(counts, "clustered");
   }
 }
@@ -238,45 +214,23 @@ function sameStoryLlm(env: StageEnv): SameStoryAs | undefined {
 }
 
 async function stories(env: StageEnv, counts: Counts): Promise<void> {
-  const { items, open } = await env.store.run(env.space, async ({ sql }) => {
-    const items = await sql<{
-      id: string;
-      url: string;
-      title: string | null;
-      text: string | null;
-      platform: string;
-    }>(
-      `select i.id, i.url_canonical as url, i.title, i.text, i.platform from rs_items i
-        where i.duplicate_of is null and i.first_seen_at >= now() - make_interval(days => $1)
-          and not exists (select 1 from rs_story_items si where si.item_id = i.id)
-        order by i.first_seen_at, i.id limit 1000`,
-      [UNSTORIED_DAYS],
-    );
-    const rows = await sql<{
-      id: string;
-      title: string;
-      url: string | null;
-      item_title: string | null;
-    }>(
-      `select s.id, s.title, i.url_canonical as url, i.title as item_title
-         from rs_stories s
-         left join rs_story_items si on si.story_id = s.id
-         left join rs_items i on i.id = si.item_id
-        where s.status = 'open' and s.last_seen >= now() - make_interval(days => $1)
-        order by s.id`,
-      [OPEN_WINDOW_DAYS],
-    );
-    const byId = new Map<number, StoryState>();
-    for (const r of rows) {
-      const id = Number(r.id);
-      let s = byId.get(id);
-      if (!s)
-        byId.set(id, (s = { id, title: r.title, urls: new Set(), titles: [r.title], vecs: [] }));
-      if (r.url) s.urls.add(urlKey(r.url));
-      if (r.item_title) s.titles.push(r.item_title);
-    }
-    return { items: items.map((r) => ({ ...r, id: Number(r.id) })), open: [...byId.values()] };
+  const found = await env.store.storyCandidates(env.space, {
+    itemDays: UNSTORIED_DAYS,
+    openDays: OPEN_WINDOW_DAYS,
   });
+  const items = found.items;
+  const byId = new Map<number, StoryState>();
+  for (const r of found.open) {
+    let s = byId.get(r.id);
+    if (!s)
+      byId.set(
+        r.id,
+        (s = { id: r.id, title: r.title, urls: new Set(), titles: [r.title], vecs: [] }),
+      );
+    if (r.url) s.urls.add(urlKey(r.url));
+    if (r.itemTitle) s.titles.push(r.itemTitle);
+  }
+  const open = [...byId.values()];
   add(counts, "story_items", items.length);
   if (!items.length) return;
   const sameStoryAs = sameStoryLlm(env);
@@ -285,27 +239,22 @@ async function stories(env: StageEnv, counts: Counts): Promise<void> {
     ...(sameStoryAs ? { sameStoryAs } : {}),
   });
   if (asks) add(counts, "same_story_checks", asks);
-  await env.store.tx(env.space, async ({ db, sql }) => {
-    const touched = [...new Set(assignments.map((a) => a.state))];
-    for (const si of touched) {
-      const s = states[si]!;
-      if (s.id !== null) continue;
-      s.id = (await createStory(db, { title: s.title.slice(0, 300) })).id;
-      add(counts, "stories_created");
-    }
-    for (const si of touched) {
-      const s = states[si]!;
-      const mine = assignments.filter((a) => a.state === si);
-      await addStoryItems(
-        db,
-        s.id!,
-        mine.map((a) => ({ itemId: a.itemId, role: a.role })),
-      );
-      add(counts, "stories_attached", mine.length);
-    }
-    await sql("update rs_stories set last_seen = now() where id = any($1::bigint[])", [
-      touched.map((si) => states[si]!.id),
-    ]);
+  const touched = [...new Set(assignments.map((a) => a.state))];
+  const ids = await env.store.attachStoryItems(
+    env.space,
+    touched.map((si) => ({
+      storyId: states[si]!.id,
+      title: states[si]!.title.slice(0, 300),
+      items: assignments
+        .filter((a) => a.state === si)
+        .map((a) => ({ itemId: a.itemId, role: a.role })),
+    })),
+  );
+  touched.forEach((si, i) => {
+    const s = states[si]!;
+    if (s.id === null) add(counts, "stories_created");
+    s.id = ids[i]!;
+    add(counts, "stories_attached", assignments.filter((a) => a.state === si).length);
   });
 }
 

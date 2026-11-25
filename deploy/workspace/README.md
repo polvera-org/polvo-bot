@@ -12,7 +12,8 @@ child process dropped to a pool user. The design is
 | `Dockerfile` | The image. Built from the repository root. |
 | `entrypoint.sh` | Starts the container: firewall first, then the app as `polvo`. |
 | `seccomp.json` | The seccomp profile to run it with, on every runtime. |
-| `compose.yaml` | The stack: `workspace` (this image), `db` (live Postgres), `test-db` (the runs' test Postgres). |
+| `compose.yaml` | The stack: `workspace` (this image, its database SQLite in the data volume) and `test-db` (the runs' test Postgres). |
+| `compose.postgres.yaml` | Postgres instead of SQLite, on top of it: `db` (live Postgres) and its volume. See [Database](#database). |
 | `compose.dev.yaml` | The development stack `pnpm dev:stack` runs (target `base`, the repository mounted read-only with its secret files covered, project `polvo-dev`). See docs/dev.md. |
 | `compose.isolation.yaml` | The stack `pnpm test:isolation` runs the isolation suites in (target `base`, the repository mounted read-only, project `polvo-isolation`). See CONTRIBUTING.md. |
 | `compose.homelab.yaml` | The homelab's shape on top of it: bind-mounted data, Postgres on loopback, journald. The homelab runs it since 2026-11-21 ([how](../../docs/research/workspace-container-homelab-cutover.md)). |
@@ -20,7 +21,7 @@ child process dropped to a pool user. The design is
 | `polvo` | The command an install uses: start, stop, status, logs, verify, doctor, upgrade, rollback, backup, restore, uninstall. Installed as `<install dir>/bin/polvo`. |
 | `../homelab/backup.sh`, `../homelab/restore.sh` | Backups. Their `--volume` mode is what `polvo backup` and `polvo restore` run. |
 | `env.example` | Template of `polvo.env`: the app's settings and secrets. |
-| `postgres.env.example` | Template of `postgres.env`: the live database's password. |
+| `postgres.env.example` | Template of `postgres.env`: the live database's password, on Postgres only. |
 | `test-postgres.env.example` | Template of `test-postgres.env`: the test database's superuser password. |
 | `../../.dockerignore` | The build context, as an allowlist: what the image needs, minus secrets and host builds. |
 | `../../.github/workflows/image.yml` | Builds and publishes the image for both architectures on a release tag. |
@@ -116,14 +117,14 @@ ghcr.io` with a token that may read it. The workflow has not run yet.
 After `publish`, the `release` job makes the files `install.sh --source release` fetches, with
 `release-assets.sh <version> <digest> <out dir>` from this folder:
 
-- the nine files an install holds (`compose.yaml`, `seccomp.json`, the three `*.example`
-  templates, `polvo`, `install.sh`, `backup.sh`, `restore.sh`);
+- the ten files an install holds (`compose.yaml`, `compose.postgres.yaml`, `seccomp.json`, the
+  three `*.example` templates, `polvo`, `install.sh`, `backup.sh`, `restore.sh`);
 - `install.sh` stamped with `DEFAULT_VERSION`, `DEFAULT_DIGEST` (the image digest just published)
-  and `RELEASE_SUMS` (the sha256 of the eight other files), so the one file you fetch over TLS
+  and `RELEASE_SUMS` (the sha256 of the nine other files), so the one file you fetch over TLS
   pins the image and anchors the rest, provided that file is the release's own: someone who can
   replace the release's files can replace it too, with sums and a digest to match. Check it with
   `gh attestation verify` (below) before you run it;
-- `SHA256SUMS` of all nine.
+- `SHA256SUMS` of all ten.
 
 It signs them with a GitHub artifact attestation (`actions/attest-build-provenance`: keyless
 Sigstore, the workflow's own identity, nothing to keep secret), and attaches the files and the
@@ -293,13 +294,14 @@ user's alone), so it must run as `polvo`.
 
 ## Run the stack
 
-`compose.yaml` runs three services in the Compose project `polvo`:
+`compose.yaml` runs two services in the Compose project `polvo`, and `compose.postgres.yaml`
+adds a third when you choose Postgres ([Database](#database)):
 
 | Service | What | Reachable from |
 | --- | --- | --- |
-| `workspace` | This image: API and web app on 4420, pages on 4430. | The host, on `127.0.0.1` only (ports below). |
-| `db` | `pgvector/pgvector:0.8.0-pg17`, data in the volume `polvo_pgdata`. | The workspace only, as `db:5432`. Not published. |
-| `test-db` | The same image, data in memory, on `127.0.0.1:5442` inside the workspace's network namespace (`network_mode: service:workspace`). | Inside the workspace container only. |
+| `workspace` | This image: API and web app on 4420, pages on 4430. Its database is SQLite in the data volume (`/var/lib/polvo/db`) unless polvo.env names a Postgres. | The host, on `127.0.0.1` only (ports below). |
+| `test-db` | `pgvector/pgvector:0.8.0-pg17`, data in memory, on `127.0.0.1:5442` inside the workspace's network namespace (`network_mode: service:workspace`). | Inside the workspace container only. |
+| `db` (compose.postgres.yaml) | The same image, data in the volume `polvo_pgdata`. | The workspace only, as `db:5432`. Not published. |
 
 Run users (the pool uids) reach `test-db` on loopback and the proxies on 4421-4423, and nothing
 else: not `db`, not the API, not the internet (`polvo.nft`). The firewall knows nothing about
@@ -314,11 +316,9 @@ Docker Engine 25 or newer (health check `start_interval`) with Compose 2.17 or n
 # 1. Volumes, once. They are `external`: no compose command deletes them, `down -v` included.
 docker volume create polvo_data
 docker volume create polvo_harness
-docker volume create polvo_pgdata
 
 # 2. Settings and secrets, readable by you only (each template says what to generate).
 install -m 0600 env.example polvo.env
-install -m 0600 postgres.env.example postgres.env
 install -m 0600 test-postgres.env.example test-postgres.env
 #    openssl rand -hex 24 for each password (into the env file and the matching URL in polvo.env),
 #    openssl rand -hex 32 for BETTER_AUTH_SECRET and CREDENTIALS_MASTER_KEY,
@@ -329,7 +329,7 @@ echo "POLVO_VERSION=dev" >> .env
 echo "POLVO_BUILD=$(git rev-parse --short=12 HEAD)" >> .env
 docker compose build workspace
 
-# 4. Start, and wait until all three are healthy.
+# 4. Start, and wait until both are healthy.
 docker compose up -d --wait
 curl -fsS http://127.0.0.1:4420/health
 ```
@@ -344,8 +344,9 @@ echo "POLVO_IMAGE_DIGEST=sha256:<digest>" >> .env
 docker compose pull workspace
 ```
 
-The rest of this folder (`compose.yaml`, `seccomp.json`, the three `*.example` templates) is still
-needed beside `.env`. [Install](#install) does all of this for you.
+The rest of this folder (`compose.yaml`, `seccomp.json`, the `*.example` templates) is still
+needed beside `.env`. [Install](#install) does all of this for you (on SQLite; `--postgres` for
+Postgres).
 
 Then open `POLVO_PUBLIC_URL` (`http://localhost:4420`) and enter `POLVO_SETUP_TOKEN` on the setup
 screen. `polvo.env`, `postgres.env`, `test-postgres.env` and `.env` are ignored by git and by the
@@ -354,6 +355,114 @@ image build (`.gitignore` here, `../../.dockerignore`).
 The secrets reach the containers through `env_file`; nothing secret is in `compose.yaml`. Anyone
 who can use the Docker socket can read them (`docker inspect`); that person is already root on the
 machine. Run users cannot read them.
+
+### Database
+
+One setting in polvo.env chooses the database:
+
+| polvo.env | Database |
+| --- | --- |
+| neither `POLVO_DB` nor `DATABASE_URL` (the default) | SQLite in `$POLVO_DATA_DIR/db`: `/var/lib/polvo/db` in the data volume |
+| `POLVO_DB=sqlite:/absolute/dir` | SQLite in that folder (an absolute path) |
+| `POLVO_DB=postgres://…` | Postgres at that URL |
+| `DATABASE_URL=postgres://…` alone | Postgres, as every install made before SQLite became the default |
+
+Both `POLVO_DB` and `DATABASE_URL` set is a boot error: the two could name different databases.
+The boot log names what it opened, without credentials:
+
+```sh
+docker compose logs workspace | grep '"database: '
+# … "msg":"database: sqlite /var/lib/polvo/db"   or   "database: postgres db:5432/polvo"
+```
+
+When neither is set but the install looks like it meant Postgres (a `PGHOST`, `POSTGRES_*` or
+similar variable is set, or the data folder already holds files but no SQLite database), the API
+still starts on a new, empty SQLite database and logs a warning that says so. If you see it on an
+install that ran on Postgres, set `POLVO_DB=postgres://…` (or put `DATABASE_URL` back) and
+restart; to keep SQLite and silence it, set `POLVO_DB=sqlite:/var/lib/polvo/db`.
+
+**SQLite** (the default): `polvo.db` holds the accounts and the list of spaces, and
+`spaces/<schema>.db` one file per space. WAL mode; every file `0600` and the folders `0700`,
+polvo's own, so a run user is refused them (`polvo verify` checks it when the agent's computer is
+on). The `sqlite-vec` extension ships in the image and is required: without it the API does not
+start. Migrations run at boot for `polvo.db`, and for each space when it is next opened.
+[`polvo backup` and `polvo restore`](#backup-and-restore) cover it, through `polvo db-backup` and
+`polvo db-restore` inside the container; they expect the database in the default place,
+`/var/lib/polvo/db`.
+
+SQLite allows one polvo process per database. The API holds a lock (`polvo.db.lock`, released by
+the kernel when the process ends, even on a crash) for as long as it runs. A `polvo` command that
+needs the database (`migrate`, `reset-password`, `export-settings`, `import-settings`,
+`db-restore`) run while the API holds it stops with "The polvo server (pid N) has this SQLite
+database open …". Stop the server, run the command, start the server:
+
+```sh
+docker compose stop workspace
+docker compose run --rm --no-deps workspace node /opt/polvo/current/apps/api/bin/polvo.mjs migrate
+docker compose up -d --wait
+```
+
+`db-backup` and `db-user-count` read without the lock and work while the API runs.
+
+Postgres is opt-in, in `compose.postgres.yaml` (`install.sh --postgres` does this for a new
+install):
+
+```sh
+docker volume create polvo_pgdata
+install -m 0600 postgres.env.example postgres.env     # POSTGRES_PASSWORD: openssl rand -hex 24
+# polvo.env: uncomment DATABASE_URL and put the same password in it.
+echo "COMPOSE_FILE=compose.yaml:compose.postgres.yaml" >> .env
+docker compose up -d --wait
+```
+
+An install made before SQLite became the default keeps its Postgres: `DATABASE_URL` in polvo.env
+still names it, `install.sh` and `bin/polvo` add `compose.postgres.yaml` whenever `postgres.env`
+is in the install's folder, and by hand you add the `COMPOSE_FILE` line above. Without that line
+Compose no longer manages the `db` container, and the API cannot reach a stopped one; it never
+switches to an empty SQLite by itself, because `DATABASE_URL` decides.
+
+#### From Postgres to SQLite
+
+There is no copy of the whole database between the two. `polvo export-settings` and
+`polvo import-settings` move the settings, the part you would have to set up again by hand:
+
+| Moves | Stays behind |
+| --- | --- |
+| Users and their sign-in (password hashes: the same password works), spaces and members, push preferences | Chats, sessions, messages and runs |
+| Per space: settings, agents, skills, saved logins (credentials), workspaces, automations (not their runs), plugin state, permission rules, watched GitHub repositories, the market watchlist | Approvals, spend, the audit log, GitHub review history, research data, published pages |
+
+Pages are content, not settings, and are never in the file; `polvo backup` keeps them. Ids are
+kept, so every reference still holds. The data volume (repositories, memory, agent homes) is not
+touched by the move.
+
+The import needs the same `CREDENTIALS_MASTER_KEY` as the export: it opens one saved login before
+writing anything, and stops with `credentials_key_mismatch` otherwise. It needs an empty database
+(no user, no space); any failure removes what it wrote, so the target is empty again. The file
+holds password hashes and encrypted credentials: keep it in the data volume (0600, polvo's) and
+delete it once imported. From this folder, on an image that has the two commands:
+
+```sh
+# 1. Stop the API; the database keeps running. Export from Postgres.
+docker compose -f compose.yaml -f compose.postgres.yaml stop workspace
+docker compose -f compose.yaml -f compose.postgres.yaml run --rm --no-deps workspace \
+  node /opt/polvo/current/apps/api/bin/polvo.mjs export-settings /var/lib/polvo/settings.json
+
+# 2. Point the install at SQLite: in polvo.env comment out DATABASE_URL; in .env delete the
+#    COMPOSE_FILE line (or stop naming compose.postgres.yaml).
+
+# 3. Import into the new SQLite database, then delete the file.
+docker compose run --rm --no-deps workspace \
+  node /opt/polvo/current/apps/api/bin/polvo.mjs import-settings /var/lib/polvo/settings.json
+docker compose run --rm --no-deps workspace rm /var/lib/polvo/settings.json
+
+# 4. Start on SQLite; --remove-orphans stops the old db container (its volume stays).
+docker compose up -d --wait --remove-orphans
+docker compose exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs verify
+```
+
+Sign in with the same account; `docker compose logs workspace` shows `database: sqlite
+/var/lib/polvo/db`. Keep `polvo_pgdata` until you are sure, then `docker volume rm polvo_pgdata`.
+To go back, restore the two lines from step 2 and `docker compose up -d --wait`.
 
 ### Harness CLIs: install, then sign in
 
@@ -603,8 +712,9 @@ pull" until it is.
    on the install's disk.
 6. **Install dir** (`--dir`, default `~/.polvo`, or `POLVO_HOME`): mode 0700. A non-empty folder
    that is not a polvo install is refused.
-7. **Files**: `compose.yaml`, `seccomp.json`, the three `*.example` templates, `install.sh`,
-   `backup.sh`, `restore.sh` and `bin/polvo`, from the clone or the release.
+7. **Files**: `compose.yaml`, `compose.postgres.yaml`, `seccomp.json`, the three `*.example`
+   templates, `install.sh`, `backup.sh`, `restore.sh` and `bin/polvo`, from the clone or the
+   release.
 8. **Ports**: 4420 and 4430 on 127.0.0.1 (`--port`, `--pages-port`). A port something else
    listens on is left alone; the next free one is offered (taken with `--yes`). The stack's
    network: 172.30.44.0/24, or the next free 172.30.50-59.0/24 when another Docker network has it
@@ -612,16 +722,22 @@ pull" until it is.
    on a Mac) gets a warning.
 9. **Settings**: `.env` (what Compose reads, plus how `polvo` reaches the runtime:
    `POLVO_DOCKER_CONTEXT` or `POLVO_DOCKER_HOST`, `POLVO_RUNTIME_CLI`, `POLVO_COMPOSE`,
-   `POLVO_SOURCE` and `POLVO_INSTALL_ID`). No secrets in it. Every value is checked first
+   `POLVO_SOURCE` and `POLVO_INSTALL_ID`; on Postgres also `POLVO_PG_VOLUME` and
+   `COMPOSE_FILE=compose.yaml:compose.postgres.yaml`). No secrets in it. The database: SQLite in
+   the data volume for a new install, Postgres with `--postgres`; an existing install keeps its
+   own (Postgres when `postgres.env` is in its folder), and `--postgres` on a SQLite install is
+   refused before anything changes (moving one: [Database](#database)). Every value is checked first
    (`--version` like `1.2.3`, `--image` of `a-z0-9.:/_-`, `--subnet` four octets ending `.0/24`,
    no control character anywhere), so none can add a line to `.env`.
-10. **Secrets**, once: `polvo.env`, `postgres.env`, `test-postgres.env`, mode 0600, from the
-   templates, with `openssl rand` for both database passwords, `BETTER_AUTH_SECRET`,
-   `CREDENTIALS_MASTER_KEY` and `POLVO_SETUP_TOKEN`. Never printed, never on a command line.
-   Never rewritten: a re-run keeps them, and stops when only some of the three are there.
+10. **Secrets**, once: `polvo.env` and `test-postgres.env` (and `postgres.env` on Postgres), mode
+   0600, from the templates, with `openssl rand` for the database passwords (the test server's,
+   and the live one's on Postgres, whose `DATABASE_URL` it writes into `polvo.env`; on SQLite that
+   line stays commented out), `BETTER_AUTH_SECRET`, `CREDENTIALS_MASTER_KEY` and
+   `POLVO_SETUP_TOKEN`. Never printed, never on a command line. Never rewritten: a re-run keeps
+   them, and stops when only some of them are there.
 11. **Image, volumes, start**: `polvo pull` (the image by version, plus `@digest` when pinned),
-    then the three volumes (`<project>_data`, `_harness`, `_pgdata`) when missing, labelled with
-    the install id, then `polvo start`, which waits for `/health`. When the API refuses to boot
+    then the volumes (`<project>_data`, `_harness`, and `_pgdata` on Postgres) when missing,
+    labelled with the install id, then `polvo start`, which waits for `/health`. When the API refuses to boot
     because its self-test of the walls failed (`POLVO_REQUIRE_ISOLATION=1`), the stack is stopped
     and the exit is 5, so `restart: unless-stopped` does not loop it; any other failed start is
     stopped too (exit 1).
@@ -653,7 +769,8 @@ and every variable of [Settings Compose reads](#settings-compose-reads)) are ign
 | `--dir <path>` | Install dir (default `~/.polvo`). |
 | `--version <v>`, `--digest sha256:<hex>`, `--image <name>` | What to run. Default: the clone's `API_VERSION`, or the release's. |
 | `--project <name>` | Compose project, and the volume prefix (default `polvo-ws`). A second install on one runtime needs its own, plus its own ports and `--subnet`. A project or volume of that name that this install did not create is refused (exit 6). |
-| `--port`, `--pages-port`, `--subnet` | See step 7. |
+| `--port`, `--pages-port`, `--subnet` | See step 8. |
+| `--postgres` | A new install on Postgres (`compose.postgres.yaml`, `postgres.env`, the volume `<project>_pgdata`) instead of SQLite in the data volume. An existing install keeps its database; on a SQLite one the flag is refused. |
 | `--install-runtime=colima\|docker-desktop\|get-docker\|none` | Your consent to install that runtime when none is there. |
 | `--wait-runtime[=<secs>]` | Wait for an installed runtime to start (default 300 s). |
 | `--source <clone dir>\|release` | Where the files come from (default: see [Install](#install)). Files from a clone get none of the release checks. |
@@ -706,7 +823,7 @@ a warning; one with no pid in it is refused, with the `rm -r` to remove it.
 | `polvo status` | The containers, and whether `/health` answers. |
 | `polvo logs [workspace\|db\|test-db] [-f]` | The last 200 lines. |
 | `polvo verify` | The isolation self-test, line by line ([Check the walls](#check-the-walls)). |
-| `polvo doctor` | OS, runtime and endpoint, engine and Compose versions, image, ports, volumes, free disk, the secret files' modes (never their content), health and the self-test. |
+| `polvo doctor` | OS, runtime and endpoint, engine and Compose versions, image, ports, the database (SQLite or Postgres) and its volumes, free disk, the secret files' modes (never their content), health and the self-test. |
 | `polvo pull` | The pinned image (and Postgres) when missing. |
 | `polvo upgrade [version] [--digest sha256:…] [--no-backup] [--allow-unpinned]` | See [Upgrade](#upgrade). |
 | `polvo rollback` | Back to the version before the last upgrade, then `/health` and `polvo verify` (a failure stops the stack, exit 5). Migrations are not undone; `polvo.env` stays as it is now. |
@@ -721,8 +838,9 @@ polvo upgrade <version> --digest sha256:<digest>   # both from the release notes
 ```
 
 In order: a backup (no secrets) into `<install dir>/backups/pre-upgrade-<old>-to-<new>-<time>.tar`
-(when the database is not running it is started for that; when it does not start, the upgrade is
-refused and nothing changes; `--no-backup` is the explicit way past that, and says so); a copy of
+(on Postgres, when the database is not running it is started for that; when it does not start,
+the upgrade is refused and nothing changes; `--no-backup` is the explicit way past that, and says
+so; on SQLite a stopped stack is backed up through a one-off container); a copy of
 `.env`, `polvo.env`, the compose and seccomp files and the scripts into `<install dir>/rollback/`;
 the new version's files and settings (through `install.sh --no-start`, so secrets are untouched);
 the new image pulled before anything stops; `up -d --wait`, `/health` and `polvo verify`. When the
@@ -746,13 +864,29 @@ polvo restore ~/polvo-backup.tar               # onto an empty install
 polvo restore ~/polvo-backup.tar --force       # onto one in use; a backup of it is taken first
 ```
 
-The archive is one file, mode 0600, made by `../homelab/backup.sh --volume`: the database
-(`pg_dump -Fc` through `compose exec db`), the data volume (GNU tar with numeric owners, ACLs and
-xattrs, run in a throwaway `pgvector/pgvector` container and streamed out, so it works the same on
-every runtime; `runs/` and `tmp/` left out, as on the homelab, and the tool homes under
-`agent-home/*/`: `.local`, `.cargo/bin`, `.cargo/registry`, `.cargo/git`, `go` and `tool-cache`,
-which are reinstallable), and a manifest. The harness volume
-is not in it: the CLIs are installed again from the plugin's page.
+The archive is one file, mode 0600, made by `../homelab/backup.sh --volume`: the database, the
+data volume (GNU tar with numeric owners, ACLs and xattrs, run in a throwaway `pgvector/pgvector`
+container and streamed out, so it works the same on every runtime; `runs/` and `tmp/` left out, as
+on the homelab, and the tool homes under `agent-home/*/`: `.local`, `.cargo/bin`,
+`.cargo/registry`, `.cargo/git`, `go` and `tool-cache`, which are reinstallable), and a manifest
+(`database=sqlite|postgres` among its lines). The harness volume is not in it: the CLIs are
+installed again from the plugin's page.
+
+The database, by install:
+
+- **SQLite** (`sqlite.tar`): `polvo db-backup` runs inside the workspace container, as polvo
+  (`compose exec`; a one-off `compose run` of the same image when the stack is stopped). It copies
+  `polvo.db` and every `spaces/<schema>.db` with SQLite's `VACUUM INTO` through a read-only
+  connection, so the API keeps running and writing, checks each copy with `PRAGMA
+  integrity_check`, and writes `manifest.json` with each file's schema version; folders 0700,
+  files 0600, into the volume's `tmp/`, which is streamed out and then removed. Each file is a
+  consistent copy of itself, not of the same instant as the others: a space created while the
+  backup runs may be missing from it. The live `db/` (and any `db.before-restore-*/`) is left out
+  of the data archive.
+- **Postgres** (`db.dump`): `pg_dump -Fc` through `compose exec db`.
+
+A backup restores onto an install of the same database only; to move between them, use
+`polvo export-settings` and `import-settings` ([Database](#database)).
 
 **The key and the known sign-in files are left out by default.** The dump holds every saved
 login (Claude token, Cursor key, GitHub, Slack) encrypted with `CREDENTIALS_MASTER_KEY`. An
@@ -778,18 +912,31 @@ always holds a 16-hex fingerprint of the key (a truncated sha256), so a restore 
 whether this install's key matches, and `agent_sign_ins=left-out|included`.
 
 `polvo restore` (`../homelab/restore.sh --volume`) treats the archive as untrusted input. Without
-`--yes` it needs a terminal, and says so before anything starts. It reads only the archive's four
-known members, each once and each a plain file (a link, folder or device is refused); refuses a
-backup made by a newer polvo than the install's (upgrade first); from `secrets.env` takes exactly
+`--yes` it needs a terminal, and says so before anything starts. It reads only the archive's known
+members (`manifest`, `data.tar.gz`, `db.dump` or `sqlite.tar`, `secrets.env`), each once and each a
+plain file (a link, folder or device is refused); refuses a backup of the other database, and a
+`sqlite.tar` holding anything but `manifest.json`, `polvo.db` and `spaces/<schema>.db` files;
+refuses a backup made by a newer polvo than the install's (upgrade first); from `secrets.env` takes exactly
 one `CREDENTIALS_MASTER_KEY` and one `BETTER_AUTH_SECRET` of 64 hex each (else it refuses the
 archive), and ignores any other line, naming it in the plan; refuses onto an install that has an
 account unless `--force`, which takes a full backup of it first
 (`<install dir>/backups/pre-restore-<time>.tar`), and stops when the accounts cannot be counted
-(any error but "no such table"); prints the plan, including whether saved logins will be
-readable; asks you to type `restore` (`--yes` skips that, for scripts); stops `workspace` and
-`test-db`; renames the database aside (`polvo_before_restore_<time>`, kept, the command to drop it
-is printed) and loads the dump, putting the old one back when that fails; empties the data volume
-and unpacks into it; with `secrets.env`, puts those two keys and nothing else into `polvo.env`
+(on Postgres any error but "no such table"; on SQLite `polvo db-user-count`, which reads without
+the lock, says 0 for no database and fails on anything else); prints the plan, including whether
+saved logins will be readable; asks you to type `restore` (`--yes` skips that, for scripts); stops
+`workspace` and `test-db`; then the database:
+
+- **SQLite**: unpacks `sqlite.tar` into the volume's `tmp/` and runs `polvo db-restore` in a
+  one-off container of the workspace image. It takes the database's lock (so the API must be
+  stopped), refuses a file of a newer schema than this polvo's or one its manifest does not
+  describe, copies and checks every file (`integrity_check`) into a new folder beside `db/`, then
+  moves `db/` aside to `db.before-restore-<time>/` (kept; the command to remove it is printed)
+  and the new folder into its place, `0700` with its files `0600`. When it fails, the database
+  and the data volume are as they were.
+- **Postgres**: renames the database aside (`polvo_before_restore_<time>`, kept, the command to
+  drop it is printed) and loads the dump, putting the old one back when that fails.
+
+It then empties the data volume (but `db/` and `db.before-restore-*/`) and unpacks into it; with `secrets.env`, puts those two keys and nothing else into `polvo.env`
 (the old file kept as `polvo.env.before-restore-<time>`; everyone signs in again); starts the
 stack, waits for `/health` and runs `polvo verify` (a failure stops the stack, exit 5). The
 restore needs the same `POLVO_AGENT_POOL` as the backup (numeric owners).
@@ -808,9 +955,10 @@ polvo uninstall --delete-data      # asks you to type "delete"; --yes skips that
 
 The containers and the network go; the volumes and the install dir stay. It first checks that
 every container and network of the project carries this install's id, and refuses otherwise. With
-`--delete-data` it lists exactly what is lost (the database volume: every account, space, chat
-and setting and every saved login; the data volume: repositories, checkouts, memory, pages, agent
-homes; the harness volume: the CLIs) and deletes the three volumes only after you type `delete`,
+`--delete-data` it lists exactly what is lost (the database: every account, space, chat and
+setting and every saved login, in the data volume on SQLite or the database volume on Postgres;
+the data volume: repositories, checkouts, memory, pages, agent homes; the harness volume: the CLIs)
+and deletes the volumes only after you type `delete`,
 or with `--yes`, and only a volume whose `org.polvera.polvo.install` label is this install's id.
 A volume without it (made before labels, or by something else) is kept, and the command to delete
 it yourself is printed.
@@ -850,7 +998,9 @@ above the current folder of a piped script, a release's `install.sh` inside a cl
 the subnet, the `POLVO_TTY` hook, release mode (built-in sums, the new version's sums,
 `SHA256SUMS`, the signature with and without `gh`, no digest), backup (sign-in files left out),
 restore (extra keys in `secrets.env`, a link member, a doubled member, a newer backup, a failed
-account count), upgrade (a failed pull, an interrupt, the database down, `--no-backup`, a failed
+account count), SQLite backup and restore (db-backup through a running and a stopped stack, `db/`
+out of the data archive, db-user-count, db-restore and a failed one, a backup of the other
+database, a stray name in `sqlite.tar`), `--postgres` (and refused on a SQLite install), upgrade (a failed pull, an interrupt, the database down, `--no-backup`, a failed
 wall check), rollback, the lock (held by a live pid for every command that takes it, and a stale
 one taken over), uninstall.
 Not covered: an upgrade whose new version fails health (same path as a failed wall check, but the

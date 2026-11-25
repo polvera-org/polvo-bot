@@ -149,9 +149,7 @@ function reviewNode(scopeOf: ScopeOf): NodeType<GithubReviewNodeConfig, GithubRe
       if (!s) return off;
       if (wait.kind !== "run")
         return { status: "failed", error: `cannot resume from a ${wait.kind} wait`, reason: "error" };
-      const row = await s.deps.store.run(s.space, (db) =>
-        findGhRunOfNode(db, { automationRunId: ctx.automationRunId, nodeId: ctx.nodeId, kind: "review" }),
-      );
+      const row = await findGhRunOfNode(s.space, { automationRunId: ctx.automationRunId, nodeId: ctx.nodeId, kind: "review" });
       if (!row) return { status: "failed", error: "The review's ledger row is gone.", reason: "error" };
       return reviewResult(await finishReview(s, ctx.services, row.id, ctx.config.rubric));
     },

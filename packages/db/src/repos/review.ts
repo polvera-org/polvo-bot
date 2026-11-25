@@ -1,8 +1,10 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 
-import type { TenantDb } from "../pool.js";
-import { reviewItems } from "../schema/tenant.js";
-import type { ReviewKind, ReviewState } from "../schema/tenant.js";
+import { arr, nullable, ts } from "../codec.js";
+import type { Db } from "../db.js";
+import type { ReviewKind, ReviewState } from "../types.js";
+import { sql } from "../sql.js";
+import { now, int, table, where } from "./rows.js";
 import { one } from "./util.js";
 
 /**
@@ -11,7 +13,39 @@ import { one } from "./util.js";
  * decision is a compare-and-set on the state.
  */
 
-export type ReviewItem = typeof reviewItems.$inferSelect;
+export interface ReviewItem {
+  id: string;
+  kind: string;
+  childId: string;
+  reasons: string[];
+  files: number;
+  lines: number;
+  childSha: string | null;
+  leadSha: string | null;
+  state: string;
+  note: string | null;
+  decidedBy: string | null;
+  decidedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const T = table<ReviewItem>("review_items", {
+  id: "id",
+  kind: "kind",
+  childId: "child_id",
+  reasons: ["reasons", arr],
+  files: "files",
+  lines: "lines",
+  childSha: "child_sha",
+  leadSha: "lead_sha",
+  state: "state",
+  note: "note",
+  decidedBy: "decided_by",
+  decidedAt: ["decided_at", nullable(ts)],
+  createdAt: ["created_at", ts],
+  updatedAt: ["updated_at", ts],
+});
 
 export interface ReviewItemCreate {
   kind: ReviewKind;
@@ -28,97 +62,99 @@ export interface ReviewItemCreate {
 const LIVE_STATES = ["open", "approved"] as const satisfies readonly ReviewState[];
 
 /** A second live item for the same child and kind is a unique violation (`review_items_live_uq`). */
-export async function createReviewItem(db: TenantDb, input: ReviewItemCreate): Promise<ReviewItem> {
+export const createReviewItem = async (db: Db, input: ReviewItemCreate): Promise<ReviewItem> => {
+  const at = now();
   const decided = input.state !== undefined && input.state !== "open";
+  const values = T.values(
+    {
+      id: randomUUID(),
+      kind: input.kind,
+      childId: input.childId,
+      reasons: input.reasons,
+      files: input.files,
+      lines: input.lines,
+      childSha: input.childSha,
+      leadSha: input.leadSha,
+      state: input.state ?? "open",
+      decidedBy: input.decidedBy ?? null,
+      decidedAt: decided ? at : null,
+      createdAt: at,
+      updatedAt: at,
+    },
+    db.kind,
+  );
   return one(
-    await db
-      .insert(reviewItems)
-      .values({
-        kind: input.kind,
-        childId: input.childId,
-        reasons: input.reasons,
-        files: input.files,
-        lines: input.lines,
-        childSha: input.childSha,
-        leadSha: input.leadSha,
-        state: input.state ?? "open",
-        decidedBy: input.decidedBy ?? null,
-        decidedAt: decided ? sql`now()` : null,
-      })
-      .returning(),
+    await T.all(db, sql`INSERT INTO ${T.ref} ${values} RETURNING *`),
     "insert review_items",
   );
-}
+};
 
-export async function getReviewItem(db: TenantDb, id: string): Promise<ReviewItem | null> {
-  const [row] = await db.select().from(reviewItems).where(eq(reviewItems.id, id));
-  return row ?? null;
-}
+export const getReviewItem = (db: Db, id: string): Promise<ReviewItem | null> =>
+  T.one(db, sql`SELECT * FROM ${T.ref} WHERE id = ${id}`);
 
 /** The item of this child in state open or approved, if any (of `kind` when given). */
-export async function getLiveReviewItem(
-  db: TenantDb,
+export const getLiveReviewItem = (
+  db: Db,
   childId: string,
   kind?: ReviewKind,
-): Promise<ReviewItem | null> {
-  const [row] = await db
-    .select()
-    .from(reviewItems)
-    .where(
-      and(
-        eq(reviewItems.childId, childId),
-        inArray(reviewItems.state, [...LIVE_STATES]),
-        kind ? eq(reviewItems.kind, kind) : undefined,
-      ),
-    )
-    .orderBy(asc(reviewItems.createdAt))
-    .limit(1);
-  return row ?? null;
-}
+): Promise<ReviewItem | null> =>
+  T.one(
+    db,
+    sql`SELECT * FROM ${T.ref}
+      ${where(
+        sql`child_id = ${childId}`,
+        sql`state IN ${sql.in([...LIVE_STATES])}`,
+        kind ? sql`kind = ${kind}` : undefined,
+      )}
+      ORDER BY created_at ASC LIMIT 1`,
+  );
 
 /** Default states: open and approved. Oldest first. */
-export function listReviewItems(
-  db: TenantDb,
+export const listReviewItems = async (
+  db: Db,
   o: { states?: readonly ReviewState[] } = {},
-): Promise<ReviewItem[]> {
+): Promise<ReviewItem[]> => {
   const states = o.states ?? LIVE_STATES;
-  if (states.length === 0) return Promise.resolve([]);
-  return db
-    .select()
-    .from(reviewItems)
-    .where(inArray(reviewItems.state, [...states]))
-    .orderBy(asc(reviewItems.createdAt), asc(reviewItems.id));
-}
+  if (states.length === 0) return [];
+  return T.all(
+    db,
+    sql`SELECT * FROM ${T.ref} WHERE state IN ${sql.in([...states])}
+      ORDER BY created_at ASC, id ASC`,
+  );
+};
 
 /** Rows in state open: the badge count. */
-export async function countOpenReviewItems(db: TenantDb): Promise<number> {
-  const [row] = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(reviewItems)
-    .where(eq(reviewItems.state, "open"));
-  return row?.n ?? 0;
-}
+export const countOpenReviewItems = async (db: Db): Promise<number> => {
+  const row = await db.one<{ n: unknown }>(
+    sql`SELECT count(*) AS n FROM ${T.ref} WHERE state = ${"open"}`,
+  );
+  return int.dec(row?.n ?? 0, db.kind);
+};
 
 /**
  * Moves the row only when its state is one of `from`. Sets `decided_at` and `decided_by` when
  * `by` is given; sets `note` when given. Null when it did not move.
  */
-export async function setReviewState(
-  db: TenantDb,
+export const setReviewState = async (
+  db: Db,
   id: string,
   to: ReviewState,
   o: { from: readonly ReviewState[]; note?: string | null; by?: string | null },
-): Promise<ReviewItem | null> {
+): Promise<ReviewItem | null> => {
   if (o.from.length === 0) return null;
-  const [row] = await db
-    .update(reviewItems)
-    .set({
+  const at = now();
+  const set = T.set(
+    {
       state: to,
       ...(o.note !== undefined ? { note: o.note } : {}),
-      ...(o.by !== undefined ? { decidedBy: o.by, decidedAt: sql`now()` } : {}),
-      updatedAt: sql`now()`,
-    })
-    .where(and(eq(reviewItems.id, id), inArray(reviewItems.state, [...o.from])))
-    .returning();
-  return row ?? null;
-}
+      ...(o.by !== undefined ? { decidedBy: o.by, decidedAt: at } : {}),
+      updatedAt: at,
+    },
+    db.kind,
+  );
+  return T.one(
+    db,
+    sql`UPDATE ${T.ref} SET ${sql.join(set)}
+      WHERE id = ${id} AND state IN ${sql.in([...o.from])} RETURNING *`,
+  );
+};

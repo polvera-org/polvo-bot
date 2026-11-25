@@ -593,7 +593,7 @@ a deleted agent are never listed as an asker.
 | Pull request proposals: service, publish, stacks, watcher, agent tools | `packages/engine/src/proposals/` |
 | The one review queue | `packages/engine/src/queue/` |
 | Computer runs: the decision, broker, egress log, adopt, Work watcher | `packages/engine/src/runs/computer.ts`, `src/computer/`, `src/sessions/adopt.ts`, `src/work/` |
-| Tables `children`, `review_items`, `pr_proposals` | `packages/db/src/schema/tenant.ts`, `src/repos/orchestration.ts`, `src/repos/review.ts`, `src/repos/proposals.ts` |
+| Tables `children`, `review_items`, `pr_proposals` | `packages/db/drizzle/tenant/` (migrations), `src/repos/orchestration.ts`, `src/repos/review.ts`, `src/repos/proposals.ts` |
 | Routes | `apps/api/src/routes/children.ts`, `review.ts`, `proposals.ts`, `threads.ts`, `office.ts` |
 | The office page, the sidebar line | `apps/web/src/routes/office/`, `apps/web/src/layout/SlotMeter.tsx` |
 

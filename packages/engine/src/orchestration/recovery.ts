@@ -13,7 +13,6 @@ import {
   updateSession,
 } from "@polvo/db";
 
-import { inSpace } from "../core/context.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
 import { RESTART_BEFORE_TASK, RESTART_REPORT, RESTART_REPORT_SCRATCH } from "./prompts.js";
 import { BUSY, isScratch } from "./service.js";
@@ -32,9 +31,9 @@ export async function recoverSpace(ctx: Ctx, space: SpaceRef): Promise<Orchestra
   const orphans: string[] = [];
 
   // Busy children: the run that made them busy died with the process.
-  const busy = await inSpace(space, (d) => listChildrenInStates(d, BUSY_CHILD_STATES));
+  const busy = await listChildrenInStates(space, BUSY_CHILD_STATES);
   for (const child of busy) {
-    const moved = await inSpace(space, (d) => setChildState(d, child.id, "failed", { from: BUSY }));
+    const moved = await setChildState(space, child.id, "failed", { from: BUSY });
     if (!moved) continue;
     // A scratch child has no copy to look in: what it did so far is in its chat.
     const text = !child.lastRunId
@@ -42,20 +41,20 @@ export async function recoverSpace(ctx: Ctx, space: SpaceRef): Promise<Orchestra
       : isScratch(child)
         ? RESTART_REPORT_SCRATCH
         : RESTART_REPORT;
-    await inSpace(space, (d) => storeChildReport(d, child.id, text, { append: true }));
+    await storeChildReport(space, child.id, text, { append: true });
     failed.push(child.id);
   }
 
   // Child chats with no row: `spawn` never returned, so no lead is told. A scratch one has no
   // copy (`checkoutRefOf` is null for a session with no folder): it is only archived.
   const rt = await ctx.spaces.resolve(space);
-  for (const thread of await inSpace(space, (d) => listOrphanChildThreads(d))) {
-    const segment = await inSpace(space, (d) => getCurrentSegment(d, thread.id));
+  for (const thread of await listOrphanChildThreads(space)) {
+    const segment = await getCurrentSegment(space, thread.id);
     const ref = segment ? checkoutRefOf(ctx.spaces, rt, segment) : null;
     if (segment && ref) {
       try {
         await ctx.workspaces.removeChild(ref, { keepBranch: true });
-        await inSpace(space, (d) => updateSession(d, segment.id, { checkoutPath: null }));
+        await updateSession(space, segment.id, { checkoutPath: null });
       } catch (err) {
         log.warn(
           { threadId: thread.id, err: deps.redactor.redactError(err) },
@@ -65,7 +64,7 @@ export async function recoverSpace(ctx: Ctx, space: SpaceRef): Promise<Orchestra
     }
     // Directly: the engine's recovery has not ended the dead runs yet, so `threads.archive`
     // would still see one active.
-    await inSpace(space, (d) => setThreadArchived(d, thread.id, true));
+    await setThreadArchived(space, thread.id, true);
     orphans.push(thread.id);
   }
   if (failed.length || orphans.length)
@@ -78,7 +77,7 @@ export async function recoverSpace(ctx: Ctx, space: SpaceRef): Promise<Orchestra
 
 /** Every lead gets what is waiting for it (reports, a report message left in its queue). */
 export async function spaceOpened(ctx: Ctx, space: SpaceRef): Promise<void> {
-  const leads = await inSpace(space, (d) => listLeadThreadIds(d));
+  const leads = await listLeadThreadIds(space);
   for (const leadThreadId of leads) {
     await ctx.reports
       .flush(space, leadThreadId)

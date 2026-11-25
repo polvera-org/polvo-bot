@@ -17,11 +17,10 @@
 // that does not answer fails instead of skipping). Without it they skip here, and it says so: CI
 // runs them.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { ownerOf, parseTurboLs, repo, scope } from "./ci-scope.mjs";
+import { repo, scope } from "./ci-scope.mjs";
 
 /** The shell scripts CI runs shellcheck on (ci.yml, job scripts). */
 export const SHELLCHECKED = [
@@ -30,6 +29,8 @@ export const SHELLCHECKED = [
   "deploy/workspace/release-assets.sh",
   "deploy/homelab/backup.sh",
   "deploy/homelab/restore.sh",
+  "deploy/checks/polvo-checks",
+  "deploy/checks/setup.sh",
 ];
 
 /**
@@ -44,11 +45,11 @@ export function plan(s, { has = () => true, sandbox = false } = {}) {
   const skipped = [];
   const filters = s.filter ? s.filter.split(" ").filter(Boolean) : [];
 
-  // CI job "static".
+  // CI job "static": build and lint the changed packages, typecheck them and their dependents.
   const tasks = [];
   const staticFilters = [];
   if (s.code) {
-    tasks.push("build", "lint", "typecheck");
+    tasks.push("build", "lint");
     staticFilters.push(...filters);
   }
   if (s.lint_root) {
@@ -63,6 +64,14 @@ export function plan(s, { has = () => true, sandbox = false } = {}) {
     });
   } else {
     skipped.push({ name: "build, lint, typecheck", why: "no package and no root file changed" });
+  }
+  if (s.code) {
+    const typecheck = s.typecheck ? s.typecheck.split(" ").filter(Boolean) : [];
+    run.push({
+      name: "typecheck",
+      cmd: "pnpm",
+      args: ["turbo", "run", "typecheck", ...typecheck, "--continue", ...one],
+    });
   }
 
   // CI jobs "test (<group>)", as one turbo run over the same packages (no shards).
@@ -103,8 +112,7 @@ export function plan(s, { has = () => true, sandbox = false } = {}) {
 
 /**
  * ci-scope's git and turbo calls, changed for a working tree: files changed since the base
- * include uncommitted and untracked ones, and the affected packages are their owners plus every
- * package that depends on them (turbo `--filter=...<name>`, which needs no commit).
+ * include uncommitted and untracked ones.
  */
 export function localRepo(cwd, r = repo(cwd)) {
   const git = (...args) =>
@@ -114,32 +122,7 @@ export function localRepo(cwd, r = repo(cwd)) {
     const untracked = git("ls-files", "--others", "--exclude-standard", "-z").split("\0");
     return [...new Set([...tracked, ...untracked].filter(Boolean))].sort();
   };
-  const turboLs = (args) => {
-    const bin = path.join(cwd, "node_modules", ".bin", "turbo");
-    if (!existsSync(bin)) throw new Error("turbo is not installed (node_modules/.bin/turbo)");
-    return parseTurboLs(
-      execFileSync(bin, ["ls", ...args, "--output=json"], {
-        cwd,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
-      }),
-    );
-  };
-  return {
-    ...r,
-    changedFiles,
-    affected: (base) => {
-      const workspace = r.packages();
-      const owners = new Set();
-      for (const f of changedFiles(base)) {
-        const owner = ownerOf(f, workspace);
-        if (owner) owners.add(owner.name);
-      }
-      if (owners.size === 0) return [];
-      return turboLs([...owners].map((n) => `--filter=...${n}`)).map((p) => p.name);
-    },
-  };
+  return { ...r, changedFiles };
 }
 
 /** The sandbox's merge base (POLVO_CHECK_BASE), when it is a full commit id; else null. */
@@ -170,16 +153,17 @@ export function withKnownMergeBase(r, mergeBase) {
 
 /**
  * The environment for the test run, as CI's test jobs set it: { env, note }. With a test database
- * configured, POLVO_REQUIRE_TEST_DB=1 (unless already set). Without one, the database suites skip:
- * `note` says so.
+ * configured, POLVO_REQUIRE_TEST_DB=1 (unless already set). On SQLite (POLVO_TEST_DB=sqlite) they
+ * need nothing. Otherwise the database suites skip: `note` says so.
  */
 export function testEnv(env) {
+  if (env.POLVO_TEST_DB === "sqlite") return { env, note: null };
   if (env.TEST_DATABASE_URL || env.POLVO_TEST_DATABASE_URL) {
     return { env: { POLVO_REQUIRE_TEST_DB: "1", ...env }, note: null };
   }
   return {
     env,
-    note: "no TEST_DATABASE_URL: the database suites skip here (CI runs them against Postgres)",
+    note: "no TEST_DATABASE_URL: the database suites skip here (set POLVO_TEST_DB=sqlite to run them on SQLite)",
   };
 }
 

@@ -1,19 +1,10 @@
 // Stage `collect`: every due source, then store with two-layer dedup, then source upkeep.
 // Ported from cib `apps/pulse/src/collect/index.ts`, `dedup.ts` and the collect, store and sources
 // steps of `pipeline.ts`. One dead source never stops the others: its failure is a status.
-import {
-  markSourceResult,
-  recordItemMetrics,
-  recordRunSource,
-  upsertEmbedding,
-  upsertItem,
-  upsertSource,
-} from "@polvo/db/research";
-
 import type { Source } from "../config.js";
 import { BudgetRefused } from "../spend.js";
 import { noNul } from "../text/html.js";
-import { PREFIX, toPgVector } from "../text/vec.js";
+import { PREFIX } from "../text/vec.js";
 import { canonicalUrl, urlHash } from "../text/urls.js";
 import { add, box, errorText, type Counts, type StageEnv } from "./env.js";
 import { collectNews, collectRss, collectSocial, collectSonar, type RawItem } from "./sources.js";
@@ -124,14 +115,15 @@ export async function collect(env: StageEnv, runId: number): Promise<Counts> {
     results.push({ source: s, status: "skipped_schedule", items: [], error: null, durationMs: 0 });
 
   // Source rows first: items point at them.
-  const sourceIds = await env.store.run(env.space, async ({ db }) => {
-    const ids = new Map<string, number>();
-    for (const r of results) {
-      const { key, ...config } = r.source;
-      ids.set(key, (await upsertSource(db, { sourceKey: key, kind: r.source.kind, config })).id);
-    }
-    return ids;
-  });
+  const ids = await env.store.upsertResearchSources(
+    env.space,
+    results.map(({ source: { key, ...config } }) => ({
+      sourceKey: key,
+      kind: config.kind,
+      config,
+    })),
+  );
+  const sourceIds = new Map(results.map((r, i) => [r.source.key, ids[i]!]));
 
   // Near-duplicate layer: vectors for new web items. No embeddings: store without that layer.
   const entries = results
@@ -160,15 +152,12 @@ export async function collect(env: StageEnv, runId: number): Promise<Counts> {
 
   for (const [i, { item, source }] of entries.entries()) {
     try {
-      const status = await env.store.tx(env.space, (h) =>
-        storeItem(h, {
-          item,
-          sourceId: sourceIds.get(source.key)!,
-          runId,
-          vec: vecs[i] ?? null,
-          model: env.clients.embed.model,
-        }),
-      );
+      const status = await storeItem(env, {
+        item,
+        sourceId: sourceIds.get(source.key)!,
+        runId,
+        vec: vecs[i] ?? null,
+      });
       add(counts, status);
       if (status === "new") perSource.get(source.key)!.fresh++;
     } catch (err) {
@@ -180,34 +169,37 @@ export async function collect(env: StageEnv, runId: number): Promise<Counts> {
     }
   }
 
-  await env.store.run(env.space, async ({ db }) => {
-    for (const r of results) {
-      const id = sourceIds.get(r.source.key)!;
+  await env.store.recordResearchSourceResults(
+    env.space,
+    results.map((r) => {
       const tally = perSource.get(r.source.key) ?? { seen: 0, fresh: 0 };
-      await recordRunSource(db, {
+      add(counts, `sources_${r.status}`);
+      return {
         runId,
-        sourceId: id,
+        sourceId: sourceIds.get(r.source.key)!,
         status: r.status,
         itemsSeen: tally.seen,
         itemsNew: tally.fresh,
         durationMs: r.durationMs,
         error: r.error,
-      });
-      if (r.status === "ok") await markSourceResult(db, id, null);
-      else if (r.status === "error" || r.status === "timeout")
-        await markSourceResult(db, id, r.error ?? r.status);
-      add(counts, `sources_${r.status}`);
-    }
-  });
+        mark:
+          r.status === "ok"
+            ? null
+            : r.status === "error" || r.status === "timeout"
+              ? (r.error ?? r.status)
+              : undefined,
+      };
+    }),
+  );
   return counts;
 }
 
 class InvalidUrl extends Error {}
 
 /** One item: `new`, `dup_url` (same canonical URL) or `dup_near` (same text, another URL). */
-async function storeItem(
-  h: import("../store/db.js").Db,
-  o: { item: RawItem; sourceId: number; runId: number; vec: number[] | null; model: string },
+function storeItem(
+  env: StageEnv,
+  o: { item: RawItem; sourceId: number; runId: number; vec: number[] | null },
 ): Promise<"new" | "dup_url" | "dup_near"> {
   let canonical: string;
   try {
@@ -215,47 +207,26 @@ async function storeItem(
   } catch {
     throw new InvalidUrl(o.item.url);
   }
-  const hash = urlHash(canonical);
-  const [existing] = await h.sql<{ id: string; duplicate_of: string | null }>(
-    "select id, duplicate_of from rs_items where url_hash = $1",
-    [hash],
-  );
-  if (existing) {
-    const root = Number(existing.duplicate_of ?? existing.id);
-    if (o.item.metrics)
-      await recordItemMetrics(h.db, { itemId: root, runId: o.runId, ...o.item.metrics });
-    return "dup_url";
-  }
-  let duplicateOf: number | null = null;
-  if (o.vec && o.item.platform === "web") {
-    const [near] = await h.sql<{ root: string; sim: number }>(
-      `select coalesce(i.duplicate_of, i.id) as root, 1 - (e.vec <=> $1::vector) as sim
-         from rs_embeddings e join rs_items i on i.id = e.item_id
-        where i.platform = 'web' and i.first_seen_at >= now() - make_interval(days => $2)
-        order by e.vec <=> $1::vector limit 1`,
-      [toPgVector(o.vec), NEAR_DUP_WINDOW_DAYS],
-    );
-    if (near && Number(near.sim) >= NEAR_DUP_COSINE) duplicateOf = Number(near.root);
-  }
-  const { item, created } = await upsertItem(h.db, {
-    urlCanonical: canonical,
-    urlHash: hash,
-    platform: o.item.platform,
-    title: noNul(o.item.title),
-    text: noNul(o.item.text),
-    author: noNul(o.item.author),
-    publishedAt: o.item.publishedAt ? new Date(o.item.publishedAt) : null,
-    lang: o.item.lang,
-    duplicateOf,
-    raw: o.item.raw ?? null,
-    sourceId: o.sourceId,
-    topic: o.item.topic,
-    region: o.item.region,
-    firstRunId: o.runId,
+  return env.store.storeResearchItem(env.space, {
+    item: {
+      urlCanonical: canonical,
+      urlHash: urlHash(canonical),
+      platform: o.item.platform,
+      title: noNul(o.item.title),
+      text: noNul(o.item.text),
+      author: noNul(o.item.author),
+      publishedAt: o.item.publishedAt ? new Date(o.item.publishedAt) : null,
+      lang: o.item.lang,
+      raw: o.item.raw ?? null,
+      sourceId: o.sourceId,
+      topic: o.item.topic,
+      region: o.item.region,
+      firstRunId: o.runId,
+    },
+    runId: o.runId,
+    metrics: o.item.metrics ?? null,
+    vec: o.vec,
+    model: env.clients.embed.model,
+    nearDup: { minSimilarity: NEAR_DUP_COSINE, days: NEAR_DUP_WINDOW_DAYS },
   });
-  if (!created) return "dup_url";
-  if (duplicateOf === null && o.vec) await upsertEmbedding(h.db, item.id, o.model, o.vec);
-  if (o.item.metrics && duplicateOf === null)
-    await recordItemMetrics(h.db, { itemId: item.id, runId: o.runId, ...o.item.metrics });
-  return duplicateOf === null ? "new" : "dup_near";
 }

@@ -29,14 +29,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import {
-  ensureCurrentSegment,
-  getChild,
-  getPool,
-  listSessionMessages,
-  withSpaceDb,
-} from "@polvo/db";
-import type { Child, Message, TenantDb } from "@polvo/db";
+import { ensureCurrentSegment, getChild, getSpace, listSessionMessages } from "@polvo/db";
+import type { Child, Message } from "@polvo/db";
 import { OrchestrationService } from "@polvo/engine";
 import type { MergeChildOutput } from "@polvo/engine";
 import type { SpaceRef } from "@polvo/kernel";
@@ -179,17 +173,15 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
   // child held by one reports after that, so that delivery cannot take its report.
   const leadIdle: Gate[] = [{ up: false }, { up: false }];
 
-  const inSpace = <T>(fn: (d: TenantDb) => Promise<T>) =>
-    withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, fn);
-  const childRow = (id: string) => inSpace((d) => getChild(d, id)) as Promise<Child>;
+  const childRow = (id: string) => getChild(space, id) as Promise<Child>;
   const children = async (): Promise<ChildDto[]> => {
     const r = await c.get(`/api/threads/${leadThreadId}/children`);
     expect(r.status, r.text).toBe(200);
     return childListSchema.parse(r.json).items;
   };
   const child = async (title: string) => (await children()).find((k) => k.title === title)!;
-  const leadMessages = () =>
-    inSpace(async (d) => listSessionMessages(d, (await ensureCurrentSegment(d, leadThreadId)).id));
+  const leadMessages = async () =>
+    listSessionMessages(space, (await ensureCurrentSegment(space, leadThreadId)).id);
   const notes = async (): Promise<{ message: Message; card: ChildNoteCard }[]> =>
     (await leadMessages())
       .filter(
@@ -218,7 +210,7 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
       clearInterval(pump);
     }
   };
-  const segmentOf = (threadId: string) => inSpace((d) => ensureCurrentSegment(d, threadId));
+  const segmentOf = (threadId: string) => ensureCurrentSegment(space, threadId);
   const mirror = async () => {
     const { spaces } = stack.composed.engine.internals;
     return spaces.paths(await spaces.resolve(space)).mirror(wsId);
@@ -239,16 +231,8 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
   it("a lead spawns three stacked children; they run in slots and their reports reach it batched", async () => {
     const s = await setupOwner(c);
     spaceId = s.spaceId;
-    const { rows } = await getPool().query<{ schema_name: string; slug: string; timezone: string }>(
-      "select schema_name, slug, timezone from spaces where id = $1",
-      [spaceId],
-    );
-    space = {
-      id: spaceId,
-      schemaName: rows[0]!.schema_name,
-      slug: rows[0]!.slug,
-      timezone: rows[0]!.timezone,
-    };
+    const row = (await getSpace(spaceId))!;
+    space = { id: spaceId, schemaName: row.schemaName, slug: row.slug, timezone: row.timezone };
 
     // A repository with a line both the lead and beta edit, and an origin for delta's pull request.
     const repo = gitRepo(dataDir);

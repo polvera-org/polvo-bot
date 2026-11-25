@@ -70,7 +70,7 @@ describe.skipIf(!reachable)("checks", () => {
   let checkout: string;
 
   const setCommand = (command: string | null, id = ws.id) =>
-    t.db((d) => updateWorkspace(d, id, { checkCommand: command }));
+    updateWorkspace(t.space, id, { checkCommand: command });
   const run = (o: Partial<Parameters<Checks["run"]>[2]> = {}, c = checks, sid = sessionId) =>
     c.run(t.space, sid, { env: ENV, ...o });
 
@@ -103,7 +103,7 @@ describe.skipIf(!reachable)("checks", () => {
     if (sent.kind !== "started") throw new Error("not started");
     await t.done(sent.runId);
     sessionId = ref.sessionId;
-    const session = (await t.db((d) => getSession(d, sessionId)))!;
+    const session = (await getSession(t.space, sessionId))!;
     checkout = session.checkoutPath!;
     expect(checkout).toBeTruthy();
   });
@@ -141,7 +141,7 @@ describe.skipIf(!reachable)("checks", () => {
 
   it("passes on exit 0 and records the tip it ran on, with the run's env", async () => {
     await setCommand('echo "port=$POLVO_PORT_BASE"; echo "home=${HOME:-unset}"');
-    const session = (await t.db((d) => getSession(d, sessionId)))!;
+    const session = (await getSession(t.space, sessionId))!;
     const rt = await deps.spaces.resolve(t.space);
     const status = await deps.workspaces.status({
       mirrorPath: deps.spaces.paths(rt).mirror(ws.id),

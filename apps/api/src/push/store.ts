@@ -4,19 +4,18 @@ import {
   listPushSubscriptions,
   markPushSent,
   removeGonePushSubscriptions,
-  withLandlordDb,
 } from "@polvo/db";
 
 import type { PushStore } from "./notifier.js";
 
 export const dbPushStore: PushStore = {
   async devices(userId) {
-    const rows = await withLandlordDb((db) => listPushSubscriptions(db, userId));
+    const rows = await listPushSubscriptions(userId);
     return rows.map((r) => ({ id: r.id, endpoint: r.endpoint, p256dh: r.p256dh, auth: r.auth }));
   },
-  prefs: (userId) => withLandlordDb((db) => getPushPrefs(db, userId)),
-  sent: (ids) => withLandlordDb((db) => markPushSent(db, ids)),
+  prefs: (userId) => getPushPrefs(userId),
+  sent: (ids) => markPushSent(ids),
   async gone(ids) {
-    await withLandlordDb((db) => removeGonePushSubscriptions(db, ids));
+    await removeGonePushSubscriptions(ids);
   },
 };

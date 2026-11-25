@@ -1,7 +1,10 @@
-# The homelab's shape of the workspace stack (design 2.2, 5.1 and 8.4), on top of compose.yaml:
+# The homelab's shape of the workspace stack (design 2.2, 5.1 and 8.4), on top of compose.yaml and
+# compose.postgres.yaml (the homelab's data is in Postgres):
 #
-#   docker compose -f compose.yaml -f compose.homelab.yaml up -d
+#   docker compose -f compose.yaml -f compose.postgres.yaml -f compose.homelab.yaml up -d
 #
+# On SQLite, leave compose.postgres.yaml out and delete the `db` block below (it only adds to the
+# service compose.postgres.yaml defines).
 # with POLVO_CONFIG_DIR=/etc/polvo (polvo.env, postgres.env, test-postgres.env) in `.env` beside
 # the two files. Not yet used for a cutover (W10); only `docker compose config` has checked it.
 #

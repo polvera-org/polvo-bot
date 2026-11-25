@@ -1,5 +1,6 @@
-// One call builds the whole API over real packages and a real Postgres, with only the harness
-// faked: a throwaway database per test file (from TEST_DATABASE_URL, never DATABASE_URL), the
+// One call builds the whole API over real packages and a real database, with only the harness
+// faked: a throwaway database per test file (from TEST_DATABASE_URL, never DATABASE_URL; or SQLite
+// with POLVO_TEST_DB=sqlite), the
 // real kernel, engine, automations, pages and bundles, and `app.inject` (no port is opened).
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -10,7 +11,16 @@ import path from "node:path";
 import { createAutomations } from "@polvo/automations";
 import type { Automations } from "@polvo/automations";
 import { bundles, catalog } from "@polvo/bundles";
-import { closePool, createPool, listPluginStates, migrateAll, savePluginData, savePluginState, withSpaceDb } from "@polvo/db";
+import {
+  closeDatabase,
+  getSpace,
+  listPluginStates,
+  migrateAll,
+  openDatabase,
+  savePluginData,
+  savePluginState,
+} from "@polvo/db";
+import { pingServer } from "@polvo/db/testing";
 import {
   DEFAULT_ENGINE_CONFIG,
   createBudgetService,
@@ -31,7 +41,6 @@ import { createAssist } from "@polvo/router";
 import { webToolsHost, type FetchLike } from "@polvo/web-tools";
 import { createWorkspaces } from "@polvo/workspaces";
 import type { LightMyRequestResponse } from "fastify";
-import pg from "pg";
 import { z } from "zod";
 
 import { createApp } from "../../src/app.js";
@@ -43,8 +52,8 @@ import type { ApiDeps } from "../../src/deps.js";
 import { createApiLogger } from "../../src/logger.js";
 import { createMarket } from "../../src/market/service.js";
 import { webKeys } from "../../src/web-keys.js";
-import { reachableOrFail, skipOrFail } from "../../../../vitest.shared.js";
-import { createTestDatabase } from "./test-db.js";
+import { testDbReachable } from "../../../../vitest.shared.js";
+import { throwawayDb } from "./test-db.js";
 
 /** What `search_web` and `ask_web` sent out (a fake fetch: never the real APIs). */
 export const webCalls: { url: string; authorization: string | null; body: unknown }[] = [];
@@ -61,49 +70,15 @@ const webFetch: FetchLike = (url, init) => {
   return Promise.resolve(new Response(JSON.stringify(reply), { status: 200 }));
 };
 
-export const TEST_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 export const SKIP_MESSAGE =
   "Postgres not reachable: set TEST_DATABASE_URL (e.g. postgres://polvo:polvo@127.0.0.1:5440/polvo_api). API tests skipped.";
 
 /**
- * True when TEST_DATABASE_URL is set and reachable. Refuses the `polvo` database. With
- * `POLVO_REQUIRE_TEST_DB=1`, throws instead of `false`.
+ * True on SQLite (`POLVO_TEST_DB=sqlite`), or when TEST_DATABASE_URL is set and reachable.
+ * Refuses the `polvo` database. With `POLVO_REQUIRE_TEST_DB=1`, throws instead of `false`.
  */
-export async function dbReachable(): Promise<boolean> {
-  if (!TEST_URL) return skipOrFail(SKIP_MESSAGE);
-  const url = TEST_URL;
-  if (new URL(url).pathname.slice(1) === "polvo")
-    throw new Error('TEST_DATABASE_URL points at "polvo", which tests must never use');
-  return reachableOrFail(async () => {
-    const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: 2000 });
-    try {
-      await c.connect();
-      await c.query("select 1");
-    } finally {
-      await c.end().catch(() => undefined);
-    }
-  }, SKIP_MESSAGE);
-}
-
-/** A database of its own for one test file (a copy of the run's template when there is one); dropped by `drop`. */
-async function throwawayDb(): Promise<{ url: string; migrated: boolean; drop(): Promise<void> }> {
-  const name = `polvo_api_t_${randomBytes(6).toString("hex")}`;
-  const admin = new pg.Client({ connectionString: TEST_URL });
-  await admin.connect();
-  const { migrated } = await createTestDatabase(admin, name);
-  await admin.end();
-  const url = new URL(TEST_URL!);
-  url.pathname = `/${name}`;
-  return {
-    url: url.toString(),
-    migrated,
-    async drop() {
-      const c = new pg.Client({ connectionString: TEST_URL });
-      await c.connect();
-      await c.query(`drop database if exists ${name} with (force)`);
-      await c.end();
-    },
-  };
+export function dbReachable(): Promise<boolean> {
+  return testDbReachable(SKIP_MESSAGE, pingServer);
 }
 
 /**
@@ -184,14 +159,14 @@ const echoPlugin = definePlugin({
 /** The kernel's plugin state in the space's `plugin_state` table (what `assemble` wires too). */
 const dbPluginStore: PluginStateStore = {
   async list(space) {
-    const rows = await withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, (db) => listPluginStates(db));
+    const rows = await listPluginStates(space);
     return rows.map((r) => ({ pluginId: r.pluginId, enabled: r.enabled, config: (r.config as Record<string, unknown>) ?? {}, data: (r.data as Record<string, unknown>) ?? {} }));
   },
   async save(space, s) {
-    await withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, (db) => savePluginState(db, s));
+    await savePluginState(space, s);
   },
   async saveData(space, pluginId, data) {
-    await withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, (db) => savePluginData(db, pluginId, data));
+    await savePluginData(space, pluginId, data);
   },
 };
 
@@ -237,14 +212,13 @@ const git = (cwd: string, ...args: string[]) =>
   });
 
 export async function startWorld(o: WorldOptions = {}): Promise<World> {
-  const db = await throwawayDb();
+  const db = await throwawayDb("polvo_api_t_", SKIP_MESSAGE);
   if (!db.migrated) await migrateAll(db.url);
-  await closePool();
-  const pool = createPool(db.url, { max: 8 });
+  await closeDatabase();
+  const database = openDatabase(db.config, { max: 8 });
   const dataDir = realpathSync(mkdtempSync(path.join(tmpdir(), "polvo-api-")));
 
   const config = loadConfig({
-    DATABASE_URL: db.url,
     POLVO_DATA_DIR: dataDir,
     POLVO_PUBLIC_URL: PUBLIC_URL,
     BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
@@ -252,6 +226,9 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     POLVO_UNSAFE_NO_ISOLATION: "1",
     POLVO_HOST: "127.0.0.1",
     ...o.env,
+    // The world's own database, whatever `o.env` names (a test's env may carry a dummy DATABASE_URL).
+    DATABASE_URL: undefined,
+    POLVO_DB: db.url,
   });
   const redactor = createSecretRedactor({});
   const log = createApiLogger({ level: process.env.TEST_LOG_LEVEL ?? "silent", redactor });
@@ -329,7 +306,6 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
   const deps: ApiDeps = {
     config,
     log,
-    pool,
     kernel,
     engine,
     credentials,
@@ -358,7 +334,7 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     hostLabel: "The test runner",
   };
   market = createMarket(deps);
-  const app = await createApp(deps, { sseHeartbeatMs: 50, auth: createAuth(pool, config, { password: FAST_PASSWORDS }) });
+  const app = await createApp(deps, { sseHeartbeatMs: 50, auth: createAuth(config, { password: FAST_PASSWORDS }) });
   await app.ready();
 
   const world: World = {
@@ -400,12 +376,8 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
       return { cookie: cookieOf(res), spaceId: body.spaceId, agentId: body.agentId, userId: body.user.id };
     },
     async spaceRef(spaceId) {
-      const { rows } = await pool.query<{ schema_name: string; slug: string; timezone: string }>(
-        "select schema_name, slug, timezone from spaces where id = $1",
-        [spaceId],
-      );
-      const r = rows[0]!;
-      return { id: spaceId, schemaName: r.schema_name, slug: r.slug, timezone: r.timezone };
+      const r = (await getSpace(spaceId))!;
+      return { id: spaceId, schemaName: r.schemaName, slug: r.slug, timezone: r.timezone };
     },
     gitRepo(name = `repo-${randomBytes(3).toString("hex")}`) {
       const repo = path.join(dataDir, "sources", name);
@@ -425,7 +397,7 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
       await bounded("automations.stop", () => automations.stop());
       await bounded("kernel.dispose", () => kernel.dispose());
       await bounded("pages.cleanup", () => pages.cleanup());
-      await bounded("closePool", () => closePool(), 5_000);
+      await bounded("database.close", () => database.close(), 5_000);
       await bounded("db.drop", () => db.drop(), 15_000);
       rmSync(dataDir, { recursive: true, force: true });
     },

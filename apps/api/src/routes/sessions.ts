@@ -25,14 +25,14 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../app.js";
 import { attachmentUrlFor, loadSessionDetail, loadSessionDto, pendingSessions } from "../dto/load.js";
 import { approvalDto, messageDto, runDto } from "../dto/map.js";
-import { inSpace, spaceOf, userOf } from "../http/context.js";
+import { spaceOf, userOf } from "../http/context.js";
 import { ApiError, conflict, invalid, notFound } from "../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
 const STATUS: Record<string, DiffFile["status"]> = { A: "added", M: "modified", D: "deleted", T: "modified" };
 
 async function mustSession(req: FastifyRequest, id: string): Promise<Session> {
-  const s = await inSpace(req, (db) => getSession(db, id));
+  const s = await getSession(spaceOf(req), id);
   if (!s) throw notFound("That session");
   return s;
 }
@@ -42,7 +42,7 @@ export function sessionRoutes(app: ZApp, ctx: RouteContext): void {
 
   const sessionDtoOf = async (req: FastifyRequest, s: Session) => {
     const pending = await pendingSessions(engine, spaceOf(req));
-    return inSpace(req, (db) => loadSessionDto(db, s, pending));
+    return loadSessionDto(spaceOf(req), s, pending);
   };
 
   app.get(
@@ -50,53 +50,48 @@ export function sessionRoutes(app: ZApp, ctx: RouteContext): void {
     { schema: { querystring: z.object({ archived: z.enum(["true", "false"]).optional() }), response: { 200: z.object({ items: z.array(sessionSchema) }) } } },
     async (req) => {
       const pending = await pendingSessions(engine, spaceOf(req));
-      const items = await inSpace(req, async (db) => {
-        const rows = await listSessions(db, { includeArchived: req.query.archived === "true", limit: 200 });
-        const out = [];
-        for (const s of rows) {
-          if (!s.agentId) continue;
-          if (req.query.archived === "true" && !s.archivedAt) continue;
-          out.push(await loadSessionDto(db, s, pending));
-        }
-        return out;
-      });
+      const space = spaceOf(req);
+      const rows = await listSessions(space, { includeArchived: req.query.archived === "true", limit: 200 });
+      const items = [];
+      for (const s of rows) {
+        if (!s.agentId) continue;
+        if (req.query.archived === "true" && !s.archivedAt) continue;
+        items.push(await loadSessionDto(space, s, pending));
+      }
       return { items };
     },
   );
 
   app.post("/api/sessions", { schema: { body: sessionCreateInput, response: { 201: sessionSchema } } }, async (req, reply) => {
     const body = req.body;
-    const session = await inSpace(req, async (db) => {
-      const agent = await getAgent(db, body.agentId);
-      if (!agent || agent.deletedAt) throw notFound("That agent");
-      const workspaceId = body.workspaceId === undefined ? agent.defaultWorkspaceId : body.workspaceId;
-      if (workspaceId && !(await getWorkspace(db, workspaceId))) throw notFound("That workspace");
-      return createSession(db, {
-        agentId: agent.id,
-        title: body.title ?? "",
-        workspaceId,
-        harness: body.harness ?? null,
-        model: body.model ?? null,
-        pickedBy: body.harness ? "owner" : null,
-        originKind: "owner",
-      });
+    const space = spaceOf(req);
+    const agent = await getAgent(space, body.agentId);
+    if (!agent || agent.deletedAt) throw notFound("That agent");
+    const workspaceId = body.workspaceId === undefined ? agent.defaultWorkspaceId : body.workspaceId;
+    if (workspaceId && !(await getWorkspace(space, workspaceId))) throw notFound("That workspace");
+    const session = await createSession(space, {
+      agentId: agent.id,
+      title: body.title ?? "",
+      workspaceId,
+      harness: body.harness ?? null,
+      model: body.model ?? null,
+      pickedBy: body.harness ? "owner" : null,
+      originKind: "owner",
     });
     return reply.code(201).send(await sessionDtoOf(req, session));
   });
 
   app.get("/api/sessions/:id", { schema: { params: idParam } }, async (req) => {
     const s = await mustSession(req, req.params.id);
-    return inSpace(req, (db) => loadSessionDetail(db, engine, spaceOf(req), s));
+    return loadSessionDetail(spaceOf(req), engine, s);
   });
 
   app.patch("/api/sessions/:id", { schema: { params: idParam, body: sessionPatchInput, response: { 200: sessionSchema } } }, async (req) => {
     await mustSession(req, req.params.id);
-    const updated = await inSpace(req, (db) =>
-      updateSession(db, req.params.id, {
-        ...(req.body.title !== undefined ? { title: req.body.title } : {}),
-        ...(req.body.archived !== undefined ? { archivedAt: req.body.archived ? new Date() : null } : {}),
-      }),
-    );
+    const updated = await updateSession(spaceOf(req), req.params.id, {
+      ...(req.body.title !== undefined ? { title: req.body.title } : {}),
+      ...(req.body.archived !== undefined ? { archivedAt: req.body.archived ? new Date() : null } : {}),
+    });
     if (!updated) throw notFound("That session");
     return sessionDtoOf(req, updated);
   });
@@ -114,10 +109,8 @@ export function sessionRoutes(app: ZApp, ctx: RouteContext): void {
         prompt: req.body.text,
         origin: { kind: "owner", userId: user.id },
       });
-      const { message, run } = await inSpace(req, async (db) => ({
-        message: await getMessage(db, started.messageId),
-        run: await getRun(db, started.runId),
-      }));
+      const message = await getMessage(space, started.messageId);
+      const run = await getRun(space, started.runId);
       if (!message) throw new ApiError("internal", "The message was not saved.");
       return reply.code(201).send({
         message: messageDto(message, attachmentUrlFor(space, null)),
@@ -146,8 +139,8 @@ export function sessionRoutes(app: ZApp, ctx: RouteContext): void {
     const d = await engine.sessions.diff(space, s.id, { workspaceId: extra });
     const patches = new Map(d.patches.map((p) => [p.path, p.patch]));
     const wsId = extra ?? s.workspaceId;
-    const workspace = wsId ? await inSpace(req, (db) => getWorkspace(db, wsId)) : null;
-    const folder = extra ? await inSpace(req, (db) => getSessionWorkspace(db, s.id, extra)) : null;
+    const workspace = wsId ? await getWorkspace(spaceOf(req), wsId) : null;
+    const folder = extra ? await getSessionWorkspace(spaceOf(req), s.id, extra) : null;
     return {
       sessionId: s.id,
       workspaceId: extra,

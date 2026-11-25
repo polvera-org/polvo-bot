@@ -3,9 +3,10 @@
 // - `BundledAgents.ensure` installs a plugin's bundled agent once, even under concurrent first calls;
 // - a space that cannot open at boot is kept degraded, the rest of the app boots, and the space is
 //   retried (and recovers) on its next request (H-03).
+import { openDatabase, schemaNameForSpace } from "@polvo/db";
+import { hideTable } from "@polvo/db/testing";
 import { BundledAgents, definePlugin } from "@polvo/kernel";
 import type { Plugin } from "@polvo/kernel";
-import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { Client, SKIP_MESSAGE, dbReachable, removeDir, setupOwner, signIn, startStack, tempDir, throwawayDb } from "./e2e/support/stack.js";
@@ -103,15 +104,6 @@ describe.skipIf(!reachable)("kernel through the composed process", () => {
     stack = await startStack({ dbUrl: db.url, dataDir, extraPlugins: [brokenPlugin(), kitPlugin()] });
     c = new Client(stack.urls.api);
   };
-  const sql = async (text: string) => {
-    const client = new pg.Client({ connectionString: db.url });
-    await client.connect();
-    try {
-      return await client.query(text);
-    } finally {
-      await client.end();
-    }
-  };
 
   beforeAll(async () => {
     db = await throwawayDb();
@@ -166,9 +158,10 @@ describe.skipIf(!reachable)("kernel through the composed process", () => {
   it("a space that cannot open at boot is degraded; the app boots, and the space recovers on its next request", async () => {
     await stack!.stop();
     stack = null;
-    const schema = (await sql(`SELECT schema_name FROM spaces WHERE id = '${spaceId}'`)).rows[0] as { schema_name: string };
-    // Breaks the automations recovery of this space only.
-    await sql(`ALTER TABLE "${schema.schema_name}".automation_runs RENAME TO automation_runs_hidden`);
+    // Breaks the automations recovery of this space only (the stack is down: opened here for it).
+    const open = openDatabase(db.config);
+    const restore = await hideTable({ id: spaceId, schemaName: schemaNameForSpace(spaceId) }, "automation_runs");
+    await open.close();
 
     await start();
     expect(stack!.composed.deps.spaces.degraded?.().map((d) => d.spaceId)).toEqual([spaceId]);
@@ -178,7 +171,7 @@ describe.skipIf(!reachable)("kernel through the composed process", () => {
     await c.get("/api/agents");
     expect(stack!.composed.deps.spaces.degraded?.()).toHaveLength(1);
 
-    await sql(`ALTER TABLE "${schema.schema_name}".automation_runs_hidden RENAME TO automation_runs`);
+    await restore();
     const plugins = await c.get<{ items: PluginItem[] }>("/api/plugins");
     expect(plugins.status, plugins.text).toBe(200);
     expect(stack!.composed.deps.spaces.degraded?.()).toEqual([]);

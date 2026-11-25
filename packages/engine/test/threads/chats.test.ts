@@ -49,7 +49,7 @@ describe.skipIf(!reachable)("many chats per agent", () => {
   });
 
   const by = () => ({ userId: t.ownerId });
-  const thread = (id: string) => t.db((d) => getThread(d, id));
+  const thread = (id: string) => getThread(t.space, id);
   async function say(threadId: string, text: string, script?: FakeStep[]) {
     if (script) fake.script(script);
     const sent = await t.engine.threads.send(t.space, threadId, { text, origin: owner(t.ownerId) });
@@ -66,18 +66,16 @@ describe.skipIf(!reachable)("many chats per agent", () => {
       parentThreadId: lead.threadId,
       title: "Child",
     });
-    const row = await t.db((d) =>
-      createChild(d, {
-        parentThreadId: lead.threadId,
-        childThreadId: child.threadId,
-        kind: "stacked",
-        title: "Child",
-        task: "Do the thing.",
-        baseSha: null,
-        grants: GRANTS,
-        spawnedByRunId: null,
-      }),
-    );
+    const row = await createChild(t.space, {
+      parentThreadId: lead.threadId,
+      childThreadId: child.threadId,
+      kind: "stacked",
+      title: "Child",
+      task: "Do the thing.",
+      baseSha: null,
+      grants: GRANTS,
+      spawnedByRunId: null,
+    });
     return { agent, lead, child, row };
   }
 
@@ -87,9 +85,9 @@ describe.skipIf(!reachable)("many chats per agent", () => {
       Array.from({ length: 8 }, () => t.engine.threads.open(t.space, agent.id)),
     );
     for (const r of refs) expect(r).toEqual(refs[0]);
-    const row = await t.db((d) => getDefaultThread(d, agent.id));
+    const row = await getDefaultThread(t.space, agent.id);
     expect(row).toMatchObject({ id: refs[0]!.threadId, isDefault: true, origin: "owner" });
-    expect(await t.db((d) => listAgentThreads(d, agent.id))).toHaveLength(1);
+    expect(await listAgentThreads(t.space, agent.id)).toHaveLength(1);
   });
 
   it("New chat opens another chat with its first segment, in the agent's folder or the one given", async () => {
@@ -107,13 +105,13 @@ describe.skipIf(!reachable)("many chats per agent", () => {
       title: "Side quest",
       currentSessionId: other.sessionId,
     });
-    expect((await t.db((d) => getSession(d, other.sessionId)))?.workspaceId).toBe(ws.id);
+    expect((await getSession(t.space, other.sessionId))?.workspaceId).toBe(ws.id);
     const scratch = await t.engine.threads.create(t.space, agent.id, { workspaceId: null });
-    expect((await t.db((d) => getSession(d, scratch.sessionId)))?.workspaceId).toBeNull();
+    expect((await getSession(t.space, scratch.sessionId))?.workspaceId).toBeNull();
     expect((await thread(scratch.threadId))?.title).toBe("");
     // The default chat is still the default.
     expect((await t.engine.threads.open(t.space, agent.id)).threadId).toBe(main.threadId);
-    expect(await t.db((d) => listAgentThreads(d, agent.id))).toHaveLength(3);
+    expect(await listAgentThreads(t.space, agent.id)).toHaveLength(3);
 
     await expect(
       t.engine.threads.create(t.space, agent.id, { origin: "channel" }),
@@ -125,7 +123,7 @@ describe.skipIf(!reachable)("many chats per agent", () => {
       t.engine.threads.create(t.space, "00000000-0000-4000-8000-000000000000"),
     ).rejects.toMatchObject({ code: "not_found" });
     const paused = await t.agent({ name: "Napping" });
-    await t.db((d) => setAgentPaused(d, paused.id, true));
+    await setAgentPaused(t.space, paused.id, true);
     await expect(t.engine.threads.create(t.space, paused.id)).rejects.toMatchObject({
       code: "agent_unavailable",
     });
@@ -172,7 +170,7 @@ describe.skipIf(!reachable)("many chats per agent", () => {
     await expect(
       t.engine.threads.send(t.space, other.threadId, { text: "hi", origin: owner(t.ownerId) }),
     ).rejects.toMatchObject({ code: "archived" });
-    expect(await t.db((d) => listAgentThreads(d, agent.id))).toHaveLength(1);
+    expect(await listAgentThreads(t.space, agent.id)).toHaveLength(1);
 
     await t.engine.threads.unarchive(t.space, other.threadId);
     expect((await thread(other.threadId))?.archivedAt).toBeNull();
@@ -190,18 +188,16 @@ describe.skipIf(!reachable)("many chats per agent", () => {
       origin: "child",
       parentThreadId: leadOther.threadId,
     });
-    await t.db((d) =>
-      createChild(d, {
-        parentThreadId: leadOther.threadId,
-        childThreadId: second.threadId,
-        kind: "independent",
-        title: "",
-        task: "x",
-        baseSha: null,
-        grants: GRANTS,
-        spawnedByRunId: null,
-      }),
-    );
+    await createChild(t.space, {
+      parentThreadId: leadOther.threadId,
+      childThreadId: second.threadId,
+      kind: "independent",
+      title: "",
+      task: "x",
+      baseSha: null,
+      grants: GRANTS,
+      spawnedByRunId: null,
+    });
     await expect(t.engine.threads.archive(t.space, leadOther.threadId)).rejects.toMatchObject({
       code: "lead_chat",
     });
@@ -211,7 +207,7 @@ describe.skipIf(!reachable)("many chats per agent", () => {
     await expect(t.engine.threads.unarchive(t.space, child.threadId)).rejects.toMatchObject({
       code: "child_chat",
     });
-    await t.db((d) => setChildState(d, row.id, "merged", { patch: { closedAt: new Date() } }));
+    await setChildState(t.space, row.id, "merged", { patch: { closedAt: new Date() } });
   });
 
   it("runs two chats of one agent at the same time, each in its own copy; /clear in one leaves the other alone", async () => {
@@ -236,12 +232,12 @@ describe.skipIf(!reachable)("many chats per agent", () => {
     const wb = fake.runs.find((r) => r.runId === rb.runId)!.workdir;
     expect(wa).not.toBe(wb);
 
-    const bSegment = await t.db((d) => getCurrentSegment(d, b.threadId));
+    const bSegment = await getCurrentSegment(t.space, b.threadId);
     const cleared = await t.engine.threads.command(t.space, a.threadId, { kind: "clear", by: by() });
     if (!cleared.ok) throw new Error(`refused: ${cleared.reason}`);
     expect(cleared.ref.segmentIndex).toBe(1);
-    expect(await t.db((d) => getCurrentSegment(d, b.threadId))).toEqual(bSegment);
-    expect(await t.db((d) => listThreadSegments(d, b.threadId))).toHaveLength(1);
+    expect(await getCurrentSegment(t.space, b.threadId)).toEqual(bSegment);
+    expect(await listThreadSegments(t.space, b.threadId)).toHaveLength(1);
     const next = await say(b.threadId, "still here?", fakeScripts.reply("yes"));
     expect(next.req.workdir).toBe(wb);
     expect(fake.calls.at(-1)).toMatchObject({ mode: "resume" });
@@ -254,7 +250,7 @@ describe.skipIf(!reachable)("many chats per agent", () => {
       { writeFile: { path: "wip.md", content: "half\n" } },
       ...fakeScripts.reply("ok"),
     ]);
-    const before = (await t.db((d) => getSession(d, child.sessionId)))!;
+    const before = (await getSession(t.space, child.sessionId))!;
     expect(before.branch).toBeTruthy();
     expect(before.checkoutPath).toBe(first.req.workdir);
     // Unsaved work is no question for a child: it is carried.
@@ -263,13 +259,13 @@ describe.skipIf(!reachable)("many chats per agent", () => {
       by: by(),
     });
     if (!cleared.ok) throw new Error(`refused: ${cleared.reason}`);
-    const after = (await t.db((d) => getSession(d, cleared.ref.sessionId)))!;
+    const after = (await getSession(t.space, cleared.ref.sessionId))!;
     expect(after).toMatchObject({ branch: before.branch, checkoutPath: before.checkoutPath });
     const other = await t.workspace();
     await expect(
       t.engine.threads.changeWorkspace(t.space, child.threadId, other.id, { by: by() }),
     ).rejects.toMatchObject({ code: "child_chat" });
-    await t.db((d) => setChildState(d, row.id, "merged", { patch: { closedAt: new Date() } }));
+    await setChildState(t.space, row.id, "merged", { patch: { closedAt: new Date() } });
   });
 
   it("stores a card on the message, whether the run starts at once or the message waits", async () => {
@@ -302,8 +298,8 @@ describe.skipIf(!reachable)("many chats per agent", () => {
     await t.done(now.runId);
     await until(async () => (await t.engine.threads.queued(t.space, ref.threadId)).length === 0, "drain");
     await t.engine.idle();
-    const m1 = await t.db((d) => getMessage(d, now.messageId));
-    const m2 = await t.db((d) => getMessage(d, later.messageId));
+    const m1 = await getMessage(t.space, now.messageId);
+    const m2 = await getMessage(t.space, later.messageId);
     expect(m1).toMatchObject({ card, authorKind: "system", runId: now.runId });
     expect(m2).toMatchObject({ card, authorKind: "system", status: "sent" });
   });
@@ -331,7 +327,7 @@ describe.skipIf(!reachable)("many chats per agent", () => {
     await t.engine.idle();
     expect(seen).toHaveLength(1);
     expect(seen[0]!.run.id).not.toBe(first.runId);
-    expect((await t.db((d) => getRun(d, seen[0]!.run.id)))?.status).toBe("succeeded");
+    expect((await getRun(t.space, seen[0]!.run.id))?.status).toBe("succeeded");
     void sub.dispose();
   });
 
@@ -339,9 +335,9 @@ describe.skipIf(!reachable)("many chats per agent", () => {
     const agent = await t.agent({ name: "Picker" });
     const ref = await t.engine.threads.open(t.space, agent.id);
     // Waiting messages left by a restart: nothing starts them by itself.
-    const [owners, hosts] = await t.db(async (d) => [
+    const [owners, hosts] = [
       (
-        await appendMessage(d, {
+        await appendMessage(t.space, {
           sessionId: ref.sessionId,
           author: { kind: "owner", ref: t.ownerId },
           text: "the owner's",
@@ -349,14 +345,14 @@ describe.skipIf(!reachable)("many chats per agent", () => {
         })
       ).message,
       (
-        await appendMessage(d, {
+        await appendMessage(t.space, {
           sessionId: ref.sessionId,
           author: { kind: "system", ref: "00000000-0000-4000-8000-000000000002" },
           text: "the host's",
           status: "queued",
         })
       ).message,
-    ]);
+    ];
     expect(
       await t.engine.threads.sendQueued(t.space, ref.threadId, {
         messageId: "00000000-0000-4000-8000-000000000009",
@@ -369,7 +365,7 @@ describe.skipIf(!reachable)("many chats per agent", () => {
     if (started?.kind !== "started") throw new Error("not started");
     expect(started.messageId).toBe(hosts.id);
     await t.done(started.runId);
-    expect((await t.db((d) => getRun(d, started.runId)))?.origin).toBe("delegation");
+    expect((await getRun(t.space, started.runId))?.origin).toBe("delegation");
     expect(fake.runs.at(-1)!.prompt).toBe("the host's");
     expect((await t.engine.threads.queued(t.space, ref.threadId)).map((m) => m.id)).toEqual([
       owners.id,

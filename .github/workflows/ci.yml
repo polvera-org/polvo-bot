@@ -1,8 +1,10 @@
-# CI: check only what a change affects, in parallel jobs, from a warm turbo cache.
+# CI: check only what a change touches, in parallel jobs, from a warm turbo cache.
 # Design: docs/plans/ci-speed.design.md (section 3.2), on top of docs/plans/ci.design.md.
 #
-#   scope ──┬─ static          build, lint, typecheck of the affected packages (+ root lint)
-#           ├─ test (<group>)  one job per test group: engine 1/2, engine 2/2, api, frontend, rest
+#   scope ──┬─ static          build and lint of the changed packages, typecheck of them and their
+#           │                  dependents (+ root lint)
+#           ├─ test (<group>)  one job per test group: engine 1/2, engine 2/2, api, frontend, rest;
+#           │                  the groups with database suites again on SQLite ("api sqlite", …)
 #           ├─ isolation       the walls inside the workspace container
 #           ├─ scripts         script tests + shellcheck on Linux
 #           ├─ scripts-macos   script tests on macOS (install.sh runs there too)
@@ -10,13 +12,14 @@
 #   ci ok ← all of them: the one status to read and to require.
 #
 # - `scope` runs scripts/ci-scope.mjs once; every other job reads its outputs. PR: the merge base
-#   with the base branch. Push to dev: the commit before the push. Push to main, schedule, manual
-#   run: everything. Documentation only: no code job runs, `ci ok` still reports.
+#   with the base branch. Push to dev or main: the commit before the push. Only changed packages
+#   are tested (owner decision, 2026-11-25); their dependents are typechecked, not tested; a change
+#   outside the packages runs the script tests (a root config also typechecks every package). No
+#   run checks everything unless asked: a manual
+#   run with "full" on, or a base that cannot be found. Documentation only: no code job runs,
+#   `ci ok` still reports.
 # - `ci ok` is green only when `scope` succeeded and every other job succeeded or was skipped
 #   because the scope did not ask for it (scripts/ci-ok.mjs). Failed or cancelled anywhere: red.
-# - Guardrails: nightly a full run on dev with the cache (catches scope mistakes); Sunday a full run
-#   with --force (catches inputs turbo does not know about). Schedules run from the default
-#   branch's copy of this file and check out dev.
 # - PRs: into dev or main, and polvo's stacked fix PRs (head `polvo/fix-*`, base the PR it fixes),
 #   so a fix the review loop could not land still gets an outside signal (github-loop soak, gap 6).
 #   Any other PR triggers the workflow but every job is skipped.
@@ -34,15 +37,12 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [dev, main]
-  schedule:
-    - cron: "17 3 * * 1-6" # nightly: full, with the cache
-    - cron: "17 3 * * 0" # Sunday: full, cache ignored (--force)
   workflow_dispatch:
     inputs:
       full:
         description: Check everything (off = only what differs from dev)
         type: boolean
-        default: true
+        default: false
       force:
         description: Ignore the turbo cache (every task runs)
         type: boolean
@@ -83,6 +83,7 @@ jobs:
       mode: ${{ steps.scope.outputs.mode }}
       packages: ${{ steps.scope.outputs.packages }}
       filter: ${{ steps.scope.outputs.filter }}
+      typecheck: ${{ steps.scope.outputs.typecheck }}
       code: ${{ steps.scope.outputs.code }}
       groups: ${{ steps.scope.outputs.groups }}
       lint_root: ${{ steps.scope.outputs.lint_root }}
@@ -94,8 +95,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A schedule runs on the default branch; the guardrail checks dev.
-          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
           fetch-depth: 0 # the merge base and the push's previous commit
           persist-credentials: false # the token never sits in .git/config beside PR code
 
@@ -137,26 +136,25 @@ jobs:
         id: scope
         env:
           EVENT: ${{ github.event_name }}
-          CRON: ${{ github.event.schedule }}
           FULL_INPUT: ${{ inputs.full }}
           FORCE_INPUT: ${{ inputs.force }}
         run: |
           args=()
           if [ "$EVENT" = workflow_dispatch ] && [ "$FULL_INPUT" = false ]; then args=(--base origin/dev); fi
-          # Writes mode, packages, filter, code, groups, lint_root, isolation, scripts, macos to
+          # Writes mode, packages, filter, typecheck, code, groups, lint_root, isolation, scripts, macos to
           # GITHUB_OUTPUT and the decision to the job summary. Anything it cannot decide is "full".
           node scripts/ci-scope.mjs "${args[@]}"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           force=false
-          if { [ "$EVENT" = schedule ] && [ "$CRON" = "17 3 * * 0" ]; } ||
-            { [ "$EVENT" = workflow_dispatch ] && [ "$FORCE_INPUT" = true ]; }; then
+          if [ "$EVENT" = workflow_dispatch ] && [ "$FORCE_INPUT" = true ]; then
             force=true
           fi
           echo "force=$force" >> "$GITHUB_OUTPUT"
           if [ "$force" = true ]; then echo "- Turbo cache: ignored (--force)" >> "$GITHUB_STEP_SUMMARY"; fi
 
-  # Build, lint and typecheck of the affected packages (each package's deps are built first), and
-  # the root files' lint when scripts or root configs changed. No Postgres.
+  # Build and lint of the changed packages (each package's deps are built first), typecheck of
+  # them and every package that depends on them (a cheap guard against a broken API; their tests
+  # do not run), and the root files' lint. No Postgres.
   static:
     name: static
     needs: scope
@@ -179,8 +177,8 @@ jobs:
         timeout-minutes: 10
         run: pnpm install --frozen-lockfile
 
-      # A test reading a package it does not depend on would be out of every scope: each such read
-      # must be a dependency or in ci-scope.mjs EXTRA_DEPENDENTS. Before the build (no dist/ yet).
+      # A test reading a package it does not depend on would be missing from turbo's cache key: each
+      # such read must be a dependency or in cross-reads.mjs EXTRA_DEPENDENTS. Before the build (no dist/ yet).
       - name: Cross-package reads in tests
         run: node scripts/cross-reads.mjs
 
@@ -207,12 +205,13 @@ jobs:
           CODE: ${{ needs.scope.outputs.code }}
           LINT_ROOT: ${{ needs.scope.outputs.lint_root }}
           FILTER: ${{ needs.scope.outputs.filter }}
+          TYPECHECK: ${{ needs.scope.outputs.typecheck }}
           FORCE: ${{ needs.scope.outputs.force }}
         run: |
           tasks=()
           filters=()
           if [ "$CODE" = true ]; then
-            tasks+=(build lint typecheck)
+            tasks+=(build lint)
             # "--filter=a --filter=b", or empty for everything; split on spaces, never globbed.
             read -ra filters <<< "$FILTER"
           fi
@@ -223,7 +222,16 @@ jobs:
           fi
           force=()
           if [ "$FORCE" = true ]; then force=(--force); fi
-          pnpm turbo run "${tasks[@]}" "${filters[@]}" "${force[@]}" --continue --concurrency=2 --summarize
+          status=0
+          pnpm turbo run "${tasks[@]}" "${filters[@]}" "${force[@]}" --continue --concurrency=2 --summarize || status=$?
+          # A root config change typechecks every package even when no package changed.
+          if [ "$CODE" = true ] || [ -n "$TYPECHECK" ]; then
+            # "--filter=...a --filter=...b" (a, b and their dependents), every package by name
+            # (a root config changed), or empty for everything (full mode, CODE true).
+            read -ra typecheck <<< "$TYPECHECK"
+            pnpm turbo run typecheck "${typecheck[@]}" "${force[@]}" --continue --concurrency=2 --summarize || status=$?
+          fi
+          exit "$status"
       - name: Turbo summary
         if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' }}
         continue-on-error: true
@@ -248,8 +256,10 @@ jobs:
           key: turbo-v2-static-${{ runner.os }}-${{ needs.scope.outputs.sha }}
 
   # One job per test group (ci-scope.mjs GROUPS), started only when one of its packages is
-  # affected. Postgres only for the groups that need it. One package at a time inside a job:
-  # timing tests see less load. No retries, anywhere.
+  # affected. A group with database suites runs twice (matrix.db): on Postgres, which only that leg
+  # starts, and on SQLite (POLVO_TEST_DB=sqlite: a temp directory per test file, no service), where
+  # the Postgres-only suites skip. One package at a time inside a job: timing tests see less load.
+  # No retries, anywhere.
   test:
     name: test (${{ matrix.name }})
     needs: scope
@@ -264,6 +274,8 @@ jobs:
       contents: read
     env:
       TEST_DATABASE_URL: postgres://polvo:polvo@127.0.0.1:5440/polvo_ci
+      # pg or sqlite: the backend the database suites run on (vitest.shared.ts).
+      POLVO_TEST_DB: ${{ matrix.db == 'sqlite' && 'sqlite' || 'pg' }}
       # Database suites fail instead of skipping when Postgres does not answer (ci.design 4.3).
       POLVO_REQUIRE_TEST_DB: "1"
     steps:
@@ -289,7 +301,7 @@ jobs:
           restore-keys: turbo-v2-test-${{ matrix.id }}-${{ runner.os }}-
 
       - name: Postgres 17 with pgvector
-        if: matrix.db
+        if: matrix.db == 'pg'
         # Not a `services:` container: those cannot pass server flags, and the suites want the
         # same flags as the homelab's test database (its compose file, service test-db).
         timeout-minutes: 5
@@ -327,8 +339,25 @@ jobs:
           if [ -n "$SHARD" ]; then shard=("--shard=$SHARD"); fi
           force=()
           if [ "$FORCE" = true ]; then force=(--force); fi
+          # The parallel lane: every test file but the serial lane's (scripts/test-lanes.mjs).
+          read -ra exclude <<< "$(node scripts/test-lanes.mjs exclude)"
           pnpm turbo run test "${filters[@]}" "${force[@]}" --continue --concurrency=1 --summarize -- \
-            "${shard[@]}" --reporter=default --reporter=json --outputFile.json=.vitest/report.json
+            "${shard[@]}" "${exclude[@]}" --reporter=default --reporter=json --outputFile.json=.vitest/report.json
+      # The serial lane (scripts/test-lanes.mjs): timing and wall tests, alone after the rest, in the
+      # group's first shard. Runs when the parallel lane failed too: one red step does not hide another.
+      - name: Test (serial lane)
+        id: serial
+        if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' && matrix.serial != '' }}
+        env:
+          SERIAL: ${{ matrix.serial }}
+          FORCE: ${{ needs.scope.outputs.force }}
+        run: |
+          read -ra filters <<< "$SERIAL"
+          read -ra files <<< "$(node scripts/test-lanes.mjs filters)"
+          force=()
+          if [ "$FORCE" = true ]; then force=(--force); fi
+          pnpm turbo run test "${filters[@]}" "${force[@]}" --continue --concurrency=1 --summarize -- \
+            --passWithNoTests "${files[@]}" --reporter=default --reporter=json --outputFile.json=.vitest/report-serial.json
       - name: Turbo summary
         if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' }}
         continue-on-error: true
@@ -453,7 +482,8 @@ jobs:
           shellcheck --version | head -n 2
           shellcheck -S warning deploy/workspace/install.sh deploy/workspace/polvo \
             deploy/workspace/release-assets.sh deploy/homelab/backup.sh deploy/homelab/restore.sh \
-            deploy/agent/bin/gh deploy/agent/libexec/git-credential-polvo deploy/agent/hooks/pre-push
+            deploy/agent/bin/gh deploy/agent/libexec/git-credential-polvo deploy/agent/hooks/pre-push \
+            deploy/checks/polvo-checks deploy/checks/setup.sh
 
   # The same script tests on macOS, because install.sh runs there (bash 3.2 and BSD tools). Billed
   # at 10x: only when the installer's files changed (ci-scope.mjs MACOS_PATHS) and on full runs

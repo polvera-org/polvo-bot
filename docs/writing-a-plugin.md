@@ -416,9 +416,8 @@ and after. A channel that does none of this never starts a computer run.
 ## 10. Tables
 
 Plugins do not own migrations. Their tables go in the tenant schema in `packages/db`, one
-migration per change. The GitHub plugin's are `gh_*` in `packages/db/src/schema/github.ts`, with
-repository functions in `src/repos/github.ts`, exported as `@polvo/db/github`, created by tenant
-migration `0005`.
+migration per change. The GitHub plugin's are `gh_*`, created by tenant migration `0005`,
+with repository functions in `packages/db/src/repos/github.ts`, exported as `@polvo/db/github`.
 
 ## 11. Testing and the conformance suite
 
@@ -467,9 +466,10 @@ Run a plugin's tests:
 pnpm --filter @polvo/plugin-github test
 ```
 
-The GitHub tests that need Postgres read `TEST_DATABASE_URL`
-(`postgres://polvo:polvo@127.0.0.1:5440/polvo_api` with the development stack) and are skipped
-without it.
+The GitHub tests that need a database run on SQLite with `POLVO_TEST_DB=sqlite` (no server), or
+on Postgres from `TEST_DATABASE_URL` (`postgres://polvo:polvo@127.0.0.1:5440/polvo_api` with the
+development stack), and are skipped with neither. A plugin's tables and queries live in
+`packages/db` (section 10); the plugin itself holds no SQL.
 
 ## 12. Harness plugins: state, refusals and billing
 

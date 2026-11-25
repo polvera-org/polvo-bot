@@ -1,10 +1,14 @@
 import { randomUUID } from "node:crypto";
 
-import { and, asc, eq, gt, gte, inArray, sql } from "drizzle-orm";
-
-import type { TenantDb } from "../pool.js";
-import { ACTIVE_RUN_STATES, runEvents, runs, sessions } from "../schema/tenant.js";
-import type { EndReason, OriginKind } from "../schema/tenant.js";
+import { bool, json, ts } from "../codec.js";
+import type { Db } from "../db.js";
+import { ACTIVE_RUN_STATES } from "../types.js";
+import type { EndReason, OriginKind } from "../types.js";
+import { sql } from "../sql.js";
+import type { Sql } from "../sql.js";
+import { nextSeq, runEventRow, runRow } from "./conversation-rows.js";
+import { stamp } from "./rows.js";
+import type { Run, RunEventRow } from "./conversation-rows.js";
 import { one } from "./util.js";
 
 /**
@@ -12,8 +16,7 @@ import { one } from "./util.js";
  * Terminal states are final: every status write is a compare-and-set on an active state.
  */
 
-export type Run = typeof runs.$inferSelect;
-export type RunEventRow = typeof runEvents.$inferSelect;
+export type { Run, RunEventRow } from "./conversation-rows.js";
 
 export interface Grants {
   tools: string[];
@@ -45,44 +48,47 @@ export type RunCreateResult =
   | { ok: false; reason: "busy"; activeRun: Run };
 
 const TERMINAL_STATES = ["succeeded", "failed", "cancelled", "capped", "timed_out"] as const;
-const isActive = () => inArray(runs.status, [...ACTIVE_RUN_STATES]);
+const IS_ACTIVE = sql`status IN ${sql.in([...ACTIVE_RUN_STATES])}`;
+const js = json<unknown>();
+
+const decodeAll = (db: Db, rows: Record<string, unknown>[]): Run[] =>
+  rows.map((r) => runRow(r, db.kind));
+
+/** An `UPDATE runs … RETURNING *` that may match nothing. */
+async function updateOne(db: Db, q: Sql): Promise<Run | null> {
+  const row = await db.one(q);
+  return row ? runRow(row, db.kind) : null;
+}
 
 /**
  * Creates a queued run. `thread_id` is copied from the session. Never throws on the two
  * unique indexes (so it is safe inside a transaction): a busy session or a repeated key
  * comes back as `ok: false`.
  */
-export async function createRun(db: TenantDb, input: RunCreate): Promise<RunCreateResult> {
+export async function createRun(db: Db, input: RunCreate): Promise<RunCreateResult> {
   const id = randomUUID();
-  const [run] = await db
-    .insert(runs)
-    .values({
-      id,
-      sessionId: input.sessionId,
-      threadId: sql`(select ${sessions.threadId} from ${sessions} where ${sessions.id} = ${input.sessionId})`,
-      agentId: input.agentId,
-      harness: input.harness,
-      model: input.model ?? null,
-      parentRunId: input.parentRunId ?? null,
-      rootRunId: input.rootRunId ?? id,
-      depth: input.depth ?? 0,
-      grants: input.grants ?? { tools: [], credentials: [] },
-      limits: input.limits ?? {},
-      permission: input.permission ?? null,
-      idempotencyKey: input.idempotencyKey ?? null,
-      origin: input.origin ?? null,
-    })
-    .onConflictDoNothing()
-    .returning();
-  if (run) {
-    await db
-      .update(sessions)
-      .set({ lastActivityAt: sql`now()`, updatedAt: sql`now()` })
-      .where(eq(sessions.id, input.sessionId));
-    return { ok: true, run };
+  const at = stamp(db.kind);
+  const seq = await nextSeq(db);
+  const inserted = await db.one(sql`
+    INSERT INTO runs (id, session_id, thread_id, seq, agent_id, harness, model, parent_run_id,
+      root_run_id, depth, grants, limits, permission, idempotency_key, origin, created_at, updated_at)
+    VALUES (${id}, ${input.sessionId},
+      (SELECT thread_id FROM sessions WHERE id = ${input.sessionId}),
+      ${seq}, ${input.agentId}, ${input.harness}, ${input.model ?? null}, ${input.parentRunId ?? null},
+      ${input.rootRunId ?? id}, ${input.depth ?? 0},
+      ${js.enc(input.grants ?? { tools: [], credentials: [] }, db.kind)},
+      ${js.enc(input.limits ?? {}, db.kind)}, ${input.permission ?? null},
+      ${input.idempotencyKey ?? null}, ${input.origin ?? null}, ${at}, ${at})
+    ON CONFLICT DO NOTHING
+    RETURNING *`);
+  if (inserted) {
+    await db.run(
+      sql`UPDATE sessions SET last_activity_at = ${at}, updated_at = ${at} WHERE id = ${input.sessionId}`,
+    );
+    return { ok: true, run: runRow(inserted, db.kind) };
   }
   if (input.idempotencyKey) {
-    const [dup] = await db.select().from(runs).where(eq(runs.idempotencyKey, input.idempotencyKey));
+    const dup = await getRunByIdempotencyKey(db, input.idempotencyKey);
     if (dup) return { ok: false, reason: "duplicate", run: dup };
   }
   const active = await getActiveRun(db, input.sessionId);
@@ -90,67 +96,69 @@ export async function createRun(db: TenantDb, input: RunCreate): Promise<RunCrea
   throw new Error("insert runs conflicted but no duplicate or active run was found");
 }
 
-export async function getRun(db: TenantDb, id: string): Promise<Run | null> {
-  const [row] = await db.select().from(runs).where(eq(runs.id, id));
-  return row ?? null;
+export async function getRun(db: Db, id: string): Promise<Run | null> {
+  const row = await db.one(sql`SELECT * FROM runs WHERE id = ${id}`);
+  return row ? runRow(row, db.kind) : null;
 }
 
-export async function getRunByIdempotencyKey(db: TenantDb, key: string): Promise<Run | null> {
-  const [row] = await db.select().from(runs).where(eq(runs.idempotencyKey, key));
-  return row ?? null;
+export async function getRunByIdempotencyKey(db: Db, key: string): Promise<Run | null> {
+  const row = await db.one(sql`SELECT * FROM runs WHERE idempotency_key = ${key}`);
+  return row ? runRow(row, db.kind) : null;
 }
 
 /** The session's queued or running run (at most one, by index). */
-export async function getActiveRun(db: TenantDb, sessionId: string): Promise<Run | null> {
-  const [row] = await db
-    .select()
-    .from(runs)
-    .where(and(eq(runs.sessionId, sessionId), isActive()));
-  return row ?? null;
+export async function getActiveRun(db: Db, sessionId: string): Promise<Run | null> {
+  const row = await db.one(
+    sql`SELECT * FROM runs WHERE session_id = ${sessionId} AND ${IS_ACTIVE}`,
+  );
+  return row ? runRow(row, db.kind) : null;
 }
 
-export function listSessionRuns(db: TenantDb, sessionId: string): Promise<Run[]> {
-  return db.select().from(runs).where(eq(runs.sessionId, sessionId)).orderBy(asc(runs.seq));
+export async function listSessionRuns(db: Db, sessionId: string): Promise<Run[]> {
+  return decodeAll(
+    db,
+    await db.all(sql`SELECT * FROM runs WHERE session_id = ${sessionId} ORDER BY seq`),
+  );
 }
 
 /** Recovery (section 5.5): every queued or running run, oldest first. */
-export function listActiveRuns(db: TenantDb): Promise<Run[]> {
-  return db.select().from(runs).where(isActive()).orderBy(asc(runs.createdAt), asc(runs.id));
+export async function listActiveRuns(db: Db): Promise<Run[]> {
+  return decodeAll(
+    db,
+    await db.all(sql`SELECT * FROM runs WHERE ${IS_ACTIVE} ORDER BY created_at, id`),
+  );
 }
 
-export function listChildRuns(db: TenantDb, parentRunId: string): Promise<Run[]> {
-  return db
-    .select()
-    .from(runs)
-    .where(eq(runs.parentRunId, parentRunId))
-    .orderBy(asc(runs.createdAt));
+export async function listChildRuns(db: Db, parentRunId: string): Promise<Run[]> {
+  return decodeAll(
+    db,
+    await db.all(sql`SELECT * FROM runs WHERE parent_run_id = ${parentRunId} ORDER BY created_at`),
+  );
 }
 
 /** queued → running. Stamps `started_at` once. Null when the run is not queued or running. */
-export async function markRunRunning(
-  db: TenantDb,
+export function markRunRunning(
+  db: Db,
   id: string,
   opts: { pid?: number | null } = {},
 ): Promise<Run | null> {
-  const [row] = await db
-    .update(runs)
-    .set({
-      status: "running",
-      startedAt: sql`coalesce(${runs.startedAt}, now())`,
-      ...(opts.pid !== undefined ? { pid: opts.pid } : {}),
-      updatedAt: sql`now()`,
-    })
-    .where(and(eq(runs.id, id), isActive()))
-    .returning();
-  return row ?? null;
+  const at = stamp(db.kind);
+  const pid = opts.pid !== undefined ? sql`, pid = ${opts.pid}` : sql``;
+  return updateOne(
+    db,
+    sql`UPDATE runs SET status = 'running', started_at = coalesce(started_at, ${at})${pid},
+      updated_at = ${at}
+    WHERE id = ${id} AND ${IS_ACTIVE}
+    RETURNING *`,
+  );
 }
 
 /**
  * Ends a run. Compare-and-set on an active state: a run already terminal is left alone and
  * null comes back. Clears `pid`.
  */
-export async function finishRun(
-  db: TenantDb,
+export function finishRun(
+  db: Db,
   id: string,
   end: {
     status: (typeof TERMINAL_STATES)[number];
@@ -159,41 +167,37 @@ export async function finishRun(
     report?: unknown;
   },
 ): Promise<Run | null> {
-  const [row] = await db
-    .update(runs)
-    .set({
-      status: end.status,
-      endReason: end.endReason ?? null,
-      errorMessage: end.errorMessage ?? null,
-      ...(end.report !== undefined ? { report: end.report } : {}),
-      pid: null,
-      finishedAt: sql`now()`,
-      updatedAt: sql`now()`,
-    })
-    .where(and(eq(runs.id, id), isActive()))
-    .returning();
-  return row ?? null;
+  const at = stamp(db.kind);
+  const report =
+    end.report !== undefined
+      ? sql`, report = ${end.report === null ? null : js.enc(end.report, db.kind)}`
+      : sql``;
+  return updateOne(
+    db,
+    sql`UPDATE runs SET status = ${end.status}, end_reason = ${end.endReason ?? null},
+      error_message = ${end.errorMessage ?? null}${report}, pid = NULL, finished_at = ${at},
+      updated_at = ${at}
+    WHERE id = ${id} AND ${IS_ACTIVE}
+    RETURNING *`,
+  );
 }
 
 /**
  * Sets the harness and model of a run that has not started yet (the router decides after the
  * run row exists). Compare-and-set on `queued`: null when the run is running or over.
  */
-export async function setRunHarness(
-  db: TenantDb,
+export function setRunHarness(
+  db: Db,
   id: string,
   pick: { harness: string; model?: string | null },
 ): Promise<Run | null> {
-  const [row] = await db
-    .update(runs)
-    .set({
-      harness: pick.harness,
-      ...(pick.model !== undefined ? { model: pick.model } : {}),
-      updatedAt: sql`now()`,
-    })
-    .where(and(eq(runs.id, id), eq(runs.status, "queued")))
-    .returning();
-  return row ?? null;
+  const model = pick.model !== undefined ? sql`, model = ${pick.model}` : sql``;
+  return updateOne(
+    db,
+    sql`UPDATE runs SET harness = ${pick.harness}${model}, updated_at = ${stamp(db.kind)}
+    WHERE id = ${id} AND status = 'queued'
+    RETURNING *`,
+  );
 }
 
 /**
@@ -201,17 +205,18 @@ export async function setRunHarness(
  * it was started as. Recovery signals that group after a crash, and only while it still runs
  * that binary. Null when the run is no longer active.
  */
-export async function setRunProcess(
-  db: TenantDb,
+export function setRunProcess(
+  db: Db,
   id: string,
   proc: { pid: number; command: string | null },
 ): Promise<Run | null> {
-  const [row] = await db
-    .update(runs)
-    .set({ pid: proc.pid, harnessCommand: proc.command, updatedAt: sql`now()` })
-    .where(and(eq(runs.id, id), isActive()))
-    .returning();
-  return row ?? null;
+  return updateOne(
+    db,
+    sql`UPDATE runs SET pid = ${proc.pid}, harness_command = ${proc.command},
+      updated_at = ${stamp(db.kind)}
+    WHERE id = ${id} AND ${IS_ACTIVE}
+    RETURNING *`,
+  );
 }
 
 /**
@@ -219,7 +224,7 @@ export async function setRunProcess(
  * active run is changed: a late checkpoint cannot rewrite a finished run's totals.
  */
 export async function checkpointRunUsage(
-  db: TenantDb,
+  db: Db,
   id: string,
   u: {
     turns?: number;
@@ -231,51 +236,42 @@ export async function checkpointRunUsage(
     outputTokens?: number;
   },
 ): Promise<void> {
-  await db
-    .update(runs)
-    .set({
-      ...(u.turns !== undefined ? { turns: u.turns } : {}),
-      ...(u.costMicrousd !== undefined ? { costMicrousd: Math.round(u.costMicrousd) } : {}),
-      ...(u.costEstimated !== undefined ? { costEstimated: u.costEstimated } : {}),
-      ...(u.apiEquivMicrousd !== undefined
-        ? { apiEquivMicrousd: Math.max(0, Math.round(u.apiEquivMicrousd)) }
-        : {}),
-      ...(u.inputTokens !== undefined ? { inputTokens: u.inputTokens } : {}),
-      ...(u.outputTokens !== undefined ? { outputTokens: u.outputTokens } : {}),
-      updatedAt: sql`now()`,
-    })
-    .where(and(eq(runs.id, id), isActive()));
+  const set: Sql[] = [];
+  if (u.turns !== undefined) set.push(sql`turns = ${u.turns}`);
+  if (u.costMicrousd !== undefined) set.push(sql`cost_microusd = ${Math.round(u.costMicrousd)}`);
+  if (u.costEstimated !== undefined)
+    set.push(sql`cost_estimated = ${bool.enc(u.costEstimated, db.kind)}`);
+  if (u.apiEquivMicrousd !== undefined)
+    set.push(sql`api_equiv_microusd = ${Math.max(0, Math.round(u.apiEquivMicrousd))}`);
+  if (u.inputTokens !== undefined) set.push(sql`input_tokens = ${u.inputTokens}`);
+  if (u.outputTokens !== undefined) set.push(sql`output_tokens = ${u.outputTokens}`);
+  set.push(sql`updated_at = ${stamp(db.kind)}`);
+  await db.run(sql`UPDATE runs SET ${sql.join(set)} WHERE id = ${id} AND ${IS_ACTIVE}`);
 }
 
 /** Adds an app tool's cost to the run. */
-export async function addRunToolCost(db: TenantDb, id: string, microusd: number): Promise<void> {
-  await db
-    .update(runs)
-    .set({
-      toolCostMicrousd: sql`${runs.toolCostMicrousd} + ${Math.round(microusd)}`,
-      updatedAt: sql`now()`,
-    })
-    .where(eq(runs.id, id));
+export async function addRunToolCost(db: Db, id: string, microusd: number): Promise<void> {
+  await db.run(sql`
+    UPDATE runs SET tool_cost_microusd = tool_cost_microusd + ${Math.round(microusd)},
+      updated_at = ${stamp(db.kind)}
+    WHERE id = ${id}`);
 }
 
 /**
  * DEL-5: adds a child's cost increment to `delegated_cost_microusd` of every ancestor of
  * `runId` (not the run itself), in one statement. Returns the ancestors updated.
  */
-export async function addDelegatedCost(
-  db: TenantDb,
-  runId: string,
-  microusd: number,
-): Promise<number> {
-  const res = await db.execute(sql`
-    with recursive anc(id) as (
-      select parent_run_id from runs where id = ${runId} and parent_run_id is not null
-      union all
-      select r.parent_run_id from runs r join anc on r.id = anc.id where r.parent_run_id is not null
+export async function addDelegatedCost(db: Db, runId: string, microusd: number): Promise<number> {
+  const res = await db.run(sql`
+    WITH RECURSIVE anc(id) AS (
+      SELECT parent_run_id FROM runs WHERE id = ${runId} AND parent_run_id IS NOT NULL
+      UNION ALL
+      SELECT r.parent_run_id FROM runs r JOIN anc ON r.id = anc.id WHERE r.parent_run_id IS NOT NULL
     )
-    update runs set delegated_cost_microusd = delegated_cost_microusd + ${Math.round(microusd)}, updated_at = now()
-    where id in (select id from anc)`);
-  return res.rowCount ?? 0;
+    UPDATE runs SET delegated_cost_microusd = delegated_cost_microusd + ${Math.round(microusd)},
+      updated_at = ${stamp(db.kind)}
+    WHERE id IN (SELECT id FROM anc)`);
+  return res.changes;
 }
 
 /** Cost used against a run's own cap: own + tool + delegated. */
@@ -293,77 +289,85 @@ export interface RunEventInsert {
   data: unknown;
 }
 
+/** Rows per INSERT: 5 parameters each, well under both backends' parameter limits. */
+const EVENT_BATCH = 500;
+
 /**
- * Stores a batch of one run's events and advances `runs.last_seq`, in one statement. A seq
- * already stored is skipped (a retried flush is idempotent).
+ * Stores a batch of one run's events and advances `runs.last_seq`. A seq already stored is
+ * skipped (a retried flush is idempotent). `last_seq` only moves forward, so the statements
+ * may be retried in any state.
  */
 export async function appendRunEvents(
-  db: TenantDb,
+  db: Db,
   runId: string,
   events: readonly RunEventInsert[],
 ): Promise<void> {
   if (events.length === 0) return;
-  const payload = JSON.stringify(events.map((e) => ({ seq: e.seq, type: e.type, data: e.data })));
-  await db.execute(sql`
-    with ins as (
-      insert into run_events (run_id, seq, type, data)
-      select ${runId}::uuid, x.seq, x.type, x.data
-      from jsonb_to_recordset(${payload}::jsonb) as x(seq int, type text, data jsonb)
-      on conflict (run_id, seq) do nothing
-      returning seq
-    )
-    update runs set last_seq = greatest(last_seq, coalesce((select max(seq) from ins), 0)), updated_at = now()
-    where id = ${runId}::uuid`);
+  const at = stamp(db.kind);
+  for (let i = 0; i < events.length; i += EVENT_BATCH) {
+    const values = events
+      .slice(i, i + EVENT_BATCH)
+      .map((e) => sql`(${runId}, ${e.seq}, ${e.type}, ${js.enc(e.data, db.kind)}, ${at})`);
+    await db.run(sql`
+      INSERT INTO run_events (run_id, seq, type, data, created_at) VALUES ${sql.join(values)}
+      ON CONFLICT (run_id, seq) DO NOTHING`);
+  }
+  const top = events.reduce((m, e) => Math.max(m, e.seq), 0);
+  await db.run(sql`
+    UPDATE runs SET last_seq = CASE WHEN last_seq < ${top} THEN ${top} ELSE last_seq END,
+      updated_at = ${at}
+    WHERE id = ${runId}`);
 }
 
 /** Events with `seq > afterSeq`, in order. */
-export function listRunEvents(
-  db: TenantDb,
+export async function listRunEvents(
+  db: Db,
   runId: string,
   opts: { afterSeq?: number; limit?: number } = {},
 ): Promise<RunEventRow[]> {
-  const q = db
-    .select()
-    .from(runEvents)
-    .where(and(eq(runEvents.runId, runId), gt(runEvents.seq, opts.afterSeq ?? 0)))
-    .orderBy(asc(runEvents.seq));
-  return opts.limit ? q.limit(opts.limit) : q;
+  const limit = opts.limit ? sql` LIMIT ${opts.limit}` : sql``;
+  const rows = await db.all(sql`
+    SELECT * FROM run_events WHERE run_id = ${runId} AND seq > ${opts.afterSeq ?? 0}
+    ORDER BY seq${limit}`);
+  return rows.map((r) => runEventRow(r, db.kind));
 }
 
 /** Runs of one agent created since `since` (budget and history views). */
-export function listAgentRunsSince(db: TenantDb, agentId: string, since: Date): Promise<Run[]> {
-  return db
-    .select()
-    .from(runs)
-    .where(and(eq(runs.agentId, agentId), gte(runs.createdAt, since)))
-    .orderBy(asc(runs.createdAt));
+export async function listAgentRunsSince(db: Db, agentId: string, since: Date): Promise<Run[]> {
+  return decodeAll(
+    db,
+    await db.all(sql`
+      SELECT * FROM runs WHERE agent_id = ${agentId} AND created_at >= ${ts.enc(since, db.kind)}
+      ORDER BY created_at`),
+  );
 }
 
 export { TERMINAL_STATES };
 
-/** Throws unless the row exists; for callers that already know it does. */
 /**
  * How many tokens the session's conversation held at its last report (the newest `usage` event
  * with `contextTokens`). Null when the harness never said.
  */
-export async function lastContextTokens(db: TenantDb, sessionId: string): Promise<number | null> {
-  const [row] = await db
-    .select({ tokens: sql<string | null>`${runEvents.data}->>'contextTokens'` })
-    .from(runEvents)
-    .innerJoin(runs, eq(runs.id, runEvents.runId))
-    .where(
-      and(
-        eq(runs.sessionId, sessionId),
-        eq(runEvents.type, "usage"),
-        sql`${runEvents.data} ? 'contextTokens'`,
-      ),
-    )
-    .orderBy(sql`${runs.createdAt} desc`, sql`${runEvents.seq} desc`)
-    .limit(1);
+export async function lastContextTokens(db: Db, sessionId: string): Promise<number | null> {
+  // JSON access differs: `->>` / `->` on Postgres jsonb, `json_extract` / `json_type` on SQLite.
+  const [tokens, has] =
+    db.kind === "pg"
+      ? [sql`e.data->>'contextTokens'`, sql`e.data->'contextTokens' IS NOT NULL`]
+      : [
+          sql`json_extract(e.data, '$.contextTokens')`,
+          sql`json_type(e.data, '$.contextTokens') IS NOT NULL`,
+        ];
+  const row = await db.one<{ tokens: unknown }>(sql`
+    SELECT ${tokens} AS tokens
+    FROM run_events e JOIN runs r ON r.id = e.run_id
+    WHERE r.session_id = ${sessionId} AND e.type = 'usage' AND ${has}
+    ORDER BY r.created_at DESC, e.seq DESC
+    LIMIT 1`);
   const n = row?.tokens == null ? NaN : Number(row.tokens);
   return Number.isFinite(n) ? n : null;
 }
 
-export async function requireRun(db: TenantDb, id: string): Promise<Run> {
-  return one(await db.select().from(runs).where(eq(runs.id, id)), `run ${id}`);
+/** Throws unless the row exists; for callers that already know it does. */
+export async function requireRun(db: Db, id: string): Promise<Run> {
+  return runRow(one(await db.all(sql`SELECT * FROM runs WHERE id = ${id}`), `run ${id}`), db.kind);
 }

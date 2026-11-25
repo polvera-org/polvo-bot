@@ -2,6 +2,8 @@
 // server (fake harness). The profile's facts come joined from the real tables; pausing really
 // stops new work: a chat message, and work handed over by another agent, are both refused with
 // the reason, and resuming lets work in again.
+import { schemaNameForSpace } from "@polvo/db";
+import { countRows } from "@polvo/db/testing";
 import { fakeScripts } from "@polvo/kernel/testing";
 import { agentEditorOptions, agentProfileSchema, agentSchema, agentStatusSchema, spaceSchema } from "@polvo/shared";
 import type { AgentCreateInput, AgentPatch, AgentPauseInput } from "@polvo/shared";
@@ -32,7 +34,7 @@ describe.skipIf(!reachable)("agent profile contract (web client against the comp
   let ada: string;
   let bea: string;
   const profile = async (id: string) => agentProfileSchema.parse(await web.getAgentProfile(id));
-  const schema = () => `space_${m.spaceId.replace(/-/g, "")}`;
+  const space = () => ({ id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) });
 
   beforeAll(async () => {
     m = await startManage({ mode: "fake" });
@@ -119,8 +121,7 @@ describe.skipIf(!reachable)("agent profile contract (web client against the comp
     await finished(m.c, runId);
     const result = m.fake!.toolResults[before]!;
     expect(JSON.stringify(result.payload)).toMatch(/paused/);
-    const runs = await m.composed.deps.pool.query(`select id from ${schema()}.runs where agent_id = $1`, [bea]);
-    expect(runs.rowCount).toBe(0);
+    expect(await countRows(space(), "runs", { agent_id: bea })).toBe(0);
     await web.setAgentPaused(bea, { paused: false });
   });
 

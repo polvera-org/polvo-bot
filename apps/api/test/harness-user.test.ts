@@ -3,7 +3,7 @@
 // become the new space's run user; re-check R2: kill rather than look, as hidepid hides a
 // non-dumpable process). A uid that cannot be cleared is skipped; when the kill fails, the space
 // gets none.
-import { getSpace, updateSpace, withLandlordDb } from "@polvo/db";
+import { getSpace, updateSpace } from "@polvo/db";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { ensureHarnessUser } from "../src/ops/harness-user.js";
@@ -21,9 +21,8 @@ describe.skipIf(!reachable)("ensureHarnessUser", () => {
     agentPool: { first: 61001, last: 61003 },
     dataDir: w.dataDir,
   });
-  const uidOf = async () => (await withLandlordDb((db) => getSpace(db, spaceId)))?.harnessUid;
-  const clear = () =>
-    withLandlordDb((db) => updateSpace(db, spaceId, { harnessUid: null, harnessGid: null }));
+  const uidOf = async () => (await getSpace(spaceId))?.harnessUid;
+  const clear = () => updateSpace(spaceId, { harnessUid: null, harnessGid: null });
 
   beforeAll(async () => {
     w = await startWorld();

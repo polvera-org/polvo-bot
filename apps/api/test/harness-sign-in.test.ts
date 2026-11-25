@@ -7,7 +7,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { addMember, bootstrap, withLandlordDb } from "@polvo/db";
+import { addMember } from "@polvo/db";
+import { updateRows } from "@polvo/db/testing";
 import { createHarnessLogin } from "@polvo/engine";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import { harnessSignInSchema } from "@polvo/shared";
@@ -132,18 +133,18 @@ describe.skipIf(!reachable)("harness sign-in routes", () => {
 
   it("a plain member cannot read or start it (403)", async () => {
     useLogin();
-    await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "member" }));
+    await addMember({ spaceId: space, userId, role: "member" });
     try {
       expect((await get()).statusCode).toBe(403);
       expect((await start()).statusCode).toBe(403);
     } finally {
-      await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "owner" }));
+      await addMember({ spaceId: space, userId, role: "owner" });
     }
   });
 
   it("a space owner who is not the server's owner cannot start it (403)", async () => {
     useLogin();
-    await withLandlordDb((db) => db.update(bootstrap).set({ ownerUserId: null }));
+    await updateRows(null, "bootstrap", {}, { owner_user_id: null });
     try {
       const r = await start();
       expect(r.statusCode).toBe(403);
@@ -151,7 +152,7 @@ describe.skipIf(!reachable)("harness sign-in routes", () => {
         /^Only the owner of this server can sign Echo in/,
       );
     } finally {
-      await withLandlordDb((db) => db.update(bootstrap).set({ ownerUserId: userId }));
+      await updateRows(null, "bootstrap", {}, { owner_user_id: userId });
     }
   });
 

@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { SpaceRef } from "@polvo/kernel";
-import { getCredentialSecret, updateCredential, withSpaceDb, withSpaceTx } from "@polvo/db";
+import { getCredentialSecret, updateCredential } from "@polvo/db";
 
 import {
   CredentialDecryptError,
@@ -25,7 +25,6 @@ import type { TestDb } from "../support/safety-db.js";
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/engine secrets] ${SKIP_MESSAGE}\n`);
 
-const ctx = (s: SpaceRef) => ({ spaceId: s.id, schemaName: s.schemaName });
 
 // Fake values, made at runtime. None has a vendor shape.
 const FAKE_A = `fake-cred-a-${randomBytes(6).toString("hex")}`;
@@ -61,7 +60,7 @@ describe.skipIf(!reachable)("credential store", () => {
     expect(meta).not.toHaveProperty("ciphertext");
     expect(meta.hints).toEqual({ value: `…${FAKE_A.slice(-4)}` });
 
-    const row = await withSpaceDb(ctx(space), (d) => getCredentialSecret(d, meta.id));
+    const row = await getCredentialSecret(space, meta.id);
     expect(row!.ciphertext.toString("utf8")).not.toContain(FAKE_A);
     expect(row!.ciphertext.length).toBeGreaterThan(0);
 
@@ -149,14 +148,12 @@ describe.skipIf(!reachable)("credential store", () => {
       label: "Target",
       secret: { type: "token", value: "fake-target-value" },
     });
-    const sealed = await withSpaceDb(ctx(space), (d) => getCredentialSecret(d, meta.id));
-    await withSpaceTx(ctx(other), (d) =>
-      updateCredential(d, target.id, {
-        ciphertext: sealed!.ciphertext,
-        iv: sealed!.iv,
-        authTag: sealed!.authTag,
-      }),
-    );
+    const sealed = await getCredentialSecret(space, meta.id);
+    await updateCredential(other, target.id, {
+      ciphertext: sealed!.ciphertext,
+      iv: sealed!.iv,
+      authTag: sealed!.authTag,
+    });
     await expect(
       store.withSecret(other, target.id, () => Promise.resolve(1)),
     ).rejects.toBeInstanceOf(CredentialDecryptError);
@@ -321,10 +318,10 @@ describe.skipIf(!reachable)("credential store", () => {
       label: "Meta",
       secret: { type: "token", value: "fake-meta-value" },
     });
-    const before = await withSpaceDb(ctx(space), (d) => getCredentialSecret(d, meta.id));
+    const before = await getCredentialSecret(space, meta.id);
     const after = await store.update(space, meta.id, { label: "Meta 2", notes: "n" });
     expect(after!.label).toBe("Meta 2");
-    const sealed = await withSpaceDb(ctx(space), (d) => getCredentialSecret(d, meta.id));
+    const sealed = await getCredentialSecret(space, meta.id);
     expect(sealed!.iv.equals(before!.iv)).toBe(true);
     await expect(
       store.update(space, meta.id, { secret: { type: "api_key", value: "x" } }),

@@ -32,7 +32,9 @@ do not treat them as current instructions, and do not edit them.
   `pnpm --filter <pkg> build`, `pnpm --filter <pkg> typecheck`. Before each commit run
   `pnpm check:changed`: the build, lint, typecheck and tests CI would run for what your branch
   changed since `origin/dev` (committed or not), and it says what it skipped and why (`--base <ref>`
-  for another base). Without `TEST_DATABASE_URL` the database suites skip there; CI runs them. The full check, before you hand a branch over or when unsure:
+  for another base). Without `TEST_DATABASE_URL` the database suites skip there unless you set
+  `POLVO_TEST_DB=sqlite`, which runs them on SQLite with no server; CI runs them on both backends.
+  The full check, before you hand a branch over or when unsure:
   `pnpm turbo run build`, `pnpm lint`, `pnpm typecheck`, `pnpm test`.
 - A test that reads another package's files (a path into `apps/<x>` or `packages/<x>`, or an
   `@polvo/*` import) needs that package as a dependency in its `package.json`. Where that is wrong,
@@ -74,4 +76,13 @@ The look is direction A; [packages/ui/DESIGN-A.md](packages/ui/DESIGN-A.md) is t
 | MCP tool proxy, loopback only | 4421 |
 | Published pages and previews | 4430 |
 
-Postgres runs in Docker on `127.0.0.1:5440`. [docs/dev.md](docs/dev.md) has the commands.
+The development stack's Postgres runs in Docker on `127.0.0.1:5440`. [docs/dev.md](docs/dev.md)
+has the commands.
+
+## The database
+
+No SQL, driver or database handle outside `packages/db`: call its repositories and usecases
+with a `SpaceRef`, and use `@polvo/db/testing` in tests only. ESLint, `scripts/db-boundary.mjs
+--strict` and `packages/db/test/boundary.test.ts` fail otherwise. A schema change is a
+hand-written migration for both backends (Postgres and SQLite); the
+[db README](packages/db/README.md) says how.

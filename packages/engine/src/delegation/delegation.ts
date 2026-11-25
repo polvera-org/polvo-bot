@@ -28,7 +28,6 @@ import type { Agent } from "@polvo/db";
 import { billingQuery, describeRefusal, formatMicrousd } from "../budget/index.js";
 import type { BudgetRefusal } from "../budget/index.js";
 import type { Engine } from "../compose/index.js";
-import { inSpace } from "../core/context.js";
 import type { EngineConfig, EngineDeps } from "../core/context.js";
 import { isEngineError } from "../core/errors.js";
 import { clip, deferred, firstLine, raceTimeout, sleep } from "../core/util.js";
@@ -139,7 +138,7 @@ export function createDelegation(
   const flights = new Map<string, Flight>();
 
   const delegatesOf = (scope: RunScope): Promise<Agent[]> =>
-    inSpace(scope.space, (db) => listDelegates(db, scope.agentId));
+    listDelegates(scope.space, scope.agentId);
 
   // --- the checks, in the architecture's order ------------------------------------------------
 
@@ -156,13 +155,11 @@ export function createDelegation(
   /** What to call the agent that was asked for, when the caller has no line to it. */
   async function nameAsked(space: SpaceRef, asked: string): Promise<string> {
     const wanted = asked.trim().toLowerCase();
-    const known = await inSpace(space, async (db) =>
-      UUID.test(wanted)
-        ? getAgent(db, wanted)
-        : SLUG.test(wanted)
-          ? getAgentBySlug(db, wanted)
-          : null,
-    ).catch(() => null);
+    const known = UUID.test(wanted)
+      ? await getAgent(space, wanted).catch(() => null)
+      : SLUG.test(wanted)
+        ? await getAgentBySlug(space, wanted).catch(() => null)
+        : null;
     if (known && !known.deletedAt) return known.name;
     return UUID.test(wanted) ? "that agent" : clip(asked.trim(), 80);
   }
@@ -171,14 +168,12 @@ export function createDelegation(
   async function chainOf(scope: RunScope): Promise<string[]> {
     const chain = [scope.agentId];
     let up = scope.parentRunId;
-    await inSpace(scope.space, async (db) => {
-      for (let i = 0; up && i < 64; i++) {
-        const run = await getRun(db, up);
-        if (!run) break;
-        chain.push(run.agentId);
-        up = run.parentRunId;
-      }
-    });
+    for (let i = 0; up && i < 64; i++) {
+      const run = await getRun(scope.space, up);
+      if (!run) break;
+      chain.push(run.agentId);
+      up = run.parentRunId;
+    }
     return chain;
   }
 
@@ -219,10 +214,10 @@ export function createDelegation(
     // working across workspaces, which v1 leaves out; an agent with no workspace of its own
     // works wherever it is asked to.
     if (target.defaultWorkspaceId && target.defaultWorkspaceId !== scope.workspaceId) {
-      const [theirs, yours] = await inSpace(space, async (db) => [
-        await getWorkspace(db, target.defaultWorkspaceId!),
-        scope.workspaceId ? await getWorkspace(db, scope.workspaceId) : null,
-      ]);
+      const [theirs, yours] = [
+        await getWorkspace(space, target.defaultWorkspaceId),
+        scope.workspaceId ? await getWorkspace(space, scope.workspaceId) : null,
+      ];
       const place = (name: string | undefined, id: string | null) =>
         name ? `the workspace "${name}"` : id ? "another workspace" : "a scratch folder";
       return refuse(
@@ -321,11 +316,7 @@ export function createDelegation(
     const registry = deps.registry(space.id);
     const grants = intersectGrants(
       parent.grants,
-      ownGrants(
-        target,
-        await inSpace(space, (db) => listAgentCredentialIds(db, target.id)),
-        registry,
-      ),
+      ownGrants(target, await listAgentCredentialIds(space, target.id), registry),
       helperKeeps(registry),
     );
 
@@ -498,9 +489,11 @@ export function createDelegation(
    * it lets go of the caller's folder, so no session action on it can reach that folder.
    */
   async function closeHelperSession(space: SpaceRef, sessionId: string): Promise<void> {
-    await inSpace(space, (db) =>
-      updateSession(db, sessionId, { endedAt: new Date(), checkoutPath: null, changes: "none" }),
-    ).catch((err: unknown) =>
+    await updateSession(space, sessionId, {
+      endedAt: new Date(),
+      checkoutPath: null,
+      changes: "none",
+    }).catch((err: unknown) =>
       log.error(
         { sessionId, err: deps.redactor.redactError(err) },
         "could not close a helper's session",

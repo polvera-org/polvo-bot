@@ -38,7 +38,7 @@ describe.skipIf(!reachable)("orchestration hooks", () => {
     const sent = await t.ask(lead);
     const lease = await until(() => t.engine.runs.leaseOf(sent.runId), "the run's lease");
     const rt = await t.engine.internals.spaces.resolve(t.space);
-    const session = (await t.db((d) => getSession(d, sent.sessionId)))!;
+    const session = (await getSession(t.space, sent.sessionId))!;
     const ref = checkoutRefOf(t.engine.internals.spaces, rt, session)!;
     writeFileSync(path.join(ref.checkoutPath, "leased.txt"), "under the lease\n");
     const workspaces = t.engine.internals.deps.workspaces;
@@ -76,15 +76,15 @@ describe.skipIf(!reachable)("orchestration hooks", () => {
     const child = await t.childOf(sent.threadId, "planned");
     expect(child.grants).toEqual({ tools: ["test_read"], credentials: [] });
 
-    const { childSession, leadSession, kidAgent, leadAgent } = await t.db(async (d) => ({
+    const { childSession, leadSession, kidAgent, leadAgent } = {
       childSession: (await getSession(
-        d,
-        (await getThread(d, child.childThreadId))!.currentSessionId!,
+        t.space,
+        (await getThread(t.space, child.childThreadId))!.currentSessionId!,
       ))!,
-      leadSession: (await getSession(d, sent.sessionId))!,
-      kidAgent: (await getAgent(d, kid.id))!,
-      leadAgent: (await getAgent(d, lead.id))!,
-    }));
+      leadSession: (await getSession(t.space, sent.sessionId))!,
+      kidAgent: (await getAgent(t.space, kid.id))!,
+      leadAgent: (await getAgent(t.space, lead.id))!,
+    };
     const ext = t.orch.extension;
     const plan: NonNullable<typeof ext.planRun> = (space, input) => ext.planRun!(space, input);
     const fromLead = await plan(t.space, {
@@ -114,7 +114,7 @@ describe.skipIf(!reachable)("orchestration hooks", () => {
       }),
     ).toBeNull();
     // The child's actual run used the intersected grants.
-    const childRun = (await t.db((d) => listSessionRuns(d, childSession.id)))[0]!;
+    const childRun = (await listSessionRuns(t.space, childSession.id))[0]!;
     expect(childRun.grants).toEqual({ tools: ["test_read"], credentials: [] });
   });
 

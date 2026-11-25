@@ -91,7 +91,7 @@ describe.skipIf(!reachable)("merge_child and sync_child", () => {
     expect(row.closedAt).not.toBeNull();
     expect(existsSync(f.childDir)).toBe(false);
     expect(branchExists(f, f.childBranch)).toBe(false);
-    const thread = await t.db((d) => getThread(d, f.child.childThreadId));
+    const thread = await getThread(t.space, f.child.childThreadId);
     expect(thread!.archivedAt).not.toBeNull();
     expect(ofType(await t.events(runId), "child.merged")).toEqual([
       expect.objectContaining({ childId: f.child.id, sha: out.sha, files: 1, additions: 1 }),
@@ -101,20 +101,20 @@ describe.skipIf(!reachable)("merge_child and sync_child", () => {
   it("a merged child's chat has nothing left to send: its pull request goes out with the lead's", async () => {
     const f = await family(t);
     put(f.childDir, "kept.txt", "kept\n");
-    const childSession = await t.db((d) => ensureCurrentSegment(d, f.child.childThreadId));
+    const childSession = await ensureCurrentSegment(t.space, f.child.childThreadId);
     await t.engine.sessions.commit(t.space, childSession.id, {
       message: "kept",
       by: { userId: t.ownerId },
     });
-    expect((await t.db((d) => getSession(d, childSession.id)))!.changes).toBe("committed");
+    expect((await getSession(t.space, childSession.id))!.changes).toBe("committed");
     await leadRun(t, f.lead, [merge(f)]);
     expect(merged(f).state).toBe("merged");
     // Its copy and branch are gone, and so is anything it could keep or send.
-    expect(await t.db((d) => getSession(d, childSession.id))).toMatchObject({
+    expect(await getSession(t.space, childSession.id)).toMatchObject({
       checkoutPath: null,
       changes: "none",
     });
-    const lead = (await t.db((d) => getThread(d, f.leadThreadId)))!;
+    const lead = (await getThread(t.space, f.leadThreadId))!;
     const leadTitle = lead.title.trim() || f.lead.name;
     const refusal = {
       code: "refused",
@@ -127,7 +127,7 @@ describe.skipIf(!reachable)("merge_child and sync_child", () => {
     await expect(ask()).rejects.toMatchObject(refusal);
     // A chat merged before the fix still reads "committed": the refusal is the same, not
     // "This chat has no workspace folder."
-    await t.db((d) => updateSession(d, childSession.id, { changes: "committed" }));
+    await updateSession(t.space, childSession.id, { changes: "committed" });
     await expect(ask()).rejects.toMatchObject(refusal);
   });
 
@@ -145,7 +145,7 @@ describe.skipIf(!reachable)("merge_child and sync_child", () => {
       const runId = await leadRun(t, big.lead, [merge(big)]);
       expect(merged(big)).toMatchObject({ state: "in_review", reasons: ["lines"], lines: 1001 });
       expect(existsSync(path.join(big.leadDir, "b.txt"))).toBe(false);
-      const item = await t.db((d) => getLiveReviewItem(d, big.child.id));
+      const item = await getLiveReviewItem(t.space, big.child.id);
       expect(item).toMatchObject({
         kind: "child_merge",
         state: "open",
@@ -262,7 +262,7 @@ describe.skipIf(!reachable)("merge_child and sync_child", () => {
     );
     expect(out).toEqual({ state: "reported", conflicts: [], behind: 0 });
     expect(read(f.childDir, "from-lead.txt")).toBe("lead work\n");
-    const session = await t.db((d) => ensureCurrentSegment(d, f.child.childThreadId));
+    const session = await ensureCurrentSegment(t.space, f.child.childThreadId);
     expect(session.tipSha).toBe(gitIn(f.mirror, "rev-parse", `refs/heads/${f.childBranch}`));
   });
 
@@ -352,7 +352,7 @@ describe.skipIf(!reachable)("merge_child and sync_child", () => {
   it("leaves the child open with its copy when the owner wrote to it during the merge (M4)", async () => {
     const f = await family(t);
     put(f.childDir, "owner-race.txt", "x\n");
-    const childSession = await t.db((d) => ensureCurrentSegment(d, f.child.childThreadId));
+    const childSession = await ensureCurrentSegment(t.space, f.child.childThreadId);
     const runs = t.engine.runs;
     const real = runs.isActive.bind(runs);
     // A run of the child started (or waits for a slot) between its commit and the clean-up.
@@ -378,7 +378,7 @@ describe.skipIf(!reachable)("merge_child and sync_child", () => {
     expect(row.mergedSha).toBe(out.sha);
     expect(existsSync(path.join(f.childDir, "owner-race.txt"))).toBe(true);
     expect(read(f.leadDir, "owner-race.txt")).toBe("x\n");
-    const thread = await t.db((d) => getThread(d, f.child.childThreadId));
+    const thread = await getThread(t.space, f.child.childThreadId);
     expect(thread!.archivedAt).toBeNull();
     expect(row.report).toContain("the owner wrote to it during the merge");
   });
@@ -427,9 +427,7 @@ describe.skipIf(!reachable)("run_checks", () => {
 
   it("runs the folder's command for the lead and for a child; a child gets no proxy variables", async () => {
     const dump = path.join(t.dataDir, "check-env.txt");
-    await t.db((d) =>
-      updateWorkspace(d, t.ws.id, { checkCommand: `env > '${dump}'; test -f ok.txt` }),
-    );
+    await updateWorkspace(t.space, t.ws.id, { checkCommand: `env > '${dump}'; test -f ok.txt` });
     const f = await family(t);
     const runs = t.engine.runs;
     const realEnv = runs.envOf.bind(runs);
@@ -472,7 +470,7 @@ describe.skipIf(!reachable)("run_checks", () => {
       expect(passed.sha).toBe(gitIn(f.mirror, "rev-parse", `refs/heads/${f.childBranch}`));
 
       // No command: not_run, and the stored result stays.
-      await t.db((d) => updateWorkspace(d, t.ws.id, { checkCommand: null }));
+      await updateWorkspace(t.space, t.ws.id, { checkCommand: null });
       await leadRun(t, f.lead, [toolStep("run_checks", { child: f.child.id })]);
       expect(checked((i) => i.child === f.child.id).result).toBe("not_run");
       expect((await childRow(t, f.child.id))!.checks).toBe("passed");
@@ -484,7 +482,7 @@ describe.skipIf(!reachable)("run_checks", () => {
       });
     } finally {
       runs.envOf = realEnv;
-      await t.db((d) => updateWorkspace(d, t.ws.id, { checkCommand: null }));
+      await updateWorkspace(t.space, t.ws.id, { checkCommand: null });
     }
   });
 
@@ -492,11 +490,9 @@ describe.skipIf(!reachable)("run_checks", () => {
     const started = path.join(t.dataDir, "m6-started");
     const go = path.join(t.dataDir, "m6-go");
     // The command waits for the test, so the owner's message lands while it runs.
-    await t.db((d) =>
-      updateWorkspace(d, t.ws.id, {
-        checkCommand: `: > '${started}'; while [ ! -f '${go}' ]; do sleep 0.05; done`,
-      }),
-    );
+    await updateWorkspace(t.space, t.ws.id, {
+      checkCommand: `: > '${started}'; while [ ! -f '${go}' ]; do sleep 0.05; done`,
+    });
     try {
       const f = await family(t);
       t.script(f.lead, [toolStep("run_checks", { child: f.child.id }), ...reply()]);
@@ -522,7 +518,7 @@ describe.skipIf(!reachable)("run_checks", () => {
       expect((await childRow(t, f.child.id))!).toMatchObject({ checks: "not_run", checksSha: null });
     } finally {
       put(path.dirname(go), path.basename(go), "");
-      await t.db((d) => updateWorkspace(d, t.ws.id, { checkCommand: null }));
+      await updateWorkspace(t.space, t.ws.id, { checkCommand: null });
     }
   });
 });

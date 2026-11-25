@@ -8,24 +8,26 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { isUniqueViolation, schemaNameForSpace } from "../src/index.js";
 import {
-  TENANT_MIGRATIONS,
-  createAutomation,
   dropSpaceSchema,
+  migrateLandlord,
+  migrateTenant,
+  TENANT_MIGRATIONS,
+} from "../src/pg/migrate.js";
+import type { Db } from "../src/db.js";
+import { pgDb } from "../src/pg/db.js";
+import { BASE_URL, postgresReachable, SKIP_MESSAGE, pgOnly } from "./helpers.js";
+import {
+  createAutomation,
+  listAutomationInstances,
+  listAutomations,
+} from "../src/repos/automations.js";
+import {
   findManagedWorkspace,
   getWorkspace,
   insertManagedWorkspace,
-  isUniqueViolation,
-  listAutomationInstances,
-  listAutomations,
-  migrateLandlord,
-  migrateTenant,
-  schemaNameForSpace,
-} from "../src/index.js";
-import type { TenantDb } from "../src/index.js";
-import * as researchSchema from "../src/schema/research.js";
-import * as tenantSchema from "../src/schema/tenant.js";
-import { BASE_URL, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+} from "../src/repos/workspaces.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -35,10 +37,10 @@ if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
  * is migrated to 0004; both rows read back unchanged, the single copy stays unique, instances
  * coexist, and managed workspaces are one per (plugin, key).
  */
-describe.skipIf(!reachable)("tenant 0004: plugin instances", () => {
+describe.skipIf(!reachable || pgOnly)("tenant 0004: plugin instances", () => {
   const schemaName = schemaNameForSpace(randomUUID());
   const client = new pg.Client({ connectionString: BASE_URL });
-  let db: TenantDb;
+  let db: Db;
   let tmp: string;
   let automationId: string;
   let workspaceId: string;
@@ -88,8 +90,8 @@ describe.skipIf(!reachable)("tenant 0004: plugin instances", () => {
     );
     workspaceId = w.rows[0]!.id;
 
-    await migrateTenant(schemaName, undefined, BASE_URL);
-    db = drizzle(client, { schema: { ...tenantSchema, ...researchSchema } });
+    await migrateTenant(schemaName, BASE_URL);
+    db = pgDb(client);
   });
 
   afterAll(async () => {

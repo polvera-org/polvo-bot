@@ -52,7 +52,7 @@ flowchart LR
   proxy --> gate{Needs your OK?}
   gate -- no --> tools[Tools: pages, web,<br/>hand-offs, plugins]
   gate -- yes --> you
-  api --> db[(Postgres<br/>on your computer)]
+  api --> db[(SQLite or Postgres<br/>on your computer)]
 ```
 
 1. You send a message in the app.
@@ -74,7 +74,7 @@ been run.
 
 - **Node 26 or newer** and **pnpm 10** (the repo pins `pnpm@10.30.3`; Node 26 has no corepack,
   so install it with `npm install -g pnpm@10.30.3`).
-- **Docker**, to run Postgres.
+- **Docker**, to run the development stack (the API, its Postgres and a test Postgres).
 - **Claude Code** (`claude`), installed and signed in. Or the Cursor CLI (`cursor-agent`); see the
   note on Cursor under [Status](#status).
 - **git**.
@@ -90,25 +90,17 @@ been run.
    pnpm build
    ```
 
-2. Create the database container. You do this once per machine. It is Postgres 17 with pgvector,
-   and it listens on your computer only.
-
-   ```sh
-   docker run -d --name polvo-pg -p 127.0.0.1:5440:5432 \
-     -e POSTGRES_USER=polvo -e POSTGRES_PASSWORD=polvo -e POSTGRES_DB=polvo \
-     pgvector/pgvector:0.8.0-pg17
-   ```
-
-3. Start everything.
+2. Start everything.
 
    ```sh
    pnpm dev:stack
    ```
 
-   The first time, this writes `apps/api/.env` with fresh random secrets, runs the database
-   migrations, and starts the API, the app and the landing page.
+   The first time, this writes the stack's settings with fresh random secrets into
+   `~/.polvo-dev-stack/`, starts the API with its own Postgres (on `127.0.0.1:5440`) in a
+   container, runs the database migrations, and starts the app and the landing page.
 
-4. Open **http://localhost:4410**. The first visit runs setup: your account, your main agent, its
+3. Open **http://localhost:4410**. The first visit runs setup: your account, your main agent, its
    team, and your first space.
 
 Use `localhost`, not `127.0.0.1`, in the browser. The sign-in cookie belongs to a host name.
@@ -119,7 +111,7 @@ Use `localhost`, not `127.0.0.1`, in the browser. The sign-in cookie belongs to 
 | --- | --- |
 | `pnpm dev:stack` | Start everything. Safe to run again. |
 | `pnpm dev:stack:status` | Show what is running. |
-| `pnpm dev:stack:stop` | Stop what `dev:stack` started. The database container stays up. |
+| `pnpm dev:stack:stop` | Stop what `dev:stack` started. The data (the stack's volumes) stays. |
 | `pnpm dev:stack:reset --yes` | Stop, empty the database and remove the data folder (`~/.polvo-dev`). Without `--yes` it only says what it would delete. |
 | `pnpm polvo reset-password --email <email>` | Set a new owner password (read from standard input). |
 
@@ -189,6 +181,9 @@ This is the first version. Please read it as early software.
 - **Cursor** support is written from the CLI's help text and public docs. No prompt has been run
   through it. A Cursor agent also cannot ask for approval or use Polvo's tools.
   [packages/plugins/cursor](packages/plugins/cursor/README.md) lists the limits.
+- An installed polvo ([deploy/workspace](deploy/workspace/README.md), one container) keeps its
+  database in SQLite files in its data volume by default; Postgres is opt-in
+  (`install.sh --postgres`).
 - The Linux home-server setup in [deploy/homelab](deploy/homelab/README.md) is written and has
   never been run.
 

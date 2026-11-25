@@ -108,7 +108,7 @@ describe.skipIf(!reachable)("untrusted runs", () => {
     expect(req.instructions).toMatch(/CLAUDE\.md/);
     expect(seen).toEqual({ claude: false, dotClaude: false, diff: true });
     expect(existsSync(req.workdir)).toBe(false);
-    const session = await t.db((d) => getSession(d, started.sessionId));
+    const session = await getSession(t.space, started.sessionId);
     expect(session?.endedAt).not.toBeNull();
     expect(session?.checkoutPath).toBeNull();
     // Never resumed: a follow-up in that session is refused.
@@ -273,7 +273,7 @@ describe.skipIf(!reachable)("untrusted runs", () => {
     const req = safe.calls.at(-1)!.req;
     expect(req.permission).toBe("edit");
     expect(req.profile).toBe("untrusted");
-    const session = await t.db((d) => getSession(d, started.sessionId));
+    const session = await getSession(t.space, started.sessionId);
     expect(session).toMatchObject({ branch: "agent/fix-1-test", baseSha: prSha, changes: "none" });
     expect(session?.endedAt).not.toBeNull();
     expect(existsSync(session!.checkoutPath!)).toBe(true);

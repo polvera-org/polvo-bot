@@ -3,21 +3,17 @@
 import { timingSafeEqual } from "node:crypto";
 
 import {
-  addDelegationEdge,
   claimBootstrap,
-  getAgent,
   getBootstrap,
   getUserByEmail,
   hasAnyUser,
+  inAgentsTx,
   isUniqueViolation,
-  landlordQ,
+  pingDatabase,
   provisionSpace,
   releaseBootstrap,
   setBootstrapOwner,
   takeOverStaleBootstrap,
-  updateAgent,
-  withLandlordDb,
-  withSpaceTx,
 } from "@polvo/db";
 import type { Space } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
@@ -45,7 +41,6 @@ import type {
   SetupStatus,
   StarterAgent,
 } from "@polvo/shared";
-import { sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 
@@ -166,14 +161,14 @@ async function shapeLead(
   leadId: string,
   lead: { name: string; avatarSeed: string; traits: string[] },
 ): Promise<void> {
-  await withSpaceTx({ spaceId: space.id, schemaName: space.schemaName }, async (db) => {
-    const agent = await getAgent(db, leadId);
+  await inAgentsTx(space, async (tx) => {
+    const agent = await tx.getAgent(leadId);
     if (!agent) throw new ApiError("internal", "The main agent was not saved.");
     const instructions = syncTraits(agent.instructions, traitsInInstructions(agent.instructions), lead.traits);
     // The main agent leads children (design 13.1): the owner's own act in setup. A bundle never
     // sets `can_lead`; the market install above left it false.
-    await updateAgent(db, leadId, { name: lead.name, avatarSeed: lead.avatarSeed, instructions, canLead: true });
-    await rehashAgent(db, leadId);
+    await tx.updateAgent(leadId, { name: lead.name, avatarSeed: lead.avatarSeed, instructions, canLead: true });
+    await rehashAgent(tx, leadId);
   });
 }
 
@@ -182,14 +177,14 @@ async function shapeLead(
  * and `POST /team/edges`: a line that would make a loop or too long a chain is left out.
  */
 async function leadLines(space: SpaceRef, leadId: string, teamIds: string[]): Promise<void> {
-  await withSpaceTx({ spaceId: space.id, schemaName: space.schemaName }, async (db) => {
-    await db.execute(sql`lock table delegation_edges in share row exclusive mode`);
-    const current = await liveEdges(db);
+  await inAgentsTx(space, async (tx) => {
+    await tx.lockDelegationLines();
+    const current = await liveEdges(tx);
     for (const id of teamIds) {
       const line = { fromAgentId: leadId, toAgentId: id };
       if (current.some((x) => x.fromAgentId === leadId && x.toAgentId === id)) continue;
       if (checkDelegationLine(current, line)) continue;
-      await addDelegationEdge(db, leadId, id);
+      await tx.addDelegationEdge(leadId, id);
       current.push(line);
     }
   });
@@ -197,9 +192,9 @@ async function leadLines(space: SpaceRef, leadId: string, teamIds: string[]): Pr
 
 /** Setup is closed once an owner exists, whatever the claim row says (or if it is missing). */
 async function setupNeeded(): Promise<boolean> {
-  const claim = await withLandlordDb((db) => getBootstrap(db));
+  const claim = await getBootstrap();
   if (claim?.ownerUserId) return false;
-  return !(await withLandlordDb((db) => hasAnyUser(db)));
+  return !(await hasAnyUser());
 }
 
 export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
@@ -230,7 +225,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
   app.get("/health", { config: none, schema: { response: { 200: healthSchema, 503: healthSchema } } }, async (_req, reply) => {
     let ok = true;
     try {
-      await landlordQ("select 1");
+      await pingDatabase();
     } catch {
       ok = false;
     }
@@ -267,7 +262,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
     { config: none, schema: { response: { 200: isolationReportSchema } } },
     async (req): Promise<IsolationReportDto> => {
       const user = userOf(req);
-      const claim = await withLandlordDb((db) => getBootstrap(db));
+      const claim = await getBootstrap();
       if (claim?.ownerUserId !== user.id) throw new ApiError("forbidden", "Only the owner can see this.");
       return deps.isolation?.report() ?? ISOLATION_NOT_RUN;
     },
@@ -327,8 +322,8 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
       // One claimer wins. Only a claim left by a crashed attempt (no owner, older than two
       // minutes) may be taken over, atomically; a double submit of the same form loses here.
       const claimed =
-        (await withLandlordDb((db) => claimBootstrap(db, input.email))) ||
-        (await withLandlordDb((db) => takeOverStaleBootstrap(db, input.email, STALE_CLAIM_MS)));
+        (await claimBootstrap(input.email)) ||
+        (await takeOverStaleBootstrap(input.email, STALE_CLAIM_MS));
       if (!claimed) throw new ApiError("conflict", "Setup is already being finished somewhere else.");
 
       let res: Response;
@@ -339,16 +334,16 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
           asResponse: true,
         });
       } catch (err) {
-        await withLandlordDb((db) => releaseBootstrap(db, input.email));
+        await releaseBootstrap(input.email);
         throw err;
       }
       if (!res.ok) {
-        await withLandlordDb((db) => releaseBootstrap(db, input.email));
+        await releaseBootstrap(input.email);
         throw new ApiError("validation_error", "The owner account could not be created. Check the email and password.");
       }
-      const owner = await withLandlordDb((db) => getUserByEmail(db, input.email));
+      const owner = await getUserByEmail(input.email);
       if (!owner) throw new ApiError("internal", "The owner account was not saved.");
-      await withLandlordDb((db) => setBootstrapOwner(db, owner.id, owner.email));
+      await setBootstrapOwner(owner.id, owner.email);
 
       const space = await createSpace(ctx, { name: input.spaceName, ownerUserId: owner.id, timeZone: input.timeZone });
       const ref = spaceRefOf(space);

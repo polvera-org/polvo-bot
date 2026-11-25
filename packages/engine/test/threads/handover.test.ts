@@ -87,7 +87,7 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
       { harness: harness.id, model: null },
       { by: by() },
     );
-  const sessionOf = (id: string) => t.db((d) => getSession(d, id));
+  const sessionOf = (id: string) => getSession(t.space, id);
   /** The asks (forked resumes with the summary prompt) a harness got. */
   const asks = (h: FakeHarness) =>
     h.calls.filter((c) => c.mode === "resume" && c.req.fork && c.req.prompt === SUMMARY_PROMPT);
@@ -213,7 +213,7 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
     const agent = await t.agent({ name: "Broke", harness: claude.id });
     const ref = await t.engine.threads.open(t.space, agent.id);
     await say(claude, ref.threadId, "one thing", fakeScripts.reply("Done."));
-    await t.db((d) => updateAgent(d, agent.id, { weekCapMicrousd: 0 }));
+    await updateAgent(t.space, agent.id, { weekCapMicrousd: 0 });
     const before = asks(claude).length;
     const result = await switchTo(ref.threadId, cursor);
     if (!result.ok) throw new Error(`switch was ${result.reason}`);
@@ -347,10 +347,8 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
     for (let i = 0; i < 12; i++)
       await say(cursor, ref.threadId, `${i} ${long("q")}`, fakeScripts.reply(long("a")));
     // An earlier note stored before the credential was known, longer than the cap.
-    const current = await t.db((d) => getSession(d, ref.sessionId));
-    await t.db((d) =>
-      updateSession(d, current!.id, { summary: `old ${SECRET} ${"e".repeat(20_000)}` }),
-    );
+    const current = await getSession(t.space, ref.sessionId);
+    await updateSession(t.space, current!.id, { summary: `old ${SECRET} ${"e".repeat(20_000)}` });
     const result = await switchTo(ref.threadId, claude);
     if (!result.ok) throw new Error(`switch was ${result.reason}`);
     const summary = (await sessionOf(result.ref.sessionId))?.summary ?? "";

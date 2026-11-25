@@ -23,15 +23,29 @@ Ops commands (built `bin/polvo.mjs`; from the repo root: `pnpm polvo <command>`,
   prints pass or fail per line; exit 0 only when every line passes. Only in the workspace
   container (`POLVO_WORKSPACE=container`), run as the API's own user: it talks to the API over
   `<POLVO_DATA_DIR>/ops/api.sock`. Elsewhere it prints "not applicable" and exits 1.
+- `polvo export-settings <file>` and `polvo import-settings <file>` move the settings (accounts,
+  spaces, agents, skills, saved logins, workspaces, automations, plugins, permission rules) from
+  one instance to a new, empty one, on either database. The import needs the same
+  `CREDENTIALS_MASTER_KEY`. No chats, runs or pages.
+- `polvo db-backup <dir>`, `polvo db-restore <dir>` and `polvo db-user-count`: SQLite only, what
+  `polvo backup` and `polvo restore` of an install run
+  ([deploy/workspace](../../deploy/workspace/README.md#backup-and-restore)).
 
-Tests run against a real Postgres. They create and drop a throwaway database per file and refuse
-a database called `polvo`:
+The database comes from `POLVO_DB` (`sqlite:/absolute/dir` or `postgres://…`), else
+`DATABASE_URL` (Postgres), else SQLite under `$POLVO_DATA_DIR/db`; the boot log names it
+(`database: …`). On SQLite one process holds the database: a command above that needs it while
+the server runs stops with "The polvo server (pid N) has this SQLite database open"; stop the
+server first (`db-backup` and `db-user-count` work beside it).
+
+Tests run against a real database, SQLite or Postgres. On Postgres they create and drop a
+throwaway database per file and refuse a database called `polvo`:
 
 ```sh
-TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api pnpm --filter @polvo/api test
+POLVO_TEST_DB=sqlite pnpm --filter @polvo/api test                                      # SQLite
+TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api pnpm --filter @polvo/api test  # Postgres
 ```
 
-Without a reachable database the database suites are skipped with a warning. `TEST_LOG_LEVEL=error`
+On Postgres without a reachable database the database suites are skipped with a warning. `TEST_LOG_LEVEL=error`
 shows server errors while debugging.
 
 ## Auth rules

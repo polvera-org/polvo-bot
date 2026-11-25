@@ -1,7 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { withSpaceDb, withSpaceTx } from "../src/index.js";
-import type { TenantContext } from "../src/index.js";
+import type { TenantContext } from "./helpers.js";
+import { type GhPrSeen } from "../src/github.js";
+import {
+  openTestDb,
+  postgresReachable,
+  SKIP_MESSAGE,
+  withSpaceDb,
+  withSpaceTx,
+} from "./helpers.js";
+import type { TestSpaces } from "./helpers.js";
 import {
   findGhRunForHead,
   getGhDaily,
@@ -11,10 +19,7 @@ import {
   seeGhPr,
   takeGhQuota,
   updateGhRun,
-  type GhPrSeen,
-} from "../src/github.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
-import type { TestSpaces } from "./helpers.js";
+} from "../src/repos/github.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -80,7 +85,9 @@ describe.skipIf(!reachable)("tenant 0005: github tables", () => {
       withSpaceDb(ctx, (db) => insertGhRun(db, run({ state: "posted", reason: "fork" }))),
     ).rejects.toThrow();
     await expect(
-      withSpaceDb(ctx, (db) => insertGhRun(db, run({ state: "skipped", reason: "fork", kind: "fix" }))),
+      withSpaceDb(ctx, (db) =>
+        insertGhRun(db, run({ state: "skipped", reason: "fork", kind: "fix" })),
+      ),
     ).resolves.toMatchObject({ reason: "fork" });
   });
 
@@ -93,8 +100,14 @@ describe.skipIf(!reachable)("tenant 0005: github tables", () => {
       await insertGhRun(db, run({ headSha: SHA_B, state: "failed", reason: "harness_error" }));
       await insertGhRun(db, run({ headSha: SHA_B, source: "manual" }));
       // Fixes are not once-per-head: the minor fix and the approved fix of one review both land.
-      await insertGhRun(db, run({ headSha: SHA_B, kind: "fix", state: "failed", reason: "harness_error" }));
-      await insertGhRun(db, run({ headSha: SHA_B, kind: "fix", state: "failed", reason: "harness_error" }));
+      await insertGhRun(
+        db,
+        run({ headSha: SHA_B, kind: "fix", state: "failed", reason: "harness_error" }),
+      );
+      await insertGhRun(
+        db,
+        run({ headSha: SHA_B, kind: "fix", state: "failed", reason: "harness_error" }),
+      );
       expect(
         (
           await findGhRunForHead(db, {
@@ -108,7 +121,9 @@ describe.skipIf(!reachable)("tenant 0005: github tables", () => {
       ).toBe(first.id);
       // Terminal rows never change.
       await updateGhRun(db, first.id, { state: "posted" });
-      expect(await updateGhRun(db, first.id, { state: "failed", reason: "post_failed" })).toBeNull();
+      expect(
+        await updateGhRun(db, first.id, { state: "failed", reason: "post_failed" }),
+      ).toBeNull();
       const page = await listGhRuns(db, { limit: 2 });
       expect(page).toHaveLength(2);
       const next = await listGhRuns(db, {
@@ -136,7 +151,9 @@ describe.skipIf(!reachable)("tenant 0005: github tables", () => {
     expect(await take(2, 1)).toBeNull();
     expect(await take(2, 1)).toBe("pr_cap");
     // The refused take rolled back: the day still counts one.
-    expect((await withSpaceDb(ctx, (db) => getGhDaily(db, "acme/app", "2026-11-10"))).reviews).toBe(1);
+    expect((await withSpaceDb(ctx, (db) => getGhDaily(db, "acme/app", "2026-11-10"))).reviews).toBe(
+      1,
+    );
     expect(await take(1, 5)).toBe("daily_cap");
     expect(await take(0, 5)).toBe("daily_cap");
     expect((await withSpaceDb(ctx, (db) => getGhPr(db, "acme/app", 7)))?.reviews).toBe(1);

@@ -53,7 +53,7 @@ describe.skipIf(!reachable)("tools granted to every agent", () => {
     if (sent.kind !== "started") throw new Error("not started");
     expect((await t.done(sent.runId)).state).toBe("succeeded");
 
-    const run = (await t.db((d) => getRun(d, sent.runId)))!;
+    const run = (await getRun(t.space, sent.runId))!;
     expect((run.grants as { tools: string[] }).tools.sort()).toEqual(["ask_web", "search_web"]);
     const req = fake.runs.find((r) => r.runId === sent.runId)!;
     expect(req.mcp!.tools.sort()).toEqual(["ask_web", "search_web", "wait"]);
@@ -68,7 +68,7 @@ describe.skipIf(!reachable)("tools granted to every agent", () => {
     const sent = await t.engine.threads.send(t.space, ref.threadId, { text: "hi", origin: owner(t.ownerId) });
     if (sent.kind !== "started") throw new Error("not started");
     expect((await t.done(sent.runId)).state).toBe("succeeded");
-    const run = (await t.db((d) => getRun(d, sent.runId)))!;
+    const run = (await getRun(t.space, sent.runId))!;
     expect((run.grants as { tools: string[] }).tools).toEqual(["test_read", "ask_web", "search_web"]);
   });
 });

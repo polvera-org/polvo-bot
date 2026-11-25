@@ -10,6 +10,6 @@ import { main } from "../dist/ops/cli.js";
 // Run by hand, the command has no environment: read the server's own `.env` (next to this
 // package) unless the caller already set the database. Values already set are never overwritten.
 const envFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".env");
-if (!process.env.DATABASE_URL && existsSync(envFile)) process.loadEnvFile(envFile);
+if (!process.env.POLVO_DB && !process.env.DATABASE_URL && existsSync(envFile)) process.loadEnvFile(envFile);
 
 process.exitCode = await main(process.argv.slice(2), process.env);

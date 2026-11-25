@@ -1,6 +1,8 @@
 // The GitHub screen's contract (§1, `docs/plans/health-github.contract.md`), live: the real GitHub
 // plugin pointed at the fake GitHub (`POLVO_GITHUB_API_BASE`), driven by the web app's own client
 // (`apps/web/src/api/github.ts`), every answer parsed with the shared schemas.
+import { schemaNameForSpace } from "@polvo/db";
+import { getGhQuestions, insertGhQuestions } from "@polvo/db/github";
 import { startFakeGithub, type FakeGithub } from "@polvo/plugin-github/testing";
 import {
   automationSchema,
@@ -296,12 +298,9 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
   it("answer a question in Polvo: the session, the options, once; a failed post on GitHub keeps the answer", async () => {
     // A question on PR #1 (seen by the manual run above) whose review is not readable: it has no
     // options, so any choice is refused and a note alone answers it. Its thread is not on GitHub.
-    const schema = `space_${m.spaceId.replace(/-/g, "")}`;
+    const space = { id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) };
     const id = crypto.randomUUID();
-    await m.composed.deps.pool.query(
-      `insert into ${schema}.gh_questions (id, full_name, pr_number, review_run_id, finding_index) values ($1, $2, 1, $3, 0)`,
-      [id, APP, crypto.randomUUID()],
-    );
+    await insertGhQuestions(space, [{ id, fullName: APP, prNumber: 1, reviewRunId: crypto.randomUUID(), findingIndex: 0 }]);
     const path = `/api/plugins/github/questions/${id}/answer`;
     // No session: refused before anything is read.
     const anon = await fetch(new URL(path, m.api), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: "x" }) });
@@ -312,9 +311,9 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     const first = await m.c.call("POST", path, { note: "Keep it in Postgres, @everyone." });
     expect(first.status).toBe(200);
     expect(githubAnswerResult.parse(first.json)).toMatchObject({ posted: false, message: expect.stringContaining("Saved in Polvo") });
-    const { rows } = await m.composed.deps.pool.query<{ state: string; answer: string }>(`select state, answer from ${schema}.gh_questions where id = $1`, [id]);
-    expect(rows[0]).toMatchObject({ state: "answered" });
-    expect(JSON.parse(rows[0]!.answer)).toEqual([{ author: "owner (in Polvo)", body: "Keep it in Postgres, @everyone." }]);
+    const [question] = await getGhQuestions(space, [id]);
+    expect(question).toMatchObject({ state: "answered" });
+    expect(JSON.parse(question!.answer!)).toEqual([{ author: "owner (in Polvo)", body: "Keep it in Postgres, @everyone." }]);
     // A double submit is a no-op.
     expect((await m.c.call("POST", path, { note: "Valkey after all." })).status).toBe(409);
     // Try again: still no thread on GitHub, still saved.

@@ -70,7 +70,9 @@ pnpm licenses list --prod   # without development tools
 | fastify, @fastify/multipart, @fastify/static, fastify-type-provider-zod | MIT |
 | better-auth | MIT |
 | drizzle-orm | Apache-2.0 |
+| kysely | MIT |
 | pg | MIT |
+| sqlite-vec | MIT OR Apache-2.0 |
 | pino | MIT |
 | zod | MIT |
 
@@ -95,7 +97,7 @@ pnpm licenses list --prod   # without development tools
 | Package | Licence |
 | --- | --- |
 | typescript | Apache-2.0 |
-| turbo, eslint, typescript-eslint, prettier, vitest, tsx, drizzle-kit | MIT |
+| turbo, eslint, typescript-eslint, prettier, vitest, tsx | MIT |
 | jsdom, @testing-library/react, @vitejs/plugin-react | MIT |
 
 ### Packages brought in by the ones above

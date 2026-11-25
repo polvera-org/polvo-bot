@@ -87,7 +87,7 @@ declare module "fastify" {
 const REQUEST_ID_RE = /^[A-Za-z0-9._-]{8,128}$/;
 
 export interface CreateAppOptions {
-  /** Prebuilt auth (tests reuse one). Default: `createAuth(deps.pool, deps.config)`. */
+  /** Prebuilt auth (tests reuse one). Default: `createAuth(deps.config)`. */
   auth?: Auth;
   /** Default 15 s. */
   sseHeartbeatMs?: number;
@@ -116,7 +116,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   app.setSerializerCompiler(serializerCompiler);
   app.setErrorHandler(handleError);
 
-  const auth = opts.auth ?? createAuth(deps.pool, deps.config);
+  const auth = opts.auth ?? createAuth(deps.config);
   const market = createMarket(deps);
   app.decorate("polvoMarket", market);
   app.decorateRequest("authUser", null);

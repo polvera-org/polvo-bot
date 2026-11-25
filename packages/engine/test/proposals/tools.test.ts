@@ -138,7 +138,7 @@ describe.skipIf(!reachable)("pull request tools", () => {
     const remote = path.join(t.dataDir, "remotes", `${Math.random().toString(36).slice(2)}.git`);
     mkdirSync(remote, { recursive: true });
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
-    await t.db((d) => updateWorkspace(d, t.ws.id, { remoteUrl: remote }));
+    await updateWorkspace(t.space, t.ws.id, { remoteUrl: remote });
     return remote;
   }
   const heads = (remote: string) =>
@@ -281,7 +281,7 @@ describe.skipIf(!reachable)("pull request tools", () => {
     });
     // No remote: it cannot become a pull request, and the agent is told not to push.
     const other = await t.member("Dev");
-    await t.db((d) => updateWorkspace(d, t.ws.id, { remoteUrl: null }));
+    await updateWorkspace(t.space, t.ws.id, { remoteUrl: null });
     await play(other, [
       { writeFile: { path: "x.md", content: "x\n" } },
       toolStep("propose_pull_request", { title: "No remote", body: "" }),

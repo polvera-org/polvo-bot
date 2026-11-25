@@ -1,13 +1,12 @@
-import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { closePool, createPool, destroySpace, landlordQ, migrateLandlord, provisionSpace, user, withLandlordDb } from "@polvo/db";
+import { openTestDatabase } from "@polvo/db/testing";
 import type { SpaceRef } from "@polvo/kernel";
 
 import { createDbPagesRepo, type PagesRepo } from "../src/index.js";
-import { skipOrFail, testDbRequired } from "../../../vitest.shared.js";
+import { SQLITE_TEST_DB, TEST_DATABASE_URL, testDbConfig, testDbRequired } from "../../../vitest.shared.js";
 
 export const INDEX_HTML =
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
@@ -58,43 +57,28 @@ export async function* chunks(buf: Buffer, size = 4096): AsyncGenerator<Buffer> 
 
 export const removeDir = (dir: string) => rm(dir, { recursive: true, force: true });
 
-// --- Postgres -----------------------------------------------------------------------------
+// --- The database ---------------------------------------------------------------------------
 
-export const DB_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 export const SKIP_MESSAGE =
   "Postgres not reachable: set TEST_DATABASE_URL (e.g. postgres://polvo:polvo@127.0.0.1:5440/polvo_pages). Pages database tests skipped.";
-/** The Postgres cases skip: no test database, and `POLVO_REQUIRE_TEST_DB` is not set. */
-export const DB_SKIPPED = !DB_URL && !testDbRequired();
+/** The database cases skip: Postgres with no test database, and `POLVO_REQUIRE_TEST_DB` is not set. */
+export const DB_SKIPPED = !SQLITE_TEST_DB && !TEST_DATABASE_URL && !testDbRequired();
 
 /**
- * Postgres for tests: `TEST_DATABASE_URL` only, never the `polvo` database. `null` (skip) when it
- * is not set, or a throw with `POLVO_REQUIRE_TEST_DB=1`; an unreachable database fails here.
+ * The test database (vitest.shared.ts): Postgres from `TEST_DATABASE_URL` only, never the `polvo`
+ * database, or SQLite with `POLVO_TEST_DB=sqlite`. `null` (skip) when Postgres is not set, or a
+ * throw with `POLVO_REQUIRE_TEST_DB=1`; an unreachable database fails here.
  */
 export async function openDb(): Promise<{ repo: PagesRepo; space(): Promise<SpaceRef>; close(): Promise<void> } | null> {
-  if (!DB_URL) {
-    skipOrFail(SKIP_MESSAGE);
-    return null;
-  }
-  if (new URL(DB_URL).pathname.slice(1) === "polvo") throw new Error("TEST_DATABASE_URL must not be the polvo database");
-  await closePool();
-  createPool(DB_URL, { max: 6 });
-  await migrateLandlord();
-  const spaces: string[] = [];
-  const users: string[] = [];
+  const cfg = testDbConfig(SKIP_MESSAGE);
+  if (!cfg) return null;
+  const db = await openTestDatabase(cfg, { max: 6 });
   return {
     repo: createDbPagesRepo(),
     async space() {
-      const userId = `test_${randomUUID()}`;
-      await withLandlordDb((db) => db.insert(user).values({ id: userId, name: "Test", email: `${userId}@test.invalid` }));
-      users.push(userId);
-      const s = await provisionSpace({ name: "Pages test", slug: `pages-${randomBytes(5).toString("hex")}`, ownerUserId: userId });
-      spaces.push(s.id);
+      const s = await db.space({ name: "Pages test" });
       return { id: s.id, schemaName: s.schemaName, slug: s.slug, timezone: s.timezone };
     },
-    async close() {
-      for (const id of spaces) await destroySpace(id).catch(() => undefined);
-      for (const id of users) await landlordQ(`DELETE FROM "user" WHERE id = $1`, [id]).catch(() => undefined);
-      await closePool();
-    },
+    close: () => db.close(),
   };
 }

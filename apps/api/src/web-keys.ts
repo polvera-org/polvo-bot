@@ -6,7 +6,7 @@
 // Only a space-wide key counts: one the owner granted to particular agents (AGT-5) stays theirs and
 // is never the web key for every agent. A space-wide key for these hosts is shared by every agent's
 // web tools, as the Keys & logins page says.
-import { listGrantedCredentialIds, withSpaceDb } from "@polvo/db";
+import { listGrantedCredentialIds } from "@polvo/db";
 import type { CredentialStore } from "@polvo/engine";
 import type { SpaceRef } from "@polvo/kernel";
 import { firstWebKeys, staticWebKeys, type WebKeys, type WebProvider } from "@polvo/web-tools";
@@ -26,7 +26,7 @@ const onHost = (base: string) => (h: string) => {
 
 /** Credentials granted to particular agents in the space. */
 const grantedInSpace = async (space: SpaceRef): Promise<ReadonlySet<string>> =>
-  new Set(await withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, (db) => listGrantedCredentialIds(db)));
+  new Set(await listGrantedCredentialIds(space));
 
 /** A saved space-wide key of the space for the provider's host; the newest wins. */
 export function spaceWebKeys(

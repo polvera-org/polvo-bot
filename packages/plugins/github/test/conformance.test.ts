@@ -19,7 +19,6 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { GitHubControl } from "../src/control.js";
 import { buildNodes } from "../src/nodes.js";
 import { createGithubPlugin } from "../src/plugin.js";
-import { spaceStore } from "../src/store.js";
 import { buildTools } from "../src/tools.js";
 import { startFakeGithub } from "../src/testing/index.js";
 import { BOT, databaseAvailable, openTestDb, REPO, sha, SKIP_MESSAGE, TOKEN } from "./support.js";
@@ -117,14 +116,14 @@ describe.skipIf(!available)("in a kernel", () => {
     // A tick talks to Postgres and the fake over real I/O, so the fake clock cannot wait for it.
     // Each step moves the clock just past the next tick, then waits in real time for that tick's
     // last write (the repo's poll row), so no tick is still running when the clock moves again.
-    const lastPoll = async () => (await spaceStore.run(space, (d) => getGhRepo(d, REPO)))?.lastPollAt?.getTime() ?? 0;
+    const lastPoll = async () => (await getGhRepo(space, REPO))?.lastPollAt?.getTime() ?? 0;
     const tick = async (ms: number) => {
       const before = await lastPoll();
       await clock.advance(ms);
       await vi.waitFor(async () => expect(await lastPoll()).toBeGreaterThan(before), { timeout: 30_000, interval: 25 });
     };
     await tick(20_000); // first tick (at 9 s): the PRs are new, nothing settled yet
-    await vi.waitFor(async () => expect((await spaceStore.run(space, (d) => getGhRepo(d, REPO)))?.lastPollOpenPrs).toBe(3), {
+    await vi.waitFor(async () => expect((await getGhRepo(space, REPO))?.lastPollOpenPrs).toBe(3), {
       timeout: 30_000,
       interval: 25,
     });

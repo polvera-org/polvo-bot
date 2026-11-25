@@ -1,19 +1,6 @@
 // Agents, the agent editor's options and its writing help (AGT-4).
-import {
-  createAgent,
-  deleteAgent,
-  getAgentWithGrants,
-  archiveAgentThreads,
-  isUniqueViolation,
-  listAgents,
-  pgErrorCode,
-  setAgentCredentials,
-  setAgentSkills,
-  setAgentWorkspaces,
-  updateAgent,
-  writeAudit,
-} from "@polvo/db";
-import type { AgentPatch as DbAgentPatch, TenantDb } from "@polvo/db";
+import { getAgentWithGrants, inAgentsTx, isUniqueViolation, listAgents, pgErrorCode } from "@polvo/db";
+import type { AgentOps, AgentPatch as DbAgentPatch } from "@polvo/db";
 import { autonomyUnsupported } from "@polvo/engine";
 import { guard } from "@polvo/kernel";
 import type { SpaceRef } from "@polvo/kernel";
@@ -30,7 +17,6 @@ import {
   traitsInInstructions,
 } from "@polvo/shared";
 import type { AgentDtoOutput as AgentDto, AgentEditorOptions, AgentProgramOption } from "@polvo/shared";
-import { sql } from "drizzle-orm";
 import { z } from "zod";
 
 import type { FastifyRequest } from "fastify";
@@ -38,15 +24,15 @@ import type { FastifyRequest } from "fastify";
 import type { RouteContext, ZApp } from "../app.js";
 import type { ApiDeps } from "../deps.js";
 import { agentDto, microusdOrNull } from "../dto/map.js";
-import { inSpace, inSpaceTx, requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
+import { requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
 import { ApiError, conflict, invalid, notFound } from "../http/errors.js";
 import { agentSlugOf, rehashAgent } from "../market/service.js";
 import type { Market } from "../market/service.js";
 
 const idParam = z.object({ id: z.uuid() });
 
-export async function loadAgentDto(db: TenantDb, id: string, market: Market): Promise<AgentDto | null> {
-  const g = await getAgentWithGrants(db, id);
+export async function loadAgentDto(space: SpaceRef, id: string, market: Market): Promise<AgentDto | null> {
+  const g = await getAgentWithGrants(space, id);
   if (!g || g.agent.deletedAt) return null;
   return agentDto(g.agent, g, { updateAvailable: market.updateAvailable("agent", g.agent) });
 }
@@ -142,21 +128,13 @@ async function autonomyByDefault(req: FastifyRequest, deps: ApiDeps, harness: st
  * Every change of the setting is in the space's audit log, with who and on which harness. Written
  * in the transaction that changes it: the change and its row are stored together or not at all.
  */
-async function auditAutonomy(db: TenantDb, deps: ApiDeps, req: FastifyRequest, agentId: string, on: boolean, harness: string | null) {
-  await writeAudit(db, {
+async function auditAutonomy(tx: AgentOps, deps: ApiDeps, req: FastifyRequest, agentId: string, on: boolean, harness: string | null) {
+  await tx.writeAudit({
     actor: { kind: "owner", ref: userOf(req).id },
     action: "agent.autonomy",
     target: agentId,
     detail: deps.redactor.redactJson({ on, harness }),
   });
-}
-
-/** Runs of this agent that have not ended (its own chat, an automation, or work handed to it). */
-async function activeRuns(db: TenantDb, agentId: string): Promise<number> {
-  const r = await db.execute<{ n: number }>(
-    sql`select count(*)::int as n from runs where agent_id = ${agentId} and status in ('queued', 'running')`,
-  );
-  return r.rows[0]?.n ?? 0;
 }
 
 /**
@@ -221,14 +199,12 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
   const { market, deps } = ctx;
 
   app.get("/api/agents", { schema: { response: { 200: z.object({ items: z.array(agentSchema) }) } } }, async (req) => {
-    const items = await inSpace(req, async (db) => {
-      const out: AgentDto[] = [];
-      for (const a of await listAgents(db)) {
-        const dto = await loadAgentDto(db, a.id, market);
-        if (dto) out.push(dto);
-      }
-      return out;
-    });
+    const space = spaceOf(req);
+    const items: AgentDto[] = [];
+    for (const a of await listAgents(space)) {
+      const dto = await loadAgentDto(space, a.id, market);
+      if (dto) items.push(dto);
+    }
     return { items };
   });
 
@@ -244,51 +220,51 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
     const autonomy = b.autonomy ?? (await autonomyByDefault(req, deps, b.harness));
     await checkAutonomy(req, deps, { want: autonomy, current: false, harness: b.harness, harnessChanged: false });
     const id = await grantsOrInvalid(() =>
-      inSpaceTx(req, async (db) => {
+      inAgentsTx(spaceOf(req), async (tx) => {
         const base = b.slug ?? agentSlugOf(b.name);
         let created = null;
         for (let n = 1; n < 20 && !created; n++) {
           const slug = n === 1 ? base : `${base.slice(0, 36)}-${n}`;
           try {
-            await db.execute("savepoint agent_slug");
-            created = await createAgent(db, {
-              name: b.name,
-              slug,
-              description: b.job,
-              instructions,
-              harness: b.harness,
-              model: b.model,
-              allowedTools: b.allowedTools,
-              avatarSeed: b.avatarSeed,
-              directChat: b.directChat,
-              defaultWorkspaceId: folders.defaultWorkspaceId,
-              runCapMicrousd: microusdOrNull(b.perRunLimitUsd),
-              weekCapMicrousd: microusdOrNull(b.weeklyLimitUsd),
-              // The owner's own act (design 12.5): only this route, the patch and setup write it.
-              ...(b.canLead !== undefined ? { canLead: b.canLead } : {}),
-              ...(autonomy ? { autonomy: true } : {}),
-            });
+            created = await tx.attempt(() =>
+              tx.createAgent({
+                name: b.name,
+                slug,
+                description: b.job,
+                instructions,
+                harness: b.harness,
+                model: b.model,
+                allowedTools: b.allowedTools,
+                avatarSeed: b.avatarSeed,
+                directChat: b.directChat,
+                defaultWorkspaceId: folders.defaultWorkspaceId,
+                runCapMicrousd: microusdOrNull(b.perRunLimitUsd),
+                weekCapMicrousd: microusdOrNull(b.weeklyLimitUsd),
+                // The owner's own act (design 12.5): only this route, the patch and setup write it.
+                ...(b.canLead !== undefined ? { canLead: b.canLead } : {}),
+                ...(autonomy ? { autonomy: true } : {}),
+              }),
+            );
           } catch (err) {
             if (!isUniqueViolation(err) || b.slug) throw err;
-            await db.execute("rollback to savepoint agent_slug");
           }
         }
         if (!created) throw conflict("Pick another name for the agent.");
-        await setAgentSkills(db, created.id, b.skills);
-        await setAgentCredentials(db, created.id, b.credentialIds);
-        await setAgentWorkspaces(db, created.id, folders.extras, folders.defaultWorkspaceId);
-        if (autonomy) await auditAutonomy(db, deps, req, created.id, true, b.harness);
+        await tx.setAgentSkills(created.id, b.skills);
+        await tx.setAgentCredentials(created.id, b.credentialIds);
+        await tx.setAgentWorkspaces(created.id, folders.extras, folders.defaultWorkspaceId);
+        if (autonomy) await auditAutonomy(tx, deps, req, created.id, true, b.harness);
         return created.id;
       }),
     );
     // A chat agent's thread exists from the start, so it shows in the chat list at once.
     if (b.directChat) await deps.engine.threads.open(spaceOf(req), id);
-    const dto = await inSpace(req, (db) => loadAgentDto(db, id, market));
+    const dto = await loadAgentDto(spaceOf(req), id, market);
     return reply.code(201).send(dto!);
   });
 
   app.get("/api/agents/:id", { schema: { params: idParam, response: { 200: agentSchema } } }, async (req) => {
-    const dto = await inSpace(req, (db) => loadAgentDto(db, req.params.id, market));
+    const dto = await loadAgentDto(spaceOf(req), req.params.id, market);
     if (!dto) throw notFound("That agent");
     return dto;
   });
@@ -298,8 +274,8 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
     // Set inside the transaction when the setting changes, and audited in it.
     const changed: { autonomy: { on: boolean; harness: string | null } | null } = { autonomy: null };
     await grantsOrInvalid(() =>
-      inSpaceTx(req, async (db) => {
-        const g = await getAgentWithGrants(db, req.params.id);
+      inAgentsTx(spaceOf(req), async (tx) => {
+        const g = await tx.getAgentWithGrants(req.params.id);
         if (!g || g.agent.deletedAt) throw notFound("That agent");
         const autonomy = b.autonomy ?? g.agent.autonomy;
         const harness = b.harness !== undefined ? b.harness : g.agent.harness;
@@ -328,31 +304,31 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
           ...(b.canLead !== undefined ? { canLead: b.canLead } : {}),
           ...(changed.autonomy ? { autonomy: changed.autonomy.on } : {}),
         };
-        if (Object.keys(patch).length) await updateAgent(db, g.agent.id, patch);
-        if (b.skills !== undefined) await setAgentSkills(db, g.agent.id, b.skills);
-        if (b.credentialIds !== undefined) await setAgentCredentials(db, g.agent.id, b.credentialIds);
-        if (folders) await setAgentWorkspaces(db, g.agent.id, folders.extras, folders.defaultWorkspaceId);
-        await rehashAgent(db, g.agent.id);
-        if (changed.autonomy) await auditAutonomy(db, deps, req, g.agent.id, changed.autonomy.on, changed.autonomy.harness);
+        if (Object.keys(patch).length) await tx.updateAgent(g.agent.id, patch);
+        if (b.skills !== undefined) await tx.setAgentSkills(g.agent.id, b.skills);
+        if (b.credentialIds !== undefined) await tx.setAgentCredentials(g.agent.id, b.credentialIds);
+        if (folders) await tx.setAgentWorkspaces(g.agent.id, folders.extras, folders.defaultWorkspaceId);
+        await rehashAgent(tx, g.agent.id);
+        if (changed.autonomy) await auditAutonomy(tx, deps, req, g.agent.id, changed.autonomy.on, changed.autonomy.harness);
       }),
     );
     // Shown in chat now: its thread exists (opening is idempotent).
     if (b.directChat === true) await deps.engine.threads.open(spaceOf(req), req.params.id);
-    const dto = await inSpace(req, (db) => loadAgentDto(db, req.params.id, market));
+    const dto = await loadAgentDto(spaceOf(req), req.params.id, market);
     if (!dto) throw notFound("That agent");
     return dto;
   });
 
   app.delete("/api/agents/:id", { schema: { params: idParam } }, async (req, reply) => {
-    await inSpaceTx(req, async (db) => {
-      const g = await getAgentWithGrants(db, req.params.id);
+    await inAgentsTx(spaceOf(req), async (tx) => {
+      const g = await tx.getAgentWithGrants(req.params.id);
       if (!g || g.agent.deletedAt) throw notFound("That agent");
-      if ((await activeRuns(db, g.agent.id)) > 0)
+      if ((await tx.countActiveRuns(g.agent.id)) > 0)
         throw conflict(`${g.agent.name} is working right now. Stop its run first, then delete it.`, { reason: "busy" });
-      const gone = await deleteAgent(db, g.agent.id);
+      const gone = await tx.deleteAgent(g.agent.id);
       if (!gone) throw notFound("That agent");
       // Archived with it, every chat: they stay readable and take no new messages.
-      await archiveAgentThreads(db, gone.id);
+      await tx.archiveAgentThreads(gone.id);
     });
     return reply.code(204).send();
   });

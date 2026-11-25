@@ -1,8 +1,9 @@
-import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
-
-import type { TenantDb } from "../pool.js";
-import { runEgress } from "../schema/tenant.js";
-import type { EgressRefusal } from "../schema/tenant.js";
+import { bool, ts } from "../codec.js";
+import type { Db } from "../db.js";
+import type { EgressRefusal } from "../types.js";
+import { sql } from "../sql.js";
+import { at, flag, insertRows, num, strN } from "./rows.js";
+import type { Raw } from "./rows.js";
 
 /**
  * Where runs' network went (agent's computer design, section 10): the egress proxy's decisions,
@@ -10,7 +11,16 @@ import type { EgressRefusal } from "../schema/tenant.js";
  * now and then; host names only, never a path, query or body.
  */
 
-export type RunEgress = typeof runEgress.$inferSelect;
+export interface RunEgress {
+  runId: string;
+  host: string;
+  port: number;
+  allowed: boolean;
+  reason: string | null;
+  connects: number;
+  firstAt: Date;
+  lastAt: Date;
+}
 
 /** One count to add. `reason` is null exactly when `allowed`. */
 export interface RunEgressCount {
@@ -24,33 +34,54 @@ export interface RunEgressCount {
   lastAt: Date;
 }
 
+const toEgress = (r: Raw): RunEgress => ({
+  runId: r.run_id as string,
+  host: r.host as string,
+  port: num(r.port),
+  allowed: flag(r.allowed),
+  reason: strN(r.reason),
+  connects: num(r.connects),
+  firstAt: at(r.first_at),
+  lastAt: at(r.last_at),
+});
+
 /**
  * Adds counts: a new (run, host, port, verdict) is inserted, a known one gets its `connects`
  * added and its first and last times widened. Host names are stored lower case.
  */
-export async function addRunEgress(db: TenantDb, counts: RunEgressCount[]): Promise<void> {
+export async function addRunEgress(db: Db, counts: RunEgressCount[]): Promise<void> {
   if (counts.length === 0) return;
-  await db
-    .insert(runEgress)
-    .values(counts.map((c) => ({ ...c, host: c.host.toLowerCase() })))
-    .onConflictDoUpdate({
-      target: [runEgress.runId, runEgress.host, runEgress.port, runEgress.allowed],
-      set: {
-        connects: sql`${runEgress.connects} + excluded.connects`,
-        reason: sql`excluded.reason`,
-        firstAt: sql`least(${runEgress.firstAt}, excluded.first_at)`,
-        lastAt: sql`greatest(${runEgress.lastAt}, excluded.last_at)`,
-      },
-    });
+  const rows = insertRows(
+    counts.map((c) => ({
+      run_id: c.runId,
+      host: c.host.toLowerCase(),
+      port: c.port,
+      allowed: bool.enc(c.allowed, db.kind),
+      reason: c.reason,
+      connects: c.connects,
+      first_at: ts.enc(c.firstAt, db.kind),
+      last_at: ts.enc(c.lastAt, db.kind),
+    })),
+  );
+  // CASE: Postgres has least()/greatest(), SQLite only multi-argument min()/max().
+  await db.run(
+    sql`INSERT INTO run_egress ${rows}
+        ON CONFLICT (run_id, host, port, allowed) DO UPDATE SET
+          connects = run_egress.connects + excluded.connects,
+          reason = excluded.reason,
+          first_at = CASE WHEN excluded.first_at < run_egress.first_at
+                     THEN excluded.first_at ELSE run_egress.first_at END,
+          last_at = CASE WHEN excluded.last_at > run_egress.last_at
+                    THEN excluded.last_at ELSE run_egress.last_at END`,
+  );
 }
 
 /** One run's hosts, most connections first. */
-export async function listRunEgress(db: TenantDb, runId: string): Promise<RunEgress[]> {
-  return db
-    .select()
-    .from(runEgress)
-    .where(eq(runEgress.runId, runId))
-    .orderBy(desc(runEgress.connects), runEgress.host, runEgress.port);
+export async function listRunEgress(db: Db, runId: string): Promise<RunEgress[]> {
+  const rows = await db.all(
+    sql`SELECT * FROM run_egress WHERE run_id = ${runId} ORDER BY connects DESC, host, port`,
+  );
+  return rows.map(toEgress);
 }
 
 /** A host across the space's runs since a time. */
@@ -67,39 +98,37 @@ export interface SpaceEgressRow {
 
 /** The space's hosts last reached at or after `since`, most connections first. */
 export async function listSpaceEgress(
-  db: TenantDb,
+  db: Db,
   o: { since: Date; refusedOnly?: boolean; limit?: number },
 ): Promise<SpaceEgressRow[]> {
-  const rows = await db
-    .select({
-      host: runEgress.host,
-      port: runEgress.port,
-      allowed: runEgress.allowed,
-      reason: sql<
-        string | null
-      >`(array_agg(${runEgress.reason} order by ${runEgress.lastAt} desc))[1]`,
-      connects: sql<number>`sum(${runEgress.connects})::int`,
-      runs: sql<number>`count(distinct ${runEgress.runId})::int`,
-      lastAt: sql<Date>`max(${runEgress.lastAt})`.mapWith(runEgress.lastAt),
-    })
-    .from(runEgress)
-    .where(
-      and(
-        gte(runEgress.lastAt, o.since),
-        o.refusedOnly ? eq(runEgress.allowed, false) : undefined,
-      ),
-    )
-    .groupBy(runEgress.host, runEgress.port, runEgress.allowed)
-    .orderBy(desc(sql`sum(${runEgress.connects})`), runEgress.host)
-    .limit(o.limit ?? 500);
-  return rows.map((r) => ({ ...r, reason: r.reason as EgressRefusal | null }));
+  const since = ts.enc(o.since, db.kind);
+  const refused = o.refusedOnly ? sql`AND allowed = ${bool.enc(false, db.kind)}` : sql``;
+  // The group's latest reason: a correlated lookup over the same rows (no array_agg on SQLite).
+  const rows = await db.all(
+    sql`SELECT g.host, g.port, g.allowed, g.connects, g.runs, g.last_at,
+          (SELECT e.reason FROM run_egress e
+            WHERE e.host = g.host AND e.port = g.port AND e.allowed = g.allowed
+              AND e.last_at >= ${since}
+            ORDER BY e.last_at DESC LIMIT 1) AS reason
+        FROM (SELECT host, port, allowed, sum(connects) AS connects,
+                count(DISTINCT run_id) AS runs, max(last_at) AS last_at
+              FROM run_egress WHERE last_at >= ${since} ${refused}
+              GROUP BY host, port, allowed) g
+        ORDER BY g.connects DESC, g.host LIMIT ${o.limit ?? 500}`,
+  );
+  return rows.map((r) => ({
+    host: r.host as string,
+    port: num(r.port),
+    allowed: flag(r.allowed),
+    reason: strN(r.reason) as EgressRefusal | null,
+    connects: num(r.connects),
+    runs: num(r.runs),
+    lastAt: at(r.last_at),
+  }));
 }
 
 /** Removes rows last seen before `before` (the sweep keeps 30 days). Returns how many. */
-export async function deleteRunEgressBefore(db: TenantDb, before: Date): Promise<number> {
-  const gone = await db
-    .delete(runEgress)
-    .where(lt(runEgress.lastAt, before))
-    .returning({ runId: runEgress.runId });
-  return gone.length;
+export async function deleteRunEgressBefore(db: Db, before: Date): Promise<number> {
+  return (await db.run(sql`DELETE FROM run_egress WHERE last_at < ${ts.enc(before, db.kind)}`))
+    .changes;
 }

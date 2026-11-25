@@ -2,7 +2,7 @@
 // that a retry finishes the same run, and that a budget refusal stops spending, not the pipeline.
 import { randomUUID } from "node:crypto";
 
-import { withSpaceDb } from "@polvo/db";
+import { countRows, selectRows } from "@polvo/db/testing";
 import { spentOf, type SpaceRef } from "@polvo/kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -21,13 +21,15 @@ const available = databaseAvailable();
 if (!available) console.warn(SKIP_MESSAGE);
 
 type Row = Record<string, unknown>;
-const q = (space: SpaceRef, text: string, params: unknown[] = []) =>
-  withSpaceDb(
-    { spaceId: space.id, schemaName: space.schemaName },
-    async (_db, client) => (await client.query(text, params)).rows as Row[],
-  );
-const count = async (space: SpaceRef, table: string) =>
-  Number((await q(space, `select count(*)::int as n from ${table}`))[0]!.n);
+const rows = (space: SpaceRef, table: string, match: Row = {}) => selectRows(space, table, match);
+/** A `date` column: the driver's local-midnight `Date` (Postgres) or the text itself. */
+const dayText = (v: unknown): string =>
+  v instanceof Date
+    ? `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, "0")}-${String(v.getDate()).padStart(2, "0")}`
+    : String(v);
+const count = (space: SpaceRef, table: string, match: Row = {}) => countRows(space, table, match);
+/** A `jsonb` column: the driver's parsed value (Postgres) or the JSON text (SQLite). */
+const parsed = (v: unknown): Row => (typeof v === "string" ? JSON.parse(v) : v) as Row;
 
 describe.skipIf(!available)("stages against the database", () => {
   let db: TestDb;
@@ -76,10 +78,7 @@ describe.skipIf(!available)("stages against the database", () => {
     const b = bench(await db.space(), { fx });
     const r = await b.call("research_collect", {});
     expect(r.output.counts).toMatchObject({ sources_error: 2 });
-    const sources = await q(
-      b.space,
-      "select source_key, last_error from rs_sources order by source_key",
-    );
+    const sources = await rows(b.space, "rs_sources");
     expect(sources.every((s) => typeof s.last_error === "string")).toBe(true);
   });
 
@@ -88,37 +87,30 @@ describe.skipIf(!available)("stages against the database", () => {
     const { researchRunId, out } = await runPipeline(b);
 
     expect(out.enrich!.counts).toMatchObject({ enriched: 4 });
-    expect(await count(b.space, "rs_items where enrichment is null")).toBe(0);
+    expect(await count(b.space, "rs_items", { enrichment: null })).toBe(0);
 
     expect((out.cluster!.counts as Record<string, number>).clustered).toBe(4);
-    const stories = await q(
-      b.space,
-      `select s.id, s.title, count(si.item_id)::int as n from rs_stories s join rs_story_items si on si.story_id = s.id group by s.id order by n desc`,
-    );
-    expect(stories[0]!.n).toBe(3); // the editor release, from three outlets
-    expect(String(stories[0]!.title)).toMatch(/Lantern/);
-
-    const lantern = Number(stories[0]!.id);
-    const [story] = await q(
-      b.space,
-      "select outlet_count, corroborated_at from rs_stories where id = $1",
-      [lantern],
-    );
+    const links = await rows(b.space, "rs_story_items");
+    const sizes = new Map<number, number>();
+    for (const l of links) sizes.set(Number(l.story_id), (sizes.get(Number(l.story_id)) ?? 0) + 1);
+    const [biggest] = [...sizes].sort((x, y) => y[1] - x[1]);
+    expect(biggest![1]).toBe(3); // the editor release, from three outlets
+    const lantern = biggest![0];
+    const [story] = await rows(b.space, "rs_stories", { id: lantern });
+    expect(String(story!.title)).toMatch(/Lantern/);
     expect(story!.corroborated_at).not.toBeNull();
     expect(Number(story!.outlet_count)).toBeGreaterThanOrEqual(2);
 
     expect((out.score!.counts as Record<string, number>).signals).toBeGreaterThan(0);
-    const signals = await q(
-      b.space,
-      "select rank, headline, components from rs_signals where run_id = $1 order by rank",
-      [researchRunId],
+    const signals = (await rows(b.space, "rs_signals", { run_id: researchRunId })).sort(
+      (x, y) => Number(x.rank) - Number(y.rank),
     );
     expect(signals.length).toBeGreaterThan(0);
-    expect(signals.map((s) => (s.components as Row).story_id)).toContain(lantern);
+    expect(signals.map((s) => parsed(s.components).story_id)).toContain(lantern);
 
     expect(out.dossier!.counts).toMatchObject({ dossiers: 1 });
-    const [d] = await q(b.space, "select json from rs_dossiers where story_id = $1", [lantern]);
-    const json = d!.json as {
+    const [d] = await rows(b.space, "rs_dossiers", { story_id: lantern });
+    const json = parsed(d!.json) as unknown as {
       claims: { text: string; sources: string[] }[];
       sources: { id: string; url: string }[];
     };
@@ -132,11 +124,9 @@ describe.skipIf(!available)("stages against the database", () => {
     expect(await count(b.space, "rs_item_texts")).toBeGreaterThanOrEqual(2);
 
     // The run is closed, with every stage's result kept.
-    const [run] = await q(b.space, "select status, summary from rs_runs where id = $1", [
-      researchRunId,
-    ]);
+    const [run] = await rows(b.space, "rs_runs", { id: researchRunId });
     expect(run!.status).toBe("ok");
-    expect(Object.keys((run!.summary as { stages: Row }).stages)).toEqual(
+    expect(Object.keys(parsed(run!.summary).stages as Row)).toEqual(
       expect.arrayContaining(["collect", "enrich", "cluster", "corroborate", "score", "dossier"]),
     );
 
@@ -193,16 +183,12 @@ describe.skipIf(!available)("stages against the database", () => {
     const collected = await b.call("research_collect", {});
     const researchRunId = collected.output.researchRunId as number;
     await expect(b.call("research_enrich", { researchRunId })).rejects.toThrow(/enrichment failed/);
-    expect(await count(b.space, "rs_items where enrichment is not null")).toBe(0);
+    expect(await count(b.space, "rs_items")).toBe(await count(b.space, "rs_items", { enrichment: null }));
     down = false;
     const retried = await b.call("research_enrich", { researchRunId });
     expect(retried.output).toMatchObject({ reused: false, counts: { enriched: 4 } });
-    const [run] = await q(
-      b.space,
-      "select summary->'stages'->'enrich' as s from rs_runs where id = $1",
-      [researchRunId],
-    );
-    expect(run!.s).toMatchObject({ output: { counts: { enriched: 4 } } });
+    const [run] = await rows(b.space, "rs_runs", { id: researchRunId });
+    expect((parsed(run!.summary).stages as Row).enrich).toMatchObject({ output: { counts: { enriched: 4 } } });
   });
 
   it("without the OpenRouter key: basic summaries, no paid calls, no dossier, and the digest still has stories", async () => {
@@ -311,7 +297,8 @@ describe.skipIf(!available)("stages against the database", () => {
     const due = bench(space, { now: () => new Date("2031-03-03T10:00:00Z") });
     const r2 = await runPipeline(due);
     expect(r2.out.dossier!.counts).toMatchObject({ dossiers: 1 });
-    expect((await q(space, "select day::text from rs_dossier_days"))[0]!.day).toBe("2031-03-03");
+    const [day] = await rows(space, "rs_dossier_days");
+    expect(dayText(day!.day)).toBe("2031-03-03");
     // Later the same day: already done.
     const r3 = await runPipeline(bench(space, { now: () => new Date("2031-03-03T15:00:00Z") }));
     expect(r3.out.dossier!.counts).toMatchObject({ skipped_done_today: 1 });

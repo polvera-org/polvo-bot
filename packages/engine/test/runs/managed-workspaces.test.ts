@@ -87,7 +87,7 @@ describe.skipIf(!reachable)("ManagedWorkspaces service", () => {
     const a = await svc.ensure(t.space, q);
     const b = await svc.ensure(t.space, q);
     expect(b.workspaceId).toBe(a.workspaceId);
-    const row = await t.db((d) => getWorkspace(d, a.workspaceId));
+    const row = await getWorkspace(t.space, a.workspaceId);
     expect(row?.statusDetail ?? null).toBeNull();
     expect(row).toMatchObject({
       network: "off",
@@ -100,9 +100,9 @@ describe.skipIf(!reachable)("ManagedWorkspaces service", () => {
       svc.ensure(t.space, { ...q, key: "x/y", name: "x/y", cloneUrl: "https://127.0.0.1/x.git" }),
     ).rejects.toMatchObject({ code: "invalid" });
     await svc.remove(t.space, { pluginId: "github", key: "acme/app" });
-    expect((await t.db((d) => getWorkspace(d, a.workspaceId)))?.archivedAt).not.toBeNull();
+    expect((await getWorkspace(t.space, a.workspaceId))?.archivedAt).not.toBeNull();
     const again = await svc.ensure(t.space, q);
     expect(again.workspaceId).toBe(a.workspaceId);
-    expect((await t.db((d) => getWorkspace(d, a.workspaceId)))?.status).toBe("ready");
+    expect((await getWorkspace(t.space, a.workspaceId))?.status).toBe("ready");
   });
 });

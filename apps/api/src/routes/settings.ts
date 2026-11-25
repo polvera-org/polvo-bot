@@ -1,20 +1,24 @@
 // Settings: the space's time zone, workspaces, credentials (write-only secrets, through the
 // engine's store), budget, and the programs this machine has (Settings › About).
 import {
+  archiveWorkspace,
   createWorkspace,
   getSpaceSettings,
   getWorkspace,
   isUniqueViolation,
   listWorkspaces,
-  setWorkspaceArchived,
   setWorkspaceStatus,
+  hasEstimatedCostSince,
+  isTimezoneKnown,
+  monthStart,
   spaceSpendSince,
+  spendByAgentSince,
   updateSpace,
   updateSpaceSettings,
   updateWorkspace,
-  withLandlordDb,
 } from "@polvo/db";
-import type { TenantDb, Workspace } from "@polvo/db";
+import type { SpaceRef } from "@polvo/kernel";
+import type { Workspace } from "@polvo/db";
 import type { SecretValue } from "@polvo/kernel";
 import {
   budgetPatch,
@@ -32,13 +36,12 @@ import {
   workspaceSchema,
 } from "@polvo/shared";
 import type { BudgetDto, WorkspaceCheckDto } from "@polvo/shared";
-import { sql } from "drizzle-orm";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
 import { credentialDto, microusd, spaceSettingsDto, workspaceDto } from "../dto/map.js";
-import { inSpace, spaceOf } from "../http/context.js";
+import { spaceOf } from "../http/context.js";
 import { conflict, invalid, notFound } from "../http/errors.js";
 import { checkOk, expandHome, folderProblem, githubHttpsUrl, isNewFolderPath, makeEmptyProject, problemOf } from "../settings/folders.js";
 import { spaceRefOf } from "./instance.js";
@@ -71,50 +74,31 @@ export function secretValueOf(type: string, secret: string): SecretValue {
   }
 }
 
-async function budgetOf(db: TenantDb, timezone: string): Promise<BudgetDto> {
-  const s = await getSpaceSettings(db);
-  const start = await db.execute<{ start: Date }>(
-    sql`select (date_trunc('month', now() at time zone ${timezone}) at time zone ${timezone}) as start`,
-  );
-  const since = new Date(start.rows[0]!.start);
-  const spent = await spaceSpendSince(db, since);
-  const est = await db.execute<{ e: boolean }>(
-    sql`select exists(select 1 from runs where cost_estimated and created_at >= ${since.toISOString()}::timestamptz) as e`,
-  );
+async function budgetOf(space: SpaceRef, timezone: string): Promise<BudgetDto> {
+  const s = await getSpaceSettings(space);
+  // The first of this month, 00:00 in the space's zone.
+  const since = monthStart(timezone);
+  const spent = await spaceSpendSince(space, since);
+  const byAgent = await spendByAgentSince(space, since);
   return {
     monthlyLimitUsd: s.weekCapMicrousd >= NO_LIMIT_MICROUSD ? null : cents((s.weekCapMicrousd / 1_000_000) * WEEKS_PER_MONTH),
     perRunLimitUsd: s.runCapMicrousd >= NO_LIMIT_MICROUSD ? null : s.runCapMicrousd / 1_000_000,
     spentThisMonthUsd: spent / 1_000_000,
-    estimated: Boolean(est.rows[0]?.e),
-    byAgent: await spendByAgent(db, since),
+    estimated: await hasEstimatedCostSince(space, since),
+    byAgent: byAgent.map((r) => ({ agentId: r.agentId, spentUsd: r.microusd / 1_000_000 })),
   };
 }
 
-/** Each agent's spend since `since` (its runs plus its `spend` rows), largest first. */
-async function spendByAgent(db: TenantDb, since: Date): Promise<BudgetDto["byAgent"]> {
-  const at = since.toISOString();
-  const res = await db.execute<{ agent_id: string; total: string }>(sql`
-    select x.agent_id, sum(x.m)::bigint as total from (
-      select agent_id, cost_microusd + tool_cost_microusd as m from runs
-        where agent_id is not null and created_at >= ${at}::timestamptz
-      union all
-      select agent_id, microusd as m from spend
-        where agent_id is not null and created_at >= ${at}::timestamptz
-    ) x
-    group by x.agent_id
-    having sum(x.m) > 0
-    order by total desc, x.agent_id`);
-  return res.rows.map((r) => ({ agentId: r.agent_id, spentUsd: Number(r.total) / 1_000_000 }));
-}
-
-/** A zone both the browser (`Intl`) and Postgres know, or a refusal. */
-async function checkTimezone(db: TenantDb, tz: string): Promise<void> {
+/** A zone both the browser (`Intl`) and the database know, or a refusal. */
+async function checkTimezone(space: SpaceRef, tz: string): Promise<void> {
+  let known: boolean;
   try {
     new Intl.DateTimeFormat("en", { timeZone: tz });
-    await db.execute(sql`select now() at time zone ${tz}`);
+    known = await isTimezoneKnown(space, tz);
   } catch {
-    throw invalid("That time zone is not known. Pick one from the list.");
+    known = false;
   }
+  if (!known) throw invalid("That time zone is not known. Pick one from the list.");
 }
 
 /** Can polvo open this workspace now? A failed or missing one is prepared again first. */
@@ -126,7 +110,7 @@ async function checkWorkspace(ctx: RouteContext, req: FastifyRequest, w: Workspa
   if (w.status !== "ready") {
     if (w.sourceKind === "clone") {
       // A clone can take minutes: start it again and let the list show when it is ready.
-      await inSpace(req, (db) => setWorkspaceStatus(db, w.id, "cloning", null));
+      await setWorkspaceStatus(spaceOf(req), w.id, "cloning", null);
       void engine.sessions.prepareWorkspace(space, w.id).catch((err: unknown) => {
         log.warn({ workspaceId: w.id, err: err instanceof Error ? err.message : String(err) }, "workspace clone failed");
       });
@@ -146,7 +130,7 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   // ── The space's own settings: the time zone schedules read in ─────────────
 
   app.get("/api/space/settings", { schema: { response: { 200: spaceSettingsSchema } } }, async (req) =>
-    spaceSettingsDto(spaceOf(req).timezone, await inSpace(req, getSpaceSettings)),
+    spaceSettingsDto(spaceOf(req).timezone, await getSpaceSettings(spaceOf(req))),
   );
 
   app.patch("/api/space/settings", { schema: { body: spaceSettingsPatch, response: { 200: spaceSettingsSchema } } }, async (req) => {
@@ -156,15 +140,15 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
     const limits = { mergeMaxLines, mergeMaxFiles, mergeMaxConflictFiles, maxChildren };
     const newTz = tz !== undefined && tz !== space.timezone ? tz : null;
     // Refuse a bad zone before saving anything, so a refused PATCH changes nothing.
-    if (newTz !== null) await inSpace(req, (db) => checkTimezone(db, newTz));
-    if (Object.values(limits).some((v) => v !== undefined)) await inSpace(req, (db) => updateSpaceSettings(db, limits));
-    if (newTz === null) return spaceSettingsDto(space.timezone, await inSpace(req, getSpaceSettings));
-    const row = await withLandlordDb((db) => updateSpace(db, space.id, { timezone: newTz }));
+    if (newTz !== null) await checkTimezone(spaceOf(req), newTz);
+    if (Object.values(limits).some((v) => v !== undefined)) await updateSpaceSettings(spaceOf(req), limits);
+    if (newTz === null) return spaceSettingsDto(space.timezone, await getSpaceSettings(spaceOf(req)));
+    const row = await updateSpace(space.id, { timezone: newTz });
     if (!row) throw notFound("That space");
     // Schedules are armed with the zone they were opened in: arm them again in the new one.
     await ctx.deps.automations.closeSpace(space.id);
     await ctx.deps.automations.openSpace(spaceRefOf(row));
-    return spaceSettingsDto(row.timezone, await inSpace(req, getSpaceSettings));
+    return spaceSettingsDto(row.timezone, await getSpaceSettings(spaceOf(req)));
   });
 
   // ── Programs on this machine (Settings › About), for a signed-in owner ────
@@ -178,7 +162,7 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   // ── Workspaces ────────────────────────────────────────────────────────────
 
   app.get("/api/workspaces", { schema: { response: { 200: z.object({ items: z.array(workspaceSchema) }) } } }, async (req) => ({
-    items: (await inSpace(req, (db) => listWorkspaces(db))).map(workspaceDto),
+    items: (await listWorkspaces(spaceOf(req))).map(workspaceDto),
   }));
 
   app.post("/api/workspaces", { schema: { body: workspaceCreateInput, response: { 201: workspaceSchema } } }, async (req, reply) => {
@@ -200,19 +184,17 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
     const credentialId = cloneUrl ? await engine.sessions.gitCredentialFor(space, cloneUrl) : null;
     let row;
     try {
-      row = await inSpace(req, (db) =>
-        createWorkspace(
-          db,
-          b.source.kind === "path"
-            ? { name: b.name, sourceKind: "path", sourcePath: sourcePath ?? b.source.path, baseBranch: b.defaultBranch }
-            : {
-                name: b.name,
-                sourceKind: "clone",
-                cloneUrl: cloneUrl!,
-                baseBranch: b.defaultBranch,
-                ...(credentialId ? { cloneCredentialId: credentialId, pushCredentialId: credentialId } : {}),
-              },
-        ),
+      row = await createWorkspace(
+        space,
+        b.source.kind === "path"
+          ? { name: b.name, sourceKind: "path", sourcePath: sourcePath ?? b.source.path, baseBranch: b.defaultBranch }
+          : {
+              name: b.name,
+              sourceKind: "clone",
+              cloneUrl: cloneUrl!,
+              baseBranch: b.defaultBranch,
+              ...(credentialId ? { cloneCredentialId: credentialId, pushCredentialId: credentialId } : {}),
+            },
       );
     } catch (err) {
       if (isUniqueViolation(err)) throw conflict("A workspace with that name exists already.");
@@ -232,15 +214,14 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.patch("/api/workspaces/:id", { schema: { params: idParam, body: workspacePatchInput, response: { 200: workspaceSchema } } }, async (req) => {
     try {
-      const row = await inSpace(req, async (db) => {
-        const w = await getWorkspace(db, req.params.id);
-        if (!w || w.archivedAt) throw notFound("That workspace");
-        return updateWorkspace(db, w.id, {
-          ...(req.body.name !== undefined ? { name: req.body.name } : {}),
-          ...(req.body.defaultBranch !== undefined ? { baseBranch: req.body.defaultBranch } : {}),
-          // Owner-written only: no tool or agent config holds it. Empty means none (null).
-          ...(req.body.checkCommand !== undefined ? { checkCommand: req.body.checkCommand || null } : {}),
-        });
+      const space = spaceOf(req);
+      const w = await getWorkspace(space, req.params.id);
+      if (!w || w.archivedAt) throw notFound("That workspace");
+      const row = await updateWorkspace(space, w.id, {
+        ...(req.body.name !== undefined ? { name: req.body.name } : {}),
+        ...(req.body.defaultBranch !== undefined ? { baseBranch: req.body.defaultBranch } : {}),
+        // Owner-written only: no tool or agent config holds it. Empty means none (null).
+        ...(req.body.checkCommand !== undefined ? { checkCommand: req.body.checkCommand || null } : {}),
       });
       return workspaceDto(row!);
     } catch (err) {
@@ -250,19 +231,14 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   });
 
   app.post("/api/workspaces/:id/check", { schema: { params: idParam, response: { 200: workspaceCheckSchema } } }, async (req) => {
-    const w = await inSpace(req, (db) => getWorkspace(db, req.params.id));
+    const w = await getWorkspace(spaceOf(req), req.params.id);
     if (!w || w.archivedAt) throw notFound("That workspace");
     return checkWorkspace(ctx, req, w);
   });
 
   app.delete("/api/workspaces/:id", { schema: { params: idParam } }, async (req, reply) => {
-    const row = await inSpace(req, async (db) => {
-      const w = await getWorkspace(db, req.params.id);
-      if (!w || w.archivedAt) return null;
-      // Agents that started there start with no workspace from now on.
-      await db.execute(sql`update agents set default_workspace_id = null, updated_at = now() where default_workspace_id = ${w.id}`);
-      return setWorkspaceArchived(db, w.id, true);
-    });
+    // Agents that started there start with no workspace from now on.
+    const row = await archiveWorkspace(spaceOf(req), req.params.id);
     if (!row) throw notFound("That workspace");
     return reply.code(204).send();
   });
@@ -330,21 +306,20 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   // ── Budget ────────────────────────────────────────────────────────────────
 
   app.get("/api/budget", { schema: { response: { 200: budgetSchema } } }, (req) =>
-    inSpace(req, (db) => budgetOf(db, spaceOf(req).timezone)),
+    budgetOf(spaceOf(req), spaceOf(req).timezone),
   );
 
-  app.patch("/api/budget", { schema: { body: budgetPatch, response: { 200: budgetSchema } } }, (req) =>
-    inSpace(req, async (db) => {
-      const b = req.body;
-      await updateSpaceSettings(db, {
-        ...(b.monthlyLimitUsd !== undefined
-          ? { weekCapMicrousd: b.monthlyLimitUsd === null ? NO_LIMIT_MICROUSD : microusd(b.monthlyLimitUsd / WEEKS_PER_MONTH) }
-          : {}),
-        ...(b.perRunLimitUsd !== undefined
-          ? { runCapMicrousd: b.perRunLimitUsd === null ? NO_LIMIT_MICROUSD : microusd(b.perRunLimitUsd) }
-          : {}),
-      });
-      return budgetOf(db, spaceOf(req).timezone);
-    }),
-  );
+  app.patch("/api/budget", { schema: { body: budgetPatch, response: { 200: budgetSchema } } }, async (req) => {
+    const space = spaceOf(req);
+    const b = req.body;
+    await updateSpaceSettings(space, {
+      ...(b.monthlyLimitUsd !== undefined
+        ? { weekCapMicrousd: b.monthlyLimitUsd === null ? NO_LIMIT_MICROUSD : microusd(b.monthlyLimitUsd / WEEKS_PER_MONTH) }
+        : {}),
+      ...(b.perRunLimitUsd !== undefined
+        ? { runCapMicrousd: b.perRunLimitUsd === null ? NO_LIMIT_MICROUSD : microusd(b.perRunLimitUsd) }
+        : {}),
+    });
+    return budgetOf(space, space.timezone);
+  });
 }

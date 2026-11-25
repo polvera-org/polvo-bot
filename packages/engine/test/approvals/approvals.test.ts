@@ -40,10 +40,12 @@ describe.skipIf(!reachable)("approvals", () => {
       harnesses: [createFakeHarness()],
       secrets: [SECRET],
     });
-    const automation = await t.db((d) => createAutomation(d, { name: "Auto" }));
-    const fired = await t.db((d) =>
-      fireAutomation(d, { automationId: automation.id, triggerType: "manual", triggerKey: "k" }),
-    );
+    const automation = await createAutomation(t.space, { name: "Auto" });
+    const fired = await fireAutomation(t.space, {
+      automationId: automation.id,
+      triggerType: "manual",
+      triggerKey: "k",
+    });
     origin = {
       kind: "automation",
       automationId: automation.id,

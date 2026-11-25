@@ -1,15 +1,13 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
-import { provisionSpace, withLandlordDb } from "../src/index.js";
-import type { TenantContext } from "../src/index.js";
-import { user } from "../src/schema/landlord.js";
+import { provisionSpace } from "../src/index.js";
+import type { TenantContext } from "./helpers.js";
+import { insertUser } from "./helpers.js";
 
 /** A space (and owner) in whatever database the open pool points at. */
 export async function openTestSpaceIn(slug: string): Promise<TenantContext> {
   const userId = `test_${randomUUID()}`;
-  await withLandlordDb((db) =>
-    db.insert(user).values({ id: userId, name: "T", email: `${userId}@test.invalid` }),
-  );
+  await insertUser(userId);
   const space = await provisionSpace({
     name: slug,
     slug: `${slug}-${randomBytes(4).toString("hex")}`,

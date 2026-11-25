@@ -158,6 +158,9 @@ function compose(a, o = {}) {
     COMPOSE_ENV,
     "-f",
     path.join(COMPOSE_DIR, "compose.yaml"),
+    // The development stack keeps Postgres: CONTRIBUTING.md's TEST_DATABASE_URL is its database.
+    "-f",
+    path.join(COMPOSE_DIR, "compose.postgres.yaml"),
     "-f",
     path.join(COMPOSE_DIR, "compose.dev.yaml"),
     ...(o.mounts ? ["-f", MOUNTS] : []),

@@ -2,14 +2,10 @@
 // server that does not answer leaves the engine running and is retried with backoff; one that is
 // the live server still refuses the start. Timers and the server are injected: no Postgres needed.
 import { describe, expect, it } from "vitest";
+import { LIVE_SERVER_MESSAGE } from "@polvo/db";
 
 import { createSecretRedactor } from "../../src/index.js";
-import {
-  LIVE_SERVER_MESSAGE,
-  START_RETRY_MS,
-  startTestDatabases,
-  testDatabaseEnv,
-} from "../../src/testdb/index.js";
+import { START_RETRY_MS, startTestDatabases, testDatabaseEnv } from "../../src/testdb/index.js";
 
 interface Logged {
   level: string;

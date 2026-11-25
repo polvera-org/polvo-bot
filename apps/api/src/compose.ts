@@ -18,16 +18,17 @@ import { createAutomations } from "@polvo/automations";
 import type { Automations, AutomationsDeps } from "@polvo/automations";
 import { catalog } from "@polvo/bundles";
 import {
-  closePool,
-  createPool,
+  closeDatabase,
+  describeDb,
+  implicitSqliteWarning,
   listPluginStates,
   listSpaces,
   migrateAll,
+  openDatabase,
   savePluginData,
   savePluginState,
-  withLandlordDb,
-  withSpaceDb,
 } from "@polvo/db";
+import type { DbConfig, OpenDatabase } from "@polvo/db";
 import {
   createBudgetService,
   createCredentialStore,
@@ -173,12 +174,10 @@ const API_VERSION = "0.1.0";
 const TOOL_TIMEOUT_MS = 16 * 60_000;
 const PROBE_CACHE_MS = 60_000;
 
-const tenant = (space: Pick<SpaceRef, "id" | "schemaName">) => ({ spaceId: space.id, schemaName: space.schemaName });
-
 /** The kernel's plugin state (settings and each plugin's own data) in the space's `plugin_state` table. */
 const dbPluginStore: PluginStateStore = {
   async list(space) {
-    const rows = await withSpaceDb(tenant(space), (db) => listPluginStates(db));
+    const rows = await listPluginStates(space);
     return rows.map((r) => ({
       pluginId: r.pluginId,
       enabled: r.enabled,
@@ -187,10 +186,10 @@ const dbPluginStore: PluginStateStore = {
     }));
   },
   async save(space, s) {
-    await withSpaceDb(tenant(space), (db) => savePluginState(db, s));
+    await savePluginState(space, s);
   },
   async saveData(space, pluginId, data) {
-    await withSpaceDb(tenant(space), (db) => savePluginData(db, pluginId, data));
+    await savePluginData(space, pluginId, data);
   },
 };
 
@@ -408,6 +407,19 @@ function autoInstallHarnesses(installer: HarnessInstaller, ids: string[], log: L
     );
 }
 
+/**
+ * Opens the configured database, migrated. Postgres: the landlord and every space schema first,
+ * then the process pool. SQLite: opening migrates the landlord; each space file on first use.
+ */
+async function openMigrated(cfg: DbConfig): Promise<OpenDatabase> {
+  if (cfg.kind === "postgres") {
+    await migrateAll(cfg.url);
+    // A database left open by an earlier composition in this process (tests) gives way.
+    await closeDatabase();
+  }
+  return openDatabase(cfg);
+}
+
 // ── The composition ───────────────────────────────────────────────────────────────────────────
 
 export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Promise<Composed> {
@@ -425,9 +437,10 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     );
 
   // Migrations run before anything opens a space (architecture 11.4).
-  await migrateAll(config.databaseUrl);
-  await closePool();
-  const pool = createPool(config.databaseUrl);
+  const dbWarning = implicitSqliteWarning(env, config.database);
+  if (dbWarning) log.warn({ database: describeDb(config.database) }, dbWarning);
+  const database = await openMigrated(config.database);
+  log.info({ database: describeDb(config.database) }, `database: ${describeDb(config.database)}`);
 
   const credentials = createCredentialStore({ masterKey: config.credentialsMasterKey, redactor });
   const budget = createBudgetService();
@@ -485,7 +498,9 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     egressSocket: egress?.socketPath() ?? null,
     // The computer gate's lines (design 5.1, G1 and G2): only with POLVO_COMPUTER on, since
     // nothing else reads them and the data walk adds to the boot.
-    computer: engineConfig.computerOn ? { databaseUrl: config.databaseUrl, dataDir } : null,
+    computer: engineConfig.computerOn
+      ? { database: config.database, dataDir }
+      : null,
     log: log.child({ area: "isolation" }),
     ...(opts.isolationProbes ? { probes: opts.isolationProbes } : {}),
   });
@@ -493,7 +508,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     await checkIsolationAtBoot(isolation, { requireIsolation: config.requireIsolation ?? false, log });
   } catch (err) {
     if (egress) await egress.close();
-    await closePool();
+    await database.close();
     throw err;
   }
 
@@ -653,7 +668,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   const { mcpUrl } = await engine.start();
   work.start();
 
-  const auth = createAuth(pool, config);
+  const auth = createAuth(config);
   const opened = new Set<string>();
   /** Opens in progress, so a retry and a request never open one space twice at once. */
   const opening = new Map<string, Promise<void>>();
@@ -670,7 +685,6 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   const deps: ApiDeps = {
     config,
     log,
-    pool,
     push,
     kernel,
     engine,
@@ -724,7 +738,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
 
   // Every active space, recovered, then the scheduler. One space that cannot open (a broken
   // plugin's host part, a recovery that throws) is logged and kept degraded; the rest boot (H-03).
-  const active = (await withLandlordDb((db) => listSpaces(db))).map(spaceRefOf);
+  const active = (await listSpaces()).map(spaceRefOf);
   for (const space of active) {
     try {
       await deps.spaces.open(space);
@@ -820,7 +834,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
         // A sign-in still running is ended: its child killed, its HOME removed, its grant ended.
         await harnessLogin.close();
         if (egress) await egress.close();
-        await closePool();
+        await database.close();
       })();
       return stopped;
     },

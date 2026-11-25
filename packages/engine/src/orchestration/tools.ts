@@ -8,7 +8,6 @@ import type { ChildState } from "@polvo/db";
 import { z } from "zod";
 
 import { billingQuery, describeRefusal } from "../budget/index.js";
-import { inSpace } from "../core/context.js";
 import { isEngineError } from "../core/errors.js";
 import { clip, firstLine } from "../core/util.js";
 import type { HostTool, HostToolContext, HostToolResult } from "../extension/index.js";
@@ -100,11 +99,9 @@ const HOW =
 
 /** The agents a lead may spawn: itself and its team. */
 async function spawnable(scope: RunScope) {
-  return inSpace(scope.space, async (d) => {
-    const self = await getAgent(d, scope.agentId);
-    const team = await listDelegates(d, scope.agentId);
-    return [...(self ? [self] : []), ...team.filter((a) => a.id !== scope.agentId)];
-  });
+  const self = await getAgent(scope.space, scope.agentId);
+  const team = await listDelegates(scope.space, scope.agentId);
+  return [...(self ? [self] : []), ...team.filter((a) => a.id !== scope.agentId)];
 }
 
 export function spawnTools(ctx: Ctx): HostTool[] {
@@ -175,17 +172,15 @@ export function spawnTools(ctx: Ctx): HostTool[] {
         if (child.state === "in_review") return refuse("in_review", sentences.inReview);
         // A done child holds no place under the limit; waking it takes one back (review M3).
         if (child.state === "done") {
-          const { max, live } = await inSpace(space, async (d) => ({
-            max: (await getSpaceSettings(d)).maxChildren,
-            live: await countLiveChildren(d, leadThreadId),
-          }));
+          const { max, live } = {
+            max: (await getSpaceSettings(space)).maxChildren,
+            live: await countLiveChildren(space, leadThreadId),
+          };
           if (max <= 0) return refuse("limit", sentences.spawningOff);
           if (live >= max) return refuse("limit", sentences.limit(live));
         }
-        const agent = await inSpace(space, async (d) => {
-          const thread = await getThread(d, child.childThreadId);
-          return thread?.agentId ? getAgent(d, thread.agentId) : null;
-        });
+        const thread = await getThread(space, child.childThreadId);
+        const agent = thread?.agentId ? await getAgent(space, thread.agentId) : null;
         if (agent?.pausedAt) return refuse("agent_paused", sentences.paused(agent.name));
         if (agent) {
           const plan = await ctx.deps.budget.planRun(space, {

@@ -3,7 +3,6 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
@@ -17,63 +16,75 @@ import {
   CHILD_STATES,
   REVIEW_KINDS,
   REVIEW_STATES,
-  TENANT_MIGRATIONS,
   THREAD_ORIGINS,
-  archiveAgentThreads,
-  bindChannel,
-  checkpointRunUsage,
+  isUniqueViolation,
+  pgErrorCode,
+  schemaNameForSpace,
+} from "../src/index.js";
+import {
+  dropSpaceSchema,
+  migrateLandlord,
+  migrateTenant,
+  TENANT_MIGRATIONS,
+} from "../src/pg/migrate.js";
+import { sql } from "../src/sql.js";
+import { pgDb } from "../src/pg/db.js";
+import type { Agent, Child, Thread } from "../src/index.js";
+import type { TenantContext } from "./helpers.js";
+import {
+  openTestDb,
+  postgresReachable,
+  SKIP_MESSAGE,
+  BASE_URL,
+  withSpaceDb,
+  pgOnly,
+} from "./helpers.js";
+import type { TestSpaces } from "./helpers.js";
+import { createAgent, updateAgent } from "../src/repos/agents.js";
+import { bindChannel } from "../src/repos/channels.js";
+import {
   childCost,
   countLiveChildren,
-  countOpenReviewItems,
-  countOtherThreads,
-  createAgent,
   createChild,
-  createReviewItem,
-  createRun,
-  createThread,
-  dropSpaceSchema,
-  ensureCurrentSegment,
-  finishRun,
+  listOrphanChildThreads,
   getChild,
   getChildByThread,
-  getDefaultThread,
-  getLiveReviewItem,
-  getOrCreateAgentThread,
-  getOrCreateDefaultThread,
-  getReviewItem,
-  getSpaceSettings,
-  getThread,
-  getThreadByAgent,
-  getThreadByOriginKey,
-  isUniqueViolation,
-  latestChannelBindingOfThread,
-  listAgentThreads,
   listChildren,
   listChildrenInStates,
   listLeadThreadIds,
-  listOrphanChildThreads,
-  listReviewItems,
-  listThreads,
   listUndeliveredChildren,
   markChildrenDelivered,
-  migrateLandlord,
-  migrateTenant,
-  pgErrorCode,
-  recordThreadActivity,
-  schemaNameForSpace,
   setChildState,
-  setReviewState,
-  setThreadArchived,
   storeChildReport,
-  updateAgent,
-  updateSpaceSettings,
-  updateWorkspace,
-  createWorkspace,
-  withSpaceDb,
-} from "../src/index.js";
-import type { Agent, Child, TenantContext, Thread } from "../src/index.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE, BASE_URL } from "./helpers.js";
-import type { TestSpaces } from "./helpers.js";
+} from "../src/repos/orchestration.js";
+import {
+  countOpenReviewItems,
+  createReviewItem,
+  getLiveReviewItem,
+  getReviewItem,
+  listReviewItems,
+  setReviewState,
+} from "../src/repos/review.js";
+import { checkpointRunUsage, createRun, finishRun } from "../src/repos/runs.js";
+import { getSpaceSettings, updateSpaceSettings } from "../src/repos/settings.js";
+import {
+  archiveAgentThreads,
+  countOtherThreads,
+  createThread,
+  ensureCurrentSegment,
+  getDefaultThread,
+  getOrCreateAgentThread,
+  getOrCreateDefaultThread,
+  getThread,
+  getThreadByAgent,
+  getThreadByOriginKey,
+  latestChannelBindingOfThread,
+  listAgentThreads,
+  listThreads,
+  recordThreadActivity,
+  setThreadArchived,
+} from "../src/repos/threads.js";
+import { createWorkspace, updateWorkspace } from "../src/repos/workspaces.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -135,8 +146,8 @@ describe.skipIf(!reachable)("orchestration: many chats per agent", () => {
     await withSpaceDb(S, (db) => getOrCreateDefaultThread(db, ada.id));
     const code = await codeOf(
       withSpaceDb(S, (db) =>
-        db.execute(
-          sql`insert into threads (kind, agent_id, is_default) values ('agent', ${ada.id}, true)`,
+        db.run(
+          sql`insert into threads (id, kind, agent_id, is_default) values (${randomUUID()}, 'agent', ${ada.id}, true)`,
         ),
       ),
     );
@@ -202,8 +213,8 @@ describe.skipIf(!reachable)("orchestration: many chats per agent", () => {
     expect(
       await codeOf(
         withSpaceDb(S, (db) =>
-          db.execute(
-            sql`insert into threads (kind, agent_id, is_default, origin, parent_thread_id) values ('agent', ${bob.id}, true, 'child', ${lead.id})`,
+          db.run(
+            sql`insert into threads (id, kind, agent_id, is_default, origin, parent_thread_id) values (${randomUUID()}, 'agent', ${bob.id}, true, 'child', ${lead.id})`,
           ),
         ),
       ),
@@ -212,8 +223,8 @@ describe.skipIf(!reachable)("orchestration: many chats per agent", () => {
     expect(
       await codeOf(
         withSpaceDb(S, (db) =>
-          db.execute(
-            sql`insert into threads (kind, agent_id, origin) values ('agent', ${bob.id}, 'slack')`,
+          db.run(
+            sql`insert into threads (id, kind, agent_id, origin) values (${randomUUID()}, 'agent', ${bob.id}, 'slack')`,
           ),
         ),
       ),
@@ -229,6 +240,8 @@ describe.skipIf(!reachable)("orchestration: many chats per agent", () => {
       const c = await withSpaceDb(T, (db) =>
         createThread(db, { agentId: cy.id, origin: "owner", title: `c${i}` }),
       );
+      // Timestamps come from the app clock (milliseconds): keep each activity distinct.
+      await new Promise((r) => setTimeout(r, 2));
       await withSpaceDb(T, (db) => recordThreadActivity(db, c.id, {}));
       others.push(c);
     }
@@ -442,7 +455,7 @@ describe.skipIf(!reachable)("orchestration: children and the review queue", () =
     expect(
       await codeOf(
         withSpaceDb(S, (db) =>
-          db.execute(sql`update children set state = 'gone' where id = ${child.id}`),
+          db.run(sql`update children set state = 'gone' where id = ${child.id}`),
         ),
       ),
     ).toBe("23514");
@@ -692,7 +705,7 @@ describe.skipIf(!reachable)("orchestration: children and the review queue", () =
  * Tenant 0009: a space at 0008 with agent and routine threads is migrated. Every agent chat
  * becomes its agent's default chat; nothing else changes.
  */
-describe.skipIf(!reachable)("tenant 0009: orchestration migration", () => {
+describe.skipIf(!reachable || pgOnly)("tenant 0009: orchestration migration", () => {
   const schemaName = schemaNameForSpace(randomUUID());
   const client = new pg.Client({ connectionString: BASE_URL });
   let tmp: string;
@@ -745,7 +758,7 @@ describe.skipIf(!reachable)("tenant 0009: orchestration migration", () => {
       [auto.rows[0]!.id],
     );
 
-    await migrateTenant(schemaName, undefined, BASE_URL);
+    await migrateTenant(schemaName, BASE_URL);
 
     const rows = await client.query<{
       kind: string;
@@ -758,7 +771,7 @@ describe.skipIf(!reachable)("tenant 0009: orchestration migration", () => {
       { kind: "agent", is_default: true, origin: "owner", origin_key: null },
       { kind: "routine", is_default: false, origin: "owner", origin_key: null },
     ]);
-    const db = drizzle(client);
+    const db = pgDb(client);
     for (const id of agentIds)
       expect((await getDefaultThread(db as never, id))?.isDefault).toBe(true);
     const settings = await client.query(`select max_children, merge_max_lines from space_settings`);

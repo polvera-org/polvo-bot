@@ -1,17 +1,9 @@
 // Shared test setup. Database rules as in `@polvo/db`'s own tests: only `TEST_DATABASE_URL` is
-// read, the `polvo` database is refused, and every space made here is dropped afterwards.
+// read (or SQLite with `POLVO_TEST_DB=sqlite`), the `polvo` database is refused, and every space made here is dropped afterwards.
 // Everything outside is a fake: no network, no spending. Names and domains are invented.
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
-import {
-  closePool,
-  createPool,
-  destroySpace,
-  migrateLandlord,
-  provisionSpace,
-  user,
-  withLandlordDb,
-} from "@polvo/db";
+import { openTestDatabase } from "@polvo/db/testing";
 import type { SpaceRef, ToolCallContext, ToolDef } from "@polvo/kernel";
 import {
   createFakeSecrets,
@@ -39,19 +31,15 @@ import type { ChatRequest, ClientFactory } from "../src/clients/types.js";
 import type { ChatAnswer } from "../src/clients/fake.js";
 import { spaceStore } from "../src/store/db.js";
 import { buildContributions } from "../src/tools.js";
-import { skipOrFail } from "../../../../vitest.shared.js";
+import { testDbConfig, testDbConfigured } from "../../../../vitest.shared.js";
 
-export const BASE_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 export const SKIP_MESSAGE =
   "Postgres not reachable: set TEST_DATABASE_URL (e.g. postgres://polvo:polvo@127.0.0.1:5440/polvo_plugin_research). Database tests skipped.";
 
-/** True when TEST_DATABASE_URL is set. With `POLVO_REQUIRE_TEST_DB=1`, throws instead of `false`;
- * an unreachable database then fails in `openTestDb`. */
+/** True on SQLite, or when TEST_DATABASE_URL is set. With `POLVO_REQUIRE_TEST_DB=1`, throws
+ * instead of `false`; an unreachable database then fails in `openTestDb`. */
 export function databaseAvailable(): boolean {
-  if (!BASE_URL) return skipOrFail(SKIP_MESSAGE);
-  if (new URL(BASE_URL).pathname.slice(1) === "polvo")
-    throw new Error('TEST_DATABASE_URL points at "polvo", which tests must never use');
-  return true;
+  return testDbConfigured(SKIP_MESSAGE);
 }
 
 export interface TestDb {
@@ -60,30 +48,15 @@ export interface TestDb {
 }
 
 export async function openTestDb(): Promise<TestDb> {
-  if (!BASE_URL) throw new Error(SKIP_MESSAGE);
-  await closePool();
-  createPool(BASE_URL, { max: 8 });
-  await migrateLandlord();
-  const spaceIds: string[] = [];
+  const cfg = testDbConfig(SKIP_MESSAGE);
+  if (!cfg) throw new Error(SKIP_MESSAGE);
+  const db = await openTestDatabase(cfg, { max: 8 });
   return {
     async space(o = {}) {
-      const userId = `test_${randomUUID()}`;
-      await withLandlordDb((db) =>
-        db.insert(user).values({ id: userId, name: "Test", email: `${userId}@test.invalid` }),
-      );
-      const row = await provisionSpace({
-        name: "Research test",
-        slug: `rs-${randomBytes(5).toString("hex")}`,
-        ownerUserId: userId,
-        timezone: o.timezone ?? "UTC",
-      });
-      spaceIds.push(row.id);
+      const row = await db.space({ name: "Research test", timezone: o.timezone ?? "UTC" });
       return { id: row.id, schemaName: row.schemaName, slug: row.slug, timezone: row.timezone };
     },
-    async cleanup() {
-      for (const id of spaceIds) await destroySpace(id).catch(() => undefined);
-      await closePool();
-    },
+    cleanup: () => db.close(),
   };
 }
 

@@ -1,7 +1,8 @@
 // The composition root of the engine: builds every area from the injected dependencies, wires
 // them to each other, and returns one object. `apps/api` calls `createEngine` once; see
 // "What the API must call" in the README for the order.
-import { getDatabaseUrl } from "@polvo/db";
+import { createTestDatabases } from "@polvo/db";
+import type { TestDatabases } from "@polvo/db";
 import type { Disposable, Services, SpaceRef } from "@polvo/kernel";
 import {
   Approvals,
@@ -39,8 +40,8 @@ import { DEFAULT_MODEL_PROXY_PORT, createModelProxy } from "../egress/model-prox
 import type { RecoveryReport } from "../recovery/index.js";
 import { senderOnAllowlist } from "../runs/computer.js";
 import { createRunner } from "../runs/index.js";
-import { createTestDatabases, startTestDatabases, testDatabaseEnv } from "../testdb/index.js";
-import type { TestDatabases, TestDatabasesStarter } from "../testdb/index.js";
+import { startTestDatabases, testDatabaseEnv } from "../testdb/index.js";
+import type { TestDatabasesStarter } from "../testdb/index.js";
 import type { EngineRuns } from "../runs/index.js";
 import { createSessionActions, createSessions, createWorkdirs } from "../sessions/index.js";
 import type { EngineSessions, SessionActions, Workdirs } from "../sessions/index.js";
@@ -341,7 +342,7 @@ export function createEngine(o: EngineOptions): Engine {
       if (config.testPgUrl && !testDatabasesReady && !testDbStarter) {
         const dbs = (testDatabases ??= createTestDatabases({
           adminUrl: config.testPgUrl,
-          liveUrl: getDatabaseUrl(),
+          // The live database is the open pool's (none on SQLite): never handed out as a test one.
           redactor,
           log: log.child({ area: "testdb" }),
         }));

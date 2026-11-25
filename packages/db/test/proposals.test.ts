@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 // `shared` does not import `db`, and `db` has no dependency on `shared`: read the source.
@@ -10,34 +9,28 @@ import {
   PROPOSAL_STATES,
   PROPOSERS,
   WAITING_PROPOSAL_STATES,
+  isUniqueViolation,
+  pgErrorCode,
+} from "../src/index.js";
+import { sql } from "../src/sql.js";
+import type { Child, Proposal, ProposalCreate, Thread, Workspace } from "../src/index.js";
+import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
+import type { TenantContext, TestSpaces } from "./helpers.js";
+import { createAgent } from "../src/repos/agents.js";
+import { createChild } from "../src/repos/orchestration.js";
+import {
   countLiveProposals,
   countProposalsWaiting,
-  createAgent,
-  createChild,
   createProposal,
-  createThread,
-  createWorkspace,
   getLiveProposal,
-  getOrCreateDefaultThread,
   getProposal,
   isProposalPr,
-  isUniqueViolation,
   listProposals,
-  pgErrorCode,
   setProposalState,
   updateProposal,
-  withSpaceDb,
-} from "../src/index.js";
-import type {
-  Child,
-  Proposal,
-  ProposalCreate,
-  TenantContext,
-  Thread,
-  Workspace,
-} from "../src/index.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
-import type { TestSpaces } from "./helpers.js";
+} from "../src/repos/proposals.js";
+import { createThread, getOrCreateDefaultThread } from "../src/repos/threads.js";
+import { createWorkspace } from "../src/repos/workspaces.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -234,8 +227,12 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     );
     expect(kept).toMatchObject({ prUrl: "https://github.com/o/r/pull/7", note: "x" });
     // Polvo's own pull request, by its page (github-autofix review m5); any other is not.
-    expect(await withSpaceDb(S, (db) => isProposalPr(db, "https://github.com/O/R/pull/7"))).toBe(true);
-    expect(await withSpaceDb(S, (db) => isProposalPr(db, "https://github.com/o/r/pull/8"))).toBe(false);
+    expect(await withSpaceDb(S, (db) => isProposalPr(db, "https://github.com/O/R/pull/7"))).toBe(
+      true,
+    );
+    expect(await withSpaceDb(S, (db) => isProposalPr(db, "https://github.com/o/r/pull/8"))).toBe(
+      false,
+    );
 
     const merged = await withSpaceDb(S, (db) =>
       setProposalState(db, p.id, "merged", { from: ["open"] }),
@@ -339,7 +336,7 @@ describe.skipIf(!reachable)("pull request proposals", () => {
         { states: ["proposed"] },
       ),
     );
-    await withSpaceDb(S, (db) => db.execute(sql`delete from pr_proposals where id = ${lower.id}`));
+    await withSpaceDb(S, (db) => db.run(sql`delete from pr_proposals where id = ${lower.id}`));
     expect((await withSpaceDb(S, (db) => getProposal(db, top.id)))!.parentId).toBeNull();
     await withSpaceDb(S, (db) => setProposalState(db, top.id, "withdrawn", { from: ["proposed"] }));
   });

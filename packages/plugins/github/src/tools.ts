@@ -76,7 +76,7 @@ export function finishLater(s: Scope, rowId: string): void {
   s.ctx.jobs.run(
     `review:${rowId}`,
     async (signal) => {
-      const row = await s.deps.store.run(s.space, (db) => getGhRun(db, rowId));
+      const row = await getGhRun(s.space, rowId);
       if (!row?.runId) return;
       await s.ctx.services.get(Runs).wait(s.space, row.runId, { timeoutMs: REVIEW_FINISH_MS, signal });
       await finishReview(s, s.ctx.services, rowId);

@@ -22,7 +22,6 @@ import {
 import type { Agent, Child, ChildKind, Workspace } from "@polvo/db";
 
 import { billingQuery, describeRefusal } from "../budget/index.js";
-import { inSpace } from "../core/context.js";
 import { isEngineError } from "../core/errors.js";
 import { clip, firstLine } from "../core/util.js";
 import { helperKeeps, intersectGrants, ownGrants } from "../delegation/grants.js";
@@ -85,23 +84,20 @@ async function spawnLocked(
   const redact = (err: unknown) =>
     deps.redactor.redact(err instanceof Error ? err.message : String(err));
 
-  const facts = await inSpace(space, async (d) => ({
-    agents: await listAgents(d),
-    team: await listDelegates(d, lead.agent.id),
-    settings: await getSpaceSettings(d),
-    leadSession: await ensureCurrentSegment(d, leadThreadId),
-    live: await countLiveChildren(d, leadThreadId),
-  }));
+  const facts = {
+    agents: await listAgents(space),
+    team: await listDelegates(space, lead.agent.id),
+    settings: await getSpaceSettings(space),
+    leadSession: await ensureCurrentSegment(space, leadThreadId),
+    live: await countLiveChildren(space, leadThreadId),
+  };
   const allowed = [lead.agent, ...facts.team.filter((a) => a.id !== lead.agent.id)];
   const names = allowed.map((a) => a.name);
 
   // 2. The target: the caller itself, or an agent on its team.
   const target = pickAgent(facts.agents, allowed, input.agent);
   if (!target) return refuse("unknown_agent", sentences.unknownAgent(input.agent, names));
-  if (
-    target.id !== lead.agent.id &&
-    !(await inSpace(space, (d) => hasDelegationEdge(d, lead.agent.id, target.id)))
-  )
+  if (target.id !== lead.agent.id && !(await hasDelegationEdge(space, lead.agent.id, target.id)))
     return refuse("not_on_team", sentences.notOnTeam(target.name, names));
   if (target.pausedAt) return refuse("agent_paused", sentences.paused(target.name));
 
@@ -121,15 +117,13 @@ async function spawnLocked(
     // Nothing to look up: the child gets a scratch folder of its own when its run starts.
   } else if (input.folder) {
     const asked = input.folder.trim().toLowerCase();
-    const usable = await inSpace(space, async (d) => {
-      const extra = await listAgentWorkspaceIds(d, lead.agent.id);
-      const ids = new Set([
-        ...(leadFolder ? [leadFolder] : []),
-        ...(lead.agent.defaultWorkspaceId ? [lead.agent.defaultWorkspaceId] : []),
-        ...extra,
-      ]);
-      return (await listWorkspaces(d)).filter((w) => ids.has(w.id));
-    });
+    const extra = await listAgentWorkspaceIds(space, lead.agent.id);
+    const ids = new Set([
+      ...(leadFolder ? [leadFolder] : []),
+      ...(lead.agent.defaultWorkspaceId ? [lead.agent.defaultWorkspaceId] : []),
+      ...extra,
+    ]);
+    const usable = (await listWorkspaces(space)).filter((w) => ids.has(w.id));
     folder =
       usable.find((w) => w.id === asked) ??
       usable.find((w) => w.name.trim().toLowerCase() === asked) ??
@@ -143,7 +137,7 @@ async function spawnLocked(
         ),
       );
   } else {
-    folder = await inSpace(space, (d) => getWorkspace(d, leadFolder!));
+    folder = await getWorkspace(space, leadFolder!);
     if (!folder || folder.archivedAt)
       return refuse("unknown_folder", sentences.unknownFolder("your folder", []));
   }
@@ -197,7 +191,7 @@ async function spawnLocked(
 
   // 8. What the child may use: what both it and its lead may use.
   const registry = deps.registry(space.id);
-  const credentialIds = await inSpace(space, (d) => listAgentCredentialIds(d, target.id));
+  const credentialIds = await listAgentCredentialIds(space, target.id);
   const grants = intersectGrants(
     scope.grants,
     ownGrants(target, credentialIds, registry),
@@ -223,7 +217,7 @@ async function spawnLocked(
   // 10. The copy, now, so the answer can name its branch.
   let wd: Workdir;
   try {
-    const session = await inSpace(space, (d) => getSession(d, ref.sessionId));
+    const session = await getSession(space, ref.sessionId);
     if (!session) throw new Error("the child chat has no segment");
     wd = await ctx.workdirs.ensure(space, rt, session, target, from ? { from } : {});
   } catch (err) {
@@ -236,18 +230,16 @@ async function spawnLocked(
   }
 
   // 11. The row. From here on the child's runs are planned as a child's (`planRun`).
-  const child = await inSpace(space, (d) =>
-    createChild(d, {
-      parentThreadId: leadThreadId,
-      childThreadId: ref.threadId,
-      kind,
-      title,
-      task: input.task,
-      baseSha: wd.session.baseSha ?? null,
-      grants,
-      spawnedByRunId: scope.runId,
-    }),
-  );
+  const child = await createChild(space, {
+    parentThreadId: leadThreadId,
+    childThreadId: ref.threadId,
+    kind,
+    title,
+    task: input.task,
+    baseSha: wd.session.baseSha ?? null,
+    grants,
+    spawnedByRunId: scope.runId,
+  });
 
   // 12. The task.
   const branch = wd.session.branch ?? null;
@@ -299,14 +291,14 @@ async function abandon(ctx: Ctx, space: SpaceRef, child: Child, wd: Workdir): Pr
   if (wd.checkout)
     await ctx.workspaces
       .removeChild(wd.checkout, { keepBranch: true })
-      .then(() => inSpace(space, (d) => updateSession(d, wd.session.id, { checkoutPath: null })))
+      .then(() => updateSession(space, wd.session.id, { checkoutPath: null }))
       .catch(failed("could not remove an abandoned child's copy"));
   await ctx.engine.threads
     .archive(space, child.childThreadId, { host: true })
     .catch(failed("could not archive an abandoned child's chat"));
-  await inSpace(space, (d) =>
-    setChildState(d, child.id, "failed", { patch: { closedAt: new Date() } }),
-  ).catch(failed("could not close an abandoned child"));
+  await setChildState(space, child.id, "failed", { patch: { closedAt: new Date() } }).catch(
+    failed("could not close an abandoned child"),
+  );
 }
 
 /** `folder: "none"` (any case): a child with no folder. */
@@ -314,12 +306,12 @@ const isNone = (folder: string | undefined): boolean => folder?.trim().toLowerCa
 
 /** The title of the lead's child on `branch`, or the branch itself. */
 async function whoseBranch(space: SpaceRef, leadThreadId: string, branch: string): Promise<string> {
-  const found = await inSpace(space, async (d) => {
-    for (const c of await listChildren(d, leadThreadId)) {
-      const s = await ensureCurrentSegment(d, c.childThreadId);
+  const found = await (async () => {
+    for (const c of await listChildren(space, leadThreadId)) {
+      const s = await ensureCurrentSegment(space, c.childThreadId);
       if (s.branch === branch) return c.title;
     }
     return null;
-  }).catch(() => null);
+  })().catch(() => null);
   return found ?? branch;
 }

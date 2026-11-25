@@ -26,7 +26,6 @@ import type { Run } from "@polvo/db";
 import type { Workspaces } from "@polvo/workspaces";
 
 import type { EngineApprovals } from "../approvals/index.js";
-import { inSpace } from "../core/context.js";
 import type { Spaces } from "../core/context.js";
 import { RunLog } from "../events/index.js";
 import type { SecretRedactor } from "../redact/index.js";
@@ -61,7 +60,7 @@ export interface RecoveryDeps {
 
 export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<RecoveryReport> {
   const rt = await d.spaces.resolve(space);
-  const orphans = (await inSpace(space, (db) => listActiveRuns(db))).filter((r) => !d.isLive(r.id));
+  const orphans = (await listActiveRuns(space)).filter((r) => !d.isLive(r.id));
   const out: RecoveryReport = { runs: [], approvals: [], expired: [] };
 
   for (const run of orphans) {
@@ -75,9 +74,7 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
   out.expired = (await d.approvals.sweep(space)).map((a) => a.id);
 
   // Presence is derived from rows, so it is recomputed rather than trusted.
-  const threads = await inSpace(space, (db) =>
-    listThreads(db, { limit: 500, includeArchived: true, all: true }),
-  );
+  const threads = await listThreads(space, { limit: 500, includeArchived: true, all: true });
   for (const { thread } of threads) {
     if (thread.state !== "idle" || orphans.some((r) => r.threadId === thread.id))
       await d.presence.refresh(space, thread.id);
@@ -105,10 +102,10 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
         "could not stop a leftover harness",
       ),
     );
-    const { session, stored } = await inSpace(space, async (db) => ({
-      session: await getSession(db, run.sessionId),
-      stored: await listRunEvents(db, run.id),
-    }));
+    const { session, stored } = {
+      session: await getSession(space, run.sessionId),
+      stored: await listRunEvents(space, run.id),
+    };
     const open = new Map<string, string>();
     for (const e of stored) {
       const data = e.data as { toolCallId?: unknown; name?: unknown };
@@ -123,7 +120,7 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
       redactor: d.redactor,
       lastSeq,
       coalesceMs: 0,
-      store: (rows) => inSpace(space, (db) => appendRunEvents(db, run.id, rows)),
+      store: (rows) => appendRunEvents(space, run.id, rows),
       // Nobody is subscribed to a dead run's live feed; readers get the rows.
       publish: () => undefined,
     });
@@ -181,16 +178,14 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
     };
     log.finish(report, { type: "run.status", status: "failed", endReason: "restart", error });
     await log.flush();
-    await inSpace(space, async (db) => {
-      await finishRun(db, run.id, {
-        status: "failed",
-        endReason: "restart",
-        errorMessage: error,
-        report,
-      });
-      if (run.threadId)
-        await recordThreadActivity(db, run.threadId, { preview: error, unread: true });
+    await finishRun(space, run.id, {
+      status: "failed",
+      endReason: "restart",
+      errorMessage: error,
+      report,
     });
+    if (run.threadId)
+      await recordThreadActivity(space, run.threadId, { preview: error, unread: true });
     d.events.emit("run.finished", {
       spaceId: space.id,
       sessionId: run.sessionId,

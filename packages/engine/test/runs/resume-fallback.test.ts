@@ -113,7 +113,7 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
     const calls = harness.calls.filter((c) => c.req.runId === sent.runId);
     return { ...sent, outcome, events, calls };
   }
-  const session = (id: string) => t.db((d) => getSession(d, id));
+  const session = (id: string) => getSession(t.space, id);
   const notices = (events: RunEvent[]) =>
     events.flatMap((e) => (e.type === "notice" ? [e.message] : []));
 
@@ -252,7 +252,7 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
       const second = await say(harness, ref.threadId, "again");
       expect(second.calls.map((c) => c.mode)).toEqual(["resume", "start"]);
       expect(second.outcome.state).toBe("succeeded");
-      return (await t.db((d) => getRun(d, second.runId)))!.costMicrousd;
+      return (await getRun(t.space, second.runId))!.costMicrousd;
     };
     const one = await costOf(unpriced);
     const three = await costOf(tripled);
@@ -309,7 +309,7 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
     const ref = await t.engine.threads.open(t.space, agent.id);
     const first = await say(fresh, ref.threadId, "what is 2+2?", fakeScripts.reply("It is 4."));
     // An id from before resume was switched off.
-    await t.db((d) => updateSession(d, first.sessionId, { conversationId: "old-chat" }));
+    await updateSession(t.space, first.sessionId, { conversationId: "old-chat" });
     const second = await say(fresh, ref.threadId, "again", fakeScripts.reply("Still 4."));
     expect(second.calls.map((c) => c.mode)).toEqual(["start"]);
     expect(second.calls[0]!.req.conversationId ?? null).toBeNull();
@@ -343,7 +343,7 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
         return { ...sent, calls: h.calls.filter((c) => c.req.runId === sent.runId) };
       };
       const first = await run("hello", fakeScripts.reply("hi"));
-      const stored = () => t2.db((d) => getSession(d, first.sessionId));
+      const stored = () => getSession(t2.space, first.sessionId);
       expect((await stored())!.conversationId).toBeTruthy();
 
       toggled.resume(false);
@@ -396,7 +396,7 @@ describe.skipIf(!reachable)("the bound on a chat the harness cannot measure", ()
     await t.done(sent.runId);
     return { ...sent, calls: harness.calls.filter((c) => c.req.runId === sent.runId) };
   }
-  const segments = (id: string) => t.db((d) => listThreadSegments(d, id));
+  const segments = (id: string) => listThreadSegments(t.space, id);
 
   it(`compacts after ${CHAT_RUNS_BOUND} runs, and the next run starts from the summary`, async () => {
     const agent = await t.agent({ name: "Long", harness: blind.id });
@@ -454,7 +454,7 @@ describe.skipIf(!reachable)("the bound on a chat the harness cannot measure", ()
     let last = null as Awaited<ReturnType<typeof say>> | null;
     for (let i = 1; i <= CHAT_RUNS_BOUND; i++)
       last = await say(selfish, ref.threadId, `turn ${i}`, fakeScripts.reply(`ok ${i}`));
-    expect((await t.db((d) => getSession(d, last!.sessionId)))!.conversationId).toBeNull();
+    expect((await getSession(t.space, last!.sessionId))!.conversationId).toBeNull();
     expect(await segments(ref.threadId)).toHaveLength(1);
     const next = await say(selfish, ref.threadId, "carry on", fakeScripts.reply("on it"));
     expect(next.calls.map((c) => c.mode)).toEqual(["start"]);

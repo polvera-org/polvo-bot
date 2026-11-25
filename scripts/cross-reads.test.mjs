@@ -1,5 +1,5 @@
 // node --test scripts/cross-reads.test.mjs
-// The guard that keeps ci-scope.mjs EXTRA_DEPENDENTS complete (cross-reads.mjs): which reads it
+// The guard that keeps EXTRA_DEPENDENTS complete (cross-reads.mjs): which reads it
 // sees in a test file, when a read counts as covered, and that this repository passes it.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -7,7 +7,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { check, covered, literals, workspace } from "./cross-reads.mjs";
+import {
+  EXTRA_DEPENDENTS,
+  check,
+  covered,
+  literals,
+  withExtraDependents,
+  workspace,
+} from "./cross-reads.mjs";
 
 const tmp = mkdtempSync(path.join(tmpdir(), "cross-reads-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -154,4 +161,21 @@ test("workspace lists packages with their workspace dependencies only", () => {
 test("this repository: every cross-package read in a test is covered", () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   assert.deepEqual(check(root), []);
+});
+
+describe("EXTRA_DEPENDENTS", () => {
+  test("every entry names known packages, and none lists itself", () => {
+    for (const [changed, readers] of Object.entries(EXTRA_DEPENDENTS)) {
+      assert.match(changed, /^@polvo\//);
+      assert.ok(readers.length > 0, changed);
+      assert.ok(!readers.includes(changed), changed);
+    }
+  });
+
+  test("withExtraDependents follows chains, stops on cycles, and sorts", () => {
+    const extra = { a: ["b"], b: ["c", "a"], c: [] };
+    assert.deepEqual(withExtraDependents(["a"], extra), ["a", "b", "c"]);
+    assert.deepEqual(withExtraDependents(["z"], extra), ["z"]);
+    assert.deepEqual(withExtraDependents([], extra), []);
+  });
 });

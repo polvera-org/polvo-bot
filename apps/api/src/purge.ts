@@ -33,7 +33,7 @@
 import { chmod, lstat, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 
-import { listSpaces, purgeInstance, purgeSpace, runs, withLandlordDb, withSpaceDb } from "@polvo/db";
+import { listRunIds, listSpaces, purgeInstance, purgeSpace } from "@polvo/db";
 import type { Space } from "@polvo/db";
 import { killUidProcesses, removeRunDir } from "@polvo/engine";
 import type { RunAs } from "@polvo/kernel";
@@ -119,8 +119,7 @@ export async function removeUnder(root: string, rel: string, log?: Log, as?: AsR
 /** The runs a space has had, for their `runs/<id>` folders. Empty when it cannot say. */
 async function runIdsOf(space: Space): Promise<string[]> {
   try {
-    const rows = await withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, (db) => db.select({ id: runs.id }).from(runs));
-    return rows.map((r) => r.id).filter((id) => UUID_RE.test(id));
+    return (await listRunIds(space)).filter((id) => UUID_RE.test(id));
   } catch {
     return [];
   }
@@ -221,7 +220,7 @@ async function installEntries(dataDir: string): Promise<string[]> {
  * `o.kill` replaces `stopRunUser`'s kill (tests).
  */
 export async function deleteInstall(deps: ApiDeps, log: Log, o: StopOptions = {}): Promise<string[]> {
-  const all = await withLandlordDb((db) => listSpaces(db, { includeArchived: true }));
+  const all = await listSpaces({ includeArchived: true });
   const folders = new Map<string, string[]>();
   for (const s of all) folders.set(s.id, HEX_RE.test(s.schemaName.slice("space_".length)) ? spaceFolders(s, await runIdsOf(s)) : []);
   for (const s of all) {

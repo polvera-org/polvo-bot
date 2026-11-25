@@ -24,7 +24,6 @@ import { MARK_KEY_ENV, markKeyOf, type MarkKey } from "./mark.js";
 import { buildNodes, type ScopeOf } from "./nodes.js";
 import { errorText } from "./review.js";
 import { hasToken, type PluginDeps, type Scope } from "./scope.js";
-import { spaceStore, type Store } from "./store.js";
 import { buildTools, finishLater } from "./tools.js";
 
 export const GITHUB_EVENT = "github.run.changed";
@@ -117,7 +116,6 @@ export interface GithubPluginOptions {
   gitBase?: string;
   now?: () => Date;
   fetch?: typeof fetch;
-  store?: Store;
   /** The install's loop-guard mark key (64 hex). Default: `POLVO_GITHUB_MARK_KEY` from the host env. */
   markKey?: string;
 }
@@ -127,7 +125,6 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
   let env: GithubEnv = githubEnv({}, { ...(o.apiBase ? { apiBase: o.apiBase } : {}), ...(o.gitBase ? { gitBase: o.gitBase } : {}) });
   let markKey: MarkKey = markKeyOf(o.markKey);
   const deps: PluginDeps = {
-    store: o.store ?? spaceStore,
     now: o.now ?? (() => new Date()),
     env: () => env,
     markKey: (spaceId) => markKey(spaceId),
@@ -143,7 +140,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
     const detail: Record<string, string> = { "api base": env.apiBase };
     let row;
     try {
-      row = await s.deps.store.run(s.space, (db) => getGhIdentity(db));
+      row = await getGhIdentity(s.space);
     } catch (err) {
       return { status: "degraded", message: `Could not read the plugin's tables: ${errorText(err)}`, detail };
     }
@@ -157,7 +154,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
 
   /** Tool-started reviews whose run outlived the last process: finish them in the background. */
   async function recover(s: Scope): Promise<void> {
-    const rows = await s.deps.store.run(s.space, (db) => listGhRuns(db, { limit: 100 }));
+    const rows = await listGhRuns(s.space, { limit: 100 });
     for (const r of rows)
       if (r.kind === "review" && r.state === "running" && r.runId && !r.automationRunId) finishLater(s, r.id);
   }

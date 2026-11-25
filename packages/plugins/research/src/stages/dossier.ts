@@ -2,10 +2,7 @@
 // of up to three sources each. Ported from cib `packages/research/src/dossier.ts` (prompt, validator)
 // and `buildDossiers` in `apps/pulse/src/research.ts`. The model's output is untrusted: anything
 // without a valid source id, or with a number not literally in the cited text, is dropped.
-import { claimDossierDay, getItemText, putDossier, putItemText } from "@polvo/db/research";
-
 import { languageName } from "../config.js";
-import { dbNow } from "../store/db.js";
 import type { ReadResult } from "../clients/types.js";
 import { BudgetRefused } from "../spend.js";
 import { fence, parseJsonObject } from "../text/prompt.js";
@@ -209,13 +206,9 @@ async function readCached(
   signal: AbortSignal,
   counts: Counts,
 ): Promise<ReadResult> {
-  const cached = await env.store.run(env.space, async (h) => {
-    const row = await getItemText(h.db, url);
-    return row &&
-      row.fetchedAt.getTime() > (await dbNow(h)).getTime() - TEXT_CACHE_DAYS * 86_400_000
-      ? row
-      : null;
-  });
+  const row = await env.store.getItemText(env.space, url);
+  const cached =
+    row && row.fetchedAt.getTime() > Date.now() - TEXT_CACHE_DAYS * 86_400_000 ? row : null;
   if (cached) {
     add(counts, "reads_cached");
     return {
@@ -245,18 +238,16 @@ async function readCached(
   }
   add(counts, "reads");
   const published = read.publishedAt ? new Date(read.publishedAt) : null;
-  await env.store.run(env.space, ({ db }) =>
-    putItemText(db, {
-      url,
-      status: read.status,
-      title: read.title,
-      byline: read.byline,
-      publishedAt: published && !Number.isNaN(published.getTime()) ? published : null,
-      text: read.status === "ok" ? read.text : null,
-      chars: read.chars,
-      via: "raw",
-    }),
-  );
+  await env.store.putItemText(env.space, {
+    url,
+    status: read.status,
+    title: read.title,
+    byline: read.byline,
+    publishedAt: published && !Number.isNaN(published.getTime()) ? published : null,
+    text: read.status === "ok" ? read.text : null,
+    chars: read.chars,
+    via: "raw",
+  });
   return read;
 }
 
@@ -267,22 +258,12 @@ async function readStorySources(
   signal: AbortSignal,
   counts: Counts,
 ): Promise<ReadResult[]> {
-  const rows = await env.store.run(env.space, ({ sql }) =>
-    sql<{ url: string }>(
-      `select url from (
-         select i.url_canonical as url, 0 as pri, 1::real as overlap from rs_story_items si
-           join rs_items i on i.id = si.item_id where si.story_id = $1 and si.role = 'source'
-         union all
-         select url, case when found_via = 'pulse' then 0 else 1 end, overlap from rs_story_sources where story_id = $1
-       ) x order by pri, overlap desc nulls last, url`,
-      [storyId],
-    ),
-  );
+  const urls = await env.store.storyReadUrls(env.space, storyId);
   const texts: ReadResult[] = [];
   const outlets = new Set<string>();
   const tried = new Set<string>();
   let attempts = 0;
-  for (const { url } of rows) {
+  for (const url of urls) {
     if (texts.length >= MAX_SOURCES || attempts >= MAX_READ_ATTEMPTS || signal.aborted) break;
     if (tried.has(url) || domainOf(url) === "news.google.com") continue; // an unresolved Google link has nothing to read
     tried.add(url);
@@ -356,20 +337,15 @@ export async function dossier(env: StageEnv): Promise<Counts> {
     add(counts, "skipped_not_due");
     return counts;
   }
-  const claimed = await env.store.run(env.space, ({ db }) => claimDossierDay(db, local.day));
+  const claimed = await env.store.claimDossierDay(env.space, local.day);
   if (!claimed) {
     add(counts, "skipped_done_today");
     return counts;
   }
-  const release = () =>
-    env.store.run(env.space, ({ sql }) =>
-      sql("delete from rs_dossier_days where day = $1", [local.day]),
-    );
+  const release = () => env.store.releaseDossierDay(env.space, local.day);
   try {
     const signal = box(env.signal, BOX_MS);
-    const stories = await env.store.run(env.space, (h) =>
-      rankStories(h, "dossier", env.config.limits.dossierTop),
-    );
+    const stories = await rankStories(env, "dossier", env.config.limits.dossierTop);
     add(counts, "selected", stories.length);
     for (const story of stories) {
       if (signal.aborted) {
@@ -391,21 +367,19 @@ export async function dossier(env: StageEnv): Promise<Counts> {
           add(counts, "failed");
           continue;
         }
-        await env.store.run(env.space, ({ db }) =>
-          putDossier(db, {
-            storyId: story.id,
-            model: DOSSIER_MODEL,
-            json: {
-              ...made.dossier,
-              sources: made.sources.map(({ id, url, title, publishedAt }) => ({
-                id,
-                url,
-                title,
-                published_at: publishedAt,
-              })),
-            },
-          }),
-        );
+        await env.store.putDossier(env.space, {
+          storyId: story.id,
+          model: DOSSIER_MODEL,
+          json: {
+            ...made.dossier,
+            sources: made.sources.map(({ id, url, title, publishedAt }) => ({
+              id,
+              url,
+              title,
+              published_at: publishedAt,
+            })),
+          },
+        });
         add(counts, "dossiers");
       } catch (err) {
         if (err instanceof BudgetRefused) add(counts, "skipped_budget");

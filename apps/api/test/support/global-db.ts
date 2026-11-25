@@ -11,8 +11,10 @@
 import { randomBytes } from "node:crypto";
 
 import { migrateAll } from "@polvo/db";
-import pg from "pg";
+import { createDatabase, dropDatabase, listDatabases, refuseConnections } from "@polvo/db/testing";
 import type { TestProject } from "vitest/node";
+
+import { SQLITE_TEST_DB } from "../../../../vitest.shared.js";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -31,23 +33,12 @@ const STALE_AFTER_S = 6 * 3600;
 const SHARED = Symbol.for("polvo.api-tests.template-db");
 type Shared = { [SHARED]?: string | null };
 
-async function admin<T>(fn: (c: pg.Client) => Promise<T>): Promise<T> {
-  const c = new pg.Client({ connectionString: TEST_URL, connectionTimeoutMillis: 5000 });
-  await c.connect();
-  try {
-    return await fn(c);
-  } finally {
-    await c.end().catch(() => undefined);
-  }
-}
-
 /** Drops the templates of runs that ended without their teardown. */
-async function dropStale(c: pg.Client): Promise<void> {
-  const { rows } = await c.query<{ datname: string }>("select datname from pg_database where datname like 'polvo\\_tpl\\_%'");
+async function dropStale(url: string): Promise<void> {
   const now = Date.now() / 1000;
-  for (const { datname } of rows) {
-    const m = TEMPLATE_RE.exec(datname);
-    if (m && now - Number(m[1]) > STALE_AFTER_S) await c.query(`drop database if exists ${datname} with (force)`);
+  for (const name of await listDatabases(url, "polvo_tpl_")) {
+    const m = TEMPLATE_RE.exec(name);
+    if (m && now - Number(m[1]) > STALE_AFTER_S) await dropDatabase(url, name);
   }
 }
 
@@ -64,7 +55,8 @@ export function templateAllowed(database: string): boolean {
 }
 
 async function createTemplate(): Promise<string | null> {
-  if (!TEST_URL) return null;
+  // SQLite (POLVO_TEST_DB=sqlite): each file copies @polvo/db/testing's template files instead.
+  if (!TEST_URL || SQLITE_TEST_DB) return null;
   const database = decodeURIComponent(new URL(TEST_URL).pathname.slice(1));
   if (!templateAllowed(database)) {
     console.warn(
@@ -75,10 +67,8 @@ async function createTemplate(): Promise<string | null> {
   const name = `polvo_tpl_${Math.floor(Date.now() / 1000)}_${randomBytes(4).toString("hex")}`;
   const started = Date.now();
   try {
-    await admin(async (c) => {
-      await dropStale(c);
-      await c.query(`create database ${name}`);
-    });
+    await dropStale(TEST_URL);
+    await createDatabase(TEST_URL, name);
   } catch {
     // Not reachable: the suites decide whether that skips or fails (POLVO_REQUIRE_TEST_DB).
     return null;
@@ -87,7 +77,7 @@ async function createTemplate(): Promise<string | null> {
   url.pathname = `/${name}`;
   try {
     await migrateAll(url.toString());
-    await admin((c) => c.query(`alter database ${name} with allow_connections false`));
+    await refuseConnections(TEST_URL, name);
   } catch (err) {
     await dropTemplate(name);
     throw err;
@@ -97,7 +87,7 @@ async function createTemplate(): Promise<string | null> {
 }
 
 async function dropTemplate(name: string): Promise<void> {
-  await admin((c) => c.query(`drop database if exists ${name} with (force)`));
+  if (TEST_URL) await dropDatabase(TEST_URL, name);
 }
 
 export default async function setup(project: TestProject): Promise<(() => Promise<void>) | undefined> {

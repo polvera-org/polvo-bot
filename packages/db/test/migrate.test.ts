@@ -6,29 +6,30 @@ import { promisify } from "node:util";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { migrateAll } from "../src/index.js";
+import { closePool, createPool } from "../src/pg/pool.js";
+import type { TenantContext } from "./helpers.js";
 import {
-  agents,
-  appendMessage,
-  closePool,
-  createAgent,
-  createPool,
-  getAgent,
+  admin,
+  BASE_URL,
+  landlordQ,
+  postgresReachable,
+  SKIP_MESSAGE,
+  spaceQ,
+  withDatabase,
+  withSpaceDb,
+  pgOnly,
+} from "./helpers.js";
+import { openTestSpaceIn } from "./space.js";
+import { createAgent, getAgent, listAgents } from "../src/repos/agents.js";
+import { appendMessage } from "../src/repos/messages.js";
+import {
+  ensureCurrentSegment,
   getOrCreateAgentThread,
   getThread,
-  landlordQ,
-  listAgents,
   listThreads,
-  migrateAll,
   pageThread,
-  q,
-  runWithTenant,
-  ensureCurrentSegment,
-  withSpaceDb,
-  withTenantDb,
-} from "../src/index.js";
-import type { TenantContext } from "../src/index.js";
-import { admin, BASE_URL, postgresReachable, SKIP_MESSAGE, withDatabase } from "./helpers.js";
-import { openTestSpaceIn } from "./space.js";
+} from "../src/repos/threads.js";
 
 const run = promisify(execFile);
 const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -41,7 +42,7 @@ if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
  * two spaces. Uses a throwaway database named after the test database (`<db>_mig_<hex>`),
  * dropped at the end, because "empty" cannot be had inside the shared test database.
  */
-describe.skipIf(!reachable)("migrations from an empty database", () => {
+describe.skipIf(!reachable || pgOnly)("migrations from an empty database", () => {
   const base = new URL(BASE_URL ?? "postgres://invalid/x");
   const dbName = `${base.pathname.slice(1)}_mig_${randomBytes(4).toString("hex")}`;
   const url = withDatabase(BASE_URL ?? "postgres://invalid/x", dbName);
@@ -185,9 +186,7 @@ describe.skipIf(!reachable)("migrations from an empty database", () => {
         "gh_runs",
       ].sort(),
     );
-    const settings = await runWithTenant(A, () =>
-      q<{ id: number }>("select id from space_settings"),
-    );
+    const settings = await spaceQ<{ id: number }>(A, "select id from space_settings");
     expect(settings.rows).toEqual([{ id: 1 }]);
   });
 
@@ -211,15 +210,12 @@ describe.skipIf(!reachable)("migrations from an empty database", () => {
         text: "secret of A",
       });
     });
-    await runWithTenant(A, () => q("insert into skills (name, description) values ('raw-a', 'x')"));
+    await spaceQ(A, "insert into skills (name, description) values ('raw-a', 'x')");
 
-    // Raw SQL, drizzle and repositories, all from B.
-    expect((await runWithTenant(B, () => q("select * from agents"))).rows).toEqual([]);
-    expect((await runWithTenant(B, () => q("select * from messages"))).rows).toEqual([]);
-    expect((await runWithTenant(B, () => q("select * from skills"))).rows).toEqual([]);
-    expect(await runWithTenant(B, () => withTenantDb((db) => db.select().from(agents)))).toEqual(
-      [],
-    );
+    // Raw SQL and repositories, all from B.
+    expect((await spaceQ(B, "select * from agents")).rows).toEqual([]);
+    expect((await spaceQ(B, "select * from messages")).rows).toEqual([]);
+    expect((await spaceQ(B, "select * from skills")).rows).toEqual([]);
     expect(await withSpaceDb(B, (db) => listAgents(db, { includeDeleted: true }))).toEqual([]);
     expect(await withSpaceDb(B, (db) => listThreads(db))).toEqual([]);
     // Knowing A's ids does not help from B.
@@ -237,12 +233,8 @@ describe.skipIf(!reachable)("migrations from an empty database", () => {
   });
 
   it("the same unqualified sequence is per space", async () => {
-    const a = await runWithTenant(A, () =>
-      q<{ v: string }>("select nextval('transcript_seq')::text as v"),
-    );
-    const b = await runWithTenant(B, () =>
-      q<{ v: string }>("select nextval('transcript_seq')::text as v"),
-    );
+    const a = await spaceQ<{ v: string }>(A, "select nextval('transcript_seq')::text as v");
+    const b = await spaceQ<{ v: string }>(B, "select nextval('transcript_seq')::text as v");
     // A has used its sequence (a message); B has not.
     expect(Number(a.rows[0]!.v)).toBeGreaterThan(1);
     expect(b.rows[0]!.v).toBe("1");

@@ -1,5 +1,5 @@
 // A lead chat's children over HTTP (orchestration design 11.8): the list, and the owner's stop.
-import { getChild, updateAgent, withSpaceDb } from "@polvo/db";
+import { getChild, updateAgent } from "@polvo/db";
 import { OrchestrationService } from "@polvo/engine";
 import type { Orchestration } from "@polvo/engine";
 import { fakeScripts } from "@polvo/kernel/testing";
@@ -48,7 +48,7 @@ describe.skipIf(!reachable)("children routes", () => {
     const lead = a.json<{ id: string; name: string }>();
     const ref0 = await w.spaceRef(space);
     // `can_lead` is the owner's switch (`lead-prompt` adds it to the agent routes): set it here.
-    await withSpaceDb({ spaceId: ref0.id, schemaName: ref0.schemaName }, (db) => updateAgent(db, lead.id, { canLead: true }));
+    await updateAgent(ref0, lead.id, { canLead: true });
     const ref = await w.engine.threads.open(ref0, lead.id);
 
     // The lead spawns a copy of itself; the child works until it is stopped.
@@ -94,10 +94,10 @@ describe.skipIf(!reachable)("children routes", () => {
     await until(async () => {
       await w.engine.idle();
       await orch.idle();
-      const c = await withSpaceDb({ spaceId: ref0.id, schemaName: ref0.schemaName }, (db) => getChild(db, child.id));
+      const c = await getChild(ref0, child.id);
       return c?.deliveredAt ? c : null;
     }, "the note delivered");
-    const note = await withSpaceDb({ spaceId: ref0.id, schemaName: ref0.schemaName }, (db) => getChild(db, child.id));
+    const note = await getChild(ref0, child.id);
     expect(note!.report).toBe("The owner stopped parser and dropped it. Its work is on its branch.");
     const after = childListSchema.parse((await call("GET", `/api/threads/${ref.threadId}/children`)).json());
     expect(after.items[0]).toMatchObject({ id: child.id, closed: true });

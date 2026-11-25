@@ -1,20 +1,29 @@
-import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import type { Agent, ThreadItem } from "../src/index.js";
+import type { TenantContext } from "./helpers.js";
+import { sql } from "../src/sql.js";
 import {
-  appendMessage,
+  openTestDb,
+  postgresReachable,
+  SKIP_MESSAGE,
+  withSpaceDb,
+  withSpaceTx,
+  SQLITE,
+} from "./helpers.js";
+import type { TestSpaces } from "./helpers.js";
+import { createAgent } from "../src/repos/agents.js";
+import { createAutomation } from "../src/repos/automations.js";
+import { appendMessage } from "../src/repos/messages.js";
+import { createRun, finishRun } from "../src/repos/runs.js";
+import { listThreadSegments } from "../src/repos/sessions.js";
+import {
   clearThread,
-  createAgent,
-  createAutomation,
-  createRun,
-  createWorkspace,
   ensureCurrentSegment,
-  finishRun,
   getCurrentSegment,
   getOrCreateAgentThread,
   getOrCreateRoutineThread,
   getThread,
-  listThreadSegments,
   listThreads,
   markThreadRead,
   newSegment,
@@ -22,12 +31,8 @@ import {
   recordThreadActivity,
   setThreadState,
   startSegment,
-  withSpaceDb,
-  withSpaceTx,
-} from "../src/index.js";
-import type { Agent, TenantContext, ThreadItem } from "../src/index.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
-import type { TestSpaces } from "./helpers.js";
+} from "../src/repos/threads.js";
+import { createWorkspace } from "../src/repos/workspaces.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -219,14 +224,13 @@ describe.skipIf(!reachable)("threads: one persistent thread per agent", () => {
     // Generous bound: the point is that paging does not scan the thread.
     expect(elapsed / pages).toBeLessThan(250);
 
-    // The planner uses the (thread_id, seq) indexes for the window.
+    // The planner uses the (thread_id, seq) indexes for the window (Postgres EXPLAIN).
+    if (SQLITE) return;
     const plan = await withSpaceDb(S, async (db) => {
-      const r = await db.execute<{ "QUERY PLAN": string }>(
-        sql.raw(
-          `explain (format text) select id from messages where thread_id = '${thread.id}' and seq < 9000000000 and seq >= 0 order by seq desc limit 101`,
-        ),
+      const rows = await db.all<{ "QUERY PLAN": string }>(
+        sql`explain (format text) select id from messages where thread_id = ${thread.id} and seq < 9000000000 and seq >= 0 order by seq desc limit 101`,
       );
-      return r.rows.map((x) => x["QUERY PLAN"]).join("\n");
+      return rows.map((x) => x["QUERY PLAN"]).join("\n");
     });
     expect(plan).toMatch(/messages_thread_seq_idx/);
   });

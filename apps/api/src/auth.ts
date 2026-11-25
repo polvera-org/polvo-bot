@@ -2,20 +2,14 @@
 // one owner: no invitations, no bearer tokens. Sign-up is closed at the source: a user row can
 // only be created for the email that `POST /api/setup` has just claimed in the bootstrap
 // singleton, and only while that claim has no owner yet.
-import { account, bootstrap, session, user, verification } from "@polvo/db";
+import { AUTH_SCHEMA, authDatabase, isBootstrapClaimOpenFor } from "@polvo/db";
 import { SESSION_DAYS } from "@polvo/shared";
 import { betterAuth } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
-import { and, eq, isNull, sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/node-postgres";
-import type pg from "pg";
 
 import type { ApiConfig } from "./config.js";
 
 export const SIGNUP_CLOSED_MESSAGE = "This app has an owner already. Sign in instead.";
-
-const authSchema = { user, session, account, verification };
 
 /** Every cookie BetterAuth can set; all carry the `__Host-` prefix in production. */
 const COOKIE_KEYS = ["session_token", "session_data", "account_data", "dont_remember"] as const;
@@ -43,15 +37,16 @@ export interface PasswordHasher {
   verify(data: { hash: string; password: string }): Promise<boolean>;
 }
 
+/** BetterAuth on the open database (`openDatabase` first): the landlord's auth tables. */
 export function createAuth(
-  pool: pg.Pool,
   config: Pick<ApiConfig, "publicUrl" | "publicOrigin" | "authSecret" | "production">,
   opts: { password?: PasswordHasher } = {},
 ) {
   if (opts.password && config.production) throw new Error("a custom password hasher is for tests only");
-  const db = drizzle(pool, { schema: authSchema });
   return betterAuth({
-    database: drizzleAdapter(db, { provider: "pg", schema: authSchema }),
+    // The pool (Postgres) or a Kysely over the SQLite landlord that shares polvo's transactions.
+    database: authDatabase() as never,
+    ...AUTH_SCHEMA,
     baseURL: config.publicUrl,
     basePath: "/api/auth",
     secret: config.authSecret,
@@ -69,22 +64,12 @@ export function createAuth(
       ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
       ...cookieAdvanced(config.production),
     },
-    session: { expiresIn: 60 * 60 * 24 * SESSION_DAYS, updateAge: 60 * 60 * 24 },
+    session: { ...AUTH_SCHEMA.session, expiresIn: 60 * 60 * 24 * SESSION_DAYS, updateAge: 60 * 60 * 24 },
     databaseHooks: {
       user: {
         create: {
           before: async (newUser) => {
-            const [claim] = await db
-              .select({ id: bootstrap.id })
-              .from(bootstrap)
-              .where(
-                and(
-                  eq(bootstrap.id, 1),
-                  isNull(bootstrap.ownerUserId),
-                  sql`lower(${bootstrap.userEmail}) = lower(${newUser.email})`,
-                ),
-              );
-            if (!claim) throw new APIError("FORBIDDEN", { message: SIGNUP_CLOSED_MESSAGE });
+            if (!(await isBootstrapClaimOpenFor(newUser.email))) throw new APIError("FORBIDDEN", { message: SIGNUP_CLOSED_MESSAGE });
           },
         },
       },

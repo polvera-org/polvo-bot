@@ -5,6 +5,8 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { getBootstrap } from "@polvo/db";
+import { updateRows } from "@polvo/db/testing";
 import {
   ISOLATION_CHECK_IDS,
   createIsolationSelfTest,
@@ -303,7 +305,7 @@ describe("the agent's computer group (polvo verify, the boot log)", () => {
       config: CONTAINER,
       probeAs: { uid: 61001, gid: 61001 },
       egressPort: 4422,
-      computer: { databaseUrl: "postgres://db:5432/polvo", dataDir: "/var/lib/polvo", apiPid: 1 },
+      computer: { database: { kind: "postgres", url: "postgres://db:5432/polvo" }, dataDir: "/var/lib/polvo", apiPid: 1 },
       probes,
     });
 
@@ -462,17 +464,14 @@ describe.skipIf(!reachable)("GET /api/instance/isolation", () => {
   });
 
   it("refuses a signed-in user who is not the owner", async () => {
-    const { rows } = await w.deps.pool.query<{ owner_user_id: string }>(
-      "select owner_user_id from bootstrap where id = 1",
-    );
-    const owner = rows[0]!.owner_user_id;
-    await w.deps.pool.query("update bootstrap set owner_user_id = null where id = 1");
+    const owner = (await getBootstrap())!.ownerUserId!;
+    await updateRows(null, "bootstrap", { id: 1 }, { owner_user_id: null });
     try {
       const res = await w.call("GET", "/api/instance/isolation", { cookie });
       expect(res.statusCode).toBe(403);
       expect(res.json<{ error: { code: string } }>().error.code).toBe("forbidden");
     } finally {
-      await w.deps.pool.query("update bootstrap set owner_user_id = $1 where id = 1", [owner]);
+      await updateRows(null, "bootstrap", { id: 1 }, { owner_user_id: owner });
     }
   });
 });

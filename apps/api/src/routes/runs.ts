@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../app.js";
 import { isVisibleEvent } from "../dto/load.js";
 import { approvalDto, runDto, runEgressDto } from "../dto/map.js";
-import { inSpace, spaceOf, userOf } from "../http/context.js";
+import { spaceOf, userOf } from "../http/context.js";
 import { conflict, notFound } from "../http/errors.js";
 import { cursorOf, streamRun } from "../http/sse.js";
 
@@ -33,7 +33,7 @@ export function runRoutes(app: ZApp, ctx: RouteContext): void {
   const hub = visibleHub(engine.hub);
 
   const mustRun = async (req: FastifyRequest, id: string) => {
-    const r = await inSpace(req, (db) => getRun(db, id));
+    const r = await getRun(spaceOf(req), id);
     if (!r) throw notFound("That run");
     return r;
   };
@@ -46,7 +46,7 @@ export function runRoutes(app: ZApp, ctx: RouteContext): void {
   // most connections first. Host names only; the proxy never sees a path.
   app.get("/api/runs/:id/egress", { schema: { params: idParam, response: { 200: runEgressListSchema } } }, async (req) => {
     const run = await mustRun(req, req.params.id);
-    return { items: (await inSpace(req, (db) => listRunEgress(db, run.id))).map(runEgressDto) };
+    return { items: (await listRunEgress(spaceOf(req), run.id)).map(runEgressDto) };
   });
 
   app.post("/api/runs/:id/cancel", { schema: { params: idParam, response: { 200: runSchema } } }, async (req) => {

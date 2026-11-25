@@ -1,43 +1,41 @@
 // The engine-gaps step: what the engine, delegation and API needed from this package.
 import { randomUUID } from "node:crypto";
 
-import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import type { Agent } from "../src/index.js";
+import type { TenantContext } from "./helpers.js";
+import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
+import type { TestSpaces } from "./helpers.js";
+import { createAgent } from "../src/repos/agents.js";
+import { createApproval, decideApproval } from "../src/repos/approvals.js";
+import { bindChannel, getChannelBinding, setChannelPlace } from "../src/repos/channels.js";
+import { appendMessage, listQueuedMessages } from "../src/repos/messages.js";
 import {
   addPermissionRule,
-  agentSpendSince,
-  appendMessage,
-  bindChannel,
-  checkpointRunUsage,
-  clearThread,
-  createAgent,
-  createApproval,
-  createRun,
-  createSession,
-  createWorkspace,
-  decideApproval,
-  ensureCurrentSegment,
-  finishRun,
-  getChannelBinding,
-  getOrCreateAgentThread,
-  getRun,
-  getThread,
   listPermissionRules,
-  listQueuedMessages,
-  markRunRunning,
-  newSegment,
-  pageThread,
-  recordSpend,
   removePermissionRule,
-  setChannelPlace,
+} from "../src/repos/permission-rules.js";
+import {
+  checkpointRunUsage,
+  createRun,
+  finishRun,
+  getRun,
+  markRunRunning,
   setRunHarness,
   setRunProcess,
-  withSpaceDb,
-} from "../src/index.js";
-import type { Agent, TenantContext } from "../src/index.js";
-import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
-import type { TestSpaces } from "./helpers.js";
+} from "../src/repos/runs.js";
+import { createSession } from "../src/repos/sessions.js";
+import { agentSpendSince, recordSpend } from "../src/repos/spend.js";
+import {
+  clearThread,
+  ensureCurrentSegment,
+  getOrCreateAgentThread,
+  getThread,
+  newSegment,
+  pageThread,
+} from "../src/repos/threads.js";
+import { createWorkspace } from "../src/repos/workspaces.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -271,7 +269,7 @@ describe.skipIf(!reachable)("engine gaps", () => {
         }),
       );
     const late = await make(0);
-    await withSpaceDb(S, (db) => db.execute(sql`select pg_sleep(0.01)`));
+    await new Promise((r) => setTimeout(r, 10));
     const by = { userId: "u", via: "app" as const };
     const first = await withSpaceDb(S, (db) => decideApproval(db, late.id, "approve", by));
     expect(first).toMatchObject({

@@ -9,8 +9,9 @@
 // What still needs a build: anything that leaves the test process and resolves `@polvo/*` with
 // Node itself (apps/api's `dist/main.js`, the site-kit bundler resolving `@polvo/ui`). Those
 // packages' `test` tasks keep `dependsOn: ["^build"]` in turbo.json.
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { connect, createServer } from "node:net";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -136,6 +137,74 @@ export async function reachableOrFail(probe: () => Promise<void>, skipMessage: s
     }
     await new Promise((resolve) => setTimeout(resolve, RETRY_EVERY_MS));
   }
+}
+
+// --- Test database: Postgres or SQLite ------------------------------------------------------------
+//
+// One switch for every database suite in the repo: `POLVO_TEST_DB`. Unset or `pg`: Postgres, from
+// `TEST_DATABASE_URL` (else `POLVO_TEST_DATABASE_URL`), skipped or failed as above when it is
+// missing. `sqlite`: SQLite, a fresh directory under the temp dir per test file, no server at all.
+// Suites that test Postgres itself (its migrations, pool, pgvector, the test-database server) skip
+// on SQLite with `describe.skipIf(pgOnly)`; everything else runs on both.
+
+/** The backend the database suites run on. Anything but `pg`, `sqlite` or unset throws. */
+export function testDbKind(): "pg" | "sqlite" {
+  const raw = process.env.POLVO_TEST_DB?.trim().toLowerCase() ?? "";
+  if (raw === "" || raw === "pg" || raw === "postgres") return "pg";
+  if (raw === "sqlite") return "sqlite";
+  throw new Error(`POLVO_TEST_DB=${JSON.stringify(process.env.POLVO_TEST_DB)} is not understood: use pg or sqlite.`);
+}
+
+/** True when the database suites run on SQLite. */
+export const SQLITE_TEST_DB = testDbKind() === "sqlite";
+
+/** For `describe.skipIf` / `it.skipIf`: a test of Postgres itself, which does not apply on SQLite. */
+export const pgOnly = SQLITE_TEST_DB;
+
+/** The Postgres the database suites use (never `DATABASE_URL`, which may be a real install). */
+export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
+
+/** The development install's own database; tests must never touch it. */
+function refuseLiveDatabase(url: string): void {
+  if (new URL(url).pathname.slice(1) === "polvo")
+    throw new Error('TEST_DATABASE_URL points at "polvo", which tests must never use');
+}
+
+/** A test file's database, in `@polvo/db`'s `DbConfig` shape. */
+export type TestDbConfig = { kind: "postgres"; url: string } | { kind: "sqlite"; dir: string };
+
+/**
+ * Where this test file's database is. SQLite: a new directory under the temp dir (the caller
+ * removes it; `openTestDatabase` does). Postgres: `TEST_DATABASE_URL`, or `null` when it is not
+ * set (with `POLVO_REQUIRE_TEST_DB`, a throw). Refuses the `polvo` database.
+ */
+export function testDbConfig(skipMessage: string): TestDbConfig | null {
+  if (SQLITE_TEST_DB) return { kind: "sqlite", dir: mkdtempSync(path.join(tmpdir(), "polvo-test-db-")) };
+  if (!TEST_DATABASE_URL) {
+    skipOrFail(skipMessage);
+    return null;
+  }
+  refuseLiveDatabase(TEST_DATABASE_URL);
+  return { kind: "postgres", url: TEST_DATABASE_URL };
+}
+
+/**
+ * Whether the database suites run: always on SQLite; on Postgres when `TEST_DATABASE_URL` is set.
+ * Without it, `false` (skip) or a throw under `POLVO_REQUIRE_TEST_DB`.
+ */
+export function testDbConfigured(skipMessage: string): boolean {
+  if (SQLITE_TEST_DB) return true;
+  if (!TEST_DATABASE_URL) return skipOrFail(skipMessage);
+  refuseLiveDatabase(TEST_DATABASE_URL);
+  return true;
+}
+
+/** {@link testDbConfigured}, and on Postgres `ping` (connect and query, throwing) succeeds too. */
+export async function testDbReachable(skipMessage: string, ping: (url: string) => Promise<void>): Promise<boolean> {
+  if (!testDbConfigured(skipMessage)) return false;
+  if (SQLITE_TEST_DB) return true;
+  const url = TEST_DATABASE_URL!;
+  return reachableOrFail(() => ping(url), skipMessage);
 }
 
 // --- Loopback suites: skip, or fail ---------------------------------------------------------------

@@ -798,7 +798,11 @@ describe("boot self-test", () => {
 
 /** A DATABASE_URL whose secret parts must never show up anywhere. */
 const DB_URL = "postgres://polvo:s3cret-pw@db:5432/polvo";
-const COMPUTER = { databaseUrl: DB_URL, dataDir: "/var/lib/polvo", apiPid: 1 };
+const COMPUTER = {
+  database: { kind: "postgres" as const, url: DB_URL },
+  dataDir: "/var/lib/polvo",
+  apiPid: 1,
+};
 
 const computerTest = (probes: IsolationProbes, o: Parameters<typeof selfTest>[1] = {}) =>
   selfTest(probes, { computer: COMPUTER, ...o });
@@ -865,7 +869,7 @@ describe("computer lines (design 5.1, G1 and G2)", () => {
     }
     for (const bad of ["not a url s3cret", "postgres://u:s3cret@/x?host=/run/postgresql"]) {
       const r = await computerTest(holding(), {
-        computer: { ...COMPUTER, databaseUrl: bad },
+        computer: { ...COMPUTER, database: { kind: "postgres", url: bad } },
       }).run();
       expect(cLineOf(r, "db-refused")).toMatchObject({ ok: false });
       expect(JSON.stringify(r)).not.toContain("s3cret");
@@ -934,9 +938,20 @@ describe("computer lines (design 5.1, G1 and G2)", () => {
         expect(cLineOf(r, "db-refused").ok).toBe(false);
       }
       const r = await computerTest(holding(), {
-        computer: { ...COMPUTER, databaseUrl: null },
+        computer: { ...COMPUTER, database: null },
       }).run();
-      expect(cLineOf(r, "db-refused").reason).toMatch(/No DATABASE_URL/);
+      expect(cLineOf(r, "db-refused").reason).toMatch(/No database was given/);
+    });
+
+    it("on SQLite: passes when a run user is refused the database file, fails when it reads it", async () => {
+      const sqlite = { ...COMPUTER, database: { kind: "sqlite" as const, dir: "/var/lib/polvo/db" } };
+      const ok = await computerTest(holding(), { computer: sqlite }).run();
+      expect(cLineOf(ok, "db-refused")).toMatchObject({ ok: true });
+      expect(cLineOf(ok, "db-refused").reason).toMatch(/\/var\/lib\/polvo\/db\/polvo\.db \(EACCES\)/);
+      const read = await computerTest(holding({ readAs: () => Promise.resolve({ kind: "read" }) }), {
+        computer: sqlite,
+      }).run();
+      expect(cLineOf(read, "db-refused").ok).toBe(false);
     });
 
     it("reads host and port only", () => {

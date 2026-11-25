@@ -23,7 +23,7 @@ flowchart LR
   kernel["Kernel<br/>plugins, registry, services"] --- engine
   kernel --- automations
   kernel --- pages
-  engine --> db[("Postgres")]
+  engine --> db[("Database<br/>SQLite or Postgres")]
   automations --> db
   pages --> db
 ```
@@ -45,7 +45,7 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 | --- | --- | --- |
 | `packages/kernel` | `@polvo/kernel` | The plugin runtime and every contract a plugin, the engine or the automation runner builds against: harness, tool, channel, automation node, bundle, service keys, run events. Depends on `zod` only ([README](../packages/kernel/README.md)) |
 | `packages/engine` | `@polvo/engine` | Runs, run slots, threads and sessions, the run event log, the MCP tool proxy, approvals, delegation, orchestration (leads and children), the check command, per-slot test databases, and the safety layer under them: secrets, redaction, budget, egress proxy ([README](../packages/engine/README.md)) |
-| `packages/db` | `@polvo/db` | Drizzle schemas, migrations, the Postgres pool, the per-space tenant context and typed repositories ([README](../packages/db/README.md)) |
+| `packages/db` | `@polvo/db` | The only package that touches the database: SQLite (default) and Postgres adapters behind one port, hand-written migrations for each, repositories and usecases. No SQL, driver or handle leaves it ([README](../packages/db/README.md)) |
 | `packages/workspaces` | `@polvo/workspaces` | Git and files: mirrors of your repositories, per-session checkouts, scratch folders, agent memory, attachments ([README](../packages/workspaces/README.md)) |
 | `packages/automations` | `@polvo/automations` | Automation graphs: validation, the runner, triggers and schedules, recovery after a restart ([README](../packages/automations/README.md)) |
 | `packages/pages` | `@polvo/pages` | Static pages an agent builds: validation, the read-only deploy store, previews, the page tools, the API routes and the sandboxed pages listener ([README](../packages/pages/README.md)) |
@@ -91,7 +91,9 @@ Across packages, import the public entry (`@polvo/<pkg>`) only. ESLint refuses
 | 4423 | the model proxy (`POLVO_MODEL_PROXY_PORT`; off with `POLVO_MODEL_PROXY=off`) | loopback only |
 | 4430 | published pages and previews (`POLVO_PAGES_PORT`) | `POLVO_HOST` |
 
-Postgres 17 with pgvector runs in Docker on `127.0.0.1:5440`.
+The database is SQLite files under `POLVO_DATA_DIR/db` by default (no port). With `POLVO_DB`
+naming a Postgres, Postgres 17 with pgvector; the development stack runs one in Docker on
+`127.0.0.1:5440`.
 
 Ports 20000 and up belong to runs, not to Polvo: each run slot owns 100 ports from its
 `POLVO_PORT_BASE` (20000 + 100 × slot) for the test servers the agent starts. Nothing of
@@ -104,7 +106,12 @@ test databases ([orchestration.md](orchestration.md#a-test-database-per-slot)).
 then `compose()` builds the process in this order:
 
 1. The redactor, and a logger that writes through it.
-2. Database migrations (`migrateAll`), then the pool.
+2. The database from `POLVO_DB` (`dbConfigFrom`): the boot log line `database: …`, a warning when
+   SQLite was picked only by default but the host looks like it meant Postgres, then the
+   migrations and the open. Postgres: every schema migrated (`migrateAll`), then the pool.
+   SQLite: the landlord migrates as it opens, each space file on first use; the process lock
+   (`polvo.db.lock`) is taken, so a second polvo on the same folder stops with
+   `DatabaseLockedError`.
 3. The safety layer: credential store, budget, workspaces, and the egress proxy when isolation is
    `users`.
 4. The pages service.
@@ -143,8 +150,9 @@ Every request passes one guard (`apps/api/src/http/guard.ts`) before any route:
 5. Space-scoped routes need `x-space-id` naming a space the owner belongs to. SSE and attachment
    GETs may pass `?space=` instead, because `EventSource` and `<img>` cannot set headers.
 
-The guard pins the request's database context to that space. Each space is its own Postgres
-schema, and all tenant SQL runs on a client whose `search_path` is that schema.
+The guard resolves that space to a `SpaceRef` (`spaceOf(req)`), and routes pass it to
+`@polvo/db`'s functions. Each space is its own Postgres schema (all its SQL runs on a client whose
+`search_path` is that schema) or its own SQLite file.
 
 A route validates its input and its response with zod schemas from `@polvo/shared`, calls a
 repository or a package, maps rows to DTOs, and returns. Errors are always
@@ -462,11 +470,14 @@ both modes and the known limits.
 
 ## Data model
 
-Postgres, through Drizzle. Two levels:
+SQLite by default, Postgres when `POLVO_DB` (or `DATABASE_URL`) names one. Both have the same
+tables, from hand-written migrations per backend (`packages/db/drizzle/` for Postgres,
+`packages/db/migrations/sqlite/` for SQLite; a parity test compares them). Two levels:
 
-- **Landlord** (`public` schema): BetterAuth's tables, the one-time `bootstrap` claim, `spaces`,
-  and the Web Push tables `push_subscriptions` and `push_prefs`.
-- **One schema per space** (`space_<32 hex>`): everything else.
+- **Landlord**: BetterAuth's tables, the one-time `bootstrap` claim, `spaces`, and the Web Push
+  tables `push_subscriptions` and `push_prefs`. Postgres: the `public` schema. SQLite: `polvo.db`.
+- **One per space**: everything else. Postgres: the schema `space_<32 hex>`. SQLite: the file
+  `spaces/space_<32 hex>.db`.
 
 | Group | Tables |
 | --- | --- |
@@ -494,5 +505,20 @@ as const arrays, so one list feeds the database check and the TypeScript type.
 Files live under `POLVO_DATA_DIR` (`~/.polvo-dev` in development): repository mirrors, session
 checkouts, scratch folders, agent memory (a git repository per space), page versions and per-run
 files. [deleting-data.md](deleting-data.md) lists the folders.
+
+### The database boundary
+
+No SQL, driver or database handle outside `packages/db`. Every other package calls its
+repositories (one statement, or a few that need no transaction) and its usecases (several
+statements in one transaction, `src/usecases/`) with a `SpaceRef`; none of them receives a
+connection. Inside, repositories are written once against the `Db` port with the package's own
+`sql` tag (bound parameters only) and codecs per backend; an adapter per backend (`src/pg`,
+`src/sqlite`) implements the port. Drizzle is used only to apply the Postgres migrations.
+
+Three checks keep it: ESLint (no driver import, `sql` tag or SQL-shaped string outside the
+package, no `@polvo/db/testing` in production sources), `scripts/db-boundary.mjs --strict` in
+`pnpm lint:root` (no driver dependency outside the package, no driver named in a form the import
+rule misses), and `packages/db/test/boundary.test.ts` (no public export takes or returns a handle).
+`@polvo/db/testing` is the tests' door: throwaway databases and fixture rows by table.
 
 Detail: [db README](../packages/db/README.md).

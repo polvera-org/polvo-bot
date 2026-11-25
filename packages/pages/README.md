@@ -94,4 +94,4 @@ The owner's Publish button goes through the same tool pipeline as an agent: `req
 
 ## Tests
 
-`pnpm test`. Postgres cases run when `TEST_DATABASE_URL` is set (never the `polvo` database); otherwise they use the memory repo. The end-to-end test scaffolds, builds and packages with the real `polvo-site` bin in a temp dir, deploys with the tool, publishes through the fake approvals and fetches the page, CSS and a font from the listener on a random port.
+`pnpm test`. Database cases run on Postgres when `TEST_DATABASE_URL` is set (never the `polvo` database), or on SQLite with `POLVO_TEST_DB=sqlite`; otherwise they use the memory repo. The end-to-end test scaffolds, builds and packages with the real `polvo-site` bin in a temp dir, deploys with the tool, publishes through the fake approvals and fetches the page, CSS and a font from the listener on a random port.

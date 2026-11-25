@@ -12,8 +12,6 @@ import {
   getRun,
   getSpace,
   getThread,
-  withLandlordDb,
-  withSpaceDb,
 } from "@polvo/db";
 import type { Engine } from "@polvo/engine";
 import type { KernelEvents } from "@polvo/kernel";
@@ -188,10 +186,9 @@ export interface NoticeSource {
 export function createNoticeSource(o: { engine: Pick<Engine, "approvals">; now?: () => number }): NoticeSource {
   const now = o.now ?? Date.now;
   const spaceOf = async (spaceId: string) => {
-    const row = await withLandlordDb((db) => getSpace(db, spaceId));
+    const row = await getSpace(spaceId);
     return row && !row.archivedAt ? row : null;
   };
-  const tenant = (s: { id: string; schemaName: string }) => ({ spaceId: s.id, schemaName: s.schemaName });
 
   return {
     async approval(e) {
@@ -200,10 +197,10 @@ export function createNoticeSource(o: { engine: Pick<Engine, "approvals">; now?:
       const view = await o.engine.approvals.view(spaceRefOf(space), e.approvalId);
       const origin = view.origin;
       const automationId = origin.kind === "automation" ? origin.automationId : null;
-      const names = await withSpaceDb(tenant(space), async (db) => ({
-        agent: view.agentId ? ((await getAgent(db, view.agentId))?.name ?? null) : null,
-        automation: automationId ? ((await getAutomation(db, automationId))?.name ?? null) : null,
-      }));
+      const names = {
+        agent: view.agentId ? ((await getAgent(space, view.agentId))?.name ?? null) : null,
+        automation: automationId ? ((await getAutomation(space, automationId))?.name ?? null) : null,
+      };
       const notice = approvalNotice({
         spaceId: space.id,
         approvalId: view.id,
@@ -224,18 +221,18 @@ export function createNoticeSource(o: { engine: Pick<Engine, "approvals">; now?:
       if (!e.threadId) return null;
       const space = await spaceOf(e.spaceId);
       if (!space) return null;
-      const facts = await withSpaceDb(tenant(space), async (db) => {
-        const run = await getRun(db, e.runId);
-        const thread = await getThread(db, e.threadId!);
+      const facts = await (async () => {
+        const run = await getRun(space, e.runId);
+        const thread = await getThread(space, e.threadId!);
         if (!run || !thread) return null;
         let name: string | null = null;
         if (thread.kind === "routine" && thread.automationId)
-          name = (await getAutomation(db, thread.automationId))?.name ?? (thread.title || null);
-        else name = (await getAgent(db, run.agentId))?.name ?? null;
+          name = (await getAutomation(space, thread.automationId))?.name ?? (thread.title || null);
+        else name = (await getAgent(space, run.agentId))?.name ?? null;
         // A child chat's run is quiet like a helper's: the owner hears about children through
         // the lead and the review queue (orchestration design 12.6).
         return { delegated: run.parentRunId !== null || thread.parentThreadId !== null, name };
-      });
+      })();
       if (!facts) return null;
       const notice = runNotice({
         spaceId: space.id,
@@ -249,12 +246,9 @@ export function createNoticeSource(o: { engine: Pick<Engine, "approvals">; now?:
     async review(e) {
       const space = await spaceOf(e.spaceId);
       if (!space) return null;
-      const facts = await withSpaceDb(tenant(space), async (db) => {
-        const item = await getReviewItem(db, e.reviewItemId);
-        const child = item ? await getChild(db, item.childId) : null;
-        if (!item || !child || item.state !== "open") return null;
-        return { title: child.title, reason: item.reasons[0] ?? null };
-      });
+      const item = await getReviewItem(space, e.reviewItemId);
+      const child = item ? await getChild(space, item.childId) : null;
+      const facts = item && child && item.state === "open" ? { title: child.title, reason: item.reasons[0] ?? null } : null;
       if (!facts) return null;
       return {
         userIds: [space.ownerUserId],

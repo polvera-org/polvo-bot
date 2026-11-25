@@ -7,7 +7,6 @@
 import type { SpaceRef } from "@polvo/kernel";
 import { getAutomation } from "@polvo/db";
 
-import { inSpace } from "../core/context.js";
 import type { QueueEntry, QueueSource } from "./types.js";
 
 /**
@@ -203,12 +202,12 @@ export function githubSource(load: (space: SpaceRef) => Promise<GithubQueueItem[
         .then(() => load(space))
         .catch(() => []);
       if (items.length === 0) return [];
-      return inSpace(space, async (db) => {
-        const names = new Map<string, string | null>();
-        for (const id of new Set(items.map((i) => i.automationId).filter((x): x is string => !!x)))
-          names.set(id, (await getAutomation(db, id))?.name ?? null);
-        return items.map((i) => githubEntry(i, i.automationId ? (names.get(i.automationId) ?? null) : null));
-      });
+      const names = new Map<string, string | null>();
+      for (const id of new Set(items.map((i) => i.automationId).filter((x): x is string => !!x)))
+        names.set(id, (await getAutomation(space, id))?.name ?? null);
+      return items.map((i) =>
+        githubEntry(i, i.automationId ? (names.get(i.automationId) ?? null) : null),
+      );
     },
   };
 }

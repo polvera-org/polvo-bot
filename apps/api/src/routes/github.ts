@@ -50,7 +50,7 @@ import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
 import type { ApiDeps } from "../deps.js";
-import { inSpace, spaceOf, userOf } from "../http/context.js";
+import { spaceOf, userOf } from "../http/context.js";
 import { ApiError, conflict, invalid, notFound } from "../http/errors.js";
 import {
   GitHubControl,
@@ -270,7 +270,7 @@ async function limitsOf(deps: ApiDeps, space: SpaceRef): Promise<GithubLimitsDto
 }
 
 async function pluginConfig(req: FastifyRequest): Promise<Record<string, unknown>> {
-  const row = await inSpace(req, (db) => getPluginState(db, PLUGIN));
+  const row = await getPluginState(spaceOf(req), PLUGIN);
   return (row?.config as Record<string, unknown> | undefined) ?? {};
 }
 

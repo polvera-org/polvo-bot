@@ -29,7 +29,7 @@ import type {
 } from "@polvo/kernel";
 import {
   appendMessage,
-  createThread,
+  createChatThread,
   ensureCurrentSegment,
   getActiveRun,
   getAgent,
@@ -45,26 +45,20 @@ import {
   listSessionRuns,
   listThreadSegments,
   markThreadRead,
-  moveSessionWorkspaces,
-  deleteSessionWorkspace,
-  getSessionWorkspace,
   setThreadArchived,
   setThreadTitle,
   settleQueuedMessage,
-  startSegment as dbStartSegment,
+  startSegmentWithFolders,
   updateSession,
-  withSpaceTx,
 } from "@polvo/db";
 import type {
   Message,
   SegmentReason as DbSegmentReason,
   Session,
-  SessionChanges,
   Thread,
 } from "@polvo/db";
 import { KeyedMutex, isWorkspaceError } from "@polvo/workspaces";
 
-import { inSpace, tenantOf } from "../core/context.js";
 import type { EngineDeps, Spaces } from "../core/context.js";
 import { EngineError, isEngineError, pausedError } from "../core/errors.js";
 import { Tasks, deferred } from "../core/util.js";
@@ -282,7 +276,7 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
   });
 
   async function threadOf(space: SpaceRef, threadId: string): Promise<Thread> {
-    const thread = await inSpace(space, (db) => getThread(db, threadId));
+    const thread = await getThread(space, threadId);
     if (!thread) throw new EngineError("not_found", "That thread does not exist.");
     return thread;
   }
@@ -293,10 +287,10 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
    * the thread's mutex, like everything else that changes a thread.
    */
   async function currentRef(space: SpaceRef, threadId: string): Promise<ThreadRef> {
-    const open = await inSpace(space, (db) => getCurrentSegment(db, threadId));
+    const open = await getCurrentSegment(space, threadId);
     if (open) return refOf(threadId, open);
     return locks.run(key(space, threadId), async () =>
-      refOf(threadId, await inSpace(space, (db) => ensureCurrentSegment(db, threadId))),
+      refOf(threadId, await ensureCurrentSegment(space, threadId)),
     );
   }
 
@@ -312,10 +306,8 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
   ): Promise<SendResult | null> {
     if (!msg.idempotencyKey) return null;
     const k = msg.idempotencyKey;
-    const dup = await inSpace(space, async (db) => {
-      const run = await getRunByIdempotencyKey(db, k);
-      return run ? { run, session: await getSession(db, run.sessionId) } : null;
-    });
+    const run = await getRunByIdempotencyKey(space, k);
+    const dup = run ? { run, session: await getSession(space, run.sessionId) } : null;
     if (!dup?.session) return null;
     return { kind: "started", ...refOf(threadId, dup.session), runId: dup.run.id, messageId: "" };
   }
@@ -327,24 +319,22 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     segment: Session,
     msg: Outgoing,
   ): Promise<SendResult> {
-    const { message } = await inSpace(space, (db) =>
-      appendMessage(db, {
-        sessionId: segment.id,
-        author:
-          msg.origin.kind === "channel"
-            ? { kind: "channel", ref: msg.origin.channelId }
-            : msg.origin.kind === "owner"
-              ? { kind: "owner", ref: msg.origin.userId }
-              : msg.origin.kind === "delegation"
-                ? { kind: "system", ref: msg.origin.parentRunId }
-                : { kind: "system" },
-        text: msg.text,
-        attachments: msg.attachments ?? [],
-        ...(msg.card ? { card: msg.card } : {}),
-        status: "queued",
-        idempotencyKey: msg.idempotencyKey ? `run:${msg.idempotencyKey}` : null,
-      }),
-    );
+    const { message } = await appendMessage(space, {
+      sessionId: segment.id,
+      author:
+        msg.origin.kind === "channel"
+          ? { kind: "channel", ref: msg.origin.channelId }
+          : msg.origin.kind === "owner"
+            ? { kind: "owner", ref: msg.origin.userId }
+            : msg.origin.kind === "delegation"
+              ? { kind: "system", ref: msg.origin.parentRunId }
+              : { kind: "system" },
+      text: msg.text,
+      attachments: msg.attachments ?? [],
+      ...(msg.card ? { card: msg.card } : {}),
+      status: "queued",
+      idempotencyKey: msg.idempotencyKey ? `run:${msg.idempotencyKey}` : null,
+    });
     liveQueued.add(message.id);
     queuedOrigins.set(message.id, msg.origin);
     presence.changed(space, threadId);
@@ -358,7 +348,7 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     if (thread.archivedAt) throw new EngineError("archived", "This chat is archived.");
     // A paused agent's chat takes no message, not even one to wait in line (the run start refuses too).
     const agentId = thread.agentId;
-    const agent = agentId ? await inSpace(space, (db) => getAgent(db, agentId)) : null;
+    const agent = agentId ? await getAgent(space, agentId) : null;
     if (agent?.pausedAt) throw pausedError(agent.name);
     return thread;
   }
@@ -371,7 +361,7 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
       const dup = await alreadySent(space, threadId, msg);
       if (dup) return dup;
       // A thread that is being compacted has a segment; if it somehow has none, take the slow path.
-      const segment = await inSpace(space, (db) => getCurrentSegment(db, threadId));
+      const segment = await getCurrentSegment(space, threadId);
       if (segment) {
         const queued = await enqueue(space, threadId, segment, msg);
         // The summary may have finished in between, after it looked for waiting messages.
@@ -383,26 +373,22 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
       await agentThread(space, threadId);
       const dup = await alreadySent(space, threadId, msg);
       if (dup) return dup;
-      const { segment, busy } = await inSpace(space, async (db) => {
-        const s = await ensureCurrentSegment(db, threadId);
-        return { segment: s, busy: await getActiveRun(db, s.id) };
-      });
+      const s = await ensureCurrentSegment(space, threadId);
+      const { segment, busy } = { segment: s, busy: await getActiveRun(space, s.id) };
       if (busy || compacting.has(threadId)) return enqueue(space, threadId, segment, msg);
       // A card rides on the message row: store it first (inside the mutex), and hand its id to
       // the runner, which then writes no message of its own. A retry finds the same row.
       let messageId: string | undefined;
       if (msg.card) {
         const card = msg.card;
-        const { message } = await inSpace(space, (db) =>
-          appendMessage(db, {
-            sessionId: segment.id,
-            author: authorOf(msg.origin),
-            text: msg.text,
-            attachments: msg.attachments ?? [],
-            card,
-            idempotencyKey: msg.idempotencyKey ? `run:${msg.idempotencyKey}` : null,
-          }),
-        );
+        const { message } = await appendMessage(space, {
+          sessionId: segment.id,
+          author: authorOf(msg.origin),
+          text: msg.text,
+          attachments: msg.attachments ?? [],
+          card,
+          idempotencyKey: msg.idempotencyKey ? `run:${msg.idempotencyKey}` : null,
+        });
         messageId = message.id;
       }
       const started = await runs.startInSession(
@@ -435,12 +421,10 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
 
   /** Waiting messages of the thread's recent segments, oldest first. A compaction leaves them one segment back. */
   async function queuedIn(space: SpaceRef, threadId: string): Promise<Message[]> {
-    return inSpace(space, async (db) => {
-      const segments = (await listThreadSegments(db, threadId)).slice(-4);
-      const all: Message[] = [];
-      for (const s of segments) all.push(...(await listQueuedMessages(db, s.id)));
-      return all.sort((a, b) => a.seq - b.seq);
-    });
+    const segments = (await listThreadSegments(space, threadId)).slice(-4);
+    const all: Message[] = [];
+    for (const s of segments) all.push(...(await listQueuedMessages(space, s.id)));
+    return all.sort((a, b) => a.seq - b.seq);
   }
 
   /** Starts the oldest waiting message in the current segment. Call under the thread's mutex. */
@@ -452,10 +436,8 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     const next = (await queuedIn(space, threadId)).find(only);
     if (!next) return null;
     const rt = await spaces.resolve(space);
-    const { segment, busy } = await inSpace(space, async (db) => {
-      const s = await ensureCurrentSegment(db, threadId);
-      return { segment: s, busy: await getActiveRun(db, s.id) };
-    });
+    const s = await ensureCurrentSegment(space, threadId);
+    const { segment, busy } = { segment: s, busy: await getActiveRun(space, s.id) };
     if (busy || compacting.has(threadId)) return null;
     // After a restart the origin is rebuilt from the row. A host message (author `system`) stays
     // a host message: it must not become the owner's.
@@ -527,21 +509,16 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     },
   ): Promise<CommandResult> {
     const rt = await spaces.resolve(space);
-    const { current, busy } = await inSpace(space, async (db) => {
-      const s = thread.currentSessionId ? await getSession(db, thread.currentSessionId) : null;
-      return { current: s, busy: s ? await getActiveRun(db, s.id) : null };
-    });
+    const s = thread.currentSessionId ? await getSession(space, thread.currentSessionId) : null;
+    const { current, busy } = { current: s, busy: s ? await getActiveRun(space, s.id) : null };
     if (busy) return { ok: false, reason: "busy", runId: busy.id };
     if (current && runs.isActive(current.id)) return { ok: false, reason: "busy", runId: null };
     const by = p.by ?? { userId: rt.owner.userId };
     if (current && p.reason === "new" && !p.pin && p.workspaceId === undefined && !p.decision) {
       // /new on a segment nothing has happened in: it already is the new conversation.
-      const empty = await inSpace(
-        space,
-        async (db) =>
-          (await listSessionRuns(db, current.id)).length === 0 &&
-          (await listQueuedMessages(db, current.id)).length === 0,
-      );
+      const empty =
+        (await listSessionRuns(space, current.id)).length === 0 &&
+        (await listQueuedMessages(space, current.id)).length === 0;
       // (A segment seeded by a compaction is not that: it continues the old conversation.)
       if (empty && !current.summary)
         return { ok: true, ref: refOf(thread.id, current), carried: !!current.checkoutPath };
@@ -549,7 +526,7 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
 
     if (p.workspaceId) {
       const id = p.workspaceId;
-      const workspace = await inSpace(space, (db) => getWorkspace(db, id));
+      const workspace = await getWorkspace(space, id);
       if (!workspace || workspace.archivedAt)
         throw new EngineError("workspace_unavailable", "That workspace does not exist.");
     }
@@ -609,10 +586,10 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
       } else carry = sameWorkspace;
     }
 
-    const next = await withSpaceTx(tenantOf(space), async (db) => {
-      // Re-read inside the transaction: the folder fields may have changed in a commit above.
-      const from = current ? await getSession(db, current.id) : null;
-      const created = await dbStartSegment(db, thread.id, {
+    const next = await startSegmentWithFolders(
+      space,
+      thread.id,
+      {
         reason: p.reason,
         ...(p.summary !== undefined ? { summary: p.summary } : {}),
         ...(p.workspaceId !== undefined ? { workspaceId: p.workspaceId } : {}),
@@ -624,43 +601,12 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
               pickReason: p.pin.pickReason,
             }
           : {}),
-      });
-      if (!created) throw new EngineError("not_found", "That thread does not exist.");
+      },
       // The extra folders always come along: the question above is about the default folder only,
       // and their work is never lost to a segment change.
-      if (from) await moveSessionWorkspaces(db, from.id, created.id);
-      if (!carry && created.workspaceId) {
-        // The new default was an extra folder of the last segment: its checkout, work included,
-        // becomes the default one, so the folder is never there twice.
-        const extra = await getSessionWorkspace(db, created.id, created.workspaceId);
-        if (extra) {
-          await deleteSessionWorkspace(db, created.id, created.workspaceId);
-          if (extra.checkoutPath)
-            return (
-              (await updateSession(db, created.id, {
-                slug: extra.slug,
-                branch: extra.branch,
-                baseSha: extra.baseSha,
-                tipSha: extra.tipSha,
-                checkoutPath: extra.checkoutPath,
-                changes: extra.changes as SessionChanges,
-              })) ?? created
-            );
-        }
-      }
-      if (!carry || !from?.checkoutPath) return created;
-      const moved = await updateSession(db, created.id, {
-        slug: from.slug,
-        branch: from.branch,
-        baseSha: from.baseSha,
-        tipSha: from.tipSha,
-        checkoutPath: from.checkoutPath,
-        changes: from.changes as SessionChanges,
-      });
-      // One folder, one owner: the ended segment keeps its branch name for the record, not the path.
-      await updateSession(db, from.id, { checkoutPath: null });
-      return moved ?? created;
-    });
+      { fromSessionId: current?.id ?? null, carry },
+    );
+    if (!next) throw new EngineError("not_found", "That thread does not exist.");
     events.emit("session.changed", { spaceId: space.id, sessionId: next.id, threadId: thread.id });
     await presence.refresh(space, thread.id);
     return { ok: true, ref: refOf(thread.id, next), carried: carry && !!next.checkoutPath };
@@ -672,14 +618,12 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     thread: Thread,
     by: { userId: string },
   ): Promise<CommandResult> {
-    const { current, busy, said } = await inSpace(space, async (db) => {
-      const s = thread.currentSessionId ? await getSession(db, thread.currentSessionId) : null;
-      return {
-        current: s,
-        busy: s ? await getActiveRun(db, s.id) : null,
-        said: s ? (await listSessionRuns(db, s.id)).length > 0 : false,
-      };
-    });
+    const s = thread.currentSessionId ? await getSession(space, thread.currentSessionId) : null;
+    const { current, busy, said } = {
+      current: s,
+      busy: s ? await getActiveRun(space, s.id) : null,
+      said: s ? (await listSessionRuns(space, s.id)).length > 0 : false,
+    };
     if (busy) return { ok: false, reason: "busy", runId: busy.id };
     if (current && runs.isActive(current.id)) return { ok: false, reason: "busy", runId: null };
     if (!current) return nextSegment(space, thread, { reason: "new", by });
@@ -712,17 +656,17 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
   async function freshFolder(space: SpaceRef, thread: Thread): Promise<string | null | undefined> {
     const agentId = thread.agentId;
     if (!agentId) return undefined;
-    return inSpace(space, async (db) => {
-      const agent = await getAgent(db, agentId);
-      if (!agent || agent.deletedAt) return undefined;
-      const current = thread.currentSessionId ? await getSession(db, thread.currentSessionId) : null;
-      const want = agent.defaultWorkspaceId ?? null;
-      if (want) {
-        const ws = await getWorkspace(db, want);
-        if (!ws || ws.archivedAt) return undefined;
-      }
-      return (current?.workspaceId ?? null) === want ? undefined : want;
-    });
+    const agent = await getAgent(space, agentId);
+    if (!agent || agent.deletedAt) return undefined;
+    const current = thread.currentSessionId
+      ? await getSession(space, thread.currentSessionId)
+      : null;
+    const want = agent.defaultWorkspaceId ?? null;
+    if (want) {
+      const ws = await getWorkspace(space, want);
+      if (!ws || ws.archivedAt) return undefined;
+    }
+    return (current?.workspaceId ?? null) === want ? undefined : want;
   }
 
   async function command(
@@ -783,7 +727,7 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     const thread = await threadOf(space, threadId);
     // Only if the segment is still the current one (a /new may have come first).
     if (thread.currentSessionId !== session.id) return null;
-    const fresh = (await inSpace(space, (db) => getSession(db, session.id))) ?? session;
+    const fresh = (await getSession(space, session.id)) ?? session;
     return nextSegment(space, thread, {
       reason: "compact",
       summary,
@@ -878,17 +822,13 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     threadId: string,
     pick: { harness: string; model: string | null },
   ): Promise<{ sessionId: string; runs: number; note: string | null } | null> {
-    const seen = await inSpace(space, async (db) => {
-      const s = await getCurrentSegment(db, threadId);
-      if (!s) return null;
-      return {
-        session: s,
-        runs: (await listSessionRuns(db, s.id)).length,
-        busy: (await getActiveRun(db, s.id)) !== null,
-      };
-    });
-    if (!seen || seen.runs === 0 || seen.busy || runs.isActive(seen.session.id)) return null;
-    const { session } = seen;
+    const session = await getCurrentSegment(space, threadId);
+    if (!session) return null;
+    const seen = {
+      runs: (await listSessionRuns(space, session.id)).length,
+      busy: (await getActiveRun(space, session.id)) !== null,
+    };
+    if (seen.runs === 0 || seen.busy || runs.isActive(session.id)) return null;
     if (session.harness === pick.harness && session.model === pick.model) return null;
     const kept = handOverNotes.get(session.id);
     if (kept?.runs === seen.runs)
@@ -930,15 +870,15 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
       const thread = await threadOf(space, threadId);
       if (thread.kind === "agent" && thread.agentId !== input.agentId)
         throw new EngineError("invalid", "That thread belongs to another agent.");
-      let segment = await inSpace(space, (db) => ensureCurrentSegment(db, threadId));
+      let segment = await ensureCurrentSegment(space, threadId);
       if (thread.kind === "routine") {
         // A routine's thread has no agent of its own. A conversation belongs to one agent, so a
         // run by another agent gets a segment of its own.
-        const last = (await inSpace(space, (db) => listSessionRuns(db, segment.id))).at(-1);
+        const last = (await listSessionRuns(space, segment.id)).at(-1);
         if (last && last.agentId !== input.agentId) {
           const moved = await nextSegment(space, thread, { reason: "new", keepWork: true });
           if (!moved.ok) throw new EngineError("busy", "A run is already active in this thread.");
-          segment = (await inSpace(space, (db) => getSession(db, moved.ref.sessionId))) ?? segment;
+          segment = (await getSession(space, moved.ref.sessionId)) ?? segment;
         }
       }
       return runs.startInSession(
@@ -966,35 +906,27 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
       throw new EngineError("invalid", "A lead's chat is given for a child chat, and only then.");
     const title = (o.title ?? "").trim().slice(0, 120);
     const workspaceId = o.workspaceId;
-    const thread = await withSpaceTx(tenantOf(space), async (db) => {
-      const agent = await getAgent(db, agentId);
-      if (!agent) throw new EngineError("not_found", "That agent does not exist.");
-      if (agent.deletedAt) throw new EngineError("agent_deleted", "This agent was deleted.");
-      if (agent.pausedAt) throw pausedError(agent.name);
-      if (workspaceId) {
-        const ws = await getWorkspace(db, workspaceId);
-        if (!ws || ws.archivedAt)
-          throw new EngineError("workspace_unavailable", "That workspace does not exist.");
-      }
-      if (o.parentThreadId) {
-        const parent = await getThread(db, o.parentThreadId);
-        if (!parent || parent.kind !== "agent")
-          throw new EngineError("not_found", "That lead chat does not exist.");
-      }
-      const row = await createThread(db, {
+    const { thread: row, segment } = await createChatThread(
+      space,
+      {
         agentId,
         title,
         origin,
         originKey: o.originKey ?? null,
         parentThreadId: o.parentThreadId ?? null,
-      });
-      const segment = await ensureCurrentSegment(
-        db,
-        row.id,
-        workspaceId !== undefined ? { workspaceId } : {},
-      );
-      return refOf(row.id, segment);
-    });
+        workspaceId,
+      },
+      ({ agent, workspace, parent }) => {
+        if (!agent) throw new EngineError("not_found", "That agent does not exist.");
+        if (agent.deletedAt) throw new EngineError("agent_deleted", "This agent was deleted.");
+        if (agent.pausedAt) throw pausedError(agent.name);
+        if (workspaceId && (!workspace || workspace.archivedAt))
+          throw new EngineError("workspace_unavailable", "That workspace does not exist.");
+        if (o.parentThreadId && (!parent || parent.kind !== "agent"))
+          throw new EngineError("not_found", "That lead chat does not exist.");
+      },
+    );
+    const thread = refOf(row.id, segment);
     presence.changed(space, thread.threadId);
     return thread;
   }
@@ -1009,7 +941,7 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
         throw new EngineError("not_a_chat", "A routine's thread is named after its routine.");
       if (thread.isDefault)
         throw new EngineError("default_chat", "The agent's main chat is named after the agent.");
-      await inSpace(space, (db) => setThreadTitle(db, threadId, clean));
+      await setThreadTitle(space, threadId, clean);
     });
     presence.changed(space, threadId);
   }
@@ -1033,21 +965,19 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
           "child_chat",
           "A child chat is closed by its lead: stop or merge it from the lead's chat.",
         );
-      const { open, active, current } = await inSpace(space, async (db) => {
-        const s = await getCurrentSegment(db, threadId);
-        return {
-          open: await listChildren(db, threadId, { open: true }),
-          active: s ? await getActiveRun(db, s.id) : null,
-          current: s,
-        };
-      });
+      const s = await getCurrentSegment(space, threadId);
+      const { open, active, current } = {
+        open: await listChildren(space, threadId, { open: true }),
+        active: s ? await getActiveRun(space, s.id) : null,
+        current: s,
+      };
       if (open.length > 0)
         throw new EngineError("lead_chat", "Stop or merge this chat's children first.");
       if (active || compacting.has(threadId) || (current && runs.isActive(current.id)))
         throw new EngineError("busy", "The agent is working in this chat. Stop it first.", {
           runId: active?.id ?? null,
         });
-      await inSpace(space, (db) => setThreadArchived(db, threadId, true));
+      await setThreadArchived(space, threadId, true);
       return true;
     });
     if (done) presence.changed(space, threadId);
@@ -1060,10 +990,10 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
       if (thread.parentThreadId)
         throw new EngineError("child_chat", "A child chat is closed by its lead and stays archived.");
       const agentId = thread.agentId;
-      const agent = agentId ? await inSpace(space, (db) => getAgent(db, agentId)) : null;
+      const agent = agentId ? await getAgent(space, agentId) : null;
       if (thread.kind === "agent" && (!agent || agent.deletedAt))
         throw new EngineError("agent_deleted", "This agent was deleted. Its chat stays archived.");
-      await inSpace(space, (db) => setThreadArchived(db, threadId, false));
+      await setThreadArchived(space, threadId, false);
       return true;
     });
     if (done) presence.changed(space, threadId);
@@ -1071,11 +1001,11 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
 
   return {
     async open(space, agentId) {
-      const thread = await inSpace(space, (db) => getOrCreateDefaultThread(db, agentId));
+      const thread = await getOrCreateDefaultThread(space, agentId);
       return currentRef(space, thread.id);
     },
     async openRoutine(space, automationId) {
-      const thread = await inSpace(space, (db) => getOrCreateRoutineThread(db, automationId));
+      const thread = await getOrCreateRoutineThread(space, automationId);
       return currentRef(space, thread.id);
     },
     create,
@@ -1095,17 +1025,14 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
         if (thread.parentThreadId)
           throw new EngineError("child_chat", "A child chat keeps the folder it was started in.");
         if (compacting.has(threadId)) return { ok: false, reason: "busy", runId: null };
-        const current = await inSpace(space, (db) => ensureCurrentSegment(db, threadId));
+        const current = await ensureCurrentSegment(space, threadId);
         if ((current.workspaceId ?? null) === workspaceId)
           return { ok: true, ref: refOf(threadId, current), carried: true };
         const untouched =
-          !current.checkoutPath &&
-          (await inSpace(space, (db) => listSessionRuns(db, current.id))).length === 0;
+          !current.checkoutPath && (await listSessionRuns(space, current.id)).length === 0;
         if (untouched) {
           // Nothing has happened in this segment yet: it simply moves.
-          const moved = await inSpace(space, (db) =>
-            updateSession(db, current.id, { workspaceId }),
-          );
+          const moved = await updateSession(space, current.id, { workspaceId });
           presence.changed(space, threadId);
           return { ok: true, ref: refOf(threadId, moved ?? current), carried: false };
         }
@@ -1148,13 +1075,13 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
       return locks.run(key(space, threadId), async () => {
         const thread = await threadOf(space, threadId);
         if (compacting.has(threadId)) return { ok: false, reason: "busy", runId: null };
-        const current = await inSpace(space, (db) => ensureCurrentSegment(db, threadId));
-        const { ran, active } = await inSpace(space, async (db) => ({
-          ran: (await listSessionRuns(db, current.id)).length,
-          active: await getActiveRun(db, current.id),
-        }));
+        const current = await ensureCurrentSegment(space, threadId);
+        const { ran, active } = {
+          ran: (await listSessionRuns(space, current.id)).length,
+          active: await getActiveRun(space, current.id),
+        };
         if (!ran) {
-          const pinned = await inSpace(space, (db) => updateSession(db, current.id, pin));
+          const pinned = await updateSession(space, current.id, pin);
           presence.changed(space, threadId);
           return { ok: true, ref: refOf(threadId, pinned ?? current), carried: true };
         }
@@ -1225,7 +1152,7 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     },
     startRun,
     async markRead(space, threadId) {
-      await inSpace(space, (db) => markThreadRead(db, threadId));
+      await markThreadRead(space, threadId);
       presence.changed(space, threadId);
     },
     queued: queuedIn,
@@ -1239,9 +1166,7 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
       return locks.run(key(space, threadId), async () => {
         const mine = (await queuedIn(space, threadId)).some((m) => m.id === messageId);
         if (!mine) return false;
-        const row = await inSpace(space, (db) =>
-          settleQueuedMessage(db, messageId, { status: "cancelled" }),
-        );
+        const row = await settleQueuedMessage(space, messageId, { status: "cancelled" });
         liveQueued.delete(messageId);
         queuedOrigins.delete(messageId);
         presence.changed(space, threadId);

@@ -1,8 +1,10 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 
-import type { LandlordDb } from "../pool.js";
-import { pushPrefs, pushSubscriptions } from "../schema/landlord.js";
+import { bool, nullable, ts } from "../codec.js";
+import type { Db } from "../db.js";
+import { sql } from "../sql.js";
 import { defined, one } from "./util.js";
+import { now, stamp } from "./rows.js";
 
 /**
  * Web Push: each user's browser subscriptions and what may notify them (landlord, step
@@ -10,7 +12,17 @@ import { defined, one } from "./util.js";
  * leave them out.
  */
 
-export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
+export interface PushSubscriptionRow {
+  id: string;
+  userId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  label: string;
+  lastSentAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
 
 export interface PushPrefs {
   approvals: boolean;
@@ -18,103 +30,124 @@ export interface PushPrefs {
 }
 
 /** Everything on until the user says otherwise. */
-export const DEFAULT_PUSH_PREFS: Readonly<PushPrefs> = Object.freeze({ approvals: true, runs: true });
+export const DEFAULT_PUSH_PREFS: Readonly<PushPrefs> = Object.freeze({
+  approvals: true,
+  runs: true,
+});
+
+const COLS = sql`id, user_id, endpoint, p256dh, auth, label, last_sent_at, created_at, updated_at`;
+const optTs = nullable(ts);
+const toRow = (r: Record<string, unknown>, db: Db): PushSubscriptionRow => ({
+  id: r.id as string,
+  userId: r.user_id as string,
+  endpoint: r.endpoint as string,
+  p256dh: r.p256dh as string,
+  auth: r.auth as string,
+  label: r.label as string,
+  lastSentAt: optTs.dec(r.last_sent_at, db.kind),
+  createdAt: ts.dec(r.created_at, db.kind),
+  updatedAt: ts.dec(r.updated_at, db.kind),
+});
 
 /**
  * Saves a browser's subscription. The endpoint is unique: subscribing again from the same browser
  * refreshes its keys and label instead of adding a second row.
  */
-export async function upsertPushSubscription(
-  db: LandlordDb,
+export const upsertPushSubscription = async (
+  db: Db,
   input: { userId: string; endpoint: string; p256dh: string; auth: string; label: string },
-): Promise<PushSubscriptionRow> {
-  const rows = await db
-    .insert(pushSubscriptions)
-    .values(input)
-    .onConflictDoUpdate({
-      target: pushSubscriptions.endpoint,
-      set: {
-        userId: input.userId,
-        p256dh: input.p256dh,
-        auth: input.auth,
-        label: input.label,
-        updatedAt: sql`now()`,
-      },
-    })
-    .returning();
-  return one(rows, "upsertPushSubscription");
-}
+): Promise<PushSubscriptionRow> => {
+  const now = stamp(db.kind);
+  const row = one(
+    await db.all(sql`
+      INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, label, created_at, updated_at)
+      VALUES (${randomUUID()}, ${input.userId}, ${input.endpoint}, ${input.p256dh}, ${input.auth},
+        ${input.label}, ${now}, ${now})
+      ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh,
+        auth = excluded.auth, label = excluded.label, updated_at = excluded.updated_at
+      RETURNING ${COLS}`),
+    "upsertPushSubscription",
+  );
+  return toRow(row, db);
+};
 
 /** A user's devices, oldest first. */
-export function listPushSubscriptions(db: LandlordDb, userId: string): Promise<PushSubscriptionRow[]> {
-  return db
-    .select()
-    .from(pushSubscriptions)
-    .where(eq(pushSubscriptions.userId, userId))
-    .orderBy(asc(pushSubscriptions.createdAt), asc(pushSubscriptions.id));
-}
+export const listPushSubscriptions = async (
+  db: Db,
+  userId: string,
+): Promise<PushSubscriptionRow[]> => {
+  const rows = await db.all(sql`
+    SELECT ${COLS} FROM push_subscriptions WHERE user_id = ${userId} ORDER BY created_at, id`);
+  return rows.map((r) => toRow(r, db));
+};
 
 /** Removes one of the user's devices. False when it was not theirs or not there. */
-export async function deletePushSubscription(
-  db: LandlordDb,
+export const deletePushSubscription = async (
+  db: Db,
   userId: string,
   id: string,
-): Promise<boolean> {
-  const rows = await db
-    .delete(pushSubscriptions)
-    .where(and(eq(pushSubscriptions.userId, userId), eq(pushSubscriptions.id, id)))
-    .returning({ id: pushSubscriptions.id });
-  return rows.length > 0;
-}
+): Promise<boolean> => {
+  const { changes } = await db.run(
+    sql`DELETE FROM push_subscriptions WHERE user_id = ${userId} AND id = ${id}`,
+  );
+  return changes > 0;
+};
 
 /** Removes the user's subscription with this endpoint (the browser unsubscribed or replaced it). */
-export async function deletePushSubscriptionByEndpoint(
-  db: LandlordDb,
+export const deletePushSubscriptionByEndpoint = async (
+  db: Db,
   userId: string,
   endpoint: string,
-): Promise<boolean> {
-  const rows = await db
-    .delete(pushSubscriptions)
-    .where(and(eq(pushSubscriptions.userId, userId), eq(pushSubscriptions.endpoint, endpoint)))
-    .returning({ id: pushSubscriptions.id });
-  return rows.length > 0;
-}
+): Promise<boolean> => {
+  const { changes } = await db.run(
+    sql`DELETE FROM push_subscriptions WHERE user_id = ${userId} AND endpoint = ${endpoint}`,
+  );
+  return changes > 0;
+};
 
 /** The push service answered 404 or 410: the subscription is gone for good. */
-export async function removeGonePushSubscriptions(db: LandlordDb, ids: string[]): Promise<number> {
+export const removeGonePushSubscriptions = async (db: Db, ids: string[]): Promise<number> => {
   if (ids.length === 0) return 0;
-  const rows = await db
-    .delete(pushSubscriptions)
-    .where(inArray(pushSubscriptions.id, ids))
-    .returning({ id: pushSubscriptions.id });
-  return rows.length;
-}
+  const { changes } = await db.run(sql`DELETE FROM push_subscriptions WHERE id IN ${sql.in(ids)}`);
+  return changes;
+};
 
-export async function markPushSent(db: LandlordDb, ids: string[], at = new Date()): Promise<void> {
+export const markPushSent = async (db: Db, ids: string[], at: Date = now()): Promise<void> => {
   if (ids.length === 0) return;
-  await db
-    .update(pushSubscriptions)
-    .set({ lastSentAt: at })
-    .where(inArray(pushSubscriptions.id, ids));
-}
+  await db.run(
+    sql`UPDATE push_subscriptions SET last_sent_at = ${ts.enc(at, db.kind)} WHERE id IN ${sql.in(ids)}`,
+  );
+};
 
-export async function getPushPrefs(db: LandlordDb, userId: string): Promise<PushPrefs> {
-  const [row] = await db.select().from(pushPrefs).where(eq(pushPrefs.userId, userId));
-  return row ? { approvals: row.approvals, runs: row.runs } : { ...DEFAULT_PUSH_PREFS };
-}
+export const getPushPrefs = async (db: Db, userId: string): Promise<PushPrefs> => {
+  const row = await db.one(sql`SELECT approvals, runs FROM push_prefs WHERE user_id = ${userId}`);
+  return row
+    ? { approvals: bool.dec(row.approvals, db.kind), runs: bool.dec(row.runs, db.kind) }
+    : { ...DEFAULT_PUSH_PREFS };
+};
+
+const PREF_COLUMNS = ["approvals", "runs"] as const;
 
 /** Saves the switches the patch names (undefined is left alone) and returns all of them. */
-export async function setPushPrefs(
-  db: LandlordDb,
+export const setPushPrefs = async (
+  db: Db,
   userId: string,
   patch: Partial<PushPrefs>,
-): Promise<PushPrefs> {
+): Promise<PushPrefs> => {
   const set = defined(patch);
-  const rows = await db
-    .insert(pushPrefs)
-    .values({ userId, ...DEFAULT_PUSH_PREFS, ...set })
-    .onConflictDoUpdate({ target: pushPrefs.userId, set: { ...set, updatedAt: sql`now()` } })
-    .returning();
-  const row = one(rows, "setPushPrefs");
-  return { approvals: row.approvals, runs: row.runs };
-}
+  const next = { ...DEFAULT_PUSH_PREFS, ...set };
+  const now = stamp(db.kind);
+  const sets = PREF_COLUMNS.filter((k) => k in set).map(
+    (k) => sql`${sql.id(k)} = excluded.${sql.id(k)}`,
+  );
+  sets.push(sql`updated_at = excluded.updated_at`);
+  const row = one(
+    await db.all(sql`
+      INSERT INTO push_prefs (user_id, approvals, runs, created_at, updated_at)
+      VALUES (${userId}, ${bool.enc(next.approvals, db.kind)}, ${bool.enc(next.runs, db.kind)}, ${now}, ${now})
+      ON CONFLICT (user_id) DO UPDATE SET ${sql.join(sets)}
+      RETURNING approvals, runs`),
+    "setPushPrefs",
+  );
+  return { approvals: bool.dec(row.approvals, db.kind), runs: bool.dec(row.runs, db.kind) };
+};

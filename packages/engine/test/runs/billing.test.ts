@@ -97,7 +97,7 @@ describe.skipIf(!reachable)("subscription billing", () => {
   it("is not capped for budget past its run cap; it ends capped / turns at its own turn limit", async () => {
     const agent = await t.agent({ harness: "sub", runCapMicrousd: 10_000 });
     const since = new Date(Date.now() - 60_000);
-    const spaceBefore = await t.db((d) => spaceSpendSince(d, since));
+    const spaceBefore = await spaceSpendSince(t.space, since);
     sub.script([
       { emit: { kind: "text", messageId: "m1", text: "working", delta: true } },
       { emit: { kind: "turn", n: 1 } },
@@ -122,10 +122,10 @@ describe.skipIf(!reachable)("subscription billing", () => {
     expect(req.limits.maxTurns).toBe(3);
     expect(req.limits.maxCostMicrousd).toBe(Number.POSITIVE_INFINITY);
     // Own cost 0, the figure kept as API-equivalent; no spend sum grows by it.
-    const run = await t.db((d) => getRun(d, sent.runId));
+    const run = await getRun(t.space, sent.runId);
     expect(run).toMatchObject({ costMicrousd: 0, apiEquivMicrousd: 90_000 });
-    expect(await t.db((d) => spaceSpendSince(d, since))).toBe(spaceBefore);
-    expect(await t.db((d) => agentSpendSince(d, agent.id, since, { includeSpend: true }))).toBe(0);
+    expect(await spaceSpendSince(t.space, since)).toBe(spaceBefore);
+    expect(await agentSpendSince(t.space, agent.id, since, { includeSpend: true })).toBe(0);
     // The usage line says what it is.
     expect(usages(events).at(-1)).toMatchObject({ costMicrousd: 0, apiEquivalentMicrousd: 90_000 });
   });
@@ -156,7 +156,7 @@ describe.skipIf(!reachable)("subscription billing", () => {
       name: "test_dear",
       payload: { status: "refused", reason: "budget" },
     });
-    const run = await t.db((d) => getRun(d, sent.runId));
+    const run = await getRun(t.space, sent.runId);
     expect(run).toMatchObject({
       costMicrousd: 0,
       toolCostMicrousd: 400_000,
@@ -175,7 +175,7 @@ describe.skipIf(!reachable)("subscription billing", () => {
     const sent = await begin(t, agent.id);
     const outcome = await t.done(sent.runId);
     expect(outcome).toMatchObject({ state: "succeeded" });
-    const run = (await t.db((d) => getRun(d, sent.runId)))!;
+    const run = (await getRun(t.space, sent.runId))!;
     expect(run.costMicrousd).toBeGreaterThan(0);
     expect(run).toMatchObject({ costMicrousd: outcome.costMicrousd, apiEquivMicrousd: null });
     const req = metered.runs.find((r) => r.runId === sent.runId)!;
@@ -205,10 +205,8 @@ describe.skipIf(!reachable)("subscription billing and a used-up week", () => {
   });
 
   it("starts a subscription run and refuses a metered one", async () => {
-    await t.db(async (d) => {
-      await updateSpaceSettings(d, { weekCapMicrousd: 1_000 });
-      await recordSpend(d, { kind: "assist", microusd: 1_000 });
-    });
+    await updateSpaceSettings(t.space, { weekCapMicrousd: 1_000 });
+    await recordSpend(t.space, { kind: "assist", microusd: 1_000 });
     const onPlan = await t.agent({ harness: "sub" });
     const perToken = await t.agent({ harness: "fake" });
     sub.script(fakeScripts.reply("on the plan", { costMicrousd: 50_000 }));
@@ -257,7 +255,7 @@ describe.skipIf(!reachable)(
         ]);
         const sent = await begin(t, agent.id);
         expect(await t.done(sent.runId)).toMatchObject({ state: "succeeded" });
-        return (await t.db((d) => getRun(d, sent.runId)))!;
+        return (await getRun(t.space, sent.runId))!;
       };
       const one = await costOf(plain);
       const three = await costOf(tripled);
@@ -308,11 +306,11 @@ describe.skipIf(!reachable)("subscription billing and helpers", () => {
     ]);
     const sent = await t.ask(lead);
     expect(await t.done(sent.runId)).toMatchObject({ state: "capped", endReason: "budget" });
-    const [child] = await t.db((d) => listChildRuns(d, sent.runId));
+    const [child] = await listChildRuns(t.space, sent.runId);
     expect(child).toMatchObject({ status: "capped", endReason: "budget" });
     // The helper got the lead's whole $0.30: the lead's own figure took none of it.
     expect(t.request(child!.id).limits.maxCostMicrousd).toBe(300_000);
-    const parent = (await t.db((d) => getRun(d, sent.runId)))!;
+    const parent = (await getRun(t.space, sent.runId))!;
     expect(parent).toMatchObject({ costMicrousd: 0, apiEquivMicrousd: 2_000_000 });
     expect(parent.delegatedCostMicrousd).toBe(child!.costMicrousd);
   });

@@ -153,10 +153,11 @@ export interface IsolationSelfTestOptions {
 
 export interface ComputerSelfTestOptions {
   /**
-   * `DATABASE_URL`. Only its host and port are kept (parsed when the line runs); the URL itself
-   * is never stored in a line, a log or an error. Null: the line fails, nothing to test.
+   * The database the API opened. Postgres: only the URL's host and port are kept (parsed when
+   * the line runs); the URL itself is never stored in a line, a log or an error. SQLite: its
+   * directory, whose landlord file a run user must not read. Null: the line fails.
    */
-  databaseUrl: string | null;
+  database: { kind: "postgres"; url: string } | { kind: "sqlite"; dir: string } | null;
   /** `POLVO_DATA_DIR`. */
   dataDir: string;
   /** The API process whose environ must be refused. Default this process. */
@@ -832,9 +833,44 @@ async function environLine(
 }
 
 /**
+ * G1, SQLite: the database is files; a run user must be refused the landlord file (the space
+ * files sit beside it under the same mode).
+ */
+async function sqliteDbLine(
+  c: LineContext,
+  runAs: RunAs,
+  dir: string,
+): Promise<IsolationLine<ComputerCheckId>> {
+  const file = `${dir}/polvo.db`;
+  const outcome = await c.probes
+    .readAs(runAs, file, c.capsMs)
+    .catch((err: unknown) => ({ kind: "failed" as const, reason: String(err) }));
+  if (outcome.kind === "read")
+    return cline("db-refused", false, `Uid ${runAs.uid} read the database file ${file}.`);
+  if (outcome.kind === "failed")
+    return cline(
+      "db-refused",
+      false,
+      `The read probe as uid ${runAs.uid} did not run: ${outcome.reason}.`,
+    );
+  if (outcome.code !== "EACCES" && outcome.code !== "EPERM")
+    return cline(
+      "db-refused",
+      false,
+      `Uid ${runAs.uid} on ${file}: ${outcome.code}, which is not a permission refusal.`,
+    );
+  return cline(
+    "db-refused",
+    true,
+    `Uid ${runAs.uid} was refused the database file ${file} (${outcome.code}).`,
+  );
+}
+
+/**
  * G1: the database, at every address its host resolves to for the API, must refuse a run user
  * with the firewall's answer. The API's own connection is the control: a refusal of a database
- * the API cannot reach proves nothing. Only host and port appear in the line.
+ * the API cannot reach proves nothing. Only host and port appear in the line. SQLite: see
+ * {@link sqliteDbLine}.
  */
 async function dbLine(
   c: LineContext,
@@ -842,13 +878,10 @@ async function dbLine(
   co: ComputerSelfTestOptions,
 ): Promise<IsolationLine<ComputerCheckId>> {
   const { probes, connectMs } = c;
-  if (!co.databaseUrl)
-    return cline(
-      "db-refused",
-      false,
-      "No DATABASE_URL was given, so the database could not be tested.",
-    );
-  const at = databaseEndpoint(co.databaseUrl);
+  if (!co.database)
+    return cline("db-refused", false, "No database was given, so it could not be tested.");
+  if (co.database.kind === "sqlite") return sqliteDbLine(c, runAs, co.database.dir);
+  const at = databaseEndpoint(co.database.url);
   if (!at)
     return cline(
       "db-refused",

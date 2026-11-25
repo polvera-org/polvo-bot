@@ -19,7 +19,6 @@ import {
 import type { SpaceRef } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 
-import { inSpace } from "../../src/core/context.js";
 import { createWorkWatcher } from "../../src/index.js";
 import type { SpaceRuntime, WorkGithub, WorkPull } from "../../src/index.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -97,20 +96,32 @@ describe.skipIf(!reachable)("work watcher", () => {
   });
   /** A chat on the folder, on `agent/<slug>`, at `tip`. */
   const chat = async (slug: string, tip: string) =>
-    inSpace(space, async (d) => {
-      const s = await createSession(d, { agentId, workspaceId: folderId });
-      await updateSession(d, s.id, { branch: `agent/${slug}`, baseSha: sha("0"), tipSha: tip, slug });
+    (async () => {
+      const s = await createSession(space, { agentId, workspaceId: folderId });
+      await updateSession(space, s.id, {
+        branch: `agent/${slug}`,
+        baseSha: sha("0"),
+        tipSha: tip,
+        slug,
+      });
       return s.id;
-    });
-  const row = (sessionId: string) => inSpace(space, (d) => getSessionWork(d, sessionId, folderId));
+    })();
+  const row = (sessionId: string) => getSessionWork(space, sessionId, folderId);
 
   beforeAll(async () => {
     db = await openTestDb();
     space = await db.space();
-    [agentId, folderId] = await inSpace(space, async (d) => [
-      (await createAgent(d, { name: "Ada", slug: "ada" })).id,
-      (await createWorkspace(d, { name: "app", sourceKind: "path", sourcePath: "/x", remoteUrl: `https://github.com/${REPO}.git` })).id,
-    ] as const);
+    [agentId, folderId] = [
+      (await createAgent(space, { name: "Ada", slug: "ada" })).id,
+      (
+        await createWorkspace(space, {
+          name: "app",
+          sourceKind: "path",
+          sourcePath: "/x",
+          remoteUrl: `https://github.com/${REPO}.git`,
+        })
+      ).id,
+    ] as const;
   });
   afterAll(async () => {
     await db?.cleanup();
@@ -144,7 +155,7 @@ describe.skipIf(!reachable)("work watcher", () => {
     });
     expect(calls).toContain(`head ${REPO} polvo/login`);
     // `isSessionPr` keeps holding: the chat's own pr_url is written too.
-    expect((await inSpace(space, (d) => getSession(d, id)))?.prUrl).toBe(pulls[2]!.url);
+    expect((await getSession(space, id))?.prUrl).toBe(pulls[2]!.url);
   });
 
   it("writes nothing for a chat with nothing pushed and nothing to push", async () => {
@@ -180,24 +191,38 @@ describe.skipIf(!reachable)("work watcher", () => {
   it("re-reads pushed rows in its rounds and sweeps network rows older than 30 days", async () => {
     const id = await chat("round", sha("e"));
     heads.set("polvo/round", sha("e"));
-    await inSpace(space, (d) => upsertSessionWork(d, id, folderId, { remoteBranch: "polvo/round" }));
-    const runId = await inSpace(space, async (d) => {
-      const s = await createSession(d, { agentId });
-      const r = await createRun(d, { sessionId: s.id, agentId, harness: "fake" });
-      if (!r.ok) throw new Error("no run");
-      return r.run.id;
-    });
+    await upsertSessionWork(space, id, folderId, { remoteBranch: "polvo/round" });
+    const s = await createSession(space, { agentId });
+    const r = await createRun(space, { sessionId: s.id, agentId, harness: "fake" });
+    if (!r.ok) throw new Error("no run");
+    const runId = r.run.id;
     const at = Date.now();
     const old = new Date(at - 31 * 24 * 60 * 60_000);
-    await inSpace(space, (d) =>
-      addRunEgress(d, [
-        { runId, host: "old.example", port: 443, allowed: true, reason: null, connects: 1, firstAt: old, lastAt: old },
-        { runId, host: "new.example", port: 443, allowed: true, reason: null, connects: 1, firstAt: new Date(at), lastAt: new Date(at) },
-      ]),
-    );
+    await addRunEgress(space, [
+      {
+        runId,
+        host: "old.example",
+        port: 443,
+        allowed: true,
+        reason: null,
+        connects: 1,
+        firstAt: old,
+        lastAt: old,
+      },
+      {
+        runId,
+        host: "new.example",
+        port: 443,
+        allowed: true,
+        reason: null,
+        connects: 1,
+        firstAt: new Date(at),
+        lastAt: new Date(at),
+      },
+    ]);
     const report = await make().tick(space, { all: true });
     expect(report.swept).toBe(1);
-    expect((await inSpace(space, (d) => listRunEgress(d, runId))).map((e) => e.host)).toEqual(["new.example"]);
+    expect((await listRunEgress(space, runId)).map((e) => e.host)).toEqual(["new.example"]);
     expect((await row(id))?.remoteSha).toBe(sha("e"));
     expect((await row(id))?.seenAt).not.toBeNull();
   });

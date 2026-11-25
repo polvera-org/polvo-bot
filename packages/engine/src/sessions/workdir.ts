@@ -17,7 +17,6 @@ import type { Agent, Session, SessionWorkspace, Workspace } from "@polvo/db";
 import { isBranchName, isWorkspaceError, makeSlug } from "@polvo/workspaces";
 import type { CheckoutRef, GitAuth, Workspaces } from "@polvo/workspaces";
 
-import { inSpace } from "../core/context.js";
 import type { SpaceRuntime, Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
@@ -151,7 +150,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
   async function isChildChat(space: SpaceRef, session: Session): Promise<boolean> {
     const threadId = session.threadId;
     if (!threadId) return false;
-    const thread = await inSpace(space, (db) => getThread(db, threadId));
+    const thread = await getThread(space, threadId);
     return Boolean(thread?.parentThreadId);
   }
 
@@ -188,15 +187,15 @@ export function createWorkdirs(deps: WorkdirDeps) {
     if (session.parentSessionId) return { extras, skipped };
     // The agent's default counts too: a session that began before it was set (a scratch one) or
     // on another folder still reaches it, as an extra, without moving its cwd.
-    const listed = await inSpace(space, (db) => listAgentWorkspaceIds(db, agent.id));
+    const listed = await listAgentWorkspaceIds(space, agent.id);
     const ids = [
       ...new Set([...(agent.defaultWorkspaceId ? [agent.defaultWorkspaceId] : []), ...listed]),
     ].filter((id) => id !== session.workspaceId);
     if (ids.length === 0) return { extras, skipped };
-    const rows = await inSpace(space, (db) => listSessionWorkspaces(db, session.id));
+    const rows = await listSessionWorkspaces(space, session.id);
     const paths = spaces.paths(rt);
     for (const id of ids) {
-      const workspace = await inSpace(space, (db) => getWorkspace(db, id));
+      const workspace = await getWorkspace(space, id);
       if (!workspace || workspace.archivedAt) continue;
       const row = rows.find((r) => r.workspaceId === id);
       if (row?.checkoutPath && (await exists(row.checkoutPath))) {
@@ -254,16 +253,14 @@ export function createWorkdirs(deps: WorkdirDeps) {
         );
         continue;
       }
-      await inSpace(space, (db) =>
-        upsertSessionWorkspace(db, {
-          sessionId: session.id,
-          workspaceId: workspace.id,
-          slug,
-          branch: made.branch,
-          baseSha: made.baseSha,
-          checkoutPath: made.checkoutPath,
-        }),
-      );
+      await upsertSessionWorkspace(space, {
+        sessionId: session.id,
+        workspaceId: workspace.id,
+        slug,
+        branch: made.branch,
+        baseSha: made.baseSha,
+        checkoutPath: made.checkoutPath,
+      });
       extras.push({
         workspace,
         path: made.checkoutPath,
@@ -294,9 +291,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
   ): Promise<Omit<Workdir, "extras" | "skipped">> {
     const { memory } = o;
     const paths = spaces.paths(rt);
-    const workspace = session.workspaceId
-      ? await inSpace(space, (db) => getWorkspace(db, session.workspaceId!))
-      : null;
+    const workspace = session.workspaceId ? await getWorkspace(space, session.workspaceId) : null;
 
     if (session.checkoutPath && (await exists(session.checkoutPath))) {
       // A carried checkout may belong to a thread whose agent memory link predates it; relinking is idempotent.
@@ -335,9 +330,10 @@ export function createWorkdirs(deps: WorkdirDeps) {
         runAs: rt.runAs,
         memory,
       });
-      const updated = await inSpace(space, (db) =>
-        updateSession(db, session.id, { checkoutPath: path, changes: "none" }),
-      );
+      const updated = await updateSession(space, session.id, {
+        checkoutPath: path,
+        changes: "none",
+      });
       return {
         path,
         checkout: null,
@@ -389,16 +385,14 @@ export function createWorkdirs(deps: WorkdirDeps) {
         );
       throw err;
     }
-    const updated = await inSpace(space, (db) =>
-      updateSession(db, session.id, {
-        slug,
-        branch: created.branch,
-        baseSha: created.baseSha,
-        tipSha: created.baseSha,
-        checkoutPath: created.checkoutPath,
-        changes: "none",
-      }),
-    );
+    const updated = await updateSession(space, session.id, {
+      slug,
+      branch: created.branch,
+      baseSha: created.baseSha,
+      tipSha: created.baseSha,
+      checkoutPath: created.checkoutPath,
+      changes: "none",
+    });
     const next = updated ?? session;
     return {
       path: created.checkoutPath,

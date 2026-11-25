@@ -2,7 +2,7 @@
 // with every space (`DELETE /api/account`). Both need the owner's session (the guard), a same-origin
 // request (the guard's CSRF check), the phrase `sudo delete <space name>` and the owner's password,
 // all checked here whatever the client did. Tries are limited per address, as sign-in is.
-import { getBootstrap, getMembership, getSpace, withLandlordDb } from "@polvo/db";
+import { getBootstrap, getMembership, getSpace } from "@polvo/db";
 import type { Space } from "@polvo/db";
 import { accountDeleteInput, deletePhrase, deleteResult, matchesDeletePhrase, spaceDeleteInput } from "@polvo/shared";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -48,8 +48,8 @@ export function accountRoutes(app: ZApp, ctx: RouteContext): void {
 
   /** The space, when the signed-in user owns it. */
   const ownedSpace = async (user: AuthUser, spaceId: string): Promise<Space> => {
-    const member = await withLandlordDb((db) => getMembership(db, spaceId, user.id));
-    const space = member ? await withLandlordDb((db) => getSpace(db, spaceId)) : null;
+    const member = await getMembership(spaceId, user.id);
+    const space = member ? await getSpace(spaceId) : null;
     if (!member || !space) throw notFound("That space");
     if (member.role !== "owner" || space.ownerUserId !== user.id)
       throw new ApiError("forbidden", "Only the space's owner can delete it.");
@@ -92,7 +92,7 @@ export function accountRoutes(app: ZApp, ctx: RouteContext): void {
     async (req, reply) => {
       limitTries(req, reply);
       const user = userOf(req);
-      const claim = await withLandlordDb((db) => getBootstrap(db));
+      const claim = await getBootstrap();
       if (claim?.ownerUserId !== user.id) throw new ApiError("forbidden", "Only the owner can delete this account.");
       const space = await ownedSpace(user, req.body.spaceId);
       checkPhrase(req.body.confirm, space);

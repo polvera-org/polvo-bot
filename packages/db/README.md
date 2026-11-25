@@ -1,41 +1,92 @@
 # @polvo/db
 
-Drizzle schemas, the Postgres pool and tenant context, migrations, and typed repositories
-for polvo-bot. Layout follows dex: a landlord in `public` and one Postgres schema per space,
-`space_<32 hex of the space id>`. Architecture section 11 is the spec; the direction file
-adds threads.
+The only package that touches the database. It opens it (Postgres or SQLite), migrates it,
+and exposes repositories and usecases; no handle, query, table object or driver leaves it.
+Postgres layout follows dex: a landlord in `public` and one schema per space,
+`space_<32 hex of the space id>`. SQLite: `<dir>/polvo.db` is the landlord and
+`<dir>/spaces/<schema_name>.db` one file per space. SQLite is the default; Postgres is opt-in.
 
 ```ts
-import { createPool, migrateAll, withSpaceDb, getOrCreateAgentThread } from "@polvo/db";
+import { dbConfigFrom, migrateAll, openDatabase, getOrCreateDefaultThread } from "@polvo/db";
 import { upsertItem } from "@polvo/db/research"; // research tables, for plugin-research
+import { openTestDatabase, selectRows } from "@polvo/db/testing"; // other packages' tests only
+
+const cfg = dbConfigFrom(process.env); // the host reads the env, never this package
+if (cfg.kind === "postgres") await migrateAll(cfg.url); // SQLite migrates as it opens
+openDatabase(cfg);
+const thread = await getOrCreateDefaultThread(space, agentId); // space: { id, schemaName }
 ```
 
-Dependencies: `drizzle-orm`, `pg`, node builtins. Nothing else of ours.
+Dependencies: `pg`, `drizzle-orm` (only its Postgres migrator, `src/pg/migrate.ts`: no Drizzle
+query, schema or builder anywhere), `sqlite-vec`, `kysely` (only to hand BetterAuth the SQLite
+landlord, `src/sqlite/auth.ts`), node builtins (`node:sqlite`). Nothing else of ours.
+
+## The boundary
+
+No SQL, driver or database handle outside this package. Other packages call its repositories and
+usecases with a `SpaceRef` (`{ id, schemaName }`, from the API's guard or the engine's context);
+they never see a connection. Three checks hold it, all in CI:
+
+- **ESLint** (`eslint.config.js`, `dbBoundary`), at `error`: outside `packages/db` no import of
+  `pg`, `node:sqlite`, `sqlite-vec`, `drizzle-orm` or `kysely` (static, dynamic or through
+  `require`), no `sql` tag, and no string or template that starts like a SQL statement, also when
+  it is kept in a variable first. In production sources (`src/` of every package) no import of
+  `@polvo/db/testing` either. Inside the package each driver stays in its adapter folder
+  (`src/pg`, `src/sqlite`).
+- **`node scripts/db-boundary.mjs --strict`** (run by `pnpm lint:root`): only `@polvo/db` may list
+  a driver or Drizzle in its `package.json`, and no source file outside it may name a driver in a
+  form the import rule cannot see (`import("pg")`, `require(…)`, `createRequire(…)("node:sqlite")`).
+- **`test/boundary.test.ts`**: no export of `@polvo/db`, `/github` or `/research` is, takes or
+  returns a connection, query or driver object (read from the TypeScript program), and the lint
+  rules catch a set of probe files.
+
+## Configuration
+
+This package never reads the environment; the host does, with `dbConfigFrom(env)`
+(`src/config.ts`):
+
+| Env | `DbConfig` |
+| --- | --- |
+| `POLVO_DB=postgres://…` (or `postgresql://`) | `{ kind: "postgres", url }` |
+| `POLVO_DB=sqlite:/absolute/dir` | `{ kind: "sqlite", dir }` (a relative dir throws) |
+| `DATABASE_URL` alone | Postgres (installs from before SQLite was the default) |
+| neither | `{ kind: "sqlite", dir: "$POLVO_DATA_DIR/db" }`; without `POLVO_DATA_DIR`, a throw |
+| both | a throw: they could name different databases |
+
+`describeDb(cfg)` is the boot log's `database: sqlite <dir>` or `database: postgres <host>/<db>`
+(never credentials). `implicitSqliteWarning(env, cfg)` returns a warning when SQLite was chosen
+only by default but the host looks like it meant Postgres: a `PG*` or `POSTGRES_*` variable is set,
+or the data folder holds files but no `polvo.db` yet. `apps/api` logs both before it opens the
+database.
 
 ## Schema map
 
-**Landlord (`public`)**, `src/schema/landlord.ts`
+The tables are defined by the migrations: `drizzle/landlord` and `drizzle/tenant` (Postgres),
+`migrations/sqlite` (SQLite).
 
-| Table                                        | What                                                                                                          |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `user`, `session`, `account`, `verification` | BetterAuth's tables, unchanged from dex                                                                       |
-| `bootstrap`                                  | Singleton claimed by the first sign-up (AUTH-1). `user_email` at claim, `owner_user_id` once created          |
-| `spaces`                                     | `id`, `name`, `slug`, `schema_name`, `owner_user_id`, `timezone`, `harness_uid`, `harness_gid`, `archived_at` |
-| `space_members`, `invitations`               | Kept, unused by v1 (AUTH-4)                                                                                   |
+**Landlord (`public`)**
+
+| Table                                        | What                                                                                                                         |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `user`, `session`, `account`, `verification` | BetterAuth's tables, unchanged from dex                                                                                      |
+| `bootstrap`                                  | Singleton claimed by the first sign-up (AUTH-1). `user_email` at claim, `owner_user_id` once created                         |
+| `spaces`                                     | `id`, `name`, `slug`, `schema_name`, `owner_user_id`, `timezone`, `harness_uid`, `harness_gid`, `archived_at`                |
+| `space_members`, `invitations`               | Kept, unused by v1 (AUTH-4)                                                                                                  |
 | `push_subscriptions`, `push_prefs`           | Web Push, per user (migration `0001_web_push`): one row per browser endpoint, and the per-kind switches. `src/repos/push.ts` |
 
-The landlord baseline also creates the `vector` (pgvector) and `pgcrypto` extensions in
-`public`, which is on every tenant `search_path`.
+On Postgres the landlord baseline also creates the `vector` (pgvector) and `pgcrypto` extensions
+in `public`, which is on every tenant `search_path`. On SQLite, `sqlite-vec` is loaded into every
+connection when it opens (`src/sqlite/vec.ts`); a platform without a build of it fails there.
 
-**Per space (`space_<hex>`)**, `src/schema/tenant.ts` and `src/schema/research.ts`
+**Per space (`space_<hex>`)**
 
 | Group            | Tables                                                                                                                                                                                                                                                                                                                                                                      |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Settings         | `space_settings` (singleton, caps in micro-USD)                                                                                                                                                                                                                                                                                                                             |
 | Workspaces       | `workspaces`                                                                                                                                                                                                                                                                                                                                                                |
-| Agents           | `agents` (soft delete), `skills`, `agent_skills` (ordered), `agent_credentials` (AGT-5), `agent_workspaces` (extra folders), `delegation_edges`                                                                                                                                                                                                                                                                 |
+| Agents           | `agents` (soft delete), `skills`, `agent_skills` (ordered), `agent_credentials` (AGT-5), `agent_workspaces` (extra folders), `delegation_edges`                                                                                                                                                                                                                             |
 | Secrets, plugins | `credentials` (ciphertext only; plugin slots via `plugin_id` + `slot`), `plugin_state`                                                                                                                                                                                                                                                                                      |
-| Conversation     | `threads`, `sessions`, `session_workspaces`, `messages`, `runs`, `run_events`                                                                                                                                                                                                                                                                                                                   |
+| Conversation     | `threads`, `sessions`, `session_workspaces`, `messages`, `runs`, `run_events`                                                                                                                                                                                                                                                                                               |
 | Safety           | `approvals`, `audit_log` (append-only by trigger), `spend`, `permission_rules`                                                                                                                                                                                                                                                                                              |
 | Automations      | `automations` (soft delete), `automation_runs`, `automation_node_runs`                                                                                                                                                                                                                                                                                                      |
 | Channels         | `channel_bindings`, `channel_inbound`                                                                                                                                                                                                                                                                                                                                       |
@@ -43,9 +94,9 @@ The landlord baseline also creates the `vector` (pgvector) and `pgcrypto` extens
 | Research         | `rs_runs`, `rs_sources`, `rs_run_sources`, `rs_items`, `rs_item_metrics`, `rs_item_texts`, `rs_embeddings` (`vector(768)`, hnsw), `rs_clusters` (hnsw), `rs_signals`, `rs_stories`, `rs_story_items`, `rs_story_sources`, `rs_source_stats`, `rs_dossiers`, `rs_dossier_days`, `rs_mkt_watchlist`, `rs_mkt_quotes`, `rs_mkt_series`, `rs_mkt_headlines`, `rs_story_tickers` |
 
 Closed value sets (run states, end reasons, segment reasons, ...) are exported as const
-arrays from `src/schema/tenant.ts` (`RUN_STATES`, `SEGMENT_REASONS`, ...). One list feeds
-both the check constraint and the TypeScript type. Money is `bigint` micro-USD, read as a
-JS number.
+arrays from `src/types.ts` (`RUN_STATES`, `SEGMENT_REASONS`, ...; GitHub's `GH_*` from
+`src/github-types.ts`) and enforced by check constraints in the migrations: a new value
+changes both. Money is `bigint` micro-USD, read as a JS number.
 
 ### Threads
 
@@ -64,19 +115,19 @@ is paged by `(thread_id, seq)` across all segments with one indexed query, newes
 so an "infinite" thread opens fast. `/clear` moves `threads.cleared_before` to a fresh
 seq, hiding everything older without deleting it.
 
-| Function                                                                             | Does                                                               |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| `getOrCreateDefaultThread(db, agentId)` (alias `getOrCreateAgentThread`) / `getOrCreateRoutineThread(db, automationId)` | The default chat / the routine's thread, race-safe |
-| `createThread(db, { agentId, origin, title?, originKey?, parentThreadId? })`         | Another chat of the agent                                          |
-| `getDefaultThread` (= `getThreadByAgent`), `getThreadByOriginKey`                    | The default chat; the chat a channel conversation made             |
-| `listAgentThreads(db, agentId, { archived, children, before, limit })`               | One agent's chats, newest activity first, keyset paged             |
-| `countOtherThreads`, `archiveAgentThreads`, `latestChannelBindingOfThread`          | Sidebar count, archive on agent delete, where to answer            |
-| `listThreads(db, { limit, after, all })`                                             | Sidebar: per agent the default chat and the 5 newest others (not archived, not children), plus routines; `all` lists every thread |
-| `pageThread(db, threadId, { before, limit })`                                        | `{ items, nextBefore, segments }`, items oldest first              |
-| `ensureCurrentSegment(db, threadId)`                                                 | The open segment, or a `first` one; concurrent callers get one     |
-| `startSegment(db, threadId, { reason, summary?, workspaceId? })`                     | Ends the open segment, opens the next, in one statement            |
-| `newSegment`, `clearThread`                                                          | A new segment (reason `new`, internal), `/clear`                 |
-| `markThreadRead`, `setThreadState`, `recordThreadActivity`                           | Unread, presence, preview                                          |
+| Function                                                                                                                | Does                                                                                                                              |
+| ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `getOrCreateDefaultThread(db, agentId)` (alias `getOrCreateAgentThread`) / `getOrCreateRoutineThread(db, automationId)` | The default chat / the routine's thread, race-safe                                                                                |
+| `createThread(db, { agentId, origin, title?, originKey?, parentThreadId? })`                                            | Another chat of the agent                                                                                                         |
+| `getDefaultThread` (= `getThreadByAgent`), `getThreadByOriginKey`                                                       | The default chat; the chat a channel conversation made                                                                            |
+| `listAgentThreads(db, agentId, { archived, children, before, limit })`                                                  | One agent's chats, newest activity first, keyset paged                                                                            |
+| `countOtherThreads`, `archiveAgentThreads`, `latestChannelBindingOfThread`                                              | Sidebar count, archive on agent delete, where to answer                                                                           |
+| `listThreads(db, { limit, after, all })`                                                                                | Sidebar: per agent the default chat and the 5 newest others (not archived, not children), plus routines; `all` lists every thread |
+| `pageThread(db, threadId, { before, limit })`                                                                           | `{ items, nextBefore, segments }`, items oldest first                                                                             |
+| `ensureCurrentSegment(db, threadId)`                                                                                    | The open segment, or a `first` one; concurrent callers get one                                                                    |
+| `startSegment(db, threadId, { reason, summary?, workspaceId? })`                                                        | Ends the open segment, opens the next, in one statement                                                                           |
+| `newSegment`, `clearThread`                                                                                             | A new segment (reason `new`, internal), `/clear`                                                                                  |
+| `markThreadRead`, `setThreadState`, `recordThreadActivity`                                                              | Unread, presence, preview                                                                                                         |
 
 `appendMessage` updates the thread's preview, activity time and unread count by itself.
 
@@ -94,7 +145,7 @@ in `@polvo/shared` (`orchestration.ts`); a test compares them.
 When a segment starts (`startSegment`, `newSegment`, `clearThread`, and `ensureCurrentSegment`
 after a segment ended), messages still `queued` in the previous segment move to the new one with
 a fresh `seq`, in their order: they show after the divider and survive `/clear`. Call the segment
-change inside `withTenantDbTx` to make the move atomic with it. `moveQueuedMessages(db, from, to)`
+change inside the same transaction (`inSpaceTx`) to make the move atomic with it. `moveQueuedMessages(db, from, to)`
 does the same for sessions outside a thread.
 
 `ensureCurrentSegment` is race-safe across connections: the insert happens only while the thread
@@ -114,68 +165,144 @@ has no current segment, under the thread row's lock, so callers at once all get 
 | `decideApproval`                             | Also returns `expiredNow`: true only for the call that expired the row                                                                                                                                                                                                                                             |
 | `AUTHOR_KINDS`                               | Adds `agent` (a message an agent posts outside a run, such as a digest)                                                                                                                                                                                                                                            |
 
-## Tenant context
+## Connections
 
-All tenant SQL runs on a client whose `search_path` is pinned to one space. The active
-space lives in AsyncLocalStorage (`src/tenant.ts`, ported from dex):
+Repositories are written once against the `Db` port (`src/db.ts`: `all`, `one`, `run`, `lock`)
+and our own `sql` tag (`src/sql.ts`): every value is a bound parameter, `sql.id(name)` is the only
+way to put in an identifier (validated and quoted), and there is no raw escape. It renders `$1`
+for Postgres and `?` for SQLite. Values cross through codecs (`src/codec.ts`): Postgres keeps its
+native types; SQLite stores timestamps as ISO-8601 UTC text with milliseconds, booleans as 0/1,
+JSON and arrays as JSON text. Where the dialects differ, a repository branches on `db.kind`
+(`"pg"` or `"sqlite"`). `src/scope.ts` gives repositories a connection on the open backend:
 
-```ts
-// Code that holds a space (engine, automations, background jobs):
-await withSpaceDb(ctx, (db) => listAgents(db));
-await withSpaceTx(ctx, async (db) => {
-  /* several repos, one transaction */
-});
+- `onSpace(space, fn)` / `inSpaceTx(space, fn)`: one connection (one transaction) on a space.
+- `onLandlord(fn)` / `inLandlordTx(fn)`: the same on the landlord.
 
-// A request: enter an empty context before the first await, fill it once the space resolves.
-const live = enterEmptyTenant(); // in the first hook
-setTenant(tenantFor(spaceId)); // after auth
-await withTenantDb((db) => listAgents(db));
-```
+The index exports each repository in its public form, `(space, …)` for space tables and `(…)`
+for the landlord (`spaceFns`, `spaceTxFns`, `landlordFns` in `src/scope.ts`); usecases
+(`src/usecases/`) run several repository calls in one transaction. Inside this package code
+calls the `(db, …)` forms directly.
 
-- With no context, `withTenantDb`, `withTenantDbTx`, `q` throw `TenantContextError`.
-- The schema name is validated against `^space_[0-9a-f]{32}$` before any connection is taken.
-- Every client is released with `ROLLBACK; RESET search_path`; a pg error or a broken
-  connection destroys it instead.
-- Landlord code uses `withLandlordDb` / `withLandlordDbTx` / `landlordQ` and never touches
-  the context.
+Inside a transaction callback, use only the `db` it hands you (and `(db, …)` functions). A
+public `(space, …)` function called there behaves differently per backend: SQLite joins the
+transaction, Postgres takes a second connection outside it, which can wait on the outer
+transaction's row locks until `idle_in_transaction_session_timeout` ends it.
+
+Postgres (`src/pg/`): the space's schema name is validated against `^space_[0-9a-f]{32}$`
+before any connection is taken, then pinned with `SET search_path` (in a transaction,
+`set_config(…, true)`). Every client is released with `ROLLBACK; RESET search_path`; a pg
+error or a broken connection destroys it instead. SQLite (`src/sqlite/`): one connection per
+file, a FIFO mutex per file for transactions, files created `0600`; sqlite-vec is required.
+A nested transaction is a savepoint with a unique name, and sibling nested transactions run one
+after the other. A space file is created only by `migrateSpace` (provisioning): any other use of a
+space without a file (purged, or never provisioned) throws `SpaceNotFoundError`
+(`code: "space_not_found"`), as Postgres fails on the missing schema. BetterAuth gets a Kysely
+instance over the landlord connection whose statements queue on the landlord's mutex and whose
+transactions are landlord transactions (`src/sqlite/auth.ts`), so an auth write never lands in,
+or rolls back with, an unrelated polvo transaction.
+
+One polvo process per SQLite directory: `polvo.db.lock` is a small SQLite database in which the
+process holds a write lock for its lifetime. The kernel drops it when the process dies (crash,
+`kill -9`, OOM), so a restart never finds a stale lock; a second process gets
+`DatabaseLockedError` (`code: "database_locked"`, with the holder's pid when readable). The file
+stays in the directory and is never deleted. A plain-text pid file left by an earlier build is
+replaced in place when its process is gone; any other non-lock file there fails with
+`LockFileInvalidError` (`code: "lock_file_invalid"`).
 
 ## Running migrations
 
-```sh
-DATABASE_URL=postgres://... pnpm --filter @polvo/db db:migrate
-```
+At boot `apps/api` migrates before it listens (`polvo migrate` does the same by hand). Re-running
+changes nothing.
 
-From an empty database to current in one command: the landlord, then every space in
-`spaces` (archived ones too). Each runs under a Postgres advisory lock, so concurrent boots
-serialize. Re-running changes nothing. At boot, `apps/api` calls `migrateAll(url)` before it
-listens; a failing space stops the boot with `SpaceMigrationError` naming it.
+- **Postgres**: from an empty database to current, the landlord, then every space in `spaces`
+  (archived ones too), each under an advisory lock, so concurrent boots serialize. A failing space
+  stops the boot with `SpaceMigrationError` naming it. Drizzle's migrator applies
+  `drizzle/{landlord,tenant}` and its journals; that is all of Drizzle this package uses. Without
+  the API: `DATABASE_URL=postgres://... pnpm --filter @polvo/db db:migrate` (Postgres only).
+- **SQLite**: `polvo.db` at open; each space file when it is next opened, or when it is created
+  (`migrateSpace`). Each file's version is its `user_version`.
 
-`provisionSpace(input, seed?)` creates a space: the row and owner membership in one
-transaction, then the schema migrated, with `space_settings` and the optional seed. If the
-schema step fails the row is removed.
+`provisionSpace(input)` creates a space: the row and owner membership in one transaction,
+then the schema (or file) migrated, with `space_settings`. If that step fails the row is
+removed.
+
+## Settings export and import
+
+`exportSettings()` reads the settings of the open database into a bundle (`polvo-settings`,
+version 1, plain JSON); `importSettings(bundle)` writes one into an empty instance. Either
+backend on either side: Postgres to SQLite and back. The host commands are `polvo
+export-settings <file>` and `polvo import-settings <file>` (apps/api, `src/ops/cli.ts`).
+
+- What moves: users, their BetterAuth `account` rows (password hashes: sign-in keeps working),
+  spaces and members, the first-run claim, push preferences and subscriptions; per space its
+  settings, agents, skills, credentials, workspaces, automations (not their runs), plugin state,
+  permission rules, watched GitHub repositories (poll cache reset) and the market watchlist.
+  `SETTINGS_TABLES` lists every table, with the reason for each one left out: chats, runs,
+  transcripts, approvals, spend, published pages, GitHub loop state, research data, sessions,
+  invitations and the audit log. Pages stay out on purpose: they are content, not settings (a
+  backup keeps them).
+- Values: timestamps as ISO-8601 UTC with milliseconds, JSON and arrays as JSON text, booleans as
+  0/1, bytes as `{ "$base64": "…" }`. Each side converts from and to its own column types, read
+  from the database (Postgres `information_schema`, SQLite `pragma_table_info`).
+- Ids are kept, so every reference holds. Credential ciphertext is kept as it is: the importing
+  instance needs the same `CREDENTIALS_MASTER_KEY`. `verifyCredential` (the host passes one) opens
+  one credential before anything is written and fails with `credentials_key_mismatch`.
+- The target must have no user and no space (`target_not_empty`). The landlord is written in one
+  transaction, then each space (storage, then its rows in one transaction); any failure purges
+  what was written (`purgeInstance`), so the instance is empty again.
+- Errors are `SettingsTransferError` with a `code` (`unclassified_table`, `unsupported_column`,
+  `bundle_invalid`, `bundle_incompatible`, `target_not_empty`, `credentials_key_mismatch`,
+  `import_failed`) and the driver's error as `cause`.
+- The file holds password hashes and encrypted secrets: the CLI writes it 0600 and never
+  overwrites one.
+
+## SQLite backup and restore
+
+`backupSqlite(dir, dest)` (`src/sqlite/backup.ts`) copies a SQLite directory into the new folder
+`dest`: `polvo.db`, every `spaces/<schema>.db` and `manifest.json` (`polvo-sqlite-backup/1`, each
+file's schema version and size). Each file is an online copy (`VACUUM INTO` through a read-only
+connection: no lockfile, the server keeps writing), checked with `PRAGMA integrity_check` and put
+in rollback-journal mode, so it is one file. Consistent per file, not across files. Folders 0700,
+files 0600.
+
+`restoreSqlite(src, dir)` takes the directory's lockfile (`DatabaseLockedError` while a server
+holds it), reads the manifest as untrusted input (known names only, each once, plain files),
+refuses a schema newer than this code's (`latestSqliteVersion`), copies and checks every file into
+`<dir>.restore-<time>`, then renames `dir` to `<dir>.before-restore-<time>` and the new folder into
+its place. A failure before the swap removes the staging folder and leaves `dir` as it was.
+`sqliteUserCount(dir)` reads the account count without the lock.
+
+Errors are `SqliteBackupError` with a `code` (`source_missing`, `target_exists`, `copy_failed`,
+`integrity_failed`, `manifest_invalid`, `schema_newer`) and the driver's error as `cause`. The
+host commands are `polvo db-backup <dir>`, `polvo db-restore <dir>` and `polvo db-user-count`
+(apps/api, `src/ops/cli.ts`); `polvo backup` and `polvo restore` of the workspace install run them
+(deploy/workspace/README.md, "Backup and restore").
 
 ## Adding a table or column
 
-1. Edit `src/schema/tenant.ts` (per space), `src/schema/research.ts` (research) or
-   `src/schema/landlord.ts`. Keep each file free of imports from the others (drizzle-kit
-   loads them on their own; it also cannot follow `.js` imports between schema files).
-2. `pnpm --filter @polvo/db db:generate`. Tenant SQL is post-processed to drop `"public".`
-   qualifiers so references resolve through `search_path`.
-3. For SQL drizzle cannot express (triggers, functions), add
-   `pnpm exec drizzle-kit generate --config=drizzle-tenant.config.ts --custom --name=<name>`
-   and write it by hand. Objects are created unqualified, so they land in the space schema.
-4. Add the repository functions and a test. Never edit a migration that has shipped.
+1. Postgres: write the SQL by hand in a new `drizzle/tenant/<nnnn>_<name>.sql` (or
+   `drizzle/landlord/`) and add its entry to that folder's `meta/_journal.json`. Objects are
+   created unqualified, so they land in the space schema through `search_path`.
+2. SQLite: the same change in a new `migrations/sqlite/{landlord,space}/<nnnn>_<name>.sql`.
+3. A new closed value set goes in `src/types.ts` and in the check constraint of both.
+4. Add the repository functions and a test (`POLVO_TEST_DB=sqlite` runs them on SQLite).
+   Never edit a migration that has shipped.
+5. Classify a new table in `SETTINGS_TABLES` (`src/usecases/settings-tables.ts`): exported (settings
+   that move with `polvo export-settings`, in insert order) or excluded, with the reason.
+   `test/settings.test.ts` and the export itself fail on a table that is neither.
 
 Plugins do not own migrations in v1: every bundled plugin's tables are in the tenant
 folder (architecture 11.4).
 
 ## Repository conventions
 
-- Plain functions in `src/repos/`, first argument a tenant handle (`TenantDb`) or a
-  landlord handle (`LandlordDb`). The caller chooses the scope and the transaction; a repo
-  never opens its own.
+- Plain functions in `src/repos/`, first argument a `Db`. The caller (the index's public
+  form, or a usecase) chooses the scope and the transaction; a repo never opens its own.
 - Single statements where possible. Functions that need several statements to be atomic
-  say "call inside `withTenantDbTx`" (for example `setAgentSkills`).
+  are called from a usecase inside `inSpaceTx` (for example `setAgentSkills`).
+- Row mapping (`src/repos/rows.ts`): a table spec per row type, the app clock `now()` for
+  every timestamp a repository writes (monotonic, so rows written back to back keep their
+  order), `newId()` for every key.
 - Expected conflicts do not throw: `createRun` returns `busy` or `duplicate`,
   `appendMessage` with an idempotency key returns the first message, `fireAutomation`
   returns the first run, `claimInbound` returns false. They use `ON CONFLICT DO NOTHING`,
@@ -186,22 +313,47 @@ folder (architecture 11.4).
 - Queries on one handle run one after another, never with `Promise.all` over one client (pg
   warns, and a later pg refuses). Parallel work takes a handle each.
 - Patches ignore `undefined` keys; pass `null` to clear a field.
-- Rows come back as Drizzle's inferred types (`Agent`, `Session`, `Run`, ...). Mapping to
+- Rows come back as the repositories' own types (`Agent`, `Session`, `Run`, ...). Mapping to
   DTOs belongs to `apps/api`.
 - Credentials: read paths return `CredentialMeta` without ciphertext;
   `getCredentialSecret` is for the engine's secrets module only.
-- Unexpected unique violations surface as pg errors; `isUniqueViolation(err, name)` tells
-  them apart.
+- Unexpected unique violations surface as driver errors; `isUniqueViolation(err, name)`
+  tells them apart on both backends (`src/errors.ts`).
 
 ## Tests
 
+One switch for every database suite in the repository, `POLVO_TEST_DB` (`vitest.shared.ts`):
+
 ```sh
+# SQLite: a fresh directory under the temp dir per test file; no server, nothing to set up
+POLVO_TEST_DB=sqlite pnpm --filter @polvo/db test
+
+# Postgres (unset or pg): the scratch database TEST_DATABASE_URL names
 docker exec polvo-pg createdb -U polvo polvo_db   # once
 TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_db pnpm --filter @polvo/db test
 ```
 
-Only `TEST_DATABASE_URL` is read, and the `polvo` database is refused. Without it the DB
-suites are skipped and say so. Each file creates spaces with random ids and drops them
-afterwards; the migration suite creates and drops a throwaway `<db>_mig_<hex>` database to
-start from empty. Files are safe to run in parallel with each other and with other steps
-using other databases.
+On Postgres only `TEST_DATABASE_URL` (else `POLVO_TEST_DATABASE_URL`) is read, never
+`DATABASE_URL`, and the `polvo` database is refused. Without it the suites skip and say so
+(`POLVO_REQUIRE_TEST_DB=1` makes that a failure). Each file creates spaces with random ids and
+drops them afterwards; the migration suite creates and drops a throwaway `<db>_mig_<hex>` database
+to start from empty. Files are safe to run in parallel with each other and with other steps using
+other databases. Suites that test Postgres itself (its migrations, pool, pgvector, the
+test-database server) skip on SQLite with `describe.skipIf(pgOnly)`; everything else runs on both,
+and CI runs both.
+
+Two tests guard the schema:
+
+- `test/parity.test.ts` (on the Postgres leg) migrates a throwaway Postgres and a fresh SQLite
+  directory and compares tables, columns, nullability, keys, foreign keys with their `ON DELETE`,
+  unique constraints, indexes and check names. A change to one backend's migrations without the
+  other fails it.
+- `test/settings.test.ts` fails when a table is in neither list of `SETTINGS_TABLES`, or the list
+  names a table that is gone; it also runs an export and import round trip, Postgres to SQLite and
+  back.
+
+Other packages' tests use `@polvo/db/testing` (tests only: the lint refuses it in `src/`):
+`openTestDatabase(cfg)` (throwaway spaces and users, dropped by `close()`), fixture rows by table
+and column (`insertRow`, `updateRows`, `deleteRows`, `selectRows`, `countRows`), `hideTable`,
+`listSpaceStorage`, `dumpRows`, and whole test databases (`createDatabase`, `dropDatabase`, …).
+They never open a connection.

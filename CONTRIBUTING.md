@@ -22,7 +22,8 @@ You need:
 - Node 26 or newer (`.nvmrc` says 26; the install refuses an older Node).
 - pnpm 10. The repository pins `pnpm@10.30.3` in `package.json`. Node 26 ships no corepack:
   install that version yourself (`npm install -g pnpm@10.30.3`, or pnpm's standalone installer).
-- Docker, for Postgres.
+- Docker, for the development stack (`pnpm dev:stack` runs its Postgres) and for the Postgres
+  test runs. The database tests also run on SQLite with no Docker at all (below).
 - Optional: Claude Code (`claude`) or the Cursor CLI (`cursor-agent`), installed and signed in.
   You only need one to talk to a real agent. The tests never call a model.
 
@@ -101,11 +102,15 @@ pnpm typecheck
 # packages that depend on them. Compare with another ref: TURBO_SCM_BASE=main pnpm test:affected
 TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api pnpm test:affected
 
+# The same with the database suites on SQLite: no server needed
+POLVO_TEST_DB=sqlite pnpm test:affected
+
 # One package
 pnpm --filter @polvo/web test
 
-# The API: unit, contract and end-to-end tests in one run, against a real Postgres
+# The API: unit, contract and end-to-end tests in one run, on Postgres, then on SQLite
 TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api pnpm --filter @polvo/api test
+POLVO_TEST_DB=sqlite pnpm --filter @polvo/api test
 
 # Every package's tests (before a pull request). Packages whose inputs did not change are
 # replayed from turbo's cache.
@@ -131,8 +136,13 @@ How the test runs are set up, so they stay fast:
 
 About the database tests:
 
-- They need the `polvo-pg` container running, and the database named in `TEST_DATABASE_URL` must
-  exist. Create it once:
+- They run on one of two backends, chosen by `POLVO_TEST_DB` (`vitest.shared.ts`). `sqlite`: each
+  test file gets a fresh SQLite directory under the temp dir, removed afterwards; nothing to set
+  up. Unset or `pg`: Postgres, below. Suites that test Postgres itself (its migrations, pool,
+  pgvector, the test-database server) skip on SQLite; everything else must pass on both, and CI
+  runs both. Any other value is an error.
+- On Postgres they need a Postgres with pgvector (the development stack's on 5440, or `polvo-pg`),
+  and the database named in `TEST_DATABASE_URL` must exist. Create it once:
 
   ```sh
   docker exec polvo-pg createdb -U polvo polvo_api
@@ -141,8 +151,8 @@ About the database tests:
 - They never touch your real data. Each test file creates its own throwaway database next to the
   one you named and drops it afterwards. A `TEST_DATABASE_URL` that points at the database
   `polvo` is refused.
-- Without `TEST_DATABASE_URL`, or with a database that does not answer, the database suites are
-  skipped and say so. A skipped suite is not a passing one: say so in your pull request if you
+- On Postgres without `TEST_DATABASE_URL`, or with a database that does not answer, the database
+  suites are skipped and say so. A skipped suite is not a passing one: say so in your pull request if you
   could not run them. Set `POLVO_REQUIRE_TEST_DB=1` (`true` and `yes` work too) to make a missing
   database a failure instead; CI does. Any other value is an error, so a typo cannot bring the
   skips back.
@@ -151,6 +161,93 @@ About the database tests:
 
 To run one package: `pnpm --filter @polvo/<name> test`. `pnpm check` runs build, lint, typecheck
 and test in one go.
+
+### The whole check on one machine: `pnpm checks`
+
+`pnpm checks` ([`scripts/checks.mjs`](scripts/checks.mjs)) runs everything CI runs, in one go,
+on Linux with Docker: install (skipped when the lockfile did not change), the builds the tests
+and the typecheck need, typecheck, lint, the script tests, and every test suite. A package whose
+tests use the database (`@polvo/db` and every package that depends on it) runs twice, on Postgres
+and on SQLite. It starts its own throwaway Postgres (pgvector, fsync off, a random port) and
+removes it, and its temp files, when it ends, fails or is interrupted.
+
+```sh
+pnpm checks                          # what you changed (vs origin/dev) and what depends on it
+pnpm checks --base origin/main       # the same against another base
+pnpm checks --all                    # everything (by hand only)
+pnpm checks --only engine --only db  # these packages (name, folder, or the name's last part)
+pnpm checks --backends sqlite        # the database suites on SQLite only
+pnpm checks --detach                 # in the background: prints where the summary will be
+pnpm checks --dry-run                # the plan, run nothing
+```
+
+On the shared check host, start it through the launcher, as root (below):
+`polvo-checks --ref origin/<branch> --detach`.
+
+By default it checks what changed since the merge base with `origin/dev` (committed or not),
+exactly as CI scopes it (`scripts/ci-scope.mjs`). **Only the changed packages are tested**: a
+package is changed when a file under it changed. They are built and linted too, and every package
+that depends on them is typechecked (a cheap guard against a broken API) but not tested. A change
+outside the packages (`scripts/`, root configs, the lockfile, `vitest.shared.ts`) runs the script
+tests and the root lint, and no package's tests; a root config (the lockfile, `package.json`,
+`turbo.json`, a `tsconfig`, `eslint.config.js`, `vitest.shared.ts`) also typechecks every package. `pnpm checks --all` checks everything, by hand
+only: nothing runs it by default, here or in CI.
+
+**It takes up to 90% of the machine.** The check host also runs the app, which keeps the rest.
+The whole run (the script, every process it starts and its Postgres container) runs in the
+systemd slice `polvo_checks.slice`, capped at 90% of the CPUs (`CPUQuota`) and 90% of the memory
+but never more than all but 1 GB (`MemoryMax`, no swap), at nice 19 and idle IO priority. CPU
+yields to the app: under contention the app's processes win. Memory does not: the run holds what
+it allocates up to its ceiling, so the app is sure of the 1 GB left and of nothing more, and with
+no swap a host that runs out kills a process; the run's processes are the likelier pick
+(`oom_score_adj` 500). The number of jobs at once and vitest's workers follow from the share of
+the machine's CPUs. `--limit 50%` changes the share (or `POLVO_CHECKS_LIMIT`), `--memory MB` the
+memory ceiling. `--limit priority` sets no CPU quota but the lowest CPU and IO weight: the run
+only gets the CPU the app leaves idle (memory: half by default). `--limit none` runs without a
+slice (a laptop, CI). The summary prints the limit in force, the run's peak memory and any
+out-of-memory kill. Under a CPU quota the test jobs get `POLVO_TEST_SLOW_CPU=1`, and the UI
+suites (`apps/web`, `packages/ui`) give Testing Library's waits 15 s instead of 1 s and each test
+90 s; the assertions are the same. Lint of `apps/web` or `packages/ui` needs about 1.5 GB on its
+own: with a small `--limit` (20% of a 7.7 GB host is 1.59 GB), give that run `--memory 2048`.
+
+**The launcher.** The slice and the Postgres container need root, and `pnpm checks` runs a
+branch's code, so `scripts/checks.mjs` never runs as root (it refuses), and without the launcher
+it refuses any limit but `none`. The launcher,
+[`deploy/checks/polvo-checks`](deploy/checks/polvo-checks), installed root-owned as
+`/usr/local/sbin/polvo-checks`, is the only part root runs: it sets the slice, takes the lock,
+starts Postgres with fixed arguments, and runs `node scripts/checks.mjs` as `polvo-checks`, a
+system user in neither the `docker` nor the `sudo` group, with no new privileges and an empty
+environment. That user's clone is `/opt/polvo/checks/repo`; it fetches from a bare mirror the
+owner's account refreshes from GitHub at each start, so `polvo-checks` holds no credential. It
+takes checks.mjs's options except `--dir` and `--lock` (fixed). Set it up once with
+[`deploy/checks/setup.sh`](deploy/checks/setup.sh) (as root, from a checkout you trust: read both
+files first). With `--ref`, checks.mjs checks the ref out and then runs that ref's own
+checks.mjs, so its scope rules and serial lane apply.
+
+It takes a lock (`/opt/polvo/checks.lock`, or `--lock`), so two runs on one machine queue instead
+of slowing each other down, and it refuses to start with less than 5 GB free. Logs, vitest's JSON
+reports and the summary go to `~/.cache/polvo-checks/runs/<id>/` (`--dir`; temp files under
+`/var/tmp/polvo-checks-<user>/`, outside any home folder); through the launcher, to
+`/opt/polvo/checks/out/runs/<id>/` (temp files in `/opt/polvo/checks/tmp/`). `latest` points at
+the newest run. `summary.txt` has the time of each stage and job, the tests passed, failed and skipped
+per package and backend, the peak load and the verdict; `exit-code` appears when the run is over
+(0 green, 1 a failure). A test file that failed is run again alone at the end: "passes alone"
+means it failed from load, which is still red, and a sign it belongs in the serial lane.
+
+How it orders the work: the build, typecheck, lint and every test job (package × backend; with
+more than one job at once the engine and the API split into shards) share one concurrency cap
+(`--cap`, from the limit), longest job first, timed from the last run. Tests that need no build
+start while the build runs. Most packages' tests run with vitest's `isolate: false` (each config says
+why; not the API's composed-server suites, the Cursor plugin or the jsdom ones): a worker keeps its modules between files, which cut
+the engine's collect time tenfold.
+
+**The serial lane.** A few test files measure time (the sandbox's bounds) or test the machine's
+walls; under a loaded CPU they fail without being broken. They are listed in
+[`scripts/test-lanes.mjs`](scripts/test-lanes.mjs) and run at the end, one job at a time, with
+nothing else running (once per package, on the first backend: none of them reads the database). CI does the same: each test job runs them as a separate step after the rest.
+To move a test there, add its folder (`"test/x/"`) or its file (`"test/x.test.ts"`) under its
+package in that file, with a comment saying why. Fix the test first when you can: the lane is for
+tests whose subject is time or load, not for hiding a race.
 
 ### The isolation suite
 
@@ -183,8 +280,9 @@ phone width and wide, and say in the pull request what you looked at.
 
 ## Continuous integration
 
-GitHub Actions runs `check` from [`.github/workflows/ci.yml`](.github/workflows/ci.yml): install,
-build, lint, typecheck and test, against Postgres 17 with pgvector. A second job, `isolation`, runs
+GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml): install, build, lint,
+typecheck and test, with the database suites on Postgres 17 with pgvector and again on SQLite. One
+job, `isolation`, runs
 [the isolation suite](#the-isolation-suite) on every push to `dev` and `main`, and on a PR only
 when it changes the walls' code (`deploy/workspace/`, `deploy/homelab/polvo.nft`,
 `packages/kernel/src/harness/`, `packages/workspaces/`, the engine's `runs`, `egress`, `sandbox`
@@ -196,21 +294,25 @@ of it; they stay manual ([deploy/homelab/README.md](deploy/homelab/README.md)).
 
 | Event | What runs |
 | --- | --- |
-| Pull request into `dev` or `main` | `check (affected)`: only the packages the PR touches and what depends on them. The full suite when the PR changes any file outside `apps/` and `packages/` (root `package.json`, lockfile, `.nvmrc`, `turbo.json`, `.github/`, `scripts/`, `docs/design/`): turbo's `--affected` does not see those. The job summary says which scope ran and why |
-| Push to `dev` or `main` | `check`: the full suite, with turbo's cache |
+| Pull request into `dev` or `main` | Only the packages the PR changed (a file under the package changed; `docs/design/` counts as `@polvo/ui`): their tests, build and lint; their dependents are typechecked, not tested. A change outside `apps/` and `packages/` (root configs, lockfile, `.github/`, `scripts/`, `vitest.shared.ts`) runs the script tests and the root lint, no package's tests. The job summary says which scope ran and why |
+| Push to `dev` or `main` | The same, against the commit before the push. No run checks everything unless a person asks for it (Actions, "Run workflow", "Check everything" on), or the base cannot be found |
 | Docs only | Nothing. Markdown at the repository root and everything under `docs/` except `docs/design/` skip CI. Markdown under `apps/` and `packages/` (skills, agents, `USAGE.md`, `AGENT_GUIDE.md`) still runs: it ships and has tests |
 
 Also skipped: draft PRs, and the `dev` to `main` PR (its head commit already has `dev`'s push
 run). A new commit on a PR cancels that PR's earlier run; pushes to `dev` and `main` are never
 cancelled. There are no retries: a failing test fails the run. Lint, typecheck and test all run
-even when one of them fails, so one round shows every failure.
+even when one of them fails, so one round shows every failure. A test job whose packages have a
+[serial lane](#the-whole-check-on-one-machine-pnpm-checks) runs those files in a step of their
+own, `Test (serial lane)`, after the rest of its tests (in the group's first shard).
 
-**Postgres.** The job starts a `pgvector/pgvector:0.8.0-pg17` container (pinned by digest) on
-`127.0.0.1:5440`, with the same server flags as the homelab's test database, and sets
-`TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. With that variable a database suite whose
-Postgres does not answer (it retries for 15 seconds) fails instead of skipping, so a slow
-database cannot turn into a green run with half the suites gone. Locally, without
-`TEST_DATABASE_URL`, those suites skip.
+**Postgres and SQLite.** A test group with database suites (`@polvo/db` and every package that
+depends on it) runs twice, as two jobs: `test (<group>)` on Postgres and `test (<group> sqlite)`
+with `POLVO_TEST_DB=sqlite`. The Postgres leg starts a `pgvector/pgvector:0.8.0-pg17` container
+(pinned by digest) on `127.0.0.1:5440`, with the same server flags as the homelab's test database;
+the SQLite leg starts nothing. Both set `TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. With
+that variable a database suite whose Postgres does not answer (it retries for 15 seconds) fails
+instead of skipping, so a slow database cannot turn into a green run with half the suites gone.
+Locally, without `TEST_DATABASE_URL` and without `POLVO_TEST_DB=sqlite`, those suites skip.
 
 **Lint memory.** `pnpm lint` reads `LINT_HEAP_MB` (default 8192, so nothing changes on your
 machine). CI sets 6144 because the runner has 8 GB shared with Postgres, and writes lint's peak
@@ -238,6 +340,7 @@ pnpm turbo run build --concurrency=2         # add --affected for a PR's scope
 LINT_HEAP_MB=6144 pnpm lint
 pnpm turbo run typecheck --concurrency=2
 pnpm turbo run test --continue --concurrency=1
+POLVO_TEST_DB=sqlite pnpm turbo run test --continue --concurrency=1   # the SQLite leg
 ```
 
 (Port 5441 here so it does not collide with `polvo-pg` on 5440; CI uses 5440 on its own machine.)

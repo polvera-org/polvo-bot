@@ -3,10 +3,11 @@
 //
 // The runs are rows written straight into the space's schema: the counts and the askers come from
 // the database, so no harness has to be kept busy.
-import { withSpaceTx } from "@polvo/db";
+import { randomUUID } from "node:crypto";
+
+import { insertRow, updateRows } from "@polvo/db/testing";
 import { delegationEdgeSchema, officeSchema, spaceSchema } from "@polvo/shared";
 import type { OfficeDto } from "@polvo/shared";
-import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { askerOf, officeAgents } from "../src/routes/office.js";
@@ -62,6 +63,7 @@ describe.skipIf(!reachable)("GET /api/office", () => {
   let cookie: string;
   let space: string;
   const ids: Record<string, string> = {};
+  let planted = 0;
 
   const agent = async (name: string, inSpace = space): Promise<string> => {
     const res = await w.call("POST", "/api/agents", { cookie, space: inSpace, body: { name, harness: "fake", model: "fake-1" } });
@@ -69,37 +71,46 @@ describe.skipIf(!reachable)("GET /api/office", () => {
     return res.json<{ id: string }>().id;
   };
 
-  const inTenant = async <T>(spaceId: string, fn: Parameters<typeof withSpaceTx<T>>[1]): Promise<T> => {
-    const ref = await w.spaceRef(spaceId);
-    return withSpaceTx({ spaceId: ref.id, schemaName: ref.schemaName }, fn);
+  /**
+   * Plants a row in a space; returns its id (made here when the row has none). A run gets a `seq`:
+   * Postgres would take one from its sequence, SQLite has no default.
+   */
+  const plant = async (spaceId: string, table: string, row: Record<string, unknown>): Promise<string> => {
+    const id = (row.id as string | undefined) ?? randomUUID();
+    const seq = table === "runs" && row.seq === undefined ? { seq: ++planted } : {};
+    await insertRow(await w.spaceRef(spaceId), table, { id, ...seq, ...row });
+    return id;
   };
+  const patch = async (spaceId: string, table: string, id: string, fields: Record<string, unknown>) =>
+    updateRows(await w.spaceRef(spaceId), table, { id }, fields);
 
   /** A chat thread of `agentId`; a child chat when `parentThreadId` is given. */
   const thread = (spaceId: string, agentId: string, parentThreadId: string | null = null) =>
-    inTenant(spaceId, async (db) => {
-      const r = await db.execute<{ id: string }>(sql`
-        insert into threads (kind, agent_id, origin, parent_thread_id)
-        values ('agent', ${agentId}, ${parentThreadId ? "child" : "owner"}, ${parentThreadId})
-        returning id`);
-      return r.rows[0]!.id;
+    plant(spaceId, "threads", {
+      kind: "agent",
+      agent_id: agentId,
+      origin: parentThreadId ? "child" : "owner",
+      parent_thread_id: parentThreadId,
     });
 
   /** One run of `agentId` in a session of its own (one active run per session). */
-  const run = (
+  const run = async (
     spaceId: string,
     agentId: string,
     o: { status?: "queued" | "running"; origin?: string; parentRunId?: string; threadId?: string } = {},
-  ) =>
-    inTenant(spaceId, async (db) => {
-      const origin = o.origin ?? "owner";
-      const s = await db.execute<{ id: string }>(sql`
-        insert into sessions (kind, agent_id, origin_kind) values ('chat', ${agentId}, ${origin}) returning id`);
-      const r = await db.execute<{ id: string }>(sql`
-        insert into runs (session_id, thread_id, agent_id, harness, status, origin, parent_run_id)
-        values (${s.rows[0]!.id}, ${o.threadId ?? null}, ${agentId}, 'fake', ${o.status ?? "running"}, ${origin}, ${o.parentRunId ?? null})
-        returning id`);
-      return r.rows[0]!.id;
+  ) => {
+    const origin = o.origin ?? "owner";
+    const sessionId = await plant(spaceId, "sessions", { kind: "chat", agent_id: agentId, origin_kind: origin });
+    return plant(spaceId, "runs", {
+      session_id: sessionId,
+      thread_id: o.threadId ?? null,
+      agent_id: agentId,
+      harness: "fake",
+      status: o.status ?? "running",
+      origin,
+      parent_run_id: o.parentRunId ?? null,
     });
+  };
 
   const office = async (): Promise<OfficeDto> => {
     const res = await w.call("GET", "/api/office", { cookie, space });
@@ -147,7 +158,7 @@ describe.skipIf(!reachable)("GET /api/office", () => {
     await run(space, Scout!, { origin: "delegation", threadId: await thread(space, Scout!, polvoChat) });
     // A deleted agent's run is not shown.
     await run(space, Gone!);
-    await inTenant(space, (db) => db.execute(sql`update agents set deleted_at = now() where id = ${Gone!}`));
+    await patch(space, "agents", Gone!, { deleted_at: new Date() });
 
     const o = await office();
     const by = new Map(o.agents.map((a) => [a.agentId, a]));
@@ -196,29 +207,40 @@ describe.skipIf(!reachable)("GET /api/office", () => {
 
     const leadChat = await thread(sp, polvo);
     const childChat = await thread(sp, scout, leadChat);
-    const { leadRun, childRun } = await inTenant(sp, async (db) => {
-      const segment = async (threadId: string, agentId: string, origin: string) =>
-        (
-          await db.execute<{ id: string }>(sql`
-            insert into sessions (kind, agent_id, origin_kind, thread_id, segment_index, started_reason)
-            values ('chat', ${agentId}, ${origin}, ${threadId}, 0, 'first') returning id`)
-        ).rows[0]!.id;
-      const leadSession = await segment(leadChat, polvo, "owner");
-      const leadRun = (
-        await db.execute<{ id: string }>(sql`
-          insert into runs (session_id, thread_id, agent_id, harness, status, origin)
-          values (${leadSession}, ${leadChat}, ${polvo}, 'fake', 'running', 'owner') returning id`)
-      ).rows[0]!.id;
-      await db.execute(sql`
-        insert into children (parent_thread_id, child_thread_id, kind, task, state, grants, spawned_by_run_id)
-        values (${leadChat}, ${childChat}, 'independent', 'look around', 'queued', '{"tools":[],"credentials":[]}'::jsonb, ${leadRun})`);
-      const childSession = await segment(childChat, scout, "delegation");
-      const childRun = (
-        await db.execute<{ id: string }>(sql`
-          insert into runs (session_id, thread_id, agent_id, harness, status, origin, parent_run_id)
-          values (${childSession}, ${childChat}, ${scout}, 'fake', 'queued', 'delegation', ${leadRun}) returning id`)
-      ).rows[0]!.id;
-      return { leadRun, childRun };
+    const segment = (threadId: string, agentId: string, origin: string) =>
+      plant(sp, "sessions", {
+        kind: "chat",
+        agent_id: agentId,
+        origin_kind: origin,
+        thread_id: threadId,
+        segment_index: 0,
+        started_reason: "first",
+      });
+    const leadRun = await plant(sp, "runs", {
+      session_id: await segment(leadChat, polvo, "owner"),
+      thread_id: leadChat,
+      agent_id: polvo,
+      harness: "fake",
+      status: "running",
+      origin: "owner",
+    });
+    await plant(sp, "children", {
+      parent_thread_id: leadChat,
+      child_thread_id: childChat,
+      kind: "independent",
+      task: "look around",
+      state: "queued",
+      grants: { tools: [], credentials: [] },
+      spawned_by_run_id: leadRun,
+    });
+    const childRun = await plant(sp, "runs", {
+      session_id: await segment(childChat, scout, "delegation"),
+      thread_id: childChat,
+      agent_id: scout,
+      harness: "fake",
+      status: "queued",
+      origin: "delegation",
+      parent_run_id: leadRun,
     });
     expect(leadRun).not.toBe(childRun);
 
@@ -238,10 +260,8 @@ describe.skipIf(!reachable)("GET /api/office", () => {
     // With parent_run_id pointing at the lead's run.
     await check();
     // Without it (the thread path alone), and with the lead's run ended.
-    await inTenant(sp, async (db) => {
-      await db.execute(sql`update runs set parent_run_id = null where id = ${childRun}`);
-      await db.execute(sql`update runs set status = 'succeeded' where id = ${leadRun}`);
-    });
+    await patch(sp, "runs", childRun, { parent_run_id: null });
+    await patch(sp, "runs", leadRun, { status: "succeeded" });
     await check();
   });
 

@@ -4,25 +4,38 @@
 //   node scripts/ci-scope.mjs                  base and event from the GitHub Actions environment
 //   node scripts/ci-scope.mjs --base dev       compare HEAD with its merge base with dev (local use)
 //
-// Three modes:
-//   - skip:     every changed file is documentation (D5). No code check runs.
-//   - affected: the packages the change touches and their dependents (turbo), the test groups
-//               holding them, and the side jobs whose paths changed.
-//   - full:     everything. For a push to main, a schedule, a manual run, a full-run trigger (D4),
-//               any path this file does not know, a base it cannot find, or any error at all.
+// Only what changed is tested (owner decision, 2026-11-25): a package is changed when a file
+// under it changed. Its tests run (on Postgres and SQLite when it has database suites), it is
+// built and linted; the packages that depend on it are only typechecked, a cheap guard against a
+// broken API. A change outside every package (scripts/, deploy/, root configs, the lockfile,
+// vitest.shared.ts, workflows) runs the script tests, the root lint and the side jobs whose paths
+// changed, and no package's tests; a root config (ROOT_CONFIG) also typechecks every package.
 //
-// It fails closed: nothing here can make a run smaller by failing. The decision is pure
-// (`decide`), and the git and turbo calls around it are thin and replaceable in tests.
+// Three modes:
+//   - skip:     every changed file is documentation (D5), or nothing changed. No code check runs.
+//   - affected: the changed packages, their test groups, their dependents' typecheck, and the
+//               side jobs whose paths changed.
+//   - full:     everything. Only when asked for (a manual run with "full"), or when the base
+//               cannot be found or anything fails: an error never makes a run smaller.
+//
+// The decision is pure (`decide`), and the git and turbo calls around it are thin and
+// replaceable in tests.
 //
 // Outputs (to $GITHUB_OUTPUT when set, always as JSON on stdout):
 //   mode       skip | affected | full
 //   base       the commit compared with, or "" when there is none
 //   reasons    why, one line each (also written to the job summary)
-//   packages   JSON array of affected package names; [] in full mode (no filter: everything)
-//   filter     turbo flags for the package checks: "--filter=a --filter=b", "" in full mode
-//   code       true when lint and typecheck run over packages (filter, or everything in full mode)
-//   groups     JSON array of test-matrix entries: { name, id, group, packages, filter, shard, db }
-//              (`id` is `name` made safe for a cache key: "engine-1", "api")
+//   packages   JSON array of changed package names; [] in full mode (no filter: everything)
+//   filter     turbo flags for build, lint and test: "--filter=a --filter=b", "" in full mode
+//   typecheck  turbo flags for typecheck: the changed packages and their dependents,
+//              "--filter=...a --filter=...b"; every package by name when a root config changed
+//              (ROOT_CONFIG), even with no package changed; "" in full mode (everything)
+//   code       true when build, lint and typecheck run over packages (or everything in full mode)
+//   groups     JSON array of test-matrix entries: { name, id, group, packages, filter, shard, db,
+//              serial } (`id` is `name` made safe for a cache key: "engine-1", "api"; `db` is
+//              "pg", "sqlite" or false: a group with database suites runs once on each backend;
+//              `serial` the turbo filters of the entry's packages with a serial test lane,
+//              scripts/test-lanes.mjs, "" when none: the first shard runs that lane, after the rest)
 //   lint_root  true when the root files' lint runs (`pnpm lint:root`)
 //   isolation  true when the isolation suites run
 //   scripts    true when the script tests run on Linux
@@ -32,28 +45,13 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { SERIAL } from "./test-lanes.mjs";
 
-/** Files whose change can affect every package, or how checks run: always a full run (D4). */
-export const FULL_FILES = [
-  "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
-  "package.json",
-  "turbo.json",
-  "tsconfig.base.json",
-  "vitest.shared.ts",
-  "eslint.config.js",
-  ".nvmrc",
-  ".npmrc",
-  ".github/workflows/ci.yml",
-  "scripts/ci-scope.mjs",
-];
-/** Folders whose change is a full run (D4): a ui test reads docs/design/. */
-export const FULL_PREFIXES = ["docs/design/"];
 /**
- * A full run started only by these needs no macOS leg (unless MACOS_PATHS changed too): the script
- * tests install nothing, so a dependency bump cannot change them. The scheduled full run covers it.
+ * Paths outside every package that a package's own tests read (its turbo `inputs`): a change there
+ * counts as a change of that package. A ui test reads docs/design/.
  */
-export const FULL_WITHOUT_MACOS = ["pnpm-lock.yaml"];
+export const CROSS_PATHS = { "docs/design/": "@polvo/ui" };
 /** Agent instructions and packs: read by no build, test or lint (D5, extended). */
 const DOCS_PREFIXES = ["docs/", ".github/ISSUE_TEMPLATE/", ".claude/", ".ministack/"];
 
@@ -67,6 +65,8 @@ export const MACOS_PATHS =
 /**
  * Test groups (D7), in matrix order. `packages: null` is every package no other group names.
  * A group starts only when one of its packages is affected; `shards` splits it with vitest --shard.
+ * `db`: the group has database suites, so each shard runs twice, on Postgres and on SQLite
+ * (`POLVO_TEST_DB`, vitest.shared.ts); the SQLite leg needs no Postgres container.
  */
 export const GROUPS = [
   { name: "engine", packages: ["@polvo/engine"], shards: 2, db: true },
@@ -76,38 +76,26 @@ export const GROUPS = [
 ];
 
 /**
- * Packages whose tests read another package's files without depending on it, so turbo does not
- * list them as its dependents: `{ changed: [whose tests read it] }`. Applied after turbo's
- * affected list, until nothing more is added. Each entry has a matching `inputs` (or `dependsOn`)
- * in turbo.json, so a cached test result cannot outlive a change it read. scripts/cross-reads.mjs
- * fails CI when a test reads a package that is neither a dependency nor listed here.
+ * Root configs every package's build or typecheck reads: a change runs every package's typecheck
+ * (cheap), still no package's tests.
  */
-export const EXTRA_DEPENDENTS = {
-  // apps/api/test/contract loads the web client (apps/web/src/api) and drives the API with it.
-  "@polvo/web": ["@polvo/api"],
-  // apps/web/test: market-mock.test.ts imports packages/bundles/dist, team-rules.test.ts reads
-  // packages/bundles/content/team.json.
-  "@polvo/bundles": ["@polvo/web"],
-  // packages/bundles/test/content.test.ts reads packages/site-kit/AGENT_GUIDE.md.
-  "@polvo/site-kit": ["@polvo/bundles"],
-};
+export const ROOT_CONFIG =
+  /^(package\.json|pnpm-(lock|workspace)\.yaml|turbo\.json|tsconfig[\w.-]*\.json|eslint\.config\.[cm]?js|vitest\.shared\.ts)$/;
 
 const PACKAGE_AREAS = ["apps/", "packages/"];
 const ZERO_SHA = /^0+$/;
 
 /**
- * What one changed file asks for. `kind`: full (D4), docs (D5), package (apps/, packages/),
- * side (scripts/, deploy/: side jobs only) or unknown (a full run).
+ * What one changed file asks for. `kind`: package (apps/, packages/), cross (a CROSS_PATHS file:
+ * `pkg` is the package it counts for), docs (D5), or side (everything else: scripts, deploy,
+ * root configs; the script tests, root lint and side jobs only).
  */
 export function classify(file) {
-  const inPackages = PACKAGE_AREAS.some((p) => file.startsWith(p));
-  if (FULL_FILES.includes(file) || FULL_PREFIXES.some((p) => file.startsWith(p))) {
-    return { kind: "full" };
-  }
-  if (inPackages) return { kind: "package" };
+  if (PACKAGE_AREAS.some((p) => file.startsWith(p))) return { kind: "package" };
+  const cross = Object.keys(CROSS_PATHS).find((p) => file.startsWith(p));
+  if (cross) return { kind: "cross", pkg: CROSS_PATHS[cross] };
   if (isDocs(file)) return { kind: "docs" };
-  if (file.startsWith("scripts/") || file.startsWith("deploy/")) return { kind: "side" };
-  return { kind: "unknown" };
+  return { kind: "side" };
 }
 
 /** Documentation that no check reads (D5). Markdown under apps/ and packages/ ships: not docs. */
@@ -144,17 +132,27 @@ export function groupsFor(affected, { full = false } = {}) {
     const filter = members
       ? members.map((n) => `--filter=${n}`).join(" ")
       : named.map((n) => `--filter=!${n}`).join(" ");
-    for (let i = 1; i <= g.shards; i++) {
-      const shard = g.shards > 1 ? `${i}/${g.shards}` : "";
-      entries.push({
-        name: shard ? `${g.name} ${shard}` : g.name,
-        id: shard ? `${g.name}-${i}` : g.name,
-        group: g.name,
-        packages: members ?? [],
-        filter,
-        shard,
-        db: g.db,
-      });
+    const serial = (members ?? Object.keys(SERIAL).filter((n) => !named.includes(n)))
+      .filter((n) => SERIAL[n]?.length > 0)
+      .sort()
+      .map((n) => `--filter=${n}`)
+      .join(" ");
+    for (const db of g.db ? ["pg", "sqlite"] : [false]) {
+      for (let i = 1; i <= g.shards; i++) {
+        const shard = g.shards > 1 ? `${i}/${g.shards}` : "";
+        const name = shard ? `${g.name} ${shard}` : g.name;
+        const id = shard ? `${g.name}-${i}` : g.name;
+        entries.push({
+          name: db === "sqlite" ? `${name} sqlite` : name,
+          id: db === "sqlite" ? `${id}-sqlite` : id,
+          group: g.name,
+          packages: members ?? [],
+          filter,
+          shard,
+          db,
+          serial: i === 1 ? serial : "",
+        });
+      }
     }
   }
   return entries;
@@ -168,6 +166,7 @@ export function fullScope(base, reasons) {
     reasons,
     packages: [],
     filter: "",
+    typecheck: "",
     code: true,
     groups: groupsFor([], { full: true }),
     lint_root: true,
@@ -178,82 +177,62 @@ export function fullScope(base, reasons) {
 }
 
 /**
- * The decision, from the changed files alone. `packages` is the workspace ({ name, path }),
- * `affected` turbo's affected package names (changed packages and their dependents); both are
- * only read when a package file changed, and may be functions so they are only asked for then.
+ * The decision, from the changed files alone. `packages` is the workspace ({ name, path }), only
+ * read when a package file changed (it may be a function, asked for then).
  */
-export function decide({ base, files, packages, affected }) {
-  if (files.length === 0) return fullScope(base, ["no changed files found: everything"]);
-  const byKind = { full: [], docs: [], package: [], side: [], unknown: [] };
+export function decide({ base, files, packages }) {
+  if (files.length === 0) return { ...fullScope(base, ["no changed files"]), ...SKIPPED };
+  const byKind = { docs: [], package: [], cross: [], side: [] };
   for (const f of files) byKind[classify(f).kind].push(f);
-
-  if (byKind.unknown.length > 0) {
-    return fullScope(base, [`path outside the known layout: ${list(byKind.unknown)}`]);
-  }
-  if (byKind.full.length > 0) {
-    const s = fullScope(base, [`full-run trigger changed: ${list(byKind.full)}`]);
-    if (byKind.full.every((f) => FULL_WITHOUT_MACOS.includes(f))) {
-      s.macos = files.some((f) => MACOS_PATHS.test(f));
-      if (!s.macos)
-        s.reasons.push("macOS: not for a lockfile change alone (the scheduled run has it)");
-    }
-    return s;
-  }
-  if (byKind.package.length === 0 && byKind.side.length === 0) {
+  if (byKind.package.length + byKind.cross.length + byKind.side.length === 0) {
     return { ...fullScope(base, ["documentation only: no code check"]), ...SKIPPED };
   }
 
-  let names = [];
+  const owned = new Set(byKind.cross.map((f) => classify(f).pkg));
+  const side = [...byKind.side];
+  const config = side.filter((f) => ROOT_CONFIG.test(f));
+  let workspace;
+  const ws = () => (workspace ??= typeof packages === "function" ? packages() : packages);
   if (byKind.package.length > 0) {
-    const workspace = typeof packages === "function" ? packages() : packages;
-    const owned = new Set();
-    const orphans = [];
+    ws();
     for (const f of byKind.package) {
       const owner = ownerOf(f, workspace);
+      // A file under apps/ or packages/ in no package (a folder without package.json yet): no
+      // package to test, so it counts as a root change.
       if (owner) owned.add(owner.name);
-      else orphans.push(f);
+      else side.push(f);
     }
-    if (orphans.length > 0) {
-      return fullScope(base, [`file under apps/ or packages/ in no package: ${list(orphans)}`]);
-    }
-    const fromTurbo = typeof affected === "function" ? affected() : affected;
-    // Turbo adds the dependents; the owners are added again in case it ever missed one.
-    names = withExtraDependents([...fromTurbo, ...owned]);
   }
+  const names = [...owned].sort();
 
-  const side = byKind.side;
-  const all = [...byKind.package, ...side];
+  const all = [...byKind.package, ...byKind.cross, ...side];
   const reasons = [];
-  if (names.length > 0) reasons.push(`affected packages: ${names.join(", ")}`);
-  if (side.length > 0) reasons.push(`scripts or deploy changed: ${list(side)}`);
+  if (names.length > 0)
+    reasons.push(`changed packages (tested; dependents typechecked): ${names.join(", ")}`);
+  if (side.length > 0) reasons.push(`outside the packages (script tests): ${list(side)}`);
+  if (config.length > 0) reasons.push(`root config (every package typechecked): ${list(config)}`);
+  const typecheck =
+    config.length > 0
+      ? ws()
+          .map((p) => p.name)
+          .sort()
+          .map((n) => `--filter=${n}`)
+      : names.map((n) => `--filter=...${n}`);
   return {
     mode: "affected",
     base,
     reasons,
     packages: names,
     filter: names.map((n) => `--filter=${n}`).join(" "),
+    typecheck: typecheck.join(" "),
     code: names.length > 0,
     groups: groupsFor(names),
-    lint_root: side.some((f) => f.startsWith("scripts/")),
+    // The root lint holds the database boundary check: cheap, so always.
+    lint_root: true,
     isolation: all.some((f) => ISOLATION_PATHS.test(f)),
     scripts: side.length > 0,
     macos: side.some((f) => MACOS_PATHS.test(f)),
   };
-}
-
-/** The names plus their EXTRA_DEPENDENTS, transitively; sorted, without duplicates. */
-export function withExtraDependents(names, extra = EXTRA_DEPENDENTS) {
-  const out = new Set(names);
-  const queue = [...out];
-  while (queue.length > 0) {
-    for (const d of extra[queue.shift()] ?? []) {
-      if (!out.has(d)) {
-        out.add(d);
-        queue.push(d);
-      }
-    }
-  }
-  return [...out].sort();
 }
 
 const SKIPPED = {
@@ -287,7 +266,7 @@ export function resolveBase({ event, ref, baseRef, before, base }, git) {
         reason: `merge base with origin/${baseRef}`,
       };
     }
-    if (event === "push" && ref === "refs/heads/dev") {
+    if (event === "push" && (ref === "refs/heads/dev" || ref === "refs/heads/main")) {
       if (!before || ZERO_SHA.test(before)) {
         return { base: null, reason: "push without a previous commit (new branch): everything" };
       }
@@ -341,11 +320,6 @@ export function repo(cwd) {
     changedFiles: (base, head) =>
       git("diff", "--name-only", "--no-renames", "-z", base, head).split("\0").filter(Boolean),
     packages: () => turbo(["ls", "--output=json"]),
-    affected: (base, head) =>
-      turbo(["ls", "--affected", "--output=json"], {
-        TURBO_SCM_BASE: base,
-        TURBO_SCM_HEAD: head,
-      }).map((p) => p.name),
   };
 }
 
@@ -376,7 +350,6 @@ export function scope(input, r) {
       base,
       files: r.changedFiles(base, head),
       packages: () => r.packages(),
-      affected: () => r.affected(base, head),
     });
     return { ...decision, reasons: [found.reason, ...decision.reasons] };
   } catch (err) {
@@ -421,6 +394,7 @@ export function outputLines(s) {
     "base",
     "packages",
     "filter",
+    "typecheck",
     "code",
     "groups",
     "lint_root",

@@ -40,7 +40,7 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../app.js";
 import { attachmentUrlFor, loadAgentThreads, loadThread, loadThreads, loadTranscript } from "../dto/load.js";
 import { messageDto, runDto } from "../dto/map.js";
-import { inSpace, spaceOf, userOf } from "../http/context.js";
+import { spaceOf, userOf } from "../http/context.js";
 import { ApiError, conflict, invalid, notFound } from "../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
@@ -51,7 +51,7 @@ const EXT_MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", 
  * opened from its lead's chat; a deleted agent's chats are archived with it and stay readable.
  */
 async function mustThread(req: FastifyRequest, id: string): Promise<Thread> {
-  const t = await inSpace(req, (db) => getThread(db, id));
+  const t = await getThread(spaceOf(req), id);
   if (!t) throw notFound("That chat");
   return t;
 }
@@ -62,7 +62,7 @@ const AGENT_DELETED = "This agent was deleted. Its chat stays here to read, but 
 async function agentGone(req: FastifyRequest, t: Thread): Promise<boolean> {
   if (!t.agentId) return false;
   const agentId = t.agentId;
-  const agent = await inSpace(req, (db) => getAgent(db, agentId));
+  const agent = await getAgent(spaceOf(req), agentId);
   return !agent || Boolean(agent.deletedAt);
 }
 
@@ -195,34 +195,33 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
   const { engine } = ctx.deps;
 
   app.get("/api/threads", { schema: { response: { 200: z.object({ items: z.array(threadSchema) }) } } }, async (req) => ({
-    items: await inSpace(req, (db) => loadThreads(db)),
+    items: await loadThreads(spaceOf(req)),
   }));
 
   app.get("/api/threads/:id", { schema: { params: idParam, response: { 200: threadSchema } } }, async (req) => {
     const t = await mustThread(req, req.params.id);
-    return inSpace(req, (db) => loadThread(db, t));
+    return loadThread(spaceOf(req), t);
   });
 
   // One agent's chats, newest activity first, a page at a time.
   app.get("/api/agents/:id/threads", { schema: { params: idParam, querystring: agentThreadsQuery } }, async (req) => {
     const q = req.query;
     const before = q.before !== undefined ? parseCursor(q.before) : undefined;
-    return inSpace(req, async (db) => {
-      const agent = await getAgent(db, req.params.id);
-      if (!agent) throw notFound("That agent");
-      const rows = await listAgentThreads(db, agent.id, {
-        archived: q.archived,
-        children: q.children,
-        limit: q.limit + 1,
-        ...(before ? { before } : {}),
-      });
-      const page = rows.slice(0, q.limit);
-      const last = page.at(-1);
-      return {
-        items: await loadAgentThreads(db, agent, page),
-        nextCursor: rows.length > q.limit && last ? cursorOf(last) : null,
-      };
+    const space = spaceOf(req);
+    const agent = await getAgent(space, req.params.id);
+    if (!agent) throw notFound("That agent");
+    const rows = await listAgentThreads(space, agent.id, {
+      archived: q.archived,
+      children: q.children,
+      limit: q.limit + 1,
+      ...(before ? { before } : {}),
     });
+    const page = rows.slice(0, q.limit);
+    const last = page.at(-1);
+    return {
+      items: await loadAgentThreads(space, agent, page),
+      nextCursor: rows.length > q.limit && last ? cursorOf(last) : null,
+    };
   });
 
   // New chat.
@@ -231,13 +230,13 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
     { schema: { params: idParam, body: threadCreateInput, response: { 201: threadSchema } } },
     async (req, reply) => {
       const space = spaceOf(req);
-      const agent = await inSpace(req, (db) => getAgent(db, req.params.id));
+      const agent = await getAgent(spaceOf(req), req.params.id);
       if (!agent || agent.deletedAt) throw notFound("That agent");
       const ref = await plainWords(
         engine.threads.create(space, agent.id, req.body.title ? { title: req.body.title } : {}),
       );
       const t = await mustThread(req, ref.threadId);
-      return reply.code(201).send(await inSpace(req, (db) => loadThread(db, t)));
+      return reply.code(201).send(await loadThread(spaceOf(req), t));
     },
   );
 
@@ -265,25 +264,23 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
     };
     if (body.workspaceId !== undefined) commandOutcome(await plainWords(engine.threads.changeWorkspace(space, t.id, body.workspaceId, o)));
     if (body.harness !== undefined || body.model !== undefined) {
-      const current = await inSpace(req, (db) => getCurrentSegment(db, t.id));
+      const current = await getCurrentSegment(spaceOf(req), t.id);
       const harness = body.harness ?? current?.harness ?? null;
       if (!harness) throw invalid("Pick a program first, then a model.");
       commandOutcome(await plainWords(engine.threads.setModel(space, t.id, { harness, model: body.model ?? null }, o)));
     }
     if (body.archived === true) await engine.threads.archive(space, t.id);
     const fresh = await mustThread(req, t.id);
-    return inSpace(req, (db) => loadThread(db, fresh));
+    return loadThread(spaceOf(req), fresh);
   });
 
   app.get("/api/threads/:id/messages", { schema: { params: idParam, querystring: threadPageQuery } }, async (req) => {
     const space = spaceOf(req);
     const t = await mustThread(req, req.params.id);
-    return inSpace(req, (db) =>
-      loadTranscript(db, engine, space, t, {
-        ...(req.query.before !== undefined ? { before: req.query.before } : {}),
-        limit: req.query.limit,
-      }),
-    );
+    return loadTranscript(space, engine, t, {
+      ...(req.query.before !== undefined ? { before: req.query.before } : {}),
+      limit: req.query.limit,
+    });
   });
 
   app.post(
@@ -296,7 +293,7 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
       if (t.kind !== "agent") throw conflict("A routine's thread takes no messages.");
       const attachments: { path: string; mime: string }[] = [];
       if (req.body.attachmentIds.length) {
-        const segments = await inSpace(req, (db) => listThreadSegments(db, t.id));
+        const segments = await listThreadSegments(spaceOf(req), t.id);
         const roots = segments.reverse().map((s) => s.checkoutPath);
         for (const id of req.body.attachmentIds) {
           const found = await findAttachment(roots, id);
@@ -312,10 +309,8 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
         ...(attachments.length ? { attachments } : {}),
         ...(typeof key === "string" && key.length <= 200 ? { idempotencyKey: `thread:${t.id}:${key}` } : {}),
       }));
-      const { message, run } = await inSpace(req, async (db) => ({
-        message: await getMessage(db, sent.messageId),
-        run: sent.kind === "started" ? await getRun(db, sent.runId) : null,
-      }));
+      const message = await getMessage(space, sent.messageId);
+      const run = sent.kind === "started" ? await getRun(space, sent.runId) : null;
       if (!message) throw new ApiError("internal", "The message was not saved.");
       return reply.code(201).send({
         message: messageDto(message, attachmentUrlFor(space, t.id)),
@@ -330,7 +325,7 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
     async (req, reply) => {
       const space = spaceOf(req);
       const t = await mustLiveThread(req, req.params.id);
-      const m = await inSpace(req, (db) => getMessage(db, req.params.messageId));
+      const m = await getMessage(spaceOf(req), req.params.messageId);
       if (!m || m.threadId !== t.id) throw notFound("That message");
       const removed = await engine.threads.removeQueued(space, t.id, m.id);
       if (!removed) throw conflict("That message was sent already.");
@@ -351,7 +346,7 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
       if (upload.data.length === 0) throw invalid("That picture is empty.");
       if (upload.data.length > MAX_ATTACHMENT_BYTES) throw invalid("That picture is larger than 10 MB.");
       // Into the chat of the URL (its current segment), not the agent's default chat.
-      const segment = await inSpace(req, (db) => ensureCurrentSegment(db, t.id));
+      const segment = await ensureCurrentSegment(spaceOf(req), t.id);
       const id = randomUUID();
       const saved = await engine.sessions.saveAttachment(space, segment.id, { messageId: id, data: upload.data });
       const size = imageSize(upload.data);
@@ -373,7 +368,7 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
     { config: { spaceFromQuery: true }, schema: { params: z.object({ id: z.uuid(), attachmentId: z.uuid() }) } },
     async (req, reply) => {
       const t = await mustThread(req, req.params.id);
-      const segments = await inSpace(req, (db) => listThreadSegments(db, t.id));
+      const segments = await listThreadSegments(spaceOf(req), t.id);
       const found = await findAttachment(segments.reverse().map((s) => s.checkoutPath), req.params.attachmentId);
       if (!found) throw notFound("That picture");
       return reply
@@ -399,7 +394,7 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
       }),
     );
     const fresh = await mustThread(req, t.id);
-    return inSpace(req, (db) => loadThread(db, fresh));
+    return loadThread(spaceOf(req), fresh);
   });
 
   app.post("/api/threads/:id/read", { schema: { params: idParam, response: { 200: threadSchema } } }, async (req) => {
@@ -407,7 +402,7 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
     const t = await mustThread(req, req.params.id);
     await engine.threads.markRead(space, t.id);
     const fresh = await mustThread(req, t.id);
-    return inSpace(req, (db) => loadThread(db, fresh));
+    return loadThread(spaceOf(req), fresh);
   });
 }
 

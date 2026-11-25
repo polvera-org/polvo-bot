@@ -9,7 +9,7 @@
 - [ ] `pnpm turbo run build`
 - [ ] `pnpm lint` and `pnpm typecheck`
 - [ ] Tests for what I touched (say which):
-- [ ] Database tests ran with `TEST_DATABASE_URL` set (or: they were skipped, because ...)
+- [ ] Database tests ran on Postgres (`TEST_DATABASE_URL`) and/or SQLite (`POLVO_TEST_DB=sqlite`) (or: they were skipped, because ...)
 
 ## For a visual change
 

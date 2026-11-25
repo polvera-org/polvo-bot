@@ -49,9 +49,7 @@ describe.skipIf(!available)("github.fix: GitHub CI as input", () => {
     w = await world(db);
     w.gh.pull(REPO, { number: 1, sha: HEAD, files: [{ filename: "src/a.ts", patch: PATCH }] });
     w.gh.state.repos[REPO]!.actions = runs;
-    await w.scope.deps.store.run(w.space, (d) =>
-      saveGhIdentity(d, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() }),
-    );
+    await saveGhIdentity(w.space, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() });
     w.fakes.runs.respond(() => null);
     const tools = buildTools(() => w.scope);
     nodes = new Map(buildNodes(() => w.scope, new Map(tools.map((t) => [t.name, t]))).map((n) => [n.type, n]));
@@ -96,7 +94,7 @@ describe.skipIf(!available)("github.fix: GitHub CI as input", () => {
     const review = await setup([green]);
     const out = await run(ctx({ reviewId: review.id, findings: "ci", headSha: HEAD }));
     expect(out).toMatchObject({ status: "succeeded", output: { state: "skipped", reason: "nothing_to_fix" } });
-    const row = await w.scope.deps.store.run(w.space, (d) => getGhRun(d, (out as { output: GithubFixNodeOutput }).output.fixId));
+    const row = await getGhRun(w.space, (out as { output: GithubFixNodeOutput }).output.fixId);
     expect(row?.message).toContain("not red");
     expect(prompts()).toHaveLength(1); // the review's run only
   });

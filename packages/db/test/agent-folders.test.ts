@@ -8,26 +8,29 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { schemaNameForSpace } from "../src/index.js";
 import {
-  TENANT_MIGRATIONS,
   dropSpaceSchema,
-  getAgentWithGrants,
-  getSessionWorkspace,
-  isSessionPr,
-  listAgentWorkspaceIds,
-  listSessionWorkspaces,
   migrateLandlord,
   migrateTenant,
-  moveSessionWorkspaces,
-  schemaNameForSpace,
+  TENANT_MIGRATIONS,
+} from "../src/pg/migrate.js";
+import type { Db } from "../src/db.js";
+import { pgDb } from "../src/pg/db.js";
+import { BASE_URL, postgresReachable, SKIP_MESSAGE, pgOnly } from "./helpers.js";
+import {
+  getAgentWithGrants,
+  listAgentWorkspaceIds,
   setAgentWorkspaces,
+} from "../src/repos/agents.js";
+import {
+  getSessionWorkspace,
+  isSessionPr,
+  listSessionWorkspaces,
+  moveSessionWorkspaces,
   updateSessionWorkspace,
   upsertSessionWorkspace,
-} from "../src/index.js";
-import type { TenantDb } from "../src/index.js";
-import * as researchSchema from "../src/schema/research.js";
-import * as tenantSchema from "../src/schema/tenant.js";
-import { BASE_URL, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+} from "../src/repos/sessions.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -37,10 +40,10 @@ if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
  * migrated; the agent keeps that folder as its default and has no extras. Then extras and a
  * session's extra checkouts are written, read, and moved to the next segment.
  */
-describe.skipIf(!reachable)("tenant 0006: agent folders", () => {
+describe.skipIf(!reachable || pgOnly)("tenant 0006: agent folders", () => {
   const schemaName = schemaNameForSpace(randomUUID());
   const client = new pg.Client({ connectionString: BASE_URL });
-  let db: TenantDb;
+  let db: Db;
   let tmp: string;
   let agentId: string;
   const ws: string[] = [];
@@ -86,8 +89,8 @@ describe.skipIf(!reachable)("tenant 0006: agent folders", () => {
       [ws[0]],
     );
     agentId = a.rows[0]!.id;
-    await migrateTenant(schemaName, undefined, BASE_URL);
-    db = drizzle(client, { schema: { ...tenantSchema, ...researchSchema } });
+    await migrateTenant(schemaName, BASE_URL);
+    db = pgDb(client);
   });
 
   afterAll(async () => {
@@ -140,7 +143,10 @@ describe.skipIf(!reachable)("tenant 0006: agent folders", () => {
       checkoutPath: "/x",
     });
     await updateSessionWorkspace(db, s, ws[2]!, { prUrl: "https://github.com/o/r/pull/9" });
-    await client.query(`update sessions set pr_url = $1 where id = $2`, ["https://github.com/o/r/pull/11", s]);
+    await client.query(`update sessions set pr_url = $1 where id = $2`, [
+      "https://github.com/o/r/pull/11",
+      s,
+    ]);
     expect(await isSessionPr(db, "https://github.com/O/R/pull/9")).toBe(true);
     expect(await isSessionPr(db, "https://github.com/o/r/pull/11")).toBe(true);
     expect(await isSessionPr(db, "https://github.com/o/r/pull/10")).toBe(false);

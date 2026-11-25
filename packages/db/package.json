@@ -16,29 +16,32 @@
     "./github": {
       "types": "./dist/github.d.ts",
       "default": "./dist/github.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
     }
   },
   "files": [
     "dist",
-    "drizzle"
+    "drizzle",
+    "migrations"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint .",
     "test": "vitest run",
-    "db:migrate": "tsx src/cli.ts",
-    "db:generate": "pnpm db:generate:landlord && pnpm db:generate:tenant",
-    "db:generate:landlord": "drizzle-kit generate --config=drizzle-landlord.config.ts",
-    "db:generate:tenant": "drizzle-kit generate --config=drizzle-tenant.config.ts && node scripts/strip-public-schema.mjs"
+    "db:migrate": "tsx src/cli.ts"
   },
   "dependencies": {
     "drizzle-orm": "0.45.4",
-    "pg": "8.22.0"
+    "kysely": "0.29.8",
+    "pg": "8.22.0",
+    "sqlite-vec": "0.1.9"
   },
   "devDependencies": {
     "@types/pg": "8.20.0",
-    "drizzle-kit": "0.31.11",
     "tsx": "^4.19.0",
     "vitest": "^3.2.0"
   }

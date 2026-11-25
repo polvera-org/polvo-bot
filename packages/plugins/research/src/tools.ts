@@ -18,7 +18,6 @@ import {
   withSpend,
 } from "@polvo/kernel";
 import { RunNetwork } from "@polvo/kernel/harness";
-import { getDossier, latestSignals, listStorySources } from "@polvo/db/research";
 import { z } from "zod";
 
 import type { ClientFactory, Clients } from "./clients/types.js";
@@ -100,11 +99,13 @@ async function runStage(
   const run =
     "runKey" in open
       ? (
-          await deps.store.tx(ctx.space, (h) =>
-            openResearchRun(h, { key: open.runKey, trigger: triggerOf(ctx), at: deps.now() }),
-          )
+          await openResearchRun(deps.store, ctx.space, {
+            key: open.runKey,
+            trigger: triggerOf(ctx),
+            at: deps.now(),
+          })
         ).run
-      : await deps.store.run(ctx.space, (h) => getResearchRun(h, open.researchRunId));
+      : await getResearchRun(deps.store, ctx.space, open.researchRunId);
   if (!run)
     throw new Error(
       `There is no research run ${"researchRunId" in open ? open.researchRunId : ""} in this space.`,
@@ -133,13 +134,11 @@ async function runStage(
   const costMicrousd = env.meter.total;
   if (env.meter.refused) counts.budget_refused = 1;
   else
-    await deps.store.run(ctx.space, (h) =>
-      saveStage(h, run.id, stage, {
-        output: { counts },
-        costMicrousd,
-        finishedAt: deps.now().toISOString(),
-      }),
-    );
+    await saveStage(deps.store, ctx.space, run.id, stage, {
+      output: { counts },
+      costMicrousd,
+      finishedAt: deps.now().toISOString(),
+    });
   return {
     output: { researchRunId: run.id, stage, counts, costMicrousd, reused: false },
     costMicrousd,
@@ -308,52 +307,37 @@ export function storiesTool(deps: ToolDeps): ToolDef {
     untrusted: true,
     estimateCost: () => 0,
     async execute(input, ctx) {
-      const out = await deps.store.run(ctx.space, async (h) => {
-        const signals = (await latestSignals(h.db)).slice(0, input.limit);
-        const stories = [];
-        for (const s of signals) {
-          const storyId = Number((s.components as Record<string, unknown>).story_id) || null;
-          const [story] = storyId
-            ? await h.sql<{ outlet_count: number }>(
-                "select outlet_count from rs_stories where id = $1",
-                [storyId],
-              )
-            : [];
-          const sources = storyId ? (await listStorySources(h.db, storyId)).slice(0, 5) : [];
-          const d = storyId ? await getDossier(h.db, storyId) : null;
-          stories.push({
-            rank: s.rank,
-            headline: s.headline,
-            score: Math.round(s.score * 1000) / 1000,
-            storyId,
-            outlets: Number(story?.outlet_count ?? 0),
-            sources: sources.map((x) => ({ url: x.url, domain: x.domain, title: x.title })),
-            dossier: d ? (d.json as Record<string, unknown>) : null,
-          });
-        }
-        return { researchRunId: signals[0] ? Number(signals[0].runId) : null, stories };
-      });
+      const top = await deps.store.topResearchStories(ctx.space, input.limit);
+      const out = {
+        researchRunId: top[0] ? top[0].signal.runId : null,
+        stories: top.map((t) => ({
+          rank: t.signal.rank,
+          headline: t.signal.headline,
+          score: Math.round(t.signal.score * 1000) / 1000,
+          storyId: t.storyId,
+          outlets: t.outletCount,
+          sources: t.sources
+            .slice(0, 5)
+            .map((x) => ({ url: x.url, domain: x.domain, title: x.title })),
+          dossier: t.dossier ? (t.dossier.json as Record<string, unknown>) : null,
+        })),
+      };
       return { output: out, costMicrousd: 0 };
     },
   });
 }
 
 /** True when the URL is one the pipeline stored (an item or a story source): no new information. */
-async function isStoredUrl(deps: ToolDeps, ctx: ToolCallContext, url: string): Promise<boolean> {
-  const rows = await deps.store.run(ctx.space, (h) =>
-    h.sql<{ hit: number }>(
-      "select 1 as hit from rs_items where url_canonical = $1 union all select 1 from rs_story_sources where url = $1 limit 1",
-      [url],
-    ),
-  );
-  return rows.length > 0;
+function isStoredUrl(deps: ToolDeps, ctx: ToolCallContext, url: string): Promise<boolean> {
+  return deps.store.isStoredResearchUrl(ctx.space, url);
 }
 
 export const READ_QUERY_REFUSED =
   "research_read takes a plain article address. A link with a query string or a fragment is read only when it is one the research pipeline found.";
 export const READ_NETWORK_REFUSED =
   "This run has network off, so research_read reads only articles the research pipeline found. Ask the owner to switch the workspace's network on to read other pages.";
-export const READ_UNTRUSTED_REFUSED = "research_read is not available to a run on untrusted content.";
+export const READ_UNTRUSTED_REFUSED =
+  "research_read is not available to a run on untrusted content.";
 
 /**
  * Why `research_read` refuses this call, or null (S-05). The fetch runs in the API process, outside
@@ -364,7 +348,11 @@ export const READ_UNTRUSTED_REFUSED = "research_read is not available to a run o
  * The pipeline asks `confirm` only of outward tools, so this refuses where the design asked for
  * an approval card; the owner's way round is the workspace's network switch.
  */
-export async function readRefusal(deps: ToolDeps, url: string, ctx: ToolCallContext): Promise<string | null> {
+export async function readRefusal(
+  deps: ToolDeps,
+  url: string,
+  ctx: ToolCallContext,
+): Promise<string | null> {
   let parsed: URL;
   try {
     parsed = new URL(url);

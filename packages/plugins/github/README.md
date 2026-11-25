@@ -75,5 +75,6 @@ base only. No other http remote is ever allowed.
 pnpm --filter @polvo/plugin-github test
 ```
 
-The trigger, review, escalate, control and in-kernel tests need Postgres:
-`TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api`. Without it they are skipped.
+The trigger, review, escalate, control and in-kernel tests need a database: SQLite with
+`POLVO_TEST_DB=sqlite` (no server), or Postgres with
+`TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api`. With neither they are skipped.

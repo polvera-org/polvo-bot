@@ -1,6 +1,8 @@
 // The API's configuration, parsed once from an env-like object (architecture 14.4 names).
 // Every problem is collected and reported together, so a misconfigured host fails at boot with
 // one clear message instead of one variable at a time.
+import { dbConfigFrom } from "@polvo/db";
+import type { DbConfig } from "@polvo/db";
 import { isWorkspaceContainer } from "@polvo/engine";
 
 import { DEFAULT_TRUSTED_PROXY, parseTrustedProxy, trustsLoopback } from "./http/trusted-proxy.js";
@@ -10,8 +12,11 @@ import type { VapidKeys } from "./push/webpush.js";
 export type Isolation = "none" | "users";
 
 export interface ApiConfig {
-  /** `DATABASE_URL`. */
-  databaseUrl: string;
+  /**
+   * `POLVO_DB`: `postgres://…` or `sqlite:/absolute/dir`. `DATABASE_URL` alone still means
+   * Postgres; neither means SQLite under `$POLVO_DATA_DIR/db`.
+   */
+  database: DbConfig;
   /** `POLVO_DATA_DIR`: repos, checkouts, pages, run files. */
   dataDir: string;
   /** `POLVO_PUBLIC_URL`: the origin the web app is served from. CSRF and auth check against it. */
@@ -44,7 +49,7 @@ export interface ApiConfig {
   maxRuns: number;
   /**
    * `POLVO_TEST_PG_URL`: a superuser of a SEPARATE Postgres where each run gets its own test
-   * database (design 10.1). Never on the host and port of `DATABASE_URL`. Null: off. The engine
+   * database (design 10.1). Never on the host and port of the live Postgres. Null: off. The engine
    * reads the same variable (`engineConfigFromEnv`).
    */
   testPgUrl?: string | null;
@@ -154,8 +159,14 @@ export function loadConfig(env: Env): ApiConfig {
     return n;
   };
 
-  const databaseUrl = required("DATABASE_URL", "the Postgres connection string");
   const dataDir = required("POLVO_DATA_DIR", "the folder for repos, checkouts and pages");
+  let database: DbConfig = { kind: "sqlite", dir: "" };
+  try {
+    database = dbConfigFrom({ POLVO_DB: env.POLVO_DB, DATABASE_URL: env.DATABASE_URL, POLVO_DATA_DIR: env.POLVO_DATA_DIR });
+  } catch (err) {
+    problems.push(`POLVO_DB (or DATABASE_URL): ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const databaseUrl = database.kind === "postgres" ? database.url : null;
   const publicUrl = required("POLVO_PUBLIC_URL", "the address the web app is opened at");
   let publicOrigin = "";
   if (publicUrl) {
@@ -263,9 +274,9 @@ export function loadConfig(env: Env): ApiConfig {
     };
     const test = at(testPgUrl);
     if (!test) problems.push("POLVO_TEST_PG_URL must be a postgres:// URL.");
-    else if (test === at(databaseUrl))
+    else if (databaseUrl && test === at(databaseUrl))
       problems.push(
-        "POLVO_TEST_PG_URL points at the host and port of DATABASE_URL. It must be a separate Postgres.",
+        "POLVO_TEST_PG_URL points at the host and port of the live Postgres (POLVO_DB or DATABASE_URL). It must be a separate Postgres.",
       );
   }
 
@@ -277,7 +288,7 @@ export function loadConfig(env: Env): ApiConfig {
 
   if (problems.length) throw new ConfigError(problems);
   return {
-    databaseUrl,
+    database,
     dataDir,
     publicUrl,
     publicOrigin,

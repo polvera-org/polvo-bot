@@ -20,7 +20,6 @@ import {
 } from "@polvo/db";
 import type { ChildKind, ChildState, ReviewItem, ReviewKind, ReviewState } from "@polvo/db";
 
-import { inSpace } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import { defuse } from "../sessions/writeup.js";
 import { closeChild } from "./service.js";
@@ -148,53 +147,51 @@ const TARGET: Record<ReviewDecision, ReviewState> = {
 
 /** The view of an item, with the names the review screen shows. */
 export async function reviewViewOf(space: SpaceRef, item: ReviewItem): Promise<ReviewView> {
-  return inSpace(space, async (d) => {
-    const child = await getChild(d, item.childId);
-    if (!child) throw new EngineError("not_found", "That review item's child is gone.");
-    const childThread = await getThread(d, child.childThreadId);
-    const childAgent = childThread?.agentId ? await getAgent(d, childThread.agentId) : null;
-    const leadThread = await getThread(d, child.parentThreadId);
-    const leadAgent = leadThread?.agentId ? await getAgent(d, leadThread.agentId) : null;
-    const segment = await ensureCurrentSegment(d, child.childThreadId);
-    const workspace = segment.workspaceId ? await getWorkspace(d, segment.workspaceId) : null;
-    const leadName = leadAgent?.name ?? "";
-    return {
-      id: item.id,
-      kind: item.kind as ReviewKind,
-      state: item.state as ReviewState,
-      reasons: [...item.reasons],
-      files: item.files,
-      lines: item.lines,
-      note: item.note ?? null,
-      child: {
-        id: child.id,
-        threadId: child.childThreadId,
-        title: child.title,
-        agentId: childThread?.agentId ?? "",
-        agentName: childAgent?.name ?? "",
-        kind: child.kind as ChildKind,
-        state: child.state as ChildState,
-        branch: segment.branch ?? null,
-      },
-      lead: {
-        threadId: child.parentThreadId,
-        agentId: leadThread?.agentId ?? "",
-        agentName: leadName,
-        title: leadThread
-          ? leadThread.title.trim() || (leadThread.isDefault ? leadName : "New chat")
-          : "",
-      },
-      workspaceName: workspace?.name ?? null,
-      prUrl: child.prUrl ?? null,
-      createdAt: item.createdAt,
-      decidedAt: item.decidedAt ?? null,
-    };
-  });
+  const child = await getChild(space, item.childId);
+  if (!child) throw new EngineError("not_found", "That review item's child is gone.");
+  const childThread = await getThread(space, child.childThreadId);
+  const childAgent = childThread?.agentId ? await getAgent(space, childThread.agentId) : null;
+  const leadThread = await getThread(space, child.parentThreadId);
+  const leadAgent = leadThread?.agentId ? await getAgent(space, leadThread.agentId) : null;
+  const segment = await ensureCurrentSegment(space, child.childThreadId);
+  const workspace = segment.workspaceId ? await getWorkspace(space, segment.workspaceId) : null;
+  const leadName = leadAgent?.name ?? "";
+  return {
+    id: item.id,
+    kind: item.kind as ReviewKind,
+    state: item.state as ReviewState,
+    reasons: [...item.reasons],
+    files: item.files,
+    lines: item.lines,
+    note: item.note ?? null,
+    child: {
+      id: child.id,
+      threadId: child.childThreadId,
+      title: child.title,
+      agentId: childThread?.agentId ?? "",
+      agentName: childAgent?.name ?? "",
+      kind: child.kind as ChildKind,
+      state: child.state as ChildState,
+      branch: segment.branch ?? null,
+    },
+    lead: {
+      threadId: child.parentThreadId,
+      agentId: leadThread?.agentId ?? "",
+      agentName: leadName,
+      title: leadThread
+        ? leadThread.title.trim() || (leadThread.isDefault ? leadName : "New chat")
+        : "",
+    },
+    workspaceName: workspace?.name ?? null,
+    prUrl: child.prUrl ?? null,
+    createdAt: item.createdAt,
+    decidedAt: item.decidedAt ?? null,
+  };
 }
 
 export function createReviewService(ctx: Ctx): ReviewService {
   async function list(space: SpaceRef): Promise<ReviewView[]> {
-    const items = await inSpace(space, (d) => listReviewItems(d));
+    const items = await listReviewItems(space);
     const out: ReviewView[] = [];
     for (const item of items) {
       try {
@@ -207,7 +204,7 @@ export function createReviewService(ctx: Ctx): ReviewService {
   }
 
   async function ready(space: SpaceRef): Promise<ChildView[]> {
-    const rows = await inSpace(space, (d) => listChildrenInStates(d, READY_STATES));
+    const rows = await listChildrenInStates(space, READY_STATES);
     const out: ChildView[] = [];
     for (const row of rows) {
       if (row.closedAt || row.kind !== "stacked") continue;
@@ -222,7 +219,7 @@ export function createReviewService(ctx: Ctx): ReviewService {
   }
 
   async function waiting(space: SpaceRef): Promise<WaitingChild[]> {
-    const rows = await inSpace(space, (d) => listChildrenInStates(d, WAIT_STATES));
+    const rows = await listChildrenInStates(space, WAIT_STATES);
     const out: WaitingChild[] = [];
     for (const row of rows) {
       if (row.closedAt || row.kind === "scratch" || row.state === "done") continue;
@@ -242,7 +239,7 @@ export function createReviewService(ctx: Ctx): ReviewService {
     itemId: string,
     o: { decision: ReviewDecision; note?: string; by: { userId: string } },
   ): Promise<{ item: ReviewView; outcome: MergeOutcome | null }> {
-    const found = await inSpace(space, (d) => getReviewItem(d, itemId));
+    const found = await getReviewItem(space, itemId);
     if (!found) throw new EngineError("not_found", "That review item does not exist.");
     const forPr = o.decision === "done";
     if (forPr !== (found.kind === "pull_request"))
@@ -254,22 +251,20 @@ export function createReviewService(ctx: Ctx): ReviewService {
       );
     if (o.decision === "send_back" && !o.note?.trim())
       throw new EngineError("invalid", "A note is required to send back.");
-    const child = await inSpace(space, (d) => getChild(d, found.childId));
+    const child = await getChild(space, found.childId);
     if (!child) throw new EngineError("not_found", "That review item's child is gone.");
     const note = o.note?.trim() || null;
 
     // The decision first: whoever moves the item out of `open` decides it.
-    const moved = await inSpace(space, (d) =>
-      setReviewState(d, itemId, TARGET[o.decision], {
-        from: ["open"],
-        by: o.by.userId,
-        ...(o.decision === "approve" ? {} : { note }),
-      }),
-    );
+    const moved = await setReviewState(space, itemId, TARGET[o.decision], {
+      from: ["open"],
+      by: o.by.userId,
+      ...(o.decision === "approve" ? {} : { note }),
+    });
     if (!moved) throw new EngineError("not_open", "This review item was already decided.");
 
     const outcome = await ctx.leadLocks.run(child.parentThreadId, async () => {
-      const now = (await inSpace(space, (d) => getChild(d, child.id))) ?? child;
+      const now = (await getChild(space, child.id)) ?? child;
       switch (o.decision) {
         case "approve":
           return mergeApprovedLocked(ctx, space, now.parentThreadId, moved);
@@ -326,13 +321,13 @@ export function createReviewService(ctx: Ctx): ReviewService {
         }
       }
     });
-    const fresh = (await inSpace(space, (d) => getReviewItem(d, itemId))) ?? moved;
+    const fresh = (await getReviewItem(space, itemId)) ?? moved;
     return { item: await reviewViewOf(space, fresh), outcome };
   }
 
   return {
     list,
-    count: (space) => inSpace(space, (d) => countOpenReviewItems(d)),
+    count: (space) => countOpenReviewItems(space),
     ready,
     waiting,
     decide,

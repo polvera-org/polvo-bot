@@ -39,10 +39,12 @@ area's folder. Tests live in `test/<area>/`.
 | `src/isolation`  | `workspace-container` | The boot self-test of the walls; `isolationProven` (design 9.3) |
 | `src/harness-install` | `workspace-container` | Installs the pinned Claude Code and Cursor CLIs under `/opt/polvo-harness` in the container: download, signature or pinned hash, atomic `current` switch |
 
-Tests that need Postgres read `TEST_DATABASE_URL` (else `POLVO_TEST_DATABASE_URL`, which a run
-slot provides) and skip (saying so) without it:
+Tests that need a database run on SQLite with `POLVO_TEST_DB=sqlite` (no server), or on Postgres
+from `TEST_DATABASE_URL` (else `POLVO_TEST_DATABASE_URL`, which a run slot provides), and skip
+(saying so) with neither:
 
 ```sh
+POLVO_TEST_DB=sqlite pnpm --filter @polvo/engine test
 docker exec polvo-pg createdb -U polvo polvo_engine_safety   # once
 TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_engine_safety pnpm --filter @polvo/engine test
 ```
@@ -179,7 +181,7 @@ describeRefusal(refusal, timezone, { estimated? }) -> "The space's weekly budget
 ```
 
 - **Weeks** start Monday 00:00 in the space's time zone; `resetsAt` is the next Monday, computed
-  by Postgres so DST is right. Automation days start at 00:00 likewise.
+  in the space's time zone so DST is right. Automation days start at 00:00 likewise.
 - **`check`** refuses `space_week` or `agent_week` when the cap is used up or the estimate would
   cross it. It never refuses on the per-call cap: above it a tool needs **approval**
   (`needsCallApproval`), as pipeline step 5 says. `run` is refused by `planRun`, not `check`.
@@ -766,7 +768,8 @@ Notes for `assemble`:
 
 ## Guarantees and where each is tested
 
-Tests use the kernel's fake harness, real Postgres and real git repositories
+Tests use the kernel's fake harness, a real database (Postgres, or SQLite with
+`POLVO_TEST_DB=sqlite`) and real git repositories
 (`test/support/engine.ts`). Database for this step:
 
 ```sh

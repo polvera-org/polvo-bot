@@ -49,8 +49,10 @@ It does, in order:
 3. Writes what the container may see of the checkout, an allowlist (see "What a run user can
    read"). It stops when something the API needs is missing (a package's `dist`, `node_modules`).
 4. Starts the Compose project `polvo-dev`: `workspace`, `db` and `test-db`
-   (`deploy/workspace/compose.yaml` with `compose.dev.yaml`). It waits until all three are
-   healthy; the workspace runs the migrations, then the API.
+   (`deploy/workspace/compose.yaml` with `compose.postgres.yaml` and `compose.dev.yaml`). It waits
+   until all three are healthy; the workspace runs the migrations, then the API. The development
+   stack stays on Postgres (an installed polvo defaults to SQLite): its `db` is also where the
+   Postgres test runs below create their scratch databases.
 5. Checks the walls, as run user 61001: the mount holds the allowlist and nothing else, four probe
    files it plants in the checkout first are not there, no other user's environment is readable,
    and `node`, `pnpm` and `git` run. Then `polvo verify`, the API's boot
@@ -235,12 +237,13 @@ workspace container whatever the flag says). Left unset, `POLVO_ISOLATION` is `u
   own sandbox around every shell command, edits limited to the agent's folder, and polvo asking you
   before anything that needs permission.
 
-Only with the container stack stopped (both want 4420), and with a Postgres the host reaches,
-such as `polvo-pg` (the stack's `db` is removed by `pnpm dev:stack:stop`):
+Only with the container stack stopped (both want 4420). The database is SQLite under
+`POLVO_DATA_DIR/db` unless you set `POLVO_DB` to a Postgres the host reaches, such as `polvo-pg`
+(the stack's `db` is removed by `pnpm dev:stack:stop`):
 
 ```sh
 cp apps/api/.env.example apps/api/.env && chmod 600 apps/api/.env
-#   fill in DATABASE_URL, POLVO_DATA_DIR (an absolute folder that exists), POLVO_PUBLIC_URL=
+#   fill in POLVO_DATA_DIR (an absolute folder that exists), POLVO_DB if not SQLite, POLVO_PUBLIC_URL=
 #   http://localhost:4410, BETTER_AUTH_SECRET and CREDENTIALS_MASTER_KEY (openssl rand -hex 32);
 #   uncomment POLVO_ISOLATION=none and POLVO_UNSAFE_NO_ISOLATION=1 (you accept the above)
 node --env-file=apps/api/.env apps/api/bin/polvo.mjs migrate
@@ -260,8 +263,9 @@ pnpm --filter @polvo/api test     # unit, contract and end-to-end tests, in one 
 pnpm test                         # every package (turbo; unchanged packages come from cache)
 ```
 
-The end-to-end tests need `TEST_DATABASE_URL` pointing at a scratch database (never `polvo`), for
-example `postgres://polvo:polvo@127.0.0.1:5440/polvo_api`. Port 5440 is the stack's `db` (create
+The database and end-to-end tests run on SQLite with `POLVO_TEST_DB=sqlite` (a fresh directory
+per test file, no server), or on Postgres with `TEST_DATABASE_URL` pointing at a scratch database
+(never `polvo`), for example `postgres://polvo:polvo@127.0.0.1:5440/polvo_api`. Port 5440 is the stack's `db` (create
 the scratch database with `docker compose -p polvo-dev exec db createdb -U polvo polvo_api`), or
 `polvo-pg` while it still holds the port. Each test file makes
 its own throwaway database there and drops it afterwards. They use a fake agent harness and a
@@ -273,16 +277,19 @@ Every test command, and how to create the scratch database, is in "Tests" in
 
 ## CI on GitHub
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs one job, `check` (install, build,
-lint, typecheck, test) on `ubuntu-24.04`, against Postgres 17 with pgvector. The full guide is
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs install, build, lint, typecheck
+and test on `ubuntu-24.04`, with the database suites on Postgres 17 with pgvector and again on
+SQLite. The full guide is
 "Continuous integration" in [CONTRIBUTING.md](../CONTRIBUTING.md#continuous-integration); in short:
 
-- **PRs into `dev` or `main`:** the affected packages only (`check (affected)`), or the full suite
-  when the PR changes any file outside `apps/` and `packages/`. **Pushes to `dev` and `main`:** the
-  full suite, with turbo's cache. **Docs only** (root Markdown, `docs/` except `docs/design/`):
-  CI does not run. Drafts and the `dev` to `main` PR are skipped.
+- **PRs into `dev` or `main`, and pushes to them:** only the changed packages are tested (a file
+  under the package changed); their dependents are typechecked, not tested. A change outside the
+  packages runs the script tests. The full suite only when someone runs the workflow by hand with
+  "Check everything". **Docs only** (root Markdown, `docs/` except `docs/design/`): CI does not
+  run. Drafts and the `dev` to `main` PR are skipped.
 - **Postgres in CI** is a `pgvector/pgvector:0.8.0-pg17` container on `127.0.0.1:5440`, with
-  `TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. Locally the database suites skip when
+  `TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. The SQLite leg sets `POLVO_TEST_DB=sqlite`
+  and starts no container. Locally the database suites skip when
   `TEST_DATABASE_URL` is unset or Postgres does not answer; with `POLVO_REQUIRE_TEST_DB`
   (`1`, `true` or `yes`) they fail instead. That is the one difference you want when you
   reproduce CI.
