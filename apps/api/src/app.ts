@@ -36,6 +36,7 @@ import { githubRoutes } from "./routes/github.js";
 import { instanceRoutes } from "./routes/instance.js";
 import { marketRoutes } from "./routes/market.js";
 import { officeRoutes } from "./routes/office.js";
+import { pagesOpenRoutes } from "./routes/pages-open.js";
 import { pluginRoutes } from "./routes/plugins.js";
 import { proposalRoutes } from "./routes/proposals.js";
 import { pushRoutes } from "./routes/push.js";
@@ -74,6 +75,8 @@ export interface RouteInfo {
   /** Reachable without a session (by the guard's public list). */
   public: boolean;
   space: boolean;
+  /** Without a session: a 302 to the web app instead of a 401 (`config.signedOut`). */
+  signedOutRedirect: boolean;
 }
 
 declare module "fastify" {
@@ -133,6 +136,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
         url: r.url,
         public: isPublicPath(r.url.replace(/\/\*$/, "/x")),
         space: r.config?.space !== "none",
+        signedOutRedirect: r.config?.signedOut === "redirect",
       });
     }
   });
@@ -172,6 +176,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   automationRoutes(z, ctx);
   githubRoutes(z, ctx);
   pushRoutes(z, ctx);
+  pagesOpenRoutes(z, ctx);
 
   // Pages: the package's own routes, with its own error handler, under the guard.
   await app.register(pagesRoutes, {

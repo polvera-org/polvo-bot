@@ -273,6 +273,9 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
 
   // Pages: the store, the service, the target. The listener starts in `start()`.
   const pagesBase = (config.pagesUrl ?? `http://127.0.0.1:${ports.pages}`).replace(/\/+$/, "");
+  // The live-link key, derived from the auth secret so links survive a restart without a second
+  // secret. The pages listener checks the tokens; the app's hand-off route mints them too.
+  const pagesLiveSecret = createHmac("sha256", config.authSecret).update("polvo-pages-live-links").digest();
   const store = createDeployStore(path.join(dataDir, "pages"));
   const pagesLog = log.child({ area: "pages" });
   const pages = createPagesService({
@@ -396,7 +399,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     credentials,
     workspaces,
     automations,
-    pages: { service: pages },
+    pages: { service: pages, live: { secret: pagesLiveSecret, baseUrl: pagesBase } },
     catalog,
     assist: createAssist({ ...routerCfg, redact }),
     redactor,
@@ -421,13 +424,15 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   // A degraded space is retried when a request for it arrives (after the guard has set `req.space`).
   app.addHook("preHandler", (req) => spaces.retryHook(req));
 
-  // The pages listener accepts the owner's session cookie: same host, another port. Its live-link
-  // key is derived from the auth secret, so links survive a restart without a second secret.
+  // The pages listener reads the owner's session cookie only when it is on the app's host (another
+  // port). On its own host (POLVO_PAGES_URL, e.g. pages.<app host>) the `__Host-` cookies never
+  // arrive, so a live entry without a session hands off to `GET /api/pages/open/…` on the app.
   const pagesServer: PagesServer = createPagesServer({
     log: pagesLog,
     service: pages,
-    secret: createHmac("sha256", config.authSecret).update("polvo-pages-live-links").digest(),
+    secret: pagesLiveSecret,
     appUrl: config.publicUrl,
+    pagesUrl: pagesBase,
     allowedHosts: config.allowedHosts ?? [],
     async verifySession(req) {
       try {

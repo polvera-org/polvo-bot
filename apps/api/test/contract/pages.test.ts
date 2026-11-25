@@ -199,8 +199,11 @@ describe.skipIf(!reachable)("contract: pages", () => {
     const url = live.page.liveUrl!;
     expect(url).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${stack.pagesPort}/`));
 
-    // The pages listener: no session is 401; with it a redirect to a signed address, then the page.
-    expect((await fetch(url, { redirect: "manual" })).status).toBe(401);
+    // The pages listener: no session hands off to the app (another origin here); with it a
+    // redirect to a signed address, then the page.
+    const handOff = await fetch(url, { redirect: "manual" });
+    expect(handOff.status).toBe(302);
+    expect(handOff.headers.get("location")).toBe(`${ORIGIN}/api/pages/open${new URL(url).pathname}`);
     const entry = await fetch(url, { redirect: "manual", headers: { cookie: c.cookie } });
     expect(entry.status).toBe(302);
     const signed = new URL(entry.headers.get("location")!, url);
@@ -208,6 +211,54 @@ describe.skipIf(!reachable)("contract: pages", () => {
     const html = await fetch(signed, { redirect: "manual" });
     expect(html.status).toBe(200);
     expect(await html.text()).toContain("First page body");
+  });
+
+  it("open (the sign-in hand-off): signed in, the app sends the browser back to the listener with a token it accepts", async () => {
+    const live = (await getPage("hello")).page.liveUrl!;
+    const pagesOrigin = new URL(live).origin;
+    const slug = new URL(live).pathname.split("/")[1]!;
+    const open = (path: string, client: Client = c) => client.get(`/api/pages/open/${path}`);
+
+    // Signed in: 302 to the pages listener's /_v/ address, path and query kept, never cached.
+    const r = await open(`${slug}/hello/?tab=2`);
+    expect(r.status, r.text).toBe(302);
+    expect(r.headers.get("cache-control")).toBe("private, no-store");
+    const to = new URL(r.headers.get("location")!);
+    expect(to.origin).toBe(pagesOrigin);
+    expect(`${to.pathname}${to.search}`).toMatch(new RegExp(`^/_v/[0-9]+\\.[A-Za-z0-9_-]{43}/${slug}/hello/\\?tab=2$`));
+    const html = await fetch(to, { redirect: "manual" });
+    expect(html.status).toBe(200);
+    expect(await html.text()).toContain("First page body");
+
+    // A deeper path (no trailing slash on the page) keeps its rest.
+    const deep = await open(`${slug}/hello/about/team.html?x=a%20b`);
+    expect(deep.status).toBe(302);
+    expect(new URL(deep.headers.get("location")!).pathname).toMatch(new RegExp(`/${slug}/hello/about/team\\.html$`));
+    expect(new URL(deep.headers.get("location")!).search).toBe("?x=a%20b");
+    const bare = await open(`${slug}/hello`);
+    expect(new URL(bare.headers.get("location")!).pathname).toMatch(new RegExp(`/${slug}/hello/$`));
+
+    // The redirect only ever goes to the pages address, whatever the path or Host says.
+    for (const path of [`${slug}/hello/https:/evil.example/`, `${slug}/hello/@evil.example`]) {
+      const x = await open(path);
+      expect(x.status, path).toBe(302);
+      expect(new URL(x.headers.get("location")!).origin, path).toBe(pagesOrigin);
+    }
+    const hosted = await c.call("GET", `/api/pages/open/${slug}/hello/`, undefined, { "x-forwarded-host": "evil.example" });
+    expect(new URL(hosted.headers.get("location")!).origin).toBe(pagesOrigin);
+
+    // Unknown space, unknown page, or an unusable path: 404 in the error shape.
+    for (const path of [`nope-space/hello/`, `${slug}/nope-page/`, `${slug}/`, `${slug}/hello//evil.example/`, `${slug}/hello/.git/config`]) {
+      const x = await open(path);
+      expect(x.status, path).toBe(404);
+      expect(errorBody.parse(x.json).error.code).toBe("not_found");
+    }
+
+    // Signed out: to the web app's door (sign-in), not a 401 body.
+    const anon = await open(`${slug}/hello/`, new Client(stack.urls.api));
+    expect(anon.status).toBe(302);
+    expect(anon.headers.get("location")).toBe("/");
+    expect(anon.headers.get("cache-control")).toBe("private, no-store");
   });
 
   it("publishing the version that is already live is refused in words", async () => {
@@ -305,6 +356,8 @@ describe.skipIf(!reachable)("contract: pages", () => {
     expect(g.deployments.every((d) => !d.live)).toBe(true);
     const entry = await fetch(before, { redirect: "manual", headers: { cookie: c.cookie } });
     expect(entry.status).toBe(404);
+    // The app's hand-off says the same.
+    expect((await c.get(`/api/pages/open${new URL(before).pathname}`)).status).toBe(404);
     // And it can go live again.
     await publish("hello", 2);
     expect((await getPage("hello")).page.liveVersion).toBe(2);

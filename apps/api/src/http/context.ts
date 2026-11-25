@@ -25,6 +25,11 @@ declare module "fastify" {
     sse?: boolean;
     /** GET/HEAD only: `?space=` is accepted in place of the header (an `<img src>` URL). */
     spaceFromQuery?: boolean;
+    /**
+     * `"redirect"`: a browser navigation, not a fetch. Without a session the guard answers 302 to
+     * the web app (`/`, whose door leads to sign-in) instead of a 401 body.
+     */
+    signedOut?: "redirect";
   }
 }
 

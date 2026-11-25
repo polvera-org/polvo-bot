@@ -32,6 +32,11 @@ export interface ApiDeps {
     service: PagesService;
     /** The binding of an approval, to finish an owner publish after it was approved. */
     approvalBinding?: (space: SpaceRef, approvalId: string) => Promise<unknown>;
+    /**
+     * For the sign-in hand-off (`GET /api/pages/open/…`): the pages listener's live-link key and
+     * its public address. Absent (hand-built test deps): that route answers 404.
+     */
+    live?: { secret: Buffer; baseUrl: string };
   };
   /** `@polvo/bundles`'s `catalog`. */
   catalog: Catalog;
