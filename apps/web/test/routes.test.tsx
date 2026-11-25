@@ -24,7 +24,7 @@ async function expectView(path: string, heading?: string | RegExp) {
   );
   expect(h1s.length).toBeGreaterThan(0);
   expect(screen.queryByText("This view couldn't load.")).toBeNull();
-  // The frame is there: the chat list and the strip with its six places, Overview first.
+  // The frame is there: the chat list and the strip with its six places, Home first.
   expect(screen.getByRole("complementary", { name: "Chats" })).toBeInTheDocument();
   const dock = screen.getByRole("navigation", { name: "Main" });
   expect(
