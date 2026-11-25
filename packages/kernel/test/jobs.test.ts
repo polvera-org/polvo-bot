@@ -1,5 +1,5 @@
 // ctx.jobs (contract G4, design K8): pollers and one-off jobs, on a fake clock.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   CHECK_MS,
@@ -14,8 +14,15 @@ import { createFakeJobClock, createTestHost, type TestHost } from "../src/testin
 const MIN = 60_000;
 const hosts: TestHost[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   while (hosts.length) await hosts.pop()!.dispose();
 });
+
+/**
+ * The tick and job deadlines (kernel `guard`, on the global timers) on a fake clock too: they pass
+ * when the test moves it, not when a loaded machine is slow. The job clock stays its own.
+ */
+const fakeDeadlines = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
 /** A plugin whose enable hands its context out; `setup` registers jobs. */
 async function start(setup: (ctx: SpaceContext) => void = () => undefined) {
@@ -153,6 +160,7 @@ describe("ctx.jobs.poller", () => {
   });
 
   it("aborts a tick that hangs at timeoutMs and goes on", async () => {
+    fakeDeadlines();
     const signals: AbortSignal[] = [];
     const { clock, status } = await start((ctx) => {
       ctx.jobs.poller({
@@ -170,7 +178,9 @@ describe("ctx.jobs.poller", () => {
       });
     });
     await clock.advance(0);
-    await new Promise((r) => setTimeout(r, 60));
+    await vi.advanceTimersByTimeAsync(29);
+    expect(signals[0]!.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
     expect(signals[0]!.aborted).toBe(true);
     expect(status().failures?.lastError).toMatch(/timed out/);
     await clock.advance(15_000);
@@ -340,6 +350,7 @@ describe("ctx.jobs.poller", () => {
 
 describe("ctx.jobs.run", () => {
   it("runs once per key at a time, records failures, and times out", async () => {
+    fakeDeadlines();
     let ctx!: SpaceContext;
     const { status } = await start((c) => (ctx = c));
     const gate = deferred();
@@ -354,7 +365,7 @@ describe("ctx.jobs.run", () => {
     });
     expect(runs).toBe(1);
     gate.resolve();
-    await new Promise((r) => setTimeout(r, 5));
+    await vi.advanceTimersByTimeAsync(0);
     ctx.jobs.run("sync", () => {
       runs += 1;
       return Promise.resolve();
@@ -370,7 +381,7 @@ describe("ctx.jobs.run", () => {
         ),
       { timeoutMs: 20 },
     );
-    await new Promise((r) => setTimeout(r, 50));
+    await vi.advanceTimersByTimeAsync(20);
     expect(status().failures).toMatchObject({ count: 2, lastOp: "job" });
     expect(status().failures?.lastError).toMatch(/timed out/);
   });
