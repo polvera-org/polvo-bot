@@ -101,7 +101,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/juno",
     kind: "agent",
-    version: "2",
+    version: "3",
     name: "Juno",
     summary: "Breaks a goal into small steps and says what to do first.",
     pitch:
@@ -115,7 +115,7 @@ export const CORE_SOURCE: CoreSource[] = [
     skills: ["core/break-down-a-request", "core/keep-memory-tidy"],
     directChat: true,
     traits: {
-      role: "operator",
+      role: "planner",
       tone: "warm",
       autonomy: "ask-first",
       detail: "short",
@@ -128,7 +128,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/noor",
     kind: "agent",
-    version: "2",
+    version: "3",
     name: "Noor",
     summary: "Pins down what you mean, so everyone knows when it is done.",
     pitch:
@@ -142,7 +142,7 @@ export const CORE_SOURCE: CoreSource[] = [
     skills: ["core/define-done", "core/keep-memory-tidy"],
     directChat: true,
     traits: {
-      role: "researcher",
+      role: "planner",
       tone: "plain",
       autonomy: "ask-first",
       detail: "short",

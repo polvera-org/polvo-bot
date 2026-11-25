@@ -24,7 +24,7 @@
     "hash": "a6632e98dbf70776002ec5865df2e2b640b7eb24fe2d80f0701170ba5d90b76c"
   },
   "core/juno": {
-    "version": 2,
+    "version": 3,
     "hash": "b07bceb3ce79d1d2e262f2afc31683a87ea49c105d2b20fa84f3ffce399d6a28"
   },
   "core/keep-memory-tidy": {
@@ -44,7 +44,7 @@
     "hash": "54c1d7e4dc697677a885fccfdd847c86734293c603f5acc810bafcf5de52c568"
   },
   "core/noor": {
-    "version": 2,
+    "version": 3,
     "hash": "ef297313abadc83196d8a21f43b639d9ff430c11086625aa68051a527058c181"
   },
   "core/pixel": {
