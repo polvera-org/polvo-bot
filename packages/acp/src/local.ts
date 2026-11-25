@@ -16,7 +16,7 @@ import { lstat, mkdir, mkdtemp, open, rm, rmdir, symlink, unlink, type FileHandl
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { errorMessage, sleep } from "@polvo/base";
+import { clip, errorMessage, sleep } from "@polvo/base";
 import { exists, isErrno } from "@polvo/base/node";
 import {
   DEFAULT_RUN_LIMITS,
@@ -45,6 +45,7 @@ const FOLDER_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NO
 const MAX_CLIMB = 64;
 const RM_BIN = "/bin/rm";
 const FIND_BIN = "/usr/bin/find";
+const CHMOD_BIN = "/bin/chmod";
 /** The env of a delete run as the run user: nothing but a PATH. */
 const DELETE_ENV = { PATH: "/usr/bin:/bin" };
 const DELETE_TIMEOUT_MS = 60_000;
@@ -263,14 +264,34 @@ async function foldersUpToCheckout(root: string): Promise<string[]> {
 }
 
 /**
- * Removes one control path from the checkout: as the run user, whose tree it is (a link swapped in
- * mid-walk only reaches what that user could delete anyway), and then it must be gone, else the
- * run is refused. Without a run user the host is that user.
+ * Owner rights back on every folder under `top`, so a `chmod 0500 .agents` by an earlier run of
+ * the space cannot refuse every later one (review N2). Run as the user who deletes, on their own
+ * tree: `find -P` never follows a link, `-exec … ;` opens each folder before find reads it, and
+ * chmod can only give that user rights over what it owns already.
  */
-async function removeInCheckout(path: string, runAs: RunAs | null, ops: LocalOps): Promise<void> {
-  if (runAs) await runDelete(ops, RM_BIN, ["-rf", "--", path], runAs);
-  else await rm(path, { recursive: true, force: true });
-  if (await present(path)) throw new Error("it is still there");
+const ownerRights = (top: string) => ["-P", top, "-xdev", "-type", "d", "-exec", CHMOD_BIN, "u+rwx", "{}", ";"];
+
+/** The last line of a delete's stderr, short. */
+const lastLine = (text: string) => clip(text.trim().split("\n").at(-1) ?? "", 200);
+
+/**
+ * Removes one control path from the checkout: as the run user, whose tree it is (a link swapped in
+ * mid-walk only reaches what that user could delete anyway), after giving that user back the
+ * rights on the folders of `top` (the control path's first part), and then it must be gone, else
+ * the run is refused with why. Without a run user the host is that user.
+ */
+async function removeInCheckout(path: string, top: string, runAs: RunAs | null, ops: LocalOps): Promise<void> {
+  await runDelete(ops, FIND_BIN, ownerRights(top), runAs);
+  let why = "";
+  if (runAs) {
+    const r = await runDelete(ops, RM_BIN, ["-rf", "--", path], runAs);
+    if (!r.ok) why = lastLine(r.stderr) || r.error || "";
+  } else {
+    await rm(path, { recursive: true, force: true }).catch((err: unknown) => {
+      why = errorMessage(err);
+    });
+  }
+  if (await present(path)) throw new Error(why ? `it is still there (${why})` : "it is still there");
 }
 
 /**
@@ -295,9 +316,13 @@ async function removeControlPath(dir: string, rel: string, runAs: RunAs | null, 
     if (i < parts.length - 1 && !link && !folder) return null;
     if (i < parts.length - 1 && !link) continue;
     try {
-      await removeInCheckout(path, runAs, ops);
+      await removeInCheckout(path, join(dir, parts[0]!), runAs, ops);
     } catch (err) {
-      throw new AcpError("refused_run", `polvo could not remove ${path}, which can start programs, so the run was not started.`, { cause: err });
+      throw new AcpError(
+        "refused_run",
+        `polvo could not remove ${path}, which can start programs, so the run was not started: ${errorMessage(err)}. Remove it from the workspace, or reset the workspace.`,
+        { cause: err },
+      );
     }
     return path;
   }

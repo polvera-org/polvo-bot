@@ -33,16 +33,25 @@ interface ExecCall {
   runAs: RunAs | null;
 }
 
-/** Stands in for a command run as the run user: records it and, with `act`, does what it says. */
-function fakeExec(calls: ExecCall[], act = true): typeof execCapture {
+/**
+ * Stands in for a command run as the run user: records it and, with `act`, does what it says (the
+ * owner-rights `find … -exec chmod` changes nothing here: the test owns every folder). `rmFails`:
+ * the delete fails with that stderr and leaves everything.
+ */
+function fakeExec(calls: ExecCall[], act = true, rmFails?: string): typeof execCapture {
   return (bin, args, opts) => {
     calls.push({ bin, args, runAs: opts.runAs ?? null });
+    if (bin === "/bin/rm" && rmFails !== undefined)
+      return Promise.resolve({ ok: false, code: 1, stdout: "", stderr: rmFails, error: "exit 1" });
     if (act && bin === "/bin/rm") for (const p of args.slice(2)) rmSync(p, { recursive: true, force: true });
-    if (act && bin === "/usr/bin/find" && existsSync(args[1]!))
+    if (act && bin === "/usr/bin/find" && args.includes("-delete") && existsSync(args[1]!))
       for (const e of readdirSync(args[1]!)) rmSync(join(args[1]!, e), { recursive: true, force: true });
     return Promise.resolve({ ok: true, code: 0, stdout: "", stderr: "", error: null });
   };
 }
+
+/** The owner-rights pass before a delete of the control path whose first part is `top`. */
+const ownerRights = (top: string) => ["-P", top, "-xdev", "-type", "d", "-exec", "/bin/chmod", "u+rwx", "{}", ";"];
 
 const put = (path: string, content = "x") => {
   mkdirSync(join(path, ".."), { recursive: true });
@@ -105,7 +114,44 @@ describe("stripControlFiles", () => {
     const runAs = fakeRunAs();
     const removed = await stripControlFiles({ roots: [r.workdir], paths: [".testagent"], runAs, ops: { exec: fakeExec(calls) } });
     expect(removed).toEqual([join(r.workdir, ".testagent")]);
-    expect(calls).toEqual([{ bin: "/bin/rm", args: ["-rf", "--", join(r.workdir, ".testagent")], runAs }]);
+    expect(calls).toEqual([
+      { bin: "/usr/bin/find", args: ownerRights(join(r.workdir, ".testagent")), runAs },
+      { bin: "/bin/rm", args: ["-rf", "--", join(r.workdir, ".testagent")], runAs },
+    ]);
+    expect(existsSync(join(r.workdir, ".testagent"))).toBe(false);
+  });
+
+  it("the owner rights pass covers the control path's first folder (`.gemini` for .gemini/config.json)", async () => {
+    const r = req();
+    mkdirSync(join(r.workdir, ".git"));
+    put(join(r.workdir, ".gemini", "config.json"));
+    const calls: ExecCall[] = [];
+    const runAs = fakeRunAs();
+    await stripControlFiles({ roots: [r.workdir], paths: [".gemini/config.json"], runAs, ops: { exec: fakeExec(calls) } });
+    expect(calls[0]).toEqual({ bin: "/usr/bin/find", args: ownerRights(join(r.workdir, ".gemini")), runAs });
+  });
+
+  it("the refusal says why the delete failed and what to do (review N2)", async () => {
+    const r = req();
+    mkdirSync(join(r.workdir, ".git"));
+    put(join(r.workdir, ".testagent", "hooks.json"));
+    const stderr = `rm: cannot remove '${join(r.workdir, ".testagent", "hooks.json")}': Permission denied\n`;
+    await expect(
+      stripControlFiles({ roots: [r.workdir], paths: [".testagent"], runAs: fakeRunAs(), ops: { exec: fakeExec([], false, stderr) } }),
+    ).rejects.toSatisfy((err: unknown) => {
+      const message = String((err as Error).message);
+      return isCodedError(err, "refused_run") && message.includes("Permission denied") && message.includes("reset the workspace");
+    });
+  });
+
+  it.skipIf(process.getuid?.() === 0)("a control folder an earlier run made 0500, with a 0000 folder inside, is removed (review N2)", async () => {
+    const r = req();
+    mkdirSync(join(r.workdir, ".git"));
+    put(join(r.workdir, ".testagent", "hooks", "x.json"));
+    chmodSync(join(r.workdir, ".testagent", "hooks"), 0o000);
+    chmodSync(join(r.workdir, ".testagent"), 0o500);
+    const removed = await stripControlFiles({ roots: [r.workdir], paths: [".testagent"] });
+    expect(removed).toEqual([join(r.workdir, ".testagent")]);
     expect(existsSync(join(r.workdir, ".testagent"))).toBe(false);
   });
 
@@ -117,7 +163,7 @@ describe("stripControlFiles", () => {
     await expect(
       stripControlFiles({ roots: [r.workdir], paths: [".testagent"], runAs: fakeRunAs(), ops: { exec: fakeExec(calls, false) } }),
     ).rejects.toSatisfy((err: unknown) => isCodedError(err, "refused_run"));
-    expect(calls).toHaveLength(1);
+    expect(calls.map((c) => c.bin)).toEqual(["/usr/bin/find", "/bin/rm"]);
   });
 
   it.skipIf(process.getuid?.() === 0)("a path it cannot remove refuses the run", async () => {

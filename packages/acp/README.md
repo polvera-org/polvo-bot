@@ -146,9 +146,12 @@ order above checks them.
 - `stripControlFiles`: before the spawn, each of `profile.controlFiles` is removed from the run's
   folder and its extra folders, and from each parent up to the folder holding `.git` (never above
   it; with no checkout found, the folder alone). A symlink is removed itself, never followed. With
-  a run user the delete runs as that user (`rm -rf`), whose checkout it is, so one it made 0700
-  cannot block later runs; the host only checks the path is gone. A path that cannot be removed
-  refuses the run. When something was removed, the agent's
+  a run user the delete runs as that user (`rm -rf`), whose checkout it is; first that user gets
+  its owner rights back on every folder of the control path (`find -P … -type d -exec chmod u+rwx`,
+  never through a link), so a `chmod 0500 .agents` by an earlier run cannot block later runs
+  (review N2); the host only checks the path is gone. A path that cannot be removed refuses the
+  run, with the delete's error and "remove it from the workspace, or reset the workspace". When
+  something was removed, the agent's
   instructions get one line saying so.
 
 ## Sign-in kinds
