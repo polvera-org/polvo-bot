@@ -2,11 +2,60 @@
 
 ## Unreleased
 
+### Health pass: one config parser, typed errors, logs you can search, a factory team
+
+- **The default team is a software factory.** First run offers Noor, Bram, Wren and Scout as
+  starters, with first messages about your project. Juno is a planner only: it returns an ordered
+  plan and runs none of it, with lines to Noor and Scout only. The morning summary, Plan my day and
+  the weekly memory tidy run as the main agent. When a plugin installs core agents (Bram and Wren
+  with GitHub), the main agent gets a line to each at once.
+  [packages/bundles/README.md](packages/bundles/README.md),
+  [docs/onboarding.md](docs/onboarding.md)
+- **New boot refusals (exit 2).** These values used to crash the start later (exit 3) or were
+  accepted; the API now lists them with every other configuration problem and does not start:
+  `POLVO_AGENT_POOL` starting at uid 0, a bad `POLVO_UNTRUSTED_POOL`, a `POLVO_MIN_FREE_GB` that
+  is not a number, `POLVO_MCP_PORT`, `POLVO_PAGES_PORT` or `POLVO_EGRESS_PORT` outside 0–65535,
+  and a `POLVO_GITHUB_API_BASE` or `POLVO_GITHUB_GIT_BASE` that is not an `http(s)://` URL. Pools
+  may now have spaces around the dash. `POLVO_EGRESS_ALLOW` splits on spaces as well as commas,
+  and an entry that is not a host name is logged as a warning instead of dropped silently. Every
+  variable, with its type and default:
+  [apps/api/README.md](apps/api/README.md#configuration)
+- **The `polvo` command reads `.env` every time**, taking only what the shell left unset.
+  `POLVO_DB` and `DATABASE_URL` count as one setting: when the shell sets either, neither comes
+  from the file.
+- **Log lines changed.** The boot line is `database opened`, with the database in a `database`
+  field (it was `database: sqlite …`). Kernel lines name `pluginId` and `spaceId` (were `plugin`
+  and `space`). A caught error is logged whole as `err`, with its code, stack and cause, all
+  redacted. Every GitHub read the plugin degrades logs `github read failed: treated as
+  unreadable`. Postgres migration notices, idle pool errors and pages 500s are logged.
+- **GitHub.** A fix and a base sync never run on the same head at once. A sandboxed check killed
+  with exit 137 (out of memory) is the sandbox's failure, never a failed check or a spent try. A
+  batch cut short while its sandbox slot was being prepared is queued again, up to 2 times.
+  Reading one CI job's log stops after 60 seconds. [docs/github.md](docs/github.md)
+- **Research tool errors** now start with `ResearchError:` (was `Error:`), as the plugin throws
+  its own typed error.
+- **Removed:** the homelab systemd install (`deploy.sh`, its units, Caddy snippet and templates;
+  every machine runs the workspace container, [deploy/homelab](deploy/homelab/README.md));
+  `backup.sh` and `restore.sh` host modes (only `--volume`, which `polvo backup`, `polvo restore`
+  and `polvo upgrade` run); the legacy plain-text pid lockfile of SQLite (no released build wrote
+  one; such a file is now refused like any other file that is not a polvo lock). Unused exports:
+  `pullRequestResult` from `@polvo/shared` and `WEB_TOOL_NAMES` from `@polvo/web-tools`.
+
+**For contributors.** `loadConfig` in `apps/api/src/config.ts` is the only parser of the server's
+environment; the engine's env parsers (`engineConfigFromEnv`, `egressAllowFromEnv`,
+`checkTimeoutFromEnv` and the rest) and workspaces' `loopbackGitBaseFromEnv` are gone. A new
+leaf package, `@polvo/base`, holds `CodedError` (every package's error class extends it and keeps
+`cause`) and the shared helpers. The catch policy, log shape, helper copies and `process.env` are
+checked by four `polvo/*` ESLint rules, all errors. The largest files (runner, proposals,
+threads, workspaces, automations, compose, market, sandbox slot, isolation self-test) are split
+into modules over one context object. [docs/coding-standards.md](docs/coding-standards.md#errors)
+
 ### SQLite is the default database; Postgres is opt-in
 
 - **SQLite by default.** A new install keeps its database in the data volume, under
   `/var/lib/polvo/db`: `polvo.db` and one file per space, mode 0600, WAL. No database container.
-  The boot log says which database it opened (`database: sqlite /var/lib/polvo/db`).
+  The boot log says which database it opened (`database opened`, with
+  `"database":"sqlite /var/lib/polvo/db"`).
   [deploy/workspace/README.md](deploy/workspace/README.md#database)
 - **`POLVO_DB`** chooses: `sqlite:/absolute/dir` or `postgres://…`. `DATABASE_URL` alone still
   means Postgres. Setting both is an error.
