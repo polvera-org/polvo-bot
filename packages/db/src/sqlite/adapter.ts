@@ -332,6 +332,7 @@ export function openSqlite(dir: string): SqliteDatabase {
         held: () => holding(landlordFile()) !== undefined,
         lock: () => landlordFile().mutex.lock(),
         inTx: (fn) => tx(landlordFile(), () => fn()),
+        run: (fn) => inHold(landlordFile(), fn),
       })),
     destroySpaceFiles: async () => {
       for (const file of files.values()) await closeFile(file);

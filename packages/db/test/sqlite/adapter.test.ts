@@ -473,6 +473,28 @@ describe("BetterAuth on the landlord", () => {
     expect(await ids()).toEqual([]);
   });
 
+  // Round-3 m9: a joined BetterAuth statement from the parent's context ran inside the child's
+  // savepoint and rolled back with it.
+  it("makes a parent-context auth statement wait for an open nested transaction", async () => {
+    await auth()
+      .transaction()
+      .execute(async () => {
+        let opened!: () => void;
+        const open = new Promise<void>((r) => (opened = r));
+        const child = s.adapter.inLandlordTx(async (db) => {
+          await polvoInsert(db, "child");
+          opened();
+          await tick();
+          throw new Error("child rolls back");
+        });
+        const childFails = expect(child).rejects.toThrow("child rolls back");
+        await open;
+        await auth().insertInto("verification").values(verification("parent-auth")).execute();
+        await childFails;
+      });
+    expect(await ids()).toEqual(["parent-auth"]);
+  });
+
   // Round-2 C1: Kysely's own connection mutex, taken in the opposite order to the landlord's,
   // deadlocked a BetterAuth transaction against a concurrent BetterAuth statement.
   describe("never deadlocks", () => {

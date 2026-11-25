@@ -20,6 +20,7 @@ import type {
  *
  * - A lone statement takes the mutex for that statement, or joins the transaction its async
  *   context already holds (a BetterAuth hook that calls polvo inside a BetterAuth transaction).
+ *   Joined, it waits for a nested transaction open in that one, like polvo's own `db`.
  * - `transaction().execute(cb)` runs `cb` inside `inTx` (BEGIN IMMEDIATE, or a savepoint when the
  *   context already holds the landlord), so polvo code `cb` reaches joins it instead of waiting.
  *
@@ -38,26 +39,30 @@ export interface LandlordAccess {
   lock(): Promise<() => void>;
   /** One landlord transaction (a savepoint inside one this context holds). */
   inTx<T>(fn: () => Promise<T>): Promise<T>;
+  /**
+   * A statement inside the transaction this context holds: now, or once the nested transaction
+   * open in it ends (so it does not roll back with that savepoint).
+   */
+  run<T>(fn: () => T): Promise<T>;
 }
 
 class LandlordConnection implements DatabaseConnection {
   constructor(
-    private readonly conn: DatabaseSync,
+    private readonly access: LandlordAccess,
     /** Set when this connection took the mutex (a lone statement), unset when it joined. */
     readonly release?: () => void,
   ) {}
 
   executeQuery<R>(q: CompiledQuery): Promise<QueryResult<R>> {
-    return new Promise((resolve) => {
-      const stmt = this.conn.prepare(q.sql);
+    const exec = (): QueryResult<R> => {
+      const stmt = this.access.conn.prepare(q.sql);
       const params = q.parameters as SQLInputValue[];
-      if (stmt.columns().length > 0) {
-        resolve({ rows: stmt.all(...params) as R[] });
-        return;
-      }
+      if (stmt.columns().length > 0) return { rows: stmt.all(...params) as R[] };
       const { changes, lastInsertRowid } = stmt.run(...params);
-      resolve({ rows: [], numAffectedRows: BigInt(changes), insertId: BigInt(lastInsertRowid) });
-    });
+      return { rows: [], numAffectedRows: BigInt(changes), insertId: BigInt(lastInsertRowid) };
+    };
+    // Joined: the statement queues behind a nested transaction open in the held one.
+    return this.release ? new Promise((resolve) => resolve(exec())) : this.access.run(exec);
   }
 
   // eslint-disable-next-line require-yield -- the interface wants a generator; SQLite cannot stream
@@ -76,8 +81,8 @@ function driver(access: LandlordAccess): Driver {
     init: () => Promise.resolve(),
     acquireConnection: async () =>
       access.held()
-        ? new LandlordConnection(access.conn)
-        : new LandlordConnection(access.conn, await access.lock()),
+        ? new LandlordConnection(access)
+        : new LandlordConnection(access, await access.lock()),
     // `transaction()` already opened the transaction (inTx), and closes it when `cb` settles.
     beginTransaction: joined,
     commitTransaction: joined,
