@@ -190,7 +190,7 @@ describe("createSecretRedactor", () => {
 
   it("redactJson masks a credential URL deep in a cause chain, and in every stack", () => {
     const r = createSecretRedactor();
-    const url = "https://x-access-token:" + fake("ghs_", 36) + "@github.com/o/r.git";
+    const url = "https://oauth2:" + fake("ghs_", 36) + "@github.com/o/r.git";
     const git = Object.assign(new Error(`git fetch ${url} failed`), { code: 128 });
     const mid = new Error("the mirror could not be updated", { cause: git });
     const top = new EngineError("workspace_unavailable", "The workspace is not available.", undefined, { cause: mid });
@@ -199,7 +199,7 @@ describe("createSecretRedactor", () => {
     expect(inner.code).toBe(128);
     expect(inner.message).toContain("github.com/o/r.git");
     expect(JSON.stringify(out)).not.toContain(fake("ghs_", 36));
-    expect(JSON.stringify(out)).not.toContain("x-access-token:ghs_");
+    expect(inner.message).toBe(`git fetch https://oauth2:${REDACTED}@github.com/o/r.git failed`);
   });
 
   it("redactJson stops at a cause cycle and drops a non-scalar code", () => {
