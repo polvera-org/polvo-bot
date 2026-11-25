@@ -154,7 +154,10 @@ test("the tests run as in CI: database required when one is configured, else a n
   const none = testEnv({ PATH: "/bin" });
   assert.deepEqual(none.env, { PATH: "/bin" });
   assert.match(none.note, /database suites skip here.*POLVO_TEST_DB=sqlite/);
-  assert.deepEqual(testEnv({ POLVO_TEST_DB: "sqlite" }), { env: { POLVO_TEST_DB: "sqlite" }, note: null });
+  assert.deepEqual(testEnv({ POLVO_TEST_DB: "sqlite" }), {
+    env: { POLVO_TEST_DB: "sqlite" },
+    note: null,
+  });
 });
 
 describe("in a git repository", () => {
