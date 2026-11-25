@@ -79,6 +79,7 @@ function emailOf(body: string | undefined): string | null {
     const parsed = JSON.parse(body) as { email?: unknown };
     return typeof parsed.email === "string" && parsed.email ? parsed.email : null;
   } catch {
+    // ignore: not JSON, so no email to count failures under
     return null;
   }
 }
@@ -227,6 +228,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
     try {
       await pingDatabase();
     } catch {
+      // ignore: answered as degraded, which is what the probe is for
       ok = false;
     }
     return reply
@@ -353,8 +355,9 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
         try {
           return await fn();
         } catch (err) {
-          // The error's name only: a message could carry anything.
-          req.log.error({ step, spaceId: space.id, err: err instanceof Error ? err.name : "error" }, "setup: a step failed; carrying on");
+          // The error's name only, not `err`: a message could carry what the owner typed at setup,
+          // which the redactor does not know.
+          req.log.error({ step, spaceId: space.id, errName: err instanceof Error ? err.name : "error" }, "setup: a step failed; carrying on");
           return null;
         }
       };
@@ -426,7 +429,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
       const res = await auth.api.signOut({ headers: authHeaders(req), asResponse: true });
       forwardCookies(res, reply);
     } catch {
-      // Not signed in: signing out is still done.
+      // ignore: not signed in, so signing out is still done
     }
     return reply.code(204).send();
   });
@@ -478,7 +481,8 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
       let models: { id: string; name: string }[] = [];
       try {
         models = (await h.models()).map((m) => ({ id: m.id, name: m.name }));
-      } catch {
+      } catch (err) {
+        req.log.debug({ err, pluginId }, "harness model list failed: shown empty");
         models = [];
       }
       items.push({ id: h.id, name: h.name, models, reportsCost: h.capabilities.cost !== "none", pluginId });

@@ -172,7 +172,7 @@ export function handleError(err: FastifyError, req: FastifyRequest, reply: Fasti
   }
   const mapped = toApiError(err);
   if (mapped) {
-    if (mapped.status >= 500) req.log.warn({ code: mapped.code, msg: mapped.message }, "request failed");
+    if (mapped.status >= 500) req.log.warn({ err }, "request failed");
     return reply.code(mapped.status).send(errorBody(mapped.code, mapped.message, mapped.details));
   }
   const status = typeof err.statusCode === "number" ? err.statusCode : 500;

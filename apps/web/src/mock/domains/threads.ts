@@ -699,6 +699,23 @@ export const routes = [
     } satisfies AgentThreadsPage;
   }),
 
+  /**
+   * The agent's main chat. The mock makes every main chat as it reads the list (`ensureThreads`);
+   * the server makes it here, on first use. Refused for an agent only other agents ask.
+   */
+  route("POST", "/agents/:id/chat", (ctx) => {
+    const agent = getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent");
+    if (agent.directChat === false)
+      throw new HttpError(
+        "conflict",
+        `${agent.name} only takes work from other agents. Message its lead instead.`,
+        { reason: "no_direct_chat" },
+      );
+    const row = ensureThreads(ctx).find((t) => t.agentId === agent.id && isDefaultChat(t));
+    if (!row) throw notFound("Thread");
+    return dtoOf(ctx, row);
+  }),
+
   /** A new chat with the agent. Its first message opens its first segment. */
   route(
     "POST",

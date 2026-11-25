@@ -26,6 +26,7 @@ import type { Agent, Thread } from "../../api";
 import type { AgentProfileData } from "../../api/agentProfile";
 import { LinkRow } from "../../components/LinkRow";
 import { chatTime } from "../../lib/dates";
+import { useMessageAgent } from "../../lib/messageAgent";
 import { skillTitle } from "../../lib/skills";
 import {
   accessSentences,
@@ -49,6 +50,7 @@ export function ProfileBody({
   thread: Thread | undefined;
 }) {
   const navigate = useNavigate();
+  const chat = useMessageAgent();
   const [allSkills, setAllSkills] = useState(false);
   const [allWork, setAllWork] = useState(false);
   const [reading, setReading] = useState(false);
@@ -181,9 +183,11 @@ export function ProfileBody({
         ) : (
           <div className="agent-block">
             <p className="agent-block__none">Nothing yet. Say hello and give it something to do.</p>
-            {agent.directChat && thread ? (
+            {agent.directChat ? (
               <div>
-                <Button onClick={() => void navigate(`/chat/${thread.id}`)}>Say hello</Button>
+                <Button disabled={chat.pending} onClick={() => chat.message(agent.id)}>
+                  Say hello
+                </Button>
               </div>
             ) : null}
           </div>

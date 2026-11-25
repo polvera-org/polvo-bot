@@ -5,6 +5,7 @@
 // a time. Values that were silently dropped before are dropped with a warning (`warnings`).
 import path from "node:path";
 
+import { CodedError, errorMessage } from "@polvo/base";
 import { dbConfigFrom } from "@polvo/db";
 import type { DbConfig } from "@polvo/db";
 import type { EngineHostSettings } from "@polvo/engine";
@@ -181,9 +182,9 @@ export interface ApiConfig {
   warnings: string[];
 }
 
-export class ConfigError extends Error {
+export class ConfigError extends CodedError<"config"> {
   constructor(readonly problems: string[]) {
-    super(`Configuration problems:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
+    super("config", `Configuration problems:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
     this.name = "ConfigError";
   }
 }
@@ -216,7 +217,7 @@ export function loadConfig(env: Env): ApiConfig {
   try {
     database = dbConfigFrom({ POLVO_DB: env.POLVO_DB, DATABASE_URL: env.DATABASE_URL, POLVO_DATA_DIR: env.POLVO_DATA_DIR });
   } catch (err) {
-    problems.push(`POLVO_DB (or DATABASE_URL): ${err instanceof Error ? err.message : String(err)}`);
+    problems.push(`POLVO_DB (or DATABASE_URL): ${errorMessage(err)}`);
   }
   const databaseUrl = database.kind === "postgres" ? database.url : null;
   const publicUrl = required("POLVO_PUBLIC_URL", "the address the web app is opened at");
@@ -225,6 +226,7 @@ export function loadConfig(env: Env): ApiConfig {
     try {
       publicOrigin = new URL(publicUrl).origin;
     } catch {
+      // ignore: reported as a problem below
       problems.push(`POLVO_PUBLIC_URL is not a URL (got "${publicUrl}").`);
     }
   }
@@ -233,6 +235,7 @@ export function loadConfig(env: Env): ApiConfig {
     try {
       new URL(pagesUrl);
     } catch {
+      // ignore: reported as a problem below
       problems.push(`POLVO_PAGES_URL is not a URL (got "${pagesUrl}").`);
     }
   }
@@ -286,6 +289,7 @@ export function loadConfig(env: Env): ApiConfig {
         if (!/^postgres(ql)?:$/.test(p.protocol)) return null;
         return `${p.hostname.toLowerCase()}:${p.port || "5432"}`;
       } catch {
+        // ignore: not a URL, reported by the caller
         return null;
       }
     };

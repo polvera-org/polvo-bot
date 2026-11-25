@@ -1,4 +1,5 @@
 // The agent user pool (architecture 14.2), moved out of the composition root (H-20).
+import { errorMessage } from "@polvo/base";
 import { getSpace, isUniqueViolation, listSpaces, updateSpace } from "@polvo/db";
 import { killUidProcesses } from "@polvo/engine";
 import type { SpaceRef } from "@polvo/kernel";
@@ -44,7 +45,7 @@ export async function ensureHarnessUser(
     const uid = lowestFree(config.agentPool, (u) => taken.has(u) || skipped.has(u));
     if (uid === null)
       throw new Error(
-        `The agent user pool (POLVO_AGENT_POOL=${config.agentPool.first}-${config.agentPool.last}) is full, so the space ${space.slug} cannot get a harness user. Widen the range and create the extra users with deploy/homelab.`,
+        `The agent user pool (POLVO_AGENT_POOL=${config.agentPool.first}-${config.agentPool.last}) is full, so the space ${space.slug} cannot get a harness user. Widen the range, within the pool users the deploy/workspace image provides (AGENT_UIDS).`,
       );
     try {
       await updateSpace(space.id, { harnessUid: uid, harnessGid: uid });
@@ -58,7 +59,7 @@ export async function ensureHarnessUser(
     } catch (err) {
       await release();
       throw new Error(
-        `Could not stop the processes of pool user ${uid}, so the space ${space.slug} gets no harness user yet: ${err instanceof Error ? err.message : String(err)}`,
+        `Could not stop the processes of pool user ${uid}, so the space ${space.slug} gets no harness user yet: ${errorMessage(err)}`,
         { cause: err },
       );
     }

@@ -105,7 +105,7 @@ export function accountRoutes(app: ZApp, ctx: RouteContext): void {
         const cookies = res.headers.getSetCookie();
         if (cookies.length) void reply.header("set-cookie", cookies);
       } catch {
-        // Nothing to sign out of any more: the cookies no longer open anything either.
+        // ignore: nothing to sign out of any more: the cookies no longer open anything either
       }
       return { leftovers };
     },

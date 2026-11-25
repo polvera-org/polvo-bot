@@ -1,7 +1,6 @@
 // Row -> DTO mappers. Pure functions over what the packages return; the contract tests parse every
 // result with shared's zod schemas, so a drift here fails a test instead of reaching the web app.
-import { createHash } from "node:crypto";
-
+import { sha256Hex } from "@polvo/base/node";
 import { isPolvoBranch } from "@polvo/engine";
 import type { ApprovalView, HarnessInstallStatus, LoginStatus } from "@polvo/engine";
 import type {
@@ -186,7 +185,7 @@ export function stableHash(value: unknown): string {
               .map((k) => [k, sort((v as Record<string, unknown>)[k])]),
           )
         : v;
-  return createHash("sha256").update(JSON.stringify(sort(value))).digest("hex");
+  return sha256Hex(JSON.stringify(sort(value)));
 }
 
 // ── Runs, messages, sessions, threads ──────────────────────────────────────

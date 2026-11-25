@@ -16,7 +16,6 @@ import { useBlocker, useNavigate, useSearchParams } from "react-router";
 
 import {
   ApiError,
-  listThreads,
   useAgents,
   useCreateSkill,
   useDeleteSkill,
@@ -29,6 +28,7 @@ import { LeaveDialog } from "../../../components/LeaveGuard";
 import { PageScaffold } from "../../../components/PageScaffold";
 import { Section } from "../../../components/Section";
 import { useGoBack } from "../../../lib/back";
+import { useMessageAgent } from "../../../lib/messageAgent";
 import { skillSlug, skillTitle } from "../../../lib/skills";
 import { useIsPhone } from "../../../lib/viewport";
 import { useActiveSpaceId } from "../../../state/activeSpace";
@@ -326,11 +326,9 @@ export function EditorForm({ skill }: { skill?: Skill }) {
       });
   };
 
-  const openChat = async (agentId: string) => {
-    const threads = await listThreads().catch(() => []);
-    const t = threads.find((x) => x.kind === "agent" && x.agentId === agentId && x.isDefault !== false);
-    void navigate(t ? `/chat/${t.id}` : `/agents/${agentId}`, { replace: true });
-  };
+  // The agent's main chat, made now if it has none yet.
+  const chat = useMessageAgent();
+  const openChat = (agentId: string) => chat.message(agentId, { replace: true });
 
   const changes = editing ? changeList(base, form, agentName) : [];
 
@@ -579,7 +577,7 @@ export function EditorForm({ skill }: { skill?: Skill }) {
           }}
           onChat={() => {
             const id = given[0];
-            if (id) void openChat(id);
+            if (id) openChat(id);
           }}
           onDone={() => void navigate(`/skills/${created.id}`, { replace: true })}
         />

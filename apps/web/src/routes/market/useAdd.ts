@@ -1,14 +1,13 @@
-import { useCallback, useState } from "react";
-import { useNavigate } from "react-router";
+import { useState } from "react";
 import { useToast } from "@polvo/ui";
 
 import {
   ApiError,
-  listThreads,
   useInstallMarketEntry,
   type MarketEntry,
   type MarketInstallResult,
 } from "../../api";
+import { useMessageAgent } from "../../lib/messageAgent";
 import { recordPath, sentence } from "./lib";
 
 /** What the "welcome" strip says after something was added, and what to do next. */
@@ -88,23 +87,9 @@ export function momentFor(results: MarketInstallResult[], extra: { team?: number
   };
 }
 
-/** Open the conversation with an agent (the thread every agent has). */
-export function useSayHello(): (agentId: string) => Promise<void> {
-  const navigate = useNavigate();
-  const { toast } = useToast();
-  return useCallback(
-    async (agentId: string) => {
-      try {
-        const threads = await listThreads();
-        const t = threads.find((x) => x.kind === "agent" && x.agentId === agentId && x.isDefault !== false);
-        if (t) void navigate(`/chat/${t.id}`);
-        else void navigate(recordPath("agent", agentId));
-      } catch {
-        toast({ title: "Couldn't open the chat. Try again.", variant: "danger" });
-      }
-    },
-    [navigate, toast],
-  );
+/** Open the conversation with an agent: its main chat, made now if it has none yet. */
+export function useSayHello(): (agentId: string) => void {
+  return useMessageAgent().message;
 }
 
 /** Add one entry. A failure says what happened, keeps the page as it was, and offers Try again. */
