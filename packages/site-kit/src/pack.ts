@@ -5,11 +5,11 @@
  * (`POST /api/pages/:name/deployments`); an agent in its own checkout uses `page_deploy`
  * instead, which reads the folder directly.
  */
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { gzipSync } from "node:zlib";
+import { sha256Hex } from "@polvo/base/node";
 
 import { DEFAULT_OUT_DIR, SiteError } from "./common.js";
 
@@ -54,7 +54,7 @@ function entry(path: string, data: Buffer | null): Buffer[] {
   try {
     return [header(path, size, type), ...(data ? [data, Buffer.alloc(pad(size))] : [])];
   } catch {
-    // Too long for ustar's split: a PAX header carries the path.
+    // ignore: too long for ustar's split, so a PAX header carries the path
     const rec = (k: string, v: string) => {
       const body = ` ${k}=${v}\n`;
       let len = Buffer.byteLength(body) + 1;
@@ -107,5 +107,5 @@ export async function packSite(o: { cwd?: string; out?: string; file?: string } 
   parts.push(Buffer.alloc(BLOCK * 2));
   const gz = gzipSync(Buffer.concat(parts), { level: 9 });
   await writeFile(target, gz);
-  return { file: target, bytes: gz.length, sha256: createHash("sha256").update(gz).digest("hex"), files };
+  return { file: target, bytes: gz.length, sha256: sha256Hex(gz), files };
 }
