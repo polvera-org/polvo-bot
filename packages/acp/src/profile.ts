@@ -110,6 +110,14 @@ export interface AcpProfile {
   sessionMeta(i: SessionInput): Record<string, unknown> | undefined;
   /** `std`: session/new.systemPrompt append. `meta`: the profile put it in `sessionMeta`. */
   persona: "std" | "meta";
+  /**
+   * `std` only: send the persona on session/resume and session/load too, so a resumed session
+   * gets the run's current instructions. Only for an agent known to apply it there (ACP lets an
+   * agent keep the stored one). Default false: session/new only.
+   */
+  personaOnResume?: boolean;
+  /** The line above the attachment list in the prompt; default names no tool. */
+  attachmentsLine?: string;
   /** How `req.mcp` becomes a session/new `mcpServers` entry. */
   mcpServer(mcp: NonNullable<RunRequest["mcp"]>): unknown;
   /** The polvo tool behind a tool call or permission request, or null. Drives `origin: "app"`. */

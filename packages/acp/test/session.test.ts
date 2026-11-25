@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { HarnessEvent, RunRequest } from "@polvo/kernel";
 import { collectRun, removeRunDirs } from "@polvo/kernel/testing";
 
-import { createAcpHarness, type AcpPluginOptions } from "../src/index.js";
+import { ATTACHMENTS_LINE, createAcpHarness, type AcpPluginOptions } from "../src/index.js";
 import { FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest, permissionStep } from "../src/testing.js";
 import { TEST_PROFILE, fakePermissions, testOptions } from "./support.js";
 
@@ -156,6 +156,47 @@ describe("opening", () => {
       mcpServers: [{ type: "http", name: "polvo", url: MCP.url, headers: [{ name: "Authorization", value: `Bearer ${TOKEN}` }] }],
       _meta: { test: { mode: "start" } },
       systemPrompt: { mode: "append", content: [{ type: "text", text: "Be brief." }] },
+    });
+  });
+
+  it("a resume sends no persona unless the profile says its agent applies it there", async () => {
+    const req = request({ request: { instructions: "Be brief.", conversationId: "sess-9" } });
+    await run(req);
+    expect(sent(req, "session/resume")[0]).not.toHaveProperty("systemPrompt");
+  });
+
+  it.each([
+    ["session/resume", { loadSession: true, sessionCapabilities: { resume: {} } }],
+    ["session/load", { loadSession: true }],
+  ])("with personaOnResume the current instructions go on %s", async (method, capabilities) => {
+    const profile = { ...TEST_PROFILE, personaOnResume: true };
+    const req = fakeAcpRequest({
+      profile,
+      turn: FAKE_ACP_TURNS.reply,
+      made,
+      script: { capabilities },
+      request: { mcp: MCP, instructions: "Be brief now.", conversationId: "sess-9" },
+    });
+    const { events } = await collectRun(await createAcpHarness(profile, testOptions()).resume(req));
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+    expect(sent(req, method)[0]).toMatchObject({
+      sessionId: "sess-9",
+      systemPrompt: { mode: "append", content: [{ type: "text", text: "Be brief now." }] },
+    });
+  });
+
+  it("lists the attachments under the default line, or the profile's", async () => {
+    const attachments = [{ path: "uploads/a.png", mime: "image/png" }];
+    const plain = request({ request: { prompt: "Look.", attachments } });
+    await run(plain);
+    expect(sent(plain, "session/prompt")[0]).toMatchObject({
+      prompt: [{ type: "text", text: `Look.\n\n${ATTACHMENTS_LINE}\n- uploads/a.png (image/png)` }],
+    });
+    const profile = { ...TEST_PROFILE, attachmentsLine: "Open these with the Read tool:" };
+    const own = fakeAcpRequest({ profile, turn: FAKE_ACP_TURNS.reply, made, request: { prompt: "Look.", attachments } });
+    await collectRun(await createAcpHarness(profile, testOptions()).start(own));
+    expect(sent(own, "session/prompt")[0]).toMatchObject({
+      prompt: [{ type: "text", text: "Look.\n\nOpen these with the Read tool:\n- uploads/a.png (image/png)" }],
     });
   });
 

@@ -60,11 +60,13 @@ interface Ctx extends DriveInput {
   stopNow: () => void;
 }
 
+export const ATTACHMENTS_LINE = "Attached files, relative to the working directory:";
+
 /** The prompt, plus the attachments as paths relative to the working directory. */
-export function promptText(req: RunRequest): string {
+export function promptText(req: RunRequest, profile?: Pick<AcpProfile, "attachmentsLine">): string {
   if (req.attachments.length === 0) return req.prompt;
   const list = req.attachments.map((a) => `- ${a.path} (${a.mime})`).join("\n");
-  return `${req.prompt}\n\nAttached files, relative to the working directory:\n${list}`;
+  return `${req.prompt}\n\n${profile?.attachmentsLine ?? ATTACHMENTS_LINE}\n${list}`;
 }
 
 /** The default reading of a JSON-RPC error, after the profile's own. */
@@ -169,15 +171,19 @@ const currentModeOf = (value: Record<string, unknown>): string | null => {
   return typeof value.currentModeId === "string" ? value.currentModeId : null;
 };
 
+/** The `std` persona for this session call, or nothing (design §2; `personaOnResume`). */
+function personaParams(ctx: Ctx): Record<string, unknown> {
+  const { req, profile } = ctx;
+  if (profile.persona !== "std" || !req.instructions) return {};
+  if (ctx.mode === "resume" && profile.personaOnResume !== true) return {};
+  return { systemPrompt: { mode: "append", content: [{ type: "text", text: req.instructions }] } };
+}
+
 async function openSession(ctx: Ctx, features: AgentFeatures): Promise<boolean> {
   const { req, profile } = ctx;
-  const base = sessionParams(ctx);
+  const base = { ...sessionParams(ctx), ...personaParams(ctx) };
   if (ctx.mode === "start") {
-    const persona =
-      profile.persona === "std" && req.instructions
-        ? { systemPrompt: { mode: "append", content: [{ type: "text", text: req.instructions }] } }
-        : {};
-    const r = await ctx.conn.call("session/new", { ...base, ...persona }, SETUP_TIMEOUT_MS);
+    const r = await ctx.conn.call("session/new", base, SETUP_TIMEOUT_MS);
     if (!r.ok) return setupFailed(ctx, "could not start a conversation", r);
     if (typeof r.value.sessionId !== "string" || !r.value.sessionId)
       return fatal(ctx, `${profile.name} started a conversation without an id.`);
@@ -248,7 +254,7 @@ function finish(ctx: Ctx, result: Extract<HarnessEvent, { kind: "result" }>): vo
 async function prompt(ctx: Ctx): Promise<void> {
   const call = ctx.conn.call("session/prompt", {
     sessionId: ctx.sessionId,
-    prompt: [{ type: "text", text: promptText(ctx.req) }],
+    prompt: [{ type: "text", text: promptText(ctx.req, ctx.profile) }],
   });
   const r = await Promise.race([call, ctx.stop]);
   if (!r || ctx.failed || ctx.cancelled) return;
