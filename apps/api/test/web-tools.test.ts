@@ -151,9 +151,15 @@ describe.skipIf(!reachable)("web tools", () => {
     const x = saved.json<{ id: string }>().id;
     const askViaHelper = async () => {
       webCalls.length = 0;
+      const before = w.harness.toolResults.length;
       w.harness.script(fakeScripts.delegation(helperId, "Ask the web what is new", "The helper is done."));
       await runWith(fakeScripts.appTool("ask_web", { question: "What is new?" }, "Answered"), leadThread);
-      return w.harness.toolResults.filter((r) => r.name === "ask_web").at(-1)!;
+      const results = w.harness.toolResults.slice(before);
+      const delegated = results.find((r) => r.name === "delegate");
+      expect(delegated?.ok, JSON.stringify(results.map((r) => [r.name, r.response]))).toBe(true);
+      const asked = results.find((r) => r.name === "ask_web");
+      expect(asked, JSON.stringify(results.map((r) => [r.name, r.response]))).toBeDefined();
+      return asked!;
     };
 
     // Only the helper holds X: its run may not use it, and there is no space-wide key to fall to.
