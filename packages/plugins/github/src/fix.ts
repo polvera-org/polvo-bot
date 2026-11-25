@@ -430,7 +430,7 @@ async function finish(
   const costUsd = (row.costUsd ?? 0) + outcome.costMicrousd / 1e6;
   const discard = () =>
     managed.discardFix(s.space, { pluginId: PLUGIN_ID, sessionId }).catch((err: unknown) => {
-      ctx.log.warn({ err: shortError(err) }, "github: could not remove a fix checkout");
+      ctx.log.warn({ err, repo: review.fullName, pr: review.prNumber, sessionId }, "github: could not remove a fix checkout");
     });
   const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
     await discard();
@@ -601,7 +601,9 @@ async function finish(
         headSha: published.pushedSha.toLowerCase(),
         commands: ctx.config.checks,
         results: checks.rows.map((r) => r.secondRun ?? r.fix),
-      }).catch((err: unknown) => ctx.log.warn({ err: shortError(err) }, "github: could not record the landed head's checks"));
+      }).catch((err: unknown) =>
+        ctx.log.warn({ err, repo: review.fullName, pr: review.prNumber, sha: published.pushedSha }, "github: could not record the landed head's checks"),
+      );
     await sayLanded(f, bodyOf({ landed: { sha: published.pushedSha, branch: pull.head.ref, opened: land.opened } }));
     const repaired = names(rows.filter((r) => r.verdict === "repaired"));
     return settle("fixed", null, `${landedText(published.pushedSha, pull.head.ref, repaired, ci)}${envText}`, {
@@ -614,7 +616,7 @@ async function finish(
   if (published.prUrl) await f.audit("github.fix.pr", row, { fixPr: published.prUrl, draft });
   await withApi(s, (api) =>
     api.comment(review.fullName, review.prNumber, buildFixReply({ fixPrNumber: published.prNumber, draft, ledgerId: row.id })),
-  ).catch((err: unknown) => ctx.log.warn({ err: shortError(err) }, "github: could not link the fix PR on the review"));
+  ).catch((err: unknown) => ctx.log.warn({ err, repo: review.fullName, pr: review.prNumber }, "github: could not link the fix PR on the review"));
   const opened = `${published.prUrl
     ? `Opened ${draft ? "a draft " : ""}fix PR${published.prNumber ? ` #${published.prNumber}` : ""}.`
     : `Pushed ${row.fixBranch ?? "the fix branch"}; the pull request could not be opened.`}${notLanded ? ` ${notLanded}` : ""}`;

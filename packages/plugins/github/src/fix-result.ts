@@ -62,7 +62,10 @@ export async function approvedFor(ctx: Ctx, review: GhRun): Promise<boolean> {
   const approval = await ctx.services
     .get(Approvals)
     .get(ctx.space, review.approvalId)
-    .catch(() => null);
+    .catch((err: unknown) => {
+      ctx.log.warn({ err, approvalId: review.approvalId }, "github: could not read the review's approval; nothing counts as approved");
+      return null;
+    });
   if (!approval || approval.status !== "approved") return false;
   const binding = approval.binding as { reviewId?: unknown; headSha?: unknown } | null;
   return binding?.reviewId === review.id && binding.headSha === review.headSha;

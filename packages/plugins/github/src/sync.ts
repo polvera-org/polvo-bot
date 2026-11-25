@@ -34,7 +34,7 @@ import { names, runChecks } from "./fix-checks.js";
 import { FIX_ESTIMATE_MICROUSD } from "./fix.js";
 import { syncPrompt } from "./prompt.js";
 import { UNTRUSTED_HARNESSES } from "./review.js";
-import { botUserId, emitRun, markOf, pauseOf, withApi, type Scope } from "./scope.js";
+import { botIdOrNull, emitRun, markOf, pauseOf, withApi, type Scope } from "./scope.js";
 import { dayOf } from "./store.js";
 
 type Ctx = NodeRunContext<GithubSyncNodeConfig>;
@@ -168,7 +168,7 @@ async function mayChange(y: Sync, pull: GhPull): Promise<string | null> {
   if (pull.head.ref === repo.default_branch || branch.protected)
     return `${pull.head.ref} is ${pull.head.ref === repo.default_branch ? "the default" : "a protected"} branch. ${ask}`;
   if (cfg.landFixes === "own_prs") {
-    const bot = await botUserId(s).catch(() => null);
+    const bot = await botIdOrNull(s);
     const own = bot !== null && pull.user?.id === bot && isOwnBranch(pull.head.ref) && (await openedByPolvo(s, cfg.repo, pull));
     if (!own) return `polvo changes only the pull requests it opened. ${ask}`;
   }
@@ -351,7 +351,7 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
   const costUsd = (row.costUsd ?? 0) + outcome.costMicrousd / 1e6;
   const discard = () =>
     managed.discardFix(s.space, { pluginId: PLUGIN_ID, sessionId }).catch((err: unknown) => {
-      ctx.log.warn({ err: shortError(err) }, "github: could not remove a sync checkout");
+      ctx.log.warn({ err, repo: cfg.repo, pr: cfg.prNumber, sessionId }, "github: could not remove a sync checkout");
     });
   const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
     await discard();
@@ -431,7 +431,7 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
   // The merge is the head now, and these are its checks.
   if (checks)
     await saveBaseline(s, { fullName: cfg.repo, headSha: pushed, commands: cfg.checks, results: checks.rows.map((r) => r.secondRun ?? r.fix) }).catch((err: unknown) =>
-      ctx.log.warn({ err: shortError(err) }, "github: could not record the merge's checks"),
+      ctx.log.warn({ err, repo: cfg.repo, pr: cfg.prNumber, sha: pushed }, "github: could not record the merge's checks"),
     );
   const gate = ci ? " GitHub CI on the pull request checks it." : "";
   return settle("fixed", null, `Merged ${pull.base.ref} into ${pull.head.ref} as ${pushed}.${gate}`, { delivered: "landed", ...ledger });
@@ -450,7 +450,8 @@ async function nextTry(
   let pull: GhPull;
   try {
     pull = await withApi(s, (api) => api.pull(cfg.repo, cfg.prNumber));
-  } catch {
+  } catch (err) {
+    ctx.log.warn({ err, repo: cfg.repo, pr: cfg.prNumber }, "github: could not read the pull request for another sync try; the sync ends");
     return null;
   }
   if (pull.head.sha.toLowerCase() !== row.headSha) return null;

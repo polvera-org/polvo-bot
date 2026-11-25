@@ -8,8 +8,7 @@
 // the bot's own, at most 4000 characters, as untrusted text. Resolved with no comment drops the
 // question. A thread is the bot's only when its question comment is written by the bot's account
 // (numeric id) AND carries the question's marker; the marker alone is public.
-import { createHash } from "node:crypto";
-
+import { sha256Hex } from "@polvo/base/node";
 import {
   getGhPr,
   getGhQuestions,
@@ -33,7 +32,8 @@ import {
 
 import type { GhPrFile, GhThread } from "./api.js";
 import { buildQuestion, diffIndex, questionMarker, toGithubMarkdown } from "./markdown.js";
-import { botUserId, redactorOf, withApi, type Scope } from "./scope.js";
+import { unreadableAs } from "./reads.js";
+import { botIdOrNull, botUserId, redactorOf, withApi, type Scope } from "./scope.js";
 import { nextMidnight } from "./store.js";
 
 /** The label on a PR while any of the bot's questions on it is open. */
@@ -121,7 +121,7 @@ export function answerComments(answer: string | null): AnswerComment[] {
       .filter((c): c is AnswerComment => !!c && typeof (c as AnswerComment).author === "string" && typeof (c as AnswerComment).body === "string")
       .map((c) => ({ author: c.author, body: c.body }));
   } catch {
-    return []; // not JSON: no answer
+    return []; // ignore: not JSON, so no answer
   }
 }
 
@@ -132,9 +132,6 @@ function spotOf(f: GithubFinding, files: GhPrFile[], diff: Map<string, Set<numbe
   const first = files[0];
   return first ? { path: first.filename, line: null, wholePr: true } : null;
 }
-
-const warn = (s: Scope, err: unknown, what: string) =>
-  s.ctx.log.warn({ err: err instanceof Error ? err.message.slice(0, 300) : String(err) }, `github: ${what}`);
 
 /**
  * Posts each question of a review in its own thread (once: a question already posted, or whose
@@ -154,11 +151,15 @@ export async function askQuestions(
       indexes.map((findingIndex) => ({ fullName: review.fullName, prNumber: review.prNumber, reviewRunId: review.id, findingIndex })),
     );
   const todo = rows.filter((q) => q.state === "asked" && q.commentId === null && q.threadId === null);
-  const bot = await botUserId(s).catch(() => null);
+  const bot = await botIdOrNull(s);
   // A retry after a post that was not recorded: GitHub has the thread, found by id and marker.
   const known =
     todo.length && bot !== null
-      ? ((await withApi(s, (api) => api.reviewThreads(review.fullName, review.prNumber)).catch(() => null))?.threads ?? [])
+      ? ((
+          await withApi(s, (api) => api.reviewThreads(review.fullName, review.prNumber)).catch(
+            unreadableAs(s, { source: "review threads", repo: review.fullName, pr: review.prNumber }, null),
+          )
+        )?.threads ?? [])
       : [];
   const diff = diffIndex(o.files);
   const redact = redactorOf(services);
@@ -184,13 +185,13 @@ export async function askQuestions(
       await updateGhQuestion(s.space, q.id, { commentId: c.id });
       posted++;
     } catch (err) {
-      warn(s, err, "could not post a question");
+      s.ctx.log.warn({ err, repo: review.fullName, pr: review.prNumber, questionId: q.id }, "github: could not post a question");
     }
   }
   const open = await syncGhPrOpenQuestions(s.space, review.fullName, review.prNumber);
   if (open > 0)
     await withApi(s, (api) => api.addLabels(review.fullName, review.prNumber, [QUESTION_LABEL])).catch((err: unknown) =>
-      warn(s, err, "could not label a pull request with questions"),
+      s.ctx.log.warn({ err, repo: review.fullName, pr: review.prNumber }, "github: could not label a pull request with questions"),
     );
   return posted;
 }
@@ -226,7 +227,7 @@ export async function readAnswers(s: Scope, pr: GhPr, answerers: GithubAnswerer[
   const open = await syncGhPrOpenQuestions(s.space, pr.fullName, pr.number);
   if (changed && open === 0)
     await withApi(s, (api) => api.removeLabel(pr.fullName, pr.number, QUESTION_LABEL)).catch((err: unknown) =>
-      warn(s, err, "could not take the question label off"),
+      s.ctx.log.warn({ err, repo: pr.fullName, pr: pr.number }, "github: could not take the question label off"),
     );
   return changed;
 }
@@ -265,7 +266,7 @@ export async function dueAnswers(
   const questionIds = taken.map((q) => q.id);
   const latest = taken.reduce((a, b) => (b.askedAt.getTime() > a.askedAt.getTime() ? b : a));
   const firings = taken.map(firingOf);
-  const hash = createHash("sha256").update(firings.join(",")).digest("hex").slice(0, 16);
+  const hash = sha256Hex(firings.join(",")).slice(0, 16);
   const fired = taken.map((q) => ({ id: q.id, at: answerAt(q) }));
   return { questionIds, reviewId: latest.reviewRunId, key: `${pr.fullName}#${pr.number}@answers:${hash}`, firings, fired };
 }
@@ -459,13 +460,13 @@ async function postInAppAnswer(s: Scope, q: GhQuestion, text: string): Promise<b
       await withApi(s, (api) => api.replyToThread(thread.id, buildInAppReply(redactorOf(s.ctx.services)(text), q.id)));
     if (!thread.isResolved) await withApi(s, (api) => api.resolveThread(thread.id));
   } catch (err) {
-    warn(s, err, "could not post an answer given in Polvo");
+    s.ctx.log.warn({ err, repo: q.fullName, pr: q.prNumber, questionId: q.id }, "github: could not post an answer given in Polvo");
     return false;
   }
   const open = await syncGhPrOpenQuestions(s.space, q.fullName, q.prNumber);
   if (open === 0)
     await withApi(s, (api) => api.removeLabel(q.fullName, q.prNumber, QUESTION_LABEL)).catch((err: unknown) =>
-      warn(s, err, "could not take the question label off"),
+      s.ctx.log.warn({ err, repo: q.fullName, pr: q.prNumber }, "github: could not take the question label off"),
     );
   return true;
 }

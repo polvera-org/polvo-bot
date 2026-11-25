@@ -48,7 +48,7 @@ async function baseOf(f: ChecksScope): Promise<CheckBase | null> {
     const pull = await withApi(f.s, (api) => api.pull(f.review.fullName, f.review.prNumber));
     return checkBaseOf(pull.base);
   } catch (err) {
-    f.ctx.log.warn({ err: shortError(err) }, "github: could not read the pull request's base; the checks run without it");
+    f.ctx.log.warn({ err, repo: f.review.fullName, pr: f.review.prNumber }, "github: could not read the pull request's base; the checks run without it");
     return null;
   }
 }

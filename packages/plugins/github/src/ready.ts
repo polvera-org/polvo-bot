@@ -23,7 +23,7 @@ import { z } from "zod";
 
 import { ciLetsReady, ciOfHead, ciReadyLine, type CiState } from "./ci.js";
 import { buildReady, READY_MARKER_RE } from "./markdown.js";
-import { botUserId, withApi, type Scope } from "./scope.js";
+import { botIdOrNull, withApi, type Scope } from "./scope.js";
 
 /** One step of `gh_runs.checks`, as far as the Review page and the ready comment read it. */
 export interface StoredCheck {
@@ -145,7 +145,7 @@ export async function sayReady(s: Scope, review: GhRun, o: { ci?: CiState } = {}
     );
     return false;
   }
-  const bot = await botUserId(s).catch(() => null);
+  const bot = await botIdOrNull(s);
   const said = await withApi(s, (api) => api.comments(fullName, prNumber));
   const sha12 = headSha.slice(0, 12);
   const already = said.some((k) => k.user?.id === bot && READY_MARKER_RE.test(k.body ?? "") && (k.body ?? "").includes(sha12));

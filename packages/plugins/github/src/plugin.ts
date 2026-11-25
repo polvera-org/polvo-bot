@@ -217,7 +217,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
       for (const t of tools) ctx.register.tool(t);
       for (const n of buildNodes(scopeOf, new Map(tools.map((t) => [t.name, t])))) ctx.register.node(n);
       await recover(s).catch((err: unknown) =>
-        ctx.log.warn({ err: err instanceof Error ? err.message : String(err) }, "github: could not recover reviews"),
+        ctx.log.warn({ err }, "github: could not recover reviews"),
       );
     },
     health,
