@@ -273,9 +273,10 @@ async function sweep(
   for (const e of await readdir(dir)) {
     if (e === "current" || e.startsWith(".") || keep.has(e)) continue;
     const marker = path.join(dir, `.retired-${e}`);
+    // ignore: no marker yet, so one is written now
     let since = await stat(marker).then(
       (st) => st.mtimeMs,
-      () => null, // ignore: no marker yet, so one is written now
+      () => null,
     );
     if (since === null) {
       await writeFile(marker, "");

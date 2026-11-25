@@ -207,10 +207,11 @@ const ENDED: ReadonlySet<LoginState> = new Set(["signed_in", "failed", "cancelle
 const PATH_ENV = { PATH: "/usr/bin:/bin" };
 const KILL_GRACE_MS = 2000;
 
+// ignore: not there or not executable is the answer
 const exists = (p: string) =>
   access(p, constants.X_OK).then(
     () => true,
-    () => false, // ignore: not there or not executable is the answer
+    () => false,
   );
 
 export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
