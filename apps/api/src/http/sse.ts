@@ -71,7 +71,7 @@ export async function streamRun(
     if (closed) sub.close();
     else close = () => sub.close();
   } catch (err) {
-    req.log.warn({ err: err instanceof Error ? err.message : String(err) }, "event stream failed");
+    req.log.warn({ err }, "event stream failed");
     if (!closed) res.write(`event: error\ndata: ${JSON.stringify({ message: "The stream stopped." })}\n\n`);
     finish();
   }

@@ -1,5 +1,6 @@
 // Opening and closing spaces: the boot loop, the degraded set (H-03) and its retry on a request.
 import type { Automations } from "@polvo/automations";
+import { errorMessage } from "@polvo/base";
 import type { Engine } from "@polvo/engine";
 import type { Kernel, SpaceRef } from "@polvo/kernel";
 import type { FastifyRequest } from "fastify";
@@ -32,9 +33,9 @@ export function createSpaceOpener({ config, kernel, engine, automations, log }: 
   const degraded = new Map<string, { space: SpaceRef; error: string; since: string }>();
   /** Undoes a half-done open, so the next try starts clean. Each step ignores "was not open". */
   const undoOpen = async (spaceId: string) => {
-    await automations.closeSpace(spaceId).catch(() => undefined);
-    await engine.closeSpace(spaceId).catch(() => undefined);
-    await kernel.closeSpace(spaceId).catch(() => undefined);
+    await automations.closeSpace(spaceId).catch(() => undefined); // ignore: rollback, the open's error is thrown
+    await engine.closeSpace(spaceId).catch(() => undefined); // ignore: rollback, the open's error is thrown
+    await kernel.closeSpace(spaceId).catch(() => undefined); // ignore: rollback, the open's error is thrown
   };
 
   const open = (space: SpaceRef): Promise<void> => {
@@ -76,9 +77,8 @@ export function createSpaceOpener({ config, kernel, engine, automations, log }: 
         try {
           await open(space);
         } catch (err) {
-          const error = err instanceof Error ? err.message : String(err);
-          degraded.set(space.id, { space, error, since: new Date().toISOString() });
-          log.error({ space: space.slug, err: error }, "space failed to open at boot: degraded, retried on its next request");
+          degraded.set(space.id, { space, error: errorMessage(err), since: new Date().toISOString() });
+          log.error({ err, space: space.slug }, "space failed to open at boot: degraded, retried on its next request");
         }
       }
     },
@@ -90,8 +90,8 @@ export function createSpaceOpener({ config, kernel, engine, automations, log }: 
         await open(space);
       } catch (err) {
         const d = degraded.get(space.id);
-        if (d) d.error = err instanceof Error ? err.message : String(err);
-        log.warn({ space: space.slug, err: d?.error }, "degraded space still does not open");
+        if (d) d.error = errorMessage(err);
+        log.warn({ err, space: space.slug }, "degraded space still does not open");
       }
     },
   };

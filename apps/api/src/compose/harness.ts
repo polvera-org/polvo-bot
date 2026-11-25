@@ -70,7 +70,7 @@ export function autoInstallHarnesses(installer: HarnessInstaller, ids: string[],
       log.info({ harness: id, version: s.pinned }, "installing a harness CLI at start (POLVO_HARNESS_AUTO_INSTALL)");
       await installer.install(id);
     })().catch((err: unknown) =>
-      log.warn({ harness: id, err: err instanceof Error ? err.message : String(err) }, "harness CLI install at start did not begin"),
+      log.warn({ harness: id, err }, "harness CLI install at start did not begin"),
     );
 }
 

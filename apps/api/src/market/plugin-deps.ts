@@ -141,6 +141,7 @@ export function createBundledAgents(
             .bundles()
             .find((b) => b.pluginId === q.pluginId)?.value;
         } catch {
+          // ignore: the space is not open, so no plugin is on in it (answered below)
           bundle = undefined;
         }
         if (!bundle) throw new Error(`The plugin "${q.pluginId}" is not switched on in this space, so its agents are not available.`);

@@ -91,7 +91,8 @@ export { routerHook } from "./compose/router-hook.js";
 export interface ComposeOptions {
   /**
    * The host environment, for the redactor only (it must know every secret value in it) and the
-   * implicit-SQLite warning's `PG*` hints. Every setting comes from `config`. Default `process.env`.
+   * implicit-SQLite warning's `PG*` hints. Every setting comes from `config`. The process entry
+   * (`main`) passes its env; default none.
    */
   env?: Env;
   /** Replaces the harness plugins (Claude Code and Cursor). Tests pass the kernel's fake harness. */
@@ -180,7 +181,7 @@ async function openMigrated(cfg: DbConfig): Promise<OpenDatabase> {
 
 export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Promise<Composed> {
   // The raw host env: only for the redactor's secrets and the implicit-SQLite warning's hints.
-  const hostEnv: Env = opts.env ?? process.env;
+  const hostEnv: Env = opts.env ?? {};
   // The data folder by its real path, before anything reads it: the engine, workspaces, purge and
   // the harness users all see the same one.
   mkdirSync(config.dataDir, { recursive: true });
@@ -200,7 +201,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   const dbWarning = implicitSqliteWarning(hostEnv, config.database);
   if (dbWarning) log.warn({ database: describeDb(config.database) }, dbWarning);
   const database = await openMigrated(config.database);
-  log.info({ database: describeDb(config.database) }, `database: ${describeDb(config.database)}`);
+  log.info({ database: describeDb(config.database) }, "database opened");
 
   const credentials = createCredentialStore({ masterKey: config.credentialsMasterKey, redactor });
   const budget = createBudgetService();
@@ -465,6 +466,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
         const s = await auth.api.getSession({ headers: toHeaders(req.headers) });
         return Boolean(s?.user);
       } catch {
+        // ignore: no readable session is the same as none
         return false;
       }
     },
@@ -492,9 +494,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       const api = await app.listen({ host: config.host, port: config.port });
       const pagesPort = await pagesServer.listen(ports.pages, config.host);
       // Reported, not gating (W3): without the socket only `polvo verify` is lost.
-      await opsSocket?.listen().catch((err: unknown) =>
-        log.error({ err: err instanceof Error ? err.message : String(err) }, "the ops socket for `polvo verify` did not open"),
-      );
+      await opsSocket?.listen().catch((err: unknown) => log.error({ err }, "the ops socket for `polvo verify` did not open"));
       listening = true;
       autoInstallHarnesses(harnessInstaller, config.harnessAutoInstall ?? [], log);
       const host = config.host.includes(":") ? `[${config.host}]` : config.host;

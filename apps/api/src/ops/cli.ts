@@ -38,6 +38,7 @@ import type { Logger } from "@polvo/kernel";
 import type { PushTestResultDto } from "@polvo/shared";
 import { hashPassword } from "better-auth/crypto";
 
+import { errorMessage } from "@polvo/base";
 import { MASTER_KEY_ENV, createIsolationSelfTest, masterKeyFromEnv, openSecrets } from "@polvo/engine";
 
 import { isWorkspaceContainer, isolationOf, vapidFromEnv } from "../config.js";
@@ -175,7 +176,7 @@ export async function verify(env: Env, out: Out, o: { timeoutMs?: number } = {})
   try {
     r = await askIsolation(socket, o);
   } catch (err) {
-    out.error(err instanceof Error ? err.message : String(err));
+    out.error(errorMessage(err));
     return 2;
   }
   for (const l of reportLines(r)) {
@@ -243,7 +244,7 @@ export async function main(
   try {
     cfg = dbConfigFrom(env);
   } catch (err) {
-    out.error(err instanceof Error ? err.message : String(err));
+    out.error(errorMessage(err));
     return 2;
   }
   try {
@@ -389,7 +390,7 @@ export async function main(
       out.error(`${(err as NodeJS.ErrnoException).path ?? "The file"} already exists: name a new file, or delete the old one first.`);
       return 1;
     }
-    out.error(err instanceof Error ? err.message : String(err));
+    out.error(errorMessage(err));
     return 1;
   }
 }

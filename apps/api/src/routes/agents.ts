@@ -165,7 +165,8 @@ export async function programOptions(deps: ApiDeps, space: SpaceRef): Promise<Ag
     if (!health) {
       try {
         health = await deps.kernel.health(space.id, m.id);
-      } catch {
+      } catch (err) {
+        deps.log.debug({ err, pluginId: m.id }, "harness plugin check failed: shown as not checked");
         health = undefined;
       }
     }

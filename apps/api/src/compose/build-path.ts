@@ -18,6 +18,7 @@ const realDir = (p: string): string => {
   try {
     return realpathSync(p);
   } catch {
+    // ignore: a path that cannot be resolved is used as given
     return p;
   }
 };
@@ -60,6 +61,7 @@ function siteKitPaths(dataDir: string): { wrapperBin: string; readable: string[]
   try {
     entry = fileURLToPath(import.meta.resolve("@polvo/site-kit"));
   } catch {
+    // ignore: site-kit is not installed, so there is no polvo-site to offer
     return null;
   }
   const root = realDir(path.resolve(path.dirname(entry), ".."));

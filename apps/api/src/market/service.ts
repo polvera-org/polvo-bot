@@ -79,6 +79,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     try {
       bundles = deps.kernel.registry(space.id).bundles();
     } catch {
+      // ignore: the space is not open, so no plugin is on in it
       bundles = [];
     }
     const out = [core];

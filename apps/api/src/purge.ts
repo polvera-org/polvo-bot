@@ -63,19 +63,12 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 type Log = Pick<FastifyBaseLogger, "warn" | "error">;
 
-const errCode = (err: unknown): string =>
-  typeof err === "object" && err !== null && typeof (err as { code?: unknown }).code === "string"
-    ? (err as { code: string }).code
-    : err instanceof Error
-      ? err.name
-      : "error";
-
 /** Gives the owner write access to every folder under `p` (published pages are read-only). */
 async function makeWritable(p: string): Promise<void> {
-  const st = await lstat(p).catch(() => null);
+  const st = await lstat(p).catch(() => null); // ignore: gone already
   if (!st || st.isSymbolicLink() || !st.isDirectory()) return;
-  await chmod(p, (st.mode & 0o777) | 0o700).catch(() => undefined);
-  const entries = await readdir(p).catch(() => [] as string[]);
+  await chmod(p, (st.mode & 0o777) | 0o700).catch(() => undefined); // ignore: the rm after it reports
+  const entries = await readdir(p).catch(() => [] as string[]); // ignore: the rm after it reports
   for (const e of entries) await makeWritable(path.join(p, e));
 }
 
@@ -87,7 +80,8 @@ async function makeWritable(p: string): Promise<void> {
 async function removeAsRunUser(abs: string, rel: string, as: AsRunUser): Promise<void> {
   const top = rel.split("/")[0] ?? "";
   if (top === "runs") await removeRunDir(abs, as.runAs, true, { removeDirectory: (o) => as.removeDirectory(o), rm: () => Promise.resolve() });
-  else if (RUN_USER_ROOTS.includes(top)) await as.removeDirectory({ path: abs, runAs: as.runAs }).catch(() => undefined);
+  else if (RUN_USER_ROOTS.includes(top))
+    await as.removeDirectory({ path: abs, runAs: as.runAs }).catch(() => undefined); // ignore: the host's rm after it reports what is left
 }
 
 /**
@@ -104,23 +98,24 @@ export async function removeUnder(root: string, rel: string, log?: Log, as?: AsR
     await rm(abs, { recursive: true, force: true });
     return true;
   } catch {
-    // A read-only folder (a published page version): make it writable and try once more.
+    // ignore: a read-only folder (a published page version): made writable and tried once more below
   }
   try {
     await makeWritable(abs);
     await rm(abs, { recursive: true, force: true });
     return true;
   } catch (err) {
-    log?.error({ path: rel, err: errCode(err) }, "delete: a folder could not be removed");
+    log?.error({ path: rel, err }, "delete: a folder could not be removed");
     return false;
   }
 }
 
 /** The runs a space has had, for their `runs/<id>` folders. Empty when it cannot say. */
-async function runIdsOf(space: Space): Promise<string[]> {
+async function runIdsOf(space: Space, log: Log): Promise<string[]> {
   try {
     return (await listRunIds(space)).filter((id) => UUID_RE.test(id));
-  } catch {
+  } catch (err) {
+    log.warn({ err, spaceId: space.id }, "delete: the space's runs could not be listed; their folders stay");
     return [];
   }
 }
@@ -162,7 +157,7 @@ export async function stopRunUser(
 ): Promise<void> {
   if (!as) return;
   const uid = as.runAs.uid;
-  if (!(await kill(uid).catch(() => false)))
+  if (!(await kill(uid).catch(() => false))) // ignore: a kill that fails counts as not cleared, which throws
     throw new Error(
       `Processes of the space's run user (uid ${uid}) could not be stopped, so nothing was deleted. Try again; if it repeats, stop that user's processes by hand.`,
     );
@@ -183,17 +178,18 @@ async function holdSpaceUid(dataDir: string, space: Space, rels: string[]): Prom
  * `o.kill` replaces `stopRunUser`'s kill (tests).
  */
 export async function deleteSpace(deps: ApiDeps, space: Space, log: Log, o: StopOptions = {}): Promise<string[]> {
-  const runIds = await runIdsOf(space);
+  const runIds = await runIdsOf(space, log);
   const folders = spaceFolders(space, runIds);
   const as = runUserOf(deps, space);
   await deps.spaces.close(space.id).catch((err: unknown) => {
-    log.warn({ spaceId: space.id, err: errCode(err) }, "delete: closing the space failed; deleting anyway");
+    log.warn({ spaceId: space.id, err }, "delete: closing the space failed; deleting anyway");
   });
   try {
     await stopRunUser(as, o.kill);
     await holdSpaceUid(deps.config.dataDir, space, folders);
     await purgeSpace(space.id);
   } catch (err) {
+    // ignore: rollback, the delete's own error is rethrown (a space that does not open is retried later)
     if (!space.archivedAt) await deps.spaces.open(spaceRefOf(space)).catch(() => undefined);
     throw err;
   }
@@ -204,11 +200,11 @@ export async function deleteSpace(deps: ApiDeps, space: Space, log: Log, o: Stop
 async function installEntries(dataDir: string): Promise<string[]> {
   const out: string[] = [];
   for (const root of INSTALL_ROOTS) {
-    const names = await readdir(path.join(dataDir, root)).catch(() => [] as string[]);
+    const names = await readdir(path.join(dataDir, root)).catch(() => [] as string[]); // ignore: absence probe
     for (const n of names) out.push(`${root}/${n}`);
   }
   for (const f of INSTALL_FILES) {
-    if (await lstat(path.join(dataDir, f)).catch(() => null)) out.push(f);
+    if (await lstat(path.join(dataDir, f)).catch(() => null)) out.push(f); // ignore: absence probe
   }
   return out;
 }
@@ -222,10 +218,10 @@ async function installEntries(dataDir: string): Promise<string[]> {
 export async function deleteInstall(deps: ApiDeps, log: Log, o: StopOptions = {}): Promise<string[]> {
   const all = await listSpaces({ includeArchived: true });
   const folders = new Map<string, string[]>();
-  for (const s of all) folders.set(s.id, HEX_RE.test(s.schemaName.slice("space_".length)) ? spaceFolders(s, await runIdsOf(s)) : []);
+  for (const s of all) folders.set(s.id, HEX_RE.test(s.schemaName.slice("space_".length)) ? spaceFolders(s, await runIdsOf(s, log)) : []);
   for (const s of all) {
     await deps.spaces.close(s.id).catch((err: unknown) => {
-      log.warn({ spaceId: s.id, err: errCode(err) }, "delete: closing a space failed; deleting anyway");
+      log.warn({ spaceId: s.id, err }, "delete: closing a space failed; deleting anyway");
     });
   }
   try {
@@ -235,6 +231,7 @@ export async function deleteInstall(deps: ApiDeps, log: Log, o: StopOptions = {}
     }
     await purgeInstance();
   } catch (err) {
+    // ignore: rollback, the delete's own error is rethrown (a space that does not open is retried later)
     for (const s of all) if (!s.archivedAt) await deps.spaces.open(spaceRefOf(s)).catch(() => undefined);
     throw err;
   }

@@ -7,6 +7,8 @@
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+import { errorMessage } from "@polvo/base";
+
 import { compose } from "./compose.js";
 import type { Composed } from "./compose.js";
 import { ConfigError, loadConfig } from "./config.js";
@@ -32,7 +34,7 @@ export async function main(env: Record<string, string | undefined> = process.env
     composed = await compose(config, { env });
     urls = await composed.start();
   } catch (err) {
-    process.stderr.write(`polvo could not start: ${err instanceof Error ? err.message : String(err)}\n`);
+    process.stderr.write(`polvo could not start: ${errorMessage(err)}\n`);
     return 3;
   }
 
@@ -57,6 +59,7 @@ const entry = (() => {
   try {
     return pathToFileURL(realpathSync(process.argv[1] ?? "")).href;
   } catch {
+    // ignore: no real path (run by a relative name that is gone): compare the name as given
     return pathToFileURL(process.argv[1] ?? "").href;
   }
 })();

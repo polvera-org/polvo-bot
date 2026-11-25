@@ -70,6 +70,7 @@ export function pluginFacts(c: MarketCtx, space: SpaceRef): Map<string, { name: 
   try {
     status = c.deps.kernel.status(space.id);
   } catch {
+    // ignore: the space is not open, so no plugin is on in it
     status = [];
   }
   for (const s of status) out.set(s.pluginId, { name: names.get(s.pluginId) ?? s.pluginId, enabled: s.enabled });
@@ -136,6 +137,7 @@ export const kindOf = (c: MarketCtx, space: SpaceRef) => {
   try {
     types = new Map(c.deps.automations.catalog(space).nodeTypes.map((t) => [t.type, t.kind]));
   } catch {
+    // ignore: the space is not open, so it has no node types beyond the core ones
     types = new Map();
   }
   return (type: string) => types.get(type) ?? (type === "core.schedule" || type === "core.manual" ? "trigger" : "action");

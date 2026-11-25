@@ -137,6 +137,7 @@ async function findAttachment(
     try {
       files = (await readdir(dir)).sort();
     } catch {
+      // ignore: this checkout has no such attachment
       continue;
     }
     const file = files[0];
@@ -148,7 +149,7 @@ async function findAttachment(
     try {
       fh = await openReadSafe(root, rel);
     } catch {
-      continue; // a link, or gone
+      continue; // ignore: a link, or gone
     }
     const s = await fh.stat();
     if (!s.isFile()) {
