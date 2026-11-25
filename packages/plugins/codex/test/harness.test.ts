@@ -215,9 +215,9 @@ describe("the codex harness", () => {
     const declared = { mode: "subscription" as const };
     const keyed = harness({ over: { billing: declared } });
     await run(keyed, request());
-    expect(keyed.billing.mode).toBe("metered");
+    expect(keyed.billing?.mode).toBe("metered");
     const login = harness({ auth: { kind: "login", home: "/nonexistent-home", user: "dev" }, over: { billing: declared } });
     await run(login, request());
-    expect(login.billing.mode).toBe("subscription");
+    expect(login.billing?.mode).toBe("subscription");
   });
 });
