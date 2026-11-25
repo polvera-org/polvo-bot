@@ -178,7 +178,9 @@ describe.skipIf(!reachable)("market contract (web client against the composed se
 
   it("applyMarketTeam: the suggested lines between the agents added", async () => {
     const x = marketExtras.parse(await web.getMarketExtras());
-    const pick = x.team[0]!;
+    // A line between two agents this space does not have yet (the main agent is in it by now).
+    const have = new Set((await list()).filter((e) => e.installed).map((e) => e.id));
+    const pick = x.team.find((t) => !have.has(t.from) && !have.has(t.to))!;
     await web.installMarketEntry(pick.from);
     await web.installMarketEntry(pick.to);
     const r = z.object({ added: z.number() }).parse(await web.applyMarketTeam([pick.from, pick.to]));
