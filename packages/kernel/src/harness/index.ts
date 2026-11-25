@@ -1,5 +1,6 @@
 // @polvo/kernel/harness: process helpers for harness adapters. An adapter's `start` and `resume`
-// call its own `prepare`, then `runHarnessProcess`.
+// call its own `prepare`, then `runHarnessProcess` (one-shot) or `runHarnessDuplex` (a child that
+// talks over stdin for its whole life).
 
 export {
   AGENT_BIN_DIR,
@@ -34,6 +35,11 @@ export { createJsonLineParser, parseJsonLine } from "./jsonl.js";
 export { failedHandle, runHarnessProcess, type ProcessRunOptions } from "./run.js";
 export { createRunWatchdog, type RunWatchdog } from "./watchdog.js";
 export { RunNetwork, type RunNetworkService } from "./run-network.js";
+export {
+  RunPermissions,
+  type RunPermissionRequest,
+  type RunPermissionsService,
+} from "./run-permissions.js";
 export { addRunUserHold, holdRunUser, withRunUser, type RunUserHold } from "./run-user-holds.js";
 export {
   BILLING_KEY,
