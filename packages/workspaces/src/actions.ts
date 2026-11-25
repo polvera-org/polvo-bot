@@ -3,8 +3,10 @@
 import { rm } from "node:fs/promises";
 import path from "node:path";
 
+import { exists } from "@polvo/base/node";
+
 import type { AgentGitOps } from "./agent-git.js";
-import { exists, statOf, type WsCore } from "./core.js";
+import { statOf, type WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
 import type { LeaseOption } from "./locks.js";
 import { pendingMergeFile } from "./merge.js";

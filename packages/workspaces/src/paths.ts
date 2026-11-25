@@ -3,6 +3,9 @@ import { randomBytes } from "node:crypto";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 
+import { slugify } from "@polvo/base";
+import { exists } from "@polvo/base/node";
+
 import { WorkspaceError } from "./errors.js";
 
 export const isInside = (child: string, parent: string): boolean =>
@@ -38,11 +41,7 @@ export async function newPath(p: string, root: string | null, what: string): Pro
   if (root !== null && (!isInside(full, root) || full === root)) {
     throw new WorkspaceError("confinement", `${what} is outside the data directory`);
   }
-  const exists = await lstat(full).then(
-    () => true,
-    () => false,
-  );
-  if (exists) throw new WorkspaceError("conflict", `${what} already exists`);
+  if (await exists(full)) throw new WorkspaceError("conflict", `${what} already exists`);
   return full;
 }
 
@@ -186,20 +185,8 @@ export const AGENT_BRANCH_RE = /^agent\/[a-z0-9]+(-[a-z0-9]+)*$/;
  * branch stays `agent/<slug>`, so the confinement rules never see this name.
  */
 export const POLVO_REMOTE_BRANCH_RE = /^polvo\/[a-z0-9]+(-[a-z0-9]+)*$/;
-const MAX_SLUG_LENGTH = 40;
-
-/** Lowercase ascii [a-z0-9-] from free text. Never empty, never a leading or trailing '-'. */
-export function slugify(text: string, max = MAX_SLUG_LENGTH): string {
-  const slug = String(text ?? "")
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+/, "")
-    .slice(0, max)
-    .replace(/-+$/, "");
-  return slug || "task";
-}
+/** Lowercase ascii [a-z0-9-] from free text, at most 40 characters; "task" when nothing is left. */
+export { slugify };
 
 /** Session slug (architecture 6.2): the slugified title plus a 6-character id. */
 export function makeSlug(title: string): string {

@@ -4,8 +4,10 @@
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 
+import { exists } from "@polvo/base/node";
+
 import type { AgentGitOps } from "./agent-git.js";
-import { DAY_MS, exists, type WsCore } from "./core.js";
+import { DAY_MS, type WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
 import { AGENT_BRANCH_RE, assertBranchName, assertSlug, newPath, realDir } from "./paths.js";
 import { git, uploadPackFor, type RunAs } from "./proc.js";

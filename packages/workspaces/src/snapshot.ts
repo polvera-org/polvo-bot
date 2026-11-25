@@ -4,7 +4,9 @@
 import { lstat, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 
-import { SHA_RE, chunks, exists, parseStat, statOf, type AgentGit, type WsCore } from "./core.js";
+import { exists } from "@polvo/base/node";
+
+import { SHA_RE, chunks, parseStat, statOf, type AgentGit, type WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
 import { mergeTree, moveFiles, pendingMergeFile, pendingMergeTree, writeAtomic } from "./merge.js";
 import {

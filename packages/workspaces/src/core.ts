@@ -16,6 +16,8 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { exists } from "@polvo/base/node";
+
 import { WorkspaceError } from "./errors.js";
 import { CheckoutLocks, KeyedMutex } from "./locks.js";
 import {
@@ -72,12 +74,6 @@ const FIND = "/usr/bin/find";
  * its file system; `-delete` walks depth first. Run as the harness user, then as the host.
  */
 const emptyArgs = (dir: string) => ["-P", dir, "-xdev", "-mindepth", "1", "-delete"];
-
-export const exists = (p: string) =>
-  lstat(p).then(
-    () => true,
-    () => false,
-  );
 
 /**
  * Where upload-pack finds a local source's repository, for `uploadPackFor`: the folder itself (a

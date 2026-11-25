@@ -3,7 +3,9 @@
 import { chmod, chown, lstat, mkdir } from "node:fs/promises";
 import path from "node:path";
 
-import { exists, type WsCore } from "./core.js";
+import { exists } from "@polvo/base/node";
+
+import type { WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
 import { assertSlug, isInside, realDir } from "./paths.js";
 import { git, type RunAs } from "./proc.js";
