@@ -112,7 +112,7 @@ Use `localhost`, not `127.0.0.1`, in the browser. The sign-in cookie belongs to 
 | `pnpm dev:stack` | Start everything. Safe to run again. |
 | `pnpm dev:stack:status` | Show what is running. |
 | `pnpm dev:stack:stop` | Stop what `dev:stack` started. The data (the stack's volumes) stays. |
-| `pnpm dev:stack:reset --yes` | Stop, empty the database and remove the data folder (`~/.polvo-dev`). Without `--yes` it only says what it would delete. |
+| `pnpm dev:stack:reset --yes` | Stop, then delete the stack's three volumes (data, harness CLIs, database): a fresh install. The settings in `~/.polvo-dev-stack/` and the image are kept. Without `--yes` it only says what it would delete. |
 | `pnpm polvo reset-password --email <email>` | Set a new owner password (read from standard input). |
 
 | Port | What |
@@ -137,12 +137,14 @@ Polvo ships with no keys and no model. You connect your own.
 | OpenRouter | A key for `ask_web`, the model router and the writing helpers | Optional |
 
 Save the Tavily and OpenRouter keys in the app under **Settings › Keys & logins**, or set
-`POLVO_TAVILY_API_KEY` and `POLVO_OPENROUTER_API_KEY` in `apps/api/.env`. Without them those
+`POLVO_TAVILY_API_KEY` and `POLVO_OPENROUTER_API_KEY` in the server settings (below). Without them those
 features are off and everything else works. Searches and questions cost money on your own accounts;
 [docs/web-tools.md](docs/web-tools.md) has the numbers.
 
-Server settings live in `apps/api/.env`. `pnpm dev:stack` writes that file for you, and
-`apps/api/.env.example` lists every setting with a comment. Never commit it.
+Server settings live in `~/.polvo-dev-stack/polvo.env` (`POLVO_DEV_STACK_DIR` moves the folder).
+`pnpm dev:stack` writes it once, with fresh secrets, outside the checkout; after an edit, run
+`pnpm dev:stack:stop && pnpm dev:stack`. `apps/api/.env.example` lists every setting with a
+comment. Never commit or paste that file.
 
 ## Security and privacy
 
