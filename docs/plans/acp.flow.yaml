@@ -44,7 +44,7 @@ steps:
     title: "Spike 3 on the VPS (throwaway, as a pool user, isolated HOME, no permission skip) — Codex: does an isolated CODEX_HOME keep the login, do repo `.codex/config.toml` MCP servers still start, model proxy via CODEX_CONFIG. Antigravity (only what it needs to run at all; spike 3a on the Mac answers most): a login that works with an isolated HOME, auto-update off. Claude: polvo token + isolated HOME — are claude.ai connectors still attached. Writes what each agent needs to run in the box"
     depends_on: [spike-2]
     artifacts: [docs/research/acp-spike-3.md]
-    status: blocked
+    status: doing
 
   - id: design
     phase: plan
