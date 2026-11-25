@@ -1114,6 +1114,7 @@ interface NpmPin {
   name: string; package: string; version: string;  // version exact
   entry: string;     // "dist/index.js", relative to the package
   sizeMb: number;
+  omitOptional?: boolean;  // also --omit=optional (the lockfile's optional packages are skipped)
   manifest: string;  // package.json of a project with this one dependency
   lockfile: string;  // its package-lock.json
 }
@@ -1121,7 +1122,7 @@ npmRecipe(pin, { registry?, npm? }): HarnessRecipe
 installer.idsOf(plugin): string[]   // the recipe ids one plugin owns, in recipe order
 ```
 
-- `npm ci --ignore-scripts --omit=dev --no-audit --no-fund --registry <registry>` runs in the
+- `npm ci --ignore-scripts --omit=dev [--omit=optional] --no-audit --no-fund --registry <registry>` runs in the
   staged version folder with an exact env: `PATH=/usr/local/bin:/usr/bin:/bin`, `HOME` and
   `npm_config_cache` in the stage's scratch folder. No install script runs; nothing of the host's
   npm config is read.
