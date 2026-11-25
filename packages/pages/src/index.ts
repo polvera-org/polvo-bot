@@ -34,6 +34,7 @@ export {
   hostNameOf,
   isAllowedHost,
   liveTokenPath,
+  messageHtml,
   segmentsOf,
   SECURITY_HEADERS,
   type PagesServer,

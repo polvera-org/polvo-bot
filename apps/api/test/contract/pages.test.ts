@@ -10,6 +10,8 @@ import {
   pagePublishResponseSchema,
   pageUnpublishResponseSchema,
 } from "@polvo/shared";
+import { addMember } from "@polvo/db";
+import { deleteRows } from "@polvo/db/testing";
 import { fakeScripts } from "@polvo/kernel/testing";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -34,7 +36,7 @@ import {
   throwawayDb,
   until,
 } from "../e2e/support/stack.js";
-import type { Stack } from "../e2e/support/stack.js";
+import type { Res, Stack } from "../e2e/support/stack.js";
 
 const SITE_BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../packages/site-kit/bin/polvo-site.mjs");
 
@@ -54,6 +56,8 @@ describe.skipIf(!reachable)("contract: pages", () => {
   let c: Client;
   let pixelId: string;
   let thread: string;
+  let ownerId: string;
+  let spaceId: string;
 
   beforeAll(async () => {
     db = await throwawayDb();
@@ -62,6 +66,8 @@ describe.skipIf(!reachable)("contract: pages", () => {
     c = new Client(stack.urls.api);
     const s = await setupOwner(c, "core/pixel");
     pixelId = s.agentId!;
+    ownerId = s.userId;
+    spaceId = s.spaceId;
     thread = await threadOf(c, pixelId);
   });
   afterAll(async () => {
@@ -103,6 +109,15 @@ describe.skipIf(!reachable)("contract: pages", () => {
     return approvalList.parse(r.json).items;
   };
   const decide = (id: string, decision: "approve" | "deny") => c.post(`/api/approvals/${id}/decision`, { decision });
+
+  /** The hand-off's answer for a page it will not open: an HTML 404 that says so, never cached, no redirect. */
+  const notPublished = (r: Res, what: string) => {
+    expect(r.status, what).toBe(404);
+    expect(r.headers.get("content-type"), what).toMatch(/^text\/html/);
+    expect(r.headers.get("cache-control"), what).toBe("private, no-store");
+    expect(r.headers.get("location"), what).toBeNull();
+    expect(r.text, what).toContain("This page is not published.");
+  };
 
   /** `answerPublish` as the web does it: decide, then finish; a refusal because the host got there first is fine. */
   const publish = async (name: string, version: number) => {
@@ -247,12 +262,25 @@ describe.skipIf(!reachable)("contract: pages", () => {
     const hosted = await c.call("GET", `/api/pages/open/${slug}/hello/`, undefined, { "x-forwarded-host": "evil.example" });
     expect(new URL(hosted.headers.get("location")!).origin).toBe(pagesOrigin);
 
-    // Unknown space, unknown page, or an unusable path: 404 in the error shape.
+    // Unknown space, unknown page, or an unusable path: the listener's HTML "not published" page
+    // (a browser tab lands here), never cached, no redirect.
     for (const path of [`nope-space/hello/`, `${slug}/nope-page/`, `${slug}/`, `${slug}/hello//evil.example/`, `${slug}/hello/.git/config`]) {
-      const x = await open(path);
-      expect(x.status, path).toBe(404);
-      expect(errorBody.parse(x.json).error.code).toBe("not_found");
+      notPublished(await open(path), path);
     }
+
+    // Signed in but not a member of the page's space: the same 404, no token. Back as a member:
+    // the 302 to the listener's /_v/ address.
+    expect(await deleteRows(null, "space_members", { space_id: spaceId, user_id: ownerId })).toBe(1);
+    try {
+      notPublished(await open(`${slug}/hello/`), "not a member");
+    } finally {
+      await addMember({ spaceId, userId: ownerId, role: "owner" });
+    }
+    const member = await open(`${slug}/hello/`);
+    expect(member.status, member.text).toBe(302);
+    const back = new URL(member.headers.get("location")!);
+    expect(back.origin).toBe(pagesOrigin);
+    expect(back.pathname).toMatch(new RegExp(`^/_v/[0-9]+\\.[A-Za-z0-9_-]{43}/${slug}/hello/$`));
 
     // Signed out: to the web app's door (sign-in), not a 401 body.
     const anon = await open(`${slug}/hello/`, new Client(stack.urls.api));
@@ -357,7 +385,7 @@ describe.skipIf(!reachable)("contract: pages", () => {
     const entry = await fetch(before, { redirect: "manual", headers: { cookie: c.cookie } });
     expect(entry.status).toBe(404);
     // The app's hand-off says the same.
-    expect((await c.get(`/api/pages/open${new URL(before).pathname}`)).status).toBe(404);
+    notPublished(await c.get(`/api/pages/open${new URL(before).pathname}`), "unpublished");
     // And it can go live again.
     await publish("hello", 2);
     expect((await getPage("hello")).page.liveVersion).toBe(2);

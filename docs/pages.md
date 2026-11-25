@@ -36,11 +36,14 @@ On a developer machine pages are served on port 4430:
   private to you. Nothing is put on the public internet.
 - Preview: `http://localhost:4430/_p/<token>/`, from the card.
 
-When pages have their own host (`POLVO_PAGES_URL`, e.g. `https://pages.<app host>`), the app's
-session cookie never reaches it. Opening a live page there without it sends the browser through the
-app (`/api/pages/open/<space-slug>/<name>/…`), which checks your session and sends it back with a
+Whenever the pages address and the app's address have different origins (another host, or just
+another port: the developer setup above, `http://localhost:4410` and `http://localhost:4430`,
+counts), opening a live page without the session cookie sends the browser through the app
+(`/api/pages/open/<space-slug>/<name>/…`), which checks your session and sends it back with a
 12-hour link to that page. Signed out, the app shows its sign-in; open the page again after signing
-in.
+in. A page that is not live there shows "This page is not published." The bounce is skipped only
+when the session cookie does arrive (a listener on the app's host); on a host of its own
+(`POLVO_PAGES_URL`, e.g. `https://pages.<app host>`) it never does.
 
 Every page runs in a sandbox with an opaque origin: no cookies, no storage, no access to the app.
 

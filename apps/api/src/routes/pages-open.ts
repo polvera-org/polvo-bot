@@ -7,13 +7,23 @@
 // token is the one the listener puts in the address bar anyway.
 //
 // The redirect only ever goes to the configured pages address. A page that is not live, or is in
-// a space the caller is not a member of, is the same 404.
+// a space the caller is not a member of, is the same 404: the listener's HTML "Not published"
+// page, not a JSON body, since only a browser tab ever lands here.
 import { getMemberSpace } from "@polvo/db";
-import { APP_OPEN_PATH, liveTokenPath, segmentsOf } from "@polvo/pages";
+import { APP_OPEN_PATH, liveTokenPath, messageHtml, segmentsOf } from "@polvo/pages";
+import type { FastifyReply } from "fastify";
 
 import type { RouteContext, ZApp } from "../app.js";
 import { userOf } from "../http/context.js";
-import { notFound } from "../http/errors.js";
+
+const NOT_PUBLISHED = messageHtml("Not published", "This page is not published.");
+
+const notPublished = (reply: FastifyReply) =>
+  reply
+    .code(404)
+    .header("content-type", "text/html; charset=utf-8")
+    .header("cache-control", "private, no-store")
+    .send(NOT_PUBLISHED);
 
 export function pagesOpenRoutes(app: ZApp, ctx: RouteContext): void {
   const { pages } = ctx.deps;
@@ -21,7 +31,7 @@ export function pagesOpenRoutes(app: ZApp, ctx: RouteContext): void {
   app.get(`${APP_OPEN_PATH}/*`, { config: { space: "none", signedOut: "redirect" } }, async (req, reply) => {
     const user = userOf(req);
     const live = pages.live;
-    if (!live) throw notFound("That page");
+    if (!live) return notPublished(reply);
     // The raw target, as the listener reads it: segments are decoded and checked one by one.
     const target = req.raw.url ?? req.url;
     const q = target.indexOf("?");
@@ -29,9 +39,9 @@ export function pagesOpenRoutes(app: ZApp, ctx: RouteContext): void {
     const { search } = new URL(target, "http://app.invalid");
     const segs = segmentsOf(rawPath.slice(APP_OPEN_PATH.length));
     const [slug = "", name = ""] = segs ?? [];
-    if (!segs || !slug || !name) throw notFound("That page");
+    if (!segs || !slug || !name) return notPublished(reply);
     const found = await pages.service.resolveLive(slug, name);
-    if (!found || !(await getMemberSpace(found.space.id, user.id))) throw notFound("That page");
+    if (!found || !(await getMemberSpace(found.space.id, user.id))) return notPublished(reply);
     const rest = segs.length === 2 ? [""] : segs.slice(2);
     const location = `${live.baseUrl}${liveTokenPath(live.secret, { spaceId: found.space.id, pageId: found.pageId }, slug, name, rest, search)}`;
     return reply.code(302).header("location", location).header("cache-control", "private, no-store").send();
