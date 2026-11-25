@@ -9,25 +9,13 @@
 // Nothing here is a fake. Tests inject fakes through `ComposeOptions` (a harness plugin in place of
 // Claude and Cursor, the Slack plugin pointed at its fake, a clock for the scheduler).
 import { createHmac } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { createAutomations } from "@polvo/automations";
 import type { Automations, AutomationsDeps } from "@polvo/automations";
 import { catalog } from "@polvo/bundles";
-import {
-  closeDatabase,
-  describeDb,
-  implicitSqliteWarning,
-  listPluginStates,
-  listSpaces,
-  migrateAll,
-  openDatabase,
-  savePluginData,
-  savePluginState,
-} from "@polvo/db";
+import { closeDatabase, describeDb, implicitSqliteWarning, listSpaces, migrateAll, openDatabase } from "@polvo/db";
 import type { DbConfig, OpenDatabase } from "@polvo/db";
 import {
   createBudgetService,
@@ -55,12 +43,9 @@ import type {
   HarnessLogin,
   IsolationProbes,
   OrchestrationConfig,
-  RouterCandidate,
-  RouterHook,
 } from "@polvo/engine";
 import { Budget, BundledAgents, PluginFailures, Redact, createKernel } from "@polvo/kernel";
-import type { Kernel, Plugin, PluginStateStore, SpaceRef } from "@polvo/kernel";
-import { buildHarnessEnv } from "@polvo/kernel/harness";
+import type { Kernel, Plugin } from "@polvo/kernel";
 import {
   createDbPagesRepo,
   createDbSpaceResolver,
@@ -72,8 +57,6 @@ import {
 } from "@polvo/pages";
 import type { PagesServer, PagesService } from "@polvo/pages";
 import { createAssist, createRouter } from "@polvo/router";
-import type { Candidate } from "@polvo/router";
-import type { HarnessCheck } from "@polvo/shared";
 import { webToolsHost, type FetchLike } from "@polvo/web-tools";
 import { createWorkspaces } from "@polvo/workspaces";
 import type { DestinationStream, Logger } from "pino";
@@ -82,20 +65,28 @@ import { createApp } from "./app.js";
 import type { App } from "./app.js";
 import { createAuth, toHeaders } from "./auth.js";
 import type { Auth } from "./auth.js";
+import { harnessBuildPath } from "./compose/build-path.js";
+import { autoInstallHarnesses, createHarnessProbe, harnessLoginUnavailable } from "./compose/harness.js";
+import { dbPluginStore } from "./compose/plugin-store.js";
+import { routerHook } from "./compose/router-hook.js";
+import { createSpaceOpener } from "./compose/spaces.js";
 import { ConfigError, createReader, engineConfigOf, harnessBins, pluginHostEnv, sidePortsFrom } from "./config.js";
 import type { ApiConfig, SidePorts } from "./config.js";
 import type { ApiDeps } from "./deps.js";
 import { createApiLogger } from "./logger.js";
 import { MARKET_PLUGIN, createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
-import { ensureHarnessUser } from "./ops/harness-user.js";
 import { checkIsolationAtBoot, createOpsSocket, opsSocketPath } from "./ops/isolation.js";
-import { GitHubWork, firstPartyPlugins, harnessLoginRecipes, harnessRecipes, harnessesForProbe } from "./plugins/registry.js";
+import { GitHubWork, firstPartyPlugins, harnessLoginRecipes, harnessRecipes } from "./plugins/registry.js";
 import { createHostNotifier } from "./push/index.js";
 import type { PushSender } from "./push/index.js";
 import { spaceRefOf } from "./routes/instance.js";
 import { webKeys } from "./web-keys.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
+
+// What tests and other modules import from here.
+export { harnessBuildPath, siteKitWrapper } from "./compose/build-path.js";
+export { routerHook } from "./compose/router-hook.js";
 
 export interface ComposeOptions {
   /**
@@ -171,203 +162,6 @@ export function sidePorts(env: Env): SidePorts {
 }
 
 const API_VERSION = "0.1.0";
-const PROBE_CACHE_MS = 60_000;
-
-/** The kernel's plugin state (settings and each plugin's own data) in the space's `plugin_state` table. */
-const dbPluginStore: PluginStateStore = {
-  async list(space) {
-    const rows = await listPluginStates(space);
-    return rows.map((r) => ({
-      pluginId: r.pluginId,
-      enabled: r.enabled,
-      config: (r.config as Record<string, unknown>) ?? {},
-      data: (r.data as Record<string, unknown>) ?? {},
-    }));
-  },
-  async save(space, s) {
-    await savePluginState(space, s);
-  },
-  async saveData(space, pluginId, data) {
-    await savePluginData(space, pluginId, data);
-  },
-};
-
-// ── Build path: what a run's PATH starts with ─────────────────────────────────────────────────
-
-const which = (bin: string, searchPath: string | undefined): string | null => {
-  for (const dir of (searchPath ?? "").split(path.delimiter)) {
-    if (!dir) continue;
-    const candidate = path.join(dir, bin);
-    if (existsSync(candidate)) return candidate;
-  }
-  return null;
-};
-
-const realDir = (p: string): string => {
-  try {
-    return realpathSync(p);
-  } catch {
-    return p;
-  }
-};
-
-/**
- * The directories of node, pnpm/npm and git, plus what `polvo-site` needs: a `polvo-site`
- * executable (a small wrapper under the data directory), the site-kit package, `@polvo/ui` and
- * pnpm's package store. The Claude plugin puts these first on every run's PATH and makes them
- * readable inside its sandbox, so an agent can build a page with nothing installed in its folder.
- */
-export function harnessBuildPath(config: Pick<ApiConfig, "harness" | "hostEnv">, dataDir: string): string[] {
-  const base = config.harness.buildPath ?? [
-    path.dirname(process.execPath),
-    ...["pnpm", "npm", "git"].flatMap((b) => {
-      const found = which(b, config.hostEnv.path ?? undefined);
-      return found ? [path.dirname(found)] : [];
-    }),
-  ];
-  const kit = siteKitPaths(dataDir);
-  return [...new Set([...(kit ? [kit.wrapperBin] : []), ...base, ...(kit ? kit.readable : [])])];
-}
-
-/**
- * `polvo-site` by name (the package ships `polvo-site.mjs`): a small wrapper under the data
- * directory, in the directory returned. Each run has its own OS user in the workspace container,
- * outside the service's group; the service's umask, or a file an older build left, would shut
- * those users out, so the modes are set on every start. The wrapper holds two paths and no secret.
- */
-export function siteKitWrapper(dataDir: string, cli: string): string {
-  const wrapperBin = path.join(dataDir, "tools", "polvo-site", "bin");
-  mkdirSync(wrapperBin, { recursive: true });
-  const file = path.join(wrapperBin, "polvo-site");
-  writeFileSync(file, `#!/bin/sh\nexec "${process.execPath}" "${cli}" "$@"\n`, { mode: 0o755 });
-  for (const p of [path.join(dataDir, "tools"), path.dirname(wrapperBin), wrapperBin, file]) chmodSync(p, 0o755);
-  return wrapperBin;
-}
-
-function siteKitPaths(dataDir: string): { wrapperBin: string; readable: string[] } | null {
-  let entry: string;
-  try {
-    entry = fileURLToPath(import.meta.resolve("@polvo/site-kit"));
-  } catch {
-    return null;
-  }
-  const root = realDir(path.resolve(path.dirname(entry), ".."));
-  const cli = path.join(root, "bin", "polvo-site.mjs");
-  if (!existsSync(cli)) return null;
-  const wrapperBin = siteKitWrapper(dataDir, cli);
-  const readable = [path.join(root, "bin")];
-  const ui = path.join(root, "node_modules", "@polvo", "ui");
-  if (existsSync(ui)) readable.push(realDir(ui));
-  const vite = path.join(root, "node_modules", "vite");
-  if (existsSync(vite)) {
-    const real = realDir(vite);
-    const at = real.lastIndexOf(`${path.sep}.pnpm${path.sep}`);
-    if (at > 0) readable.push(real.slice(0, at + "/.pnpm".length));
-  }
-  return { wrapperBin, readable };
-}
-
-// ── Router hook ───────────────────────────────────────────────────────────────────────────────
-
-const DEFAULT_MODEL = "default";
-
-/** `@polvo/router` behind the engine's `RouterHook`. Without a key it answers at once, with no call. */
-export function routerHook(router: ReturnType<typeof createRouter>): RouterHook {
-  const toCandidate = (c: RouterCandidate): Candidate => ({
-    harness: c.harness,
-    model: c.model ?? DEFAULT_MODEL,
-    name: [c.harnessName, c.modelName].filter(Boolean).join(" "),
-    tier: c.tier ?? "balanced",
-  });
-  return {
-    async pick(_space, req) {
-      const decision = await router.route(
-        {
-          prompt: req.prompt,
-          agent: req.agent,
-          candidates: req.candidates.map(toCandidate),
-          hasWorkspace: false,
-          hasAttachments: req.hasAttachments,
-        },
-        toCandidate(req.fallback),
-      );
-      const chosen =
-        req.candidates.find(
-          (c) => c.harness === decision.candidate.harness && (c.model ?? DEFAULT_MODEL) === decision.candidate.model,
-        ) ?? req.fallback;
-      return {
-        harness: chosen.harness,
-        model: chosen.model,
-        source: decision.source,
-        reason: decision.reason,
-        costMicrousd: decision.costMicrousd,
-        ...(decision.skipped ? { skipped: decision.skipped } : {}),
-      };
-    },
-  };
-}
-
-// ── Harness probe for the setup screen ────────────────────────────────────────────────────────
-
-function createHarnessProbe(
-  config: ApiConfig,
-  bins: { claude: string | null; cursor: string | null },
-  buildPath: string[],
-): ApiDeps["harnessProbe"] {
-  let cached: { at: number; value: HarnessCheck[] } | null = null;
-  let inFlight: Promise<HarnessCheck[]> | null = null;
-  const host = config.hostEnv;
-  const searchPath = host.path;
-  const devLogin = config.isolation === "none" && host.home && host.user ? { home: host.home, user: host.user } : null;
-
-  async function probeAll(): Promise<HarnessCheck[]> {
-    const home = mkdtempSync(path.join(tmpdir(), "polvo-probe-"));
-    try {
-      const probeEnv = buildHarnessEnv({ home, tmpdir: home });
-      const results = await Promise.all(
-        harnessesForProbe({ claudeBin: bins.claude, cursorBin: bins.cursor, searchPath, devLogin, buildPath }).map(
-          async (h) => ({ h, health: await h.probe({ env: probeEnv }) }),
-        ),
-      );
-      return results.map(({ h, health }) => ({
-        id: h.id,
-        name: h.name,
-        installed: health.status === "ok" || Boolean(health.version),
-        version: health.version ?? null,
-        ready: health.status === "ok",
-        hint: health.status === "ok" ? null : health.message,
-      }));
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
-  }
-
-  return async ({ recheck }) => {
-    if (!recheck && cached && Date.now() - cached.at < PROBE_CACHE_MS) return cached.value;
-    inFlight ??= probeAll().finally(() => {
-      inFlight = null;
-    });
-    const value = await inFlight;
-    cached = { at: Date.now(), value };
-    return value;
-  };
-}
-
-/**
- * `POLVO_HARNESS_AUTO_INSTALL`: each named CLI with nothing installed yet is installed in the
- * background, as if the owner had clicked Install. Never on a host that does not manage them.
- */
-function autoInstallHarnesses(installer: HarnessInstaller, ids: string[], log: Logger): void {
-  for (const id of ids)
-    void (async () => {
-      const s = await installer.status(id);
-      if (!s?.managed || s.installed !== null) return;
-      log.info({ harness: id, version: s.pinned }, "installing a harness CLI at start (POLVO_HARNESS_AUTO_INSTALL)");
-      await installer.install(id);
-    })().catch((err: unknown) =>
-      log.warn({ harness: id, err: err instanceof Error ? err.message : String(err) }, "harness CLI install at start did not begin"),
-    );
-}
 
 /**
  * Opens the configured database, migrated. Postgres: the landlord and every space schema first,
@@ -498,13 +292,12 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     opts.harnessLogin ??
     createHarnessLogin({
       recipes: loginRecipes.map((r) => r.recipe),
-      unavailable: !managedHarness
-        ? "Signing in from this page works when polvo runs in its workspace container. On this machine, paste a token instead."
-        : config.isolation !== "users" || !egress
-          ? "Signing in from this page needs the workspace container's isolation. Paste a token instead."
-          : loginUid === null
-            ? "This server has no sign-in user (POLVO_HARNESS_LOGIN_UID): update the polvo image, or paste a token instead."
-            : null,
+      unavailable: harnessLoginUnavailable({
+        managed: managedHarness,
+        isolation: config.isolation,
+        egress: egress !== null,
+        loginUid,
+      }),
       loginAs: loginUid !== null ? { uid: loginUid, gid: loginUid } : null,
       homeRoot: path.join(dataDir, "harness-login"),
       binPath: (id) => harnessInstaller.binPath(id),
@@ -623,17 +416,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   work.start();
 
   const auth = createAuth(config);
-  const opened = new Set<string>();
-  /** Opens in progress, so a retry and a request never open one space twice at once. */
-  const opening = new Map<string, Promise<void>>();
-  /** Spaces whose open failed (H-03): kept degraded, retried on their next request. */
-  const degraded = new Map<string, { space: SpaceRef; error: string; since: string }>();
-  /** Undoes a half-done open, so the next try starts clean. Each step ignores "was not open". */
-  const undoOpen = async (spaceId: string) => {
-    await automations.closeSpace(spaceId).catch(() => undefined);
-    await engine.closeSpace(spaceId).catch(() => undefined);
-    await kernel.closeSpace(spaceId).catch(() => undefined);
-  };
+  const spaces = createSpaceOpener({ config, kernel, engine, automations, log });
   // Web Push listens to approvals and finished runs from here on; off without VAPID keys.
   const push = createHostNotifier({ vapid: config.vapid ?? null, events: kernel.events, engine, log, sender: opts.pushSender });
   const deps: ApiDeps = {
@@ -649,37 +432,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     catalog,
     assist: createAssist({ ...routerCfg, redact }),
     redactor,
-    spaces: {
-      open(space) {
-        if (opened.has(space.id)) return Promise.resolve();
-        const running = opening.get(space.id);
-        if (running) return running;
-        const p = (async () => {
-          try {
-            await ensureHarnessUser(config, space);
-            await kernel.openSpace(space);
-            // `engine.openSpace` runs each extension's recovery (delegation) before its own.
-            await engine.openSpace(space);
-            await automations.openSpace(space);
-          } catch (err) {
-            await undoOpen(space.id);
-            throw err;
-          }
-          opened.add(space.id);
-          if (degraded.delete(space.id)) log.info({ space: space.slug }, "space opened on retry");
-        })().finally(() => opening.delete(space.id));
-        opening.set(space.id, p);
-        return p;
-      },
-      async close(spaceId) {
-        if (!opened.has(spaceId)) return;
-        opened.delete(spaceId);
-        await automations.closeSpace(spaceId);
-        await engine.closeSpace(spaceId);
-        await kernel.closeSpace(spaceId);
-      },
-      degraded: () => [...degraded.values()].map((d) => ({ spaceId: d.space.id, error: d.error, since: d.since })),
-    },
+    spaces: { open: spaces.open, close: spaces.close, degraded: spaces.degraded },
     isolation,
     harnessProbe: opts.harnessProbe ?? createHarnessProbe(config, harnessBins(config, managedBins), buildPath),
     harnessInstaller,
@@ -690,34 +443,15 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   };
   market = createMarket(deps);
 
-  // Every active space, recovered, then the scheduler. One space that cannot open (a broken
-  // plugin's host part, a recovery that throws) is logged and kept degraded; the rest boot (H-03).
+  // Every active space, recovered, then the scheduler. One space that cannot open is kept degraded.
   const active = (await listSpaces()).map(spaceRefOf);
-  for (const space of active) {
-    try {
-      await deps.spaces.open(space);
-    } catch (err) {
-      const error = err instanceof Error ? err.message : String(err);
-      degraded.set(space.id, { space, error, since: new Date().toISOString() });
-      log.error({ space: space.slug, err: error }, "space failed to open at boot: degraded, retried on its next request");
-    }
-  }
+  await spaces.openAll(active);
   await pages.reconcile(active);
   automations.start();
 
   const app = await createApp(deps, { auth, ...(opts.sseHeartbeatMs ? { sseHeartbeatMs: opts.sseHeartbeatMs } : {}) });
   // A degraded space is retried when a request for it arrives (after the guard has set `req.space`).
-  app.addHook("preHandler", async (req) => {
-    const space = req.space;
-    if (!space || !degraded.has(space.id)) return;
-    try {
-      await deps.spaces.open(space);
-    } catch (err) {
-      const d = degraded.get(space.id);
-      if (d) d.error = err instanceof Error ? err.message : String(err);
-      log.warn({ space: space.slug, err: d?.error }, "degraded space still does not open");
-    }
-  });
+  app.addHook("preHandler", spaces.retryHook);
 
   // The pages listener accepts the owner's session cookie: same host, another port. Its live-link
   // key is derived from the auth secret, so links survive a restart without a second secret.
