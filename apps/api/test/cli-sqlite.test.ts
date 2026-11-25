@@ -36,7 +36,8 @@ describe("polvo CLI on SQLite", () => {
     try {
       const server = openDatabase({ kind: "sqlite", dir });
       try {
-        expect(await main(["db-backup", path.join(root, "b")], env, { out })).toBe(0);
+        const code = await main(["db-backup", path.join(root, "b")], env, { out });
+        expect(code, lines.join("\n")).toBe(0);
         expect(lines.pop()).toMatch(/^Copied 1 database file to /);
         // The same folder twice: refused, with the reason.
         expect(await main(["db-backup", path.join(root, "b")], env, { out })).toBe(1);
@@ -46,7 +47,8 @@ describe("polvo CLI on SQLite", () => {
       } finally {
         await server.close();
       }
-      expect(await main(["db-restore", path.join(root, "b")], env, { out })).toBe(0);
+      const restored = await main(["db-restore", path.join(root, "b")], env, { out });
+      expect(restored, lines.join("\n")).toBe(0);
       expect(lines.join("\n")).toMatch(/The database as it was is in .*db\.before-restore-/);
       const back = openDatabase({ kind: "sqlite", dir });
       try {
