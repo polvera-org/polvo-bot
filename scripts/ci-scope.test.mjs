@@ -322,7 +322,7 @@ describe("decide: full", () => {
     );
     const full = groupsFor([], { full: true });
     assert.equal(full.find((g) => g.id === "rest").serial, "--filter=@polvo/plugin-cursor");
-    assert.equal(full.find((g) => g.id === "frontend").serial, "");
+    assert.equal(full.find((g) => g.id === "frontend").serial, "--filter=@polvo/web");
   });
 
   test("full mode needs no package list: the rest group excludes the named ones", () => {

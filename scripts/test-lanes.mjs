@@ -22,6 +22,12 @@ export const SERIAL = {
     "test/isolation/",
   ],
   "@polvo/api": ["test/isolation/"],
+  "@polvo/web": [
+    // The GitHub settings screens wait on several rounds of rendering with Testing Library's 1 s
+    // default; under a loaded CPU (pnpm checks on 2 vCPU) one of them missed it, and passed alone.
+    "test/github-settings.test.tsx",
+    "test/github-token-setup.test.tsx",
+  ],
   "@polvo/plugin-cursor": ["test/isolation/"],
 };
 
