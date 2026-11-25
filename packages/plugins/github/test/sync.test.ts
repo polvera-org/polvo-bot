@@ -196,6 +196,29 @@ describe.skipIf(!available)("github.sync", () => {
     expect(w.workspaces.published).toHaveLength(0);
   });
 
+  it("a next try that cannot start escalates with its audit entry and one comment", async () => {
+    await setup({ state: "dirty" });
+    w.sandbox.onExec((_s, q) => {
+      const ok = q.command !== "pnpm test" || q.rev === HEAD;
+      return { exitCode: ok ? 0 : 1, timedOut: false, output: ok ? "ok" : "failed", durationMs: 1000 };
+    });
+    const start = w.fakes.runs.start.bind(w.fakes.runs);
+    let starts = 0;
+    w.fakes.runs.start = (...args: Parameters<typeof start>) =>
+      ++starts === 1
+        ? start(...args)
+        : Promise.reject(Object.assign(new Error("conflicts a person must resolve: pnpm-lock.yaml"), { code: "refused", detail: { reason: "merge_refused" } }));
+    const out = await sync(ctx({ attempts: 2 }));
+    w.fakes.runs.start = start;
+    expect(out).toMatchObject({ output: { state: "escalated", reason: "base_conflict" } });
+    expect(starts).toBe(2);
+    expect(w.workspaces.published).toHaveLength(0);
+    const id = (out as { output: GithubSyncNodeOutput }).output.syncId;
+    expect(w.fakes.audit.rows.filter((r) => r.action === "github.run.skip" && (r.detail as { ledgerId?: string }).ledgerId === id)).toHaveLength(1);
+    expect(comments().filter((k) => k.body.includes(syncMarker(id)))).toHaveLength(1);
+    expect((await row(out))!.needsHuman).toBe(1);
+  });
+
   it("the gate: never on a branch it may not change, a fork, a PR in step, or past its cap", async () => {
     await setup({ state: "dirty" });
     expect(await sync(ctx({ landFixes: "never" }))).toMatchObject({ output: { state: "escalated", reason: "base_conflict" } });

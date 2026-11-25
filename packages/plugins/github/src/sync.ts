@@ -437,7 +437,11 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
   return settle("fixed", null, `Merged ${pull.base.ref} into ${pull.head.ref} as ${pushed}.${gate}`, { delivered: "landed", ...ledger });
 }
 
-/** Another try from the head, with the checks the last one broke as data. Null: it cannot start. */
+/**
+ * Another try from the head, with the checks the last one broke as data. Null: it cannot start.
+ * A try whose run will not start ends the row as `settleRow` does: its audit entry, and the comment
+ * on the PR when it escalates (github-loop review #3).
+ */
 async function nextTry(
   y: Sync,
   row: GhRun,
@@ -467,6 +471,6 @@ async function nextTry(
     return await save({ runId: started.runId, sessionId: started.sessionId, attempts: o.attempt, message: `Try ${o.attempt} of ${cfg.attempts}: the merge broke ${o.failures.map((x) => `\`${x.command.slice(0, 120)}\``).join(", ")}.` });
   } catch (err) {
     const [state, reason, message] = startFailure(err);
-    return save({ state, reason, message, finishedAt: s.deps.now() });
+    return settleRow(y, row, { state, reason, message, patch: { costUsd: o.costUsd, ...o.ledger } });
   }
 }
