@@ -104,15 +104,14 @@ function useMaker(page: Page, data: PageGet) {
   // The agent that made it; when it is gone (or unknown), any agent that knows how to build pages.
   const agent = byId(made?.agentId) ?? pageBuilders(agents, skills)[0] ?? null;
   // The chat the page was made in, else the agent's main chat (made on first use if it has none).
-  const thread: MakerChat | null = agent
-    ? {
-        agentId: agent.id,
-        threadId:
-          (agent.id === made?.agentId ? made.threadId : null) ??
-          threads.find((t) => t.agentId === agent.id && t.isDefault !== false)?.id ??
-          null,
-      }
+  const threadId = agent
+    ? ((agent.id === made?.agentId ? made.threadId : null) ??
+      threads.find((t) => t.agentId === agent.id && t.isDefault !== false)?.id ??
+      null)
     : null;
+  // An agent only other agents ask has no main chat to make: then only a chat it already has.
+  const thread: MakerChat | null =
+    agent && (threadId || agent.directChat) ? { agentId: agent.id, threadId } : null;
   return { agents, agent, thread };
 }
 
