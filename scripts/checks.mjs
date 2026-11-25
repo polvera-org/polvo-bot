@@ -11,13 +11,17 @@
 //   pnpm checks --all                   everything (by hand only; nothing runs it by default)
 //   pnpm checks --only engine --only db only these packages (name, folder, or the name's last part)
 //   pnpm checks --backends sqlite       the database suites on these backends only (pg,sqlite)
-//   pnpm checks --ref origin/feat/x     check out this ref (detached) first; refuses local changes
+//   pnpm checks --ref origin/feat/x     check out this ref (detached), then run its own checks.mjs;
+//                                       refuses local changes
 //   pnpm checks --tests-only            no typecheck, lint or script tests
 //   pnpm checks --detach                run in the background; prints where the summary will be
 //   pnpm checks --dry-run               print the plan, run nothing
+//   polvo-checks [options]              on the check host, as root: the launcher, which runs this
+//                                       as an unprivileged user in the limit (deploy/checks/)
 //   --limit 90%    the run's share of the machine: CPU and memory (default 90%, or POLVO_CHECKS_LIMIT);
 //                  --limit priority: no CPU quota, lowest CPU and IO priority; --limit none: no limit
-//   --memory MB    the run's memory ceiling (default: the limit's share; 50% with priority)
+//   --memory MB    the run's memory ceiling (default: the limit's share, at most all but 1 GB; 50%
+//                  with priority)
 //   --cap N        jobs at once (default: from the limit); --workers N  vitest workers per job
 //   --vitest=ARG   one more argument for every vitest job (repeatable), e.g. --vitest=--no-isolate
 //   --lock path    the lock (default /opt/polvo/checks.lock, or POLVO_CHECKS_LOCK)
@@ -35,18 +39,21 @@
 //             red either way)
 //
 // Database suites: a package that is @polvo/db or depends on it runs once per backend. Postgres:
-// one pgvector container per run (tmpfs, fsync off, as CI), a database per job named
+// one pgvector container per run (fsync off, as CI; the launcher's, or started here with --limit
+// none), a database per job named
 // polvo_check_* (the api suites' template database needs "check" in the name). SQLite: a temp dir
 // per test file, under this run's TMPDIR. POLVO_REQUIRE_TEST_DB=1: a database that does not
 // answer fails instead of skipping.
 //
 // The limit: the whole run (this script, everything it starts, its Postgres container) runs in the
 // systemd slice polvo_checks.slice. With --limit 90% (the default) the slice gets CPUQuota = 90% of
-// all CPUs and MemoryMax = 90% of the memory, no swap, a low IO weight; with --limit priority it
-// gets no CPU quota but CPU and IO weight 1 (it only gets CPU the app leaves idle). Both run at
-// nice 19 and idle IO class, and the job cap and vitest workers follow the CPU share. Placing the
-// run in the slice takes root: run it as root and it drops to the repository's owner (setpriv);
-// started as anyone else it refuses, unless --limit none.
+// all CPUs and MemoryMax = 90% of the memory (at most all but 1 GB), no swap, a low IO weight; with
+// --limit priority it gets no CPU quota but CPU and IO weight 1 (it only gets CPU the app leaves
+// idle). Both run at nice 19 and idle IO class, and the job cap and vitest workers follow the CPU
+// share of the machine's CPUs. The slice and the Postgres container take root, and this script
+// runs a branch's code, so it never runs as root: the launcher deploy/checks/polvo-checks (root)
+// sets the slice, takes the lock, starts Postgres (POLVO_CHECKS_PG_URL) and runs this script as an
+// unprivileged user. Without the launcher it refuses, unless --limit none (a laptop, CI).
 //
 // Output: <dir>/runs/<id>/ holds one log per job, vitest's JSON reports, summary.txt,
 // summary.json and exit-code (written last; absent while running). <dir>/latest points at the
@@ -54,7 +61,6 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  chownSync,
   closeSync,
   existsSync,
   mkdirSync,
@@ -62,11 +68,11 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
-  statSync,
   statfsSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -419,11 +425,10 @@ function freePort() {
 // ── Postgres ─────────────────────────────────────────────────────────────────────────────────
 
 /** Starts the run's Postgres; resolves its admin URL base ("postgres://…:port") when it answers. */
-async function startPostgres(name, log, slice) {
+async function startPostgres(name, log) {
   const port = await freePort();
-  // In the run's slice, so the limit holds it too. Its data stays on disk (in the container, gone
-  // with it), not on tmpfs: tmpfs pages would count against the run's memory.
-  const parent = slice ? [`--cgroup-parent=${slice}`] : [];
+  // Its data stays on disk (in the container, gone with it), not on tmpfs. (On the check host the
+  // launcher starts it, in the run's slice.)
   const r = await run(
     "docker",
     [
@@ -433,7 +438,6 @@ async function startPostgres(name, log, slice) {
       name,
       "--label",
       "polvo-checks=1",
-      ...parent,
       "-p",
       `127.0.0.1:${port}:5432`,
       "-e",
@@ -495,25 +499,17 @@ async function startPostgres(name, log, slice) {
   throw new Error(`Postgres did not answer within 90 s (${log})`);
 }
 
-function createDatabase(name, db) {
-  const r = spawnSync(
-    "docker",
-    [
-      "exec",
-      name,
-      "psql",
-      "-U",
-      "polvo",
-      "-d",
-      "polvo_check",
-      "-v",
-      "ON_ERROR_STOP=1",
-      "-qc",
-      `create database ${db}`,
-    ],
-    { encoding: "utf8" },
-  );
-  if (r.status !== 0) throw new Error(`create database ${db}: ${r.stderr}`);
+/** Creates a job's database, through the client @polvo/db installs (no Docker needed). */
+async function createDatabase(url, db) {
+  if (!/^\w+$/.test(db)) throw new Error(`create database ${db}: not a plain name`);
+  const { Client } = createRequire(path.join(ROOT, "packages", "db", "package.json"))("pg");
+  const client = new Client({ connectionString: `${url}/polvo_check` });
+  await client.connect();
+  try {
+    await client.query(`create database ${db}`);
+  } finally {
+    await client.end();
+  }
 }
 
 function removeContainers(filter) {
@@ -562,16 +558,12 @@ function options(argv) {
     if (!Number.isInteger(n) || n < 1) throw new Error(`--${name} ${v}: a whole number above 0`);
     return n;
   };
-  const cpus = os.availableParallelism();
+  // The machine's CPUs: inside the slice, availableParallelism() reads its quota (1 of 2 at 90%),
+  // and the share below would take the limit a second time.
+  const cpus = os.cpus().length || os.availableParallelism();
   const limit = parseLimit(values.limit ?? process.env.POLVO_CHECKS_LIMIT ?? "90%");
-  const totalMb = Math.floor(os.totalmem() / 1024 ** 2);
   const memoryMb =
-    int(values.memory, "memory") ??
-    (limit.kind === "quota"
-      ? Math.floor((totalMb * limit.pct) / 100)
-      : limit.kind === "priority"
-        ? Math.floor(totalMb / 2)
-        : null);
+    int(values.memory, "memory") ?? defaultMemoryMb(limit, Math.floor(os.totalmem() / 1024 ** 2));
   // The CPU share decides how many jobs and workers: 0.4 of a CPU is one job with one worker.
   const share = limit.kind === "quota" ? (cpus * limit.pct) / 100 : cpus;
   return {
@@ -597,14 +589,15 @@ export function parseLimit(v) {
   return { kind: "quota", pct };
 }
 
-/** The slice's properties for a limit (systemctl set-property). */
-export function sliceProperties(limit, { cpus, memoryMb }) {
-  const mem = memoryMb
-    ? [`MemoryMax=${memoryMb}M`, "MemorySwapMax=0"]
-    : ["MemoryMax=", "MemorySwapMax="];
-  if (limit.kind === "quota")
-    return [`CPUQuota=${Math.round(cpus * limit.pct)}%`, "CPUWeight=100", "IOWeight=10", ...mem];
-  return ["CPUQuota=", "CPUWeight=1", "IOWeight=1", ...mem];
+/**
+ * The memory ceiling for a limit, in MB: the share, but at most all but 1 GB, which stays the
+ * app's (no swap: a global OOM could pick an app process); half with priority; none without a
+ * limit. The launcher (deploy/checks/polvo-checks) computes the same.
+ */
+export function defaultMemoryMb(limit, totalMb) {
+  if (limit.kind === "priority") return Math.floor(totalMb / 2);
+  if (limit.kind !== "quota") return null;
+  return Math.max(256, Math.min(Math.floor((totalMb * limit.pct) / 100), totalMb - 1024));
 }
 
 /** The limit in words, for the summary. */
@@ -619,7 +612,7 @@ export function limitText(limit, { cpus, memoryMb }) {
 const USAGE = readFileSync(SELF, "utf8")
   .split("\n")
   .filter((l) => l.startsWith("//"))
-  .slice(0, 25)
+  .slice(0, 28)
   .map((l) => l.replace(/^\/\/ ?/, ""))
   .join("\n");
 
@@ -712,121 +705,6 @@ function buildsNeeded(tasks, filters) {
   return { builds: [...new Set(builds)].sort(), testNeedsBuild };
 }
 
-export const SLICE = "polvo_checks.slice";
-
-/**
- * Runs this script again inside the slice, with its limit set, as the repository's owner. In the
- * foreground a scope (output here); with --detach a service (output to the run's output.txt), which
- * an ssh drop does not touch. Root only: placing a process in a system slice needs it.
- */
-async function inSlice(argv, o) {
-  const fail = (msg) => {
-    process.stderr.write(`checks: ${msg}\n`);
-    return 2;
-  };
-  if (!has("systemd-run"))
-    return fail("no systemd here to hold the limit; --limit none runs without one");
-  if (process.getuid?.() !== 0)
-    return fail(
-      `the limit (${limitText(o.limit, o)}) needs root to place the run in ${SLICE}. ` +
-        "Run it as root (it runs as the repository's owner), or pass --limit none.",
-    );
-  const { uid } = statSync(ROOT);
-  const [user, , , gid, , home] = sh("getent", ["passwd", String(uid)])
-    .trim()
-    .split(":");
-  const dir = path.resolve(o.dir ?? path.join(home, ".cache", "polvo-checks"));
-  const set = spawnSync(
-    "systemctl",
-    ["set-property", "--runtime", SLICE, ...sliceProperties(o.limit, o)],
-    {
-      encoding: "utf8",
-    },
-  );
-  if (set.status !== 0) return fail(`systemctl set-property ${SLICE}: ${set.stderr.trim()}`);
-
-  const id = newRunId();
-  const env = {
-    PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`,
-    HOME: home,
-    USER: user,
-    LOGNAME: user,
-    LANG: process.env.LANG ?? "C.UTF-8",
-    POLVO_CHECKS_LIMITED: limitText(o.limit, o),
-    POLVO_CHECKS_SLICE: SLICE,
-    POLVO_CHECKS_RUN: id,
-  };
-  for (const [k, v] of Object.entries(process.env))
-    if (/^(POLVO_|TURBO_)/.test(k) && !(k in env)) env[k] = v;
-  const args = [...argv.filter((a) => a !== "--detach"), "--dir", dir];
-  const cmd = [
-    "setpriv",
-    `--reuid=${uid}`,
-    `--regid=${gid}`,
-    "--init-groups",
-    "/usr/bin/env",
-    "-i",
-    ...Object.entries(env).map(([k, v]) => `${k}=${v}`),
-    process.execPath,
-    SELF,
-    ...args,
-  ];
-  if (o.detach) {
-    const runDir = path.join(dir, "runs", id);
-    mkdirSync(runDir, { recursive: true });
-    for (const d of [dir, path.join(dir, "runs"), runDir]) chownSync(d, uid, Number(gid));
-    const out = path.join(runDir, "output.txt");
-    const r = spawnSync(
-      "systemd-run",
-      [
-        `--unit=polvo-checks-${id}`,
-        `--slice=${SLICE}`,
-        "--quiet",
-        "--collect",
-        `--working-directory=${process.cwd()}`,
-        // A job killed for memory fails on its own; the run goes on and reports it.
-        "-p",
-        "OOMPolicy=continue",
-        "-p",
-        `StandardOutput=append:${out}`,
-        "-p",
-        `StandardError=append:${out}`,
-        "--",
-        ...cmd,
-      ],
-      { encoding: "utf8" },
-    );
-    if (r.status !== 0) return fail(`systemd-run: ${r.stderr.trim()}`);
-    process.stdout.write(
-      `checks started in the background: unit polvo-checks-${id}, limit ${env.POLVO_CHECKS_LIMITED}.\n` +
-        `  follow:  tail -f ${out}\n` +
-        `  done when ${path.join(runDir, "exit-code")} exists; summary: ${path.join(runDir, "summary.txt")}\n` +
-        `  stop:    systemctl stop polvo-checks-${id}\n`,
-    );
-    return 0;
-  }
-  return new Promise((resolve) => {
-    const child = spawn(
-      "systemd-run",
-      [
-        "--scope",
-        "--quiet",
-        "--collect",
-        `--slice=${SLICE}`,
-        "-p",
-        "OOMPolicy=continue",
-        "--",
-        ...cmd,
-      ],
-      {
-        stdio: "inherit",
-      },
-    );
-    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => child.kill(sig));
-    child.on("exit", (code, signal) => resolve(code ?? (signal ? 130 : 1)));
-  });
-}
-
 async function main() {
   const argv = process.argv.slice(2);
   let o;
@@ -840,8 +718,21 @@ async function main() {
     process.stdout.write(`${USAGE}\n`);
     return 0;
   }
+  const refuse = (msg) => {
+    process.stderr.write(`checks: ${msg}\n`);
+    return 2;
+  };
+  // It runs a branch's code: never as root (docs/plans/db-providers.review.md, round 3, M3).
+  if (process.getuid?.() === 0)
+    return refuse(
+      "it does not run as root. On the check host start it with the launcher " +
+        "(/usr/local/sbin/polvo-checks, deploy/checks/), which runs it as an unprivileged user.",
+    );
   if (!o["dry-run"] && o.limit.kind !== "none" && !process.env.POLVO_CHECKS_LIMITED)
-    return inSlice(argv, o);
+    return refuse(
+      `the limit (${limitText(o.limit, o)}) needs the launcher (/usr/local/sbin/polvo-checks, ` +
+        "run as root), which places the run in its slice; or pass --limit none.",
+    );
   o.dir = path.resolve(o.dir ?? path.join(os.homedir(), ".cache", "polvo-checks"));
   if (o.detach) {
     detach(argv, o);
@@ -851,7 +742,59 @@ async function main() {
     const locked = underLock(argv, o);
     if (locked) return locked;
   }
+  if (o.ref) return checkoutRef(argv, o);
   return checks(o);
+}
+
+/** The arguments without `--ref`, in either form. */
+export function withoutRef(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--ref") i++;
+    else if (!argv[i].startsWith("--ref=")) out.push(argv[i]);
+  }
+  return out;
+}
+
+/**
+ * `--ref`: checks out the ref (detached), then runs that checkout's own checks.mjs with the same
+ * arguments minus --ref, so its scope rules, serial lane and shards are the ref's, not this
+ * file's. A refusal still ends the run where `exit-code` is awaited.
+ */
+async function checkoutRef(argv, o) {
+  const dry = o["dry-run"];
+  const id = process.env.POLVO_CHECKS_RUN ?? newRunId();
+  const refused = (why) => {
+    process.stderr.write(`checks: --ref ${o.ref}: ${why}\n`);
+    if (!dry) {
+      const runDir = path.join(o.dir, "runs", id);
+      mkdirSync(runDir, { recursive: true });
+      writeFileSync(path.join(runDir, "summary.txt"), `--ref ${o.ref} refused: ${why}\nRED\n`);
+      writeFileSync(path.join(runDir, "exit-code"), "2\n");
+    }
+    return 2;
+  };
+  if (dry) {
+    process.stdout.write(`--ref ${o.ref}: a real run checks it out first; the plan below is HEAD's\n`);
+    return checks(o);
+  }
+  if (o.ref.startsWith("-")) return refused("not a ref");
+  if (sh("git", ["status", "--porcelain", "--untracked-files=no"]).trim())
+    return refused("the working tree has local changes");
+  spawnSync("git", ["fetch", "--quiet", "origin"], { cwd: ROOT, stdio: "ignore" });
+  const co = spawnSync("git", ["checkout", "--quiet", "--detach", "--end-of-options", o.ref], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  if (co.status !== 0) return refused(co.stderr.trim() || "git checkout failed");
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [SELF, ...withoutRef(argv)], {
+      stdio: "inherit",
+      env: { ...process.env, POLVO_CHECKS_RUN: id, POLVO_CHECKS_LOCKED: o.lock },
+    });
+    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => child.kill(sig));
+    child.on("exit", (code, signal) => resolve(code ?? (signal ? 130 : 1)));
+  });
 }
 
 async function checks(o) {
@@ -869,6 +812,8 @@ async function checks(o) {
       : path.join(o.dir, "tmp"));
   const tmpRoot = path.join(tmpBase, id);
   const container = `polvo-checks-${id}`;
+  // Started by the launcher, which owns the Postgres container (this user has no Docker).
+  const launched = Boolean(process.env.POLVO_CHECKS_PG_URL);
   const say = (line = "") => process.stdout.write(`${line}\n`);
   const stages = [];
   let stageStart = Date.now();
@@ -928,7 +873,7 @@ async function checks(o) {
     cleaned = true;
     clearInterval(sampler);
     killChildren("SIGKILL");
-    if (!dry && has("docker")) removeContainers(`name=^${container}$`);
+    if (!dry && !launched && has("docker")) removeContainers(`name=^${container}$`);
     rmSync(tmpRoot, { recursive: true, force: true });
   };
   const finish = (code) => {
@@ -947,6 +892,11 @@ async function checks(o) {
     writeFileSync(path.join(runDir, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
     writeFileSync(path.join(runDir, "exit-code"), `${code}\n`);
     say(`\n${text}`);
+    return code;
+  };
+  /** A dry run's end: no summary file, so its warnings go to stderr. */
+  const dryEnd = (code) => {
+    for (const w of summary.warnings) process.stderr.write(`warning: ${w}\n`);
     return code;
   };
   let interrupted = false;
@@ -974,19 +924,11 @@ async function checks(o) {
       symlinkSync(runDir, path.join(o.dir, "latest"));
       pruneRuns(o.dir);
       // Leftovers of a run that was killed: we hold the lock, so no other run is alive.
-      if (has("docker")) removeContainers("label=polvo-checks=1");
+      if (!launched && has("docker")) removeContainers("label=polvo-checks=1");
       for (const old of existsSync(tmpBase) ? readdirSync(tmpBase) : [])
         if (old !== id) rmSync(path.join(tmpBase, old), { recursive: true, force: true });
     }
 
-    if (o.ref) {
-      if (sh("git", ["status", "--porcelain", "--untracked-files=no"]).trim()) {
-        summary.warnings.push("--ref refused: the working tree has local changes");
-        return finish(2);
-      }
-      spawnSync("git", ["fetch", "--quiet", "origin"], { cwd: ROOT, stdio: "ignore" });
-      sh("git", ["checkout", "--quiet", "--detach", o.ref]);
-    }
     summary.head = sh("git", ["log", "--oneline", "-1"]).trim();
     summary.dirty = sh("git", ["status", "--porcelain", "--untracked-files=no"]).trim() !== "";
 
@@ -998,7 +940,7 @@ async function checks(o) {
         summary.warnings.push(
           `${(free / 1024 ** 3).toFixed(1)} GB free under ${where}: needs 5 GB`,
         );
-        return dry ? 2 : finish(2);
+        return dry ? dryEnd(2) : finish(2);
       }
     }
     stage("setup");
@@ -1082,16 +1024,13 @@ async function checks(o) {
       builds.sort();
     }
 
-    // Postgres starts now; the jobs that need it wait for it.
+    // Postgres: the launcher's (already up), or one started now; the jobs that need it wait.
     let pgUrl = null;
-    const pgReady =
-      tests.some((j) => j.backend === "pg") && !dry
-        ? startPostgres(
-            container,
-            path.join(runDir, "postgres.log"),
-            process.env.POLVO_CHECKS_SLICE,
-          ).then((u) => (pgUrl = u))
-        : Promise.resolve(null);
+    const pgReady = !(tests.some((j) => j.backend === "pg") && !dry)
+      ? Promise.resolve(null)
+      : launched
+        ? Promise.resolve((pgUrl = process.env.POLVO_CHECKS_PG_URL))
+        : startPostgres(container, path.join(runDir, "postgres.log")).then((u) => (pgUrl = u));
     pgReady.catch(() => {});
 
     // The parallel stage: build, static checks and the parallel lane's tests under one cap.
@@ -1165,7 +1104,7 @@ async function checks(o) {
       if (j.backend === "pg") {
         await pgReady;
         const db = `polvo_check_${j.id.replace(/-/g, "_")}`;
-        createDatabase(container, db);
+        await createDatabase(pgUrl, db);
         env.POLVO_TEST_DB = "pg";
         env.TEST_DATABASE_URL = `${pgUrl}/${db}`;
       }
@@ -1262,7 +1201,7 @@ async function checks(o) {
     return finish(summary.jobs.every((j) => j.status === "passed") ? 0 : 1);
   } catch (err) {
     summary.warnings.push(`checks stopped: ${err.stack ?? err.message}`);
-    return dry ? 1 : finish(1);
+    return dry ? dryEnd(1) : finish(1);
   } finally {
     cleanup();
   }

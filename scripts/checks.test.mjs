@@ -2,12 +2,15 @@
 // pnpm checks (checks.mjs): the plan (packages, jobs, vitest arguments, order), the concurrency
 // pool, and the summary. The commands it runs are not run here.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import {
+  PG_IMAGE,
+  defaultMemoryMb,
   longestFirst,
+  parseLimit,
   pickPackages,
   pool,
   readReport,
@@ -16,6 +19,7 @@ import {
   testJobs,
   usesDb,
   vitestArgs,
+  withoutRef,
 } from "./checks.mjs";
 
 const PACKAGES = [
@@ -243,5 +247,36 @@ describe("summary", () => {
     assert.match(text, /@polvo\/engine\s+14\/1\/1 FAIL/);
     assert.match(text, /passes alone .* test\/b\.test\.ts/);
     assert.match(text, /RED\s+total 2m10s/);
+  });
+});
+
+describe("limit and launcher", () => {
+  const LAUNCHER = readFileSync(new URL("../deploy/checks/polvo-checks", import.meta.url), "utf8");
+
+  test("memory: the share, at most all but 1 GB; half with priority; none without a limit", () => {
+    // The check host: 7935 MB. 90% would leave the app 0.8 GB.
+    assert.equal(defaultMemoryMb(parseLimit("90%"), 7935), 6911);
+    assert.equal(defaultMemoryMb(parseLimit("20%"), 7935), 1587);
+    assert.equal(defaultMemoryMb(parseLimit("priority"), 7935), 3967);
+    assert.equal(defaultMemoryMb(parseLimit("none"), 7935), null);
+    assert.equal(defaultMemoryMb(parseLimit("100%"), 1024), 256);
+  });
+
+  test("--ref is dropped in both forms for the checked-out ref's own run", () => {
+    assert.deepEqual(withoutRef(["--ref", "origin/x", "--all", "--ref=y", "--only", "db"]), [
+      "--all",
+      "--only",
+      "db",
+    ]);
+  });
+
+  test("the launcher starts the same Postgres image and computes the same memory ceiling", () => {
+    assert.ok(LAUNCHER.includes(`PG_IMAGE="${PG_IMAGE}"`));
+    assert.match(LAUNCHER, /if \(m > t - 1024\) m = t - 1024/);
+  });
+
+  test("the launcher drops to the checks user without new privileges, and refuses --dir and --lock", () => {
+    assert.match(LAUNCHER, /setpriv --reuid="\$user" .*--no-new-privs/);
+    assert.match(LAUNCHER, /--dir \| --lock\) die/);
   });
 });
