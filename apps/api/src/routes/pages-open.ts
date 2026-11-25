@@ -33,7 +33,7 @@ export function pagesOpenRoutes(app: ZApp, ctx: RouteContext): void {
     const found = await pages.service.resolveLive(slug, name);
     if (!found || !(await getMemberSpace(found.space.id, user.id))) throw notFound("That page");
     const rest = segs.length === 2 ? [""] : segs.slice(2);
-    const location = `${live.baseUrl}${liveTokenPath(live.secret, { spaceId: found.space.id, pageId: found.pageId }, slug, name, rest, search)}`;
+    const location = `${live.baseUrl}${liveTokenPath(live.secret, { spaceId: found.space.id, pageId: found.pageId, slug, name, rest, search })}`;
     return reply.code(302).header("location", location).header("cache-control", "private, no-store").send();
   });
 }

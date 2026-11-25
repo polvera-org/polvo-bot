@@ -30,6 +30,11 @@ function rawStatus(path: string): Promise<number> {
   });
 }
 const signedIn = { headers: { cookie: "session=ok" } };
+/** A signed-in user who is not a member of `space`. */
+const stranger = { headers: { cookie: "session=stranger" } };
+/** `session=ok` is a member of every space; `session=stranger` has a session and no spaces. */
+const verifySession = (req: { headers: { cookie?: string } }, spaceId?: string) =>
+  Promise.resolve(req.headers.cookie === "session=ok" || (req.headers.cookie === "session=stranger" && spaceId === undefined));
 
 async function deploy(marker: string) {
   const dir = await checkoutWithSite(siteFiles(marker));
@@ -55,7 +60,7 @@ async function enter(): Promise<string> {
 beforeAll(async () => {
   if (!LOOPBACK) return;
   pages = await createTestPages({ spaces: [space] });
-  server = createPagesServer({ service: pages.service, verifySession: (req) => Promise.resolve(req.headers.cookie === "session=ok"), appUrl: "http://127.0.0.1:4410" });
+  server = createPagesServer({ service: pages.service, verifySession, appUrl: "http://127.0.0.1:4410" });
   const port = await server.listen(0);
   base = `http://127.0.0.1:${port}`;
   v1 = await deploy("v1");
@@ -74,6 +79,16 @@ describe.skipIf(!LOOPBACK)("pages listener", () => {
     expect(r.status).toBe(401);
     expect(r.headers.get("content-security-policy")).toBe(SECURITY_HEADERS["content-security-policy"]);
     expect(await r.text()).toContain("Sign in");
+  });
+
+  it("refuses a signed-in user who is not a member of the page's space, as if the page were missing", async () => {
+    const foreign = await get(`/${space.slug}/site/`, stranger);
+    const missing = await get(`/${space.slug}/no-such-page/`, stranger);
+    expect(foreign.status).toBe(404);
+    expect(missing.status).toBe(404);
+    expect(await foreign.text()).toBe(await missing.text());
+    // Without any session, a missing page is the sign-in page too: nothing says which names exist.
+    expect((await get(`/${space.slug}/no-such-page/`)).status).toBe(401);
   });
 
   it("serves the live version under the token prefix with the sandbox headers", async () => {
@@ -175,7 +190,7 @@ describe.skipIf(!LOOPBACK)("sign-in hand-off when the pages host is not the app'
     other = createPagesServer({
       service: pages.service,
       secret,
-      verifySession: (req) => Promise.resolve(req.headers.cookie === "session=ok"),
+      verifySession,
       appUrl: "https://app.example/",
       pagesUrl: "https://pages.app.example",
     });
@@ -202,13 +217,13 @@ describe.skipIf(!LOOPBACK)("sign-in hand-off when the pages host is not the app'
 
   it("accepts the token the app mints with the same key (the round trip)", async () => {
     const found = (await pages.service.resolveLive(space.slug, "site"))!;
-    const path = liveTokenPath(secret, { spaceId: found.space.id, pageId: found.pageId }, space.slug, "site", [""], "?tab=2");
+    const path = liveTokenPath(secret, { spaceId: found.space.id, pageId: found.pageId, slug: space.slug, name: "site", rest: [""], search: "?tab=2" });
     expect(path).toMatch(new RegExp(`^/_v/[0-9]+\\.[A-Za-z0-9_-]{43}/${space.slug}/site/\\?tab=2$`));
     const page = await at(path);
     expect(page.status).toBe(200);
     expect(await page.text()).toContain("Hello v1");
     // A token made with another key is sent back to the entry.
-    const foreign = liveTokenPath(randomBytes(32), { spaceId: found.space.id, pageId: found.pageId }, space.slug, "site", [""], "");
+    const foreign = liveTokenPath(randomBytes(32), { spaceId: found.space.id, pageId: found.pageId, slug: space.slug, name: "site", rest: [""], search: "" });
     expect((await at(foreign)).headers.get("location")).toBe(`/${space.slug}/site/`);
   });
 
@@ -224,5 +239,24 @@ describe.skipIf(!LOOPBACK)("sign-in hand-off when the pages host is not the app'
     }
     // The main listener of this file has an appUrl but no pagesUrl: the message, as before.
     expect((await get(`/${space.slug}/site/`)).status).toBe(401);
+  });
+
+  it("a page deleted and made again within the cache's few seconds: the fresh token still opens it (no redirect loop)", async () => {
+    // Read once under a token, so the short cache holds the page as it is now.
+    const before = (await pages.service.resolveLive(space.slug, "site"))!;
+    const old = liveTokenPath(secret, { spaceId: before.space.id, pageId: before.pageId, slug: space.slug, name: "site", rest: [""], search: "" });
+    expect((await at(old)).status).toBe(200);
+    // Same name, new page id, inside the 5 s cache.
+    await pages.service.remove(space, "site");
+    await deploy("v3");
+    await publish(1);
+    const after = (await pages.service.resolveLive(space.slug, "site"))!;
+    expect(after.pageId).not.toBe(before.pageId);
+    const fresh = liveTokenPath(secret, { spaceId: after.space.id, pageId: after.pageId, slug: space.slug, name: "site", rest: [""], search: "" });
+    const page = await at(fresh);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("Hello v3");
+    // The old page's token is now the stale one: back to the entry.
+    expect((await at(old)).headers.get("location")).toBe(`/${space.slug}/site/`);
   });
 });

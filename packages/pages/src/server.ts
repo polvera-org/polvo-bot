@@ -37,10 +37,12 @@ import { LIVE_TOKEN_RE, PREVIEW_TOKEN_RE, mintLiveToken, verifyLiveToken } from 
 export interface PagesServerOptions {
   service: PagesService;
   /**
-   * True when the request carries the owner's valid session (cookie). `apps/api` passes its
-   * BetterAuth check. Called on live entry requests only.
+   * True when the request carries a valid session (cookie) and, with `spaceId`, that user is a
+   * member of the space. `apps/api` passes its BetterAuth check. Called on live entry requests
+   * only: with the page's space once the page is resolved, and without one to tell a missing or
+   * foreign page (404) from no session (401 or the hand-off).
    */
-  verifySession(req: IncomingMessage): Promise<boolean>;
+  verifySession(req: IncomingMessage, spaceId?: string): Promise<boolean>;
   /** HMAC key for live tokens. Default: random per process (tokens die with a restart). */
   secret?: Buffer;
   /** Where the sign-in link on the 401 page points, and where the sign-in hand-off goes. */
@@ -136,14 +138,26 @@ export function segmentsOf(pathname: string): string[] | null {
   return out;
 }
 
+/** What {@link liveTokenPath} signs and where it points. */
+export interface LiveTokenTarget {
+  spaceId: string;
+  pageId: string;
+  slug: string;
+  name: string;
+  /** Decoded segments after the page; `[""]` is the page's root. */
+  rest: readonly string[];
+  /** `?…` or empty. */
+  search: string;
+}
+
 /**
- * The signed path of a live page: `/_v/<token>/<slug>/<page>/<rest>` plus `search` (`?…` or
- * empty), with a token minted now. `rest` is decoded segments; `[""]` is the page's root. The live
- * entry and the app's hand-off route both build it here, so their links are the same.
+ * The signed path of a live page: `/_v/<token>/<slug>/<page>/<rest>` plus the query, with a token
+ * minted now. The live entry and the app's hand-off route both build it here, so their links are
+ * the same.
  */
-export function liveTokenPath(secret: Buffer, page: { spaceId: string; pageId: string }, slug: string, name: string, rest: readonly string[], search: string): string {
-  const token = mintLiveToken(secret, page.spaceId, page.pageId);
-  return `/_v/${token}/${encodeURIComponent(slug)}/${encodeURIComponent(name)}/${rest.map(encodeURIComponent).join("/")}${search}`;
+export function liveTokenPath(secret: Buffer, t: LiveTokenTarget): string {
+  const token = mintLiveToken(secret, t.spaceId, t.pageId);
+  return `/_v/${token}/${encodeURIComponent(t.slug)}/${encodeURIComponent(t.name)}/${t.rest.map(encodeURIComponent).join("/")}${t.search}`;
 }
 
 /** The app's origin when the hand-off applies (both addresses parse and their origins differ), else null. */
@@ -275,8 +289,12 @@ export function createPagesHandler(o: PagesServerOptions): (req: IncomingMessage
       if (segs[0] === "_v") {
         const [, token = "", slug = "", name = ""] = segs;
         if (!LIVE_TOKEN_RE.test(token) || !slug || !name) return message(res, 404, "Not found", "There is nothing at this address.", head);
-        const found = await live(slug, name);
-        if (!found || !verifyLiveToken(secret, token, found.key.spaceId, found.key.pageId)) {
+        const signs = (f: { key: DeployKey } | null) => f !== null && verifyLiveToken(secret, token, f.key.spaceId, f.key.pageId);
+        let found = await live(slug, name);
+        // The short cache may still hold a page deleted and made again under the same name, whose
+        // fresh token would then never match: look once more past the cache before giving up.
+        if (!signs(found)) found = await live(slug, name, true);
+        if (!found || !signs(found)) {
           // Expired or for another version of the name: start again at the entry URL.
           res.writeHead(302, { ...SECURITY_HEADERS, location: `/${encodeURIComponent(slug)}/${encodeURIComponent(name)}/` });
           return void res.end();
@@ -293,16 +311,19 @@ export function createPagesHandler(o: PagesServerOptions): (req: IncomingMessage
       const [slug = "", name = ""] = segs;
       if (!name) return message(res, 404, "Not found", "There is nothing at this address.", head);
       const rest = segs.length === 2 ? [""] : segs.slice(2);
-      // Same host (another port): the session cookie arrives here and no hand-off is needed.
-      if (!(await o.verifySession(req))) {
+      // Resolve first, then check the session against the page's space: a page in a space the
+      // caller is not a member of answers exactly as a missing one.
+      const found = await live(slug, name, true);
+      if (!found || !(await o.verifySession(req, found.key.spaceId))) {
+        // Signed in (here, on the app's host): missing or foreign is 404. Otherwise no session
+        // reached this host: the 401 page, or the hand-off when the app has another origin.
+        if (await o.verifySession(req)) return message(res, 404, "Not published", "This page is not published.", head);
         if (!appOrigin) return message(res, 401, "Sign in to see this page", signIn, head);
         const location = `${appOrigin}${APP_OPEN_PATH}/${[slug, name, ...rest].map(encodeURIComponent).join("/")}${url.search}`;
         res.writeHead(302, { ...SECURITY_HEADERS, location, "cache-control": "private, no-store" });
         return void res.end();
       }
-      const found = await live(slug, name, true);
-      if (!found) return message(res, 404, "Not published", "This page is not published.", head);
-      const location = liveTokenPath(secret, found.key, slug, name, rest, url.search);
+      const location = liveTokenPath(secret, { spaceId: found.key.spaceId, pageId: found.key.pageId, slug, name, rest, search: url.search });
       res.writeHead(302, { ...SECURITY_HEADERS, location, "cache-control": "private, no-store" });
       res.end();
     } catch (err) {
