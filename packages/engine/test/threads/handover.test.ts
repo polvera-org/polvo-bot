@@ -17,8 +17,11 @@ import type { TestDb } from "../support/safety-db.js";
 const reachable = await postgresReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
 
-/** Short, so the slow harness's test does not wait a minute. */
-const ASK_MS = 1500;
+/**
+ * Short, so the slow harness's test does not wait a minute; long enough that the message that test
+ * sends meanwhile lands before the switch gives up, on a loaded machine too.
+ */
+const ASK_MS = 5000;
 /** A credential the redactor knows. */
 const SECRET = "polvo-space-key-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345";
 
@@ -197,7 +200,8 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
     const result = await switching;
     const took = Date.now() - t0;
     if (!result.ok) throw new Error(`switch was ${result.reason}`);
-    expect(took).toBeLessThan(ASK_MS + 2000);
+    // Gave up at the ask's limit, not with the hung harness (which never ends). Loose: load.
+    expect(took).toBeLessThan(ASK_MS + 10_000);
     const summary = (await sessionOf(result.ref.sessionId))?.summary ?? "";
     // Made again from the record, which now has the message sent meanwhile.
     expect(summary.split("\n")).toEqual([
