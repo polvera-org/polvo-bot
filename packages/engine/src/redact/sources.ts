@@ -30,12 +30,13 @@ export function urlParts(value: string): string[] {
       try {
         decoded = decodeURIComponent(part);
       } catch {
-        /* keep the raw form */
+        // ignore: not URI-encoded, so the raw form is kept
       }
       for (const v of new Set([part, decoded])) if (v.length >= min) out.push(v);
     }
     return out;
   } catch {
+    // ignore: not a URL: it holds no credential
     return [];
   }
 }
@@ -84,6 +85,7 @@ export async function dotenvValues(dir: string): Promise<string[]> {
     try {
       entries = await readdir(d, { withFileTypes: true });
     } catch {
+      // ignore: an unreadable folder has nothing to add
       return;
     }
     for (const e of entries) {
@@ -91,7 +93,7 @@ export async function dotenvValues(dir: string): Promise<string[]> {
         try {
           values.push(...parseDotenv(await readFile(join(d, e.name), "utf8")));
         } catch {
-          /* unreadable: skip */
+          // ignore: an unreadable .env file has nothing to add
         }
       } else if (e.isDirectory() && depth < 1 && !SKIP_DIRS.has(e.name)) {
         await scan(join(d, e.name), depth + 1);

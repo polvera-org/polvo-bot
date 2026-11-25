@@ -12,11 +12,11 @@
 // denied and the approval is marked expired; if the run ends meanwhile the approval is cancelled.
 import path from "node:path";
 
+import { clip } from "@polvo/base";
 import type { SpaceRef } from "@polvo/kernel";
 import { getSpaceSettings } from "@polvo/db";
 
 import type { ApprovalView, EngineApprovals, RememberChoice } from "../approvals/index.js";
-import { clip } from "../core/util.js";
 import type { ToolReply } from "./hold.js";
 import { assertRulePattern, patternMatches, permissionSubject, rulesAllow } from "./rules.js";
 import type { PermissionRuleStore } from "./rules.js";

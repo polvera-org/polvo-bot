@@ -79,6 +79,7 @@ async function currentApproval(s: LiveCall, approvalId: string): Promise<Approva
   try {
     approval = await approvals.get(s.space, approvalId);
   } catch {
+    // ignore: no such approval: null, as for one never made
     return null;
   }
   if (approval.tool !== s.tool.name || !sameOrigin(approval.origin, s.call.origin)) return approval;

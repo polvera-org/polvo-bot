@@ -266,7 +266,7 @@ export function createCredentialBroker(deps: CredentialBrokerDeps): CredentialBr
         );
       }
       deps.log.error(
-        { runId: grant.runId, host, repo, err: deps.redactor.redactError(err) },
+        { runId: grant.runId, host, repo, err },
         "broker lend failed",
       );
       return text(res, 503, "error=the credential could not be lent\n");

@@ -4,6 +4,8 @@
 // picks the result up later. While a call is held the run's idle timer is paused.
 import { randomBytes } from "node:crypto";
 
+import { errorMessage } from "@polvo/base";
+
 import { raceTimeout } from "../core/util.js";
 import type { RunScope } from "./scope.js";
 
@@ -32,7 +34,7 @@ export class Holds {
   async hold(scope: RunScope, work: Promise<ToolReply>): Promise<ToolReply> {
     const job: Job = { runId: scope.runId, handle: randomBytes(12).toString("hex"), work };
     // The work must never reject into nowhere once nobody waits on it.
-    work.catch(() => undefined);
+    work.catch(() => undefined); // ignore: the caller awaits `work` and gets its failure
     return this.await(scope, job);
   }
 
@@ -84,7 +86,7 @@ export class Holds {
       return {
         text: JSON.stringify({
           status: "error",
-          message: err instanceof Error ? err.message : "The call failed.",
+          message: err instanceof Error ? errorMessage(err) : "The call failed.",
         }),
         isError: true,
       };

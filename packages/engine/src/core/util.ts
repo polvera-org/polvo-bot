@@ -1,4 +1,4 @@
-// Small async helpers shared by the engine's areas.
+// Small async helpers shared by the engine's areas. `sleep` and `clip` are @polvo/base's.
 
 export interface Deferred<T> {
   promise: Promise<T>;
@@ -24,8 +24,6 @@ export function deferred<T>(): Deferred<T> {
     },
   };
 }
-
-export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Resolves with the promise's value, or with `fallback` after `ms` or when `signal` aborts. The
@@ -62,11 +60,6 @@ export function firstLine(text: string | null | undefined, max = 140): string {
       .map((l) => l.trim())
       .find(Boolean) ?? "";
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
-}
-
-/** Cuts text to `max` characters with an ellipsis. */
-export function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, Math.max(0, max - 1))}…` : text;
 }
 
 /** Tracks background work so shutdown and tests can wait for it. */

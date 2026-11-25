@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
 import { networkInterfaces } from "node:os";
 
+import { errorMessage } from "@polvo/base";
 import type { RunAs } from "@polvo/kernel";
 import { dropPrivileges, execCapture, probeChildCaps } from "@polvo/kernel/harness";
 
@@ -295,6 +296,7 @@ export function databaseEndpoint(url: string): { host: string; port: number } | 
   try {
     u = new URL(url);
   } catch {
+    // ignore: not a URL: no endpoint, and the line says so
     return null;
   }
   const socket = u.searchParams.get("host");
@@ -354,6 +356,7 @@ export function canonicalAddress(host: string): string {
     const [a, b] = [parseInt(mapped[1]!, 16), parseInt(mapped[2]!, 16)];
     return [a >> 8, a & 255, b >> 8, b & 255].join(".");
   } catch {
+    // ignore: not an address it can map: shown as written
     return host;
   }
 }
@@ -491,6 +494,7 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
           .map(Number);
         return Number.isInteger(a) && Number.isInteger(b) ? [a!, b!] : null;
       } catch {
+        // ignore: no range read: the caller falls back to the fixed candidates
         return null;
       }
     },
@@ -499,11 +503,13 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
       try {
         return parseResolvConf(await readFile("/etc/resolv.conf", "utf8"));
       } catch {
+        // ignore: unreadable: the DNS line fails closed
         return null;
       }
     },
 
     async listenersOn(host) {
+      // ignore: an unreadable table reads as null, and the DNS line fails closed
       const read = (f: string) => readFile(`/proc/net/${f}`, "utf8").catch(() => null);
       const [tcp = null, tcp6 = null, udp = null, udp6 = null] = await Promise.all(
         ["tcp", "tcp6", "udp", "udp6"].map(read),
@@ -519,6 +525,7 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
       try {
         return parseDefaultGateway(await readFile("/proc/net/route", "utf8"));
       } catch {
+        // ignore: unreadable: the gateway line fails closed
         return null;
       }
     },
@@ -566,7 +573,7 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
       try {
         return parseSandboxNetwork(res.stdout);
       } catch (err) {
-        return { kind: "failed", reason: err instanceof Error ? err.message : String(err) };
+        return { kind: "failed", reason: errorMessage(err) };
       }
     },
 

@@ -68,7 +68,7 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
       out.approvals.push(...(await endOrphan(run)));
       out.runs.push(run.id);
     } catch (err) {
-      d.log.error({ runId: run.id, err: d.redactor.redactError(err) }, "could not recover a run");
+      d.log.error({ runId: run.id, err }, "could not recover a run");
     }
   }
   out.expired = (await d.approvals.sweep(space)).map((a) => a.id);
@@ -98,7 +98,7 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
   async function endOrphan(run: Run): Promise<string[]> {
     await stopLeftover(run).catch((err: unknown) =>
       d.log.error(
-        { runId: run.id, err: d.redactor.redactError(err) },
+        { runId: run.id, err },
         "could not stop a leftover harness",
       ),
     );
@@ -158,7 +158,7 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
         deletions = st.stat.del;
       } catch (err) {
         d.log.warn(
-          { runId: run.id, err: d.redactor.redactError(err) },
+          { runId: run.id, err },
           "no diff stat for a recovered run",
         );
       }

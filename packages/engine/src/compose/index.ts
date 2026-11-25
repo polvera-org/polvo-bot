@@ -257,6 +257,7 @@ export function createEngine(o: EngineOptions): Engine {
     workspaces: deps.workspaces,
     credentials: deps.credentials,
     redactor,
+    log,
   };
   const managed = createManagedWorkspaces({
     config,
@@ -299,7 +300,7 @@ export function createEngine(o: EngineOptions): Engine {
     if (approval.status === "approved" && approval.origin.kind === "session_action")
       tasks.spawn(
         () => actions.executeApproved(space, approval),
-        (err) => log.error({ err: redactor.redactError(err) }, "session action failed"),
+        (err) => log.error({ err }, "session action failed"),
       );
   });
 
@@ -362,7 +363,7 @@ export function createEngine(o: EngineOptions): Engine {
       if (!config.modelProxyOff) await modelProxy.start().catch((err: unknown) => {
         modelProxyDown = true;
         log.error(
-          { err: redactor.redactError(err) },
+          { err },
           "the model proxy could not start: harness credentials stay in the run's env",
         );
       });
@@ -376,14 +377,18 @@ export function createEngine(o: EngineOptions): Engine {
       // before the extensions' recovery, the engine's own, or any run or task of the space can
       // start. A task already holding the run user is never stopped: the sweep then waits for it.
       // Unconfirmed, the space's runs fail closed (runs/autonomy.ts).
-      if (!(await runner.sweepSpaceUser(space).catch(() => false)) && config.isolation === "users")
+      const swept = await runner.sweepSpaceUser(space).catch((err: unknown) => {
+        log.warn({ err, spaceId: space.id }, "could not sweep the space's run user at boot");
+        return false;
+      });
+      if (!swept && config.isolation === "users")
         log.warn({ spaceId: space.id }, "the space's run user was not confirmed empty at boot");
       if (deps.credentials.configured)
         await deps.credentials
           .loadSpace(space)
           .catch((err: unknown) =>
             log.error(
-              { spaceId: space.id, err: redactor.redactError(err) },
+              { spaceId: space.id, err },
               "could not load the space's secrets",
             ),
           );
@@ -394,7 +399,7 @@ export function createEngine(o: EngineOptions): Engine {
           .recoverSpace(space)
           .catch((err: unknown) =>
             log.error(
-              { spaceId: space.id, extension: ext.name, err: redactor.redactError(err) },
+              { spaceId: space.id, extension: ext.name, err },
               "an extension could not recover the space",
             ),
           );
@@ -420,7 +425,7 @@ export function createEngine(o: EngineOptions): Engine {
           await ext.spaceOpened(space);
         } catch (err) {
           log.error(
-            { spaceId: space.id, extension: ext.name, err: redactor.redactError(err) },
+            { spaceId: space.id, extension: ext.name, err },
             "an extension failed after the space opened",
           );
         }

@@ -1,7 +1,7 @@
 // 7. Output: validate, redact, wrap what came from outside, cut.
+import { clip } from "@polvo/base";
 import type { ToolDef, ToolOutcome } from "@polvo/kernel";
 
-import { clip } from "../../core/util.js";
 import type { SecretRedactor } from "../../redact/index.js";
 import { untrustedBlock } from "../untrusted.js";
 import { MAX_TOOL_TEXT } from "./types.js";

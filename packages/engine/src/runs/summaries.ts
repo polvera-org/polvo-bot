@@ -1,0 +1,287 @@
+// A session's conversation in words: the engine's own summary of it, the record of its turns, the
+// hand-over note (CHAT-6), and a short ask of the session's own agent.
+import { randomBytes, randomUUID } from "node:crypto";
+
+import { clip } from "@polvo/base";
+import { SUMMARY_PROMPT, harnessEventSchema, summaryRequest } from "@polvo/kernel";
+import { createRunWatchdog } from "@polvo/kernel/harness";
+import type { RunRequest, SpaceRef } from "@polvo/kernel";
+import { getAgent, getSession, listSessionMessages, listSessionRuns } from "@polvo/db";
+
+import { billingOf, createCostEstimator, isSubscription } from "../budget/index.js";
+import { EngineError } from "../core/errors.js";
+import { raceTimeout } from "../core/util.js";
+import { MAX_SUMMARY, priorCostOf } from "./ctx.js";
+import type { RunCtx, RunOps } from "./ctx.js";
+import { recordBody, recordItems } from "./record.js";
+import { removeRunDir } from "./run-dir.js";
+
+export function createSummaryOps(
+  c: RunCtx,
+): Pick<RunOps, "conversationRecord" | "summarize" | "handOver" | "askSession"> {
+  const { r, deps, log, envGuard } = c;
+  const { spaces, workdirs } = r;
+  const { config, redactor, budget, workspaces } = deps;
+  async function transcriptSummary(space: SpaceRef, sessionId: string): Promise<string> {
+    const { messages, runs } = {
+      messages: await listSessionMessages(space, sessionId),
+      runs: await listSessionRuns(space, sessionId),
+    };
+    const asked = messages
+      .filter((m) => m.authorKind === "owner" && m.text.trim())
+      .slice(-6)
+      .map((m) => `- ${clip(m.text.trim().replace(/\s+/g, " "), 400)}`);
+    const reported = runs
+      .map((x) => (x.report as { summary?: unknown } | null)?.summary)
+      .filter((s): s is string => typeof s === "string" && s.trim() !== "")
+      .slice(-3)
+      .map((s) => `- ${clip(s.trim().replace(/\s+/g, " "), 800)}`);
+    return redactor.redact(
+      [
+        "What the owner asked, most recent last:",
+        ...(asked.length ? asked : ["- (nothing recorded)"]),
+        "What was reported back, most recent last:",
+        ...(reported.length ? reported : ["- (nothing recorded)"]),
+      ].join("\n"),
+    );
+  }
+
+  /**
+   * The session's earlier turns as a record body (`recordBody`), redacted, for a run that starts a
+   * fresh harness conversation. `currentRunId` and what came after it are left out. Null when the
+   * session has nothing before it.
+   */
+  async function conversationRecord(
+    space: SpaceRef,
+    sessionId: string,
+    currentRunId: string | null,
+  ): Promise<string | null> {
+    const messages = await listSessionMessages(space, sessionId);
+    const runs = await listSessionRuns(space, sessionId);
+    // Who posted the messages another agent wrote (a helper's report in its lead's chat).
+    const agentNames = new Map<string, string>();
+    for (const m of messages) {
+      if (m.authorKind !== "agent" || !m.authorRef || agentNames.has(m.authorRef)) continue;
+      const agent = await getAgent(space, m.authorRef);
+      if (agent) agentNames.set(agent.id, agent.name);
+    }
+    if (!runs.some((x) => x.id !== currentRunId)) return null;
+    return recordBody(
+      recordItems({
+        messages,
+        runs,
+        currentRunId,
+        agentNames,
+        redact: (s) => redactor.redact(s),
+      }),
+    );
+  }
+
+  async function summarize(
+    space: SpaceRef,
+    sessionId: string,
+  ): Promise<{ summary: string; fromHarness: boolean }> {
+    const text = await askSession(space, sessionId, {
+      prompt: SUMMARY_PROMPT,
+      ref: `summary:${sessionId}`,
+    });
+    // Redacted whole, then clipped: a clip could cut a secret into a piece the redactor misses.
+    const summary = text ? clip(redactor.redact(text), MAX_SUMMARY) : "";
+    return summary
+      ? { summary, fromHarness: true }
+      : { summary: await transcriptSummary(space, sessionId), fromHarness: false };
+  }
+
+  async function handOver(
+    space: SpaceRef,
+    sessionId: string,
+    o: { askMs?: number },
+  ): Promise<string | null> {
+    if (o.askMs !== undefined) {
+      // A fork, so the old conversation is left as it was. The ask caps its own run at `askMs`;
+      // the race also covers what comes before the run (budget, folder) and a harness that does
+      // not stop when told. A late answer is dropped.
+      const ask = askSession(space, sessionId, {
+        prompt: SUMMARY_PROMPT,
+        ref: `handover:${sessionId}`,
+        fork: true,
+        timeoutMs: o.askMs,
+      }).catch(() => null); // ignore: askSession logs its own failure; the record is the fallback
+      const text = await raceTimeout(ask, o.askMs, null);
+      const note = text ? clip(redactor.redact(text), MAX_SUMMARY) : "";
+      if (note) return note;
+    }
+    // No answer (no resume, no fork, no budget, too slow, failed): the record of the turns, the
+    // same one a harness without resume is given, after the note this session itself started from.
+    const session = await getSession(space, sessionId);
+    const record = await conversationRecord(space, sessionId, null);
+    // Redacted again: a credential added since the note was stored is masked too.
+    const earlier = session?.summary?.trim()
+      ? clip(redactor.redact(session.summary.trim()), MAX_SUMMARY)
+      : "";
+    if (!record) return earlier || null;
+    return earlier
+      ? `It started from this earlier note:\n${earlier}\n\nWhat was said after it, oldest first:\n${record}`
+      : `What was said, oldest first:\n${record}`;
+  }
+
+  /**
+   * One short resumed run of the session's own conversation that answers `prompt` (no tools, no
+   * edits, read permission). Null when it cannot be asked (no resumable harness or conversation,
+   * no budget, a run holds the folder) or the run failed; the caller has its own fallback.
+   *
+   * `fork` (a writeup, review M4): the run continues a copy of the conversation, so the ask and its
+   * answer never show up in the agent's next real turn. A harness that cannot fork is not asked.
+   * A fork with read permission changes nothing, so it does not take the folder's run lock: an
+   * owner message sent meanwhile starts at once. `timeoutMs` caps the whole ask.
+   */
+  async function askSession(
+    space: SpaceRef,
+    sessionId: string,
+    o: { prompt: string; ref: string; fork?: boolean; timeoutMs?: number },
+  ): Promise<string | null> {
+    const rt = await spaces.resolve(space);
+    const session = await getSession(space, sessionId);
+    if (!session) throw new EngineError("not_found", "That session does not exist.");
+    const harness = session.harness ? deps.registry(space.id).harness(session.harness) : undefined;
+    const agent = session.agentId ? await getAgent(space, session.agentId) : null;
+    if (!harness || !agent || !harness.capabilities.resume || !session.conversationId) return null;
+    if (o.fork && !harness.capabilities.fork) return null;
+
+    const runId = randomUUID();
+    const token = randomBytes(32).toString("hex");
+    let lease: (() => void) | null = null;
+    let closeNetwork = () => {};
+    let runDir: string | null = null;
+    // Review N1: the ask's claim on its space goes once its process has ended, not before.
+    let exited: Promise<unknown> | null = null;
+    try {
+      const billing = billingOf(harness);
+      const plan = await budget.planRun(space, { agentId: agent.id, billing: billing.mode });
+      if (!plan.ok) return null;
+      // Review N2: counted before its folder is touched as the run user; released in `finally`.
+      await envGuard.enter(space.id, runId, rt.runAs);
+      const workdir = await workdirs.ensure(space, rt, session, agent);
+      if (!o.fork) lease = await workspaces.acquireRun(workdir.path);
+      // The CLI reports the conversation's cumulative cost; what the session's runs cost is not
+      // this ask's.
+      const prior = await listSessionRuns(space, session.id);
+      const built = await c.ops.buildRequest(
+        { space, rt, session, agent },
+        {
+          runId,
+          harness,
+          workdir,
+          prompt: "",
+          attachments: [],
+          model: session.model,
+          capMicrousd: plan.capMicrousd,
+          billing,
+          mcp: null,
+          token,
+          priorCostMicrousd: priorCostOf(prior),
+          summary: true,
+        },
+      );
+      closeNetwork = built.closeNetwork;
+      runDir = built.req.runDir;
+      if (built.refused) {
+        // The caller has its own fallback; there is no chat line to write for an ask.
+        log.warn(
+          { sessionId, ref: o.ref, refused: built.refused },
+          "a short ask was not started: a run in this space works without asking, or did and was not swept",
+        );
+        return null;
+      }
+      const asked = summaryRequest(built.req);
+      const cap = (ms: number) => (o.timeoutMs ? Math.min(ms, o.timeoutMs) : ms);
+      const req: RunRequest = {
+        ...asked,
+        prompt: o.prompt,
+        ...(o.fork ? { fork: true } : {}),
+        limits: {
+          ...asked.limits,
+          timeoutMs: cap(asked.limits.timeoutMs),
+          idleTimeoutMs: cap(asked.limits.idleTimeoutMs),
+        },
+      };
+      const models = await harness.models().catch((err: unknown) => {
+        log.warn({ err, sessionId, harness: harness.id }, "could not list the harness's models");
+        return [];
+      });
+      const estimator = createCostEstimator({
+        models,
+        model: session.model,
+        ...(billing.estimateFactor !== undefined ? { estimateFactor: billing.estimateFactor } : {}),
+      });
+      estimator.seed(req.prompt);
+      const handle = await harness.resume(req);
+      const watchdog = createRunWatchdog(
+        { timeoutMs: req.limits.timeoutMs, idleTimeoutMs: req.limits.idleTimeoutMs },
+        // The child is stopping or gone; the ask ends on its own exit.
+        () => void handle.cancel(config.limits.killGraceMs).catch(() => undefined), // ignore: as said
+      );
+      let text: string | null = null;
+      const consume = (async () => {
+        for await (const raw of handle.events) {
+          const parsed = harnessEventSchema.safeParse(raw);
+          if (!parsed.success) continue;
+          watchdog.touch();
+          const ev = parsed.data;
+          estimator.observe(ev);
+          if (ev.kind === "result" && ev.ok) text = ev.text;
+        }
+        await handle.exit;
+        return true;
+      })();
+      exited = consume;
+      try {
+        // A capped ask also stops waiting for a harness that ignores its cancel, so the network
+        // grant and the run folder are given up below and not held for as long as it hangs.
+        const ended = o.timeoutMs
+          ? await raceTimeout(consume, o.timeoutMs + config.limits.killGraceMs, false)
+          : await consume;
+        if (!ended) {
+          log.warn({ sessionId, ref: o.ref }, "a short ask did not stop when told; left behind");
+          return null;
+        }
+      } finally {
+        watchdog.stop();
+      }
+      const snap = estimator.snapshot();
+      // A subscription bills nothing per token: there is nothing to record.
+      if (snap.costMicrousd > 0 && !isSubscription(billing))
+        await budget.record(space, {
+          kind: "assist",
+          microusd: snap.costMicrousd,
+          estimated: snap.estimated,
+          ref: o.ref,
+          agentId: agent.id,
+        });
+      return (text ?? "").trim() || null;
+    } catch (err) {
+      log.warn({ sessionId, ref: o.ref, err }, "a short ask run failed");
+      return null;
+    } finally {
+      closeNetwork();
+      lease?.();
+      try {
+        if (runDir)
+          await removeRunDir(
+            runDir,
+            rt.runAs,
+            config.isolation === "users",
+            c.ops.runDirOps(runId),
+          );
+      } finally {
+        // After the run folder is gone (removed as the run user): the space's last run releasing
+        // sweeps that user (review N2).
+        const release = () => envGuard.release(space.id, runId);
+        if (exited) void exited.then(release, release);
+        else release();
+      }
+    }
+  }
+
+  return { conversationRecord, summarize, handOver, askSession };
+}

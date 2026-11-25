@@ -298,6 +298,7 @@ export class Spaces {
   async ensureHome(rt: SpaceRuntime): Promise<string> {
     const home = this.paths(rt).home;
     await mkdir(home, { recursive: true, mode: 0o700 });
+    // ignore: a HOME made earlier keeps its owner; one the run user cannot use fails its run
     if (rt.runAs) await chown(home, rt.runAs.uid, rt.runAs.gid).catch(() => undefined);
     return home;
   }

@@ -248,7 +248,7 @@ cannot reach a private host. Plain HTTP requests get 405. `onDecision` sees ever
 allowed or refused, with the run id and never the token.
 
 **On macOS development this proxy is built and tested, but nothing enforces it.** Wall 3 is the
-nftables rule of `deploy/homelab` that drops the harness users' traffic except to loopback ports
+nftables rule of `deploy/workspace/polvo.nft` that drops the harness users' traffic except to loopback ports
 4421 and 4422. On a Mac with `POLVO_ISOLATION=none` there is no such rule and no separate user: a
 harness that ignores `HTTPS_PROXY`, or a `curl --noproxy '*'` inside it, reaches the network
 directly. Starting the proxy there only exercises the code path; it is not a boundary.

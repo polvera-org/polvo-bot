@@ -1,11 +1,11 @@
 // Picking the harness and model for a segment's first run (CHAT-3 to CHAT-7). The pick is pinned
 // on the session; follow-ups never route again. The chat never waits on a router that fails.
+import { clip } from "@polvo/base";
 import type { Harness, Logger, Registry, SpaceRef } from "@polvo/kernel";
 import type { Agent } from "@polvo/db";
 import type { PickedBy } from "@polvo/db";
 
 import { EngineError } from "../core/errors.js";
-import { clip } from "../core/util.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { RouterCandidate, RouterHook } from "../routing/index.js";
 
@@ -21,6 +21,7 @@ export interface Pick {
 async function candidatesOf(harnesses: Harness[]): Promise<RouterCandidate[]> {
   const out: RouterCandidate[] = [];
   for (const h of harnesses) {
+    // ignore: a harness that cannot list its models is offered with its default one
     const models = await h.models().catch(() => []);
     if (models.length === 0)
       out.push({ harness: h.id, model: null, harnessName: h.name, modelName: null, tier: null });
@@ -151,7 +152,7 @@ export async function pickHarness(p: {
       skipped: null,
     };
   } catch (err) {
-    p.log.warn({ err: p.redactor.redactError(err) }, "router failed");
+    p.log.warn({ err }, "router failed");
     return byDefault({ code: "router_error", detail: "The router did not answer." });
   }
 }

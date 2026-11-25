@@ -1,6 +1,7 @@
 // Channel intake (architecture 3.3): what happens to a message a channel plugin received. The
 // plugin does transport only; the owner gate, dedup, rate limit, commands, routing to a thread and
 // the reply are here.
+import { clip } from "@polvo/base";
 import { PluginFailures, guard, inboundMessageSchema } from "@polvo/kernel";
 import type { ChannelIntake, Disposable, InboundMessage, SpaceRef } from "@polvo/kernel";
 import {
@@ -22,7 +23,6 @@ import type { Thread } from "@polvo/db";
 
 import type { EngineAudit } from "../audit/index.js";
 import type { EngineDeps, Spaces } from "../core/context.js";
-import { clip } from "../core/util.js";
 import type { EngineRuns, FinishedRun } from "../runs/index.js";
 import type { EngineThreads, WorkDecision } from "../threads/service.js";
 
@@ -130,7 +130,10 @@ export function createIntake(d: {
     if (!placeId) {
       // After a restart the cache is empty; the binding remembers.
       const stored = await getChannelBinding(space, msg.channelId, msg.conversationKey).catch(
-        () => null,
+        (err: unknown) => {
+          log.warn({ err, channelId: msg.channelId }, "could not read a channel binding");
+          return null;
+        },
       );
       if (stored?.placeId) places.set(k, (placeId = stored.placeId));
     }
@@ -149,7 +152,7 @@ export function createIntake(d: {
     } catch (err) {
       failures?.report(space.id, registered.pluginId, "channel.send", err);
       log.warn(
-        { channelId: msg.channelId, err: redactor.redactError(err) },
+        { channelId: msg.channelId, err },
         "channel reply failed",
       );
     }
@@ -184,7 +187,7 @@ export function createIntake(d: {
           .find((c) => c.value.id === channelId)
           ?.value.answeringAgent?.() ?? null;
     } catch (err) {
-      log.warn({ channelId, err: redactor.redactError(err) }, "channel answering agent failed");
+      log.warn({ channelId, err }, "channel answering agent failed");
     }
     const agents = await listAgents(space, { directChatOnly: true });
     const ok = (id: string | null | undefined) => !!id && agents.some((a) => a.id === id);
@@ -285,7 +288,7 @@ export function createIntake(d: {
         if (await fn(msg)) return;
       } catch (err) {
         log.error(
-          { channelId: msg.channelId, err: redactor.redactError(err) },
+          { channelId: msg.channelId, err },
           "intake listener failed",
         );
       }
@@ -358,7 +361,12 @@ export function createIntake(d: {
     if (run.origin.kind === "channel") {
       if (!run.origin.conversationKey) return;
       const threadId = run.threadId;
-      const thread = threadId ? await getThread(run.space, threadId).catch(() => null) : null;
+      const thread = threadId
+        ? await getThread(run.space, threadId).catch((err: unknown) => {
+            log.warn({ err, threadId }, "could not read a channel run's thread");
+            return null;
+          })
+        : null;
       await reply(run.space, run.origin, finalText(run), {
         topLevel: answersTopLevel(thread, run.origin.channelId),
       });
@@ -381,7 +389,7 @@ export function createIntake(d: {
         { topLevel: answersTopLevel(thread, b.channelId) },
       );
     } catch (err) {
-      log.warn({ threadId, err: redactor.redactError(err) }, "could not answer a host run in its channel");
+      log.warn({ threadId, err }, "could not answer a host run in its channel");
     }
   });
 

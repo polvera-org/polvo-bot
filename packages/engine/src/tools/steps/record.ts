@@ -27,7 +27,7 @@ export async function recordCall(s: LiveCall, outcome: ToolOutcome): Promise<voi
   if (spentNow > 0 && scope) {
     scope.meter.addTool(spentNow);
     await addRunToolCost(space, scope.runId, spentNow).catch((err: unknown) =>
-      deps.log.error({ err: deps.redactor.redactError(err) }, "could not record a tool's cost"),
+      deps.log.error({ err }, "could not record a tool's cost"),
     );
   }
   if (tool.effect !== "outward") return;

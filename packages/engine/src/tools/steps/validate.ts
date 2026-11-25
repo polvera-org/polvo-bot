@@ -1,5 +1,6 @@
 // 3. Validate the input against the tool's schema.
-import { clip } from "../../core/util.js";
+import { clip } from "@polvo/base";
+
 import type { CallState, StepResult } from "./types.js";
 import { CONTINUE } from "./types.js";
 
