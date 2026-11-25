@@ -68,7 +68,7 @@ steps:
     title: "Installer — npm-package recipe kind: pinned version + integrity + committed lockfile, `--ignore-scripts`, into /opt/polvo-harness/<id>/<ver>; pins are plain data (a Sandcrab template can bake the same pins); `HarnessRecipe.plugin` + `verify`, `installer.idsOf(plugin)` so one plugin can own two recipes (design 6.1)"
     depends_on: [design]
     artifacts: [packages/engine/src/harness-install/npm.ts, packages/engine/src/harness-install/installer.ts, packages/engine/src/harness-install/index.ts, packages/engine/test/harness-install/, packages/engine/README.md]
-    status: doing
+    status: done
 
   - id: permission-shape
     phase: implement
