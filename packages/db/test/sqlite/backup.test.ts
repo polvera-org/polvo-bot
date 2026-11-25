@@ -66,7 +66,7 @@ async function startWriter(): Promise<{ child: ChildProcess; stop: () => Promise
   );
   const exited = new Promise((r) => child.once("exit", r));
   await new Promise<void>((resolve, reject) => {
-    child.stdout!.on("data", (b: Buffer) => b.toString().includes("ready") && resolve());
+    child.stdout.on("data", (b: Buffer) => b.toString().includes("ready") && resolve());
     child.once("exit", (code) => reject(new Error(`writer exited (${code})`)));
   });
   return {
@@ -141,14 +141,21 @@ describe("backupSqlite", () => {
 
   it("refuses a folder that exists and a directory with no database", async () => {
     mkdirSync(join(root, "taken"));
-    expect(() => backupSqlite(dir, join(root, "x"))).toThrow(
-      expect.objectContaining({ code: "source_missing" }),
-    );
+    const thrown = (fn: () => unknown): unknown => {
+      try {
+        fn();
+      } catch (err) {
+        return err;
+      }
+      return undefined;
+    };
+    expect(thrown(() => backupSqlite(dir, join(root, "x")))).toMatchObject({ code: "source_missing" });
     const s = openSqlite(dir);
     try {
-      expect(() => backupSqlite(dir, join(root, "taken"))).toThrow(
-        expect.objectContaining({ code: "target_exists", cause: expect.anything() }),
-      );
+      const err = thrown(() => backupSqlite(dir, join(root, "taken")));
+      expect(err).toBeInstanceOf(SqliteBackupError);
+      expect(err).toMatchObject({ code: "target_exists" });
+      expect((err as Error).cause).toBeDefined();
     } finally {
       await s.close();
     }

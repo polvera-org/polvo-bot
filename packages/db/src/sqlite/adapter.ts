@@ -131,8 +131,11 @@ const holding = (file: File): Hold | undefined => {
   return h?.open ? h : undefined;
 };
 
-/** `x REGEXP 'p'` in CHECKs: SQLite calls `regexp(p, x)`. NULL in, NULL out (CHECK passes). */
-function regexp(pattern: unknown, value: unknown): number | null {
+/**
+ * `x REGEXP 'p'` in CHECKs: SQLite calls `regexp(p, x)`. NULL in, NULL out (CHECK passes). Every
+ * connection to a polvo file needs it (sqlite/backup.ts too: a copy re-creates the CHECKs).
+ */
+export function regexp(pattern: unknown, value: unknown): number | null {
   if (typeof pattern !== "string" || typeof value !== "string") return null;
   return new RegExp(pattern).test(value) ? 1 : 0;
 }

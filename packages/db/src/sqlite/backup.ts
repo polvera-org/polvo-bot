@@ -18,7 +18,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { SCHEMA_NAME_RE } from "../tenant.js";
-import { LANDLORD_FILE, LOCK_FILE } from "./adapter.js";
+import { LANDLORD_FILE, LOCK_FILE, regexp } from "./adapter.js";
 import { acquireLock } from "./lockfile.js";
 import {
   SQLITE_LANDLORD_MIGRATIONS,
@@ -212,10 +212,14 @@ function spaceFiles(folder: string): string[] {
     .sort();
 }
 
-/** A connection to one file; space files get sqlite-vec, which their `vec0` table needs. */
+/**
+ * A connection to one file, with what its schema needs: `regexp` for the CHECKs (VACUUM INTO and
+ * integrity_check evaluate them) and, for a space file, sqlite-vec for its `vec0` table.
+ */
 function open(path: string, space: boolean, readOnly: boolean): DatabaseSync {
   const conn = new DatabaseSync(path, { readOnly, allowExtension: space, timeout: 5000 });
   try {
+    conn.function("regexp", { deterministic: true }, regexp);
     if (space) loadVec(conn);
   } catch (err) {
     conn.close();
