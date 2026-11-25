@@ -1,7 +1,9 @@
 // Failure isolation (design K3–K6, §8.1): fixture plugins that hang or throw in every hook. For
 // each one the kernel keeps serving, other plugins and spaces are untouched, the space's lock is
 // released, the status says what went wrong, and anything built late is torn down.
-import { afterEach, describe, expect, it } from "vitest";
+import { setImmediate as tick } from "node:timers/promises";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   Approvals,
@@ -20,9 +22,41 @@ import {
 import { createFakeBundledAgents, createFakeSandbox, createTestHost, type TestHost } from "../src/testing/index.js";
 import { createSamplePlugin, echoTool } from "./support/samples.js";
 
-const DEADLINES = { load: 40, enable: 40, dispose: 40, health: 40, action: 40, event: 40 };
+const DEADLINE_MS = 40;
+const DEADLINES = {
+  load: DEADLINE_MS,
+  enable: DEADLINE_MS,
+  dispose: DEADLINE_MS,
+  health: DEADLINE_MS,
+  action: DEADLINE_MS,
+  event: DEADLINE_MS,
+};
 const never = () => new Promise<never>(() => undefined);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The deadlines on a fake clock: a hook passes its deadline when the test moves the clock, never
+ * because a loaded machine was slow. setImmediate stays real, for `tick`.
+ */
+function fakeClock() {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => void vi.useRealTimers());
+}
+
+/**
+ * Settles `p` on the fake clock: lets the work that needs no clock finish first, then moves the
+ * clock one deadline at a time until `p` settles (a hang passes its deadline, and so on).
+ */
+async function due<T>(p: Promise<T>): Promise<T> {
+  let done = false;
+  const out = p.finally(() => void (done = true));
+  out.catch(() => undefined);
+  for (let i = 0; i < 100 && !done; i++) {
+    await tick();
+    if (!done) await vi.advanceTimersByTimeAsync(DEADLINE_MS);
+  }
+  return out;
+}
 
 const hosts: TestHost[] = [];
 afterEach(async () => {
@@ -49,14 +83,16 @@ function fixture(id: string, hooks: Omit<Plugin, "manifest">, extra: Partial<Plu
 
 async function hostOf(plugins: Plugin[]) {
   const bystander = createSamplePlugin({ id: "bystander" });
-  const host = await createTestHost({ plugins: [...plugins, bystander.plugin], deadlines: DEADLINES });
+  const host = await due(
+    createTestHost({ plugins: [...plugins, bystander.plugin], deadlines: DEADLINES }),
+  );
   hosts.push(host);
   const status = (id: string, spaceId = host.space.id) =>
     host.kernel.status(spaceId).find((s) => s.pluginId === id)!;
   /** The space's lock is free and the bystander still works. */
   const healthy = async () => {
-    await host.kernel.disable(host.space.id, "bystander");
-    await host.kernel.enable(host.space.id, "bystander");
+    await due(host.kernel.disable(host.space.id, "bystander"));
+    await due(host.kernel.enable(host.space.id, "bystander"));
     expect(status("bystander")).toMatchObject({ enabled: true, state: "ok" });
     expect(host.registry.tool("bystander_echo")).toBeDefined();
   };
@@ -64,6 +100,8 @@ async function hostOf(plugins: Plugin[]) {
 }
 
 describe("a plugin that hangs or throws", () => {
+  fakeClock();
+
   it("in load: is switched off with the reason, and boot goes on", async () => {
     const { host, status, healthy } = await hostOf([
       fixture("hangs", { load: never, enable: () => undefined }),
@@ -71,7 +109,7 @@ describe("a plugin that hangs or throws", () => {
     ]);
     expect(status("hangs")).toMatchObject({ state: "error", error: "load failed: load timed out after 40 ms" });
     expect(status("throws")).toMatchObject({ state: "error", error: "load failed: no binary" });
-    expect((await host.kernel.health(host.space.id, "hangs")).status).toBe("unavailable");
+    expect((await due(host.kernel.health(host.space.id, "hangs"))).status).toBe("unavailable");
     await healthy();
   });
 
@@ -100,7 +138,7 @@ describe("a plugin that hangs or throws", () => {
     expect(status("slow").failures).toMatchObject({ count: 1, lastOp: "enable" });
     await healthy();
     late!();
-    await sleep(1);
+    await tick();
     expect((lateError as KernelError).code).toBe("scope_disposed");
     expect(host.registry.tool("slow_echo")).toBeUndefined();
   });
@@ -119,13 +157,13 @@ describe("a plugin that hangs or throws", () => {
         },
       }),
     ]);
-    await host.kernel.disable(host.space.id, "sticky");
+    await due(host.kernel.disable(host.space.id, "sticky"));
     expect(ran).toEqual(["first"]);
     expect(host.registry.tool("sticky_echo")).toBeUndefined();
     expect(status("sticky").state).toBe("off");
     await healthy();
     // Re-enabled, its ledger starts clean.
-    await host.kernel.enable(host.space.id, "sticky");
+    await due(host.kernel.enable(host.space.id, "sticky"));
     expect(status("sticky").failures).toBeUndefined();
   });
 
@@ -134,14 +172,14 @@ describe("a plugin that hangs or throws", () => {
       fixture("hangs", { health: never }),
       fixture("throws", { health: () => Promise.reject(new Error("sick")) }),
     ]);
-    const started = Date.now();
-    expect(await host.kernel.health(host.space.id, "hangs")).toEqual({
+    expect(await due(host.kernel.health(host.space.id, "hangs"))).toEqual({
       status: "unavailable",
       message: "health timed out after 40 ms",
     });
-    expect(Date.now() - started).toBeLessThan(1_000);
     expect(status("hangs").state).toBe("error");
-    expect(await host.kernel.health(host.space.id, "throws")).toMatchObject({ message: "sick" });
+    expect(await due(host.kernel.health(host.space.id, "throws"))).toMatchObject({
+      message: "sick",
+    });
     await healthy();
   });
 
@@ -151,15 +189,15 @@ describe("a plugin that hangs or throws", () => {
       fixture("throws", { action: () => Promise.reject(new Error("broken button")) }),
       fixture("garbage", { action: () => Promise.resolve(undefined as never) }),
     ]);
-    expect(await host.kernel.action(host.space.id, "hangs", "go")).toEqual({
+    expect(await due(host.kernel.action(host.space.id, "hangs", "go"))).toEqual({
       ok: false,
       message: "action timed out after 40 ms",
     });
-    expect(await host.kernel.action(host.space.id, "throws", "go")).toEqual({
+    expect(await due(host.kernel.action(host.space.id, "throws", "go"))).toEqual({
       ok: false,
       message: "broken button",
     });
-    expect((await host.kernel.action(host.space.id, "garbage", "go")).ok).toBe(false);
+    expect((await due(host.kernel.action(host.space.id, "garbage", "go"))).ok).toBe(false);
     await healthy();
   });
 
@@ -177,7 +215,9 @@ describe("a plugin that hangs or throws", () => {
       }),
     ]);
     for (const pageId of ["a", "b"]) host.kernel.events.emit("page.changed", { spaceId: host.space.id, pageId });
-    await sleep(80);
+    // Both events' hung handlers pass their deadline.
+    await tick();
+    await vi.advanceTimersByTimeAsync(DEADLINE_MS);
     expect(seen).toEqual(["a", "b"]);
     const s = status("listener");
     expect(s.state).toBe("degraded");
@@ -194,16 +234,20 @@ describe("a plugin that hangs or throws", () => {
       fixture("moody", { enable: () => (fail ? Promise.reject(new Error("not here")) : undefined) }),
     ]);
     fail = true;
-    const two = await host.openSpace();
+    const two = await due(host.openSpace());
     expect(status("moody", two.id).state).toBe("error");
     expect(status("moody").state).toBe("ok");
   });
 });
 
 describe("races (H-12)", () => {
+  fakeClock();
+
   it("drops a health result from a scope that was replaced meanwhile", async () => {
     let release!: () => void;
     let calls = 0;
+    // On the fake clock the first health call has no deadline that a slow reconfigure could pass:
+    // it answers when the test releases it, after the scope was replaced.
     const { host, status } = await hostOf([
       fixture(
         "racy",
@@ -219,7 +263,8 @@ describe("races (H-12)", () => {
       ),
     ]);
     const pending = host.kernel.health(host.space.id, "racy");
-    await sleep(1);
+    await tick();
+    expect(calls).toBe(1);
     await host.kernel.reconfigure(host.space.id, "racy", { x: "changed" });
     release();
     expect((await pending).message).toBe("old"); // the caller still gets its answer
@@ -250,8 +295,11 @@ describe("races (H-12)", () => {
         { defaultEnabled: false },
       ),
     ]);
-    await host.kernel.disable(host.space.id, "off");
-    expect(await host.kernel.action(host.space.id, "off", "go")).toEqual({ ok: true, message: "done" });
+    await due(host.kernel.disable(host.space.id, "off"));
+    expect(await due(host.kernel.action(host.space.id, "off", "go"))).toEqual({
+      ok: true,
+      message: "done",
+    });
     expect((err as KernelError).code).toBe("not_implemented");
     expect((err as KernelError).message).toMatch(/register is not available outside enable/);
     expect((jobsErr as KernelError).code).toBe("not_implemented");
