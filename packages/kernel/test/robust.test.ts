@@ -184,7 +184,7 @@ describe("a plugin that hangs or throws", () => {
     expect(s.failures).toMatchObject({ lastOp: "event" });
     expect(s.failures!.count).toBeGreaterThanOrEqual(3);
     expect(s.failures!.degradedSince).not.toBeNull();
-    expect(host.log.entries.some((e) => e.level === "error" && e.data.plugin === "listener")).toBe(true);
+    expect(host.log.entries.some((e) => e.level === "error" && e.data.pluginId === "listener")).toBe(true);
     await healthy();
   });
 
