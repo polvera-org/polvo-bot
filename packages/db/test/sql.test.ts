@@ -131,7 +131,12 @@ describe("the boot log's database line and warning", () => {
       expect(implicitSqliteWarning({ ...env, PGHOST: "db" }, cfg)).toMatch(
         /POLVO_DB and DATABASE_URL are unset.*PGHOST is set/,
       );
+      // The folders a new container's entrypoint makes: still a fresh install.
       mkdirSync(join(data, "repos"));
+      mkdirSync(join(data, "untrusted", "bin"), { recursive: true });
+      expect(implicitSqliteWarning(env, cfg)).toBeUndefined();
+      // A file an install that ran left behind.
+      writeFileSync(join(data, "repos", "HEAD"), "ref");
       expect(implicitSqliteWarning(env, cfg)).toMatch(/already holds data but no SQLite database/);
       // Explicit SQLite, or a database already there: nothing to say.
       expect(implicitSqliteWarning({ ...env, POLVO_DB: `sqlite:${join(data, "db")}` }, cfg)).toBeUndefined();

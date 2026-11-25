@@ -1,4 +1,5 @@
 import { existsSync, readdirSync } from "node:fs";
+import type { Dirent } from "node:fs";
 import path from "node:path";
 
 import { LANDLORD_FILE } from "./sqlite/adapter.js";
@@ -61,10 +62,31 @@ const PG_HINTS = [
 ];
 
 /**
+ * True when `dir` has a file anywhere below it (the folder `skip` aside, a few levels deep). Only
+ * folders is what a new install looks like: the container's entrypoint makes the data folders
+ * before the first boot. Files are what an install that already ran leaves (homes, memory, pages).
+ */
+function holdsFiles(dir: string, skip: string, depth = 4): boolean {
+  if (depth === 0 || !existsSync(dir)) return false;
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    // A folder polvo cannot read (a run user's home) was made by a run: data.
+    if ((err as NodeJS.ErrnoException).code === "EACCES") return true;
+    throw err;
+  }
+  return entries.some((e) =>
+    e.name === skip ? false : !e.isDirectory() || holdsFiles(path.join(dir, e.name), "", depth - 1),
+  );
+}
+
+/**
  * A loud warning for the boot log when SQLite is the backend only by default (no `POLVO_DB`, no
  * `DATABASE_URL`) but the host looks like it meant Postgres: a Postgres env var is set, or the
- * data directory already holds data but no SQLite database yet (an install whose `DATABASE_URL`
- * was lost would otherwise boot empty, into first-run setup). Call before opening the database.
+ * data directory already holds files but no SQLite database yet (an install whose `DATABASE_URL`
+ * was lost would otherwise boot empty, into first-run setup; a new install has only empty
+ * folders). Call before opening the database.
  */
 export function implicitSqliteWarning(
   env: Record<string, string | undefined>,
@@ -74,9 +96,7 @@ export function implicitSqliteWarning(
   const hints = PG_HINTS.filter((k) => env[k]?.trim());
   const dataDir = path.dirname(cfg.dir);
   const strayData =
-    !existsSync(path.join(cfg.dir, LANDLORD_FILE)) &&
-    existsSync(dataDir) &&
-    readdirSync(dataDir).some((name) => name !== path.basename(cfg.dir));
+    !existsSync(path.join(cfg.dir, LANDLORD_FILE)) && holdsFiles(dataDir, path.basename(cfg.dir));
   const why = [
     hints.length > 0 ? `${hints.join(", ")} ${hints.length === 1 ? "is" : "are"} set` : "",
     strayData ? `${dataDir} already holds data but no SQLite database` : "",
