@@ -5,7 +5,7 @@
 # (SETUID SETGID SETPCAP KILL CHOWN NET_ADMIN), in this order:
 #
 #   1. polvo's uid and gid: rewrite that one passwd/group line when POLVO_UID/POLVO_GID differ
-#      from the image's (the homelab's in-place data, design 5.3).
+#      from the image's (data mounted in place from an older install, design 5.3).
 #   2. The data folder: the top level as root (chmod BEFORE chown: root has no CAP_FOWNER once
 #      polvo owns it, spike S1 item 5), every missing subfolder as polvo. Nothing recursive.
 #   3. Render polvo.nft from POLVO_AGENT_POOL, POLVO_UNTRUSTED_POOL, POLVO_MAX_RUNS,

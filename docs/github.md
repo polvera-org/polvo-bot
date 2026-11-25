@@ -247,7 +247,7 @@ where repository code would run as your own user." Read it with that in mind bef
 
 On a server set up with `POLVO_ISOLATION=users` but without the locked-down users the checks need,
 fixes do not open drafts. They stop and escalate with the reason. The admin's guide is
-[deploy/homelab/README.md](../deploy/homelab/README.md#sandboxed-checks-github-auto-fix).
+[deploy/workspace/README.md](../deploy/workspace/README.md#sandboxed-checks-github-auto-fix).
 
 ### Fixes on pull requests Polvo opened
 

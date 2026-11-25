@@ -28,8 +28,9 @@ Apple only sends notifications to a web app that is on the Home Screen. So:
 3. Open Polvo **from the Home Screen icon**, not from Safari.
 4. Go to **Settings › Notifications** and choose **Turn on notifications**.
 
-The phone has to reach Polvo at an `https://` address for this to work. A server set up with
-[deploy/homelab](../deploy/homelab/README.md) has one. The development stack on your Mac
+The phone has to reach Polvo at an `https://` address for this to work. A server installed from
+[deploy/workspace](../deploy/workspace/README.md) behind an HTTPS proxy (tailscale serve, Caddy)
+has one. The development stack on your Mac
 (`http://localhost:4410`) works in that Mac's own browser, but a phone cannot use it.
 
 ## What notifies
@@ -82,10 +83,10 @@ start and names the problem.
 
 ### Make the key pair once
 
-On a server installed from `deploy/homelab`:
+On an install (`deploy/workspace`), from its folder:
 
 ```sh
-node /opt/polvo/current/apps/api/bin/polvo.mjs vapid-keys
+docker compose exec -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs vapid-keys
 ```
 
 In development, from the repository:
@@ -95,9 +96,9 @@ pnpm --filter @polvo/api polvo vapid-keys
 ```
 
 It prints three lines, `POLVO_VAPID_PUBLIC_KEY=…`, `POLVO_VAPID_PRIVATE_KEY=…` and
-`POLVO_VAPID_SUBJECT=mailto:you@example.com`. Put them in the server's environment (on the
-homelab, `/etc/polvo/polvo.env`; in development, `apps/api/.env`), change the subject to your own
-contact, and restart the server.
+`POLVO_VAPID_SUBJECT=mailto:you@example.com`. Put them in the server's environment (on an
+install, its `polvo.env`; in development, `apps/api/.env`), change the subject to your own
+contact, and restart the server (on an install, `bin/polvo restart`).
 
 ### Keep the keys
 
@@ -112,12 +113,10 @@ one has to turn notifications off and on again. So:
 
 ### Test from the host
 
-On the homelab, as the service user with the service's environment:
+On an install, from its folder, as `polvo` inside the running container:
 
 ```sh
-sudo systemd-run --quiet --wait --pipe --uid=polvo --gid=polvo \
-  -p EnvironmentFile=/etc/polvo/polvo.env \
-  /usr/bin/node /opt/polvo/current/apps/api/bin/polvo.mjs push-test --email <email>
+docker compose exec -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs push-test --email <email>
 ```
 
 It sends a test to every device of that account. In development:

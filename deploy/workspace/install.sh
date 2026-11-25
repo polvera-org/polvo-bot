@@ -69,8 +69,9 @@ GET_DOCKER_URL=https://get.docker.com
 DESKTOP_URL=https://docs.docker.com/desktop/setup/install/mac-install/
 ROOTLESS_URL=https://docs.docker.com/engine/security/rootless/
 PG_IMAGE_DEFAULT=pgvector/pgvector:0.8.0-pg17
-# The Compose project when --project is not given. Not `polvo`: that is the homelab stack's name
-# (deploy/homelab/compose.yaml), and its volume polvo_pgdata would be <project>_pgdata here.
+# The Compose project when --project is not given. Not `polvo`: that is the name of a hand-run
+# stack in a folder called polvo (the old homelab's among them), and its volume polvo_pgdata would
+# be <project>_pgdata here.
 PROJECT_DEFAULT=polvo-ws
 # Every container, network and volume this install creates carries this label, with the install's
 # own random id as its value (POLVO_INSTALL_ID in .env).

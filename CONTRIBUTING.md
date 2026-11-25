@@ -284,11 +284,11 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml): inst
 typecheck and test, with the database suites on Postgres 17 with pgvector and again on SQLite. One
 job, `isolation`, runs
 [the isolation suite](#the-isolation-suite) on every push to `dev` and `main`, and on a PR only
-when it changes the walls' code (`deploy/workspace/`, `deploy/homelab/polvo.nft`,
+when it changes the walls' code (`deploy/workspace/`,
 `packages/kernel/src/harness/`, `packages/workspaces/`, the engine's `runs`, `egress`, `sandbox`
 and `isolation` folders, or the suites themselves). It is not required yet: its time is still
 being measured. Deploys are not part
-of it; they stay manual ([deploy/homelab/README.md](deploy/homelab/README.md)).
+of it; they stay manual ([deploy/workspace/README.md](deploy/workspace/README.md#upgrade)).
 
 **When it runs**
 
@@ -308,7 +308,7 @@ own, `Test (serial lane)`, after the rest of its tests (in the group's first sha
 **Postgres and SQLite.** A test group with database suites (`@polvo/db` and every package that
 depends on it) runs twice, as two jobs: `test (<group>)` on Postgres and `test (<group> sqlite)`
 with `POLVO_TEST_DB=sqlite`. The Postgres leg starts a `pgvector/pgvector:0.8.0-pg17` container
-(pinned by digest) on `127.0.0.1:5440`, with the same server flags as the homelab's test database;
+(pinned by digest) on `127.0.0.1:5440`, with the same server flags as the stack's test database (`test-db`);
 the SQLite leg starts nothing. Both set `TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. With
 that variable a database suite whose Postgres does not answer (it retries for 15 seconds) fails
 instead of skipping, so a slow database cannot turn into a green run with half the suites gone.

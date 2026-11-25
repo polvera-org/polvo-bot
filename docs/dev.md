@@ -309,7 +309,7 @@ SQLite. The full guide is
 - **No branch protection** on the Free plan: "do not merge red" is a habit. Polvo's PR review and
   the CI status both show on the PR.
 
-Deploys are not automated. See [deploy/homelab/README.md](../deploy/homelab/README.md).
+Deploys are not automated. See [deploy/workspace/README.md](../deploy/workspace/README.md#upgrade).
 
 ## Where to go next
 

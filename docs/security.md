@@ -16,9 +16,9 @@ Everything below depends on `POLVO_ISOLATION`:
   [dev.md](dev.md) says plainly what this does and does not protect.
 - **`users` (a deployed host).** Each space's agents run as their own OS user from
   `POLVO_AGENT_POOL`, network access goes through the egress proxy, and repository code (fix
-  checks) runs as separate slot users from `POLVO_UNTRUSTED_POOL`. The setup is
-  [deploy/homelab](../deploy/homelab/README.md). Its users-mode paths are covered by tests that
-  are skipped on macOS; check that README for what has been run on Linux.
+  checks) runs as separate slot users from `POLVO_UNTRUSTED_POOL`. The setup is the
+  workspace container, [deploy/workspace](../deploy/workspace/README.md). Its users-mode paths are
+  covered by tests that are skipped on macOS; check that README for what has been run on Linux.
 
 ## Threat model: agents on untrusted pull requests
 
@@ -116,8 +116,8 @@ change it; `packages/engine/src/egress/model-proxy.ts`). For each run:
 4. The grant is revoked when the run's network closes.
 
 With the proxy in use and the run's network off, the model hosts leave the run's egress policy,
-so a key the agent brought itself has no route out. On the homelab the nftables rules let pool
-users reach port 4423.
+so a key the agent brought itself has no route out. In the workspace container the nftables rules
+(`deploy/workspace/polvo.nft`) let pool users reach port 4423.
 
 **When it does not apply.** A development login through the macOS keychain has no credential to
 proxy (`withUpstreamAuth` returns null), so the CLI uses its own login, as before. If the proxy fails
@@ -125,7 +125,7 @@ to start, runs fall back the same way.
 
 **The fallback.** `POLVO_MODEL_PROXY=off` turns the proxy off, and the credential goes back into
 the run's environment: S-01 is then open again for standard runs. Untrusted runs stay safe
-either way, because they start no process that could read the environment. On the homelab,
+either way, because they start no process that could read the environment. On a deployed install,
 check one chat prompt and the Claude plugin's "Run a test prompt" after each release. If either
 fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status failed.
 
