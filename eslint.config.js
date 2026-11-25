@@ -91,9 +91,9 @@ const healthRatchet = [
 
 // ---------- health policy (docs/plans/health.design.md, 1.7 and 4.3) ----------
 //
-// The repository's own rules (eslint-rules/). They land at "warn"; each health step clears the
-// warnings in the paths it owns, and the `gate` step makes them errors.
-const POLICY_LEVEL = "warn";
+// The repository's own rules (eslint-rules/). Errors: every health step cleared its paths, and
+// the `gate` step made them errors.
+const POLICY_LEVEL = "error";
 const healthPolicy = [
   // Registered for every file, so a block below may set a polvo/* rule on any glob.
   { plugins: { polvo } },
