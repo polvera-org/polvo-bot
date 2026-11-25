@@ -76,7 +76,7 @@ export function loadContent(): Loaded {
       needsPlugins: list(meta, "needs", source),
       tags: agent.tags ?? [],
       traits: {
-        role: oneOf(meta, "role", ["builder", "researcher", "writer", "reviewer", "operator"], source),
+        role: oneOf(meta, "role", ["builder", "researcher", "writer", "reviewer", "operator", "planner"], source),
         tone: oneOf(meta, "tone", ["plain", "warm", "terse"], source),
         autonomy: oneOf(meta, "autonomy", ["ask-first", "act-and-report"], source),
         detail: oneOf(meta, "detail", ["short", "thorough"], source),
