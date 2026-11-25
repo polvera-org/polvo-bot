@@ -117,9 +117,12 @@ are milliseconds (`timeoutMs`).
   `test/<area>/` to mirror `src/<area>/`.
 - Everything runs under Vitest with no browser. UI tests use jsdom and Testing Library. Do not add
   browser automation; visual review is done by a person.
-- **Database tests use a real Postgres.** They read only `TEST_DATABASE_URL`, refuse a database
-  named `polvo`, create and drop their own throwaway databases or spaces, and skip with a message
-  when no database is reachable. They are safe to run in parallel.
+- **Database tests run on a real database, both backends.** `POLVO_TEST_DB=sqlite` gives each
+  test file a fresh SQLite directory; unset (or `pg`), they read `TEST_DATABASE_URL`, refuse a
+  database named `polvo`, and skip with a message when no Postgres is reachable. They create and
+  drop their own throwaway databases or spaces, and are safe to run in parallel. A suite about
+  Postgres itself skips on SQLite with `describe.skipIf(pgOnly)` (`vitest.shared.ts`); anything
+  else must pass on both.
 - **No test calls a model.** The kernel ships a fake harness and a stand-in CLI that replays
   recorded output (`@polvo/kernel/testing`). Use them.
 - **Run the conformance suite** for anything that implements a kernel contract: a plugin, a
@@ -142,9 +145,9 @@ are milliseconds (`timeoutMs`).
 - A route declares zod schemas for its `params`, `querystring` and `body`, and for its `response`
   where it answers JSON of one shape. The shapes come from `@polvo/shared`. Fastify validates the
   input and serializes the answer through them (`fastify-type-provider-zod`).
-- Database access goes through `inSpace(req, (db) => ...)` or `inSpaceTx` from
-  `src/http/context.ts`, which run on the request's own space. Never build a tenant handle by
-  hand in a route.
+- Database access goes through `@polvo/db`'s functions with the request's space,
+  `spaceOf(req)` from `src/http/context.ts`. Several statements that must be one transaction are
+  one usecase in `packages/db/src/usecases/api.ts`, not a loop of calls in the route.
 - Rows are mapped to DTOs in `src/dto/map.ts` and nowhere else.
 - Authentication, the space check and the CSRF check are one global guard
   (`src/http/guard.ts`). A route does not check them again. A host-level route opts out of the
@@ -154,9 +157,11 @@ are milliseconds (`timeoutMs`).
 
 ## Repositories and migrations (`packages/db`)
 
-- A repository is a plain function in `src/repos/` whose first argument is a database handle
-  (`TenantDb` or `LandlordDb`). The caller chooses the scope and the transaction; a repository
-  never opens its own.
+- A repository is a plain function in `src/repos/` whose first argument is the `Db` port. It
+  writes SQL once, with the package's `sql` tag (values are bound; `sql.id` for identifiers), and
+  maps values through the codecs, so it runs on Postgres and SQLite. The caller (the index's
+  `(space, …)` form, or a usecase) chooses the scope and the transaction; a repository never opens
+  its own.
 - Prefer one statement. State changes that can race are a compare-and-set in the `WHERE` clause.
   Conflicts that are expected use `ON CONFLICT DO NOTHING` and return a value.
 - Queries on one handle run one after another, never with `Promise.all` over one client.

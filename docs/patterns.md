@@ -13,7 +13,8 @@ pnpm typecheck
 pnpm test
 ```
 
-Tests that need Postgres read `TEST_DATABASE_URL`; see [CONTRIBUTING.md](../CONTRIBUTING.md).
+Database tests run on SQLite with `POLVO_TEST_DB=sqlite` (no server), or on Postgres with
+`TEST_DATABASE_URL`; see [CONTRIBUTING.md](../CONTRIBUTING.md#tests).
 
 Contents: [API route](#add-an-api-route) · [Web screen](#add-a-web-screen) ·
 [Plugin](#add-a-plugin) · [Automation step](#add-an-automation-step) ·
@@ -36,8 +37,8 @@ patch, delete.
 4. **The route.** In `apps/api/src/routes/<domain>.ts`, export
    `<domain>Routes(app: ZApp, ctx: RouteContext)`. Per route:
    - declare `schema: { params, querystring, body, response }` with the shared schemas;
-   - reach the database with `inSpace(req, (db) => ...)`, or `inSpaceTx` when several statements
-     must be one transaction;
+   - reach the database through `@polvo/db`'s functions with `spaceOf(req)`; when several
+     statements must be one transaction, add a usecase in `packages/db/src/usecases/api.ts`;
    - throw `notFound(...)`, `conflict(...)` or `invalid(...)` from `src/http/errors.ts`. Do not
      build an error response by hand.
 5. **Register it.** A new module is imported and called in `apps/api/src/app.ts`, next to the
