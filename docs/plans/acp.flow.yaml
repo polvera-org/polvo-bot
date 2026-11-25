@@ -60,7 +60,7 @@ steps:
     title: "Kernel — duplex run: `runHarnessProcess` gains an open-stdin transport (lines in, write out, cancel = group kill, exit); nothing ACP-specific and no pid/path leaks to plugins; conformance suite accepts a duplex harness; fake ACP agent fixture (`fake-acp.mjs`, scripted JSON-RPC peer); also the kernel contract additions the base needs: `Harness.approvals`, the `RunPermissions` service key, notice code `auto_approved` (design 1.2)"
     depends_on: [design]
     artifacts: [packages/kernel/src/harness/duplex.ts, packages/kernel/src/harness/run.ts, packages/kernel/src/harness/run-permissions.ts, packages/kernel/src/harness/index.ts, packages/kernel/src/points/harness.ts, packages/kernel/src/points/run-events.ts, packages/kernel/src/testing/, packages/kernel/bin/fake-acp.mjs, packages/kernel/test/harness/duplex.test.ts, packages/kernel/README.md]
-    status: doing
+    status: done
 
   - id: install-recipe
     phase: implement
@@ -76,7 +76,7 @@ steps:
     title: "Engine — permission tool accepts ACP-shaped requests (kind, title, diff, command) next to Claude's; `describePermission` generalised; `permissionHarnesses` default dropped in favour of the capability; harness id lists read from the registry where they are hard-coded today (github params, config AUTO_INSTALLABLE, probe bins); `RunPermissions` service (ask + auto-approval notice) over one `askRequest`; `harness.approvals` feeds the autonomy gate; `POLVO_<ID>_BIN` per harness (design 4.2, 8)"
     depends_on: [kernel-duplex]
     artifacts: [packages/engine/src/tools/permission.ts, packages/engine/src/tools/proxy.ts, packages/engine/src/core/, packages/engine/src/runs/execute.ts, packages/engine/src/runs/request.ts, packages/engine/src/runs/autonomy.ts, packages/engine/test/tools/, packages/shared/src/github/params.ts, packages/shared/src/run-events.ts, apps/api/src/config.ts, apps/api/src/config/plugins.ts, apps/api/src/compose/harness.ts]
-    status: todo
+    status: doing
 
   - id: acp-base
     phase: implement
