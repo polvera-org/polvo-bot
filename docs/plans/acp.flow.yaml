@@ -116,7 +116,7 @@ steps:
     title: "Subscription sign-in for Codex and Antigravity — base: profile `links` (per-run path → persistent state, checked), parent folders of homes chmodded, a space's own login can be billed as subscription; engine harness-login: a file-based recipe (CLI login run in a sign-in folder, link + one-time code shown, done when the login file appears); Codex device-auth recipe, Antigravity login recipe + conversations link"
     depends_on: [codex-plugin, agy-plugin]
     artifacts: [packages/acp/src/, packages/engine/src/harness-login/, packages/plugins/codex/, packages/plugins/antigravity/]
-    status: doing
+    status: done
 
   - id: wiring
     phase: implement
@@ -124,7 +124,7 @@ steps:
     title: "Wiring + UI — registry (first-party plugins, recipes, login recipes), api deps, plugin glyphs and labels, GitHub repo harness picker from the live list, onboarding copy, approvals setting control with a plain warning on `auto`, mock fixtures; our own components only, light + dark"
     depends_on: [claude-acp, login-files]
     artifacts: [apps/api/src/plugins/registry.ts, apps/api/src/routes/, apps/api/package.json, packages/shared/src/plugins.ts, apps/web/src/routes/plugins/, apps/web/src/routes/settings/GithubRepos.tsx, apps/web/src/routes/settings/CredentialsSettings.tsx, apps/web/src/routes/auth/Welcome.tsx, apps/web/src/mock/]
-    status: todo
+    status: doing
 
   - id: review
     phase: verify
