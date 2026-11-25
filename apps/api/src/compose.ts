@@ -15,7 +15,7 @@ import path from "node:path";
 import { createAutomations } from "@polvo/automations";
 import type { Automations, AutomationsDeps } from "@polvo/automations";
 import { catalog } from "@polvo/bundles";
-import { closeDatabase, describeDb, implicitSqliteWarning, listSpaces, migrateAll, openDatabase } from "@polvo/db";
+import { closeDatabase, describeDb, getMemberSpace, implicitSqliteWarning, listSpaces, migrateAll, openDatabase } from "@polvo/db";
 import type { DbConfig, OpenDatabase } from "@polvo/db";
 import {
   createBudgetService,
@@ -434,14 +434,18 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     appUrl: config.publicUrl,
     pagesUrl: pagesBase,
     allowedHosts: config.allowedHosts ?? [],
-    async verifySession(req) {
+    // A session, and with `spaceId` a member of that space: the page's space, not just any.
+    async verifySession(req, spaceId) {
+      let userId: string | null;
       try {
         const s = await auth.api.getSession({ headers: toHeaders(req.headers) });
-        return Boolean(s?.user);
+        userId = s?.user.id ?? null;
       } catch {
         // ignore: no readable session is the same as none
         return false;
       }
+      if (!userId) return false;
+      return spaceId === undefined || (await getMemberSpace(spaceId, userId)) !== null;
     },
   });
 

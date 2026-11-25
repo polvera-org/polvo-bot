@@ -10,6 +10,7 @@ import {
   pagePublishResponseSchema,
   pageUnpublishResponseSchema,
 } from "@polvo/shared";
+import { createTestUser } from "@polvo/db/testing";
 import { fakeScripts } from "@polvo/kernel/testing";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -253,6 +254,27 @@ describe.skipIf(!reachable)("contract: pages", () => {
       expect(x.status, path).toBe(404);
       expect(errorBody.parse(x.json).error.code).toBe("not_found");
     }
+
+    // Signed in as someone who is not a member of the page's space: the same 404 as a missing page.
+    const other = new Client(stack.urls.api);
+    const otherId = await createTestUser({ name: "Not a member", email: "stranger@test.invalid" });
+    const authCtx = await stack.composed.auth.$context;
+    await authCtx.internalAdapter.linkAccount({
+      userId: otherId,
+      providerId: "credential",
+      accountId: otherId,
+      password: await authCtx.password.hash("correct horse battery"),
+    });
+    const signed = await other.post("/api/auth/sign-in", { email: "stranger@test.invalid", password: "correct horse battery" });
+    expect(signed.status, signed.text).toBe(200);
+    const foreign = await open(`${slug}/hello/`, other);
+    expect(foreign.status, foreign.text).toBe(404);
+    expect(foreign.json).toEqual((await open(`${slug}/nope-page/`, other)).json);
+    expect(errorBody.parse(foreign.json).error.code).toBe("not_found");
+    // The listener itself, given that session's cookie (as on the app's own host): 404, not the page.
+    const direct = await fetch(live, { redirect: "manual", headers: { cookie: other.cookie } });
+    expect(direct.status).toBe(404);
+    expect((await fetch(live, { redirect: "manual", headers: { cookie: c.cookie } })).status).toBe(302);
 
     // Signed out: to the web app's door (sign-in), not a 401 body.
     const anon = await open(`${slug}/hello/`, new Client(stack.urls.api));
