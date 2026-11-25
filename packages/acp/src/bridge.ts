@@ -149,13 +149,26 @@ export function answerFor(options: Option[], allow: boolean): Record<string, unk
     : { outcome: { outcome: "cancelled" } };
 }
 
-/** Answers one `session/request_permission`. Never throws. */
+/**
+ * Answers one `session/request_permission`. Never throws: a throw on the way (a profile's
+ * `describe` or `appTool`, the service) is a refusal, never an allow without its notice (review L5).
+ */
 export async function answerPermission(i: BridgeInput): Promise<Record<string, unknown>> {
+  const options = optionsOf(i.params);
+  try {
+    return await answer(i, options);
+  } catch (err) {
+    i.options.log.warn({ err, runId: i.req.runId }, "acp permission request refused: it could not be decided");
+    i.state.deniedLast = "polvo refused a request it could not read";
+    return answerFor(options, false);
+  }
+}
+
+async function answer(i: BridgeInput, options: Option[]): Promise<Record<string, unknown>> {
   const raw = isRecord(i.params.toolCall) ? i.params.toolCall : {};
   const id = typeof raw.toolCallId === "string" ? raw.toolCallId : "";
   const view = mergeView(toolView(i.state, id), raw);
   const request = permissionRequest(i.profile, view);
-  const options = optionsOf(i.params);
   const decision = await decide(i, view, request);
   const allowed = decision.allow && options.some((o) => o.kind === "allow_once");
   if (decision.allow && allowed && decision.notice) {

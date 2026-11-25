@@ -8,7 +8,7 @@ import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import { answerPermission } from "../src/bridge.js";
 import { createEventState } from "../src/events.js";
-import { answerFor, unasked, type AcpPluginOptions } from "../src/index.js";
+import { answerFor, unasked, type AcpPluginOptions, type AcpProfile } from "../src/index.js";
 import { TEST_PROFILE, fakePermissions, testOptions, type FakePermissions } from "./support.js";
 
 const made: RunRequest[] = [];
@@ -65,6 +65,31 @@ describe("answerFor", () => {
 });
 
 describe("answerPermission", () => {
+  it("a throw on the way is a refusal, never an error or an allow without its notice (review L5)", async () => {
+    const throwing: AcpProfile = {
+      ...TEST_PROFILE,
+      describe: () => {
+        throw new Error("bad shape");
+      },
+    };
+    const state = createEventState();
+    const answer = await answerPermission({
+      params: { sessionId: "s", toolCall: exec, options: ALL },
+      state,
+      profile: throwing,
+      req: req(),
+      options: testOptions(),
+    });
+    expect(answer).toEqual(REJECT);
+    expect(state.deniedLast).toBe("polvo refused a request it could not read");
+    const permissions = fakePermissions();
+    permissions.allowed = () => {
+      throw new Error("no notice");
+    };
+    const auto = await ask({ toolCall: exec, request: { runAs: { uid: 4242, gid: 4242 } }, over: { approvals: "auto" }, permissions });
+    expect(auto.answer).toEqual(REJECT);
+  });
+
   it("before hardening finished, or after a fatal, refuses even in auto (review L2)", async () => {
     const runAs = { uid: 4242, gid: 4242 };
     const auto = { approvals: "auto" as const };
