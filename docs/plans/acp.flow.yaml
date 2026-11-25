@@ -44,7 +44,7 @@ steps:
     title: "Spike 3 on the VPS (throwaway, as a pool user, isolated HOME, no permission skip) — Codex: does an isolated CODEX_HOME keep the login, do repo `.codex/config.toml` MCP servers still start, model proxy via CODEX_CONFIG. Antigravity (only what it needs to run at all; spike 3a on the Mac answers most): a login that works with an isolated HOME, auto-update off. Claude: polvo token + isolated HOME — are claude.ai connectors still attached. Writes what each agent needs to run in the box"
     depends_on: [spike-2]
     artifacts: [docs/research/acp-spike-3.md]
-    status: doing
+    status: done
 
   - id: design
     phase: plan
@@ -100,7 +100,7 @@ steps:
     title: "New packages/plugins/codex — profile (INITIAL_AGENT_MODE, modes read-only / workspace-write, MCP naming, no cost → estimated), isolated per-run CODEX_HOME, repo `.codex/` control files refused or stripped, cancel always kills the group then resumes by session id, sign-in (ChatGPT login or API key), pin + recipe, billing subscription mode, approvals setting"
     depends_on: [acp-base, install-recipe, spike-linux]
     artifacts: [packages/plugins/codex/src/, packages/plugins/codex/test/, packages/plugins/codex/README.md]
-    status: todo
+    status: doing
 
   - id: agy-plugin
     phase: implement
@@ -108,7 +108,7 @@ steps:
     title: "New packages/plugins/antigravity — profile (`agy acp`, persona via `_meta.antigravity.systemPrompt.append`, MCP calls matched by name), approvals setting from the base (`ask` default = a card for every command, write and tool call; `auto` = host allows); uses whatever settings/deny channel spike 3a finds, none if none; auto-update off, binary pin by sha256, sign-in. Not offered for untrusted runs; v1 sign-in = GEMINI_API_KEY secret, per-run HOME + `--gemini-dir`, `.agents/` and `.gemini/config.json` stripped by the base (spike 3a)"
     depends_on: [acp-base, install-recipe, spike-linux]
     artifacts: [packages/plugins/antigravity/src/, packages/plugins/antigravity/test/, packages/plugins/antigravity/README.md]
-    status: todo
+    status: doing
 
   - id: wiring
     phase: implement
