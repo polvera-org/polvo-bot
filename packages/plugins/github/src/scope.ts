@@ -39,7 +39,12 @@ export class NoToken extends Error {
   }
 }
 
-export const hasToken = (s: Scope) => s.ctx.secrets.has(TOKEN_SLOT).catch(() => false);
+/** Whether a token is saved. A secret store that cannot answer counts as none (logged). */
+export const hasToken = (s: Scope) =>
+  s.ctx.secrets.has(TOKEN_SLOT).catch((err: unknown) => {
+    s.ctx.log.warn({ err }, "github: could not read whether a token is saved; treated as none");
+    return false;
+  });
 
 /** Runs `fn` with a client holding the token. Records what a 403 says the token lacks. */
 export async function withApi<T>(
@@ -64,10 +69,16 @@ export async function withApi<T>(
       return fn(api, tokenKindOf(token));
     });
   } catch (err) {
-    if (isGithubError(err) && err.kind === "forbidden" && err.acceptedPermissions)
-      await learn(s, err.acceptedPermissions).catch(() => undefined);
+    if (isGithubError(err) && err.kind === "forbidden" && err.acceptedPermissions) await learnOrLog(s, err.acceptedPermissions);
     throw err;
   }
+}
+
+/** `learn`, logged rather than thrown: the 403 is handled by the caller, what it teaches is extra. */
+export async function learnOrLog(s: Scope, header: string): Promise<void> {
+  await learn(s, header).catch((err: unknown) => {
+    s.ctx.log.warn({ err, permissions: header }, "github: could not record what the token lacks");
+  });
 }
 
 /** Saves what a 403's `x-accepted-github-permissions` says the token lacks. */
@@ -88,6 +99,13 @@ export async function botUserId(s: Scope): Promise<number | null> {
   const me = await withApi(s, (api) => api.user());
   return me.user.id;
 }
+
+/** `botUserId`, or null when it cannot be read (logged): then nothing counts as the bot's own. */
+export const botIdOrNull = (s: Scope): Promise<number | null> =>
+  botUserId(s).catch((err: unknown) => {
+    s.ctx.log.warn({ err }, "github: could not read the bot account's id; nothing counts as its own");
+    return null;
+  });
 
 /** This space's loop-guard mark key, or null. */
 export const markKeyFor = (s: Scope): Buffer | null => s.deps.markKey?.(s.space.id) ?? null;
@@ -131,6 +149,6 @@ export function emitRun(s: Scope, row: GhRun): void {
       state: row.state,
     });
   } catch (err) {
-    s.ctx.log.debug({ err: err instanceof Error ? err.message : String(err) }, "github: emit failed");
+    s.ctx.log.debug({ err, ledgerId: row.id }, "github: emit failed");
   }
 }

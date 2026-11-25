@@ -42,6 +42,7 @@ import {
 } from "@polvo/shared";
 
 import { isGithubError, type GhPull } from "./api.js";
+import { isFork, PLUGIN_ID, shortError } from "./common.js";
 import { markedLedgerId } from "./mark.js";
 import { cloneUrlOf } from "./env.js";
 import { countFindings, droppedText, findingKeys, heldBackText, parseFindings, scopeReReview } from "./findings.js";
@@ -49,10 +50,11 @@ import { buildReview, buildReviewsUsed, diffIndex, POLVO_MARKER_RE, REVIEWS_MARK
 import { LEDGER_LINES, reviewPrompt, type LedgerLine, type OpenLine } from "./prompt.js";
 import { askQuestions } from "./questions.js";
 import { sayReady } from "./ready.js";
-import { botUserId, emitRun, ownCommit, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
+import { botIdOrNull, botUserId, emitRun, ownCommit, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
+import { unreadableAs } from "./reads.js";
 import { dayOf } from "./store.js";
 
-export const PLUGIN_ID = "github";
+export { isFork, PLUGIN_ID } from "./common.js";
 /** Design §10.8: GitHub runs need a harness that implements the untrusted profile. */
 export const UNTRUSTED_HARNESSES: readonly GithubHarness[] = ["claude"];
 export const CURSOR_REFUSED =
@@ -138,8 +140,6 @@ function baseRow(c: Ctx, source: "automation" | "tool" | "manual") {
   };
 }
 
-export const isFork = (p: GhPull) => !p.head.repo || p.head.repo.full_name !== p.base.repo?.full_name;
-
 async function record(c: Ctx, row: Parameters<typeof insertGhRun>[1]): Promise<GhRun> {
   const saved = await insertGhRun(c.s.space, row);
   emitRun(c.s, saved);
@@ -203,7 +203,10 @@ export async function landedFix(s: Scope, o: { repo: string; prNumber: number; h
 export async function landedHead(s: Scope, pr: { fullName: string; number: number; headRef: string; headSha: string }): Promise<boolean> {
   const runs = await listGhRuns(s.space, { fullName: pr.fullName, prNumber: pr.number, limit: 100 });
   if (!runs.some((r) => r.kind === "fix" && r.delivered === "landed")) return false;
-  const row = await landedFix(s, { repo: pr.fullName, prNumber: pr.number, headRef: pr.headRef, sha: pr.headSha }).catch(() => null);
+  const row = await landedFix(s, { repo: pr.fullName, prNumber: pr.number, headRef: pr.headRef, sha: pr.headSha }).catch((err: unknown) => {
+    s.ctx.log.warn({ err, repo: pr.fullName, pr: pr.number, sha: pr.headSha }, "github: could not read whether a fix landed this head; treated as not");
+    return null;
+  });
   return row !== null;
 }
 
@@ -343,12 +346,12 @@ async function sayReviewsUsed(c: Ctx, ledgerId: string): Promise<void> {
     const before = (r: GhRun) =>
       !mine || r.createdAt < mine.createdAt || (r.createdAt.getTime() === mine.createdAt.getTime() && r.id < mine.id);
     if (runs.some((r) => r.kind === "review" && r.reason === "pr_cap" && r.id !== ledgerId && before(r))) return;
-    const bot = await botUserId(s).catch(() => null);
+    const bot = await botIdOrNull(s);
     const said = await withApi(s, (api) => api.comments(req.repo, req.prNumber));
     if (said.some((k) => k.user?.id === bot && REVIEWS_MARKER_RE.test(k.body ?? ""))) return;
     await withApi(s, (api) => api.comment(req.repo, req.prNumber, buildReviewsUsed({ reviews: req.reviewsPerPr, ledgerId })));
   } catch (err) {
-    s.ctx.log.warn({ err: errorText(err) }, "github: could not say the review rounds are used");
+    s.ctx.log.warn({ err, repo: req.repo, pr: req.prNumber }, "github: could not say the review rounds are used");
   }
 }
 
@@ -367,10 +370,12 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
     }));
     await upsertGhRepo(s.space, req.repo, { workspaceId });
   } catch (err) {
-    return fail("checkout_failed", `The repository could not be prepared: ${errorText(err)}`);
+    return fail("checkout_failed", `The repository could not be prepared: ${shortError(err)}`);
   }
-  const bot = await botUserId(s).catch(() => null);
-  const comments = await withApi(s, (api) => api.comments(req.repo, req.prNumber)).catch(() => []);
+  const bot = await botIdOrNull(s);
+  const comments = await withApi(s, (api) => api.comments(req.repo, req.prNumber)).catch(
+    unreadableAs(s, { source: "comments", repo: req.repo, pr: req.prNumber, sha: row.headSha }, []),
+  );
   const rubric = req.rubric ?? "standard";
   const history = rubric === "autonomous" ? await historyOf(s, row) : null;
   const prompt = reviewPrompt({
@@ -409,9 +414,9 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
     return step(await settle(c, row.id, { state: "running", runId: started.runId, sessionId: started.sessionId, startedAt: s.deps.now() }));
   } catch (err) {
     const code = (err as { code?: string }).code;
-    if (code === "conflict" && /stale/i.test(errorText(err))) return fail("stale_head", message("stale_head"), "skipped");
-    if (code === "unavailable" || code === "harness_unavailable") return fail("harness_error", errorText(err));
-    return fail("checkout_failed", errorText(err));
+    if (code === "conflict" && /stale/i.test(shortError(err))) return fail("stale_head", message("stale_head"), "skipped");
+    if (code === "unavailable" || code === "harness_unavailable") return fail("harness_error", shortError(err));
+    return fail("checkout_failed", shortError(err));
   }
 }
 
@@ -490,8 +495,6 @@ export async function historyOf(
   }
   return { reReview, ledger, open, keys };
 }
-
-export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 300);
 
 /** After the run: parse, post, settle. `waiting` while the run is still going. */
 export async function finishReview(
@@ -575,7 +578,7 @@ async function post(
     const posted = await withApi(s, (api) => api.review(row.fullName, row.prNumber, { commitId: row.headSha, ...built }));
     if (threads)
       await askQuestions(s, services, { review: row, findings: o.findings, files }).catch((err: unknown) =>
-        s.ctx.log.warn({ err: errorText(err) }, "github: could not ask the review's questions"),
+        s.ctx.log.warn({ err, repo: row.fullName, pr: row.prNumber, sha: row.headSha }, "github: could not ask the review's questions"),
       );
     const escalated = o.needsHuman > 0;
     const message = escalated
@@ -592,7 +595,9 @@ async function post(
     });
     // "Review and fix issues" with nothing left on this head: the one ready comment (design §2.6).
     if (o.rubric === "autonomous" && !escalated && o.minor + o.major === 0)
-      await sayReady(s, result.row).catch((err: unknown) => s.ctx.log.warn({ err: errorText(err) }, "github: could not say the pull request is ready"));
+      await sayReady(s, result.row).catch((err: unknown) =>
+        s.ctx.log.warn({ err, repo: row.fullName, pr: row.prNumber, sha: row.headSha }, "github: could not say the pull request is ready"),
+      );
     await services.maybe(Audit)?.write(s.space, {
       actor: row.automationId ? { kind: "automation", automationId: row.automationId } : { kind: "system" },
       action: "github.review.post",
@@ -603,6 +608,6 @@ async function post(
   } catch (err) {
     if (isGithubError(err) && (err.kind === "unauthorized" || err.kind === "forbidden"))
       return o.done({ ...kept, state: "failed", reason: "token_problem", message: err.message });
-    return o.done({ ...kept, state: "failed", reason: "post_failed", message: errorText(err) });
+    return o.done({ ...kept, state: "failed", reason: "post_failed", message: shortError(err) });
   }
 }

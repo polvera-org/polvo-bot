@@ -22,7 +22,7 @@ function hostOf(url: string): string | null {
   try {
     return new URL(url).host;
   } catch {
-    return null; // not a URL: no host to allow
+    return null; // ignore: not a URL, so no host to allow
   }
 }
 
