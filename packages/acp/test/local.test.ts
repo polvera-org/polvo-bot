@@ -1,0 +1,133 @@
+// The host side: control files stripped in the checkout and its parents up to the checkout root,
+// never above it and never through a symlink; a removal that fails refuses the run; the artifacts,
+// homes, HOME and argv rules of `prepareAcpRun`.
+import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { afterAll, describe, expect, it } from "vitest";
+
+import { isCodedError } from "@polvo/base";
+import type { RunRequest } from "@polvo/kernel";
+import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
+
+import { prepareAcpRun } from "../src/local.js";
+import { stripControlFiles, type AcpProfile } from "../src/index.js";
+import { TEST_PROFILE, testOptions } from "./support.js";
+
+const made: RunRequest[] = [];
+afterAll(() => made.forEach(removeRunDirs));
+
+function req(over: Partial<RunRequest> = {}) {
+  const r = tempRunRequest(over);
+  made.push(r);
+  return r;
+}
+const put = (path: string, content = "x") => {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, content);
+};
+
+/** A checkout root (`.git`) above the workdir, a folder above it, and control files at each level. */
+function checkout() {
+  const r = req();
+  const above = join(r.workdir, "outer");
+  const root = join(above, "repo");
+  const cwd = join(root, "pkg");
+  mkdirSync(join(root, ".git"), { recursive: true });
+  for (const dir of [above, root, cwd]) {
+    put(join(dir, ".testagent", "hooks.json"));
+    put(join(dir, ".gemini", "config.json"));
+    put(join(dir, ".gemini", "GEMINI.md"));
+  }
+  return { r, above, root, cwd };
+}
+
+describe("stripControlFiles", () => {
+  it("removes the listed paths in the root and each parent up to the checkout root, not above", async () => {
+    const { above, root, cwd } = checkout();
+    const removed = await stripControlFiles({ roots: [cwd], paths: [".testagent", ".gemini/config.json"] });
+    expect(removed.sort()).toEqual(
+      [join(cwd, ".testagent"), join(cwd, ".gemini/config.json"), join(root, ".testagent"), join(root, ".gemini/config.json")].sort(),
+    );
+    expect(existsSync(join(cwd, ".gemini", "GEMINI.md"))).toBe(true);
+    expect(existsSync(join(above, ".testagent", "hooks.json"))).toBe(true);
+    expect(existsSync(join(above, ".gemini", "config.json"))).toBe(true);
+  });
+
+  it("without a checkout root it strips the root alone", async () => {
+    const r = req();
+    const cwd = join(r.workdir, "loose");
+    put(join(cwd, ".testagent", "x"));
+    put(join(r.workdir, ".testagent", "x"));
+    expect(await stripControlFiles({ roots: [cwd], paths: [".testagent"] })).toEqual([join(cwd, ".testagent")]);
+    expect(existsSync(join(r.workdir, ".testagent", "x"))).toBe(true);
+  });
+
+  it("removes a symlink itself, never its target, also one on the way", async () => {
+    const r = req();
+    mkdirSync(join(r.workdir, ".git"));
+    const target = join(r.home, "elsewhere");
+    put(join(target, "config.json"));
+    symlinkSync(target, join(r.workdir, ".testagent"));
+    symlinkSync(target, join(r.workdir, ".gemini"));
+    const removed = await stripControlFiles({ roots: [r.workdir], paths: [".testagent", ".gemini/config.json"] });
+    expect(removed.sort()).toEqual([join(r.workdir, ".gemini"), join(r.workdir, ".testagent")]);
+    expect(existsSync(join(target, "config.json"))).toBe(true);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("a path it cannot remove refuses the run", async () => {
+    const r = req();
+    mkdirSync(join(r.workdir, ".git"));
+    put(join(r.workdir, ".testagent", "x"));
+    chmodSync(r.workdir, 0o500);
+    try {
+      await expect(stripControlFiles({ roots: [r.workdir], paths: [".testagent"] })).rejects.toSatisfy(
+        (err: unknown) => isCodedError(err, "refused_run") && String((err as Error).message).includes(".testagent"),
+      );
+    } finally {
+      chmodSync(r.workdir, 0o700);
+    }
+  });
+});
+
+describe("prepareAcpRun", () => {
+  const prepare = (r: RunRequest, profile: AcpProfile = TEST_PROFILE, bins?: Record<string, string>) =>
+    prepareAcpRun({ req: r, profile, options: testOptions(bins ? { bins } : {}), auth: { kind: "secret", value: "s".repeat(32) } });
+
+  it("strips before the run and tells the agent; makes the per-run home and removes it", async () => {
+    const r = req();
+    mkdirSync(join(r.workdir, ".git"));
+    put(join(r.workdir, ".testagent", "x"));
+    const { prepared, req: seen } = await prepare(r);
+    expect(seen.instructions).toContain("polvo removed .testagent from this folder before the run: they can start programs.");
+    expect(existsSync(join(r.runDir, "agent-home"))).toBe(true);
+    expect(prepared.env).toMatchObject({ ...r.env, TEST_ACP_KEY: "s".repeat(32), TEST_ACP_LAUNCHED: "1" });
+    await prepared.cleanup();
+    expect(existsSync(join(r.runDir, "agent-home"))).toBe(false);
+  });
+
+  it("a missing pinned artifact refuses", async () => {
+    await expect(prepare(req(), TEST_PROFILE, { "test-acp": "/nonexistent/agent" })).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
+    await expect(prepare(req(), TEST_PROFILE, { "test-acp": "relative/agent" })).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
+  });
+
+  it("HOME only inside the run's folder; per-run homes only inside it too", async () => {
+    const home = (to: (r: RunRequest) => string): AcpProfile => ({ ...TEST_PROFILE, homes: (r) => ({ env: { HOME: to(r) }, args: [], make: [], perRun: [] }) });
+    const ok = req();
+    expect((await prepare(ok, home((r) => join(r.runDir, "h")))).prepared.env.HOME).toBe(join(ok.runDir, "h"));
+    await expect(prepare(req(), home((r) => r.workdir))).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
+    const outside: AcpProfile = { ...TEST_PROFILE, homes: (r) => ({ env: {}, args: [], make: [], perRun: [join(r.workdir, "h")] }) };
+    await expect(prepare(req(), outside)).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
+  });
+
+  it("refuses a launch that puts a secret on argv; appends the homes' args", async () => {
+    const leaky: AcpProfile = { ...TEST_PROFILE, launch: ({ bins, auth }) => ({ argv: [bins["test-acp"]!, auth.kind === "secret" ? auth.value : ""], env: {} }) };
+    await expect(prepare(req(), leaky)).rejects.toSatisfy((e: unknown) => isCodedError(e, "refused_run"));
+    const args: AcpProfile = { ...TEST_PROFILE, homes: (r) => ({ env: {}, args: ["--dir", join(r.runDir, "g")], make: [], perRun: [join(r.runDir, "g")] }) };
+    const r = req();
+    const { prepared } = await prepare(r, args);
+    expect(prepared.argv.slice(1)).toEqual(["--dir", join(r.runDir, "g")]);
+    await prepared.cleanup();
+  });
+});
+
