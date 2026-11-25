@@ -52,7 +52,8 @@ should.
 
 - A package is `src/`, `test/` and a `README.md`. `src/index.ts` is the public entry and the only
   thing other packages import. A few packages have a second entry declared in `exports`
-  (`@polvo/kernel/harness`, `@polvo/kernel/testing`, `@polvo/db/research`, `@polvo/pages/testing`).
+  (`@polvo/kernel/harness`, `@polvo/kernel/testing`, `@polvo/db/research`, `@polvo/pages/testing`,
+  `@polvo/base/node`).
 - Larger packages are split by area: a folder with its own `index.ts`, re-exported from
   `src/index.ts` with one line (`packages/engine/src/`). An area never exports from inside another
   area's folder.
@@ -61,8 +62,12 @@ should.
   in [architecture.md](architecture.md#who-may-import-whom).
 - A factory takes its dependencies as arguments (`createEngine({...})`, `createPagesService({...})`,
   `createApp(deps)`). Nothing below the composition root reads `process.env`: configuration is
-  parsed once (`apps/api/src/config.ts`, `engineConfigFromEnv`) and passed in. That is what lets
-  every package be tested alone.
+  parsed once, by `loadConfig` in `apps/api/src/config.ts` (with its slices in
+  `apps/api/src/config/`), and each package gets a typed slice of it. That is what lets every
+  package be tested alone. Only `apps/api/src/main.ts` and the ops CLI (`apps/api/src/ops/cli.ts`)
+  read the environment; `polvo/no-process-env` reports any other read in `apps/api/src` or a
+  package's `src` (test helpers under `src/testing/` aside). A new setting is read in the config
+  module and documented in [apps/api/README.md](../apps/api/README.md#configuration).
 - Most source files open with a short comment that says what the file is for and why it is shaped
   that way. Keep it true when you change the file.
 
@@ -95,8 +100,12 @@ are milliseconds (`timeoutMs`).
 ## Errors
 
 - **A package throws its own typed error with a `code`**: `KernelError`, `EngineError`,
-  `WorkspaceError`, `AutomationError`, `PagesError`. Callers branch on the code, never on the
-  message.
+  `WorkspaceError`, `AutomationError`, `PagesError`, `DbError`, `GithubError` and the rest. Each
+  extends `CodedError` from `@polvo/base` and sets its own `name`. Callers branch on the code (or
+  `isCodedError(err, code)`), never on the message.
+- **A rethrown error keeps its cause.** When you catch an error and throw your own, pass the
+  original: `throw new WorkspaceError("git", "The checkout could not be read.", { cause: err })`.
+  The cause never reaches a response body; it reaches the logs, redacted.
 - **The API maps them in one place**, `apps/api/src/http/errors.ts`. A route only throws:
   `notFound("That skill")`, `conflict("...")`, `invalid("...")` or an `ApiError`. Every error
   response is `{ error: { code, message, details? } }`, and the codes and their HTTP statuses are
@@ -109,7 +118,97 @@ are milliseconds (`timeoutMs`).
   code or a stack. A refusal an agent reads is written so the owner can read it too.
 - **No error carries a secret.** Credential errors name the slot, never the value.
 - **Fail at boot, all at once.** Configuration problems are collected and reported together
-  (`ConfigError`).
+  (`ConfigError`), and the API exits with code 2.
+
+### Catching
+
+Every `catch` (and every function literal passed to `.catch()` or as the second argument of
+`.then()`) takes one of three shapes. `polvo/catch-policy` reports anything else.
+
+```ts
+// 1. Log it and go on (a fallback value is fine).
+} catch (err) {
+  log.warn({ err, runId }, "run directory cleanup failed: left for the sweep");
+  return null;
+}
+
+// 2. Rethrow it typed, with the cause.
+} catch (err) {
+  throw new WorkspaceError("git", "The checkout could not be read.", { cause: err });
+}
+
+// 3. Ignore it, and say why: the failure is an expected outcome.
+} catch {
+  // ignore: not a URL, so there is no host to allow
+  return null;
+}
+await rm(tmp, { recursive: true, force: true }).catch(() => undefined); // ignore: temp dir, swept at boot
+```
+
+`// ignore: <why>` is for expected outcomes where nothing is lost: an absence probe, parsing
+untrusted text, cleanup of something swept elsewhere, closing something already closed, a rollback
+after the real error was reported. When only one failure is expected, narrow to it and log the
+rest:
+
+```ts
+} catch (err) {
+  if (!isErrno(err, "ENOENT", "ENOTDIR")) log.warn({ err, path }, "could not read the run's report");
+  return null;
+}
+```
+
+Returning the failure as a value (`{ ok: false, error: errorMessage(err) }`) to a caller that
+shows or records it counts as handling it.
+
+## Logging
+
+- **Log through the logger you were handed** (`deps.log`, `ctx.log`, `req.log`, or an area's
+  `log.child({ area })` made once at construction). Every line passes the redactor.
+- **The message is static; values go in fields.** No template literal with `${}` and no string
+  `+` in the message: `log.info({ database: describeDb(cfg) }, "database opened")`.
+- **`err` is the thrown value itself**: `log.warn({ err, runId }, "…")`. Never `err.message`,
+  `String(err)`, `errorMessage(err)` or a redacted copy. The redactor keeps an Error's name,
+  message, code, stack, details and cause, all redacted. A field named `error` or `reason` never
+  holds a caught error (a `reason` that is a domain value, like `"budget"`, is fine).
+- **Ids use the usual names**: `spaceId`, `runId`, `sessionId`, `threadId`, `agentId`, `pluginId`,
+  `automationId`, `repo` (`owner/name`), `pr`, `sha`, `path`. `space` holds a slug only.
+### Level of a failure you handled
+
+| Level | When |
+| --- | --- |
+| `error` | Work or data is lost, or a part is down until someone acts (a space did not open, a report was not stored) |
+| `warn` | Degraded but handled: a fallback was used, a retry is scheduled, a best-effort step left something behind |
+| `debug` | Expected now and then, useful only while debugging (a probe that may fail) |
+| none | An expected outcome, with `// ignore: <why>` |
+
+Never `info` for a failure.
+
+## Shared helpers (`@polvo/base`)
+
+Do not write your own copy of these; `polvo/no-helper-copies` reports one outside `packages/base`
+and names the import to use.
+
+| Import | Exports |
+| --- | --- |
+| `@polvo/base` (node and browser) | `CodedError`, `isCodedError`, `errorMessage`, `sleep`, `clip`, `isRecord`, `slugify` |
+| `@polvo/base/node` (server only) | `exists`, `isErrno`, `sha256Hex` |
+
+Signatures are in the [base README](../packages/base/README.md).
+
+## The `polvo/*` lint rules
+
+`eslint-rules/index.js` is a local ESLint plugin, registered as `polvo` in `eslint.config.js`. Its
+four rules are errors in `apps/api/src/**` and `packages/**/src/**` (not `packages/ui`, not
+`src/testing/**`):
+
+| Rule | Reports |
+| --- | --- |
+| `polvo/catch-policy` | a handler that neither throws, uses the error, nor has an `// ignore: <why>` comment |
+| `polvo/log-shape` | a message built with `${}` or `+`; `err`, `error` or `reason` set to `errorMessage(…)`, `String(…)`, `.message`, a redacted copy or an `instanceof Error` conditional; a caught error under `error` or `reason` instead of `err` |
+| `polvo/no-helper-copies` | a local `errorMessage`, `errorText`, `errText`, `sleep`, `isRecord`, `isObject` or `sha256Hex`; `x instanceof Error ? x.message : …`; `new Promise((r) => setTimeout(r, …))`; a one-shot `createHash("sha256")…digest("hex")` |
+| `polvo/no-process-env` | `process.env` outside `apps/api/src/main.ts` and `apps/api/src/ops/cli.ts` |
+
+Their tests are `eslint-rules/index.test.mjs`, run by `pnpm lint` (`lint:root`).
 
 ## Tests
 
