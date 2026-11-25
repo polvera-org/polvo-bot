@@ -348,14 +348,60 @@ The rest of this folder (`compose.yaml`, `seccomp.json`, the `*.example` templat
 needed beside `.env`. [Install](#install) does all of this for you (on SQLite; `--postgres` for
 Postgres).
 
+Then open `POLVO_PUBLIC_URL` (`http://localhost:4420`) and enter `POLVO_SETUP_TOKEN` on the setup
+screen. `polvo.env`, `postgres.env`, `test-postgres.env` and `.env` are ignored by git and by the
+image build (`.gitignore` here, `../../.dockerignore`).
+
+The secrets reach the containers through `env_file`; nothing secret is in `compose.yaml`. Anyone
+who can use the Docker socket can read them (`docker inspect`); that person is already root on the
+machine. Run users cannot read them.
+
 ### Database
 
-SQLite is the default: with neither `POLVO_DB` nor `DATABASE_URL` in polvo.env, the API keeps its
-database in the data volume, under `/var/lib/polvo/db` (`polvo.db` and one file per space, 0600,
-polvo's own). [`polvo backup` and `polvo restore`](#backup-and-restore) cover it, through
-`polvo db-backup` and `polvo db-restore` inside the container; they expect the database in that
-default place. SQLite allows one polvo process: a `polvo` command that needs the database's lock
-(`migrate`, `export-settings`, `db-restore`, ...) run while the API holds it says so and stops;
+One setting in polvo.env chooses the database:
+
+| polvo.env | Database |
+| --- | --- |
+| neither `POLVO_DB` nor `DATABASE_URL` (the default) | SQLite in `$POLVO_DATA_DIR/db`: `/var/lib/polvo/db` in the data volume |
+| `POLVO_DB=sqlite:/absolute/dir` | SQLite in that folder (an absolute path) |
+| `POLVO_DB=postgres://…` | Postgres at that URL |
+| `DATABASE_URL=postgres://…` alone | Postgres, as every install made before SQLite became the default |
+
+Both `POLVO_DB` and `DATABASE_URL` set is a boot error: the two could name different databases.
+The boot log names what it opened, without credentials:
+
+```sh
+docker compose logs workspace | grep '"database: '
+# … "msg":"database: sqlite /var/lib/polvo/db"   or   "database: postgres db:5432/polvo"
+```
+
+When neither is set but the install looks like it meant Postgres (a `PGHOST`, `POSTGRES_*` or
+similar variable is set, or the data folder already holds files but no SQLite database), the API
+still starts on a new, empty SQLite database and logs a warning that says so. If you see it on an
+install that ran on Postgres, set `POLVO_DB=postgres://…` (or put `DATABASE_URL` back) and
+restart; to keep SQLite and silence it, set `POLVO_DB=sqlite:/var/lib/polvo/db`.
+
+**SQLite** (the default): `polvo.db` holds the accounts and the list of spaces, and
+`spaces/<schema>.db` one file per space. WAL mode; every file `0600` and the folders `0700`,
+polvo's own, so a run user is refused them (`polvo verify` checks it when the agent's computer is
+on). The `sqlite-vec` extension ships in the image and is required: without it the API does not
+start. Migrations run at boot for `polvo.db`, and for each space when it is next opened.
+[`polvo backup` and `polvo restore`](#backup-and-restore) cover it, through `polvo db-backup` and
+`polvo db-restore` inside the container; they expect the database in the default place,
+`/var/lib/polvo/db`.
+
+SQLite allows one polvo process per database. The API holds a lock (`polvo.db.lock`, released by
+the kernel when the process ends, even on a crash) for as long as it runs. A `polvo` command that
+needs the database (`migrate`, `reset-password`, `export-settings`, `import-settings`,
+`db-restore`) run while the API holds it stops with "The polvo server (pid N) has this SQLite
+database open …". Stop the server, run the command, start the server:
+
+```sh
+docker compose stop workspace
+docker compose run --rm --no-deps workspace node /opt/polvo/current/apps/api/bin/polvo.mjs migrate
+docker compose up -d --wait
+```
+
 `db-backup` and `db-user-count` read without the lock and work while the API runs.
 
 Postgres is opt-in, in `compose.postgres.yaml` (`install.sh --postgres` does this for a new
@@ -377,14 +423,23 @@ switches to an empty SQLite by itself, because `DATABASE_URL` decides.
 
 #### From Postgres to SQLite
 
-`polvo export-settings` and `polvo import-settings` move the settings: users and their sign-in,
-spaces, space settings, agents, skills, credentials, workspaces, automations, plugins and
-permission rules. Chats, runs, published pages, research data and the audit log stay behind:
-pages are content, not settings, and are never in the file (`polvo backup` keeps them). The
-file holds password hashes and encrypted credentials: keep it in the data volume (0600, polvo's)
-and delete it once imported. The import needs the same `CREDENTIALS_MASTER_KEY` (it opens one
-credential before writing anything) and an empty SQLite database. From this folder, on an image
-that has the two commands:
+There is no copy of the whole database between the two. `polvo export-settings` and
+`polvo import-settings` move the settings, the part you would have to set up again by hand:
+
+| Moves | Stays behind |
+| --- | --- |
+| Users and their sign-in (password hashes: the same password works), spaces and members, push preferences | Chats, sessions, messages and runs |
+| Per space: settings, agents, skills, saved logins (credentials), workspaces, automations (not their runs), plugin state, permission rules, watched GitHub repositories, the market watchlist | Approvals, spend, the audit log, GitHub review history, research data, published pages |
+
+Pages are content, not settings, and are never in the file; `polvo backup` keeps them. Ids are
+kept, so every reference still holds. The data volume (repositories, memory, agent homes) is not
+touched by the move.
+
+The import needs the same `CREDENTIALS_MASTER_KEY` as the export: it opens one saved login before
+writing anything, and stops with `credentials_key_mismatch` otherwise. It needs an empty database
+(no user, no space); any failure removes what it wrote, so the target is empty again. The file
+holds password hashes and encrypted credentials: keep it in the data volume (0600, polvo's) and
+delete it once imported. From this folder, on an image that has the two commands:
 
 ```sh
 # 1. Stop the API; the database keeps running. Export from Postgres.
@@ -408,14 +463,6 @@ docker compose exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/p
 Sign in with the same account; `docker compose logs workspace` shows `database: sqlite
 /var/lib/polvo/db`. Keep `polvo_pgdata` until you are sure, then `docker volume rm polvo_pgdata`.
 To go back, restore the two lines from step 2 and `docker compose up -d --wait`.
-
-Then open `POLVO_PUBLIC_URL` (`http://localhost:4420`) and enter `POLVO_SETUP_TOKEN` on the setup
-screen. `polvo.env`, `postgres.env`, `test-postgres.env` and `.env` are ignored by git and by the
-image build (`.gitignore` here, `../../.dockerignore`).
-
-The secrets reach the containers through `env_file`; nothing secret is in `compose.yaml`. Anyone
-who can use the Docker socket can read them (`docker inspect`); that person is already root on the
-machine. Run users cannot read them.
 
 ### Harness CLIs: install, then sign in
 
