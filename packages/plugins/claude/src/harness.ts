@@ -331,9 +331,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
         try {
           prepared = await prepareWith(r, conversationId, auth);
         } catch (err) {
-          return refused(
-            `claude: could not prepare the run (${errorMessage(err)})`,
-          );
+          return refused(`claude: could not prepare the run (${errorMessage(err)})`);
         }
         // A fork gets a new conversation id from the CLI (system/init): it is reported from there.
         const forked = mode === "resume" && req.fork === true;
@@ -354,9 +352,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
         });
       });
     } catch (err) {
-      return failedHandle(
-        `claude: could not read the sign-in (${errorMessage(err)})`,
-      );
+      return failedHandle(`claude: could not read the sign-in (${errorMessage(err)})`);
     }
   }
 
