@@ -5,7 +5,7 @@ The two web tools every agent has, served through the tool proxy like any app to
 - `search_web`: Tavily search. Titles, links (http(s) only), short snippets and dates.
 - `ask_web`: a question answered from the live web by Perplexity Sonar Pro, through OpenRouter, with the sources it cites.
 
-Both are `read` tools (no approval) and their output reaches the model as untrusted content. Keys come from a saved space-wide key for the provider's host, else the env (`POLVO_TAVILY_API_KEY`, `POLVO_OPENROUTER_API_KEY`), and only ever go in an Authorization header; provider requests never follow redirects.
+Both are `read` tools (no approval) and their output reaches the model as untrusted content. Keys come from a saved key for the provider's host that the calling agent may use (one granted to it, else a space-wide one granted to no agent), else the env (`POLVO_TAVILY_API_KEY`, `POLVO_OPENROUTER_API_KEY`), and only ever go in an Authorization header; provider requests never follow redirects.
 
 ## Security
 

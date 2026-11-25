@@ -1,12 +1,14 @@
-// Where `search_web` and `ask_web` find their keys: a key the owner saved for the space under
-// Keys & logins (not tied to a plugin, allowed on the provider's host), else the env
-// (`POLVO_TAVILY_API_KEY`, `POLVO_OPENROUTER_API_KEY`). The saved key is decrypted only inside the
-// credential store's callback; nothing here returns or logs it.
+// Where `search_web` and `ask_web` find their keys: a key the owner saved under Keys & logins (not
+// tied to a plugin, allowed on the provider's host), else the env (`POLVO_TAVILY_API_KEY`,
+// `POLVO_OPENROUTER_API_KEY`). The saved key is decrypted only inside the credential store's
+// callback; nothing here returns or logs it.
 //
-// Only a space-wide key counts: one the owner granted to particular agents (AGT-5) stays theirs and
-// is never the web key for every agent. A space-wide key for these hosts is shared by every agent's
-// web tools, as the Keys & logins page says.
-import { listGrantedCredentialIds } from "@polvo/db";
+// Which saved keys an agent's web tools may use: the ones the owner granted to that agent (AGT-5)
+// first, then the space-wide ones (granted to no agent), newest first within each. A key granted to
+// other agents only is never used: it stays theirs. A call with no agent behind it (the owner or a
+// plugin) uses space-wide keys only. Keys and grants are read on every call, so a key saved or
+// granted mid-conversation works on the agent's next call.
+import { listAgentCredentialIds, listGrantedCredentialIds } from "@polvo/db";
 import type { CredentialStore } from "@polvo/engine";
 import type { SpaceRef } from "@polvo/kernel";
 import { firstWebKeys, staticWebKeys, type WebKeys, type WebProvider } from "@polvo/web-tools";
@@ -24,24 +26,39 @@ const onHost = (base: string) => (h: string) => {
   return host === base || host.endsWith(`.${base}`);
 };
 
-/** Credentials granted to particular agents in the space. */
-const grantedInSpace = async (space: SpaceRef): Promise<ReadonlySet<string>> =>
-  new Set(await listGrantedCredentialIds(space));
+const newest = (a: { updatedAt: Date }, b: { updatedAt: Date }) =>
+  b.updatedAt.getTime() - a.updatedAt.getTime();
 
-/** A saved space-wide key of the space for the provider's host; the newest wins. */
+/** Who holds which credential: every one granted to some agent, and the ones granted to one agent. */
+export interface WebKeyGrants {
+  granted(space: SpaceRef): Promise<ReadonlySet<string>>;
+  grantedTo(space: SpaceRef, agentId: string): Promise<ReadonlySet<string>>;
+}
+
+const dbGrants: WebKeyGrants = {
+  granted: async (space) => new Set(await listGrantedCredentialIds(space)),
+  grantedTo: async (space, agentId) => new Set(await listAgentCredentialIds(space, agentId)),
+};
+
+/** The saved keys for the provider's host the caller may use, in the order to try them (see above). */
 export function spaceWebKeys(
   credentials: CredentialStore,
   log?: Pick<Logger, "warn">,
-  granted: (space: SpaceRef) => Promise<ReadonlySet<string>> = grantedInSpace,
+  grants: WebKeyGrants = dbGrants,
 ): WebKeys {
   return {
-    async use(space, provider, fn) {
+    async use(space, provider, fn, caller) {
       if (!credentials.configured) return { found: false };
       const matches = onHost(WEB_KEY_HOSTS[provider]);
-      const scoped = await granted(space);
-      const rows = (await credentials.list(space))
-        .filter((c) => c.pluginId === null && !scoped.has(c.id) && (c.allowedHosts ?? []).some(matches))
-        .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+      const scoped = await grants.granted(space);
+      const mine = caller ? await grants.grantedTo(space, caller.agentId) : new Set<string>();
+      const onProvider = (await credentials.list(space)).filter(
+        (c) => c.pluginId === null && (c.allowedHosts ?? []).some(matches),
+      );
+      const rows = [
+        ...onProvider.filter((c) => mine.has(c.id)).sort(newest),
+        ...onProvider.filter((c) => !scoped.has(c.id)).sort(newest),
+      ];
       for (const row of rows) {
         let called = false;
         try {
@@ -66,7 +83,7 @@ export function spaceWebKeys(
   };
 }
 
-/** The space's saved key first, then the env. */
+/** A saved key the caller may use first, then the env. */
 export function webKeys(config: Pick<ApiConfig, "tavilyApiKey" | "openrouterApiKey">, credentials: CredentialStore, log?: Pick<Logger, "warn">): WebKeys {
   return firstWebKeys(
     spaceWebKeys(credentials, log),
