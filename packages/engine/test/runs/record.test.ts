@@ -218,7 +218,7 @@ describe("the record in runContext", () => {
   it("goes in its own part, after the hand-over note, as a delimited data block", () => {
     const text = runContext({
       ...base,
-      session: { branch: null, summary: "NOTE" },
+      session: { summary: "NOTE" },
       record: body,
     });
     const parts = text.split("\n\n---\n\n");
@@ -303,7 +303,7 @@ describe("the hand-over note in runContext", () => {
   it("carries a switch's note as data, and a compaction's summary as before", () => {
     const switched = runContext({
       ...base,
-      session: { branch: null, summary: "Owner: fix it\nYou: fixed", startedReason: "new" },
+      session: { summary: "Owner: fix it\nYou: fixed", startedReason: "new" },
       record: "Owner: and now?",
     });
     const parts = switched.split("\n\n---\n\n");
@@ -322,7 +322,7 @@ describe("the hand-over note in runContext", () => {
 
     const compacted = runContext({
       ...base,
-      session: { branch: null, summary: "So far: x", startedReason: "compact" },
+      session: { summary: "So far: x", startedReason: "compact" },
     });
     expect(compacted).toContain(
       "This conversation continues from an earlier one whose context was full. The hand-over note:\nSo far: x",
@@ -333,7 +333,7 @@ describe("the hand-over note in runContext", () => {
       runContext({
         ...base,
         carrySummary: false,
-        session: { branch: null, summary: "x", startedReason: "new" },
+        session: { summary: "x", startedReason: "new" },
       }),
     ).not.toContain("handover-note");
   });
