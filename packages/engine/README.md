@@ -38,6 +38,7 @@ area's folder. Tests live in `test/<area>/`.
 | `src/testdb`     | `orchestration` | A test database per run slot (`POLVO_TEST_PG_URL`)            |
 | `src/isolation`  | `workspace-container` | The boot self-test of the walls; `isolationProven` (design 9.3) |
 | `src/harness-install` | `workspace-container` | Installs the pinned harness CLIs and npm adapters under `/opt/polvo-harness` in the container: download, signature, pinned hash or lockfile integrity, atomic `current` switch |
+| `src/harness-login` | `workspace-container`, `acp` | Signs a harness CLI in from the app: the CLI's own login command as the reserved sign-in uid; a token recipe (Claude) or a file recipe (Codex, Antigravity) |
 
 Tests that need a database run on SQLite with `POLVO_TEST_DB=sqlite` (no server), or on Postgres
 from `TEST_DATABASE_URL` (else `POLVO_TEST_DATABASE_URL`, which a run slot provides), and skip
@@ -1136,3 +1137,46 @@ installer.idsOf(plugin): string[]   // the recipe ids one plugin owns, in recipe
   entry exists. `HarnessRecipe.plugin` (default `id`) lets one plugin own several recipes, such as
   Claude's CLI and its ACP adapter.
 - Tests (`test/harness-install/npm.test.ts`) run a fake `npm` shell script: no network, no npm.
+
+## Harness sign-in (`src/harness-login/`)
+
+`createHarnessLogin({ recipes, loginAs, homeRoot, binPath, egress, spaceState?, ... })` runs a
+harness CLI's own sign-in command on the server, as the reserved sign-in uid, in a fresh HOME of
+its own, through the egress proxy with the recipe's hosts only. session.ts has the walls (one
+sign-in at a time, every end kills the uid's processes and empties the HOME, nothing the CLI
+prints is logged). Two kinds of recipe share that machinery:
+
+| Kind | The CLI | Done when | Then |
+| --- | --- | --- | --- |
+| token (`TokenLoginRecipe`, no `kind`) | prints a link, takes a pasted code, prints a token | the reader sees the token | `save(token)`: the API stores it as the plugin's secret (Claude `setup-token`) |
+| file (`FileLoginRecipe`, `kind: "file"`) | prints a link, and a one-time code to type on the vendor's page or waits for a pasted code (`checkCode` present) | the recipe's `file` is in the sign-in HOME (polled every `pollMs`, as the sign-in uid) | the file moves to `<stateDir>/<store>`; `stored()` runs (the API's plugin check) |
+
+What the owner sees (`LoginSession`): `state`, `url` (the link), `code` (file recipes: the
+one-time code to type on the vendor's page, shown while waiting, never logged), `paste` (whether
+`submit` takes a code; false for a device-code sign-in, where `submit` answers `not_waiting`).
+`signedIn(id, spaceId)` says whether the space has a stored login (null for a token recipe).
+
+The login file (file.ts) is never read by polvo: the sign-in HOME is the sign-in uid's (0700), so
+the check (`test -f`, not a link, not empty) and the copy run as that uid, the copy being `cat`
+writing into a file polvo opened (`wx`, 0600) and handed over as its stdout. Once the CLI has
+exited (or 5 s after the file appeared), the copy is renamed into place:
+
+```
+<stateDir>/                polvo:<space gid> 2750   (ensureHarnessState)
+  <plugin>/                polvo:<space gid> 2750   run users enter, never write
+    login/ or signin/      polvo:<space gid> 2750
+      <file>               <run uid>:<space gid> 0600
+```
+
+A space's runs share one run uid and group, so the file is that uid's: a run reads it through
+its link and may rewrite it in place (Codex refreshes its token through the link), but no run can
+replace it or a folder above it, and another space's run user cannot enter. In development (no
+run user) it is polvo's own, 0600. A second sign-in replaces it with one `rename`.
+
+`spaceState(spaceId) → { dir, runAs }` is the API's: the space's `EnginePaths.harnessState` and
+its run user (`SpaceRuntime.runAs`). Without it a file sign-in is refused (`unavailable`).
+`start(id, owner, save, stored?)`: `save` is only called for a token recipe.
+
+Tests: `test/harness-login/session.test.ts` (token, a fake CLI speaking a line protocol) and
+`test/harness-login/file.test.ts` (file, a fake CLI that prints a link and code, or takes a
+pasted one, and writes a login file).

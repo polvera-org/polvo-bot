@@ -12,10 +12,18 @@ import type {
 } from "@polvo/kernel";
 import type { RunPermissionsService } from "@polvo/kernel/harness";
 
-/** How a run signs in. Lent for the length of one call, never returned (`AcpAuthLender`). */
+/**
+ * How a run signs in. Lent for the length of one call, never returned (`AcpAuthLender`).
+ * - `secret`: a stored key or token, handed to the profile's `auth.env`.
+ * - `login`: development only, the developer's own CLI login under `home`.
+ * - `space`: the space's own subscription login, a file polvo's sign-in stored in the space's
+ *   state folder (`req.stateDir`); the profile links it into the run. Not billed per token.
+ * - `none`: nothing to sign in with.
+ */
 export type AcpAuth =
   | { kind: "secret"; value: string }
   | { kind: "login"; home: string; user: string }
+  | { kind: "space" }
   | { kind: "none" };
 
 /**
@@ -27,7 +35,10 @@ export type AcpAuthLender = <T>(fn: (auth: AcpAuth) => Promise<T>) => Promise<T>
 export interface AcpAuthProfile {
   /** Env the credential travels in, by its shape (Claude: OAuth token vs API key). */
   env(auth: AcpAuth): Record<string, string>;
-  /** True when the secret is billed per token (forces metered billing). */
+  /**
+   * True when the sign-in is billed per token (forces metered billing). Asked for every kind but
+   * `none`; a `space` login is the space's own subscription and should answer false.
+   */
   metered(auth: AcpAuth): boolean;
   /** The sentence for health and for a sign-in refusal (-32000) on session/new. */
   notSignedIn: string;
@@ -45,6 +56,16 @@ export interface AcpHomes {
   args: string[];
   make: string[];
   perRun: string[];
+}
+
+/**
+ * A symlink a run needs besides its folders, made after them. `path` must be inside one of the
+ * homes' `perRun` folders; `target` inside `req.stateDir` or, in development with no run user, the
+ * developer's own login home (`auth.home`). Anything else refuses the run.
+ */
+export interface AcpLink {
+  path: string;
+  target: string;
 }
 
 export interface LaunchInput {
@@ -98,6 +119,8 @@ export interface AcpProfile {
   launch(i: LaunchInput): { argv: string[]; env: Record<string, string> };
   /** The agent's user-level folders for this run (see `AcpHomes`). */
   homes(req: RunRequest): AcpHomes;
+  /** Links made in the per-run folders, to state that outlives the run (see `AcpLink`). */
+  links?(i: LaunchInput): AcpLink[];
 
   /** The same ids in ask and auto; never a bypass or auto mode. */
   modes: { read: string; edit: string };

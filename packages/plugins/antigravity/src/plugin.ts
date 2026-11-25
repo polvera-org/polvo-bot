@@ -40,7 +40,7 @@ export const ANTIGRAVITY_FACTS: PluginFacts = {
   ],
   needs: [
     "The Antigravity CLI (`agy`) installed on this machine.",
-    "A Google sign-in, or a Gemini API key pasted below.",
+    "A Google sign-in from this page, or a Gemini API key pasted below.",
   ],
   contributes: () => ({
     harnesses: [
@@ -72,11 +72,11 @@ export function hostSettings(env: Readonly<Record<string, string | undefined>>):
 }
 
 /**
- * The API key first; then the developer's own login; else none, which means the space's own
- * Google sign-in (the profile's token link). The key is lent: `fn` runs inside `ctx.secrets.use`.
+ * The API key first; then the developer's own login; else the space's own Google sign-in (the
+ * profile's token link). The key is lent: `fn` runs inside `ctx.secrets.use`.
  */
 function authLender(ctx: SpaceContext, host: HostSettings): AcpAuthLender {
-  const fallback: AcpAuth = host.devLogin ? { kind: "login", ...host.devLogin } : { kind: "none" };
+  const fallback: AcpAuth = host.devLogin ? { kind: "login", ...host.devLogin } : { kind: "space" };
   return async (fn) => {
     if (await ctx.secrets.has(API_KEY_SLOT))
       return ctx.secrets.use(API_KEY_SLOT, (s) => {
@@ -130,7 +130,7 @@ const ANTIGRAVITY_MANIFEST: PluginManifest = {
         key: API_KEY_SLOT,
         kind: "secret",
         label: "Gemini API key",
-        help: "Instead of a Google sign-in. Antigravity passes its whole environment to the commands it runs, so the agent can read this key.",
+        help: "Used instead of the Google sign-in when set. Antigravity passes its whole environment to the commands it runs, so the agent can read this key.",
         credentialType: "api_key",
       },
       approvalsSettingsField(APPROVALS_HELP),

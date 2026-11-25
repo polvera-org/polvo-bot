@@ -1,0 +1,148 @@
+// The last step of a file sign-in (`FileLoginRecipe`): the login file the CLI left in the sign-in
+// HOME is moved into the space's harness state folder, where the plugin links each run to it.
+//
+// polvo never reads it. The sign-in HOME is the sign-in uid's (0700), which polvo cannot enter,
+// so both the check and the copy run as that uid: `test` says whether the file is there, and
+// `cat` writes it into a file polvo opened (`wx`, 0600) and handed over as the child's stdout. The
+// bytes go from one process to a file; none pass through this process, a log or a reply.
+//
+// Where it lands (design: a space's runs share one run uid and group):
+//
+//   <stateDir>/                 polvo:<space gid> 2750 (ensureHarnessState)
+//     <plugin>/                 polvo:<space gid> 2750: run users enter, never write
+//       login/                  polvo:<space gid> 2750
+//         <file>                <run uid>:<space gid> 0600
+//
+// The file is the run user's: a run reads it through its link and may rewrite it in place (Codex
+// refreshes its token through the link). No run user can replace it or the folders above it, and
+// no other space's run user can enter. Development (no run user): polvo's own, 0600.
+import { spawn } from "node:child_process";
+import { chmod, lstat, mkdir, open, rename, rm } from "node:fs/promises";
+import path from "node:path";
+
+import { isErrno } from "@polvo/base/node";
+import type { RunAs } from "@polvo/kernel";
+import { dropPrivileges, execCapture, type SpawnFn } from "@polvo/kernel/harness";
+
+import { ensureHarnessState } from "../runs/harness-state.js";
+import { defaultHomeOps } from "../runs/untrusted-home.js";
+
+const PATH_ENV = { PATH: "/usr/bin:/bin" };
+/** The folders polvo makes on the way to the login file. */
+const STORE_DIR_MODE = 0o2750;
+const COPY_TIMEOUT_MS = 30_000;
+
+/** The space's harness state folder (`RunRequest.stateDir`) and the user its runs run as. */
+export interface SpaceState {
+  dir: string;
+  runAs: RunAs | null;
+}
+
+/** A path a recipe names: relative, inside its folder, no `..`. */
+export function isInnerPath(p: string): boolean {
+  if (!p || path.isAbsolute(p)) return false;
+  const norm = path.normalize(p);
+  return norm === p && !norm.startsWith("..") && !norm.split(path.sep).includes("..");
+}
+
+/** Whether `file` is there: a regular file, not a link, not empty. Asked as the sign-in uid. */
+export async function loginFilePresent(o: {
+  file: string;
+  loginAs: RunAs | null;
+  exec?: typeof execCapture;
+}): Promise<boolean> {
+  const exec = o.exec ?? execCapture;
+  const r = await exec("/bin/sh", ["-c", 'test -f "$1" && test ! -L "$1" && test -s "$1"', "sh", o.file], {
+    env: PATH_ENV,
+    runAs: o.loginAs,
+    timeoutMs: 10_000,
+    cwd: "/",
+  });
+  return r.ok;
+}
+
+/** `cat <src>` as the sign-in uid, its stdout the open file `fd`. Rejects unless it exits 0. */
+function copyAs(src: string, fd: number, loginAs: RunAs | null, spawnFn: SpawnFn): Promise<void> {
+  const run = dropPrivileges("/bin/cat", ["--", src], loginAs);
+  return new Promise((resolve, reject) => {
+    const child = spawnFn(run.bin, run.args, { env: PATH_ENV, cwd: "/", stdio: ["ignore", fd, "ignore"] });
+    const timer = setTimeout(() => child.kill("SIGKILL"), COPY_TIMEOUT_MS);
+    child.once("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(`the copy of the login file ended with ${code ?? "a signal"}`));
+    });
+  });
+}
+
+/** Each folder of `rel` under `root`, made if missing, a real folder (not a link), polvo's 2750. */
+async function storeFolders(
+  root: string,
+  rel: string,
+  gid: number | null,
+  ops: { chown: (p: string, uid: number, gid: number) => Promise<void>; selfUid: number },
+): Promise<void> {
+  let dir = root;
+  // Top down: once a folder is polvo's 2750 no run user can swap what is inside it.
+  for (const part of rel.split(path.sep).filter(Boolean)) {
+    dir = path.join(dir, part);
+    await mkdir(dir, { mode: STORE_DIR_MODE }).catch((e: unknown) => {
+      if (!isErrno(e, "EEXIST")) throw e;
+    });
+    const st = await lstat(dir);
+    if (!st.isDirectory()) throw new Error(`${path.basename(dir)} in the state folder is not a folder`);
+    if (gid !== null) await ops.chown(dir, ops.selfUid, gid);
+    await chmod(dir, STORE_DIR_MODE);
+  }
+}
+
+/**
+ * Copies the login file `src` (in the sign-in HOME, read as `loginAs`) to `<state.dir>/<store>`,
+ * owned as described at the top of this file. Replaces an earlier one at once (`rename`): a run
+ * already linked to it reads the new one next time it opens it.
+ */
+export async function storeLoginFile(o: {
+  src: string;
+  state: SpaceState;
+  store: string;
+  loginAs: RunAs | null;
+  spawnFn?: SpawnFn;
+  chown?: (p: string, uid: number, gid: number) => Promise<void>;
+}): Promise<void> {
+  const base = defaultHomeOps();
+  const ops = { ...base, ...(o.chown ? { chown: o.chown } : {}) };
+  const gid = o.state.runAs?.gid ?? null;
+  await ensureHarnessState(o.state.dir, gid, ops);
+  await storeFolders(o.state.dir, path.dirname(o.store), gid, ops);
+  const dest = path.join(o.state.dir, o.store);
+  const tmp = `${dest}.new`;
+  await rm(tmp, { force: true });
+  const fh = await open(tmp, "wx", 0o600);
+  try {
+    await copyAs(o.src, fh.fd, o.loginAs, o.spawnFn ?? ((bin, args, opts) => spawn(bin, args, opts)));
+    if ((await fh.stat()).size === 0) throw new Error("the copied login file is empty");
+    await fh.chmod(0o600);
+    if (o.state.runAs) await ops.chown(tmp, o.state.runAs.uid, o.state.runAs.gid);
+  } catch (err) {
+    await fh.close();
+    await rm(tmp, { force: true });
+    throw err;
+  }
+  await fh.close();
+  await rename(tmp, dest);
+}
+
+/** Whether the space has a stored login file. polvo may stat it: every folder above is its own. */
+export async function loginFileStored(state: SpaceState, store: string): Promise<boolean> {
+  try {
+    const st = await lstat(path.join(state.dir, store));
+    return st.isFile() && st.size > 0;
+  } catch (err) {
+    if (isErrno(err, "ENOENT", "ENOTDIR")) return false;
+    throw err;
+  }
+}

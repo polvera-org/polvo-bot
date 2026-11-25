@@ -2,8 +2,9 @@
 
 Google's Antigravity CLI as a harness: `agy acp` (the Agent Client Protocol over stdio) behind
 harness contract v2, through `@polvo/acp`. The plugin is a profile (`src/profile.ts`), a pin and
-an install recipe (`src/pin.ts`, `src/recipe.ts`), a curated model list (`src/models.ts`) and the
-plugin object (`src/plugin.ts`). Imports `@polvo/acp`, `@polvo/kernel`, `@polvo/base` and node
+an install recipe (`src/pin.ts`, `src/recipe.ts`), a curated model list (`src/models.ts`), the
+Google sign-in recipe (`src/login.ts`) and the plugin object (`src/plugin.ts`). Imports
+`@polvo/acp`, `@polvo/kernel`, `@polvo/base` and node
 builtins. The design is `docs/plans/acp.design.md`; the facts are from
 `docs/research/acp-spike-2.md` (including "Antigravity gate (spike 3a)") and
 `docs/research/acp-spike-3.md`, which wins where they differ.
@@ -12,8 +13,8 @@ builtins. The design is `docs/plans/acp.design.md`; the facts are from
 import { antigravityPlugin, ANTIGRAVITY_CLI_PIN, antigravityRecipe } from "@polvo/plugin-antigravity";
 ```
 
-**Not registered anywhere yet**, and `defaultEnabled: false`. The `wiring` step adds it to
-`apps/api/src/plugins/registry.ts`.
+**Not registered anywhere yet**, and `defaultEnabled: false`. The `wiring` step adds it, and
+`antigravityLoginRecipe` to the login recipes, in `apps/api/src/plugins/registry.ts`.
 
 ## What was run for real, and what was not
 
@@ -27,6 +28,7 @@ Run for real on 25 November 2026, outside the test suite, on a Linux x64 VPS:
 | Download of the pinned x64 tarball | sha256 equal to the pin; one entry, `antigravity` (278 MB); its sha256 equal to the pin |
 | `antigravity --version`, as `nobody`, empty HOME, no network rules | prints `1.5.17`, exit 0, writes nothing in HOME |
 | `agy --help`, `agy help acp` | `acp` takes `--gemini-dir`, `--login` ("Log in with Google interactively, then exit"), `--disable-telemetry`; there is no `login` subcommand |
+| `agy acp --login --gemini-dir <empty dir>`, stdin a pipe, no login completed | prints a Google link (`redirect_uri=https://antigravity.google/oauth-callback`, a `state`, PKCE) and "Then paste the authorization code, or the full URL of the page you land on, and press Enter:"; stdin closed → "login cancelled", exit 1; a made-up code → "couldn't log in: token exchange failed: …", exit 1. No TTY needed |
 
 Everything the profile does in a session (`default` mode asks for everything, the persona in
 `_meta`, a refusal ending the turn with no text, MCP tool names, `--gemini-dir` with the token
@@ -36,8 +38,10 @@ a raw client, not through this plugin.
 Not verified at all: the API-key route (does agy pick `GEMINI_API_KEY` up without an
 `authenticate` call, and which hosts it reaches); the persona sent on `session/resume` and
 `session/load` (spikes sent it on `session/new` only); a token refresh and whether it rewrites the
-token file; `--login` (whether it prints a link and takes a pasted code); `auto` mode on a host
-where agy's terminal sandbox works; the arm64 tarball's layout.
+token file in place (if agy replaces it instead, the refresh stays in the run and the next run
+refreshes again from the stored file); a `--login` taken to the end (the file it writes is taken
+from spike 3, A1; the hosts after the token exchange); `auto` mode on a host where agy's terminal
+sandbox works; the arm64 tarball's layout.
 
 ## A run
 
@@ -98,19 +102,27 @@ Three ways, tried in this order for each run:
    `<stateDir>/antigravity/signin/antigravity-oauth-token`. The billing setting defaults to
    subscription for it.
 
-For 2 and 3 a run needs a link, made in its gemini dir, from
-`antigravity-cli/antigravity-oauth-token` to that one file, so a refresh lands where the next run
-reads it (on macOS, a link `Library/Keychains` in the run's HOME instead, where agy keeps its
-sign-in). Conversations need a link too: `antigravity-cli/conversations` to
-`<stateDir>/antigravity/conversations`, for `session/load` in a later run. The profile lists them
-(`antigravityLinks`), **but `@polvo/acp` cannot make links yet**. Until it can, only the API key
-signs in, and a conversation does not survive its run (a resume finds no session and the engine
-starts a fresh chat).
+For 2 and 3 a run gets a link, made in its gemini dir by `@polvo/acp` (the profile's `links`,
+`antigravityLinks`), from `antigravity-cli/antigravity-oauth-token` to that one file, so a refresh
+written in place lands where the next run reads it (on macOS, also a link `Library/Keychains` in
+the run's HOME, where agy keeps a development sign-in). Every run with a state folder also links
+`antigravity-cli/conversations` to `<stateDir>/antigravity/conversations`, so `session/load`
+finds the chat in a later run.
 
-How the owner signs in with Google is open. `agy acp --login --gemini-dir <dir>` is agy's own
-sign-in; it would leave the token file in `<dir>/antigravity-cli/`. The engine's in-app sign-in
-(`HarnessLoginRecipe`) reads a token the CLI prints, which agy does not do, so it does not fit as
-it is.
+The Google sign-in from the plugins page is `antigravityLoginRecipe`, a file recipe for the
+engine's `createHarnessLogin` (engine README, "Harness sign-in"):
+
+- It runs `<agy> acp --login --gemini-dir <sign-in HOME>` with an env built from nothing (PATH,
+  HOME, TMPDIR, `AGY_CLI_DISABLE_AUTO_UPDATE=true`, the egress proxy). Hosts:
+  `oauth2.googleapis.com` (the token exchange, in the binary), `www.googleapis.com` and
+  `daily-cloudcode-pa.googleapis.com` (read, not seen).
+- The owner gets agy's Google link (checked: Google's consent page, agy's callback, a `state`),
+  signs in, and pastes back the code or the whole address Google sent them to. An address must be
+  `https://antigravity.google/oauth-callback` with this link's `state`; it is typed whole, then
+  Enter (a pipe: `\n`).
+- Done when `antigravity-cli/antigravity-oauth-token` is in the sign-in HOME. The engine moves it
+  to `<stateDir>/antigravity/signin/antigravity-oauth-token` (`ANTIGRAVITY_LOGIN_STORE`), the
+  space's run user's, 0600, in polvo-owned 2750 folders. polvo never reads it.
 
 Whatever signs in, the token file is readable by the agent: it runs as the user that must
 read and refresh it.

@@ -5,7 +5,7 @@
 // Per run, before anything is spawned: every pinned artifact must be there, the agent's homes are
 // made (and the per-run ones removed by cleanup), and the profile's control files are stripped
 // from the checkout. A failure refuses the run (`retry: false`).
-import { chmod, chown, lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, chown, lstat, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
@@ -22,11 +22,13 @@ import { runHarnessDuplex } from "@polvo/kernel/harness";
 
 import { AcpError } from "./errors.js";
 import { PROBE_TIMEOUT_MS, createProbeDriver } from "./probe.js";
-import type { AcpAuth, AcpHomes, AcpPluginOptions, AcpProfile } from "./profile.js";
+import type { AcpAuth, AcpHomes, AcpLink, AcpPluginOptions, AcpProfile } from "./profile.js";
 import type { AcpDriver } from "./session.js";
 
 /** An agent's home folder: the host's, the run's group may write (chown first: it may clear setgid). */
 const HOME_MODE = 0o2770;
+/** A folder made above a home: the run's group may enter and read it, never write in it. */
+const PARENT_MODE = 0o2750;
 /** How deep `stripControlFiles` climbs looking for the checkout root. */
 const MAX_CLIMB = 64;
 
@@ -45,10 +47,25 @@ async function checkBins(bins: Record<string, string>): Promise<Record<string, s
   return bins;
 }
 
-async function makeHome(path: string, req: RunRequest): Promise<void> {
-  await mkdir(path, { recursive: true, mode: HOME_MODE });
+/** The host's, the run's group, `mode` whatever the umask said (chown first: it may clear setgid). */
+async function own(path: string, mode: number, req: RunRequest): Promise<void> {
   if (req.runAs && typeof process.getuid === "function") await chown(path, process.getuid(), req.runAs.gid);
-  await chmod(path, HOME_MODE);
+  await chmod(path, mode);
+}
+
+/**
+ * Makes the home `path` and every missing folder above it, top down: each parent 2750, the home
+ * 2770. A parent left group-writable (umask 002) would let a run user swap the home in it for a
+ * link before the host chowns it.
+ */
+async function makeHome(path: string, req: RunRequest): Promise<void> {
+  const leaf = resolve(path);
+  const first = await mkdir(leaf, { recursive: true, mode: HOME_MODE });
+  const parents: string[] = [];
+  if (first !== undefined)
+    for (let d = dirname(leaf); within(first, d) && d !== dirname(d); d = dirname(d)) parents.unshift(d);
+  for (const d of parents) await own(d, PARENT_MODE, req);
+  await own(leaf, HOME_MODE, req);
 }
 
 /** Makes the profile's homes, after checking each is where it may be. */
@@ -61,6 +78,32 @@ async function makeHomes(homes: AcpHomes, req: RunRequest): Promise<void> {
     if (!ok) throw new AcpError("bad_path", `An agent folder (${p}) is not inside polvo's state folder.`);
   }
   for (const p of [...homes.make, ...homes.perRun]) await makeHome(p, req);
+}
+
+/**
+ * The profile's links (`AcpLink`), each checked: the link inside a per-run folder, its target in
+ * the space's state folder, or (development, no run user) in the developer's own login home.
+ * `makeLinks` then removes whatever is at the link's place (never followed) and makes the link.
+ */
+function checkLinks(links: AcpLink[], homes: AcpHomes, req: RunRequest, auth: AcpAuth): AcpLink[] {
+  const devHome = !req.runAs && auth.kind === "login" ? auth.home : null;
+  for (const l of links) {
+    const inRun = isAbsolute(l.path) && homes.perRun.some((d) => within(d, l.path) && resolve(d) !== resolve(l.path));
+    if (!inRun) throw new AcpError("bad_path", `A link (${l.path}) is not inside a per-run folder.`);
+    const toState =
+      isAbsolute(l.target) &&
+      ((req.stateDir !== undefined && within(req.stateDir, l.target)) || (devHome !== null && within(devHome, l.target)));
+    if (!toState) throw new AcpError("bad_path", `A link's target (${l.target}) is not inside polvo's state folder.`);
+  }
+  return links;
+}
+
+async function makeLinks(links: AcpLink[], req: RunRequest): Promise<void> {
+  for (const l of links) {
+    await makeHome(dirname(l.path), req);
+    await rm(l.path, { recursive: true, force: true });
+    await symlink(resolve(l.target), resolve(l.path));
+  }
 }
 
 /** `root`, then each parent up to the folder holding `.git`. No checkout found: `root` alone. */
@@ -158,10 +201,12 @@ export async function prepareAcpRun(i: PrepareInput): Promise<{ prepared: Prepar
       : [];
   // Per run, so with the prompt (`context`): the instructions stay the session's own bytes.
   const req = removed.length ? { ...i.req, context: [i.req.context?.trim(), strippedLine(i.req, removed)].filter(Boolean).join("\n\n") } : i.req;
+  const links = profile.links ? checkLinks(profile.links({ req, bins, homes, auth }), homes, req, auth) : [];
   await makeHomes(homes, req);
   const cleanup = () =>
     Promise.all(homes.perRun.map((p) => rm(p, { recursive: true, force: true }))).then(() => undefined);
   try {
+    await makeLinks(links, req);
     const launch = profile.launch({ req, bins, homes, auth });
     const credential = req.modelProxy && profile.proxyEnv ? profile.proxyEnv(req.modelProxy) : profile.auth.env(auth);
     const env = { ...req.env, ...homes.env, ...credential, ...launch.env };
@@ -242,7 +287,7 @@ export async function probeAcp(o: {
     const req = probeRequest(root, o.env);
     for (const d of [req.workdir, req.home, req.runDir]) await mkdir(d);
     const { prepared } = await prepareAcpRun({ req, profile, options: { ...o.options, bins }, auth: o.auth });
-    const driver = createProbeDriver({ profile, cwd: req.workdir, signIn: o.auth.kind !== "none" });
+    const driver = createProbeDriver({ profile, cwd: req.workdir, signIn: o.auth.kind === "none" || o.auth.kind === "space" ? o.auth.kind : "own" });
     const handle = runHarnessDuplex({ req, prepared, name: profile.id, drive: (t) => driver.drive(t), settleMs: 300 });
     const drained = (async () => {
       for await (const ev of handle.events) void ev;

@@ -1,0 +1,247 @@
+// File sign-ins (`kind: "file"`, Codex and Antigravity) over a fake CLI: a node script that prints
+// a link and a one-time code (or waits for a pasted code) and then writes a login file in its
+// HOME, as `codex login --device-auth` and `agy acp --login` do. The session must show the link and
+// code, notice the file, move it into the space's state folder (0600) and call `stored`; the HOME
+// goes with the sign-in. The login content is fake. Nothing runs as another uid (`loginAs: null`).
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+import { createMemoryLogger } from "@polvo/kernel/testing";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+
+import { storeLoginFile } from "../../src/harness-login/file.js";
+import {
+  createHarnessLogin,
+  type FileLoginRecipe,
+  type HarnessLogin,
+  type HarnessLoginOptions,
+  type LoginOwner,
+  type LoginView,
+} from "../../src/harness-login/index.js";
+
+const STATE = "FAKEstate456";
+const CODE = "WXYZ-12345";
+const GOOD = `pastecode#${STATE}`;
+const CONTENT = "FAKE-LOGIN-CONTENT";
+
+const FAKE_CLI = String.raw`
+const fs = require("node:fs");
+const path = require("node:path");
+const mode = process.env.FAKE_MODE || "device";
+const keep = setInterval(() => {}, 1000);
+const write = () => {
+  fs.mkdirSync(path.join(process.env.HOME, "cli"), { recursive: true });
+  fs.writeFileSync(path.join(process.env.HOME, "cli", "login.json"), "${CONTENT}", { mode: 0o600 });
+};
+const done = () => { write(); setTimeout(() => { clearInterval(keep); process.exit(0); }, 100); };
+if (mode === "paste") {
+  process.stdout.write("LINK https://signin.example/auth?state=${STATE}\nPROMPT\n");
+  let typed = "";
+  process.stdin.on("data", (b) => {
+    for (const ch of b.toString("utf8")) {
+      if (ch !== "\n") { typed += ch; continue; }
+      if (typed === "${GOOD}") done(); else process.stdout.write("ERROR refused\n");
+      typed = "";
+    }
+  });
+} else {
+  process.stdout.write("LINK https://signin.example/device\nCODE ${CODE}\n");
+  if (mode === "device") setTimeout(done, 300);
+  if (mode === "exit-no-file") setTimeout(() => process.exit(0), 200);
+}
+`;
+
+const STORE = "filecli/login/login.json";
+
+function fileRecipe(paste: boolean, env: Record<string, string> = {}, over: Partial<FileLoginRecipe> = {}): FileLoginRecipe {
+  return {
+    kind: "file",
+    id: "filecli",
+    name: "File CLI",
+    hosts: ["signin.example"],
+    file: "cli/login.json",
+    store: STORE,
+    command: ({ bin, home, proxyUrl }) => ({
+      bin: process.execPath,
+      args: [bin],
+      env: { HOME: home, FAKE_MODE: paste ? "paste" : "device", ...(proxyUrl ? { HTTPS_PROXY: proxyUrl } : {}), ...env },
+    }),
+    reader() {
+      let text = "";
+      return {
+        push(chunk): LoginView {
+          text += chunk;
+          const link = /^LINK (https:\/\/signin\.example\/\S+?)(?:\?state=(\w+))?$/m.exec(text);
+          const code = /^CODE (\S+)$/m.exec(text);
+          return {
+            link: link && (paste || code) ? { url: link[0].slice(5), state: link[2] ?? "" } : null,
+            awaitingCode: /^PROMPT$/m.test(text),
+            token: null,
+            code: code ? code[1]! : null,
+            failure: /^ERROR/m.test(text) ? "The file CLI refused that code." : null,
+          };
+        },
+      };
+    },
+    ...(paste
+      ? {
+          checkCode: (raw: string, state: string) =>
+            raw.trim().endsWith(`#${state}`) ? { ok: true as const, code: raw.trim() } : { ok: false as const, message: "Not this sign-in's code." },
+          keystrokes: (code: string) => [code, "\n"],
+        }
+      : {}),
+    ...over,
+  };
+}
+
+const OWNER: LoginOwner = { spaceId: "space-a", userId: "user-a" };
+
+async function until(ok: () => boolean | Promise<boolean>, ms = 20_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await ok())) {
+    if (Date.now() > end) throw new Error("timed out");
+    await delay(20);
+  }
+}
+
+describe("file sign-ins", () => {
+  let scratch: string;
+  let cli: string;
+  let homeRoot: string;
+  let stateRoot: string;
+  let login: HarnessLogin | null = null;
+  let log = createMemoryLogger();
+
+  const stateDir = (spaceId: string) => path.join(stateRoot, spaceId);
+  function make(recipe: FileLoginRecipe, over: Partial<HarnessLoginOptions> = {}): HarnessLogin {
+    log = createMemoryLogger();
+    login = createHarnessLogin({
+      recipes: [recipe],
+      unavailable: null,
+      loginAs: null,
+      homeRoot,
+      binPath: () => cli,
+      egress: null,
+      log,
+      pollMs: 50,
+      spaceState: (spaceId) => Promise.resolve({ dir: stateDir(spaceId), runAs: null }),
+      ...over,
+    });
+    return login;
+  }
+  const waiting = async (l: HarnessLogin) => {
+    await until(async () => (await l.status("filecli", OWNER))!.session?.state === "waiting");
+    return (await l.status("filecli", OWNER))!.session!;
+  };
+
+  beforeAll(() => {
+    scratch = mkdtempSync(path.join(tmpdir(), "polvo-file-login-test-"));
+    cli = path.join(scratch, "fake-cli.cjs");
+    writeFileSync(cli, FAKE_CLI);
+    chmodSync(cli, 0o755);
+    homeRoot = path.join(scratch, "homes");
+    stateRoot = path.join(scratch, "state");
+    mkdirSync(stateRoot);
+  });
+  afterEach(async () => {
+    await login?.close();
+    login = null;
+    rmSync(stateRoot, { recursive: true, force: true });
+    mkdirSync(stateRoot);
+  });
+  afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+  it("device code: link and code shown, no paste; the login file lands in the space's state, 0600", async () => {
+    const l = make(fileRecipe(false));
+    let saves = 0;
+    let checks = 0;
+    await l.start("filecli", OWNER, () => Promise.resolve(void saves++), () => Promise.resolve(void checks++));
+    const s = await waiting(l);
+    expect(s).toMatchObject({ url: "https://signin.example/device", code: CODE, paste: false });
+    expect(await l.submit("filecli", OWNER, s.id, "anything").catch((e: unknown) => e)).toMatchObject({ code: "not_waiting" });
+    await l.settled("filecli");
+    expect((await l.status("filecli", OWNER))!.session).toMatchObject({ state: "signed_in", url: null, code: null, error: null });
+    const dest = path.join(stateDir(OWNER.spaceId), STORE);
+    expect(readFileSync(dest, "utf8")).toBe(CONTENT);
+    expect(statSync(dest).mode & 0o777).toBe(0o600);
+    expect(statSync(path.dirname(dest)).mode & 0o7777).toBe(0o2750);
+    expect(existsSync(`${dest}.new`)).toBe(false);
+    expect(saves).toBe(0);
+    expect(checks).toBe(1);
+    expect(readdirSync(homeRoot)).toEqual([]);
+    expect(await l.signedIn("filecli", OWNER.spaceId)).toBe(true);
+    expect(await l.signedIn("filecli", "space-other")).toBe(false);
+    const logged = JSON.stringify(log.entries);
+    for (const secret of [CODE, CONTENT]) expect(logged).not.toContain(secret);
+  });
+
+  it("pasted code: waits for it, checks it, and finishes when the file appears", async () => {
+    const l = make(fileRecipe(true));
+    await l.start("filecli", OWNER, () => Promise.resolve());
+    const s = await waiting(l);
+    expect(s).toMatchObject({ url: `https://signin.example/auth?state=${STATE}`, code: null, paste: true });
+    expect(await l.submit("filecli", OWNER, s.id, "other#nope").catch((e: unknown) => e)).toMatchObject({ code: "bad_code" });
+    await l.submit("filecli", OWNER, s.id, GOOD);
+    await l.settled("filecli");
+    expect((await l.status("filecli", OWNER))!.session!.state).toBe("signed_in");
+    expect(readFileSync(path.join(stateDir(OWNER.spaceId), STORE), "utf8")).toBe(CONTENT);
+    expect(JSON.stringify(log.entries)).not.toContain(GOOD);
+  });
+
+  it("a CLI that exits without a login file fails, and nothing is stored", async () => {
+    const l = make(fileRecipe(false, { FAKE_MODE: "exit-no-file" }));
+    let checks = 0;
+    await l.start("filecli", OWNER, () => Promise.resolve(), () => Promise.resolve(void checks++));
+    await l.settled("filecli");
+    expect((await l.status("filecli", OWNER))!.session!.error).toMatch(/File CLI stopped before the sign-in finished/);
+    expect(checks).toBe(0);
+    expect(await l.signedIn("filecli", OWNER.spaceId)).toBe(false);
+    expect(readdirSync(homeRoot)).toEqual([]);
+  });
+
+  it("not offered without a state folder; a recipe naming a file outside its folder is refused", async () => {
+    const l = make(fileRecipe(false), { spaceState: undefined });
+    expect(await l.start("filecli", OWNER, () => Promise.resolve()).catch((e: unknown) => e)).toMatchObject({ code: "unavailable" });
+    expect(await l.signedIn("filecli", OWNER.spaceId)).toBeNull();
+    for (const bad of [{ store: "../escape" }, { file: "/etc/passwd" }, { store: "a/../../b" }])
+      expect(() => make(fileRecipe(false, {}, bad))).toThrow(/outside its folder/);
+  });
+
+  it("the stored file is given to the run user; the folders stay polvo's", async () => {
+    const src = path.join(scratch, "src-login");
+    writeFileSync(src, CONTENT, { mode: 0o600 });
+    const chowned: [string, number, number][] = [];
+    const dir = stateDir("space-u");
+    await storeLoginFile({
+      src,
+      state: { dir, runAs: { uid: 4242, gid: 4343 } },
+      store: STORE,
+      loginAs: null,
+      chown: (p, uid, gid) => Promise.resolve(void chowned.push([p, uid, gid])),
+    });
+    const self = process.getuid?.() ?? 0;
+    expect(chowned).toEqual([
+      [dir, self, 4343],
+      [path.join(dir, "filecli"), self, 4343],
+      [path.join(dir, "filecli", "login"), self, 4343],
+      [path.join(dir, STORE) + ".new", 4242, 4343],
+    ]);
+    expect(readFileSync(path.join(dir, STORE), "utf8")).toBe(CONTENT);
+    // A second sign-in replaces it.
+    writeFileSync(src, "SECOND", { mode: 0o600 });
+    await storeLoginFile({ src, state: { dir, runAs: null }, store: STORE, loginAs: null });
+    expect(readFileSync(path.join(dir, STORE), "utf8")).toBe("SECOND");
+  });
+});

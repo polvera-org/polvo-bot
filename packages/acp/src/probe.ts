@@ -17,7 +17,11 @@ export interface ProbeDriver {
   health(): HarnessHealth;
 }
 
-export function createProbeDriver(o: { profile: AcpProfile; cwd: string; signIn: boolean }): ProbeDriver {
+/**
+ * `signIn`: what the probe has to sign in with. `space`: the space's stored login, which lives in
+ * the space's state folder a probe does not get, so the probe stops after `initialize`.
+ */
+export function createProbeDriver(o: { profile: AcpProfile; cwd: string; signIn: "none" | "space" | "own" }): ProbeDriver {
   const { profile } = o;
   let health: HarnessHealth = {
     status: "unavailable",
@@ -47,8 +51,12 @@ export function createProbeDriver(o: { profile: AcpProfile; cwd: string; signIn:
           health = withVersion({ status: "unavailable", message: `${named} speaks another ACP version than polvo.` });
           return;
         }
-        if (!o.signIn) {
+        if (o.signIn === "none") {
           health = withVersion({ status: "unavailable", message: profile.auth.notSignedIn });
+          return;
+        }
+        if (o.signIn === "space") {
+          health = withVersion({ status: "ok", message: `${named} started. It signs in with this space's own login; a run without one says so.` });
           return;
         }
         const made = await conn.call("session/new", { cwd: o.cwd, mcpServers: [] }, PROBE_TIMEOUT_MS);

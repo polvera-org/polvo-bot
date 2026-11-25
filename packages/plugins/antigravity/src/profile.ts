@@ -4,12 +4,12 @@
 // Per run (spike 3, X1): an empty HOME and a `--gemini-dir` of the run's own, both inside the
 // run's folder, so nothing from a user-level `~/.gemini` (GEMINI.md, MCP servers, skills,
 // settings) reaches the agent and nothing it writes there outlives the run. Two things must
-// outlive it, as links into the space's state folder (`antigravityLinks`): the conversations
-// (`session/load` needs them) and the Google sign-in's token file, one real file so a refresh
-// lands where the next run reads it.
+// outlive it, as links into the space's state folder (`antigravityLinks`, made by `@polvo/acp`):
+// the conversations (`session/load` needs them) and the Google sign-in's token file, one real
+// file so a refresh written in place lands where the next run reads it.
 import { join } from "node:path";
 
-import type { AcpAuth, AcpHomes, AcpProfile, LaunchInput, ToolCallView } from "@polvo/acp";
+import type { AcpAuth, AcpHomes, AcpLink, AcpProfile, LaunchInput, ToolCallView } from "@polvo/acp";
 import type { HarnessCapabilities, RunRequest } from "@polvo/kernel";
 
 import { ANTIGRAVITY_MODELS } from "./models.js";
@@ -56,6 +56,9 @@ const CLI_DIR = "antigravity-cli";
 const geminiDir = (req: RunRequest) => join(req.runDir, GEMINI_DIR);
 const stateOf = (req: RunRequest) => (req.stateDir ? join(req.stateDir, ANTIGRAVITY_ID) : null);
 
+/** The space's Google sign-in token file, relative to its state folder (stored by login.ts's recipe). */
+export const ANTIGRAVITY_LOGIN_STORE = join(ANTIGRAVITY_ID, "signin", AGY_TOKEN_FILE);
+
 /** The space's sign-in folder: where the Google sign-in's token file is kept between runs. */
 export const signInDir = (stateDir: string) => join(stateDir, ANTIGRAVITY_ID, "signin");
 
@@ -66,26 +69,21 @@ export function antigravityHomes(req: RunRequest): AcpHomes {
   return {
     env: { HOME: home },
     args: ["--gemini-dir", gemini],
-    make: state ? [join(state, "conversations"), join(state, "signin")] : [],
+    // Not the sign-in folder: polvo's sign-in makes it, and no run may write in it.
+    make: state ? [join(state, "conversations")] : [],
     perRun: [home, gemini, join(gemini, CLI_DIR)],
   };
 }
 
-export interface AcpLink {
-  /** Where the link is made: inside a per-run folder. */
-  path: string;
-  /** What it points at: inside `req.stateDir`, or the developer's own login HOME. */
-  target: string;
-}
+export type { AcpLink };
 
 /**
- * The links a run needs besides its folders. Not made yet: `@polvo/acp` has no way for a profile
- * to ask for a link (reported for the base). Until it has, conversations do not survive a run
- * (a resume falls back to a fresh chat) and only the API key signs in.
+ * The links a run needs besides its folders (the profile's `links`; `@polvo/acp` checks and makes
+ * them after the folders):
  *
  * - `<gemini>/antigravity-cli/conversations` → `<stateDir>/antigravity/conversations`;
  * - `<gemini>/antigravity-cli/antigravity-oauth-token` → the developer's own token file (a
- *   `login` sign-in), else the space's (`signInDir`), never with an API key;
+ *   `login` sign-in), or the space's (`space`, `ANTIGRAVITY_LOGIN_STORE`), never with an API key;
  * - development on macOS, where the sign-in is in the keychain: `<HOME>/Library/Keychains` → the
  *   developer's (spike 2, G1).
  */
@@ -98,8 +96,8 @@ export function antigravityLinks(i: Pick<LaunchInput, "req" | "auth">): AcpLink[
   if (auth.kind === "login") {
     links.push({ path: join(cli, AGY_TOKEN_FILE), target: join(auth.home, ".gemini", CLI_DIR, AGY_TOKEN_FILE) });
     links.push({ path: join(req.runDir, HOME_DIR, "Library", "Keychains"), target: join(auth.home, "Library", "Keychains") });
-  } else if (auth.kind === "none" && req.stateDir)
-    links.push({ path: join(cli, AGY_TOKEN_FILE), target: join(signInDir(req.stateDir), AGY_TOKEN_FILE) });
+  } else if (auth.kind === "space" && req.stateDir)
+    links.push({ path: join(cli, AGY_TOKEN_FILE), target: join(req.stateDir, ANTIGRAVITY_LOGIN_STORE) });
   return links;
 }
 
@@ -144,7 +142,7 @@ const auth: AcpProfile["auth"] = {
   env: (a: AcpAuth): Record<string, string> => (a.kind === "secret" ? { GEMINI_API_KEY: a.value } : {}),
   metered: (a) => a.kind === "secret",
   notSignedIn:
-    "Antigravity is not signed in. Add a Gemini API key on the Antigravity plugin page, or sign in with Google (see the plugin's README).",
+    "Antigravity is not signed in. Sign in with Google or add a Gemini API key on the Antigravity plugin page.",
 };
 
 export const antigravityProfile: AcpProfile = {
@@ -155,6 +153,7 @@ export const antigravityProfile: AcpProfile = {
   models: ANTIGRAVITY_MODELS,
   launch: ({ bins }) => ({ argv: [bins[ANTIGRAVITY_ID]!, "acp"], env: { ...AGY_AUTO_UPDATE_OFF } }),
   homes: antigravityHomes,
+  links: antigravityLinks,
   // `default` asks for every command, write outside the folder and tool call (spike 3, A3). agy
   // on a host where its terminal sandbox works may start in `auto`: hardening moves it back.
   modes: { read: "default", edit: "default" },

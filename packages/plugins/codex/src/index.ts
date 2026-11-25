@@ -31,4 +31,12 @@ export {
   type CodexProfileOptions,
 } from "./profile.js";
 export { CODEX_DEFAULT_MODEL, CODEX_MODELS } from "./models.js";
+export {
+  codexCliOf,
+  codexLoginReader,
+  codexLoginRecipe,
+  CODEX_LOGIN_FAILED,
+  CODEX_LOGIN_HOSTS,
+  CODEX_LOGIN_STORE,
+} from "./login.js";
 export { CODEX_CLI_VERSION, CODEX_PIN, CODEX_RECIPE_ID } from "./pin.js";

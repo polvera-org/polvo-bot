@@ -20,6 +20,14 @@
 //   terminal's output is read by the recipe's reader and never logged, stored or returned; log
 //   lines carry the plugin, the session's first characters and the state. A failure the owner
 //   reads is one of the recipe's fixed messages, never the CLI's words.
+//
+// Two kinds of recipe share all of the above:
+// - token (Claude Code): the CLI prints a token; `save` stores it as the plugin's secret.
+// - file (`kind: "file"`, Codex, Antigravity): the CLI writes a login file into the sign-in HOME.
+//   The owner gets the link, and the one-time code to type on the vendor's page when the CLI shows
+//   one (the only CLI output ever returned); a code is pasted back only when the recipe takes one.
+//   The sign-in is done when the login file is there (polled, as the sign-in uid); it is then moved
+//   into the space's harness state folder for runs to link (file.ts), never read by polvo.
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
@@ -42,14 +50,18 @@ import { dropPrivileges, execCapture, type SpawnFn } from "@polvo/kernel/harness
 
 import type { EgressProxy } from "../egress/index.js";
 
+import { isInnerPath, loginFilePresent, loginFileStored, storeLoginFile, type SpaceState } from "./file.js";
+
 /** What the recipe's reader made of the terminal so far. */
 export interface LoginView {
   /** The checked sign-in link and the state its code must carry. */
   link: { url: string; state: string } | null;
   /** The CLI waits for the code. */
   awaitingCode: boolean;
-  /** The checked token, once printed. Handed to `save`, never kept. */
+  /** The checked token, once printed. Handed to `save`, never kept. Ignored for a file recipe. */
   token: string | null;
+  /** File recipes: the one-time code the owner types on the vendor's page (Codex), shown, never logged. */
+  code?: string | null;
   /** A message for the owner when the screen says it failed. Fixed text, never the CLI's. */
   failure: string | null;
 }
@@ -59,7 +71,7 @@ export interface LoginReader {
   push(chunk: string): LoginView;
 }
 
-export interface HarnessLoginRecipe {
+interface LoginRecipeBase {
   /** The plugin id. */
   id: string;
   name: string;
@@ -72,13 +84,40 @@ export interface HarnessLoginRecipe {
     env: Record<string, string>;
   };
   reader(): LoginReader;
+}
+
+type CheckCode = (
+  raw: string,
+  state: string,
+) => { ok: true; code: string } | { ok: false; message: string };
+
+/** The CLI prints a token, which `save` stores (Claude Code's `setup-token`). */
+export interface TokenLoginRecipe extends LoginRecipeBase {
+  kind?: "token";
   /** The pasted code, checked against the link's state. The message never repeats it. */
-  checkCode(
-    raw: string,
-    state: string,
-  ): { ok: true; code: string } | { ok: false; message: string };
+  checkCode: CheckCode;
   /** What to type for a checked code, in order. */
   keystrokes(code: string): string[];
+}
+
+/** The CLI writes a login file in the sign-in HOME, which polvo moves into the space's state. */
+export interface FileLoginRecipe extends LoginRecipeBase {
+  kind: "file";
+  /** The login file the CLI writes, relative to the sign-in HOME (`codex-home/auth.json`). */
+  file: string;
+  /** Where the space keeps it, relative to its harness state folder (`codex/login/auth.json`). */
+  store: string;
+  /** Present when the CLI waits for a pasted code (Antigravity); absent, nothing is typed (Codex). */
+  checkCode?: CheckCode;
+  keystrokes?(code: string): string[];
+}
+
+export type HarnessLoginRecipe = TokenLoginRecipe | FileLoginRecipe;
+
+/** The code check and keystrokes of a recipe that takes a pasted code; null for one that does not. */
+function pasteOf(r: HarnessLoginRecipe): { checkCode: CheckCode; keystrokes: (code: string) => string[] } | null {
+  if (r.kind !== "file") return r;
+  return r.checkCode && r.keystrokes ? { checkCode: r.checkCode, keystrokes: (c) => r.keystrokes!(c) } : null;
 }
 
 export type LoginState =
@@ -89,6 +128,10 @@ export interface LoginSession {
   state: LoginState;
   /** The sign-in link while the CLI waits for the code; null otherwise. */
   url: string | null;
+  /** File recipes: the one-time code to type on the vendor's page, with `url`; null otherwise. */
+  code: string | null;
+  /** Whether the owner pastes a code back (`submit`); false for a device code sign-in. */
+  paste: boolean;
   /** When the sign-in ends on its own, ISO. */
   expiresAt: string;
   /** What went wrong, for the owner; null unless failed. */
@@ -138,6 +181,11 @@ export interface HarnessLoginOptions {
   egress: Pick<EgressProxy, "grant" | "revoke" | "proxyUrl"> | null;
   /** Kills every process of a uid, as that uid (`killUidProcesses`). */
   stopUid?: (uid: number) => Promise<boolean>;
+  /**
+   * File recipes: the space's harness state folder (`RunRequest.stateDir`) and its run user, where
+   * the login file is kept. Absent: a file sign-in is not offered.
+   */
+  spaceState?: (spaceId: string) => Promise<SpaceState>;
   log: Logger;
   /** Tests. */
   spawnFn?: SpawnFn;
@@ -151,6 +199,8 @@ export interface HarnessLoginOptions {
   linkTimeoutMs?: number;
   /** From the code to the token. Default 90 s. */
   finishTimeoutMs?: number;
+  /** How often a file sign-in looks for the login file. Default 1 s. */
+  pollMs?: number;
   /** How long an ended sign-in is still shown to its owner. Default 10 minutes. */
   keepEndedMs?: number;
   now?: () => number;
@@ -163,12 +213,17 @@ export interface HarnessLogin {
   /**
    * Starts a sign-in (or answers the caller's running one) and returns at once; the link follows
    * in `status`. `save` gets the token; when it throws, the sign-in fails and nothing is kept.
+   * A file recipe never calls `save`: once the login file is in the space's state folder it calls
+   * `stored` (run the plugin's check), whose failure is logged and does not undo the sign-in.
    */
   start(
     id: string,
     owner: LoginOwner,
     save: (token: string) => Promise<void>,
+    stored?: () => Promise<void>,
   ): Promise<LoginStatus | null>;
+  /** File recipes: whether the space has a stored login. Null for any other plugin. */
+  signedIn(id: string, spaceId: string): Promise<boolean | null>;
   /** Types the checked code into the CLI. Throws `bad_code` with a message, the sign-in still waiting. */
   submit(
     id: string,
@@ -198,6 +253,11 @@ interface Live {
   grant: { token: string; disposable: Disposable } | null;
   timers: NodeJS.Timeout[];
   save: ((token: string) => Promise<void>) | null;
+  stored: (() => Promise<void>) | null;
+  /** The next look for the login file (file recipes). */
+  poll: NodeJS.Timeout | null;
+  /** Resolves when the child has closed (or never started). */
+  closed: Promise<void>;
   /** Resolves when the child is gone, the grant ended and the HOME removed. */
   cleaned: Promise<void>;
   endedAt: number | null;
@@ -206,6 +266,8 @@ interface Live {
 const ENDED: ReadonlySet<LoginState> = new Set(["signed_in", "failed", "cancelled", "expired"]);
 const PATH_ENV = { PATH: "/usr/bin:/bin" };
 const KILL_GRACE_MS = 2000;
+/** A file sign-in: how long the CLI gets to finish writing and exit once its login file is there. */
+const FILE_SETTLE_MS = 5000;
 
 // ignore: not there or not executable is the answer
 const exists = (p: string) =>
@@ -215,12 +277,16 @@ const exists = (p: string) =>
   );
 
 export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
+  for (const r of o.recipes)
+    if (r.kind === "file" && (!isInnerPath(r.file) || !isInnerPath(r.store)))
+      throw new Error(`the ${r.id} sign-in names a login file outside its folder`);
   const recipes = new Map(o.recipes.map((r) => [r.id, r]));
   const lives = new Map<string, Live>();
   const now = o.now ?? Date.now;
   const timeoutMs = o.timeoutMs ?? 10 * 60_000;
   const linkTimeoutMs = o.linkTimeoutMs ?? 60_000;
   const finishTimeoutMs = o.finishTimeoutMs ?? 90_000;
+  const pollMs = o.pollMs ?? 1000;
   const keepEndedMs = o.keepEndedMs ?? 10 * 60_000;
   const exec = o.ops?.exec ?? execCapture;
   const chownFn = o.ops?.chown ?? ((p: string, uid: number, gid: number) => chown(p, uid, gid));
@@ -337,10 +403,13 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
     if (ENDED.has(l.session.state)) return;
     for (const t of l.timers) clearTimeout(t);
     l.timers = [];
-    l.session = { ...l.session, state, url: null, error };
+    if (l.poll) clearTimeout(l.poll);
+    l.poll = null;
+    l.session = { ...l.session, state, url: null, code: null, error };
     l.reader = null;
     l.linkState = null;
     l.save = null;
+    l.stored = null;
     l.endedAt = now();
     o.log.info(
       { harness: l.recipe.id, session: short(l.session.id), state },
@@ -388,10 +457,68 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
     }
   }
 
+  // ── A file sign-in: the login file ─────────────────────────────────────────────────────────
+
+  const loginFile = (l: Live): string | null =>
+    l.recipe.kind === "file" && l.home ? path.join(l.home, l.recipe.file) : null;
+
+  function schedulePoll(l: Live): void {
+    if (ENDED.has(l.session.state) || l.saving) return;
+    l.poll = setTimeout(() => {
+      l.poll = null;
+      void lookForFile(l);
+    }, pollMs);
+  }
+
+  async function lookForFile(l: Live): Promise<void> {
+    const file = loginFile(l);
+    if (!file || ENDED.has(l.session.state) || l.saving) return;
+    if (await loginFilePresent({ file, loginAs: o.loginAs, exec })) await finishFile(l);
+    else schedulePoll(l);
+  }
+
+  /** The login file is there: once the CLI is done with it, into the space's state folder. */
+  async function finishFile(l: Live): Promise<void> {
+    const r = l.recipe;
+    const file = loginFile(l);
+    if (r.kind !== "file" || !file || l.saving || ENDED.has(l.session.state)) return;
+    l.saving = true;
+    if (l.poll) clearTimeout(l.poll);
+    l.poll = null;
+    await Promise.race([l.closed, sleep(FILE_SETTLE_MS)]);
+    const stored = l.stored;
+    try {
+      if (ENDED.has(l.session.state)) return;
+      if (!o.spaceState) throw new Error("no space state folder for a file sign-in");
+      const state = await o.spaceState(l.owner.spaceId);
+      await storeLoginFile({ src: file, state, store: r.store, loginAs: o.loginAs, spawnFn, chown: chownFn });
+    } catch (err) {
+      // The error names paths and exit codes; the login file's content never reaches it.
+      o.log.warn({ harness: r.id, err }, "the signed-in login file was not kept");
+      end(l, "failed", `${r.name} signed in, but polvo could not keep the sign-in. Try again.`);
+      return;
+    } finally {
+      l.saving = false;
+    }
+    end(l, "signed_in");
+    if (stored)
+      await stored().catch((err: unknown) =>
+        o.log.warn({ harness: r.id, err }, "the plugin check after a sign-in failed"),
+      );
+  }
+
+  /** The CLI exited by itself: signed in when it left its login file, else failed. */
+  async function closedFile(l: Live): Promise<void> {
+    const file = loginFile(l);
+    if (file && (await loginFilePresent({ file, loginAs: o.loginAs, exec }))) await finishFile(l);
+    else end(l, "failed", stoppedMessage(l.recipe));
+  }
+
   function onOutput(l: Live, text: string): void {
     if (!l.reader || ENDED.has(l.session.state)) return;
     const view = l.reader.push(text);
-    if (view.token) {
+    const file = l.recipe.kind === "file";
+    if (view.token && !file) {
       // Only an answer to the code this sign-in sent counts.
       if (l.session.state === "checking") void finish(l, view.token);
       else end(l, "failed", stoppedMessage(l.recipe));
@@ -401,13 +528,20 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       end(l, "failed", view.failure);
       return;
     }
-    if (l.session.state === "starting" && view.link && view.awaitingCode) {
+    const paste = pasteOf(l.recipe) !== null;
+    if (l.session.state === "starting" && view.link && (view.awaitingCode || !paste)) {
       l.linkState = view.link.state;
-      l.session = { ...l.session, state: "waiting", url: view.link.url };
+      l.session = {
+        ...l.session,
+        state: "waiting",
+        url: view.link.url,
+        code: file ? (view.code ?? null) : null,
+      };
       o.log.info(
         { harness: l.recipe.id, session: short(l.session.id) },
         "harness sign-in waits for the code",
       );
+      if (file) schedulePoll(l);
     }
   }
 
@@ -437,6 +571,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       stdio: ["pipe", "pipe", "pipe"],
     });
     l.child = child;
+    l.closed = new Promise((resolve) => child.once("close", () => resolve()));
     const out = new StringDecoder("utf8");
     const err = new StringDecoder("utf8");
     child.stdout?.on("data", (b: Buffer) => onOutput(l, out.write(b)));
@@ -452,8 +587,9 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
     });
     child.on("close", () => {
       // A token that arrived with the last bytes is being saved: `finish` ends the sign-in.
-      if (l.saving) return;
-      if (!ENDED.has(l.session.state)) end(l, "failed", stoppedMessage(l.recipe));
+      if (l.saving || ENDED.has(l.session.state)) return;
+      if (l.recipe.kind === "file") void closedFile(l);
+      else end(l, "failed", stoppedMessage(l.recipe));
     });
   }
 
@@ -465,10 +601,12 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       return r ? statusOf(r, owner) : null;
     },
 
-    async start(id, owner, save) {
+    async start(id, owner, save, stored) {
       const r = recipes.get(id);
       if (!r) return null;
       if (o.unavailable) throw new HarnessLoginError("unavailable", o.unavailable);
+      if (r.kind === "file" && !o.spaceState)
+        throw new HarnessLoginError("unavailable", `Signing ${r.name} in from this page is not offered on this server.`);
       const bin = o.binPath(id);
       if (!bin || !(await exists(bin)))
         throw new HarnessLoginError(
@@ -491,6 +629,8 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
         id: randomUUID(),
         state: "starting",
         url: null,
+        code: null,
+        paste: pasteOf(r) !== null,
         expiresAt: new Date(now() + timeoutMs).toISOString(),
         error: null,
       };
@@ -506,6 +646,9 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
         grant: null,
         timers: [],
         save,
+        stored: stored ?? null,
+        poll: null,
+        closed: Promise.resolve(),
         cleaned: Promise.resolve(),
         endedAt: null,
       };
@@ -549,6 +692,9 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
           "no_session",
           "That sign-in is over. Start again to get a new link.",
         );
+      const paste = pasteOf(r);
+      if (!paste)
+        throw new HarnessLoginError("not_waiting", "That sign-in takes no code here: enter it on the sign-in page.");
       if (l.session.state !== "waiting" || !l.linkState || !l.child?.stdin)
         throw new HarnessLoginError(
           "not_waiting",
@@ -556,7 +702,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
             ? "The code is being checked."
             : "That sign-in is not waiting for a code.",
         );
-      const checked = r.checkCode(code, l.linkState);
+      const checked = paste.checkCode(code, l.linkState);
       if (!checked.ok) throw new HarnessLoginError("bad_code", checked.message);
       l.session = { ...l.session, state: "checking", url: null };
       l.timers.push(
@@ -570,7 +716,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
         }, finishTimeoutMs),
       );
       const stdin = l.child.stdin;
-      const keys = r.keystrokes(checked.code);
+      const keys = paste.keystrokes(checked.code);
       // One write per keystroke group, a beat apart: a paste and its Enter in one chunk can be
       // read by the terminal app as one paste with a newline in it.
       for (const [i, k] of keys.entries()) {
@@ -590,6 +736,12 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
         throw new HarnessLoginError("no_session", "That sign-in is over.");
       end(l, "cancelled");
       return statusOf(r, owner);
+    },
+
+    async signedIn(id, spaceId) {
+      const r = recipes.get(id);
+      if (!r || r.kind !== "file" || !o.spaceState) return null;
+      return loginFileStored(await o.spaceState(spaceId), r.store);
     },
 
     async settled(id) {
