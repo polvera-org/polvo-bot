@@ -1,0 +1,291 @@
+#!/usr/bin/env bash
+# polvo-checks: starts `pnpm checks` (scripts/checks.mjs) on the shared check host, inside its
+# limit, as a user that cannot reach root. Installed by deploy/checks/setup.sh as
+# /usr/local/sbin/polvo-checks (root:root 0755); run it as root.
+#
+#   polvo-checks [checks.mjs options]              in the foreground (a systemd scope)
+#   polvo-checks --detach [checks.mjs options]     a systemd service: an ssh drop does not stop it
+#   polvo-checks --ref origin/feat/x --detach      the usual: check a pushed branch
+#   polvo-checks --dry-run [--ref …]               the plan, as the checks user; nothing runs
+#
+# checks.mjs's options pass through (--all, --only, --backends, --ref, --tests-only, --cap,
+# --workers, --vitest=…), except:
+#   --limit 90%|priority   read here: it sets the slice (default 90%, as checks.mjs)
+#   --memory MB            read here: the slice's MemoryMax (default: the limit's share of the
+#                          memory, at most all but 1 GB; half with priority)
+#   --dir, --lock          refused: the run's folder and the lock are fixed (below)
+#   --limit none           refused: a run here always has the limit
+#
+# Why a launcher (docs/plans/db-providers.review.md, round 3, M3): the slice and the Postgres
+# container need root, and the code under test is a branch's. So root runs only this file, which
+# never reads the repository: it sets polvo_checks.slice, takes the lock, starts the throwaway
+# Postgres itself with fixed arguments, and runs `node scripts/checks.mjs` as CHECKS_USER, a
+# system user in neither the docker nor the sudo group, with no new privileges and an empty
+# environment. Every folder it hands that user is created by setup.sh under a root-owned BASE, so
+# nothing here follows a path the user controls. The user's clone fetches from a bare mirror that
+# FETCH_USER (the owner, who has GitHub access) refreshes first; the checks user holds no
+# credential. checks.mjs handles --ref itself (as the checks user) and re-runs the checked-out
+# ref's own checks.mjs.
+#
+# Layout (setup.sh makes it):
+#   /opt/polvo/checks/                  root:root 0755
+#     node/                             root-owned Node (and pnpm) the checks user runs
+#     mirror.git/                       FETCH_USER's bare mirror of origin (branches only)
+#     repo/                             the checks user's clone (origin = the mirror)
+#     out/                              --dir: runs/<id>/ (summary.txt, exit-code, logs), latest
+#     tmp/                              the runs' temp files (POLVO_CHECKS_TMP)
+#     home/                             the checks user's HOME (pnpm store, caches)
+#   /opt/polvo/checks.lock              the lock (root-owned)
+#   /etc/polvo-checks.conf              FETCH_USER=<name> (optional; no fetch without it)
+#
+# Exit code: checks.mjs's (0 green, 1 a failure, 2 refused, 130 interrupted); 2 for a bad option
+# here; with --detach, 0 once the service started.
+set -euo pipefail
+
+BASE=/opt/polvo/checks
+LOCK=/opt/polvo/checks.lock
+CONF=/etc/polvo-checks.conf
+CHECKS_USER=polvo-checks
+SLICE=polvo_checks.slice
+# The image CI and checks.mjs use (PG_IMAGE there; scripts/checks.test.mjs keeps them equal).
+PG_IMAGE="pgvector/pgvector:0.8.0-pg17@sha256:40b404964359299eefdd5f8518facf1886c562848cf4de13b6eaf91cb70c2b87"
+SELF=/usr/local/sbin/polvo-checks
+
+die() {
+  echo "polvo-checks: $*" >&2
+  exit 2
+}
+
+usage() {
+  sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+}
+
+# ── Options ──────────────────────────────────────────────────────────────────────────────────
+
+detach=0
+dry=0
+inner=""
+limit="90%"
+memory=""
+pg=1
+pass=()
+while [ $# -gt 0 ]; do
+  arg=$1
+  shift
+  # --opt=value → --opt value, for the options read here.
+  case $arg in
+    --limit=* | --memory=* | --backends=* | --inner=* | --dir=* | --lock=*)
+      set -- "${arg#*=}" "$@"
+      arg=${arg%%=*}
+      ;;
+  esac
+  case $arg in
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    --detach) detach=1 ;;
+    --dry-run) dry=1 ;;
+    --inner)
+      [ $# -gt 0 ] || die "--inner needs a run id"
+      inner=$1
+      shift
+      ;;
+    --limit)
+      [ $# -gt 0 ] || die "--limit needs a value"
+      limit=$1
+      shift
+      ;;
+    --memory)
+      [ $# -gt 0 ] || die "--memory needs a value"
+      memory=$1
+      shift
+      ;;
+    --backends)
+      [ $# -gt 0 ] || die "--backends needs a value"
+      case ",$1," in *,pg,*) pg=1 ;; *) pg=0 ;; esac
+      pass+=(--backends "$1")
+      shift
+      ;;
+    --dir | --lock) die "$arg is fixed here ($BASE/out, $LOCK)" ;;
+    *) pass+=("$arg") ;;
+  esac
+done
+
+[ "$(id -u)" = 0 ] || die "run it as root (it runs the checks as $CHECKS_USER)"
+
+limit=$(printf '%s' "$limit" | tr '[:upper:]' '[:lower:]')
+case $limit in
+  priority) ;;
+  none) die "--limit none runs without the slice: not here (node scripts/checks.mjs --limit none, on a laptop or CI)" ;;
+  *)
+    [[ $limit =~ ^([0-9]+(\.[0-9]+)?)%?$ ]] || die "--limit $limit: a share like 90%, or priority"
+    limit="${BASH_REMATCH[1]}%"
+    awk -v p="${BASH_REMATCH[1]}" 'BEGIN { exit !(p > 0 && p <= 100) }' || die "--limit $limit: above 0, at most 100%"
+    ;;
+esac
+if [ -n "$memory" ]; then
+  [[ $memory =~ ^[1-9][0-9]*$ ]] || die "--memory $memory: a whole number of MB"
+fi
+if [ -n "$inner" ]; then
+  [[ $inner =~ ^[0-9]{8}-[0-9]{6}-[0-9]+$ ]] || die "--inner $inner: not a run id"
+fi
+
+# ── The layout and the limit ─────────────────────────────────────────────────────────────────
+
+# A folder setup.sh made: a real directory (not a symlink), owned by `owner`.
+owned_dir() {
+  local dir=$1 owner=$2
+  [ -d "$dir" ] && [ ! -L "$dir" ] || die "$dir is missing or not a directory: run deploy/checks/setup.sh"
+  [ "$(stat -c %U "$dir")" = "$owner" ] || die "$dir is not owned by $owner: run deploy/checks/setup.sh"
+}
+owned_dir "$BASE" root
+owned_dir "$BASE/node" root
+for d in repo out tmp home; do owned_dir "$BASE/$d" "$CHECKS_USER"; done
+id -nG "$CHECKS_USER" | tr ' ' '\n' | grep -qxE 'docker|sudo|root|adm|wheel' &&
+  die "$CHECKS_USER is in a privileged group ($(id -nG "$CHECKS_USER")): it must be in neither docker nor sudo"
+[ "$(id -u "$CHECKS_USER")" != 0 ] || die "$CHECKS_USER is uid 0"
+
+cpus=$(nproc --all)
+total_mb=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)
+if [ "$limit" = priority ]; then
+  [ -n "$memory" ] || memory=$((total_mb / 2))
+  props=(CPUQuota= CPUWeight=1 IOWeight=1)
+  limit_text="priority: no CPU quota, CPU and IO weight 1, nice 19, memory $memory MB, no swap"
+else
+  pct=${limit%\%}
+  # Memory: the share, but at most all but 1 GB, which stays the app's (no swap: a global OOM
+  # could pick an app process). checks.mjs's options() has the same default.
+  [ -n "$memory" ] || memory=$(awk -v t="$total_mb" -v p="$pct" 'BEGIN { m = int(t * p / 100); if (m > t - 1024) m = t - 1024; if (m < 256) m = 256; print m }')
+  quota=$(awk -v c="$cpus" -v p="$pct" 'BEGIN { printf "%d", c * p + 0.5 }')
+  props=("CPUQuota=$quota%" CPUWeight=100 IOWeight=10)
+  share=$(awk -v c="$cpus" -v p="$pct" 'BEGIN { printf "%.2f", c * p / 100 }')
+  limit_text="$limit: CPU $share of $cpus, memory $memory MB, no swap, IO weight 10, nice 19"
+fi
+props+=("MemoryMax=${memory}M" MemorySwapMax=0)
+
+# Runs a command as `user`: its own uid, gid and groups, no new privileges, an empty environment
+# but for the variables given ("K=V" words before the command).
+as_user() {
+  local user=$1
+  shift
+  local home
+  home=$(getent passwd "$user" | cut -d: -f6)
+  setpriv --reuid="$user" --regid="$(id -g "$user")" --init-groups --no-new-privs -- \
+    /usr/bin/env -i HOME="$home" USER="$user" LOGNAME="$user" LANG=C.UTF-8 \
+    PATH="$BASE/node/bin:/usr/local/bin:/usr/bin:/bin" "$@"
+}
+
+checks_args=("${pass[@]}" --limit "$limit" --memory "$memory" --dir "$BASE/out")
+
+if [ "$dry" = 1 ]; then
+  cd "$BASE/repo"
+  status=0
+  as_user "$CHECKS_USER" POLVO_CHECKS_TMP="$BASE/tmp" node scripts/checks.mjs "${checks_args[@]}" \
+    --dry-run || status=$?
+  exit "$status"
+fi
+
+# ── Start: the slice, then this script again inside it ───────────────────────────────────────
+
+if [ -z "$inner" ]; then
+  systemctl set-property --runtime "$SLICE" "${props[@]}" ||
+    die "systemctl set-property $SLICE failed"
+  id=$(date +%Y%m%d-%H%M%S)-$$
+  again=("$SELF" --inner "$id" --limit "$limit" --memory "$memory" "${pass[@]}")
+  if [ "$detach" = 1 ]; then
+    # The service writes its output through the checks user (see below): systemd, as root, never
+    # opens a file in a folder that user controls.
+    systemd-run --unit="polvo-checks-$id" --slice="$SLICE" --quiet --collect \
+      -p OOMPolicy=continue -- "${again[@]}" --detach
+    run_dir="$BASE/out/runs/$id"
+    cat <<EOF
+checks started in the background: unit polvo-checks-$id, limit $limit_text.
+  follow:  tail -f $run_dir/output.txt
+  done when $run_dir/exit-code exists; summary: $run_dir/summary.txt
+  stop:    systemctl stop polvo-checks-$id
+EOF
+    exit 0
+  fi
+  exec systemd-run --scope --slice="$SLICE" --quiet --collect -p OOMPolicy=continue -- "${again[@]}"
+fi
+
+# ── Inside the slice (root): lock, mirror, Postgres, then checks.mjs as the checks user ──────
+
+id=$inner
+container="polvo-checks-$id"
+run_dir="$BASE/out/runs/$id"
+if [ "$detach" = 1 ]; then
+  # Everything from here on goes to the run's output.txt, written by the checks user.
+  as_user "$CHECKS_USER" mkdir -p "$run_dir"
+  exec > >(as_user "$CHECKS_USER" sh -c 'exec cat >>"$1"' sh "$run_dir/output.txt") 2>&1
+fi
+# A start that fails or is stopped here still ends the run where `exit-code` is awaited (once
+# checks.mjs runs, it writes that itself).
+started=0
+end_run() {
+  local code=$1
+  shift
+  echo "polvo-checks: $*" >&2
+  if [ "$detach" = 1 ] && [ "$started" = 0 ]; then
+    as_user "$CHECKS_USER" sh -c 'printf "%s\n" "$2" >"$1/summary.txt"; echo "$3" >"$1/exit-code"' \
+      sh "$run_dir" "polvo-checks: $*" "$code" || true
+  fi
+  exit "$code"
+}
+die() { end_run 2 "$@"; }
+cleanup() {
+  docker rm -f "$container" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+trap 'end_run 130 "stopped"' INT TERM HUP
+# The run, not the app, is what a global OOM should pick (inherited by everything below).
+echo 500 >/proc/$$/oom_score_adj
+
+exec 9>>"$LOCK"
+if ! flock -n 9; then
+  echo "lock $LOCK: waiting while another check holds it…"
+  flock 9
+fi
+
+# Leftovers of a run that was killed: we hold the lock, so no other run is alive.
+stale=$(docker ps -aq --filter label=polvo-checks=1)
+# shellcheck disable=SC2086 # ids, one per word
+[ -z "$stale" ] || docker rm -f $stale >/dev/null || true
+
+# The mirror, refreshed as its owner (the checks user has no GitHub access).
+fetch_user=$(sed -n 's/^FETCH_USER=\([a-z_][a-z0-9_-]*\)$/\1/p' "$CONF" 2>/dev/null | tail -1)
+if [ -n "$fetch_user" ] && [ -d "$BASE/mirror.git" ]; then
+  owned_dir "$BASE/mirror.git" "$fetch_user"
+  as_user "$fetch_user" timeout 300 git --git-dir="$BASE/mirror.git" fetch --quiet --prune origin ||
+    echo "warning: the mirror fetch failed: checking what it already has"
+fi
+
+pg_url=""
+if [ "$pg" = 1 ]; then
+  docker run -d --name "$container" --label polvo-checks=1 --cgroup-parent="$SLICE" \
+    --oom-score-adj=500 -p 127.0.0.1::5432 \
+    -e POSTGRES_USER=polvo -e POSTGRES_PASSWORD=polvo -e POSTGRES_DB=polvo_check \
+    --shm-size=256m "$PG_IMAGE" postgres -c fsync=off -c synchronous_commit=off \
+    -c full_page_writes=off -c max_connections=400 >/dev/null || die "docker run failed"
+  port=$(docker port "$container" 5432/tcp | sed -n 's/^127\.0\.0\.1:\([0-9]*\)$/\1/p' | head -1)
+  [ -n "$port" ] || die "no port for $container"
+  ready() { docker exec "$container" pg_isready -q -h 127.0.0.1 -U polvo -d polvo_check; }
+  # pg_isready answers once during the image's init (a unix-socket-only server): ask twice.
+  for _ in $(seq 90); do
+    if ready && sleep 1 && ready; then
+      pg_url="postgres://polvo:polvo@127.0.0.1:$port"
+      break
+    fi
+    sleep 1
+  done
+  [ -n "$pg_url" ] || die "Postgres did not answer within 90 s"
+fi
+
+cd "$BASE/repo"
+status=0
+started=1
+as_user "$CHECKS_USER" POLVO_CHECKS_RUN="$id" POLVO_CHECKS_LOCKED="$LOCK" \
+  POLVO_CHECKS_LIMITED="$limit_text" POLVO_CHECKS_SLICE="$SLICE" POLVO_CHECKS_TMP="$BASE/tmp" \
+  POLVO_CHECKS_PG_URL="$pg_url" node scripts/checks.mjs "${checks_args[@]}" || status=$?
+exit "$status"
