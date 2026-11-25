@@ -456,7 +456,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
 
   const app = await createApp(deps, { auth, ...(opts.sseHeartbeatMs ? { sseHeartbeatMs: opts.sseHeartbeatMs } : {}) });
   // A degraded space is retried when a request for it arrives (after the guard has set `req.space`).
-  app.addHook("preHandler", spaces.retryHook);
+  app.addHook("preHandler", (req) => spaces.retryHook(req));
 
   // The pages listener accepts the owner's session cookie: same host, another port. Its live-link
   // key is derived from the auth secret, so links survive a restart without a second secret.
