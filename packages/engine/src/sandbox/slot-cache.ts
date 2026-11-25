@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { sha256Hex } from "@polvo/base/node";
 
-import { ensureHostDir, ensureSlotDir, housekeeping, wipe } from "./slot.js";
+import { ensureHostDir, ensureSlotDir, housekeeping, wipe } from "./slot-dirs.js";
 import type { SlotOps, SlotPaths } from "./slot.js";
 import { run } from "./slot-procs.js";
 
