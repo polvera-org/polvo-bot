@@ -32,7 +32,7 @@ export { makeRunTmp, removeRunDir, runTmpOf } from "./run-dir.js";
 export type { RunDirOps } from "./run-dir.js";
 export { PORT_BASE, PORTS_PER_SLOT, createSlots, portBaseOf } from "./slots.js";
 export type { QueueClass, Slots } from "./slots.js";
-export { runInstructions } from "./instructions.js";
+export { nowLine, runContext, runInstructions } from "./instructions.js";
 export {
   RECORD_ITEM_MAX,
   RECORD_MAX,
