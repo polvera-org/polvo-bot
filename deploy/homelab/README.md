@@ -4,6 +4,12 @@ How to run polvo-bot v1 on one Linux PC at home, reachable from your phone and l
 Tailscale with HTTPS. HTTPS comes either from `tailscale serve` (section 8) or from a reverse
 proxy you already run, such as Caddy (section 8b). Nothing here uses a cloud.
 
+**Not the recommended way to run polvo.** Use the workspace container instead
+([deploy/workspace](../workspace/README.md): `install.sh`, SQLite by default). This systemd setup
+is kept until it is removed, and runs on Postgres only (`DATABASE_URL` in `polvo.env`). Its
+`backup.sh` and `restore.sh` stay: their `--volume` mode is what `polvo backup` and
+`polvo restore` of a workspace install run.
+
 **Status: written, never run.** Every file in this folder was written and checked by reading,
 with `bash -n` and `shellcheck` on the scripts and `docker compose config` on the compose file.
 None of it has run on a Linux machine yet: the systemd units, the nftables table, the user
