@@ -1062,24 +1062,22 @@ async function checks(o) {
       lintRoot = false;
       scripts = false;
     }
-    const doStatic = !o["tests-only"] && chosen.length > 0;
     const filters = everything ? [] : chosen.map((p) => `--filter=${p.name}`);
     typecheckFilters ??= filters;
+    const doLint = !o["tests-only"] && chosen.length > 0;
+    // A root config change typechecks every package, even with none changed.
+    const doTypecheck = !o["tests-only"] && (chosen.length > 0 || typecheckFilters.length > 0);
 
     // Shards only pay when jobs run side by side: each one collects its modules again.
     const shards = o.cap > 1 ? SHARDS : {};
     const tests = testJobs(chosen, { backends: o.backends, shards });
     const { builds, testNeedsBuild } =
       chosen.length > 0
-        ? buildsNeeded(["test", ...(doStatic ? ["lint"] : [])], filters)
+        ? buildsNeeded(["test", ...(doLint ? ["lint"] : [])], filters)
         : { builds: [], testNeedsBuild: new Map() };
-    if (doStatic && typecheckFilters !== filters) {
+    if (doTypecheck) {
       // The dependents' typecheck needs their dependencies built too.
       for (const b of buildsNeeded(["typecheck"], typecheckFilters).builds)
-        if (!builds.includes(b)) builds.push(b);
-      builds.sort();
-    } else if (doStatic) {
-      for (const b of buildsNeeded(["typecheck"], filters).builds)
         if (!builds.includes(b)) builds.push(b);
       builds.sort();
     }
@@ -1131,17 +1129,17 @@ async function checks(o) {
       jobs.push(command("build", turbo, args, { first: true }));
     }
     const afterBuild = builds.length > 0 ? ["build"] : [];
-    if (doStatic) {
-      // --only: the builds they need ran in the build job; turbo restores nothing under the tests.
-      const tail = ["--only", "--concurrency=1", "--output-logs=errors-only", "--continue"];
-      // Lint the changed packages; typecheck them and their dependents.
+    // --only: the builds they need ran in the build job; turbo restores nothing under the tests.
+    const tail = ["--only", "--concurrency=1", "--output-logs=errors-only", "--continue"];
+    // Lint the changed packages; typecheck them and their dependents.
+    if (doTypecheck)
       jobs.push(
         command("typecheck", turbo, ["run", "typecheck", ...typecheckFilters, ...tail], {
           after: afterBuild,
         }),
       );
+    if (doLint)
       jobs.push(command("lint", turbo, ["run", "lint", ...filters, ...tail], { after: afterBuild }));
-    }
     if (lintRoot) jobs.push(command("lint-root", "pnpm", ["lint:root"]));
     if (scripts) {
       const files = readdirSync(path.join(ROOT, "scripts"))

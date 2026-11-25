@@ -9,7 +9,7 @@
 // built and linted; the packages that depend on it are only typechecked, a cheap guard against a
 // broken API. A change outside every package (scripts/, deploy/, root configs, the lockfile,
 // vitest.shared.ts, workflows) runs the script tests, the root lint and the side jobs whose paths
-// changed, and no package's tests.
+// changed, and no package's tests; a root config (ROOT_CONFIG) also typechecks every package.
 //
 // Three modes:
 //   - skip:     every changed file is documentation (D5), or nothing changed. No code check runs.
@@ -28,7 +28,8 @@
 //   packages   JSON array of changed package names; [] in full mode (no filter: everything)
 //   filter     turbo flags for build, lint and test: "--filter=a --filter=b", "" in full mode
 //   typecheck  turbo flags for typecheck: the changed packages and their dependents,
-//              "--filter=...a --filter=...b", "" in full mode
+//              "--filter=...a --filter=...b"; every package by name when a root config changed
+//              (ROOT_CONFIG), even with no package changed; "" in full mode (everything)
 //   code       true when build, lint and typecheck run over packages (or everything in full mode)
 //   groups     JSON array of test-matrix entries: { name, id, group, packages, filter, shard, db,
 //              serial } (`id` is `name` made safe for a cache key: "engine-1", "api"; `db` is
@@ -75,22 +76,11 @@ export const GROUPS = [
 ];
 
 /**
- * Packages whose tests read another package's files without depending on it, so turbo does not
- * list them as its dependents: `{ changed: [whose tests read it] }`. Each entry has a matching
- * `inputs` (or `dependsOn`) in turbo.json, so a cached test result cannot outlive a change it
- * read; scripts/cross-reads.mjs fails CI when a test reads a package that is neither a dependency
- * nor listed here. Since only changed packages are tested, these readers' tests no longer run for
- * such a change (the owner's rule: dependents are typechecked, not tested).
+ * Root configs every package's build or typecheck reads: a change runs every package's typecheck
+ * (cheap), still no package's tests.
  */
-export const EXTRA_DEPENDENTS = {
-  // apps/api/test/contract loads the web client (apps/web/src/api) and drives the API with it.
-  "@polvo/web": ["@polvo/api"],
-  // apps/web/test: market-mock.test.ts imports packages/bundles/dist, team-rules.test.ts reads
-  // packages/bundles/content/team.json.
-  "@polvo/bundles": ["@polvo/web"],
-  // packages/bundles/test/content.test.ts reads packages/site-kit/AGENT_GUIDE.md.
-  "@polvo/site-kit": ["@polvo/bundles"],
-};
+export const ROOT_CONFIG =
+  /^(package\.json|pnpm-(lock|workspace)\.yaml|turbo\.json|tsconfig[\w.-]*\.json|eslint\.config\.[cm]?js|vitest\.shared\.ts)$/;
 
 const PACKAGE_AREAS = ["apps/", "packages/"];
 const ZERO_SHA = /^0+$/;
@@ -200,8 +190,11 @@ export function decide({ base, files, packages }) {
 
   const owned = new Set(byKind.cross.map((f) => classify(f).pkg));
   const side = [...byKind.side];
+  const config = side.filter((f) => ROOT_CONFIG.test(f));
+  let workspace;
+  const ws = () => (workspace ??= typeof packages === "function" ? packages() : packages);
   if (byKind.package.length > 0) {
-    const workspace = typeof packages === "function" ? packages() : packages;
+    ws();
     for (const f of byKind.package) {
       const owner = ownerOf(f, workspace);
       // A file under apps/ or packages/ in no package (a folder without package.json yet): no
@@ -217,13 +210,21 @@ export function decide({ base, files, packages }) {
   if (names.length > 0)
     reasons.push(`changed packages (tested; dependents typechecked): ${names.join(", ")}`);
   if (side.length > 0) reasons.push(`outside the packages (script tests): ${list(side)}`);
+  if (config.length > 0) reasons.push(`root config (every package typechecked): ${list(config)}`);
+  const typecheck =
+    config.length > 0
+      ? ws()
+          .map((p) => p.name)
+          .sort()
+          .map((n) => `--filter=${n}`)
+      : names.map((n) => `--filter=...${n}`);
   return {
     mode: "affected",
     base,
     reasons,
     packages: names,
     filter: names.map((n) => `--filter=${n}`).join(" "),
-    typecheck: names.map((n) => `--filter=...${n}`).join(" "),
+    typecheck: typecheck.join(" "),
     code: names.length > 0,
     groups: groupsFor(names),
     // The root lint holds the database boundary check: cheap, so always.
@@ -232,21 +233,6 @@ export function decide({ base, files, packages }) {
     scripts: side.length > 0,
     macos: side.some((f) => MACOS_PATHS.test(f)),
   };
-}
-
-/** The names plus their EXTRA_DEPENDENTS, transitively; sorted, without duplicates. */
-export function withExtraDependents(names, extra = EXTRA_DEPENDENTS) {
-  const out = new Set(names);
-  const queue = [...out];
-  while (queue.length > 0) {
-    for (const d of extra[queue.shift()] ?? []) {
-      if (!out.has(d)) {
-        out.add(d);
-        queue.push(d);
-      }
-    }
-  }
-  return [...out].sort();
 }
 
 const SKIPPED = {

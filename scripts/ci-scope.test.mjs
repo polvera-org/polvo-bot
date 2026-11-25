@@ -10,7 +10,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import {
-  EXTRA_DEPENDENTS,
   classify,
   decide,
   groupsFor,
@@ -20,7 +19,6 @@ import {
   repo,
   resolveBase,
   scope,
-  withExtraDependents,
 } from "./ci-scope.mjs";
 
 /** The workspace as `turbo ls` lists it, trimmed to what the cases need. */
@@ -114,24 +112,44 @@ describe("decide: changed packages only", () => {
     assert.equal(run(["packages/engine/src/core/context.ts"]).isolation, false);
   });
 
-  test("root files (lockfile, vitest.shared.ts, turbo.json, workflows, scripts): script tests only", () => {
-    for (const f of [
-      "pnpm-lock.yaml",
-      "vitest.shared.ts",
-      "turbo.json",
-      "package.json",
-      ".github/workflows/ci.yml",
-      "scripts/ci-scope.mjs",
-      "scripts/test-lanes.mjs",
-      "Makefile",
-    ]) {
+  test("root files (workflows, scripts): script tests only", () => {
+    for (const f of [".github/workflows/ci.yml", "scripts/ci-scope.mjs", "scripts/test-lanes.mjs", "Makefile"]) {
       const s = decide({ base: "abc", files: [f], packages: unused });
       assert.equal(s.mode, "affected", f);
       assert.deepEqual(s.groups, [], f);
       assert.equal(s.code, false, f);
+      assert.equal(s.typecheck, "", f);
       assert.equal(s.scripts, true, f);
       assert.equal(s.lint_root, true, f);
     }
+  });
+
+  test("root configs: script tests and every package typechecked, no package tested", () => {
+    const every = WORKSPACE.map((p) => p.name)
+      .sort()
+      .map((n) => `--filter=${n}`)
+      .join(" ");
+    for (const f of [
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      "vitest.shared.ts",
+      "turbo.json",
+      "package.json",
+      "tsconfig.base.json",
+      "eslint.config.js",
+    ]) {
+      const s = run([f]);
+      assert.equal(s.mode, "affected", f);
+      assert.deepEqual(s.groups, [], f);
+      assert.deepEqual(s.packages, [], f);
+      assert.equal(s.code, false, f);
+      assert.equal(s.typecheck, every, f);
+      assert.equal(s.scripts, true, f);
+    }
+    // With a package change too: every package, not only its dependents.
+    const s = run(["turbo.json", "apps/web/src/App.tsx"]);
+    assert.deepEqual(s.packages, ["@polvo/web"]);
+    assert.equal(s.typecheck, every);
   });
 
   test("deploy/workspace/install.sh: scripts, macOS and isolation, no test group, no package check", () => {
@@ -188,25 +206,8 @@ describe("decide: changed packages only", () => {
   });
 });
 
-describe("extra dependents (cross-reads.mjs): listed, no longer tested", () => {
-  test("every entry names known packages, and none lists itself", () => {
-    for (const [changed, readers] of Object.entries(EXTRA_DEPENDENTS)) {
-      assert.match(changed, /^@polvo\//);
-      assert.ok(readers.length > 0, changed);
-      assert.ok(!readers.includes(changed), changed);
-    }
-  });
-
-  test("a change to @polvo/web tests web only, not the api reading it", () => {
-    assert.deepEqual(run(["apps/web/src/api/automations.ts"]).packages, ["@polvo/web"]);
-  });
-
-  test("withExtraDependents follows chains, stops on cycles, and sorts", () => {
-    const extra = { a: ["b"], b: ["c", "a"], c: [] };
-    assert.deepEqual(withExtraDependents(["a"], extra), ["a", "b", "c"]);
-    assert.deepEqual(withExtraDependents(["z"], extra), ["z"]);
-    assert.deepEqual(withExtraDependents([], extra), []);
-  });
+test("a change @polvo/api's tests read (cross-reads.mjs) tests web only, not the api", () => {
+  assert.deepEqual(run(["apps/web/src/api/automations.ts"]).packages, ["@polvo/web"]);
 });
 
 test("classify sorts each path into one kind", () => {

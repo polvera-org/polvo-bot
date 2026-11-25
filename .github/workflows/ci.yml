@@ -14,7 +14,8 @@
 # - `scope` runs scripts/ci-scope.mjs once; every other job reads its outputs. PR: the merge base
 #   with the base branch. Push to dev or main: the commit before the push. Only changed packages
 #   are tested (owner decision, 2026-11-25); their dependents are typechecked, not tested; a change
-#   outside the packages runs the script tests. No run checks everything unless asked: a manual
+#   outside the packages runs the script tests (a root config also typechecks every package). No
+#   run checks everything unless asked: a manual
 #   run with "full" on, or a base that cannot be found. Documentation only: no code job runs,
 #   `ci ok` still reports.
 # - `ci ok` is green only when `scope` succeeded and every other job succeeded or was skipped
@@ -176,8 +177,8 @@ jobs:
         timeout-minutes: 10
         run: pnpm install --frozen-lockfile
 
-      # A test reading a package it does not depend on would be out of every scope: each such read
-      # must be a dependency or in ci-scope.mjs EXTRA_DEPENDENTS. Before the build (no dist/ yet).
+      # A test reading a package it does not depend on would be missing from turbo's cache key: each
+      # such read must be a dependency or in cross-reads.mjs EXTRA_DEPENDENTS. Before the build (no dist/ yet).
       - name: Cross-package reads in tests
         run: node scripts/cross-reads.mjs
 
@@ -223,8 +224,10 @@ jobs:
           if [ "$FORCE" = true ]; then force=(--force); fi
           status=0
           pnpm turbo run "${tasks[@]}" "${filters[@]}" "${force[@]}" --continue --concurrency=2 --summarize || status=$?
-          if [ "$CODE" = true ]; then
-            # "--filter=...a --filter=...b" (a, b and their dependents), or empty for everything.
+          # A root config change typechecks every package even when no package changed.
+          if [ "$CODE" = true ] || [ -n "$TYPECHECK" ]; then
+            # "--filter=...a --filter=...b" (a, b and their dependents), every package by name
+            # (a root config changed), or empty for everything (full mode, CODE true).
             read -ra typecheck <<< "$TYPECHECK"
             pnpm turbo run typecheck "${typecheck[@]}" "${force[@]}" --continue --concurrency=2 --summarize || status=$?
           fi

@@ -1,12 +1,12 @@
 // node scripts/cross-reads.mjs: fails when a package's tests read another workspace package that
 // the scope cannot see (docs/reviews/ci-speed.review.md, M1).
 //
-// ci-scope.mjs runs a package's tests when the package changed or one of its workspace
-// dependencies did (turbo's dependents). A test that reads another package's files without
-// depending on it (a path climbing out of its package, an `@polvo/*` import the vitest alias
-// resolves anyway) is invisible to that: a change there would not run the test. Every such read
-// needs either a real dependency in package.json or an entry in ci-scope.mjs EXTRA_DEPENDENTS (and
-// the matching `inputs` in turbo.json, so a cache hit cannot be stale). This script finds them.
+// Turbo keys a package's cached test result on its own files and its workspace dependencies. A
+// test that reads another package's files without depending on it (a path climbing out of its
+// package, an `@polvo/*` import the vitest alias resolves anyway) is invisible to that: a change
+// there would not invalidate the cached result. Every such read needs either a real dependency in
+// package.json or an entry in EXTRA_DEPENDENTS below (and the matching `inputs` in turbo.json, so
+// a cache hit cannot be stale). This script finds them.
 //
 // What it reads: every file under a package's test/ folder, `*.test.*` and `*.spec.*` files and
 // vitest configs. What counts as a read:
@@ -23,7 +23,37 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { EXTRA_DEPENDENTS, withExtraDependents } from "./ci-scope.mjs";
+
+/**
+ * Packages whose tests read another package's files without depending on it, so turbo does not
+ * list them as its dependents: `{ changed: [whose tests read it] }`. Each entry has a matching
+ * `inputs` (or `dependsOn`) in turbo.json, so a cached test result cannot outlive a change it
+ * read. The CI scope does not read this list: only changed packages are tested (ci-scope.mjs).
+ */
+export const EXTRA_DEPENDENTS = {
+  // apps/api/test/contract loads the web client (apps/web/src/api) and drives the API with it.
+  "@polvo/web": ["@polvo/api"],
+  // apps/web/test: market-mock.test.ts imports packages/bundles/dist, team-rules.test.ts reads
+  // packages/bundles/content/team.json.
+  "@polvo/bundles": ["@polvo/web"],
+  // packages/bundles/test/content.test.ts reads packages/site-kit/AGENT_GUIDE.md.
+  "@polvo/site-kit": ["@polvo/bundles"],
+};
+
+/** The names plus their EXTRA_DEPENDENTS, transitively; sorted, without duplicates. */
+export function withExtraDependents(names, extra = EXTRA_DEPENDENTS) {
+  const out = new Set(names);
+  const queue = [...out];
+  while (queue.length > 0) {
+    for (const d of extra[queue.shift()] ?? []) {
+      if (!out.has(d)) {
+        out.add(d);
+        queue.push(d);
+      }
+    }
+  }
+  return [...out].sort();
+}
 
 const PACKAGE_DIRS = ["apps", "packages", "packages/plugins"];
 const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
@@ -78,8 +108,8 @@ export function closure(name, packages) {
 }
 
 /**
- * Whether the scope runs `reader`'s tests when `target` changes, as ci-scope.mjs decides it:
- * turbo's affected list (target and every package depending on it), then EXTRA_DEPENDENTS.
+ * Whether a change to `target` reaches `reader`'s tests' cache key: turbo's affected list (target
+ * and every package depending on it), then EXTRA_DEPENDENTS.
  */
 export function covered(reader, target, packages, extra = EXTRA_DEPENDENTS) {
   const affected = [
@@ -280,7 +310,7 @@ function main() {
   for (const b of bad) {
     process.stdout.write(
       `${b.file}: ${b.reader} ${b.how}, but does not depend on ${b.target}. Add the dependency, or ` +
-        `"${b.target}": ["${b.reader}"] to EXTRA_DEPENDENTS in scripts/ci-scope.mjs and an input in turbo.json.\n`,
+        `"${b.target}": ["${b.reader}"] to EXTRA_DEPENDENTS in scripts/cross-reads.mjs and an input in turbo.json.\n`,
     );
   }
   process.exitCode = 1;
