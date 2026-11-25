@@ -274,7 +274,7 @@ function webUrl(url: string | null): string | null {
     const u = new URL(url);
     return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
   } catch {
-    return null; // not a URL: not linked
+    return null; // ignore: not a URL, so not linked
   }
 }
 

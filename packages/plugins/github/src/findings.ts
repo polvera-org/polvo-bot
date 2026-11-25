@@ -45,6 +45,7 @@ export function parseFindings(text: string, rubric: GithubReviewRubric = "standa
   try {
     json = JSON.parse(blocks[0]!);
   } catch {
+    // ignore: the reviewer's text is untrusted; not JSON is the answer, said in the ledger
     return { ok: false, error: "The Reviewer's polvo-findings block is not valid JSON." };
   }
   const envelope = envelopeSchema.safeParse(json);

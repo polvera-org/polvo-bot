@@ -352,7 +352,7 @@ export function createGithubApi(o: GithubApiOptions) {
       try {
         body = JSON.parse(text);
       } catch {
-        body = null; // not JSON: callers treat it as an empty answer
+        body = null; // ignore: not JSON, which callers treat as an empty answer
       }
     }
     return { status: res.status, headers: res.headers, body };
@@ -617,7 +617,7 @@ export function createGithubApi(o: GithubApiOptions) {
       }
       if (res.status === 404) return null;
       if (res.status !== 200) {
-        await res.body?.cancel().catch(() => undefined);
+        await res.body?.cancel().catch(() => undefined); // ignore: the body is dropped; its status is the error
         throw new GithubError("other", `GitHub's log host answered ${res.status} to ${what}.`, res.status);
       }
       return lastBytes(res, maxBytes, o.signal);

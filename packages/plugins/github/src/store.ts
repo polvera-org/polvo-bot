@@ -45,7 +45,7 @@ function safeZone(tz: string): string {
     new Intl.DateTimeFormat("en", { timeZone: tz });
     return tz;
   } catch {
-    return "UTC"; // an unknown zone counts in UTC rather than failing the gate
+    return "UTC"; // ignore: an unknown zone counts in UTC rather than failing the gate
   }
 }
 
@@ -60,7 +60,7 @@ const urlOrNull = (v: string | null) => {
     new URL(v);
     return v;
   } catch {
-    return null; // a stored value that is not a URL is not linked
+    return null; // ignore: a stored value that is not a URL is not linked
   }
 };
 
