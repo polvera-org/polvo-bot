@@ -52,38 +52,38 @@ steps:
     title: "Design — transport seam in the kernel (stream + cancel + exit, Sandcrab-neutral), AcpProfile type, base package layout, permission bridge onto the existing approvals path (allow_once / reject_once only), session hardening sequence (set_mode + model on new/load/resume, verify the response), npm-package install recipe, per-agent control-file policy, Claude transport setting and cut-over; refine implement steps"
     depends_on: [spike-2, map]
     artifacts: [docs/plans/acp.design.md]
-    status: doing
+    status: done
 
   - id: kernel-duplex
     phase: implement
     agent: ada
-    title: "Kernel — duplex run: `runHarnessProcess` gains an open-stdin transport (lines in, write out, cancel = group kill, exit); nothing ACP-specific and no pid/path leaks to plugins; conformance suite accepts a duplex harness; fake ACP agent fixture (`fake-acp.mjs`, scripted JSON-RPC peer)"
+    title: "Kernel — duplex run: `runHarnessProcess` gains an open-stdin transport (lines in, write out, cancel = group kill, exit); nothing ACP-specific and no pid/path leaks to plugins; conformance suite accepts a duplex harness; fake ACP agent fixture (`fake-acp.mjs`, scripted JSON-RPC peer); also the kernel contract additions the base needs: `Harness.approvals`, the `RunPermissions` service key, notice code `auto_approved` (design 1.2)"
     depends_on: [design]
-    artifacts: [packages/kernel/src/harness/run.ts, packages/kernel/src/testing/conformance/harness.ts, packages/kernel/bin/fake-acp.mjs, packages/kernel/README.md]
-    status: todo
+    artifacts: [packages/kernel/src/harness/duplex.ts, packages/kernel/src/harness/run.ts, packages/kernel/src/harness/run-permissions.ts, packages/kernel/src/harness/index.ts, packages/kernel/src/points/harness.ts, packages/kernel/src/points/run-events.ts, packages/kernel/src/testing/, packages/kernel/bin/fake-acp.mjs, packages/kernel/test/harness/duplex.test.ts, packages/kernel/README.md]
+    status: doing
 
   - id: install-recipe
     phase: implement
     agent: ada
-    title: "Installer — npm-package recipe kind: pinned version + integrity + committed lockfile, `--ignore-scripts`, into /opt/polvo-harness/<id>/<ver>; pins are plain data (a Sandcrab template can bake the same pins)"
+    title: "Installer — npm-package recipe kind: pinned version + integrity + committed lockfile, `--ignore-scripts`, into /opt/polvo-harness/<id>/<ver>; pins are plain data (a Sandcrab template can bake the same pins); `HarnessRecipe.plugin` + `verify`, `installer.idsOf(plugin)` so one plugin can own two recipes (design 6.1)"
     depends_on: [design]
-    artifacts: [packages/engine/src/harness-install/recipes.ts, packages/engine/src/harness-install/index.ts, packages/engine/README.md]
-    status: todo
+    artifacts: [packages/engine/src/harness-install/npm.ts, packages/engine/src/harness-install/installer.ts, packages/engine/src/harness-install/index.ts, packages/engine/test/harness-install/, packages/engine/README.md]
+    status: doing
 
   - id: permission-shape
     phase: implement
     agent: ada
-    title: "Engine — permission tool accepts ACP-shaped requests (kind, title, diff, command) next to Claude's; `describePermission` generalised; `permissionHarnesses` default dropped in favour of the capability; harness id lists read from the registry where they are hard-coded today (github params, config AUTO_INSTALLABLE, probe bins)"
-    depends_on: [design]
-    artifacts: [packages/engine/src/tools/permission.ts, packages/engine/src/tools/proxy.ts, packages/engine/src/core/context.ts, packages/shared/src/github/params.ts, apps/api/src/config.ts, apps/api/src/config/plugins.ts, apps/api/src/compose/harness.ts]
+    title: "Engine — permission tool accepts ACP-shaped requests (kind, title, diff, command) next to Claude's; `describePermission` generalised; `permissionHarnesses` default dropped in favour of the capability; harness id lists read from the registry where they are hard-coded today (github params, config AUTO_INSTALLABLE, probe bins); `RunPermissions` service (ask + auto-approval notice) over one `askRequest`; `harness.approvals` feeds the autonomy gate; `POLVO_<ID>_BIN` per harness (design 4.2, 8)"
+    depends_on: [kernel-duplex]
+    artifacts: [packages/engine/src/tools/permission.ts, packages/engine/src/tools/proxy.ts, packages/engine/src/core/, packages/engine/src/runs/execute.ts, packages/engine/src/runs/request.ts, packages/engine/src/runs/autonomy.ts, packages/engine/test/tools/, packages/shared/src/github/params.ts, packages/shared/src/run-events.ts, apps/api/src/config.ts, apps/api/src/config/plugins.ts, apps/api/src/compose/harness.ts]
     status: todo
 
   - id: acp-base
     phase: implement
     agent: ada
-    title: "New packages/acp — connection (official client SDK, pinned), session lifecycle (new / load / resume / fork, set_mode + model every time, response checked, fail closed), updates → HarnessEvent, permission bridge (pick options by kind, never `always`), shared plugin setting `approvals: ask | auto` (default ask → approval cards; auto → the host answers allow-once itself, no CLI bypass flag, logged per run), usage / cost / context, probe, `createAcpHarness(profile)`; AcpProfile type; passes harness conformance against the fake agent"
+    title: "New packages/acp — connection (official client SDK, pinned), session lifecycle (new / load / resume / fork, set_mode + model every time, response checked, fail closed), updates → HarnessEvent, permission bridge (pick options by kind, never `always`), shared plugin setting `approvals: ask | auto` (default ask → approval cards; auto → the host answers allow-once itself, no CLI bypass flag, logged per run), usage / cost / context, probe, `createAcpHarness(profile)`; AcpProfile type; passes harness conformance against the fake agent; pre-run control-file strip in one place (`local.ts`) and `.agents` in pinned.ts; scaffolds the two new plugins' package.json so the lockfile changes once (design 3, 7)"
     depends_on: [kernel-duplex, permission-shape]
-    artifacts: [packages/acp/, eslint.config.js, turbo.json]
+    artifacts: [packages/acp/, packages/plugins/codex/package.json, packages/plugins/antigravity/package.json, packages/workspaces/src/pinned.ts, eslint.config.js, pnpm-lock.yaml]
     status: todo
 
   - id: claude-acp
@@ -99,15 +99,15 @@ steps:
     agent: ada
     title: "New packages/plugins/codex — profile (INITIAL_AGENT_MODE, modes read-only / workspace-write, MCP naming, no cost → estimated), isolated per-run CODEX_HOME, repo `.codex/` control files refused or stripped, cancel always kills the group then resumes by session id, sign-in (ChatGPT login or API key), pin + recipe, billing subscription mode, approvals setting"
     depends_on: [acp-base, install-recipe, spike-linux]
-    artifacts: [packages/plugins/codex/, packages/workspaces/src/pinned.ts]
+    artifacts: [packages/plugins/codex/src/, packages/plugins/codex/test/, packages/plugins/codex/README.md]
     status: todo
 
   - id: agy-plugin
     phase: implement
     agent: ada
-    title: "New packages/plugins/antigravity — profile (`agy acp`, persona via `_meta.antigravity.systemPrompt.append`, MCP calls matched by name), approvals setting from the base (`ask` default = a card for every command, write and tool call; `auto` = host allows); uses whatever settings/deny channel spike 3a finds, none if none; auto-update off, binary pin by sha256, sign-in. Not offered for untrusted runs"
+    title: "New packages/plugins/antigravity — profile (`agy acp`, persona via `_meta.antigravity.systemPrompt.append`, MCP calls matched by name), approvals setting from the base (`ask` default = a card for every command, write and tool call; `auto` = host allows); uses whatever settings/deny channel spike 3a finds, none if none; auto-update off, binary pin by sha256, sign-in. Not offered for untrusted runs; v1 sign-in = GEMINI_API_KEY secret, per-run HOME + `--gemini-dir`, `.agents/` and `.gemini/config.json` stripped by the base (spike 3a)"
     depends_on: [acp-base, install-recipe, spike-linux]
-    artifacts: [packages/plugins/antigravity/]
+    artifacts: [packages/plugins/antigravity/src/, packages/plugins/antigravity/test/, packages/plugins/antigravity/README.md]
     status: todo
 
   - id: wiring
@@ -115,7 +115,7 @@ steps:
     agent: ada
     title: "Wiring + UI — registry (first-party plugins, recipes, login recipes), api deps, plugin glyphs and labels, GitHub repo harness picker from the live list, onboarding copy, approvals setting control with a plain warning on `auto`, mock fixtures; our own components only, light + dark"
     depends_on: [claude-acp, codex-plugin, agy-plugin]
-    artifacts: [apps/api/src/plugins/registry.ts, apps/api/package.json, apps/web/src/routes/plugins/model.tsx, apps/web/src/routes/settings/GithubRepos.tsx, apps/web/src/routes/settings/CredentialsSettings.tsx, apps/web/src/routes/auth/Welcome.tsx, apps/web/src/mock/]
+    artifacts: [apps/api/src/plugins/registry.ts, apps/api/src/routes/, apps/api/package.json, packages/shared/src/plugins.ts, apps/web/src/routes/plugins/, apps/web/src/routes/settings/GithubRepos.tsx, apps/web/src/routes/settings/CredentialsSettings.tsx, apps/web/src/routes/auth/Welcome.tsx, apps/web/src/mock/]
     status: todo
 
   - id: review
