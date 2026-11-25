@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { sql } from "../../src/sql.js";
-import { openSqlite } from "../../src/sqlite/adapter.js";
+import { openSqlite, regexp } from "../../src/sqlite/adapter.js";
 import {
   SQLITE_BACKUP_FORMAT,
   SQLITE_BACKUP_MANIFEST,
@@ -78,10 +78,29 @@ async function startWriter(): Promise<{ child: ChildProcess; stop: () => Promise
   };
 }
 
+/**
+ * `PRAGMA integrity_check` of `file` on a bare connection: without `regexp` when `withRegexp` is
+ * false, as a tool outside polvo would open it. A failure to run is returned as its message.
+ */
+function integrity(file: string, withRegexp: boolean): string[] {
+  const conn = new DatabaseSync(file, { readOnly: true });
+  try {
+    if (withRegexp) conn.function("regexp", { deterministic: true }, regexp);
+    const rows = conn.prepare("PRAGMA integrity_check").all() as { integrity_check: string }[];
+    return rows.map((r) => r.integrity_check);
+  } catch (err) {
+    return [(err as Error).message];
+  } finally {
+    conn.close();
+  }
+}
+
 /** Opens one copied file and returns what the tests compare: its probe rows, all of 1..n. */
 function probeRows(file: string, space: boolean): { n: number; vec?: number } {
   const conn = new DatabaseSync(file, { readOnly: true, allowExtension: space });
   try {
+    // The CHECKs call REGEXP: integrity_check evaluates them.
+    conn.function("regexp", { deterministic: true }, regexp);
     if (space) loadVec(conn);
     const ok = conn.prepare("PRAGMA integrity_check").all() as { integrity_check: string }[];
     expect(ok.map((r) => r.integrity_check)).toEqual(["ok"]);
@@ -137,6 +156,28 @@ describe("backupSqlite", () => {
     }
     // The writer kept going between backups: they are snapshots of a live database.
     expect(seen[2]!).toBeGreaterThan(seen[0]!);
+  });
+
+  it("checks copies whose rows meet REGEXP CHECKs, which need the regexp function", async () => {
+    const s = openSqlite(dir);
+    try {
+      await s.adapter.onLandlord(async (db) => {
+        await db.run(sql`INSERT INTO "user" (id, name, email) VALUES ('u1', 'U', 'u1@x.test')`);
+        await db.run(sql`
+          INSERT INTO spaces (id, name, slug, schema_name, owner_user_id)
+          VALUES ('s1', 'S', 'home', ${schema}, 'u1')`);
+      });
+    } finally {
+      await s.close();
+    }
+    // A tool that opens the file without the function cannot check it.
+    expect(integrity(join(dir, "polvo.db"), false)).not.toEqual(["ok"]);
+    const dest = join(root, "with-checks");
+    backupSqlite(dir, dest);
+    expect(integrity(join(dest, "polvo.db"), true)).toEqual(["ok"]);
+    const target = join(root, "restored", "db");
+    restoreSqlite(dest, target);
+    expect(integrity(join(target, "polvo.db"), true)).toEqual(["ok"]);
   });
 
   it("refuses a folder that exists and a directory with no database", async () => {
