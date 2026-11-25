@@ -1,0 +1,268 @@
+// The Antigravity profile on the scripted agent: launch and env, the per-run folders, the persona
+// in `_meta` (the same bytes on new and resume), hardening to `default`, polvo's tools matched by
+// name, cards from agy's own shapes, a refusal that ends the turn, the control-file strip.
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+
+import { createAcpHarness, unasked, type AcpPluginOptions, type ToolCallView } from "@polvo/acp";
+import { fakeAcpRecord, fakeAcpRequest } from "@polvo/acp/testing";
+import type { HarnessEvent, RunRequest } from "@polvo/kernel";
+import { collectRun, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
+
+import {
+  antigravityAppTool,
+  antigravityDescribe,
+  antigravityHomes,
+  antigravityLinks,
+  antigravityProfile,
+} from "../src/index.js";
+import { AGY_CALLS, API_KEY, agyOptions, agyPermission, fakePermissions } from "./support.js";
+
+const made: RunRequest[] = [];
+afterAll(() => made.forEach(removeRunDirs));
+
+const MCP = { name: "polvo" as const, url: "http://127.0.0.1:1/mcp", token: "t".repeat(64), tools: ["page_publish"] };
+const say = (text: string) => ({ update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } });
+
+function request(o: { turn?: unknown[]; script?: Record<string, unknown>; request?: Partial<RunRequest> } = {}) {
+  return fakeAcpRequest({
+    profile: antigravityProfile,
+    turn: o.turn ?? [say("PONG"), { stop: "end_turn" }],
+    made,
+    // agy's JSON-RPC requests carry string ids.
+    script: { stringIds: true, ...o.script },
+    request: { mcp: MCP, instructions: "You are Ada. Be brief.", ...o.request },
+  });
+}
+
+async function run(req: RunRequest, options: Partial<AcpPluginOptions> = {}) {
+  const h = createAcpHarness(antigravityProfile, agyOptions(options));
+  return collectRun(await (req.conversationId ? h.resume(req) : h.start(req)));
+}
+
+const sent = (req: RunRequest, method: string) =>
+  fakeAcpRecord(req)
+    .filter((m) => m.method === method)
+    .map((m) => m.params as Record<string, unknown>);
+const launched = (req: RunRequest) => fakeAcpRecord(req)[0] as { argv: string[]; env: Record<string, string> };
+const result = (events: HarnessEvent[]) => events.find((e) => e.kind === "result");
+
+describe("launch", () => {
+  it("runs `agy acp --gemini-dir <run's own>` with the updater off and an empty HOME of the run's", async () => {
+    const req = request();
+    const { events } = await run(req);
+    expect(result(events)).toMatchObject({ ok: true, text: "PONG" });
+    const { argv, env } = launched(req);
+    expect(argv).toEqual(["acp", "--gemini-dir", join(req.runDir, "agy-gemini")]);
+    expect(env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
+    expect(env.HOME).toBe(join(req.runDir, "agy-home"));
+    expect(env.GEMINI_API_KEY).toBe(API_KEY);
+    expect(argv.join(" ")).not.toContain(API_KEY);
+    expect(JSON.stringify(env)).not.toContain(MCP.token);
+  });
+
+  it("puts no key in the env without one, and removes the per-run folders afterwards", async () => {
+    const req = request();
+    await run(req, { auth: (fn) => fn({ kind: "none" }) });
+    expect(launched(req).env.GEMINI_API_KEY).toBeUndefined();
+    expect(existsSync(join(req.runDir, "agy-home"))).toBe(false);
+    expect(existsSync(join(req.runDir, "agy-gemini"))).toBe(false);
+  });
+
+  it("refuses a binary that is not an absolute path", async () => {
+    const req = request();
+    const { events } = await run(req, { bins: { antigravity: "agy" } });
+    expect(events.at(-1)).toMatchObject({ kind: "error", fatal: true, retry: false });
+  });
+});
+
+describe("homes and links", () => {
+  const req = tempRunRequest({ stateDir: "/data/state/abc" });
+  made.push(req);
+
+  it("per-run HOME and gemini dir inside the run's folder; conversations and sign-in under the state", () => {
+    const homes = antigravityHomes(req);
+    expect(homes.env).toEqual({ HOME: join(req.runDir, "agy-home") });
+    expect(homes.args).toEqual(["--gemini-dir", join(req.runDir, "agy-gemini")]);
+    for (const p of homes.perRun) expect(p.startsWith(`${req.runDir}/`)).toBe(true);
+    expect(homes.make).toEqual(["/data/state/abc/antigravity/conversations", "/data/state/abc/antigravity/signin"]);
+    expect(antigravityHomes({ ...req, stateDir: undefined }).make).toEqual([]);
+  });
+
+  const cli = () => join(req.runDir, "agy-gemini", "antigravity-cli");
+
+  it("an API key links the conversations only", () => {
+    expect(antigravityLinks({ req, auth: { kind: "secret", value: API_KEY } })).toEqual([
+      { path: join(cli(), "conversations"), target: "/data/state/abc/antigravity/conversations" },
+    ]);
+  });
+
+  it("the space's sign-in links its one token file", () => {
+    expect(antigravityLinks({ req, auth: { kind: "none" } })).toContainEqual({
+      path: join(cli(), "antigravity-oauth-token"),
+      target: "/data/state/abc/antigravity/signin/antigravity-oauth-token",
+    });
+  });
+
+  it("a developer's login links their token file and, for macOS, their keychains", () => {
+    const links = antigravityLinks({ req, auth: { kind: "login", home: "/home/dev", user: "dev" } });
+    expect(links).toContainEqual({
+      path: join(cli(), "antigravity-oauth-token"),
+      target: "/home/dev/.gemini/antigravity-cli/antigravity-oauth-token",
+    });
+    expect(links).toContainEqual({
+      path: join(req.runDir, "agy-home", "Library", "Keychains"),
+      target: "/home/dev/Library/Keychains",
+    });
+  });
+});
+
+describe("session", () => {
+  it("sends the persona in _meta, never as systemPrompt, the same bytes on new and resume", async () => {
+    const first = request();
+    await run(first);
+    const again = request({ request: { conversationId: "sess-1" } });
+    await run(again);
+    const created = sent(first, "session/new")[0]!;
+    const resumed = sent(again, "session/resume")[0]!;
+    expect(created._meta).toEqual({ antigravity: { systemPrompt: { append: "You are Ada. Be brief." } } });
+    expect(created.systemPrompt).toBeUndefined();
+    expect(JSON.stringify(resumed._meta)).toBe(JSON.stringify(created._meta));
+  });
+
+  it("per-run text (context, a strip notice) goes with the prompt, never into the persona", async () => {
+    const req = request({ request: { context: "It is Tuesday." } });
+    mkdirSync(join(req.workdir, ".agents"));
+    await run(req);
+    expect(sent(req, "session/new")[0]!._meta).toEqual({ antigravity: { systemPrompt: { append: "You are Ada. Be brief." } } });
+    const prompt = JSON.stringify(sent(req, "session/prompt")[0]!.prompt);
+    expect(prompt).toContain("It is Tuesday.");
+    expect(prompt).toContain("polvo removed .agents");
+  });
+
+  it("no instructions, no _meta", async () => {
+    const req = request({ request: { instructions: "" } });
+    await run(req);
+    expect(sent(req, "session/new")[0]!._meta).toBeUndefined();
+  });
+
+  it("moves a session that starts in auto to default, and sets the model again after a load", async () => {
+    const req = request({
+      request: { conversationId: "sess-7", model: "gemini-3.8-flash" },
+      script: { capabilities: { loadSession: true }, modeAfterLoad: "auto", modelAfterLoad: "gemini-4-neon" },
+    });
+    const { events } = await run(req);
+    expect(result(events)).toMatchObject({ ok: true });
+    expect(sent(req, "session/load")).toHaveLength(1);
+    expect(sent(req, "session/set_mode")).toEqual([{ sessionId: "sess-7", modeId: "default" }]);
+    expect(sent(req, "session/set_config_option")).toEqual([
+      { sessionId: "sess-7", configId: "model", value: "gemini-3.8-flash" },
+    ]);
+  });
+
+  it("gives polvo's MCP server over HTTP with the bearer token in a header", async () => {
+    const req = request();
+    await run(req);
+    expect(sent(req, "session/new")[0]!.mcpServers).toEqual([
+      { type: "http", name: "polvo", url: MCP.url, headers: [{ name: "Authorization", value: `Bearer ${MCP.token}` }] },
+    ]);
+  });
+
+  it("strips .agents and .gemini/config.json from the folder before the run", async () => {
+    const req = request();
+    mkdirSync(join(req.workdir, ".agents"));
+    writeFileSync(join(req.workdir, ".agents", "hooks.json"), "{}");
+    mkdirSync(join(req.workdir, ".gemini"));
+    writeFileSync(join(req.workdir, ".gemini", "config.json"), "{}");
+    writeFileSync(join(req.workdir, ".gemini", "GEMINI.md"), "kept");
+    writeFileSync(join(req.workdir, "AGENTS.md"), "kept");
+    await run(req);
+    expect(existsSync(join(req.workdir, ".agents"))).toBe(false);
+    expect(existsSync(join(req.workdir, ".gemini", "config.json"))).toBe(false);
+    expect(existsSync(join(req.workdir, ".gemini", "GEMINI.md"))).toBe(true);
+    expect(existsSync(join(req.workdir, "AGENTS.md"))).toBe(true);
+  });
+});
+
+describe("permissions", () => {
+  it("asks the owner for a command, in polvo's keys, and answers allow by kind", async () => {
+    const permissions = fakePermissions();
+    const req = request({ turn: [...agyPermission(AGY_CALLS.shell, { expect: "allow" }), say("notes.txt"), { stop: "end_turn" }] });
+    const { events } = await run(req, { permissions });
+    expect(result(events)).toMatchObject({ ok: true, text: "notes.txt" });
+    expect(permissions.asked).toEqual([
+      {
+        toolCallId: AGY_CALLS.shell.toolCallId,
+        toolName: "run_command",
+        kind: "execute",
+        title: "ls",
+        input: { command: "ls", description: "List directory contents" },
+      },
+    ]);
+  });
+
+  it("allows polvo's granted tool without a card and marks it as an app tool", async () => {
+    const permissions = fakePermissions({ allow: false, message: "no" });
+    const req = request({ turn: [...agyPermission(AGY_CALLS.mcp, { expect: "allow" }), say("Published."), { stop: "end_turn" }] });
+    const { events } = await run(req, { permissions });
+    expect(permissions.asked).toEqual([]);
+    expect(events.find((e) => e.kind === "tool")).toMatchObject({ phase: "start", origin: "app" });
+    expect(result(events)).toMatchObject({ ok: true, text: "Published." });
+  });
+
+  it("a refusal ends agy's turn with no text: Stopped: …, ok, the session goes on", async () => {
+    const permissions = fakePermissions({ allow: false, message: "Not now." });
+    const req = request({ turn: [...agyPermission(AGY_CALLS.denied, { expect: "deny" }), { stop: "end_turn" }] });
+    const { events } = await run(req, { permissions });
+    expect(result(events)).toMatchObject({
+      ok: true,
+      stopReason: "end_turn",
+      text: "Stopped: polvo refused touch denied.txt: Not now.",
+    });
+  });
+
+  it("auto: allowed unasked for a run with its own user (agy has no model-proxy route), else asked", () => {
+    const req = tempRunRequest();
+    made.push(req);
+    const auto = agyOptions({ approvals: "auto" });
+    expect(unasked({ ...req, runAs: { uid: 4242, gid: 4242 } }, auto, antigravityProfile)).toBe(true);
+    expect(unasked(req, auto, antigravityProfile)).toBe(false);
+    expect(unasked({ ...req, runAs: { uid: 4242, gid: 4242 } }, agyOptions(), antigravityProfile)).toBe(false);
+  });
+});
+
+describe("appTool and describe on agy's shapes", () => {
+  const view = (call: Record<string, unknown>): ToolCallView => ({
+    toolCallId: call.toolCallId as string,
+    title: call.title as string,
+    kind: call.kind as string,
+    ...(call.name ? { name: call.name as string } : {}),
+    ...(call.rawInput ? { rawInput: call.rawInput as Record<string, unknown> } : {}),
+    ...(call.locations ? { locations: call.locations as { path: string }[] } : {}),
+  });
+
+  it("names polvo's tool from `name`, else from the title; nothing else is one", () => {
+    expect(antigravityAppTool(view(AGY_CALLS.mcp))).toBe("page_publish");
+    const { name: _name, ...untitled } = AGY_CALLS.mcp;
+    expect(antigravityAppTool(view(untitled))).toBe("page_publish");
+    expect(antigravityAppTool(view({ ...AGY_CALLS.mcp, name: "mcp_spike_secret_word", title: "Run mcp_spike_secret_word" }))).toBeNull();
+    expect(antigravityAppTool(view(AGY_CALLS.shell))).toBeNull();
+    expect(antigravityAppTool(view({ ...AGY_CALLS.mcp, name: "mcp_polvo_" }))).toBeNull();
+  });
+
+  it("describes a write by its path and a tool call by agy's summary", () => {
+    expect(antigravityDescribe(view(AGY_CALLS.write))).toEqual({
+      toolName: "write_file",
+      input: { file_path: "/tmp/outside/x.txt" },
+    });
+    expect(antigravityDescribe(view(AGY_CALLS.mcp))).toEqual({
+      toolName: "mcp_polvo_page_publish",
+      input: { description: "Publish the page" },
+    });
+    expect(antigravityDescribe({ toolCallId: "x", title: "\"cats\" on Web", kind: "search", rawInput: { q: 1 } })).toEqual({
+      toolName: "search",
+      input: { q: 1 },
+    });
+  });
+});

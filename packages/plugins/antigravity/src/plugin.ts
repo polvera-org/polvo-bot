@@ -1,0 +1,180 @@
+// The Antigravity plugin: manifest, settings, health and the harness registration (design §10).
+// The harness is `@polvo/acp`'s, driven by `antigravityProfile`.
+//
+// What the host passes in `HostContext.env` (the composition root fills it; the plugin reads no
+// process.env):
+//   POLVO_ISOLATION         "none" in development: runs are the current user, signed in with
+//                           their own Google login under HOME
+//   HOME, USER              that user's home and name; read only when POLVO_ISOLATION is "none"
+//   POLVO_ANTIGRAVITY_BIN   the installed `agy` (absolute), overridden by the plugin setting
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { approvalsFromSettings, approvalsSettingsField, createAcpHarness, type AcpAuth, type AcpAuthLender } from "@polvo/acp";
+import { definePlugin, type Plugin, type PluginFacts, type PluginManifest, type SpaceContext } from "@polvo/kernel";
+import {
+  BILLING_KEY,
+  billingFromSettings,
+  billingSettingsFields,
+  buildHarnessEnv,
+  RunPermissions,
+} from "@polvo/kernel/harness";
+
+import { ANTIGRAVITY_MODELS } from "./models.js";
+import { ANTIGRAVITY_ID, ANTIGRAVITY_MODEL_HOSTS, antigravityProfile } from "./profile.js";
+
+export const ANTIGRAVITY_PLUGIN_ID = ANTIGRAVITY_ID;
+/** The secret field for a Gemini API key. */
+export const ANTIGRAVITY_API_KEY_SLOT = "apiKey";
+const API_KEY_SLOT = ANTIGRAVITY_API_KEY_SLOT;
+
+/** What the plugins page says about Antigravity, also while it is off. */
+export const ANTIGRAVITY_FACTS: PluginFacts = {
+  abilities: [
+    "Think, write and answer using the models Antigravity offers (Gemini, and others Google hosts).",
+    "Read and change the files in the folders you give them.",
+    "Asks before every command and file change unless you set approvals to auto.",
+    "Reads AGENTS.md and GEMINI.md from the folder. polvo removes `.agents/` and `.gemini/config.json` before each run: they can start programs without asking.",
+    "Use the tools you give them.",
+  ],
+  needs: [
+    "The Antigravity CLI (`agy`) installed on this machine.",
+    "A Google sign-in, or a Gemini API key pasted below.",
+  ],
+  contributes: () => ({
+    harnesses: [
+      {
+        id: ANTIGRAVITY_ID,
+        name: "Antigravity",
+        models: ANTIGRAVITY_MODELS.map((m) => ({ id: m.id, name: m.name })),
+        reportsCost: false,
+      },
+    ],
+    channels: [],
+    tools: [],
+    automationNodes: [],
+    bundles: [],
+  }),
+};
+
+interface HostSettings {
+  devLogin: { home: string; user: string } | null;
+  defaultBin: string;
+}
+
+export function hostSettings(env: Readonly<Record<string, string | undefined>>): HostSettings {
+  const dev = env.POLVO_ISOLATION === "none";
+  return {
+    devLogin: dev && env.HOME && env.USER ? { home: env.HOME, user: env.USER } : null,
+    defaultBin: env.POLVO_ANTIGRAVITY_BIN ?? "",
+  };
+}
+
+/**
+ * The API key first; then the developer's own login; else none, which means the space's own
+ * Google sign-in (the profile's token link). The key is lent: `fn` runs inside `ctx.secrets.use`.
+ */
+function authLender(ctx: SpaceContext, host: HostSettings): AcpAuthLender {
+  const fallback: AcpAuth = host.devLogin ? { kind: "login", ...host.devLogin } : { kind: "none" };
+  return async (fn) => {
+    if (await ctx.secrets.has(API_KEY_SLOT))
+      return ctx.secrets.use(API_KEY_SLOT, (s) => {
+        const value = "value" in s ? s.value : "password" in s ? s.password : "";
+        return fn(value ? { kind: "secret", value } : fallback);
+      });
+    return fn(fallback);
+  };
+}
+
+/** A probe env like a run's: built from nothing, HOME a throwaway folder. */
+async function withProbeEnv<T>(fn: (env: Record<string, string>) => Promise<T>): Promise<T> {
+  const home = await mkdtemp(join(tmpdir(), "polvo-antigravity-home-"));
+  try {
+    return await fn(buildHarnessEnv({ home, tmpdir: home }));
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
+const APPROVALS_HELP =
+  "Ask: Antigravity asks before every command, every file change outside its folder and every tool call, and you answer each one the rules do not cover. Auto: polvo approves them itself and notes each on the run; only the run's own walls (its user, its folder, the firewall) still hold. Auto applies only to runs with their own user; otherwise polvo asks.";
+
+/** Billing defaults to the subscription a Google sign-in is; an API key always bills per use. */
+const BILLING_FIELDS = billingSettingsFields(
+  "Subscription: your Google plan pays, so runs count $0 here and stop at the turn and time limits below. Pay per use: polvo's estimate counts against your budgets. A Gemini API key is always billed per use.",
+).map((f) => (f.key === BILLING_KEY ? { ...f, default: "subscription" } : f));
+
+const ANTIGRAVITY_MANIFEST: PluginManifest = {
+  id: ANTIGRAVITY_PLUGIN_ID,
+  name: "Antigravity",
+  version: "1.0.0",
+  apiVersion: 1,
+  icon: "planet",
+  uses: { services: [RunPermissions.id], secrets: [API_KEY_SLOT], hosts: ANTIGRAVITY_MODEL_HOSTS },
+  summary: "Runs agents on Google's Antigravity CLI.",
+  description:
+    "Agents chat, edit files and run commands through `agy acp` on this machine. polvo starts each run with an empty home and Antigravity folder of its own, sets the mode that asks for everything, and answers each request itself: from your rules, by asking you, or (approvals set to auto) by approving and noting it. Antigravity's built-in web search does not ask; the run's network rules are what stop it. Antigravity reports no cost, so polvo estimates it.",
+  provides: ["harness", "ui"],
+  // Off until the owner switches it on: not yet run end to end through polvo (README).
+  defaultEnabled: false,
+  settings: {
+    fields: [
+      {
+        key: "binaryPath",
+        kind: "text",
+        label: "Antigravity CLI binary",
+        help: "Absolute path to `agy`. Empty: the one this server installed.",
+      },
+      {
+        key: API_KEY_SLOT,
+        kind: "secret",
+        label: "Gemini API key",
+        help: "Instead of a Google sign-in. Antigravity passes its whole environment to the commands it runs, so the agent can read this key.",
+        credentialType: "api_key",
+      },
+      approvalsSettingsField(APPROVALS_HELP),
+      ...BILLING_FIELDS,
+    ],
+  },
+};
+
+export function createAntigravityPlugin(): Plugin {
+  let host: HostSettings = hostSettings({});
+
+  const binOf = (ctx: SpaceContext) =>
+    typeof ctx.config.binaryPath === "string" && ctx.config.binaryPath ? ctx.config.binaryPath : host.defaultBin;
+
+  const harnessFor = (ctx: SpaceContext) =>
+    createAcpHarness(antigravityProfile, {
+      bins: { [ANTIGRAVITY_ID]: binOf(ctx) },
+      auth: authLender(ctx, host),
+      approvals: approvalsFromSettings(ctx.config),
+      billing: billingFromSettings({ [BILLING_KEY]: "subscription", ...ctx.config }),
+      permissions: ctx.services.maybe(RunPermissions),
+      space: ctx.space,
+      log: ctx.log,
+    });
+
+  return definePlugin({
+    manifest: ANTIGRAVITY_MANIFEST,
+    facts: ANTIGRAVITY_FACTS,
+    load(h) {
+      host = hostSettings(h.env);
+    },
+    enable(ctx) {
+      ctx.register.harness(harnessFor(ctx));
+    },
+    async health(ctx) {
+      const health = await withProbeEnv((env) => harnessFor(ctx).probe({ env }));
+      return {
+        status: health.status,
+        message: health.message,
+        ...(health.version ? { detail: { version: health.version } } : {}),
+      };
+    },
+  });
+}
+
+/** The plugin object `apps/api` hands the kernel. */
+export const antigravityPlugin = createAntigravityPlugin();
