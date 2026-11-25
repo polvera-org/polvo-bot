@@ -74,10 +74,11 @@ for (const [label, untrusted, testport] of [
     const text = c.join("\n");
     assert.ok(!text.includes("@"), "a placeholder was left");
     // The check uid is refused everything; the sign-in uid goes to login_out.
-    assert.equal(c.filter((l) => new RegExp(`^\\s*meta skuid ${CHECK_UID} counter reject`).test(l)).length, 1);
-    assert.equal(c.filter((l) => new RegExp(`^\\s*meta skuid ${LOGIN_UID} jump login_out$`).test(l)).length, 1);
-    assert.equal(c.filter((l) => /^\s*meta skuid 61001-61008 jump harness_out$/.test(l)).length, 1);
-    assert.equal(c.filter((l) => /^\s*meta skuid 62001-62004 jump untrusted_out$/.test(l)).length, untrusted ? 1 : 0);
+    const count = (re) => c.filter((l) => re.test(l)).length;
+    assert.equal(count(new RegExp(`^\\s*meta skuid ${CHECK_UID} counter reject`)), 1);
+    assert.equal(count(new RegExp(`^\\s*meta skuid ${LOGIN_UID} jump login_out$`)), 1);
+    assert.equal(count(/^\s*meta skuid 61001-61008 jump harness_out$/), 1);
+    assert.equal(count(/^\s*meta skuid 62001-62004 jump untrusted_out$/), untrusted ? 1 : 0);
     // IPv4 and IPv6: two lines each.
     const rules = c.filter((l) => !/^\s*#/.test(l));
     assert.equal(rules.filter((l) => /tcp dport 5442 accept/.test(l)).length, testport ? 2 : 0);
