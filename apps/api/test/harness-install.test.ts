@@ -13,7 +13,7 @@ import { updateRows } from "@polvo/db/testing";
 import { createHarnessInstaller, verifyDetached } from "@polvo/engine";
 import type { HarnessRecipe } from "@polvo/engine";
 import { createMemoryLogger } from "@polvo/kernel/testing";
-import { CLAUDE_CLI_PIN } from "@polvo/plugin-claude";
+import { CLAUDE_ACP_CLI_PIN, CLAUDE_CLI_PIN } from "@polvo/plugin-claude";
 import { harnessInstallSchema } from "@polvo/shared";
 import type { HarnessInstallDto } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -92,7 +92,7 @@ describe.skipIf(!reachable)("harness CLI install routes", () => {
     ).toBe("2.1.322 (Claude Code)");
   });
 
-  it("a plugin with two parts: the missing one is named, and Install does both", async () => {
+  it("a plugin with three parts: the missing ones are named, and Install does all", async () => {
     // As Claude Code's ACP adapter: owned by the plugin `claude`, checked without a `--version` run.
     const adapter: HarnessRecipe = {
       id: "claude-acp",
@@ -105,11 +105,22 @@ describe.skipIf(!reachable)("harness CLI install routes", () => {
       verify: () => Promise.resolve(true),
       fetch: (dir) => writeFile(path.join(dir, "index.js"), "// adapter\n", { mode: 0o755 }),
     };
-    w.deps.harnessInstaller = createHarnessInstaller({ root, managed: true, recipes: [recipe, adapter], log: createMemoryLogger() });
-    // The CLI is there from the test above; the adapter is not.
+    // As the CLI that adapter drives: its own pin and folder, the `cli` transport's left alone.
+    const acpCli: HarnessRecipe = {
+      ...recipe,
+      id: "claude-acp-cli",
+      plugin: "claude",
+      name: "Claude Code for ACP",
+      version: "2.1.332",
+      versionMatches: (out) => out.startsWith("2.1.332 "),
+      fetch: (dir) =>
+        writeFile(path.join(dir, "claude"), '#!/bin/sh\necho "2.1.332 (Claude Code)"\n', { mode: 0o755 }),
+    };
+    w.deps.harnessInstaller = createHarnessInstaller({ root, managed: true, recipes: [recipe, adapter, acpCli], log: createMemoryLogger() });
+    // The CLI is there from the test above; the `acp` parts are not: one quiet line names them.
     const before = harnessInstallSchema.parse((await call("GET")).json());
     expect(before).toMatchObject({ pluginId: "claude", name: "Claude Code", installed: "2.1.322", state: "idle" });
-    expect(before.missing).toEqual(["Claude Code ACP adapter 0.1.0"]);
+    expect(before.missing).toEqual(["Claude Code ACP adapter 0.1.0", "Claude Code for ACP 2.1.332"]);
     expect((await call("GET", "claude-acp")).statusCode).toBe(404);
 
     expect((await call("POST")).statusCode).toBe(200);
@@ -119,6 +130,12 @@ describe.skipIf(!reachable)("harness CLI install routes", () => {
     }, "both parts");
     expect(after).toMatchObject({ pluginId: "claude", name: "Claude Code", installed: "2.1.322", error: null });
     expect(w.deps.harnessInstaller.binPath("claude-acp")).toBe(path.join(root, "claude-acp", "current", "index.js"));
+    expect(
+      execFileSync(path.join(root, "claude-acp-cli", "current", "claude"), { encoding: "utf8" }).trim(),
+    ).toBe("2.1.332 (Claude Code)");
+    expect(execFileSync(path.join(root, "claude", "current", "claude"), { encoding: "utf8" }).trim()).toBe(
+      "2.1.322 (Claude Code)",
+    );
   });
 
   it("outside the container: reports that the owner manages it and refuses to install (409)", async () => {
@@ -189,16 +206,20 @@ describe.skipIf(!hasGpgv)("the pinned Claude release key", () => {
   });
   afterAll(() => rm(work, { recursive: true, force: true }));
 
-  it("verifies Anthropic's signed manifest of the pinned version (recorded 2026-11-19)", async () => {
-    const ok = await verifyDetached({
-      data: path.join(fixtures, `manifest-${CLAUDE_CLI_PIN.version}`),
-      signature: path.join(fixtures, `manifest-${CLAUDE_CLI_PIN.version}.sig`),
-      publicKey: CLAUDE_CLI_PIN.publicKey,
-      fingerprint: CLAUDE_CLI_PIN.fingerprint,
-      work,
-    });
-    expect(ok).toBe(true);
-  });
+  // Both pins: the `cli` transport's CLI and the one the `acp` transport's adapter drives.
+  it.each([CLAUDE_CLI_PIN, CLAUDE_ACP_CLI_PIN])(
+    "verifies Anthropic's signed manifest of the pinned version $version",
+    async (pin) => {
+      const ok = await verifyDetached({
+        data: path.join(fixtures, `manifest-${pin.version}`),
+        signature: path.join(fixtures, `manifest-${pin.version}.sig`),
+        publicKey: pin.publicKey,
+        fingerprint: pin.fingerprint,
+        work,
+      });
+      expect(ok).toBe(true);
+    },
+  );
 
   it("refuses the same signature over a changed manifest, and under another fingerprint", async () => {
     const changed = path.join(work, "changed");

@@ -414,10 +414,10 @@ describe("approvals", () => {
 });
 
 describe("the plugin's transport setting", () => {
-  async function registered(config: Record<string, unknown>) {
+  async function registered(config: Record<string, unknown>, env: Record<string, string> = {}) {
     const host = await createTestHost({
       plugins: [createClaudePlugin()],
-      env: {},
+      env,
       secrets: { claude: {} },
       config: { claude: { binaryPath: FAKE_CLI_PATH, ...config } },
     });
@@ -433,6 +433,26 @@ describe("the plugin's transport setting", () => {
     await p.cleanup();
     expect(p.argv).toContain("-p");
     expect(h.approvals).toBeUndefined();
+    await dispose();
+  });
+
+  it("acp drives its own pinned CLI (POLVO_CLAUDE_ACP_CLI_BIN); cli runs keep theirs (review H3)", async () => {
+    // The adapter's CLI stand-in: any absolute file; the fake adapter never runs it.
+    const acpCli = process.execPath;
+    const { h, dispose } = await registered(
+      { transport: "acp" },
+      { POLVO_CLAUDE_ACP_BIN: FAKE_ACP_PATH, POLVO_CLAUDE_ACP_CLI_BIN: acpCli },
+    );
+    const req = request();
+    const onAcp = await h.prepare(req);
+    await onAcp.cleanup();
+    expect(onAcp.env.CLAUDE_CODE_EXECUTABLE).toBe(acpCli);
+    const forked = tempRunRequest({ fork: true, conversationId: "c-1" });
+    made.push(forked);
+    const onCli = await h.prepare(forked);
+    await onCli.cleanup();
+    expect(onCli.argv[0]).toBe(FAKE_CLI_PATH);
+    expect(onCli.argv).toContain("-p");
     await dispose();
   });
 

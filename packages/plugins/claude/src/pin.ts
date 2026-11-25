@@ -7,9 +7,9 @@
 import { CLAUDE_ACP_LOCKFILE, CLAUDE_ACP_MANIFEST } from "./acp-lock.js";
 
 export const CLAUDE_CLI_PIN = {
-  // 2.1.332: the `acp` transport needs ≥ 2.1.323 (`mcpServersDelivery: "initialize"`); spike 2 ran
-  // the adapter on it. Its manifest was checked with gpgv against the key below on 2026-11-25.
-  version: "2.1.332",
+  // The `cli` transport stays on the version its behaviour was verified on (README.md, "Checked
+  // against"); the `acp` transport has its own CLI below. Both converge when `acp` is the default.
+  version: "2.1.322",
   /**
    * The release signing key's fingerprint, as printed in Anthropic's setup docs. A manifest counts
    * as signed only when gpgv reports a valid signature by this primary key.
@@ -49,9 +49,24 @@ tRXBlKObfElkPN3lTUbUnJOW4U8uSjH8VRP+AujKWMDFe7x0zCs+iYY1mTOvbrTS
 } as const;
 
 /**
+ * The CLI the `acp` transport's adapter drives (`CLAUDE_CODE_EXECUTABLE`), and only that: its own
+ * recipe of plugin `claude` (folder and `POLVO_CLAUDE_ACP_CLI_BIN` by its id), same release key.
+ * 2.1.332: the adapter needs ≥ 2.1.323 (`mcpServersDelivery: "initialize"`); spike 2 ran it on
+ * this one. Its manifest was checked with gpgv against the key above on 2026-11-25.
+ */
+export const CLAUDE_ACP_CLI_PIN = {
+  id: "claude-acp-cli",
+  plugin: "claude",
+  name: "Claude Code for ACP",
+  version: "2.1.332",
+  fingerprint: CLAUDE_CLI_PIN.fingerprint,
+  publicKey: CLAUDE_CLI_PIN.publicKey,
+} as const;
+
+/**
  * The ACP adapter for the `acp` transport (design §6.2): an npm recipe (`npmRecipe` in
  * @polvo/engine takes this as its `NpmPin`), installed beside the CLI and owned by this plugin.
- * Launched as `node <entry>` with `CLAUDE_CODE_EXECUTABLE` set to the pinned CLI above.
+ * Launched as `node <entry>` with `CLAUDE_CODE_EXECUTABLE` set to {@link CLAUDE_ACP_CLI_PIN}.
  */
 export const CLAUDE_ACP_PIN = {
   id: "claude-acp",

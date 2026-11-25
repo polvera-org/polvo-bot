@@ -84,7 +84,7 @@ export {
   sandboxCacheRoot,
   type DevSandbox,
 } from "./settings.js";
-export { CLAUDE_ACP_PIN, CLAUDE_CLI_PIN } from "./pin.js";
+export { CLAUDE_ACP_CLI_PIN, CLAUDE_ACP_PIN, CLAUDE_CLI_PIN } from "./pin.js";
 export {
   checkSignInCode,
   codeKeystrokes,
