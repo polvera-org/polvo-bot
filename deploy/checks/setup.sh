@@ -18,7 +18,7 @@
 #     /opt/polvo/checks/home, no login shell;
 #   - /opt/polvo/checks (root 0755) with node/ (root), mirror.git/ (the fetch user's bare mirror,
 #     branches only), repo/ (polvo-checks' clone of the mirror), out/, tmp/ and home/
-#     (polvo-checks);
+#     (polvo-checks), run/ (root: the launcher's Postgres request FIFO and answer);
 #   - /usr/local/sbin/polvo-checks (root 0755), a copy of the launcher; /etc/polvo-checks.conf;
 #     /opt/polvo/checks.lock.
 # Until dev has scripts/checks.mjs, check a branch that has it out once:
@@ -83,6 +83,7 @@ groups=$(id -nG "$CHECKS_USER")
 install -d -o root -g root -m 0755 /opt/polvo "$BASE"
 for d in home tmp; do install -d -o "$CHECKS_USER" -g "$CHECKS_USER" -m 0700 "$BASE/$d"; done
 install -d -o "$CHECKS_USER" -g "$CHECKS_USER" -m 0755 "$BASE/out"
+install -d -o root -g root -m 0755 "$BASE/run"
 
 # Node, root-owned: the checks user runs it and cannot change it.
 rm -rf "$BASE/node.new"

@@ -168,8 +168,9 @@ and test in one go.
 on Linux with Docker: install (skipped when the lockfile did not change), the builds the tests
 and the typecheck need, typecheck, lint, the script tests, and every test suite. A package whose
 tests use the database (`@polvo/db` and every package that depends on it) runs twice, on Postgres
-and on SQLite. It starts its own throwaway Postgres (pgvector, fsync off, a random port) and
-removes it, and its temp files, when it ends, fails or is interrupted.
+and on SQLite. When a job of the run needs Postgres, it starts its own throwaway one (pgvector,
+fsync off, a random port) and removes it, and its temp files, when it ends, fails or is
+interrupted. A run with no database suite on Postgres in its scope starts none.
 
 ```sh
 pnpm checks                          # what you changed (vs origin/dev) and what depends on it
@@ -215,9 +216,12 @@ branch's code, so `scripts/checks.mjs` never runs as root (it refuses), and with
 it refuses any limit but `none`. The launcher,
 [`deploy/checks/polvo-checks`](deploy/checks/polvo-checks), installed root-owned as
 `/usr/local/sbin/polvo-checks`, is the only part root runs: it sets the slice, takes the lock,
-starts Postgres with fixed arguments, and runs `node scripts/checks.mjs` as `polvo-checks`, a
-system user in neither the `docker` nor the `sudo` group, with no new privileges and an empty
-environment. That user's clone is `/opt/polvo/checks/repo`; it fetches from a bare mirror the
+and runs `node scripts/checks.mjs` as `polvo-checks`, a system user in neither the `docker` nor
+the `sudo` group, with no new privileges and an empty environment. It starts Postgres, with fixed
+arguments, only when checks.mjs asks for it: one byte into a FIFO under `/opt/polvo/checks/run/`
+that only the checks user's group may write, answered with the URL in a root-owned file there.
+Root reads that one byte and nothing else the checks user wrote. A ref whose checks.mjs predates
+this gets Postgres up front, as before. That user's clone is `/opt/polvo/checks/repo`; it fetches from a bare mirror the
 owner's account refreshes from GitHub at each start, so `polvo-checks` holds no credential. It
 takes checks.mjs's options except `--dir` and `--lock` (fixed). Set it up once with
 [`deploy/checks/setup.sh`](deploy/checks/setup.sh) (as root, from a checkout you trust: read both
