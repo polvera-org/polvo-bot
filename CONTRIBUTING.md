@@ -158,17 +158,25 @@ and test in one go.
 on Linux with Docker: install (skipped when the lockfile did not change), the builds the tests
 and the typecheck need, typecheck, lint, the script tests, and every test suite. A package whose
 tests use the database (`@polvo/db` and every package that depends on it) runs twice, on Postgres
-and on SQLite. It starts its own throwaway Postgres (pgvector, on tmpfs, a random port) and
+and on SQLite. It starts its own throwaway Postgres (pgvector, fsync off, a random port) and
 removes it, and its temp files, when it ends, fails or is interrupted.
 
 ```sh
-pnpm checks                          # everything
-pnpm checks --changed                # what you changed (vs dev) and what depends on it, as CI scopes it
+pnpm checks                          # what you changed (vs origin/dev) and what depends on it
+pnpm checks --all                    # everything
 pnpm checks --only engine --only db  # these packages (name, folder, or the name's last part)
 pnpm checks --backends sqlite        # the database suites on SQLite only
 pnpm checks --detach                 # in the background: prints where the summary will be
 pnpm checks --dry-run                # the plan, run nothing
 ```
+
+By default it checks what changed since the merge base with `origin/dev` (committed or not),
+exactly as CI scopes it (`scripts/ci-scope.mjs`). **Only the changed packages are tested**: a
+package is changed when a file under it changed. They are built and linted too, and every package
+that depends on them is typechecked (a cheap guard against a broken API) but not tested. A change
+outside the packages (`scripts/`, root configs, the lockfile, `vitest.shared.ts`) runs the script
+tests and the root lint, and no package's tests. `pnpm checks --all` checks everything, by hand
+only: nothing runs it by default, here or in CI.
 
 **It takes a fifth of the machine, no more.** The check host also runs the app, which keeps the
 rest. The whole run (the script, every process it starts and its Postgres container) runs in the
@@ -180,7 +188,9 @@ ceiling. `--limit priority` sets no CPU quota but the lowest CPU and IO weight: 
 the CPU the app leaves idle, and finishes much sooner on a quiet host (memory: half by default).
 `--limit none` runs without a slice (a laptop, CI). The slice needs root: start it as root and it
 runs as the repository's owner; started as another user it refuses unless `--limit none`. The
-summary prints the limit in force, the run's peak memory and any out-of-memory kill.
+summary prints the limit in force, the run's peak memory and any out-of-memory kill. Under the
+CPU quota the test jobs get `POLVO_TEST_SLOW_CPU=1`, and the UI suites (`apps/web`, `packages/ui`)
+give Testing Library's waits 5 s instead of 1 s; the assertions are the same.
 
 It takes a lock (`/opt/polvo/checks.lock`, or `--lock`), so two runs on one machine queue instead
 of slowing each other down, and it refuses to start with less than 5 GB free. Logs, vitest's JSON
@@ -250,8 +260,8 @@ of it; they stay manual ([deploy/homelab/README.md](deploy/homelab/README.md)).
 
 | Event | What runs |
 | --- | --- |
-| Pull request into `dev` or `main` | `check (affected)`: only the packages the PR touches and what depends on them. The full suite when the PR changes any file outside `apps/` and `packages/` (root `package.json`, lockfile, `.nvmrc`, `turbo.json`, `.github/`, `scripts/`, `docs/design/`): turbo's `--affected` does not see those. The job summary says which scope ran and why |
-| Push to `dev` or `main` | `check`: the full suite, with turbo's cache |
+| Pull request into `dev` or `main` | Only the packages the PR changed (a file under the package changed; `docs/design/` counts as `@polvo/ui`): their tests, build and lint; their dependents are typechecked, not tested. A change outside `apps/` and `packages/` (root configs, lockfile, `.github/`, `scripts/`, `vitest.shared.ts`) runs the script tests and the root lint, no package's tests. The job summary says which scope ran and why |
+| Push to `dev` or `main` | The same, against the commit before the push. No run checks everything unless a person asks for it (Actions, "Run workflow", "Check everything" on), or the base cannot be found |
 | Docs only | Nothing. Markdown at the repository root and everything under `docs/` except `docs/design/` skip CI. Markdown under `apps/` and `packages/` (skills, agents, `USAGE.md`, `AGENT_GUIDE.md`) still runs: it ships and has tests |
 
 Also skipped: draft PRs, and the `dev` to `main` PR (its head commit already has `dev`'s push

@@ -1,7 +1,8 @@
-# CI: check only what a change affects, in parallel jobs, from a warm turbo cache.
+# CI: check only what a change touches, in parallel jobs, from a warm turbo cache.
 # Design: docs/plans/ci-speed.design.md (section 3.2), on top of docs/plans/ci.design.md.
 #
-#   scope ──┬─ static          build, lint, typecheck of the affected packages (+ root lint)
+#   scope ──┬─ static          build and lint of the changed packages, typecheck of them and their
+#           │                  dependents (+ root lint)
 #           ├─ test (<group>)  one job per test group: engine 1/2, engine 2/2, api, frontend, rest;
 #           │                  the groups with database suites again on SQLite ("api sqlite", …)
 #           ├─ isolation       the walls inside the workspace container
@@ -11,13 +12,13 @@
 #   ci ok ← all of them: the one status to read and to require.
 #
 # - `scope` runs scripts/ci-scope.mjs once; every other job reads its outputs. PR: the merge base
-#   with the base branch. Push to dev: the commit before the push. Push to main, schedule, manual
-#   run: everything. Documentation only: no code job runs, `ci ok` still reports.
+#   with the base branch. Push to dev or main: the commit before the push. Only changed packages
+#   are tested (owner decision, 2026-11-25); their dependents are typechecked, not tested; a change
+#   outside the packages runs the script tests. No run checks everything unless asked: a manual
+#   run with "full" on, or a base that cannot be found. Documentation only: no code job runs,
+#   `ci ok` still reports.
 # - `ci ok` is green only when `scope` succeeded and every other job succeeded or was skipped
 #   because the scope did not ask for it (scripts/ci-ok.mjs). Failed or cancelled anywhere: red.
-# - Guardrails: nightly a full run on dev with the cache (catches scope mistakes); Sunday a full run
-#   with --force (catches inputs turbo does not know about). Schedules run from the default
-#   branch's copy of this file and check out dev.
 # - PRs: into dev or main, and polvo's stacked fix PRs (head `polvo/fix-*`, base the PR it fixes),
 #   so a fix the review loop could not land still gets an outside signal (github-loop soak, gap 6).
 #   Any other PR triggers the workflow but every job is skipped.
@@ -35,15 +36,12 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [dev, main]
-  schedule:
-    - cron: "17 3 * * 1-6" # nightly: full, with the cache
-    - cron: "17 3 * * 0" # Sunday: full, cache ignored (--force)
   workflow_dispatch:
     inputs:
       full:
         description: Check everything (off = only what differs from dev)
         type: boolean
-        default: true
+        default: false
       force:
         description: Ignore the turbo cache (every task runs)
         type: boolean
@@ -84,6 +82,7 @@ jobs:
       mode: ${{ steps.scope.outputs.mode }}
       packages: ${{ steps.scope.outputs.packages }}
       filter: ${{ steps.scope.outputs.filter }}
+      typecheck: ${{ steps.scope.outputs.typecheck }}
       code: ${{ steps.scope.outputs.code }}
       groups: ${{ steps.scope.outputs.groups }}
       lint_root: ${{ steps.scope.outputs.lint_root }}
@@ -95,8 +94,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A schedule runs on the default branch; the guardrail checks dev.
-          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
           fetch-depth: 0 # the merge base and the push's previous commit
           persist-credentials: false # the token never sits in .git/config beside PR code
 
@@ -138,26 +135,25 @@ jobs:
         id: scope
         env:
           EVENT: ${{ github.event_name }}
-          CRON: ${{ github.event.schedule }}
           FULL_INPUT: ${{ inputs.full }}
           FORCE_INPUT: ${{ inputs.force }}
         run: |
           args=()
           if [ "$EVENT" = workflow_dispatch ] && [ "$FULL_INPUT" = false ]; then args=(--base origin/dev); fi
-          # Writes mode, packages, filter, code, groups, lint_root, isolation, scripts, macos to
+          # Writes mode, packages, filter, typecheck, code, groups, lint_root, isolation, scripts, macos to
           # GITHUB_OUTPUT and the decision to the job summary. Anything it cannot decide is "full".
           node scripts/ci-scope.mjs "${args[@]}"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           force=false
-          if { [ "$EVENT" = schedule ] && [ "$CRON" = "17 3 * * 0" ]; } ||
-            { [ "$EVENT" = workflow_dispatch ] && [ "$FORCE_INPUT" = true ]; }; then
+          if [ "$EVENT" = workflow_dispatch ] && [ "$FORCE_INPUT" = true ]; then
             force=true
           fi
           echo "force=$force" >> "$GITHUB_OUTPUT"
           if [ "$force" = true ]; then echo "- Turbo cache: ignored (--force)" >> "$GITHUB_STEP_SUMMARY"; fi
 
-  # Build, lint and typecheck of the affected packages (each package's deps are built first), and
-  # the root files' lint when scripts or root configs changed. No Postgres.
+  # Build and lint of the changed packages (each package's deps are built first), typecheck of
+  # them and every package that depends on them (a cheap guard against a broken API; their tests
+  # do not run), and the root files' lint. No Postgres.
   static:
     name: static
     needs: scope
@@ -208,12 +204,13 @@ jobs:
           CODE: ${{ needs.scope.outputs.code }}
           LINT_ROOT: ${{ needs.scope.outputs.lint_root }}
           FILTER: ${{ needs.scope.outputs.filter }}
+          TYPECHECK: ${{ needs.scope.outputs.typecheck }}
           FORCE: ${{ needs.scope.outputs.force }}
         run: |
           tasks=()
           filters=()
           if [ "$CODE" = true ]; then
-            tasks+=(build lint typecheck)
+            tasks+=(build lint)
             # "--filter=a --filter=b", or empty for everything; split on spaces, never globbed.
             read -ra filters <<< "$FILTER"
           fi
@@ -224,7 +221,14 @@ jobs:
           fi
           force=()
           if [ "$FORCE" = true ]; then force=(--force); fi
-          pnpm turbo run "${tasks[@]}" "${filters[@]}" "${force[@]}" --continue --concurrency=2 --summarize
+          status=0
+          pnpm turbo run "${tasks[@]}" "${filters[@]}" "${force[@]}" --continue --concurrency=2 --summarize || status=$?
+          if [ "$CODE" = true ]; then
+            # "--filter=...a --filter=...b" (a, b and their dependents), or empty for everything.
+            read -ra typecheck <<< "$TYPECHECK"
+            pnpm turbo run typecheck "${typecheck[@]}" "${force[@]}" --continue --concurrency=2 --summarize || status=$?
+          fi
+          exit "$status"
       - name: Turbo summary
         if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' }}
         continue-on-error: true

@@ -4,10 +4,11 @@
 // everything removed on exit. Detach it and read the summary later; an ssh drop does not stop it.
 // It may use a fifth of the machine and no more: the rest is the app's (see "The limit" below).
 //
-//   pnpm checks                         everything (= --all)
-//   pnpm checks --changed [--base ref]  the packages a change affects and their dependents
-//                                       (ci-scope.mjs, as CI decides; a vitest, turbo or lockfile
-//                                       change is everything)
+//   pnpm checks [--base ref]            what changed since the merge base with origin/dev (the
+//                                       default, also --changed), as CI scopes it (ci-scope.mjs):
+//                                       the changed packages are tested, their dependents only
+//                                       typechecked; root changes run the script tests
+//   pnpm checks --all                   everything (by hand only; nothing runs it by default)
 //   pnpm checks --only engine --only db only these packages (name, folder, or the name's last part)
 //   pnpm checks --backends sqlite       the database suites on these backends only (pg,sqlite)
 //   pnpm checks --ref origin/feat/x     check out this ref (detached) first; refuses local changes
@@ -548,6 +549,7 @@ function options(argv) {
     },
   });
   if (values.all && values.changed) throw new Error("--all and --changed: pick one");
+  if (values.changed && values.only.length > 0) throw new Error("--changed and --only: pick one");
   const backends = values.backends
     .split(",")
     .map((b) => b.trim())
@@ -617,7 +619,7 @@ export function limitText(limit, { cpus, memoryMb }) {
 const USAGE = readFileSync(SELF, "utf8")
   .split("\n")
   .filter((l) => l.startsWith("//"))
-  .slice(0, 23)
+  .slice(0, 25)
   .map((l) => l.replace(/^\/\/ ?/, ""))
   .join("\n");
 
@@ -1029,6 +1031,7 @@ async function checks(o) {
     let everything = true;
     let lintRoot = true;
     let scripts = true;
+    let typecheckFilters;
     if (o.only.length > 0) {
       chosen = pickPackages(all, o.only);
       everything = false;
@@ -1036,18 +1039,21 @@ async function checks(o) {
       scripts = false;
       summary.mode = "only";
       summary.reasons.push(`--only ${chosen.map((p) => p.name).join(", ")}`);
-    } else if (o.changed) {
+    } else if (!o.all) {
       const refExists = (ref) =>
         spawnSync("git", ["rev-parse", "--verify", "-q", `${ref}^{commit}`], { cwd: ROOT })
           .status === 0;
       if (!o.base && !dry)
         spawnSync("git", ["fetch", "--quiet", "origin", "dev"], { cwd: ROOT, stdio: "ignore" });
+      // As CI scopes it (ci-scope.mjs): the changed packages are tested, their dependents only
+      // typechecked; a change outside the packages runs the script tests.
       const s = scope({ base: defaultBase(o.base, refExists, process.env) }, localRepo(ROOT));
       summary.mode = `changed (${s.mode})`;
       summary.reasons.push(...s.reasons);
       if (s.mode !== "full") {
         chosen = all.filter((p) => s.packages.includes(p.name));
         everything = false;
+        typecheckFilters = s.typecheck ? s.typecheck.split(" ").filter(Boolean) : [];
         lintRoot = s.lint_root;
         scripts = s.scripts;
       }
@@ -1058,14 +1064,25 @@ async function checks(o) {
     }
     const doStatic = !o["tests-only"] && chosen.length > 0;
     const filters = everything ? [] : chosen.map((p) => `--filter=${p.name}`);
+    typecheckFilters ??= filters;
 
     // Shards only pay when jobs run side by side: each one collects its modules again.
     const shards = o.cap > 1 ? SHARDS : {};
     const tests = testJobs(chosen, { backends: o.backends, shards });
     const { builds, testNeedsBuild } =
       chosen.length > 0
-        ? buildsNeeded(["test", ...(doStatic ? ["typecheck", "lint"] : [])], filters)
+        ? buildsNeeded(["test", ...(doStatic ? ["lint"] : [])], filters)
         : { builds: [], testNeedsBuild: new Map() };
+    if (doStatic && typecheckFilters !== filters) {
+      // The dependents' typecheck needs their dependencies built too.
+      for (const b of buildsNeeded(["typecheck"], typecheckFilters).builds)
+        if (!builds.includes(b)) builds.push(b);
+      builds.sort();
+    } else if (doStatic) {
+      for (const b of buildsNeeded(["typecheck"], filters).builds)
+        if (!builds.includes(b)) builds.push(b);
+      builds.sort();
+    }
 
     // Postgres starts now; the jobs that need it wait for it.
     let pgUrl = null;
@@ -1116,15 +1133,14 @@ async function checks(o) {
     const afterBuild = builds.length > 0 ? ["build"] : [];
     if (doStatic) {
       // --only: the builds they need ran in the build job; turbo restores nothing under the tests.
-      const tail = [
-        "--only",
-        ...filters,
-        "--concurrency=1",
-        "--output-logs=errors-only",
-        "--continue",
-      ];
-      jobs.push(command("typecheck", turbo, ["run", "typecheck", ...tail], { after: afterBuild }));
-      jobs.push(command("lint", turbo, ["run", "lint", ...tail], { after: afterBuild }));
+      const tail = ["--only", "--concurrency=1", "--output-logs=errors-only", "--continue"];
+      // Lint the changed packages; typecheck them and their dependents.
+      jobs.push(
+        command("typecheck", turbo, ["run", "typecheck", ...typecheckFilters, ...tail], {
+          after: afterBuild,
+        }),
+      );
+      jobs.push(command("lint", turbo, ["run", "lint", ...filters, ...tail], { after: afterBuild }));
     }
     if (lintRoot) jobs.push(command("lint-root", "pnpm", ["lint:root"]));
     if (scripts) {

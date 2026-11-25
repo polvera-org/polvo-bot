@@ -23,33 +23,35 @@ const WORKSPACE = [
   { name: "@polvo/web", path: "apps/web" },
   { name: "@polvo/db", path: "packages/db" },
 ];
-const decided = (files, affected = []) =>
-  decide({ base: "b", files, packages: WORKSPACE, affected });
+const decided = (files) => decide({ base: "b", files, packages: WORKSPACE });
 const lines = (p) => p.run.map(commandLine);
 const skippedNames = (p) => p.skipped.map((k) => k.name);
 
 describe("plan", () => {
-  test("apps/web only: build, lint, typecheck and test for web (and api, its contract tests); scripts and isolation skipped", () => {
-    const p = plan(decided(["apps/web/src/App.tsx"], ["@polvo/web"]));
+  test("apps/web only: build, lint and test web, typecheck it and its dependents; scripts and isolation skipped", () => {
+    const p = plan(decided(["apps/web/src/App.tsx"]));
     assert.deepEqual(lines(p), [
-      "pnpm turbo run build lint typecheck --filter=@polvo/api --filter=@polvo/web --continue",
-      "pnpm turbo run test --filter=@polvo/api --filter=@polvo/web --continue",
+      "pnpm turbo run build lint lint:root --filter=@polvo/web --filter=// --continue",
+      "pnpm turbo run typecheck --filter=...@polvo/web --continue",
+      "pnpm turbo run test --filter=@polvo/web --continue",
     ]);
     assert.deepEqual(skippedNames(p), ["script tests", "isolation"]);
   });
 
   test("in Polvo's sandbox: turbo runs one task at a time", () => {
-    const p = plan(decided(["apps/web/src/App.tsx"], ["@polvo/web"]), { sandbox: true });
+    const p = plan(decided(["apps/web/src/App.tsx"]), { sandbox: true });
     assert.deepEqual(lines(p), [
-      "pnpm turbo run build lint typecheck --filter=@polvo/api --filter=@polvo/web --continue --concurrency=1",
-      "pnpm turbo run test --filter=@polvo/api --filter=@polvo/web --continue --concurrency=1",
+      "pnpm turbo run build lint lint:root --filter=@polvo/web --filter=// --continue --concurrency=1",
+      "pnpm turbo run typecheck --filter=...@polvo/web --continue --concurrency=1",
+      "pnpm turbo run test --filter=@polvo/web --continue --concurrency=1",
     ]);
   });
 
-  test("full: every package, the root lint, the script tests and shellcheck", () => {
-    const p = plan(fullScope("b", ["turbo.json changed"]));
+  test("full (asked for): every package, the root lint, the script tests and shellcheck", () => {
+    const p = plan(fullScope("b", ["manual run: everything"]));
     assert.deepEqual(lines(p), [
-      "pnpm turbo run build lint typecheck lint:root --continue",
+      "pnpm turbo run build lint lint:root --continue",
+      "pnpm turbo run typecheck --continue",
       "pnpm turbo run test --continue",
       "pnpm test:scripts",
       `shellcheck -S warning deploy/workspace/install.sh deploy/workspace/polvo deploy/workspace/release-assets.sh deploy/homelab/backup.sh deploy/homelab/restore.sh`,
@@ -58,10 +60,10 @@ describe("plan", () => {
   });
 
   test("a script and a package: the root task gets its own filter next to the package's", () => {
-    const p = plan(decided(["scripts/dev-stack.mjs", "packages/db/src/a.ts"], ["@polvo/db"]));
+    const p = plan(decided(["scripts/dev-stack.mjs", "packages/db/src/a.ts"]));
     assert.equal(
       lines(p)[0],
-      "pnpm turbo run build lint typecheck lint:root --filter=@polvo/db --filter=// --continue",
+      "pnpm turbo run build lint lint:root --filter=@polvo/db --filter=// --continue",
     );
   });
 
@@ -189,7 +191,5 @@ describe("in a git repository", () => {
       "apps/web/src/new.ts",
       "packages/db/src/b.ts",
     ]);
-    // No node_modules here: asking turbo for the dependents throws (ci-scope turns that into full).
-    assert.throws(() => r.affected(base), /turbo is not installed/);
   });
 });

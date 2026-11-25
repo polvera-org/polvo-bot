@@ -277,10 +277,11 @@ Every test command, and how to create the scratch database, is in "Tests" in
 lint, typecheck, test) on `ubuntu-24.04`, against Postgres 17 with pgvector. The full guide is
 "Continuous integration" in [CONTRIBUTING.md](../CONTRIBUTING.md#continuous-integration); in short:
 
-- **PRs into `dev` or `main`:** the affected packages only (`check (affected)`), or the full suite
-  when the PR changes any file outside `apps/` and `packages/`. **Pushes to `dev` and `main`:** the
-  full suite, with turbo's cache. **Docs only** (root Markdown, `docs/` except `docs/design/`):
-  CI does not run. Drafts and the `dev` to `main` PR are skipped.
+- **PRs into `dev` or `main`, and pushes to them:** only the changed packages are tested (a file
+  under the package changed); their dependents are typechecked, not tested. A change outside the
+  packages runs the script tests. The full suite only when someone runs the workflow by hand with
+  "Check everything". **Docs only** (root Markdown, `docs/` except `docs/design/`): CI does not
+  run. Drafts and the `dev` to `main` PR are skipped.
 - **Postgres in CI** is a `pgvector/pgvector:0.8.0-pg17` container on `127.0.0.1:5440`, with
   `TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. Locally the database suites skip when
   `TEST_DATABASE_URL` is unset or Postgres does not answer; with `POLVO_REQUIRE_TEST_DB`
