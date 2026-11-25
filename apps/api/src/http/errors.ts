@@ -2,6 +2,7 @@
 // status from shared's `API_ERROR_STATUS`. Package errors are mapped here and nowhere else, so a
 // route only throws. Ported from dex `lib/errors.ts` and the error handler of `app.ts`.
 import { AutomationError } from "@polvo/automations";
+import { CodedError } from "@polvo/base";
 import { EngineError, HarnessLoginError } from "@polvo/engine";
 import type { EngineErrorCode, HarnessLoginErrorCode } from "@polvo/engine";
 import { KernelError, PluginConfigError } from "@polvo/kernel";
@@ -26,15 +27,16 @@ export function errorBody(code: ErrorCode, message: string, details?: unknown): 
 }
 
 /** Thrown by routes; the error handler answers it as is. */
-export class ApiError extends Error {
+export class ApiError extends CodedError<ErrorCode, unknown> {
   readonly status: number;
   constructor(
-    readonly code: ErrorCode,
+    code: ErrorCode,
     message: string,
-    readonly details?: unknown,
+    details?: unknown,
     status?: number,
+    options: { cause?: unknown } = {},
   ) {
-    super(message);
+    super(code, message, { ...options, details });
     this.name = "ApiError";
     this.status = status ?? statusOf(code);
   }

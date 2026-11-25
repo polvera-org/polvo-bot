@@ -1,6 +1,6 @@
 # @polvo/kernel
 
-The plugin runtime, and every contract a plugin, the engine or the automation runner builds against. It imports `zod` and node builtins, nothing else of ours.
+The plugin runtime, and every contract a plugin, the engine or the automation runner builds against. It imports `zod`, node builtins and `@polvo/base` (the error base and small helpers), nothing else of ours.
 
 | Import | What is in it |
 | --- | --- |

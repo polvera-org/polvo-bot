@@ -1,4 +1,6 @@
 // Errors the kernel throws. Each has a stable `code` so callers branch without string matching.
+import { CodedError } from "@polvo/base";
+import type { CodedErrorOptions } from "@polvo/base";
 
 export type KernelErrorCode =
   | "service_taken"
@@ -30,12 +32,10 @@ export type KernelErrorCode =
   /** The contract exists but this build does not implement it yet. */
   | "not_implemented";
 
-export class KernelError extends Error {
-  readonly code: KernelErrorCode;
-  constructor(code: KernelErrorCode, message: string) {
-    super(message);
+export class KernelError extends CodedError<KernelErrorCode> {
+  constructor(code: KernelErrorCode, message: string, options?: CodedErrorOptions<Record<string, unknown>>) {
+    super(code, message, options);
     this.name = "KernelError";
-    this.code = code;
   }
 }
 
@@ -68,5 +68,4 @@ export class PluginConfigError extends KernelError {
   }
 }
 
-export const errorMessage = (err: unknown): string =>
-  err instanceof Error ? err.message : typeof err === "string" ? err : JSON.stringify(err);
+export { errorMessage } from "@polvo/base";
