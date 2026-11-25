@@ -295,7 +295,9 @@ function Loaded({ plugin, all }: { plugin: Plugin; all: Plugin[] }) {
               form={form}
               onSubmit={() => void save()}
               tucked={
-                signIn?.available
+                // A sign-in kept as a login file (Codex, Antigravity) fills no field: the API key
+                // beside it is another way to pay, so it stays in the open.
+                signIn?.available && signIn.slot
                   ? { keys: [signIn.slot], summary: "Paste a token instead" }
                   : undefined
               }

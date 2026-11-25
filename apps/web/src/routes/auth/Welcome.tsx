@@ -532,7 +532,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
           text: canThink ? "This computer is ready." : "Your agents need a program to think with.",
         },
       ];
-      lead_ = <p>Like Claude Code or Cursor. polvo only looks; it never installs one.</p>;
+      lead_ = <p>{programsLead(status.harnesses)} polvo only looks; it never installs one.</p>;
       body = (
         <>
           <RowGroup title="On this computer" aria-busy={recheck.isPending || undefined}>
@@ -633,7 +633,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
           ) : null}
           {target && !canThink ? (
             <Banner tone="info" title={`${target.name}'s chat will be waiting.`}>
-              It answers once Claude Code or Cursor is ready here.
+              It answers once {orNames(status.harnesses) || "a program"} is ready here.
             </Banner>
           ) : null}
           {failure ? (
@@ -798,6 +798,17 @@ function HarnessRow({ harness: h, othersReady }: { harness: HarnessCheck; others
     </div>
   );
 }
+
+/** "Claude Code or Cursor": the programs the setup check looked for. */
+function orNames(harnesses: HarnessCheck[]): string {
+  const names = harnesses.map((h) => h.name);
+  return names.length <= 1
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1] ?? ""}`;
+}
+
+const programsLead = (harnesses: HarnessCheck[]): string =>
+  harnesses.length > 0 ? `Like ${orNames(harnesses)}.` : "A program such as Claude Code.";
 
 function summarise(harnesses: HarnessCheck[]): string {
   const ready = harnesses.filter((h) => h.ready).map((h) => h.name);

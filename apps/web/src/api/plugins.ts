@@ -188,6 +188,9 @@ export const sendHarnessSignInCode = (id: string, sessionId: string, code: strin
   request<HarnessSignIn>(`${path(id)}/sign-in/code`, { method: "POST", body: { sessionId, code } });
 export const cancelHarnessSignIn = (id: string, sessionId: string) =>
   request<HarnessSignIn>(`${path(id)}/sign-in/cancel`, { method: "POST", body: { sessionId } });
+/** Removes a sign-in the server keeps as a login file (Codex, Antigravity). */
+export const signOutHarness = (id: string) =>
+  request<HarnessSignIn>(`${path(id)}/sign-out`, { method: "POST" });
 
 /** How often the page asks again while a sign-in runs. */
 export const HARNESS_SIGN_IN_POLL_MS = 1000;
@@ -215,7 +218,7 @@ export function useHarnessSignIn(id: string, enabled = true) {
   });
 }
 
-/** Start, send the code, cancel: each answers the fresh status, which replaces the cached one. */
+/** Start, send the code, cancel, sign out: each answers the fresh status, which replaces the cached one. */
 export function useHarnessSignInActions(id: string) {
   const qc = useQueryClient();
   const spaceId = useActiveSpaceId();
@@ -232,5 +235,6 @@ export function useHarnessSignInActions(id: string) {
       mutationFn: (sessionId: string) => cancelHarnessSignIn(id, sessionId),
       onSuccess: put,
     }),
+    signOut: useMutation({ mutationFn: () => signOutHarness(id), onSuccess: put }),
   };
 }

@@ -72,6 +72,18 @@ const PINNED: Record<string, { name: string; version: string; bytes: number; hos
     bytes: 175_500_000,
     host: "downloads.cursor.com",
   },
+  codex: {
+    name: "Codex ACP adapter",
+    version: "2.12.0",
+    bytes: 96_000_000,
+    host: "registry.npmjs.org",
+  },
+  antigravity: {
+    name: "Antigravity CLI",
+    version: "1.5.17",
+    bytes: 278_000_000,
+    host: "storage.googleapis.com",
+  },
 };
 export const INSTALL_MS = 2000;
 
@@ -127,54 +139,103 @@ function installDto(ctx: MockContext, id: string): HarnessInstallDto {
  * `SIGN_IN_LINK_MS`, then the code. A code `<8 or more characters>#<MOCK_SIGN_IN_STATE>` is
  * accepted, one starting with "refused" is turned down the way Claude does, any other shape is a
  * 400 on the field. The token is never kept: only that the slot holds one.
+ *
+ * Codex and Antigravity keep a login file instead of a token (`slot: null`). Codex shows a link
+ * and a one-time code and takes nothing back: the mock plays the owner finishing on OpenAI's page
+ * `SIGN_IN_DEVICE_MS` after the code shows. Antigravity takes a pasted code or the whole address
+ * Google sent the owner to (anything ending in `MOCK_SIGN_IN_STATE`; "refused…" is turned down).
  */
 export const SIGN_IN_LINK_MS = 400;
 export const SIGN_IN_CHECK_MS = 600;
-const SIGN_IN_SLOT: Record<string, string> = { claude: "token" };
+export const SIGN_IN_DEVICE_MS = 3000;
 export const MOCK_SIGN_IN_STATE = "mockStateMockStateMockState00";
 export const MOCK_SIGN_IN_URL = `https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=mockChallengeMockChallengeMockChallenge00&code_challenge_method=S256&state=${MOCK_SIGN_IN_STATE}`;
+export const MOCK_CODEX_SIGN_IN_URL = "https://auth.openai.com/codex/device";
+export const MOCK_CODEX_SIGN_IN_CODE = "QK7D-M4XWP";
+export const MOCK_ANTIGRAVITY_SIGN_IN_URL = `https://accounts.google.com/o/oauth2/v2/auth?client_id=mock.apps.googleusercontent.com&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&code_challenge=mockChallengeMockChallengeMockChallenge00&code_challenge_method=S256&state=${MOCK_SIGN_IN_STATE}`;
 const WHOLE_CODE = "Paste the whole code from the Claude page: two parts joined by #.";
 
+interface MockSignIn {
+  /** The secret field a token lands in; null: a login file is kept instead. */
+  slot: string | null;
+  /** The CLI as the sign-in names it. */
+  name: string;
+  account: string;
+  url: string;
+  /** A one-time code typed on the vendor's page. */
+  code: string | null;
+  /** Whether a code is pasted back. */
+  paste: boolean;
+}
+const SIGN_IN: Record<string, MockSignIn> = {
+  claude: { slot: "token", name: "Claude Code", account: "Claude", url: MOCK_SIGN_IN_URL, code: null, paste: true },
+  codex: {
+    slot: null,
+    name: "Codex",
+    account: "ChatGPT",
+    url: MOCK_CODEX_SIGN_IN_URL,
+    code: MOCK_CODEX_SIGN_IN_CODE,
+    paste: false,
+  },
+  antigravity: {
+    slot: null,
+    name: "Antigravity",
+    account: "Google",
+    url: MOCK_ANTIGRAVITY_SIGN_IN_URL,
+    code: null,
+    paste: true,
+  },
+};
+
 function signInDto(ctx: MockContext, id: string): HarnessSignInDto {
-  const slot = SIGN_IN_SLOT[id];
-  const pin = PINNED[id];
-  if (!slot || !pin) throw notFound("A sign-in for that plugin");
-  const rt = runtimeOf(ctx, id);
+  const kind = SIGN_IN[id];
+  if (!kind || !PINNED[id]) throw notFound("A sign-in for that plugin");
+  const { slot } = kind;
+  let rt = runtimeOf(ctx, id);
   let s = rt.signIn;
   const since = s ? Date.parse(ctx.now()) - Date.parse(s.at) : 0;
   const move = (next: Partial<NonNullable<PluginRuntimeRow["signIn"]>>, extra = {}) => {
     s = { ...s!, ...next, at: ctx.now() };
-    ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { signIn: s, ...extra });
+    rt = ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { signIn: s, ...extra }) ?? rt;
   };
+  /** Where a finished sign-in lands: the token's field, or the kept login file. */
+  const landed = () =>
+    slot
+      ? { secretsSet: [...new Set([...rt.secretsSet, slot])], checkedAt: ctx.now() }
+      : { loginKept: true, checkedAt: ctx.now() };
   if (s?.state === "starting" && since >= SIGN_IN_LINK_MS) move({ state: "waiting" });
-  if (s?.state === "waiting" && Date.parse(ctx.now()) > Date.parse(s.expiresAt))
+  else if (s?.state === "waiting" && Date.parse(ctx.now()) > Date.parse(s.expiresAt))
     move({ state: "expired" });
-  if (s?.state === "checking" && since >= SIGN_IN_CHECK_MS)
+  // A one-time code: the owner finishes on the vendor's page, and the sign-in ends by itself.
+  else if (s?.state === "waiting" && !kind.paste && since >= SIGN_IN_DEVICE_MS)
+    move({ state: "signed_in" }, landed());
+  else if (s?.state === "checking" && since >= SIGN_IN_CHECK_MS)
     move(
       s.accepted
         ? { state: "signed_in" }
         : {
             state: "failed",
-            error:
-              "Claude did not accept that code. It may be incomplete, used already, or from an earlier try. Start again to get a new link.",
+            error: `${kind.account} did not accept that code. It may be incomplete, used already, or from an earlier try. Start again to get a new link.`,
           },
-      s.accepted
-        ? { secretsSet: [...new Set([...rt.secretsSet, slot])], checkedAt: ctx.now() }
-        : {},
+      s.accepted ? landed() : {},
     );
   const missing = rt.scenario === "not_installed" || rt.scenario === "install_fails";
+  const waiting = s?.state === "waiting";
   return {
     pluginId: id,
-    name: pin.name,
+    name: kind.name,
     available: true,
     reason: null,
     installed: !missing,
     slot,
+    signedIn: slot ? null : rt.loginKept === true,
     session: s
       ? {
           id: s.id,
           state: s.state,
-          url: s.state === "waiting" ? MOCK_SIGN_IN_URL : null,
+          url: waiting ? kind.url : null,
+          code: waiting ? kind.code : null,
+          paste: kind.paste,
           expiresAt: s.expiresAt,
           error: s.error,
         }
@@ -221,6 +282,8 @@ function programHealth(
     tokenKey: string;
     loginCommand: string;
     where: string;
+    /** Codex, Antigravity: signed in from the page (a kept login file) or with a pasted key only. */
+    fromPage?: { account: string };
   },
 ): Omit<PluginHealth, "checkedAt"> {
   const configured = typeof cfg.binaryPath === "string" && cfg.binaryPath ? cfg.binaryPath : p.bin;
@@ -244,12 +307,14 @@ function programHealth(
     };
   }
   const withToken = rt.secretsSet.includes(p.tokenKey);
-  const signedIn = withToken || rt.scenario !== "not_signed_in";
+  const signedIn = withToken || (p.fromPage ? rt.loginKept === true : rt.scenario !== "not_signed_in");
   if (!signedIn) {
     return {
       status: "unavailable",
       message: `${p.name} is installed but not signed in.`,
-      fix: `Run \`${p.loginCommand}\` once in a terminal and sign in, then check again. Or paste a token below.`,
+      fix: p.fromPage
+        ? `Log in with your ${p.fromPage.account} account below, then check again. Or paste an API key.`
+        : `Run \`${p.loginCommand}\` once in a terminal and sign in, then check again. Or paste a token below.`,
       detail: { version: p.version },
       checks: [
         check("installed", "Installed", "ok", `At ${configured}`),
@@ -269,7 +334,13 @@ function programHealth(
         "signedin",
         "Signed in",
         "ok",
-        withToken ? "With the token you saved" : "With this computer's login",
+        withToken
+          ? p.fromPage
+            ? "With the API key you saved"
+            : "With the token you saved"
+          : p.fromPage
+            ? `With your ${p.fromPage.account} account`
+            : "With this computer's login",
       ),
     ],
   };
@@ -297,6 +368,26 @@ function healthOf(
       tokenKey: "apiKey",
       loginCommand: "cursor-agent login",
       where: "cursor.com/cli",
+    });
+  if (m.id === "codex")
+    return programHealth(rt, cfg, {
+      name: "Codex",
+      bin: "codex-acp",
+      version: "2.12.0",
+      tokenKey: "apiKey",
+      loginCommand: "codex login",
+      where: "from this page",
+      fromPage: { account: "ChatGPT" },
+    });
+  if (m.id === "antigravity")
+    return programHealth(rt, cfg, {
+      name: "Antigravity",
+      bin: "agy",
+      version: "1.5.17",
+      tokenKey: "apiKey",
+      loginCommand: "agy",
+      where: "from this page",
+      fromPage: { account: "Google" },
     });
   if (m.id === "slack") {
     const need = [
@@ -417,7 +508,7 @@ function requiredBy(ctx: MockContext, id: string): AutomationRow[] {
 
 /** As the engine's `autonomyUnsupported`: why a harness never works without asking. */
 export const autonomyUnsupported = (name: string): string =>
-  `${name} cannot work without asking in polvo. Only Claude Code can: for the others, what their skip-permissions mode does to the deny rules and to polvo's tools has not been checked. Its runs ask as usual.`;
+  `${name} cannot work without asking in polvo. What its own skip-permissions mode does to the deny rules and to polvo's tools has not been checked, so its runs ask as usual. Where its plugin has an Approvals setting, "auto" there lets it answer its own requests.`;
 
 /** `GET /agent-editor/options` programs: every harness plugin, switched on or not, and why not ready. */
 export function programOptions(ctx: MockContext): AgentProgramOption[] {
@@ -439,10 +530,10 @@ export function programOptions(ctx: MockContext): AgentProgramOption[] {
             ? (dto.status.health?.message ?? `${h.name} is not ready.`)
             : `${m.name} is switched off. Switch it on in Plugins to use it.`,
         models: on ? h.models : [],
-        // The real API reads this from each harness's capabilities: Claude always takes more
-        // folders (`--add-dir`), Cursor only on a 2026.x CLI. The mock plays an older Cursor CLI,
-        // so the single-folder note has a harness to show on.
-        manyFolders: h.id === "claude",
+        // The real API reads this from each harness's capabilities: Claude, Codex and Antigravity
+        // always take more folders, Cursor only on a 2026.x CLI. The mock plays an older Cursor
+        // CLI, so the single-folder note has a harness to show on.
+        manyFolders: h.id !== "cursor",
         // As the real harnesses' `capabilities.autonomy`: Claude Code only (D3, 2026-11-20).
         autonomy: h.id === "claude",
         autonomyReason: h.id === "claude" ? null : autonomyUnsupported(h.name),
@@ -760,7 +851,7 @@ export const routes = [
         throw new HttpError("validation_error", "Unknown demo state");
       patch.scenario = v.scenario as PluginScenario;
     }
-    if (v.forgetSecrets) patch.secretsSet = [];
+    if (v.forgetSecrets) Object.assign(patch, { secretsSet: [], loginKept: false });
     // A new demo state starts without a pretend install running or failed.
     if (v.scenario !== undefined)
       Object.assign(patch, {
@@ -812,22 +903,30 @@ export const routes = [
     if (!now.session || now.session.id !== v.sessionId)
       throw new HttpError("not_found", "That sign-in is over. Start again to get a new link.");
     if (now.session.state !== "waiting") throw conflict("That sign-in is not waiting for a code.");
-    const [first, second, ...rest] = v.code.trim().split("#");
     const bad = (message: string) =>
       invalid(message, { reason: "bad_code", issues: [{ key: "code", message }] });
-    if (!first || !second || rest.length > 0 || first.length < 8) throw bad(WHOLE_CODE);
-    if (second !== MOCK_SIGN_IN_STATE)
-      throw bad(
-        "That code belongs to another sign-in. Open the link shown here, then paste the code it gives you.",
-      );
+    const pasted = v.code.trim();
+    let refused: boolean;
+    if (id === "claude") {
+      const [first, second, ...rest] = pasted.split("#");
+      if (!first || !second || rest.length > 0 || first.length < 8) throw bad(WHOLE_CODE);
+      if (second !== MOCK_SIGN_IN_STATE)
+        throw bad(
+          "That code belongs to another sign-in. Open the link shown here, then paste the code it gives you.",
+        );
+      refused = first.startsWith("refused");
+    } else {
+      // Antigravity: the authorization code, or the whole address Google sent the owner to.
+      if (!now.session.paste) throw conflict("That sign-in is not waiting for a code.");
+      if (pasted.length < 8 || !pasted.endsWith(MOCK_SIGN_IN_STATE))
+        throw bad(
+          "That is not this sign-in's code. Paste the authorization code, or the full address of the page Google sent you to.",
+        );
+      refused = pasted.startsWith("refused");
+    }
     const rt = runtimeOf(ctx, id);
     ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, {
-      signIn: {
-        ...rt.signIn!,
-        state: "checking",
-        at: ctx.now(),
-        accepted: !first.startsWith("refused"),
-      },
+      signIn: { ...rt.signIn!, state: "checking", at: ctx.now(), accepted: !refused },
     });
     return signInDto(ctx, id);
   }),
@@ -844,6 +943,17 @@ export const routes = [
         signIn: { ...rt.signIn!, state: "cancelled", at: ctx.now() },
       });
     }
+    return signInDto(ctx, id);
+  }),
+
+  /** Removes a kept sign-in (Codex, Antigravity). 404 for a plugin that keeps none. */
+  route("POST", "/plugins/:id/sign-out", (ctx) => {
+    const id = ctx.params.id ?? "";
+    const now = signInDto(ctx, id);
+    if (now.slot !== null) throw notFound("A sign-in to remove for that plugin");
+    ctx.db
+      .table<PluginRuntimeRow>(RUNTIME)
+      .update(runtimeOf(ctx, id).id, { loginKept: false, checkedAt: ctx.now() });
     return signInDto(ctx, id);
   }),
 
