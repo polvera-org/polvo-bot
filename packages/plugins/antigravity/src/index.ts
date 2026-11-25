@@ -15,6 +15,7 @@ export {
   antigravityProfile,
   signInDir,
   AGY_AUTO_UPDATE_OFF,
+  ANTIGRAVITY_LOGIN_STORE,
   AGY_TOKEN_FILE,
   ANTIGRAVITY_CAPABILITIES,
   ANTIGRAVITY_ID,
@@ -22,6 +23,13 @@ export {
   type AcpLink,
 } from "./profile.js";
 export { ANTIGRAVITY_DEFAULT_MODEL, ANTIGRAVITY_MODELS } from "./models.js";
+export {
+  antigravityLoginReader,
+  antigravityLoginRecipe,
+  checkAntigravityCode,
+  ANTIGRAVITY_LOGIN_FAILED,
+  ANTIGRAVITY_LOGIN_HOSTS,
+} from "./login.js";
 export { ANTIGRAVITY_CLI_PIN, ANTIGRAVITY_MANIFESTS, type AntigravityPin } from "./pin.js";
 export {
   antigravityRecipe,

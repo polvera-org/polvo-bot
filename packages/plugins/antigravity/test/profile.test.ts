@@ -1,7 +1,7 @@
 // The Antigravity profile on the scripted agent: launch and env, the per-run folders, the persona
 // in `_meta` (the same bytes on new and resume), hardening to `default`, polvo's tools matched by
 // name, cards from agy's own shapes, a refusal that ends the turn, the control-file strip.
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readlinkSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -16,6 +16,7 @@ import {
   antigravityHomes,
   antigravityLinks,
   antigravityProfile,
+  ANTIGRAVITY_LOGIN_STORE,
 } from "../src/index.js";
 import { AGY_CALLS, API_KEY, agyOptions, agyPermission, fakePermissions } from "./support.js";
 
@@ -70,6 +71,16 @@ describe("launch", () => {
     expect(existsSync(join(req.runDir, "agy-gemini"))).toBe(false);
   });
 
+  it("bills the space's Google sign-in as declared (subscription) and an API key per use", async () => {
+    const declared = { mode: "subscription" as const };
+    const space = createAcpHarness(antigravityProfile, agyOptions({ auth: (fn) => fn({ kind: "space" }), billing: declared }));
+    await collectRun(await space.start(request()));
+    expect(space.billing?.mode).toBe("subscription");
+    const keyed = createAcpHarness(antigravityProfile, agyOptions({ billing: declared }));
+    await collectRun(await keyed.start(request()));
+    expect(keyed.billing?.mode).toBe("metered");
+  });
+
   it("refuses a binary that is not an absolute path", async () => {
     const req = request();
     const { events } = await run(req, { bins: { antigravity: "agy" } });
@@ -86,7 +97,7 @@ describe("homes and links", () => {
     expect(homes.env).toEqual({ HOME: join(req.runDir, "agy-home") });
     expect(homes.args).toEqual(["--gemini-dir", join(req.runDir, "agy-gemini")]);
     for (const p of homes.perRun) expect(p.startsWith(`${req.runDir}/`)).toBe(true);
-    expect(homes.make).toEqual(["/data/state/abc/antigravity/conversations", "/data/state/abc/antigravity/signin"]);
+    expect(homes.make).toEqual(["/data/state/abc/antigravity/conversations"]);
     expect(antigravityHomes({ ...req, stateDir: undefined }).make).toEqual([]);
   });
 
@@ -99,10 +110,25 @@ describe("homes and links", () => {
   });
 
   it("the space's sign-in links its one token file", () => {
-    expect(antigravityLinks({ req, auth: { kind: "none" } })).toContainEqual({
+    expect(antigravityLinks({ req, auth: { kind: "none" } })).toHaveLength(1);
+    expect(antigravityLinks({ req, auth: { kind: "space" } })).toContainEqual({
       path: join(cli(), "antigravity-oauth-token"),
       target: "/data/state/abc/antigravity/signin/antigravity-oauth-token",
     });
+  });
+
+  it("a run with a state folder gets both links into it", async () => {
+    const r = request();
+    const stateDir = join(r.home, "..", "state");
+    mkdirSync(stateDir);
+    const h = createAcpHarness(antigravityProfile, agyOptions({ auth: (fn) => fn({ kind: "space" }) }));
+    const prepared = await h.prepare({ ...r, stateDir });
+    const dir = join(r.runDir, "agy-gemini", "antigravity-cli");
+    expect(readlinkSync(join(dir, "conversations"))).toBe(join(stateDir, "antigravity", "conversations"));
+    expect(readlinkSync(join(dir, "antigravity-oauth-token"))).toBe(join(stateDir, ANTIGRAVITY_LOGIN_STORE));
+    expect(statSync(join(stateDir, "antigravity", "conversations")).isDirectory()).toBe(true);
+    await prepared.cleanup();
+    expect(existsSync(join(r.runDir, "agy-gemini"))).toBe(false);
   });
 
   it("a developer's login links their token file and, for macOS, their keychains", () => {
