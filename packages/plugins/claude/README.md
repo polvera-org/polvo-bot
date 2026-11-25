@@ -85,7 +85,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages
   [--append-system-prompt-file <runDir>/claude-instructions.md] [--plugin-dir <runDir>/claude-plugin]
 ```
 
-Prompt and attachment paths go on stdin. Env adds `MCP_TOOL_TIMEOUT=660000`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`, `DISABLE_UPDATES=1` (`req.env` wins over these), and `POLVO_BUILD_PATH` in front of the run's PATH.
+Prompt and attachment paths go on stdin, behind the run's context (`req.context`: the time, a carried summary, the record) in a nonce-tagged `<polvo-context-N>` block and the message in `<owner-message-N>`; the instructions file holds `req.instructions` alone, the same bytes every run of a session. Env adds `MCP_TOOL_TIMEOUT=660000`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`, `DISABLE_UPDATES=1` (`req.env` wins over these), and `POLVO_BUILD_PATH` in front of the run's PATH.
 
 `--settings` applies even with `--setting-sources ""`; it is the only settings layer a run sees. It always holds `autoMemoryEnabled: false`, and `permissions.disableBypassPermissionsMode: "disable"` on every run except one the engine's gate let work without asking (`RunRequest.autonomy`, see below). Verified: with both off switches, `system/init` lists no memory paths; through a logging CONNECT proxy only `api.anthropic.com` was reached (nonessential traffic on, a telemetry host was reached too).
 
