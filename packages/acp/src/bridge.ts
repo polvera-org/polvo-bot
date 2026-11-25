@@ -156,7 +156,7 @@ export function answerFor(options: Option[], allow: boolean): Record<string, unk
 export async function answerPermission(i: BridgeInput): Promise<Record<string, unknown>> {
   const options = optionsOf(i.params);
   try {
-    return await answer(i, options);
+    return await answerRequest(i, options);
   } catch (err) {
     i.options.log.warn({ err, runId: i.req.runId }, "acp permission request refused: it could not be decided");
     i.state.deniedLast = "polvo refused a request it could not read";
@@ -164,7 +164,7 @@ export async function answerPermission(i: BridgeInput): Promise<Record<string, u
   }
 }
 
-async function answer(i: BridgeInput, options: Option[]): Promise<Record<string, unknown>> {
+async function answerRequest(i: BridgeInput, options: Option[]): Promise<Record<string, unknown>> {
   const raw = isRecord(i.params.toolCall) ? i.params.toolCall : {};
   const id = typeof raw.toolCallId === "string" ? raw.toolCallId : "";
   const view = mergeView(toolView(i.state, id), raw);
