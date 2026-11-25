@@ -753,39 +753,39 @@ export const CONNECTIONS = {
     state: MarketState;
     soon: boolean;
   }[],
-  /* the bundled team (packages/bundles/content/agents). `seed` draws the ones not in cast.ts. */
+  /* the bundled team (packages/bundles/content/agents). `seed` is its saved avatarSeed: the look is its @polvo/ui preset. */
   agentNote: "Brings",
   agents: [
     {
-      seed: "polvo",
+      seed: "otto-lead",
       name: "Polvo",
       text: "Your main agent. Talk to it, and it gets the team on the job.",
       note: "Break down a request",
       state: "builtin",
     },
     {
-      seed: "scout",
+      seed: "scout-researcher",
       name: "Scout",
       text: "Looks things up and answers in one page, with sources.",
       note: "Research brief",
       state: "available",
     },
     {
-      seed: "pixel",
+      seed: "pixel-page-maker",
       name: "Pixel",
       text: "Builds a small website and asks you before it goes live.",
       note: "Build a page",
       state: "available",
     },
     {
-      seed: "quill",
+      seed: "quill-writer",
       name: "Quill",
       text: "Writes posts, emails, docs and changelogs in your voice.",
       note: "Write in the house voice",
       state: "available",
     },
     {
-      seed: "juno",
+      seed: "juno-planner",
       name: "Juno",
       text: "Breaks a goal into small steps and says what to do first.",
       note: "Break down a request",
@@ -979,7 +979,7 @@ export const MOCK = {
       {
         name: "Morning summary",
         when: "Every weekday at 08:00",
-        what: "Juno posts what to focus on today.",
+        what: "Polvo posts what to focus on today.",
         enabled: true,
       },
       {
@@ -991,12 +991,12 @@ export const MOCK = {
       {
         name: "Weekly memory tidy-up",
         when: "Every Sunday at 18:00",
-        what: "Juno merges and trims its memory notes.",
+        what: "Polvo merges and trims its memory notes.",
         enabled: false,
       },
     ],
     run: {
-      who: "juno",
+      who: "polvo",
       stamp: "Today, 08:00",
       status: "Done",
       said: "Three things for today: answer the kiln supplier, price the autumn classes, and one page is waiting for your OK.",

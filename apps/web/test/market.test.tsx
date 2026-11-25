@@ -33,7 +33,7 @@ describe("marketplace", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/Everything here is free and ships with polvo/)).toBeInTheDocument();
     const first = await screen.findByRole("region", { name: "Good first teammates" });
-    for (const n of ["Pixel", "Juno", "Scout", "Quill"])
+    for (const n of ["Noor", "Bram", "Wren", "Scout"])
       expect(within(first).getByText(n)).toBeInTheDocument();
     const groups = screen.getByRole("radiogroup", { name: "What to look at" });
     expect(within(groups).getByRole("radio", { name: /Agents 11/ })).toBeChecked();
@@ -90,15 +90,15 @@ describe("marketplace", () => {
     const first = await screen.findByRole("region", { name: "Good first teammates" });
     expect(within(first).queryByRole("checkbox", { name: /hand work to each other/ })).toBeNull();
     expect(within(first).getByRole("button", { name: "Pick who to add" })).toBeDisabled();
-    await user.click(within(first).getByRole("checkbox", { name: /Juno/ }));
+    await user.click(within(first).getByRole("checkbox", { name: /Noor/ }));
     await user.click(within(first).getByRole("checkbox", { name: /Scout/ }));
     const team = within(first).getByRole("checkbox", { name: /hand work to each other/ });
     expect(team).not.toBeChecked();
-    expect(first).toHaveTextContent("Juno can hand work to Scout.");
+    expect(first).toHaveTextContent("Noor can hand work to Scout.");
     await user.click(team);
     await user.click(within(first).getByRole("button", { name: "Add 2 teammates" }));
     const moment = await screen.findByRole("status", { name: "Added" });
-    expect(moment).toHaveTextContent("Juno and Scout join your team.");
+    expect(moment).toHaveTextContent("Noor and Scout join your team.");
     expect(moment).toHaveTextContent("They can hand work to each other now.");
     const agents = (await call<{ items: { id: string; name: string }[] }>(server, "GET", "/agents"))
       .items;
@@ -110,7 +110,7 @@ describe("marketplace", () => {
         "/team/edges",
       )
     ).items;
-    expect(edges.some((e) => e.fromAgentId === id("Juno") && e.toAgentId === id("Scout"))).toBe(
+    expect(edges.some((e) => e.fromAgentId === id("Noor") && e.toAgentId === id("Scout"))).toBe(
       true,
     );
   });
@@ -119,7 +119,7 @@ describe("marketplace", () => {
     const user = userEvent.setup();
     const { server } = renderApp("/market", polvera);
     const first = await screen.findByRole("region", { name: "Good first teammates" });
-    await user.click(within(first).getByRole("checkbox", { name: /Juno/ }));
+    await user.click(within(first).getByRole("checkbox", { name: /Noor/ }));
     await user.click(within(first).getByRole("checkbox", { name: /Scout/ }));
     const before = (await call<{ items: unknown[] }>(server, "GET", "/team/edges")).items.length;
     await user.click(within(first).getByRole("button", { name: "Add 2 teammates" }));
@@ -184,13 +184,13 @@ describe("the marketplace in direction A", () => {
     expect(face(rowOf("Bram"))).toHaveAttribute("data-color", "moss");
     expect(face(rowOf("Noor"))).toHaveAttribute("data-color", "coral");
     const first = screen.getByRole("region", { name: "Good first teammates" });
-    const juno = within(first).getByRole("checkbox", { name: /Juno/ });
-    const junoFace = () => face(juno.closest(".mk-pick"));
-    expect(junoFace()).toHaveAttribute("data-color", "leaf");
-    expect(junoFace()).toHaveAttribute("data-expression", "idle");
+    const noor = within(first).getByRole("checkbox", { name: /Noor/ });
+    const noorFace = () => face(noor.closest(".mk-pick"));
+    expect(noorFace()).toHaveAttribute("data-color", "coral");
+    expect(noorFace()).toHaveAttribute("data-expression", "idle");
     // the one you pick looks pleased
-    await user.click(juno);
-    expect(junoFace()).toHaveAttribute("data-expression", "happy");
+    await user.click(noor);
+    expect(noorFace()).toHaveAttribute("data-expression", "happy");
     await user.click(screen.getByRole("radio", { name: /Skills/ }));
     const skills = await screen.findByRole("region", { name: "Ready-made skills" });
     const skill = within(skills).getByText("Define done", { selector: "a" }).closest(".mk-row");
@@ -249,37 +249,37 @@ describe("the marketplace in direction A", () => {
 describe("a listing", () => {
   it("promises exactly what adding puts in the space, then one button", async () => {
     const user = userEvent.setup();
-    const { server } = renderApp("/market/core/pixel", polvera);
-    expect(await screen.findByRole("heading", { level: 1, name: "Pixel" })).toBeInTheDocument();
+    const { server } = renderApp("/market/core/bram", polvera);
+    expect(await screen.findByRole("heading", { level: 1, name: "Bram" })).toBeInTheDocument();
     const promise = await screen.findByRole("region", { name: "What adding it does" });
     expect(
       within(promise).getByRole("heading", { name: "Adding this puts the following in polvera" }),
     ).toBeInTheDocument();
-    for (const n of ["Pixel", "Build a page", "Write in the house voice", "Keep memory tidy"])
+    for (const n of ["Bram", "Make a code change", "Keep memory tidy"])
       expect(within(promise).getByText(n)).toBeInTheDocument();
-    expect(promise).toHaveTextContent("This agent, and 3 skills.");
-    expect(within(promise).getAllByText("New")).toHaveLength(4);
+    expect(promise).toHaveTextContent("This agent, and 2 skills.");
+    expect(within(promise).getAllByText("New")).toHaveLength(3);
     // how it behaves, the first message, the instructions behind a disclosure
-    expect(screen.getByText("Gets on with it, then reports")).toBeInTheDocument();
+    expect(screen.getByText("Asks first")).toBeInTheDocument();
     expect(
-      screen.getByText(/Suggested limits: .*2[.,]50.* for one task and .*15[.,]00.* a week/),
+      screen.getByText(/Suggested limits: .*3[.,]00.* for one task and .*25[.,]00.* a week/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Hi Pixel\. Tell me in a few lines what you can build/),
+      screen.getByText(/Hi Bram\. Tell me in a few lines what you can build or fix/),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/You are Pixel, the page maker/)).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Read Pixel's instructions" }));
-    expect(await screen.findByText(/You are Pixel, the page maker/)).toBeInTheDocument();
+    expect(screen.queryByText(/You are Bram, the builder/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Read Bram's instructions" }));
+    expect(await screen.findByText(/You are Bram, the builder/)).toBeInTheDocument();
     // nothing is added until the button
-    expect(await agentNames(server)).not.toContain("Pixel");
-    await user.click(screen.getByRole("button", { name: "Add Pixel to polvera" }));
+    expect(await agentNames(server)).not.toContain("Bram");
+    await user.click(screen.getByRole("button", { name: "Add Bram to polvera" }));
     const moment = await screen.findByRole("status", { name: "Added" });
-    expect(moment).toHaveTextContent("Pixel joins your team.");
-    expect(moment).toHaveTextContent("3 skills came along");
-    expect(await agentNames(server)).toContain("Pixel");
+    expect(moment).toHaveTextContent("Bram joins your team.");
+    expect(moment).toHaveTextContent("2 skills came along");
+    expect(await agentNames(server)).toContain("Bram");
     // now it says it is in the space, and the button is gone
     expect(await screen.findByRole("region", { name: "In polvera" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Add Pixel/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Add Bram/ })).toBeNull();
   });
 
   it("says which of the extras you already have", async () => {
@@ -317,7 +317,7 @@ describe("a listing", () => {
         .map((li) => li.textContent),
     ).toEqual([
       "Weekdays at 8Starts on a schedule",
-      "Ask JunoAsks Juno",
+      "Ask your main agentAsks Polvo",
       "Post the summaryPosts it in this routine's thread",
     ]);
     const promise = screen.getByRole("region", { name: "What adding it does" });
@@ -353,9 +353,9 @@ describe("a listing", () => {
       screen.getByText(/You changed your copy, so taking the new one would replace your changes/),
     ).toBeInTheDocument();
     expect(screen.getByText("You changed it")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Look at version 2" }));
+    await user.click(screen.getByRole("button", { name: "Look at version 3" }));
     const sheet = await screen.findByRole("dialog", {
-      name: "Take version 2 of Write in the house voice?",
+      name: "Take version 3 of Write in the house voice?",
     });
     expect(within(sheet).getByText("You changed your copy")).toBeInTheDocument();
     const copy = within(sheet).getByRole("checkbox", { name: "Keep my version as a copy" });

@@ -2,28 +2,28 @@
   "lead": {
     "agent": "core/lead",
     "blurb": "The one you talk to. It hands work to the team and reports back.",
-    "firstMessage": "Hi. Tell me in a few lines what you and your team can do for me. Then ask me two or three questions about my business, and suggest a first thing we could do together."
+    "firstMessage": "Hi. Tell me in a few lines what you and your team can do for me. Then ask me two or three questions about my project, and suggest a first thing we could do together."
   },
   "picks": [
     {
-      "agent": "core/pixel",
-      "blurb": "Makes a small website and shows you a private preview.",
-      "firstMessage": "Hi Pixel. Tell me in a few lines what you can build for me. Then ask me two or three questions about my business, and suggest a first page we could make."
+      "agent": "core/noor",
+      "blurb": "Pins down what you mean, as checks anyone can tick.",
+      "firstMessage": "Hi Noor. Tell me in a few lines what you can do for me. Then ask me two or three questions about my project and what I want to build next, and suggest a first thing to pin down."
     },
     {
-      "agent": "core/juno",
-      "blurb": "Turns what you want to get done into a short plan.",
-      "firstMessage": "Hi Juno. Tell me in a few lines what you can help me with. Then ask me two or three questions about my business and what is on my plate, and suggest what we should plan first."
+      "agent": "core/bram",
+      "blurb": "Writes and fixes code on its own branch, with tests.",
+      "firstMessage": "Hi Bram. Tell me in a few lines what you can build or fix for me. Then ask me two or three questions about my project and its code, and suggest a first small change we could make."
+    },
+    {
+      "agent": "core/wren",
+      "blurb": "Reviews a change and says plainly what is wrong.",
+      "firstMessage": "Hi Wren. Tell me in a few lines what you can check for me. Then ask me two or three questions about my project and how changes get reviewed, and suggest what to review first."
     },
     {
       "agent": "core/scout",
       "blurb": "Looks something up and answers in one page, with sources.",
-      "firstMessage": "Hi Scout. Tell me in a few lines what you can do for me. Then ask me two or three questions about my business, and suggest what would be worth researching first."
-    },
-    {
-      "agent": "core/quill",
-      "blurb": "Drafts posts and emails in your voice.",
-      "firstMessage": "Hi Quill. Tell me in a few lines what you can write for me. Then ask me two or three questions about my business and how I sound, and suggest a first piece to draft."
+      "firstMessage": "Hi Scout. Tell me in a few lines what you can do for me. Then ask me two or three questions about my project, and suggest what would be worth researching first."
     }
   ]
 }

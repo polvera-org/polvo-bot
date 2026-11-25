@@ -291,7 +291,7 @@ writeFileSync(
     2,
   ) + "\n",
 );
-const ag = (bundles.bundle.agents ?? []).filter((a) => ["core/juno", "core/quill"].includes(a.key));
+const ag = (bundles.bundle.agents ?? []).filter((a) => ["core/lead", "core/quill"].includes(a.key));
 writeFileSync(
   outGolden.replace(/[^/]+$/, "bundled-agents.json"),
   JSON.stringify(

@@ -1,6 +1,6 @@
 ---
 key: core/build-a-page
-version: 4
+version: 5
 name: Build a page
 summary: Builds a small website and asks you before it goes live.
 pitch: Landing page, menu, event page or portfolio, built from ready-made blocks and shown to you as a private preview first.
@@ -78,7 +78,7 @@ If `polvo-site` is not found, or `page_deploy` is not among your tools, stop and
 - One page, one goal. Open with `Hero`: a headline that says what the page offers, one line under it, one main button.
 - Use the structured blocks for structured facts: `PriceList` for prices, `ContactInfo` for hours and contacts, `FAQ` for questions, `Testimonials` only for quotes the owner supplied. Use `Text` for prose.
 - Short beats long. Put the most useful fact (what, where, when, how much) near the top.
-- Keep the voice the owner asked for. If the house voice skill is attached, follow it.
+- Keep the voice the owner asked for. If the "Write in the house voice" skill is attached, follow it.
 
 ## Errors
 
