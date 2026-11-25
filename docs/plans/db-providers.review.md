@@ -430,3 +430,220 @@ escapes, 6 residual gaps, 8 false-positive candidates).
 1. Ada fixes C1 (the one-line adapter override plus the three regression tests).
 2. Ada fixes m7 and m8 in the same round.
 3. Re-review: `sqlite/auth.ts` and its tests, plus the db and api suites on both backends.
+
+# Round 3: final re-review at 911fb17 (+ e15d486, d848df8)
+
+## Verdict: PASS
+
+C1, m7, m8 and n5 are fixed, and each fix has a regression test. I re-ran the round-2 deadlock
+matrix without any patch and every case passes. Suites are green on both backends:
+`pnpm checks`, scope "changed", at `--limit 90%`, 24m20s, 0 failures. With `isolate: false`, the
+counts are the same as an isolated run and the same as a run in shuffled file order.
+
+No finding blocks merging db-providers. One finding is **major (security)**: M3, how `pnpm checks`
+treats privilege. On this host it does not widen access, because `nicolas` is already in the
+`docker` and `sudo` groups, so it is not blocking for this flow. It must be fixed before `pnpm
+checks` runs any ref that is not owner-trusted, for example a polvo agent's `polvo/fix-*` branch.
+
+Counts: **0 critical, 1 major, 4 minor, 5 notes.**
+
+## Round-2 findings: status
+
+| Finding | Status | Evidence |
+|---------|--------|----------|
+| C1 Kysely-mutex deadlock | **fixed** | `sqlite/auth.ts:95` `LandlordSqliteAdapter.supportsMultipleConnections = true`. Unpatched probe (VPS, 911fb17): auth-tx + auth-lone ok, then landlord ok; auth-lone + auth-tx ok; polvo tx → auth tx → auth lone ok; 20 lone + 20 tx + 20 polvo tx ok; a base-Kysely statement inside an auth tx (plus a polvo tx) ok; a base-Kysely statement inside a polvo tx ok; stress 30×3 with half the polvo txs throwing: ok, 30/30 verification rows; the bootstrap-hook shape (polvo read + nested polvo tx inside an auth tx) racing an outside auth statement and a polvo tx: ok. `supportsMultipleConnections` is read only by Kysely's `RuntimeDriver` mutex, so nothing else changes. 4 regression tests in `adapter.test.ts` "never deadlocks". |
+| m7 parent statement inside an open savepoint | **fixed for polvo's `db`** | `adapter.ts:144` `inHold` queues the parent's statements on `hold.nested` while `child` is set. Probes: the round-2 probe now keeps `parent-ok`. `Promise.all([child, parent])` keeps `parent-ok` (it runs before the savepoint opens). A child using the parent's `d` object does not deadlock (holds are resolved per async context, not per object). Siblings (one failing) interleaved with two parent statements give `B-ok, P1, P2`. The BetterAuth connection still has the gap (m9). |
+| m8 UI copy flagged as SQL | **fixed for capitalised copy** | Statement-shape regexes with per-word case, plus 14 negative and 11 positive cases in `boundary.test.ts`. Lowercase copy is still flagged (m10). |
+| n5 legacy pid lock | **fixed** | Probes: a dead legacy pid gets replaced in place (the file becomes `SQLite format 3`, and a second open gives `DatabaseLockedError`). A live legacy holder (a real `sleep` pid, with or without a newline) gives `DatabaseLockedError`. 54 bytes of garbage give `LockFileInvalidError` (`code=lock_file_invalid`). An empty file opens. Quirk: SQLite accepts a 1-byte file as an empty database, so a one-digit pid (1–9, always a kernel or init process) is overwritten without the liveness check. That is harmless. |
+| sandbox timing flake | **fixed** | `BOUND = 4_000`, and the tests sit in the serial lane: engine-pg-serial 90 pass / 87 skip, green. |
+
+## Findings
+
+### Major
+
+**M3. `pnpm checks` runs repository code as root, and the user it drops to is root-equivalent (security)**
+
+- Location: `scripts/checks.mjs:722-828` (`inSlice`), `:734` (`statSync(ROOT).uid`), `:777`
+  (`chownSync`), `:988` (`git checkout --detach <ref>`, after the root phase).
+- Problem:
+  1. Root runs `node scripts/checks.mjs` from the clone, which imports `ci-scope.mjs`,
+     `check-changed.mjs` and `test-lanes.mjs`. That is the code of **whatever ref the previous run
+     checked out**: `--ref` only checks out after the root phase.
+  2. Root then follows paths that the target user controls. It runs `mkdirSync` and `chownSync` on
+     `~/.cache/polvo-checks`, `runs` and the run dir, and `--dir` or `POLVO_CHECKS_DIR` can name
+     any path (`--dir /etc` chowns `/etc`). `chownSync` follows symlinks.
+  3. The privilege drop goes to `nicolas`, who is in the `docker` (986) and `sudo` groups. Test code
+     from the branch can `docker run -v /:/host`, so the drop is not a boundary.
+  4. If the repo is root-owned, it does not drop at all (uid 0).
+- Impact: anyone who can get a ref checked by `pnpm checks` gets root on the host that runs the
+  app, including `/opt/polvo/stack` and its secrets. Today the refs come from the owner and Nova's
+  agents, so this widens nothing. In the software-factory loop (agent-authored `polvo/fix-*`
+  branches, external PRs) it is a direct path to root.
+- Fix:
+  1. Install a root-owned launcher outside the repo (for example `/usr/local/sbin/polvo-checks`,
+     root 0755). It sets the slice properties and runs `systemd-run … setpriv … node
+     scripts/checks.mjs`. It never imports repo code as root and never touches user-writable
+     paths. It creates the run dir as the target user (`setpriv … mkdir`), and it refuses uid 0 and
+     `--dir`.
+  2. Run the tests as a dedicated `polvo-checks` user that is in neither `docker` nor `sudo`. The
+     launcher (root) starts and removes the Postgres container itself and passes only the URL.
+  3. Until that exists, document in CONTRIBUTING that `pnpm checks` may only run owner-trusted
+     refs.
+
+### Minor
+
+**m9. The m7 gap remains on BetterAuth's connection: an auth statement from the parent context rolls back with a polvo nested tx (SQLite)**
+
+- Location: `packages/db/src/sqlite/auth.ts:50` (`LandlordConnection.executeQuery` runs
+  `conn.prepare` directly when joined) and `:78` (`acquireConnection` joins with `held()`). It does
+  not go through `inHold`.
+- Probe: `auth.transaction().execute(async () => { const c = inLandlordTx(insert 'child'; throw);
+  await tick; await auth.insertInto("verification").values({id:"parent-auth"}); await c })`. The
+  auth tx resolves ok, but `verification` is **empty**: `parent-auth` was lost.
+- No caller does this today, because BetterAuth awaits its hooks one after another. It is the same
+  silent-loss class as m7.
+- Fix: add `run<T>(fn: () => T): Promise<T>` to `LandlordAccess`, wired to
+  `inHold(landlordFile(), fn)`. A joined `LandlordConnection` (no `release`) executes through it.
+  Add the probe as a test next to the m7 test.
+
+**m10. The SQL lint still flags lowercase UI copy that starts with "select … from"**
+
+- Location: `eslint.config.js:108`. The lowercase alternative of `kw("select")`, followed by
+  `[\s\S]*?\sfrom\s+IDENT`, matches any lowercase sentence that contains " from ".
+- Probe (`packages/engine/src`): these are errors: `"select the folder from the list"`, `"select a
+  file from your computer"`, and `"SELECT ALL FROM THIS PAGE"`. Placeholders, aria labels and log
+  lines are often lowercase. Round 2's select-list shape (`\*|\w+\(|ident (,| as | from )`) did
+  not flag them, so the select shape is now looser than before, and only case keeps capitalised
+  copy out. Mixed-case SQL (`"Select id From agents"`) is not flagged. That is an acceptable gap.
+- Fix: restore the select-list shape for `select`:
+  `select\s+(distinct\s+)?(\*|\w+\(|IDENT\s*(,|\s+as\s|\s+from\s+IDENT))`. Add the two lowercase
+  strings as negative cases in `boundary.test.ts`.
+
+**m11. Inside the slice, the limit is applied twice: the run uses about half the CPU it is granted**
+
+- Location: `scripts/checks.mjs:565` (`const cpus = os.availableParallelism()`), and cap/workers at
+  `:579-580`.
+- Problem: libuv's `availableParallelism` reads cgroup `cpu.max`. On the VPS, plain gives `2`.
+  `systemd-run --scope -p CPUQuota=180%` gives `1`. The inner process therefore computes share =
+  1 × 0.9, so cap 1 and workers 1. Every summary inside the slice says "1 CPUs" (also the earlier
+  20% runs). My first 90% run started engine-pg unsharded with cap 1. I stopped it and re-ran with
+  `--cap 2 --workers 2`. This matters more now that 90% is the default (e15d486).
+- Fix: compute `cpus`, `cap` and `workers` in the root phase (before the slice) and pass them as
+  `--cap` and `--workers` to the inner run. Or use `os.cpus().length` for the machine's total.
+
+**m12. `--ref` runs the previous checkout's checks logic**
+
+- Location: `scripts/checks.mjs:988`. The modules are already loaded when the ref is checked out.
+- Problem: the scope rules (`ci-scope.mjs`), the serial lane (`test-lanes.mjs`), shards and
+  excludes all come from the old HEAD. A ref that adds a serial-lane entry or changes the scope is
+  checked with the old rules in its first run. This is also M3's root-execution path.
+- Fix: after the checkout, re-exec `node scripts/checks.mjs` (same args minus `--ref`, with
+  `POLVO_CHECKS_LOCKED` set). Or move `--ref` handling into the launcher (M3).
+
+### Notes
+
+- **n10.** The m7 fix adds one deadlock shape. A child awaits a promise that the parent creates
+  *after* the child opened, and that promise waits for a parent statement. Probe: `DEADLOCK`, as
+  expected, and the case is contrived. It used to lose data silently, and it now hangs. A
+  fail-fast throw ("statement on a transaction while its nested transaction is open") would turn
+  both into a loud error. Accept or switch.
+- **n11.** Scope after the owner rule (`ci-scope.mjs:108`, `:230`):
+  - A change to `eslint.config.js`, `tsconfig.base.json`, `vitest.shared.ts`, `turbo.json` or
+    `pnpm-lock.yaml` now runs no package lint, typecheck or test. The nightly and Sunday full runs
+    are gone, so a dependency bump or a lint rule change surfaces only at the next package change.
+  - Spec-compliant with the owner rule. Cheap mitigation within it: on a root-config change, run
+    static (typecheck + lint, no tests) over everything.
+  - `EXTRA_DEPENDENTS`, `withExtraDependents` and the `cross-reads` CI step now guard a list that
+    no longer changes any scope (`ci-scope.mjs:238`). Delete them, or document that they only feed
+    turbo `inputs`.
+  - Verified correct: the PR base is the merge base with `origin/<base_ref>`. A push to dev or
+    main uses `before`. A missing or zero `before`, a force push, an unknown event or any
+    exception gives `full`. No changed files gives `skip`. `ci ok` still aggregates (static always
+    runs, since `lint_root` is always true). The serial-lane step runs even when the parallel lane
+    failed. The union `--exclude` drops no test (guarded by `test-lanes.test.mjs` "the union
+    excludes no test…", and checked by hand: only engine/api/cursor have `test/isolation`, and
+    only engine has `test/sandbox`).
+- **n12.** `checks.mjs` papercuts:
+  - `--dry-run` swallows errors (`:1267` returns 1 without printing `summary.warnings`). Without
+    node on PATH it printed only "install: skipped" and exited.
+  - `output.txt` is root-owned (systemd `StandardOutput=append` runs before `setpriv`).
+  - `--ref` is not guarded against a leading `-` (use `git checkout --detach --end-of-options`).
+- **n13.** CONTRIBUTING (d848df8) says that at 90% "the app still wins any contention". That holds
+  for CPU (nice 19, weight) but not for memory. `MemoryMax=7141M` with no swap leaves the app
+  about 0.8 GB before a *global* OOM, which may pick an app process. This run peaked at 2985 MB,
+  so it is fine in practice. Fix: lower `--memory` (for example 60%), or set `OOMScoreAdjust=500`
+  on the unit and scope, and soften the sentence. Otherwise the default string and the docs agree:
+  the header, usage, "The limit" section and `parseLimit` default are all 90%, and the remaining
+  "20%" mentions are examples.
+- **n14.** `isolate: false` leakage audit of the 9 packages: no `vi.mock`, `vi.doMock` or
+  `vi.hoisted`. Fake timers are restored in `afterEach` (engine `pipeline.refactor`, automations
+  `timed`). `vi.stubEnv` is paired with `unstubAllEnvs` (workspaces `loopback-http`). The
+  workspaces `attacks` test restores env in `finally`. `require-test-db` restores in `afterEach`.
+  The one leak: `packages/kernel/test/harness.test.ts:75,284` deletes `POLVO_TEST_SECRET` outside
+  `finally`. If the test fails or times out, the secret stays in that worker's env for the next
+  files. Move the delete into `finally`. `openDatabase` replaces a still-open `current` instead of
+  failing, so a file that forgot to close would not mask anything (the next open wins). The equal
+  counts below confirm this.
+
+## What I verified (round 3)
+
+The VPS clone `/opt/polvo/work/db` held an rsync of an older tree (9b43623 plus local changes; the
+only content difference was CONTRIBUTING.md). I force-checked it out to `origin/feat/db-providers`
+@911fb17 after confirming that the untracked script files were byte-identical. It is clean at the
+end. All runs went through `scripts/checks.mjs`, started as root, under `polvo_checks.slice`,
+with the flock. Nothing ran on the Mac. I did not touch `/opt/polvo/stack` or read `.env`. The app
+answered 200 in 0.03 s during and after the runs. Afterwards: no `polvo-checks` container, no
+temp dirs, no units, probe files removed.
+
+| Run | Result | Wall |
+|-----|--------|------|
+| scope changed, `--ref`, `--limit 90%` (cap 1, see m11), stopped with `systemctl stop` | exit 130, container and temp removed, no processes left: **signal cleanup verified** | 1m17s |
+| scope changed, `--limit 90% --cap 2 --workers 2` | **GREEN**, 0 failures | **24m20s** (parallel 23m31s, serial 46s) |
+| `--isolate`, SQLite, the 9 `isolate:false` packages, tests only | GREEN, **identical per-job counts** | 9m22s |
+| `--sequence.shuffle.files --sequence.seed=31337`, SQLite, db/engine/api/workspaces/kernel/automations | GREEN, identical counts | 6m55s |
+
+Suites in the main run (passed/failed/skipped):
+
+| Package | no db | PG | SQLite |
+|---------|-------|----|--------|
+| @polvo/db | | 243/0/0 | 198/0/45 |
+| @polvo/api | | 419/0/24 | 419/0/12 |
+| @polvo/engine | | 947/0/88 | 852/0/6 (+ serial lane on PG only: 90/0/87) |
+| @polvo/plugin-github | | 387/0/0 | 387/0/0 |
+| @polvo/plugin-research | | 136/0/0 | 136/0/0 |
+| @polvo/automations | | 174/0/0 | 174/0/0 |
+| @polvo/pages | | 75/0/0 | 75/0/0 |
+| @polvo/web | 900/0/0 | | |
+| @polvo/ui | 444/0/0 | | |
+| @polvo/workspaces | 191/0/0 | | |
+| @polvo/kernel | 247/0/0 | | |
+
+- Engine totals reconcile with round 2: PG 947 + 88 = 1035, and SQLite 852 + 6 + serial 177 =
+  1035. Round 2 had 945 pass + 2 load fails on PG.
+- `build`, `typecheck` (changed packages and their dependents), `lint`, `lint-root` (strict
+  boundary) and the script tests (4m13s) all passed. `shellcheck` is not installed on the VPS, so
+  CI runs it.
+- Peak load was 6.93. The slice's peak memory was 2985 MB.
+
+Probes (VPS, deleted afterwards):
+- the C1 matrix, unpatched, plus the bootstrap-hook race
+- m7: the round-2 probe, `Promise.all` order, child via the parent's `d`, siblings interleaved with
+  parent statements, a contrived child-awaits-parent case, and the BetterAuth parent-context
+  statement (m9)
+- n5: legacy dead, legacy live, own pid, garbage, empty, and raw SQLite acceptance of pid files
+- lint: 8 SQL and 8 copy strings
+- `availableParallelism` under a CPU quota
+
+Code review covered all of `af778fa..911fb17` plus `e15d486` and `d848df8`: `ci.yml`,
+`ci-scope.mjs`, `ci-ok.mjs` (unchanged, still consistent), `check-changed.mjs`, `test-lanes.mjs`,
+`checks.mjs` (privilege, exec, signals, cleanup), the vitest configs, and the web/ui setup.
+
+## Path forward
+
+1. Merge db-providers: no blocking defect.
+2. Follow-up, one Ada round:
+   - m9 (auth connection through `inHold`) and m10 (select-list shape): small, with tests.
+   - m11 (cap and workers from the root phase) and m12 (re-exec after `--ref`).
+   - n14 (`finally` in the harness test).
+3. Before `pnpm checks` runs any non-owner-trusted ref: M3 (root-owned launcher, plus a
+   non-docker, non-sudo checks user).
