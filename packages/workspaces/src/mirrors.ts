@@ -1,0 +1,207 @@
+// Mirrors (architecture 6.1): the host-owned bare clone of a workspace. Split from workspaces.ts.
+
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+import { localSourceDirs, type WsCore } from "./core.js";
+import { WorkspaceError } from "./errors.js";
+import { POLVO_EXCLUDES, assertBranchName, newPath, realDir } from "./paths.js";
+import { git, uploadPackFor } from "./proc.js";
+import { classifyRemoteUrl, stripUserInfo, withRemoteEnv, type GitAuth } from "./remote.js";
+
+export function createMirrorOps(core: WsCore) {
+  const {
+    netTimeout,
+    allowLocal,
+    allowHttp,
+    remoteOpts,
+    mirrorLocks,
+    dataDir,
+    hostGit,
+    mirrorOf,
+    shareReadOnly,
+  } = core;
+  return {
+    /** Clone a workspace into a host-owned bare mirror. A local path is only read. */
+    async createMirror(o: {
+      source: { kind: "path"; path: string } | { kind: "clone"; url: string };
+      mirrorPath: string;
+      gid: number | null;
+      auth?: GitAuth;
+      onProgress?: (line: string) => void;
+    }): Promise<{ defaultBranch: string; remoteUrl: string | null }> {
+      const target = await newPath(o.mirrorPath, await dataDir(), "mirror");
+      return mirrorLocks.run(target, async () => {
+        let remoteUrl: string | null;
+        try {
+          if (o.source.kind === "path") {
+            const src = await realDir(o.source.path, null, "repository").catch(() => {
+              throw new WorkspaceError(
+                "notfound",
+                "the path does not exist or is not a readable directory",
+              );
+            });
+            const probe = await git(["rev-parse", "--absolute-git-dir"], {
+              cwd: src,
+              safeDirs: [src],
+              ok: [0, 128],
+            });
+            if (probe.code !== 0) {
+              throw new WorkspaceError(
+                "notfound",
+                /dubious ownership|safe\.directory/.test(probe.stderr)
+                  ? "the repository is not readable by the service"
+                  : "the path is not a git repository",
+              );
+            }
+            const srcGitDir = probe.stdout.trim();
+            const origin = await git(["config", "--get", "remote.origin.url"], {
+              cwd: src,
+              safeDirs: [src],
+              ok: [0, 1],
+            });
+            remoteUrl =
+              origin.code === 0 && origin.stdout.trim()
+                ? stripUserInfo(origin.stdout.trim())
+                : null;
+            // --no-local: objects are packed and copied, never hard-linked to the owner's repository.
+            await git(
+              [
+                "clone",
+                "--bare",
+                "--no-local",
+                "--template=",
+                "--progress",
+                uploadPackFor([src, srcGitDir]),
+                "--",
+                src,
+                target,
+              ],
+              {
+                protocols: ["file"],
+                safeDirs: [src, srcGitDir],
+                timeoutMs: netTimeout,
+                onStderrLine: o.onProgress,
+              },
+            );
+            await hostGit(target, ["config", "polvo.source", "path"]);
+          } else {
+            const url = o.source.url;
+            classifyRemoteUrl(url, { allowLocal, allowLoopbackHttp: allowHttp(url) });
+            await withRemoteEnv(url, o.auth, remoteOpts(url, allowLocal), (extraEnv, protocols) =>
+              git(["clone", "--bare", "--template=", "--progress", "--", url, target], {
+                protocols,
+                extraEnv,
+                timeoutMs: netTimeout,
+                onStderrLine: o.onProgress,
+              }),
+            );
+            remoteUrl = stripUserInfo(url);
+            await hostGit(target, ["config", "polvo.source", "clone"]);
+          }
+          await hostGit(target, ["config", "gc.auto", "0"]);
+          await hostGit(target, ["config", "core.logAllRefUpdates", "always"]);
+          if (o.gid !== null) await hostGit(target, ["config", "core.sharedRepository", "0640"]);
+          await mkdir(path.join(target, "info"), { recursive: true });
+          await writeFile(path.join(target, "info", "exclude"), `${POLVO_EXCLUDES.join("\n")}\n`);
+          // Clone template for checkouts: no hooks, the app's excludes.
+          await mkdir(path.join(target, "polvo", "template", "info"), { recursive: true });
+          await writeFile(
+            path.join(target, "polvo", "template", "info", "exclude"),
+            `${POLVO_EXCLUDES.join("\n")}\n`,
+          );
+          await mkdir(path.join(target, "polvo", "index"), { recursive: true, mode: 0o700 });
+          await shareReadOnly(target, o.gid, [path.join(target, "polvo", "index")]);
+          await chmod(path.join(target, "polvo", "index"), 0o700);
+
+          const head = await hostGit(target, ["symbolic-ref", "--short", "-q", "HEAD"], {
+            ok: [0, 1, 128],
+          });
+          const candidates = [head.stdout.trim(), "main", "master"].filter(Boolean);
+          for (const b of candidates) {
+            const r = await hostGit(
+              target,
+              ["rev-parse", "--verify", "-q", `refs/heads/${b}^{commit}`],
+              {
+                ok: [0, 1],
+              },
+            );
+            if (r.code === 0) return { defaultBranch: b, remoteUrl };
+          }
+          const first = await hostGit(target, [
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname:short)",
+            "refs/heads/",
+          ]);
+          if (!first.stdout.trim())
+            throw new WorkspaceError("base", "the repository has no branches");
+          return { defaultBranch: first.stdout.trim(), remoteUrl };
+        } catch (e) {
+          await rm(target, { recursive: true, force: true });
+          throw e;
+        }
+      });
+    },
+
+    /** "Update base": fetch every branch except agent/* from the mirror's origin. */
+    async updateBase(o: { mirrorPath: string; auth?: GitAuth }): Promise<void> {
+      const mirror = await mirrorOf(o.mirrorPath);
+      await mirrorLocks.run(mirror, async () => {
+        const url = (await hostGit(mirror, ["config", "--get", "remote.origin.url"])).stdout.trim();
+        const source = (
+          await hostGit(mirror, ["config", "--get", "polvo.source"], { ok: [0, 1] })
+        ).stdout.trim();
+        const local = allowLocal || source === "path";
+        const remote = url;
+        await withRemoteEnv(remote, o.auth, remoteOpts(remote, local), (extraEnv, protocols) =>
+          hostGit(
+            mirror,
+            [
+              "fetch",
+              "--quiet",
+              "--no-write-fetch-head",
+              ...(protocols.includes("file") ? [uploadPackFor(localSourceDirs(remote))] : []),
+              "--",
+              remote,
+              "+refs/heads/*:refs/heads/*",
+              "^refs/heads/agent/*",
+            ],
+            { protocols, extraEnv, timeoutMs: netTimeout, safeDirs: local ? [remote] : [] },
+          ),
+        );
+      });
+    },
+
+    /**
+     * How many commits the base branch has gained since `baseSha` (what a checkout started from),
+     * as the mirror knows it: call `updateBase` first for GitHub's view. Null when either is unknown.
+     */
+    async behind(o: {
+      mirrorPath: string;
+      baseBranch: string;
+      baseSha: string;
+    }): Promise<number | null> {
+      assertBranchName(o.baseBranch);
+      const mirror = await mirrorOf(o.mirrorPath);
+      const r = await hostGit(
+        mirror,
+        ["rev-list", "--count", `${o.baseSha}..refs/heads/${o.baseBranch}`],
+        { ok: [0, 128] },
+      );
+      if (r.code !== 0) return null;
+      const n = Number(r.stdout.trim());
+      return Number.isFinite(n) ? n : null;
+    },
+
+    async removeMirror(mirrorPath: string): Promise<void> {
+      const mirror = await mirrorOf(mirrorPath);
+      await mirrorLocks.run(mirror, async () => {
+        const bare = await hostGit(mirror, ["rev-parse", "--is-bare-repository"], { ok: [0, 128] });
+        if (bare.stdout.trim() !== "true")
+          throw new WorkspaceError("confinement", "not a bare mirror");
+        await rm(mirror, { recursive: true, force: true });
+      });
+    },
+  };
+}

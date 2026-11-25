@@ -11,7 +11,7 @@ import { WorkspaceError } from "./errors.js";
 import type { CheckoutLocks, KeyedMutex, LeaseOption } from "./locks.js";
 import { AGENT_BRANCH_RE, assertBranchName } from "./paths.js";
 import { git, util, type ExecResult, type GitCall, type RunAs } from "./proc.js";
-import type { CheckoutRef, CommitInput, CommitResult } from "./workspaces.js";
+import type { CheckoutRef, CommitInput, CommitResult } from "./types.js";
 
 // ---- public types ----------------------------------------------------------------------------------
 

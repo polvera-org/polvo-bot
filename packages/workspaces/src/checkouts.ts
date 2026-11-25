@@ -1,0 +1,221 @@
+// Checkouts (architecture 6.2): a session checkout, a scratch folder, memory links, removal and
+// the stale report. Split from workspaces.ts.
+
+import { lstat, readdir } from "node:fs/promises";
+import path from "node:path";
+
+import type { AgentGitOps } from "./agent-git.js";
+import { DAY_MS, exists, type WsCore } from "./core.js";
+import { WorkspaceError } from "./errors.js";
+import { AGENT_BRANCH_RE, assertBranchName, assertSlug, newPath, realDir } from "./paths.js";
+import { git, uploadPackFor, type RunAs } from "./proc.js";
+import type { CheckoutRef } from "./types.js";
+
+export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
+  const {
+    setprivBin,
+    mirrorLocks,
+    dataDir,
+    hostGit,
+    mirrorOf,
+    ensureParent,
+    removeTree,
+    mkdirsAs,
+    linkMemoryAs,
+  } = core;
+  const { checkoutGitDir } = agent;
+  return {
+    /**
+     * A session checkout on a new `agent/<slug>` branch, objects borrowed from the mirror. Created as
+     * the harness user, so its `.git` is the agent's from the start.
+     */
+    async createCheckout(o: {
+      mirrorPath: string;
+      checkoutPath: string;
+      baseBranch: string;
+      slug: string;
+      runAs: RunAs | null;
+      gid?: number | null;
+      memory?: { agentSlug: string; dir: string };
+      /** Start the new branch at the tip of this `agent/` branch of the same mirror, not at the base branch. */
+      from?: { branch: string };
+    }): Promise<{ branch: string; baseSha: string; checkoutPath: string }> {
+      assertSlug(o.slug);
+      assertBranchName(o.baseBranch);
+      if (o.from && !AGENT_BRANCH_RE.test(o.from.branch))
+        throw new WorkspaceError("refused", "not an agent/* branch");
+      const gid = o.gid ?? null;
+      const branch = `agent/${o.slug}`;
+      const mirror = await mirrorOf(o.mirrorPath);
+      await ensureParent(o.checkoutPath, gid);
+      const target = await newPath(o.checkoutPath, await dataDir(), "checkout");
+      const baseSha = await mirrorLocks.run(mirror, async () => {
+        const start = o.from ? o.from.branch : o.baseBranch;
+        const r = await hostGit(
+          mirror,
+          ["rev-parse", "--verify", "-q", `refs/heads/${start}^{commit}`],
+          {
+            ok: [0, 1],
+          },
+        );
+        if (r.code !== 0 && o.from)
+          throw new WorkspaceError("notfound", `branch "${o.from.branch}" not found`);
+        if (r.code !== 0)
+          throw new WorkspaceError("base", `base branch "${o.baseBranch}" not found`);
+        const sha = r.stdout.trim();
+        const created = await hostGit(mirror, ["update-ref", "--stdin"], {
+          input: `create refs/heads/${branch} ${sha}\n`,
+          ok: [0, 1, 128],
+        });
+        if (created.code !== 0)
+          throw new WorkspaceError("conflict", `branch ${branch} already exists`);
+        return sha;
+      });
+      try {
+        await git(
+          [
+            "clone",
+            "--shared",
+            "--no-checkout",
+            "--quiet",
+            `--template=${path.join(mirror, "polvo", "template")}`,
+            uploadPackFor([mirror]),
+            "--",
+            mirror,
+            target,
+          ],
+          {
+            runAs: o.runAs,
+            protocols: ["file"],
+            safeDirs: [mirror],
+            cwd: path.dirname(target),
+            setprivBin,
+            timeoutMs: 300_000,
+          },
+        );
+        const ref: CheckoutRef = {
+          mirrorPath: mirror,
+          checkoutPath: target,
+          branch,
+          baseSha,
+          runAs: o.runAs,
+        };
+        const { gitDir } = await checkoutGitDir(ref);
+        await git(["checkout", "-q", "-b", branch, baseSha], {
+          gitDir,
+          workTree: target,
+          runAs: o.runAs,
+          safeDirs: [mirror],
+          setprivBin,
+          timeoutMs: 300_000,
+        });
+        const p = (x: string) => path.join(target, ".polvo", x);
+        await mkdirsAs(
+          [path.join(target, ".polvo"), p("attachments"), p("scratch"), p("memory")],
+          o.runAs,
+          gid,
+        );
+        if (o.memory) await linkMemoryAs(target, o.memory.agentSlug, o.memory.dir, o.runAs);
+        return { branch, baseSha, checkoutPath: target };
+      } catch (e) {
+        await removeTree(target, o.runAs).catch(() => {});
+        await mirrorLocks.run(mirror, () =>
+          hostGit(mirror, ["update-ref", "-d", `refs/heads/${branch}`], { ok: [0, 1, 128] }),
+        );
+        throw e;
+      }
+    },
+
+    /** Working folder for a chat with no workspace (WS-6): the checkout layout without `.git`. */
+    async createScratch(o: {
+      path: string;
+      gid: number | null;
+      runAs?: RunAs | null;
+      memory?: { agentSlug: string; dir: string };
+    }): Promise<{ path: string }> {
+      const runAs = o.runAs ?? null;
+      await ensureParent(o.path, o.gid);
+      const target = await newPath(o.path, await dataDir(), "scratch directory");
+      const p = (x: string) => path.join(target, ".polvo", x);
+      await mkdirsAs(
+        [target, path.join(target, ".polvo"), p("attachments"), p("scratch"), p("memory")],
+        runAs,
+        o.gid,
+      );
+      if (o.memory) await linkMemoryAs(target, o.memory.agentSlug, o.memory.dir, runAs);
+      return { path: target };
+    },
+
+    /** (Re)link an agent's memory into a checkout or scratch folder at `.polvo/memory/<agent>`. */
+    async linkMemory(o: {
+      path: string;
+      agentSlug: string;
+      memoryDir: string;
+      runAs: RunAs | null;
+    }) {
+      const root = await realDir(o.path, await dataDir(), "checkout");
+      await mkdirsAs([path.join(root, ".polvo", "memory")], o.runAs, null);
+      await linkMemoryAs(root, o.agentSlug, o.memoryDir, o.runAs);
+    },
+
+    /** Remove a scratch folder or an orphaned checkout directory. Does not touch any branch. */
+    async removeDirectory(o: { path: string; runAs: RunAs | null }): Promise<void> {
+      await removeTree(path.resolve(o.path), o.runAs);
+    },
+
+    /**
+     * Checkout and scratch folders under `roots` with no activity for `days` (WS-8). Report only.
+     * Activity is the newest mtime in a bounded walk, plus the checkout's index and HEAD.
+     */
+    async listStale(o: { roots: string[]; days?: number; now?: number }) {
+      const days = o.days ?? 14;
+      const now = o.now ?? Date.now();
+      const out: {
+        path: string;
+        kind: "checkout" | "scratch";
+        lastActivityMs: number;
+        idleDays: number;
+      }[] = [];
+      const root = await dataDir();
+      for (const r of o.roots) {
+        const dir = await realDir(r, root, "root").catch(() => null);
+        if (!dir) continue;
+        for (const e of await readdir(dir, { withFileTypes: true })) {
+          if (!e.isDirectory()) continue;
+          const p = path.join(dir, e.name);
+          const last = await lastActivity(p);
+          if (now - last < days * DAY_MS) continue;
+          out.push({
+            path: p,
+            kind: (await exists(path.join(p, ".git"))) ? "checkout" : "scratch",
+            lastActivityMs: last,
+            idleDays: Math.floor((now - last) / DAY_MS),
+          });
+        }
+      }
+      return out.sort((a, b) => a.lastActivityMs - b.lastActivityMs);
+    },
+  };
+}
+
+/** Newest mtime under `dir`, bounded. The checkout's `.git` contributes its index and HEAD only. */
+async function lastActivity(dir: string, budget = 20_000): Promise<number> {
+  let latest = 0;
+  let seen = 0;
+  const queue = [dir];
+  for (const f of [".git/index", ".git/HEAD", ".git/logs/HEAD"]) {
+    const st = await lstat(path.join(dir, f)).catch(() => null);
+    if (st) latest = Math.max(latest, st.mtimeMs);
+  }
+  while (queue.length && seen < budget) {
+    const cur = queue.shift()!;
+    const st = await lstat(cur).catch(() => null);
+    if (!st) continue;
+    seen++;
+    latest = Math.max(latest, st.mtimeMs);
+    if (!st.isDirectory() || st.isSymbolicLink()) continue;
+    const entries = await readdir(cur).catch(() => [] as string[]);
+    for (const e of entries) if (!(cur === dir && e === ".git")) queue.push(path.join(cur, e));
+  }
+  return latest;
+}
