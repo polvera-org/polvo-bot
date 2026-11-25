@@ -4,7 +4,7 @@
 // as data.
 
 /** Folders, at any depth, a harness reads as its own settings, skills, hooks, tasks or MCP servers. */
-const STRIPPED_DIRS = new Set([".claude", ".cursor", ".polvo", ".gemini", ".windsurf", ".cline", ".vscode", ".codex", ".clinerules"]);
+const STRIPPED_DIRS = new Set([".claude", ".cursor", ".polvo", ".gemini", ".windsurf", ".cline", ".vscode", ".codex", ".agents", ".clinerules"]);
 
 /** Files, at any depth, a harness loads as instructions or configuration. */
 const STRIPPED_FILES = new Set([
