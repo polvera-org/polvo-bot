@@ -52,7 +52,9 @@ const waitGone = async (pid: number, ms: number): Promise<boolean> => {
  * A fake process table: the pids the test says belong to each uid. `stop` signals only those, and
  * only pids this test spawned (`spawned`), never anything else.
  */
-function processTable(o: { fail?: boolean | "throw"; until?: Promise<void> } = {}) {
+function processTable(
+  o: { fail?: boolean | "throw"; until?: () => Promise<void> | undefined } = {},
+) {
   const table = new Map<number, Set<number>>();
   const spawned = new Set<number>();
   const calls: number[] = [];
@@ -70,7 +72,7 @@ function processTable(o: { fail?: boolean | "throw"; until?: Promise<void> } = {
     async stop(uid) {
       calls.push(uid);
       // A sweep in progress: it ends when the test says, however slow the machine.
-      if (o.until) await o.until;
+      await o.until?.();
       if (o.fail === "throw") throw new Error("setpriv: not permitted");
       if (o.fail) return false;
       for (const pid of table.get(uid) ?? []) {
@@ -372,10 +374,12 @@ describe("the sweep of a space's run user (review N2)", () => {
   });
 
   it("a run waits for a sweep in progress; a claim that never entered is refused while it runs", async () => {
-    const sweeping = gate();
-    const t = processTable({ until: sweeping.promise });
+    // Only the sweep after r1 is held: the one before r1 runs through.
+    let sweeping: ReturnType<typeof gate> | null = null;
+    const t = processTable({ until: () => sweeping?.promise });
     const g = createRunEnvGuard({ sweep: t.sweep });
     await g.enter("s1", "r1", S1);
+    sweeping = gate();
     g.release("s1", "r1");
     // The sweep runs now. A claim from outside `enter` cannot be counted under it.
     expect(g.claim("s1", "x", { ...GRANT, runAs: S1 }, NOT_ASKED)).toEqual({
@@ -458,10 +462,12 @@ describe("polvo's own tasks as the run user hold off the sweep (review N2)", () 
   });
 
   it("a hold taken while a sweep runs waits for the sweep, so the sweep never stops it", async () => {
-    const sweeping = gate();
-    const t = processTable({ until: sweeping.promise });
+    // Only the sweep after r1 is held: the one before r1 runs through.
+    let sweeping: ReturnType<typeof gate> | null = null;
+    const t = processTable({ until: () => sweeping?.promise });
     const g = createRunEnvGuard({ sweep: t.sweep });
     await g.enter("s1", "r1", S1);
+    sweeping = gate();
     g.release("s1", "r1");
     let held = false;
     const holding = g.hold(S1).then((release) => {
