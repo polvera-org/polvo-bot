@@ -2,8 +2,12 @@ import { z } from "zod";
 
 // --- parameters shared by nodes and the repo view ------------------------------------------------
 
-export const GITHUB_HARNESSES = ["claude", "cursor"] as const;
-export const githubHarness = z.enum(GITHUB_HARNESSES);
+/**
+ * A harness id, as the kernel shapes one (`HARNESS_ID_RE`, copied: shared does not import the
+ * kernel). Which harness may run on GitHub is the server's call, not this schema's: it must be a
+ * registered harness that implements the untrusted profile, checked where a run starts.
+ */
+export const githubHarness = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/);
 export type GithubHarness = z.infer<typeof githubHarness>;
 
 export const GITHUB_DEFAULT_CAPS = {
