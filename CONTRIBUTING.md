@@ -184,7 +184,8 @@ summary prints the limit in force, the run's peak memory and any out-of-memory k
 
 It takes a lock (`/opt/polvo/checks.lock`, or `--lock`), so two runs on one machine queue instead
 of slowing each other down, and it refuses to start with less than 5 GB free. Logs, vitest's JSON
-reports and the summary go to `~/.cache/polvo-checks/runs/<id>/` (`--dir`); `latest` points at the
+reports and the summary go to `~/.cache/polvo-checks/runs/<id>/` (`--dir`; temp files under
+`/var/tmp/polvo-checks-<user>/`, outside any home folder); `latest` points at the
 newest run. `summary.txt` has the time of each stage and job, the tests passed, failed and skipped
 per package and backend, the peak load and the verdict; `exit-code` appears when the run is over
 (0 green, 1 a failure). A test file that failed is run again alone at the end: "passes alone"
@@ -193,8 +194,8 @@ means it failed from load, which is still red, and a sign it belongs in the seri
 How it orders the work: the build, typecheck, lint and every test job (package × backend; with
 more than one job at once the engine and the API split into shards) share one concurrency cap
 (`--cap`, from the limit), longest job first, timed from the last run. Tests that need no build
-start while the build runs. The engine's tests and the API's in-process tests run with vitest's
-`isolate: false` (their configs say why): a worker keeps its modules between files, which cut
+start while the build runs. Most packages' tests run with vitest's `isolate: false` (each config says
+why; not the API's composed-server suites, the Cursor plugin or the jsdom ones): a worker keeps its modules between files, which cut
 the engine's collect time tenfold.
 
 **The serial lane.** A few test files measure time (the sandbox's bounds) or test the machine's
