@@ -2,6 +2,7 @@
 // never above it and never through a symlink; a removal that fails refuses the run; the artifacts,
 // homes, HOME and argv rules of `prepareAcpRun`.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
@@ -141,6 +142,46 @@ describe("prepareAcpRun", () => {
     expect(mode(join(r.stateDir, "agent"))).toBe(0o2750);
     expect(mode(join(r.stateDir, "agent", "sub"))).toBe(0o2750);
     expect(mode(join(r.stateDir, "agent", "sub", "home"))).toBe(0o2770);
+  });
+
+  it("never owns or opens a folder through a link planted at its place (review H1)", async () => {
+    const base = req();
+    const r = { ...base, stateDir: join(base.home, "..", "state") };
+    mkdirSync(join(r.stateDir, "agent"), { recursive: true });
+    const victim = join(base.home, "victim");
+    mkdirSync(victim, { mode: 0o700 });
+    chmodSync(victim, 0o700);
+    symlinkSync(victim, join(r.stateDir, "agent", "home"));
+    const kept: AcpProfile = { ...TEST_PROFILE, homes: (q) => ({ env: {}, args: [], make: [join(q.stateDir!, "agent", "home")], perRun: [] }) };
+    await expect(prepare(r, kept)).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
+    expect(statSync(victim).mode & 0o7777).toBe(0o700);
+  });
+
+  it("no folder is group-writable when polvo takes it; per-run folders open only after their links (review H1)", async () => {
+    const base = req();
+    const r = { ...base, stateDir: join(base.home, "..", "state"), runAs: { uid: 12345, gid: process.getgid?.() ?? 0 } };
+    mkdirSync(r.stateDir);
+    // The mode of each folder at the moment polvo takes it.
+    const seen: number[] = [];
+    const chown = async (fh: FileHandle) => {
+      seen.push((await fh.stat()).mode & 0o7777);
+    };
+    const profile: AcpProfile = {
+      ...TEST_PROFILE,
+      homes: (q) => ({ env: {}, args: [], make: [join(q.stateDir!, "agent", "kept")], perRun: [join(q.runDir, "a"), join(q.runDir, "a", "b")] }),
+      links: ({ req: q }) => [{ path: join(q.runDir, "a", "b", "deep", "token"), target: join(q.stateDir!, "token") }],
+    };
+    const { prepared } = await prepareAcpRun({ req: r, profile, options: testOptions(), auth: { kind: "space" }, ops: { chown } });
+    expect(seen.length).toBeGreaterThan(0);
+    for (const m of seen) expect(m & 0o020).toBe(0);
+    const mode = (p: string) => statSync(p).mode & 0o7777;
+    expect(mode(join(r.runDir, "a"))).toBe(0o2770);
+    expect(mode(join(r.runDir, "a", "b"))).toBe(0o2770);
+    expect(mode(join(r.runDir, "a", "b", "deep"))).toBe(0o2770);
+    expect(mode(join(r.stateDir, "agent"))).toBe(0o2750);
+    expect(mode(join(r.stateDir, "agent", "kept"))).toBe(0o2770);
+    expect(readlinkSync(join(r.runDir, "a", "b", "deep", "token"))).toBe(join(r.stateDir, "token"));
+    await prepared.cleanup();
   });
 });
 

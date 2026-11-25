@@ -5,9 +5,10 @@
 // Per run, before anything is spawned: every pinned artifact must be there, the agent's homes are
 // made (and the per-run ones removed by cleanup), and the profile's control files are stripped
 // from the checkout. A failure refuses the run (`retry: false`).
-import { chmod, chown, lstat, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, mkdtemp, open, rm, symlink, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { errorMessage, sleep } from "@polvo/base";
 import { exists, isErrno } from "@polvo/base/node";
@@ -25,10 +26,14 @@ import { PROBE_TIMEOUT_MS, createProbeDriver } from "./probe.js";
 import type { AcpAuth, AcpHomes, AcpLink, AcpPluginOptions, AcpProfile } from "./profile.js";
 import type { AcpDriver } from "./session.js";
 
-/** An agent's home folder: the host's, the run's group may write (chown first: it may clear setgid). */
+/** An agent's home folder: the host's, the run's group may write. */
 const HOME_MODE = 0o2770;
 /** A folder made above a home: the run's group may enter and read it, never write in it. */
 const PARENT_MODE = 0o2750;
+/** A folder as it is made, and a per-run one until its links are in: polvo's alone, whatever the umask. */
+const CLOSED_MODE = 0o700;
+/** Opens a folder itself: never through a link (ELOOP), never anything but a folder. */
+const FOLDER_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 /** How deep `stripControlFiles` climbs looking for the checkout root. */
 const MAX_CLIMB = 64;
 
@@ -47,29 +52,99 @@ async function checkBins(bins: Record<string, string>): Promise<Record<string, s
   return bins;
 }
 
-/** The host's, the run's group, `mode` whatever the umask said (chown first: it may clear setgid). */
-async function own(path: string, mode: number, req: RunRequest): Promise<void> {
-  if (req.runAs && typeof process.getuid === "function") await chown(path, process.getuid(), req.runAs.gid);
-  await chmod(path, mode);
+/** The host's file operations on a run's folders. Tests replace them. */
+export interface LocalOps {
+  /** `fchown` of an open folder (polvo has CAP_CHOWN in the container). */
+  chown(fh: FileHandle, uid: number, gid: number): Promise<void>;
+}
+
+const defaultOps: LocalOps = { chown: (fh, uid, gid) => fh.chown(uid, gid) };
+
+/**
+ * Owner (the host), group (the run's) and `mode` of the folder at `path`, set through a
+ * descriptor opened without following a link: a link swapped in at `path` fails the open and is
+ * never re-owned, whatever it points at. Chown first: it may clear setgid.
+ */
+async function ownFolder(path: string, mode: number, req: RunRequest, ops: LocalOps): Promise<void> {
+  let fh: FileHandle;
+  try {
+    fh = await open(path, FOLDER_FLAGS);
+  } catch (err) {
+    throw new AcpError("bad_path", `${path} is not a folder polvo made, so the run was not started.`, { cause: err });
+  }
+  try {
+    if (req.runAs && typeof process.getuid === "function") await ops.chown(fh, process.getuid(), req.runAs.gid);
+    await fh.chmod(mode);
+  } finally {
+    await fh.close();
+  }
+}
+
+/** The folders on the way to `leaf` that are not there yet, top first; `leaf` last when missing. */
+async function missingFolders(leaf: string): Promise<string[]> {
+  const missing: string[] = [];
+  for (let d = leaf; ; d = dirname(d)) {
+    try {
+      await lstat(d);
+      return missing;
+    } catch (err) {
+      if (!isErrno(err, "ENOENT")) throw err;
+    }
+    missing.unshift(d);
+    if (d === dirname(d)) return missing;
+  }
+}
+
+/** Makes one folder, polvo's alone (0700: no umask adds a bit). One made meanwhile is checked by `ownFolder`. */
+async function mkdirClosed(path: string): Promise<void> {
+  await mkdir(path, { mode: CLOSED_MODE }).catch((err: unknown) => {
+    if (!isErrno(err, "EEXIST")) throw err;
+  });
 }
 
 /**
- * Makes the home `path` and every missing folder above it, top down: each parent 2750, the home
- * 2770. A parent left group-writable (umask 002) would let a run user swap the home in it for a
- * link before the host chowns it.
+ * A kept folder (`make`), and every missing folder above it, top down: each is made 0700, then
+ * owned and opened (parents 2750, the home 2770) before the next is made in it. No folder is ever
+ * group-writable before it is polvo's, and nothing is owned or opened by path.
  */
-async function makeHome(path: string, req: RunRequest): Promise<void> {
+async function makeKept(path: string, req: RunRequest, ops: LocalOps): Promise<void> {
   const leaf = resolve(path);
-  const first = await mkdir(leaf, { recursive: true, mode: HOME_MODE });
-  const parents: string[] = [];
-  if (first !== undefined)
-    for (let d = dirname(leaf); within(first, d) && d !== dirname(d); d = dirname(d)) parents.unshift(d);
-  for (const d of parents) await own(d, PARENT_MODE, req);
-  await own(leaf, HOME_MODE, req);
+  const missing = await missingFolders(leaf);
+  for (const d of missing) {
+    await mkdirClosed(d);
+    await ownFolder(d, d === leaf ? HOME_MODE : PARENT_MODE, req, ops);
+  }
+  if (missing.length === 0) await ownFolder(leaf, HOME_MODE, req, ops);
 }
 
-/** Makes the profile's homes, after checking each is where it may be. */
-async function makeHomes(homes: AcpHomes, req: RunRequest): Promise<void> {
+/**
+ * A per-run folder (or a link's folder), and every missing folder above it, made closed: polvo's,
+ * 0700, so nothing in it can be swapped while the links go in. `closed` records each with the mode
+ * `openFolders` gives it after.
+ */
+async function makeClosed(path: string, mode: number, req: RunRequest, ops: LocalOps, closed: Map<string, number>): Promise<void> {
+  const leaf = resolve(path);
+  if (closed.has(leaf)) return;
+  const missing = await missingFolders(leaf);
+  for (const d of missing) {
+    await mkdirClosed(d);
+    await ownFolder(d, CLOSED_MODE, req, ops);
+    closed.set(d, d === leaf ? mode : PARENT_MODE);
+  }
+  if (missing.length === 0) {
+    await ownFolder(leaf, CLOSED_MODE, req, ops);
+    closed.set(leaf, mode);
+  }
+}
+
+/** The closed folders opened to their modes, deepest first: a folder is opened only once nothing below it is left to do. */
+async function openFolders(closed: Map<string, number>, req: RunRequest, ops: LocalOps): Promise<void> {
+  const depth = (p: string) => p.split(sep).length;
+  for (const [path, mode] of [...closed].sort((a, b) => depth(b[0]) - depth(a[0]))) await ownFolder(path, mode, req, ops);
+}
+
+/** Checks each of the profile's homes is where it may be. */
+function checkHomes(homes: AcpHomes, req: RunRequest): void {
   for (const p of homes.perRun)
     if (!isAbsolute(p) || !within(req.runDir, p) || resolve(p) === resolve(req.runDir))
       throw new AcpError("bad_path", `A per-run folder (${p}) is not inside the run's folder.`);
@@ -77,7 +152,6 @@ async function makeHomes(homes: AcpHomes, req: RunRequest): Promise<void> {
     const ok = isAbsolute(p) && (within(req.runDir, p) || (req.stateDir ? within(req.stateDir, p) : false));
     if (!ok) throw new AcpError("bad_path", `An agent folder (${p}) is not inside polvo's state folder.`);
   }
-  for (const p of [...homes.make, ...homes.perRun]) await makeHome(p, req);
 }
 
 /**
@@ -98,12 +172,20 @@ function checkLinks(links: AcpLink[], homes: AcpHomes, req: RunRequest, auth: Ac
   return links;
 }
 
-async function makeLinks(links: AcpLink[], req: RunRequest): Promise<void> {
+/**
+ * The run's folders and links (design §7): the kept ones made and opened at once; the per-run ones
+ * made closed, the links made in them while no run user can write there, then opened.
+ */
+async function makeFolders(homes: AcpHomes, links: AcpLink[], req: RunRequest, ops: LocalOps): Promise<void> {
+  for (const p of homes.make) await makeKept(p, req, ops);
+  const closed = new Map<string, number>();
+  for (const p of homes.perRun) await makeClosed(p, HOME_MODE, req, ops, closed);
   for (const l of links) {
-    await makeHome(dirname(l.path), req);
+    await makeClosed(dirname(l.path), HOME_MODE, req, ops, closed);
     await rm(l.path, { recursive: true, force: true });
     await symlink(resolve(l.target), resolve(l.path));
   }
+  await openFolders(closed, req, ops);
 }
 
 /** `root`, then each parent up to the folder holding `.git`. No checkout found: `root` alone. */
@@ -178,6 +260,8 @@ export interface PrepareInput {
   profile: AcpProfile;
   options: AcpPluginOptions;
   auth: AcpAuth;
+  /** Tests. */
+  ops?: Partial<LocalOps>;
 }
 
 /** The secrets a run carries: none of them may reach argv. */
@@ -201,12 +285,13 @@ export async function prepareAcpRun(i: PrepareInput): Promise<{ prepared: Prepar
       : [];
   // Per run, so with the prompt (`context`): the instructions stay the session's own bytes.
   const req = removed.length ? { ...i.req, context: [i.req.context?.trim(), strippedLine(i.req, removed)].filter(Boolean).join("\n\n") } : i.req;
+  checkHomes(homes, req);
   const links = profile.links ? checkLinks(profile.links({ req, bins, homes, auth }), homes, req, auth) : [];
-  await makeHomes(homes, req);
+  const ops = { ...defaultOps, ...i.ops };
   const cleanup = () =>
     Promise.all(homes.perRun.map((p) => rm(p, { recursive: true, force: true }))).then(() => undefined);
   try {
-    await makeLinks(links, req);
+    await makeFolders(homes, links, req, ops);
     const launch = profile.launch({ req, bins, homes, auth });
     const credential = req.modelProxy && profile.proxyEnv ? profile.proxyEnv(req.modelProxy) : profile.auth.env(auth);
     const env = { ...req.env, ...homes.env, ...credential, ...launch.env };
