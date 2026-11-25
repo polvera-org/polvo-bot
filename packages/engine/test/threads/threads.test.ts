@@ -474,7 +474,7 @@ describe.skipIf(!reachable)("threads and segments", () => {
     expect(carried).toBeDefined();
     expect(plain.calls.find((c) => c.req.runId === carried.runId)).toMatchObject({ mode: "start" });
     expect(carried.conversationId ?? null).toBeNull();
-    expect(carried.instructions).toContain(NOTE);
+    expect(carried.context).toContain(NOTE);
     expect(carried.workdir).toBe(small.req.workdir);
     expect(readFileSync(path.join(carried.workdir, "wip.md"), "utf8")).toBe("half done\n");
     const events = await t.events(carried.runId);
@@ -530,7 +530,7 @@ describe.skipIf(!reachable)("threads and segments", () => {
     plain.script(fakeScripts.reply("carried on"));
     const next = await say(ref.threadId, "go on", undefined, plain);
     expect(next.req.workdir).toBe(first.req.workdir);
-    expect(next.req.instructions).toContain(NOTE);
+    expect(next.req.context).toContain(NOTE);
   });
 
   it("serialises commands on one thread", async () => {
