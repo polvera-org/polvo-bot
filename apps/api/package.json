@@ -27,6 +27,7 @@
     "@fastify/multipart": "10.1.4",
     "@fastify/static": "10.1.8",
     "@polvo/automations": "workspace:*",
+    "@polvo/base": "workspace:*",
     "@polvo/bundles": "workspace:*",
     "@polvo/db": "workspace:*",
     "@polvo/engine": "workspace:*",

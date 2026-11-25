@@ -25,6 +25,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@polvo/base": "workspace:*",
     "zod": "^4.6.7"
   },
   "devDependencies": {
