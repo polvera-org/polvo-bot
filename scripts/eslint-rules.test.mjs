@@ -25,7 +25,7 @@ tester.run("polvo/catch-policy", rules["catch-policy"], {
     "try { a(); } catch (err) { if (x) throw new WorkspaceError('io', 'no', { cause: err }); }",
     "p.catch(() => { throw new Error('no'); });",
     // 3. ignored with a reason: inside, on the first line, or above the statement
-    "try { a(); } catch {\n  // ignore: not a URL, so there is no host to allow\n  return null;\n}",
+    "try { a(); } catch {\n  // ignore: not a URL, so there is no host to allow\n  fallback();\n}",
     "try { a(); } catch { /* ignore: best effort */ }",
     "try {\n  a();\n} catch { // ignore: absence probe\n  b();\n}",
     "// ignore: temp dir, swept at boot\ntry { a(); } catch {}",
@@ -38,16 +38,16 @@ tester.run("polvo/catch-policy", rules["catch-policy"], {
     "p.finally(() => cleanup());",
   ],
   invalid: [
-    { code: "try { a(); } catch (err) { return null; }", errors: [{ messageId: "swallowed" }] },
-    { code: "try { a(); } catch { return null; }", errors: [{ messageId: "swallowed" }] },
+    { code: "try { a(); } catch (err) { fallback(); }", errors: [{ messageId: "swallowed" }] },
+    { code: "try { a(); } catch { fallback(); }", errors: [{ messageId: "swallowed" }] },
     { code: "p.catch(() => undefined);", errors: [{ messageId: "swallowed" }] },
     { code: "p.catch((err) => null);", errors: [{ messageId: "swallowed" }] },
     { code: "p.then(ok, () => null);", errors: [{ messageId: "swallowed" }] },
     // a throw inside a nested function does not count
     { code: "try { a(); } catch { later(() => { throw new Error('x'); }); }", errors: [{ messageId: "swallowed" }] },
     // a comment that is not an `ignore:` reason does not count
-    { code: "try { a(); } catch {\n  // nothing to do\n  return null;\n}", errors: [{ messageId: "swallowed" }] },
-    { code: "try { a(); } catch {\n  // ignore:\n  return null;\n}", errors: [{ messageId: "swallowed" }] },
+    { code: "try { a(); } catch {\n  // nothing to do\n  fallback();\n}", errors: [{ messageId: "swallowed" }] },
+    { code: "try { a(); } catch {\n  // ignore:\n  fallback();\n}", errors: [{ messageId: "swallowed" }] },
     // an `ignore:` two lines above is not the handler's
     { code: "// ignore: too far\n\ntry { a(); } catch { b(); }", errors: [{ messageId: "swallowed" }] },
   ],
