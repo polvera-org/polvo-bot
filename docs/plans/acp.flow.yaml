@@ -124,7 +124,7 @@ steps:
     title: "Wiring + UI — registry (first-party plugins, recipes, login recipes), api deps, plugin glyphs and labels, GitHub repo harness picker from the live list, onboarding copy, approvals setting control with a plain warning on `auto`, mock fixtures; our own components only, light + dark"
     depends_on: [claude-acp, login-files]
     artifacts: [apps/api/src/plugins/registry.ts, apps/api/src/routes/, apps/api/package.json, packages/shared/src/plugins.ts, apps/web/src/routes/plugins/, apps/web/src/routes/settings/GithubRepos.tsx, apps/web/src/routes/settings/CredentialsSettings.tsx, apps/web/src/routes/auth/Welcome.tsx, apps/web/src/mock/]
-    status: doing
+    status: done
 
   - id: review
     phase: verify
@@ -132,7 +132,7 @@ steps:
     title: "QA + security review — default modes never reach a prompt, no `always` answers, tokens off argv, control files, cancel really stops the shell, exact env, run user, egress hosts per agent, autonomous-run rule for raw-credential agents"
     depends_on: [wiring]
     artifacts: [docs/plans/acp.review.md]
-    status: todo
+    status: doing
 
   - id: live
     phase: verify
@@ -140,7 +140,7 @@ steps:
     title: "Live on the VPS — per agent: chat turn, edit with approval card, denied shell, cancel mid-shell, resume after restart, polvo tool call, a GitHub fix run; Claude `acp` vs `cli` side by side for a day before the default flips"
     depends_on: [wiring]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: docs
     phase: document
