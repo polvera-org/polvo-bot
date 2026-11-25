@@ -115,7 +115,7 @@ function NoPages() {
       icon={<Icon icon={GlobeIcon} size={40} weight="regular" />}
       title="No pages yet"
       description={
-        thread && builder
+        builder
           ? "Agents make pages, in a chat. Ask one for a small site and it shows up here, ready for you to look at and publish."
           : "Agents make pages, in a chat, with a skill that teaches them how. Give one agent that skill and ask it for a small site."
       }
