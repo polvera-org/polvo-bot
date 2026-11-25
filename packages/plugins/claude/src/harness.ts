@@ -152,7 +152,7 @@ export function effectiveBilling(
 const refused = (message: string): RunHandle => failedHandle(message, undefined, { retry: false });
 
 /** Records what a lent sign-in is; `none` (env or proxy carries it) tells nothing. */
-function observeCredential(credential: ClaudeCredential, auth: ClaudeAuth): void {
+export function observeCredential(credential: ClaudeCredential, auth: ClaudeAuth): void {
   if (auth.kind !== "none") credential.apiKey = isApiKeyAuth(auth);
 }
 
@@ -161,7 +161,7 @@ function observeCredential(credential: ClaudeCredential, auth: ClaudeAuth): void
  * run is refused rather than spend without a cap, and the credential is marked so the next run is
  * metered.
  */
-function uncappedOnApiKey(
+export function uncappedOnApiKey(
   req: RunRequest,
   auth: ClaudeAuth,
   credential: ClaudeCredential,
@@ -224,11 +224,15 @@ export function runPath(buildPath: string[], runPathValue: string | undefined): 
   return [...new Set(dirs.filter(Boolean))].join(delimiter);
 }
 
+/** The line above the attachment list: the Read tool opens them (images included). */
+export const CLAUDE_ATTACHMENTS_LINE =
+  "Attached files, relative to the working directory. Open them with the Read tool:";
+
 /** The prompt, plus the attachments as paths the Read tool opens (images included). */
 export function promptWithAttachments(req: RunRequest): string {
   if (req.attachments.length === 0) return req.prompt;
   const list = req.attachments.map((a) => `- ${a.path} (${a.mime})`).join("\n");
-  return `${req.prompt}\n\nAttached files, relative to the working directory. Open them with the Read tool:\n${list}`;
+  return `${req.prompt}\n\n${CLAUDE_ATTACHMENTS_LINE}\n${list}`;
 }
 
 /**
@@ -470,7 +474,7 @@ async function checkCli(
 }
 
 /** The run env without any Claude credential variable (the proxy carries it instead). */
-function withoutCredentials(env: Record<string, string>): Record<string, string> {
+export function withoutCredentials(env: Record<string, string>): Record<string, string> {
   const out = { ...env };
   for (const k of [TOKEN_ENV, API_KEY_ENV, "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"])
     delete out[k];

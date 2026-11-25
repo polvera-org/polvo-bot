@@ -4,6 +4,8 @@
 // SHA-256 against the manifest. Raise the version here, and only here, after checking the plugin
 // against the new CLI (README.md, "Checked against").
 
+import { CLAUDE_ACP_LOCKFILE, CLAUDE_ACP_MANIFEST } from "./acp-lock.js";
+
 export const CLAUDE_CLI_PIN = {
   // 2.1.332: the `acp` transport needs ≥ 2.1.323 (`mcpServersDelivery: "initialize"`); spike 2 ran
   // the adapter on it. Its manifest was checked with gpgv against the key below on 2026-11-25.
@@ -44,4 +46,23 @@ tRXBlKObfElkPN3lTUbUnJOW4U8uSjH8VRP+AujKWMDFe7x0zCs+iYY1mTOvbrTS
 =oqMI
 -----END PGP PUBLIC KEY BLOCK-----
 `,
+} as const;
+
+/**
+ * The ACP adapter for the `acp` transport (design §6.2): an npm recipe (`npmRecipe` in
+ * @polvo/engine takes this as its `NpmPin`), installed beside the CLI and owned by this plugin.
+ * Launched as `node <entry>` with `CLAUDE_CODE_EXECUTABLE` set to the pinned CLI above.
+ */
+export const CLAUDE_ACP_PIN = {
+  id: "claude-acp",
+  plugin: "claude",
+  name: "Claude Code ACP adapter",
+  package: "@agentclientprotocol/claude-agent-acp",
+  version: "0.112.0",
+  entry: "dist/index.js",
+  // The adapter and its SDK (~8 MB) plus the SDK's bundled CLI for this platform (~400 MB): the
+  // lockfile keeps the optional packages until O-9 says the adapter starts without them.
+  sizeMb: 420,
+  manifest: CLAUDE_ACP_MANIFEST,
+  lockfile: CLAUDE_ACP_LOCKFILE,
 } as const;
