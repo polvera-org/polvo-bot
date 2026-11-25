@@ -218,7 +218,9 @@ changes nothing.
   (archived ones too), each under an advisory lock, so concurrent boots serialize. A failing space
   stops the boot with `SpaceMigrationError` naming it. Drizzle's migrator applies
   `drizzle/{landlord,tenant}` and its journals; that is all of Drizzle this package uses. Without
-  the API: `DATABASE_URL=postgres://... pnpm --filter @polvo/db db:migrate` (Postgres only).
+  the API: `pnpm --filter @polvo/db db:migrate`, which reads `POLVO_DB` or `DATABASE_URL` like
+  the API (`dbConfigFrom`). Unexpected server notices go to the `logger` passed in
+  `migrateAll(url, { logger })`.
 - **SQLite**: `polvo.db` at open; each space file when it is next opened, or when it is created
   (`migrateSpace`). Each file's version is its `user_version`.
 
