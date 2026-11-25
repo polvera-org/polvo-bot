@@ -62,9 +62,17 @@ describe.skipIf(!IN_CONTAINER)("isolation: the boot self-test against the real w
   });
 
   it("passes, every line, as the first pool uid", async () => {
-    const t = selfTest();
+    // Room for a loaded runner: every probe here must pass. The sandbox line (a node started as
+    // the slot uid in its own namespace, then the relay to the running API's egress proxy) once
+    // failed on GitHub CI, with no reason kept; a probe past the 3 s default is the likely cause.
+    // A wall still answers at once. A failing line now prints its reason.
+    const t = selfTest({ connectTimeoutMs: 10_000 });
     const r = await t.run();
-    expect(r.lines.map((l) => [l.id, l.ok])).toEqual(ISOLATION_CHECK_IDS.map((id) => [id, true]));
+    const failed = r.lines.filter((l) => !l.ok).map((l) => `${l.id}: ${l.reason}`);
+    expect(
+      r.lines.map((l) => [l.id, l.ok]),
+      failed.join("\n"),
+    ).toEqual(ISOLATION_CHECK_IDS.map((id) => [id, true]));
     expect(lineOf(r, "loopback-refused").reason).toMatch(
       new RegExp(`uid ${A.uid} \\(EHOSTUNREACH\\), uid ${LAST.uid} \\(EHOSTUNREACH\\)`),
     );
