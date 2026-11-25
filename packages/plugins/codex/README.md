@@ -10,6 +10,7 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
 | `src/plugin.ts` | manifest, settings, facts, health, the sign-in lender, `harnessFor` |
 | `src/profile.ts` | the `AcpProfile`: launch, per-run layout, modes, tool names, sign-in env |
 | `src/models.ts` | the model list (the adapter's `model` option values) |
+| `src/login.ts` | `codexLoginRecipe`: the ChatGPT sign-in from the plugins page (device code) |
 | `src/pin.ts`, `src/lock.ts` | the npm recipe pin (`NpmPin` shape) with its manifest and lockfile |
 
 ## A run
@@ -25,7 +26,8 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
   log database holds token-shaped strings (spike 3, finding 5). Without a `stateDir`, `CODEX_HOME`
   is `<runDir>/codex-home` and nothing survives the run.
 - **Sign-in link.** `CODEX_HOME/auth.json` is a symlink, never a copy (Codex refreshes a ChatGPT
-  login and rewrites it through the link). For a login it points at `<login home>/.codex/auth.json`;
+  login and rewrites it through the link). For the space's ChatGPT login it points at
+  `<stateDir>/codex/login/auth.json`; for a development login at `<login home>/.codex/auth.json`;
   for an API key at `<runDir>/codex-login/auth.json`, where the adapter's API-key login is written
   and removed with the run, so a key taken off the settings page is not used again.
 - **`.codex/`** is removed from the run's folder and every extra folder before each run
@@ -52,15 +54,26 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
 
 | | How | Billing |
 | --- | --- | --- |
-| API key (the `apiKey` secret) | `CODEX_API_KEY` plus `DEFAULT_AUTH_REQUEST={"methodId":"api-key"}` in the adapter's env; the adapter logs in with it when a session finds no login | always metered |
+| API key (the `apiKey` secret) | `CODEX_API_KEY` plus `DEFAULT_AUTH_REQUEST={"methodId":"api-key"}` in the adapter's env; the adapter logs in with it when a session finds no login. Wins over a ChatGPT sign-in when set | always metered |
+| ChatGPT, signed in from the plugins page (`space`) | `<stateDir>/codex/login/auth.json`, linked | as declared (subscription allowed) |
 | Development (`POLVO_ISOLATION=none`) | the owner's own `codex login`: `~/.codex/auth.json`, linked | as declared (subscription allowed) |
 
-A ChatGPT login on the server is not offered yet. The engine's sign-in machinery
-(`packages/engine/src/harness-login`) expects a CLI that prints a link, takes a pasted code and
-prints a token; Codex's device login prints a link and a one-time code to type on OpenAI's page,
-and leaves a file (`auth.json`) rather than a token. Fitting it needs an engine change: the login
-view showing a code, and the sign-in ending by moving the file into the space's
-`<stateDir>/codex/login/` for this plugin to link.
+The ChatGPT sign-in is `codexLoginRecipe({ node })`, a file recipe for the engine's
+`createHarnessLogin` (engine README, "Harness sign-in"):
+
+- It runs `node <node_modules>/@openai/codex/bin/codex.js -c cli_auth_credentials_store="file"
+  login --device-auth` (the CLI the adapter bundles, found from the adapter's entry,
+  `codexCliOf`) through a constant `/bin/sh` step that makes `CODEX_HOME=<sign-in HOME>/codex-home`
+  first (Codex refuses a missing one). The env is built from nothing: PATH, HOME, TMPDIR, no
+  colours, the egress proxy. Hosts: `auth.openai.com`.
+- Codex prints `https://auth.openai.com/codex/device` and a one-time code (`XXXX-XXXXX`, valid 15
+  minutes). The owner opens the link and types the code there; nothing is pasted back.
+- Done when `codex-home/auth.json` is there. The engine moves it to `<stateDir>/codex/login/auth.json`,
+  the space's run user's, 0600, in polvo-owned 2750 folders: a run reads it and refreshes it in
+  place through the link, never replaces it. polvo never reads it.
+- Seen for real (0.171.0, cancelled before the code was used): the output, the code's shape, no
+  TTY needed, the config flag accepted. Not seen: a finished login (the file it writes is taken
+  from spike 3, C1) and the hosts of the token exchange.
 
 The key is in the adapter's environment, so a command the agent runs can read it (the engine's
 `carriesRawCredential` case).
@@ -86,7 +99,9 @@ leave a command running until it ends by itself.** The health message says so th
 - `CODEX_PIN` for `npmRecipe` (recipe id `codex`, plugin `codex`); no `omitOptional` (the Codex
   platform builds are optional packages).
 - Host env: `POLVO_CODEX_BIN` (the adapter's `dist/index.js`), `POLVO_BUILD_PATH` (where `node` is).
-- No login recipe (see Sign-in).
+- Login recipe: `codexLoginRecipe({ node })` (`node`: the node the API runs on). Its `bin` is
+  `harnessInstaller.binPath("codex")`, the adapter's entry; that file must pass the engine's
+  `X_OK` check.
 
 ## Checked against
 

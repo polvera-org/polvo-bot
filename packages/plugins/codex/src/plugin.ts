@@ -51,7 +51,7 @@ export const CODEX_FACTS: PluginFacts = {
   ],
   needs: [
     "The Codex ACP adapter installed from this page.",
-    "An OpenAI API key pasted below. In development, your own `codex login` on this computer.",
+    "A ChatGPT sign-in from this page, or an OpenAI API key pasted below. In development, your own `codex login` on this computer.",
   ],
   contributes: () => ({
     harnesses: [
@@ -128,13 +128,14 @@ export function codexBins(config: Readonly<Record<string, unknown>>, host: HostS
 }
 
 /**
- * API key first; then the developer's own login; else nothing (the run reports not signed in).
+ * API key first; then the developer's own login; else the space's ChatGPT login that polvo's
+ * sign-in stored (`space`; a run without one reports not signed in).
  * The key is lent: `fn` runs inside `ctx.secrets.use`, so the store's leak guard checks what `fn`
  * returns, and the key is never handed back out of the callback.
  */
 function authLender(ctx: SpaceContext, host: HostSettings): AcpAuthLender {
   return async (fn) => {
-    const fallback = () => fn(host.devLogin ? { kind: "login", ...host.devLogin } : { kind: "none" });
+    const fallback = () => fn(host.devLogin ? { kind: "login", ...host.devLogin } : { kind: "space" });
     if (!(await ctx.secrets.has(CODEX_API_KEY_SLOT))) return fallback();
     return ctx.secrets.use(CODEX_API_KEY_SLOT, (s) => {
       const value = "value" in s ? s.value : "password" in s ? s.password : "";
@@ -201,12 +202,12 @@ export function createCodexPlugin(): Plugin {
             key: CODEX_API_KEY_SLOT,
             kind: "secret",
             label: "OpenAI API key",
-            help: "Create one at platform.openai.com. Billed per use. In development your own `codex login` on this computer is used when this is empty.",
+            help: "Create one at platform.openai.com. Billed per use. When set it is used instead of a ChatGPT sign-in. In development your own `codex login` on this computer is used when this is empty.",
             credentialType: "api_key",
           },
           approvalsSettingsField(APPROVALS_HELP),
           ...billingSettingsFields(
-            "Pay per use: polvo's estimate counts against your budgets and a run stops at its budget. Subscription: your ChatGPT plan pays (only with a ChatGPT sign-in, which today is your own `codex login` in development), so runs count $0 here and stop at the turn and time limits below. An API key is always pay per use.",
+            "Pay per use: polvo's estimate counts against your budgets and a run stops at its budget. Subscription: your ChatGPT plan pays (only with a ChatGPT sign-in: from this page, or your own `codex login` in development), so runs count $0 here and stop at the turn and time limits below. An API key is always pay per use.",
           ),
         ],
       },

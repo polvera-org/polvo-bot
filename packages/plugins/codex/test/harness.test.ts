@@ -96,6 +96,13 @@ describe("the codex launch", () => {
     expect(readlinkSync(join(login.codexHome, "auth.json"))).toBe(join(owner, ".codex", "auth.json"));
     expect(launched(req2).env[CODEX_API_KEY_ENV]).toBeUndefined();
     expect(launched(req2).env.DEFAULT_AUTH_REQUEST).toBeUndefined();
+
+    // The space's ChatGPT login polvo's sign-in stored: the one file in the state folder.
+    const space = withState();
+    const req3 = request({ request: space.over });
+    await run(harness({ auth: { kind: "space" } }), req3);
+    expect(readlinkSync(join(space.codexHome, "auth.json"))).toBe(join(space.stateDir, "codex", "login", "auth.json"));
+    expect(launched(req3).env[CODEX_API_KEY_ENV]).toBeUndefined();
   });
 
   it("removes what can start programs from CODEX_HOME and `.codex` from the folder before the run", async () => {
@@ -219,5 +226,8 @@ describe("the codex harness", () => {
     const login = harness({ auth: { kind: "login", home: "/nonexistent-home", user: "dev" }, over: { billing: declared } });
     await run(login, request());
     expect(login.billing?.mode).toBe("subscription");
+    const space = harness({ auth: { kind: "space" }, over: { billing: declared } });
+    await run(space, request());
+    expect(space.billing?.mode).toBe("subscription");
   });
 });

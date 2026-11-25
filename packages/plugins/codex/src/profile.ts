@@ -8,8 +8,9 @@
 // - CODEX_HOME is the space's `<stateDir>/codex/home`, kept across runs (sessions, sqlite state,
 //   logs: resume needs it). It is secret: its log database holds token-shaped strings.
 // - `CODEX_HOME/auth.json` is a link to the one sign-in file the run was lent, never a copy (Codex
-//   refreshes a ChatGPT login and rewrites it through the link). With an API key it points into
-//   the run's folder, so the key Codex writes there goes with the run.
+//   refreshes a ChatGPT login and rewrites it through the link): the space's ChatGPT login that
+//   polvo's sign-in stored (login.ts), or the developer's own. With an API key it points into the
+//   run's folder, so the key Codex writes there goes with the run.
 // - Codex's own sandbox (bwrap) needs user namespaces a run user does not get, so Codex always runs
 //   in `read-only`: every write and every command arrives as a request the host answers. Never
 //   `agent`, `agent-full-access` or `workspace-write`.
@@ -24,6 +25,7 @@ import { isRecord } from "@polvo/base";
 import type { AcpAuth, AcpHomes, AcpProfile, LaunchInput, ToolCallView } from "@polvo/acp";
 import type { HarnessCapabilities, RunRequest } from "@polvo/kernel";
 
+import { CODEX_LOGIN_STORE } from "./login.js";
 import { CODEX_MODELS } from "./models.js";
 import { CODEX_RECIPE_ID } from "./pin.js";
 
@@ -74,7 +76,7 @@ export const CODEX_API_KEY_ENV = "CODEX_API_KEY";
 export const API_KEY_AUTH_REQUEST = JSON.stringify({ methodId: "api-key" });
 
 export const NOT_SIGNED_IN =
-  "Codex is not signed in. Paste an OpenAI API key on the Codex plugin page. In development, sign in on this computer with `codex login`.";
+  "Codex is not signed in. Sign in with ChatGPT or paste an OpenAI API key on the Codex plugin page. In development, sign in on this computer with `codex login`.";
 
 /**
  * What in CODEX_HOME is removed before each run: user config (MCP servers, hooks, `notify`,
@@ -132,12 +134,15 @@ export function codexHomes(req: RunRequest): AcpHomes {
 }
 
 /**
- * The file `CODEX_HOME/auth.json` links to: a login's own file (development: the owner's
- * `~/.codex/auth.json`), else a file in the run's folder that the API-key login writes, or that
- * stays absent with no sign-in.
+ * The file `CODEX_HOME/auth.json` links to: the developer's own `~/.codex/auth.json` (`login`);
+ * the space's ChatGPT login polvo's sign-in stored (`space`, `<stateDir>/codex/login/auth.json`,
+ * absent until the owner signs in, and then Codex answers "not signed in"); else a file in the
+ * run's folder that the API-key login writes, or that stays absent with no sign-in.
  */
 export function signInFile(req: RunRequest, auth: AcpAuth): string {
-  return auth.kind === "login" ? join(auth.home, ".codex", "auth.json") : join(req.runDir, "codex-login", "auth.json");
+  if (auth.kind === "login") return join(auth.home, ".codex", "auth.json");
+  if (auth.kind === "space" && req.stateDir) return join(req.stateDir, CODEX_LOGIN_STORE);
+  return join(req.runDir, "codex-login", "auth.json");
 }
 
 const MCP_TITLE = /^mcp\.([^.]+)\.(.+)$/;
