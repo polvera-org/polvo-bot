@@ -132,7 +132,9 @@ export function createRequestOps(
     await mkdir(runDir, { recursive: true, mode: 0o710 });
     await chmod(runDir, 0o710);
     if (rt.gid !== null)
-      await chown(runDir, process.getuid?.() ?? 0, rt.gid).catch(() => undefined);
+      await chown(runDir, process.getuid?.() ?? 0, rt.gid).catch((err: unknown) =>
+        log.warn({ err, runId: x.runId }, "could not give the run folder the space's group"),
+      );
     // Users isolation: a TMPDIR of the run's own, never the /tmp every space and polvo share.
     const tmpdir =
       config.isolation === "users" && rt.runAs ? await makeRunTmp(runDir, rt.runAs) : null;

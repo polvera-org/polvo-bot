@@ -83,6 +83,7 @@ export function allowedPorts(
     try {
       testPg = Number(new URL(config.testPgUrl).port || "5432");
     } catch {
+      // ignore: not a URL, so there is no test Postgres port to allow
       testPg = null;
     }
   }

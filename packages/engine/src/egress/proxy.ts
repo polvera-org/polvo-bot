@@ -199,7 +199,7 @@ export function createEgressProxy(o: EgressProxyOptions = {}): EgressProxy {
     try {
       o.onDecision?.(d);
     } catch {
-      /* an observer never breaks the proxy */
+      // ignore: an observer never breaks the proxy
     }
     if (!d.allowed) o.log?.info({ ...d }, "egress refused");
   };
@@ -255,6 +255,7 @@ export function createEgressProxy(o: EgressProxyOptions = {}): EgressProxy {
         try {
           addresses = (await withTimeout(resolve(target.host), dnsTimeoutMs)).map((a) => a.address);
         } catch {
+          // ignore: an unresolvable host is refused as dns, and the decision is logged
           return refuse("dns", runId);
         }
       }
@@ -322,7 +323,7 @@ export function createEgressProxy(o: EgressProxyOptions = {}): EgressProxy {
       });
     },
     async listenUnix(file) {
-      const st = await lstat(file).catch(() => null);
+      const st = await lstat(file).catch(() => null); // ignore: missing reads as null
       if (st && !st.isSocket()) throw new Error(`${file} exists and is not a socket`);
       if (st) await unlink(file);
       await new Promise<void>((resolveListen, reject) => {

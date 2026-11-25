@@ -195,6 +195,7 @@ export class RunLog {
     try {
       size = JSON.stringify(input)?.length ?? 0;
     } catch {
+      // ignore: unserializable input: the note says so
       return { note: "The input could not be serialised." };
     }
     return size > this.maxInputBytes

@@ -93,7 +93,7 @@ export function run(
       try {
         if (child.pid) process.kill(-child.pid, "SIGKILL");
       } catch {
-        // already gone
+        // ignore: already gone
       }
     };
     const timer = setTimeout(() => {

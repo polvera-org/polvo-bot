@@ -110,7 +110,7 @@ export async function dbLine(
       false,
       "DATABASE_URL names no TCP host and port that could be tested (or could not be parsed).",
     );
-  const addrs = await probes.resolveHost(at.host).catch(() => null);
+  const addrs = await probes.resolveHost(at.host).catch(() => null); // ignore: the line fails
   if (!addrs?.length)
     return cline("db-refused", false, `The database host ${at.host} did not resolve for the API.`);
   const refused: string[] = [];
@@ -146,7 +146,7 @@ export async function dbLine(
  */
 export async function apiPortLine(c: LineContext, runAs: RunAs): Promise<IsolationLine<ComputerCheckId>> {
   const { probes, connectMs } = c;
-  const found = await probes.localAddresses().catch(() => null);
+  const found = await probes.localAddresses().catch(() => null); // ignore: the line fails
   if (!found)
     return cline("api-port-refused", false, "The container's addresses could not be read.");
   const addrs = [...new Set(["127.0.0.1", ...found])];

@@ -114,7 +114,7 @@ export function memoryLimit(read: (file: string) => string = (f) => readFileSync
       // "max", or v1's "unlimited" (a huge number): no limit of the container's own.
       if (Number.isFinite(n) && n > 0 && n < total) return n;
     } catch {
-      // not there
+      // ignore: not there (no cgroup file of this version)
     }
   }
   return total;
@@ -296,6 +296,7 @@ export function createSandbox(d: SandboxDeps): SandboxService {
     } finally {
       d.egress?.revoke(token);
       // Nothing of a step survives into the next one (R-08).
+      // ignore: the batch's end cleans the slot again, and quarantines one it cannot clean
       await ops.killUid(uid).catch(() => false);
     }
   }
@@ -410,7 +411,10 @@ export function createSandbox(d: SandboxDeps): SandboxService {
         });
         if (kept !== "kept") d.log.info({ uid, why: kept }, "sandbox: the slot's cache was dropped");
       }
-      const clean = await cleanSlot(ops, p, uid).catch(() => false);
+      const clean = await cleanSlot(ops, p, uid).catch((err: unknown) => {
+        d.log.warn({ uid, err }, "sandbox: cleaning the slot failed");
+        return false;
+      });
       if (clean) pool!.release(uid);
       else {
         pool!.quarantine(uid);

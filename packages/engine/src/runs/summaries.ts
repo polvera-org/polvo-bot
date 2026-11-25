@@ -106,7 +106,7 @@ export function createSummaryOps(
         ref: `handover:${sessionId}`,
         fork: true,
         timeoutMs: o.askMs,
-      }).catch(() => null);
+      }).catch(() => null); // ignore: askSession logs its own failure; the record is the fallback
       const text = await raceTimeout(ask, o.askMs, null);
       const note = text ? clip(redactor.redact(text), MAX_SUMMARY) : "";
       if (note) return note;
@@ -205,7 +205,10 @@ export function createSummaryOps(
           idleTimeoutMs: cap(asked.limits.idleTimeoutMs),
         },
       };
-      const models = await harness.models().catch(() => []);
+      const models = await harness.models().catch((err: unknown) => {
+        log.warn({ err, sessionId, harness: harness.id }, "could not list the harness's models");
+        return [];
+      });
       const estimator = createCostEstimator({
         models,
         model: session.model,
@@ -215,7 +218,8 @@ export function createSummaryOps(
       const handle = await harness.resume(req);
       const watchdog = createRunWatchdog(
         { timeoutMs: req.limits.timeoutMs, idleTimeoutMs: req.limits.idleTimeoutMs },
-        () => void handle.cancel(config.limits.killGraceMs).catch(() => undefined),
+        // The child is stopping or gone; the ask ends on its own exit.
+        () => void handle.cancel(config.limits.killGraceMs).catch(() => undefined), // ignore: as said
       );
       let text: string | null = null;
       const consume = (async () => {

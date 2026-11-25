@@ -46,7 +46,10 @@ export function createStartOps(
           [
             await getAutomation(a.space, o.automationId),
             await getAutomationRun(a.space, o.automationRunId),
-          ] as const)().catch(() => [null, null] as const);
+          ] as const)().catch((err: unknown) => {
+          log.warn({ err, automationId: o.automationId }, "could not read a routine run: no computer");
+          return [null, null] as const;
+        });
         const own = run !== null && run.automationId === o.automationId ? run : null;
         return { kind: "routine", ownerRoutine: isOwnerRoutineRun(row, own, a.rt.owner.userId) };
       }
@@ -234,9 +237,11 @@ export function createStartOps(
         { ...internal, untrusted: { pinned } },
       );
     } catch (err) {
+      // ignore: undo after a failed start; its error is rethrown below
       await workdirs.removePinned(rt, pinned, false).catch(() => undefined);
       if (session) {
         const id = session.id;
+        // ignore: undo after a failed start; its error is rethrown below
         await updateSession(space, id, { endedAt: new Date(), checkoutPath: null }).catch(
           () => undefined,
         );

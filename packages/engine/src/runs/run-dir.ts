@@ -51,7 +51,7 @@ export async function makeRunTmp(
         if (e.code !== "EEXIST") throw e;
       });
     },
-    lstat: (p) => lstat(p).catch(() => null),
+    lstat: (p) => lstat(p).catch(() => null), // ignore: missing reads as null
     chown: (p, uid, gid) => chown(p, uid, gid),
   },
 ): Promise<string> {
@@ -96,6 +96,7 @@ export async function removeRunDir(
 ): Promise<void> {
   if (users && runAs) {
     const left = ops.left ?? (() => undefined);
+    // ignore: nothing listed; the host's own pass below still removes what it can
     const children = await (ops.childDirs ?? hostChildDirs)(runDir).catch(() => [] as string[]);
     for (const name of children)
       await ops
@@ -105,5 +106,6 @@ export async function removeRunDir(
     return;
   }
   const hostRm = ops.rm ?? ((p: string) => rm(p, { recursive: true, force: true }));
+  // ignore: never throws, by contract: a cleanup error must not fail a finished run
   await hostRm(runDir).catch(() => undefined);
 }

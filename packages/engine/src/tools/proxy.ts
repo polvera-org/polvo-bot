@@ -101,6 +101,7 @@ function jsonSchemaOf(schema: z.ZodType): unknown {
     delete out.$schema;
     return out.type === "object" ? out : { type: "object", properties: {} };
   } catch {
+    // ignore: a schema zod cannot convert is offered as a plain object
     return { type: "object", properties: {} };
   }
 }
@@ -385,6 +386,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
     try {
       rpc = JSON.parse(raw) as RpcRequest;
     } catch {
+      // ignore: not JSON: answered with a parse error
       return send(res, 400, rpcError(null, -32700, "parse error"));
     }
     if (!rpc || typeof rpc !== "object" || Array.isArray(rpc) || typeof rpc.method !== "string")

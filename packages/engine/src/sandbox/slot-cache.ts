@@ -95,6 +95,7 @@ export async function stowCache(
   to: string,
   o: { maxBytes?: number; now: Date },
 ): Promise<StowResult> {
+  // ignore: "not_clean" is the answer, and the caller drops the cache
   if (!(await ops.killUid(uid).catch(() => false))) return "not_clean";
   if (!(await wipe(ops, p, uid, [p.home, p.work]))) return "not_clean";
   const checked = await run(
@@ -109,10 +110,10 @@ export async function stowCache(
   try {
     await ops.rename(p.cache, to);
   } catch {
-    // Another batch of the same pull request put its cache back first: this one goes.
+    // ignore: another batch of the same pull request put its cache back first: this one goes
     await ops.rmTree(p.cache);
   }
-  await ops.touch(to, o.now).catch(() => undefined);
+  await ops.touch(to, o.now).catch(() => undefined); // ignore: an old time only ages it out sooner
   await ensureSlotDir(ops, p.cache, uid);
   return "kept";
 }

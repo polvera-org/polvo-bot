@@ -227,7 +227,8 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
       try {
         bag = openSecrets(masterKey, { spaceId: space.id, credentialId: row.id }, sealedOf(row));
       } catch {
-        continue; // an undecryptable row has nothing the redactor could match anyway
+        // ignore: an undecryptable row has nothing the redactor could match anyway
+        continue;
       }
       values.push(...secretStrings(bag));
       forget(bag);

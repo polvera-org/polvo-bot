@@ -36,7 +36,10 @@ export function createRemoteSetupOps(
     if (!broker) return null;
     const slot = await getCredentialBySlot(a.space, GITHUB_PLUGIN_ID, GITHUB_TOKEN_SLOT).then(
       (c) => c?.id ?? null,
-      () => null,
+      (err: unknown) => {
+        log.warn({ err, runId }, "could not read the space's GitHub credential: the broker lends none");
+        return null;
+      },
     );
     return lendBrokerToken({
       broker,
@@ -64,7 +67,10 @@ export function createRemoteSetupOps(
     space: SpaceRef,
     agent: Pick<Agent, "name" | "slug">,
   ): Promise<{ name: string; email: string }> {
-    const id = await getGhIdentity(space).catch(() => null);
+    const id = await getGhIdentity(space).catch((err: unknown) => {
+      log.warn({ err, spaceId: space.id }, "could not read the GitHub identity: commits are the agent's");
+      return null;
+    });
     if (id?.login && id.userId)
       return { name: id.login, email: `${id.userId}+${id.login}@users.noreply.github.com` };
     return { name: agent.name, email: `${agent.slug}@agents.polvo.invalid` };

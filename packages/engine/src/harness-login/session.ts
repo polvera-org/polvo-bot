@@ -213,7 +213,7 @@ const KILL_GRACE_MS = 2000;
 const exists = (p: string) =>
   access(p, constants.X_OK).then(
     () => true,
-    () => false,
+    () => false, // ignore: not there or not executable is the answer
   );
 
 export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
@@ -273,6 +273,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
         timeoutMs: 30_000,
         cwd: "/",
       });
+    // ignore: the rmdir below logs a HOME that was left
     else await rm(home, { recursive: true, force: true }).catch(() => undefined);
     await rmdir(home).catch((err: NodeJS.ErrnoException) => {
       if (err.code !== "ENOENT")
@@ -301,7 +302,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
         try {
           process.kill(-child.pid!, sig);
         } catch {
-          /* gone */
+          // ignore: already gone
         }
       };
       group("SIGTERM");
@@ -311,6 +312,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
     }
     // `script` gives the CLI its own session: the group kill does not reach it. The uid's does.
     if (o.loginAs && o.stopUid) {
+      // ignore: not cleared is logged just below
       const cleared = await o.stopUid(o.loginAs.uid).catch(() => false);
       if (!cleared)
         o.log.warn(

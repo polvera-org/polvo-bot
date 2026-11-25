@@ -83,6 +83,7 @@ async function realOrNull(p: string): Promise<string | null> {
   try {
     return await realpath(p);
   } catch {
+    // ignore: unreadable is outside, never inside: the gate's answer
     return null;
   }
 }
@@ -127,6 +128,7 @@ export async function decideAutonomy(i: AutonomyInput): Promise<AutonomyDecision
     if (i.folders.length === 0 || !(await allUnder(i.config.dataDir, i.folders)))
       return off("A folder of this run is outside polvo's data, so it asks as usual.");
   } catch {
+    // ignore: the refusal says why, and the run asks as usual
     return off("A folder of this run could not be checked, so it asks as usual.");
   }
   return { on: true, reason: null };

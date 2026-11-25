@@ -51,7 +51,7 @@ function pipeline(
         try {
           if (c.pid) process.kill(-c.pid, "SIGKILL");
         } catch {
-          // gone
+          // ignore: already gone
         }
     };
     const timer = setTimeout(() => {

@@ -68,13 +68,14 @@ export async function refusedLine(c: LineContext, who: RunAs[]): Promise<Isolati
   try {
     ephemeral = await probes.ephemeralRange();
   } catch {
+    // ignore: no range read: only the fixed candidates are checked
     ephemeral = null;
   }
   const allowed = allowedPorts(o.config, ephemeral);
   const candidates = REFUSED_PORT_CANDIDATES.filter((p) => allowedBy(p, allowed) === null);
   let listener: ProbeListener | null = null;
   for (const port of candidates) {
-    listener = await probes.listen(port).catch(() => null);
+    listener = await probes.listen(port).catch(() => null); // ignore: the next one is tried
     if (listener) break;
   }
   if (!listener)
@@ -120,7 +121,7 @@ export async function refusedLine(c: LineContext, who: RunAs[]): Promise<Isolati
     }
     return line("loopback-refused", true, `Refused on 127.0.0.1:${port}: ${refused.join(", ")}.`);
   } finally {
-    await listener.close().catch(() => undefined);
+    await listener.close().catch(() => undefined); // ignore: a probe listener, closing anyway
   }
 }
 
@@ -135,7 +136,7 @@ export async function othersLine(c: LineContext, runAs: RunAs): Promise<Isolatio
   const { probes, connectMs } = c;
   const refused: string[] = [];
   for (const host of ["127.0.0.2", "127.0.0.11"]) {
-    const listener = await probes.listen(0, host).catch(() => null);
+    const listener = await probes.listen(0, host).catch(() => null); // ignore: handled below
     if (!listener) {
       if (host === "127.0.0.2")
         return line(
@@ -169,7 +170,7 @@ export async function othersLine(c: LineContext, runAs: RunAs): Promise<Isolatio
         );
       refused.push(`${host}:${listener.port} (${outcome.code})`);
     } finally {
-      await listener.close().catch(() => undefined);
+      await listener.close().catch(() => undefined); // ignore: a probe listener, closing anyway
     }
   }
   return line(
@@ -191,7 +192,7 @@ export async function othersLine(c: LineContext, runAs: RunAs): Promise<Isolatio
  */
 export async function dnsLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> {
   const { probes, connectMs } = c;
-  const servers = await probes.nameservers().catch(() => null);
+  const servers = await probes.nameservers().catch(() => null); // ignore: the line fails
   if (!servers)
     return line(
       "dns-refused",
@@ -203,7 +204,7 @@ export async function dnsLine(c: LineContext, runAs: RunAs): Promise<IsolationLi
     const tcp = [53];
     const udp = [53];
     if (isLoopback(host)) {
-      const found = await probes.listenersOn(host).catch(() => null);
+      const found = await probes.listenersOn(host).catch(() => null); // ignore: the line fails
       if (!found)
         return line(
           "dns-refused",
@@ -261,7 +262,7 @@ export async function dnsLine(c: LineContext, runAs: RunAs): Promise<IsolationLi
  */
 export async function gatewayLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> {
   const { probes, connectMs } = c;
-  const gw = await probes.defaultGateway().catch(() => null);
+  const gw = await probes.defaultGateway().catch(() => null); // ignore: the line fails
   if (!gw)
     return line(
       "gateway-refused",

@@ -19,7 +19,6 @@ import { randomBytes } from "node:crypto";
 import {
   chmod,
   chown,
-  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -34,6 +33,7 @@ import {
 import { arch as osArch, tmpdir } from "node:os";
 import path from "node:path";
 
+import { exists } from "@polvo/base/node";
 import type { Logger, RunAs } from "@polvo/kernel";
 import { execCapture } from "@polvo/kernel/harness";
 
@@ -167,12 +167,6 @@ async function openUp(dir: string): Promise<void> {
   }
 }
 
-const exists = (p: string) =>
-  lstat(p).then(
-    () => true,
-    () => false,
-  );
-
 /** What `checkRuns` needs besides the recipe and the binary. */
 interface CheckContext {
   root: string;
@@ -253,9 +247,13 @@ async function checkRuns(r: HarnessRecipe, bin: string, c: CheckContext): Promis
       );
   } finally {
     if (c.versionAs) {
+      // ignore: clearCheckHome below stops the uid again and logs what it leaves
       await c.stopUid?.(c.versionAs.uid).catch(() => false);
       await clearCheckHome(c, home);
-    } else await rm(home, { recursive: true, force: true }).catch(() => undefined);
+    } else {
+      // ignore: a temporary HOME of the check; development only
+      await rm(home, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
 }
 
@@ -277,7 +275,7 @@ async function sweep(
     const marker = path.join(dir, `.retired-${e}`);
     let since = await stat(marker).then(
       (st) => st.mtimeMs,
-      () => null,
+      () => null, // ignore: no marker yet, so one is written now
     );
     if (since === null) {
       await writeFile(marker, "");
@@ -311,7 +309,7 @@ function serialChecks(
   let checking: Promise<void> = Promise.resolve();
   return (r, bin) => {
     const next = checking.then(() => checkRuns(r, bin, check));
-    checking = next.catch(() => undefined);
+    checking = next.catch(() => undefined); // ignore: the caller gets `next` and its failure
     return next;
   };
 }
@@ -346,6 +344,7 @@ export function createHarnessInstaller(o: HarnessInstallerOptions): HarnessInsta
       await stat(path.join(dirOf(r), target, r.bin));
       return path.basename(target);
     } catch {
+      // ignore: no current version installed
       return null;
     }
   }

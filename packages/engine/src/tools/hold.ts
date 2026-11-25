@@ -34,7 +34,7 @@ export class Holds {
   async hold(scope: RunScope, work: Promise<ToolReply>): Promise<ToolReply> {
     const job: Job = { runId: scope.runId, handle: randomBytes(12).toString("hex"), work };
     // The work must never reject into nowhere once nobody waits on it.
-    work.catch(() => undefined);
+    work.catch(() => undefined); // ignore: the caller awaits `work` and gets its failure
     return this.await(scope, job);
   }
 

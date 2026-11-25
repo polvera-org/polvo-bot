@@ -87,6 +87,7 @@ export function createSchedulingOps(c: RunCtx): Pick<RunOps, "pump" | "launch" |
     a.ending = e;
     a.abort.abort();
     a.watchdog?.stop();
+    // ignore: the child is stopping or gone, and `finalize` waits for its exit
     if (a.handle) void a.handle.cancel(config.limits.killGraceMs).catch(() => undefined);
     if (!a.started) {
       // Still waiting for a slot: it never gets a harness.

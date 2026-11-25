@@ -80,6 +80,7 @@ export async function stopOrphanProcess(p: {
   try {
     info = await (p.inspect ?? inspectProcess)(p.pid);
   } catch {
+    // ignore: the answer is "unknown", which the caller reports
     return "unknown";
   }
   if (!info) return "gone";
@@ -92,6 +93,7 @@ export async function stopOrphanProcess(p: {
   try {
     process.kill(-p.pid, "SIGTERM");
   } catch {
+    // ignore: no such group: the process is gone
     return "gone";
   }
   const started = Date.now();
@@ -101,7 +103,7 @@ export async function stopOrphanProcess(p: {
       try {
         process.kill(-p.pid, "SIGKILL");
       } catch {
-        /* already gone */
+        // ignore: already gone
       }
       killed = true;
     }

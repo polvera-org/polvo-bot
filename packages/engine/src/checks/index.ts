@@ -156,7 +156,7 @@ function killGroup(pid: number, sig: NodeJS.Signals): void {
   try {
     process.kill(-pid, sig);
   } catch {
-    // ESRCH: nothing left. EPERM would mean a group of another user: nothing we can do here.
+    // ignore: ESRCH, nothing left. EPERM would mean a group of another user: nothing we can do here.
   }
 }
 

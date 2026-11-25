@@ -21,6 +21,7 @@ export interface Pick {
 async function candidatesOf(harnesses: Harness[]): Promise<RouterCandidate[]> {
   const out: RouterCandidate[] = [];
   for (const h of harnesses) {
+    // ignore: a harness that cannot list its models is offered with its default one
     const models = await h.models().catch(() => []);
     if (models.length === 0)
       out.push({ harness: h.id, model: null, harnessName: h.name, modelName: null, tier: null });

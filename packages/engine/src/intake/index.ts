@@ -130,7 +130,10 @@ export function createIntake(d: {
     if (!placeId) {
       // After a restart the cache is empty; the binding remembers.
       const stored = await getChannelBinding(space, msg.channelId, msg.conversationKey).catch(
-        () => null,
+        (err: unknown) => {
+          log.warn({ err, channelId: msg.channelId }, "could not read a channel binding");
+          return null;
+        },
       );
       if (stored?.placeId) places.set(k, (placeId = stored.placeId));
     }
@@ -358,7 +361,12 @@ export function createIntake(d: {
     if (run.origin.kind === "channel") {
       if (!run.origin.conversationKey) return;
       const threadId = run.threadId;
-      const thread = threadId ? await getThread(run.space, threadId).catch(() => null) : null;
+      const thread = threadId
+        ? await getThread(run.space, threadId).catch((err: unknown) => {
+            log.warn({ err, threadId }, "could not read a channel run's thread");
+            return null;
+          })
+        : null;
       await reply(run.space, run.origin, finalText(run), {
         topLevel: answersTopLevel(thread, run.origin.channelId),
       });

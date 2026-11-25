@@ -109,7 +109,9 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
       }
     }
     if (a.handle) {
+      // ignore: the child is stopping or gone; how it exited is already in the run's events
       await a.handle.cancel(config.limits.killGraceMs).catch(() => undefined);
+      // ignore: as above
       await a.handle.exit.catch(() => undefined);
     }
     // No more tool calls: the token is gone before anything that was waiting is cancelled. The
@@ -292,7 +294,11 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
         endedAt: new Date(),
         ...(pinned.mode === "read" ? { checkoutPath: null, changes: "none" as const } : {}),
       }).catch(fail("could not close an untrusted run's session"));
-    const session = (await getSession(space, a.session.id).catch(() => null)) ?? a.session;
+    const session =
+      (await getSession(space, a.session.id).catch((err: unknown) => {
+        fail("could not reread the run's session")(err);
+        return null;
+      })) ?? a.session;
 
     a.mainLease = null;
     a.lease?.();
@@ -306,7 +312,10 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
         fail("could not remove an untrusted run's HOME"),
       );
     }
-    if (a.workdir) await redactor.refreshDotenv(a.workdir.path).catch(() => undefined);
+    if (a.workdir)
+      await redactor
+        .refreshDotenv(a.workdir.path)
+        .catch(fail("could not read the folder's .env files for the redactor"));
     if (a.runDir)
       await removeRunDir(
         a.runDir,

@@ -47,6 +47,7 @@ async function sandboxNetwork(
   socket: string,
   relayPort: number,
 ): Promise<{ ok: boolean; reason: string }> {
+  // ignore: no gateway known: it is left out of the targets
   const gw = await c.probes.defaultGateway().catch(() => null);
   const targets: [string, number][] = [
     ["127.0.0.1", 4420],

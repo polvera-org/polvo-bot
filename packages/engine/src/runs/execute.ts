@@ -139,12 +139,16 @@ export function createExecuteOps(
       };
     }
     if (a.ending) return;
-    await redactor.refreshDotenv(workdir.path).catch(() => undefined);
-    for (const x of workdir.extras)
-      await redactor.refreshDotenv(x.path).catch(() => undefined);
+    const dotenvFailed = (err: unknown) =>
+      log.warn({ err, runId: run.id }, "could not read a folder's .env files for the redactor");
+    await redactor.refreshDotenv(workdir.path).catch(dotenvFailed);
+    for (const x of workdir.extras) await redactor.refreshDotenv(x.path).catch(dotenvFailed);
     for (const message of workdir.skipped) a.log.append({ type: "notice", code: "workspace", message });
 
-    a.models = await harness.models().catch(() => []);
+    a.models = await harness.models().catch((err: unknown) => {
+      log.warn({ err, runId: run.id, harness: harness.id }, "could not list the harness's models");
+      return [];
+    });
     a.contextLimit = a.models.find((m) => m.id === run.model)?.contextWindowTokens ?? null;
     a.estimator = estimatorOf(a, run.model);
     a.meter = createRunMeter({
@@ -425,6 +429,7 @@ export function createExecuteOps(
         ),
       );
     }
+    // ignore: the child is stopping or gone, and `finalize` waits for its exit
     if (a.ending) void handle.cancel(config.limits.killGraceMs).catch(() => undefined);
 
     for await (const raw of handle.events) {

@@ -211,7 +211,7 @@ export function defaultSlotOps(): SlotOps {
           { allowUserNamespace: true },
         ),
     },
-    lstat: (p) => lstat(p).catch(() => null),
+    lstat: (p) => lstat(p).catch(() => null), // ignore: missing reads as null
     mkdir: async (p, mode) => {
       await mkdir(p, { mode });
     },
@@ -298,6 +298,7 @@ export async function wipe(ops: SlotOps, p: SlotPaths, uid: number, dirs: string
 
 /** Kills what the slot left and empties its folders, as the slot. False: the slot is not clean. */
 export async function cleanSlot(ops: SlotOps, p: SlotPaths, uid: number): Promise<boolean> {
+  // ignore: false is the answer: the slot is not clean, and the caller quarantines it
   if (!(await ops.killUid(uid).catch(() => false))) return false;
   return wipe(ops, p, uid, [p.home, p.work, p.cache]);
 }
