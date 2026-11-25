@@ -74,6 +74,7 @@ export type {
 } from "./testdb/index.js";
 
 export { migrateAll } from "./pg/migrate.js";
+export type { MigrateLogger, MigrateOptions } from "./pg/migrate.js";
 
 export { AUTH_SCHEMA, authDatabase } from "./auth.js";
 export type { AuthDatabase } from "./auth.js";
