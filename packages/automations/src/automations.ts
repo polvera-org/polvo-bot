@@ -17,7 +17,6 @@ import type { SpaceRef } from "@polvo/kernel";
 
 import { bundledAutomations } from "./bundles.js";
 import { editorCatalog } from "./catalog.js";
-import { errorText } from "./errors.js";
 import { validateGraph } from "./graph/validate.js";
 import { createCoreNodes } from "./nodes/index.js";
 import type { NodeWithExtras } from "./nodes/extras.js";
@@ -197,10 +196,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
       try {
         await runner.tick(space);
       } catch (err) {
-        log.error(
-          { spaceId: space.id, error: errorText(err) },
-          "automations: tick failed for a space",
-        );
+        log.error({ spaceId: space.id, err }, "automations: tick failed for a space");
       }
     }
   }

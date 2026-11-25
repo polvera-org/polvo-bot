@@ -1,6 +1,7 @@
 // What the modules of `createAutomations` share: its dependencies, the parts it wires (runner,
 // trigger manager, schedule hub), its state, and the reads every module uses. Modules call one
 // another only through `c.ops`, which the factory fills in.
+import { isCodedError } from "@polvo/base";
 import { getAutomation, listAgents, listWorkspaces, type Automation } from "@polvo/db";
 import type {
   AutomationGraph,
@@ -12,7 +13,7 @@ import type {
 } from "@polvo/kernel";
 
 import { sourceStatus, type BundledEntry } from "../bundles.js";
-import { AutomationError, errorText } from "../errors.js";
+import { AutomationError } from "../errors.js";
 import { graphFacts, isRunnable, validateGraph } from "../graph/validate.js";
 import { extrasOf, type SpaceLookup } from "../nodes/extras.js";
 import type { Runner } from "../runner/runner.js";
@@ -80,8 +81,11 @@ export interface AutomationsCtx extends AutomationsBase {
   ops: AutomationsOps;
 }
 
+/** The kernel's answer for a space that is not open: expected, so it is not logged. */
+export const isClosedSpace = (err: unknown): boolean => isCodedError(err, "unknown_space");
+
 /** What is registered in a space right now. A closed space has nothing. */
-export function lookup(c: Pick<AutomationsBase, "kernel">, spaceId: string): SpaceLookup {
+export function lookup(c: Pick<AutomationsBase, "kernel" | "log">, spaceId: string): SpaceLookup {
   const names = new Map(
     c
       .kernel()
@@ -91,7 +95,8 @@ export function lookup(c: Pick<AutomationsBase, "kernel">, spaceId: string): Spa
   const registry = () => {
     try {
       return c.kernel().registry(spaceId);
-    } catch {
+    } catch (err) {
+      if (!isClosedSpace(err)) c.log.warn({ err, spaceId }, "automations: registry unreadable");
       return null;
     }
   };
@@ -104,7 +109,7 @@ export function lookup(c: Pick<AutomationsBase, "kernel">, spaceId: string): Spa
 
 /** The lookup plus what only the database knows: which agents and workspaces exist. */
 export async function fullLookup(
-  c: Pick<AutomationsBase, "kernel">,
+  c: Pick<AutomationsBase, "kernel" | "log">,
   space: SpaceRef,
 ): Promise<SpaceLookup> {
   const agents = new Set((await listAgents(space)).map((a) => a.id));
@@ -128,7 +133,7 @@ export const emitChanged = (c: AutomationsCtx, space: SpaceRef, automationId: st
 export function later(c: AutomationsBase, what: string, fn: () => Promise<unknown>): void {
   if (c.state.stopped) return;
   const p = fn().catch((err) => {
-    c.log.error({ error: errorText(err) }, `automations: ${what} failed`);
+    c.log.error({ err, task: what }, "automations: background work failed");
   });
   c.pending.add(p);
   void p.then(() => c.pending.delete(p));
@@ -150,8 +155,10 @@ export function viewOf(
   let bundles: Registered<Bundle>[] = [];
   try {
     bundles = c.kernel().registry(space.id).bundles();
-  } catch {
+  } catch (err) {
     // A closed space offers no bundles; the source then reads as unavailable.
+    if (!isClosedSpace(err))
+      c.log.warn({ err, spaceId: space.id }, "automations: registry unreadable");
   }
   return {
     automation,

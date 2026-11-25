@@ -28,6 +28,7 @@ import {
   emitChanged,
   fullLookup,
   instanceOf,
+  isClosedSpace,
   lookup,
   mustGet,
   rearm,
@@ -82,7 +83,9 @@ const defaultBundleDeps: NonNullable<AutomationsDeps["bundleDeps"]> = async (spa
 export function bundlesOf(c: AutomationsCtx, space: SpaceRef): Registered<Bundle>[] {
   try {
     return c.kernel().registry(space.id).bundles();
-  } catch {
+  } catch (err) {
+    if (!isClosedSpace(err))
+      c.log.warn({ err, spaceId: space.id }, "automations: registry unreadable");
     return [];
   }
 }

@@ -9,7 +9,7 @@ import {
 import { Sessions, canonicalJson, type AutomationGraph, type SpaceRef } from "@polvo/kernel";
 
 import { automationHash } from "../bundles.js";
-import { AutomationError, errorText } from "../errors.js";
+import { AutomationError } from "../errors.js";
 import {
   graphFacts,
   issuesText,
@@ -63,10 +63,7 @@ export async function ensureThread(
     // So the routine shows in the chat list the moment it is switched on (AUTO-14).
     await c.kernel().services.get(Sessions).routineThread(space, automationId);
   } catch (err) {
-    c.log.warn(
-      { automationId, error: errorText(err) },
-      "automations: could not open the routine's thread",
-    );
+    c.log.warn({ automationId, err }, "automations: could not open the routine's thread");
   }
 }
 
@@ -167,7 +164,7 @@ export async function remove(
       await c.runner.cancel(space, run.id, by);
     } catch (err) {
       c.log.warn(
-        { automationRunId: run.id, error: errorText(err) },
+        { automationRunId: run.id, err },
         "automations: could not cancel a run of a deleted automation",
       );
     }

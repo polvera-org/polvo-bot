@@ -53,7 +53,7 @@ function paramsFrom(params: unknown): Record<string, unknown> {
   try {
     copy = params === undefined ? undefined : JSON.parse(JSON.stringify(params));
   } catch {
-    copy = undefined; // a cycle or a BigInt
+    copy = undefined; // ignore: a cycle or a BigInt is not JSON, and is refused just below
   }
   if (copy === null || typeof copy !== "object" || Array.isArray(copy))
     throw new AutomationError(

@@ -1,6 +1,7 @@
 // Waiting nodes and recovery in the runner's node step (H-19): resuming a node that waits on an
 // approval, an agent run or a time, and turning a node a dead worker left `running` into a
 // failed attempt.
+import { errorMessage } from "@polvo/base";
 import {
   getAutomation,
   getAutomationRun,
@@ -11,7 +12,6 @@ import {
 } from "@polvo/db";
 import { DEFAULT_NODE_POLICY, type SpaceRef, type WaitRef } from "@polvo/kernel";
 
-import { errorText } from "../errors.js";
 import { readGraph } from "../graph/validate.js";
 import { extrasOf } from "../nodes/extras.js";
 import {
@@ -109,7 +109,7 @@ export async function resumeNode(core: StepCore, space: SpaceRef, w: Waiting): P
     reportNode(core, job, "node.resume", done);
     return done.result;
   } catch (err) {
-    return { status: "failed", error: errorText(err), reason: "error" };
+    return { status: "failed", error: errorMessage(err), reason: "error" };
   }
 }
 
