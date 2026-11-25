@@ -27,5 +27,16 @@ export * from "./prune.js";
 export * from "./service.js";
 export { pageTools } from "./tools.js";
 export { pagesHost, requestOwnerPublish, completeOwnerPublish, PAGE_TOOL_NAMES } from "./host.js";
-export { createPagesServer, createPagesHandler, hostNameOf, isAllowedHost, SECURITY_HEADERS, type PagesServer, type PagesServerOptions } from "./server.js";
+export {
+  APP_OPEN_PATH,
+  createPagesServer,
+  createPagesHandler,
+  hostNameOf,
+  isAllowedHost,
+  liveTokenPath,
+  segmentsOf,
+  SECURITY_HEADERS,
+  type PagesServer,
+  type PagesServerOptions,
+} from "./server.js";
 export { pagesRoutes, type PageMaker, type PagesRoutesOptions } from "./routes.js";

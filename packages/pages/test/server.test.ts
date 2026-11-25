@@ -1,9 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { request } from "node:http";
 
 import { testSpace } from "@polvo/kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { createPagesServer, SECURITY_HEADERS, type DeployResult, type PagesServer } from "../src/index.js";
+import { APP_OPEN_PATH, createPagesServer, liveTokenPath, SECURITY_HEADERS, type DeployResult, type PagesServer } from "../src/index.js";
 import { createTestPages, type TestPages } from "../src/testing.js";
 import { loopbackReachable } from "../../../vitest.shared.js";
 import { checkoutWithSite, removeDir, siteFiles } from "./helpers.js";
@@ -160,5 +161,68 @@ describe.skipIf(!LOOPBACK)("pages listener", () => {
     expect((await get(prefix)).status).toBe(404);
     expect((await get(`/${space.slug}/site/`, signedIn)).status).toBe(404);
     await publish(1);
+  });
+});
+
+describe.skipIf(!LOOPBACK)("sign-in hand-off when the pages host is not the app's", () => {
+  const secret = randomBytes(32);
+  let other: PagesServer;
+  let otherBase: string;
+  const at = (path: string, init: RequestInit = {}) => fetch(`${otherBase}${path}`, { redirect: "manual", ...init });
+
+  beforeAll(async () => {
+    if (!LOOPBACK) return;
+    other = createPagesServer({
+      service: pages.service,
+      secret,
+      verifySession: (req) => Promise.resolve(req.headers.cookie === "session=ok"),
+      appUrl: "https://app.example/",
+      pagesUrl: "https://pages.app.example",
+    });
+    otherBase = `http://127.0.0.1:${await other.listen(0)}`;
+  });
+  afterAll(async () => {
+    await other?.close();
+  });
+
+  it("sends a browser without a session to the app's open route, path and query kept", async () => {
+    const r = await at(`/${space.slug}/site/about/?tab=2&x=a%20b`);
+    expect(r.status).toBe(302);
+    expect(r.headers.get("location")).toBe(`https://app.example${APP_OPEN_PATH}/${space.slug}/site/about/?tab=2&x=a%20b`);
+    expect(r.headers.get("cache-control")).toBe("private, no-store");
+    const root = await at(`/${space.slug}/site`);
+    expect(root.headers.get("location")).toBe(`https://app.example${APP_OPEN_PATH}/${space.slug}/site/`);
+  });
+
+  it("still lets a session through first: no bounce when the cookie arrives", async () => {
+    const r = await at(`/${space.slug}/site/`, signedIn);
+    expect(r.status).toBe(302);
+    expect(r.headers.get("location")).toMatch(new RegExp(`^/_v/[0-9]+\\.[A-Za-z0-9_-]{43}/${space.slug}/site/$`));
+  });
+
+  it("accepts the token the app mints with the same key (the round trip)", async () => {
+    const found = (await pages.service.resolveLive(space.slug, "site"))!;
+    const path = liveTokenPath(secret, { spaceId: found.space.id, pageId: found.pageId }, space.slug, "site", [""], "?tab=2");
+    expect(path).toMatch(new RegExp(`^/_v/[0-9]+\\.[A-Za-z0-9_-]{43}/${space.slug}/site/\\?tab=2$`));
+    const page = await at(path);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("Hello v1");
+    // A token made with another key is sent back to the entry.
+    const foreign = liveTokenPath(randomBytes(32), { spaceId: found.space.id, pageId: found.pageId }, space.slug, "site", [""], "");
+    expect((await at(foreign)).headers.get("location")).toBe(`/${space.slug}/site/`);
+  });
+
+  it("keeps the sign-in page on the app's own host (same origin) and without a pages address", async () => {
+    const same = createPagesServer({ service: pages.service, verifySession: () => Promise.resolve(false), appUrl: "http://127.0.0.1:4410", pagesUrl: "http://127.0.0.1:4410" });
+    const sameBase = `http://127.0.0.1:${await same.listen(0)}`;
+    try {
+      const r = await fetch(`${sameBase}/${space.slug}/site/`, { redirect: "manual" });
+      expect(r.status).toBe(401);
+      expect(await r.text()).toContain("Sign in");
+    } finally {
+      await same.close();
+    }
+    // The main listener of this file has an appUrl but no pagesUrl: the message, as before.
+    expect((await get(`/${space.slug}/site/`)).status).toBe(401);
   });
 });

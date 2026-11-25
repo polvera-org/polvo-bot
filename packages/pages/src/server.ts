@@ -16,7 +16,9 @@
  * - `/<space-slug>/<page>/…`: the live entry. The owner's session cookie is checked here
  *   (`verifySession`, from `apps/api`), then a redirect to `/_v/<token>/<space-slug>/<page>/…`
  *   with a 12-hour HMAC token. Assets load by relative path under that prefix (site-kit emits
- *   relative paths).
+ *   relative paths). When the pages host is not the app's host, the app's `__Host-` cookies never
+ *   reach it: without a session the entry hands off to the app (`APP_OPEN_PATH`), which checks
+ *   the session on its own host and redirects back with the token.
  * - `/_p/<previewToken>/…`: a deployment's preview, opened from the app.
  *
  * `current` is resolved once per request, so a request is answered from one version only.
@@ -41,8 +43,13 @@ export interface PagesServerOptions {
   verifySession(req: IncomingMessage): Promise<boolean>;
   /** HMAC key for live tokens. Default: random per process (tokens die with a restart). */
   secret?: Buffer;
-  /** Where the sign-in link on the 401 page points. */
+  /** Where the sign-in link on the 401 page points, and where the sign-in hand-off goes. */
   appUrl?: string;
+  /**
+   * This listener's public address. When its origin is not `appUrl`'s, a live entry without a
+   * session is redirected to `${appUrl}${APP_OPEN_PATH}/<slug>/<page>/…` instead of the 401 page.
+   */
+  pagesUrl?: string;
   /** Seconds a resolved live page is cached. Default 5. */
   cacheSeconds?: number;
   /**
@@ -89,6 +96,9 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "cache-control": "private",
 };
 
+/** The app's route that checks the session on the app host and sends the browser back with a live token. */
+export const APP_OPEN_PATH = "/api/pages/open";
+
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 function message(res: ServerResponse, status: number, title: string, body: string, head: boolean): void {
@@ -99,8 +109,11 @@ function message(res: ServerResponse, status: number, title: string, body: strin
   res.end(head ? undefined : html);
 }
 
-/** Decoded path segments; null when one is unusable (traversal, NUL, backslash, dotfile). */
-function segmentsOf(pathname: string): string[] | null {
+/**
+ * Decoded path segments of a raw (still encoded) path; null when one is unusable (traversal, NUL,
+ * backslash, dotfile, an empty segment that is not the last).
+ */
+export function segmentsOf(pathname: string): string[] | null {
   const raw = pathname.split("/").slice(1);
   const out: string[] = [];
   for (const [i, part] of raw.entries()) {
@@ -123,6 +136,28 @@ function segmentsOf(pathname: string): string[] | null {
   return out;
 }
 
+/**
+ * The signed path of a live page: `/_v/<token>/<slug>/<page>/<rest>` plus `search` (`?…` or
+ * empty), with a token minted now. `rest` is decoded segments; `[""]` is the page's root. The live
+ * entry and the app's hand-off route both build it here, so their links are the same.
+ */
+export function liveTokenPath(secret: Buffer, page: { spaceId: string; pageId: string }, slug: string, name: string, rest: readonly string[], search: string): string {
+  const token = mintLiveToken(secret, page.spaceId, page.pageId);
+  return `/_v/${token}/${encodeURIComponent(slug)}/${encodeURIComponent(name)}/${rest.map(encodeURIComponent).join("/")}${search}`;
+}
+
+/** The app's origin when the hand-off applies (both addresses parse and their origins differ), else null. */
+function handOffOrigin(appUrl: string | undefined, pagesUrl: string | undefined): string | null {
+  if (!appUrl || !pagesUrl) return null;
+  try {
+    const app = new URL(appUrl).origin;
+    return app !== new URL(pagesUrl).origin ? app : null;
+  } catch {
+    // ignore: an address that does not parse gets the 401 page, as before the hand-off
+    return null;
+  }
+}
+
 interface Resolved {
   key: DeployKey;
   expires: number;
@@ -141,6 +176,7 @@ export function createPagesHandler(o: PagesServerOptions): (req: IncomingMessage
       allowedHosts = [];
     }
   }
+  const appOrigin = handOffOrigin(o.appUrl, o.pagesUrl);
   const signIn = o.appUrl ? `<a href="${escapeHtml(o.appUrl)}" target="_blank" rel="noreferrer">Sign in to polvo</a>, then open the link again.` : "Sign in to polvo, then open the link again.";
 
   /** `fresh` skips the short cache (the entry URL, where a stale answer would mint a token). */
@@ -256,12 +292,17 @@ export function createPagesHandler(o: PagesServerOptions): (req: IncomingMessage
       // Live entry: /<slug>/<name>/...
       const [slug = "", name = ""] = segs;
       if (!name) return message(res, 404, "Not found", "There is nothing at this address.", head);
-      if (!(await o.verifySession(req))) return message(res, 401, "Sign in to see this page", signIn, head);
+      const rest = segs.length === 2 ? [""] : segs.slice(2);
+      // Same host (another port): the session cookie arrives here and no hand-off is needed.
+      if (!(await o.verifySession(req))) {
+        if (!appOrigin) return message(res, 401, "Sign in to see this page", signIn, head);
+        const location = `${appOrigin}${APP_OPEN_PATH}/${[slug, name, ...rest].map(encodeURIComponent).join("/")}${url.search}`;
+        res.writeHead(302, { ...SECURITY_HEADERS, location, "cache-control": "private, no-store" });
+        return void res.end();
+      }
       const found = await live(slug, name, true);
       if (!found) return message(res, 404, "Not published", "This page is not published.", head);
-      const token = mintLiveToken(secret, found.key.spaceId, found.key.pageId);
-      const rest = segs.length === 2 ? [""] : segs.slice(2);
-      const location = `/_v/${token}/${encodeURIComponent(slug)}/${encodeURIComponent(name)}/${rest.map(encodeURIComponent).join("/")}${url.search}`;
+      const location = liveTokenPath(secret, found.key, slug, name, rest, url.search);
       res.writeHead(302, { ...SECURITY_HEADERS, location, "cache-control": "private, no-store" });
       res.end();
     } catch (err) {
