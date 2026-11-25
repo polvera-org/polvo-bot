@@ -69,12 +69,10 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     commitIdents: agent.commitIdents,
     commitIn: agent.commitIn,
   });
-  const checkoutOps = createCheckoutOps(core, agent);
-  const actionOps = createActionOps(core, snap, agent);
-  const remoteOps = createRemoteOps(core, snap, agent);
 
   // ---- the API -------------------------------------------------------------------------------------
-  // The keys keep their order from before the split, so a few are listed one by one.
+  // Each area's operations are spread whole: an operation is a method of its area's object, and
+  // taking one out by name would separate it from that object (lint: unbound-method).
 
   return {
     // -- merges between chats (orchestration design 7) --
@@ -90,21 +88,13 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
 
     // -- checkouts (6.2) --
 
-    createCheckout: checkoutOps.createCheckout,
+    ...createCheckoutOps(core, agent),
     ...createPinnedOps(core, snap, agent),
-    createScratch: checkoutOps.createScratch,
-    linkMemory: checkoutOps.linkMemory,
-    removeDirectory: checkoutOps.removeDirectory,
-    listStale: checkoutOps.listStale,
 
     // -- session actions (6.3) --
 
     status: snap.status,
-    isClean: actionOps.isClean,
-    hasUnsavedWork: actionOps.hasUnsavedWork,
-    diff: actionOps.diff,
-    diffFile: actionOps.diffFile,
-    commit: actionOps.commit,
+    ...createActionOps(core, snap, agent),
 
     /**
      * At the end of every run: if the agent committed, put HEAD back on the app's tip and keep its
@@ -124,21 +114,12 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     /** Computer runs: the checkout's `origin` becomes the folder's remote URL (design 3.4). */
     configureRemote: agent.configureRemote,
 
-    discard: actionOps.discard,
     ...createSyncOps(core, snap, agent),
-    push: remoteOps.push,
-    remoteBranchOf: remoteOps.remoteBranchOf,
-    openPr: remoteOps.openPr,
-    getPr: remoteOps.getPr,
-    updatePr: remoteOps.updatePr,
+
+    // -- the remote, pull requests and the work watcher (agent-computer design 8.4) --
+
+    ...createRemoteOps(core, snap, agent),
     ...createRangeOps(core, snap),
-    remoteHead: remoteOps.remoteHead,
-
-    // -- the work watcher (agent-computer design 8.4) --
-
-    upstreamOf: remoteOps.upstreamOf,
-    aheadOf: remoteOps.aheadOf,
-    inHistory: remoteOps.inHistory,
 
     // -- concurrency (6.6) --
 
