@@ -84,7 +84,7 @@ cursor-agent -p --trust --output-format stream-json [--resume <chatId>] --model 
   env: req.env (+ CURSOR_API_KEY | HOME USER LOGNAME) + CURSOR_CONFIG_DIR=<dir> CURSOR_DATA_DIR=<dir>
        with polvo's tools: HOME=<runDir>/cursor-home-<random>, the MCP host kept in NO_PROXY,
        npm_config_cache, npm_config_store_dir, XDG_CACHE_HOME in the space HOME
-  stdin: [<polvo-instructions-N>…] [<polvo-skills-N>…] <owner-message-N>…
+  stdin: [<polvo-context-N>…] [<polvo-instructions-N>…] [<polvo-skills-N>…] <owner-message-N>…
 ```
 
 `N` is a fresh nonce for each run, so text inside the instructions (the record of earlier turns, a hand-over note) cannot close the frame or forge the owner's message.

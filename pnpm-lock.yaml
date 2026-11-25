@@ -403,6 +403,9 @@ importers:
 
   packages/plugins/claude:
     dependencies:
+      '@polvo/acp':
+        specifier: workspace:*
+        version: link:../../acp
       '@polvo/base':
         specifier: workspace:*
         version: link:../../base

@@ -239,8 +239,18 @@ export interface RunRequest {
   /** Null on the first run of a session (a thread segment). */
   conversationId: string | null;
   model: string | null;
-  /** The agent's instructions plus host lines (memory path, branch, time, a carried summary). */
+  /**
+   * The agent's instructions plus the host lines that hold for the whole session (memory path,
+   * branch, folders, tools). The same bytes on every run of a session, so a harness may send it as
+   * the system prompt each time without busting the model's prompt cache.
+   */
   instructions: string;
+  /**
+   * Per-run context for the model (the time, a carried summary or hand-over note, the record of
+   * earlier turns): what changes between runs of one session. Delivered with this run's prompt,
+   * at its start, never in the system prompt. Absent or empty: none.
+   */
+  context?: string;
   skills: RunSkill[];
   /** The MCP proxy for this run, and the app tools granted to it. Null: no app tools. */
   mcp: { name: "polvo"; url: string; token: string; tools: string[] } | null;
@@ -455,6 +465,8 @@ export function summaryRequest(req: RunRequest): RunRequest {
     purpose: "summary",
     autonomy: false,
     prompt: SUMMARY_PROMPT,
+    // A host question, not a turn of the conversation: no per-run context.
+    context: undefined,
     attachments: [],
     skills: [],
     mcp: null,

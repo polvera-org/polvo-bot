@@ -105,11 +105,23 @@ export interface AcpProfile {
   forbiddenModes: string[];
   /** Extra config options sent with the model (reasoning_effort, thought_level). */
   modelOptions(model: string | null): { configId: string; value: string }[];
+  /**
+   * The `model` config value for a polvo model id, when the agent lists it under another value
+   * (Claude: `claude-haiku-5-5` is the option `haiku`, and the agent echoes `haiku`). Default: the
+   * id itself. Hardening checks the echo against this value.
+   */
+  modelValue?(model: string): string;
 
   /** session/new|load|resume `_meta`, built per run (Claude's options, Antigravity's persona). */
   sessionMeta(i: SessionInput): Record<string, unknown> | undefined;
-  /** `std`: session/new.systemPrompt append. `meta`: the profile put it in `sessionMeta`. */
+  /**
+   * `std`: `req.instructions` as the systemPrompt append on session/new, resume and load alike
+   * (byte-identical across a session, so the prompt cache holds). `meta`: the profile put it in
+   * `sessionMeta`. Either way `req.context` goes with the prompt, never in the system prompt.
+   */
   persona: "std" | "meta";
+  /** The line above the attachment list in the prompt; default names no tool. */
+  attachmentsLine?: string;
   /** How `req.mcp` becomes a session/new `mcpServers` entry. */
   mcpServer(mcp: NonNullable<RunRequest["mcp"]>): unknown;
   /** The polvo tool behind a tool call or permission request, or null. Drives `origin: "app"`. */

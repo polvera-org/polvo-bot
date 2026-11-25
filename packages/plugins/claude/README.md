@@ -1,6 +1,6 @@
 # @polvo/plugin-claude
 
-The Claude Code harness: `claude -p --output-format stream-json` behind harness contract v2 (`@polvo/kernel`). Imports `@polvo/kernel` and node builtins only.
+The Claude Code harness: `claude -p --output-format stream-json` behind harness contract v2 (`@polvo/kernel`), or, with the `transport` setting on `acp`, the pinned Claude Code ACP adapter on `@polvo/acp` (see "ACP transport" below). Imports `@polvo/kernel`, `@polvo/acp`, `@polvo/base` and node builtins.
 
 ```ts
 import { claudePlugin } from "@polvo/plugin-claude";
@@ -22,8 +22,9 @@ Checked against `claude` 2.1.322 on macOS on 2026-11-10, with 22 short real prom
 | `POLVO_SANDBOX_DOMAINS`             | Comma-separated hosts shell commands may reach in development when the run has network (default: the npm and GitHub registries)                                                |
 | `PATH`                              | Where a bare binary name is looked up. Never given to runs                                                                                                                     |
 | `POLVO_CLAUDE_BIN`                  | Default binary, overridden by the `binaryPath` setting                                                                                                                         |
+| `POLVO_CLAUDE_ACP_BIN`              | The ACP adapter's entry (`…/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js`), for the `acp` transport. Unset: an `acp` run is refused                        |
 
-Settings: `binaryPath`, `token` (secret: a `claude setup-token` token, or an `sk-ant-api…` key), `extraAllowedTools` (comma separated rules such as `Bash(make:*)`), `permissionTool` (toggle; turns the tool on outside development too).
+Settings: `binaryPath`, `token` (secret: a `claude setup-token` token, or an `sk-ant-api…` key), `extraAllowedTools` (comma separated rules such as `Bash(make:*)`), `permissionTool` (toggle; turns the tool on outside development too), `transport` (`cli`, the default, or `acp`), `approvals` (`ask`, the default, or `auto`; used by the `acp` transport).
 
 ### Defaults by isolation mode
 
@@ -85,7 +86,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages
   [--append-system-prompt-file <runDir>/claude-instructions.md] [--plugin-dir <runDir>/claude-plugin]
 ```
 
-Prompt and attachment paths go on stdin. Env adds `MCP_TOOL_TIMEOUT=660000`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`, `DISABLE_UPDATES=1` (`req.env` wins over these), and `POLVO_BUILD_PATH` in front of the run's PATH.
+Prompt and attachment paths go on stdin, behind the run's context (`req.context`: the time, a carried summary, the record) in a nonce-tagged `<polvo-context-N>` block and the message in `<owner-message-N>`; the instructions file holds `req.instructions` alone, the same bytes every run of a session. Env adds `MCP_TOOL_TIMEOUT=660000`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`, `DISABLE_UPDATES=1` (`req.env` wins over these), and `POLVO_BUILD_PATH` in front of the run's PATH.
 
 `--settings` applies even with `--setting-sources ""`; it is the only settings layer a run sees. It always holds `autoMemoryEnabled: false`, and `permissions.disableBypassPermissionsMode: "disable"` on every run except one the engine's gate let work without asking (`RunRequest.autonomy`, see below). Verified: with both off switches, `system/init` lists no memory paths; through a logging CONNECT proxy only `api.anthropic.com` was reached (nonessential traffic on, a telemetry host was reached too).
 
@@ -94,6 +95,70 @@ Prompt and attachment paths go on stdin. Env adds `MCP_TOOL_TIMEOUT=660000`, `CL
 - `edit`: `acceptEdits`, tools `Read Write Edit Glob Grep Bash` (+ `Skill` with skills, + `WebFetch WebSearch` with network). Allowed without asking: `Read(/<workdir>/**)` and `Edit(/<workdir>/**)` (they cover Glob, Grep and Write; never allowed bare), `Bash(npm|npx|pnpm|node|polvo-site:*)`, `Bash(git status|diff|log:*)`, every granted `mcp__polvo__*`, the `extraAllowedTools` setting. Denied: git commit/push/reset and friends, curl, wget, secret files, `.claude/` writes, credentials in HOME (`~/.ssh`, `~/.aws`, `~/.config`, `~/.gnupg`, `~/.docker`, `~/.kube`, `~/.claude`, `~/.claude.json`, `~/.netrc`, `~/.npmrc`, `~/Library/Keychains`) for Read, Edit and Write, reads and edits under the system roots that do not hold the workdir (`/etc`, `/var`, `/tmp`, `/private`, ...; the macOS `/private` links count as one root), everything in `runDir`.
 - `read` and the summary run: `dontAsk`, tools `Read Glob Grep`, allowed `Read(/<workdir>/**)` only. A summary run gets no MCP config and no skills.
 - Anything that would prompt is refused (`--permission-prompts none`), unless the `permissionTool` setting is on and the run has the proxy: then the CLI asks `mcp__polvo__permission`.
+
+## ACP transport
+
+`transport: acp` (design `docs/plans/acp.design.md` §9). The harness id stays `claude`; the
+default stays `cli`, whose code is unchanged.
+
+- **Which runs.** Untrusted, fork and computer runs always go to the `cli` harness (`staysOnCli`):
+  the untrusted guarantees are proven there, `session/fork` is not used, and a computer run's PATH
+  and binary rules are the CLI's. Everything else goes to the adapter. Billing, models, the
+  credential record and the model-proxy grant are the `cli` harness's.
+- **Launch.** `node <claude-agent-acp>/dist/index.js` (node: the first on `POLVO_BUILD_PATH`, then
+  the host's PATH; the adapter: `POLVO_CLAUDE_ACP_BIN`). Env: the run's, then the sign-in
+  (`CLAUDE_CODE_OAUTH_TOKEN`/`ANTHROPIC_API_KEY`, or the proxy's `ANTHROPIC_BASE_URL` and run
+  token), then the adapter variables the run's env does not set (`MCP_TOOL_TIMEOUT`,
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`,
+  `DISABLE_AUTOUPDATER`, `DISABLE_UPDATES`), `CLAUDE_CODE_EXECUTABLE=<polvo's pinned CLI>` (never
+  the CLI the adapter bundles), `CLAUDE_CODE_THINKING_DISPLAY=summarized` and
+  `ENABLE_CLAUDEAI_MCP_SERVERS=false` (no claude.ai account connectors, no
+  `mcp-proxy.anthropic.com` egress; spike 3). `IS_SANDBOX` is
+  removed. A missing adapter, CLI or node refuses the run (`retry: false`).
+- **Session.** On every `session/new`, `session/resume` and `session/load`: polvo's MCP server
+  (`http`, bearer header; the token is only in that JSON-RPC message), the instructions as
+  `systemPrompt` append, byte-identical on resume and load (`req.instructions` is the same every
+  run of a session, so the prompt cache holds; per-run `req.context` opens the prompt in a
+  nonce-tagged frame instead), and
+  `_meta.claudeCode.options` (`claudeAcpOptions`): `settingSources: []`,
+  `allowDangerouslySkipPermissions: false`, `mcpServersDelivery: "initialize"` (else the CLI gets
+  the MCP headers on argv), `strictMcpConfig: true`, `tools`/`allowedTools`/`disallowedTools` from
+  `claudeRules` (exactly what `buildClaudeArgs` puts on the CLI's argv), `settings` from
+  `claudeSettings` inline (bypass always disabled), `maxTurns`, `maxBudgetUsd` (the cap alone:
+  the SDK counts this process only), `model`, and `plugins` with the skills folder (`<runDir>/claude-plugin`,
+  written before the run and removed before its exit).
+- **Hardening** (by `@polvo/acp`): mode `acceptEdits` for an edit run, `default` otherwise;
+  `auto` and `bypassPermissions` are fatal. The model is set by the adapter's alias
+  (`claude-haiku-5-5` → `haiku`: the adapter lists the current models under their aliases and
+  echoes the alias), every time, so a loaded session does not keep its transcript's model.
+- **Events.** polvo's tools by `_meta.claudeCode.toolName` (`mcp__polvo__<tool>` → `origin:
+  "app"`); card tool names are the CLI's (`Bash`, `Edit`), so rules made on `cli` keep matching;
+  cost from `usage_update.cost` (exact; cumulative per process and from zero after a resume in a
+  new one, spike 3, so with one process per run it is the run's own cost and the engine adds it
+  to the prior), attachments under "Open them with the Read tool". Compaction is not reported as
+  a `compacted` event: the adapter sends `compaction_update` only when the client declares
+  `session.compaction`, which `@polvo/acp` does not yet.
+- **Health.** The adapter must start and speak polvo's ACP version; the sign-in is the `cli`
+  check's (a token polvo holds, or the CLI's own login), run on polvo's pinned CLI. The adapter's
+  `session/new` passes with no login at all (only the first prompt fails, spike 3), so it never
+  decides "signed in".
+- **Approvals.** `ask`: every request the allow rules do not cover is a card. `auto`: feeds the
+  engine's work-without-asking gate (`Harness.approvals`); only a run the gate approved
+  (`req.autonomy`) is allowed by the host, each approval noted on the run. Never a bypass flag;
+  the deny rules hold in both.
+- **Pins.** `CLAUDE_CLI_PIN` 2.1.332 (≥ 2.1.323 is needed for `mcpServersDelivery`) and
+  `CLAUDE_ACP_PIN`, an `NpmPin` for recipe `claude-acp`: `@agentclientprotocol/claude-agent-acp`
+  0.112.0, with its package.json and npm lockfile inline (`src/acp-lock.ts`), installed with
+  `--omit=optional` (`omitOptional`: no bundled CLI, about 80 MB).
+
+Spike 3 settled O-2 (cost per process), O-9 (`--omit=optional` runs), O-12 (connectors off) and
+O-13 (`plugins` is an accepted key; the plugin folder itself is not yet run). Open: O-1, the `cli`
+transport on 2.1.332; untrusted runs still stay on `cli` in this PR. In development the owner's keychain login is refused on `acp` (the base
+lets HOME change only to a folder inside the run's folder); a token works.
+
+Not run against the real adapter here: every test uses the kernel's scripted ACP agent
+(`fake-acp.mjs`). Spike 2 ran adapter 0.112.0 with CLI 2.1.332 by hand
+(`docs/research/acp-spike-2.md`).
 
 ## What a run can read on a development machine
 

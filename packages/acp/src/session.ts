@@ -8,7 +8,7 @@
 // turn kills the agent. Nothing here sees a process, a pid or a file: only the transport.
 import { isRecord } from "@polvo/base";
 import type { HarnessEvent, RunRequest } from "@polvo/kernel";
-import type { HarnessTransport } from "@polvo/kernel/harness";
+import { withRunContext, type HarnessTransport } from "@polvo/kernel/harness";
 
 import { answerPermission } from "./bridge.js";
 import { openConnection, type AcpConnection, type RpcResult } from "./connection.js";
@@ -60,11 +60,23 @@ interface Ctx extends DriveInput {
   stopNow: () => void;
 }
 
-/** The prompt, plus the attachments as paths relative to the working directory. */
-export function promptText(req: RunRequest): string {
-  if (req.attachments.length === 0) return req.prompt;
-  const list = req.attachments.map((a) => `- ${a.path} (${a.mime})`).join("\n");
-  return `${req.prompt}\n\nAttached files, relative to the working directory:\n${list}`;
+export const ATTACHMENTS_LINE = "Attached files, relative to the working directory:";
+
+/**
+ * The prompt, plus the attachments as paths relative to the working directory, behind the run's
+ * framed context (`withRunContext`) when it has one. `nonce`: for tests.
+ */
+export function promptText(
+  req: RunRequest,
+  profile?: Pick<AcpProfile, "attachmentsLine">,
+  nonce?: string,
+): string {
+  let message = req.prompt;
+  if (req.attachments.length > 0) {
+    const list = req.attachments.map((a) => `- ${a.path} (${a.mime})`).join("\n");
+    message = `${message}\n\n${profile?.attachmentsLine ?? ATTACHMENTS_LINE}\n${list}`;
+  }
+  return withRunContext(req, message, nonce);
 }
 
 /** The default reading of a JSON-RPC error, after the profile's own. */
@@ -169,15 +181,22 @@ const currentModeOf = (value: Record<string, unknown>): string | null => {
   return typeof value.currentModeId === "string" ? value.currentModeId : null;
 };
 
+/**
+ * The `std` persona (design §2): the same on new, resume and load. `req.instructions` is the same
+ * bytes on every run of a session, so resending it keeps the agent's system prompt, and the
+ * model's prompt cache, as they were.
+ */
+function personaParams(ctx: Ctx): Record<string, unknown> {
+  const { req, profile } = ctx;
+  if (profile.persona !== "std" || !req.instructions) return {};
+  return { systemPrompt: { mode: "append", content: [{ type: "text", text: req.instructions }] } };
+}
+
 async function openSession(ctx: Ctx, features: AgentFeatures): Promise<boolean> {
   const { req, profile } = ctx;
-  const base = sessionParams(ctx);
+  const base = { ...sessionParams(ctx), ...personaParams(ctx) };
   if (ctx.mode === "start") {
-    const persona =
-      profile.persona === "std" && req.instructions
-        ? { systemPrompt: { mode: "append", content: [{ type: "text", text: req.instructions }] } }
-        : {};
-    const r = await ctx.conn.call("session/new", { ...base, ...persona }, SETUP_TIMEOUT_MS);
+    const r = await ctx.conn.call("session/new", base, SETUP_TIMEOUT_MS);
     if (!r.ok) return setupFailed(ctx, "could not start a conversation", r);
     if (typeof r.value.sessionId !== "string" || !r.value.sessionId)
       return fatal(ctx, `${profile.name} started a conversation without an id.`);
@@ -225,7 +244,7 @@ async function harden(ctx: Ctx): Promise<boolean> {
   if (mode !== null) ctx.current = mode;
   if (mode !== wanted || profile.forbiddenModes.includes(mode)) return hardeningFailed(ctx, "permission mode");
   const options = [
-    ...(req.model ? [{ configId: "model", value: req.model }] : []),
+    ...(req.model ? [{ configId: "model", value: profile.modelValue?.(req.model) ?? req.model }] : []),
     ...profile.modelOptions(req.model),
   ];
   for (const o of options) if (!(await setOption(ctx, o.configId, o.value))) return false;
@@ -248,7 +267,7 @@ function finish(ctx: Ctx, result: Extract<HarnessEvent, { kind: "result" }>): vo
 async function prompt(ctx: Ctx): Promise<void> {
   const call = ctx.conn.call("session/prompt", {
     sessionId: ctx.sessionId,
-    prompt: [{ type: "text", text: promptText(ctx.req) }],
+    prompt: [{ type: "text", text: promptText(ctx.req, ctx.profile) }],
   });
   const r = await Promise.race([call, ctx.stop]);
   if (!r || ctx.failed || ctx.cancelled) return;

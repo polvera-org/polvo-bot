@@ -19,7 +19,7 @@ import { approvalsAskGate, decideRunAutonomy, refusedMessage } from "./autonomy.
 import { decideComputer } from "./computer.js";
 import type { Active, BuiltRequest, RequestInput, RunCtx, RunOps } from "./ctx.js";
 import { ensureHarnessState } from "./harness-state.js";
-import { runInstructions, untrustedInstructions } from "./instructions.js";
+import { nowLine, runContext, runInstructions, untrustedInstructions } from "./instructions.js";
 import { processLimitsFor } from "./limits.js";
 import { makeRunTmp } from "./run-dir.js";
 import { portBaseOf } from "./slots.js";
@@ -373,13 +373,14 @@ export function createRequestOps(
           : {}),
         ...(x.extraEnv ? { extra: x.extraEnv } : {}),
       });
+      // Instructions: the same bytes on every run of the session (the system prompt, cached).
+      // Context: what changes per run (the time, a carried summary, the record), with the prompt.
+      const at = now();
       req.instructions =
         (untrusted
           ? untrustedInstructions({
               agent: a.agent,
               ownerName: rt.owner.name,
-              timezone: space.timezone,
-              now: now(),
               mode: untrusted.mode,
               hiddenLine: strippedNotice(untrusted.stripped),
             })
@@ -392,17 +393,22 @@ export function createRequestOps(
             workspace: x.workdir.workspace,
             workdir: x.workdir.path,
             extras: extras.map((e) => ({ name: e.workspace.name, path: e.path, branch: e.branch })),
-            timezone: space.timezone,
-            now: now(),
             hasTools: mcp !== null,
             memoryDir,
             tools,
-            carrySummary: conversationId === null,
-            record,
             ...(computer ? { computer: true } : {}),
           }),
           ...guides,
         ].join("\n\n");
+      req.context = untrusted
+        ? nowLine({ now: at, timezone: space.timezone })
+        : runContext({
+            session: a.session,
+            timezone: space.timezone,
+            now: at,
+            carrySummary: conversationId === null,
+            record,
+          });
       return { req, closeNetwork, autonomy, refused: null, computerReason };
     } catch (err) {
       closeNetwork();

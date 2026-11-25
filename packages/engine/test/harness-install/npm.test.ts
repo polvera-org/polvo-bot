@@ -137,6 +137,18 @@ describe("npm recipe", () => {
     );
   });
 
+  it("omitOptional adds --omit=optional", async () => {
+    await fakeNpm(writes("1.2.4"));
+    const recipe = npmRecipe(pin("1.2.4", { omitOptional: true }), {
+      npm: bin,
+      registry: "https://registry.example/",
+    });
+    await installed(installerFor([recipe]), "agent-acp");
+    expect(await readFile(record, "utf8")).toContain(
+      "argv:ci --ignore-scripts --omit=dev --omit=optional --no-audit --no-fund --registry https://registry.example/",
+    );
+  });
+
   it("another version than the pin is an integrity failure; the previous stays current", async () => {
     await fakeNpm(writes("1.2.3"));
     const log = createMemoryLogger();

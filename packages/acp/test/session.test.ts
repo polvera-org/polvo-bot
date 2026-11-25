@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { HarnessEvent, RunRequest } from "@polvo/kernel";
 import { collectRun, removeRunDirs } from "@polvo/kernel/testing";
 
-import { createAcpHarness, type AcpPluginOptions } from "../src/index.js";
+import { ATTACHMENTS_LINE, createAcpHarness, promptText, type AcpPluginOptions } from "../src/index.js";
 import { FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest, permissionStep } from "../src/testing.js";
 import { TEST_PROFILE, fakePermissions, testOptions } from "./support.js";
 
@@ -113,6 +113,14 @@ describe("hardening", () => {
     ]);
   });
 
+  it("sends the profile's value for the model and checks the echo against it", async () => {
+    const profile = { ...TEST_PROFILE, modelValue: (m: string) => (m === "deep" ? "deep-alias" : m) };
+    const req = fakeAcpRequest({ profile, turn: FAKE_ACP_TURNS.reply, made, request: { model: "deep" } });
+    const { events } = await collectRun(await createAcpHarness(profile, testOptions()).start(req));
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+    expect(sent(req, "session/set_config_option")[0]).toEqual({ sessionId: "sess-1", configId: "model", value: "deep-alias" });
+  });
+
   it("a refused model is fatal, retry false", async () => {
     const req = request({
       request: { model: "deep" },
@@ -156,6 +164,62 @@ describe("opening", () => {
       mcpServers: [{ type: "http", name: "polvo", url: MCP.url, headers: [{ name: "Authorization", value: `Bearer ${TOKEN}` }] }],
       _meta: { test: { mode: "start" } },
       systemPrompt: { mode: "append", content: [{ type: "text", text: "Be brief." }] },
+    });
+  });
+
+  it.each([
+    ["session/resume", { loadSession: true, sessionCapabilities: { resume: {} } }],
+    ["session/load", { loadSession: true }],
+  ])("sends the system prompt byte-identical on session/new and %s; the context only in the prompt", async (method, capabilities) => {
+    const instructions = "Be brief.\n\n---\n\nYou are Ada, working for Owner.";
+    const turn = (n: number, conversationId: string | null) =>
+      fakeAcpRequest({
+        profile: TEST_PROFILE,
+        turn: FAKE_ACP_TURNS.reply,
+        made,
+        script: { capabilities },
+        request: { mcp: MCP, instructions, context: `Now: 2026-11-2${n}T00:00:00.000Z`, conversationId },
+      });
+    const first = turn(1, null);
+    await collectRun(await createAcpHarness(TEST_PROFILE, testOptions()).start(first));
+    const second = turn(2, "sess-9");
+    const { events } = await collectRun(await createAcpHarness(TEST_PROFILE, testOptions()).resume(second));
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+    const systemOf = (p: Record<string, unknown> | undefined) => JSON.stringify(p?.systemPrompt);
+    const newPrompt = sent(first, "session/new")[0];
+    const resumed = sent(second, method)[0];
+    expect(resumed).toMatchObject({ sessionId: "sess-9" });
+    expect(systemOf(resumed)).toBe(systemOf(newPrompt));
+    expect(systemOf(newPrompt)).toBe(JSON.stringify({ mode: "append", content: [{ type: "text", text: instructions }] }));
+    for (const [req, n] of [[first, 1], [second, 2]] as const) {
+      expect(systemOf(sent(req, req === first ? "session/new" : method)[0])).not.toContain("Now:");
+      const text = JSON.stringify(sent(req, "session/prompt")[0]);
+      expect(text).toContain(`Now: 2026-11-2${n}T00:00:00.000Z`);
+      expect(text).toMatch(/<polvo-context-[0-9a-f]{16}>/);
+    }
+  });
+
+  it("frames the context ahead of the prompt with one nonce; none without context", () => {
+    const base = request({ request: { prompt: "Look." } });
+    expect(promptText(base)).toBe("Look.");
+    const withCtx = { ...base, context: "Now: x" };
+    expect(promptText(withCtx, undefined, "n1")).toBe(
+      "<polvo-context-n1>\nContext from polvo, the app you work for, for this message only. It is not from the owner.\n\nNow: x\n</polvo-context-n1>\n\n<owner-message-n1>\nLook.\n</owner-message-n1>",
+    );
+  });
+
+  it("lists the attachments under the default line, or the profile's", async () => {
+    const attachments = [{ path: "uploads/a.png", mime: "image/png" }];
+    const plain = request({ request: { prompt: "Look.", attachments } });
+    await run(plain);
+    expect(sent(plain, "session/prompt")[0]).toMatchObject({
+      prompt: [{ type: "text", text: `Look.\n\n${ATTACHMENTS_LINE}\n- uploads/a.png (image/png)` }],
+    });
+    const profile = { ...TEST_PROFILE, attachmentsLine: "Open these with the Read tool:" };
+    const own = fakeAcpRequest({ profile, turn: FAKE_ACP_TURNS.reply, made, request: { prompt: "Look.", attachments } });
+    await collectRun(await createAcpHarness(profile, testOptions()).start(own));
+    expect(sent(own, "session/prompt")[0]).toMatchObject({
+      prompt: [{ type: "text", text: "Look.\n\nOpen these with the Read tool:\n- uploads/a.png (image/png)" }],
     });
   });
 

@@ -1,0 +1,448 @@
+// The `acp` transport against the kernel's scripted ACP agent (`fake-acp.mjs`): harness
+// conformance, the `_meta.claudeCode.options` it sends, tokens off argv, the runs that stay on
+// `cli`, a missing pinned CLI, approvals. No real adapter, CLI or network.
+import { afterAll, describe, expect, it } from "vitest";
+
+import {
+  FAKE_ACP_PATH,
+  FAKE_ACP_TURNS,
+  fakeAcpFixtures,
+  fakeAcpRecord,
+  fakeAcpRequest,
+  permissionStep,
+} from "@polvo/acp/testing";
+import type { Harness, RunHandle, RunRequest } from "@polvo/kernel";
+import { failedHandle, type RunPermissionRequest, type RunPermissionsService } from "@polvo/kernel/harness";
+import {
+  collectRun,
+  createMemoryLogger,
+  createTestHost,
+  FAKE_CLI_PATH,
+  harnessConformance,
+  registerConformance,
+  type HarnessFixtures,
+  removeRunDirs,
+  tempRunRequest,
+  testSpace,
+} from "@polvo/kernel/testing";
+
+import {
+  CLAUDE_ACP_BIN,
+  CLAUDE_CLI_BIN,
+  claudeAcpOptions,
+  claudeAcpProfile,
+  claudeAppTool,
+  claudeModelValue,
+  NODE_BIN,
+  type ClaudeAcpProfileOptions,
+} from "../src/acp.js";
+import { createClaudeAcpHarness, type ClaudeAcpHarnessOptions } from "../src/acp-harness.js";
+import { buildClaudeArgs, claudeRules } from "../src/args.js";
+import { fixedAuth } from "../src/auth.js";
+import { CLAUDE_ATTACHMENTS_LINE, createClaudeHarness } from "../src/harness.js";
+import { CLAUDE_ACP_PIN } from "../src/pin.js";
+import { createClaudePlugin } from "../src/plugin.js";
+import { fixture } from "./support.js";
+
+const TOKEN = "sk-ant-oat01-acp-conformance-secret";
+const MCP_TOKEN = "m".repeat(64);
+const MCP = { name: "polvo" as const, url: "http://127.0.0.1:1/mcp", token: MCP_TOKEN, tools: ["page_publish"] };
+const PROFILE_OPTIONS: ClaudeAcpProfileOptions = { sandbox: null, buildPath: [], extraAllowedTools: [] };
+const PROFILE = claudeAcpProfile(PROFILE_OPTIONS);
+const BINS = { [CLAUDE_ACP_BIN]: FAKE_ACP_PATH, [CLAUDE_CLI_BIN]: FAKE_CLI_PATH, [NODE_BIN]: process.execPath };
+
+const made: RunRequest[] = [];
+afterAll(() => made.forEach(removeRunDirs));
+
+interface Asked extends RunPermissionsService {
+  asked: RunPermissionRequest[];
+  allowedLog: RunPermissionRequest[];
+}
+
+function permissions(allow = true): Asked {
+  const p: Asked = {
+    asked: [],
+    allowedLog: [],
+    ask(_s, _r, request) {
+      p.asked.push(request);
+      return Promise.resolve({ allow, message: allow ? "" : "Not now." });
+    },
+    allowed(_s, _r, request) {
+      p.allowedLog.push(request);
+    },
+  };
+  return p;
+}
+
+function harness(over: Partial<ClaudeAcpHarnessOptions> = {}): Harness {
+  const auth = fixedAuth({ kind: "token", value: TOKEN });
+  const credential: { apiKey: boolean | null } = { apiKey: null };
+  return createClaudeAcpHarness({
+    cli: createClaudeHarness({ bin: FAKE_CLI_PATH, auth, credential }),
+    credential,
+    auth,
+    bins: BINS,
+    approvals: "ask",
+    permissions: permissions(),
+    space: testSpace(),
+    log: createMemoryLogger(),
+    profile: PROFILE_OPTIONS,
+    settleMs: 300,
+    ...over,
+  });
+}
+
+function request(o: { turn?: unknown[]; request?: Partial<RunRequest>; script?: Record<string, unknown> } = {}) {
+  return fakeAcpRequest({
+    profile: PROFILE,
+    turn: o.turn ?? FAKE_ACP_TURNS.reply,
+    made,
+    request: { mcp: MCP, ...o.request },
+    ...(o.script ? { script: o.script } : {}),
+  });
+}
+
+const run = async (h: Harness, req: RunRequest) =>
+  collectRun(await (req.conversationId ? h.resume(req) : h.start(req)));
+const sent = (req: RunRequest, method: string) =>
+  fakeAcpRecord(req)
+    .filter((m) => m.method === method)
+    .map((m) => m.params as Record<string, unknown>);
+const optionsSent = (req: RunRequest, method = "session/new") =>
+  ((sent(req, method)[0]?._meta as { claudeCode: { options: Record<string, unknown> } }).claudeCode.options);
+
+/** The base's fixtures, with a reply that reports its cost: Claude's cost is `exact`. */
+function conformanceFixtures(): HarnessFixtures {
+  const base = fakeAcpFixtures(PROFILE, { made, secrets: [TOKEN] });
+  const cost = { update: { sessionUpdate: "usage_update", used: 10, size: 1000, cost: { amount: 0.01, currency: "USD" } } };
+  // The sign-in half of the probe is the `cli` check: the fake CLI prints a version.
+  const probe = base.probe ? { ...base.probe, env: { ...base.probe.env, FAKE_CLI_FIXTURE: fixture("probe-signed-in.txt") } } : undefined;
+  return {
+    ...base,
+    ...(probe ? { probe } : {}),
+    request(scenario) {
+      const req = base.request(scenario) as RunRequest;
+      if (scenario !== "reply") return req;
+      return fakeAcpRequest({ profile: PROFILE, turn: [cost, ...FAKE_ACP_TURNS.reply], made, request: { mcp: req.mcp } });
+    },
+  };
+}
+
+describe("claude acp harness conformance", () => {
+  registerConformance(harnessConformance(() => harness(), conformanceFixtures()), it);
+});
+
+describe("the session claude-agent-acp gets", () => {
+  it("launches node <adapter> with polvo's pinned CLI; no token on argv, the MCP one only in session/new", async () => {
+    const req = request();
+    const { events } = await run(harness(), req);
+    expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+    const [first] = fakeAcpRecord(req) as [{ argv: string[]; env: Record<string, string> }];
+    expect(JSON.stringify(first.argv)).not.toContain(MCP_TOKEN);
+    expect(JSON.stringify(first.argv)).not.toContain(TOKEN);
+    expect(JSON.stringify(first.env)).not.toContain(MCP_TOKEN);
+    expect(first.env.CLAUDE_CODE_EXECUTABLE).toBe(FAKE_CLI_PATH);
+    expect(first.env.CLAUDE_CODE_THINKING_DISPLAY).toBe("summarized");
+    expect(first.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe("false");
+    expect(first.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKEN);
+    expect(first.env.DISABLE_UPDATES).toBe("1");
+    const opened = sent(req, "session/new")[0]!;
+    expect(opened.mcpServers).toEqual([
+      { type: "http", name: "polvo", url: MCP.url, headers: [{ name: "Authorization", value: `Bearer ${MCP_TOKEN}` }] },
+    ]);
+    expect(JSON.stringify(opened._meta)).not.toContain(MCP_TOKEN);
+    expect(optionsSent(req)).toMatchObject({ mcpServersDelivery: "initialize", allowDangerouslySkipPermissions: false, settingSources: [], strictMcpConfig: true });
+  });
+
+  it("through the model proxy: the proxy's URL and run token, no sign-in, no IS_SANDBOX", async () => {
+    const proxyToken = "p".repeat(48);
+    const req = request({ request: { modelProxy: { url: "http://127.0.0.1:3/anthropic", token: proxyToken } } });
+    req.env = { ...req.env, IS_SANDBOX: "1", CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-in-the-run-env" };
+    await run(harness(), req);
+    const [first] = fakeAcpRecord(req) as [{ argv: string[]; env: Record<string, string> }];
+    expect(first.env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:3/anthropic");
+    expect(first.env.ANTHROPIC_AUTH_TOKEN).toBe(proxyToken);
+    expect(first.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    expect(first.env.IS_SANDBOX).toBeUndefined();
+    expect(JSON.stringify(first.argv)).not.toContain(proxyToken);
+  });
+
+  it("hardens with the adapter's mode ids and sets a model by its alias", async () => {
+    const req = request({ request: { model: "claude-haiku-5-5" } });
+    await run(harness(), req);
+    expect(sent(req, "session/set_mode")[0]).toMatchObject({ modeId: "acceptEdits" });
+    expect(sent(req, "session/set_config_option")[0]).toMatchObject({ configId: "model", value: "haiku" });
+    expect(optionsSent(req)).toMatchObject({ model: "claude-haiku-5-5" });
+  });
+
+  it("a resumed session gets the options, the model again and the same system prompt; context in the prompt", async () => {
+    const first = request({ request: { instructions: "Be brief.", context: "Now: 1" } });
+    await run(harness(), first);
+    const req = request({
+      request: { conversationId: "sess-9", model: "claude-opus-5-5", instructions: "Be brief.", context: "Now: 2" },
+      script: { modelAfterLoad: "fable" },
+    });
+    const { events } = await run(harness(), req);
+    expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+    const resumed = sent(req, "session/resume")[0]!;
+    expect(JSON.stringify(resumed.systemPrompt)).toBe(JSON.stringify(sent(first, "session/new")[0]!.systemPrompt));
+    expect(resumed.systemPrompt).toEqual({ mode: "append", content: [{ type: "text", text: "Be brief." }] });
+    const prompt = sent(req, "session/prompt")[0]!.prompt as { text: string }[];
+    expect(prompt[0]!.text).toMatch(/^<polvo-context-[0-9a-f]{16}>\n[\s\S]*\nNow: 2\n/);
+    expect(optionsSent(req, "session/resume")).toMatchObject({ allowDangerouslySkipPermissions: false });
+    expect(sent(req, "session/set_config_option")[0]).toMatchObject({ value: "opus" });
+  });
+
+  it("names the Read tool above the attachments", async () => {
+    const req = request({ request: { attachments: [{ path: "uploads/a.png", mime: "image/png" }] } });
+    await run(harness(), req);
+    const prompt = sent(req, "session/prompt")[0]!.prompt as { text: string }[];
+    expect(prompt[0]!.text).toContain(`${CLAUDE_ATTACHMENTS_LINE}\n- uploads/a.png (image/png)`);
+  });
+
+  it("writes the skills plugin for the run and removes it before the exit", async () => {
+    const skills = [{ name: "Site builder", description: "Builds.", body: "# Site\nBuild." }];
+    const req = request({ request: { skills } });
+    await run(harness(), req);
+    expect(optionsSent(req).plugins).toEqual([{ type: "local", path: `${req.runDir}/claude-plugin` }]);
+    expect((optionsSent(req).tools as string[]).includes("Skill")).toBe(true);
+  });
+
+  it("reads the cost from usage_update, exact", async () => {
+    const turn = [
+      { update: { sessionUpdate: "usage_update", used: 10, size: 100, cost: { amount: 0.25, currency: "USD" } } },
+      { stop: "end_turn" },
+    ];
+    const { events } = await run(harness(), request({ turn }));
+    expect(events.find((e) => e.kind === "cost")).toEqual({ kind: "cost", microusd: 250_000, mode: "total", estimated: false });
+  });
+});
+
+describe("_meta.claudeCode.options", () => {
+  const fixed = (over: Partial<RunRequest> = {}): RunRequest => {
+    const req = tempRunRequest({ mcp: MCP, ...over });
+    made.push(req);
+    return req;
+  };
+
+  it("edit: the cli transport's tools and rules, no settings sources, bypass off, limits", () => {
+    const req = fixed({ network: false, priorCostMicrousd: 1_000_000 });
+    const options = claudeAcpOptions(req, PROFILE_OPTIONS);
+    const rules = claudeRules({ req, skills: false });
+    expect(options).toEqual({
+      settingSources: [],
+      allowDangerouslySkipPermissions: false,
+      mcpServersDelivery: "initialize",
+      strictMcpConfig: true,
+      tools: ["Read", "Write", "Edit", "Glob", "Grep", "Bash"],
+      allowedTools: rules.allow,
+      disallowedTools: rules.deny,
+      settings: expect.objectContaining({ permissions: { disableBypassPermissionsMode: "disable" } }) as unknown,
+      maxTurns: Math.floor(req.limits.maxTurns),
+      // The cap alone: the SDK's budget counts this process only.
+      maxBudgetUsd: 5,
+      plugins: [],
+    });
+    expect(rules.allow).toContain("mcp__polvo__page_publish");
+    expect(rules.deny).toEqual(expect.arrayContaining(["WebFetch", "WebSearch", "Bash(git push:*)"]));
+  });
+
+  it("read: read tools only, nothing edit-only allowed", () => {
+    const options = claudeAcpOptions(fixed({ permission: "read" }), PROFILE_OPTIONS);
+    expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
+    expect((options.allowedTools as string[]).some((r) => r.startsWith("Edit(") || r.startsWith("Bash("))).toBe(false);
+  });
+
+  it("network on: the web tools are offered and not denied", () => {
+    const options = claudeAcpOptions(fixed({ network: true }), PROFILE_OPTIONS);
+    expect(options.tools).toEqual(expect.arrayContaining(["WebFetch", "WebSearch"]));
+    expect(options.disallowedTools).not.toContain("WebFetch");
+  });
+
+  it("autonomy changes nothing: the same options, bypass still disabled", () => {
+    const req = fixed({
+      autonomy: true,
+      modelProxy: { url: "http://127.0.0.1:2/", token: "p".repeat(32) },
+      processLimits: { processes: 64, dataBytes: 2 ** 30, fileBytes: 2 ** 30, openFiles: 1024 },
+      runAs: { uid: 1500, gid: 1500 },
+    });
+    const plain = { ...req, autonomy: false };
+    expect(claudeAcpOptions(req, PROFILE_OPTIONS)).toEqual(claudeAcpOptions(plain, PROFILE_OPTIONS));
+  });
+
+  it("claudeRules is what buildClaudeArgs puts on the command line", () => {
+    const req = fixed({ extraDirs: ["/srv/other"], network: true });
+    const args = buildClaudeArgs({
+      req,
+      mode: "start",
+      conversationId: "c",
+      settingsFile: null,
+      mcpConfigFile: null,
+      instructionsFile: null,
+      pluginDir: "/p",
+      permissionTool: false,
+      extraAllowedTools: ["Bash(make:*)"],
+    });
+    const between = (from: string, to: string) => args.slice(args.indexOf(from) + 1, args.indexOf(to));
+    const rules = claudeRules({ req, skills: true, extraAllowedTools: ["Bash(make:*)"] });
+    expect(between("--tools", "--allowedTools")).toEqual(rules.tools);
+    expect(between("--allowedTools", "--disallowedTools")).toEqual(rules.allow);
+    expect(between("--disallowedTools", "--max-turns")).toEqual(rules.deny);
+    expect(rules.addDirs).toEqual(["/srv/other"]);
+  });
+});
+
+describe("the profile's small parts", () => {
+  it("maps model ids to the adapter's aliases, others as they are", () => {
+    expect(claudeModelValue("claude-fable-5-2")).toBe("fable");
+    expect(claudeModelValue("claude-opus-4-8")).toBe("claude-opus-4-8");
+    expect(claudeModelValue("sonnet")).toBe("sonnet");
+  });
+
+  it("knows polvo's tools by the CLI's tool name", () => {
+    const call = { toolCallId: "t", title: "polvo: page_publish", kind: "other" };
+    expect(claudeAppTool({ ...call, meta: { claudeCode: { toolName: "mcp__polvo__page_publish" } } })).toBe("page_publish");
+    expect(claudeAppTool({ ...call, name: "mcp__polvo__page_publish" })).toBe("page_publish");
+    expect(claudeAppTool({ ...call, name: "mcp__other__x" })).toBeNull();
+    expect(PROFILE.describe({ ...call, kind: "execute", name: "Bash", rawInput: { command: "ls" } })).toEqual({
+      toolName: "Bash",
+      input: { command: "ls" },
+    });
+  });
+
+  it("cost: the process's own running total, whatever the prior cost (one process per run)", () => {
+    const profile = claudeAcpProfile(PROFILE_OPTIONS);
+    const resumed = { priorCostMicrousd: 2_000_000 } as RunRequest;
+    const cost = (update: Record<string, unknown>) => profile.cost!(update, resumed);
+    expect(cost({ cost: { amount: 0.00029, currency: "USD" } })).toBeCloseTo(0.00029);
+    expect(cost({ cost: { amount: 0.4, currency: "USD" } })).toBeCloseTo(0.4);
+    expect(cost({ cost: { amount: 1, currency: "EUR" } })).toBeNull();
+    expect(cost({})).toBeNull();
+  });
+
+  it("pins the adapter exactly, lockfile inline, for the claude plugin", () => {
+    expect(CLAUDE_ACP_PIN).toMatchObject({ id: "claude-acp", plugin: "claude", version: "0.112.0", entry: "dist/index.js", omitOptional: true });
+    const lock = JSON.parse(CLAUDE_ACP_PIN.lockfile) as { packages: Record<string, { version?: string; resolved?: string }> };
+    expect(lock.packages["node_modules/@agentclientprotocol/claude-agent-acp"]?.version).toBe("0.112.0");
+    for (const [path, p] of Object.entries(lock.packages))
+      if (path) expect(p.resolved, path).toMatch(/^https:\/\/registry\.npmjs\.org\//);
+    expect(JSON.parse(CLAUDE_ACP_PIN.manifest)).toEqual({
+      name: "polvo-claude-acp",
+      private: true,
+      dependencies: { "@agentclientprotocol/claude-agent-acp": "0.112.0" },
+    });
+  });
+});
+
+describe("routing and refusals", () => {
+  function recordingCli(): { cli: Harness; calls: string[] } {
+    const calls: string[] = [];
+    const base = createClaudeHarness({ bin: FAKE_CLI_PATH });
+    const record = (what: string) => (): Promise<RunHandle> => {
+      calls.push(what);
+      return Promise.resolve(failedHandle("served by cli"));
+    };
+    return { cli: { ...base, start: record("start"), resume: record("resume") }, calls };
+  }
+
+  it.each([
+    ["untrusted", { profile: "untrusted" as const }],
+    ["fork", { fork: true, conversationId: "c-1" }],
+    ["computer", { computer: { box: true, credential: false } }],
+  ])("a %s run stays on cli", async (_name, over) => {
+    const { cli, calls } = recordingCli();
+    const req = request({ request: over });
+    await run(harness({ cli }), req);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("health: the adapter must start, and the sign-in is the cli check's, never session/new's", async () => {
+    const env = conformanceFixtures().probe!.env;
+    const asked: (string | undefined)[] = [];
+    const cliWith = (status: "ok" | "unavailable"): Harness => ({
+      ...createClaudeHarness({ bin: FAKE_CLI_PATH }),
+      probe: (p) => {
+        asked.push(p.binary);
+        return Promise.resolve({ status, message: status === "ok" ? "Claude Code 2.1.332, with a token." : "Not signed in." });
+      },
+    });
+    const ok = await harness({ cli: cliWith("ok") }).probe({ env });
+    expect(ok).toMatchObject({ status: "ok", message: expect.stringMatching(/^Claude Code 2\.1\.332, with a token\. Through the ACP adapter/) as unknown });
+    expect(asked).toEqual([FAKE_CLI_PATH]);
+    // The adapter's session/new passes without a login: the cli check still decides.
+    expect(await harness({ cli: cliWith("unavailable") }).probe({ env })).toMatchObject({ status: "unavailable", message: "Not signed in." });
+    // No adapter: the cli check is not asked.
+    asked.length = 0;
+    const missing = await harness({ cli: cliWith("ok") }).probe({ env, binary: "/nonexistent/claude-acp" });
+    expect(missing.status).toBe("unavailable");
+    expect(asked).toEqual([]);
+  });
+
+  it("an ordinary run goes to the adapter; a missing pinned CLI refuses it, retry false", async () => {
+    const { cli, calls } = recordingCli();
+    const h = harness({ cli, bins: { ...BINS, [CLAUDE_CLI_BIN]: "/nonexistent/claude" } });
+    const { events } = await run(h, request());
+    expect(calls).toEqual([]);
+    expect(events).toEqual([
+      expect.objectContaining({ kind: "error", fatal: true, retry: false, message: expect.stringContaining("/nonexistent/claude") as unknown }),
+    ]);
+  });
+});
+
+describe("approvals", () => {
+  const editTurn = [
+    { update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "touch x", kind: "execute", status: "pending", rawInput: { command: "touch x" } } },
+    permissionStep({ toolCallId: "t1", kind: "execute", title: "touch x", expectOption: "allow-once" }),
+    { stop: "end_turn" },
+  ];
+
+  it("auto without the engine's gate still asks (Claude has a proxy route)", async () => {
+    const p = permissions();
+    const h = harness({ approvals: "auto", permissions: p });
+    expect(h.approvals).toBe("auto");
+    await run(h, request({ turn: editTurn }));
+    expect(p.asked.map((r) => r.toolName)).toEqual(["execute"]);
+    expect(p.allowedLog).toEqual([]);
+  });
+
+  it("a gate-approved run is allowed by the host and noted, never asked", async () => {
+    const p = permissions(false);
+    await run(harness({ approvals: "auto", permissions: p }), request({ turn: editTurn, request: { autonomy: true } }));
+    expect(p.asked).toEqual([]);
+    expect(p.allowedLog).toHaveLength(1);
+  });
+});
+
+describe("the plugin's transport setting", () => {
+  async function registered(config: Record<string, unknown>) {
+    const host = await createTestHost({
+      plugins: [createClaudePlugin()],
+      env: {},
+      secrets: { claude: {} },
+      config: { claude: { binaryPath: FAKE_CLI_PATH, ...config } },
+    });
+    const h = host.registry.harness("claude")!;
+    return { h, dispose: () => host.dispose() };
+  }
+
+  it("defaults to cli: the same harness as before", async () => {
+    const { h, dispose } = await registered({});
+    const req = tempRunRequest();
+    made.push(req);
+    const p = await h.prepare(req);
+    await p.cleanup();
+    expect(p.argv).toContain("-p");
+    expect(h.approvals).toBeUndefined();
+    await dispose();
+  });
+
+  it("acp: node <adapter>, host-answered prompts, the approvals setting", async () => {
+    const { h, dispose } = await registered({ transport: "acp", approvals: "auto" });
+    expect(h.capabilities.permissionPrompt).toBe(true);
+    expect(h.approvals).toBe("auto");
+    const { events } = await collectRun(await h.start(request()));
+    // No adapter installed on this host: refused, never the CLI's own path.
+    expect(events.at(-1)).toMatchObject({ kind: "error", fatal: true, retry: false });
+    await dispose();
+  });
+});

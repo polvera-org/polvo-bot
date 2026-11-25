@@ -18,5 +18,5 @@ export { AcpError, type AcpErrorCode } from "./errors.js";
 export { APPROVALS_KEY, approvalsFromSettings, approvalsSettingsField } from "./settings.js";
 export { answerFor, permissionRequest, unasked } from "./bridge.js";
 export { modeOf } from "./events.js";
-export { MODE_REPORT_MS, SETUP_TIMEOUT_MS, promptText } from "./session.js";
+export { ATTACHMENTS_LINE, MODE_REPORT_MS, SETUP_TIMEOUT_MS, promptText } from "./session.js";
 export { stripControlFiles } from "./local.js";

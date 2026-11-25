@@ -219,21 +219,38 @@ export function extraDirsOf(req: Pick<RunRequest, "workdir" | "extraDirs" | "pro
   );
 }
 
-/** Argv after the binary. The prompt is not here (stdin), and neither is any secret. */
-export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
+export interface ClaudeRulesInput {
+  req: RunRequest;
+  /** The run offers skills (a skills plugin folder was written for it). */
+  skills: boolean;
+  /** Extra permission rules from the plugin's settings, e.g. `Bash(make:*)`. */
+  extraAllowedTools?: string[];
+}
+
+/** The built-in tools a run gets, its allow and deny rules, and its extra folders. */
+export interface ClaudeRules {
+  tools: string[];
+  allow: string[];
+  deny: string[];
+  /** The agent's other folders (`--add-dir`, `additionalDirectories`). */
+  addDirs: string[];
+}
+
+/**
+ * A run's tools and permission rules, the same on both transports: `buildClaudeArgs` puts them on
+ * the CLI's argv, the ACP profile (`acp.ts`) in `_meta.claudeCode.options`. Throws when a Write
+ * deny would ship without its Edit twin (spike S8).
+ */
+export function claudeRules(o: ClaudeRulesInput): ClaudeRules {
   const { req } = o;
-  // Design §6.1.5: file tools only, nothing carried in, nobody asked. Enforced here, whatever the
-  // request's other fields say.
+  // Design §6.1.5: file tools only, nothing carried in, nobody asked.
   const untrusted = req.profile === "untrusted";
-  if (untrusted && o.mode === "resume")
-    throw new ClaudeError("refused_run", "an untrusted run never resumes a conversation");
   const summary = req.purpose === "summary";
   const edit = req.permission === "edit" && !summary;
   // A computer run has the internet (design 7): the web tools are offered with it.
   const computer = computerRun(req);
   const web = (req.network || computer) && !summary && !untrusted;
-  const skills = o.pluginDir !== null && !untrusted;
-  const mcpConfigFile = untrusted ? null : o.mcpConfigFile;
+  const skills = o.skills && !untrusted;
 
   const tools = untrusted
     ? [...READ_TOOLS, ...(edit ? UNTRUSTED_EDIT_TOOLS : [])]
@@ -278,6 +295,36 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
       "refused_run",
       `a Write deny rule without its Edit twin: ${alone.join(", ")}`,
     );
+  return { tools, allow, deny, addDirs: extra };
+}
+
+/**
+ * The CLI's own dollar cap, a second line behind the engine's; null when the run has none. Its
+ * relation to the cumulative conversation cost is unverified, so it gets the prior cost on top:
+ * never stricter than meant.
+ */
+export function claudeBudgetUsd(req: Pick<RunRequest, "limits" | "priorCostMicrousd">): number | null {
+  const cap = req.limits.maxCostMicrousd;
+  if (!Number.isFinite(cap) || cap <= 0) return null;
+  return (cap + Math.max(0, req.priorCostMicrousd)) / 1e6;
+}
+
+/** Argv after the binary. The prompt is not here (stdin), and neither is any secret. */
+export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
+  const { req } = o;
+  // Design §6.1.5: file tools only, nothing carried in, nobody asked. Enforced here, whatever the
+  // request's other fields say.
+  const untrusted = req.profile === "untrusted";
+  if (untrusted && o.mode === "resume")
+    throw new ClaudeError("refused_run", "an untrusted run never resumes a conversation");
+  const summary = req.purpose === "summary";
+  const edit = req.permission === "edit" && !summary;
+  const mcpConfigFile = untrusted ? null : o.mcpConfigFile;
+  const { tools, allow, deny, addDirs: extra } = claudeRules({
+    req,
+    skills: o.pluginDir !== null,
+    ...(o.extraAllowedTools ? { extraAllowedTools: o.extraAllowedTools } : {}),
+  });
   // Work without asking (design 9.3): the flag replaces the permission mode, the prompts and the
   // allow list; the tools, the deny list, the limits and the model proxy stay. Never with
   // `--restricted`, which refuses it.
@@ -334,12 +381,8 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
     "--max-turns",
     String(Math.max(1, Math.floor(req.limits.maxTurns))),
   ];
-  // The CLI's own cap is a second line behind the engine's. Its relation to the cumulative
-  // conversation cost is unverified, so it gets the prior cost on top: never stricter than meant.
-  const cap = req.limits.maxCostMicrousd;
-  if (Number.isFinite(cap) && cap > 0) {
-    args.push("--max-budget-usd", ((cap + Math.max(0, req.priorCostMicrousd)) / 1e6).toFixed(6));
-  }
+  const budget = claudeBudgetUsd(req);
+  if (budget !== null) args.push("--max-budget-usd", budget.toFixed(6));
   if (req.model) args.push("--model", req.model);
   if (o.instructionsFile) args.push("--append-system-prompt-file", o.instructionsFile);
   if (o.pluginDir && !untrusted) args.push("--plugin-dir", o.pluginDir);

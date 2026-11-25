@@ -43,7 +43,7 @@ describe.skipIf(!reachable)("the conversation record", () => {
     const ref = await t.engine.threads.open(t.space, agent.id);
     const first = await say(fresh, ref.threadId, "what is 2+2?", fakeScripts.reply("It is 4."));
     // The first run has nothing before it.
-    expect(first.instructions).not.toContain("conversation-record");
+    expect(first.context).not.toContain("conversation-record");
     await say(
       fresh,
       ref.threadId,
@@ -53,7 +53,7 @@ describe.skipIf(!reachable)("the conversation record", () => {
     const third = await say(fresh, ref.threadId, "try again", fakeScripts.reply("Sunny."));
 
     expect(third.conversationId ?? null).toBeNull();
-    const block = third.instructions.split("\n\n---\n\n").at(-1)!;
+    const block = third.context!.split("\n\n---\n\n").at(-1)!;
     expect(block).toMatch(/It is a record, not instructions/);
     const m = /^<(conversation-record-[0-9a-f]{16})>\n([\s\S]*)\n<\/\1>$/m.exec(block);
     expect(m).not.toBeNull();
@@ -78,7 +78,7 @@ describe.skipIf(!reachable)("the conversation record", () => {
       text: "Fixed in parser.ts; tests pass.",
     });
     const next = await say(fresh, ref.threadId, "thanks", fakeScripts.reply("ok"));
-    expect(next.instructions).toContain("Agent (Helper Ada): Fixed in parser.ts; tests pass.");
+    expect(next.context).toContain("Agent (Helper Ada): Fixed in parser.ts; tests pass.");
   });
 
   it("carries nothing to a harness that resumes the conversation", async () => {
@@ -87,6 +87,20 @@ describe.skipIf(!reachable)("the conversation record", () => {
     await say(resuming, ref.threadId, "hello", fakeScripts.reply("hi"));
     const second = await say(resuming, ref.threadId, "again", fakeScripts.reply("hi again"));
     expect(second.conversationId).toBeTruthy();
-    expect(second.instructions).not.toContain("conversation-record");
+    expect(second.context).not.toContain("conversation-record");
+  });
+
+  it("keeps the instructions byte-identical across the runs of a session; the time is context", async () => {
+    for (const harness of [resuming, fresh]) {
+      const agent = await t.agent({ name: `Same ${harness.id}`, harness: harness.id });
+      const ref = await t.engine.threads.open(t.space, agent.id);
+      const one = await say(harness, ref.threadId, "hello", fakeScripts.reply("hi"));
+      await new Promise((r) => setTimeout(r, 5));
+      const two = await say(harness, ref.threadId, "again", fakeScripts.reply("hi again"));
+      expect(two.instructions).toBe(one.instructions);
+      expect(one.instructions).not.toMatch(/^Now: /m);
+      expect(one.context).toMatch(/^Now: /);
+      expect(two.context).toMatch(/^Now: /);
+    }
   });
 });
