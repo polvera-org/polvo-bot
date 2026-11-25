@@ -127,7 +127,7 @@ export async function sayReady(s: Scope, review: GhRun, o: { ci?: CiState } = {}
   const ran = await headChecks(s, fullName, headSha);
   // GitHub CI on this very head is the gate (github-loop §3.3). The trigger's CI watch keeps its
   // state in `gh_prs` and passes what it read; anyone else reads it here.
-  const ci = o.ci ?? (await ciOfHead(s, fullName, headSha, pr.firstSeenHeadAt));
+  const ci = o.ci ?? (await ciOfHead(s, fullName, headSha, pr.firstSeenHeadAt, prNumber));
   // Red in the sandbox, green on GitHub: the sandbox's failure (`env`), not the head's.
   const checks = ran && ci.state === "green" ? ran.map((c) => (c.passed ? c : { ...c, env: true })) : ran;
   if (checks && !checks.every((c) => c.passed || c.env)) return false;
@@ -135,11 +135,14 @@ export async function sayReady(s: Scope, review: GhRun, o: { ci?: CiState } = {}
   // for example after the owner merged a draft whose checks stayed red: not ready until they do (review N2).
   // With CI green on the head, CI is the gate (`checksMode: "ci"` runs no sandbox checks at all).
   if (!checks && ci.state !== "green" && runs.some((r) => r.kind === "fix" && storedChecks(r.checks))) {
-    s.ctx.log.info({ fullName, prNumber, headSha }, "github: not ready, the repo's checks have not run on this head");
+    s.ctx.log.info({ repo: fullName, pr: prNumber, sha: headSha }, "github: not ready, the repo's checks have not run on this head");
     return false;
   }
   if (!ciLetsReady(ci)) {
-    s.ctx.log.info({ fullName, prNumber, headSha, ci: ci.state }, "github: not ready, CI on this head is not green");
+    s.ctx.log.info(
+      { repo: fullName, pr: prNumber, sha: headSha, ci: ci.state, ...(ci.unreadable ? { unreadable: ci.unreadable } : {}) },
+      "github: not ready, CI on this head is not green",
+    );
     return false;
   }
   const bot = await botUserId(s).catch(() => null);

@@ -212,10 +212,14 @@ export function brokenWords(v: { broken: CheckRow[]; regressed: CheckRow[] }, id
  * Anything else (pending, red, unknown, no CI, or GitHub unreadable) is not green.
  */
 export async function headCiGreen(f: ChecksScope): Promise<boolean> {
+  const at = { repo: f.review.fullName, pr: f.review.prNumber, sha: f.review.headSha };
   try {
-    return (await ciOf(f.s, f.review.fullName, f.review.headSha)).state === "green";
+    const ci = await ciOf(f.s, f.review.fullName, f.review.headSha, f.review.prNumber);
+    if (ci.state === "unknown")
+      f.ctx.log.warn({ ...at, unreadable: ci.unreadable ?? [] }, "github: CI on the head is unreadable; no check counts as sandbox-only");
+    return ci.state === "green";
   } catch (err) {
-    f.ctx.log.warn({ err: shortError(err) }, "github: could not read CI on the head; no check counts as sandbox-only");
+    f.ctx.log.warn({ err, ...at }, "github: could not read CI on the head; no check counts as sandbox-only");
     return false;
   }
 }

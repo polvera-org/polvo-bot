@@ -64,10 +64,16 @@ export async function withApi<T>(
       return fn(api, tokenKindOf(token));
     });
   } catch (err) {
-    if (isGithubError(err) && err.kind === "forbidden" && err.acceptedPermissions)
-      await learn(s, err.acceptedPermissions).catch(() => undefined);
+    if (isGithubError(err) && err.kind === "forbidden" && err.acceptedPermissions) await learnOrLog(s, err.acceptedPermissions);
     throw err;
   }
+}
+
+/** `learn`, logged rather than thrown: the 403 is handled by the caller, what it teaches is extra. */
+export async function learnOrLog(s: Scope, header: string): Promise<void> {
+  await learn(s, header).catch((err: unknown) => {
+    s.ctx.log.warn({ err, permissions: header }, "github: could not record what the token lacks");
+  });
 }
 
 /** Saves what a 403's `x-accepted-github-permissions` says the token lacks. */

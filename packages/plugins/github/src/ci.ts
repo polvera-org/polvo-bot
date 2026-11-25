@@ -8,10 +8,11 @@ import { randomBytes } from "node:crypto";
 
 import { ghRepoHasCi } from "@polvo/db/github";
 
-import { isGithubError, type GhActionsRun, type GhCheckRun, type GithubApi } from "./api.js";
+import { isGithubError, type GhActionsRun, type GhCheckRun, type GithubApi, type GithubError } from "./api.js";
 import { JOB_LOG_BYTES } from "./log-hosts.js";
 import { stripAnsi, tailBytes } from "./checks.js";
-import { learn, withApi, type Scope } from "./scope.js";
+import { readFailed, unreadableAs, type ReadAt } from "./reads.js";
+import { learnOrLog, withApi, type Scope } from "./scope.js";
 
 /** One failed CI job (or a failed check run or status from outside Actions: `jobId` null). */
 export interface CiJob {
@@ -54,7 +55,7 @@ export interface CiFailure {
 }
 
 /** Conclusions that make a finished run, job or check red. */
-const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure"]);
+export const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure"]);
 
 /** How long the CI watch waits between reads of a pending head: 30 s, 60 s, 2 min, then 5 min. */
 export const CI_BACKOFF_MS = [30_000, 60_000, 120_000, 300_000] as const;
@@ -77,21 +78,23 @@ export const CI_JOBS_READ = 3;
 export const CI_JOB_BYTES = 8 * 1024;
 export const CI_TOTAL_BYTES = 16 * 1024;
 
-/** A list the token may not read: 403 (no permission) or 404 (no access). */
-const unreadable = (err: unknown) =>
+/** A list the token may not read: 401, 403 (no permission) or 404 (no access). */
+export const unreadable = (err: unknown): err is GithubError =>
   isGithubError(err) && (err.kind === "forbidden" || err.kind === "not_found" || err.kind === "unauthorized");
 
 /**
- * `p`, or null when unreadable. A 403's accepted permissions are learned first (`withApi` only
- * learns from what is thrown out of it), and what failed is noted in `why`.
+ * `p`, or null when the token may not read it (`unreadable`); anything else is thrown. Every null
+ * is logged (`readFailed`). A 403's accepted permissions are learned first (`withApi` only learns
+ * from what is thrown out of it), and with `why` what failed is noted for `CiState.unreadable`.
  */
-async function orNull<T>(s: Scope, p: Promise<T>, why?: { source: string; out: string[] }): Promise<T | null> {
+export async function orNull<T>(s: Scope, p: Promise<T>, at: ReadAt, why?: { label: string; out: string[] }): Promise<T | null> {
   try {
     return await p;
   } catch (err) {
-    if (!unreadable(err) || !isGithubError(err)) throw err;
-    if (err.kind === "forbidden" && err.acceptedPermissions) await learn(s, err.acceptedPermissions).catch(() => undefined);
-    why?.out.push(`${why.source}: ${err.status ?? err.kind}${err.acceptedPermissions ? ` (${err.acceptedPermissions})` : ""}`);
+    if (!unreadable(err)) throw err;
+    readFailed(s, err, at);
+    if (err.kind === "forbidden" && err.acceptedPermissions) await learnOrLog(s, err.acceptedPermissions);
+    why?.out.push(`${why.label}: ${err.status ?? err.kind}${err.acceptedPermissions ? ` (${err.acceptedPermissions})` : ""}`);
     return null;
   }
 }
@@ -148,11 +151,11 @@ export function foldCi(o: {
 }
 
 /** The failed jobs of the finished failed runs; a run whose jobs cannot be read is left to `foldCi`. */
-async function failedJobsOf(s: Scope, api: GithubApi, fullName: string, runs: GhActionsRun[]): Promise<CiJob[]> {
+async function failedJobsOf(s: Scope, api: GithubApi, at: Omit<ReadAt, "source">, runs: GhActionsRun[]): Promise<CiJob[]> {
   const out: CiJob[] = [];
   for (const r of runs) {
     if (r.status !== "completed" || !FAILED.has(r.conclusion ?? "")) continue;
-    const jobs = await orNull(s, api.runJobs(fullName, r.id));
+    const jobs = await orNull(s, api.runJobs(at.repo, r.id), { ...at, source: "failed jobs" });
     for (const j of jobs ?? [])
       if (j.status === "completed" && FAILED.has(j.conclusion ?? ""))
         out.push({
@@ -167,15 +170,19 @@ async function failedJobsOf(s: Scope, api: GithubApi, fullName: string, runs: Gh
   return out;
 }
 
-/** GitHub CI on `sha`, as one state. Never throws for a 403 or 404; a rate limit does. */
-export async function ciOf(s: Scope, fullName: string, sha: string): Promise<CiState> {
+/**
+ * GitHub CI on `sha`, as one state. Never throws for a 403 or 404; a rate limit does. `pr`: the pull
+ * request whose head it is, for the log line of a source that could not be read.
+ */
+export async function ciOf(s: Scope, fullName: string, sha: string, pr?: number): Promise<CiState> {
   return withApi(s, async (api) => {
     const out: string[] = [];
-    const all = await orNull(s, api.actionsRuns(fullName, sha), { source: "actions runs", out });
+    const at = { repo: fullName, sha, ...(pr !== undefined ? { pr } : {}) };
+    const all = await orNull(s, api.actionsRuns(fullName, sha), { ...at, source: "workflow runs" }, { label: "actions runs", out });
     const runs = all ? latestRuns(all.filter((r) => r.head_sha.toLowerCase() === sha.toLowerCase())) : null;
-    const failedJobs = runs ? await failedJobsOf(s, api, fullName, runs) : [];
-    const checkRuns = await orNull(s, api.checkRuns(fullName, sha), { source: "check runs", out });
-    const statuses = await orNull(s, api.statuses(fullName, sha), { source: "commit statuses", out });
+    const failedJobs = runs ? await failedJobsOf(s, api, at, runs) : [];
+    const checkRuns = await orNull(s, api.checkRuns(fullName, sha), { ...at, source: "check runs" }, { label: "check runs", out });
+    const statuses = await orNull(s, api.statuses(fullName, sha), { ...at, source: "statuses" }, { label: "commit statuses", out });
     const ci = foldCi({ runs, failedJobs, checkRuns, statuses });
     return out.length ? { ...ci, unreadable: out } : ci;
   });
@@ -235,9 +242,9 @@ export async function ciFailures(
   s: Scope,
   fullName: string,
   sha: string,
-  o: { redact: (text: string) => string; ci?: CiState },
+  o: { redact: (text: string) => string; ci?: CiState; pr?: number },
 ): Promise<CiFailure[]> {
-  const ci = o.ci ?? (await ciOf(s, fullName, sha));
+  const ci = o.ci ?? (await ciOf(s, fullName, sha, o.pr));
   if (ci.state !== "red") return [];
   const out: CiFailure[] = [];
   let left = CI_TOTAL_BYTES;
@@ -247,10 +254,10 @@ export async function ciFailures(
     if (job.jobId !== null && read < CI_JOBS_READ && left > 0) {
       read++;
       const jobId = job.jobId;
-      const log = await withApi(s, (api) => api.jobLog(fullName, jobId, JOB_LOG_BYTES)).catch((err: unknown) => {
-        s.ctx.log.warn({ err: err instanceof Error ? err.message.slice(0, 300) : String(err), fullName, jobId }, "github: could not read a CI job's log");
-        return null;
-      });
+      const at: ReadAt = { source: "job log", repo: fullName, sha, jobId, ...(o.pr !== undefined ? { pr: o.pr } : {}) };
+      const log = await withApi(s, (api) => api.jobLog(fullName, jobId, JOB_LOG_BYTES)).catch(
+        unreadableAs(s, at, null),
+      );
       // Redacted before it is cut: a secret split by the cut would slip past the redactor.
       if (log) output = logExcerpt(o.redact(stripAnsi(log)), Math.min(CI_JOB_BYTES, left));
       left -= bytes(output);
@@ -306,8 +313,8 @@ export function ciWithGrace(ci: CiState, o: { seenAt: Date | null; now: Date; re
 }
 
 /** `ciOf` for a pull request's head first seen at `seenAt`, with the grace on `none` (`ciWithGrace`). */
-export async function ciOfHead(s: Scope, fullName: string, sha: string, seenAt: Date | null): Promise<CiState> {
-  const ci = await ciOf(s, fullName, sha);
+export async function ciOfHead(s: Scope, fullName: string, sha: string, seenAt: Date | null, pr?: number): Promise<CiState> {
+  const ci = await ciOf(s, fullName, sha, pr);
   if (ci.state !== "none") return ci;
   const repoHasCi = await ghRepoHasCi(s.space, fullName);
   return ciWithGrace(ci, { seenAt, now: s.deps.now(), repoHasCi });

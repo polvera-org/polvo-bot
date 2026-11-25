@@ -307,7 +307,7 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
   // A red head waiting for a busy PR: CI is known, only the firing is left.
   let ci: CiState | null = null;
   if (!(same && pr.ciState === "red")) {
-    ci = await ciOfHead(s, pr.fullName, head, pr.firstSeenHeadAt);
+    ci = await ciOfHead(s, pr.fullName, head, pr.firstSeenHeadAt, pr.number);
     if (ci.state === "unknown") {
       // Not pending: the token cannot read CI. Said in the log and on the loop entry; read again slowly.
       s.ctx.log.warn({ pr: pr.number, repo: pr.fullName, unreadable: ci.unreadable ?? [] }, "github: CI unreadable, token lacks Actions: Read or Commit statuses: Read");
