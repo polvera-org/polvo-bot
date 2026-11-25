@@ -2,6 +2,7 @@
 // hand-over note (CHAT-6), and a short ask of the session's own agent.
 import { randomBytes, randomUUID } from "node:crypto";
 
+import { clip } from "@polvo/base";
 import { SUMMARY_PROMPT, harnessEventSchema, summaryRequest } from "@polvo/kernel";
 import { createRunWatchdog } from "@polvo/kernel/harness";
 import type { RunRequest, SpaceRef } from "@polvo/kernel";
@@ -9,7 +10,7 @@ import { getAgent, getSession, listSessionMessages, listSessionRuns } from "@pol
 
 import { billingOf, createCostEstimator, isSubscription } from "../budget/index.js";
 import { EngineError } from "../core/errors.js";
-import { clip, raceTimeout } from "../core/util.js";
+import { raceTimeout } from "../core/util.js";
 import { MAX_SUMMARY, priorCostOf } from "./ctx.js";
 import type { RunCtx, RunOps } from "./ctx.js";
 import { recordBody, recordItems } from "./record.js";

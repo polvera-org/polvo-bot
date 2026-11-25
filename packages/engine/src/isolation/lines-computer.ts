@@ -2,6 +2,7 @@
 // API's environment, reach the database or the API's ports, or read others' files.
 import path from "node:path";
 
+import { errorMessage } from "@polvo/base";
 import type { RunAs } from "@polvo/kernel";
 
 import { databaseEndpoint } from "./probes.js";
@@ -189,7 +190,7 @@ export async function dataLine(
     return cline(
       "data-not-readable",
       false,
-      `The walk as uid ${runAs.uid} did not run to an answer: ${err instanceof Error ? err.message : String(err)}.`,
+      `The walk as uid ${runAs.uid} did not run to an answer: ${errorMessage(err)}.`,
     );
   }
   const open: ReadableFile[] = walked.found.filter((f) => !publicReadable(f.path, harness));

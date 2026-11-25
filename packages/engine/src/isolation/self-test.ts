@@ -25,6 +25,7 @@
 // folder, /run or the harness volume. They sit in `computerLines`, apart from `lines`: a failure
 // there closes the computer gate (`computerSelfTestPassed`) and nothing else. No line names a
 // value it read: the database is shown as host and port, never its URL.
+import { errorMessage } from "@polvo/base";
 import type { Logger, RunAs } from "@polvo/kernel";
 import { holdRunUser } from "@polvo/kernel/harness";
 
@@ -294,7 +295,7 @@ export function createIsolationSelfTest(o: IsolationSelfTestOptions): IsolationS
           ranAt: now().toISOString(),
           passed: false,
           probeUid: o.probeAs?.uid ?? null,
-          reason: `The self-test stopped: ${err instanceof Error ? err.message : String(err)}.`,
+          reason: `The self-test stopped: ${errorMessage(err)}.`,
           lines: [],
           computerLines: [],
         }))

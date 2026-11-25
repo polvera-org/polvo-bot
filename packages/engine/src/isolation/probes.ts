@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
 import { networkInterfaces } from "node:os";
 
+import { errorMessage } from "@polvo/base";
 import type { RunAs } from "@polvo/kernel";
 import { dropPrivileges, execCapture, probeChildCaps } from "@polvo/kernel/harness";
 
@@ -566,7 +567,7 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
       try {
         return parseSandboxNetwork(res.stdout);
       } catch (err) {
-        return { kind: "failed", reason: err instanceof Error ? err.message : String(err) };
+        return { kind: "failed", reason: errorMessage(err) };
       }
     },
 

@@ -7,9 +7,8 @@
 // tags carry a fresh nonce (as `untrustedBlock` does), with every tag-like text inside defused.
 import { randomBytes } from "node:crypto";
 
+import { clip } from "@polvo/base";
 import type { Message, Run } from "@polvo/db";
-
-import { clip } from "../core/util.js";
 
 /** One item (a message or a run's outcome), at most, in characters. */
 export const RECORD_ITEM_MAX = 1500;

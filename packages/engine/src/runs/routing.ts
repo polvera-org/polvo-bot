@@ -1,11 +1,11 @@
 // Picking the harness and model for a segment's first run (CHAT-3 to CHAT-7). The pick is pinned
 // on the session; follow-ups never route again. The chat never waits on a router that fails.
+import { clip } from "@polvo/base";
 import type { Harness, Logger, Registry, SpaceRef } from "@polvo/kernel";
 import type { Agent } from "@polvo/db";
 import type { PickedBy } from "@polvo/db";
 
 import { EngineError } from "../core/errors.js";
-import { clip } from "../core/util.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { RouterCandidate, RouterHook } from "../routing/index.js";
 

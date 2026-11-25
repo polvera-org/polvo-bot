@@ -1,6 +1,7 @@
 // Channel intake (architecture 3.3): what happens to a message a channel plugin received. The
 // plugin does transport only; the owner gate, dedup, rate limit, commands, routing to a thread and
 // the reply are here.
+import { clip } from "@polvo/base";
 import { PluginFailures, guard, inboundMessageSchema } from "@polvo/kernel";
 import type { ChannelIntake, Disposable, InboundMessage, SpaceRef } from "@polvo/kernel";
 import {
@@ -22,7 +23,6 @@ import type { Thread } from "@polvo/db";
 
 import type { EngineAudit } from "../audit/index.js";
 import type { EngineDeps, Spaces } from "../core/context.js";
-import { clip } from "../core/util.js";
 import type { EngineRuns, FinishedRun } from "../runs/index.js";
 import type { EngineThreads, WorkDecision } from "../threads/service.js";
 

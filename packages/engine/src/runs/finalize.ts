@@ -2,6 +2,7 @@
 // agent's commits under the checkout lease, write the report and the terminal status, store the
 // cost, release everything. A computer run (agent's computer design, `computer.ts`) has its commits
 // adopted into the mirror instead of folded.
+import { clip } from "@polvo/base";
 import type { FinalReport, RunOutcome, RunState } from "@polvo/kernel";
 import {
   finishRun,
@@ -17,7 +18,7 @@ import {
 import type { SessionChanges } from "@polvo/db";
 import type { CheckoutRef } from "@polvo/workspaces";
 
-import { clip, firstLine, raceTimeout } from "../core/util.js";
+import { firstLine, raceTimeout } from "../core/util.js";
 import { WorkWatcherService } from "../work/watcher.js";
 import { adoptAtRunEnd, commitsAtRunEnd } from "./computer.js";
 import { MAX_SUMMARY, outcomeOf } from "./ctx.js";

@@ -1,6 +1,7 @@
 // The walls' lines (design 9.3): a run user's child holds no capability, the API holds only its
 // five, and a run user is refused what no firewall rule allows (loopback, DNS, the gateway) and a
 // user namespace.
+import { errorMessage } from "@polvo/base";
 import type { RunAs } from "@polvo/kernel";
 
 import type { ProbeListener } from "./probes.js";
@@ -37,7 +38,7 @@ export async function capsLine(c: LineContext, runAs: RunAs): Promise<IsolationL
     return line(
       "child-caps",
       false,
-      `The probe as uid ${runAs.uid} failed: ${err instanceof Error ? err.message : String(err)}.`,
+      `The probe as uid ${runAs.uid} failed: ${errorMessage(err)}.`,
     );
   }
   const missing = CAP_FIELDS.filter((f) => caps[f] === undefined);
@@ -327,7 +328,7 @@ export async function apiCapsLine(c: LineContext): Promise<IsolationLine> {
     return line(
       "api-bounding-set",
       false,
-      `/proc/self/status could not be read: ${err instanceof Error ? err.message : String(err)}.`,
+      `/proc/self/status could not be read: ${errorMessage(err)}.`,
     );
   }
   const raw = status.CapBnd;

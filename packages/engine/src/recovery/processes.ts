@@ -11,6 +11,8 @@
 // kill by pid.
 import { execFile } from "node:child_process";
 
+import { sleep } from "@polvo/base";
+
 export type OrphanProcessResult = "stopped" | "gone" | "mismatch" | "unknown";
 
 export interface ProcessInfo {
@@ -103,7 +105,7 @@ export async function stopOrphanProcess(p: {
       }
       killed = true;
     }
-    await new Promise((r) => setTimeout(r, 25));
+    await sleep(25);
   }
   return "stopped";
 }

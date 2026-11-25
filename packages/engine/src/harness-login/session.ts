@@ -36,6 +36,7 @@ import {
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
+import { sleep } from "@polvo/base";
 import type { Disposable, Logger, RunAs } from "@polvo/kernel";
 import { dropPrivileges, execCapture, type SpawnFn } from "@polvo/kernel/harness";
 
@@ -305,7 +306,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       };
       group("SIGTERM");
       const hard = setTimeout(() => group("SIGKILL"), KILL_GRACE_MS);
-      await Promise.race([closed, new Promise((r) => setTimeout(r, KILL_GRACE_MS * 2))]);
+      await Promise.race([closed, sleep(KILL_GRACE_MS * 2)]);
       clearTimeout(hard);
     }
     // `script` gives the CLI its own session: the group kill does not reach it. The uid's does.
@@ -571,7 +572,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       // One write per keystroke group, a beat apart: a paste and its Enter in one chunk can be
       // read by the terminal app as one paste with a newline in it.
       for (const [i, k] of keys.entries()) {
-        if (i > 0) await new Promise((res) => setTimeout(res, 150));
+        if (i > 0) await sleep(150);
         if (ENDED.has(l.session.state)) break;
         stdin.write(k);
       }
@@ -592,7 +593,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
     async settled(id) {
       const l = lives.get(id);
       if (!l) return;
-      while (!ENDED.has(l.session.state)) await new Promise((res) => setTimeout(res, 20));
+      while (!ENDED.has(l.session.state)) await sleep(20);
       await l.cleaned;
     },
 

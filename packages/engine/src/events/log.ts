@@ -6,11 +6,11 @@
 // Redaction comes first, so nothing unredacted is ever numbered. Deltas of one message are merged
 // for a few milliseconds before they get a seq, so what is stored is exactly what was shown and a
 // replay needs no reconciliation. A batch is inserted before it is published (CHAT-9).
+import { sleep } from "@polvo/base";
 import { isTerminalRunState } from "@polvo/kernel";
 import type { FinalReport, RunEvent, RunEventBody, RunEventOf } from "@polvo/kernel";
 
 import { canonicalJson, eventData, eventFromParts } from "../core/canonical.js";
-import { sleep } from "../core/util.js";
 import { createStreamRedactor } from "../redact/index.js";
 import type { SecretRedactor, StreamRedactor } from "../redact/index.js";
 

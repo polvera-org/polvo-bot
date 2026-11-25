@@ -4,6 +4,8 @@
 // picks the result up later. While a call is held the run's idle timer is paused.
 import { randomBytes } from "node:crypto";
 
+import { errorMessage } from "@polvo/base";
+
 import { raceTimeout } from "../core/util.js";
 import type { RunScope } from "./scope.js";
 
@@ -84,7 +86,7 @@ export class Holds {
       return {
         text: JSON.stringify({
           status: "error",
-          message: err instanceof Error ? err.message : "The call failed.",
+          message: err instanceof Error ? errorMessage(err) : "The call failed.",
         }),
         isError: true,
       };

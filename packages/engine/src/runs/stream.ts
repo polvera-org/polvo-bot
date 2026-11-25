@@ -1,10 +1,10 @@
 // What the harness's event stream does to a run: its transcript, its turn and context counts, its
 // cost (the meter and the usage line), and the cost checkpoints rolled up to every ancestor.
+import { clip } from "@polvo/base";
 import type { HarnessEvent } from "@polvo/kernel";
 import { addDelegatedCost, checkpointRunUsage, updateSession } from "@polvo/db";
 
 import { isSubscription } from "../budget/index.js";
-import { clip } from "../core/util.js";
 import { MAX_SUMMARY } from "./ctx.js";
 import type { Active, RunCtx, RunOps } from "./ctx.js";
 

@@ -1,7 +1,8 @@
 // A pull request's cache (github-loop design §2.1): lent to a slot for a batch, taken back by the
 // host after it when the slot's own `find` finds nothing off (slot.ts has the reasons).
-import { createHash } from "node:crypto";
 import path from "node:path";
+
+import { sha256Hex } from "@polvo/base/node";
 
 import { ensureHostDir, ensureSlotDir, housekeeping, wipe } from "./slot.js";
 import type { SlotOps, SlotPaths } from "./slot.js";
@@ -16,7 +17,7 @@ export const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 
 /** The folder of one cache: per space, plugin and the plugin's key (a pull request). */
 export const cacheDirOf = (dataDir: string, q: { spaceId: string; pluginId: string; key: string }) =>
-  path.join(cacheRoot(dataDir), createHash("sha256").update(JSON.stringify([q.spaceId, q.pluginId, q.key])).digest("hex"));
+  path.join(cacheRoot(dataDir), sha256Hex(JSON.stringify([q.spaceId, q.pluginId, q.key])));
 
 /**
  * As the slot, every process of it dead: `bad` when an entry of the cache ($1) belongs to neither

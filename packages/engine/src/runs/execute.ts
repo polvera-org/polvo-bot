@@ -2,6 +2,7 @@
 // harness played to its end. A run that resumes the session's conversation and fails before it
 // said or did anything starts over once, as a fresh conversation that carries the record of the
 // turns (`freshRetryAllowed`).
+import { clip } from "@polvo/base";
 import { harnessEventSchema } from "@polvo/kernel";
 import { createRunWatchdog } from "@polvo/kernel/harness";
 import type { Grants, Harness, RunHandle, RunRequest } from "@polvo/kernel";
@@ -20,7 +21,6 @@ import {
   formatMicrousd,
   runLimitsFor,
 } from "../budget/index.js";
-import { clip } from "../core/util.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
 import type { Workdir } from "../sessions/workdir.js";
 import { PERMISSION_TOOL } from "../tools/permission.js";
