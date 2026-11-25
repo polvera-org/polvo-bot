@@ -235,7 +235,7 @@ export function createPagesService(deps: PagesServiceDeps): PagesService {
             await deps.store.setCurrent(key, want);
             fixed++;
           } catch (err) {
-            deps.log?.error({ pageId: page.id, error: err instanceof Error ? err.message : String(err) }, "pages: reconcile failed");
+            deps.log?.error({ pageId: page.id, err }, "pages: reconcile failed");
           }
         }
       }
@@ -292,7 +292,7 @@ export function createPagesService(deps: PagesServiceDeps): PagesService {
         changed(space, result.page.id);
         return result;
       } catch (err) {
-        await staging.discard().catch(() => undefined);
+        await staging.discard().catch(() => undefined); // ignore: the deploy's error is thrown; staging leftovers are swept at init
         if (err instanceof DeployRejected) deps.log?.info({ name: input.name, issues: err.issues.length }, "pages: deploy rejected");
         throw err;
       }
