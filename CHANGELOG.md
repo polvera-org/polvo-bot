@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### SQLite is the default database; Postgres is opt-in
+
+- **SQLite by default.** A new install keeps its database in the data volume, under
+  `/var/lib/polvo/db`: `polvo.db` and one file per space, mode 0600, WAL. No database container.
+  The boot log says which database it opened (`database: sqlite /var/lib/polvo/db`).
+  [deploy/workspace/README.md](deploy/workspace/README.md#database)
+- **`POLVO_DB`** chooses: `sqlite:/absolute/dir` or `postgres://…`. `DATABASE_URL` alone still
+  means Postgres. Setting both is an error.
+- **Postgres, opt-in.** `install.sh --postgres` for a new install, or `compose.postgres.yaml` on
+  top of `compose.yaml` by hand.
+- **One process per SQLite database.** A `polvo` command that needs the database (`migrate`,
+  `reset-password`, `export-settings`, `import-settings`, `db-restore`) while the server runs
+  stops and says so. Stop the server first.
+- **Settings export and import.** `polvo export-settings <file>` and `polvo import-settings <file>`
+  move accounts, spaces, agents, skills, saved logins, workspaces, automations, plugins and
+  permission rules between installs, on either database. Chats, runs, published pages and history
+  stay behind. The import needs the same `CREDENTIALS_MASTER_KEY`.
+- **Backup and restore on SQLite.** `polvo backup` copies the SQLite files online while the server
+  runs (`polvo db-backup`), checks each copy, and `polvo restore` puts them back. Each file is
+  consistent on its own, not with the others.
+
+**Upgrading.** Nothing to do. An install with `postgres.env` and `DATABASE_URL` stays on Postgres,
+and the migrations change nothing. It never switches to an empty SQLite database by itself. To
+move to SQLite, follow "From Postgres to SQLite" in
+[deploy/workspace/README.md](deploy/workspace/README.md#from-postgres-to-sqlite).
+
+**For contributors.** No SQL, driver or database handle outside `packages/db`: ESLint,
+`scripts/db-boundary.mjs --strict` and a boundary test enforce it. `POLVO_TEST_DB=sqlite` runs the
+database suites without a server. CI runs the database suites on both backends and tests only the
+packages a change touched. `pnpm checks` runs everything CI runs on one machine.
+[CONTRIBUTING.md](CONTRIBUTING.md#tests)
+
 ### Sandboxed checks get a network of their own
 
 - **A private loopback per step.** Each sandboxed check step runs in a fresh user and network
