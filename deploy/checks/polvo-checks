@@ -218,7 +218,9 @@ run_dir="$BASE/out/runs/$id"
 if [ "$detach" = 1 ]; then
   # Everything from here on goes to the run's output.txt, written by the checks user.
   as_user "$CHECKS_USER" mkdir -p "$run_dir"
-  exec > >(as_user "$CHECKS_USER" sh -c 'exec cat >>"$1"' sh "$run_dir/output.txt") 2>&1
+  # The writer ignores the stop signal: it ends when the last writer closes (checks.mjs, after its
+  # cleanup and summary), so nothing it prints while stopping is lost.
+  exec > >(as_user "$CHECKS_USER" sh -c 'trap "" INT TERM HUP; exec cat >>"$1"' sh "$run_dir/output.txt") 2>&1
 fi
 # A start that fails or is stopped here still ends the run where `exit-code` is awaited (once
 # checks.mjs runs, it writes that itself).
@@ -248,7 +250,12 @@ if ! flock -n 9; then
   flock 9
 fi
 
-# Leftovers of a run that was killed: we hold the lock, so no other run is alive.
+# A process of the checks user outside the slice is something else sharing its uid (a container),
+# which that user could signal and read the environment of: refuse.
+others=$( (ps -o pid=,cgroup= -u "$CHECKS_USER" || true) | awk '$2 !~ /polvo_checks\.slice/ { printf "%s ", $1 }')
+[ -z "$others" ] || die "processes outside the slice run as $CHECKS_USER's uid ($others): a container sharing it? (deploy/checks/setup.sh --uid)"
+
+# Leftovers of a run that was killed.
 stale=$(docker ps -aq --filter label=polvo-checks=1)
 # shellcheck disable=SC2086 # ids, one per word
 [ -z "$stale" ] || docker rm -f $stale >/dev/null || true

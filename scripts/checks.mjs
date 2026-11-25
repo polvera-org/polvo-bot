@@ -1237,6 +1237,8 @@ function pruneRuns(dir) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
+  // A closed output (its reader stopped) must not end the run before its cleanup and summary.
+  for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
   main().then(
     (code) => process.exit(code),
     (err) => {

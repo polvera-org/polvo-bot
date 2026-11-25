@@ -5,27 +5,31 @@
 # mirror, the clone and the runs alone.
 #
 #   sudo deploy/checks/setup.sh --fetch-user nicolas [--node /opt/polvo/work/node]
-#                               [--origin git@github.com:polvera-org/polvo-bot.git]
+#                               [--origin git@github.com:polvera-org/polvo-bot.git] [--uid 63999]
 #
 #   --fetch-user   who refreshes the mirror from origin: a user with read access to the repository
 #                  (an ssh key or a credential helper). Written to /etc/polvo-checks.conf.
 #   --node         a Node install (bin/node, bin/pnpm) to copy, root-owned, to /opt/polvo/checks/node
 #   --origin       the repository the mirror fetches (default: the URL above)
+#   --uid          polvo-checks' uid and gid (default 63999): one no container on the host uses
 #
 # It makes:
-#   - the system user polvo-checks (its own group only: never docker, sudo or adm), HOME
+#   - the system user polvo-checks, uid 63999 (its own group only: never docker, sudo or adm), HOME
 #     /opt/polvo/checks/home, no login shell;
 #   - /opt/polvo/checks (root 0755) with node/ (root), mirror.git/ (the fetch user's bare mirror,
 #     branches only), repo/ (polvo-checks' clone of the mirror), out/, tmp/ and home/
 #     (polvo-checks);
 #   - /usr/local/sbin/polvo-checks (root 0755), a copy of the launcher; /etc/polvo-checks.conf;
 #     /opt/polvo/checks.lock.
+# Until dev has scripts/checks.mjs, check a branch that has it out once:
+#   sudo -u polvo-checks git -C /opt/polvo/checks/repo checkout --detach origin/<branch>
 # Remove: rm -rf /opt/polvo/checks /usr/local/sbin/polvo-checks /etc/polvo-checks.conf;
 # userdel polvo-checks.
 set -euo pipefail
 
 BASE=/opt/polvo/checks
 CHECKS_USER=polvo-checks
+CHECKS_UID=63999
 HERE=$(cd "$(dirname "$0")" && pwd)
 fetch_user=""
 node=/opt/polvo/work/node
@@ -41,6 +45,7 @@ while [ $# -gt 0 ]; do
     --fetch-user) fetch_user=${2:?}; shift 2 ;;
     --node) node=${2:?}; shift 2 ;;
     --origin) origin=${2:?}; shift 2 ;;
+    --uid) CHECKS_UID=${2:?}; shift 2 ;;
     -h | --help) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
@@ -60,10 +65,16 @@ as() {
     HOME="$(getent passwd "$user" | cut -d: -f6)" PATH=/usr/local/bin:/usr/bin:/bin "$@"
 }
 
-# The user: its own group only.
+# The user: its own group only, and a uid no container here runs as. A host user sharing a
+# container's uid can signal its processes and read their /proc/<pid>/environ (the postgres
+# images run as 999, the next free system uid; polvo's image uses 60998-62063).
 if ! id "$CHECKS_USER" >/dev/null 2>&1; then
-  useradd --system --user-group --home-dir "$BASE/home" --no-create-home \
-    --shell /usr/sbin/nologin "$CHECKS_USER"
+  getent passwd "$CHECKS_UID" >/dev/null && die "uid $CHECKS_UID is taken: pass --uid"
+  getent group "$CHECKS_UID" >/dev/null && die "gid $CHECKS_UID is taken: pass --uid"
+  [ -z "$(ps -eo uid= | awk -v u="$CHECKS_UID" '$1 == u')" ] || die "uid $CHECKS_UID runs processes: pass --uid"
+  groupadd --gid "$CHECKS_UID" "$CHECKS_USER"
+  useradd --system --uid "$CHECKS_UID" --gid "$CHECKS_UID" --home-dir "$BASE/home" \
+    --no-create-home --shell /usr/sbin/nologin "$CHECKS_USER"
 fi
 groups=$(id -nG "$CHECKS_USER")
 [ "$groups" = "$CHECKS_USER" ] || die "$CHECKS_USER is in more than its own group: $groups"
