@@ -1,0 +1,410 @@
+// What a run is given: its environment (design 8.4), the extensions' guides, its HOME and run
+// folder, and the request the harness starts from. `buildRequest` also decides the work-without-
+// asking gate (design 9.3) and the agent's computer (design 2) and opens the run's network.
+import { chmod, chown, mkdir, rmdir } from "node:fs/promises";
+import path from "node:path";
+
+import { buildHarnessEnv } from "@polvo/kernel/harness";
+import type { RunRequest } from "@polvo/kernel";
+import { getAgent, listAgentSkills } from "@polvo/db";
+import { attachmentPromptLine, strippedNotice } from "@polvo/workspaces";
+
+import { harnessCostCap } from "../budget/index.js";
+import type { SpaceRuntime } from "../core/context.js";
+import { computerToolNames } from "../computer/index.js";
+import { egressPolicy } from "../egress/index.js";
+import { computerSelfTestPassed } from "../isolation/index.js";
+import type { RunScope } from "../tools/scope.js";
+import { decideRunAutonomy, refusedMessage } from "./autonomy.js";
+import { decideComputer } from "./computer.js";
+import type { Active, BuiltRequest, RequestInput, RunCtx, RunOps } from "./ctx.js";
+import { ensureHarnessState } from "./harness-state.js";
+import { runInstructions, untrustedInstructions } from "./instructions.js";
+import { processLimitsFor } from "./limits.js";
+import { makeRunTmp } from "./run-dir.js";
+import { portBaseOf } from "./slots.js";
+import { defaultHomeOps, freshUntrustedHome, untrustedHomeOf } from "./untrusted-home.js";
+
+export function createRequestOps(
+  c: RunCtx,
+): Pick<RunOps, "extraEnvOf" | "guidesOf" | "removeUntrustedHome" | "runDirOps" | "buildRequest"> {
+  const { r, deps, log, now, envGuard } = c;
+  const { spaces } = r;
+  const { config, redactor, workspaces } = deps;
+  const { active, envProviders } = c.state;
+  /**
+   * The run's own variables (design 8.4): its slot and port base, then each provider's result in
+   * the order they were added. A provider that throws is logged and adds nothing. A helper takes
+   * exactly its caller's, and no provider is called for it.
+   */
+  async function extraEnvOf(a: Active): Promise<Record<string, string> | null> {
+    if (a.helper) {
+      const parent = active.get(a.internal.parent!.runId);
+      return parent?.extraEnv ? { ...parent.extraEnv } : null;
+    }
+    const slot = a.slot!;
+    const extra: Record<string, string> = {
+      POLVO_RUN_SLOT: String(slot),
+      POLVO_PORT_BASE: String(portBaseOf(slot)),
+    };
+    for (const fn of [...envProviders]) {
+      try {
+        Object.assign(
+          extra,
+          await fn({ space: a.space, runId: a.run.id, sessionId: a.session.id, slot, log: a.log }),
+        );
+      } catch (err) {
+        log.error(
+          { runId: a.run.id, err: redactor.redactError(err) },
+          "an env provider failed; the run starts without its variables",
+        );
+      }
+    }
+    return extra;
+  }
+
+  /** The extensions' `guide` texts for this run, in order; empty ones and throws add nothing. */
+  async function guidesOf(scope: RunScope): Promise<string[]> {
+    const out: string[] = [];
+    for (const ext of r.extensions.all()) {
+      if (!ext.guide) continue;
+      try {
+        const text = await ext.guide(scope);
+        if (text && text.trim()) out.push(text);
+      } catch (err) {
+        log.error(
+          { runId: scope.runId, extension: ext.name, err: redactor.redactError(err) },
+          "an extension's guide failed",
+        );
+      }
+    }
+    return out;
+  }
+
+  // --- executing ----------------------------------------------------------------------------
+
+  const untrustedHome = (runId: string) => untrustedHomeOf(config.dataDir, runId);
+
+  /**
+   * An untrusted run's HOME, emptied as the run user (`removeDirectory`: never a recursive delete
+   * by the host, review N1), then its folder, the host's alone, with `rmdir`.
+   */
+  async function removeUntrustedHome(runId: string, runAs: SpaceRuntime["runAs"]): Promise<void> {
+    const home = untrustedHome(runId);
+    await workspaces.removeDirectory({ path: home, runAs });
+    await rmdir(path.dirname(home)).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== "ENOENT") throw e;
+    });
+  }
+
+  // R-02: <runId>/ carries the space's group too, else the pool user cannot reach its HOME. One
+  // an earlier attempt left goes as the run user first.
+  const freshHome = (rt: SpaceRuntime, runId: string): Promise<string> =>
+    freshUntrustedHome(config.dataDir, runId, rt.gid, {
+      ...defaultHomeOps(),
+      rm: () => removeUntrustedHome(runId, rt.runAs),
+    });
+
+  /** `removeRunDir`'s removal as the run user; what stays is logged. */
+  const runDirOps = (runId: string) => ({
+    removeDirectory: (o: { path: string; runAs: SpaceRuntime["runAs"] }) =>
+      workspaces.removeDirectory(o),
+    left: (name: string, code: string) =>
+      log.warn({ runId, name, code }, "a run folder entry could not be removed"),
+  });
+
+  async function buildRequest(
+    a: Pick<Active, "space" | "rt" | "session" | "agent">,
+    x: RequestInput,
+  ): Promise<BuiltRequest> {
+    const { space, rt } = a;
+    const untrusted = x.untrusted ?? null;
+    // S-03: an untrusted run (users mode) gets a HOME of its own, empty, removed at its end: no
+    // tool cache, login or history of the space's other runs. In development the CLI's login
+    // lives in the real HOME, so isolation rests on the profile alone (§6.4).
+    const home =
+      untrusted && config.isolation === "users"
+        ? await freshHome(rt, x.runId)
+        : await spaces.ensureHome(rt);
+    const runDir = spaces.paths(rt).runDir(x.runId);
+    // S-03: the harness group may enter the run folder but not list it; the files in it are the
+    // run user's alone (the harness writes them 0600).
+    await mkdir(runDir, { recursive: true, mode: 0o710 });
+    await chmod(runDir, 0o710);
+    if (rt.gid !== null)
+      await chown(runDir, process.getuid?.() ?? 0, rt.gid).catch(() => undefined);
+    // Users isolation: a TMPDIR of the run's own, never the /tmp every space and polvo share.
+    const tmpdir =
+      config.isolation === "users" && rt.runAs ? await makeRunTmp(runDir, rt.runAs) : null;
+    // What a harness keeps across runs (a chat store): never for an untrusted run. A folder that
+    // cannot be made leaves the field out; the harness then keeps no state, or its old place.
+    const stateDir = untrusted
+      ? null
+      : await ensureHarnessState(spaces.paths(rt).harnessState, rt.gid).catch((err: unknown) => {
+          log.warn(
+            { runId: x.runId, err: redactor.redactError(err) },
+            "the space's harness state folder could not be made",
+          );
+          return null;
+        });
+
+    // Extra folders (the session's checkouts of the agent's other workspaces): only for a harness
+    // that can be given them, never for an untrusted run.
+    const extras = !untrusted && x.harness.capabilities.extraDirs === true ? x.workdir.extras : [];
+    // Untrusted: network off whatever the workspace says (§6.1.4). One process reaches every
+    // folder it is given, so the network is on only when each of them allows it. A computer run
+    // has it on whatever the folders say (design 3.6); decided below.
+    const folderNetwork: "on" | "off" = untrusted
+      ? "off"
+      : extras.some((e) => e.workspace.network !== "on")
+        ? "off"
+        : x.workdir.workspace
+          ? x.workdir.workspace.network === "on"
+            ? "on"
+            : "off"
+          : config.scratchNetwork
+            ? "on"
+            : "off";
+    // S-01: the harness's credential stays host-side when it can be proxied; the child gets a
+    // per-run token for the local model proxy instead, revoked with the run's network.
+    let modelProxy: RunRequest["modelProxy"] = null;
+    let closeModel = () => {};
+    const mp = r.modelProxy;
+    if (mp?.available() && x.harness.withUpstreamAuth) {
+      // The harness lends its credential to the grant: only the per-run token comes back.
+      const token = await x.harness
+        .withUpstreamAuth((upstream) => mp.grant(upstream, x.runId))
+        .catch((err: unknown) => {
+          log.warn({ runId: x.runId, err: redactor.redactError(err) }, "no upstream credential");
+          return null;
+        });
+      if (token) {
+        modelProxy = { url: mp.url(), token };
+        closeModel = () => mp.revoke(token);
+      }
+    }
+    // Untrusted: nothing carried in (no skills, memory or earlier conversation) and no app tools.
+    const skills = untrusted ? [] : await listAgentSkills(space, a.agent.id);
+    const mcp = untrusted ? null : x.mcp;
+    const memoryDir = untrusted ? null : x.workdir.memoryDir;
+    const conversationId =
+      !untrusted && x.harness.capabilities.resume ? a.session.conversationId : null;
+    // A fresh harness conversation in a session with earlier turns: they come along as a record.
+    // (A summary ask resumes the conversation, so it never gets here with a null id.)
+    const record =
+      !untrusted && conversationId === null
+        ? await c.ops.conversationRecord(space, a.session.id, x.runId)
+        : null;
+    const prompt =
+      x.attachments.length > 0
+        ? `${x.prompt}\n\n${attachmentPromptLine(x.attachments.map((f) => f.path))}`
+        : x.prompt;
+    // The instructions, the network and the env are filled in once the gate and the computer
+    // decision are known: neither reads them.
+    const req: RunRequest = {
+      runId: x.runId,
+      prompt,
+      attachments: x.attachments,
+      workdir: x.workdir.path,
+      home,
+      memoryDir,
+      ...(extras.length > 0 ? { extraDirs: extras.map((e) => e.path) } : {}),
+      runDir,
+      ...(stateDir ? { stateDir } : {}),
+      conversationId,
+      model: x.model,
+      instructions: "",
+      skills: skills.map((s) => ({
+        name: s.name,
+        description: s.description,
+        body: s.body,
+        ...(Array.isArray(s.files) && s.files.length > 0
+          ? { files: s.files as { path: string; content: string }[] }
+          : {}),
+      })),
+      mcp,
+      permission: untrusted ? untrusted.mode : "edit",
+      ...(untrusted ? { profile: "untrusted" as const } : {}),
+      ...(modelProxy ? { modelProxy } : {}),
+      network: false,
+      env: {},
+      limits: {
+        ...(x.limits ?? config.limits),
+        maxCostMicrousd: harnessCostCap(x.billing ?? { mode: "metered" }, x.capMicrousd),
+      },
+      priorCostMicrousd: x.priorCostMicrousd,
+      runAs: rt.runAs,
+    };
+    // W12: prlimit caps on every run with a run user (design 9.1), autonomous or not.
+    const processLimits = processLimitsFor(config, rt.runAs);
+    if (processLimits) req.processLimits = processLimits;
+    // Work without asking (design 9.3): the engine's gate, never the plugin's. Fails closed, and
+    // never without the model proxy's grant or the limits. The setting is read now, not from the
+    // row loaded when the run was queued: turning it off reaches every run that has not started
+    // yet, and the fresh-chat retry. A run already working keeps it until it ends.
+    const agentSetting = x.summary
+      ? false
+      : await getAgent(space, a.agent.id).then(
+          (row) => row?.autonomy === true && !row.deletedAt,
+          (err: unknown) => {
+            log.warn(
+              { runId: x.runId, err: redactor.redactError(err) },
+              "could not read the agent's work-without-asking setting; it asks as usual",
+            );
+            return false;
+          },
+        );
+    const gate = await decideRunAutonomy({
+      config,
+      selfTest: deps.isolation,
+      agentSetting,
+      harness: x.harness,
+      engineUid: process.getuid?.() ?? null,
+      req,
+    });
+    // Review N1: checked against the space's other runs and recorded in one synchronous call, with
+    // no await between the check and the record, so two runs starting together cannot both pass.
+    // Released in `finalize`, or by `askSession`, once the process has ended. N2: the run entered
+    // the guard before its folders were made, so what earlier runs left is already swept or known
+    // unswept. A computer run is an autonomous run here (G5): it is decided from this claim's
+    // answer, never around it.
+    const claimed = envGuard.claim(space.id, x.runId, req, gate);
+    if (!claimed.ok) {
+      closeModel();
+      return {
+        req,
+        closeNetwork: () => {},
+        autonomy: gate,
+        refused: refusedMessage(claimed.why, x.harness.name),
+        computerReason: null,
+      };
+    }
+    const autonomy = claimed.autonomy;
+    if (autonomy.on) req.autonomy = true;
+
+    let closeNetwork = closeModel;
+    try {
+      // The agent's computer (design 2): on top of the gate's yes, never in its place.
+      const decided = decideComputer({
+        computerOn: config.computerOn === true,
+        isolation: config.isolation,
+        profile: req.profile ?? "standard",
+        summary: x.summary === true,
+        autonomyOn: autonomy.on,
+        selfTestPassed:
+          config.computerOn === true && computerSelfTestPassed(config, deps.isolation).passed,
+        origin: x.computerOrigin ?? null,
+      });
+      let computer = decided.computer;
+      let computerReason = decided.reason;
+      // Its network goes through the egress proxy; without one there is no computer.
+      if (computer && !deps.egress) {
+        computer = null;
+        computerReason = "No computer for this run: the egress proxy is not running.";
+      }
+      let tools = mcp?.tools ?? [];
+      let guides = untrusted ? [] : (x.guides ?? []);
+      if (computer) {
+        req.computer = computer;
+        // Design 7: the proposal and GitHub chat tools are not offered; git and gh do that work.
+        tools = computerToolNames(computer, tools);
+        if (mcp) req.mcp = { ...mcp, tools };
+        if (x.onComputer) guides = await x.onComputer(computer);
+        if (!x.sharedWorkdir) await c.ops.configureRemotes(x.runId, x.workdir, extras);
+      }
+      const network: "on" | "off" = computer ? "on" : folderNetwork;
+
+      let proxyUrl: string | undefined;
+      if (deps.egress && config.isolation !== "none") {
+        const egress = deps.egress;
+        egress.grant(
+          x.token,
+          egressPolicy({
+            runId: x.runId,
+            network,
+            // Through the model proxy, a network-off run needs no model host: a key of the
+            // agent's own then has no route out.
+            modelHosts: modelProxy && network === "off" ? [] : x.harness.modelHosts,
+            extraAllow: config.egressAllow,
+          }),
+        );
+        proxyUrl = egress.proxyUrl(x.token);
+        closeNetwork = () => {
+          egress.revoke(x.token);
+          closeModel();
+        };
+      }
+
+      // The broker's token (design 4.2): only with the `credential` grant, in a 0600 file of the
+      // run user's in the run folder. The env names the file, never a GitHub token.
+      let broker: { url: string; tokenFile: string } | null = null;
+      if (computer?.credential && r.broker) {
+        const lent = await c.ops.issueBrokerToken({
+          a,
+          runId: x.runId,
+          runDir,
+          workdir: x.workdir,
+          extras,
+          computer,
+        });
+        if (lent) {
+          broker = lent.env;
+          const before = closeNetwork;
+          closeNetwork = () => {
+            lent.close();
+            before();
+          };
+        }
+      }
+
+      req.network = network === "on";
+      req.env = buildHarnessEnv({
+        home,
+        ...(tmpdir ? { tmpdir } : {}),
+        ...(config.harnessPath ? { path: config.harnessPath } : {}),
+        ...(config.harnessUser ? { user: config.harnessUser } : {}),
+        ...(proxyUrl ? { proxyUrl } : {}),
+        ...(computer
+          ? { computer: { gitUser: await c.ops.gitUserOf(space, a.agent), broker } }
+          : {}),
+        ...(x.extraEnv ? { extra: x.extraEnv } : {}),
+      });
+      req.instructions =
+        (untrusted
+          ? untrustedInstructions({
+              agent: a.agent,
+              ownerName: rt.owner.name,
+              timezone: space.timezone,
+              now: now(),
+              mode: untrusted.mode,
+              hiddenLine: strippedNotice(untrusted.stripped),
+            })
+          : null) ??
+        [
+          runInstructions({
+            agent: a.agent,
+            ownerName: rt.owner.name,
+            session: a.session,
+            workspace: x.workdir.workspace,
+            workdir: x.workdir.path,
+            extras: extras.map((e) => ({ name: e.workspace.name, path: e.path, branch: e.branch })),
+            timezone: space.timezone,
+            now: now(),
+            hasTools: mcp !== null,
+            memoryDir,
+            tools,
+            carrySummary: conversationId === null,
+            record,
+            ...(computer ? { computer: true } : {}),
+          }),
+          ...guides,
+        ].join("\n\n");
+      return { req, closeNetwork, autonomy, refused: null, computerReason };
+    } catch (err) {
+      closeNetwork();
+      throw err;
+    }
+  }
+
+  return { extraEnvOf, guidesOf, removeUntrustedHome, runDirOps, buildRequest };
+}

@@ -1,0 +1,248 @@
+// The runs area's public types and constants. `runner.ts` re-exports them, so `runs/index.ts` and
+// every importer stay as they are.
+import type { RunNetworkService } from "@polvo/kernel/harness";
+import type {
+  Disposable,
+  EndReason,
+  Grants,
+  Harness,
+  Origin,
+  RunOutcome,
+  RunService,
+  RunState,
+  SpaceRef,
+  StartRunInput,
+  StartedRun,
+  UpstreamAuth,
+} from "@polvo/kernel";
+import type { Run, Session } from "@polvo/db";
+import type { Release } from "@polvo/workspaces";
+
+import type { EngineApprovals } from "../approvals/index.js";
+import type { EngineAudit } from "../audit/index.js";
+import type { EngineDeps, Spaces } from "../core/context.js";
+import type { Tasks } from "../core/util.js";
+import type { CredentialBroker } from "../computer/index.js";
+import type { EgressDecision } from "../egress/index.js";
+import type { EventHub, RunLog } from "../events/index.js";
+import type { Extensions } from "../extension/index.js";
+import type { PinnedWorkdir, Workdirs } from "../sessions/workdir.js";
+import type { Presence } from "../threads/presence.js";
+import type { ToolProxy } from "../tools/proxy.js";
+import type { RunScope, ScopeRegistry } from "../tools/scope.js";
+
+/** How a run ends. `error` is shown to the owner; it is redacted before it is stored. */
+export interface RunEnd {
+  state: RunState;
+  endReason: EndReason | null;
+  error?: string;
+}
+
+/** Options the kernel's `StartRunInput` does not carry. For the threads service and for delegation. */
+export interface InternalStart {
+  /** Delegation: the calling run. The child takes its root, depth + 1 and `parent_run_id` from it. */
+  parent?: RunScope;
+  /** Replaces the agent's own grants for this run. */
+  grants?: Grants;
+  /** Caps the run at what its parent has left (DEL-5). */
+  parentRemainingMicrousd?: number;
+  /** Run in the parent's folder under the parent's lease instead of a folder of its own. */
+  shareParentWorkdir?: boolean;
+  /** A queued message this run takes, instead of a new message row. */
+  queuedMessageId?: string;
+  /** Image paths relative to the working folder, already saved there. */
+  attachments?: { path: string; mime: string }[];
+  /** The message row already exists (the threads service wrote it). */
+  messageId?: string;
+  /** The agent, for a session that has none of its own (a segment of a routine's thread). */
+  agentId?: string;
+  /** Profile "untrusted" (design §6.1): the pinned checkout `start` made for this run. */
+  untrusted?: { pinned: PinnedWorkdir };
+}
+
+export interface FinishedRun {
+  space: SpaceRef;
+  run: Run;
+  session: Session;
+  threadId: string | null;
+  origin: Origin;
+  outcome: RunOutcome;
+  harness: Harness | null;
+  /** Tokens the conversation held when the run ended, when the harness reports it. */
+  contextTokens: number | null;
+  contextLimitTokens: number | null;
+  /**
+   * The harness cannot report how full its resumed chat is, and the session passed the engine's
+   * bound for one (`CHAT_RUNS_BOUND`): treat the context as nearly full.
+   */
+  chatBound: boolean;
+}
+
+export interface RunHooks {
+  /** Before the terminal event is written. Synchronous: it may only flip in-memory flags. */
+  beforeEnd?(info: Omit<FinishedRun, "run" | "outcome"> & { end: RunEnd }): void;
+}
+
+export interface EngineRuns extends RunService {
+  start(space: SpaceRef, input: StartRunInput, internal?: InternalStart): Promise<StartedRun>;
+  /** A run in exactly this session. Throws `busy` when the session has an active run. */
+  startInSession(
+    space: SpaceRef,
+    session: Session,
+    p: {
+      prompt: string;
+      origin: Origin;
+      harness?: string;
+      model?: string;
+      idempotencyKey?: string;
+    },
+    internal?: InternalStart,
+  ): Promise<StartedRun & { messageId: string }>;
+  /** The owner's Stop (CHAT-14): `cancelled` / `user`, audited. */
+  stop(space: SpaceRef, runId: string, by: { userId: string }): Promise<void>;
+  outcome(space: SpaceRef, runId: string): Promise<RunOutcome | null>;
+  /** True while this process is executing or queueing a run of the session. */
+  isActive(sessionId: string): boolean;
+  /** What a host-side tool may ask about a live run (S-05), provided as `RunNetwork`. */
+  runNetwork: RunNetworkService;
+  activeRunIds(spaceId?: string): string[];
+  /**
+   * At boot, before any run of the space starts (review N2): stops whatever is left running as
+   * the space's run user. True when it is confirmed empty. Nothing to do without a run user.
+   */
+  sweepSpaceUser(space: SpaceRef): Promise<boolean>;
+  /** The hand-over note of a session's conversation, for engine-driven compaction. */
+  summarize(space: SpaceRef, sessionId: string): Promise<{ summary: string; fromHarness: boolean }>;
+  /**
+   * The hand-over note of a session the owner leaves for another harness or model (CHAT-6),
+   * redacted and bounded; null when it has nothing to hand over. With `askMs`, the session's own
+   * agent is asked first, on a fork, and given at most that long; without it, or when the ask
+   * gives nothing, the note is the record of the session's turns.
+   */
+  handOver(space: SpaceRef, sessionId: string, o: { askMs?: number }): Promise<string | null>;
+  /**
+   * A short answer from the session's own agent, in its own conversation (no tools, no edits):
+   * the raw result text, not redacted. Null when it cannot be asked or the run failed. `ref` names
+   * the spend row, e.g. `writeup:<sessionId>`. `fork`: on a copy of the conversation (null when the
+   * harness cannot fork); `timeoutMs` caps the run.
+   */
+  ask(
+    space: SpaceRef,
+    sessionId: string,
+    o: { prompt: string; ref: string; fork?: boolean; timeoutMs?: number },
+  ): Promise<string | null>;
+  onFinished(fn: (run: FinishedRun) => void | Promise<void>): Disposable;
+  setHooks(hooks: RunHooks): void;
+  /** Refuses new runs, ends the active ones with `shutdown`, waits up to `shutdownWaitMs`. */
+  shutdown(): Promise<void>;
+  /** Resolves when no run is active and no run's aftermath is in flight. */
+  idle(): Promise<void>;
+
+  /** More variables for every run. Called after the run has its slot and before the harness starts. */
+  addEnvProvider(fn: EnvProvider): Disposable;
+  /** Everything the harness of this active run was given as environment. Null when the run is not active. */
+  envOf(runId: string): Record<string, string> | null;
+  /**
+   * The lease of the run's default copy: exactly the function `workspaces.acquireRun(path)`
+   * returned for it, not a wrapper. Null when the run is not active, has not taken its lock yet, or
+   * works in its caller's folder (a delegated helper).
+   */
+  leaseOf(runId: string): Release | null;
+  /** Called when a queued run gets its slot. */
+  onSlot(fn: (info: SlotInfo) => void): Disposable;
+  /** Of the whole process, all spaces. */
+  capacity(): { max: number; running: number; queued: number };
+  /** `ahead` of a queued run, or null when the run is not queued. */
+  queueAhead(runId: string): number | null;
+  /**
+   * Whether this server may let a run work without asking (design 9.3, the host's half of the
+   * gate): null when it may, else why not, in a sentence. Each run still passes the whole gate.
+   */
+  autonomyHost(): string | null;
+  /**
+   * Whether the session's active run is a computer run (agent's computer design 2): host actions
+   * that read the branch adopt the agent's commits first (`sessions/adopt.ts`).
+   */
+  isComputerRun(sessionId: string): boolean;
+  /** One egress proxy decision (design 10): counted for its run, written to `run_egress`. */
+  recordEgress(d: EgressDecision): void;
+}
+
+/** What an env provider is told about the run it adds variables to. */
+export interface EnvProviderContext {
+  space: SpaceRef;
+  runId: string;
+  sessionId: string;
+  slot: number;
+  log: RunLog;
+}
+
+export type EnvProvider = (
+  ctx: EnvProviderContext,
+) => Promise<Record<string, string>> | Record<string, string>;
+
+export interface SlotInfo {
+  space: SpaceRef;
+  runId: string;
+  sessionId: string;
+  threadId: string | null;
+  slot: number;
+}
+
+export interface RunnerDeps {
+  deps: EngineDeps;
+  spaces: Spaces;
+  hub: EventHub;
+  scopes: ScopeRegistry;
+  proxy: ToolProxy;
+  approvals: EngineApprovals;
+  audit: EngineAudit;
+  workdirs: Workdirs;
+  presence: Presence;
+  extensions: Extensions;
+  tasks: Tasks;
+  /** S-01: the model proxy. Absent (tests): credentials stay in the run's env. */
+  modelProxy?: {
+    available(): boolean;
+    url(): string;
+    grant(auth: UpstreamAuth, label?: string): string;
+    revoke(token: string): void;
+  };
+  /**
+   * The credential broker (agent's computer design 4.2), mounted on the tool proxy's listener.
+   * Absent: no computer run gets the `credential` grant's token, so git and gh have no credential.
+   */
+  broker?: CredentialBroker | null;
+  /**
+   * Whether a channel message's sender is on the plugin's allowlist (design 19). Absent:
+   * never, so no channel message starts a computer run.
+   */
+  channelSenderTrusted?: (
+    space: SpaceRef,
+    origin: Extract<Origin, { kind: "channel" }>,
+  ) => Promise<boolean> | boolean;
+}
+
+/** The chat's line for a computer run. */
+export const COMPUTER_NOTICE =
+  "Working on its own computer: a shell, the internet over https, git and gh, without asking. It commits and pushes its own branch; it never merges. polvo's spending limits still apply.";
+
+/**
+ * The bound on a resumed chat whose harness cannot say how full it is (`contextUsage: false`):
+ * after this many runs in a session the chat is treated as nearly full and the next run starts
+ * from a summary (or the record) instead. Runs only: billed input tokens are the context summed
+ * over every model call, not the chat's size, and nothing stores what a chat holds.
+ */
+export const CHAT_RUNS_BOUND = 12;
+
+/** Starts a run in a thread (the threads service sets it: `setThreadStarter`). */
+export type ThreadStarter = (
+  space: SpaceRef,
+  threadId: string,
+  input: StartRunInput,
+  internal: InternalStart,
+) => Promise<StartedRun>;
+
+export type Runner = EngineRuns & {
+  setThreadStarter(fn: ThreadStarter): void;
+};
