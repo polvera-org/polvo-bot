@@ -22,6 +22,7 @@
     "lock": "UPDATE_LOCK=1 vitest run test/versions.test.ts"
   },
   "dependencies": {
+    "@polvo/base": "workspace:*",
     "@polvo/kernel": "workspace:*"
   },
   "devDependencies": {

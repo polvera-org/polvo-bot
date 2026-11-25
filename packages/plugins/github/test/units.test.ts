@@ -424,6 +424,12 @@ describe("env", () => {
     const env = { ...githubEnv({}), apiBase: "https://evil.example" };
     expect(() => createGithubApi({ env, token: "ghp_x" })).toThrow(/may not be sent/);
   });
+
+  it("keeps what failed as the cause of a network error", async () => {
+    const down = new TypeError("fetch failed");
+    const api = createGithubApi({ env: githubEnv({}), token: "ghp_x", fetch: () => Promise.reject(down) });
+    await expect(api.pull("acme/app", 1)).rejects.toMatchObject({ name: "GithubError", kind: "network", status: null, cause: down });
+  });
 });
 
 describe("store", () => {

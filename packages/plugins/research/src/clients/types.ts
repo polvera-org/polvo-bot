@@ -3,6 +3,8 @@
 // answer from memory, so every test runs offline and spends nothing.
 import type { Logger, PluginSecrets } from "@polvo/kernel";
 
+import { ResearchError } from "../errors.js";
+
 import type { ResearchConfig } from "../config.js";
 
 /**
@@ -10,11 +12,14 @@ import type { ResearchConfig } from "../config.js";
  * definite refusal (an HTTP 4xx before any work), `unknown` when the request may have been served
  * (a dropped connection, a body that did not parse). Unknown costs are counted at the estimate.
  */
-export class ClientError extends Error {
+export class ClientError extends ResearchError {
   readonly billed: "no" | "unknown";
   readonly costMicrousd: number | null;
-  constructor(message: string, o: { billed: "no" | "unknown"; costMicrousd?: number | null }) {
-    super(message);
+  constructor(
+    message: string,
+    o: { billed: "no" | "unknown"; costMicrousd?: number | null; cause?: unknown },
+  ) {
+    super("client", message, o.cause === undefined ? {} : { cause: o.cause });
     this.name = "ClientError";
     this.billed = o.billed;
     this.costMicrousd = o.costMicrousd ?? null;

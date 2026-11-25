@@ -8,7 +8,6 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { RunRequest } from "@polvo/kernel";
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
-import { autonomyOffFrom, engineConfigFromEnv } from "../../src/core/context.js";
 import { ISOLATION_CHECK_IDS, type IsolationReport } from "../../src/isolation/index.js";
 import { RUN_PROCESS_LIMITS } from "../../src/runs/limits.js";
 import {
@@ -207,23 +206,6 @@ describe("the gate on a built request (decideRunAutonomy)", () => {
 });
 
 describe("POLVO_AUTONOMY", () => {
-  it.each([
-    [undefined, false],
-    ["", false],
-    ["on", false],
-    [" ON ", false],
-    ["off", true],
-    ["Off", true],
-    ["of", true],
-    ["1", true],
-    ["true", true],
-  ])("%j → off %s (anything nobody meant fails closed)", (raw, off) => {
-    expect(autonomyOffFrom(raw)).toBe(off);
-    expect(engineConfigFromEnv({ POLVO_DATA_DIR: root, ...(raw === undefined ? {} : { POLVO_AUTONOMY: raw }) }).autonomyOff).toBe(
-      off,
-    );
-  });
-
   it("the host half alone: null only in the container with a passed self-test", () => {
     const config = { isolation: "users" as const, workspaceContainer: true, autonomyOff: false };
     expect(hostAutonomy(config, selfTest(report()))).toBeNull();

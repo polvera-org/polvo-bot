@@ -66,6 +66,7 @@ import {
   saveBaseline,
   type CheckFailure,
 } from "./checks.js";
+import { isFork, PLUGIN_ID, shortError } from "./common.js";
 import { TOKEN_SLOT } from "./connection.js";
 import {
   actedOn,
@@ -87,13 +88,14 @@ import { ciBlockFor, nothingToFix } from "./fix-ci.js";
 import { answer, approvedFor, findingsInScope, isTerminal, startError } from "./fix-result.js";
 export { findingsInScope } from "./fix-result.js";
 import { cloneUrlOf } from "./env.js";
+import { claimHead } from "./head-claim.js";
 import { brokenWords, failedAsBefore, headCiGreen, names, priorRows, retryIndices, runChecks, stuckChecks, type Checks } from "./fix-checks.js";
 export { modelForTry } from "./fix-checks.js";
 import { modelForTry } from "./fix-checks.js";
 import { buildFixPr, buildFixReply, CI_CHECKS, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixPrChecks } from "./markdown.js";
 import { fixPrompt } from "./prompt.js";
 import { answersFor, deferAnswers, settleAnswers, type AnsweredFinding } from "./questions.js";
-import { CURSOR_REFUSED, errorText, isFork, PLUGIN_ID, UNTRUSTED_HARNESSES } from "./review.js";
+import { CURSOR_REFUSED, UNTRUSTED_HARNESSES } from "./review.js";
 import { emitRun, markOf, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
 import { dayOf } from "./store.js";
 
@@ -339,15 +341,20 @@ async function launch(f: Fix): Promise<Result> {
   const { s, ctx, review } = f;
   const cfg = ctx.config;
   const branch = githubFixBranch(review.prNumber, review.headSha);
-  let row: GhRun;
+  let row: GhRun | null = null;
   try {
-    row = await f.record({ ...f.base(), state: "queued", fixBranch: branch, findings: actedOn(review, f.findings) });
+    // Never beside a base sync of the same head (`head-claim.ts`): one of the two would be wasted.
+    const claim = await claimHead(s, { repo: review.fullName, prNumber: review.prNumber, headSha: review.headSha, kind: "fix" }, () =>
+      f.record({ ...f.base(), state: "queued", fixBranch: branch, findings: actedOn(review, f.findings) }),
+    );
+    if ("claimed" in claim) row = claim.claimed;
   } catch (err) {
     if (!isUniqueViolation(err)) throw err;
     const prior = await earlier(s, ctx);
     if (!prior) throw err;
     return answer(prior);
   }
+  if (!row) return f.end("skipped", "stale_head", SYNC_ON_HEAD);
   let took = false;
   const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
     const done = (await updateGhRun(s.space, row.id, { state, reason, message, finishedAt: s.deps.now(), ...stopPatch(f.base().needsHuman, state), ...patch })) ?? (await getGhRun(s.space, row.id));
@@ -383,7 +390,7 @@ async function launch(f: Fix): Promise<Result> {
   try {
     ({ workspaceId } = await workspaceOf(f));
   } catch (err) {
-    return settle("failed", "checkout_failed", `The repository could not be prepared: ${errorText(err)}`);
+    return settle("failed", "checkout_failed", `The repository could not be prepared: ${shortError(err)}`);
   }
   // "Review and fix issues" with a red baseline already known for this head: the first try gets it.
   let failures: CheckFailure[] = [];
@@ -429,7 +436,7 @@ async function finish(
   const costUsd = (row.costUsd ?? 0) + outcome.costMicrousd / 1e6;
   const discard = () =>
     managed.discardFix(s.space, { pluginId: PLUGIN_ID, sessionId }).catch((err: unknown) => {
-      ctx.log.warn({ err: errorText(err) }, "github: could not remove a fix checkout");
+      ctx.log.warn({ err, repo: review.fullName, pr: review.prNumber, sessionId }, "github: could not remove a fix checkout");
     });
   const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
     await discard();
@@ -461,7 +468,7 @@ async function finish(
         : {}),
     });
   } catch (err) {
-    return settle("escalated", "fix_refused", `The fix could not be committed: ${errorText(err)}`);
+    return settle("escalated", "fix_refused", `The fix could not be committed: ${shortError(err)}`);
   }
   if (!committed.sha) return settle("escalated", "fix_refused", "The Fixer changed nothing, so there is nothing to publish.");
 
@@ -514,7 +521,7 @@ async function finish(
       return settle("failed", "token_problem", err.message);
     if (isGithubError(err) && err.kind === "not_found")
       return settle("skipped", "stale_head", "The pull request is gone; the fix was thrown away.");
-    return settle("failed", "push_failed", `The pull request could not be read before publishing: ${errorText(err)}`);
+    return settle("failed", "push_failed", `The pull request could not be read before publishing: ${shortError(err)}`);
   }
   if (isFork(pull)) return settle("skipped", "stale_head", "The pull request changed hands; the fix was thrown away.");
   if (pull.state !== "open" || pull.head.sha.toLowerCase() !== review.headSha)
@@ -586,8 +593,8 @@ async function finish(
     const e = err as { code?: string; detail?: { reason?: string } };
     if (e.detail?.reason === "head_moved")
       return settle("skipped", "stale_head", "The pull request moved on while the fix ran; the fix was thrown away.");
-    if (e.code === "refused") return settle("escalated", "fix_refused", errorText(err));
-    return settle("failed", "push_failed", errorText(err));
+    if (e.code === "refused") return settle("escalated", "fix_refused", shortError(err));
+    return settle("failed", "push_failed", shortError(err));
   }
   if (!published) return stopWithoutPr("fix_refused", NOT_LANDED_SAME_REPO);
   if (land.kind === "land") {
@@ -600,7 +607,9 @@ async function finish(
         headSha: published.pushedSha.toLowerCase(),
         commands: ctx.config.checks,
         results: checks.rows.map((r) => r.secondRun ?? r.fix),
-      }).catch((err: unknown) => ctx.log.warn({ err: errorText(err) }, "github: could not record the landed head's checks"));
+      }).catch((err: unknown) =>
+        ctx.log.warn({ err, repo: review.fullName, pr: review.prNumber, sha: published.pushedSha }, "github: could not record the landed head's checks"),
+      );
     await sayLanded(f, bodyOf({ landed: { sha: published.pushedSha, branch: pull.head.ref, opened: land.opened } }));
     const repaired = names(rows.filter((r) => r.verdict === "repaired"));
     return settle("fixed", null, `${landedText(published.pushedSha, pull.head.ref, repaired, ci)}${envText}`, {
@@ -613,7 +622,7 @@ async function finish(
   if (published.prUrl) await f.audit("github.fix.pr", row, { fixPr: published.prUrl, draft });
   await withApi(s, (api) =>
     api.comment(review.fullName, review.prNumber, buildFixReply({ fixPrNumber: published.prNumber, draft, ledgerId: row.id })),
-  ).catch((err: unknown) => ctx.log.warn({ err: errorText(err) }, "github: could not link the fix PR on the review"));
+  ).catch((err: unknown) => ctx.log.warn({ err, repo: review.fullName, pr: review.prNumber }, "github: could not link the fix PR on the review"));
   const opened = `${published.prUrl
     ? `Opened ${draft ? "a draft " : ""}fix PR${published.prNumber ? ` #${published.prNumber}` : ""}.`
     : `Pushed ${row.fixBranch ?? "the fix branch"}; the pull request could not be opened.`}${notLanded ? ` ${notLanded}` : ""}`;
@@ -632,6 +641,9 @@ async function finish(
   if (already.length) return settle("fixed", null, `${opened} Already failing before this fix: ${names(already)}.${envText}`, patch);
   return settle("fixed", null, `${opened} Its checks passed.${envText}`, patch);
 }
+
+/** A base sync of the head is queued or running: the fix does not start beside it. */
+export const SYNC_ON_HEAD = "A base sync of this head is running; the fix waits for the head it leaves.";
 
 /** Why a fix that could have landed went out as a PR instead (review M3). */
 export const NOT_LANDED_DEPENDENCIES =

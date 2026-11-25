@@ -138,10 +138,11 @@ export function claudeRecipe(
         };
         if (m.version !== v) throw new Error("version");
         entry = m.platforms?.[platform];
-      } catch {
+      } catch (err) {
         throw new InstallFailure(
           "integrity",
           `The Claude Code release list is not for version ${v}. ${NOTHING_CHANGED}`,
+          { cause: err },
         );
       }
       if (!entry || typeof entry.checksum !== "string" || !/^[0-9a-f]{64}$/.test(entry.checksum))

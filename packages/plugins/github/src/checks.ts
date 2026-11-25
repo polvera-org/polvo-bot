@@ -12,8 +12,9 @@
 // never posted on GitHub: it reaches the app's ledger and, as marked data, the next try's prompt.
 // Each batch of a pull request gets that pull request's sandbox cache (turbo, the pnpm store:
 // github-loop design §2.1).
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 
+import { sha256Hex } from "@polvo/base/node";
 import { getGhChecks, saveGhChecks } from "@polvo/db/github";
 import type { SandboxService, SandboxStep, SandboxStepResult } from "@polvo/kernel";
 import { z } from "zod";
@@ -24,6 +25,13 @@ import type { Scope } from "./scope.js";
 export const CHECK_TIMEOUT_MS = 10 * 60_000;
 /** One batch, install and every check: enforced through the abort signal (design §2.1). */
 export const BATCH_TIMEOUT_MS = 30 * 60_000;
+/**
+ * A batch the bound cut short while its slot was prepared (nothing ran) goes back in the sandbox's
+ * queue this many times before it counts as cut short (github-loop soak 1, defect 2).
+ */
+export const PREP_REQUEUES = 2;
+/** A step's exit when the system killed it (SIGKILL: the OOM killer, most often). */
+export const KILLED_EXIT = 137;
 /** Before the checks, when the repo has a pnpm lockfile: from the registry only, no scripts. */
 export const INSTALL_COMMAND =
   "if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile --ignore-scripts; fi";
@@ -243,8 +251,7 @@ const COPY_KIND = "git-history-2";
 export const sandboxCacheKey = (fullName: string, prNumber: number) => `github:${fullName}#${prNumber}`;
 
 /** The cache key: what the copy holds, the install command and the checks, in order. */
-export const commandsHash = (commands: readonly string[]): string =>
-  createHash("sha256").update(JSON.stringify([COPY_KIND, INSTALL_COMMAND, ...commands])).digest("hex");
+export const commandsHash = (commands: readonly string[]): string => sha256Hex(JSON.stringify([COPY_KIND, INSTALL_COMMAND, ...commands]));
 
 /** The install (registry, stops the batch when it fails), then each check (no network, goes on). */
 export function checkSteps(commands: readonly string[]): SandboxStep[] {
@@ -328,13 +335,25 @@ export function failureDiff(baseline: CheckResult, fix: CheckResult): FailureDif
 export interface Batch {
   /** One per step of `checkSteps(commands)`, in order; steps that did not run are `not_run`. */
   results: CheckResult[];
-  /** The node's signal or the batch bound stopped it: the results are not a fair record. */
+  /**
+   * The node's signal or the batch bound stopped it, or a step was `killed`: the results are not a
+   * fair record.
+   */
   aborted: boolean;
+  /**
+   * A step exited `KILLED_EXIT` (out of memory, or the system stopped it): the sandbox failed, not
+   * the check (github-loop soak 1, defect 1). Never a failed check, never a failed try.
+   */
+  killed: boolean;
 }
+
+/** A step the system killed: not timed out (that is the step's own bound), exit `KILLED_EXIT`. */
+const killedStep = (r: SandboxStepResult) => !r.timedOut && r.exitCode === KILLED_EXIT;
 
 /**
  * One batch on `rev` of the session's checkout. Throws what the sandbox throws (it could not run
- * at all); a step that fails is a result, not an error.
+ * at all); a step that fails is a result, not an error. A batch the bound stopped before any step
+ * ran (the slot's preparation took it) is queued again, up to `PREP_REQUEUES` times.
  */
 export async function runBatch(
   sandbox: SandboxService,
@@ -359,20 +378,26 @@ export async function runBatch(
   const cache = q.cacheKey ? { cache: { key: q.cacheKey } } : {};
   // The bound counts from when the batch has its slot (soak1 re-run defect 2): a fix queued behind
   // another PR's batch is not cut short for the time it waited.
-  const out = await sandbox.exec(s.space, {
-    pluginId: q.pluginId,
-    sessionId: q.sessionId,
-    rev: q.rev,
-    ...base,
-    ...cache,
-    steps,
-    signal: q.signal,
-    boundMs: BATCH_TIMEOUT_MS,
-    ...(q.holdTimeout ? { onQueued: q.holdTimeout } : {}),
-  });
+  const exec = () =>
+    sandbox.exec(s.space, {
+      pluginId: q.pluginId,
+      sessionId: q.sessionId,
+      rev: q.rev,
+      ...base,
+      ...cache,
+      steps,
+      signal: q.signal,
+      boundMs: BATCH_TIMEOUT_MS,
+      ...(q.holdTimeout ? { onQueued: q.holdTimeout } : {}),
+    });
+  let out = await exec();
+  for (let i = 0; i < PREP_REQUEUES && !q.signal.aborted && out.boundHit === true && out.steps.length === 0; i++)
+    out = await exec();
+  const killed = out.steps.some(killedStep);
   return {
     results: steps.map((step, i) => resultOf(step.command, out.steps[i], q.redact)),
-    aborted: q.signal.aborted || out.boundHit === true,
+    aborted: q.signal.aborted || out.boundHit === true || killed,
+    killed,
   };
 }
 

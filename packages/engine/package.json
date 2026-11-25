@@ -17,6 +17,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@polvo/base": "workspace:*",
     "@polvo/db": "workspace:*",
     "@polvo/kernel": "workspace:*",
     "@polvo/workspaces": "workspace:*",

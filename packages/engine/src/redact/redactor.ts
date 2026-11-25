@@ -130,7 +130,15 @@ export function createSecretRedactor(opts: SecretRedactorOptions = {}): SecretRe
     if (seen.has(value)) return "[circular]";
     seen.add(value);
     if (value instanceof Error) {
-      return { name: value.name, message: redact(value.message) };
+      // Whole enough to debug from (code, stack, details, cause), and every part redacted.
+      const out: Record<string, unknown> = { name: value.name, message: redact(value.message) };
+      const code = (value as { code?: unknown }).code;
+      if (typeof code === "string" || typeof code === "number") out.code = code;
+      if (value.stack) out.stack = redact(value.stack);
+      const details = (value as { details?: unknown }).details;
+      if (details !== undefined) out.details = walk(details, seen);
+      if (value.cause !== undefined) out.cause = walk(value.cause, seen);
+      return out;
     }
     if (Array.isArray(value)) return value.map((v) => walk(v, seen));
     const toJSON = (value as { toJSON?: unknown }).toJSON;
@@ -182,6 +190,7 @@ function safeString(v: unknown): string {
   try {
     return JSON.stringify(v) ?? String(v);
   } catch {
+    // ignore: a cycle or a BigInt has no JSON form; the placeholder says so
     return "[unprintable]";
   }
 }

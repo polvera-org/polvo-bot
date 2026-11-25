@@ -5,6 +5,8 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
+import { ResearchError } from "../errors.js";
+
 export type Lookup = (host: string) => Promise<string[]>;
 
 const defaultLookup: Lookup = async (host) =>
@@ -72,9 +74,9 @@ export function isPrivateIp(ip: string): boolean {
   return true;
 }
 
-export class BlockedUrlError extends Error {
-  constructor(message: string) {
-    super(message);
+export class BlockedUrlError extends ResearchError {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super("blocked_url", message, options);
     this.name = "BlockedUrlError";
   }
 }
@@ -117,8 +119,8 @@ export async function resolvePublicUrl(
   else {
     try {
       addresses = await lookup(host);
-    } catch {
-      throw new BlockedUrlError("host does not resolve");
+    } catch (err) {
+      throw new BlockedUrlError("host does not resolve", { cause: err });
     }
   }
   if (!addresses.length || addresses.some(isPrivateIp))

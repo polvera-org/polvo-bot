@@ -24,6 +24,11 @@
       "env": ["TEST_DATABASE_URL", "POLVO_TEST_DATABASE_URL", "POLVO_TEST_DB", "POLVO_REQUIRE_TEST_DB", "POLVO_RUN_SLOT", "POLVO_PORT_BASE"],
       "outputs": [".vitest/**"]
     },
+    "@polvo/db#test": {
+      "dependsOn": ["^build"],
+      "env": ["TEST_DATABASE_URL", "POLVO_TEST_DATABASE_URL", "POLVO_TEST_DB", "POLVO_REQUIRE_TEST_DB", "POLVO_RUN_SLOT", "POLVO_PORT_BASE"],
+      "outputs": [".vitest/**"]
+    },
     "@polvo/pages#test": {
       "dependsOn": ["^build"],
       "env": ["TEST_DATABASE_URL", "POLVO_TEST_DATABASE_URL", "POLVO_TEST_DB", "POLVO_REQUIRE_TEST_DB", "POLVO_RUN_SLOT", "POLVO_PORT_BASE"],
@@ -48,7 +53,17 @@
     },
     "@polvo/ui#test": {
       "dependsOn": ["^transit"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/design/moodboard-a/polvo-engine.js"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/docs/design/moodboard-a/polvo-engine.js",
+        "$TURBO_ROOT$/packages/bundles/content/agents/**"
+      ],
+      "env": ["TEST_DATABASE_URL", "POLVO_TEST_DATABASE_URL", "POLVO_TEST_DB", "POLVO_REQUIRE_TEST_DB", "POLVO_RUN_SLOT", "POLVO_PORT_BASE"],
+      "outputs": [".vitest/**"]
+    },
+    "@polvo/www#test": {
+      "dependsOn": ["^transit"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/bundles/content/agents/**"],
       "env": ["TEST_DATABASE_URL", "POLVO_TEST_DATABASE_URL", "POLVO_TEST_DB", "POLVO_REQUIRE_TEST_DB", "POLVO_RUN_SLOT", "POLVO_PORT_BASE"],
       "outputs": [".vitest/**"]
     },
@@ -63,12 +78,13 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/eslint.config.js",
+        "$TURBO_ROOT$/eslint-rules/**",
         "$TURBO_ROOT$/tsconfig.base.json"
       ],
       "outputs": []
     },
     "//#lint:root": {
-      "inputs": ["eslint.config.js", "vitest.shared.ts", "tsconfig.base.json", "scripts/**"],
+      "inputs": ["eslint.config.js", "eslint-rules/**", "vitest.shared.ts", "tsconfig.base.json", "scripts/**"],
       "outputs": []
     }
   }

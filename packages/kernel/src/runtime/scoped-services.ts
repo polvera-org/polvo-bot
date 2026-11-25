@@ -12,7 +12,8 @@
 // - `approvals` has `request`, `get` and `wait`: no `decide`.
 // - `tools.invoke` refuses `plugin_slots` and any origin that is not an automation's.
 // - No `provide`: process-wide services belong in `load`.
-import { KernelError, errorMessage } from "../errors.js";
+import { isRecord } from "@polvo/base";
+import { KernelError } from "../errors.js";
 import type { ServiceKey, Services, SpaceRef } from "../kernel.js";
 import type { ScopedServices } from "../plugin.js";
 import { Audit, type ApprovalService, type ToolInvoker } from "../services.js";
@@ -50,8 +51,6 @@ export interface ScopedServicesOptions {
   log: Logger;
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object";
-
 export function scopedServices(services: Services, o: ScopedServicesOptions): ScopedServices {
   const declared = new Set(o.declared ?? []);
   const reported = new Set<string>();
@@ -60,15 +59,15 @@ export function scopedServices(services: Services, o: ScopedServicesOptions): Sc
 
   function checkSpace(serviceId: string, method: string, args: unknown[]) {
     const first = args[0];
-    if (isObject(first) && "id" in first && first.id !== o.space.id)
+    if (isRecord(first) && "id" in first && first.id !== o.space.id)
       throw new KernelError(
         "foreign_space",
         `plugin "${o.pluginId}" called ${serviceId}.${method} with another space; a plugin acts in its own space only`,
       );
     if (OWN_PLUGIN_SERVICES.has(serviceId)) {
       const q = args[1];
-      const shared = serviceId === "bundled-agents" && isObject(q) && q.pluginId === CORE_CATALOG;
-      if (isObject(q) && "pluginId" in q && q.pluginId !== o.pluginId && !shared)
+      const shared = serviceId === "bundled-agents" && isRecord(q) && q.pluginId === CORE_CATALOG;
+      if (isRecord(q) && "pluginId" in q && q.pluginId !== o.pluginId && !shared)
         throw new KernelError(
           "foreign_space",
           `plugin "${o.pluginId}" called ${serviceId}.${method} for plugin "${String(q.pluginId)}"`,
@@ -78,7 +77,7 @@ export function scopedServices(services: Services, o: ScopedServicesOptions): Sc
 
   /** Every function property, bound to the space check. */
   function bindToSpace<T>(serviceId: string, impl: T): T {
-    if (!isObject(impl)) return impl;
+    if (!isRecord(impl)) return impl;
     const out: Record<string, unknown> = {};
     for (const name of allKeys(impl)) {
       const value = impl[name];
@@ -145,7 +144,7 @@ export function scopedServices(services: Services, o: ScopedServicesOptions): Sc
       );
     if (reported.has(id)) return;
     reported.add(id);
-    o.log.warn({ plugin: o.pluginId, space: o.space.id, service: id }, "plugin used an undeclared service");
+    o.log.warn({ pluginId: o.pluginId, spaceId: o.space.id, service: id }, "plugin used an undeclared service");
     const audit = services.maybe(Audit);
     if (audit)
       void audit
@@ -155,9 +154,7 @@ export function scopedServices(services: Services, o: ScopedServicesOptions): Sc
           target: o.pluginId,
           detail: { service: id },
         })
-        .catch((err: unknown) =>
-          o.log.warn({ plugin: o.pluginId, err: errorMessage(err) }, "audit write failed"),
-        );
+        .catch((err: unknown) => o.log.warn({ pluginId: o.pluginId, err }, "audit write failed"));
   }
 
   const lookup = <T>(key: ServiceKey<T>, impl: T | undefined): T | undefined => {

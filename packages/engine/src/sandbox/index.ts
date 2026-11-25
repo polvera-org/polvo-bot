@@ -85,7 +85,7 @@ export interface SandboxSession {
 }
 
 export interface SandboxDeps {
-  config: Pick<EngineConfig, "isolation" | "untrustedPool" | "sandboxRegistry" | "dataDir">;
+  config: Pick<EngineConfig, "isolation" | "untrustedPool" | "sandboxRegistry" | "dataDir" | "sandboxConcurrency">;
   spaces: { resolve(space: SpaceRef): Promise<Pick<SpaceRuntime, "runAs">> };
   workspaces: Pick<Workspaces, "isRunning">;
   redactor: Pick<SecretRedactor, "redact">;
@@ -99,7 +99,7 @@ export interface SandboxDeps {
   cacheMaxBytes?: number;
   /** Default: the clock. */
   now?: () => Date;
-  /** Batches that run at once, across spaces; more wait. Default `sandboxConcurrency()`. */
+  /** Batches that run at once, across spaces; more wait. Default from `config.sandboxConcurrency`. */
   concurrency?: number;
 }
 
@@ -114,20 +114,20 @@ export function memoryLimit(read: (file: string) => string = (f) => readFileSync
       // "max", or v1's "unlimited" (a huge number): no limit of the container's own.
       if (Number.isFinite(n) && n > 0 && n < total) return n;
     } catch {
-      // not there
+      // ignore: not there (no cgroup file of this version)
     }
   }
   return total;
 }
 
 /**
- * How many batches run at once: POLVO_SANDBOX_CONCURRENCY when a positive integer, else one per
- * `SANDBOX_BATCH_MEMORY` of the memory limit, at least 1. Parallel checks past the memory limit
- * get OOM-killed, and take the database connections of the container with them.
+ * How many batches run at once: `configured` (the config's `sandboxConcurrency`, from
+ * POLVO_SANDBOX_CONCURRENCY) when a positive integer, else one per `SANDBOX_BATCH_MEMORY` of the
+ * memory limit, at least 1. Parallel checks past the memory limit get OOM-killed, and take the
+ * database connections of the container with them.
  */
-export function sandboxConcurrency(env: Record<string, string | undefined> = process.env, memory: () => number = memoryLimit): number {
-  const set = Number(env.POLVO_SANDBOX_CONCURRENCY);
-  if (Number.isInteger(set) && set > 0) return set;
+export function sandboxConcurrency(configured: number | undefined, memory: () => number = memoryLimit): number {
+  if (configured !== undefined && Number.isInteger(configured) && configured > 0) return configured;
   return Math.max(1, Math.floor(memory() / SANDBOX_BATCH_MEMORY));
 }
 
@@ -209,7 +209,7 @@ export function createSandbox(d: SandboxDeps): SandboxService {
   const pool = config.untrustedPool
     ? new SlotPool(config.untrustedPool.first, config.untrustedPool.last)
     : null;
-  const gate = new Gate(d.concurrency ?? sandboxConcurrency());
+  const gate = new Gate(d.concurrency ?? sandboxConcurrency(config.sandboxConcurrency));
 
   const available: SandboxService["available"] = () => {
     if (config.isolation === "none")
@@ -224,7 +224,7 @@ export function createSandbox(d: SandboxDeps): SandboxService {
         ok: false,
         kind: "not_configured",
         reason:
-          "This install has no sandbox users: POLVO_UNTRUSTED_POOL is not set. Add a uid range for sandboxed checks (for example 62001-62004), rerun deploy.sh install and restart polvo-api.",
+          "This install has no sandbox users: POLVO_UNTRUSTED_POOL is not set. Add a uid range for sandboxed checks (for example 62001-62004), set it up as deploy/workspace/README.md#sandboxed-checks-github-auto-fix says and restart polvo-api.",
       };
     return { ok: true };
   };
@@ -296,6 +296,7 @@ export function createSandbox(d: SandboxDeps): SandboxService {
     } finally {
       d.egress?.revoke(token);
       // Nothing of a step survives into the next one (R-08).
+      // ignore: the batch's end cleans the slot again, and quarantines one it cannot clean
       await ops.killUid(uid).catch(() => false);
     }
   }
@@ -365,10 +366,10 @@ export function createSandbox(d: SandboxDeps): SandboxService {
       if (cacheDir) {
         // A cache that cannot be lent is only slower: the batch runs without it.
         await sweepCaches(ops, config.dataDir, now()).catch((err: unknown) =>
-          d.log.warn({ err: errText(err) }, "sandbox: could not sweep old caches"),
+          d.log.warn({ err }, "sandbox: could not sweep old caches"),
         );
         await lendCache(ops, p, uid, cacheDir).catch((err: unknown) =>
-          d.log.warn({ uid, err: errText(err) }, "sandbox: could not lend a cache to the slot"),
+          d.log.warn({ uid, err }, "sandbox: could not lend a cache to the slot"),
         );
         keepCache = true;
       }
@@ -393,9 +394,20 @@ export function createSandbox(d: SandboxDeps): SandboxService {
       }
       return { steps: results };
     } catch (err) {
+      // Stopped while the slot was prepared (the caller, or the bound): not a broken sandbox. What
+      // ran is the answer, and `exec` says whether the bound stopped it; the caller retries later.
+      if (err instanceof SlotError && signal.signal?.aborted) {
+        d.log.info({ uid, err }, "sandbox: stopped while the slot was prepared");
+        return { steps: results };
+      }
       if (err instanceof SlotError) {
-        d.log.warn({ uid, err: err.message }, "sandbox: could not prepare the slot");
-        throw new EngineError("unavailable", `The sandbox could not be prepared: ${d.redactor.redact(err.message)}`);
+        d.log.warn({ uid, err }, "sandbox: could not prepare the slot");
+        throw new EngineError(
+          "unavailable",
+          `The sandbox could not be prepared: ${d.redactor.redact(err.message)}`,
+          undefined,
+          { cause: err },
+        );
       }
       throw err;
     } finally {
@@ -405,12 +417,15 @@ export function createSandbox(d: SandboxDeps): SandboxService {
           now: now(),
           ...(d.cacheMaxBytes !== undefined ? { maxBytes: d.cacheMaxBytes } : {}),
         }).catch((err: unknown) => {
-          d.log.warn({ uid, err: errText(err) }, "sandbox: could not keep the slot's cache");
+          d.log.warn({ uid, err }, "sandbox: could not keep the slot's cache");
           return "refused" as const;
         });
         if (kept !== "kept") d.log.info({ uid, why: kept }, "sandbox: the slot's cache was dropped");
       }
-      const clean = await cleanSlot(ops, p, uid).catch(() => false);
+      const clean = await cleanSlot(ops, p, uid).catch((err: unknown) => {
+        d.log.warn({ uid, err }, "sandbox: cleaning the slot failed");
+        return false;
+      });
       if (clean) pool!.release(uid);
       else {
         pool!.quarantine(uid);
@@ -419,5 +434,3 @@ export function createSandbox(d: SandboxDeps): SandboxService {
     }
   }
 }
-
-const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));

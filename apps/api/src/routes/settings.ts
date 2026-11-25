@@ -96,6 +96,7 @@ async function checkTimezone(space: SpaceRef, tz: string): Promise<void> {
     new Intl.DateTimeFormat("en", { timeZone: tz });
     known = await isTimezoneKnown(space, tz);
   } catch {
+    // ignore: a zone Intl or the database refuses is not known, and the answer says so
     known = false;
   }
   if (!known) throw invalid("That time zone is not known. Pick one from the list.");
@@ -112,7 +113,7 @@ async function checkWorkspace(ctx: RouteContext, req: FastifyRequest, w: Workspa
       // A clone can take minutes: start it again and let the list show when it is ready.
       await setWorkspaceStatus(spaceOf(req), w.id, "cloning", null);
       void engine.sessions.prepareWorkspace(space, w.id).catch((err: unknown) => {
-        log.warn({ workspaceId: w.id, err: err instanceof Error ? err.message : String(err) }, "workspace clone failed");
+        log.warn({ err, workspaceId: w.id }, "workspace clone failed");
       });
       return { ...problemOf(w), message: `${problemOf(w).message} polvo is trying again.`, fix: "Give it a minute and check again. If it still fails, check the address and your connection." };
     }
@@ -120,7 +121,8 @@ async function checkWorkspace(ctx: RouteContext, req: FastifyRequest, w: Workspa
     if (!again || again.status !== "ready") return problemOf(again ?? w);
     return checkOk;
   }
-  if (w.sourceKind === "path" && w.sourcePath) return (await folderProblem(w.sourcePath)) ?? checkOk;
+  if (w.sourceKind === "path" && w.sourcePath)
+    return (await folderProblem(w.sourcePath, ctx.deps.config.hostEnv)) ?? checkOk;
   return checkOk;
 }
 
@@ -168,13 +170,14 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   app.post("/api/workspaces", { schema: { body: workspaceCreateInput, response: { 201: workspaceSchema } } }, async (req, reply) => {
     const space = spaceOf(req);
     const b = req.body;
-    const sourcePath = b.source.kind === "path" ? expandHome(b.source.path) : null;
+    const hostEnv = ctx.deps.config.hostEnv;
+    const sourcePath = b.source.kind === "path" ? expandHome(b.source.path, hostEnv) : null;
     if (b.source.kind === "path" && sourcePath) {
       if (isNewFolderPath(b.source.path)) {
         try {
-          await makeEmptyProject(sourcePath, b.defaultBranch);
+          await makeEmptyProject(sourcePath, b.defaultBranch, hostEnv);
         } catch (err) {
-          log.warn({ err: err instanceof Error ? err.message : String(err) }, "new workspace folder failed");
+          log.warn({ err }, "new workspace folder failed");
           throw invalid(`polvo couldn't make the folder ${sourcePath}. Pick a folder you made yourself instead.`);
         }
       }
@@ -206,7 +209,7 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
       // A clone can take minutes: answer now (`cloning`), let the list show when it is ready.
       const id = row.id;
       void engine.sessions.prepareWorkspace(space, id).catch((err: unknown) => {
-        log.warn({ workspaceId: id, err: err instanceof Error ? err.message : String(err) }, "workspace clone failed");
+        log.warn({ err, workspaceId: id }, "workspace clone failed");
       });
     }
     return reply.code(201).send(workspaceDto(row));

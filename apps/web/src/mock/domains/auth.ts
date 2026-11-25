@@ -150,7 +150,7 @@ const AFTER_RECHECK: Record<Machine, Machine> = {
 
 /* ---- the first teammate ---- */
 
-/** The catalog's starter picks (Pixel, Juno, Scout, Quill): a blurb and a first message each. */
+/** The catalog's starter picks (Noor, Bram, Wren, Scout): a blurb and a first message each. */
 function starters(): StarterAgent[] {
   return marketStarters.flatMap((s) => {
     const e = marketCatalog.find((x) => x.id === s.entryId);

@@ -9,7 +9,6 @@
 // (automation, key), so a slot starts at most one run however many hubs or restarts report it.
 import type { Disposable, Logger, SpaceRef } from "@polvo/kernel";
 
-import { errorText } from "../errors.js";
 import { slotsBetween } from "../schedule/slots.js";
 
 /** What a trigger reports. `skip` and `quiet` are this package's additions to the kernel's `fire`. */
@@ -116,7 +115,7 @@ export function createScheduleHub(o: ScheduleHubOptions): ScheduleHub {
       // The cursor stays where it was, so the next tick tries the same slot again. Reporting a
       // slot twice is safe: the key makes it fire once.
       o.log.error(
-        { automationId: entry.automationId, error: errorText(err) },
+        { automationId: entry.automationId, err },
         "schedule: a slot could not be fired; it is retried on the next tick",
       );
     } finally {
@@ -134,7 +133,7 @@ export function createScheduleHub(o: ScheduleHubOptions): ScheduleHub {
         if (stored && stored.getTime() < now.getTime()) cursor = stored;
       } catch (err) {
         o.log.warn(
-          { automationId: arm.automationId, error: errorText(err) },
+          { automationId: arm.automationId, err },
           "schedule: could not read the last slot; starting from now",
         );
       }

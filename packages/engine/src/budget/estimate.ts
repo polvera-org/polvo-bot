@@ -144,7 +144,7 @@ export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
             try {
               chars += JSON.stringify(ev.input)?.length ?? 0;
             } catch {
-              /* unserializable input: count the summary only */
+              // ignore: unserializable input, so only the summary is counted
             }
           }
           add(chars);

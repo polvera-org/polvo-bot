@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { startFakeGithub, type FakeGithub } from "@polvo/plugin-github/testing";
-import { createWorkspaces, loopbackGitBaseFromEnv } from "@polvo/workspaces";
+import { createWorkspaces } from "@polvo/workspaces";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { createReader, githubFrom } from "../src/config.js";
 import { loopbackReachable } from "../../../vitest.shared.js";
 
 const TOKEN = "ghp_loopback_live_check";
@@ -32,7 +33,8 @@ afterAll(async () => {
 });
 
 const workspacesFor = (env: Record<string, string | undefined>, dataDir: string) => {
-  const base = loopbackGitBaseFromEnv(env);
+  // As loadConfig reads it: `config.github.loopbackGitBase`.
+  const base = githubFrom(createReader(env, [], []), env.NODE_ENV === "production").loopbackGitBase;
   return createWorkspaces({ dataDir, ...(base ? { allowLoopbackHttp: { base } } : {}) });
 };
 

@@ -21,7 +21,8 @@ import { z } from "zod";
 
 import { inlineText, toGithubMarkdown } from "./markdown.js";
 import { reviewOutput } from "./nodes.js";
-import { CURSOR_REFUSED, finishReview, REVIEW_ESTIMATE_MICROUSD, isFork, startReview, UNTRUSTED_HARNESSES } from "./review.js";
+import { isFork } from "./common.js";
+import { CURSOR_REFUSED, finishReview, REVIEW_ESTIMATE_MICROUSD, startReview, UNTRUSTED_HARNESSES } from "./review.js";
 import { redactorOf, withApi, type Scope } from "./scope.js";
 import type { ScopeOf } from "./nodes.js";
 

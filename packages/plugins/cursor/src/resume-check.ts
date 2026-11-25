@@ -14,6 +14,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { errorMessage } from "@polvo/base";
 import type { HarnessEvent, RunHandle, RunRequest, SettingLock } from "@polvo/kernel";
 import { createRunWatchdog } from "@polvo/kernel/harness";
 
@@ -196,7 +197,7 @@ export async function readRun(handle: RunHandle, timeoutMs: number): Promise<Har
   const events: HarnessEvent[] = [];
   const watchdog = createRunWatchdog(
     { timeoutMs, idleTimeoutMs: timeoutMs },
-    () => void handle.cancel(1_000).catch(() => undefined),
+    () => void handle.cancel(1_000).catch(() => undefined), // ignore: the watchdog's best effort
   );
   try {
     for await (const ev of handle.events) {
@@ -319,7 +320,7 @@ export async function resumeCheck(o: {
   } catch (err) {
     return {
       passed: false,
-      message: `The check could not run (${err instanceof Error ? err.message : String(err)}).`,
+      message: `The check could not run (${errorMessage(err)}).`,
     };
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -355,7 +356,7 @@ function checkMessage(r: CheckOutcome, settingOn: boolean, l: CheckLabels): stri
 
 const failure = (err: unknown): ResumeCheckResult => ({
   passed: false,
-  message: `The check could not run (${err instanceof Error ? err.message : String(err)}).`,
+  message: `The check could not run (${errorMessage(err)}).`,
 });
 
 /**
@@ -409,7 +410,7 @@ export function createResumeChecks(o: { waitMs?: number; labels?: CheckLabels } 
             .save({ passed: r.passed, cliVersion: version, checkedAt: new Date().toISOString() })
             .then(
               () => null,
-              (err: unknown) => (err instanceof Error ? err.message : String(err)),
+              (err: unknown) => errorMessage(err),
             );
           if (kept === null) unkept.delete(p.space);
           else unkept.add(p.space);

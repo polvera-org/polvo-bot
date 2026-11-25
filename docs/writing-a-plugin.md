@@ -115,7 +115,8 @@ See `GITHUB_FACTS` and `GITHUB_SETUP_GUIDE` in `packages/plugins/github/src/plug
 null, and reads only their names and words. It must not touch the network or the database.
 
 Host-side environment reaches a plugin only through `host.env` in `load`, and only the keys the
-host passes (`kernelEnv` in `apps/api/src/compose.ts`). The GitHub plugin reads
+host passes (`pluginHostEnv` in `apps/api/src/config/plugins.ts`, built from the parsed
+configuration, so every value is already canonical). The GitHub plugin reads
 `POLVO_GITHUB_API_BASE` and `POLVO_GITHUB_GIT_BASE` there (`src/env.ts`), never from its
 settings, so a settings edit cannot send the token somewhere else.
 
@@ -303,7 +304,7 @@ automation graphs. A config value that is exactly `{ "$param": "<name>" }` is a 
 ```
 
 An **instance** is one installed copy of a bundled automation, with its slots filled
-(`packages/automations/src/automations.ts`):
+(`packages/automations/src/service/instances.ts`):
 
 | Call | What it does |
 | --- | --- |

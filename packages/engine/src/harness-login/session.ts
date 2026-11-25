@@ -36,6 +36,7 @@ import {
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
+import { CodedError, sleep } from "@polvo/base";
 import type { Disposable, Logger, RunAs } from "@polvo/kernel";
 import { dropPrivileges, execCapture, type SpawnFn } from "@polvo/kernel/harness";
 
@@ -116,12 +117,9 @@ export interface LoginOwner {
 export type HarnessLoginErrorCode =
   "unavailable" | "not_installed" | "busy" | "no_session" | "not_waiting" | "bad_code";
 
-export class HarnessLoginError extends Error {
-  constructor(
-    readonly code: HarnessLoginErrorCode,
-    message: string,
-  ) {
-    super(message);
+export class HarnessLoginError extends CodedError<HarnessLoginErrorCode> {
+  constructor(code: HarnessLoginErrorCode, message: string) {
+    super(code, message);
     this.name = "HarnessLoginError";
   }
 }
@@ -209,6 +207,7 @@ const ENDED: ReadonlySet<LoginState> = new Set(["signed_in", "failed", "cancelle
 const PATH_ENV = { PATH: "/usr/bin:/bin" };
 const KILL_GRACE_MS = 2000;
 
+// ignore: not there or not executable is the answer
 const exists = (p: string) =>
   access(p, constants.X_OK).then(
     () => true,
@@ -272,6 +271,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
         timeoutMs: 30_000,
         cwd: "/",
       });
+    // ignore: the rmdir below logs a HOME that was left
     else await rm(home, { recursive: true, force: true }).catch(() => undefined);
     await rmdir(home).catch((err: NodeJS.ErrnoException) => {
       if (err.code !== "ENOENT")
@@ -300,16 +300,17 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
         try {
           process.kill(-child.pid!, sig);
         } catch {
-          /* gone */
+          // ignore: already gone
         }
       };
       group("SIGTERM");
       const hard = setTimeout(() => group("SIGKILL"), KILL_GRACE_MS);
-      await Promise.race([closed, new Promise((r) => setTimeout(r, KILL_GRACE_MS * 2))]);
+      await Promise.race([closed, sleep(KILL_GRACE_MS * 2)]);
       clearTimeout(hard);
     }
     // `script` gives the CLI its own session: the group kill does not reach it. The uid's does.
     if (o.loginAs && o.stopUid) {
+      // ignore: not cleared is logged just below
       const cleared = await o.stopUid(o.loginAs.uid).catch(() => false);
       if (!cleared)
         o.log.warn(
@@ -348,7 +349,9 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
     l.cleaned = l.cleaned.then(() =>
       cleanUp(l).catch((err: unknown) =>
         o.log.warn(
-          { harness: l.recipe.id, err: err instanceof Error ? err.name : "unknown" },
+          // Only the error's kind: a sign-in's error may carry the fresh token, which the
+          // redactor does not know yet.
+          { harness: l.recipe.id, errKind: err instanceof Error ? err.name : "unknown" },
           "harness sign-in clean-up failed",
         ),
       ),
@@ -374,7 +377,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       l.saving = false;
       // The store's own errors name the slot, never the value; only the error's kind is logged.
       o.log.warn(
-        { harness: l.recipe.id, err: err instanceof Error ? err.name : "unknown" },
+        { harness: l.recipe.id, errKind: err instanceof Error ? err.name : "unknown" },
         "the signed-in token was not saved",
       );
       end(
@@ -529,7 +532,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       );
       l.cleaned = launch(l, bin).catch((err: unknown) => {
         o.log.warn(
-          { harness: id, err: err instanceof Error ? err.message : "unknown" },
+          { harness: id, err },
           "harness sign-in did not start",
         );
         end(l, "failed", `${r.name} could not start its sign-in on this server.`);
@@ -571,7 +574,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       // One write per keystroke group, a beat apart: a paste and its Enter in one chunk can be
       // read by the terminal app as one paste with a newline in it.
       for (const [i, k] of keys.entries()) {
-        if (i > 0) await new Promise((res) => setTimeout(res, 150));
+        if (i > 0) await sleep(150);
         if (ENDED.has(l.session.state)) break;
         stdin.write(k);
       }
@@ -592,7 +595,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
     async settled(id) {
       const l = lives.get(id);
       if (!l) return;
-      while (!ENDED.has(l.session.state)) await new Promise((res) => setTimeout(res, 20));
+      while (!ENDED.has(l.session.state)) await sleep(20);
       await l.cleaned;
     },
 

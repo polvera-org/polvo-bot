@@ -7,14 +7,18 @@ import { createWriteStream } from "node:fs";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-/** A failure the owner can read, with what to do. `kind` is for tests and the log. */
-export class InstallFailure extends Error {
-  constructor(
-    readonly kind: "network" | "http" | "integrity" | "disk" | "run" | "other",
-    message: string,
-  ) {
-    super(message);
+import { CodedError } from "@polvo/base";
+
+export type InstallFailureKind = "network" | "http" | "integrity" | "disk" | "run" | "other";
+
+/** A failure the owner can read, with what to do. `kind` (its code) is for tests and the log. */
+export class InstallFailure extends CodedError<InstallFailureKind> {
+  constructor(kind: InstallFailureKind, message: string, options: { cause?: unknown } = {}) {
+    super(kind, message, options);
     this.name = "InstallFailure";
+  }
+  get kind(): InstallFailureKind {
+    return this.code;
   }
 }
 
@@ -126,6 +130,7 @@ export async function fetchBytes(url: string, maxBytes: number, o: FetchOptions)
       throw new InstallFailure(
         "network",
         `The download from ${new URL(url).host} stopped. Try again.`,
+        { cause: err },
       );
     }
     return Buffer.concat(chunks);
@@ -183,7 +188,9 @@ export async function fetchToFile(
     } catch (err) {
       if (err instanceof InstallFailure || isDiskFull(err)) throw err;
       if (codesOf(err).some((c) => c.startsWith("E") && !NETWORK_CODES.has(c))) throw err;
-      throw new InstallFailure("network", `The download from ${host} stopped. Try again.`);
+      throw new InstallFailure("network", `The download from ${host} stopped. Try again.`, {
+        cause: err,
+      });
     }
     return { sha256: hash.digest("hex"), bytes: n };
   } finally {

@@ -1,0 +1,122 @@
+#!/usr/sbin/nft -f
+# polvo: egress filter for the harness user pool (architecture 7.4, wall 3; 14.2 "Firewall").
+#
+# TEMPLATE. Placeholders are names between at signs; no comment holds one, since the renderer
+# deletes whole lines by placeholder. The workspace entrypoint (entrypoint.sh, step 3) renders it
+# into /run/polvo/polvo.nft at every start: POOL_FIRST and POOL_LAST from POLVO_AGENT_POOL,
+# UNTRUSTED_FIRST/UNTRUSTED_LAST from POLVO_UNTRUSTED_POOL (those lines are removed when it is
+# empty), CHECK_UID and LOGIN_UID from the image's harness check and sign-in uids, the test
+# Postgres port from POLVO_TEST_PG_URL (that line is removed when it is empty), the run slots'
+# port range from POLVO_MAX_RUNS: 20000 to 20000 + 100 * POLVO_MAX_RUNS - 1, and the ephemeral
+# port range from /proc/sys/net/ipv4/ip_local_port_range (refused when it overlaps 4420-4430, the
+# test Postgres port or the run slots). It refuses a file with a placeholder left, checks the
+# result with `nft -c -f`, loads it, and does not start the app when any of that fails.
+#
+# What it does: any packet sent by a process running as a pool uid is accepted only when it goes
+# out on loopback to TCP 4421 (the MCP tool proxy), 4422 (the egress proxy), 4423 (the model
+# API proxy, which adds the Claude credential host-side: S-01), the test Postgres port (default
+# 5442, design 10.3: a separate server where each run has its own role and database; the live
+# Postgres stays closed), a port of the run slots' range (each run's own test servers listen
+# on its POLVO_PORT_BASE and the 99 ports after it; design C12), or a port of the ephemeral range
+# (a test server bound to port 0). Every one of them only to 127.0.0.1 or ::1: not to the rest of
+# 127.0.0.0/8 (Docker's DNS resolver listens on 127.0.0.11), and not to the host's own LAN,
+# tailnet or bridge address, which also go out on loopback. Reply packets on loopback (a pool user's test
+# server answering its own client) pass: the connection was allowed when it was opened. A sandbox slot uid (Auto fix's
+# checks, S-03) may reach 4422 only, and the egress proxy lets it reach the package registry when
+# the command asked for it. Everything else from those uids is rejected: the internet, the LAN,
+# the tailnet, DNS, the live Postgres (whatever POLVO_PG_PORT is), the API (4420), the pages listener
+# (4430), any other local port (other projects on this machine included), UDP and ICMP.
+# It is an allowlist, so a new port anywhere on the machine is closed to them without an edit.
+# Traffic of every other user (polvo, root, Docker, Caddy, you) is not touched: policy accept.
+#
+# Why reject and not drop: a refused connection fails at once with a clear error in the run's
+# transcript instead of hanging until a timeout.
+#
+# The slot range matches the destination port only, and slots are numbered for the whole
+# process: a pool user of one space can reach a test server another space's run opened on its
+# slot's ports (design 16.2, accepted while every space is the owner's). Nothing of polvo's own
+# listens in that range. The ephemeral range is the same kind of exposure, wider: any user's
+# loopback listener on a random port (docs/security.md, "Orchestration: accepted risks").
+#
+# What it does not cover: UNIX sockets (no IP packets). The pool users are in no group that owns
+# a useful socket (not docker, not polvo), and the Postgres socket is inside the container.
+#
+# Independence: this is its own table, in the container's own network namespace. A drop or reject
+# here is final no matter what other tables accept.
+#
+# Inspect:  sudo nft list table inet polvo     (the counters show rejected packets)
+
+table inet polvo
+delete table inet polvo
+
+table inet polvo {
+	chain harness_out {
+		# Replies on loopback of connections another socket opened (review M1): a pool user's own
+		# test server answering its own client (the SYN-ACK and data go to the client's ephemeral
+		# port). Only the reply direction: what a pool user opens stays limited to the rules below.
+		oifname "lo" ct direction reply accept
+		# A connection whose destination NAT rewrote is refused before any port is looked at. Docker's
+		# embedded DNS resolver (a container on a user-defined network: the workspace image) answers
+		# on 127.0.0.11:53, and Docker's nat output chain (priority -100, before this filter at 0)
+		# DNATs that to 127.0.0.11:<a random port of the ephemeral range>, TCP and UDP each their own.
+		# `ct status dnat` is set on the connection by any DNAT, so it holds for TCP and UDP, IPv4 and
+		# IPv6, and whatever port Docker picked. A second layer: the resolver's real ports are also
+		# out of reach directly (they are listed in /proc/net/tcp for anyone to read), because every
+		# accept below names 127.0.0.1 or ::1 and the resolver listens on 127.0.0.11 (foundation
+		# review B1). None of the allowed destinations is reached through NAT: the proxies, the test
+		# Postgres, the run slots and a run's own port-0 server are plain loopback listeners. On a
+		# plain host it matches nothing polvo needs (systemd-resolved's 127.0.0.53:53 is not NATed).
+		oifname "lo" ct status dnat counter reject with icmpx type admin-prohibited
+		# The proxies (MCP tools, egress, model API). They bind 127.0.0.1.
+		oifname "lo" ip daddr 127.0.0.1 tcp dport { 4421, 4422, 4423 } accept
+		oifname "lo" ip6 daddr ::1 tcp dport { 4421, 4422, 4423 } accept
+		# The test Postgres (compose service test-db, POLVO_TEST_PG_PORT). 127.0.0.1 and ::1 only
+		# (review m8: oifname "lo" alone also matches the host's own LAN, tailnet and bridge addresses;
+		# foundation review B1: the rest of 127.0.0.0/8 holds Docker's resolver).
+		oifname "lo" ip daddr 127.0.0.1 tcp dport @TEST_PG_PORT@ accept
+		oifname "lo" ip6 daddr ::1 tcp dport @TEST_PG_PORT@ accept
+		# The run slots' ports (POLVO_PORT_BASE of each slot), 127.0.0.1 and ::1 only, exactly the range.
+		oifname "lo" ip daddr 127.0.0.1 tcp dport @RUN_PORT_FIRST@-@RUN_PORT_LAST@ accept
+		oifname "lo" ip6 daddr ::1 tcp dport @RUN_PORT_FIRST@-@RUN_PORT_LAST@ accept
+		# The ephemeral range (net.ipv4.ip_local_port_range, read at install): a test server bound to
+		# port 0 (review M2). 127.0.0.1 and ::1 only: Docker's resolver listens on 127.0.0.11 at a
+		# port of this range (B1). It also reaches other users' listeners on 127.0.0.1 in that range:
+		# docs/security.md, "Orchestration: accepted risks".
+		oifname "lo" ip daddr 127.0.0.1 tcp dport @EPHEMERAL_FIRST@-@EPHEMERAL_LAST@ accept
+		oifname "lo" ip6 daddr ::1 tcp dport @EPHEMERAL_FIRST@-@EPHEMERAL_LAST@ accept
+		counter reject with icmpx type admin-prohibited
+	}
+
+	chain untrusted_out {
+		# The second layer. Each sandbox step runs in a network namespace of its own (engine
+		# sandbox/netns.ts), whose packets this table never sees, and reaches the egress proxy
+		# through its unix socket. These rules hold for anything a slot uid runs outside one.
+		# As in harness_out: nothing reached through destination NAT (Docker's DNS resolver), and the
+		# egress proxy on 127.0.0.1 or ::1 only.
+		oifname "lo" ct status dnat counter reject with icmpx type admin-prohibited
+		oifname "lo" ip daddr 127.0.0.1 tcp dport 4422 accept
+		oifname "lo" ip6 daddr ::1 tcp dport 4422 accept
+		counter reject with icmpx type admin-prohibited
+	}
+
+	chain login_out {
+		# The harness sign-in uid ("Log in with your Claude account": `claude setup-token`): the
+		# egress proxy only, where its grant allows the sign-in hosts and nothing else. As above:
+		# nothing reached through destination NAT, 127.0.0.1 or ::1 only.
+		oifname "lo" ct status dnat counter reject with icmpx type admin-prohibited
+		oifname "lo" ip daddr 127.0.0.1 tcp dport 4422 accept
+		oifname "lo" ip6 daddr ::1 tcp dport 4422 accept
+		counter reject with icmpx type admin-prohibited
+	}
+
+	chain output {
+		type filter hook output priority filter; policy accept;
+		meta skuid @POOL_FIRST@-@POOL_LAST@ jump harness_out
+		meta skuid @UNTRUSTED_FIRST@-@UNTRUSTED_LAST@ jump untrusted_out
+		# The harness installer's check uid (review M3; filled in from the image): it runs a
+		# just-downloaded CLI's `--version` and needs no network at all, loopback included.
+		meta skuid @CHECK_UID@ counter reject with icmpx type admin-prohibited
+		# The harness sign-in uid (filled in from the image).
+		meta skuid @LOGIN_UID@ jump login_out
+	}
+}

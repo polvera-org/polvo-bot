@@ -5,6 +5,7 @@
 // The rules themselves are shared with the web mock (H-17): `runGraphRules` of
 // `@polvo/shared/automation-graph`. This file is their zod adapter: node types come from the
 // space's registry, and settings and retry policies are checked with the types' zod schemas.
+import { isRecord } from "@polvo/base";
 import {
   DEFAULT_PORT,
   GRAPH_LIMITS,
@@ -58,9 +59,6 @@ export interface GraphIssue {
 
 export type ValidationEnv = SpaceLookup;
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === "object" && !Array.isArray(v);
-
 /** How a step is called in a message: its label, else its type's label, else its id. */
 export function nodeName(node: Pick<GraphNode, "id" | "label" | "type">, type?: NodeType): string {
   const label = node.label?.trim() || type?.label;
@@ -87,6 +85,7 @@ export function nodeSchemas(type: NodeType): { config: JsonSchema; output: JsonS
     try {
       return z.toJSONSchema(schema, { io, unrepresentable: "any" }) as JsonSchema;
     } catch {
+      // ignore: an unconvertible schema is `{}`, as documented above
       return {};
     }
   };
@@ -101,12 +100,14 @@ export function outputSchemaOf(node: GraphNode, type: NodeType, env: SpaceLookup
   try {
     own = extrasOf(type).outputFor?.(node.config, env);
   } catch {
+    // ignore: settings the type cannot read give its declared output
     own = undefined;
   }
   if (!own) return nodeSchemas(type).output;
   try {
     return z.toJSONSchema(own, { io: "output", unrepresentable: "any" }) as JsonSchema;
   } catch {
+    // ignore: an unconvertible schema is `{}`, like the type's own
     return {};
   }
 }

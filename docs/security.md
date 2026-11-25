@@ -16,9 +16,9 @@ Everything below depends on `POLVO_ISOLATION`:
   [dev.md](dev.md) says plainly what this does and does not protect.
 - **`users` (a deployed host).** Each space's agents run as their own OS user from
   `POLVO_AGENT_POOL`, network access goes through the egress proxy, and repository code (fix
-  checks) runs as separate slot users from `POLVO_UNTRUSTED_POOL`. The setup is
-  [deploy/homelab](../deploy/homelab/README.md). Its users-mode paths are covered by tests that
-  are skipped on macOS; check that README for what has been run on Linux.
+  checks) runs as separate slot users from `POLVO_UNTRUSTED_POOL`. The setup is the
+  workspace container, [deploy/workspace](../deploy/workspace/README.md). Its users-mode paths are
+  covered by tests that are skipped on macOS; check that README for what has been run on Linux.
 
 ## Threat model: agents on untrusted pull requests
 
@@ -40,9 +40,9 @@ depth.
 
 | Control | Where | What it stops |
 | --- | --- | --- |
-| **Untrusted run profile.** `profile: "untrusted"` gives the agent Read, Glob and Grep (plus Edit and Write for a fix) confined to the checkout. No Bash, no web tools, no MCP app tools, no skills, no memory, no resume. Network off | `packages/engine/src/runs/runner.ts` (`startUntrusted`), `packages/plugins/claude/src/args.ts` (`buildClaudeArgs` throws on resume and emits no shell or MCP tool) | Running PR code; reading `process.env` or `/proc`; reaching the network or the host's tools |
+| **Untrusted run profile.** `profile: "untrusted"` gives the agent Read, Glob and Grep (plus Edit and Write for a fix) confined to the checkout. No Bash, no web tools, no MCP app tools, no skills, no memory, no resume. Network off | `packages/engine/src/runs/start.ts` (`startUntrusted`), `packages/plugins/claude/src/args.ts` (`buildClaudeArgs` throws on resume and emits no shell or MCP tool) | Running PR code; reading `process.env` or `/proc`; reaching the network or the host's tools |
 | **Harness capability check.** The engine refuses an untrusted run unless the harness declares `capabilities.untrusted`. The GitHub nodes and the `github_review_pr` tool refuse Cursor before that | engine runner; `packages/plugins/github/src/review.ts`, `fix.ts`, `tools.ts` | A harness that cannot be held to the profile |
-| **Pinned checkout.** The host fetches `refs/pull/<n>/head`, checks it is exactly the reviewed commit, clones without hooks, submodules or LFS, removes `origin` and every `credential.*`, and strips agent config (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.cursorrules`, `.cursorignore`, and `.claude/`, `.cursor/`, `.polvo/` at any depth) | `packages/workspaces/src/workspaces.ts`, `pinned.ts` | Repository files posing as the agent's own settings, hooks or MCP servers; git credentials in the folder |
+| **Pinned checkout.** The host fetches `refs/pull/<n>/head`, checks it is exactly the reviewed commit, clones without hooks, submodules or LFS, removes `origin` and every `credential.*`, and strips agent config (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.cursorrules`, `.cursorignore`, and `.claude/`, `.cursor/`, `.polvo/` at any depth) | `packages/workspaces/src/pinned-checkouts.ts`, `pinned.ts` | Repository files posing as the agent's own settings, hooks or MCP servers; git credentials in the folder |
 | **The PR as data.** The diff and the PR's metadata are host-written files (`.polvo/pr/`); the prompt is host-built and says they are data | `packages/plugins/github/src/prompt.ts` | Instructions in the PR being read as orders (reduced, not removed: see limits) |
 | **Escaped output.** Findings are parsed as structured JSON, redacted, then made inert: `@mentions`, `#n` and `GH-n` references, URLs, HTML, code fences, `suggestion` blocks, control and bidi characters. Inline notes only on lines in the diff | `packages/plugins/github/src/markdown.ts` (`toGithubMarkdown`), `findings.ts` | Pinging people, one-click suggested changes, markup tricks |
 | **Narrow posts.** Reviews are always `COMMENT`. Fixes only open a PR from `polvo/fix-<pr>-<sha12>` into that PR's own head branch, never from a fork. That name is public, so it is pushed create-only unless Polvo pushed it before: a branch of that name someone else made is refused (`branch_taken`), never fast-forwarded, and their PR is never taken as Polvo's. Nothing in the plugin can approve, merge, close, force-push or delete. Other comments and labels go through `outward` tools with an approval | `review.ts`, `fix.ts`, `tools.ts` | Polvo acting beyond the owner's consent |
@@ -50,9 +50,9 @@ depth.
 | **Forks.** Reviewed only, refused twice in the fix flow, and their checks never run | `fix.ts` | Running a stranger's code with the bot's push rights |
 | **Loop guard.** A head is Polvo's own only if the bot account wrote it **and** its `Polvo-Run:` trailer carries an HMAC only this install can make (key derived from `CREDENTIALS_MASTER_KEY`, per space). `polvo/fix-*` heads (and `agent/fix-*`, the name before) are skipped. Escalation comments are matched by the bot's id and marker | `packages/plugins/github/src/mark.ts`, `trigger.ts`, `escalate.ts` | Endless self-review; anyone skipping review by typing a trailer; the owner's own commits being silenced (R-05, R-10) |
 | **The GitHub token stays host-side** for untrusted runs, sandbox slots and standard runs. A computer run can obtain it through the broker ([The agent's computer](#the-github-token-sealed-lent-per-command)). Stored encrypted with `allowedHosts` of GitHub's hosts plus the configured bases; the plugin's client refuses any other host. Used only by the host's API client and by git at command scope. `POLVO_GITHUB_API_BASE` and `POLVO_GITHUB_GIT_BASE` are host env, never settings | `packages/plugins/github/src/env.ts`, `api.ts`, `scope.ts` | The token in a checkout, env, prompt or on a redirected host |
-| **Loopback http only for a fake GitHub,** and only when `POLVO_GITHUB_GIT_BASE` is itself loopback http and `NODE_ENV` is not `production`. `deploy.sh install` refuses http or loopback GitHub bases | `packages/workspaces/src/remote.ts` | Clear-text git in production |
+| **Loopback http only for a fake GitHub,** and only when `POLVO_GITHUB_GIT_BASE` is itself loopback http and `NODE_ENV` is not `production` (the image sets `production`) | `packages/workspaces/src/remote.ts` | Clear-text git in production |
 | **Caps and pause.** Per-repo daily caps and per-PR caps, checked and counted in one transaction, with schema ceilings; a per-tick limit on new PRs; global and per-repo pause checked at every tick and every node | `packages/shared/src/github.ts`, `trigger.ts`, `review.ts`, `fix.ts` | Cost and noise from a burst of PRs |
-| **Consent cannot be manufactured.** Bundle and instance installs land switched off, and no agent tool creates or enables an automation | `packages/automations/src/automations.ts` | An agent turning on posting by itself |
+| **Consent cannot be manufactured.** Bundle and instance installs land switched off, and no agent tool creates or enables an automation | `packages/automations/src/service/installs.ts`, `service/instances.ts` | An agent turning on posting by itself |
 | **Sandboxed checks** (users mode). A slot uid, a copy of the committed tree in the slot's own folder (the checkout is never chowned), made a git repository of its own from objects only: the commits from the merge base with the pull request's base to the checked commit, each with its tree, shallow at that merge base; no config, remote, credential, hook or other ref of the checkout. That history is walked in the checkout's `.git`, which Bram can write, with grafts (`GIT_GRAFT_FILE=/dev/null`), replace refs and the commit-graph file (`core.commitGraph=false`) off, so a planted file cannot give the head another branch's commit as a parent. A HOME of its own, an env built from nothing, a network of its own per step ([below](#sandboxed-checks-a-network-of-their-own); registry only for the install), `prlimit`, a timeout that kills the process group, and every slot process killed before and after. The session's workspace must belong to the calling plugin | `packages/engine/src/sandbox/` | PR code reaching other spaces' files or the network (R-01, R-04, R-08, R-11) |
 
 ### Sandboxed checks: a network of their own
@@ -116,8 +116,8 @@ change it; `packages/engine/src/egress/model-proxy.ts`). For each run:
 4. The grant is revoked when the run's network closes.
 
 With the proxy in use and the run's network off, the model hosts leave the run's egress policy,
-so a key the agent brought itself has no route out. On the homelab the nftables rules let pool
-users reach port 4423.
+so a key the agent brought itself has no route out. In the workspace container the nftables rules
+(`deploy/workspace/polvo.nft`) let pool users reach port 4423.
 
 **When it does not apply.** A development login through the macOS keychain has no credential to
 proxy (`withUpstreamAuth` returns null), so the CLI uses its own login, as before. If the proxy fails
@@ -125,7 +125,7 @@ to start, runs fall back the same way.
 
 **The fallback.** `POLVO_MODEL_PROXY=off` turns the proxy off, and the credential goes back into
 the run's environment: S-01 is then open again for standard runs. Untrusted runs stay safe
-either way, because they start no process that could read the environment. On the homelab,
+either way, because they start no process that could read the environment. On a deployed install,
 check one chat prompt and the Claude plugin's "Run a test prompt" after each release. If either
 fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status failed.
 
@@ -172,7 +172,7 @@ counts every run of a space, from before its folders are made (`enter`) until it
 ended (`release`), and:
 
 - When the space's last run ends, polvo stops every process of the space's run user (SIGTERM,
-  then SIGKILL, `stopUidProcesses` in `packages/engine/src/sandbox/slot.ts`) and checks that none
+  then SIGKILL, `stopUidProcesses` in `packages/engine/src/sandbox/slot-procs.ts`) and checks that none
   is left. At boot it does the same for each space before any run of it starts
   (`engine.openSpace`). Only a uid inside `POLVO_AGENT_POOL` is ever swept, never root, the API's
   own uid or another space's uid (`sweepableUid`). Without a run user (`POLVO_ISOLATION=none`)
@@ -488,8 +488,7 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
   - The default branch is not protected by Polvo, and agent text on GitHub is not cleaned. See
     [What a computer run can still do](#what-a-computer-run-can-still-do).
 - **Open nits from the review:** the service worker's link check (R-16), Web Push following
-  redirects (R-17), `POLVO_GITHUB_*` not refused at boot when not `https` in production (R-18;
-  `deploy.sh install` refuses them), and the review diff taken against the mirror's base, which
+  redirects (R-17), `POLVO_GITHUB_*` not refused at boot when not `https` in production (R-18), and the review diff taken against the mirror's base, which
   may be older than GitHub's (R-19).
 - **Low findings S-10 to S-20** are in the security review's backlog. S-19 (CI security checks)
   is the most urgent now that agents open pull requests.
@@ -600,13 +599,13 @@ How leads and children work: [orchestration.md](orchestration.md). From the orch
 space on the host is the owner's.
 
 - **Ephemeral loopback ports (M2).** `polvo.nft` lets pool users connect to the ephemeral port
-  range (`net.ipv4.ip_local_port_range`, read by `deploy.sh install`) on `127.0.0.1` and `::1`
+  range (`net.ipv4.ip_local_port_range`, read by the container's entrypoint) on `127.0.0.1` and `::1`
   only, so a test server bound to port 0 works. That also reaches every other listener on those
   two addresses in the range, of any user: another space's test servers, the DevTools port of
   a headless browser an agent started with `--remote-debugging-port=0` (no authentication),
   and anything the owner runs on a random loopback port (language servers; Jupyter and VS Code
-  server have their own keys or tokens). polvo binds no port 0 in production. `deploy.sh verify`
-  warns with the list of such listeners that are not a pool user's. Changing the sysctl was ruled
+  server have their own keys or tokens). polvo binds no port 0 in production. Nothing lists such
+  listeners now (the removed systemd install's `deploy.sh verify` did). Changing the sysctl was ruled
   out: it is host-wide, moves the source ports of every outgoing connection (Docker, Caddy,
   polvo-api), and a port-0 bind would still land at a random port. Loopback replies to a
   connection someone else opened pass too (`ct direction reply`, M1); that opens nothing new.

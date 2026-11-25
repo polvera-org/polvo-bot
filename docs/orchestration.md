@@ -279,9 +279,9 @@ process. Each one holds a numbered **slot**.
   meter reads `GET /api/instance/capacity`: `{ max, running, queued }`.
 - A `delegate` helper takes no slot. It runs in its caller's slot with the caller's environment.
 - Each run gets `POLVO_RUN_SLOT` (its slot number) and `POLVO_PORT_BASE` = 20000 + 100 × slot. The
-  run owns the 100 ports from there: a test server it starts belongs on them. On the homelab the
-  firewall opens exactly that range on loopback to the agents
-  ([homelab README](../deploy/homelab/README.md)).
+  run owns the 100 ports from there: a test server it starts belongs on them. The workspace
+  container's firewall opens exactly that range on loopback to the agents
+  ([polvo.nft](../deploy/workspace/polvo.nft)).
 
 ## A test database per slot
 

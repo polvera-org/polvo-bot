@@ -588,7 +588,7 @@ cmd_upgrade() {
   require_own
   take_lock
   say "upgrade $old -> $new"
-  # 1. A backup first (as deploy.sh release does). No secrets in it. The new version's migrations
+  # 1. A backup first. No secrets in it. The new version's migrations
   #    cannot be undone, so no backup means no upgrade, unless you say so.
   mkdir -p "$DIR/backups"
   chmod 0700 "$DIR/backups"

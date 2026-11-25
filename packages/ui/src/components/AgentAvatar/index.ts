@@ -7,6 +7,7 @@ export {
 } from "./AgentAvatar.js";
 export {
   agentAvatarSpec,
+  avatarPresetOf,
   agentAvatarExpression,
   agentAvatarDetail,
   AGENT_AVATAR_STATES,

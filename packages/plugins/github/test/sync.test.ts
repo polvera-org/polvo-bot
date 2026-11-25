@@ -5,14 +5,14 @@
 // What a person must resolve escalates with one comment; the cap and the gate hold.
 import { randomUUID } from "node:crypto";
 
-import { getGhPr, getGhRun, saveGhIdentity, seeGhPr, setGhPrCi } from "@polvo/db/github";
+import { getGhPr, getGhRun, insertGhRun, saveGhIdentity, seeGhPr, setGhPrCi } from "@polvo/db/github";
 import type { NodeResult, NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import type { GithubSyncNodeOutput } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { buildNodes } from "../src/nodes.js";
-import { syncCheckoutBranch, syncMarker } from "../src/sync.js";
+import { FIX_ON_HEAD, syncCheckoutBranch, syncMarker } from "../src/sync.js";
 import { buildTools } from "../src/tools.js";
 import { BOT, databaseAvailable, openTestDb, REPO, sha, SKIP_MESSAGE, world, type TestDb, type World } from "./support.js";
 
@@ -194,6 +194,42 @@ describe.skipIf(!available)("github.sync", () => {
     expect(out).toMatchObject({ output: { state: "escalated", reason: "base_conflict" } });
     expect(w.fakes.runs.started).toHaveLength(2);
     expect(w.workspaces.published).toHaveLength(0);
+  });
+
+  it("a next try that cannot start escalates with its audit entry and one comment", async () => {
+    await setup({ state: "dirty" });
+    w.sandbox.onExec((_s, q) => {
+      const ok = q.command !== "pnpm test" || q.rev === HEAD;
+      return { exitCode: ok ? 0 : 1, timedOut: false, output: ok ? "ok" : "failed", durationMs: 1000 };
+    });
+    const start = w.fakes.runs.start.bind(w.fakes.runs);
+    let starts = 0;
+    w.fakes.runs.start = (...args: Parameters<typeof start>) =>
+      ++starts === 1
+        ? start(...args)
+        : Promise.reject(Object.assign(new Error("conflicts a person must resolve: pnpm-lock.yaml"), { code: "refused", detail: { reason: "merge_refused" } }));
+    const out = await sync(ctx({ attempts: 2 }));
+    w.fakes.runs.start = start;
+    expect(out).toMatchObject({ output: { state: "escalated", reason: "base_conflict" } });
+    expect(starts).toBe(2);
+    expect(w.workspaces.published).toHaveLength(0);
+    const id = (out as { output: GithubSyncNodeOutput }).output.syncId;
+    expect(w.fakes.audit.rows.filter((r) => r.action === "github.run.skip" && (r.detail as { ledgerId?: string }).ledgerId === id)).toHaveLength(1);
+    expect(comments().filter((k) => k.body.includes(syncMarker(id)))).toHaveLength(1);
+    expect((await row(out))!.needsHuman).toBe(1);
+  });
+
+  it("never starts beside a fix of the same head; another head is fine (github-loop review #4)", async () => {
+    await setup({ state: "dirty" });
+    const fixRow = { kind: "fix", source: "automation", harness: "claude", fullName: REPO, prNumber: 1, prTitle: "PR 1", prUrl: `${w.gh.url}/${REPO}/pull/1`, fromFork: false };
+    await insertGhRun(w.space, { ...fixRow, headSha: sha("c"), state: "running" });
+    await insertGhRun(w.space, { ...fixRow, headSha: HEAD, state: "fixed" });
+    await insertGhRun(w.space, { ...fixRow, headSha: HEAD, state: "running" });
+    const out = await sync(ctx());
+    expect(out).toMatchObject({ port: "not_synced", output: { state: "skipped", reason: "stale_head" } });
+    expect((await row(out))?.message).toBe(FIX_ON_HEAD);
+    expect(w.fakes.runs.started).toHaveLength(0);
+    expect(comments()).toHaveLength(0);
   });
 
   it("the gate: never on a branch it may not change, a fork, a PR in step, or past its cap", async () => {

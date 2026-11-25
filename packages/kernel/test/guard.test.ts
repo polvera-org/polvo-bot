@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   KernelError,
@@ -52,24 +52,36 @@ describe("guard", () => {
     expect(seen!.reason).toBe(err);
   });
 
-  it("hands a late value to onLate", async () => {
-    const late: string[] = [];
-    const p = guard("p", "enable", () => sleep(40).then(() => "scope"), {
-      ms: 10,
-      onLate: (v) => late.push(v),
-    });
-    await expect(p).rejects.toBeInstanceOf(PluginTimeout);
-    expect(late).toEqual([]);
-    await sleep(60);
-    expect(late).toEqual(["scope"]);
-  });
+  describe("late answers, on a fake clock", () => {
+    afterEach(() => void vi.useRealTimers());
+    const fakeClock = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
-  it("drops a late rejection", async () => {
-    const p = guard("p", "enable", () => sleep(30).then(() => Promise.reject(new Error("x"))), {
-      ms: 5,
+    it("hands a late value to onLate", async () => {
+      fakeClock();
+      const late: string[] = [];
+      const p = guard("p", "enable", () => sleep(40).then(() => "scope"), {
+        ms: 10,
+        onLate: (v) => late.push(v),
+      });
+      const timedOut = expect(p).rejects.toBeInstanceOf(PluginTimeout);
+      await vi.advanceTimersByTimeAsync(10);
+      await timedOut;
+      expect(late).toEqual([]);
+      await vi.advanceTimersByTimeAsync(30);
+      expect(late).toEqual(["scope"]);
     });
-    await expect(p).rejects.toBeInstanceOf(PluginTimeout);
-    await sleep(50);
+
+    it("drops a late rejection", async () => {
+      fakeClock();
+      const p = guard("p", "enable", () => sleep(30).then(() => Promise.reject(new Error("x"))), {
+        ms: 5,
+      });
+      const timedOut = expect(p).rejects.toBeInstanceOf(PluginTimeout);
+      await vi.advanceTimersByTimeAsync(5);
+      await timedOut;
+      // The late rejection lands here: an unhandled one would fail the run.
+      await vi.advanceTimersByTimeAsync(25);
+    });
   });
 
   it("follows an external abort", async () => {

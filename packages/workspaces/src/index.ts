@@ -19,7 +19,7 @@ export type {
 export { WorkspaceError, isWorkspaceError } from "./errors.js";
 export type { WorkspaceErrorCode } from "./errors.js";
 
-export { buildGitEnv, hardenedConfig, privilegedCommand, SETPRIV_BIN } from "./proc.js";
+export { buildGitEnv, hardenedConfig, hostGit, privilegedCommand, SETPRIV_BIN } from "./proc.js";
 export type { RunAs } from "./proc.js";
 
 export {
@@ -43,7 +43,6 @@ export {
   compareUrl,
   getPr,
   isLoopbackHttpUrl,
-  loopbackGitBaseFromEnv,
   parseGithubRemote,
   pushFailureDetail,
   pushFailureHint,

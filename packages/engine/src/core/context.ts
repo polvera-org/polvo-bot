@@ -31,7 +31,7 @@ export interface EngineConfig {
   /** `users`: one OS user per space (Linux). `none`: the harness runs as the API's own user (development). */
   isolation: "none" | "users";
   /**
-   * `POLVO_WORKSPACE=container` ({@link isWorkspaceContainer}): the workspace entrypoint started
+   * `POLVO_WORKSPACE=container` (the API's `isWorkspaceContainer`): the workspace entrypoint started
    * this process after the firewall loaded. A marker, not a proof: the boot self-test is the proof
    * (`isolation/`, `isolationProven`). Absent: false.
    */
@@ -117,50 +117,36 @@ export interface EngineConfig {
    * free space than this (design 9.2, W12, `runs/limits.ts`). Absent: the default.
    */
   minFreeGb?: number;
-}
-
-/**
- * The one definition of "this process runs in the workspace container": the entrypoint sets
- * `POLVO_WORKSPACE=container` only after it loaded the firewall (design 3.1, step 5). The API's
- * configuration (`POLVO_TRUSTED_PROXY`'s loopback check) and the engine both read it through here.
- */
-export function isWorkspaceContainer(env: Readonly<Record<string, string | undefined>>): boolean {
-  return env.POLVO_WORKSPACE?.trim() === "container";
-}
-
-/** `POLVO_AUTONOMY`: off unless unset, empty or `on`. A value nobody meant fails closed. */
-export function autonomyOffFrom(raw: string | undefined): boolean {
-  const v = (raw ?? "").trim().toLowerCase();
-  return !(v === "" || v === "on");
-}
-
-/** `POLVO_COMPUTER`: on only for `on`. Off by default, and a value nobody meant fails closed. */
-export function computerOnFrom(raw: string | undefined): boolean {
-  return (raw ?? "").trim().toLowerCase() === "on";
+  /**
+   * `POLVO_CHECK_TIMEOUT_MS`: how long a folder check command may run. Absent: 20 minutes
+   * (`DEFAULT_CHECK_TIMEOUT_MS`, `checks/`).
+   */
+  checkTimeoutMs?: number;
+  /**
+   * `POLVO_SANDBOX_CONCURRENCY`: sandbox batches at once, across spaces. Absent: one per 2.5 GiB of
+   * the memory limit (`sandboxConcurrency`, `sandbox/`).
+   */
+  sandboxConcurrency?: number;
 }
 
 /** `POLVO_MIN_FREE_GB` when unset (design 9.2). */
 export const DEFAULT_MIN_FREE_GB = 5;
 
-/** `POLVO_MIN_FREE_GB`: a number of GB, 0 turns the watermark off. Throws on anything else. */
-export function minFreeGbFrom(raw: string | undefined): number {
-  const v = raw?.trim();
-  if (!v) return DEFAULT_MIN_FREE_GB;
-  if (!/^\d+(\.\d+)?$/.test(v))
-    throw new Error("POLVO_MIN_FREE_GB must be a number of GB, for example 5 (0 turns it off)");
-  return Number(v);
-}
-
-/** `first-last`, both positive integers, first <= last. Null for unset; throws on a bad value. */
-export function parseUidPool(raw: string | undefined, name: string): { first: number; last: number } | null {
-  if (!raw?.trim()) return null;
-  const m = /^\s*(\d+)\s*-\s*(\d+)\s*$/.exec(raw);
-  const first = m ? Number(m[1]) : NaN;
-  const last = m ? Number(m[2]) : NaN;
-  if (!m || !(first > 0) || last < first)
-    throw new Error(`${name} must be "first-last" uids, for example 61000-61003`);
-  return { first, last };
-}
+/**
+ * What the host's configuration sets beyond the engine's own defaults. The API parses them from its
+ * environment (`apps/api/src/config/engine.ts`); the engine never reads an environment.
+ */
+export type EngineHostSettings = Pick<
+  EngineConfig,
+  | "autonomyOff"
+  | "computerOn"
+  | "minFreeGb"
+  | "modelProxyOff"
+  | "modelProxyPort"
+  | "sandboxRegistry"
+  | "checkTimeoutMs"
+  | "sandboxConcurrency"
+>;
 
 export const DEFAULT_ENGINE_CONFIG: Omit<EngineConfig, "dataDir"> = {
   isolation: "users",
@@ -184,42 +170,6 @@ export const DEFAULT_ENGINE_CONFIG: Omit<EngineConfig, "dataDir"> = {
   intakePerMinute: 30,
   testPgUrl: null,
 };
-
-/** The engine's settings from the host env. `POLVO_ISOLATION=none` must be set explicitly (architecture 7.4). */
-export function engineConfigFromEnv(
-  env: Readonly<Record<string, string | undefined>>,
-  over: Partial<EngineConfig> = {},
-): EngineConfig {
-  const dataDir = over.dataDir ?? env.POLVO_DATA_DIR;
-  if (!dataDir) throw new Error("POLVO_DATA_DIR is not set");
-  const isolation = env.POLVO_ISOLATION === "none" ? "none" : "users";
-  const maxRuns = Number(env.POLVO_MAX_RUNS);
-  return {
-    ...DEFAULT_ENGINE_CONFIG,
-    isolation,
-    workspaceContainer: isWorkspaceContainer(env),
-    maxRuns:
-      Number.isInteger(maxRuns) && maxRuns > 0 ? Math.min(maxRuns, 64) : DEFAULT_ENGINE_CONFIG.maxRuns,
-    egressAllow: (env.POLVO_EGRESS_ALLOW ?? "").split(/[\s,]+/).filter(Boolean),
-    harnessUser: isolation === "none" ? (env.USER ?? null) : null,
-    githubGitBase: env.POLVO_GITHUB_GIT_BASE?.trim() || null,
-    githubApiBase: env.POLVO_GITHUB_API_BASE?.trim() || null,
-    untrustedPool: parseUidPool(env.POLVO_UNTRUSTED_POOL, "POLVO_UNTRUSTED_POOL"),
-    sandboxRegistry: (env.POLVO_SANDBOX_REGISTRY ?? "registry.npmjs.org")
-      .split(/[\s,]+/)
-      .filter(Boolean),
-    modelProxyOff: env.POLVO_MODEL_PROXY?.trim().toLowerCase() === "off",
-    testPgUrl: env.POLVO_TEST_PG_URL?.trim() || null,
-    autonomyOff: autonomyOffFrom(env.POLVO_AUTONOMY),
-    computerOn: computerOnFrom(env.POLVO_COMPUTER),
-    minFreeGb: minFreeGbFrom(env.POLVO_MIN_FREE_GB),
-    ...(env.POLVO_MODEL_PROXY_PORT && Number.isInteger(Number(env.POLVO_MODEL_PROXY_PORT))
-      ? { modelProxyPort: Number(env.POLVO_MODEL_PROXY_PORT) }
-      : {}),
-    ...over,
-    dataDir,
-  };
-}
 
 export interface EngineDeps {
   config: EngineConfig;
@@ -298,7 +248,7 @@ export function enginePaths(dataDir: string, hex: string): EnginePaths {
 export class Spaces {
   private readonly open = new Map<string, SpaceRuntime>();
 
-  constructor(private readonly config: EngineConfig) {}
+  constructor(readonly config: EngineConfig) {}
 
   /** Reads the landlord row and the owner. Cached until `forget`. */
   async resolve(space: SpaceRef): Promise<SpaceRuntime> {
@@ -348,6 +298,7 @@ export class Spaces {
   async ensureHome(rt: SpaceRuntime): Promise<string> {
     const home = this.paths(rt).home;
     await mkdir(home, { recursive: true, mode: 0o700 });
+    // ignore: a HOME made earlier keeps its owner; one the run user cannot use fails its run
     if (rt.runAs) await chown(home, rt.runAs.uid, rt.runAs.gid).catch(() => undefined);
     return home;
   }

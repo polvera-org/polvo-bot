@@ -1,3 +1,6 @@
+import { CodedError } from "@polvo/base";
+import type { CodedErrorOptions } from "@polvo/base";
+
 export type WorkspaceErrorCode =
   /** A path or ref escapes where it must stay, or is a symlink where a real directory is required. */
   | "confinement"
@@ -28,13 +31,10 @@ export type WorkspaceErrorCode =
   /** Not a supported image. */
   | "unsupported";
 
-export class WorkspaceError extends Error {
-  readonly code: WorkspaceErrorCode;
-
-  constructor(code: WorkspaceErrorCode, message: string) {
-    super(message);
+export class WorkspaceError extends CodedError<WorkspaceErrorCode> {
+  constructor(code: WorkspaceErrorCode, message: string, options?: CodedErrorOptions<Record<string, unknown>>) {
+    super(code, message, options);
     this.name = "WorkspaceError";
-    this.code = code;
   }
 }
 

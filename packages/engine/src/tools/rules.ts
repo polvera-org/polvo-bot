@@ -114,6 +114,7 @@ function parseRules(text: string): PermissionRule[] {
   try {
     raw = JSON.parse(text);
   } catch {
+    // ignore: a file that is not JSON holds no rules
     return [];
   }
   if (!Array.isArray(raw)) return [];
@@ -139,6 +140,7 @@ export function createFileRuleStore(fileOf: (space: SpaceRef) => string): Permis
     try {
       return parseRules(await readFile(file, "utf8"));
     } catch {
+      // ignore: no file yet holds no rules
       return [];
     }
   };
@@ -243,7 +245,8 @@ export function createDbRuleStore(
     try {
       text = await readFile(file, "utf8");
     } catch {
-      return; // no file: nothing to import
+      // ignore: no file: nothing to import
+      return;
     }
     for (const r of parseRules(text)) {
       const scope = r.scope;
@@ -263,10 +266,12 @@ export function createDbRuleStore(
           ...(at && !Number.isNaN(at.getTime()) ? { createdAt: at } : {}),
         });
       } catch (err) {
-        o.log?.warn({ ruleId: r.id, err: String(err) }, "an allow rule could not be imported");
+        o.log?.warn({ ruleId: r.id, err }, "an allow rule could not be imported");
       }
     }
-    await rename(file, `${file}.imported`).catch(() => undefined);
+    await rename(file, `${file}.imported`).catch((err: unknown) =>
+      o.log?.warn({ err }, "the imported rules file was not renamed: it is read again next time"),
+    );
   }
 
   const ready = (space: SpaceRef): Promise<void> => {
@@ -274,7 +279,7 @@ export function createDbRuleStore(
     if (!p) {
       p = locks.run(space.id, () => importFile(space));
       imported.set(space.id, p);
-      // A failed import is tried again on the next read.
+      // ignore: a failed import reaches the caller through `p`, and is tried again on the next read
       p.catch(() => imported.delete(space.id));
     }
     return p;

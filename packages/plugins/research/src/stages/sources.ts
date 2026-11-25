@@ -9,6 +9,7 @@ import {
   type Topic,
   type WebSearch,
 } from "../config.js";
+import { ResearchError } from "../errors.js";
 import { metricsOf, stripHtml, toIso, trimRaw, type Metrics } from "../text/html.js";
 import { asRecord, str } from "../text/prompt.js";
 import { domainOf, isArticleUrl, normalizeUrl } from "../text/urls.js";
@@ -50,6 +51,7 @@ export function parseFeed(
       const u = new URL(entry.link, feedUrl);
       if (u.protocol === "http:" || u.protocol === "https:") link = u.href;
     } catch {
+      // ignore: an entry link that is not a URL is skipped
       link = null;
     }
     const url = link && normalizeUrl(link);
@@ -82,7 +84,8 @@ export async function collectRss(
     accept: FEED_ACCEPT,
     maxBytes: MAX_FEED_BYTES,
   });
-  if (res.status !== 200) throw new Error(`feed "${source.name}" answered HTTP ${res.status}`);
+  if (res.status !== 200)
+    throw new ResearchError("upstream", `feed "${source.name}" answered HTTP ${res.status}`);
   return parseFeed(res.text, source, env.now(), res.url);
 }
 
@@ -104,6 +107,7 @@ export function decodeArticleLink(link: string): string | null {
     if (hostname !== "news.google.com") return null;
     id = pathname.split("/").filter(Boolean).pop();
   } catch {
+    // ignore: not a URL, so no article id
     return null;
   }
   if (!id) return null;
@@ -167,7 +171,8 @@ export async function collectNews(
     accept: FEED_ACCEPT,
     maxBytes: 2 * 1024 * 1024,
   });
-  if (res.status !== 200) throw new Error(`news search answered HTTP ${res.status}`);
+  if (res.status !== 200)
+    throw new ResearchError("upstream", `news search answered HTTP ${res.status}`);
   return parseNews(res.text, source, env.now());
 }
 
@@ -207,6 +212,7 @@ const urlForm = (raw: string): string | null => {
     u.hostname = u.hostname.toLowerCase().replace(/^www\./, "");
     return u.href.replace(/\/$/, "");
   } catch {
+    // ignore: not a URL, so it matches no citation
     return null;
   }
 };
@@ -220,15 +226,19 @@ export function findingsToItems(
 ): RawItem[] {
   const start = content.indexOf("{");
   const end = content.lastIndexOf("}");
-  if (start === -1 || end < start) throw new Error("web search: the answer has no JSON object");
+  if (start === -1 || end < start)
+    throw new ResearchError("bad_answer", "web search: the answer has no JSON object");
   let json: unknown;
   try {
     json = JSON.parse(content.slice(start, end + 1));
-  } catch {
-    throw new Error("web search: the answer's JSON is invalid");
+  } catch (err) {
+    throw new ResearchError("bad_answer", "web search: the answer's JSON is invalid", {
+      cause: err,
+    });
   }
   const findings = asRecord(json).findings;
-  if (!Array.isArray(findings)) throw new Error("web search: the answer has no findings");
+  if (!Array.isArray(findings))
+    throw new ResearchError("bad_answer", "web search: the answer has no findings");
   const cited = new Set(citations.map(urlForm).filter((u): u is string => u !== null));
   const used = new Set<string>();
   const items: RawItem[] = [];
@@ -429,7 +439,8 @@ export const ENDPOINTS: Record<string, Endpoint> = {
 
 export function mapSocial(output: unknown, source: SocialSearch, now: Date): RawItem[] {
   const endpoint = ENDPOINTS[`${source.platform}:${source.searchKind}`];
-  if (!endpoint) throw new Error(`unsupported ${source.platform} ${source.searchKind}`);
+  if (!endpoint)
+    throw new ResearchError("unsupported", `unsupported ${source.platform} ${source.searchKind}`);
   const list = Array.isArray(output)
     ? output
     : Array.isArray(o(output).items)
@@ -460,7 +471,8 @@ export async function collectSocial(
 ): Promise<RawItem[]> {
   const deepapi = env.clients.deepapi!;
   const endpoint = ENDPOINTS[`${source.platform}:${source.searchKind}`];
-  if (!endpoint) throw new Error(`unsupported ${source.platform} ${source.searchKind}`);
+  if (!endpoint)
+    throw new ResearchError("unsupported", `unsupported ${source.platform} ${source.searchKind}`);
   const res = await env.meter.paid(
     `${source.platform} ${source.searchKind}`,
     ESTIMATE.deepapi,

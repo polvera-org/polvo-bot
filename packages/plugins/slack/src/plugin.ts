@@ -29,6 +29,7 @@ import {
   createSlackApi,
   isAuthError,
   SlackApiError,
+  SlackError,
   type FetchLike,
   type SlackApi,
 } from "./api.js";
@@ -66,7 +67,7 @@ export const WORKING_REACTION = "eyes";
 
 /** Never called: the definitions are read for their names and words only. */
 const inert = (): never => {
-  throw new Error("not available while the plugin is switched off");
+  throw new SlackError("switched_off", "not available while the plugin is switched off");
 };
 
 /** What the plugins page says about Slack, also while it is off. */
@@ -232,12 +233,12 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
           ctx.log.warn({ error: errorCode(err), place: msg.placeId }, "slack post failed");
           throw err instanceof SlackApiError
             ? err
-            : new Error(`slack post failed: ${errorCode(err)}`);
+            : new SlackError("post_failed", `slack post failed: ${errorCode(err)}`, { cause: err });
         }
       },
       async update(externalId, msg) {
         const at = splitKey(externalId);
-        if (!at) throw new Error("not a Slack message id");
+        if (!at) throw new SlackError("invalid_input", "not a Slack message id");
         await rt.slack.call("chat.update", {
           channel: at.channel,
           ts: at.ts,
@@ -374,7 +375,11 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
           const answered = marks.filter((m) => topLevelIn !== null || m.ts === at?.ts);
           const waiting = [...(working.get(key) ?? []), ...answered];
           working.delete(key);
-          if (answered.length) working.set(top, marks.filter((m) => !answered.includes(m)));
+          if (answered.length)
+            working.set(
+              top,
+              marks.filter((m) => !answered.includes(m)),
+            );
           for (const m of waiting)
             void rt.slack
               .call("reactions.remove", {
@@ -382,7 +387,7 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
                 timestamp: m.ts,
                 name: WORKING_REACTION,
               })
-              .catch(() => undefined);
+              .catch(() => undefined); // ignore: a working mark left behind is cosmetic
         },
       };
       const channel = makeChannel(ctx, rt, hooks);
@@ -448,7 +453,7 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
               target: r.externalId,
               detail: { sender: r.sender, place: r.place },
             })
-            .catch(() => undefined);
+            .catch((err) => ctx.log.warn({ err }, "slack rejection could not be audited"));
           return;
         }
         const { msg } = r;
@@ -462,7 +467,7 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
         working.set(markKey, queue);
         void rt.slack
           .call("reactions.add", { channel: at.channel, timestamp: at.ts, name: WORKING_REACTION })
-          .catch(() => undefined);
+          .catch(() => undefined); // ignore: the working mark is cosmetic
         const intake = ctx.services.maybe(Intake);
         if (!intake) {
           ctx.log.warn({}, "no Intake service: a Slack message was dropped");
@@ -500,7 +505,7 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
             if (s.kind === "connected" && !rt.identity)
               void rt.slack.identity().then(
                 (id) => void (rt.identity = id),
-                () => undefined,
+                () => undefined, // ignore: read again on the next connect
               );
           },
           log: ctx.log,

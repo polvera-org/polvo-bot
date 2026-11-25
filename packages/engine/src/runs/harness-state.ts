@@ -9,8 +9,8 @@
 // make folders in it (live-b: EACCES on agent-home/<hex>/.polvo/cursor). Here the host owns every
 // level, and the run user can write none of them, so it cannot swap a folder the harness then
 // chowns for a link. Another space's run user is not in this space's group: it cannot enter.
-// Made at run time; deploy.sh install also makes the root, as it does the other roots. Never for
-// an untrusted run (the caller).
+// Made at run time; the workspace image's entrypoint also makes the root, as it does the other
+// roots. Never for an untrusted run (the caller).
 import path from "node:path";
 
 import type { HomeOps } from "./untrusted-home.js";

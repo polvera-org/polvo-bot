@@ -5,6 +5,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import type { Logger } from "@polvo/kernel";
+
 import { WorkspaceError } from "./errors.js";
 import { AGENT_BRANCH_RE, POLVO_REMOTE_BRANCH_RE, assertBranchName } from "./paths.js";
 import type { Protocol } from "./proc.js";
@@ -35,20 +37,9 @@ export function isLoopbackHttpUrl(url: string): boolean {
     const u = new URL(url);
     return u.protocol === "http:" && !u.username && !u.password;
   } catch {
+    // ignore: not a URL, so not a loopback one
     return false;
   }
-}
-
-/**
- * The loopback http git base dev and test setups may clone from (a fake GitHub), or null. Only when
- * `POLVO_GITHUB_GIT_BASE` is itself a loopback http URL and `NODE_ENV` is not "production".
- */
-export function loopbackGitBaseFromEnv(
-  env: Readonly<Record<string, string | undefined>>,
-): string | null {
-  if (env.NODE_ENV === "production") return null;
-  const base = env.POLVO_GITHUB_GIT_BASE?.trim().replace(/\/+$/, "");
-  return base && isLoopbackHttpUrl(base) ? base : null;
 }
 
 /** An `http://` remote under `allowLoopbackHttp`: no credentials, and a loopback literal host. */
@@ -56,8 +47,8 @@ function checkLoopbackHttp(url: string): "http" {
   let u: URL;
   try {
     u = new URL(url);
-  } catch {
-    throw new WorkspaceError("config", "unsupported remote URL");
+  } catch (err) {
+    throw new WorkspaceError("config", "unsupported remote URL", { cause: err });
   }
   if (u.username || u.password) {
     throw new WorkspaceError(
@@ -97,8 +88,8 @@ export function classifyRemoteUrl(
     let u: URL;
     try {
       u = new URL(url);
-    } catch {
-      throw new WorkspaceError("config", "unsupported remote URL");
+    } catch (err) {
+      throw new WorkspaceError("config", "unsupported remote URL", { cause: err });
     }
     if (u.username || u.password) {
       throw new WorkspaceError(
@@ -113,8 +104,8 @@ export function classifyRemoteUrl(
     let u: URL;
     try {
       u = new URL(url);
-    } catch {
-      throw new WorkspaceError("config", "unsupported remote URL");
+    } catch (err) {
+      throw new WorkspaceError("config", "unsupported remote URL", { cause: err });
     }
     if (u.password) throw new WorkspaceError("config", "credentials must not be part of the URL");
     return "ssh";
@@ -135,6 +126,7 @@ export function stripUserInfo(url: string): string {
       u.password = "";
       return u.toString();
     } catch {
+      // ignore: not a URL, so there is no user-info to strip
       return url;
     }
   }
@@ -144,6 +136,7 @@ export function stripUserInfo(url: string): string {
       u.password = "";
       return u.toString();
     } catch {
+      // ignore: not a URL, so there is no user-info to strip
       return url;
     }
   }
@@ -395,7 +388,7 @@ export interface OpenPrResult {
  */
 export async function openPr(
   i: OpenPrInput,
-  o: { apiBase: string; fetch: FetchLike; timeoutMs?: number },
+  o: { apiBase: string; fetch: FetchLike; timeoutMs?: number; log?: Logger },
 ): Promise<OpenPrResult> {
   assertRemoteBranch(i.branch, i.base);
   const gh = i.repo ?? parseGithubRemote(i.remoteUrl);
@@ -443,8 +436,12 @@ export async function openPr(
         if (pr) return { ...fallback, ...pr };
       }
     }
-  } catch {
-    // network or parse failure: the compare URL still lets the owner open the PR by hand
+  } catch (err) {
+    // A network or parse failure: the compare URL still lets the owner open the PR by hand.
+    o.log?.warn(
+      { err, repo: `${gh.owner}/${gh.repo}` },
+      "github pull request not opened: the compare URL is given",
+    );
   }
   return fallback;
 }
@@ -571,6 +568,8 @@ export interface GithubCallOptions {
   /** Aborts the call early (a shutdown). An aborted call answers `failed`. */
   signal?: AbortSignal;
   now?: () => number;
+  /** Where a call that answers `failed` for a thrown error says why. */
+  log?: Logger;
 }
 
 const signalOf = (o: GithubCallOptions): AbortSignal => {
@@ -590,7 +589,7 @@ function prTarget(i: PrRef): { owner: string; repo: string } | GithubFailure {
 /** A commit's parent shas (`GET /commits/:sha`), or null when they cannot be read. */
 async function parentsOf(
   url: string,
-  o: { fetch: FetchLike; headers: Record<string, string>; signal: AbortSignal },
+  o: { fetch: FetchLike; headers: Record<string, string>; signal: AbortSignal; failed: OnFailed },
 ): Promise<string[] | null> {
   try {
     const res = await o.fetch(url, { headers: o.headers, signal: o.signal });
@@ -600,10 +599,22 @@ async function parentsOf(
     return body.parents
       .map((p) => (p as { sha?: unknown } | null)?.sha)
       .filter((sha): sha is string => typeof sha === "string");
-  } catch {
+  } catch (err) {
+    o.failed(err, "merge parents");
     return null;
   }
 }
+
+type OnFailed = (err: unknown, call: string) => void;
+
+/** Logs a call that threw (network, timeout, a body not JSON), unless the caller aborted it. */
+const onFailed =
+  (o: GithubCallOptions, repo: { owner: string; repo: string }, pr: number): OnFailed =>
+  (err, call) => {
+    if (o.signal?.aborted) return;
+    const name = `${repo.owner}/${repo.repo}`;
+    o.log?.warn({ err, repo: name, pr, call }, "github pull request call failed");
+  };
 
 /**
  * Reads a pull request: open or closed, merged or not, its base and head. For a merged one, the
@@ -630,9 +641,11 @@ export async function getPr(
         fetch: o.fetch,
         headers,
         signal,
+        failed: onFailed(o, gh, i.number),
       });
     return { ok: true, value: pr };
-  } catch {
+  } catch (err) {
+    onFailed(o, gh, i.number)(err, "read");
     return failure("failed");
   }
 }
@@ -666,7 +679,8 @@ export async function updatePr(
     if (!res.ok) return failureOf(res, now());
     const pr = prStateOf(await res.json());
     return pr ? { ok: true, value: pr } : failure("failed", res.status);
-  } catch {
+  } catch (err) {
+    onFailed(o, gh, i.number)(err, "update");
     return failure("failed");
   }
 }

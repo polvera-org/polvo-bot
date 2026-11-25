@@ -13,7 +13,7 @@ Same look as the landing page and its Connections list (`packages/ui/DESIGN-A.md
 page: rows ruled by hairlines, no fills, no boxes, no tile behind an icon. The only filled things are a banner that
 waits on you and a chat bubble.
 
-- **An agent shows its own look.** Shelf rows, starter picks, the promise list and a routine's "Asks Juno" step all
+- **An agent shows its own look.** Shelf rows, starter picks, the promise list and a routine's "Asks Polvo" step all
   draw the agent with `AgentAvatar` from its saved seed, so Juno here is the Juno you get. A listing for an agent
   opens with it at 96 px next to the pitch.
 - **Skills and routines are a Phosphor icon on the row**: a scroll for a skill; a clock, a hand or a bolt for a
@@ -32,10 +32,10 @@ In order, and each only when it has something to say:
 1. **The moment** after an add (below).
 2. **A newer version is available**: rows for things you have that have a newer version, each with the one-line
    "what changed". Only when there are any.
-3. **Good first teammates**: the catalog's four starter picks (Pixel, Juno, Scout, Quill), each in its own look, with
+3. **Good first teammates**: the catalog's four starter picks (Noor, Bram, Wren, Scout), each in its own look, with
    its blurb and a round checkbox. One you pick smiles. Pick any, press _Add N teammates_. When the catalog suggests who may hand work to whom among the
-   ones picked (and the ones you have), one **unticked** checkbox offers it, with the plain sentence ("Juno can hand
-   work to Scout and Quill. You can change this later in Team."). It is never applied unless ticked. The group
+   ones picked (and the ones you have), one **unticked** checkbox offers it, with the plain sentence ("Bram can hand
+   work to Wren. You can change this later in Team."). It is never applied unless ticked. The group
    disappears once all four are on the team.
 4. **The shelf**: a segmented control (Agents 10, Skills 12, Routines 5), one group at a time, `?show=skills` in the
    address so a link can land on one. A search box appears only in a group of 10 or more (today: skills).
@@ -67,7 +67,7 @@ for an agent, the agent itself stands next to it) → **the promise** → what i
 - **Skill**: the line an agent sees first, set off by one sky rule under a small label, then the document itself.
   A leading `# Title` is dropped (the screen's one `h1` is the name) and other `#` headings drop a level.
 - **Routine**: "When it is on" in the catalog's sentence, and its steps as a quiet read-only chain with the words
-  for each ("Asks Juno", with Juno's face). It says it is only a picture.
+  for each ("Asks Polvo", with the main agent's face). It says it is only a picture.
 
 ## After adding
 

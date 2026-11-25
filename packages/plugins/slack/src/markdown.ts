@@ -2,6 +2,7 @@
 // Ported from `cib:apps/agentd/src/render.ts` (`escapeSlack`, `mdToMrkdwn`) and
 // `cib:apps/agentd/src/slack.ts` (`chunkText`), with numbered lists, images and code-fence-aware
 // splitting added.
+import { SlackError } from "./api.js";
 
 /** Under Slack's 4,000-character guidance for one message's text. */
 export const SLACK_CHUNK = 3_900;
@@ -55,7 +56,7 @@ export function toMrkdwn(markdown: string): string {
  * cut in two is closed at the end of one piece and reopened at the start of the next.
  */
 export function splitText(text: string, max = SLACK_CHUNK): string[] {
-  if (max < 20) throw new Error("max is too small");
+  if (max < 20) throw new SlackError("invalid_input", "max is too small");
   const out: string[] = [];
   let rest = text;
   let reopen = false;

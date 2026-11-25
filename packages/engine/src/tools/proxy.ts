@@ -10,13 +10,13 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
+import { clip } from "@polvo/base";
 import type { Logger, ToolOutcome } from "@polvo/kernel";
 import { z } from "zod";
 
 import type { EngineApprovals } from "../approvals/index.js";
 import { BROKER_PATH, HIDDEN_TOOL_MESSAGE, hiddenFromComputer } from "../computer/index.js";
 import type { CredentialBroker } from "../computer/index.js";
-import { clip } from "../core/util.js";
 import type { Extensions, HostTool } from "../extension/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import { Holds } from "./hold.js";
@@ -101,6 +101,7 @@ function jsonSchemaOf(schema: z.ZodType): unknown {
     delete out.$schema;
     return out.type === "object" ? out : { type: "object", properties: {} };
   } catch {
+    // ignore: a schema zod cannot convert is offered as a plain object
     return { type: "object", properties: {} };
   }
 }
@@ -120,7 +121,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
         if (!tool.available || (await tool.available(scope))) out.push(tool);
       } catch (err) {
         log.warn(
-          { tool: tool.name, err: redactor.redactError(err) },
+          { tool: tool.name, err },
           "host tool availability failed",
         );
       }
@@ -148,7 +149,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
           description = await tool.describe(scope);
         } catch (err) {
           log.warn(
-            { tool: tool.name, err: redactor.redactError(err) },
+            { tool: tool.name, err },
             "host tool description failed",
           );
         }
@@ -309,7 +310,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
       try {
         return await deps.permission.ask(scope, args, p._meta);
       } catch (err) {
-        log.error({ err: redactor.redactError(err) }, "permission tool failed");
+        log.error({ err }, "permission tool failed");
         return {
           text: JSON.stringify({ behavior: "deny", message: "The app could not ask the owner." }),
           isError: false,
@@ -385,6 +386,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
     try {
       rpc = JSON.parse(raw) as RpcRequest;
     } catch {
+      // ignore: not JSON: answered with a parse error
       return send(res, 400, rpcError(null, -32700, "parse error"));
     }
     if (!rpc || typeof rpc !== "object" || Array.isArray(rpc) || typeof rpc.method !== "string")
@@ -439,7 +441,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
       return new Promise((resolve, reject) => {
         const s = createServer((req, res) => {
           handle(req, res).catch((err: unknown) => {
-            log.error({ err: redactor.redactError(err) }, "tool proxy request failed");
+            log.error({ err }, "tool proxy request failed");
             send(res, 500, rpcError(null, -32603, "internal error"));
           });
         });

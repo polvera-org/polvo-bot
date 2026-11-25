@@ -1,7 +1,12 @@
+import { DbError } from "./db-error.js";
 import { sqliteUniqueMatches } from "./sqlite/constraints.js";
 
+export { DbError } from "./db-error.js";
+export type { DbErrorCode } from "./db-error.js";
+
 /**
- * The driver's error behind `err`: the first error with a `code` along its `cause` chain.
+ * The driver's error behind `err`: the first error with a `code` along its `cause` chain, past
+ * this package's own errors (a {@link DbError}'s code is not the driver's).
  * node:sqlite errors carry `code: "ERR_SQLITE_ERROR"` and the SQLite result code in `errcode`.
  */
 function driverError(
@@ -10,7 +15,7 @@ function driverError(
   let cur: unknown = err;
   for (let depth = 0; depth < 5 && typeof cur === "object" && cur !== null; depth++) {
     const { code, cause } = cur as { code?: unknown; cause?: unknown };
-    if (typeof code === "string") return cur as { code: string };
+    if (typeof code === "string" && !(cur instanceof DbError)) return cur as { code: string };
     cur = cause;
   }
   return undefined;
@@ -61,10 +66,9 @@ export function isUniqueViolation(err: unknown, constraint?: string): boolean {
  * A space's storage is gone or never existed: its SQLite file (purged, destroyed, or a schema
  * name no space was provisioned with). Postgres fails the same call on the missing schema.
  */
-export class SpaceNotFoundError extends Error {
-  readonly code = "space_not_found";
+export class SpaceNotFoundError extends DbError<"space_not_found"> {
   constructor(readonly schemaName: string) {
-    super(`space ${schemaName} does not exist: it was never provisioned, or it was purged`);
+    super("space_not_found", `space ${schemaName} does not exist: it was never provisioned, or it was purged`);
     this.name = "SpaceNotFoundError";
   }
 }

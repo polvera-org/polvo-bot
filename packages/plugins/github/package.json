@@ -25,6 +25,7 @@
     "fake-github": "node dist/testing/serve.js"
   },
   "dependencies": {
+    "@polvo/base": "workspace:*",
     "@polvo/db": "workspace:*",
     "@polvo/kernel": "workspace:*",
     "@polvo/shared": "workspace:*",

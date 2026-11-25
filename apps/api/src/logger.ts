@@ -37,7 +37,7 @@ export function onShutdownSignals(
     close().then(
       () => exit(0),
       (err: unknown) => {
-        log.error({ err: err instanceof Error ? err.message : String(err) }, "shutdown failed");
+        log.error({ err }, "shutdown failed");
         exit(1);
       },
     );

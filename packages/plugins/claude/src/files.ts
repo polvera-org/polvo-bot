@@ -5,6 +5,8 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 
 import type { RunRequest, RunSkill } from "@polvo/kernel";
 
+import { ClaudeError } from "./errors.js";
+
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o750;
 
@@ -73,7 +75,7 @@ function insideDir(root: string, path: string): string {
   const target = resolve(root, path);
   const rel = relative(root, target);
   if (!rel || rel.startsWith("..") || rel.startsWith(sep) || resolve(root, rel) !== target)
-    throw new Error(`skill file "${path}" escapes its skill directory`);
+    throw new ClaudeError("bad_path", `skill file "${path}" escapes its skill directory`);
   return target;
 }
 

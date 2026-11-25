@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { arr, bool, json, nullable, ts } from "../src/codec.js";
-import { dbConfigFrom, describeDb, implicitSqliteWarning } from "../src/index.js";
+import { DbError, dbConfigFrom, describeDb, implicitSqliteWarning } from "../src/index.js";
 import { render, sql } from "../src/sql.js";
 
 describe("sql tag", () => {
@@ -46,6 +46,7 @@ describe("sql tag", () => {
     );
     expect(() => sql.id('a"; DROP')).toThrow(/invalid identifier/);
     expect(() => sql.id("Runs")).toThrow(/invalid identifier/);
+    expect(() => sql.id("Runs")).toThrow(DbError);
   });
 
   it("refuses undefined (a missing field is a bug, not NULL)", () => {
@@ -111,6 +112,13 @@ describe("dbConfigFrom", () => {
     expect(() => dbConfigFrom({})).toThrow(/POLVO_DATA_DIR/);
     expect(() => dbConfigFrom({ POLVO_DB: "sqlite:rel/dir" })).toThrow(/absolute/);
     expect(() => dbConfigFrom({ POLVO_DB: "mysql://h/d" })).toThrow(/postgres:\/\/ or sqlite:/);
+    let thrown: unknown;
+    try {
+      dbConfigFrom({});
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toMatchObject({ name: "DbError", code: "config" });
   });
 });
 

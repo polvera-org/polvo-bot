@@ -13,8 +13,10 @@ pnpm --filter @polvo/api polvo migrate   # landlord + space migrations
 pnpm --filter @polvo/api dev             # tsx watch src/main.ts
 ```
 
-Ops commands (built `bin/polvo.mjs`; from the repo root: `pnpm polvo <command>`, which reads
-`apps/api/.env` when the database is not already set in the environment):
+Ops commands (built `bin/polvo.mjs`; from the repo root: `pnpm polvo <command>`). The command
+reads `apps/api/.env` when it exists, and takes from it only what the shell left unset. The
+database is one setting: when the shell sets `POLVO_DB` or `DATABASE_URL`, neither comes from the
+file (`src/ops/env-file.ts`).
 
 - `polvo migrate` runs every migration.
 - `polvo reset-password --email <email>` reads the new password from stdin, rehashes it and ends
@@ -32,8 +34,8 @@ Ops commands (built `bin/polvo.mjs`; from the repo root: `pnpm polvo <command>`,
   ([deploy/workspace](../../deploy/workspace/README.md#backup-and-restore)).
 
 The database comes from `POLVO_DB` (`sqlite:/absolute/dir` or `postgres://…`), else
-`DATABASE_URL` (Postgres), else SQLite under `$POLVO_DATA_DIR/db`; the boot log names it
-(`database: …`). On SQLite one process holds the database: a command above that needs it while
+`DATABASE_URL` (Postgres), else SQLite under `$POLVO_DATA_DIR/db`; the boot log line `database opened` names it in its
+`database` field (`sqlite <dir>` or `postgres <host>/<db>`). On SQLite one process holds the database: a command above that needs it while
 the server runs stops with "The polvo server (pid N) has this SQLite database open"; stop the
 server first (`db-backup` and `db-user-count` work beside it).
 
@@ -47,6 +49,92 @@ TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api pnpm --filter 
 
 On Postgres without a reachable database the database suites are skipped with a warning. `TEST_LOG_LEVEL=error`
 shows server errors while debugging.
+
+## Configuration
+
+`loadConfig(env)` in `src/config.ts` (with the slices in `src/config/`) is the only parser of the
+server's environment. Compose hands each package a typed slice of the result, and plugins a string
+map built from it (`config/plugins.ts`); no package reads `process.env`. Templates with comments:
+[`.env.example`](.env.example) for the by-hand path, and
+[`deploy/workspace/env.example`](../../deploy/workspace/env.example) for the workspace container.
+
+Every value is trimmed, and an empty value counts as unset. A bad value is one of two things:
+
+- **A problem.** The API lists every problem together on stderr and exits with code 2. It does not
+  start.
+- **A warning.** The default applies, and the boot log has one `configuration warning` line per
+  value, with the text in its `warning` field.
+
+A failure after the configuration was read (the database cannot be opened, a port is taken) exits
+with code 3, "polvo could not start".
+
+**Database, addresses and secrets**
+
+| Variable | Type and default | Bad value |
+| --- | --- | --- |
+| `POLVO_DATA_DIR` | path, required | missing: problem |
+| `POLVO_DB` | `sqlite:/absolute/dir` or `postgres://…`. Unset: SQLite in `$POLVO_DATA_DIR/db` | a relative SQLite dir, or set together with `DATABASE_URL`: problem |
+| `DATABASE_URL` | `postgres://…`, Postgres (installs from before SQLite was the default) | see `POLVO_DB` |
+| `POLVO_PUBLIC_URL` | URL, required. Its origin is the one sign-in and CSRF check | missing or not a URL: problem |
+| `POLVO_PAGES_URL` | URL. Unset: pages are local-only | not a URL: problem |
+| `POLVO_ALLOWED_HOSTS` | host names, comma-separated. The hosts of the two URLs above and loopback names are always allowed | not a host name (a scheme, port or path): problem |
+| `POLVO_HOST` | default `127.0.0.1` | |
+| `POLVO_PORT` | whole number 0–65535, default `4420` | problem |
+| `POLVO_MCP_PORT`, `POLVO_PAGES_PORT`, `POLVO_EGRESS_PORT` | whole number 0–65535 (0 picks a free port), defaults `4421`, `4430`, `4422` | problem |
+| `BETTER_AUTH_SECRET` | at least 32 characters, required | problem |
+| `CREDENTIALS_MASTER_KEY` | 64 hex characters. Unset: saving a login answers 503 `not_configured` | problem |
+| `POLVO_SETUP_TOKEN` | string. Not needed on loopback with `POLVO_ISOLATION=none` | |
+| `POLVO_AUTH_RATE_LIMIT` | whole number 0–10000, default `10` sign-in and setup tries per client address per minute; `0` turns the limit off | problem |
+| `POLVO_TRUSTED_PROXY` | addresses or CIDRs, default `127.0.0.1/32`. Read only with `users` isolation | wider than /24 (IPv4) or /64 (IPv6), `192.168.65.1`, or loopback inside the workspace container: problem |
+| `POLVO_WEB_DIST` | path of the built web app. Unset: the API serves no files | |
+| `NODE_ENV` | `production`: `__Host-` cookies, and no plain-http git base (see `POLVO_GITHUB_GIT_BASE`) | |
+| `POLVO_LOG_LEVEL` | pino level, default `info` | |
+| `POLVO_OPENROUTER_API_KEY`, `POLVO_TAVILY_API_KEY` | string. Unset: the router, writing helpers and `ask_web` (OpenRouter) or `search_web` (Tavily) work only in a space that saved its own key | |
+| `POLVO_ROUTER_MODEL`, `POLVO_ROUTER_FALLBACK` | model ids. Unset: `@polvo/router`'s defaults | |
+| `POLVO_VAPID_PUBLIC_KEY`, `POLVO_VAPID_PRIVATE_KEY`, `POLVO_VAPID_SUBJECT` | Web Push: all three or none. The subject is `mailto:` or `https://` | one or two set, a bad key pair or subject: problem |
+
+**Isolation and runs**
+
+| Variable | Type and default | Bad value |
+| --- | --- | --- |
+| `POLVO_ISOLATION` | `users` (default) or `none` | any other value: problem. `none` without `POLVO_UNSAFE_NO_ISOLATION=1`, or inside the workspace container: problem |
+| `POLVO_UNSAFE_NO_ISOLATION` | `1` or `0` | problem |
+| `POLVO_WORKSPACE` | `container`, set by the workspace entrypoint once the firewall loaded. Never set it by hand | |
+| `POLVO_AGENT_POOL` | uid range `first-last`, spaces allowed, `1 ≤ first ≤ last`. Required with `users` | problem, including a range that starts at 0 |
+| `POLVO_UNTRUSTED_POOL` | uid range, as above. Unset: no sandbox slots (GitHub Auto fix cannot run checks) | problem, also when it overlaps `POLVO_AGENT_POOL` |
+| `POLVO_HARNESS_CHECK_UID`, `POLVO_HARNESS_LOGIN_UID` | uid 1–65533, outside both pools, not the same. Set by the workspace entrypoint | problem |
+| `POLVO_REQUIRE_ISOLATION` | `1` or `0`, default `0`. `1`: the API does not start unless the walls' self-test passes | not `1`/`0`, or `1` with `POLVO_ISOLATION=none`: problem |
+| `POLVO_MAX_RUNS` | whole number 1–64, default `4` | problem |
+| `POLVO_TEST_PG_URL` | `postgres://` URL of a separate Postgres for the runs' test databases. Unset: off | not a `postgres://` URL, or the live database's host and port: problem |
+| `POLVO_EGRESS_ALLOW` | extra hosts or `*.domain` runs may reach with network off, separated by commas or white space | an entry that is not a host name: warning, the entry is ignored |
+| `POLVO_AUTONOMY` | unset, empty or `on`: each agent's own setting decides. Anything else: off for every agent | |
+| `POLVO_COMPUTER` | only `on` turns the agent's computer on | |
+| `POLVO_MIN_FREE_GB` | number of GB left free on the data disk, default `5`; `0` turns it off | problem |
+| `POLVO_MODEL_PROXY` | `off` turns the model proxy off | |
+| `POLVO_MODEL_PROXY_PORT` | whole number ≥ 0, default `4423` | warning, the default |
+| `POLVO_SANDBOX_REGISTRY` | hosts a sandboxed check may reach for packages, separated by commas or white space. Unset: `registry.npmjs.org`. Set but empty: none | |
+| `POLVO_SANDBOX_CONCURRENCY` | whole number ≥ 1. Unset: the container's memory limit / 2.5 GB, at least 1 | warning, the default |
+| `POLVO_CHECK_TIMEOUT_MS` | whole number ≥ 1, default 20 minutes | warning, the default |
+
+**Plugins and harness CLIs**
+
+| Variable | Type and default | Bad value |
+| --- | --- | --- |
+| `POLVO_CLAUDE_BIN`, `POLVO_CURSOR_BIN` | path. Unset: the installed CLI in the container, else the CLI on `PATH` | |
+| `POLVO_BUILD_PATH` | directories, separated by `:`, put first on every run's `PATH`. Unset: derived from node, pnpm, npm and git | |
+| `POLVO_HARNESS_AUTO_INSTALL` | `claude`, `cursor` or both, comma-separated. Container only | another name: problem |
+| `POLVO_SANDBOX_DOMAINS` | passed to the plugins as written (the Claude plugin parses it) | |
+| `POLVO_PLUGIN_STRICT` | `1`: a plugin's undeclared service use is refused, not only audited | not `1`/`0`: warning, off |
+| `POLVO_SLACK_API_BASE` | the Slack plugin's API base (tests: its fake). Unset: slack.com | |
+| `POLVO_GITHUB_API_BASE`, `POLVO_GITHUB_GIT_BASE` | `http(s)://` URL, trailing `/` removed. Dev and test setups only (a fake GitHub); never set them on an install. Plain http to the git base is allowed only to a loopback address outside production | not an `http(s)://` URL: problem |
+| `HOME`, `USER`, `PATH` | the process's own, handed to plugins as set | |
+
+Problems name the value only for settings that are not secret. A secret (`BETTER_AUTH_SECRET`,
+`CREDENTIALS_MASTER_KEY`, the API keys, the database URLs) is never echoed.
+
+The ops CLI (`bin/polvo.mjs`, `src/ops/cli.ts`) reads only what each command needs, through the
+same parsers. `POLVO_ISOLATION` there is lenient: `none` is none, anything else is `users`, and the
+missing acknowledgement is not an error.
 
 ## Auth rules
 

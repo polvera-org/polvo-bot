@@ -1,5 +1,5 @@
 // The container installer (deploy/workspace/install.sh), its `polvo` command and the volume mode of
-// deploy/homelab/backup.sh and restore.sh, run against stubs: `docker`, `podman`, `docker-compose`,
+// deploy/workspace/backup.sh and restore.sh, run against stubs: `docker`, `podman`, `docker-compose`,
 // `brew`, `colima`, `curl`, `open`, `sudo`, `uname` and `sysctl` are small scripts in a temp
 // folder, and PATH holds only them plus links to the real basic tools (so a real docker on this
 // machine is never reached). Every stub logs its arguments; the tests read the log and the files.
@@ -1117,7 +1117,7 @@ test("m4: the installed install.sh ignores a polvo clone planted above the insta
   const w = await installed();
   for (const [f, body] of [
     ["deploy/workspace/compose.yaml", "planted"],
-    ["deploy/homelab/backup.sh", "planted"],
+    ["deploy/workspace/backup.sh", "planted"],
     ["apps/api/src/compose.ts", 'const API_VERSION = "6.6.6";\n'],
   ]) {
     mkdirSync(path.dirname(path.join(w.base, f)), { recursive: true });
@@ -1144,8 +1144,8 @@ function fakeClone(root, installSh = INSTALL) {
       "polvo",
     ].map((f) => [`deploy/workspace/${f}`, path.join(ROOT, "deploy/workspace", f)]),
     ["deploy/workspace/install.sh", installSh],
-    ["deploy/homelab/backup.sh", path.join(ROOT, "deploy/homelab/backup.sh")],
-    ["deploy/homelab/restore.sh", path.join(ROOT, "deploy/homelab/restore.sh")],
+    ["deploy/workspace/backup.sh", path.join(ROOT, "deploy/workspace/backup.sh")],
+    ["deploy/workspace/restore.sh", path.join(ROOT, "deploy/workspace/restore.sh")],
   ];
   for (const [rel, from] of files) {
     mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });

@@ -49,7 +49,8 @@ export function carriesSecret(
     try {
       hay = JSON.stringify(result);
     } catch {
-      hay = undefined; // not serializable: cannot reach a prompt or an event as is
+      // ignore: not serializable, so it cannot reach a prompt or an event as is
+      hay = undefined;
     }
   }
   return hay !== undefined && needles.some((n) => hay.includes(n));

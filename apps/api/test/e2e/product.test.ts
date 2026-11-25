@@ -40,7 +40,7 @@ describe.skipIf(!reachable)("the composed product", () => {
   let slack: FakeSlack;
   let slackApp: ReturnType<FakeSlack["addApp"]>;
   let c: Client;
-  let pixelId: string;
+  let noorId: string;
 
   beforeAll(async () => {
     db = await throwawayDb();
@@ -66,11 +66,11 @@ describe.skipIf(!reachable)("the composed product", () => {
   it("fresh install: setup creates the owner, a space and a starter; sign in; chat streams to the end", async () => {
     const status = await c.get<{ needed: boolean; tokenRequired: boolean; harnesses: unknown[]; starters: { id: string }[] }>("/api/setup");
     expect(status.json).toMatchObject({ needed: true, tokenRequired: false });
-    expect(status.json.starters.map((s) => s.id)).toContain("core/pixel");
+    expect(status.json.starters.map((s) => s.id)).toContain("core/noor");
 
-    const s = await setupOwner(c, "core/pixel");
+    const s = await setupOwner(c, "core/noor");
     expect(s.agentId).toBeTruthy();
-    pixelId = s.agentId!;
+    noorId = s.agentId!;
     expect((await c.get<{ needed: boolean }>("/api/setup")).json.needed).toBe(false);
 
     // Sign out, then in again.
@@ -78,9 +78,9 @@ describe.skipIf(!reachable)("the composed product", () => {
     expect((await c.get("/api/threads")).status).toBe(401);
     await signIn(c);
 
-    const thread = await threadOf(c, pixelId);
-    stack.fake.script(fakeScripts.reply("Hello, I am Pixel."));
-    const { runId } = await send(c, thread, "Hi Pixel");
+    const thread = await threadOf(c, noorId);
+    stack.fake.script(fakeScripts.reply("Hello, I am Noor."));
+    const { runId } = await send(c, thread, "Hi Noor");
     const { frames } = await c.stream(runId);
     expect(frames[0]).toMatchObject({ event: "run.status", data: { status: "queued" } });
     expect(frames.at(-1)).toMatchObject({ event: "run.status", data: { status: "succeeded" } });
@@ -88,11 +88,11 @@ describe.skipIf(!reachable)("the composed product", () => {
     const ids = frames.map((f) => Number(f.id));
     expect(ids).toEqual([...ids].sort((a, b) => a - b));
     expect(new Set(ids).size).toBe(ids.length);
-    expect(frames.filter((f) => f.event === "text.delta").map((f) => f.data.text).join("")).toBe("Hello, I am Pixel.");
+    expect(frames.filter((f) => f.event === "text.delta").map((f) => f.data.text).join("")).toBe("Hello, I am Noor.");
 
     const page = await c.get<{ items: { kind: string }[]; events: { type: string; text?: string }[] }>(`/api/threads/${thread}/messages`);
     expect(page.status).toBe(200);
-    expect(page.json.events.filter((e) => e.type === "text.delta").map((e) => e.text).join("")).toBe("Hello, I am Pixel.");
+    expect(page.json.events.filter((e) => e.type === "text.delta").map((e) => e.text).join("")).toBe("Hello, I am Noor.");
     const listed = (await c.get<{ items: { id: string; lastMessage: unknown }[] }>("/api/threads")).json.items.find((t) => t.id === thread);
     expect(listed?.lastMessage).not.toBeNull();
   });

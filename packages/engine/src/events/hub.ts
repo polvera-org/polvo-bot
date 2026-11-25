@@ -6,12 +6,12 @@
 //   2. select rows with seq > after and send them
 //   3. send what was buffered beyond the last row, then pass live events straight through
 //   4. end after the terminal event
+import { sleep } from "@polvo/base";
 import { isTerminalRunState } from "@polvo/kernel";
 import type { RunEvent, RunState, SpaceRef } from "@polvo/kernel";
 import { getRun, listRunEvents } from "@polvo/db";
 
 import { eventFromParts } from "../core/canonical.js";
-import { sleep } from "../core/util.js";
 
 export interface EventSink {
   send(event: RunEvent): void;

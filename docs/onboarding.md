@@ -11,8 +11,9 @@ team. Workers are never the first thing you meet.
 3. **Main agent.** Its name (prefilled with Polvo), its look (six characters drawn by the engine,
    more on request) and how it talks (five personalities, each a set of the agent editor's traits).
    A ready-made agent's name is refused, because hand-offs find teammates by name.
-4. **Its team.** The starters (Pixel, Juno, Scout, Quill), all picked by default. Picking none is
-   allowed; you can add them later from the Market.
+4. **Its team.** The starters (Noor, Bram, Wren, Scout: clarifier, builder, reviewer, researcher),
+   all picked by default. Picking none is allowed; you can add them, and Pixel, Juno, Quill and
+   Sweep, later from the Market.
 5. **Space.** The name of your first space.
 6. **Setup code.** Only when the server asks for `POLVO_SETUP_TOKEN` (never on a loopback
    development install).
@@ -47,4 +48,8 @@ would make a loop or too long a chain is left out.
 ## Installs set up before the main agent existed
 
 The main agent is also a ready-made agent in the Market, first on the shelf. Add it there, rename it
-and set its traits in its editor, and draw its lines to the team on the team screen.
+and set its traits in its editor, and draw its lines to the team on the team screen. The team
+screen suggests a line from the main agent to every ready-made agent you have (the catalog's
+`team.json`), and also when you add one from the Market later. When a plugin installs core agents
+it needs (Bram and Wren with the GitHub plugin, when missing), the line from the main agent to each
+of them is drawn at once, unless it would make a loop or a chain longer than 3 hops.

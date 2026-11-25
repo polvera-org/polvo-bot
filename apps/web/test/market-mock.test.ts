@@ -95,12 +95,12 @@ describe("market mock: the catalog", () => {
 
   it("serves a listing in full: instructions, skill body, graph, first message", async () => {
     const s = server();
-    const pixel = await call<{
+    const bram = await call<{
       content: { kind: string; instructions: string; firstMessage: string };
-    }>(s, "GET", `/market/${enc("core/pixel")}`);
-    expect(pixel.body.content.kind).toBe("agent");
-    expect(pixel.body.content.instructions).toMatch(/^You are Pixel/);
-    expect(pixel.body.content.firstMessage).toMatch(/^Hi Pixel/);
+    }>(s, "GET", `/market/${enc("core/bram")}`);
+    expect(bram.body.content.kind).toBe("agent");
+    expect(bram.body.content.instructions).toMatch(/^You are Bram/);
+    expect(bram.body.content.firstMessage).toMatch(/^Hi Bram/);
     const skill = await call<{ content: { body: string; description: string } }>(
       s,
       "GET",
@@ -210,7 +210,7 @@ describe("market mock: adding, undoing, removing", () => {
       }>(s, "GET", `/agents/${res.body.id}`)
     ).body;
     expect(agent.isBundled).toBe(true);
-    expect(agent.bundledVersion).toBe("1");
+    expect(agent.bundledVersion).toBe("3");
     expect(agent.skills).toHaveLength(2);
     expect(agent.traits).toEqual(["warm", "quick", "asks-first"]);
     const again = await call(s, "POST", `/market/${enc("core/juno")}/install`);
@@ -252,10 +252,12 @@ describe("market mock: adding, undoing, removing", () => {
     ).body;
     expect(auto.enabled).toBe(false);
     expect(auto.marketEntryId).toBe("core/morning-summary");
-    const juno = (
+    // the routine runs as the main agent, which holds the owner's priorities
+    const lead = (
       await call<{ items: { id: string; name: string }[] }>(s, "GET", "/agents")
-    ).body.items.find((a) => a.name === "Juno");
-    expect(auto.nodes.find((n) => n.config.agentId)?.config.agentId).toBe(juno?.id);
+    ).body.items.find((a) => a.name === "Polvo");
+    expect(lead).toBeTruthy();
+    expect(auto.nodes.find((n) => n.config.agentId)?.config.agentId).toBe(lead?.id);
   });
 
   it("takes back exactly what an add created", async () => {
@@ -303,9 +305,9 @@ describe("market mock: adding, undoing, removing", () => {
     const res = await call<{ added: number }>(s, "POST", "/market/team", {
       entryIds: ["core/juno", "core/scout", "core/quill"],
     });
-    // juno -> scout, juno -> quill, quill -> scout
-    expect(res.body.added).toBe(3);
-    expect(await edges()).toBe(before + 3);
+    // juno -> scout, quill -> scout (Juno plans; it hands no writing to Quill)
+    expect(res.body.added).toBe(2);
+    expect(await edges()).toBe(before + 2);
     expect(
       (await call<{ added: number }>(s, "POST", "/market/team", { entryIds: [] })).body.added,
     ).toBe(0);

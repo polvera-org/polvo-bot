@@ -218,9 +218,25 @@ describe("team shape", () => {
   });
 
   it("teamFor keeps only edges between installed agents", () => {
-    expect(catalog.teamFor(["core/juno"])).toEqual([]);
-    expect(catalog.teamFor(["core/juno", "core/bram"]).map((e) => `${e.from}>${e.to}`)).toEqual(["core/juno>core/bram"]);
+    expect(catalog.teamFor(["core/bram"])).toEqual([]);
+    expect(catalog.teamFor(["core/bram", "core/wren"]).map((e) => `${e.from}>${e.to}`)).toEqual(["core/bram>core/wren"]);
     expect(catalog.teamFor(agentKeys)).toEqual(catalog.team);
+  });
+
+  it("gives the main agent a line to every other bundled agent", () => {
+    const from = new Set(catalog.team.filter((e) => e.from === "core/lead").map((e) => e.to));
+    expect([...agentKeys].filter((k) => k !== "core/lead" && !from.has(k))).toEqual([]);
+    expect(catalog.team.some((e) => e.to === "core/lead")).toBe(false);
+  });
+
+  it("keeps Juno a planner: lines to Noor and Scout only", () => {
+    expect(catalog.team.filter((e) => e.from === "core/juno").map((e) => e.to).sort()).toEqual(["core/noor", "core/scout"]);
+  });
+
+  it("has no chain from the main agent longer than the 3 hops delegate allows", () => {
+    const longest = (k: string): number =>
+      Math.max(0, ...catalog.team.filter((e) => e.from === k).map((e) => 1 + longest(e.to)));
+    expect(longest("core/lead")).toBeLessThanOrEqual(3);
   });
 });
 
@@ -233,7 +249,7 @@ describe("starter picks", () => {
       expect(s.firstMessage.length).toBeGreaterThan(20);
       expect(s.blurb.length).toBeGreaterThan(0);
     }
-    expect(catalog.starters[0]!.agent).toBe("core/pixel");
+    expect(catalog.starters.map((s) => s.agent)).toEqual(["core/noor", "core/bram", "core/wren", "core/scout"]);
   });
 
   it("have a first message that can be sent as it is: no blank left to fill in", () => {
@@ -298,6 +314,60 @@ describe("the builder and the reviewer (they also run GitHub's fixes and reviews
   });
 });
 
+describe("planner, clarifier and writer", () => {
+  const of = (k: string) => bundle.agents.find((a) => a.key === k)!.instructions;
+  const skill = (k: string) => bundle.skills.find((s) => s.key === k)!.body;
+  const whenUnsure = (t: string) => t.slice(t.indexOf("When unsure:"));
+
+  it("do not wait for the owner when a teammate or a routine handed them the work", () => {
+    for (const k of ["core/juno", "core/noor", "core/quill"])
+      expect(whenUnsure(of(k)), k).toMatch(/teammate .*(handed|gave)|routine/i);
+  });
+
+  it("name skills only by their exact quoted name", () => {
+    const names = new Set(bundle.skills.map((s) => s.name));
+    for (const t of [...bundle.agents.map((a) => a.instructions), ...bundle.skills.map((s) => s.body)]) {
+      expect(t).not.toMatch(/break-down skill|house voice skill/i);
+      for (const m of t.matchAll(/"([^"]+)" skill/g)) expect(names.has(m[1]!), m[1]).toBe(true);
+    }
+  });
+
+  it("Juno returns a plan and leaves running it to others; it asks Noor and Scout", () => {
+    expect(bundle.agents.find((a) => a.key === "core/juno")!.description).toMatch(/Returns a plan; does not run it/);
+    expect(of("core/juno")).toMatch(/you do not start the steps/);
+    expect(of("core/juno")).not.toMatch(/hand (work|those|it) to/i);
+    expect(of("core/juno")).toMatch(/ask Noor/);
+    expect(of("core/noor")).toMatch(/ask Scout/);
+    expect(of("core/quill")).toMatch(/ask Scout/);
+  });
+
+  it("Define done numbers its checks and gives the note back to whoever asked", () => {
+    expect(skill("core/define-done")).toMatch(/D1, D2/);
+    expect(skill("core/define-done")).toMatch(/to whoever asked/);
+    expect(skill("core/define-done")).not.toMatch(/planner/);
+  });
+
+  it("Quill keeps voice work apart from docs, stays in the task, and posts only after approval", () => {
+    const q = of("core/quill");
+    expect(q).toMatch(/Docs and changelogs: match the style already in the repository/);
+    expect(q).toMatch(/Never commit, push or discard; offer `\/commit`/);
+    expect(q).toMatch(/Never read `\.env` files or write secrets/);
+    expect(q).toMatch(/change only the files the task needs/);
+    expect(q).toMatch(/only after the owner approved the exact text/);
+  });
+
+  it("a changelog in a routine or a hand-off changes no file", () => {
+    expect(skill("core/write-a-changelog")).toMatch(/only when the owner asked for it in this chat/);
+    const friday = bundle.automations.find((a) => a.key === "core/friday-changelog")!;
+    expect(JSON.stringify(friday.graph)).toMatch(/do not edit, add or commit files/);
+  });
+
+  it("the daily routines and the memory tidy run as the main agent, which holds the priorities", () => {
+    for (const k of ["core/morning-summary", "core/plan-my-day", "core/weekly-memory-tidy"])
+      expect(bundle.automations.find((a) => a.key === k)!.agents, k).toEqual(["core/lead"]);
+  });
+});
+
 describe("the main agent", () => {
   const lead = catalog.lead!;
   const agent = bundle.agents.find((a) => a.key === lead?.agent)!;
@@ -328,7 +398,7 @@ describe("the main agent", () => {
     expect(lead.firstMessage).toMatch(/^Hi\b/);
     expect(lead.firstMessage).not.toMatch(/\.\.\.|…|\[[^\]]*\]|<[^>]*>/);
     expect(lead.firstMessage).toMatch(/what you and your team can do/);
-    expect(lead.firstMessage).toMatch(/two or three questions about my business/);
+    expect(lead.firstMessage).toMatch(/two or three questions about my project/);
     expect(lead.firstMessage).toMatch(/suggest a first thing/);
   });
 });
@@ -354,7 +424,7 @@ describe("listings", () => {
       "core/pixel", "core/build-a-page", "core/house-voice", "core/keep-memory-tidy",
     ]);
     expect(catalog.installSet("core/morning-summary")).toEqual({
-      agents: ["core/juno"], skills: ["core/break-down-a-request", "core/keep-memory-tidy"], automations: ["core/morning-summary"],
+      agents: ["core/lead"], skills: ["core/break-down-a-request", "core/keep-memory-tidy"], automations: ["core/morning-summary"],
     });
     expect(catalog.listing("core/morning-summary")!.addsText).toContain("switched off");
     expect(catalog.installSet("core/build-a-page")).toEqual({ agents: [], skills: ["core/build-a-page"], automations: [] });

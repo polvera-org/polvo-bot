@@ -18,6 +18,8 @@ export {
   createSlackApi,
   isAuthError,
   SlackApiError,
+  SlackError,
+  type SlackErrorCode,
   SLACK_API_BASE,
   type FetchLike,
   type SlackApi,

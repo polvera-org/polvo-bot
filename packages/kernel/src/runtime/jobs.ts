@@ -109,6 +109,7 @@ export function createJobScope(o: {
           resolve();
         },
         () => {
+          // ignore: only the settling matters here; the caller handles the rejection
           clock.clearTimeout(h);
           resolve();
         },
@@ -169,6 +170,7 @@ export function createJobScope(o: {
         "job",
         (signal) => {
           const p = Promise.resolve(s.spec.tick(signal, { lastRunAt, overdueBy }));
+          // ignore: tracks the flight only; the failure is handled where `raw` is awaited
           s.running = p.then(
             () => undefined,
             () => undefined,
@@ -180,6 +182,7 @@ export function createJobScope(o: {
         { ms: s.timeoutMs, signal: scopeCtl.signal },
       );
       raw.catch(() => {
+        // ignore: settles the flight only; the failure is handled where `raw` is awaited
         if (!s.running) resolve();
       });
     });
@@ -207,7 +210,7 @@ export function createJobScope(o: {
       s.lastError = errorMessage(err);
       failures.report(spaceId, pluginId, "job", err);
       log.warn(
-        { plugin: pluginId, space: spaceId, job: s.spec.id, failures: s.failures, err: s.lastError },
+        { pluginId, spaceId, job: s.spec.id, failures: s.failures, err },
         "job tick failed",
       );
       next = backoffMs(s);
@@ -267,7 +270,7 @@ export function createJobScope(o: {
       if (typeof key !== "string" || !key) throw new KernelError("invalid_registration", "run: a key is required");
       const k = keyOf("run", key);
       if (inflight.has(k)) {
-        log.debug({ plugin: pluginId, space: spaceId, job: key }, "job already running: skipped");
+        log.debug({ pluginId, spaceId, job: key }, "job already running: skipped");
         return;
       }
       let settle!: () => void;
@@ -290,7 +293,7 @@ export function createJobScope(o: {
           if (!own) settle();
           if (scopeCtl.signal.aborted) return;
           failures.report(spaceId, pluginId, "job", err);
-          log.warn({ plugin: pluginId, space: spaceId, job: key, err: errorMessage(err) }, "job failed");
+          log.warn({ pluginId, spaceId, job: key, err }, "job failed");
         },
       );
       void tracked.then(() => {

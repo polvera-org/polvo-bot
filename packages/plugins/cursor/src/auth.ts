@@ -28,7 +28,7 @@ export const fixedAuth =
   (fn) =>
     fn(auth);
 
-export const hasKeyEnv =(env: Record<string, string>): boolean => Boolean(env[API_KEY_ENV]);
+export const hasKeyEnv = (env: Record<string, string>): boolean => Boolean(env[API_KEY_ENV]);
 
 /** The variables `auth` adds to the child env. Only HOME, USER, LOGNAME or the key. */
 export function authEnv(auth: CursorAuth): Record<string, string> {

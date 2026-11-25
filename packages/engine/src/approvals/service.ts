@@ -1,6 +1,7 @@
 // Approvals (architecture 7.3). The row is the truth: bound to the exact action, decided by one
 // compare-and-set statement, consumed at most once. Everything in memory here is a wake-up for
 // someone waiting on a row, never the decision itself.
+import { errorMessage } from "@polvo/base";
 import type {
   Approval,
   ApprovalDraft,
@@ -147,8 +148,7 @@ export function createApprovals(deps: {
         await Promise.resolve();
         await fn();
       },
-      (err: unknown) =>
-        log.error({ approvalId, err: deps.redactor.redactError(err) }, "approval listener failed"),
+      (err: unknown) => log.error({ approvalId, err }, "approval listener failed"),
     );
   const waiters = new Map<string, Set<() => void>>();
   const origins = new Map<string, Origin>(); // approvals raised in this process
@@ -185,10 +185,7 @@ export function createApprovals(deps: {
     return threadId;
   }
 
-  async function originOf(
-    space: SpaceRef,
-    row: ApprovalRow,
-  ): Promise<Approval["origin"]> {
+  async function originOf(space: SpaceRef, row: ApprovalRow): Promise<Approval["origin"]> {
     const known = origins.get(row.id);
     if (known) return known;
     if (row.originKind === "session_action")
@@ -249,10 +246,7 @@ export function createApprovals(deps: {
   }
 
   /** One client runs one query at a time, so the rows are viewed one after another. */
-  async function viewsOf(
-    space: SpaceRef,
-    rows: ApprovalRow[],
-  ): Promise<ApprovalView[]> {
+  async function viewsOf(space: SpaceRef, rows: ApprovalRow[]): Promise<ApprovalView[]> {
     const out: ApprovalView[] = [];
     for (const row of rows) out.push(await toView(space, row));
     return out;
@@ -353,7 +347,7 @@ export function createApprovals(deps: {
           try {
             checkRemember(current, opts.remember);
           } catch (err) {
-            throw new EngineError("invalid", err instanceof Error ? err.message : "Invalid rule.");
+            throw new EngineError("invalid", errorMessage(err), undefined, { cause: err });
           }
         }
       }
@@ -370,10 +364,7 @@ export function createApprovals(deps: {
           try {
             await rememberer(space, result.view, opts.remember);
           } catch (err) {
-            log.error(
-              { approvalId, err: deps.redactor.redactError(err) },
-              "could not store the allow rule",
-            );
+            log.error({ approvalId, err }, "could not store the allow rule");
           }
         }
         settled(space, [result.view], opts);
@@ -486,10 +477,7 @@ export function createApprovals(deps: {
       sweeper = setInterval(() => {
         for (const rt of spaces.all()) {
           sweep(rt.space).catch((err: unknown) =>
-            log.error(
-              { spaceId: rt.space.id, err: deps.redactor.redactError(err) },
-              "approval sweep failed",
-            ),
+            log.error({ spaceId: rt.space.id, err }, "approval sweep failed"),
           );
         }
       }, deps.sweepMs);

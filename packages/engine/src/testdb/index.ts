@@ -71,7 +71,7 @@ export async function startTestDatabases(
         } catch (live) {
           // The server answered and turned out to be the live one: say so, and stop trying.
           reason = LIVE_SERVER_MESSAGE;
-          o.log.error({ err: o.redactor.redactError(live) }, "test databases: not started");
+          o.log.error({ err: live }, "test databases: not started");
         }
       });
     }, wait);

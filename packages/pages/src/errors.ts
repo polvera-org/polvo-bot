@@ -2,6 +2,8 @@
  * Errors the pages package raises. Messages are plain language and never carry file content,
  * so they can go to the model, the owner and the logs as they are.
  */
+import { CodedError } from "@polvo/base";
+import type { CodedErrorOptions } from "@polvo/base";
 
 export type PagesErrorCode =
   | "not_found"
@@ -20,13 +22,11 @@ const STATUS: Record<PagesErrorCode, number> = {
   rejected: 422,
 };
 
-export class PagesError extends Error {
-  readonly code: PagesErrorCode;
+export class PagesError extends CodedError<PagesErrorCode> {
   readonly status: number;
-  constructor(code: PagesErrorCode, message: string) {
-    super(message);
+  constructor(code: PagesErrorCode, message: string, options?: CodedErrorOptions<Record<string, unknown>>) {
+    super(code, message, options);
     this.name = "PagesError";
-    this.code = code;
     this.status = STATUS[code];
   }
 }

@@ -20,6 +20,7 @@
     "vitest": "^3.2.0"
   },
   "dependencies": {
+    "@polvo/base": "workspace:*",
     "zod": "^4.6.7"
   }
 }

@@ -40,18 +40,25 @@ const PRIVATE_HOST =
  * ssh to a public host, or anything under the configured git base (fake GitHub).
  */
 export function checkManagedCloneUrl(url: string, gitBase: string | null | undefined): void {
-  if (gitBase && (url === gitBase || url.startsWith(gitBase.endsWith("/") ? gitBase : `${gitBase}/`)))
+  if (
+    gitBase &&
+    (url === gitBase || url.startsWith(gitBase.endsWith("/") ? gitBase : `${gitBase}/`))
+  )
     return;
   try {
     const kind = classifyRemoteUrl(url, { allowLocal: false });
     if (kind === "https" || /^ssh:\/\//i.test(url)) {
       const host = new URL(url).hostname;
       if (LOOPBACK_HOST.test(host) || PRIVATE_HOST.test(host))
-        throw new EngineError("invalid", "A managed workspace cannot clone from a private address.");
+        throw new EngineError(
+          "invalid",
+          "A managed workspace cannot clone from a private address.",
+        );
     }
   } catch (err) {
     if (err instanceof EngineError) throw err;
-    if (isWorkspaceError(err)) throw new EngineError("invalid", err.message);
+    if (isWorkspaceError(err))
+      throw new EngineError("invalid", err.message, undefined, { cause: err });
     throw err;
   }
 }
@@ -103,7 +110,7 @@ export function createManagedWorkspaces(d: ManagedWorkspacesDeps): ManagedWorksp
       await workspaces
         .removeMirror(spaces.paths(rt).mirror(found.id))
         .catch((err: unknown) =>
-          d.log.warn({ workspaceId: found.id, err: redactor.redactError(err) }, "could not remove a mirror"),
+          d.log.warn({ workspaceId: found.id, err }, "could not remove a mirror"),
         );
     },
 

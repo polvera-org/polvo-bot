@@ -91,7 +91,7 @@ function healthDto(manifest: KernelManifest, h: KernelHealth, at: string): Plugi
 }
 
 async function contributesOf(deps: ApiDeps, space: SpaceRef, id: string, enabled: boolean): Promise<PluginDto["contributes"]> {
-  if (!enabled) return offContributes(deps.kernel, id);
+  if (!enabled) return offContributes(deps.kernel, id, deps.log);
   const registry = deps.kernel.registry(space.id);
   const harnesses = [];
   for (const h of registry.harnesses().filter((r) => r.pluginId === id)) {
@@ -159,10 +159,10 @@ async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map
   try {
     guide = facts?.setupGuide?.() ?? null;
   } catch (err) {
-    deps.log.warn({ plugin: id, err: err instanceof Error ? err.message : String(err) }, "setup guide failed");
+    deps.log.warn({ err, pluginId: id }, "setup guide failed");
   }
   const parsedGuide = guide === null ? null : pluginSetupGuideSchema.safeParse(guide);
-  if (parsedGuide && !parsedGuide.success) deps.log.warn({ plugin: id }, "setup guide does not match the schema: not shown");
+  if (parsedGuide && !parsedGuide.success) deps.log.warn({ pluginId: id }, "setup guide does not match the schema: not shown");
   return {
     id: manifest.id,
     name: manifest.name,
@@ -317,7 +317,9 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
       const tookMs = Date.now() - started;
       if (r.ok) return { ok: true, message: r.message, tookMs };
       // A failed try also refreshes the status line, so both say the same thing.
-      await checkNow(deps, space, req.params.id).catch(() => undefined);
+      await checkNow(deps, space, req.params.id).catch((err: unknown) =>
+        req.log.warn({ err, pluginId: req.params.id }, "plugin check after a failed action failed: status left as it was"),
+      );
       const { message, fix } = splitFix(r.message);
       return { ok: false, message, ...(fix ? { fix } : {}), tookMs };
     },
@@ -396,7 +398,10 @@ function signInRoutes(app: ZApp, deps: ApiDeps): void {
         label: `${manifest.name}: ${field.label}`,
       });
       const on = deps.kernel.status(space.id).find((s) => s.pluginId === id)?.enabled ?? false;
-      if (on) await checkNow(deps, space, id).catch(() => undefined);
+      if (on)
+        await checkNow(deps, space, id).catch((err: unknown) =>
+          req.log.warn({ err, pluginId: id }, "plugin check after a sign-in failed: status left as it was"),
+        );
     };
     return harnessSignInDto((await login.start(id, owner, save))!, slot);
   });

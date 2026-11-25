@@ -5,6 +5,9 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 
+import { errorMessage } from "@polvo/base";
+
+import { DbError } from "../db-error.js";
 import { getDatabaseUrl } from "./pool.js";
 import { SCHEMA_NAME_RE, schemaNameForSpace } from "../tenant.js";
 
@@ -26,6 +29,15 @@ const drizzleRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..",
 export const LANDLORD_MIGRATIONS = resolve(drizzleRoot, "landlord");
 export const TENANT_MIGRATIONS = resolve(drizzleRoot, "tenant");
 
+/** Minimal injected logger (pino-compatible shape): receives the server's unexpected notices. */
+export interface MigrateLogger {
+  warn(obj: Record<string, unknown>, msg: string): void;
+}
+
+export interface MigrateOptions {
+  logger?: MigrateLogger;
+}
+
 const LOCK_SQL = "SELECT pg_advisory_lock(hashtext($1))";
 const UNLOCK_SQL = "SELECT pg_advisory_unlock(hashtext($1))";
 
@@ -34,12 +46,13 @@ async function withLockedClient<T>(
   url: string,
   lockKey: string,
   fn: (client: pg.Client) => Promise<T>,
+  logger?: MigrateLogger,
 ): Promise<T> {
   const client = new Client({ connectionString: url });
   client.on("notice", (n) => {
     // CREATE ... IF NOT EXISTS notices are expected on re-runs; anything else is worth seeing.
     if (!/already exists|skipping/i.test(n.message ?? "")) {
-      console.warn(`[migrate ${lockKey}] ${n.message}`);
+      logger?.warn({ lock: lockKey, notice: n.message }, "postgres notice during migration");
     }
   });
   await client.connect();
@@ -48,6 +61,7 @@ async function withLockedClient<T>(
     try {
       return await fn(client);
     } finally {
+      // ignore: a session lock; client.end() below releases it anyway
       await client.query(UNLOCK_SQL, [lockKey]).catch(() => undefined);
     }
   } finally {
@@ -56,10 +70,18 @@ async function withLockedClient<T>(
 }
 
 /** Applies landlord migrations to `public`. Creates the `vector` and `pgcrypto` extensions. */
-export async function migrateLandlord(url: string = getDatabaseUrl()): Promise<void> {
-  await withLockedClient(url, "polvo:migrate:landlord", async (client) => {
-    await migrate(drizzle(client), { migrationsFolder: LANDLORD_MIGRATIONS });
-  });
+export async function migrateLandlord(
+  url: string = getDatabaseUrl(),
+  options: MigrateOptions = {},
+): Promise<void> {
+  await withLockedClient(
+    url,
+    "polvo:migrate:landlord",
+    async (client) => {
+      await migrate(drizzle(client), { migrationsFolder: LANDLORD_MIGRATIONS });
+    },
+    options.logger,
+  );
 }
 
 /**
@@ -69,19 +91,25 @@ export async function migrateLandlord(url: string = getDatabaseUrl()): Promise<v
 export async function migrateTenant(
   schemaName: string,
   url: string = getDatabaseUrl(),
+  options: MigrateOptions = {},
 ): Promise<void> {
   if (!SCHEMA_NAME_RE.test(schemaName)) {
-    throw new Error(`invalid tenant schema name: ${schemaName}`);
+    throw new DbError("invalid", `invalid tenant schema name: ${schemaName}`);
   }
-  await withLockedClient(url, `polvo:migrate:${schemaName}`, async (client) => {
-    await client.query(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`);
-    await client.query(`SET search_path TO "${schemaName}", public`);
-    await migrate(drizzle(client), {
-      migrationsFolder: TENANT_MIGRATIONS,
-      migrationsSchema: schemaName,
-    });
-    await client.query("INSERT INTO space_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING");
-  });
+  await withLockedClient(
+    url,
+    `polvo:migrate:${schemaName}`,
+    async (client) => {
+      await client.query(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`);
+      await client.query(`SET search_path TO "${schemaName}", public`);
+      await migrate(drizzle(client), {
+        migrationsFolder: TENANT_MIGRATIONS,
+        migrationsSchema: schemaName,
+      });
+      await client.query("INSERT INTO space_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING");
+    },
+    options.logger,
+  );
 }
 
 /** Provisioning: derive the schema name for a space id and migrate it. Returns the name. */
@@ -100,7 +128,7 @@ export async function dropSpaceSchema(
   url: string = getDatabaseUrl(),
 ): Promise<void> {
   if (!SCHEMA_NAME_RE.test(schemaName)) {
-    throw new Error(`invalid tenant schema name: ${schemaName}`);
+    throw new DbError("invalid", `invalid tenant schema name: ${schemaName}`);
   }
   await withLockedClient(url, `polvo:migrate:${schemaName}`, async (client) => {
     await client.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
@@ -108,12 +136,13 @@ export async function dropSpaceSchema(
 }
 
 /** Raised when one space's migration fails; names the space and keeps the cause. */
-export class SpaceMigrationError extends Error {
+export class SpaceMigrationError extends DbError<"migration"> {
   readonly spaceId: string;
   readonly schemaName: string;
   constructor(spaceId: string, schemaName: string, cause: unknown) {
-    const why = cause instanceof Error ? cause.message : String(cause);
-    super(`tenant migration failed for space ${spaceId} (${schemaName}): ${why}`, { cause });
+    super("migration", `tenant migration failed for space ${spaceId} (${schemaName}): ${errorMessage(cause)}`, {
+      cause,
+    });
     this.name = "SpaceMigrationError";
     this.spaceId = spaceId;
     this.schemaName = schemaName;
@@ -124,7 +153,10 @@ export class SpaceMigrationError extends Error {
  * Every space in `spaces` (archived ones too, so a restored space is current), oldest
  * first, each under its own lock. Stops at the first failure with a {@link SpaceMigrationError}.
  */
-export async function migrateAllSpaces(url: string = getDatabaseUrl()): Promise<number> {
+export async function migrateAllSpaces(
+  url: string = getDatabaseUrl(),
+  options: MigrateOptions = {},
+): Promise<number> {
   const client = new Client({ connectionString: url });
   await client.connect();
   let rows: { id: string; schema_name: string }[];
@@ -137,7 +169,7 @@ export async function migrateAllSpaces(url: string = getDatabaseUrl()): Promise<
   }
   for (const { id, schema_name } of rows) {
     try {
-      await migrateTenant(schema_name, url);
+      await migrateTenant(schema_name, url, options);
     } catch (err) {
       throw new SpaceMigrationError(id, schema_name, err);
     }
@@ -146,8 +178,11 @@ export async function migrateAllSpaces(url: string = getDatabaseUrl()): Promise<
 }
 
 /** The boot sequence (architecture 11.4): landlord, then every space. One command from empty. */
-export async function migrateAll(url: string = getDatabaseUrl()): Promise<{ spaces: number }> {
-  await migrateLandlord(url);
-  const spaces = await migrateAllSpaces(url);
+export async function migrateAll(
+  url: string = getDatabaseUrl(),
+  options: MigrateOptions = {},
+): Promise<{ spaces: number }> {
+  await migrateLandlord(url, options);
+  const spaces = await migrateAllSpaces(url, options);
   return { spaces };
 }

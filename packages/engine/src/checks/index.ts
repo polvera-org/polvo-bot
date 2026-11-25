@@ -60,7 +60,7 @@ export interface ChecksDeps {
    * first, so `sha` is what the agent committed (agent-computer design 8.2). Absent: never.
    */
   isComputerRun?: IsComputerRun;
-  /** Default: `POLVO_CHECK_TIMEOUT_MS` from the environment, else 20 minutes. */
+  /** Default: the engine config's `checkTimeoutMs` (`POLVO_CHECK_TIMEOUT_MS`), else 20 minutes. */
   timeoutMs?: number;
   /** Where a result that ran is recorded (`session.checks`). Absent: not recorded. */
   audit?: Pick<EngineAudit, "record">;
@@ -104,14 +104,6 @@ export function childCheckEnv(env: Record<string, string>): Record<string, strin
   const out = { ...env };
   for (const k of NETWORK_VARS) delete out[k];
   return out;
-}
-
-/** `POLVO_CHECK_TIMEOUT_MS`, when it is a positive integer. Read here, not in core/context.ts. */
-export function checkTimeoutFromEnv(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): number {
-  const n = Number(env.POLVO_CHECK_TIMEOUT_MS);
-  return Number.isInteger(n) && n > 0 ? n : DEFAULT_CHECK_TIMEOUT_MS;
 }
 
 /** "20 min", "1.5 min", "30 s", "0.3 s". */
@@ -164,12 +156,12 @@ function killGroup(pid: number, sig: NodeJS.Signals): void {
   try {
     process.kill(-pid, sig);
   } catch {
-    // ESRCH: nothing left. EPERM would mean a group of another user: nothing we can do here.
+    // ignore: ESRCH, nothing left. EPERM would mean a group of another user: nothing we can do here.
   }
 }
 
 export function createChecks(d: ChecksDeps): Checks {
-  const timeoutMs = d.timeoutMs ?? checkTimeoutFromEnv();
+  const timeoutMs = d.timeoutMs ?? d.spaces.config.checkTimeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
 
   async function run(
     space: SpaceRef,
@@ -206,7 +198,7 @@ export function createChecks(d: ChecksDeps): Checks {
       await adoptBeforeRead(d.workspaces, isComputerRun, sessionId, ref, o.lease);
     } catch (err) {
       if (err instanceof EngineError) return notRun(err.message, startedAt);
-      d.log.warn({ sessionId, err: d.redactor.redactError(err) }, "check: adopt failed");
+      d.log.warn({ sessionId, err }, "check: adopt failed");
       return notRun("polvo could not take this chat's commits before the check.", startedAt);
     }
 
@@ -217,7 +209,7 @@ export function createChecks(d: ChecksDeps): Checks {
       sha = st.tipSha;
       dirty = !st.clean;
     } catch (err) {
-      d.log.warn({ sessionId, err: d.redactor.redactError(err) }, "check: copy unreadable");
+      d.log.warn({ sessionId, err }, "check: copy unreadable");
       return notRun("polvo could not read this chat's copy of the folder.", startedAt);
     }
     // A stop that came while the copy was read: the listener below would never hear it.

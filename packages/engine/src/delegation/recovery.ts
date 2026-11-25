@@ -62,10 +62,7 @@ export async function recoverDelegations(
         close.add(done.childSessionId);
       }
     } catch (err) {
-      d.log.error(
-        { runId: run.id, err: d.redactor.redactError(err) },
-        "could not close a run's delegations",
-      );
+      d.log.error({ runId: run.id, err }, "could not close a run's delegations");
     }
   }
   for (const sessionId of close) {
@@ -80,10 +77,7 @@ export async function recoverDelegations(
       });
       out.sessions.push(sessionId);
     } catch (err) {
-      d.log.error(
-        { sessionId, err: d.redactor.redactError(err) },
-        "could not close a helper's session",
-      );
+      d.log.error({ sessionId, err }, "could not close a helper's session");
     }
   }
   return out;

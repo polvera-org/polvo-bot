@@ -62,7 +62,7 @@ export function createEgressLog(deps: EgressLogDeps): EgressLog {
       await deps.write(r.space, counts);
     } catch (err) {
       deps.log.warn(
-        { runId, err: err instanceof Error ? err.message : String(err) },
+        { runId, err },
         "egress counts could not be written; kept for the next try",
       );
       // Back in, merged with what came in meanwhile.

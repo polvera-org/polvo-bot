@@ -6,13 +6,14 @@
 // commit by the batch's `rev`.
 import { randomUUID } from "node:crypto";
 
-import { getGhChecks, getGhDaily, getGhRun, saveGhChecks, saveGhIdentity, type GhRun } from "@polvo/db/github";
+import { getGhChecks, getGhDaily, getGhRun, insertGhRun, saveGhChecks, saveGhIdentity, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import { githubFixBranch, githubFixCheckoutBranch, githubPullRequestTriggerConfig, type GithubFixNodeOutput } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { commandsHash, INSTALL_COMMAND } from "../src/checks.js";
+import { SYNC_ON_HEAD } from "../src/fix.js";
 import { DEV_MODE_CHECKS, NO_CHECKS, SANDBOX_LIMITS } from "../src/markdown.js";
 import { buildNodes } from "../src/nodes.js";
 import { finishReview, startReview } from "../src/review.js";
@@ -320,6 +321,27 @@ describe.skipIf(!available)("github.fix", () => {
     expect(out).toMatchObject({ port: "not_fixed", output: { state: "skipped", reason: "fork" } });
     expect(runDto((await ledger(fixId(out)))!)).toMatchObject({ fromFork: true, state: "skipped", reason: "fork" });
     expect(w.fakes.runs.started.filter((r) => r.input.checkout?.mode === "edit")).toHaveLength(0);
+  });
+
+  it("never starts beside a base sync of the same head (github-loop review #4)", async () => {
+    const review = await setup();
+    await insertGhRun(w.space, {
+      kind: "sync",
+      source: "automation",
+      harness: "claude",
+      fullName: REPO,
+      prNumber: 1,
+      prTitle: "PR 1",
+      prUrl: review.prUrl,
+      headSha: review.headSha,
+      fromFork: false,
+      state: "queued",
+    });
+    const out = await fix(ctx({ reviewId: review.id }));
+    expect(out).toMatchObject({ port: "not_fixed", output: { state: "skipped", reason: "stale_head" } });
+    expect((await ledger(fixId(out)))?.message).toBe(SYNC_ON_HEAD);
+    expect(w.fakes.runs.started.filter((r) => r.input.checkout?.mode === "edit")).toHaveLength(0);
+    expect(await getGhDaily(w.space, REPO, dayOf(w.clock.now, "UTC"))).toMatchObject({ fixes: 0 });
   });
 
   it("keeps to the per-PR and daily fix caps", async () => {
@@ -758,6 +780,22 @@ describe.skipIf(!available)("github.fix", () => {
     expect(w.gh.openedPulls()).toHaveLength(0);
     expect(baselineBatches()).toBe(2);
     expect(await cachedRow(["pnpm test"])).toBeNull();
+  });
+
+  // Soak 1, defect 1: an OOM-killed check (exit 137) counted as a failed try.
+  it("stops on a check the system killed with the fix: no failed check, no try spent on it, nothing pushed", async () => {
+    const review = await setup();
+    w.sandbox.onExec((_s, q) => {
+      const killed = q.rev !== sha("a") && q.command === "pnpm test";
+      return { exitCode: killed ? 137 : 0, timedOut: false, output: killed ? "Killed" : "ok", durationMs: 1500 };
+    });
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test"], ...PRESETS.resolve }));
+    expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "checks_failed", fixPrUrl: null } });
+    expect((out as { summary: string }).summary).toContain("was killed");
+    expect((out as { summary: string }).summary).not.toContain("failed with it");
+    expect(editRuns()).toHaveLength(1);
+    expect(w.workspaces.published).toHaveLength(0);
+    expect(w.gh.openedPulls()).toHaveLength(0);
   });
 
   it("does not trust a cached baseline with a step that did not run", async () => {

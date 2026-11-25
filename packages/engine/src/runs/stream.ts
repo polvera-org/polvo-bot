@@ -1,0 +1,189 @@
+// What the harness's event stream does to a run: its transcript, its turn and context counts, its
+// cost (the meter and the usage line), and the cost checkpoints rolled up to every ancestor.
+import { clip } from "@polvo/base";
+import type { HarnessEvent } from "@polvo/kernel";
+import { addDelegatedCost, checkpointRunUsage, updateSession } from "@polvo/db";
+
+import { isSubscription } from "../budget/index.js";
+import { MAX_SUMMARY } from "./ctx.js";
+import type { Active, RunCtx, RunOps } from "./ctx.js";
+
+export function createStreamOps(
+  c: RunCtx,
+): Pick<RunOps, "onEvent" | "closeMessage" | "emitUsage" | "checkpoint"> {
+  const { deps, log } = c;
+  const { tasks } = c.r;
+  const { config } = deps;
+  const { active } = c.state;
+  function closeMessage(a: Active): void {
+    if (a.openMessage === null) return;
+    a.log.append({ type: "text.done", messageId: a.openMessage });
+    a.openMessage = null;
+  }
+
+  function onEvent(a: Active, ev: HarnessEvent): void {
+    a.estimator?.observe(ev);
+    // Once the end is decided only cost still matters: the child is being stopped.
+    const live = !a.ending;
+    switch (ev.kind) {
+      case "conversation":
+        if (a.session.conversationId !== ev.id) {
+          a.session = { ...a.session, conversationId: ev.id };
+          if (a.holdConversation) break;
+          const sessionId = a.session.id;
+          tasks.spawn(
+            () => updateSession(a.space, sessionId, { conversationId: ev.id }),
+            (err) =>
+              log.error({ err }, "could not store the conversation id"),
+          );
+        }
+        break;
+      case "text": {
+        if (!live) break;
+        if (a.openMessage !== null && a.openMessage !== ev.messageId) closeMessage(a);
+        if (ev.delta) {
+          if (a.openMessage !== ev.messageId) a.lastText = "";
+          a.deltaSeen.add(ev.messageId);
+          a.openMessage = ev.messageId;
+          a.lastText = clip(a.lastText + ev.text, MAX_SUMMARY);
+          a.log.append({ type: "text.delta", messageId: ev.messageId, text: ev.text });
+        } else {
+          // The whole message. If its deltas were already streamed, this only closes it.
+          if (!a.deltaSeen.has(ev.messageId)) {
+            a.lastText = clip(ev.text, MAX_SUMMARY);
+            a.log.append({ type: "text.delta", messageId: ev.messageId, text: ev.text });
+          }
+          a.openMessage = ev.messageId;
+          closeMessage(a);
+        }
+        break;
+      }
+      case "tool":
+        // The harness's echo of an app tool call: the proxy already wrote that call (5.3).
+        if (!live || ev.origin === "app") break;
+        closeMessage(a);
+        if (ev.phase === "start")
+          a.log.append({
+            type: "tool.started",
+            toolCallId: ev.callId,
+            name: ev.name,
+            origin: "harness",
+            summary: ev.summary,
+            ...(ev.input !== undefined ? { input: ev.input } : {}),
+          });
+        else
+          a.log.append({
+            type: "tool.finished",
+            toolCallId: ev.callId,
+            name: ev.name,
+            ok: ev.ok ?? true,
+            summary: ev.summary,
+          });
+        break;
+      case "turn":
+        a.turns = Math.max(a.turns, ev.n);
+        if (live && ev.n > a.limits.maxTurns)
+          c.ops.end(a, {
+            state: "capped",
+            endReason: "turns",
+            error: `This run reached its limit of ${a.limits.maxTurns} turns.`,
+          });
+        break;
+      case "context":
+        a.contextTokens = ev.usedTokens;
+        if (ev.limitTokens !== null) a.contextLimit = ev.limitTokens;
+        break;
+      case "compacted":
+        if (live)
+          a.log.append({
+            type: "context.compacted",
+            trigger: ev.trigger,
+            ...(ev.preTokens !== undefined ? { preTokens: ev.preTokens } : {}),
+          });
+        break;
+      case "result":
+        a.resultOk = ev.ok;
+        a.resultText = ev.text;
+        if (ev.numTurns !== undefined) a.turns = Math.max(a.turns, ev.numTurns);
+        break;
+      case "error":
+        if (ev.fatal) {
+          a.fatal = ev.message;
+          // A refusal would refuse a fresh attempt too: it is final, and shown as it is.
+          if (ev.retry === false) a.refused = true;
+          // A resumed run with nothing said yet may start over fresh: its error waits until then.
+          if (live && a.resumed && !a.log.hasOutput && !a.refused) a.heldFatal = ev.message;
+          else if (live) a.log.append({ type: "error", message: ev.message });
+        } else if (live) {
+          a.log.append({ type: "notice", code: "harness_note", message: ev.message });
+        }
+        break;
+      case "usage":
+      case "cost":
+        break;
+    }
+    if (a.estimator && a.meter) {
+      const snap = a.estimator.snapshot();
+      a.turns = Math.max(a.turns, snap.turns);
+      // A subscription run's own tokens are not billed: only real money reaches its meter.
+      a.meter.setOwn(isSubscription(a.billing) ? 0 : snap.costMicrousd, snap.estimated);
+    }
+    emitUsage(a, false);
+  }
+
+  function emitUsage(a: Active, force: boolean): void {
+    if (!a.estimator || !a.meter || a.log.ended) return;
+    const at = Date.now();
+    if (!force && at - a.lastUsageAt < config.usageEveryMs) return;
+    const snap = a.estimator.snapshot();
+    const state = a.meter.state();
+    const body = {
+      type: "usage" as const,
+      turns: a.turns,
+      costMicrousd: state.spentMicrousd,
+      estimated: snap.estimated,
+      ...(isSubscription(a.billing) ? { apiEquivalentMicrousd: snap.costMicrousd } : {}),
+      ...(snap.inputTokens > 0 || snap.outputTokens > 0
+        ? { inputTokens: snap.inputTokens, outputTokens: snap.outputTokens }
+        : {}),
+      ...(a.contextTokens !== null ? { contextTokens: a.contextTokens } : {}),
+      ...(a.contextTokens !== null && a.contextLimit ? { contextLimitTokens: a.contextLimit } : {}),
+    };
+    const key = JSON.stringify(body);
+    if (key === a.lastUsageKey) return;
+    if (!force && state.spentMicrousd === 0 && a.turns === 0 && a.contextTokens === null) return;
+    a.lastUsageKey = key;
+    a.lastUsageAt = at;
+    a.log.append(body);
+  }
+
+  /** Stores the cost so far and rolls what is new up to every ancestor (DEL-5). */
+  async function checkpoint(a: Active): Promise<void> {
+    if (!a.estimator || !a.meter) return;
+    const snap = a.estimator.snapshot();
+    const state = a.meter.state();
+    const mine = state.ownMicrousd + state.toolMicrousd;
+    const delta = mine - a.rolled;
+    a.rolled = mine;
+    await checkpointRunUsage(a.space, a.run.id, {
+      turns: a.turns,
+      costMicrousd: state.ownMicrousd,
+      costEstimated: snap.estimated,
+      ...(isSubscription(a.billing) ? { apiEquivMicrousd: snap.costMicrousd } : {}),
+      inputTokens: snap.inputTokens,
+      outputTokens: snap.outputTokens,
+    });
+    if (delta > 0 && a.run.parentRunId) await addDelegatedCost(a.space, a.run.id, delta);
+    if (delta > 0) {
+      let up = a.run.parentRunId;
+      while (up) {
+        const ancestor = active.get(up);
+        if (!ancestor) break;
+        ancestor.meter?.addDelegated(delta);
+        up = ancestor.run.parentRunId;
+      }
+    }
+  }
+
+  return { onEvent, closeMessage, emitUsage, checkpoint };
+}

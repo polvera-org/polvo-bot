@@ -42,6 +42,7 @@ export function parseJsonObject(content: unknown): Record<string, unknown> | nul
       ? (json as Record<string, unknown>)
       : null;
   } catch {
+    // ignore: not JSON is answered null, as documented
     return null;
   }
 }

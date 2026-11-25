@@ -57,7 +57,7 @@ const DOCS_PREFIXES = ["docs/", ".github/ISSUE_TEMPLATE/", ".claude/", ".minista
 
 /** The walls' code: the isolation suites run when one of these changed (ci.yml's PR filter). */
 export const ISOLATION_PATHS =
-  /^(deploy\/workspace\/|deploy\/homelab\/polvo\.nft$|packages\/kernel\/src\/harness\/|packages\/workspaces\/|packages\/engine\/src\/(runs|egress|sandbox|isolation)\/|packages\/engine\/test\/isolation\/|packages\/plugins\/cursor\/test\/isolation\/|apps\/api\/test\/isolation\/|scripts\/test-isolation\.mjs$)/;
+  /^(deploy\/workspace\/|packages\/kernel\/src\/harness\/|packages\/workspaces\/|packages\/engine\/src\/(runs|egress|sandbox|isolation)\/|packages\/engine\/test\/isolation\/|packages\/plugins\/cursor\/test\/isolation\/|apps\/api\/test\/isolation\/|scripts\/test-isolation\.mjs$)/;
 /** What install.sh and its test cover: the script tests run on macOS too (D11). */
 export const MACOS_PATHS =
   /^(deploy\/workspace\/(install\.sh|polvo|release-assets\.sh)|scripts\/workspace-install\.test\.mjs)$/;

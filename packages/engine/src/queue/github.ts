@@ -200,7 +200,7 @@ export function githubSource(load: (space: SpaceRef) => Promise<GithubQueueItem[
       // Whether it refuses or throws (a plugin that is off in this space may do either).
       const items = await Promise.resolve()
         .then(() => load(space))
-        .catch(() => []);
+        .catch(() => []); // ignore: a plugin off in this space has no queue to show
       if (items.length === 0) return [];
       const names = new Map<string, string | null>();
       for (const id of new Set(items.map((i) => i.automationId).filter((x): x is string => !!x)))

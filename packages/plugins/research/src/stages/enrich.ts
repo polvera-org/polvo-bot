@@ -8,7 +8,8 @@ import { BudgetRefused } from "../spend.js";
 import { clip } from "../text/html.js";
 import { asRecord, fence, parseJsonObject, strList } from "../text/prompt.js";
 import type { ChatMessage } from "../clients/types.js";
-import { add, errorText, ESTIMATE, type Counts, type StageEnv } from "./env.js";
+import { ResearchError } from "../errors.js";
+import { add, shortError, ESTIMATE, type Counts, type StageEnv } from "./env.js";
 
 export const ENRICH_MODEL = "deepseek/deepseek-v4.1-flash-1017";
 export const BATCH_SIZE = 10;
@@ -90,6 +91,9 @@ const sanitize = (text: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** A model reply that is not what was asked; the message is what the model is told on retry. */
+const bad = (message: string) => new ResearchError("bad_answer", message);
+
 /** Checks one model answer against its batch. Throws with a sentence the model gets on retry. */
 export function validateEnrichment(
   json: unknown,
@@ -97,22 +101,21 @@ export function validateEnrichment(
   topicIds: string[],
 ): Enrichment[] {
   const list = asRecord(json).items;
-  if (!Array.isArray(list)) throw new Error('missing "items" array');
-  if (list.length !== inputLength)
-    throw new Error(`expected ${inputLength} items, got ${list.length}`);
+  if (!Array.isArray(list)) throw bad('missing "items" array');
+  if (list.length !== inputLength) throw bad(`expected ${inputLength} items, got ${list.length}`);
   const known = new Set(topicIds);
   return list.map((raw, i): Enrichment => {
     const e = asRecord(raw);
-    if (e.ref !== i) throw new Error(`items[${i}].ref must be ${i}`);
+    if (e.ref !== i) throw bad(`items[${i}].ref must be ${i}`);
     if (typeof e.summary !== "string" || !e.summary.trim())
-      throw new Error(`items[${i}].summary must be a non-empty string`);
+      throw bad(`items[${i}].summary must be a non-empty string`);
     if (typeof e.topic_label !== "string" || !e.topic_label.trim())
-      throw new Error(`items[${i}].topic_label must be a non-empty string`);
-    if (typeof e.is_promo !== "boolean") throw new Error(`items[${i}].is_promo must be a boolean`);
+      throw bad(`items[${i}].topic_label must be a non-empty string`);
+    if (typeof e.is_promo !== "boolean") throw bad(`items[${i}].is_promo must be a boolean`);
     if (typeof e.quality !== "number" || Number.isNaN(e.quality))
-      throw new Error(`items[${i}].quality must be a number`);
+      throw bad(`items[${i}].quality must be a number`);
     const summary = sanitize(e.summary).slice(0, SUMMARY_CHARS);
-    if (!summary) throw new Error(`items[${i}].summary must not be only a URL`);
+    if (!summary) throw bad(`items[${i}].summary must not be only a URL`);
     const entities = asRecord(e.entities);
     return {
       summary,
@@ -176,7 +179,7 @@ async function enrichBatch(
           { role: "assistant", content },
           {
             role: "user",
-            content: `Your previous reply was invalid: ${errorText(err)}. Return ONLY the corrected JSON object.`,
+            content: `Your previous reply was invalid: ${shortError(err)}. Return ONLY the corrected JSON object.`,
           },
         );
     }
@@ -222,13 +225,14 @@ export async function enrich(env: StageEnv): Promise<Counts> {
       if (err instanceof BudgetRefused) add(counts, "skipped_budget", batch.length);
       else {
         add(counts, "failed", batch.length);
-        env.log.warn({ err: errorText(err) }, "an enrichment batch failed");
-        lastError = errorText(err);
+        env.log.warn({ err }, "an enrichment batch failed");
+        lastError = shortError(err);
       }
     }
   }
   // Every batch failed (the provider is down, say): fail the step so its retries apply. Partial
   // failures move on; the items left unenriched are picked up by the next run.
-  if (counts.failed && !counts.enriched) throw new Error(`enrichment failed: ${lastError}`);
+  if (counts.failed && !counts.enriched)
+    throw new ResearchError("stage_failed", `enrichment failed: ${lastError}`);
   return counts;
 }

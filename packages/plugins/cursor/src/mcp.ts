@@ -6,6 +6,8 @@ import { join } from "node:path";
 
 import { MCP_SERVER_NAME, TOOL_NAME_RE, type RunRequest } from "@polvo/kernel";
 
+import { CursorError } from "./errors.js";
+
 /**
  * The HOME of a run with polvo's tools: `<runDir>/cursor-home-<random>`, a new folder for every
  * attempt (`files.ts`). cursor-agent 2026.11.10 reads MCP servers only from
@@ -62,7 +64,10 @@ export const toolsRunEnv = (
 export function checkToolNames(tools: string[]): string[] {
   for (const t of tools)
     if (!TOOL_NAME_RE.test(t))
-      throw new Error(`refusing app tool name ${JSON.stringify(t)}: not a plain tool name`);
+      throw new CursorError(
+        "bad_name",
+        `refusing app tool name ${JSON.stringify(t)}: not a plain tool name`,
+      );
   return tools;
 }
 
@@ -72,7 +77,8 @@ export function checkToolNames(tools: string[]): string[] {
  */
 export function checkMcpServer(mcp: NonNullable<RunRequest["mcp"]>): void {
   if (mcp.name !== MCP_SERVER_NAME)
-    throw new Error(
+    throw new CursorError(
+      "bad_name",
       `refusing MCP server name ${JSON.stringify(mcp.name)}: polvo's tools are served as "${MCP_SERVER_NAME}"`,
     );
   checkToolNames(mcp.tools);
@@ -111,6 +117,7 @@ export function withMcpNoProxy(
   try {
     host = new URL(mcpUrl).hostname;
   } catch {
+    // ignore: not a URL, so not a loopback address to exempt
     return env;
   }
   if (!proxied || !LOOPBACK.has(host)) return env;

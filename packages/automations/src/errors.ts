@@ -1,5 +1,8 @@
 // Errors this package throws at its callers (the API). Each has a stable `code`, and a
 // `message` written for the owner: the API can show it as it is.
+import { CodedError } from "@polvo/base";
+import type { CodedErrorOptions } from "@polvo/base";
+
 import type { GraphIssue } from "./graph/validate.js";
 
 export type AutomationErrorCode =
@@ -21,16 +24,18 @@ export type AutomationErrorCode =
   | "space_closed"
   | "invalid_input";
 
-export class AutomationError extends Error {
-  readonly code: AutomationErrorCode;
+export class AutomationError extends CodedError<AutomationErrorCode> {
   readonly issues: GraphIssue[];
-  constructor(code: AutomationErrorCode, message: string, issues: GraphIssue[] = []) {
-    super(message);
+  constructor(
+    code: AutomationErrorCode,
+    message: string,
+    issues: GraphIssue[] = [],
+    options?: CodedErrorOptions<Record<string, unknown>>,
+  ) {
+    super(code, message, options);
     this.name = "AutomationError";
-    this.code = code;
     this.issues = issues;
   }
 }
 
-export const errorText = (err: unknown): string =>
-  err instanceof Error ? err.message : typeof err === "string" ? err : JSON.stringify(err);
+export { errorMessage as errorText } from "@polvo/base";

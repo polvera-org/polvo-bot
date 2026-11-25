@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  EngineError,
   REDACTED,
   createSecretRedactor,
   envSecrets,
@@ -163,11 +164,53 @@ describe("createSecretRedactor", () => {
       password: REDACTED,
       tokens: 12,
       tokenizer: "kept",
-      err: { name: "Error", message: `failed with ${REDACTED}` },
+      err: { name: "Error", message: `failed with ${REDACTED}`, stack: expect.stringContaining(`failed with ${REDACTED}`) as unknown },
       at: "1970-01-01T00:00:00.000Z",
       cyclic: { a: REDACTED, self: "[circular]" },
     });
     expect(JSON.stringify(out)).not.toContain("fake-json-secret");
+  });
+
+  it("redactJson keeps an error's code, stack, details and cause, all redacted", () => {
+    const r = createSecretRedactor({ secrets: ["fake-error-secret-1"] });
+    const root = new Error("socket closed: fake-error-secret-1");
+    const err = new EngineError("refused", "The push was refused (fake-error-secret-1).", { reason: "fake-error-secret-1", attempt: 2 }, { cause: root });
+    const out = r.redactJson<unknown>({ err }) as { err: Record<string, unknown> };
+    expect(out.err).toEqual({
+      name: "EngineError",
+      message: `The push was refused (${REDACTED}).`,
+      code: "refused",
+      stack: expect.any(String) as unknown,
+      details: { reason: REDACTED, attempt: 2 },
+      cause: { name: "Error", message: `socket closed: ${REDACTED}`, stack: expect.any(String) as unknown },
+    });
+    expect(out.err.stack).toContain(`EngineError: The push was refused (${REDACTED}).`);
+    expect(JSON.stringify(out)).not.toContain("fake-error-secret-1");
+  });
+
+  it("redactJson masks a credential URL deep in a cause chain, and in every stack", () => {
+    const r = createSecretRedactor();
+    const url = "https://oauth2:" + fake("ghs_", 36) + "@github.com/o/r.git";
+    const git = Object.assign(new Error(`git fetch ${url} failed`), { code: 128 });
+    const mid = new Error("the mirror could not be updated", { cause: git });
+    const top = new EngineError("workspace_unavailable", "The workspace is not available.", undefined, { cause: mid });
+    const out = r.redactJson<unknown>({ err: top }) as { err: { cause: { cause: Record<string, unknown> } } };
+    const inner = out.err.cause.cause;
+    expect(inner.code).toBe(128);
+    expect(inner.message).toContain("github.com/o/r.git");
+    expect(JSON.stringify(out)).not.toContain(fake("ghs_", 36));
+    expect(inner.message).toBe(`git fetch https://oauth2:${REDACTED}@github.com/o/r.git failed`);
+  });
+
+  it("redactJson stops at a cause cycle and drops a non-scalar code", () => {
+    const r = createSecretRedactor();
+    const a = new Error("a");
+    const b = new Error("b", { cause: a });
+    (a as { cause?: unknown }).cause = b;
+    Object.assign(a, { code: { not: "a code" } });
+    const out = r.redactJson<unknown>(a) as Record<string, unknown>;
+    expect(out).not.toHaveProperty("code");
+    expect((out.cause as Record<string, unknown>).cause).toBe("[circular]");
   });
 
   it("redactError gives a one-line message and never the stack", () => {

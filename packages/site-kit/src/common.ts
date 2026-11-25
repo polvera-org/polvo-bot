@@ -1,17 +1,16 @@
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CodedError, type CodedErrorOptions } from "@polvo/base";
 
 /** Stable failure codes, printed as `error[<code>]: <message>`. */
 export const SITE_ERROR_CODES = ["manifest_invalid", "build_failed", "output_invalid", "usage"] as const;
 export type SiteErrorCode = (typeof SITE_ERROR_CODES)[number];
 
-export class SiteError extends Error {
-  readonly code: SiteErrorCode;
-  constructor(code: SiteErrorCode, message: string) {
-    super(message);
+export class SiteError extends CodedError<SiteErrorCode> {
+  constructor(code: SiteErrorCode, message: string, options?: CodedErrorOptions<Record<string, unknown>>) {
+    super(code, message, options);
     this.name = "SiteError";
-    this.code = code;
   }
 }
 

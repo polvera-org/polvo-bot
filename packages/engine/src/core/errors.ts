@@ -1,5 +1,6 @@
 // Errors the engine throws to its callers (the API, automations through the service keys). Each
 // has a stable `code`, and a message that is safe to show: no stack, no secret, no host path.
+import { CodedError } from "@polvo/base";
 
 export type EngineErrorCode =
   | "not_found"
@@ -37,14 +38,19 @@ export type EngineErrorCode =
   /** The review item is of the other kind for this decision. */
   | "wrong_kind";
 
-export class EngineError extends Error {
-  readonly code: EngineErrorCode;
-  readonly detail: Record<string, unknown> | undefined;
-  constructor(code: EngineErrorCode, message: string, detail?: Record<string, unknown>) {
-    super(message);
+export class EngineError extends CodedError<EngineErrorCode> {
+  constructor(
+    code: EngineErrorCode,
+    message: string,
+    detail?: Record<string, unknown>,
+    options: { cause?: unknown } = {},
+  ) {
+    super(code, message, { ...options, details: detail });
     this.name = "EngineError";
-    this.code = code;
-    this.detail = detail;
+  }
+  /** The same object as `details`. The API's mapping spreads it into the response's details. */
+  get detail(): Record<string, unknown> | undefined {
+    return this.details;
   }
 }
 
@@ -56,5 +62,5 @@ export const pausedError = (name: string): EngineError =>
     { reason: "paused" },
   );
 
-export const isEngineError =(err: unknown, code?: EngineErrorCode): err is EngineError =>
+export const isEngineError = (err: unknown, code?: EngineErrorCode): err is EngineError =>
   err instanceof EngineError && (code === undefined || err.code === code);

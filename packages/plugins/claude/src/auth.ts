@@ -38,7 +38,7 @@ export const fixedAuth =
 export const isApiKeyAuth = (auth: ClaudeAuth): boolean =>
   auth.kind === "token" && auth.value.startsWith("sk-ant-api");
 
-export const hasTokenEnv =(env: Record<string, string>): boolean =>
+export const hasTokenEnv = (env: Record<string, string>): boolean =>
   Boolean(env[TOKEN_ENV] || env[API_KEY_ENV]);
 
 /** The variables `auth` adds to the child env. Only HOME, USER, LOGNAME or one credential. */

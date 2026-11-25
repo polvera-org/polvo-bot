@@ -25,6 +25,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Logger } from "@polvo/kernel";
 
 import { CONTENT_TYPES, extensionOf } from "./content.js";
 import type { PagesService } from "./service.js";
@@ -49,6 +50,8 @@ export interface PagesServerOptions {
    * allowed. Default: the host of `appUrl` (same host, another port); with neither, any host.
    */
   allowedHosts?: readonly string[];
+  /** Where a request that failed with a 500 is logged. */
+  log?: Logger;
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -109,6 +112,7 @@ function segmentsOf(pathname: string): string[] | null {
     try {
       s = decodeURIComponent(part);
     } catch {
+      // ignore: not a valid escape, so not a path we serve
       return null;
     }
     // eslint-disable-next-line no-control-regex
@@ -133,6 +137,7 @@ export function createPagesHandler(o: PagesServerOptions): (req: IncomingMessage
     try {
       allowedHosts = [new URL(o.appUrl).hostname.toLowerCase()];
     } catch {
+      // ignore: an unparsable appUrl names no host, so only loopback is allowed
       allowedHosts = [];
     }
   }
@@ -259,7 +264,8 @@ export function createPagesHandler(o: PagesServerOptions): (req: IncomingMessage
       const location = `/_v/${token}/${encodeURIComponent(slug)}/${encodeURIComponent(name)}/${rest.map(encodeURIComponent).join("/")}${url.search}`;
       res.writeHead(302, { ...SECURITY_HEADERS, location, "cache-control": "private, no-store" });
       res.end();
-    } catch {
+    } catch (err) {
+      o.log?.error({ err }, "pages: request failed");
       if (!res.headersSent) message(res, 500, "Something went wrong", "The page could not be served.", head);
       else res.destroy();
     }

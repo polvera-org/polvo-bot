@@ -89,7 +89,7 @@ function toBuildError(err: unknown, root: string): SiteError {
     .replace(/\u001b\[[0-9;]*m/g, "")
     .split("\n")[0]!;
   const where = typeof e.id === "string" && existsSync(e.id) ? `${relative(root, e.id)}${e.loc?.line ? `:${e.loc.line}` : ""}: ` : "";
-  return new SiteError("build_failed", `${where}${message}`);
+  return new SiteError("build_failed", `${where}${message}`, { cause: err });
 }
 
 async function runBuild(config: InlineConfig, root: string): Promise<Rollup.RollupOutput> {
@@ -229,13 +229,15 @@ export async function buildSite(opts: BuildOptions = {}): Promise<BuildResult> {
   try {
     mod = (await import(`${pathToFileURL(join(ssrDir, "render.mjs")).href}?run=${randomUUID()}`)) as RenderModule;
   } catch (err) {
-    throw new SiteError("build_failed", `The pages failed to load: ${(err as Error).message.split("\n")[0]}`);
+    throw new SiteError("build_failed", `The pages failed to load: ${(err as Error).message.split("\n")[0]}`, { cause: err });
   }
   const rendered = manifest.pages.map((page, i) => {
     try {
       return { page, i, body: mod.render(i), hydrate: mod.hydrates(i) };
     } catch (err) {
-      throw new SiteError("build_failed", `${page.entry} failed to render: ${(err as Error).message.split("\n")[0]}`);
+      throw new SiteError("build_failed", `${page.entry} failed to render: ${(err as Error).message.split("\n")[0]}`, {
+        cause: err,
+      });
     }
   });
   const notFound = mod.renderNotFound(manifest.lang, NOT_FOUND[manifest.lang]);

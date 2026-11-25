@@ -3,13 +3,14 @@
 //
 // Every tool is offered and callable only in a lead's own chat (design 11.2: `leadOf`); every call
 // that changes something runs inside `leadLocks` of the lead chat.
+import { clip } from "@polvo/base";
 import { countLiveChildren, getAgent, getSpaceSettings, getThread, listDelegates } from "@polvo/db";
 import type { ChildState } from "@polvo/db";
 import { z } from "zod";
 
 import { billingQuery, describeRefusal } from "../budget/index.js";
 import { isEngineError } from "../core/errors.js";
-import { clip, firstLine } from "../core/util.js";
+import { firstLine } from "../core/util.js";
 import type { HostTool, HostToolContext, HostToolResult } from "../extension/index.js";
 import type { RunScope } from "../tools/scope.js";
 import { refuse, sentences } from "./refusals.js";

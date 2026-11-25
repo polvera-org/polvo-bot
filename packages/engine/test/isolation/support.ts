@@ -15,12 +15,7 @@ import { execCapture } from "@polvo/kernel/harness";
 import type { ExecResult } from "@polvo/kernel/harness";
 import { createWorkspaces } from "@polvo/workspaces";
 
-import {
-  DEFAULT_ENGINE_CONFIG,
-  Spaces,
-  enginePaths,
-  parseUidPool,
-} from "../../src/core/context.js";
+import { DEFAULT_ENGINE_CONFIG, Spaces, enginePaths } from "../../src/core/context.js";
 import type { SpaceRuntime } from "../../src/core/context.js";
 import { ensureHarnessState } from "../../src/runs/harness-state.js";
 import { removeRunDir } from "../../src/runs/run-dir.js";
@@ -29,13 +24,16 @@ import { inWorkspaceOrFail } from "../../../../vitest.shared.js";
 /** True inside the workspace container; false (skip) elsewhere; throws when it is required. */
 export const IN_CONTAINER = inWorkspaceOrFail();
 
-/** The container's data folder: the entrypoint made its roots with the modes of `deploy.sh install`. */
+/** The container's data folder: the entrypoint made its roots with these modes. */
 export const DATA = "/var/lib/polvo";
 
-const pool = IN_CONTAINER ? parseUidPool(process.env.POLVO_AGENT_POOL, "POLVO_AGENT_POOL") : null;
-const untrusted = IN_CONTAINER
-  ? parseUidPool(process.env.POLVO_UNTRUSTED_POOL, "POLVO_UNTRUSTED_POOL")
-  : null;
+/** `first-last` uids from the container's env (the API's config parses it for the server). */
+const uidPool = (raw: string | undefined): { first: number; last: number } | null => {
+  const m = /^\s*(\d+)\s*-\s*(\d+)\s*$/.exec(raw ?? "");
+  return m && Number(m[1]) > 0 && Number(m[2]) >= Number(m[1]) ? { first: Number(m[1]), last: Number(m[2]) } : null;
+};
+const pool = IN_CONTAINER ? uidPool(process.env.POLVO_AGENT_POOL) : null;
+const untrusted = IN_CONTAINER ? uidPool(process.env.POLVO_UNTRUSTED_POOL) : null;
 if (IN_CONTAINER && (!pool || pool.last - pool.first < 1))
   throw new Error("POLVO_AGENT_POOL must hold at least two uids for the isolation suites");
 if (IN_CONTAINER && !untrusted)

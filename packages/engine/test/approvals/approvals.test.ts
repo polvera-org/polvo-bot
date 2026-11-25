@@ -131,7 +131,8 @@ describe.skipIf(!reachable)("approvals", () => {
       // Every caller is told the same thing, down to who and how.
       expect(new Set(decisions.map((d) => `${d.decidedVia}/${d.decidedAt}`)).size).toBe(1);
       expect((await Promise.all(waiters)).map((w) => w?.status)).toEqual([winner, winner, winner]);
-      await sleep(20);
+      // The listeners have run (not a guessed sleep: a loaded machine can be slower).
+      await t.engine.idle();
       // One change, so one notification.
       expect(resolved.filter((r) => r.id === approvalId)).toHaveLength(1);
       // A later decision changes nothing.
@@ -180,13 +181,14 @@ describe.skipIf(!reachable)("approvals", () => {
     resolved = [];
     const { approvalId } = await t.engine.approvals.request(t.space, draft({ expiresInMs: 120 }));
     const started = Date.now();
-    const waited = await t.engine.approvals.wait(t.space, approvalId, { timeoutMs: 5000 });
+    const waited = await t.engine.approvals.wait(t.space, approvalId, { timeoutMs: 20_000 });
     expect(waited?.status).toBe("expired");
-    expect(Date.now() - started).toBeLessThan(1500);
+    // Woken by the expiry, not by the wait's own timeout (loose: a loaded machine is slow).
+    expect(Date.now() - started).toBeLessThan(10_000);
     const late = await t.engine.approvals.decide(t.space, approvalId, "approve", by());
     expect(late.status).toBe("expired");
     expect(await t.engine.approvals.consume(t.space, approvalId, { tool: "post" })).toBeNull();
-    await sleep(20);
+    await t.engine.idle();
     expect(resolved.filter((r) => r.id === approvalId)).toHaveLength(1);
 
     // Decided a moment after its time, before any sweep ran: still expired, never approved.
@@ -217,7 +219,8 @@ describe.skipIf(!reachable)("approvals", () => {
       for (let turn = 0; turn < round % 12; turn += 1) await new Promise(setImmediate);
       const waiting = t.engine.approvals.wait(t.space, approvalId, { timeoutMs: 20_000 });
       await deciding;
-      const got = await Promise.race([waiting, sleep(2000).then(() => "asleep" as const)]);
+      // Asleep: still waiting long after the decision, well short of the wait's 20 s timeout.
+      const got = await Promise.race([waiting, sleep(10_000).then(() => "asleep" as const)]);
       expect(got === "asleep" ? got : got?.status, `round ${round}`).toBe("denied");
     }
   });

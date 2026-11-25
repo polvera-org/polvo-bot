@@ -2,6 +2,9 @@ import { existsSync, readdirSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import path from "node:path";
 
+import { isErrno } from "@polvo/base/node";
+
+import { DbError } from "./db-error.js";
 import { LANDLORD_FILE } from "./sqlite/adapter.js";
 
 /** Which backend and where. Parsed by the host from its env (`dbConfigFrom`); this package never reads env. */
@@ -22,11 +25,11 @@ export function dbConfigFrom(env: DbEnv): DbConfig {
   const polvoDb = env.POLVO_DB?.trim();
   const url = env.DATABASE_URL?.trim();
   if (polvoDb && url)
-    throw new Error("Set POLVO_DB or DATABASE_URL, not both. POLVO_DB replaces DATABASE_URL.");
+    throw new DbError("config", "Set POLVO_DB or DATABASE_URL, not both. POLVO_DB replaces DATABASE_URL.");
   if (polvoDb) return parsePolvoDb(polvoDb);
   if (url) return { kind: "postgres", url };
   const dataDir = env.POLVO_DATA_DIR?.trim();
-  if (!dataDir) throw new Error("POLVO_DB is not set, and there is no POLVO_DATA_DIR to default to");
+  if (!dataDir) throw new DbError("config", "POLVO_DB is not set, and there is no POLVO_DATA_DIR to default to");
   return { kind: "sqlite", dir: path.join(path.resolve(dataDir), "db") };
 }
 
@@ -35,10 +38,10 @@ function parsePolvoDb(v: string): DbConfig {
   if (v.startsWith("sqlite:")) {
     const dir = v.slice("sqlite:".length);
     if (!path.isAbsolute(dir))
-      throw new Error("POLVO_DB=sqlite:<dir> needs an absolute directory, for example sqlite:/var/lib/polvo/db");
+      throw new DbError("config", "POLVO_DB=sqlite:<dir> needs an absolute directory, for example sqlite:/var/lib/polvo/db");
     return { kind: "sqlite", dir: path.normalize(dir) };
   }
-  throw new Error("POLVO_DB must start with postgres:// or sqlite:");
+  throw new DbError("config", "POLVO_DB must start with postgres:// or sqlite:");
 }
 
 /** The backend and where it is, for the boot log: `sqlite <dir>` or `postgres <host>/<db>`. Never credentials. */
@@ -73,7 +76,7 @@ function holdsFiles(dir: string, skip: string, depth = 4): boolean {
     entries = readdirSync(dir, { withFileTypes: true });
   } catch (err) {
     // A folder polvo cannot read (a run user's home) was made by a run: data.
-    if ((err as NodeJS.ErrnoException).code === "EACCES") return true;
+    if (isErrno(err, "EACCES")) return true;
     throw err;
   }
   return entries.some((e) =>

@@ -1,5 +1,8 @@
 import pg from "pg";
 
+import { sleep } from "@polvo/base";
+
+import { DbError } from "../db-error.js";
 /**
  * Server-level work on a test Postgres, for test suites (`@polvo/db/testing`): whole databases,
  * never rows. `url` is a role that may create databases. Names are checked before they reach SQL
@@ -10,7 +13,7 @@ const NAME_RE = /^[a-z_][a-z0-9_]*$/;
 const CONNECT_TIMEOUT_MS = 5_000;
 
 function checked(name: string): string {
-  if (!NAME_RE.test(name)) throw new Error(`invalid database name: ${name}`);
+  if (!NAME_RE.test(name)) throw new DbError("invalid", `invalid database name: ${name}`);
   return name;
 }
 
@@ -20,7 +23,7 @@ async function withAdmin<T>(url: string, fn: (c: pg.Client) => Promise<T>): Prom
   try {
     return await fn(c);
   } finally {
-    await c.end().catch(() => undefined);
+    await c.end().catch(() => undefined); // ignore: the client is done with either way
   }
 }
 
@@ -43,7 +46,7 @@ export async function createDatabase(url: string, name: string, template?: strin
       } catch (err) {
         // 55006 object_in_use: "source database is being accessed by other users".
         if (!template || (err as { code?: string }).code !== "55006" || attempt >= 5) throw err;
-        await new Promise((r) => setTimeout(r, 200 * attempt));
+        await sleep(200 * attempt);
       }
     }
   });

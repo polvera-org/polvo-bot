@@ -1,5 +1,6 @@
 // Plain http remotes: refused everywhere, except a loopback literal under an explicit dev/test base
-// (a fake GitHub), never in production. No network: every refusal happens before git runs.
+// (a fake GitHub; the API passes one only outside production). No network: every refusal happens
+// before git runs.
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 
@@ -9,7 +10,6 @@ import {
   classifyRemoteUrl,
   createWorkspaces,
   isLoopbackHttpUrl,
-  loopbackGitBaseFromEnv,
 } from "../src/index.js";
 import { withRemoteEnv } from "../src/remote.js";
 import { makeFixture } from "./helpers.js";
@@ -125,27 +125,6 @@ describe("withRemoteEnv and http", () => {
   });
 });
 
-describe("loopbackGitBaseFromEnv (the API composition's gate)", () => {
-  test("only a loopback http POLVO_GITHUB_GIT_BASE outside production", () => {
-    expect(loopbackGitBaseFromEnv({})).toBeNull();
-    expect(loopbackGitBaseFromEnv({ POLVO_GITHUB_GIT_BASE: `${BASE}/` })).toBe(BASE);
-    expect(
-      loopbackGitBaseFromEnv({ POLVO_GITHUB_GIT_BASE: BASE, NODE_ENV: "development" }),
-    ).toBe(BASE);
-    expect(
-      loopbackGitBaseFromEnv({ POLVO_GITHUB_GIT_BASE: BASE, NODE_ENV: "production" }),
-    ).toBeNull();
-    for (const b of [
-      "https://github.com",
-      "http://github.com",
-      "http://10.0.0.1:5480/git",
-      "http://u:p@127.0.0.1/git",
-      "https://127.0.0.1:5480/git",
-    ])
-      expect(loopbackGitBaseFromEnv({ POLVO_GITHUB_GIT_BASE: b })).toBeNull();
-  });
-});
-
 describe("createWorkspaces and allowLoopbackHttp", () => {
   const mirror = (ws: ReturnType<typeof createWorkspaces>, data: string, url: string) => {
     const mirrorPath = path.join(data, "repos", "s", `m${Math.random().toString(36).slice(2)}.git`);
@@ -186,17 +165,5 @@ describe("createWorkspaces and allowLoopbackHttp", () => {
     expect(() => createWorkspaces({ allowLoopbackHttp: { base: "https://github.com" } })).toThrow(
       /loopback/,
     );
-  });
-
-  test("production ignores the option: http stays refused", async () => {
-    vi.stubEnv("NODE_ENV", "production");
-    const f = makeFixture({ ws: { allowLocalRemotes: false, allowLoopbackHttp: { base: BASE } } });
-    try {
-      await expect(mirror(f.ws, f.data, `${BASE}/a/b.git`)).rejects.toMatchObject({
-        code: "config",
-      });
-    } finally {
-      f.cleanup();
-    }
   });
 });

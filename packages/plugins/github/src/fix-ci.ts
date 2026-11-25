@@ -5,15 +5,17 @@
 // CI red on the head.
 import { ciFailures, ciFailuresPrompt, type CiFailure } from "./ci.js";
 import { resolves, type FixScope } from "./deliver.js";
-import { errorText } from "./review.js";
 import { redactorOf } from "./scope.js";
 
 /** The failed CI jobs of the fix's head with their log excerpts; empty when CI is not red there or cannot be read. */
 export async function headCiFailures(f: Pick<FixScope, "s" | "ctx" | "review">): Promise<CiFailure[]> {
   try {
-    return await ciFailures(f.s, f.review.fullName, f.review.headSha, { redact: redactorOf(f.ctx.services) });
+    return await ciFailures(f.s, f.review.fullName, f.review.headSha, { redact: redactorOf(f.ctx.services), pr: f.review.prNumber });
   } catch (err) {
-    f.ctx.log.warn({ err: errorText(err) }, "github: could not read CI on the head; the fix goes on without it");
+    f.ctx.log.warn(
+      { err, repo: f.review.fullName, pr: f.review.prNumber, sha: f.review.headSha },
+      "github: could not read CI on the head; the fix goes on without it",
+    );
     return [];
   }
 }

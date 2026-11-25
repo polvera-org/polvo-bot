@@ -118,7 +118,7 @@ describe.skipIf(!reachable)("market contract (web client against the composed se
     const installed = autos.filter((a) => /morning/i.test(a.name));
     expect(installed).toHaveLength(1);
     expect(installed[0]!.enabled).toBe(false);
-    expect(z.array(agentSchema).parse(await agents.listAgents()).map((a) => a.name)).toContain("Juno");
+    expect(z.array(agentSchema).parse(await agents.listAgents()).map((a) => a.name)).toContain("Polvo");
     // Undone whole (agent and skills too), so the later tests see the catalog as before.
     await web.undoMarketInstall("core/morning-summary", r.added.map((a) => a.id));
     expect((await list()).find((x) => x.id === "core/morning-summary")!.installed).toBe(false);
@@ -178,7 +178,9 @@ describe.skipIf(!reachable)("market contract (web client against the composed se
 
   it("applyMarketTeam: the suggested lines between the agents added", async () => {
     const x = marketExtras.parse(await web.getMarketExtras());
-    const pick = x.team[0]!;
+    // A line between two agents this space does not have yet (the main agent is in it by now).
+    const have = new Set((await list()).filter((e) => e.installed).map((e) => e.id));
+    const pick = x.team.find((t) => !have.has(t.from) && !have.has(t.to))!;
     await web.installMarketEntry(pick.from);
     await web.installMarketEntry(pick.to);
     const r = z.object({ added: z.number() }).parse(await web.applyMarketTeam([pick.from, pick.to]));

@@ -1,15 +1,47 @@
-// The API's configuration, parsed once from an env-like object (architecture 14.4 names).
-// Every problem is collected and reported together, so a misconfigured host fails at boot with
-// one clear message instead of one variable at a time.
+// The API's configuration, parsed once from an env-like object (architecture 14.4 names). This is
+// the only parser of the server's environment: compose hands each package a typed slice of it, and
+// plugins a string map built from it (`config/plugins.ts`). Every problem is collected and reported
+// together, so a misconfigured host fails at boot with one clear message instead of one variable at
+// a time. Values that were silently dropped before are dropped with a warning (`warnings`).
+import path from "node:path";
+
+import { CodedError, errorMessage } from "@polvo/base";
 import { dbConfigFrom } from "@polvo/db";
 import type { DbConfig } from "@polvo/db";
-import { isWorkspaceContainer } from "@polvo/engine";
+import type { EngineHostSettings } from "@polvo/engine";
 
-import { DEFAULT_TRUSTED_PROXY, parseTrustedProxy, trustsLoopback } from "./http/trusted-proxy.js";
-import { checkVapidKeys } from "./push/webpush.js";
+import { engineSettingsFrom } from "./config/engine.js";
+import { isWorkspaceContainer, isolationFrom, requireIsolationFrom } from "./config/isolation.js";
+import type { Isolation } from "./config/isolation.js";
+import { allowedHostsFrom, egressAllowFrom, githubFrom, sidePortsFrom, trustedProxyFrom } from "./config/network.js";
+import type { GithubBases, SidePorts } from "./config/network.js";
+import { createReader } from "./config/read.js";
+import type { Env, Reader, UidRange } from "./config/read.js";
+import { vapidFrom } from "./config/vapid.js";
 import type { VapidKeys } from "./push/webpush.js";
 
-export type Isolation = "none" | "users";
+export { engineConfigOf, engineSettingsFrom, TOOL_TIMEOUT_MS } from "./config/engine.js";
+export {
+  UNSAFE_NO_ISOLATION,
+  isWorkspaceContainer,
+  isolationFrom,
+  isolationOf,
+  requireIsolationFrom,
+} from "./config/isolation.js";
+export type { Isolation } from "./config/isolation.js";
+export {
+  allowedHostsFrom,
+  egressAllowFrom,
+  githubFrom,
+  loopbackGitBaseOf,
+  sidePortsFrom,
+  trustedProxyFrom,
+} from "./config/network.js";
+export type { GithubBases, SidePorts } from "./config/network.js";
+export { harnessBins, pluginHostEnv } from "./config/plugins.js";
+export { createReader } from "./config/read.js";
+export type { Env, Reader, UidRange } from "./config/read.js";
+export { vapidFrom, vapidFromEnv } from "./config/vapid.js";
 
 export interface ApiConfig {
   /**
@@ -50,7 +82,7 @@ export interface ApiConfig {
   /**
    * `POLVO_TEST_PG_URL`: a superuser of a SEPARATE Postgres where each run gets its own test
    * database (design 10.1). Never on the host and port of the live Postgres. Null: off. The engine
-   * reads the same variable (`engineConfigFromEnv`).
+   * gets it through `engineConfigOf`.
    */
   testPgUrl?: string | null;
   /**
@@ -59,8 +91,8 @@ export interface ApiConfig {
    * never inside the workspace container (design 7.3 and 14, amendment 2).
    */
   isolation: Isolation;
-  /** `POLVO_AGENT_POOL`: the OS user pool range, `first-last` uids. Null with isolation `none`. */
-  agentPool: { first: number; last: number } | null;
+  /** `POLVO_AGENT_POOL`: the OS user pool range, `first-last` uids from 1 up. Null with isolation `none`. */
+  agentPool: UidRange | null;
   /**
    * `POLVO_HARNESS_CHECK_UID`: the uid the harness installer runs a new CLI's `--version` as (review
    * M3). The workspace entrypoint sets it from the image (`polvo-harness-check`); no space ever
@@ -73,7 +105,10 @@ export interface ApiConfig {
    * and the firewall lets it reach the egress proxy only. Null: the sign-in is not offered.
    */
   harnessLoginUid?: number | null;
-  /** `POLVO_EGRESS_ALLOW`: extra hosts runs may reach with network off. */
+  /**
+   * `POLVO_EGRESS_ALLOW`: extra hosts (or `*.domain`) runs may reach with network off, split on
+   * commas and white space and normalized. An entry that is not a host name is a warning.
+   */
   egressAllow: string[];
   /** `POLVO_WEB_DIST`: the built web app to serve. Null: the API serves no static files. */
   webDist: string | null;
@@ -114,11 +149,42 @@ export interface ApiConfig {
    * the owner installs from the plugin's page. Ignored outside the container.
    */
   harnessAutoInstall?: string[];
+  /** `POLVO_MCP_PORT` (4421), `POLVO_PAGES_PORT` (4430), `POLVO_EGRESS_PORT` (4422): 0 to 65535, 0 picks one. */
+  ports: SidePorts;
+  /**
+   * `POLVO_UNTRUSTED_POOL` (`first-last` uids from 1 up): slots for untrusted runs and sandboxed
+   * checks (design §6.4, S-03). Never overlaps `agentPool`. Null: off.
+   */
+  untrustedPool: UidRange | null;
+  /** `POLVO_WORKSPACE=container`: the workspace entrypoint started this process (`isWorkspaceContainer`). */
+  workspaceContainer: boolean;
+  /** `POLVO_GITHUB_API_BASE` and `POLVO_GITHUB_GIT_BASE`: dev and test setups (a fake GitHub) only. */
+  github: GithubBases;
+  /** The engine's host settings (`config/engine.ts`): autonomy, computer, disk floor, model proxy, sandbox. */
+  engine: EngineHostSettings;
+  harness: {
+    /** `POLVO_CLAUDE_BIN`. Null: the installed CLI in the container, else `claude` on PATH. */
+    claudeBin: string | null;
+    /** `POLVO_CURSOR_BIN`. Null: the installed CLI in the container, else `cursor-agent` on PATH. */
+    cursorBin: string | null;
+    /** `POLVO_BUILD_PATH`, split on the path delimiter. Null: derived from node, pnpm, npm and git. */
+    buildPath: string[] | null;
+    /** `POLVO_SANDBOX_DOMAINS`, passed to the plugins as written (the Claude plugin parses it). */
+    sandboxDomains: string | null;
+  };
+  /** `POLVO_SLACK_API_BASE`: the Slack plugin's API base (tests: its fake). Null: slack.com. */
+  slackApiBase: string | null;
+  /** `POLVO_PLUGIN_STRICT=1`: a plugin's undeclared service use is refused, not only audited. */
+  pluginStrict: boolean;
+  /** `HOME`, `USER`, `PATH` of this process, as set (untrimmed). Null: unset. */
+  hostEnv: { home: string | null; user: string | null; path: string | null };
+  /** Boot warnings: values that are ignored. Compose logs each once at warn. */
+  warnings: string[];
 }
 
-export class ConfigError extends Error {
+export class ConfigError extends CodedError<"config"> {
   constructor(readonly problems: string[]) {
-    super(`Configuration problems:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
+    super("config", `Configuration problems:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
     this.name = "ConfigError";
   }
 }
@@ -134,29 +200,16 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 export const isLoopbackHost = (host: string): boolean =>
   LOOPBACK.has(host) || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
 
-type Env = Record<string, string | undefined>;
-
 /** Parses the environment. Throws {@link ConfigError} listing every problem at once. */
 export function loadConfig(env: Env): ApiConfig {
   const problems: string[] = [];
-  const str = (name: string): string | null => {
-    const v = env[name]?.trim();
-    return v ? v : null;
-  };
+  const warnings: string[] = [];
+  const r = createReader(env, problems, warnings);
+  const str = (name: string): string | null => r.str(name);
   const required = (name: string, what: string): string => {
     const v = str(name);
     if (!v) problems.push(`${name} is missing: ${what}.`);
     return v ?? "";
-  };
-  const int = (name: string, def: number, min: number, max: number): number => {
-    const v = str(name);
-    if (v === null) return def;
-    const n = Number(v);
-    if (!Number.isInteger(n) || n < min || n > max) {
-      problems.push(`${name} must be a whole number from ${min} to ${max} (got "${v}").`);
-      return def;
-    }
-    return n;
   };
 
   const dataDir = required("POLVO_DATA_DIR", "the folder for repos, checkouts and pages");
@@ -164,7 +217,7 @@ export function loadConfig(env: Env): ApiConfig {
   try {
     database = dbConfigFrom({ POLVO_DB: env.POLVO_DB, DATABASE_URL: env.DATABASE_URL, POLVO_DATA_DIR: env.POLVO_DATA_DIR });
   } catch (err) {
-    problems.push(`POLVO_DB (or DATABASE_URL): ${err instanceof Error ? err.message : String(err)}`);
+    problems.push(`POLVO_DB (or DATABASE_URL): ${errorMessage(err)}`);
   }
   const databaseUrl = database.kind === "postgres" ? database.url : null;
   const publicUrl = required("POLVO_PUBLIC_URL", "the address the web app is opened at");
@@ -173,6 +226,7 @@ export function loadConfig(env: Env): ApiConfig {
     try {
       publicOrigin = new URL(publicUrl).origin;
     } catch {
+      // ignore: reported as a problem below
       problems.push(`POLVO_PUBLIC_URL is not a URL (got "${publicUrl}").`);
     }
   }
@@ -181,11 +235,13 @@ export function loadConfig(env: Env): ApiConfig {
     try {
       new URL(pagesUrl);
     } catch {
+      // ignore: reported as a problem below
       problems.push(`POLVO_PAGES_URL is not a URL (got "${pagesUrl}").`);
     }
   }
   const host = str("POLVO_HOST") ?? "127.0.0.1";
-  const port = int("POLVO_PORT", 4420, 0, 65535);
+  const port = r.int("POLVO_PORT", 4420, 0, 65535);
+  const production = env.NODE_ENV === "production";
 
   const authSecret = required("BETTER_AUTH_SECRET", "a random string of at least 32 characters");
   if (authSecret && authSecret.length < 32)
@@ -195,41 +251,24 @@ export function loadConfig(env: Env): ApiConfig {
   if (credentialsMasterKey && !/^[0-9a-fA-F]{64}$/.test(credentialsMasterKey))
     problems.push("CREDENTIALS_MASTER_KEY must be 64 hex characters (32 bytes).");
 
-  const { isolation, valid: isolationValid } = isolationFrom(str, isWorkspaceContainer(env), problems);
+  const workspaceContainer = isWorkspaceContainer(env);
+  const { isolation, valid: isolationValid } = isolationFrom(r, workspaceContainer, problems);
 
-  let agentPool: ApiConfig["agentPool"] = null;
-  const rawPool = str("POLVO_AGENT_POOL");
-  if (rawPool) {
-    const m = /^(\d+)-(\d+)$/.exec(rawPool);
-    const first = m ? Number(m[1]) : NaN;
-    const last = m ? Number(m[2]) : NaN;
-    if (!m || first > last) problems.push(`POLVO_AGENT_POOL must look like 61000-61099 (got "${rawPool}").`);
-    else agentPool = { first, last };
-  } else if (isolation === "users" && isolationValid) {
+  const agentPool = r.uidRange("POLVO_AGENT_POOL");
+  if (!str("POLVO_AGENT_POOL") && isolation === "users" && isolationValid)
     problems.push("POLVO_AGENT_POOL is missing: the uid range of the agent users, like 61000-61099.");
-  }
   // S-03: untrusted slots (design §6.4) must be uids of their own.
-  const rawUntrusted = str("POLVO_UNTRUSTED_POOL");
-  if (rawUntrusted) {
-    const m = /^(\d+)-(\d+)$/.exec(rawUntrusted);
-    const first = m ? Number(m[1]) : NaN;
-    const last = m ? Number(m[2]) : NaN;
-    if (!m || first > last)
-      problems.push(`POLVO_UNTRUSTED_POOL must look like 62000-62003 (got "${rawUntrusted}").`);
-    else if (agentPool && first <= agentPool.last && last >= agentPool.first)
-      problems.push("POLVO_UNTRUSTED_POOL must not overlap POLVO_AGENT_POOL.");
-  }
+  const untrustedPool = r.uidRange("POLVO_UNTRUSTED_POOL");
+  if (untrustedPool && agentPool && overlaps(untrustedPool, agentPool))
+    problems.push("POLVO_UNTRUSTED_POOL must not overlap POLVO_AGENT_POOL.");
   /** A reserved uid from `name`: a uid outside both pools. Null when unset. */
   const reservedUid = (name: string): number | null => {
     const raw = str(name);
     if (!raw) return null;
     const uid = /^\d+$/.test(raw) ? Number(raw) : NaN;
-    const inRange = (r: string | null) => {
-      const m = r ? /^(\d+)-(\d+)$/.exec(r) : null;
-      return m ? uid >= Number(m[1]) && uid <= Number(m[2]) : false;
-    };
+    const inRange = (range: UidRange | null) => (range ? uid >= range.first && uid <= range.last : false);
     if (!Number.isInteger(uid) || uid < 1 || uid > 65533) problems.push(`${name} must be a uid (got "${raw}").`);
-    else if (inRange(rawPool) || inRange(rawUntrusted))
+    else if (inRange(agentPool) || inRange(untrustedPool))
       problems.push(`${name} must lie outside POLVO_AGENT_POOL and POLVO_UNTRUSTED_POOL.`);
     else return uid;
     return null;
@@ -239,27 +278,8 @@ export function loadConfig(env: Env): ApiConfig {
   if (harnessLoginUid !== null && harnessLoginUid === harnessCheckUid)
     problems.push("POLVO_HARNESS_LOGIN_UID must differ from POLVO_HARNESS_CHECK_UID.");
 
-  const egressAllow = (str("POLVO_EGRESS_ALLOW") ?? "")
-    .split(",")
-    .map((h) => h.trim())
-    .filter(Boolean);
-
-  const allowedHosts = new Set<string>();
-  for (const u of [publicUrl, pagesUrl]) {
-    if (!u) continue;
-    try {
-      allowedHosts.add(new URL(u).hostname.toLowerCase());
-    } catch {
-      // Reported above.
-    }
-  }
-  for (const h of (str("POLVO_ALLOWED_HOSTS") ?? "").split(",")) {
-    const name = h.trim().toLowerCase();
-    if (!name) continue;
-    if (!/^[a-z0-9.-]+$|^\[[0-9a-f:.]+\]$/.test(name))
-      problems.push(`POLVO_ALLOWED_HOSTS holds "${name}", which is not a host name (no scheme, port or path).`);
-    else allowedHosts.add(name);
-  }
+  const egressAllow = egressAllowFrom(r, warnings);
+  const allowedHosts = allowedHostsFrom(r, [publicUrl, pagesUrl], problems);
 
   const testPgUrl = str("POLVO_TEST_PG_URL");
   if (testPgUrl) {
@@ -269,6 +289,7 @@ export function loadConfig(env: Env): ApiConfig {
         if (!/^postgres(ql)?:$/.test(p.protocol)) return null;
         return `${p.hostname.toLowerCase()}:${p.port || "5432"}`;
       } catch {
+        // ignore: not a URL, reported by the caller
         return null;
       }
     };
@@ -280,11 +301,20 @@ export function loadConfig(env: Env): ApiConfig {
       );
   }
 
-  const trustedProxy = trustedProxyFrom(str, isolation, isWorkspaceContainer(env), problems);
-  const requireIsolation = requireIsolationFrom(str, isolation, problems);
+  const trustedProxy = trustedProxyFrom(r, isolation, workspaceContainer, problems);
+  const requireIsolation = requireIsolationFrom(r, isolation, problems);
+  const ports = sidePortsFrom(r);
+  const github = githubFrom(r, production);
+  const engine = engineSettingsFrom(r, problems);
+  const buildPath = str("POLVO_BUILD_PATH")?.split(path.delimiter).filter(Boolean) ?? [];
+  // Strict, as they always were: a bad value is a problem. Empty or unset means the default.
+  const maxRuns = r.int("POLVO_MAX_RUNS", 4, 1, 64);
+  const authRateLimit = r.int("POLVO_AUTH_RATE_LIMIT", DEFAULT_AUTH_RATE_LIMIT, 0, 10_000);
+  const pluginStrict = pluginStrictFrom(r, warnings);
 
   // Web Push and the harness CLIs installed at start: off unless set.
-  const optional = optionalFrom(str, problems);
+  const vapid = vapidFrom(r, problems);
+  const harnessAutoInstall = harnessAutoInstallFrom(r, problems);
 
   if (problems.length) throw new ConfigError(problems);
   return {
@@ -302,7 +332,7 @@ export function loadConfig(env: Env): ApiConfig {
     tavilyApiKey: str("POLVO_TAVILY_API_KEY"),
     routerModel: str("POLVO_ROUTER_MODEL"),
     routerFallback: str("POLVO_ROUTER_FALLBACK"),
-    maxRuns: int("POLVO_MAX_RUNS", 4, 1, 64),
+    maxRuns,
     testPgUrl,
     isolation,
     agentPool,
@@ -310,126 +340,51 @@ export function loadConfig(env: Env): ApiConfig {
     harnessLoginUid,
     egressAllow,
     webDist: str("POLVO_WEB_DIST"),
-    production: env.NODE_ENV === "production",
+    production,
     logLevel: str("POLVO_LOG_LEVEL") ?? "info",
     setupTokenRequired: !(isolation === "none" && isLoopbackHost(host)),
-    authRateLimit: int("POLVO_AUTH_RATE_LIMIT", DEFAULT_AUTH_RATE_LIMIT, 0, 10_000),
-    allowedHosts: [...allowedHosts],
+    authRateLimit,
+    allowedHosts,
     trustedProxy,
     requireIsolation,
-    ...optional,
+    vapid,
+    harnessAutoInstall,
+    ports,
+    untrustedPool,
+    workspaceContainer,
+    github,
+    engine,
+    harness: {
+      claudeBin: str("POLVO_CLAUDE_BIN"),
+      cursorBin: str("POLVO_CURSOR_BIN"),
+      buildPath: buildPath.length ? buildPath : null,
+      sandboxDomains: str("POLVO_SANDBOX_DOMAINS"),
+    },
+    slackApiBase: str("POLVO_SLACK_API_BASE"),
+    pluginStrict,
+    hostEnv: { home: env.HOME ?? null, user: env.USER ?? null, path: env.PATH ?? null },
+    warnings,
   };
 }
 
-/** The acknowledgement `POLVO_ISOLATION=none` needs. Nothing in the repository sets it. */
-export const UNSAFE_NO_ISOLATION = "POLVO_UNSAFE_NO_ISOLATION";
+const overlaps = (a: UidRange, b: UidRange): boolean => a.first <= b.last && a.last >= b.first;
 
 /**
- * `POLVO_ISOLATION`. Unset: `users`, on every install. `none` runs every agent as this OS user,
- * with its files, its logins and its network, so it is refused unless `POLVO_UNSAFE_NO_ISOLATION=1`
- * says the owner means it; inside the workspace container it is refused even then, since the
- * container exists to isolate. The flag has no effect with `users`. `valid`: the value itself
- * was readable (an unreadable one is not also reported as a missing pool).
+ * `POLVO_PLUGIN_STRICT`: only `1` turns it on, as before. Any other value but `0` was silently
+ * off; it still is, with a warning.
  */
-function isolationFrom(
-  str: (name: string) => string | null,
-  container: boolean,
-  problems: string[],
-): { isolation: Isolation; valid: boolean } {
-  const raw = str("POLVO_ISOLATION");
-  const ack = str(UNSAFE_NO_ISOLATION);
-  if (ack !== null && ack !== "0" && ack !== "1")
-    problems.push(`${UNSAFE_NO_ISOLATION} must be 1 or 0 (got "${ack}").`);
-  if (raw === null || raw === "users") return { isolation: "users", valid: true };
-  if (raw !== "none") {
-    problems.push(`POLVO_ISOLATION must be "users" or "none" (got "${raw}"). Leave it unset for "users".`);
-    return { isolation: "users", valid: false };
-  }
-  if (container)
-    problems.push(
-      "POLVO_ISOLATION=none is refused inside the workspace container: the container exists to keep agents apart. Remove it (the default is users).",
-    );
-  else if (ack !== "1")
-    problems.push(
-      `POLVO_ISOLATION=none is unsafe: every agent runs as this OS user, with its files, its logins and its network, and no wall between spaces. Remove it to run isolated (the default), or set ${UNSAFE_NO_ISOLATION}=1 as well if you mean it.`,
-    );
-  return { isolation: "none", valid: true };
-}
-
-/**
- * `POLVO_TRUSTED_PROXY`, default 127.0.0.1, plus the pool-range check (spike S5): in the
- * workspace container loopback is the API's own processes and the agents' runs, never the proxy,
- * so trusting it would let a run that reaches the API pick its own client address and dodge the
- * per-address limits. Read only with `users` isolation; without it no proxy is trusted.
- */
-function trustedProxyFrom(
-  str: (name: string) => string | null,
-  isolation: Isolation,
-  container: boolean,
-  problems: string[],
-): string[] {
-  let entries = [...DEFAULT_TRUSTED_PROXY];
-  const raw = str("POLVO_TRUSTED_PROXY");
-  if (raw) {
-    const parsed = parseTrustedProxy(raw);
-    problems.push(...parsed.problems);
-    entries = parsed.entries;
-  }
-  if (isolation === "users" && container && trustsLoopback(entries))
-    problems.push(
-      `POLVO_TRUSTED_PROXY ${raw ? "includes" : "is unset, so it defaults to"} loopback, which inside the workspace container is the agents' runs, not a proxy. Set it to the bridge gateway the proxy connects from.`,
-    );
-  return entries;
-}
-
-function optionalFrom(
-  str: (name: string) => string | null,
-  problems: string[],
-): Pick<ApiConfig, "vapid" | "harnessAutoInstall"> {
-  return { vapid: vapidFrom(str, problems), harnessAutoInstall: harnessAutoInstallFrom(str, problems) };
+function pluginStrictFrom(r: Reader, warnings: string[]): boolean {
+  const v = r.str("POLVO_PLUGIN_STRICT");
+  if (v !== null && v !== "0" && v !== "1")
+    warnings.push(`POLVO_PLUGIN_STRICT must be 1 or 0 (got "${v}"); it is ignored, so plugins are only audited.`);
+  return v === "1";
 }
 
 /** `POLVO_HARNESS_AUTO_INSTALL`: harness plugin ids, comma-separated, each at most once. */
-function harnessAutoInstallFrom(str: (name: string) => string | null, problems: string[]): string[] {
-  const ids = [...new Set((str("POLVO_HARNESS_AUTO_INSTALL") ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean))];
+function harnessAutoInstallFrom(r: Reader, problems: string[]): string[] {
+  const ids = [...new Set(r.list("POLVO_HARNESS_AUTO_INSTALL", /,/).map((h) => h.toLowerCase()))];
   for (const h of ids)
     if (!AUTO_INSTALLABLE.includes(h))
       problems.push(`POLVO_HARNESS_AUTO_INSTALL holds "${h}": it takes ${AUTO_INSTALLABLE.join(" and ")}, comma-separated.`);
   return ids;
-}
-
-/** `POLVO_REQUIRE_ISOLATION`: 1 or 0, default 0. 1 makes sense only with `users` isolation. */
-function requireIsolationFrom(str: (name: string) => string | null, isolation: Isolation, problems: string[]): boolean {
-  const raw = str("POLVO_REQUIRE_ISOLATION");
-  if (raw && raw !== "0" && raw !== "1") problems.push(`POLVO_REQUIRE_ISOLATION must be 1 or 0 (got "${raw}").`);
-  if (raw === "1" && isolation === "none")
-    problems.push("POLVO_REQUIRE_ISOLATION=1 needs POLVO_ISOLATION=users: with none there is no wall to require.");
-  return raw === "1";
-}
-
-const VAPID_NAMES = ["POLVO_VAPID_PUBLIC_KEY", "POLVO_VAPID_PRIVATE_KEY", "POLVO_VAPID_SUBJECT"] as const;
-
-/** The VAPID keys of an environment, for `polvo push-test`: null and the problems, or the keys. */
-export function vapidFromEnv(env: Env): { vapid: VapidKeys | null; problems: string[] } {
-  const problems: string[] = [];
-  const vapid = vapidFrom((n) => env[n]?.trim() || null, problems);
-  return { vapid, problems };
-}
-
-/** All three VAPID variables, checked as a pair and a contact; none of them: push is off. */
-function vapidFrom(str: (name: string) => string | null, problems: string[]): VapidKeys | null {
-  const [publicKey, privateKey, subject] = VAPID_NAMES.map(str);
-  if (!publicKey && !privateKey && !subject) return null;
-  const missing = VAPID_NAMES.filter((n) => !str(n));
-  if (missing.length) {
-    problems.push(
-      `${missing.join(" and ")} ${missing.length === 1 ? "is" : "are"} missing: Web Push needs all three VAPID variables, or none. \`polvo vapid-keys\` makes a pair.`,
-    );
-    return null;
-  }
-  const found = checkVapidKeys(publicKey!, privateKey!);
-  if (!/^(mailto:[^\s@]+@[^\s@]+|https:\/\/\S+)$/.test(subject!))
-    found.push(`POLVO_VAPID_SUBJECT must be a mailto: address or an https:// URL (got "${subject}").`);
-  problems.push(...found);
-  return found.length ? null : { publicKey: publicKey!, privateKey: privateKey!, subject: subject! };
 }

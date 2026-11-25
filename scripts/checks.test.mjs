@@ -2,12 +2,23 @@
 // pnpm checks (checks.mjs): the plan (packages, jobs, vitest arguments, order), the concurrency
 // pool, and the summary. The commands it runs are not run here.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  closeSync,
+  constants as fsConstants,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import {
   PG_IMAGE,
+  askForPostgres,
   defaultMemoryMb,
   longestFirst,
   parseLimit,
@@ -275,8 +286,66 @@ describe("limit and launcher", () => {
     assert.match(LAUNCHER, /if \(m > t - 1024\) m = t - 1024/);
   });
 
+  test("the launcher starts Postgres on request, through a FIFO only the checks group writes", () => {
+    assert.match(LAUNCHER, /mkfifo -m 0600 "\$pg_request"/);
+    assert.match(LAUNCHER, /chmod 0620 "\$pg_request"/);
+    // Root reads one byte and nothing else of what the checks user wrote.
+    assert.match(LAUNCHER, /read -r -n 1 -u 8 _/);
+    assert.match(LAUNCHER, /POLVO_CHECKS_PG_REQUEST="\$pg_request" POLVO_CHECKS_PG_ANSWER="\$pg_answer"/);
+    // It tells a checks.mjs that asks from an older one by this name in its source.
+    const SELF = readFileSync(new URL("./checks.mjs", import.meta.url), "utf8");
+    assert.match(LAUNCHER, /\*POLVO_CHECKS_PG_REQUEST\*\) return 0/);
+    assert.ok(SELF.includes("process.env.POLVO_CHECKS_PG_REQUEST"));
+  });
+
   test("the launcher drops to the checks user without new privileges, and refuses --dir and --lock", () => {
     assert.match(LAUNCHER, /setpriv --reuid="\$user" .*--no-new-privs/);
     assert.match(LAUNCHER, /--dir \| --lock\) die/);
+  });
+});
+
+describe("Postgres on request", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "checks-pg-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  let n = 0;
+  /** A FIFO with a reader open (the launcher's side), and where the answer goes. */
+  const channel = () => {
+    n++;
+    const request = path.join(dir, `pg-request-${n}`);
+    const answer = path.join(dir, `pg-url-${n}`);
+    execFileSync("mkfifo", [request]);
+    const reader = openSync(request, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
+    return { request, answer, reader };
+  };
+  const fast = { timeoutMs: 2000, pollMs: 10 };
+
+  test("one byte into the FIFO, then the URL the launcher writes", async () => {
+    const { request, answer, reader } = channel();
+    const asked = askForPostgres(request, answer, fast);
+    const buf = Buffer.alloc(16);
+    assert.ok(readSync(reader, buf) >= 1);
+    writeFileSync(answer, "postgres://polvo:polvo@127.0.0.1:5999\n");
+    assert.equal(await asked, "postgres://polvo:polvo@127.0.0.1:5999");
+    closeSync(reader);
+  });
+
+  test("the launcher's error is the job's error", async () => {
+    const { request, answer, reader } = channel();
+    const asked = askForPostgres(request, answer, fast);
+    writeFileSync(answer, "error: docker run failed\n");
+    await assert.rejects(asked, /could not start Postgres: error: docker run failed/);
+    closeSync(reader);
+  });
+
+  test("no launcher on the other end fails at once, and no answer fails at the timeout", async () => {
+    const lone = path.join(dir, "pg-request-lone");
+    execFileSync("mkfifo", [lone]);
+    await assert.rejects(askForPostgres(lone, path.join(dir, "none"), fast), /ENXIO/);
+    const { request, reader } = channel();
+    await assert.rejects(
+      askForPostgres(request, path.join(dir, "never"), { timeoutMs: 50, pollMs: 10 }),
+      /started no Postgres within/,
+    );
+    closeSync(reader);
   });
 });
