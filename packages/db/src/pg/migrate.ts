@@ -51,6 +51,7 @@ async function withLockedClient<T>(
     try {
       return await fn(client);
     } finally {
+      // ignore: a session lock; client.end() below releases it anyway
       await client.query(UNLOCK_SQL, [lockKey]).catch(() => undefined);
     }
   } finally {

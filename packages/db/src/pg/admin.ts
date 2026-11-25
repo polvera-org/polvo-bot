@@ -1,5 +1,7 @@
 import pg from "pg";
 
+import { sleep } from "@polvo/base";
+
 import { DbError } from "../db-error.js";
 /**
  * Server-level work on a test Postgres, for test suites (`@polvo/db/testing`): whole databases,
@@ -21,7 +23,7 @@ async function withAdmin<T>(url: string, fn: (c: pg.Client) => Promise<T>): Prom
   try {
     return await fn(c);
   } finally {
-    await c.end().catch(() => undefined);
+    await c.end().catch(() => undefined); // ignore: the client is done with either way
   }
 }
 
@@ -44,7 +46,7 @@ export async function createDatabase(url: string, name: string, template?: strin
       } catch (err) {
         // 55006 object_in_use: "source database is being accessed by other users".
         if (!template || (err as { code?: string }).code !== "55006" || attempt >= 5) throw err;
-        await new Promise((r) => setTimeout(r, 200 * attempt));
+        await sleep(200 * attempt);
       }
     }
   });

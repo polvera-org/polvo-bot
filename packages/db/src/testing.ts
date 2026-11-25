@@ -99,11 +99,12 @@ export async function openTestDatabase(
         rmSync(cfg.dir, { recursive: true, force: true });
         return;
       }
+      // ignore: best-effort teardown of a test's rows; the test database is dropped after
       for (const id of spaceIds) await destroySpace(id).catch(() => undefined);
       if (userIds.length > 0)
         await onLandlord((db) =>
           db.run(sql`DELETE FROM "user" WHERE id IN ${sql.in(userIds)}`),
-        ).catch(() => undefined);
+        ).catch(() => undefined); // ignore: best-effort teardown, as above
       await open.close();
     },
   };
@@ -137,7 +138,8 @@ function sqliteTemplates(): Promise<{ landlord: string; space: string }> {
     try {
       renameSync(build, dir); // atomic: a folder that exists is complete
     } catch {
-      rmSync(build, { recursive: true, force: true }); // another process made it first
+      // ignore: another process made it first
+      rmSync(build, { recursive: true, force: true });
     }
     return files;
   })();

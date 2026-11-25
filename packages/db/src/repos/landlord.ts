@@ -271,7 +271,9 @@ export async function provisionSpace(input: SpaceCreate): Promise<Space> {
   try {
     await createSpaceStorage(kind, id);
   } catch (err) {
+    // ignore: an undo after the real failure, which is rethrown below
     await dropSchemaFor(kind, schemaName).catch(() => undefined);
+    // ignore: an undo after the real failure, which is rethrown below
     await onLandlord((db) => db.run(sql`DELETE FROM spaces WHERE id = ${id}`)).catch(
       () => undefined,
     );

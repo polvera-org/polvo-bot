@@ -43,7 +43,7 @@ export function createPool(url: string, options: CreatePoolOptions = {}): pg.Poo
   });
   // Idle-client errors (server restart) must not crash the process.
   created.on("error", (err) => {
-    logger?.error({ err: err.message }, "pg pool idle client error");
+    logger?.error({ err }, "pg pool idle client error");
   });
   pool = created;
   databaseUrl = url;
@@ -108,6 +108,7 @@ export async function withCleanClient<T>(
     try {
       await client.query("ROLLBACK; RESET search_path");
     } catch {
+      // ignore: a client that cannot be reset is destroyed instead of reused
       destroy = true;
     }
     client.removeListener("error", onError);
