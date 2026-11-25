@@ -3,7 +3,7 @@
 // printed on Linux (the code replaced).
 import { describe, expect, it } from "vitest";
 
-import { CODEX_LOGIN_FAILED, CODEX_LOGIN_STORE, codexCliOf, codexLoginReader, codexLoginRecipe } from "../src/index.js";
+import { CODEX_HOME_STATE, CODEX_LOGIN_FAILED, CODEX_LOGIN_STORE, codexCliOf, codexLoginReader, codexLoginRecipe } from "../src/index.js";
 
 const ESC = String.fromCharCode(27);
 const c = (n: number, s: string) => `${ESC}[${n}m${s}${ESC}[0m`;
@@ -31,6 +31,9 @@ describe("codexLoginRecipe", () => {
     expect(codexCliOf(ENTRY)).toBe("/opt/polvo-harness/codex/current/node_modules/@openai/codex/bin/codex.js");
     const r = codexLoginRecipe({ node: "/usr/local/bin/node" });
     expect(r).toMatchObject({ kind: "file", id: "codex", file: "codex-home/auth.json", store: CODEX_LOGIN_STORE });
+    // Sign-out empties the persistent CODEX_HOME too: its logs hold token-shaped strings (review M3).
+    expect(r.signOutRemoves).toEqual([CODEX_HOME_STATE]);
+    expect(CODEX_HOME_STATE).toBe("codex/home");
     expect("checkCode" in r).toBe(false);
     expect(r.hosts).toEqual(["auth.openai.com"]);
     const cmd = r.command({ bin: ENTRY, home: "/data/harness-login/home-x", proxyUrl: "http://polvo:t@127.0.0.1:4422" });

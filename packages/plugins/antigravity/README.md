@@ -134,6 +134,9 @@ engine's `createHarnessLogin` (engine README, "Harness sign-in"):
 - Done when `antigravity-cli/antigravity-oauth-token` is in the sign-in HOME. The engine moves it
   to `<stateDir>/antigravity/signin/antigravity-oauth-token` (`ANTIGRAVITY_LOGIN_STORE`), the
   space's run user's, 0600, in polvo-owned 2750 folders. polvo never reads it.
+- **Sign-out** (the plugins page) removes that token file only. The conversations
+  (`<stateDir>/antigravity/conversations`) are kept, so a chat can go on after signing in again;
+  they hold the chats' text, not the sign-in.
 
 Whatever signs in, the token file is readable by the agent: it runs as the user that must
 read and refresh it.

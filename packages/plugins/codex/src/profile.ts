@@ -25,7 +25,7 @@ import { isRecord } from "@polvo/base";
 import type { AcpAuth, AcpHomes, AcpProfile, LaunchInput, ToolCallView } from "@polvo/acp";
 import type { HarnessCapabilities, RunRequest } from "@polvo/kernel";
 
-import { CODEX_LOGIN_STORE } from "./login.js";
+import { CODEX_HOME_STATE, CODEX_LOGIN_STORE } from "./login.js";
 import { CODEX_MODELS } from "./models.js";
 import { CODEX_RECIPE_ID } from "./pin.js";
 
@@ -126,7 +126,7 @@ function runPath(buildPath: string[], own: string | undefined): string | undefin
 export function codexHomes(req: RunRequest): AcpHomes {
   const home = join(req.runDir, "codex-user");
   const login = join(req.runDir, "codex-login");
-  const codexHome = req.stateDir ? join(req.stateDir, "codex", "home") : join(req.runDir, "codex-home");
+  const codexHome = req.stateDir ? join(req.stateDir, CODEX_HOME_STATE) : join(req.runDir, "codex-home");
   return {
     env: { HOME: home, CODEX_HOME: codexHome },
     args: [],

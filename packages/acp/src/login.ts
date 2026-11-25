@@ -31,6 +31,8 @@ export interface AcpLoginRecipe {
   file: string;
   /** Where the space keeps it, relative to its harness state folder (`RunRequest.stateDir`). */
   store: string;
+  /** Folders of the space's state (relative to it) sign-out empties and removes too (Codex: CODEX_HOME). */
+  signOutRemoves?: string[];
   /** `bin`: the plugin's installed artifact (`HarnessInstaller.binPath`); `home`: the sign-in HOME. */
   command(o: { bin: string; home: string; proxyUrl: string | null }): { bin: string; args: string[]; env: Record<string, string> };
   reader(): { push(chunk: string): AcpLoginView };

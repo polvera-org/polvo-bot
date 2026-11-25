@@ -19,6 +19,11 @@ import { CODEX_RECIPE_ID } from "./pin.js";
 
 /** Where a space keeps its ChatGPT login, relative to its harness state folder. */
 export const CODEX_LOGIN_STORE = "codex/login/auth.json";
+/**
+ * The space's persistent CODEX_HOME, relative to its harness state folder (profile.ts). Sign-out
+ * empties it: its log database holds token-shaped strings (spike 3; review M3).
+ */
+export const CODEX_HOME_STATE = "codex/home";
 /** `CODEX_HOME` of the login command, inside the sign-in HOME. */
 const LOGIN_CODEX_HOME = "codex-home";
 /** The device page and the token endpoints. */
@@ -70,6 +75,7 @@ export function codexLoginRecipe(o: { node: string }): AcpLoginRecipe {
     hosts: CODEX_LOGIN_HOSTS,
     file: `${LOGIN_CODEX_HOME}/auth.json`,
     store: CODEX_LOGIN_STORE,
+    signOutRemoves: [CODEX_HOME_STATE],
     command: ({ bin, home, proxyUrl }) => ({
       bin: "/bin/sh",
       args: ["-c", LOGIN_SCRIPT, o.node, codexCliOf(bin), "-c", 'cli_auth_credentials_store="file"', "login", "--device-auth"],

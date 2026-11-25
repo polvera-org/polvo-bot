@@ -55,6 +55,7 @@ import {
   loginFilePresent,
   loginFileStored,
   removeLoginFile,
+  removeStateFolder,
   storeLoginFile,
   type SpaceState,
 } from "./file.js";
@@ -114,6 +115,11 @@ export interface FileLoginRecipe extends LoginRecipeBase {
   file: string;
   /** Where the space keeps it, relative to its harness state folder (`codex/login/auth.json`). */
   store: string;
+  /**
+   * Folders of the space's state (relative to it) that sign-out empties and removes too: what runs
+   * left there that came from the sign-in (Codex's CODEX_HOME, `codex/home`). Absent: only `store`.
+   */
+  signOutRemoves?: string[];
   /** Present when the CLI waits for a pasted code (Antigravity); absent, nothing is typed (Codex). */
   checkCode?: CheckCode;
   keystrokes?(code: string): string[];
@@ -232,8 +238,9 @@ export interface HarnessLogin {
   /** File recipes: whether the space has a stored login. Null for any other plugin. */
   signedIn(id: string, spaceId: string): Promise<boolean | null>;
   /**
-   * File recipes: removes the space's stored login. True when there was one; null for any other
-   * plugin. A sign-in of that space still running is not touched: cancel it first.
+   * File recipes: removes the space's stored login, and empties and removes the recipe's
+   * `signOutRemoves` folders. True when there was a login; null for any other plugin. A sign-in of
+   * that space still running is not touched: cancel it first.
    */
   signOut(id: string, spaceId: string): Promise<boolean | null>;
   /** Types the checked code into the CLI. Throws `bad_code` with a message, the sign-in still waiting. */
@@ -290,7 +297,7 @@ const exists = (p: string) =>
 
 export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
   for (const r of o.recipes)
-    if (r.kind === "file" && (!isInnerPath(r.file) || !isInnerPath(r.store)))
+    if (r.kind === "file" && (!isInnerPath(r.file) || !isInnerPath(r.store) || !(r.signOutRemoves ?? []).every(isInnerPath)))
       throw new Error(`the ${r.id} sign-in names a login file outside its folder`);
   const recipes = new Map(o.recipes.map((r) => [r.id, r]));
   const lives = new Map<string, Live>();
@@ -759,7 +766,9 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
     async signOut(id, spaceId) {
       const r = recipes.get(id);
       if (!r || r.kind !== "file" || !o.spaceState) return null;
-      const had = await removeLoginFile(await o.spaceState(spaceId), r.store);
+      const state = await o.spaceState(spaceId);
+      const had = await removeLoginFile(state, r.store);
+      for (const rel of r.signOutRemoves ?? []) await removeStateFolder(state, rel, o.ops?.exec);
       o.log.info({ harness: r.id, had }, "harness sign-in removed");
       return had;
     },

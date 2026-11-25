@@ -71,6 +71,11 @@ The ChatGPT sign-in is `codexLoginRecipe({ node })`, a file recipe for the engin
 - Done when `codex-home/auth.json` is there. The engine moves it to `<stateDir>/codex/login/auth.json`,
   the space's run user's, 0600, in polvo-owned 2750 folders: a run reads it and refreshes it in
   place through the link, never replaces it. polvo never reads it.
+- **Sign-out** (the plugins page) removes the stored `auth.json` and also empties and removes the
+  space's persistent `CODEX_HOME` (`<stateDir>/codex/home`, `CODEX_HOME_STATE`, the recipe's
+  `signOutRemoves`): its log database holds token-shaped strings (review M3). It is emptied as the
+  run user, then by polvo without following a link, then `rmdir`. Codex conversations go with it:
+  a chat continued after sign-out starts a new Codex conversation.
 - Seen for real (0.171.0, cancelled before the code was used): the output, the code's shape, no
   TTY needed, the config flag accepted. Not seen: a finished login (the file it writes is taken
   from spike 3, C1) and the hosts of the token exchange.

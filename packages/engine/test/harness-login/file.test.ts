@@ -217,6 +217,33 @@ describe("file sign-ins", () => {
     expect(await l.signOut("nope", OWNER.spaceId)).toBeNull();
   });
 
+  it("sign out also empties the recipe's state folders as the run user, then removes them (review M3)", async () => {
+    const runAs = { uid: 4242, gid: 4242 };
+    const calls: { bin: string; args: string[]; runAs: unknown }[] = [];
+    const exec = (async (bin: string, args: string[], opts: { runAs?: unknown }) => {
+      calls.push({ bin, args, runAs: opts.runAs ?? null });
+      const dir = args[1]!;
+      if (existsSync(dir)) for (const e of readdirSync(dir)) rmSync(path.join(dir, e), { recursive: true, force: true });
+      return { ok: true, code: 0, stdout: "", stderr: "", error: null };
+    }) as unknown as NonNullable<NonNullable<HarnessLoginOptions["ops"]>["exec"]>;
+    const l = make(fileRecipe(false, {}, { signOutRemoves: ["filecli/home"] }), {
+      spaceState: (spaceId) => Promise.resolve({ dir: stateDir(spaceId), runAs }),
+      ops: { exec },
+    });
+    const home = path.join(stateDir(OWNER.spaceId), "filecli", "home");
+    mkdirSync(path.join(home, "log"), { recursive: true });
+    writeFileSync(path.join(home, "logs_2.sqlite"), "token-shaped");
+    expect(await l.signOut("filecli", OWNER.spaceId)).toBe(false);
+    const empty = ["-P", home, "-xdev", "-mindepth", "1", "-delete"];
+    expect(calls).toEqual([
+      { bin: "/usr/bin/find", args: empty, runAs },
+      { bin: "/usr/bin/find", args: empty, runAs: null },
+    ]);
+    expect(existsSync(home)).toBe(false);
+    expect(existsSync(path.dirname(home))).toBe(true);
+    expect(() => make(fileRecipe(false, {}, { signOutRemoves: ["../other"] }))).toThrow(/outside its folder/);
+  });
+
   it("a CLI that exits without a login file fails, and nothing is stored", async () => {
     const l = make(fileRecipe(false, { FAKE_MODE: "exit-no-file" }));
     let checks = 0;
