@@ -8,6 +8,8 @@
 //   polvo verify                           the running API tests its walls again, line by line
 //   polvo export-settings <file>           this instance's settings to a JSON file (mode 0600)
 //   polvo import-settings <file>           those settings into a new, empty instance
+//   polvo db-backup <dir>                  SQLite: an online copy of every database file into a new folder
+//   polvo db-restore <dir>                 SQLite: such a copy in place of the database (server stopped)
 //
 // Development: `pnpm --filter @polvo/api polvo <command>` with POLVO_DB (or DATABASE_URL) in the
 // environment.
@@ -18,6 +20,8 @@ import { parseArgs } from "node:util";
 import {
   DatabaseLockedError,
   SettingsTransferError,
+  SqliteBackupError,
+  backupSqlite,
   dbConfigFrom,
   exportSettings,
   getUserByEmail,
@@ -25,6 +29,7 @@ import {
   migrateAll,
   openDatabase,
   resetPasswordHash,
+  restoreSqlite,
 } from "@polvo/db";
 import type { DbConfig, ImportSettingsSummary, SettingsBundle } from "@polvo/db";
 import type { Logger } from "@polvo/kernel";
@@ -52,10 +57,18 @@ Commands:
   export-settings <file>          Write this instance's settings (users and sign-in, spaces,
                                   agents, skills, credentials, workspaces, automations, plugins,
                                   permission rules) to a new JSON file, mode 0600. No chats,
-                                  runs or history. Stop the server first on SQLite.
+                                  runs, history or pages (pages are content: polvo backup
+                                  keeps them). Stop the server first on SQLite.
   import-settings <file>          Read such a file into a new, empty instance (refused when it
                                   has users or spaces). Needs the same CREDENTIALS_MASTER_KEY as
                                   the exporting instance.
+  db-backup <dir>                 SQLite only: copy every database file (polvo.db and each
+                                  space's) into the new folder <dir>, with a manifest, while the
+                                  server runs. Each copy is checked; folders 0700, files 0600.
+                                  polvo backup runs it; Postgres is dumped with pg_dump instead.
+  db-restore <dir>                SQLite only: put such a folder in place of the database. Stop
+                                  the server first. The database as it was is moved aside to
+                                  <database dir>.before-restore-<time>, never deleted.
 
 Environment: POLVO_DB (or DATABASE_URL, or POLVO_DATA_DIR for SQLite there); push-test also needs POLVO_VAPID_PUBLIC_KEY,
 POLVO_VAPID_PRIVATE_KEY and POLVO_VAPID_SUBJECT; verify needs POLVO_DATA_DIR and runs as the
@@ -287,6 +300,27 @@ export async function main(
         await database.close();
       }
     }
+    if (command === "db-backup" || command === "db-restore") {
+      const { positionals } = parseArgs({ args: rest, allowPositionals: true, strict: true });
+      const dir = positionals[0];
+      if (!dir || positionals.length > 1) {
+        out.error(`Say which folder: polvo ${command} <dir>.`);
+        return 2;
+      }
+      if (cfg.kind !== "sqlite") {
+        out.error(`polvo ${command} is for a SQLite database; this one is Postgres, which polvo backup dumps with pg_dump.`);
+        return 2;
+      }
+      if (command === "db-backup") {
+        const m = backupSqlite(cfg.dir, dir);
+        out.log(`Copied ${plural(m.files.length, "database file")} to ${dir} (each checked; manifest ${dir}/manifest.json).`);
+        return 0;
+      }
+      const r = restoreSqlite(dir, cfg.dir);
+      out.log(`Restored ${plural(r.manifest.files.length, "database file")} from ${dir} (backup of ${r.manifest.created}) into ${cfg.dir}.`);
+      if (r.previous) out.log(`The database as it was is in ${r.previous}; delete it once you are satisfied.`);
+      return 0;
+    }
     if (command === "export-settings" || command === "import-settings") {
       const { positionals } = parseArgs({ args: rest, allowPositionals: true, strict: true });
       const file = positionals[0];
@@ -334,7 +368,7 @@ export async function main(
       );
       return 1;
     }
-    if (err instanceof SettingsTransferError) {
+    if (err instanceof SqliteBackupError || err instanceof SettingsTransferError) {
       const cause = err.cause instanceof Error ? ` (${err.cause.message})` : "";
       out.error(`${err.message}${cause}`);
       return 1;
