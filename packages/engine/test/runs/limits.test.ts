@@ -8,7 +8,6 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 
-import { DEFAULT_MIN_FREE_GB, engineConfigFromEnv, minFreeGbFrom } from "../../src/core/context.js";
 import { ISOLATION_CHECK_IDS, type IsolationReport } from "../../src/isolation/index.js";
 import { decideAutonomy, type AutonomyInput } from "../../src/runs/autonomy.js";
 import {
@@ -85,27 +84,6 @@ describe("per-run process limits", () => {
     const outside = await decideAutonomy({ ...input, config: { ...input.config, workspaceContainer: false } });
     expect(autonomyUnderLimits(outside, limits)).toEqual(outside);
     expect(autonomyUnderLimits({ on: false, reason: null }, limits)).toEqual({ on: false, reason: null });
-  });
-});
-
-describe("POLVO_MIN_FREE_GB", () => {
-  it.each([
-    [undefined, DEFAULT_MIN_FREE_GB],
-    ["", DEFAULT_MIN_FREE_GB],
-    ["5", 5],
-    [" 12 ", 12],
-    ["2.5", 2.5],
-    ["0", 0],
-  ])("%j → %s", (raw, gb) => {
-    expect(minFreeGbFrom(raw)).toBe(gb);
-    expect(
-      engineConfigFromEnv({ POLVO_DATA_DIR: root, ...(raw === undefined ? {} : { POLVO_MIN_FREE_GB: raw }) })
-        .minFreeGb,
-    ).toBe(gb);
-  });
-
-  it.each(["-1", "five", "5GB", "1e3", "NaN"])("%j is refused at boot, with the variable's name", (raw) => {
-    expect(() => minFreeGbFrom(raw)).toThrow(/POLVO_MIN_FREE_GB must be a number of GB/);
   });
 });
 

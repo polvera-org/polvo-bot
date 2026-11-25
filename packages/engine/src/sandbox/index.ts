@@ -85,7 +85,7 @@ export interface SandboxSession {
 }
 
 export interface SandboxDeps {
-  config: Pick<EngineConfig, "isolation" | "untrustedPool" | "sandboxRegistry" | "dataDir">;
+  config: Pick<EngineConfig, "isolation" | "untrustedPool" | "sandboxRegistry" | "dataDir" | "sandboxConcurrency">;
   spaces: { resolve(space: SpaceRef): Promise<Pick<SpaceRuntime, "runAs">> };
   workspaces: Pick<Workspaces, "isRunning">;
   redactor: Pick<SecretRedactor, "redact">;
@@ -99,7 +99,7 @@ export interface SandboxDeps {
   cacheMaxBytes?: number;
   /** Default: the clock. */
   now?: () => Date;
-  /** Batches that run at once, across spaces; more wait. Default `sandboxConcurrency()`. */
+  /** Batches that run at once, across spaces; more wait. Default from `config.sandboxConcurrency`. */
   concurrency?: number;
 }
 
@@ -121,13 +121,13 @@ export function memoryLimit(read: (file: string) => string = (f) => readFileSync
 }
 
 /**
- * How many batches run at once: POLVO_SANDBOX_CONCURRENCY when a positive integer, else one per
- * `SANDBOX_BATCH_MEMORY` of the memory limit, at least 1. Parallel checks past the memory limit
- * get OOM-killed, and take the database connections of the container with them.
+ * How many batches run at once: `configured` (the config's `sandboxConcurrency`, from
+ * POLVO_SANDBOX_CONCURRENCY) when a positive integer, else one per `SANDBOX_BATCH_MEMORY` of the
+ * memory limit, at least 1. Parallel checks past the memory limit get OOM-killed, and take the
+ * database connections of the container with them.
  */
-export function sandboxConcurrency(env: Record<string, string | undefined> = process.env, memory: () => number = memoryLimit): number {
-  const set = Number(env.POLVO_SANDBOX_CONCURRENCY);
-  if (Number.isInteger(set) && set > 0) return set;
+export function sandboxConcurrency(configured: number | undefined, memory: () => number = memoryLimit): number {
+  if (configured !== undefined && Number.isInteger(configured) && configured > 0) return configured;
   return Math.max(1, Math.floor(memory() / SANDBOX_BATCH_MEMORY));
 }
 
@@ -209,7 +209,7 @@ export function createSandbox(d: SandboxDeps): SandboxService {
   const pool = config.untrustedPool
     ? new SlotPool(config.untrustedPool.first, config.untrustedPool.last)
     : null;
-  const gate = new Gate(d.concurrency ?? sandboxConcurrency());
+  const gate = new Gate(d.concurrency ?? sandboxConcurrency(config.sandboxConcurrency));
 
   const available: SandboxService["available"] = () => {
     if (config.isolation === "none")

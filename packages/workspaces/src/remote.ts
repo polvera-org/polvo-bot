@@ -39,18 +39,6 @@ export function isLoopbackHttpUrl(url: string): boolean {
   }
 }
 
-/**
- * The loopback http git base dev and test setups may clone from (a fake GitHub), or null. Only when
- * `POLVO_GITHUB_GIT_BASE` is itself a loopback http URL and `NODE_ENV` is not "production".
- */
-export function loopbackGitBaseFromEnv(
-  env: Readonly<Record<string, string | undefined>>,
-): string | null {
-  if (env.NODE_ENV === "production") return null;
-  const base = env.POLVO_GITHUB_GIT_BASE?.trim().replace(/\/+$/, "");
-  return base && isLoopbackHttpUrl(base) ? base : null;
-}
-
 /** An `http://` remote under `allowLoopbackHttp`: no credentials, and a loopback literal host. */
 function checkLoopbackHttp(url: string): "http" {
   let u: URL;

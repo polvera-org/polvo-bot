@@ -1,13 +1,12 @@
 export { checkAddress, embeddedV4, isPublicAddress } from "./address.js";
 export type { AddressVerdict } from "./address.js";
 export {
-  EGRESS_ALLOW_ENV,
   checkHost,
-  egressAllowFromEnv,
   egressPolicy,
   hostAllowed,
   isLocalName,
   normalizeHost,
+  normalizeHostPattern,
 } from "./policy.js";
 export type { EgressPolicy, PolicyVerdict } from "./policy.js";
 export { createEgressProxy } from "./proxy.js";
