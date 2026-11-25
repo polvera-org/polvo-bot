@@ -1,16 +1,21 @@
-# The workspace stack: polvo in one container, its Postgres beside it, and the runs' test Postgres
-# inside the workspace's network namespace (docs/plans/workspace-container.design.md, sections 2.2,
-# 5, 6.1 and 9.1, with the amendments of section 14). README.md in this folder runs it.
+# The workspace stack: polvo in one container and the runs' test Postgres inside the workspace's
+# network namespace (docs/plans/workspace-container.design.md, sections 2.2, 5, 6.1 and 9.1, with
+# the amendments of section 14). README.md in this folder runs it.
 #
+# - The database is SQLite in the data volume (/var/lib/polvo/db), when polvo.env sets neither
+#   POLVO_DB nor DATABASE_URL. Postgres is opt-in: compose.postgres.yaml adds the `db` service and
+#   its volume, polvo.env sets DATABASE_URL, postgres.env holds its password. Name both files on
+#   every compose command, or put `COMPOSE_FILE=compose.yaml:compose.postgres.yaml` in `.env`
+#   beside them (install.sh and bin/polvo add it whenever postgres.env is there).
 # - Only two ports reach the host, both on 127.0.0.1: the app and API (4420) and published pages
-#   (4430). The database is not published. The MCP, egress and model proxies (4421-4423) and the
-#   test Postgres (5442) stay inside the workspace's namespace.
+#   (4430). The MCP, egress and model proxies (4421-4423) and the test Postgres (5442) stay inside
+#   the workspace's namespace.
 # - Settings that shape the stack (image, host ports, subnet, volume names, memory) are read by
 #   Compose from the shell or from `.env` beside this file; every one has a default except
 #   POLVO_VERSION. README.md lists them. The app's own settings and secrets come from env files
 #   in POLVO_CONFIG_DIR (default: this folder), never from this file (design 6.1).
-# - The three volumes are `external`: no compose command, not even `down -v`, deletes them.
-#   Create them once (README.md).
+# - The volumes are `external`: no compose command, not even `down -v`, deletes them. Create them
+#   once (README.md).
 # - Every container and the network carry `org.polvera.polvo.install`, the install id install.sh
 #   writes to `.env` (POLVO_INSTALL_ID; empty when run by hand). The installer and `polvo` use it to
 #   tell their own objects from another stack's of the same project name, and never touch those.
@@ -43,10 +48,8 @@ services:
     # without test databases, says so in the log, and connects in the background as soon as test-db
     # is there (startTestDatabases, packages/engine/src/testdb). The same after a crash or a
     # `docker restart`, when test-db's watchdog rejoins the new namespace a few seconds later.
-    depends_on:
-      db: { condition: service_healthy }
     env_file:
-      - ${POLVO_CONFIG_DIR:-.}/polvo.env # 0600; DATABASE_URL, secrets, pools (env.example)
+      - ${POLVO_CONFIG_DIR:-.}/polvo.env # 0600; secrets, pools, DATABASE_URL on Postgres (env.example)
     environment:
       # Fixed by the image and this file; polvo.env cannot change them.
       POLVO_DATA_DIR: /var/lib/polvo
@@ -65,7 +68,7 @@ services:
       - "127.0.0.1:${POLVO_HOST_PORT:-4420}:4420"
       - "127.0.0.1:${POLVO_HOST_PAGES_PORT:-4430}:4430"
     volumes:
-      - data:/var/lib/polvo
+      - data:/var/lib/polvo # SQLite's files too (db/, 0700, polvo's), unless on Postgres
       - harness:/opt/polvo-harness # installed harness CLIs survive recreation (amendment 1)
     tmpfs:
       # Shared by every space, sticky, as the unit's PrivateTmp; counts against memory. `exec`
@@ -102,33 +105,6 @@ services:
       retries: 3
       start_period: 120s
       start_interval: 3s
-    networks:
-      polvo_net: {}
-
-  db:
-    # Pulled, never built. The same image as the homelab's database.
-    image: ${POLVO_PG_IMAGE:-pgvector/pgvector:0.8.0-pg17}
-    restart: unless-stopped
-    labels:
-      org.polvera.polvo.install: ${POLVO_INSTALL_ID:-}
-    environment:
-      POSTGRES_USER: polvo
-      POSTGRES_DB: polvo
-    env_file:
-      - ${POLVO_CONFIG_DIR:-.}/postgres.env # POSTGRES_PASSWORD; 0600 (postgres.env.example)
-    # No `ports`: only the workspace reaches it, over polvo_net. A run user cannot: polvo.nft
-    # lets pool uids out only to loopback ports, and the egress proxy refuses private addresses.
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    shm_size: 256mb
-    stop_grace_period: 60s
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U polvo -d polvo"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
-      start_interval: 2s
     networks:
       polvo_net: {}
 
@@ -205,6 +181,3 @@ volumes:
   harness:
     external: true
     name: ${POLVO_HARNESS_VOLUME:-polvo_harness}
-  pgdata:
-    external: true
-    name: ${POLVO_PG_VOLUME:-polvo_pgdata}

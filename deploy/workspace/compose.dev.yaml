@@ -1,5 +1,6 @@
 # The development stack `pnpm dev:stack` runs (scripts/dev-stack.mjs; design 7.1 with the
-# amendments of section 14). On top of compose.yaml, under its own project name (`polvo-dev`),
+# amendments of section 14). On top of compose.yaml and compose.postgres.yaml (the development
+# database is Postgres: CONTRIBUTING.md's TEST_DATABASE_URL), under its own project name (`polvo-dev`),
 # never the product's (`polvo`) or the isolation suite's (`polvo-isolation`):
 #
 # - The image is target `base` (the runtime without the app). The app at /opt/polvo/current, where a

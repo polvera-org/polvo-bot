@@ -146,7 +146,11 @@ volume_backup() {
   case $file in /*) ;; *) file=$PWD/$file ;; esac
   [[ -d $(dirname "$file") ]] || die "$(dirname "$file") does not exist"
   [[ ! -e $file ]] || die "$file exists; choose another name"
-  vc() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" -f "$compose_file" ${POLVO_COMPOSE_PROJECT:+-p "$POLVO_COMPOSE_PROJECT"} "$@"; }
+  # On Postgres (postgres.env beside polvo.env) the install's db service is in compose.postgres.yaml.
+  local -a vfiles=(-f "$compose_file")
+  [[ -f $conf/postgres.env ]] || die "this install has no postgres.env, so it runs on SQLite, which polvo backup does not cover yet. Stop polvo (polvo stop) and copy the data volume $vol, or move the settings with polvo export-settings"
+  [[ -f $(dirname "$compose_file")/compose.postgres.yaml ]] && vfiles+=(-f "$(dirname "$compose_file")/compose.postgres.yaml")
+  vc() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" "${vfiles[@]}" ${POLVO_COMPOSE_PROJECT:+-p "$POLVO_COMPOSE_PROJECT"} "$@"; }
 
   work=$(mktemp -d "$(dirname "$file")/.polvo-backup.XXXXXX") || die "cannot write in $(dirname "$file")"
   BACKUP_WORK=$work

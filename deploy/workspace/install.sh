@@ -78,7 +78,7 @@ INSTALL_LABEL=org.polvera.polvo.install
 # gone (--delete-orphan-volumes).
 DIR_LABEL=org.polvera.polvo.dir
 # What an install dir holds, and where each comes from in a clone.
-SHIPPED_FILES="compose.yaml seccomp.json env.example postgres.env.example test-postgres.env.example polvo install.sh backup.sh restore.sh"
+SHIPPED_FILES="compose.yaml compose.postgres.yaml seccomp.json env.example postgres.env.example test-postgres.env.example polvo install.sh backup.sh restore.sh"
 
 # ── Output ──────────────────────────────────────────────────────────────────────────────────
 JSON=0
@@ -1409,6 +1409,9 @@ write_settings() {
   [ -n "$(kv_get "$env" POLVO_HARNESS_VOLUME)" ] || kv_set "$env" POLVO_HARNESS_VOLUME "${PROJECT}_harness"
   [ -n "$(kv_get "$env" POLVO_PG_VOLUME)" ] || kv_set "$env" POLVO_PG_VOLUME "${PROJECT}_pgdata"
   [ -n "$(kv_get "$env" POLVO_PG_IMAGE)" ] || kv_set "$env" POLVO_PG_IMAGE "$PG_IMAGE_DEFAULT"
+  # The installer's installs run on Postgres (postgres.env; bin/polvo adds compose.postgres.yaml
+  # itself): a plain `docker compose` in this folder names the same two files.
+  kv_set "$env" COMPOSE_FILE "compose.yaml:compose.postgres.yaml"
   # How the polvo command reaches the runtime: for its own processes only.
   kv_set "$env" POLVO_RUNTIME "$RT_KIND"
   kv_set "$env" POLVO_RUNTIME_CLI "$RT_CLI"
@@ -1447,7 +1450,7 @@ write_secrets() {
   SECRETS_STAGE=$stage
   PG="$pg" TPG="$tpg" AUTH="$auth" KEY="$key" TOKEN="$token" PORT="$PORT" PAGES="$PAGES_PORT" RUNS="$MAX_RUNS" \
     awk '
-      /^DATABASE_URL=/ { print "DATABASE_URL=postgres://polvo:" ENVIRON["PG"] "@db:5432/polvo"; next }
+      /^#?DATABASE_URL=/ { print "DATABASE_URL=postgres://polvo:" ENVIRON["PG"] "@db:5432/polvo"; next }
       /^POLVO_TEST_PG_URL=/ { print "POLVO_TEST_PG_URL=postgres://postgres:" ENVIRON["TPG"] "@127.0.0.1:5442/postgres"; next }
       /^POLVO_PUBLIC_URL=/ { print "POLVO_PUBLIC_URL=http://localhost:" ENVIRON["PORT"]; next }
       /^POLVO_PAGES_URL=/ { print "POLVO_PAGES_URL=http://localhost:" ENVIRON["PAGES"]; next }
@@ -1461,7 +1464,8 @@ write_secrets() {
   PG="$pg" awk '/^POSTGRES_PASSWORD=/ { print "POSTGRES_PASSWORD=" ENVIRON["PG"]; next } { print }' "$DIR/postgres.env.example" >"$stage/postgres.env"
   TPG="$tpg" awk '/^POSTGRES_PASSWORD=/ { print "POSTGRES_PASSWORD=" ENVIRON["TPG"]; next } { print }' "$DIR/test-postgres.env.example" >"$stage/test-postgres.env"
   pg="" tpg="" auth="" key="" token=""
-  if ! grep -q '^CREDENTIALS_MASTER_KEY=[0-9a-f]\{64\}$' "$stage/polvo.env" || ! grep -q '^POLVO_REQUIRE_ISOLATION=1$' "$stage/polvo.env"; then
+  if ! grep -q '^CREDENTIALS_MASTER_KEY=[0-9a-f]\{64\}$' "$stage/polvo.env" || ! grep -q '^POLVO_REQUIRE_ISOLATION=1$' "$stage/polvo.env" ||
+    ! grep -q '^DATABASE_URL=postgres://polvo:[0-9a-f]\{48\}@db:5432/polvo$' "$stage/polvo.env"; then
     fail "env.example has an unexpected shape; secrets not written"
   fi
   for f in polvo.env postgres.env test-postgres.env; do

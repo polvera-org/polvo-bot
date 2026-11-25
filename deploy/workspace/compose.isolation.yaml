@@ -1,6 +1,6 @@
 # The stack `pnpm test:isolation` runs the isolation suites in (scripts/test-isolation.mjs; design
-# 7.4). On top of compose.yaml, under its own project name (`polvo-isolation`), never the product's
-# or the development stack's:
+# 7.4). On top of compose.yaml and compose.postgres.yaml, under its own project name
+# (`polvo-isolation`), never the product's or the development stack's:
 #
 # - The image is target `base` (the runtime without the app), and the repository is mounted
 #   read-only at /opt/polvo/current, where a release keeps the app: the API runs from the host's

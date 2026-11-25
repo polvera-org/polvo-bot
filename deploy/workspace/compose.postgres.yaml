@@ -1,0 +1,53 @@
+# Postgres for the workspace stack, on top of compose.yaml (opt-in; SQLite is the default):
+#
+#   docker compose -f compose.yaml -f compose.postgres.yaml up -d
+#
+# or `COMPOSE_FILE=compose.yaml:compose.postgres.yaml` in `.env` beside the two files, so a plain
+# `docker compose …` names both. install.sh and bin/polvo add this file whenever postgres.env is in
+# the install's folder, which every install made before SQLite became the default has: upgrading
+# one keeps it on its Postgres.
+#
+# - polvo.env sets DATABASE_URL=postgres://polvo:<POSTGRES_PASSWORD>@db:5432/polvo (env.example);
+#   postgres.env holds POSTGRES_PASSWORD (postgres.env.example). Without DATABASE_URL the API
+#   would start on SQLite beside an unused Postgres (and its boot log warns about it).
+# - The database is not published: only the workspace reaches it, over polvo_net. A run user
+#   cannot: polvo.nft lets pool uids out only to loopback ports, and the egress proxy refuses
+#   private addresses.
+# - Its volume is `external`, like compose.yaml's: create it once (README.md) and no compose
+#   command deletes it.
+# - Moving to SQLite: README.md, "Database". `polvo export-settings` / `import-settings` carry the
+#   settings (not the chats) from this database to a new SQLite one.
+services:
+  workspace:
+    depends_on:
+      db: { condition: service_healthy }
+
+  db:
+    # Pulled, never built. The same image as the homelab's database.
+    image: ${POLVO_PG_IMAGE:-pgvector/pgvector:0.8.0-pg17}
+    restart: unless-stopped
+    labels:
+      org.polvera.polvo.install: ${POLVO_INSTALL_ID:-}
+    environment:
+      POSTGRES_USER: polvo
+      POSTGRES_DB: polvo
+    env_file:
+      - ${POLVO_CONFIG_DIR:-.}/postgres.env # POSTGRES_PASSWORD; 0600 (postgres.env.example)
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    shm_size: 256mb
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U polvo -d polvo"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+      start_interval: 2s
+    networks:
+      polvo_net: {}
+
+volumes:
+  pgdata:
+    external: true
+    name: ${POLVO_PG_VOLUME:-polvo_pgdata}

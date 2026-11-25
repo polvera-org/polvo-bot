@@ -428,6 +428,8 @@ test("runtime present: uses it as it is, scoped to its own processes, and instal
   assert.equal(env.POLVO_COMPOSE, "plugin");
   assert.equal(env.COMPOSE_PROJECT_NAME, "t1");
   assert.equal(env.POLVO_DATA_VOLUME, "t1_data");
+  // The installer's installs run on Postgres: by hand, `docker compose` names both files too.
+  assert.equal(env.COMPOSE_FILE, "compose.yaml:compose.postgres.yaml");
   assert.equal(env.POLVO_HOST_PORT, String(p1));
   assert.equal(env.POLVO_MEMORY, "5g");
   const l = log(w);
@@ -438,7 +440,7 @@ test("runtime present: uses it as it is, scoped to its own processes, and instal
   assert.match(l, /docker pull ghcr\.io\/polvera-org\/polvo:0\.1\.0/);
   assert.match(
     l,
-    /docker compose --project-directory \S+ -f \S+compose\.yaml -p t1 up -d --wait --no-build/,
+    /docker compose --project-directory \S+ -f \S+compose\.yaml -f \S+compose\.postgres\.yaml -p t1 up -d --wait --no-build/,
   );
   assert.match(
     l,
@@ -541,7 +543,7 @@ test("no runtime, colima: Homebrew, own profile, context and ~/.ssh/config untou
   assert.equal(env.POLVO_COMPOSE, "standalone");
   assert.match(
     l,
-    /^docker-compose --project-directory \S+ -f \S+ -p polvo-ws up -d --wait --no-build$/m,
+    /^docker-compose --project-directory \S+ -f \S+ -f \S+compose\.postgres\.yaml -p polvo-ws up -d --wait --no-build$/m,
   );
 });
 
@@ -1069,6 +1071,7 @@ function fakeClone(root, installSh = INSTALL) {
   const files = [
     ...[
       "compose.yaml",
+      "compose.postgres.yaml",
       "seccomp.json",
       "env.example",
       "postgres.env.example",

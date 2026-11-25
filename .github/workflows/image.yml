@@ -277,22 +277,20 @@ jobs:
           fi
           exit "$failed"
 
-      # The whole stack, as an install runs it: compose.yaml with this image, its own project,
-      # volumes and throwaway secrets. POLVO_REQUIRE_ISOLATION=1: the API starts (and turns
-      # healthy) only when its boot self-test of the walls passed.
+      # The whole stack on its default database (SQLite in the data volume, no `db` service):
+      # compose.yaml with this image, its own project, volumes and throwaway secrets.
+      # POLVO_REQUIRE_ISOLATION=1: the API starts (and turns healthy) only when its boot self-test
+      # of the walls passed.
       - name: Smoke, the stack
         timeout-minutes: 15
         run: |
           cfg=$(mktemp -d)
           chmod 700 "$cfg"
-          pg=$(openssl rand -hex 24)
           testpg=$(openssl rand -hex 24)
           (
             umask 077
-            printf 'POSTGRES_PASSWORD=%s\n' "$pg" > "$cfg/postgres.env"
             printf 'POSTGRES_PASSWORD=%s\n' "$testpg" > "$cfg/test-postgres.env"
             {
-              echo "DATABASE_URL=postgres://polvo:$pg@db:5432/polvo"
               echo "POLVO_TEST_PG_URL=postgres://postgres:$testpg@127.0.0.1:5442/postgres"
               echo "POLVO_PUBLIC_URL=http://localhost:4420"
               echo "POLVO_PAGES_URL=http://localhost:4430"
@@ -307,10 +305,10 @@ jobs:
             } > "$cfg/polvo.env"
           )
           export POLVO_IMAGE=${CANDIDATE%:*} POLVO_VERSION=${CANDIDATE#*:} POLVO_CONFIG_DIR=$cfg
-          export POLVO_DATA_VOLUME=polvo-smoke_data POLVO_HARNESS_VOLUME=polvo-smoke_harness POLVO_PG_VOLUME=polvo-smoke_pgdata
+          export POLVO_DATA_VOLUME=polvo-smoke_data POLVO_HARNESS_VOLUME=polvo-smoke_harness
           export POLVO_MEMORY=3g
           unset POLVO_IMAGE_DIGEST
-          vols=("$POLVO_DATA_VOLUME" "$POLVO_HARNESS_VOLUME" "$POLVO_PG_VOLUME")
+          vols=("$POLVO_DATA_VOLUME" "$POLVO_HARNESS_VOLUME")
           for v in "${vols[@]}"; do docker volume create "$v" >/dev/null; done
           dc() { docker compose -p polvo-smoke -f deploy/workspace/compose.yaml "$@"; }
 
@@ -496,13 +494,13 @@ jobs:
           persist-credentials: false
 
       # install.sh stamped with the version, the digest just published and the sha256 of the
-      # other eight files; SHA256SUMS of all nine.
+      # other nine files; SHA256SUMS of all ten.
       - name: Release files
         run: |
           [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest from publish: \"$DIGEST\""; exit 1; }
           deploy/workspace/release-assets.sh "$VERSION" "$DIGEST" "$RUNNER_TEMP/release"
 
-      # One attestation whose subjects are the nine files and SHA256SUMS, signed by this workflow
+      # One attestation whose subjects are the ten files and SHA256SUMS, signed by this workflow
       # on this tag. install.sh verifies SHA256SUMS against it (gh attestation verify --bundle).
       # While the repository is private (design D1: private until launch) GitHub offers no artifact
       # attestations on this plan, so the step is skipped and the release carries checksums only;

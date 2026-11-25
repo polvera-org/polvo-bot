@@ -116,7 +116,11 @@ volume_restore() {
   [[ -r $conf/polvo.env ]] || die "POLVO_CONFIG_DIR must hold polvo.env (run it as: polvo restore)"
   [[ -f $file && -r $file ]] || die "cannot read $file"
   [[ -n $bdir ]] || bdir=$(dirname "$compose_file")/backups
-  compose() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" -f "$compose_file" ${POLVO_COMPOSE_PROJECT:+-p "$POLVO_COMPOSE_PROJECT"} "$@"; }
+  # On Postgres (postgres.env beside polvo.env) the install's db service is in compose.postgres.yaml.
+  local -a cfiles=(-f "$compose_file")
+  [[ -f $conf/postgres.env ]] || die "this install has no postgres.env, so it runs on SQLite, which polvo restore does not cover yet"
+  [[ -f $(dirname "$compose_file")/compose.postgres.yaml ]] && cfiles+=(-f "$(dirname "$compose_file")/compose.postgres.yaml")
+  compose() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" "${cfiles[@]}" ${POLVO_COMPOSE_PROJECT:+-p "$POLVO_COMPOSE_PROJECT"} "$@"; }
   psql_admin() { compose exec -T db psql -U polvo -d postgres -v ON_ERROR_STOP=1 -q; }
 
   # Without --yes the plan is confirmed on the terminal: refuse now, before anything starts.
