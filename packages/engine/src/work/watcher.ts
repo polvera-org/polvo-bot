@@ -30,6 +30,7 @@ import type { CheckoutRef, Workspaces } from "@polvo/workspaces";
 
 import type { SpaceRuntime } from "../core/context.js";
 import type { SecretRedactor } from "../redact/index.js";
+import { RateLimited, createBackoff, rateLimitedUntil } from "./rate-limit.js";
 
 /** How often a round runs, and the least time between two reads of one row. */
 export const WORK_INTERVAL_MS = 60_000;
@@ -117,22 +118,9 @@ export const WorkWatcherService = serviceKey<WorkWatcher>("work-watcher");
 /** A remote branch Polvo pushes under its own names; any other prefix is "pushed outside polvo/". */
 export const isPolvoBranch = (name: string): boolean => /^(polvo|agent)\//.test(name);
 
-/** Stops a round: GitHub's rate limit. */
-class Limited extends Error {
-  constructor(readonly until: number) {
-    super("rate limited");
-  }
-}
-
 /** The plugin's "off" and "no token yet" errors: nothing to read, quietly. */
 const notConnected = (err: unknown): boolean =>
   err instanceof Error && (err.name === "GitHubOff" || err.name === "NoToken");
-
-function limitOf(err: unknown, fallback: number): number | null {
-  const e = err as { kind?: unknown; resetAt?: unknown } | null;
-  if (!e || e.kind !== "rate_limited") return null;
-  return e.resetAt instanceof Date ? Math.max(e.resetAt.getTime(), fallback) : fallback;
-}
 
 /** One chat folder: the default one (on `sessions`) or an extra one (`session_workspaces`). */
 interface Folder {
@@ -150,8 +138,8 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
   const batch = d.batch ?? WORK_BATCH;
   const now = d.now ?? Date.now;
   const { log } = d;
-  /** space id → when GitHub may be asked again. */
-  const backoff = new Map<string, number>();
+  /** Per space: when GitHub may be asked again. */
+  const backoff = createBackoff({ now });
   /** space id → the last egress sweep. */
   const swept = new Map<string, number>();
   const ticking = new Map<string, Promise<WorkReport>>();
@@ -161,7 +149,13 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
   let started = false;
   let stopped = false;
 
-  const empty = (): WorkReport => ({ read: 0, skipped: 0, failed: 0, limitedUntil: null, swept: 0 });
+  const empty = (): WorkReport => ({
+    read: 0,
+    skipped: 0,
+    failed: 0,
+    limitedUntil: null,
+    swept: 0,
+  });
 
   function schedule(): void {
     if (stopped) return;
@@ -179,7 +173,7 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     for (const rt of d.spaces.all()) {
       if (stopped) return;
       await tick(rt.space).catch((err: unknown) =>
-        log.error({ spaceId: rt.space.id, err: d.redactor.redactError(err) }, "chats' work could not be read"),
+        log.error({ spaceId: rt.space.id, err }, "chats' work could not be read"),
       );
     }
   }
@@ -206,10 +200,10 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
   async function tickSpace(space: SpaceRef, o: { all?: boolean }): Promise<WorkReport> {
     const report = empty();
     await sweep(space, report).catch((err: unknown) =>
-      log.warn({ spaceId: space.id, err: d.redactor.redactError(err) }, "old network log rows could not be removed"),
+      log.warn({ spaceId: space.id, err }, "old network log rows could not be removed"),
     );
     const at = now();
-    if ((backoff.get(space.id) ?? 0) > at) return report;
+    if (backoff.until(space.id) > at) return report;
     const rows = await listDueSessionWork(space, {
       seenBefore: new Date(o.all ? at : at - interval),
       limit: batch,
@@ -218,11 +212,13 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     try {
       for (const sessionId of sessions) {
         if (stopped) break;
-        const only = new Set(rows.filter((r) => r.sessionId === sessionId).map((r) => r.workspaceId));
+        const only = new Set(
+          rows.filter((r) => r.sessionId === sessionId).map((r) => r.workspaceId),
+        );
         await readSession(space, sessionId, report, only);
       }
     } catch (err) {
-      if (!(err instanceof Limited)) throw err;
+      if (!(err instanceof RateLimited)) throw err;
       limited(space, err.until, report);
     }
     return report;
@@ -230,8 +226,11 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
 
   function limited(space: SpaceRef, until: number, report: WorkReport): void {
     report.limitedUntil = until;
-    backoff.set(space.id, until);
-    log.warn({ spaceId: space.id, until: new Date(until).toISOString() }, "GitHub's rate limit: chats' work is read again later");
+    backoff.hold(space.id, until);
+    log.warn(
+      { spaceId: space.id, until: new Date(until).toISOString() },
+      "GitHub's rate limit: chats' work is read again later",
+    );
   }
 
   function observe(space: SpaceRef, sessionId: string): Promise<WorkReport> {
@@ -241,17 +240,17 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     if (running) return running;
     const p = (async () => {
       const report = empty();
-      if ((backoff.get(space.id) ?? 0) > now()) {
+      if (backoff.blocked(space.id)) {
         report.skipped++;
         return report;
       }
       try {
         await readSession(space, sessionId, report, null);
       } catch (err) {
-        if (err instanceof Limited) limited(space, err.until, report);
+        if (err instanceof RateLimited) limited(space, err.until, report);
         else {
           report.failed++;
-          log.warn({ sessionId, err: d.redactor.redactError(err) }, "a chat's work could not be read");
+          log.warn({ sessionId, err }, "a chat's work could not be read");
         }
       }
       return report;
@@ -296,7 +295,9 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
   ): Promise<void> {
     const github = d.github();
     const rt = d.spaces.get(space.id);
-    const folders = (await foldersOf(space, sessionId)).filter((f) => !only || only.has(f.workspaceId));
+    const folders = (await foldersOf(space, sessionId)).filter(
+      (f) => !only || only.has(f.workspaceId),
+    );
     if (!github || !rt) {
       report.skipped += folders.length;
       return;
@@ -307,15 +308,15 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
         if (await readFolder(space, rt, github, sessionId, f)) report.read++;
         else report.skipped++;
       } catch (err) {
-        const until = limitOf(err, now() + interval);
-        if (until !== null) throw new Limited(until);
+        const until = rateLimitedUntil(err, now() + interval);
+        if (until !== null) throw new RateLimited(until);
         if (notConnected(err)) {
           report.skipped++;
           continue;
         }
         report.failed++;
         log.warn(
-          { sessionId, workspaceId: f.workspaceId, err: d.redactor.redactError(err) },
+          { sessionId, workspaceId: f.workspaceId, err },
           "a chat folder's work could not be read from GitHub",
         );
       }
@@ -340,12 +341,25 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     const mirrorPath = d.spaces.paths(rt).mirror(f.workspaceId);
     const ref: CheckoutRef | null =
       f.checkoutPath && f.baseSha
-        ? { mirrorPath, checkoutPath: f.checkoutPath, branch: f.branch, baseSha: f.baseSha, runAs: rt.runAs }
+        ? {
+            mirrorPath,
+            checkoutPath: f.checkoutPath,
+            branch: f.branch,
+            baseSha: f.baseSha,
+            runAs: rt.runAs,
+          }
         : null;
 
     // 1. The hint: the checkout's upstream, else the name the host pushed to, else the default.
-    const hint = ref ? await d.workspaces.upstreamOf(ref).catch(() => null) : null;
-    const recorded = ref ? await d.workspaces.remoteBranchOf(ref).catch(() => null) : null;
+    const unread = (err: unknown) => {
+      log.debug(
+        { err, sessionId, workspaceId: f.workspaceId },
+        "could not read a folder's remote branch name",
+      );
+      return null;
+    };
+    const hint = ref ? await d.workspaces.upstreamOf(ref).catch(unread) : null;
+    const recorded = ref ? await d.workspaces.remoteBranchOf(ref).catch(unread) : null;
     const branch = hint ?? recorded ?? `polvo/${f.branch.slice("agent/".length)}`;
 
     // 2. The truth: what GitHub has on that branch.
@@ -367,7 +381,10 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
       const pulls = bot === null ? [] : await github.pullsByHead(space, fullName, branch);
       const ours: WorkPull[] = [];
       for (const p of pulls)
-        if (p.authorId === bot && (await d.workspaces.inHistory({ mirrorPath, sha: p.headSha, tip })))
+        if (
+          p.authorId === bot &&
+          (await d.workspaces.inHistory({ mirrorPath, sha: p.headSha, tip }))
+        )
           ours.push(p);
       pr = ours.find((p) => p.state === "open") ?? ours[0] ?? null;
     }
@@ -417,4 +434,3 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     tick,
   };
 }
-

@@ -2,8 +2,9 @@
 // only when its chat is idle, in one host message per batch, with an idempotency key made from
 // the batch. A report or note stored while a delivery is under way stays undelivered and goes in
 // the next message (review B2: `markChildrenDelivered` compares `reported_at`).
-import { createHash } from "node:crypto";
 
+import { clip, sleep } from "@polvo/base";
+import { sha256Hex } from "@polvo/base/node";
 import type { SpaceRef } from "@polvo/kernel";
 import {
   getActiveRun,
@@ -17,7 +18,6 @@ import {
 } from "@polvo/db";
 import type { Child, Message } from "@polvo/db";
 
-import { clip, sleep } from "../core/util.js";
 import { reportMessage, reportText } from "./prompts.js";
 import type { ReportEntry } from "./prompts.js";
 import { BUSY, changedNothing, stateAfter, stateOf } from "./service.js";
@@ -34,7 +34,7 @@ export function batchKey(rows: Pick<Child, "id" | "reportedAt">[]): string {
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .map((r) => `${r.id}@${r.reportedAt?.toISOString() ?? ""}`)
     .join(",");
-  return `${REPORT_KEY_PREFIX}${createHash("sha256").update(flat).digest("hex").slice(0, 32)}`;
+  return `${REPORT_KEY_PREFIX}${sha256Hex(flat).slice(0, 32)}`;
 }
 
 /**
@@ -91,7 +91,7 @@ export function createReports(ctx: Ctx): Reports {
       timers.delete(leadThreadId);
       ctx.tasks.spawn(
         () => flush(space, leadThreadId),
-        (err) => log.error({ err: deps.redactor.redactError(err) }, "a report delivery failed"),
+        (err) => log.error({ err }, "a report delivery failed"),
       );
     }, ctx.config.reportBatchMs);
     timers.set(leadThreadId, timer);
@@ -110,9 +110,7 @@ export function createReports(ctx: Ctx): Reports {
     // 1. Approved merges first (`merge-review`).
     await ctx
       .mergeApproved(space, leadThreadId)
-      .catch((err: unknown) =>
-        log.error({ leadThreadId, err: deps.redactor.redactError(err) }, "approved merges failed"),
-      );
+      .catch((err: unknown) => log.error({ leadThreadId, err }, "approved merges failed"));
 
     // 2. A lead chat that cannot take a message.
     const thread = await getThread(space, leadThreadId);
@@ -180,10 +178,7 @@ export function createReports(ctx: Ctx): Reports {
         idempotencyKey: batchKey(rows),
       });
     } catch (err) {
-      log.warn(
-        { leadThreadId, err: deps.redactor.redactError(err) },
-        "children's reports could not be delivered yet",
-      );
+      log.warn({ leadThreadId, err }, "children's reports could not be delivered yet");
       return;
     }
 

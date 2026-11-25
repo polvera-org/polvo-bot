@@ -58,10 +58,7 @@ export function createAudit(deps: { redactor: SecretRedactor; log: Logger }): En
       try {
         await writeAs(space, row);
       } catch (err) {
-        deps.log.error(
-          { action: row.action, err: deps.redactor.redactError(err) },
-          "audit write failed",
-        );
+        deps.log.error({ action: row.action, err }, "audit write failed");
       }
     },
   };

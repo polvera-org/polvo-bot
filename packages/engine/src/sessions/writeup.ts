@@ -9,7 +9,7 @@
 // GitHub as a JSON body. It is redacted before it is stored or sent.
 import { z } from "zod";
 
-import type { SpaceRef } from "@polvo/kernel";
+import type { Logger, SpaceRef } from "@polvo/kernel";
 import { slugify } from "@polvo/workspaces";
 
 import type { SecretRedactor } from "../redact/index.js";
@@ -204,7 +204,8 @@ const CLOSING_RE = new RegExp(
 );
 const ONE_REF_RE = new RegExp(ISSUE_REF, "gi");
 /** `@user` or `@org/team`, not an e-mail address (`a@b.c`) or a scoped package in code. */
-const MENTION_RE = /(^|[^A-Za-z0-9_`/.@-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\/[A-Za-z0-9_.-]+)?)/g;
+const MENTION_RE =
+  /(^|[^A-Za-z0-9_`/.@-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\/[A-Za-z0-9_.-]+)?)/g;
 
 /** Applies `fn` to the prose only: fenced code blocks and inline code spans are kept as they are. */
 function inProse(text: string, fn: (prose: string) => string): string {
@@ -260,8 +261,10 @@ function defuseProse(text: string, plain: boolean): string {
     .replace(/!?\[([^\]]+)\]\[[^\]]*\]/g, "$1")
     .replace(/^ {0,3}\[[^\]]+\]:[ \t]*\S.*$/gm, "")
     .replace(/<((?:https?|mailto):[^>\s]+)>/gi, "$1")
-    .replace(CLOSING_RE, (_m, word: string, gap: string, refs: string) =>
-      `${word}${gap}${refs.replace(ONE_REF_RE, (r) => `\`${r}\``)}`,
+    .replace(
+      CLOSING_RE,
+      (_m, word: string, gap: string, refs: string) =>
+        `${word}${gap}${refs.replace(ONE_REF_RE, (r) => `\`${r}\``)}`,
     )
     .replace(MENTION_RE, (_m, before: string, name: string) => `${before}\`@${name}\``);
   // Raw HTML is escaped, never dropped: the words in angle brackets are the writer's text
@@ -319,6 +322,7 @@ function jsonOf(text: string): unknown {
   try {
     return JSON.parse(text.slice(start, end + 1));
   } catch {
+    // ignore: the model's answer is not JSON; the caller falls back to the plain writeup
     return null;
   }
 }
@@ -356,8 +360,7 @@ export function parseWriteup(
     .map((t) => cut(oneLine(t), TEST_LINE_MAX))
     .filter(Boolean)
     .slice(0, TESTS_MAX);
-  const branch =
-    branchSlug(a.branch) ?? branchSlug(subject.replace(/^[^:]*:\s*/, "")) ?? "changes";
+  const branch = branchSlug(a.branch) ?? branchSlug(subject.replace(/^[^:]*:\s*/, "")) ?? "changes";
   return {
     commit: { subject, body: looksLikeReply(body) ? "" : body },
     branch,
@@ -420,7 +423,9 @@ export function commonDir(files: string[]): string {
  * A plain writeup from the changed files only, for when the agent cannot be asked or its answer
  * failed validation. It says what changed where, never why: polvo does not guess.
  */
-export function fallbackWriteup(f: Pick<WriteupFacts, "files" | "chatTitle" | "agentName">): Writeup {
+export function fallbackWriteup(
+  f: Pick<WriteupFacts, "files" | "chatTitle" | "agentName">,
+): Writeup {
   const files = f.files.map((p) => oneLine(p)).filter(Boolean);
   const n = files.length;
   const dir = commonDir(files);
@@ -470,8 +475,7 @@ export function commitMessageOf(w: Writeup): string {
 }
 
 function checksLine(checks: ChecksNote | null, tipSha: string): string {
-  if (!checks || checks.result === "not_run")
-    return "- Folder check: not run on this branch.";
+  if (!checks || checks.result === "not_run") return "- Folder check: not run on this branch.";
   const at = checks.sha ? checks.sha.slice(0, 12) : "an unknown commit";
   const which =
     checks.sha !== tipSha
@@ -523,6 +527,8 @@ export function composePrBody(
 export const WRITEUP_ASK_TIMEOUT_MS = 90_000;
 
 export interface WriteupDeps {
+  /** Where a failed ask is logged. Absent: it is not. */
+  log?: Logger;
   /**
    * `runs.ask`: one short run of the session's agent. `fork`: on a copy of its conversation, and
    * null (no run) when the harness cannot fork. Absent in setups without runs.
@@ -575,7 +581,10 @@ export function createWriteups(d: WriteupDeps) {
           fork: true,
           timeoutMs: WRITEUP_ASK_TIMEOUT_MS,
         })
-        .catch(() => null);
+        .catch((err: unknown) => {
+          d.log?.warn({ err, sessionId }, "the writeup ask failed: the plain writeup is used");
+          return null;
+        });
     const w = parseWriteup(answer, redact) ?? fallbackWriteup(facts);
     const clean = cleaned(w, d.redactor);
     // A redaction or a defused mention can break the subject's shape: the fallback then.

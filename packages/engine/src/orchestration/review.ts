@@ -197,7 +197,7 @@ export function createReviewService(ctx: Ctx): ReviewService {
       try {
         out.push(await reviewViewOf(space, item));
       } catch {
-        // An item whose child row is gone (cascade in flight): not shown.
+        // ignore: an item whose child row is gone (cascade in flight) is not shown
       }
     }
     return out;
@@ -212,7 +212,7 @@ export function createReviewService(ctx: Ctx): ReviewService {
         const v = await viewOf(ctx, space, row);
         if (waitsForMerge(v)) out.push(v);
       } catch {
-        // A child going away while it is read: not shown.
+        // ignore: a child going away while it is read is not shown
       }
     }
     return out;
@@ -228,7 +228,7 @@ export function createReviewService(ctx: Ctx): ReviewService {
         const why = childWait(view);
         if (why) out.push({ view, why });
       } catch {
-        // A child going away while it is read: not shown.
+        // ignore: a child going away while it is read is not shown
       }
     }
     return out;
