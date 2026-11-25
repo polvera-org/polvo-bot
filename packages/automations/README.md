@@ -386,9 +386,10 @@ offered when that tool is registered. The catalog is plain JSON.
 ```sh
 TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_automations \
   pnpm --filter @polvo/automations test
+POLVO_TEST_DB=sqlite pnpm --filter @polvo/automations test   # the same suites on SQLite
 ```
 
-Without `TEST_DATABASE_URL` the database suites skip and say so; the pure ones (slots, templates,
+With neither `TEST_DATABASE_URL` nor `POLVO_TEST_DB=sqlite` the database suites skip and say so; the pure ones (slots, templates,
 validation, planning, node conformance) still run. Tests use the kernel's fake services, an
 injected clock and timers that never fire, so nothing sleeps. `test/pipeline.test.ts` runs the
 research pipeline's shape (architecture 9.7) from a schedule tick to the digest in the thread.
