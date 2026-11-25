@@ -647,3 +647,93 @@ Code review covered all of `af778fa..911fb17` plus `e15d486` and `d848df8`: `ci.
    - n14 (`finally` in the harness test).
 3. Before `pnpm checks` runs any non-owner-trusted ref: M3 (root-owned launcher, plus a
    non-docker, non-sudo checks user).
+
+# Live check: feat/db-providers @d3f46d6 on the VPS (2026-11-25)
+
+## Verdict: PASS
+
+A real container install works end to end on SQLite. A Postgres install that upgrades to this
+build is fine: the migrations are a no-op, the existing account signs in, and its data reads back.
+Chat and GitHub review are deferred because they need the owner's credentials (see below).
+
+Setup: image `polvo-local:d3f46d6a4446` was built in `/opt/polvo/src` (detached at d3f46d6) under
+the checks flock. Two scratch compose projects in `/opt/polvo/live-scratch`, both the shape of
+`/opt/polvo/stack/compose.yaml` (same caps, seccomp, apparmor, tmpfs and pools):
+
+- `polvo-live`: the workspace only, `POLVO_DB=sqlite:/var/lib/polvo/db`, its own volumes, ports
+  127.0.0.1:4520/4530, subnet 172.30.45.0/24, `POLVO_COMPUTER=on`.
+- `polvo-livepg`: the workspace plus a scratch pgvector 0.8.0-pg17 on an `internal: true` network,
+  so it has no egress at all.
+
+Each project got freshly generated secrets. I did not read the live stack's env or secret files,
+and I did not touch `/opt/polvo/stack` or any `polvo-*` live container (`polvo-workspace-1` was
+still up 17 h, healthy, and answering `/health` 200 afterwards). agent-browser is not installed on
+this Mac, so I drove every check with curl against the API and the SPA routes.
+
+## SQLite fresh install (`polvo-live`)
+
+| Item | Result | Evidence |
+|------|--------|----------|
+| Boot: migrations | PASS | `Migrations applied (landlord; each space when it is next opened).` |
+| Boot: database line | PASS | `"msg":"database: sqlite /var/lib/polvo/db"` |
+| Boot: no implicit-SQLite warning | PASS | 0 lines at level 40 or 50 in the whole boot log (`POLVO_DB` set explicitly) |
+| Isolation self-test | PASS | `Isolation self-test passed, as uid 61001`: 10 pass lines |
+| Agent's computer | PASS | `Agent's computer: passed.`: 4 pass lines, including the round-3 item 7 fix `Uid 61001 was refused the database file /var/lib/polvo/db/polvo.db (EACCES)` |
+| Health | PASS | `/health` returns 200 `{"status":"ok","database":"ok"}` about 9 s after `up` |
+| Claim bootstrap | PASS | `GET /api/setup` 200 `needed:true,tokenRequired:true`. `POST /api/setup` 201 (owner and space "Live One"). A second `POST /api/setup` returns 409 `conflict`. `POST /api/auth/sign-up/email` returns 403 |
+| Sign out and sign in | PASS | sign-out 204, then `/api/me` 401. A wrong password returns 401. The right one returns 200, and `/api/me` 200 |
+| Create space | PASS | `POST /api/spaces` 201 "Live Two". `GET /api/spaces` lists both |
+| Settings and API pages | PASS | 200 for space/settings, credentials, plugins, budget, agents, team/edges, skills, market, workspaces, threads, office, review, push, harnesses, automations, automations/catalog, programs, instance/isolation (`status:"passed"`) and about. SPA `/`, `/settings`, `/settings/account` and `/automations` return 200 text/html |
+| Tenant isolation | PASS | Space 2 shows `automations: []` and `threads: []` while space 1 holds the automation and its routine thread |
+| Automation create and run (no model) | PASS | The graph `core.manual → core.branch(5 gt 3) → core.send_message → core.wait_approval`. Create 201, run 201. The trigger, branch ("Yes") and message steps succeed, and wait shows `waiting/approval`. A pending approval is listed. Approving returns 200 and the run ends `succeeded` (wait: "You said yes."). The routine thread shows the message "live check says hi" |
+| `docker restart` | PASS | Healthy about 8 s later. A new sign-in works. Spaces, automation and run are all still there. The old session cookie still answers `/api/me` 200 |
+| `docker kill` (exit 137), then `docker start` | PASS | Healthy about 8 s later with no lock complaint. The lock is released with the process even though the new pid is again 7. The data is intact |
+| Kill during a waiting run | PASS | Run, then kill and start. The approval is still pending after restart. Approving resumes the run, and both runs end `succeeded` on every step |
+| CLI meets the lockfile | PASS | `polvo migrate` and `polvo reset-password` exit 1 with `The polvo server (pid 7) has this SQLite database open, and SQLite allows one polvo process at a time. Stop the server, run "polvo migrate" again, then start the server.` |
+| File permissions | PASS | `/var/lib/polvo` 711, `db/` 700, `spaces/` 700. `polvo.db`, `-wal`, `-shm`, `.lock` and every `spaces/space_*.db{,-wal,-shm}` are 600 polvo:polvo. Container root cannot even stat them (all caps dropped) |
+| C1 regression, live | PASS | 5 rounds of 2 concurrent sign-ins, then `change-password` racing a sign-in, while a third session polled `get-session` 60 times: all 200, poller 60/60, landlord responsive afterwards (`POST /api/spaces` 201 in 0.17 s). The old password returns 401 and the new one 200. Burst: 12 concurrent sign-ins plus `change-password` (`revokeOtherSessions:true`) plus 20 `get-session` polls all return 200, with no hang. Afterwards the revoked cookie gets 401, the changing session 200, and the new password signs in |
+
+## Postgres upgrade path (`polvo-livepg`)
+
+The live database was copied read-only: `docker exec polvo-db-1 pg_dump -Fc | docker exec -i
+polvo-livepg-db-1 pg_restore --exit-on-error` (16 MB, streamed, no dump file on disk). Source
+and copy matched before the boot: namespaces, `user` 1, `spaces` 1, 10 public tables.
+
+No side effects: the network is `internal: true`, so there is no route out, and the
+`CREDENTIALS_MASTER_KEY` is fresh, so saved Slack, GitHub and Claude secrets cannot be decrypted.
+The Slack plugin confirmed both: `"plugin":"slack","error":"network","msg":"slack identity unknown for now"`.
+
+| Item | Result | Evidence |
+|------|--------|----------|
+| Migrations | PASS | `Migrations applied (landlord and 1 space).` |
+| Migrations no-op | PASS | Live `polvo-db-1` and the copy after the boot are identical: landlord `__drizzle_migrations` 2:2, space 25:25, 70 tables, 769 columns, column-shape md5 `9a6427a04e59df9a14689e1a66698435` on both |
+| Database line | PASS | `"msg":"database: postgres db:5432/polvo"` (no credentials in the line) |
+| Health | PASS | 200 `{"status":"ok","database":"ok"}` |
+| Agent's computer | PASS | 4 pass lines, including `refused the database at 172.30.46.2:5432 (EHOSTUNREACH)` |
+| Isolation self-test | PASS (artefact noted) | 9 of 10 pass. The one FAIL is `gateway-refused: No default gateway was found in /proc/net/route`, because the scratch network is `internal: true` (no gateway by construction). This is not a build defect: the same check passes on the SQLite project, which has a normal bridge |
+| Existing account sign-in | PASS | `polvo reset-password --email <owner>` on the copy prints "Password changed … Every device was signed out." and exits 0. A wrong password returns 401. The new one signs in, then `/api/spaces` returns 200 with the real space "Polvera" |
+| Existing data reads | PASS | 200 with real rows for automations ("Review and fix issues · po…"), threads, agents (Bram…), workspaces (polvera-org/polvo-bot), space/settings, credentials (listed, not decrypted), review, office and plugins. Sign-out 204, then `/api/me` 401 |
+
+## Deferred
+
+- **Chat with a model**: needs owner credentials, deferred to the vps-sqlite step. The build has no
+  fake or echo harness that the container uses (the fake harnesses are test-only fixtures wired
+  through `compose.ts` test options), and copying the live Claude token was out of bounds.
+- **GitHub review / auto-fix**: needs owner credentials, deferred to the vps-sqlite step, for the
+  same reason (GitHub App and webhook secrets).
+- **Browser UI pass (agent-browser)**: agent-browser is not installed on the Mac. The SPA routes
+  served 200 and every settings API returned 200. The vps-sqlite step should click through
+  setup, settings and the automation editor in both themes.
+
+## Coverage gap: commits after d3f46d6
+
+The worktree now holds 4 commits that were not pushed when this check ran and that the check did
+not cover: `43be082` (BetterAuth joined-statement waits for nested tx: SQLite auth path),
+`c3e44f2`, `4d1a980` and `700efe6`. `43be082` touches the same SQLite auth path the C1 live check
+exercises. Rerun the C1 block (or the vps-sqlite step) on the build that ships.
+
+## Teardown
+
+Both projects were taken down with `down -v`: containers, volumes (`polvo-live_*`,
+`polvo-livepg_*`) and networks are gone, `/opt/polvo/live-scratch` was removed, and no dump file
+was ever written. `polvo-local:d3f46d6a4446` is kept. Disk is at 61 % (38 GB free).
