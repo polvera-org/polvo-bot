@@ -74,8 +74,9 @@ export interface ClaudeAcpProfileOptions {
   extraAllowedTools: string[];
 }
 
+/** Claude has no stored space login (its sign-in is a token secret): `space` is nothing. */
 export const toClaudeAuth = (a: AcpAuth): ClaudeAuth =>
-  a.kind === "secret" ? { kind: "token", value: a.value } : a;
+  a.kind === "secret" ? { kind: "token", value: a.value } : a.kind === "space" ? { kind: "none" } : a;
 
 export const toAcpAuth = (a: ClaudeAuth): AcpAuth =>
   a.kind === "token" ? { kind: "secret", value: a.value } : a;
