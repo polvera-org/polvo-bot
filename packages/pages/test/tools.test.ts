@@ -13,7 +13,7 @@ const space: SpaceRef = testSpace();
 const pages: TestPages = await createTestPages({ spaces: [space] });
 const checkout = await checkoutWithSite();
 await pages.service.deploy(space, { name: "conformance-pub", source: { kind: "directory", base: checkout, dir: ".polvo/out/site" } });
-const run = () => ({ runId: randomUUID(), sessionId: randomUUID(), agentId: randomUUID(), checkoutPath: checkout });
+const run = () => ({ runId: randomUUID(), sessionId: randomUUID(), agentId: randomUUID(), checkoutPath: checkout, credentialIds: [] });
 
 afterAll(async () => {
   await removeDir(checkout);

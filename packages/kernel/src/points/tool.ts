@@ -166,6 +166,11 @@ export interface ToolCallContext {
     agentId: string;
     checkoutPath: string | null;
     workdir?: string;
+    /**
+     * The credential ids this run may use (its grants: for a helper, only what both it and its
+     * lead may use, DEL-4). Empty when the run's grants are not a list of ids.
+     */
+    credentialIds: readonly string[];
   };
   signal: AbortSignal;
   idempotencyKey: string;

@@ -301,7 +301,7 @@ const publish = defineTool({
 - `effect`: `read` changes nothing, `write` changes the space's own data, `outward` leaves the app. `defineTool` throws for an outward tool without `confirm`.
 - A tool also needs approval when `estimateCost` exceeds the space's per-call cap.
 - After approval `execute` acts on `ctx.approved.binding`, not on `input`. The card describes, `execute` does only what the card showed.
-- `ToolCallContext`: `callId`, `space`, `origin`, `run?` (`{ runId, sessionId, agentId, checkoutPath }` when an agent called), `signal`, `idempotencyKey`, `approved?`, `secrets` (the tool's own plugin), `services`, `emit` (a card or a progress line, never a secret), `log`.
+- `ToolCallContext`: `callId`, `space`, `origin`, `run?` (`{ runId, sessionId, agentId, checkoutPath, credentialIds }` when an agent called; `credentialIds` = the run's granted credential ids), `signal`, `idempotencyKey`, `approved?`, `secrets` (the tool's own plugin), `services`, `emit` (a card or a progress line, never a secret), `log`.
 - `surface: ["agent"]` or `["automation"]` limits where it is offered; the default is both.
 - Nothing calls `execute` directly. Agents reach tools through the MCP proxy, automations through `Tools.invoke`.
 

@@ -222,7 +222,7 @@ describe.skipIf(!available)("stages against the database", () => {
     const r = await b.call(
       "research_enrich",
       { researchRunId: collected.output.researchRunId },
-      { run: { runId: "run-1", sessionId: "s-1", agentId: "agent-1", checkoutPath: null } },
+      { run: { runId: "run-1", sessionId: "s-1", agentId: "agent-1", checkoutPath: null, credentialIds: [] } },
     );
     expect(r.costMicrousd).toBeGreaterThan(0);
     expect(r.output.costMicrousd).toBe(r.costMicrousd);
@@ -233,7 +233,7 @@ describe.skipIf(!available)("stages against the database", () => {
   it("a stage that fails for an agent's run still reports what it spent, and only there", async () => {
     const fx = fixture({ model: () => new Error("the provider is down") });
     const run = {
-      run: { runId: "run-1", sessionId: "s-1", agentId: "agent-1", checkoutPath: null },
+      run: { runId: "run-1", sessionId: "s-1", agentId: "agent-1", checkoutPath: null, credentialIds: [] },
     };
     const b = bench(await db.space(), { fx });
     const collected = await b.call("research_collect", {});

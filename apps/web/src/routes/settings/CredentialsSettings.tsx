@@ -79,7 +79,9 @@ const KINDS: Record<Kind, { label: string; name: string; host: string; type: Cre
 
 const credsOf = (a: Agent): string[] => a.credentialIds ?? [];
 
-export const isRouterKey = (c: Credential) => c.allowedHosts.includes(ROUTER_HOST);
+/** A key for OpenRouter (or a subdomain), the host the web tools match too. */
+export const isRouterKey = (c: Credential) =>
+  c.allowedHosts.some((h) => /(^|\.)openrouter\.ai$/.test(h.toLowerCase().replace(/^\*\./, "")));
 /** A Tavily key not tied to a plugin: the one the web search tool uses. */
 export const isSearchKey = (c: Credential) =>
   !c.pluginId && !isRouterKey(c) && c.allowedHosts.some((h) => /(^|\.)tavily\.com$/.test(h));
@@ -112,7 +114,8 @@ export function whoMayUse(c: Credential, agents: Agent[]): string {
   const parts: string[] = [];
   if (c.pluginId) parts.push(`the ${PLUGIN_LABEL[c.pluginId] ?? c.pluginId} plugin`);
   if (isRouterKey(c)) parts.push("polvo itself");
-  // A web key is shared by every agent's web tools only while no agent holds it on its own.
+  // A web key is shared by every agent's web tools only while no agent holds it; once ticked, only
+  // the agents that hold it use it (their web tools included).
   if (names.length === 0 && isSearchKey(c)) parts.push("every agent's web search");
   if (names.length === 0 && isRouterKey(c) && !c.pluginId) parts.push("every agent's web questions");
   if (names.length > 0) parts.push(names.join(", "));
@@ -662,7 +665,7 @@ function ShareSheet({
         credential
           ? `Agents you tick can sign in to ${credential.allowedHosts.join(", ")} with ${credential.name}.` +
             (isSearchKey(credential) || (isRouterKey(credential) && !credential.pluginId)
-              ? " While no agent is ticked, every agent's web tools share this key; tick some and only they may use it."
+              ? " While no agent is ticked, every agent's web tools share this key; tick some and only their web tools use it."
               : "")
           : undefined
       }
