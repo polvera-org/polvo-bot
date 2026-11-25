@@ -11,6 +11,7 @@ import {
   POLVO_EXCLUDE_PATHSPECS,
   assertBranchName,
   ciConfigPaths,
+  dependencyFilePaths,
   excludeLiteral,
   literal,
   realDir,

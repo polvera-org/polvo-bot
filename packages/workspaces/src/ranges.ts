@@ -5,7 +5,6 @@ import { SHA_RE, parseStat, statOf, type WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
 import type { MergeStat } from "./merge.js";
 import { AGENT_BRANCH_RE, literal, PACKAGE_DEPENDENCY_KEYS } from "./paths.js";
-import { git } from "./proc.js";
 import type { SnapshotOps } from "./snapshot.js";
 import type { CheckoutRef, DiffStat, FilePatch } from "./types.js";
 
