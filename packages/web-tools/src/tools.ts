@@ -11,7 +11,7 @@
  * key, a refused key or a provider error is an answer the agent can relay (`ok: false`), not a
  * thrown error. Keys stay inside `WebKeys.use` and only ever go in an Authorization header.
  */
-import { defineTool, type SpaceRef, type ToolDef } from "@polvo/kernel";
+import { defineTool, type SpaceRef, type ToolCallContext, type ToolDef } from "@polvo/kernel";
 import { z } from "zod";
 
 import { clip, openRouterCitations, readCapped, usdToMicrousd, type FetchLike } from "./http.js";
@@ -39,10 +39,23 @@ export const LIMITS = {
 
 export type WebProvider = "tavily" | "openrouter";
 
+/** The agent whose run called a web tool. Absent when the owner or a plugin called it. */
+export interface WebKeyCaller {
+  agentId: string;
+}
+
 /** Where the keys come from (the composition root: a saved key in the space, else the env). */
 export interface WebKeys {
-  /** Runs `fn` with the provider's key, or answers `{ found: false }` when none is set. */
-  use<T>(space: SpaceRef, provider: WebProvider, fn: (key: string) => Promise<T>): Promise<{ found: true; value: T } | { found: false }>;
+  /**
+   * Runs `fn` with the provider's key, or answers `{ found: false }` when none is set. `caller` is
+   * the calling agent: a source may hold keys only that agent may use.
+   */
+  use<T>(
+    space: SpaceRef,
+    provider: WebProvider,
+    fn: (key: string) => Promise<T>,
+    caller?: WebKeyCaller,
+  ): Promise<{ found: true; value: T } | { found: false }>;
 }
 
 export interface WebToolsDeps {
@@ -212,7 +225,7 @@ export function webTools(deps: WebToolsDeps): ToolDef[] {
     estimateCost: () => TAVILY_CREDIT_MICROUSD,
     async execute(input, ctx) {
       ctx.emit({ type: "progress", message: `Searching the web: ${clip(input.query, 80)}` });
-      const r = await withKey(deps.keys, ctx.space, "tavily", (key) =>
+      const r = await withKey(deps.keys, ctx, "tavily", (key) =>
         postJson(
           doFetch,
           TAVILY_URL,
@@ -272,7 +285,7 @@ export function webTools(deps: WebToolsDeps): ToolDef[] {
     async execute(input, ctx) {
       if (hasRiskyLink(input.question)) return { output: { ok: false as const, message: LINK_REFUSED } };
       ctx.emit({ type: "progress", message: `Asking the web: ${clip(input.question, 80)}` });
-      const r = await withKey(deps.keys, ctx.space, "openrouter", (key) =>
+      const r = await withKey(deps.keys, ctx, "openrouter", (key) =>
         postJson(
           doFetch,
           OPENROUTER_URL,
@@ -320,12 +333,13 @@ export function webTools(deps: WebToolsDeps): ToolDef[] {
   return [search, ask];
 }
 
+/** Reads the key on every call, so a key saved or granted mid-conversation works on the next one. */
 async function withKey<T>(
   keys: WebKeys,
-  space: SpaceRef,
+  ctx: Pick<ToolCallContext, "space" | "run">,
   provider: WebProvider,
   fn: (key: string) => Promise<T>,
 ): Promise<T | { missing: Failed }> {
-  const r = await keys.use(space, provider, fn);
+  const r = await keys.use(ctx.space, provider, fn, ctx.run ? { agentId: ctx.run.agentId } : undefined);
   return r.found ? r.value : { missing: { ok: false, message: NOT_SET_UP[provider] } };
 }
