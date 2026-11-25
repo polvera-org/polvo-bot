@@ -307,9 +307,9 @@ export function loadConfig(env: Env): ApiConfig {
   const github = githubFrom(r, production);
   const engine = engineSettingsFrom(r, problems);
   const buildPath = str("POLVO_BUILD_PATH")?.split(path.delimiter).filter(Boolean) ?? [];
-  // Lenient, as they always were: a bad value is a warning and the default applies.
-  const maxRuns = r.intOr("POLVO_MAX_RUNS", 4, 1, 64);
-  const authRateLimit = r.intOr("POLVO_AUTH_RATE_LIMIT", DEFAULT_AUTH_RATE_LIMIT, 0, 10_000);
+  // Strict, as they always were: a bad value is a problem. Empty or unset means the default.
+  const maxRuns = r.int("POLVO_MAX_RUNS", 4, 1, 64);
+  const authRateLimit = r.int("POLVO_AUTH_RATE_LIMIT", DEFAULT_AUTH_RATE_LIMIT, 0, 10_000);
   const pluginStrict = pluginStrictFrom(r, warnings);
 
   // Web Push and the harness CLIs installed at start: off unless set.

@@ -201,13 +201,13 @@ const ROWS: Row[] = [
   },
 
   // Runs, the engine and the sandbox.
-  { name: "POLVO_MAX_RUNS", pick: (c) => c.maxRuns, valid: ["8", 8], empty: value(4), invalid: ["100", warning(4, "POLVO_MAX_RUNS must be a whole number from 1 to 64")] },
+  { name: "POLVO_MAX_RUNS", pick: (c) => c.maxRuns, valid: ["8", 8], empty: value(4), invalid: ["100", problem("POLVO_MAX_RUNS must be a whole number from 1 to 64")] },
   {
     name: "POLVO_AUTH_RATE_LIMIT",
     pick: (c) => c.authRateLimit,
     valid: ["0", 0],
     empty: value(10),
-    invalid: ["lots", warning(10, "POLVO_AUTH_RATE_LIMIT must be a whole number")],
+    invalid: ["lots", problem("POLVO_AUTH_RATE_LIMIT must be a whole number")],
   },
   {
     name: "POLVO_EGRESS_ALLOW",
@@ -406,6 +406,16 @@ describe("loadConfig: rules across variables", () => {
     expect(github({ POLVO_GITHUB_GIT_BASE: base, NODE_ENV: "production" }).gitBase).toBe(base);
     for (const b of ["https://github.com", "http://10.0.0.1:5480/git", "http://u:p@127.0.0.1/git", "https://127.0.0.1:5480/git"])
       expect(github({ POLVO_GITHUB_GIT_BASE: b }).loopbackGitBase).toBeNull();
+  });
+
+  it("an empty or blank run cap and auth rate limit mean the defaults, with no warning", () => {
+    for (const blank of ["", "  "]) {
+      const got = load({ POLVO_MAX_RUNS: blank, POLVO_AUTH_RATE_LIMIT: blank });
+      if (!("config" in got)) throw new Error(got.problems.join("\n"));
+      expect(got.config.maxRuns).toBe(4);
+      expect(got.config.authRateLimit).toBe(10);
+      expect(got.config.warnings).toEqual([]);
+    }
   });
 
   it("with isolation none no pool is required", () => {
