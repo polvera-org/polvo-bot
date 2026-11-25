@@ -196,7 +196,8 @@ export-settings <file>` and `polvo import-settings <file>` (apps/api, `src/ops/c
   permission rules, watched GitHub repositories (poll cache reset) and the market watchlist.
   `SETTINGS_TABLES` lists every table, with the reason for each one left out: chats, runs,
   transcripts, approvals, spend, published pages, GitHub loop state, research data, sessions,
-  invitations and the audit log.
+  invitations and the audit log. Pages stay out on purpose: they are content, not settings (a
+  backup keeps them).
 - Values: timestamps as ISO-8601 UTC with milliseconds, JSON and arrays as JSON text, booleans as
   0/1, bytes as `{ "$base64": "…" }`. Each side converts from and to its own column types, read
   from the database (Postgres `information_schema`, SQLite `pragma_table_info`).
@@ -211,6 +212,28 @@ export-settings <file>` and `polvo import-settings <file>` (apps/api, `src/ops/c
   `import_failed`) and the driver's error as `cause`.
 - The file holds password hashes and encrypted secrets: the CLI writes it 0600 and never
   overwrites one.
+
+## SQLite backup and restore
+
+`backupSqlite(dir, dest)` (`src/sqlite/backup.ts`) copies a SQLite directory into the new folder
+`dest`: `polvo.db`, every `spaces/<schema>.db` and `manifest.json` (`polvo-sqlite-backup/1`, each
+file's schema version and size). Each file is an online copy (`VACUUM INTO` through a read-only
+connection: no lockfile, the server keeps writing), checked with `PRAGMA integrity_check` and put
+in rollback-journal mode, so it is one file. Consistent per file, not across files. Folders 0700,
+files 0600.
+
+`restoreSqlite(src, dir)` takes the directory's lockfile (`DatabaseLockedError` while a server
+holds it), reads the manifest as untrusted input (known names only, each once, plain files),
+refuses a schema newer than this code's (`latestSqliteVersion`), copies and checks every file into
+`<dir>.restore-<time>`, then renames `dir` to `<dir>.before-restore-<time>` and the new folder into
+its place. A failure before the swap removes the staging folder and leaves `dir` as it was.
+`sqliteUserCount(dir)` reads the account count without the lock.
+
+Errors are `SqliteBackupError` with a `code` (`source_missing`, `target_exists`, `copy_failed`,
+`integrity_failed`, `manifest_invalid`, `schema_newer`) and the driver's error as `cause`. The
+host commands are `polvo db-backup <dir>`, `polvo db-restore <dir>` and `polvo db-user-count`
+(apps/api, `src/ops/cli.ts`); `polvo backup` and `polvo restore` of the workspace install run them
+(deploy/workspace/README.md, "Backup and restore").
 
 ## Adding a table or column
 
