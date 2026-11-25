@@ -6,6 +6,7 @@ import type {
   HarnessEvent,
   HarnessExit,
   PreparedRun,
+  ProcessLimits,
   RunHandle,
   RunRequest,
 } from "../points/harness.js";
@@ -97,26 +98,10 @@ export function runHarnessProcess(o: ProcessRunOptions): RunHandle {
         fatal: false,
       });
     }
-    try {
-      await prepared.cleanup();
-    } catch (err) {
-      q.put({
-        kind: "error",
-        message: `${o.name}: cleanup failed (${errorMessage(err)})`,
-        fatal: false,
-      });
-    }
-    if (r.spawnError) {
-      q.put({ kind: "error", message: `could not start ${o.name}: ${r.spawnError}`, fatal: true });
-    } else if (!gotResult && !proc.wasCancelled()) {
-      // Over a per-run limit, the kernel stopped it: said plainly, with the limit, not as a crash.
-      const limit = describeLimitStop(r, req.processLimits);
-      q.put({
-        kind: "error",
-        message: `${o.name} exited without a result (code ${r.code ?? "none"}, signal ${r.signal ?? "none"})${limit ? `. ${limit}` : ""}`,
-        fatal: true,
-      });
-    }
+    const cleanupFailed = await cleanupRun(o.name, prepared);
+    if (cleanupFailed) q.put(cleanupFailed);
+    if (r.spawnError || (!gotResult && !proc.wasCancelled()))
+      q.put(exitErrorEvent(o.name, r, req.processLimits));
     q.close();
     return { code: r.code, signal: r.signal, stderrTail: r.stderrTail };
   });
@@ -130,6 +115,40 @@ export function runHarnessProcess(o: ProcessRunOptions): RunHandle {
     exit,
     // spawnHarness starts the child detached: it leads its own process group.
     ...(proc.pid !== undefined ? { pid: proc.pid, command: bin } : {}),
+  };
+}
+
+/** Runs `prepared.cleanup()`. A failure comes back as a non-fatal `error` event, else null. */
+export async function cleanupRun(
+  name: string,
+  prepared: PreparedRun,
+): Promise<HarnessEvent | null> {
+  try {
+    await prepared.cleanup();
+    return null;
+  } catch (err) {
+    const message = `${name}: cleanup failed (${errorMessage(err)})`;
+    return { kind: "error", message, fatal: false };
+  }
+}
+
+/**
+ * The fatal error for a child that could not start, or that ended without a result and was not
+ * cancelled. Over a per-run limit, the kernel stopped it: said plainly, with the limit, not as a
+ * crash.
+ */
+export function exitErrorEvent(
+  name: string,
+  exit: ProcExit,
+  limits: ProcessLimits | null | undefined,
+): HarnessEvent {
+  if (exit.spawnError)
+    return { kind: "error", message: `could not start ${name}: ${exit.spawnError}`, fatal: true };
+  const limit = describeLimitStop(exit, limits);
+  return {
+    kind: "error",
+    message: `${name} exited without a result (code ${exit.code ?? "none"}, signal ${exit.signal ?? "none"})${limit ? `. ${limit}` : ""}`,
+    fatal: true,
   };
 }
 

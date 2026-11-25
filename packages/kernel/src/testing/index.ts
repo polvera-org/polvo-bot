@@ -38,6 +38,7 @@ export {
 export { createFakePluginFailures, type FakePluginFailures } from "./fake-plugin-failures.js";
 export { createFakeJobClock, type FakeJobClock } from "./fake-job-clock.js";
 export {
+  FAKE_ACP_PATH,
   FAKE_CAPABILITIES,
   FAKE_CLI_PATH,
   FAKE_MODELS,

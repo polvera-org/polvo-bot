@@ -177,6 +177,14 @@ export interface HarnessBilling {
   timeoutMs?: number;
 }
 
+/**
+ * Whether the host may answer an agent's permission requests itself. `ask`: every request goes to
+ * the owner (or a stored rule). `auto`: the host allows what the run's own walls already confine,
+ * and records each one on the run. The owner's declaration from the plugin's settings.
+ */
+export const APPROVAL_MODES = ["ask", "auto"] as const;
+export type ApprovalMode = (typeof APPROVAL_MODES)[number];
+
 export interface RunAs {
   uid: number;
   gid: number;
@@ -286,6 +294,7 @@ export interface RunRequest {
 export interface PreparedRun {
   /** Binary and arguments. Never contains the MCP token or any secret. */
   argv: string[];
+  /** Written to stdin, which is then closed. Absent for a duplex harness (`runHarnessDuplex`). */
   stdin?: string;
   /**
    * `req.env` plus adapter-specific variables (auth token, MCP timeout). HOME may be replaced only
@@ -385,6 +394,11 @@ export interface Harness {
   /** How the owner pays for this harness. Absent: `metered`. Read at the start of every run. */
   billing?: HarnessBilling;
   /**
+   * How the owner wants this harness's permission requests answered (`APPROVAL_MODES`), from its
+   * plugin settings. Read at the start of every run, like `billing`. Absent: `ask`.
+   */
+  approvals?: ApprovalMode;
+  /**
    * The harness contract the adapter implements. When set, the kernel refuses any value other
    * than `HARNESS_CONTRACT_VERSION` at registration. Absent: the current contract.
    */
@@ -406,6 +420,8 @@ export function checkHarness(h: Harness): string[] {
     );
   if (h.billing !== undefined && !(BILLING_MODES as readonly string[]).includes(h.billing.mode))
     problems.push(`billing.mode must be one of ${BILLING_MODES.join(", ")}`);
+  if (h.approvals !== undefined && !(APPROVAL_MODES as readonly string[]).includes(h.approvals))
+    problems.push(`approvals must be one of ${APPROVAL_MODES.join(", ")}`);
   if (!Array.isArray(h.modelHosts) || !h.modelHosts.every((x) => typeof x === "string"))
     problems.push("modelHosts must be a list of host names");
   for (const fn of ["models", "probe", "prepare", "start", "resume"] as const)
