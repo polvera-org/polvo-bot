@@ -211,7 +211,7 @@ function requireClassified(scope: Scope, cols: Columns): void {
     );
 }
 
-/** The tables of a scope, as `describe` read them; names the scope when one is missing. */
+/** The tables of a scope, as `describe` read them; refused when one is unclassified. */
 async function scopeColumns(db: Db, scope: Scope, schema: string): Promise<Columns> {
   const cols = await describe(db, schema);
   requireClassified(scope, cols);
