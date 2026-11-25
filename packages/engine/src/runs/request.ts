@@ -15,7 +15,7 @@ import { computerToolNames } from "../computer/index.js";
 import { egressPolicy } from "../egress/index.js";
 import { computerSelfTestPassed } from "../isolation/index.js";
 import type { RunScope } from "../tools/scope.js";
-import { decideRunAutonomy, refusedMessage } from "./autonomy.js";
+import { approvalsAskGate, decideRunAutonomy, refusedMessage } from "./autonomy.js";
 import { decideComputer } from "./computer.js";
 import type { Active, BuiltRequest, RequestInput, RunCtx, RunOps } from "./ctx.js";
 import { ensureHarnessState } from "./harness-state.js";
@@ -256,10 +256,12 @@ export function createRequestOps(
             return false;
           },
         );
+    // The plugin's approvals setting (design 4.4), read now like `billing`: "auto" asks the same gate.
+    const wanted = agentSetting || (!x.summary && approvalsAskGate(x.harness));
     const gate = await decideRunAutonomy({
       config,
       selfTest: deps.isolation,
-      agentSetting,
+      agentSetting: wanted,
       harness: x.harness,
       engineUid: process.getuid?.() ?? null,
       req,
