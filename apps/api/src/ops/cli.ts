@@ -33,7 +33,7 @@ import {
   restoreSqlite,
   sqliteUserCount,
 } from "@polvo/db";
-import type { DbConfig, ImportSettingsSummary, SettingsBundle } from "@polvo/db";
+import type { DbConfig, ImportSettingsSummary, MigrateLogger, SettingsBundle } from "@polvo/db";
 import type { Logger } from "@polvo/kernel";
 import type { PushTestResultDto } from "@polvo/shared";
 import { hashPassword } from "better-auth/crypto";
@@ -221,6 +221,11 @@ export async function importSettingsFrom(file: string, env: Env): Promise<Import
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
+/** The server's notices during a migration, on stderr: this CLI has no log. */
+const migrateLog = (out: Out): MigrateLogger => ({
+  warn: (fields, msg) => out.error(`${msg}: ${JSON.stringify(fields)}`),
+});
+
 export async function main(
   argv: string[],
   env: Env,
@@ -255,7 +260,7 @@ export async function main(
         out.log("Migrations applied (landlord; each space when it is next opened).");
         return 0;
       }
-      const { spaces } = await migrateAll(cfg.url);
+      const { spaces } = await migrateAll(cfg.url, { logger: migrateLog(out) });
       out.log(`Migrations applied (landlord and ${spaces} space${spaces === 1 ? "" : "s"}).`);
       return 0;
     }
@@ -356,7 +361,7 @@ export async function main(
         return 0;
       }
       // A new Postgres database has no tables yet; SQLite migrates its landlord on open.
-      if (cfg.kind === "postgres") await migrateAll(cfg.url);
+      if (cfg.kind === "postgres") await migrateAll(cfg.url, { logger: migrateLog(out) });
       const database = openDatabase(cfg);
       let summary: ImportSettingsSummary;
       try {

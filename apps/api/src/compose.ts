@@ -168,13 +168,14 @@ const API_VERSION = "0.1.0";
  * Opens the configured database, migrated. Postgres: the landlord and every space schema first,
  * then the process pool. SQLite: opening migrates the landlord; each space file on first use.
  */
-async function openMigrated(cfg: DbConfig): Promise<OpenDatabase> {
+async function openMigrated(cfg: DbConfig, log: Logger): Promise<OpenDatabase> {
   if (cfg.kind === "postgres") {
-    await migrateAll(cfg.url);
+    await migrateAll(cfg.url, { logger: log });
     // A database left open by an earlier composition in this process (tests) gives way.
     await closeDatabase();
   }
-  return openDatabase(cfg);
+  // The pool's idle-client errors are logged (they never carry query text).
+  return openDatabase(cfg, { logger: log });
 }
 
 // ── The composition ───────────────────────────────────────────────────────────────────────────
@@ -200,7 +201,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   // Migrations run before anything opens a space (architecture 11.4).
   const dbWarning = implicitSqliteWarning(hostEnv, config.database);
   if (dbWarning) log.warn({ database: describeDb(config.database) }, dbWarning);
-  const database = await openMigrated(config.database);
+  const database = await openMigrated(config.database, log.child({ area: "db" }));
   log.info({ database: describeDb(config.database) }, "database opened");
 
   const credentials = createCredentialStore({ masterKey: config.credentialsMasterKey, redactor });
@@ -310,12 +311,13 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   // Pages: the store, the service, the target. The listener starts in `start()`.
   const pagesBase = (config.pagesUrl ?? `http://127.0.0.1:${ports.pages}`).replace(/\/+$/, "");
   const store = createDeployStore(path.join(dataDir, "pages"));
+  const pagesLog = log.child({ area: "pages" });
   const pages = createPagesService({
     repo: createDbPagesRepo(),
     spaces: createDbSpaceResolver(),
     store,
     target: createLocalTarget(store, { baseUrl: pagesBase }),
-    log: log.child({ area: "pages" }),
+    log: pagesLog,
   });
   await pages.init();
 
@@ -457,6 +459,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   // The pages listener accepts the owner's session cookie: same host, another port. Its live-link
   // key is derived from the auth secret, so links survive a restart without a second secret.
   const pagesServer: PagesServer = createPagesServer({
+    log: pagesLog,
     service: pages,
     secret: createHmac("sha256", config.authSecret).update("polvo-pages-live-links").digest(),
     appUrl: config.publicUrl,
