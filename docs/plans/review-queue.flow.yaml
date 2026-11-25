@@ -1,0 +1,54 @@
+# Review queue port + Overview -> Home rename. Parallelism = absence of an edge.
+slug: review-queue
+name: Review Queue + Home Rename
+summary: >
+  Port the mockup's revamped Review queue (Next flow, activity matrix, progress bar,
+  sound) into apps/web/src/routes/review with @polvo/ui components; rename the
+  Overview place to Home (label + icon only, page unchanged); delete temp mockups.
+phases: [implement, verify, document]
+
+steps:
+  - id: delete-mockups
+    phase: implement
+    agent: nova
+    title: Delete apps/www/mockups
+    depends_on: []
+    artifacts: [apps/www/mockups]
+    status: done
+
+  - id: review-queue
+    phase: implement
+    agent: ada
+    title: Rebuild Review as a queue — Next/focus flow, activity matrix, progress bar, sound
+    depends_on: []
+    artifacts: [apps/web/src/routes/review/]
+    status: done
+
+  - id: home-rename
+    phase: implement
+    agent: ada
+    title: Rename Overview place to Home (label + house icon), office page unchanged
+    depends_on: []
+    artifacts: [apps/web/src/layout/places.ts, apps/web/src/layout/SlotMeter.tsx, apps/web/src/layout/MainDock.tsx]
+    status: done
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: QA + security review against acceptance criteria
+    depends_on: [review-queue, home-rename, delete-mockups]
+    status: done
+
+  - id: live-check
+    phase: verify
+    agent: nova
+    title: Live check in browser — light + dark, desktop + phone
+    depends_on: [review-queue, home-rename, delete-mockups]
+    status: done
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: Update docs/design for Home naming + new Review queue
+    depends_on: [review, live-check]
+    status: done

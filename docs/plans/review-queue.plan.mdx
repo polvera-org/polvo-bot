@@ -1,0 +1,29 @@
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Review Queue + Home Rename — Execution Plan
+
+The real Review page gets the mockup's queue: **Next** / focus flow, activity matrix, progress bar and completion sound, all built from `@polvo/ui` components. The Overview place is renamed **Home** with a house icon; the office page itself stays as it is. The temporary HTML mockups are deleted.
+
+<PhaseTimeline src="./review-queue.flow.yaml" />
+
+## Flow
+
+<ExecutionFlowchart src="./review-queue.flow.yaml" />
+
+## Work
+
+<TodoList src="./review-queue.flow.yaml" />
+
+## Acceptance criteria
+
+- Review keeps every existing action (`actions.tsx`) and data source. The layout, queue navigation (Next, keyboard), activity matrix, progress bar and sound match the mockup's Review tab.
+- The sound is short and generated with WebAudio (no new asset). It respects a mute toggle and never plays without a user action.
+- Only app components are used (`@polvo/ui`, `custom-scrollbar`), with no raw `<select>`. It is checked in light and dark, desktop and phone, and `--active` / `:hover` contrast is verified.
+- The place strip shows "Home" with a house icon. The route stays `/office` and the office page is unchanged.
+- `apps/www/mockups/` is gone.
+- Typecheck, lint and tests pass for `@polvo/web` (changed packages only).
+
+## Risks
+
+- The mockup's matrix may rely on data the API doesn't return yet. In that case it derives from existing review items, or the gap is flagged instead of faked.
+- Both implement steps touch `apps/web` but different files, so they run in parallel.
