@@ -25,7 +25,7 @@ import {
   updateWorkspace,
 } from "@polvo/db";
 import type { Session, SessionChanges, SessionWorkspace, Workspace } from "@polvo/db";
-import { isWorkspaceError, stripUserInfo } from "@polvo/workspaces";
+import { stripUserInfo } from "@polvo/workspaces";
 import type { CheckoutRef, CheckoutStatus, FilePatch, Release, Workspaces } from "@polvo/workspaces";
 
 import type { ApprovalView, EngineApprovals } from "../approvals/index.js";
@@ -39,6 +39,8 @@ import { MERGED_INTO_LEAD_REFUSAL, sentences } from "../orchestration/refusals.j
 import { publishBranch, remoteNameCandidates } from "../proposals/publish.js";
 import { createProposals } from "../proposals/service.js";
 import type { Proposals } from "../proposals/service.js";
+import { asEngineError, shortReason } from "./errors.js";
+import type { PublishedInfo } from "./errors.js";
 import { checkoutRefOf, extraCheckoutRefOf } from "./workdir.js";
 import type { Workdirs } from "./workdir.js";
 import { adoptBeforeRead, neverComputerRun } from "./adopt.js";
@@ -88,16 +90,6 @@ export interface PrBinding {
   textVersion?: string;
 }
 
-/** What an approved push or pull request did (orchestration design 12.3, `onPublished`). */
-export interface PublishedInfo {
-  sessionId: string;
-  threadId: string | null;
-  kind: "pr" | "push";
-  ok: boolean;
-  prUrl: string | null;
-  error: string | null;
-}
-
 export interface SessionActionsDeps {
   spaces: Spaces;
   workspaces: Workspaces;
@@ -143,12 +135,6 @@ export type SyncResult = (
   | { status: "unsaved" | "kept_changes" | "diverged"; behind: number | null }
 ) & { fetchError?: string };
 
-/** A failure's redacted text as one short line the owner can read. */
-export function shortReason(detail: string): string {
-  const line = detail.replace(/\s+/g, " ").trim() || "unknown error";
-  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
-}
-
 /** The GitHub plugin's token slot: what a github.com folder clones, fetches and pushes with. */
 export const GITHUB_PLUGIN_ID = "github";
 export const GITHUB_TOKEN_SLOT = "token";
@@ -191,18 +177,6 @@ export function cloneProblem(
 /** How long a folder's base counts as fresh before the next look asks GitHub again. */
 const FETCH_TTL_MS = 60_000;
 
-/** Turns a `@polvo/workspaces` refusal into the engine's typed error. Other errors pass through. */
-export function asEngineError(err: unknown, redactor: SecretRedactor): unknown {
-  if (!isWorkspaceError(err)) return err;
-  if (err.code === "busy")
-    return new EngineError(
-      "busy",
-      "A run is active in this chat. Stop it or wait for it to finish.",
-    );
-  if (err.code === "notfound") return new EngineError("no_checkout", redactor.redact(err.message));
-  return new EngineError("refused", redactor.redact(err.message), { code: err.code });
-}
-
 /**
  * `EngineError.detail.reason` of a session action refused on a helper's session. Commit, discard
  * and pull requests exist only on the root session (architecture 8): a helper works in its
@@ -220,6 +194,8 @@ function refuseOnHelper(session: Session): void {
 }
 
 export { nextRemoteNames, remoteNameCandidates } from "../proposals/publish.js";
+export { asEngineError, shortReason } from "./errors.js";
+export type { PublishedInfo } from "./errors.js";
 
 export function createSessionActions(d: SessionActionsDeps) {
   const { spaces, workspaces, approvals, audit, redactor } = d;
