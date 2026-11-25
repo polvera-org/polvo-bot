@@ -51,6 +51,7 @@ import type {
   EgressProxy,
   Engine,
   EngineConfig,
+  HarnessInstaller,
   HarnessLogin,
   IsolationProbes,
   OrchestrationConfig,
