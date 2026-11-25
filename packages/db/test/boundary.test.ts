@@ -101,6 +101,9 @@ describe("the boundary lint", () => {
     ["SQL in a template variable", "const q = `UPDATE agents SET name = ${1}`;\nexport { q };"],
     ...[
       "select id, name from agents where id = ?",
+      "select * from agents",
+      "SELECT id FROM agents",
+      "select id as agent_id from agents",
       "SELECT count(*) AS n FROM spaces",
       "INSERT INTO agents (id) VALUES (?)",
       "DELETE FROM agents WHERE id = ?",
@@ -130,6 +133,8 @@ describe("the boundary lint", () => {
     ["@polvo/db/testing in a test", `export { selectRows } from "@polvo/db/testing";`, ENGINE_TEST],
     ...[
       "Select the folder from the list",
+      "select the folder from the list",
+      "select a file from your computer",
       "Select one, or both",
       "Select name, then press enter",
       "Delete from your library?",

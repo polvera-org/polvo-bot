@@ -105,7 +105,9 @@ const kw = (words) =>
     .join(String.raw`\s+`);
 const IDENT = String.raw`[\w."]+`;
 const SQL_SHAPES = [
-  String.raw`${kw("select")}\s+(${kw("distinct")}\s+)?(\w+\(|[\s\S]*?\s${kw("from")}\s+${IDENT})`,
+  // A select list: `*`, a call, or a column then a comma, `as` or `from table`. Lower-case copy
+  // ("select the folder from the list") has a word then another word.
+  String.raw`${kw("select")}\s+(${kw("distinct")}\s+)?(\*|\w+\(|${IDENT}\s*(,|\s${kw("as")}\s|\s${kw("from")}\s+${IDENT}))`,
   String.raw`${kw("insert into")}\s+(${IDENT}\s*(\(|${kw("values")}|${kw("select")}|${kw("default")})|$)`,
   String.raw`${kw("update")}\s+${IDENT}\s+${kw("set")}\s+(${IDENT}\s*=|$)`,
   String.raw`${kw("delete from")}\s+(${IDENT}\s*(${kw("where")}|${kw("returning")}|;|$)|$)`,
