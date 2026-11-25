@@ -149,6 +149,6 @@ export function emitRun(s: Scope, row: GhRun): void {
       state: row.state,
     });
   } catch (err) {
-    s.ctx.log.debug({ err, runId: row.id }, "github: emit failed");
+    s.ctx.log.debug({ err, ledgerId: row.id }, "github: emit failed");
   }
 }
