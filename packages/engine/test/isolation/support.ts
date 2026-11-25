@@ -24,7 +24,7 @@ import { inWorkspaceOrFail } from "../../../../vitest.shared.js";
 /** True inside the workspace container; false (skip) elsewhere; throws when it is required. */
 export const IN_CONTAINER = inWorkspaceOrFail();
 
-/** The container's data folder: the entrypoint made its roots with the modes of `deploy.sh install`. */
+/** The container's data folder: the entrypoint made its roots with these modes. */
 export const DATA = "/var/lib/polvo";
 
 /** `first-last` uids from the container's env (the API's config parses it for the server). */

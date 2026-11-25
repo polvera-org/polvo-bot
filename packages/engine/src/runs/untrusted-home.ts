@@ -1,6 +1,6 @@
 // The HOME of an untrusted run in users mode (S-03, design §6.4; review R-02).
 //
-//   DATA/untrusted/           polvo:polvo 0711 (deploy.sh install)
+//   DATA/untrusted/           polvo:polvo 0711 (the workspace image's entrypoint)
 //     <runId>/                polvo:<space gid> 0710: the run user may enter, not list or write
 //       home/                 polvo:<space gid> 2770: HOME, writable by the run user
 //

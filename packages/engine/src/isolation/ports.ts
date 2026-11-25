@@ -56,7 +56,7 @@ export function publicReadable(file: string, harnessDir = "/opt/polvo-harness"):
 
 /**
  * Candidates for the port that must be refused, tried in order until one binds. Why these: the
- * firewall (`deploy/homelab/polvo.nft`, chain `harness_out`) lets a pool uid reach loopback on
+ * firewall (`deploy/workspace/polvo.nft`, chain `harness_out`) lets a pool uid reach loopback on
  * 4421-4423, the test Postgres port (default 5442), the run slots (20000 to
  * 20000 + 100 * POLVO_MAX_RUNS - 1, at most 26399) and the ephemeral range read from
  * `ip_local_port_range`. The renderer refuses an ephemeral range that overlaps 4420-4430, so

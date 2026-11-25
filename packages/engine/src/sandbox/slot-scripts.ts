@@ -136,13 +136,13 @@ if left "$1"; then echo busy; else echo free; fi`;
 /**
  * Node 26 ships no corepack, so pnpm is installed once by a privileged step, where a slot can run
  * it and never write it: the image runs `npm install -g` with the version from package.json's
- * packageManager, the plain host's operator does the same (deploy/homelab/README.md). By default a
+ * packageManager (deploy/workspace/README.md#sandboxed-checks-github-auto-fix). By default a
  * slot downloads no pnpm (sandboxEnv); a repo can change that default, and the wall is the slot uid
  * and the egress filter, not this binary. This file only stands last on the PATH so that a host
  * without pnpm fails with a sentence instead of `pnpm: not found`.
  */
 export const SHIM = `#!/bin/sh
 # polvo sandbox: found only when no pnpm is installed on this host. Written by polvo-api.
-echo "polvo sandbox: pnpm is not installed on this host; an admin installs it once with npm install -g (deploy/homelab/README.md, Sandboxed checks)" >&2
+echo "polvo sandbox: pnpm is not installed on this host; an admin installs it once with npm install -g (deploy/workspace/README.md, Sandboxed checks)" >&2
 exit 127
 `;
