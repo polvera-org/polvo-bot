@@ -41,6 +41,7 @@ import { setWatchlist } from "../src/research.js";
 import type { DbConfig } from "../src/config.js";
 import { closeDatabase, openDatabase } from "../src/lifecycle.js";
 import { migrateLandlord } from "../src/pg/migrate.js";
+import { closePool } from "../src/pg/pool.js";
 import { onLandlord, onSpace } from "../src/scope.js";
 import { sql } from "../src/sql.js";
 import { useSpaceTemplate } from "../src/sqlite/adapter.js";
@@ -75,6 +76,7 @@ const made: Instance[] = [];
 
 async function freshInstance(kind: Kind): Promise<Instance> {
   await closeDatabase();
+  await closePool(); // a pool another file's helpers opened without openDatabase
   if (kind === "sqlite") {
     const dir = mkdtempSync(join(tmpdir(), "polvo-settings-"));
     await prepareSqliteDir(dir);

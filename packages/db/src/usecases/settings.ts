@@ -183,7 +183,7 @@ async function describe(db: Db, schema: string): Promise<Columns> {
   for (const r of rows) {
     if (INTERNAL_TABLE.test(r.t)) continue;
     let cols = out.get(r.t);
-    if (!cols) out.set(r.t, (cols = new Map()));
+    if (!cols) out.set(r.t, (cols = new Map<string, string>()));
     cols.set(r.col, r.type);
   }
   return out;
@@ -306,7 +306,9 @@ export async function exportSettings(): Promise<SettingsBundle> {
   }));
   const spaces: SettingsBundle["spaces"] = [];
   for (const s of landlord.spaces ?? []) {
-    const ref: SpaceRef = { id: String(s.id), schemaName: String(s.schema_name) };
+    if (typeof s.id !== "string" || typeof s.schema_name !== "string")
+      throw new SettingsTransferError("unsupported_column", "spaces.id and schema_name must be text");
+    const ref: SpaceRef = { id: s.id, schemaName: s.schema_name };
     const tables = await onSpace(ref, (db) => readScope(db, "space", ref.schemaName));
     spaces.push({ id: ref.id, schemaName: ref.schemaName, tables });
   }
@@ -392,15 +394,17 @@ function bytesOf(v: PortableValue | undefined, what: string): Buffer {
 function credentialSample(b: SettingsBundle): CredentialSample | undefined {
   for (const s of b.spaces) {
     const c = s.tables.credentials?.[0];
-    if (c)
+    if (c) {
+      if (typeof c.id !== "string") invalid("a credential has no id");
       return {
         spaceId: s.id,
-        credentialId: String(c.id),
+        credentialId: c.id,
         ciphertext: bytesOf(c.ciphertext, "ciphertext"),
         iv: bytesOf(c.iv, "iv"),
         authTag: bytesOf(c.auth_tag, "auth_tag"),
         keyVersion: Number(c.key_version),
       };
+    }
   }
   return undefined;
 }
