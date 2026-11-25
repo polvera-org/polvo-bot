@@ -65,7 +65,8 @@ The detail of each part lives next to its code.
 | Research | [packages/plugins/research](../packages/plugins/research/README.md) |
 | GitHub | [packages/plugins/github](../packages/plugins/github/README.md) |
 | The web app's mock server | [apps/web/src/mock](../apps/web/src/mock/README.md) |
-| A Linux home-server setup, served by `tailscale serve` or behind your own Caddy (written, never run) | [deploy/homelab](../deploy/homelab/README.md) |
+| Installing and running polvo: the workspace container, `install.sh`, the database (SQLite by default, Postgres opt-in, moving between them), upgrade, backup and restore | [deploy/workspace](../deploy/workspace/README.md) |
+| A Linux home-server setup with systemd, on Postgres (not recommended: use the workspace container; written, never run) | [deploy/homelab](../deploy/homelab/README.md) |
 
 Each screen area of the web app also has a `DESIGN.md` in its folder under
 `apps/web/src/routes/`, and each kit component has a `USAGE.md` next to it.
