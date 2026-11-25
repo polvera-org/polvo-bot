@@ -42,6 +42,8 @@ export type WebProvider = "tavily" | "openrouter";
 /** The agent whose run called a web tool. Absent when the owner or a plugin called it. */
 export interface WebKeyCaller {
   agentId: string;
+  /** The run's granted credential ids: a key granted to the agent is used only when listed here. */
+  credentialIds: readonly string[];
 }
 
 /** Where the keys come from (the composition root: a saved key in the space, else the env). */
@@ -340,6 +342,11 @@ async function withKey<T>(
   provider: WebProvider,
   fn: (key: string) => Promise<T>,
 ): Promise<T | { missing: Failed }> {
-  const r = await keys.use(ctx.space, provider, fn, ctx.run ? { agentId: ctx.run.agentId } : undefined);
+  const r = await keys.use(
+    ctx.space,
+    provider,
+    fn,
+    ctx.run ? { agentId: ctx.run.agentId, credentialIds: ctx.run.credentialIds } : undefined,
+  );
   return r.found ? r.value : { missing: { ok: false, message: NOT_SET_UP[provider] } };
 }

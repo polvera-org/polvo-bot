@@ -4,10 +4,12 @@
 // callback; nothing here returns or logs it.
 //
 // Which saved keys an agent's web tools may use: the ones the owner granted to that agent (AGT-5)
-// first, then the space-wide ones (granted to no agent), newest first within each. A key granted to
-// other agents only is never used: it stays theirs. A call with no agent behind it (the owner or a
-// plugin) uses space-wide keys only. Keys and grants are read on every call, so a key saved or
-// granted mid-conversation works on the agent's next call.
+// that the calling run may also use, first, then the space-wide ones (granted to no agent), newest
+// first within each. The run's grants narrow it: a helper uses only what both it and its lead may
+// use (DEL-4). A key granted to other agents only is never used: it stays theirs. A call with no
+// agent behind it (the owner or a plugin) uses space-wide keys only. Keys and grants are read from
+// the database on every call, so a revoke applies at once; each message starts a run that re-reads
+// the agent's grants, so a key saved and granted mid-conversation works on the next message.
 import { listAgentCredentialIds, listGrantedCredentialIds } from "@polvo/db";
 import type { CredentialStore } from "@polvo/engine";
 import type { SpaceRef } from "@polvo/kernel";
@@ -51,7 +53,10 @@ export function spaceWebKeys(
       if (!credentials.configured) return { found: false };
       const matches = onHost(WEB_KEY_HOSTS[provider]);
       const scoped = await grants.granted(space);
-      const mine = caller ? await grants.grantedTo(space, caller.agentId) : new Set<string>();
+      const runMay = new Set(caller?.credentialIds ?? []);
+      const mine = caller
+        ? new Set([...(await grants.grantedTo(space, caller.agentId))].filter((id) => runMay.has(id)))
+        : new Set<string>();
       const onProvider = (await credentials.list(space)).filter(
         (c) => c.pluginId === null && (c.allowedHosts ?? []).some(matches),
       );

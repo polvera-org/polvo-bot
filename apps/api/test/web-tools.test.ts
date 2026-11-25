@@ -140,4 +140,32 @@ describe.skipIf(!reachable)("web tools", () => {
     expect(webCalls).toHaveLength(1);
     expect(webCalls[0]!.authorization).toBe("Bearer sk-or-mid-NOT-REAL");
   });
+
+  it("a helper's ask_web uses a key only when both it and its lead hold it (DEL-4)", async () => {
+    const leadId = await newAgent();
+    const helperId = await newAgent();
+    const leadThread = await openThread(leadId);
+    expect((await call("POST", "/api/team/edges", { fromAgentId: leadId, toAgentId: helperId })).statusCode).toBe(201);
+    const saved = await call("POST", "/api/credentials", { name: "OR X", type: "api_key", allowedHosts: ["openrouter.ai"], secret: "sk-or-x-NOT-REAL" });
+    expect(saved.statusCode).toBe(201);
+    const x = saved.json<{ id: string }>().id;
+    const askViaHelper = async () => {
+      webCalls.length = 0;
+      w.harness.script(fakeScripts.delegation(helperId, "Ask the web what is new", "The helper is done."));
+      await runWith(fakeScripts.appTool("ask_web", { question: "What is new?" }, "Answered"), leadThread);
+      return w.harness.toolResults.filter((r) => r.name === "ask_web").at(-1)!;
+    };
+
+    // Only the helper holds X: its run may not use it, and there is no space-wide key to fall to.
+    expect((await call("PATCH", `/api/agents/${helperId}`, { credentialIds: [x] })).statusCode).toBe(200);
+    const refused = await askViaHelper();
+    expect(webCalls).toHaveLength(0);
+    expect(JSON.stringify(refused.response)).toContain("Asking the web is not set up");
+
+    // Lead and helper both hold X (the owner's case: Polvo and Scout): the helper uses it.
+    expect((await call("PATCH", `/api/agents/${leadId}`, { credentialIds: [x] })).statusCode).toBe(200);
+    await askViaHelper();
+    expect(webCalls).toHaveLength(1);
+    expect(webCalls[0]!.authorization).toBe("Bearer sk-or-x-NOT-REAL");
+  });
 });

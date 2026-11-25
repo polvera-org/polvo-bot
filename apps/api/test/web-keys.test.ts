@@ -1,8 +1,11 @@
-// Which saved key an agent's web tools use: one granted to that agent first, then a space-wide one,
-// never a key granted only to other agents. A fake credential store and fake grants; no database.
+// Which saved key an agent's web tools use: one granted to that agent (and allowed to the run)
+// first, then a space-wide one, never a key granted only to other agents. A fake credential store
+// and fake grants; no database.
 import type { CredentialStore } from "@polvo/engine";
 import { testSpace } from "@polvo/kernel/testing";
 import { describe, expect, it } from "vitest";
+
+import type { WebKeyCaller } from "@polvo/web-tools";
 
 import { spaceWebKeys, type WebKeyGrants } from "../src/web-keys.js";
 
@@ -27,7 +30,13 @@ function world(rows: Row[], grants: Record<string, string[]>) {
     granted: () => Promise.resolve(new Set(Object.values(grants).flat())),
     grantedTo: (_space, agentId) => Promise.resolve(new Set(grants[agentId] ?? [])),
   };
-  return spaceWebKeys(credentials, undefined, g);
+  const keys = spaceWebKeys(credentials, undefined, g);
+  /** A call from the agent's own run: the run's grants are the agent's, as start-session reads them. */
+  const runOf = (agentId: string): WebKeyCaller => ({
+    agentId,
+    credentialIds: grants[agentId] ?? [],
+  });
+  return Object.assign(keys, { runOf });
 }
 
 const row = (id: string, minute: number, host = "api.tavily.com"): Row => ({
@@ -39,7 +48,7 @@ const row = (id: string, minute: number, host = "api.tavily.com"): Row => ({
 });
 
 const keyOf = (keys: ReturnType<typeof world>, agentId?: string) =>
-  keys.use(space, "tavily", (k) => Promise.resolve(k), agentId ? { agentId } : undefined);
+  keys.use(space, "tavily", (k) => Promise.resolve(k), agentId ? keys.runOf(agentId) : undefined);
 
 describe("spaceWebKeys", () => {
   it("uses a key granted to the calling agent", async () => {
@@ -81,9 +90,12 @@ describe("spaceWebKeys", () => {
       { "agent-scout": ["mine-old", "mine-new"], "agent-other": ["theirs"] },
     );
     const tried: string[] = [];
-    const r = await keys.use(space, "tavily", (k) => (tried.push(k), Promise.resolve(k)), {
-      agentId: "agent-scout",
-    });
+    const r = await keys.use(
+      space,
+      "tavily",
+      (k) => (tried.push(k), Promise.resolve(k)),
+      keys.runOf("agent-scout"),
+    );
     expect(r).toEqual({ found: true, value: "key-mine-new" });
     expect(tried).toEqual(["key-mine-new"]);
 
@@ -111,14 +123,14 @@ describe("spaceWebKeys", () => {
     );
     expect(await keyOf(keys, "agent-scout")).toEqual({ found: true, value: "key-search" });
     expect(
-      await keys.use(space, "openrouter", (k) => Promise.resolve(k), { agentId: "agent-scout" }),
+      await keys.use(space, "openrouter", (k) => Promise.resolve(k), keys.runOf("agent-scout")),
     ).toEqual({
       found: true,
       value: "key-router",
     });
   });
 
-  it("reads keys and grants on every call, so a key granted after a refused call is found next time", async () => {
+  it("finds a key granted after a refused call on the next run, which re-reads the grants", async () => {
     const rows: Row[] = [];
     const grants: Record<string, string[]> = {};
     const keys = world(rows, grants);
@@ -126,5 +138,42 @@ describe("spaceWebKeys", () => {
     rows.push(row("scout", 1));
     grants["agent-scout"] = ["scout"];
     expect(await keyOf(keys, "agent-scout")).toEqual({ found: true, value: "key-scout" });
+  });
+
+  it("uses only keys the run may use: a helper whose grants lack a key falls through to space-wide", async () => {
+    const keys = world([row("x", 5), row("shared", 1)], { "agent-scout": ["x"] });
+    const helper = { agentId: "agent-scout", credentialIds: [] };
+    expect(await keys.use(space, "tavily", (k) => Promise.resolve(k), helper)).toEqual({
+      found: true,
+      value: "key-shared",
+    });
+    const alone = world([row("x", 5)], { "agent-scout": ["x"] });
+    expect(await alone.use(space, "tavily", (k) => Promise.resolve(k), helper)).toEqual({
+      found: false,
+    });
+  });
+
+  it("lets a helper use a key both it and its lead hold (lead Polvo and helper Scout granted X)", async () => {
+    const keys = world([row("x", 5), row("shared", 1)], {
+      "agent-polvo": ["x"],
+      "agent-scout": ["x"],
+    });
+    // DEL-4: the helper run's grants are what both may use, here X.
+    const helper = { agentId: "agent-scout", credentialIds: ["x"] };
+    expect(await keys.use(space, "tavily", (k) => Promise.resolve(k), helper)).toEqual({
+      found: true,
+      value: "key-x",
+    });
+  });
+
+  it("applies a revoke at once, even when the run still lists the key", async () => {
+    // Still granted to another agent, so it does not turn space-wide.
+    const grants: Record<string, string[]> = { "agent-scout": ["x"], "agent-other": ["x"] };
+    const keys = world([row("x", 5)], grants);
+    const run = keys.runOf("agent-scout");
+    grants["agent-scout"] = [];
+    expect(await keys.use(space, "tavily", (k) => Promise.resolve(k), run)).toEqual({
+      found: false,
+    });
   });
 });

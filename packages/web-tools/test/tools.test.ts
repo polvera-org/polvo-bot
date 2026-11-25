@@ -337,8 +337,9 @@ describe("keys", () => {
       },
     };
     const both = firstWebKeys(staticWebKeys({}), inner);
-    expect(await both.use(space, "tavily", () => Promise.resolve(1), { agentId: "agent-1" })).toEqual({ found: true, value: 1 });
-    expect(seen).toEqual([{ agentId: "agent-1" }]);
+    const caller = { agentId: "agent-1", credentialIds: ["c1"] };
+    expect(await both.use(space, "tavily", () => Promise.resolve(1), caller)).toEqual({ found: true, value: 1 });
+    expect(seen).toEqual([caller]);
   });
 
   it("ask the source for the calling agent's key, and for none when the owner calls", async () => {
@@ -350,14 +351,14 @@ describe("keys", () => {
       },
     };
     const t = tools(fakeFetch(() => json({ results: [], choices: [{ message: { content: "Yes." } }] })).fetch, k);
-    const run = { runId: "run-1", sessionId: "session-1", agentId: "agent-7", checkoutPath: null };
+    const run = { runId: "run-1", sessionId: "session-1", agentId: "agent-7", checkoutPath: null, credentialIds: ["c7"] };
     const asAgent = createToolContext({ run }).ctx;
     await t.search_web.execute(t.search_web.input.parse({ query: "hello" }), asAgent);
     await t.ask_web.execute(t.ask_web.input.parse({ question: "hello?" }), asAgent);
     await t.search_web.execute(t.search_web.input.parse({ query: "hello" }), createToolContext().ctx);
     expect(seen).toEqual([
-      ["tavily", { agentId: "agent-7" }],
-      ["openrouter", { agentId: "agent-7" }],
+      ["tavily", { agentId: "agent-7", credentialIds: ["c7"] }],
+      ["openrouter", { agentId: "agent-7", credentialIds: ["c7"] }],
       ["tavily", undefined],
     ]);
   });
