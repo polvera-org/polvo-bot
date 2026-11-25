@@ -737,3 +737,64 @@ exercises. Rerun the C1 block (or the vps-sqlite step) on the build that ships.
 Both projects were taken down with `down -v`: containers, volumes (`polvo-live_*`,
 `polvo-livepg_*`) and networks are gone, `/opt/polvo/live-scratch` was removed, and no dump file
 was ever written. `polvo-local:d3f46d6a4446` is kept. Disk is at 61 % (38 GB free).
+
+## VPS move: live polvo from Postgres to SQLite (2026-11-25)
+
+Owner-authorized: move the VPS install to SQLite, bring only settings, connections and plugin
+data, then drop the old Postgres. Image `polvo-local:8ac7ce925425` (feat/db-providers @8ac7ce9).
+
+**Before:** image `polvo-local:2b01238350a7`, services workspace, db (pgvector 0.8.0-pg17,
+volume `polvo_pgdata`), test-db, plus caddy. `DATABASE_URL` in polvo.env.
+**After:** same image tag family `polvo-local:8ac7ce925425`, services workspace and test-db
+(caddy unchanged). `#DATABASE_URL=…` commented, `POLVO_DB=sqlite:/var/lib/polvo/db` in
+polvo.env (explicit, so the implicit-SQLite warning cannot fire). Database files in the data
+volume, `polvo.db` and `spaces/space_3c314fae….db`, all 0600 polvo. `CREDENTIALS_MASTER_KEY`
+unchanged.
+
+Steps run: `pg_dump -Fc` to `/opt/polvo/backups/pg-final-20261125T072833Z.dump` (887 KB, 0600,
+71 table-data entries per `pg_restore -l`); new image deployed on Postgres first and healthy;
+`export-settings` with the API stopped (file 0600 60999 in the data volume); polvo.env switched;
+`import-settings` into the empty SQLite dir; export file deleted; start; checks below; then the
+`db` service, its `depends_on` and the `pgdata` volume entry removed from the live compose.yaml,
+`up -d --remove-orphans`, a whole-project `--force-recreate` to prove a clean boot without `db`,
+and `docker volume rm polvo_pgdata`.
+
+Row counts (PG before = bundle = SQLite after): user 1, account 1, spaces 1, space_members 1,
+bootstrap 1, credentials 5, workspaces 1, agents 9, skills 9, agent_skills 17, delegation_edges
+4, space_settings 1, automations 3, plugin_state 6 (bundles, claude, cursor, github, research,
+slack), gh_repos 1; agent_credentials, agent_workspaces, permission_rules, push_* 0 on both.
+Left behind by design (SETTINGS_TABLES): session 4 (owner signs in again), threads 9, sessions
+63, messages 97, runs 56, run_events 6970, automation_runs 41, automation_node_runs 330,
+audit_log 42, channel_bindings 3, channel_inbound 3, gh_prs 23, gh_runs 51, gh_checks 12,
+gh_daily 2, gh_identity 1. pages 0.
+
+| Check (SQLite, after recreate) | Result |
+| --- | --- |
+| Boot log | `database: sqlite /var/lib/polvo/db`; `Migrations applied (landlord; each space when it is next opened)`; 0 warn/error lines |
+| Isolation self-test / Agent's computer | passed / passed; the DB wall now reads `refused the database file /var/lib/polvo/db/polvo.db (EACCES)` |
+| `polvo verify` | passed, 14 pass lines, no fail |
+| Slack / test-db | `slack socket connected`; `test databases ready` |
+| Health | `https://local.polvo.work/health` 200 `{"status":"ok","database":"ok"}`; `/` 200 |
+| Setup closed | `GET /api/setup` needed=false; `POST /api/setup` 409 |
+| Sign-in path | wrong password for the owner's email: 401 "That email and password don't match." (no 500) |
+| Credentials | import's key check passed; Slack connected; GitHub poll ran (`last_poll_outcome not_modified`, 0 open PRs) |
+
+Not checked (no owner password, no session): a real sign-in, a chat with a model, an auto-fix,
+and the browser UI pass in both themes (see Deferred above). The owner should sign in once and
+open settings, plugins and an automation.
+
+**Kept:** test-db (`POLVO_TEST_PG_URL` is set and the engine reports `test databases ready`;
+runs use it). `postgres.env` and the commented `DATABASE_URL` line (needed for a rollback).
+The dump and `/opt/polvo/backups/stack-pre-sqlite-20261125T072833Z/` (compose.yaml,
+seccomp.json, .env, polvo.env key list). Images `polvo-local:8ac7ce925425` (current) and
+`polvo-local:2b01238350a7` (rollback); `08740db30a66` and `d3f46d6a4446` removed. Two stale
+2-hour-old `while pgrep …` waiter loops (from the earlier live check, matching themselves
+forever) were killed.
+
+**Rollback** (loses anything written on SQLite since 07:35Z):
+1. `cd /opt/polvo/stack && docker compose -p polvo stop workspace test-db`
+2. `cp /opt/polvo/backups/stack-pre-sqlite-20261125T072833Z/{compose.yaml,.env} .` (.env pins 2b01238350a7)
+3. In polvo.env: `sed -i -E 's/^#DATABASE_URL=/DATABASE_URL=/; /^POLVO_DB=/d' polvo.env`
+4. `docker volume create polvo_pgdata && docker compose -p polvo up -d db` (wait healthy)
+5. `docker exec -i polvo-db-1 pg_restore -U polvo -d polvo --no-owner < /opt/polvo/backups/pg-final-20261125T072833Z.dump`
+6. `docker compose -p polvo up -d --pull never --no-build`, then check `database: postgres` in the log.
