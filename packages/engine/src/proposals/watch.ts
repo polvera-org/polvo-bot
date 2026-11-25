@@ -17,6 +17,7 @@ import type { GithubFailure, PrState, Workspaces } from "@polvo/workspaces";
 
 import type { SecretRedactor } from "../redact/index.js";
 import type { CredentialStore } from "../secrets/index.js";
+import { RateLimited, createBackoff, rateLimitedUntil } from "../work/rate-limit.js";
 import type { Proposals } from "./service.js";
 
 /** How often a round runs, and the least time between two reads of one pull request. */
@@ -73,21 +74,14 @@ export interface ProposalWatcher {
   tick(space: SpaceRef, o?: { all?: boolean }): Promise<WatchReport>;
 }
 
-/** Stops the rows loop of a round: a rate limit. */
-class Limited extends Error {
-  constructor(readonly until: number) {
-    super("rate limited");
-  }
-}
-
 export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
   const interval = d.intervalMs ?? WATCH_INTERVAL_MS;
   const batch = d.batch ?? WATCH_BATCH;
   const now = d.now ?? Date.now;
   const { log } = d;
   const abort = new AbortController();
-  /** space id → when it may be read again, and its rounds in a row that read nothing. */
-  const backoff = new Map<string, { until: number; failures: number }>();
+  /** Per space: when it may be read again, and its rounds in a row that read nothing. */
+  const backoff = createBackoff({ now });
   const ticking = new Map<string, Promise<WatchReport>>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let round: Promise<void> | null = null;
@@ -119,8 +113,7 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
   async function runRound(): Promise<void> {
     for (const space of d.spaces()) {
       if (stopped) return;
-      const off = backoff.get(space.id);
-      if (off && off.until > now()) continue;
+      if (backoff.blocked(space.id)) continue;
       await tick(space).catch((err: unknown) =>
         log.error({ spaceId: space.id, err: d.redactor.redactError(err) }, "pull requests could not be read"),
       );
@@ -157,7 +150,7 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
     const rows = await listProposals(space, { states: ["open"] });
     const stranded = await strandedLowers(space);
     if (rows.length === 0 && stranded.length === 0) {
-      backoff.delete(space.id);
+      backoff.clear(space.id);
       return report;
     }
     const folders = new Map<string, Workspace | null>();
@@ -213,25 +206,22 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
             }
           });
         } catch (err) {
-          if (err instanceof Limited) throw err;
+          if (err instanceof RateLimited) throw err;
           report.failed += list.length;
           log.warn({ spaceId: space.id, err: d.redactor.redactError(err) }, "a folder's pull requests could not be read");
         }
       }
     } catch (err) {
-      if (!(err instanceof Limited)) throw err;
+      if (!(err instanceof RateLimited)) throw err;
       report.limitedUntil = err.until;
     }
 
     if (report.limitedUntil !== null) {
-      const off = backoff.get(space.id);
-      backoff.set(space.id, { until: report.limitedUntil, failures: off?.failures ?? 0 });
+      backoff.hold(space.id, report.limitedUntil);
       log.warn({ spaceId: space.id, until: new Date(report.limitedUntil).toISOString() }, "GitHub's rate limit: pull requests are read again later");
-    } else if (report.failed > 0 && report.read === 0) {
-      const failures = (backoff.get(space.id)?.failures ?? 0) + 1;
-      const wait = Math.min(interval * 2 ** failures, WATCH_MAX_BACKOFF_MS);
-      backoff.set(space.id, { until: at + wait, failures });
-    } else backoff.delete(space.id);
+    } else if (report.failed > 0 && report.read === 0)
+      backoff.failed(space.id, { at, base: interval, max: WATCH_MAX_BACKOFF_MS });
+    else backoff.clear(space.id);
     return report;
   }
 
@@ -239,7 +229,8 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
 
   /** A failed GitHub call: a rate limit stops the round; a refusal puts the row off; else counted. */
   async function failed(space: SpaceRef, row: Proposal, f: GithubFailure, at: number, report: WatchReport) {
-    if (f.reason === "rate_limited") throw new Limited(Math.max(f.retryAt ?? 0, at + interval));
+    const until = rateLimitedUntil(f, at + interval);
+    if (until !== null) throw new RateLimited(until);
     if (f.reason === "auth" || f.reason === "not_found") {
       const error = f.reason === "auth" ? WATCH_AUTH_ERROR : WATCH_GONE_ERROR;
       await d.proposals.checked(space, row.id, {

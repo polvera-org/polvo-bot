@@ -30,6 +30,7 @@ import type { CheckoutRef, Workspaces } from "@polvo/workspaces";
 
 import type { SpaceRuntime } from "../core/context.js";
 import type { SecretRedactor } from "../redact/index.js";
+import { RateLimited, createBackoff, rateLimitedUntil } from "./rate-limit.js";
 
 /** How often a round runs, and the least time between two reads of one row. */
 export const WORK_INTERVAL_MS = 60_000;
@@ -117,22 +118,9 @@ export const WorkWatcherService = serviceKey<WorkWatcher>("work-watcher");
 /** A remote branch Polvo pushes under its own names; any other prefix is "pushed outside polvo/". */
 export const isPolvoBranch = (name: string): boolean => /^(polvo|agent)\//.test(name);
 
-/** Stops a round: GitHub's rate limit. */
-class Limited extends Error {
-  constructor(readonly until: number) {
-    super("rate limited");
-  }
-}
-
 /** The plugin's "off" and "no token yet" errors: nothing to read, quietly. */
 const notConnected = (err: unknown): boolean =>
   err instanceof Error && (err.name === "GitHubOff" || err.name === "NoToken");
-
-function limitOf(err: unknown, fallback: number): number | null {
-  const e = err as { kind?: unknown; resetAt?: unknown } | null;
-  if (!e || e.kind !== "rate_limited") return null;
-  return e.resetAt instanceof Date ? Math.max(e.resetAt.getTime(), fallback) : fallback;
-}
 
 /** One chat folder: the default one (on `sessions`) or an extra one (`session_workspaces`). */
 interface Folder {
@@ -150,8 +138,8 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
   const batch = d.batch ?? WORK_BATCH;
   const now = d.now ?? Date.now;
   const { log } = d;
-  /** space id → when GitHub may be asked again. */
-  const backoff = new Map<string, number>();
+  /** Per space: when GitHub may be asked again. */
+  const backoff = createBackoff({ now });
   /** space id → the last egress sweep. */
   const swept = new Map<string, number>();
   const ticking = new Map<string, Promise<WorkReport>>();
@@ -209,7 +197,7 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
       log.warn({ spaceId: space.id, err: d.redactor.redactError(err) }, "old network log rows could not be removed"),
     );
     const at = now();
-    if ((backoff.get(space.id) ?? 0) > at) return report;
+    if (backoff.until(space.id) > at) return report;
     const rows = await listDueSessionWork(space, {
       seenBefore: new Date(o.all ? at : at - interval),
       limit: batch,
@@ -222,7 +210,7 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
         await readSession(space, sessionId, report, only);
       }
     } catch (err) {
-      if (!(err instanceof Limited)) throw err;
+      if (!(err instanceof RateLimited)) throw err;
       limited(space, err.until, report);
     }
     return report;
@@ -230,7 +218,7 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
 
   function limited(space: SpaceRef, until: number, report: WorkReport): void {
     report.limitedUntil = until;
-    backoff.set(space.id, until);
+    backoff.hold(space.id, until);
     log.warn({ spaceId: space.id, until: new Date(until).toISOString() }, "GitHub's rate limit: chats' work is read again later");
   }
 
@@ -241,14 +229,14 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     if (running) return running;
     const p = (async () => {
       const report = empty();
-      if ((backoff.get(space.id) ?? 0) > now()) {
+      if (backoff.blocked(space.id)) {
         report.skipped++;
         return report;
       }
       try {
         await readSession(space, sessionId, report, null);
       } catch (err) {
-        if (err instanceof Limited) limited(space, err.until, report);
+        if (err instanceof RateLimited) limited(space, err.until, report);
         else {
           report.failed++;
           log.warn({ sessionId, err: d.redactor.redactError(err) }, "a chat's work could not be read");
@@ -307,8 +295,8 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
         if (await readFolder(space, rt, github, sessionId, f)) report.read++;
         else report.skipped++;
       } catch (err) {
-        const until = limitOf(err, now() + interval);
-        if (until !== null) throw new Limited(until);
+        const until = rateLimitedUntil(err, now() + interval);
+        if (until !== null) throw new RateLimited(until);
         if (notConnected(err)) {
           report.skipped++;
           continue;
