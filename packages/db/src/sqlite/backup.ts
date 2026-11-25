@@ -171,6 +171,27 @@ export function restoreSqlite(src: string, dir: string, now: Date = new Date()):
   return { manifest, previous };
 }
 
+/**
+ * How many accounts the directory's landlord holds, read without its lockfile (a read-only
+ * connection, while the server runs): what `polvo restore` asks before it replaces an install.
+ * No database yet, or one not migrated yet, holds none.
+ */
+export function sqliteUserCount(dir: string): number {
+  const path = join(dir, LANDLORD_FILE);
+  if (!existsSync(path)) return 0;
+  const conn = open(path, false, true);
+  try {
+    const table = conn
+      .prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'user'")
+      .get();
+    if (!table) return 0;
+    const row = conn.prepare('SELECT count(*) AS n FROM "user"').get() as { n: number };
+    return Number(row.n);
+  } finally {
+    conn.close();
+  }
+}
+
 /** Makes `path` (its parent must exist), 0700; an existing one is refused. */
 function newFolder(path: string): void {
   try {

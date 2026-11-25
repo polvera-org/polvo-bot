@@ -46,6 +46,7 @@ export {
   SqliteBackupError,
   backupSqlite,
   restoreSqlite,
+  sqliteUserCount,
 } from "./sqlite/backup.js";
 export type {
   SqliteBackupErrorCode,

@@ -10,6 +10,7 @@
 //   polvo import-settings <file>           those settings into a new, empty instance
 //   polvo db-backup <dir>                  SQLite: an online copy of every database file into a new folder
 //   polvo db-restore <dir>                 SQLite: such a copy in place of the database (server stopped)
+//   polvo db-user-count                    SQLite: how many accounts, read while the server runs
 //
 // Development: `pnpm --filter @polvo/api polvo <command>` with POLVO_DB (or DATABASE_URL) in the
 // environment.
@@ -30,6 +31,7 @@ import {
   openDatabase,
   resetPasswordHash,
   restoreSqlite,
+  sqliteUserCount,
 } from "@polvo/db";
 import type { DbConfig, ImportSettingsSummary, SettingsBundle } from "@polvo/db";
 import type { Logger } from "@polvo/kernel";
@@ -69,6 +71,8 @@ Commands:
   db-restore <dir>                SQLite only: put such a folder in place of the database. Stop
                                   the server first. The database as it was is moved aside to
                                   <database dir>.before-restore-<time>, never deleted.
+  db-user-count                   SQLite only: print how many accounts the database holds (0
+                                  when there is no database yet). Works while the server runs.
 
 Environment: POLVO_DB (or DATABASE_URL, or POLVO_DATA_DIR for SQLite there); push-test also needs POLVO_VAPID_PUBLIC_KEY,
 POLVO_VAPID_PRIVATE_KEY and POLVO_VAPID_SUBJECT; verify needs POLVO_DATA_DIR and runs as the
@@ -299,6 +303,14 @@ export async function main(
       } finally {
         await database.close();
       }
+    }
+    if (command === "db-user-count") {
+      if (cfg.kind !== "sqlite") {
+        out.error("polvo db-user-count is for a SQLite database; this one is Postgres.");
+        return 2;
+      }
+      out.log(String(sqliteUserCount(cfg.dir)));
+      return 0;
     }
     if (command === "db-backup" || command === "db-restore") {
       const { positionals } = parseArgs({ args: rest, allowPositionals: true, strict: true });

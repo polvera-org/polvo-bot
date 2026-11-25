@@ -30,6 +30,7 @@ import {
   SqliteBackupError,
   backupSqlite,
   restoreSqlite,
+  sqliteUserCount,
 } from "../../src/sqlite/backup.js";
 import type { SqliteBackupManifest } from "../../src/sqlite/backup.js";
 import { DatabaseLockedError } from "../../src/sqlite/lockfile.js";
@@ -270,5 +271,22 @@ describe("restoreSqlite", () => {
     expect(() => restoreSqlite(dest, join(root, "target"))).toThrow();
     expect(existsSync(join(root, "target"))).toBe(false);
     expect(readdirSync(root).filter((f) => f.includes(".restore-"))).toEqual([]);
+  });
+});
+
+describe("sqliteUserCount", () => {
+  it("counts accounts while the directory is held, and is 0 with no database yet", async () => {
+    expect(sqliteUserCount(dir)).toBe(0);
+    const s = openSqlite(dir);
+    try {
+      expect(sqliteUserCount(dir)).toBe(0);
+      for (const n of [1, 2])
+        await s.adapter.onLandlord((db) =>
+          db.run(sql`INSERT INTO "user" (id, name, email) VALUES (${`u${n}`}, ${"U"}, ${`u${n}@x.test`})`),
+        );
+      expect(sqliteUserCount(dir)).toBe(2);
+    } finally {
+      await s.close();
+    }
   });
 });
