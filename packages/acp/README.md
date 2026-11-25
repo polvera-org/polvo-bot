@@ -92,7 +92,9 @@ The reply text is the text since the last tool call.
 
 ## Permissions
 
-Every `session/request_permission` is answered by the host, in this order:
+Every `session/request_permission` is answered by the host, in this order. One that arrives
+before hardening finished, or after the run failed or was cancelled, is refused whatever follows
+(review L2).
 
 1. a polvo tool (`profile.appTool`) the run was granted → allow; polvo's tool pipeline is its gate;
 2. a summary or untrusted run → reject;

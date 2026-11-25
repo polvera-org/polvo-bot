@@ -24,6 +24,11 @@ export interface BridgeInput {
   profile: AcpProfile;
   req: RunRequest;
   options: AcpPluginOptions;
+  /**
+   * False before hardening finished and after the run failed or was cancelled: then every request
+   * is refused, `auto` or not (review L2). Absent: ready (tests of the order alone).
+   */
+  ready?: () => boolean;
 }
 
 type Decision = { allow: true; notice: boolean } | { allow: false; message: string };
@@ -98,6 +103,7 @@ function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissio
 }
 
 async function decide(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): Promise<Decision> {
+  if (i.ready && !i.ready()) return { allow: false, message: "the run is not ready for it, or is ending" };
   const ruled = decideByRules(i, view, request);
   if (ruled) return ruled;
   const { permissions, space } = i.options;

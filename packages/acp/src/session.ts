@@ -325,7 +325,14 @@ export function createAcpDriver(input: DriveInput): AcpDriver {
         conn: openConnection(transport, {
           onUpdate: (params) => onUpdate(run, params),
           onPermission: (params) =>
-            answerPermission({ params, state: run.state, profile: run.profile, req: run.req, options: run.options }),
+            answerPermission({
+              params,
+              state: run.state,
+              profile: run.profile,
+              req: run.req,
+              options: run.options,
+              ready: () => run.hardened && !run.failed && !run.cancelled,
+            }),
         }),
         state: createEventState(),
         sessionId: null,

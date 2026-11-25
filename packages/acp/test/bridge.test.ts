@@ -38,6 +38,7 @@ async function ask(o: {
   request?: Partial<RunRequest>;
   permissions?: FakePermissions | null;
   over?: Partial<AcpPluginOptions>;
+  ready?: () => boolean;
 }) {
   const permissions = o.permissions === undefined ? fakePermissions() : o.permissions;
   const state = createEventState();
@@ -47,6 +48,7 @@ async function ask(o: {
     profile: TEST_PROFILE,
     req: req(o.request),
     options: testOptions({ permissions, ...o.over }),
+    ...(o.ready ? { ready: o.ready } : {}),
   });
   return { answer, permissions, state };
 }
@@ -63,6 +65,18 @@ describe("answerFor", () => {
 });
 
 describe("answerPermission", () => {
+  it("before hardening finished, or after a fatal, refuses even in auto (review L2)", async () => {
+    const runAs = { uid: 4242, gid: 4242 };
+    const auto = { approvals: "auto" as const };
+    expect((await ask({ toolCall: exec, request: { runAs }, over: auto })).answer).toEqual(ALLOW);
+    const early = await ask({ toolCall: exec, request: { runAs }, over: auto, ready: () => false });
+    expect(early.answer).toEqual(REJECT);
+    expect(early.permissions!.asked).toEqual([]);
+    expect(early.permissions!.allowedLog).toEqual([]);
+    const granted = await ask({ toolCall: { toolCallId: "t2", kind: "other", title: "mcp.polvo.page_publish" }, ready: () => false });
+    expect(granted.answer).toEqual(REJECT);
+  });
+
   it("asks the owner and answers allow_once", async () => {
     const { answer, permissions } = await ask({ toolCall: exec });
     expect(answer).toEqual(ALLOW);
