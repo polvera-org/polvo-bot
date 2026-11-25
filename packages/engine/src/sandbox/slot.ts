@@ -42,13 +42,13 @@ import type { Stats } from "node:fs";
 import { chmod, lchown, lstat, mkdir, readdir, rename, rm, rmdir, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { CodedError } from "@polvo/base";
 import { privilegedCommand, type RunAs } from "@polvo/workspaces";
 
 import { netnsArgv } from "./netns.js";
 import type { StepRuntime } from "./runtime.js";
-import { killUidProcesses, run } from "./slot-procs.js";
-import { BASE_PATH, HOUSEKEEPING_TIMEOUT_MS, SHIM, WIPE_SCRIPT } from "./slot-scripts.js";
+import { ensureHostDir, ensureSlotDir, SlotError, wipe } from "./slot-dirs.js";
+import { killUidProcesses } from "./slot-procs.js";
+import { BASE_PATH, SHIM } from "./slot-scripts.js";
 
 export {
   CACHE_MAX_AGE_MS,
@@ -70,6 +70,14 @@ export {
   runStep,
   type CopiedHistory,
 } from "./slot-copy.js";
+export {
+  SlotError,
+  ensureHostDir,
+  ensureSlotDir,
+  housekeeping,
+  wipe,
+  type SlotErrorCode,
+} from "./slot-dirs.js";
 export { killUidProcesses, stopUidProcesses, tail, uidHasProcesses } from "./slot-procs.js";
 export { STOP_SCRIPT } from "./slot-scripts.js";
 
@@ -231,53 +239,6 @@ export function defaultSlotOps(): SlotOps {
 
 // --- the slot's folders -----------------------------------------------------------------------
 
-/** `aborted`: the batch's signal stopped the copy; `failed`: anything else that left no slot. */
-export type SlotErrorCode = "failed" | "aborted";
-
-export class SlotError extends CodedError<SlotErrorCode> {
-  constructor(message: string, code: SlotErrorCode = "failed") {
-    super(code, message);
-    this.name = "SlotError";
-  }
-}
-
-/** A folder the host keeps: made if missing, else it must be a real directory the host owns. */
-export async function ensureHostDir(ops: SlotOps, p: string, mode: number): Promise<void> {
-  let st = await ops.lstat(p);
-  if (!st) {
-    await ops.mkdir(p, mode).catch((e: NodeJS.ErrnoException) => {
-      if (e.code !== "EEXIST") throw e;
-    });
-    st = await ops.lstat(p);
-  }
-  if (!st || st.isSymbolicLink() || !st.isDirectory()) throw new SlotError(`${p} is not a directory`);
-  if (st.uid !== ops.selfUid) throw new SlotError(`${p} is owned by uid ${st.uid}, not the API's user`);
-  await ops.chmod(p, mode);
-}
-
-/**
- * A folder the slot owns: made empty and handed over if missing. If it exists it must be a real
- * directory owned by the slot (or by the host, from an interrupted hand-over); its contents are
- * the wipe's business, as the slot.
- */
-export async function ensureSlotDir(ops: SlotOps, p: string, uid: number): Promise<void> {
-  let st = await ops.lstat(p);
-  if (!st) {
-    await ops.mkdir(p, 0o700);
-    st = await ops.lstat(p);
-    if (!st || st.isSymbolicLink() || !st.isDirectory()) throw new SlotError(`${p} vanished`);
-    await ops.lchown(p, uid, uid);
-    return;
-  }
-  if (st.isSymbolicLink() || !st.isDirectory()) throw new SlotError(`${p} is not a directory`);
-  if (st.uid === ops.selfUid) {
-    await ops.chmod(p, 0o700);
-    await ops.lchown(p, uid, uid);
-    return;
-  }
-  if (st.uid !== uid) throw new SlotError(`${p} is owned by uid ${st.uid}, not the slot ${uid}`);
-}
-
 /** The `pnpm` shim, rewritten atomically when it differs. */
 export async function ensureShim(ops: SlotOps, dataDir: string): Promise<void> {
   const dir = shimDir(dataDir);
@@ -286,18 +247,6 @@ export async function ensureShim(ops: SlotOps, dataDir: string): Promise<void> {
   const tmp = path.join(dir, `.pnpm-${process.pid}-${Date.now()}`);
   await ops.writeFile(tmp, SHIM, 0o755);
   await ops.rename(tmp, path.join(dir, "pnpm"));
-}
-
-export const housekeeping = (p: SlotPaths) => ({
-  cwd: p.dir,
-  env: { PATH: BASE_PATH.join(":"), LC_ALL: "C" },
-  timeoutMs: HOUSEKEEPING_TIMEOUT_MS,
-});
-
-/** Empties `dirs` of the slot, as the slot (WIPE_SCRIPT). */
-export async function wipe(ops: SlotOps, p: SlotPaths, uid: number, dirs: string[]): Promise<boolean> {
-  const r = await run(ops.command(["/bin/sh", "-c", WIPE_SCRIPT, "polvo-wipe", ...dirs], { uid, gid: uid }, false), housekeeping(p));
-  return r.code === 0;
 }
 
 /** Kills what the slot left and empties its folders, as the slot. False: the slot is not clean. */

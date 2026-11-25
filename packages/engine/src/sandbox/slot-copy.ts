@@ -7,7 +7,7 @@ import { holdRunUser } from "@polvo/kernel/harness";
 import { buildGitEnv, type RunAs } from "@polvo/workspaces";
 
 import type { StepNetwork } from "./runtime.js";
-import { SlotError } from "./slot.js";
+import { SlotError } from "./slot-dirs.js";
 import type { SlotOps, SlotPaths } from "./slot.js";
 import { run, tail } from "./slot-procs.js";
 import type { RunResult } from "./slot-procs.js";

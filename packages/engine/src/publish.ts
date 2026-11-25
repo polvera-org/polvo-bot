@@ -208,7 +208,12 @@ export function createFixCheckout(
           : { sha: branch.tip, files: branch.files.length };
       } catch (err) {
         if (isWorkspaceError(err))
-          throw new EngineError("refused", d.redactor.redact(err.message), { reason: err.code });
+          throw new EngineError(
+            "refused",
+            d.redactor.redact(err.message),
+            { reason: err.code },
+            { cause: err },
+          );
         throw err;
       }
     },
@@ -377,9 +382,19 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
         refuse(merge ? "not_a_merge" : "not_one_commit");
       if (createOnly && isWorkspaceError(err, "stale")) refuse("branch_taken", [fixBranch]);
       if (isWorkspaceError(err, "busy"))
-        throw new EngineError("busy", "A run holds the checkout; publish after it ends.");
+        throw new EngineError(
+          "busy",
+          "A run holds the checkout; publish after it ends.",
+          undefined,
+          { cause: err },
+        );
       if (isWorkspaceError(err))
-        throw new EngineError("refused", d.redactor.redact(err.message), { reason: err.code });
+        throw new EngineError(
+          "refused",
+          d.redactor.redact(err.message),
+          { reason: err.code },
+          { cause: err },
+        );
       throw err;
     }
     await updateSession(space, session.id, {

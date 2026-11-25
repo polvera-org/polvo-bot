@@ -347,7 +347,7 @@ export function createApprovals(deps: {
           try {
             checkRemember(current, opts.remember);
           } catch (err) {
-            throw new EngineError("invalid", errorMessage(err));
+            throw new EngineError("invalid", errorMessage(err), undefined, { cause: err });
           }
         }
       }
