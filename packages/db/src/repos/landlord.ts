@@ -268,8 +268,7 @@ export async function provisionSpace(input: SpaceCreate): Promise<Space> {
     return toSpace(row, db);
   });
   try {
-    if (kind === "sqlite") activeSqlite().migrateSpace(schemaName);
-    else await createSpaceSchema(id);
+    await createSpaceStorage(kind, id);
   } catch (err) {
     await dropSchemaFor(kind, schemaName).catch(() => undefined);
     await onLandlord((db) => db.run(sql`DELETE FROM spaces WHERE id = ${id}`)).catch(
@@ -278,6 +277,12 @@ export async function provisionSpace(input: SpaceCreate): Promise<Space> {
     throw err;
   }
   return space;
+}
+
+/** Creates a space's storage, migrated: its schema on Postgres, its file on SQLite. */
+export async function createSpaceStorage(kind: Db["kind"], spaceId: string): Promise<void> {
+  if (kind === "sqlite") activeSqlite().migrateSpace(schemaNameForSpace(spaceId));
+  else await createSpaceSchema(spaceId);
 }
 
 /** Deletes a space and drops its schema. Irreversible; v1 archives instead. */

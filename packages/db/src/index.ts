@@ -440,3 +440,21 @@ export * from "./usecases/automations.js";
 export * from "./usecases/pages.js";
 export * from "./usecases/github.js";
 export * from "./usecases/research.js";
+export {
+  SETTINGS_FORMAT,
+  SETTINGS_TABLES,
+  SETTINGS_VERSION,
+  SettingsTransferError,
+  exportSettings,
+  importSettings,
+  parseSettingsBundle,
+} from "./usecases/settings.js";
+export type {
+  CredentialSample,
+  ImportSettingsOptions,
+  ImportSettingsSummary,
+  PortableRow,
+  PortableValue,
+  SettingsBundle,
+  SettingsErrorCode,
+} from "./usecases/settings.js";
