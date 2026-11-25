@@ -1,5 +1,6 @@
 import pg from "pg";
 
+import { DbError } from "../db-error.js";
 /**
  * Server-level work on a test Postgres, for test suites (`@polvo/db/testing`): whole databases,
  * never rows. `url` is a role that may create databases. Names are checked before they reach SQL
@@ -10,7 +11,7 @@ const NAME_RE = /^[a-z_][a-z0-9_]*$/;
 const CONNECT_TIMEOUT_MS = 5_000;
 
 function checked(name: string): string {
-  if (!NAME_RE.test(name)) throw new Error(`invalid database name: ${name}`);
+  if (!NAME_RE.test(name)) throw new DbError("invalid", `invalid database name: ${name}`);
   return name;
 }
 

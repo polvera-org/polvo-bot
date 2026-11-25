@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { bool, nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
+import { DbError } from "../db-error.js";
 import { createSpaceSchema, dropSpaceSchema } from "../pg/migrate.js";
 import { inLandlordTx, onLandlord } from "../scope.js";
 import { activeSqlite } from "../sqlite/adapter.js";
@@ -305,7 +306,7 @@ function dropSchemaFor(kind: Db["kind"], schemaName: string): Promise<void> {
  */
 async function dropSchemaIn(db: Db, schemaName: string): Promise<void> {
   if (!SCHEMA_NAME_RE.test(schemaName))
-    throw new Error(`invalid tenant schema name: ${schemaName}`);
+    throw new DbError("invalid", `invalid tenant schema name: ${schemaName}`);
   if (db.kind === "pg") await db.run(sql`DROP SCHEMA IF EXISTS ${sql.id(schemaName)} CASCADE`);
 }
 

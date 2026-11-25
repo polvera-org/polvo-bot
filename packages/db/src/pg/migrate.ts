@@ -74,7 +74,7 @@ export async function migrateTenant(
   url: string = getDatabaseUrl(),
 ): Promise<void> {
   if (!SCHEMA_NAME_RE.test(schemaName)) {
-    throw new Error(`invalid tenant schema name: ${schemaName}`);
+    throw new DbError("invalid", `invalid tenant schema name: ${schemaName}`);
   }
   await withLockedClient(url, `polvo:migrate:${schemaName}`, async (client) => {
     await client.query(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`);
@@ -103,7 +103,7 @@ export async function dropSpaceSchema(
   url: string = getDatabaseUrl(),
 ): Promise<void> {
   if (!SCHEMA_NAME_RE.test(schemaName)) {
-    throw new Error(`invalid tenant schema name: ${schemaName}`);
+    throw new DbError("invalid", `invalid tenant schema name: ${schemaName}`);
   }
   await withLockedClient(url, `polvo:migrate:${schemaName}`, async (client) => {
     await client.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);

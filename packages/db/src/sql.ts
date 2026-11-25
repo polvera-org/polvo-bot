@@ -6,6 +6,8 @@
  * `?` for SQLite. Internal to `@polvo/db`: never exported from the package index.
  */
 
+import { DbError } from "./db-error.js";
+
 export type Dialect = "pg" | "sqlite";
 
 const IDENT_RE = /^[a-z_][a-z0-9_]*$/;
@@ -19,7 +21,7 @@ export class Sql {
     readonly strings: readonly string[],
     readonly values: readonly unknown[],
   ) {
-    if (strings.length !== values.length + 1) throw new Error("sql: malformed template");
+    if (strings.length !== values.length + 1) throw new DbError("invalid", "sql: malformed template");
   }
 }
 
@@ -49,7 +51,7 @@ function list(items: readonly unknown[]): Sql {
 
 /** A quoted identifier. Throws unless `name` is lower-case letters, digits and `_`. */
 function id(name: string): Ident {
-  if (!IDENT_RE.test(name)) throw new Error(`sql: invalid identifier: ${name}`);
+  if (!IDENT_RE.test(name)) throw new DbError("invalid", `sql: invalid identifier: ${name}`);
   return new Ident(name);
 }
 
@@ -66,7 +68,7 @@ export function render(q: Sql, dialect: Dialect): { text: string; params: unknow
       const v = s.values[i];
       if (v instanceof Sql) walk(v);
       else if (v instanceof Ident) text += `"${v.name}"`;
-      else if (v === undefined) throw new Error(`sql: undefined value for parameter ${params.length + 1}`);
+      else if (v === undefined) throw new DbError("invalid", `sql: undefined value for parameter ${params.length + 1}`);
       else {
         params.push(v);
         text += dialect === "pg" ? `$${params.length}` : "?";
