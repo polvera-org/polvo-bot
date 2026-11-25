@@ -68,6 +68,8 @@ describe("strip list", () => {
       ".clinerules",
       ".cline/x.json",
       ".codex/config.toml",
+      ".agents/skills/x/SKILL.md",
+      "a/.Agents/rules.md",
       ".CursorRules",
       ".cursorignore",
     ])

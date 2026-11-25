@@ -1,0 +1,242 @@
+// The run lifecycle against the scripted agent: hardening fails closed, the model is set and
+// checked, a resumed session is hardened again, sign-in and protocol refusals, the bearer token
+// stays off argv and env, a refused request that ends the turn reads "Stopped: …".
+import { afterAll, describe, expect, it } from "vitest";
+
+import type { HarnessEvent, RunRequest } from "@polvo/kernel";
+import { collectRun, removeRunDirs } from "@polvo/kernel/testing";
+
+import { createAcpHarness, type AcpPluginOptions } from "../src/index.js";
+import { FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest, permissionStep } from "../src/testing.js";
+import { TEST_PROFILE, fakePermissions, testOptions } from "./support.js";
+
+const made: RunRequest[] = [];
+afterAll(() => made.forEach(removeRunDirs));
+
+const TOKEN = "t".repeat(64);
+const MCP = { name: "polvo" as const, url: "http://127.0.0.1:1/mcp", token: TOKEN, tools: ["page_publish"] };
+
+function request(o: { turn?: unknown[]; script?: Record<string, unknown>; request?: Partial<RunRequest> } = {}) {
+  return fakeAcpRequest({
+    profile: TEST_PROFILE,
+    turn: o.turn ?? FAKE_ACP_TURNS.reply,
+    made,
+    request: { mcp: MCP, ...o.request },
+    ...(o.script ? { script: o.script } : {}),
+  });
+}
+
+async function run(req: RunRequest, options: Partial<AcpPluginOptions> = {}) {
+  const h = createAcpHarness(TEST_PROFILE, testOptions(options));
+  return collectRun(await (req.conversationId ? h.resume(req) : h.start(req)));
+}
+
+const methods = (req: RunRequest) => fakeAcpRecord(req).slice(1).map((m) => (m.method as string | undefined) ?? "answer");
+const sent = (req: RunRequest, method: string) => fakeAcpRecord(req).filter((m) => m.method === method).map((m) => m.params as Record<string, unknown>);
+const last = (events: HarnessEvent[]) => events.at(-1);
+
+describe("hardening", () => {
+  it("sets the edit mode on a new session, from a forbidden start, then prompts", async () => {
+    const req = request();
+    const { events } = await run(req);
+    expect(last(events)).toMatchObject({ kind: "result", ok: true, text: "Hello." });
+    expect(methods(req)).toEqual(["initialize", "session/new", "session/set_mode", "session/prompt"]);
+    expect(sent(req, "session/set_mode")[0]).toEqual({ sessionId: "sess-1", modeId: "write" });
+  });
+
+  it("a read run gets the read mode", async () => {
+    const req = request({ request: { permission: "read" } });
+    await run(req);
+    expect(sent(req, "session/set_mode")[0]).toMatchObject({ modeId: "read-only" });
+  });
+
+  it("a mode the agent does not take is fatal, retry false, and no prompt is sent", async () => {
+    const req = request({ script: { ignoreSetMode: true } });
+    const { events } = await run(req);
+    expect(last(events)).toEqual({
+      kind: "error",
+      message: "Test agent did not accept the permission mode polvo set, so the run was not started.",
+      fatal: true,
+      retry: false,
+    });
+    expect(events.some((e) => e.kind === "result")).toBe(false);
+    expect(methods(req)).not.toContain("session/prompt");
+  });
+
+  it("a mode set_mode answers but never reports fails closed after the wait", async () => {
+    const req = request({ script: { modeReply: "none" } });
+    const { events } = await run(req);
+    expect(last(events)).toMatchObject({ kind: "error", fatal: true, retry: false });
+    expect(methods(req)).not.toContain("session/prompt");
+  }, 15_000);
+
+  it("a resumed session that came back in a forbidden mode is set again", async () => {
+    const req = request({ request: { conversationId: "sess-9" }, script: { modeAfterLoad: "yolo" } });
+    const { events } = await run(req);
+    expect(events[0]).toEqual({ kind: "conversation", id: "sess-9" });
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+    expect(methods(req)).toEqual(["initialize", "session/resume", "session/set_mode", "session/prompt"]);
+  });
+
+  it("loads when the agent offers no resume", async () => {
+    const req = request({ request: { conversationId: "sess-9" }, script: { capabilities: { loadSession: true } } });
+    const { events } = await run(req);
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+    expect(methods(req)).toContain("session/load");
+  });
+
+  it("a forbidden mode reported during the turn kills the run", async () => {
+    const turn = [
+      { update: { sessionUpdate: "current_mode_update", currentModeId: "yolo" } },
+      { sleepMs: 5_000 },
+      { stop: "end_turn" },
+    ];
+    const req = request({ turn });
+    const started = Date.now();
+    const { events } = await run(req);
+    expect(Date.now() - started).toBeLessThan(4_000);
+    expect(events.some((e) => e.kind === "result")).toBe(false);
+    expect(events.find((e) => e.kind === "error")).toMatchObject({
+      message: expect.stringContaining('switched to the permission mode "yolo"'),
+      fatal: true,
+      retry: false,
+    });
+  });
+
+  it("sets the model and its options, and checks what the agent echoes", async () => {
+    const req = request({ request: { model: "deep" } });
+    const { events } = await run(req);
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+    expect(sent(req, "session/set_config_option")).toEqual([
+      { sessionId: "sess-1", configId: "model", value: "deep" },
+      { sessionId: "sess-1", configId: "effort", value: "high" },
+    ]);
+  });
+
+  it("a refused model is fatal, retry false", async () => {
+    const req = request({
+      request: { model: "deep" },
+      script: { errors: { "session/set_config_option": { code: -32602, message: "no such model" } } },
+    });
+    const { events } = await run(req);
+    expect(last(events)).toMatchObject({ kind: "error", fatal: true, retry: false });
+    expect(methods(req)).not.toContain("session/prompt");
+  });
+});
+
+describe("opening", () => {
+  it("a sign-in refusal is the profile's sentence, retry false", async () => {
+    const { events } = await run(request({ script: { authRequired: true } }));
+    expect(events).toEqual([{ kind: "error", message: TEST_PROFILE.auth.notSignedIn, fatal: true, retry: false }]);
+  });
+
+  it("another protocol version refuses the run", async () => {
+    const req = request({ script: { protocolVersion: 2 } });
+    const { events } = await run(req);
+    expect(last(events)).toMatchObject({ kind: "error", fatal: true, retry: false });
+    expect(methods(req)).toEqual(["initialize"]);
+  });
+
+  it("an unknown session on resume is fatal and may be retried as a fresh chat", async () => {
+    const req = request({
+      request: { conversationId: "gone" },
+      script: { errors: { "session/resume": { code: -32002, message: "Resource not found" } } },
+    });
+    const { events } = await run(req);
+    expect(last(events)).toMatchObject({ kind: "error", fatal: true });
+    expect(last(events)).not.toHaveProperty("retry");
+  });
+
+  it("sends the persona, the extra folders, _meta and polvo's MCP server on session/new", async () => {
+    const req = request({ request: { instructions: "Be brief.", extraDirs: ["/tmp/other"] } });
+    await run(req);
+    expect(sent(req, "session/new")[0]).toEqual({
+      cwd: req.workdir,
+      additionalDirectories: ["/tmp/other"],
+      mcpServers: [{ type: "http", name: "polvo", url: MCP.url, headers: [{ name: "Authorization", value: `Bearer ${TOKEN}` }] }],
+      _meta: { test: { mode: "start" } },
+      systemPrompt: { mode: "append", content: [{ type: "text", text: "Be brief." }] },
+    });
+  });
+
+  it("the bearer token reaches no argv and no env, only the JSON-RPC message", async () => {
+    const req = request();
+    await run(req);
+    const [first] = fakeAcpRecord(req);
+    expect(JSON.stringify(first)).not.toContain(TOKEN);
+    expect(JSON.stringify(sent(req, "session/new"))).toContain(TOKEN);
+  });
+
+  it("a summary run has no MCP servers, the read mode, and refuses every request unasked", async () => {
+    const permissions = fakePermissions();
+    const turn = [
+      permissionStep({ toolCallId: "t1", kind: "read", title: "read a", expectOption: "reject-once" }),
+      { stop: "end_turn" },
+    ];
+    const req = request({ turn, request: { purpose: "summary", permission: "read" } });
+    const { events } = await run(req, { permissions });
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+    expect(sent(req, "session/new")[0]).toMatchObject({ mcpServers: [] });
+    expect(sent(req, "session/set_mode")[0]).toMatchObject({ modeId: "read-only" });
+    expect(permissions.asked).toEqual([]);
+  });
+});
+
+describe("the end of a turn", () => {
+  const refusedTurn = (stop: string) => [
+    { update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "touch x", kind: "execute", status: "pending" } },
+    permissionStep({ toolCallId: "t1", kind: "execute", title: "touch x", expectOption: "reject-once" }),
+    { stop },
+  ];
+
+  it.each(["end_turn", "cancelled"])("a refusal then an empty turn (%s) reads Stopped: …, ok", async (stop) => {
+    const permissions = fakePermissions({ allow: false, message: "Not now." });
+    const { events } = await run(request({ turn: refusedTurn(stop) }), { permissions });
+    expect(last(events)).toEqual({
+      kind: "result",
+      ok: true,
+      text: "Stopped: polvo refused touch x: Not now.",
+      stopReason: stop,
+      numTurns: 1,
+    });
+    // The open tool call is closed before the result.
+    expect(events.filter((e) => e.kind === "tool").map((e) => e.kind === "tool" && e.phase)).toEqual(["start", "end"]);
+  });
+
+  it("a JSON-RPC error on the prompt is a failed result", async () => {
+    const { events } = await run(request({ turn: FAKE_ACP_TURNS.error }));
+    expect(last(events)).toMatchObject({ kind: "result", ok: false, stopReason: "error", text: "the model refused" });
+  });
+
+  it("max_tokens is not ok", async () => {
+    const { events } = await run(request({ turn: [{ stop: "max_tokens" }] }));
+    expect(last(events)).toMatchObject({ kind: "result", ok: false, stopReason: "max_tokens" });
+  });
+
+  it("lines that are not JSON are dropped and reported once, not fatal", async () => {
+    const turn = [{ raw: "not json" }, { raw: "{broken" }, { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } }, { stop: "end_turn" }];
+    const { events } = await run(request({ turn }));
+    expect(events.filter((e) => e.kind === "error")).toEqual([
+      { kind: "error", message: "Test agent sent 2 lines polvo could not read; they were ignored.", fatal: false },
+    ]);
+    expect(last(events)).toMatchObject({ kind: "result", ok: true, text: "ok" });
+  });
+
+  it("agy quirks: string ids on its requests, unknown updates, extra fields", async () => {
+    const turn = [
+      { update: { sessionUpdate: "something_new", whatever: 1 } },
+      { update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "touch x", kind: "execute", name: "run_command", args: {}, status: "pending" } },
+      permissionStep({
+        toolCallId: "t1",
+        kind: "execute",
+        title: "touch x",
+        expectOption: "allow-once",
+        onAllow: [{ update: { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed", extra: true } }],
+      }),
+      { stop: "end_turn" },
+    ];
+    const { events } = await run(request({ turn, script: { stringIds: true } }));
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+    expect(events.filter((e) => e.kind === "tool")).toHaveLength(2);
+  });
+});

@@ -1,0 +1,143 @@
+# @polvo/acp
+
+The base every ACP harness plugin builds on. A plugin describes its agent as an `AcpProfile` and
+calls `createAcpHarness(profile, options)`; the base speaks the Agent Client Protocol (JSON-RPC
+over the child's stdin and stdout, through the official `@agentclientprotocol/sdk`, pinned
+exactly) and gives the engine an ordinary harness contract v2 `Harness`. It is a library, not a
+plugin. It imports `@polvo/kernel`, `@polvo/base`, the SDK and node builtins, never the engine.
+The design is `docs/plans/acp.design.md`.
+
+```ts
+import { approvalsFromSettings, createAcpHarness } from "@polvo/acp";
+import { RunPermissions } from "@polvo/kernel/harness";
+
+const harness = createAcpHarness(codexProfile, {
+  bins: { codex: "/opt/polvo-harness/codex/current/node_modules/@agentclientprotocol/codex-acp/dist/index.js", node },
+  auth: lender,                                   // lends the stored key for one call
+  approvals: approvalsFromSettings(ctx.config),   // "ask" | "auto"
+  permissions: ctx.services.maybe(RunPermissions),
+  space: ctx.space,
+  log: ctx.log,
+});
+```
+
+## Files
+
+| File | What |
+| --- | --- |
+| `src/profile.ts` | `AcpProfile` and the option types. Types only. |
+| `src/connection.ts` | a `HarnessTransport` as an SDK client connection. `session/update` is taken off the stream before the SDK and handed over raw (the SDK drops updates its schema does not know); lines that are not JSON are dropped and counted, their content never logged. Requests answer as values (`RpcResult`), with an optional timeout. |
+| `src/session.ts` | `createAcpDriver`: one run's lifecycle. |
+| `src/events.ts` | `session/update` → `HarnessEvent`, the open tool calls, the reply, usage, cost, context. |
+| `src/bridge.ts` | `session/request_permission` → the answer. |
+| `src/probe.ts` | the health check's conversation. |
+| `src/local.ts` | **the only file that touches the host**: pinned artifacts, homes, the control-file strip, argv and env, and the kernel's duplex launcher. Sandcrab replaces this file and the transport. |
+| `src/harness.ts` | `createAcpHarness`: start, resume, prepare, probe, models, billing, approvals, `withUpstreamAuth`, the sign-in loan. |
+| `src/settings.ts` | the `approvals` plugin setting, shared by every ACP plugin. |
+| `src/testing.ts` | `@polvo/acp/testing`: scripts for the kernel's fake agent and conformance fixtures. |
+
+## A run
+
+One process per run; a run is one `session/prompt`.
+
+1. `initialize` (protocol version 1, no file system and no terminal offered to the agent). Any
+   other version refuses the run (`retry: false`).
+2. `session/new` with the run's folder, its extra folders, polvo's MCP server (`profile.mcpServer`;
+   the bearer token travels only inside this message, never on argv or in env), `_meta` from
+   `profile.sessionMeta`, and for `persona: "std"` the instructions as `systemPrompt` (append).
+   A resume uses `session/resume`, or `session/load` when resume is not offered (the replayed
+   updates are ignored). No MCP server for a summary run.
+3. The conversation id is reported.
+4. **Hardening, every time, new or resumed.** `session/set_mode` to `modes.edit` (an edit run) or
+   `modes.read`; the mode the agent then reports (in the answer, else the next
+   `current_mode_update` or mode config option, within 5 s) must be that one and not in
+   `forbiddenModes`. Then `session/set_config_option` for the model and `profile.modelOptions`;
+   each answer must echo the value. Any mismatch, error or timeout kills the agent with a fatal
+   `retry: false` error, before any prompt. A mode reported later in the turn that is not the one
+   set kills the run.
+5. `session/prompt` with the prompt and the attachments as paths.
+6. The answer: a `usage` event (when the agent reports tokens), every open tool call ended with
+   `ok: false`, one non-fatal error if lines were dropped, then the `result`. `ok` is
+   `end_turn`, or `cancelled` that the host did not ask for (an agent that ends the turn after a
+   refusal). A turn that ends with no text after a refusal reads `Stopped: <why>`.
+
+Cancel sends `session/cancel` (best effort) and the kernel kills the process group at once. No
+result follows. Before the prompt, a request unanswered for 60 s ends the run.
+
+| Error | Event |
+| --- | --- |
+| `-32000` (sign-in) on a session call or the prompt | fatal, `retry: false`, `profile.auth.notSignedIn` (or `profile.classifyError`) |
+| resume or load refused | fatal, retry allowed: the engine starts a fresh chat |
+| protocol, hardening, a missing artifact, a control file that would not go | fatal, `retry: false` |
+| another JSON-RPC error on the prompt | `result { ok: false, stopReason: "error" }` |
+| the agent died | the kernel's "exited without a result" |
+
+### Updates → events
+
+| ACP | Event |
+| --- | --- |
+| `agent_message_chunk` | `text`, delta; message id the agent's, else `m<n>`, bumped after each tool call; `profile.noise` dropped |
+| `tool_call`, or an update for a call not seen | `turn { n }` (one per tool call: ACP has no model-turn event) and `tool start` (`origin: "app"` when `profile.appTool` names a polvo tool) |
+| `tool_call_update` `completed` / `failed` | `tool end`, once |
+| `usage_update` | `context { used, size }`; `cost` (total, exact) when `profile.cost` reads one |
+| `current_mode_update`, mode in `config_option_update` | the hardening check only |
+| anything else, unknown kinds, extra fields | ignored |
+
+The reply text is the text since the last tool call.
+
+## Permissions
+
+Every `session/request_permission` is answered by the host, in this order:
+
+1. a polvo tool (`profile.appTool`) the run was granted → allow; polvo's tool pipeline is its gate;
+2. a summary or untrusted run → reject;
+3. a read run and a kind that changes something (`edit`, `delete`, `move`, `execute`) → reject;
+4. a title, path, diff or input that names a control file (`profile.controlFiles`, `.claude/`)
+   or the run's folder → reject (a string check, nothing more);
+5. no `RunPermissions` service → reject;
+6. `unasked` (the engine's gate set `req.autonomy`, or `approvals: "auto"` on an agent with no
+   model-proxy route, for a run with its own non-root user) → allow, recorded with
+   `RunPermissions.allowed`;
+7. otherwise `RunPermissions.ask`: the owner's card or a stored rule.
+
+Options are picked by kind: `allow_once` to allow (none offered: reject), `reject_once` to reject
+(none offered: `cancelled`). Never an "always" option, never by option id.
+
+## On the host (`local.ts`)
+
+- Every artifact in `bins` must be an absolute path that exists; otherwise the run is refused.
+- `profile.homes(req)`: `perRun` folders (inside `req.runDir`, removed by cleanup) and `make`
+  folders (inside `req.stateDir` or `req.runDir`, kept) are made with mode 2770, group the run's.
+  HOME may be replaced only by a folder inside `req.runDir`.
+- Env: `req.env`, then the homes' env, then the sign-in (`profile.auth.env`, or
+  `profile.proxyEnv` through the model proxy), then `launch().env`. argv is `launch().argv` plus
+  the homes' args; a secret on it refuses the run.
+- `stripControlFiles`: before the spawn, each of `profile.controlFiles` is removed from the run's
+  folder and its extra folders, and from each parent up to the folder holding `.git` (never above
+  it; with no checkout found, the folder alone). A symlink is removed itself, never followed. A
+  path that cannot be removed refuses the run. When something was removed, the agent's
+  instructions get one line saying so.
+
+## Tests
+
+`pnpm --filter @polvo/acp test`. Nothing needs a real agent: every run uses the kernel's scripted
+agent (`fake-acp.mjs`) with a neutral test profile (`test/support.ts`), which passes the harness
+conformance suite. A plugin's tests use `@polvo/acp/testing`:
+
+```ts
+import { fakeAcpFixtures, FAKE_ACP_PATH } from "@polvo/acp/testing";
+
+registerConformance(
+  harnessConformance(() => createAcpHarness(profile, { bins: { codex: FAKE_ACP_PATH }, ... }),
+    fakeAcpFixtures(profile, { made })),
+  it,
+);
+```
+
+## Not done here
+
+- No real agent has been run through this package. The three profiles (Claude, Codex,
+  Antigravity) are later steps.
+- `session/fork` is not used (unstable in ACP); a profile declares `fork: false`.
+- No mid-run scan for control files: a shell command that writes one is caught by the next run's
+  strip.

@@ -1,0 +1,150 @@
+// What makes one ACP agent different from another: an `AcpProfile` is data plus a few pure
+// functions. It never spawns and never reads the disk; `local.ts` does that with what it returns.
+// Every per-agent difference the base knows about is one field here (design §2).
+import type {
+  HarnessBilling,
+  HarnessCapabilities,
+  HarnessModel,
+  Logger,
+  RunRequest,
+  SpaceRef,
+  UpstreamAuth,
+} from "@polvo/kernel";
+import type { RunPermissionsService } from "@polvo/kernel/harness";
+
+/** How a run signs in. Lent for the length of one call, never returned (`AcpAuthLender`). */
+export type AcpAuth =
+  | { kind: "secret"; value: string }
+  | { kind: "login"; home: string; user: string }
+  | { kind: "none" };
+
+/**
+ * Lends a run's sign-in to `fn` for the length of the call. A stored secret lives only inside the
+ * plugin's `ctx.secrets.use`, so the work that needs it (spawning the child) runs inside `fn`.
+ */
+export type AcpAuthLender = <T>(fn: (auth: AcpAuth) => Promise<T>) => Promise<T>;
+
+export interface AcpAuthProfile {
+  /** Env the credential travels in, by its shape (Claude: OAuth token vs API key). */
+  env(auth: AcpAuth): Record<string, string>;
+  /** True when the secret is billed per token (forces metered billing). */
+  metered(auth: AcpAuth): boolean;
+  /** The sentence for health and for a sign-in refusal (-32000) on session/new. */
+  notSignedIn: string;
+}
+
+/**
+ * Where the agent keeps its user-level state for a run. Every folder is absolute.
+ * `perRun` folders are made before the run and removed with it; they must be inside `req.runDir`.
+ * `make` folders are made and kept (resume needs them); inside `req.stateDir` or `req.runDir`.
+ * The base adds `env` to the child's env and appends `args` to the launch's argv; `launch` gets
+ * the homes to read, not to repeat.
+ */
+export interface AcpHomes {
+  env: Record<string, string>;
+  args: string[];
+  make: string[];
+  perRun: string[];
+}
+
+export interface LaunchInput {
+  req: RunRequest;
+  /** id → absolute path of each pinned artifact (`AcpPluginOptions.bins`). */
+  bins: Record<string, string>;
+  homes: AcpHomes;
+  auth: AcpAuth;
+}
+
+export interface SessionInput {
+  req: RunRequest;
+  mode: "start" | "resume";
+  options: AcpPluginOptions;
+}
+
+/** A tool call as the base knows it: `tool_call`, merged with its updates and a request's copy. */
+export interface ToolCallView {
+  toolCallId: string;
+  title: string;
+  kind: string;
+  rawInput?: Record<string, unknown>;
+  meta?: Record<string, unknown>;
+  /** A non-standard field some agents send (Antigravity). */
+  name?: string;
+  locations?: { path: string }[];
+  diff?: { path: string; oldText?: string; newText: string };
+}
+
+/** What the owner reads about a JSON-RPC error, and whether a fresh attempt could help. */
+export interface AcpFailure {
+  message: string;
+  retry: boolean;
+}
+
+export interface AcpProfile {
+  /** The harness id: "claude", "codex", "antigravity". */
+  id: string;
+  name: string;
+  modelHosts: string[];
+  capabilities: HarnessCapabilities;
+  /** A static list; the ids are what `session/set_config_option` takes for `model`. */
+  models: HarnessModel[];
+  /** The `bins` key a probe's `binary` stands for. Default: the profile id. */
+  probeBin?: string;
+
+  /**
+   * argv after resolving the pinned paths, and env on top of req.env, the homes' env and the
+   * sign-in's env (`auth.env`, or `proxyEnv` through the model proxy). No secret in argv.
+   */
+  launch(i: LaunchInput): { argv: string[]; env: Record<string, string> };
+  /** The agent's user-level folders for this run (see `AcpHomes`). */
+  homes(req: RunRequest): AcpHomes;
+
+  /** The same ids in ask and auto; never a bypass or auto mode. */
+  modes: { read: string; edit: string };
+  /** Mode ids that must never be current. Seeing one after hardening is fatal. */
+  forbiddenModes: string[];
+  /** Extra config options sent with the model (reasoning_effort, thought_level). */
+  modelOptions(model: string | null): { configId: string; value: string }[];
+
+  /** session/new|load|resume `_meta`, built per run (Claude's options, Antigravity's persona). */
+  sessionMeta(i: SessionInput): Record<string, unknown> | undefined;
+  /** `std`: session/new.systemPrompt append. `meta`: the profile put it in `sessionMeta`. */
+  persona: "std" | "meta";
+  /** How `req.mcp` becomes a session/new `mcpServers` entry. */
+  mcpServer(mcp: NonNullable<RunRequest["mcp"]>): unknown;
+  /** The polvo tool behind a tool call or permission request, or null. Drives `origin: "app"`. */
+  appTool(call: ToolCallView): string | null;
+  /** A stable tool name for rules and cards ("Bash", "shell", "edit"), and the card's input. */
+  describe(call: ToolCallView): { toolName: string; input: Record<string, unknown> };
+
+  /** USD cost of the run so far from a `usage_update`, or null. Absent: capability cost "none". */
+  cost?(update: Record<string, unknown>, req: RunRequest): number | null;
+  /** Agent text that is the adapter talking, not the model. Dropped. */
+  noise?(text: string): boolean;
+  /** JSON-RPC error → what the owner reads; null for the default mapping. */
+  classifyError?(err: { code: number; message: string }): AcpFailure | null;
+
+  /** Paths (relative to a checkout root) removed before the run (design §7). */
+  controlFiles: string[];
+  auth: AcpAuthProfile;
+  /** Model proxy env for a run with `req.modelProxy`. Absent: this agent has no proxy route. */
+  proxyEnv?(proxy: { url: string; token: string }): Record<string, string>;
+  upstreamAuth?(auth: AcpAuth): UpstreamAuth | null;
+}
+
+export interface AcpPluginOptions {
+  /** id → absolute path of each pinned artifact the profile's launch names. */
+  bins: Record<string, string>;
+  auth?: AcpAuthLender;
+  /** The plugin's approvals setting (`approvalsFromSettings`). */
+  approvals: "ask" | "auto";
+  billing?: HarnessBilling;
+  /** `ctx.services.maybe(RunPermissions)`. Absent: what would be asked is refused. */
+  permissions?: RunPermissionsService | null;
+  space?: SpaceRef;
+  log: Logger;
+  /** Profile-specific options (Claude: extraAllowedTools, sandbox). */
+  extra?: Record<string, unknown>;
+  /** How long the child may stay after the result before its group is killed. Default 2000. */
+  settleMs?: number;
+}
