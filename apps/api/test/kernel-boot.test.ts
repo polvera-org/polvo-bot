@@ -1,6 +1,7 @@
 // The hardened plugin runtime, through the composed process (design §5, K5/K10):
 // - a plugin whose `enable` throws is reported on the plugins page; the space and the other plugins run;
 // - `BundledAgents.ensure` installs a plugin's bundled agent once, even under concurrent first calls;
+//   a core agent it adds joins the team under the main agent;
 // - a space that cannot open at boot is kept degraded, the rest of the app boots, and the space is
 //   retried (and recovers) on its next request (H-03).
 import { openDatabase, schemaNameForSpace } from "@polvo/db";
@@ -49,7 +50,7 @@ function kitPlugin(): Plugin {
       provides: ["bundled_content"],
       defaultEnabled: true,
       uses: { services: [BundledAgents.id] },
-      settings: { fields: [], actions: [{ id: "install", label: "Install" }, { id: "core", label: "Core" }] },
+      settings: { fields: [], actions: [{ id: "install", label: "Install" }, { id: "core", label: "Core" }, { id: "bram", label: "Bram" }] },
     },
     bundle: {
       agents: [
@@ -74,6 +75,11 @@ function kitPlugin(): Plugin {
         const q = { pluginId: "bundles", key: "core/wren" };
         const ids = await Promise.all([agents.ensure(ctx.space, q), agents.ensure(ctx.space, q)]);
         return { ok: true, message: ids.map((r) => r.agentId).join(",") };
+      }
+      if (id === "bram") {
+        // Another core agent, asked for after the main agent is in the space.
+        const r = await ctx.services.get(BundledAgents).ensure(ctx.space, { pluginId: "bundles", key: "core/bram" });
+        return { ok: true, message: r.agentId };
       }
       if (id !== "install") return { ok: false, message: "unknown" };
       const agents = ctx.services.get(BundledAgents);
@@ -153,6 +159,24 @@ describe.skipIf(!reachable)("kernel through the composed process", () => {
     expect(ids.size).toBe(1);
     const agents = await c.get<{ items: { id: string; name: string }[] }>("/api/agents");
     expect(agents.json.items.filter((a) => a.name === "Wren").map((a) => a.id)).toEqual([...ids]);
+  });
+
+  it("a core agent a plugin adds gets a line from the main agent; one already in the space does not", async () => {
+    const lead = await c.post<{ id: string }>(`/api/market/${encodeURIComponent("core/lead")}/install`);
+    expect(lead.status, lead.text).toBe(201);
+    const res = await c.post<{ ok: boolean; message: string }>("/api/plugins/kit/actions/bram");
+    expect(res.json.ok, res.json.message).toBe(true);
+    const bram = res.json.message;
+    const agents = await c.get<{ items: { id: string; name: string }[] }>("/api/agents");
+    const wren = agents.json.items.find((a) => a.name === "Wren")!.id;
+    const edges = (await c.get<{ items: { fromAgentId: string; toAgentId: string }[] }>("/api/team/edges")).json.items;
+    expect(edges).toContainEqual(expect.objectContaining({ fromAgentId: lead.json.id, toAgentId: bram }));
+    // Wren was in the space before the main agent: no line is drawn for it after the fact.
+    expect(edges.some((e) => e.toAgentId === wren)).toBe(false);
+    // Asked again: the agent is reused and no second line appears.
+    await c.post("/api/plugins/kit/actions/bram");
+    const again = (await c.get<{ items: { fromAgentId: string; toAgentId: string }[] }>("/api/team/edges")).json.items;
+    expect(again.filter((e) => e.toAgentId === bram)).toHaveLength(1);
   });
 
   it("a space that cannot open at boot is degraded; the app boots, and the space recovers on its next request", async () => {

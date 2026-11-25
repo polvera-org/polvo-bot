@@ -29,7 +29,7 @@ import {
 } from "./entries.js";
 import type { MarketCtx } from "./entries.js";
 import { agentSlugOf, liveEdges, versionNewer } from "./hashes.js";
-import { installAgent, installSkill, removeRecord } from "./install.js";
+import { drawLeadLines, installAgent, installSkill, removeRecord } from "./install.js";
 import { MARKET_PLUGIN, coreSource, pluginListings, pluginSource } from "./sources.js";
 import type { Source } from "./sources.js";
 
@@ -61,8 +61,16 @@ export interface Market {
   team(space: SpaceRef, entryIds: string[]): Promise<number>;
   /** The catalog's team lines between the ready-made agents this space has, as agent ids. */
   suggestedTeam(space: SpaceRef): Promise<{ fromAgentId: string; toAgentId: string; why: string }[]>;
-  /** For `createAutomations({ bundleDeps })`: installs an automation's agents and skills. */
-  bundleDeps(space: SpaceRef, req: { pluginId: string; key: string; agents: string[]; skills: string[] }): Promise<{ agents: Record<string, string> }>;
+  /**
+   * For `createAutomations({ bundleDeps })`: installs an automation's agents and skills. Core
+   * agents it adds for a plugin (`req.pluginId` a plugin's, or `forPlugin`: GitHub's Bram and
+   * Wren) get a line from the main agent, when the delegation rule allows one.
+   */
+  bundleDeps(
+    space: SpaceRef,
+    req: { pluginId: string; key: string; agents: string[]; skills: string[] },
+    o?: { forPlugin?: boolean },
+  ): Promise<{ agents: Record<string, string> }>;
   /** Whether a bundled record has a newer version in the catalog (or its plugin's bundle). */
   updateAvailable(kind: "agent" | "skill", row: { sourcePlugin: string | null; sourceKey: string | null; sourceVersion: string | null }): boolean;
 }
@@ -308,17 +316,24 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       });
     },
 
-    async bundleDeps(space, req) {
+    async bundleDeps(space, req, o = {}) {
       const result: Record<string, string> = {};
       await inAgentsTx(space, async (tx) => {
         for (const k of req.skills) if (core.skills.has(k)) await installSkill(tx, core, k);
+        /** Core agents this call created: a plugin's join the team under the main agent. */
+        const created: string[] = [];
         for (const k of req.agents) {
-          if (core.agents.has(k)) result[k] = (await installAgent(tx, core, k)).agent.id;
-          else {
+          if (core.agents.has(k)) {
+            const r = await installAgent(tx, core, k);
+            result[k] = r.agent.id;
+            if (r.created) created.push(r.agent.id);
+          } else {
             const row = await tx.findAgentByKey(k);
             if (row) result[k] = row.id;
           }
         }
+        if (catalog.lead && created.length && (req.pluginId !== MARKET_PLUGIN || o.forPlugin))
+          await drawLeadLines(tx, catalog.lead.agent, created);
       });
       return { agents: result };
     },

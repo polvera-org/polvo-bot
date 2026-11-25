@@ -402,8 +402,10 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       BundledAgents,
       createBundledAgents(
         kernel,
+        // Asked by a plugin's tool: a core agent it adds joins the team under the main agent.
         async (space, key) =>
-          (await market.bundleDeps(space, { pluginId: MARKET_PLUGIN, key, agents: [key], skills: [] })).agents[key],
+          (await market.bundleDeps(space, { pluginId: MARKET_PLUGIN, key, agents: [key], skills: [] }, { forPlugin: true }))
+            .agents[key],
       ),
     );
 

@@ -3,10 +3,11 @@ import { sourceHash } from "@polvo/bundles";
 import { inAgentsTx, isUniqueViolation } from "@polvo/db";
 import type { Agent, AgentOps, Skill } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
+import { checkDelegationLine } from "@polvo/shared";
 
 import { conflict, notFound } from "../http/errors.js";
 import type { MarketCtx } from "./entries.js";
-import { agentSlugOf, skillNameOf } from "./hashes.js";
+import { agentSlugOf, liveEdges, skillNameOf } from "./hashes.js";
 import { MARKET_PLUGIN } from "./sources.js";
 import type { Source } from "./sources.js";
 
@@ -104,4 +105,24 @@ export async function removeRecord(c: MarketCtx, space: SpaceRef, kind: "agent" 
     // Archived with it, every chat: they stay readable (and take no new messages).
     await tx.archiveAgentThreads(id);
   });
+}
+
+/**
+ * A line from the main agent (the core catalog's `leadKey`, if the space still has it) to each of
+ * `agentIds`, under the same rule and lock as `market.team()` and `POST /team/edges`: a line that
+ * would make a loop or too long a chain is left out, never forced in.
+ */
+export async function drawLeadLines(tx: AgentOps, leadKey: string, agentIds: string[]): Promise<void> {
+  const lead = await tx.findAgentBySource(MARKET_PLUGIN, leadKey);
+  if (!lead) return;
+  await tx.lockDelegationLines();
+  const current = await liveEdges(tx);
+  for (const id of agentIds) {
+    if (id === lead.id) continue;
+    const line = { fromAgentId: lead.id, toAgentId: id };
+    if (current.some((x) => x.fromAgentId === lead.id && x.toAgentId === id)) continue;
+    if (checkDelegationLine(current, line)) continue;
+    await tx.addDelegationEdge(lead.id, id);
+    current.push(line);
+  }
 }
