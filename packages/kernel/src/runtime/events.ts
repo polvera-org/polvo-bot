@@ -88,7 +88,7 @@ export function spaceEvents(bus: EventBus, spaceId: string, o: SpaceEventsOption
           (err: unknown) => {
             o.failures.report(spaceId, o.pluginId, "event", err);
             o.log.error(
-              { plugin: o.pluginId, space: spaceId, event: type, err },
+              { pluginId: o.pluginId, spaceId, event: type, err },
               "event handler failed",
             );
           },

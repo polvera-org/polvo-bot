@@ -210,7 +210,7 @@ export function createJobScope(o: {
       s.lastError = errorMessage(err);
       failures.report(spaceId, pluginId, "job", err);
       log.warn(
-        { plugin: pluginId, space: spaceId, job: s.spec.id, failures: s.failures, err },
+        { pluginId, spaceId, job: s.spec.id, failures: s.failures, err },
         "job tick failed",
       );
       next = backoffMs(s);
@@ -270,7 +270,7 @@ export function createJobScope(o: {
       if (typeof key !== "string" || !key) throw new KernelError("invalid_registration", "run: a key is required");
       const k = keyOf("run", key);
       if (inflight.has(k)) {
-        log.debug({ plugin: pluginId, space: spaceId, job: key }, "job already running: skipped");
+        log.debug({ pluginId, spaceId, job: key }, "job already running: skipped");
         return;
       }
       let settle!: () => void;
@@ -293,7 +293,7 @@ export function createJobScope(o: {
           if (!own) settle();
           if (scopeCtl.signal.aborted) return;
           failures.report(spaceId, pluginId, "job", err);
-          log.warn({ plugin: pluginId, space: spaceId, job: key, err }, "job failed");
+          log.warn({ pluginId, spaceId, job: key, err }, "job failed");
         },
       );
       void tracked.then(() => {

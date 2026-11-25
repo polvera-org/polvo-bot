@@ -273,7 +273,7 @@ export function createKernel(deps: KernelDeps): Kernel {
     if (!warnedNames.has(`${pluginId}:${name}`)) {
       warnedNames.add(`${pluginId}:${name}`);
       log.warn(
-        { plugin: pluginId, name, kind, expected },
+        { pluginId, name, kind, expected },
         "name does not start with the plugin's prefix (the conformance suite requires it)",
       );
     }
@@ -291,7 +291,7 @@ export function createKernel(deps: KernelDeps): Kernel {
     const { space } = state;
     const isHost = pluginId === HOST_PLUGIN_ID;
     const manifest = plugins.get(pluginId)?.manifest;
-    const scopeLog = log.child({ plugin: pluginId, space: space.id });
+    const scopeLog = log.child({ pluginId, spaceId: space.id });
     const track = (d: Disposable) => {
       scope.disposers.push(d);
     };
@@ -426,7 +426,7 @@ export function createKernel(deps: KernelDeps): Kernel {
       } catch (err) {
         ledger.report(spaceId, scope.pluginId, "dispose", err);
         log.error(
-          { plugin: scope.pluginId, space: spaceId, err },
+          { pluginId: scope.pluginId, spaceId, err },
           "disposer failed",
         );
       }
@@ -473,7 +473,7 @@ export function createKernel(deps: KernelDeps): Kernel {
       slot.error = failureText("enable", err);
       ledger.report(state.space.id, manifest.id, "enable", err);
       log.error(
-        { plugin: manifest.id, space: state.space.id, err },
+        { pluginId: manifest.id, spaceId: state.space.id, err },
         "plugin enable failed",
       );
       return false;
@@ -571,7 +571,7 @@ export function createKernel(deps: KernelDeps): Kernel {
     } catch (err) {
       ledger.report(state.space.id, plugin.manifest.id, "settings.locks", err);
       log.warn(
-        { plugin: plugin.manifest.id, space: state.space.id, err },
+        { pluginId: plugin.manifest.id, spaceId: state.space.id, err },
         "setting locks failed: every toggle of the plugin shows off",
       );
       return Object.fromEntries(
@@ -618,14 +618,14 @@ export function createKernel(deps: KernelDeps): Kernel {
         const next = { ...slot.config };
         for (const key of off) next[key] = false;
         log.info(
-          { plugin: slot.plugin.manifest.id, space: state.space.id, keys: off },
+          { pluginId: slot.plugin.manifest.id, spaceId: state.space.id, keys: off },
           "setting switched off: the plugin says it cannot be on",
         );
         await applyConfig(state, slot, next);
       });
     } catch (err) {
       log.error(
-        { plugin: slot.plugin.manifest.id, space: state.space.id, err },
+        { pluginId: slot.plugin.manifest.id, spaceId: state.space.id, err },
         "could not switch a locked setting off",
       );
     }
@@ -736,12 +736,12 @@ export function createKernel(deps: KernelDeps): Kernel {
           await guard(
             id,
             "load",
-            () => plugin.load!({ ...host, log: log.child({ plugin: id }) }),
+            () => plugin.load!({ ...host, log: log.child({ pluginId: id }) }),
             guardOpts("load"),
           );
         } catch (err) {
           loadErrors.set(id, failureText("load", err));
-          log.error({ plugin: id, err }, "plugin load failed");
+          log.error({ pluginId: id, err }, "plugin load failed");
         }
       }
     },

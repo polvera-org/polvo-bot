@@ -144,7 +144,7 @@ export function scopedServices(services: Services, o: ScopedServicesOptions): Sc
       );
     if (reported.has(id)) return;
     reported.add(id);
-    o.log.warn({ plugin: o.pluginId, space: o.space.id, service: id }, "plugin used an undeclared service");
+    o.log.warn({ pluginId: o.pluginId, spaceId: o.space.id, service: id }, "plugin used an undeclared service");
     const audit = services.maybe(Audit);
     if (audit)
       void audit
@@ -154,7 +154,7 @@ export function scopedServices(services: Services, o: ScopedServicesOptions): Sc
           target: o.pluginId,
           detail: { service: id },
         })
-        .catch((err: unknown) => o.log.warn({ plugin: o.pluginId, err }, "audit write failed"));
+        .catch((err: unknown) => o.log.warn({ pluginId: o.pluginId, err }, "audit write failed"));
   }
 
   const lookup = <T>(key: ServiceKey<T>, impl: T | undefined): T | undefined => {
