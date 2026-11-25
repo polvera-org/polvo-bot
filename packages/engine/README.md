@@ -37,7 +37,7 @@ area's folder. Tests live in `test/<area>/`.
 | `src/checks`     | `orchestration` | The folder's check command (`createChecks`)                   |
 | `src/testdb`     | `orchestration` | A test database per run slot (`POLVO_TEST_PG_URL`)            |
 | `src/isolation`  | `workspace-container` | The boot self-test of the walls; `isolationProven` (design 9.3) |
-| `src/harness-install` | `workspace-container` | Installs the pinned Claude Code and Cursor CLIs under `/opt/polvo-harness` in the container: download, signature or pinned hash, atomic `current` switch |
+| `src/harness-install` | `workspace-container` | Installs the pinned harness CLIs and npm adapters under `/opt/polvo-harness` in the container: download, signature, pinned hash or lockfile integrity, atomic `current` switch |
 
 Tests that need a database run on SQLite with `POLVO_TEST_DB=sqlite` (no server), or on Postgres
 from `TEST_DATABASE_URL` (else `POLVO_TEST_DATABASE_URL`, which a run slot provides), and skip
@@ -1092,3 +1092,45 @@ no ask. The PR review checkout (`workdir.ts`) diffs against the pull request's o
 extension seams), `test/runs/slots.test.ts`, `test/checks/`, `test/testdb/` (skipped without a
 reachable Postgres), and `apps/api/test/e2e/orchestration.test.ts` over the composed stack, with a
 restart.
+
+## Harness installer (`src/harness-install/`)
+
+`createHarnessInstaller({ recipes, managed, ... })` puts each recipe's pinned version at
+`/opt/polvo-harness/<id>/<version>/` and swaps `<id>/current` to it atomically; installer.ts has
+the full contract (modes, the check uid, retention). Recipe kinds, each a function from a pin
+(plain data a plugin's `pin.ts` exports) to a `HarnessRecipe`:
+
+| Kind | Checked by | Example |
+| --- | --- | --- |
+| `claudeRecipe(pin)` | signed release manifest (`gpgv`), then SHA-256 and size | Claude Code |
+| `cursorRecipe(pin)` | SHA-256 pinned per architecture | Cursor CLI |
+| `npmRecipe(pin)` | `npm ci --ignore-scripts` from the pin's committed `package.json` and `package-lock.json` (npm checks each tarball's `integrity`), then the installed version | ACP adapters (ACP design 6.1) |
+
+```ts
+interface NpmPin {
+  id: string;        // recipe id and folder: "codex", "claude-acp"
+  plugin?: string;   // owning plugin when not `id` ("claude")
+  name: string; package: string; version: string;  // version exact
+  entry: string;     // "dist/index.js", relative to the package
+  sizeMb: number;
+  manifest: string;  // package.json of a project with this one dependency
+  lockfile: string;  // its package-lock.json
+}
+npmRecipe(pin, { registry?, npm? }): HarnessRecipe
+installer.idsOf(plugin): string[]   // the recipe ids one plugin owns, in recipe order
+```
+
+- `npm ci --ignore-scripts --omit=dev --no-audit --no-fund --registry <registry>` runs in the
+  staged version folder with an exact env: `PATH=/usr/local/bin:/usr/bin:/bin`, `HOME` and
+  `npm_config_cache` in the stage's scratch folder. No install script runs; nothing of the host's
+  npm config is read.
+- Failures the owner reads: `EINTEGRITY` → integrity; a package at another version than the pin
+  → integrity; registry unreachable → network; no space → the "disk is full" message; no `npm` →
+  says so; anything else → npm's last line. The previous version stays current in every case.
+- Layout: `<root>/<id>/<version>/node_modules/<package>/<entry>`; `bin` (and so `binPath`) is that
+  entry. Folders 0755, files 0644 or 0755, as for every recipe.
+- `HarnessRecipe.verify(dir)`, when present, replaces the `<bin> --version` run (an adapter has no
+  documented `--version`); `npmRecipe` checks the installed `package.json` version and that the
+  entry exists. `HarnessRecipe.plugin` (default `id`) lets one plugin own several recipes, such as
+  Claude's CLI and its ACP adapter.
+- Tests (`test/harness-install/npm.test.ts`) run a fake `npm` shell script: no network, no npm.
