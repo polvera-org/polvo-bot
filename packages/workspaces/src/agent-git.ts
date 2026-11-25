@@ -23,6 +23,7 @@ import type {
 
 export function createAgentGitOps(core: WsCore, snap: SnapshotOps) {
   const {
+    log,
     maxAdoptBytes,
     allowLocal,
     allowHttp,
@@ -41,6 +42,7 @@ export function createAgentGitOps(core: WsCore, snap: SnapshotOps) {
   async function checkoutGitDir(c: CheckoutRef): Promise<{ checkout: string; gitDir: string }> {
     const checkout = await realDir(c.checkoutPath, await dataDir(), "checkout");
     const gitDir = path.join(checkout, ".git");
+    // ignore: no `.git` is refused just below
     const st = await lstat(gitDir).catch(() => null);
     // A `.git` file or symlink could point the harness-user commands at another repository.
     if (!st || st.isSymbolicLink() || !st.isDirectory()) {
@@ -206,7 +208,8 @@ export function createAgentGitOps(core: WsCore, snap: SnapshotOps) {
     let checkoutSynced = true;
     try {
       await syncCheckout(c, s.mirror, sha);
-    } catch {
+    } catch (err) {
+      log.warn({ err, path: c.checkoutPath }, "checkout not moved to the new commit");
       checkoutSynced = false;
     }
     return { ...base, sha, checkoutSynced };
@@ -245,13 +248,17 @@ export function createAgentGitOps(core: WsCore, snap: SnapshotOps) {
    */
   async function checkAlternates(gitDir: string, mirror: string): Promise<void> {
     for (const dir of [path.join(gitDir, "objects"), path.join(gitDir, "objects", "info")]) {
+      // ignore: a missing folder is refused just below
       const st = await lstat(dir).catch(() => null);
       if (!st || st.isSymbolicLink() || !st.isDirectory())
         throw new WorkspaceError("confinement", "the checkout's object store is not a directory");
     }
     const file = path.join(gitDir, "objects", "info", "alternates");
-    const fh = await open(file, fsc.O_RDONLY | fsc.O_NOFOLLOW).catch(() => null);
-    if (!fh) throw new WorkspaceError("confinement", "the checkout's alternates file is missing");
+    const fh = await open(file, fsc.O_RDONLY | fsc.O_NOFOLLOW).catch((err: unknown) => {
+      throw new WorkspaceError("confinement", "the checkout's alternates file is missing", {
+        cause: err,
+      });
+    });
     let text: string;
     try {
       const st = await fh.stat();

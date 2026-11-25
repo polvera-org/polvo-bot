@@ -35,10 +35,11 @@ export function createMirrorOps(core: WsCore) {
         let remoteUrl: string | null;
         try {
           if (o.source.kind === "path") {
-            const src = await realDir(o.source.path, null, "repository").catch(() => {
+            const src = await realDir(o.source.path, null, "repository").catch((err: unknown) => {
               throw new WorkspaceError(
                 "notfound",
                 "the path does not exist or is not a readable directory",
+                { cause: err },
               );
             });
             const probe = await git(["rev-parse", "--absolute-git-dir"], {

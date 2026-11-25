@@ -42,6 +42,7 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
         }
         await chmod(gitDir, 0o700);
         const dir = path.join(real, o.agentSlug);
+        // ignore: not there yet, so it is made below (any other failure fails that mkdir)
         const st = await lstat(dir).catch(() => null);
         if (st && (st.isSymbolicLink() || !st.isDirectory())) {
           throw new WorkspaceError("confinement", "agent memory path is not a directory");
@@ -67,6 +68,7 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
       const real = await realDir(o.root, await dataDir(), "memory root");
       return memoryLocks.run(real, async () => {
         const gitDir = path.join(real, ".git");
+        // ignore: no `.git` is refused just below
         const st = await lstat(gitDir).catch(() => null);
         if (
           !st ||

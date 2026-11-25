@@ -136,6 +136,7 @@ export function createSnapshotOps(core: WsCore) {
         skipped.push({ path: rel.slice(0, -1), reason: "nested_repo" });
         continue;
       }
+      // ignore: the file went away after git listed it, and `git add` below sees the same
       const st = await lstat(path.join(workTree, rel)).catch(() => null);
       if (!st || !st.isFile()) continue;
       if (st.size > maxFileBytes) skipped.push({ path: rel, reason: "too_large" });
@@ -316,6 +317,7 @@ export function createSnapshotOps(core: WsCore) {
         if (keys.length === 1) return JSON.stringify(parsed?.[keys[0]!] ?? null);
         return JSON.stringify(keys.map((k) => parsed?.[k] ?? null));
       } catch {
+        // ignore: a package.json that is not JSON counts as changed
         return "unparsable";
       }
     };

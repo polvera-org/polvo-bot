@@ -7,6 +7,8 @@ import { constants as fsc } from "node:fs";
 import { lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import type { Logger } from "@polvo/kernel";
+
 import { WorkspaceError } from "./errors.js";
 import type { CheckoutLocks, KeyedMutex, LeaseOption } from "./locks.js";
 import { AGENT_BRANCH_RE, assertBranchName } from "./paths.js";
@@ -170,12 +172,14 @@ function parsePending(raw: string): PendingMerge {
     const tree = typeof j.tree === "string" && SHA_RE.test(j.tree) ? { tree: j.tree } : {};
     return { from: j.from, fromTip: j.fromTip, paths: [...j.paths], written: j.written, ...tree };
   } catch {
+    // ignore: a file that is not JSON is read as an interrupted merge
     return { ...UNREADABLE };
   }
 }
 
 /** The merged tree of the pending merge of `branch` (`PendingMerge.tree`), or null. */
 export async function pendingMergeTree(mirror: string, branch: string): Promise<string | null> {
+  // ignore: no pending merge (or one that cannot be read) has no merged tree; the tip's is used
   const raw = await readFile(pendingMergeFile(mirror, branch), "utf8").catch(() => null);
   if (raw === null) return null;
   const p = parsePending(raw);
@@ -235,7 +239,7 @@ export async function moveFiles(G: AgentGit, checkout: string, from: string, tre
     await G(["read-tree", "-m", "-u", from, tree], inCopy);
   } catch (e) {
     if (e instanceof WorkspaceError && e.code === "git")
-      throw new WorkspaceError("refused", "the copy changed during the merge");
+      throw new WorkspaceError("refused", "the copy changed during the merge", { cause: e });
     throw e;
   }
 }
@@ -246,7 +250,9 @@ export async function moveFiles(G: AgentGit, checkout: string, from: string, tre
  * caller throws its own error either way. Internal.
  */
 export async function moveBack(G: AgentGit, checkout: string, tree: string, from: string) {
+  // ignore: best effort, and the caller throws the real error either way
   await refreshIndex(G, checkout).catch(() => undefined);
+  // ignore: best effort, and the caller throws the real error either way
   await G(["read-tree", "-m", "-u", tree, from], { workTree: checkout, cwd: checkout, ...LONG }).catch(
     () => undefined,
   );
@@ -254,6 +260,7 @@ export async function moveBack(G: AgentGit, checkout: string, tree: string, from
 
 /** What `createWorkspaces` lends the merge code. Internal. */
 export interface MergeDeps {
+  log: Logger;
   setprivBin?: string;
   maxFileBytes: number;
   checkoutLocks: CheckoutLocks;
@@ -421,6 +428,7 @@ export function createMergeOps(d: MergeDeps) {
     let cur = checkout;
     for (let i = 0; i < parts.length; i++) {
       cur = path.join(cur, parts[i]!);
+      // ignore: a file that is gone is skipped, as a link is
       const st = await lstat(cur).catch(() => null);
       if (!st || st.isSymbolicLink()) return null;
       const last = i === parts.length - 1;
@@ -437,6 +445,7 @@ export function createMergeOps(d: MergeDeps) {
       if (r.code !== 0) return null;
       text = r.stdout;
     } else {
+      // ignore: a file that cannot be opened without following a link is skipped
       const fh = await open(cur, fsc.O_RDONLY | fsc.O_NOFOLLOW).catch(() => null);
       if (!fh) return null;
       try {
@@ -548,7 +557,9 @@ export function createMergeOps(d: MergeDeps) {
           let checkoutSynced = true;
           try {
             await d.syncCheckout(o.into, mirror, sha);
-          } catch {
+          } catch (err) {
+            const copy = o.into.checkoutPath;
+            d.log.warn({ err, path: copy }, "checkout not moved to the merge commit");
             checkoutSynced = false;
           }
           return { sha, fromTip: t.fromTip, checkoutSynced };

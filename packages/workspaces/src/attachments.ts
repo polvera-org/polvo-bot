@@ -84,6 +84,7 @@ export async function saveAttachment(
     let cur = root;
     for (const part of relDir.split("/")) {
       cur = path.join(cur, part);
+      // ignore: not there yet, so it is made here (any other failure fails that mkdir)
       const st = await lstat(cur).catch(() => null);
       if (!st) await mkdir(cur);
       else if (st.isSymbolicLink() || !st.isDirectory()) {

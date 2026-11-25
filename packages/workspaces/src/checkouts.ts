@@ -15,6 +15,7 @@ import type { CheckoutRef } from "./types.js";
 
 export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
   const {
+    log,
     setprivBin,
     mirrorLocks,
     dataDir,
@@ -120,7 +121,9 @@ export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
         if (o.memory) await linkMemoryAs(target, o.memory.agentSlug, o.memory.dir, o.runAs);
         return { branch, baseSha, checkoutPath: target };
       } catch (e) {
-        await removeTree(target, o.runAs).catch(() => {});
+        await removeTree(target, o.runAs).catch((err: unknown) => {
+          log.warn({ err, path: target }, "checkout rollback left a folder behind");
+        });
         await mirrorLocks.run(mirror, () =>
           hostGit(mirror, ["update-ref", "-d", `refs/heads/${branch}`], { ok: [0, 1, 128] }),
         );
@@ -180,6 +183,7 @@ export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
       }[] = [];
       const root = await dataDir();
       for (const r of o.roots) {
+        // ignore: a root that is not there holds nothing stale
         const dir = await realDir(r, root, "root").catch(() => null);
         if (!dir) continue;
         for (const e of await readdir(dir, { withFileTypes: true })) {
@@ -206,16 +210,19 @@ async function lastActivity(dir: string, budget = 20_000): Promise<number> {
   let seen = 0;
   const queue = [dir];
   for (const f of [".git/index", ".git/HEAD", ".git/logs/HEAD"]) {
+    // ignore: a scratch folder has no `.git`
     const st = await lstat(path.join(dir, f)).catch(() => null);
     if (st) latest = Math.max(latest, st.mtimeMs);
   }
   while (queue.length && seen < budget) {
     const cur = queue.shift()!;
+    // ignore: removed during the walk, so it adds no activity
     const st = await lstat(cur).catch(() => null);
     if (!st) continue;
     seen++;
     latest = Math.max(latest, st.mtimeMs);
     if (!st.isDirectory() || st.isSymbolicLink()) continue;
+    // ignore: an unreadable folder adds no activity; the folder's own mtime was counted
     const entries = await readdir(cur).catch(() => [] as string[]);
     for (const e of entries) if (!(cur === dir && e === ".git")) queue.push(path.join(cur, e));
   }

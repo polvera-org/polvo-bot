@@ -50,6 +50,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
   // ---- merges between chats (orchestration design 7, merge.ts) -----------------------------------
 
   const mergeOps = createMergeOps({
+    log: core.log,
     setprivBin: core.setprivBin,
     maxFileBytes: core.maxFileBytes,
     checkoutLocks,

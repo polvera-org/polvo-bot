@@ -17,6 +17,7 @@ import type { CheckoutRef } from "./types.js";
 
 export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGitOps) {
   const {
+    log,
     maxDiffBytes,
     netTimeout,
     allowLocal,
@@ -147,7 +148,10 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
                 ok: [0, 1, 128],
               },
             ),
-          ).catch(() => undefined);
+          ).catch((err: unknown) => {
+            const base = o.baseBranch;
+            log.warn({ err, branch: base }, "base branch fetch failed: the mirror's copy is used");
+          });
         if (o.merge && !(await branchAt(mirror, o.baseBranch!, o.merge.sha))) {
           await hostGit(mirror, ["update-ref", "-d", pinRef], { ok: [0, 1, 128] });
           throw new WorkspaceError("stale", "stale");
@@ -275,11 +279,13 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
         await share(p("pr/meta.json"), `${JSON.stringify(meta, null, 2)}\n`);
         return { checkoutPath: target, branch, baseSha: o.sha, pinRef, stripped: roots };
       } catch (e) {
-        await removeTree(target, o.runAs).catch(() => {});
-        await dropRefs().catch(() => {});
+        const leftBehind = (err: unknown) =>
+          log.warn({ err, path: target }, "pinned checkout rollback left something behind");
+        await removeTree(target, o.runAs).catch(leftBehind);
+        await dropRefs().catch(leftBehind);
         if (branch)
           for (const f of [strippedFile(mirror, branch), pendingMergeFile(mirror, branch)])
-            await rm(f, { force: true }).catch(() => {});
+            await rm(f, { force: true }).catch(leftBehind);
         throw e;
       }
     },

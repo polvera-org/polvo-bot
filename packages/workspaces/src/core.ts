@@ -16,7 +16,8 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { exists } from "@polvo/base/node";
+import { exists, isErrno } from "@polvo/base/node";
+import type { Logger } from "@polvo/kernel";
 
 import { WorkspaceError } from "./errors.js";
 import { CheckoutLocks, KeyedMutex } from "./locks.js";
@@ -40,6 +41,16 @@ export const MB = 1024 * 1024;
 export const MAX_ATTACHMENT_BYTES = 10 * MB;
 export const MAX_ATTACHMENTS_PER_MESSAGE = 4;
 export const SHA_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+
+const quiet = () => undefined;
+/** The logger when the caller gives none. */
+const SILENT: Logger = {
+  debug: quiet,
+  info: quiet,
+  warn: quiet,
+  error: quiet,
+  child: () => SILENT,
+};
 
 /** Validates a pinned checkout request; returns its `agent/*` branch for `edit`, null for `read`. */
 export function checkPinnedInput(o: {
@@ -135,6 +146,7 @@ export const statOf = (files: FileStat[]): DiffStat => ({
 });
 
 export function createCore(opts: WorkspacesOptions = {}) {
+  const log = opts.log ?? SILENT;
   const dataDirInput = opts.dataDir ?? null;
   let dataDirReal: string | null | undefined;
   const maxFileBytes = opts.maxFileBytes ?? 25 * MB;
@@ -201,7 +213,12 @@ export function createCore(opts: WorkspacesOptions = {}) {
     path.join(mirror, "polvo", "remote", slugOf(branch));
 
   async function strippedList(mirror: string, branch: string): Promise<string[]> {
-    const raw = await readFile(strippedFile(mirror, branch), "utf8").catch(() => "");
+    const file = strippedFile(mirror, branch);
+    const raw = await readFile(file, "utf8").catch((err: unknown) => {
+      if (!isErrno(err, "ENOENT"))
+        log.warn({ err, path: file }, "stripped list unreadable: none used");
+      return "";
+    });
     return raw.split("\0").filter(Boolean);
   }
 
@@ -254,7 +271,11 @@ export function createCore(opts: WorkspacesOptions = {}) {
    * harness user (development) nothing else writes there, and the host removes it alone.
    */
   async function removeTree(p: string, runAs: RunAs | null): Promise<void> {
-    const st = await lstat(p).catch(() => null);
+    const st = await lstat(p).catch((err: unknown) => {
+      if (!isErrno(err, "ENOENT", "ENOTDIR"))
+        log.warn({ err, path: p }, "folder unreadable: not removed");
+      return null;
+    });
     if (!st) return;
     if (st.isSymbolicLink() || !st.isDirectory()) {
       await unlink(p);
@@ -268,11 +289,13 @@ export function createCore(opts: WorkspacesOptions = {}) {
     await util("/bin/chmod", ["-R", "u+rwX", "--", real], { runAs, setprivBin, ok: [0, 1] });
     await util(FIND, emptyArgs(real), { runAs, setprivBin, ok: [0, 1] });
     await util(FIND, emptyArgs(real), { runAs: null, ok: [0, 1] });
-    await rmdir(real).catch((e: NodeJS.ErrnoException) => {
-      if (e.code === "ENOENT") return;
+    await rmdir(real).catch((err: unknown) => {
+      if (isErrno(err, "ENOENT")) return;
+      const code = isErrno(err) ? err.code : undefined;
       throw new WorkspaceError(
         "conflict",
-        `a folder could not be removed (${e.code ?? "error"}): a process may still write in it`,
+        `a folder could not be removed (${code ?? "error"}): a process may still write in it`,
+        { cause: err },
       );
     });
   }
@@ -297,6 +320,7 @@ export function createCore(opts: WorkspacesOptions = {}) {
   }
 
   return {
+    log,
     maxFileBytes,
     maxPatchBytes,
     maxDiffBytes,

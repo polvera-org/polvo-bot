@@ -169,6 +169,7 @@ export function createActionOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
       return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
         const mirror = await mirrorOf(c.mirrorPath);
         if (!o.force && (await exists(c.checkoutPath))) {
+          // ignore: a checkout that cannot be read asks for confirmation, as unsaved work does
           const s = await status(c).catch(() => null);
           if (!s || !s.clean || s.appCommits > 0) return { needsConfirm: true };
         }

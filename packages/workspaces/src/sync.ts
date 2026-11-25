@@ -15,6 +15,7 @@ import type { CheckoutRef } from "./types.js";
 
 export function createSyncOps(core: WsCore, snap: SnapshotOps, agent: AgentGitOps) {
   const {
+    log,
     netTimeout,
     allowLocal,
     allowHttp,
@@ -129,7 +130,9 @@ export function createSyncOps(core: WsCore, snap: SnapshotOps, agent: AgentGitOp
               throw e;
             });
           // As after a commit: a copy whose `.git` the agent broke still has the merged files.
-          await syncCheckout(c, mirror, sha).catch(() => undefined);
+          await syncCheckout(c, mirror, sha).catch((err: unknown) => {
+            log.warn({ err, path: c.checkoutPath }, "checkout not moved to the merge commit");
+          });
           return { status: "synced" as const, baseSha: next, tipSha: sha, merged: true };
         }
         if (!landed && next === tip) return { status: "current" as const, baseSha: next };
@@ -255,7 +258,9 @@ export function createSyncOps(core: WsCore, snap: SnapshotOps, agent: AgentGitOp
             await moveBack(G, checkout, m.tree, tip);
             throw e;
           });
-        await syncCheckout(c, mirror, sha).catch(() => undefined);
+        await syncCheckout(c, mirror, sha).catch((err: unknown) => {
+          log.warn({ err, path: c.checkoutPath }, "checkout not moved to the merge commit");
+        });
         return { status: "synced" as const, tipSha: sha, remoteSha: remote, merged: true };
       });
     },

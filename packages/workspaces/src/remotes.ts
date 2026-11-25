@@ -4,6 +4,8 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { isErrno } from "@polvo/base/node";
+
 import type { AgentGitOps } from "./agent-git.js";
 import { SHA_RE, type WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
@@ -30,6 +32,7 @@ import type { CheckoutRef } from "./types.js";
 
 export function createRemoteOps(core: WsCore, snap: SnapshotOps, agent: AgentGitOps) {
   const {
+    log,
     netTimeout,
     allowLocal,
     allowHttp,
@@ -198,14 +201,19 @@ export function createRemoteOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
     async remoteBranchOf(c: CheckoutRef): Promise<string | null> {
       checkRef(c);
       const mirror = await mirrorOf(c.mirrorPath);
-      const raw = await readFile(remoteNameFile(mirror, c.branch), "utf8").catch(() => "");
+      const file = remoteNameFile(mirror, c.branch);
+      const raw = await readFile(file, "utf8").catch((err: unknown) => {
+        if (!isErrno(err, "ENOENT"))
+          log.warn({ err, path: file }, "remote name unreadable: none used");
+        return "";
+      });
       const name = raw.trim();
       return POLVO_REMOTE_BRANCH_RE.test(name) && name.length <= 60 ? name : null;
     },
 
     /** Open the PR on GitHub, or return the compare URL when there is no token. */
     async openPr(i: OpenPrInput, o: { apiBase?: string | null } = {}): Promise<OpenPrResult> {
-      return openPrRequest(i, { apiBase: o.apiBase ?? apiBase, fetch: fetchImpl });
+      return openPrRequest(i, { apiBase: o.apiBase ?? apiBase, fetch: fetchImpl, log });
     },
 
     /** Reads a pull request's state on GitHub (the proposals watcher). Never throws for GitHub's answer. */
@@ -216,6 +224,7 @@ export function createRemoteOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
       return getPrRequest(i, {
         apiBase: o.apiBase ?? apiBase,
         fetch: fetchImpl,
+        log,
         ...(o.signal ? { signal: o.signal } : {}),
       });
     },
@@ -228,6 +237,7 @@ export function createRemoteOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
       return updatePrRequest(i, {
         apiBase: o.apiBase ?? apiBase,
         fetch: fetchImpl,
+        log,
         ...(o.signal ? { signal: o.signal } : {}),
       });
     },
@@ -277,6 +287,7 @@ export function createRemoteOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
         assertBranchName(name);
         return name;
       } catch {
+        // ignore: the agent set something that is not a branch name, so there is no hint
         return null;
       }
     },

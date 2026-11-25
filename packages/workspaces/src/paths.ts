@@ -21,8 +21,8 @@ export async function realDir(p: string, root: string | null, what = "directory"
   let st;
   try {
     st = await lstat(p);
-  } catch {
-    throw new WorkspaceError("notfound", `${what} does not exist`);
+  } catch (err) {
+    throw new WorkspaceError("notfound", `${what} does not exist`, { cause: err });
   }
   if (st.isSymbolicLink()) throw new WorkspaceError("confinement", `${what} is a symlink`);
   if (!st.isDirectory()) throw new WorkspaceError("notfound", `${what} is not a directory`);
@@ -223,6 +223,7 @@ export function isBranchName(name: string): boolean {
     assertBranchName(name);
     return true;
   } catch {
+    // ignore: the answer is "not a branch name"
     return false;
   }
 }

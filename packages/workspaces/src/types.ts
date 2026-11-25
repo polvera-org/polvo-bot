@@ -1,5 +1,7 @@
 // The public types of `createWorkspaces` and its operations. Split from workspaces.ts, which
 // re-exports them.
+import type { Logger } from "@polvo/kernel";
+
 import type { RunAs } from "./proc.js";
 import type { FetchLike } from "./remote.js";
 
@@ -114,4 +116,9 @@ export interface WorkspacesOptions {
   networkTimeoutMs?: number;
   /** The pack `adoptAgentCommits` takes from a checkout. Default 64 MB. */
   maxAdoptBytes?: number;
+  /**
+   * Where handled failures go: a best-effort step that left something behind, a GitHub call that
+   * answered `failed`. Default: nothing is logged.
+   */
+  log?: Logger;
 }
