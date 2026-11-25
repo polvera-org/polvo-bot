@@ -22,7 +22,8 @@ You need:
 - Node 26 or newer (`.nvmrc` says 26; the install refuses an older Node).
 - pnpm 10. The repository pins `pnpm@10.30.3` in `package.json`. Node 26 ships no corepack:
   install that version yourself (`npm install -g pnpm@10.30.3`, or pnpm's standalone installer).
-- Docker, for Postgres.
+- Docker, for the development stack (`pnpm dev:stack` runs its Postgres) and for the Postgres
+  test runs. The database tests also run on SQLite with no Docker at all (below).
 - Optional: Claude Code (`claude`) or the Cursor CLI (`cursor-agent`), installed and signed in.
   You only need one to talk to a real agent. The tests never call a model.
 
@@ -101,11 +102,15 @@ pnpm typecheck
 # packages that depend on them. Compare with another ref: TURBO_SCM_BASE=main pnpm test:affected
 TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api pnpm test:affected
 
+# The same with the database suites on SQLite: no server needed
+POLVO_TEST_DB=sqlite pnpm test:affected
+
 # One package
 pnpm --filter @polvo/web test
 
-# The API: unit, contract and end-to-end tests in one run, against a real Postgres
+# The API: unit, contract and end-to-end tests in one run, on Postgres, then on SQLite
 TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api pnpm --filter @polvo/api test
+POLVO_TEST_DB=sqlite pnpm --filter @polvo/api test
 
 # Every package's tests (before a pull request). Packages whose inputs did not change are
 # replayed from turbo's cache.
@@ -131,8 +136,13 @@ How the test runs are set up, so they stay fast:
 
 About the database tests:
 
-- They need the `polvo-pg` container running, and the database named in `TEST_DATABASE_URL` must
-  exist. Create it once:
+- They run on one of two backends, chosen by `POLVO_TEST_DB` (`vitest.shared.ts`). `sqlite`: each
+  test file gets a fresh SQLite directory under the temp dir, removed afterwards; nothing to set
+  up. Unset or `pg`: Postgres, below. Suites that test Postgres itself (its migrations, pool,
+  pgvector, the test-database server) skip on SQLite; everything else must pass on both, and CI
+  runs both. Any other value is an error.
+- On Postgres they need a Postgres with pgvector (the development stack's on 5440, or `polvo-pg`),
+  and the database named in `TEST_DATABASE_URL` must exist. Create it once:
 
   ```sh
   docker exec polvo-pg createdb -U polvo polvo_api
@@ -141,8 +151,8 @@ About the database tests:
 - They never touch your real data. Each test file creates its own throwaway database next to the
   one you named and drops it afterwards. A `TEST_DATABASE_URL` that points at the database
   `polvo` is refused.
-- Without `TEST_DATABASE_URL`, or with a database that does not answer, the database suites are
-  skipped and say so. A skipped suite is not a passing one: say so in your pull request if you
+- On Postgres without `TEST_DATABASE_URL`, or with a database that does not answer, the database
+  suites are skipped and say so. A skipped suite is not a passing one: say so in your pull request if you
   could not run them. Set `POLVO_REQUIRE_TEST_DB=1` (`true` and `yes` work too) to make a missing
   database a failure instead; CI does. Any other value is an error, so a typo cannot bring the
   skips back.
@@ -163,7 +173,8 @@ removes it, and its temp files, when it ends, fails or is interrupted.
 
 ```sh
 pnpm checks                          # what you changed (vs origin/dev) and what depends on it
-pnpm checks --all                    # everything
+pnpm checks --base origin/main       # the same against another base
+pnpm checks --all                    # everything (by hand only)
 pnpm checks --only engine --only db  # these packages (name, folder, or the name's last part)
 pnpm checks --backends sqlite        # the database suites on SQLite only
 pnpm checks --detach                 # in the background: prints where the summary will be
@@ -190,7 +201,7 @@ yields to the app: under contention the app's processes win. Memory does not: th
 it allocates up to its ceiling, so the app is sure of the 1 GB left and of nothing more, and with
 no swap a host that runs out kills a process; the run's processes are the likelier pick
 (`oom_score_adj` 500). The number of jobs at once and vitest's workers follow from the share of
-the machine's CPUs. `--limit 20%` changes the share (or `POLVO_CHECKS_LIMIT`), `--memory MB` the
+the machine's CPUs. `--limit 50%` changes the share (or `POLVO_CHECKS_LIMIT`), `--memory MB` the
 memory ceiling. `--limit priority` sets no CPU quota but the lowest CPU and IO weight: the run
 only gets the CPU the app leaves idle (memory: half by default). `--limit none` runs without a
 slice (a laptop, CI). The summary prints the limit in force, the run's peak memory and any
@@ -269,8 +280,9 @@ phone width and wide, and say in the pull request what you looked at.
 
 ## Continuous integration
 
-GitHub Actions runs `check` from [`.github/workflows/ci.yml`](.github/workflows/ci.yml): install,
-build, lint, typecheck and test, against Postgres 17 with pgvector. A second job, `isolation`, runs
+GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml): install, build, lint,
+typecheck and test, with the database suites on Postgres 17 with pgvector and again on SQLite. One
+job, `isolation`, runs
 [the isolation suite](#the-isolation-suite) on every push to `dev` and `main`, and on a PR only
 when it changes the walls' code (`deploy/workspace/`, `deploy/homelab/polvo.nft`,
 `packages/kernel/src/harness/`, `packages/workspaces/`, the engine's `runs`, `egress`, `sandbox`
@@ -293,12 +305,14 @@ even when one of them fails, so one round shows every failure. A test job whose 
 [serial lane](#the-whole-check-on-one-machine-pnpm-checks) runs those files in a step of their
 own, `Test (serial lane)`, after the rest of its tests (in the group's first shard).
 
-**Postgres.** The job starts a `pgvector/pgvector:0.8.0-pg17` container (pinned by digest) on
-`127.0.0.1:5440`, with the same server flags as the homelab's test database, and sets
-`TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. With that variable a database suite whose
-Postgres does not answer (it retries for 15 seconds) fails instead of skipping, so a slow
-database cannot turn into a green run with half the suites gone. Locally, without
-`TEST_DATABASE_URL`, those suites skip.
+**Postgres and SQLite.** A test group with database suites (`@polvo/db` and every package that
+depends on it) runs twice, as two jobs: `test (<group>)` on Postgres and `test (<group> sqlite)`
+with `POLVO_TEST_DB=sqlite`. The Postgres leg starts a `pgvector/pgvector:0.8.0-pg17` container
+(pinned by digest) on `127.0.0.1:5440`, with the same server flags as the homelab's test database;
+the SQLite leg starts nothing. Both set `TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. With
+that variable a database suite whose Postgres does not answer (it retries for 15 seconds) fails
+instead of skipping, so a slow database cannot turn into a green run with half the suites gone.
+Locally, without `TEST_DATABASE_URL` and without `POLVO_TEST_DB=sqlite`, those suites skip.
 
 **Lint memory.** `pnpm lint` reads `LINT_HEAP_MB` (default 8192, so nothing changes on your
 machine). CI sets 6144 because the runner has 8 GB shared with Postgres, and writes lint's peak
@@ -326,6 +340,7 @@ pnpm turbo run build --concurrency=2         # add --affected for a PR's scope
 LINT_HEAP_MB=6144 pnpm lint
 pnpm turbo run typecheck --concurrency=2
 pnpm turbo run test --continue --concurrency=1
+POLVO_TEST_DB=sqlite pnpm turbo run test --continue --concurrency=1   # the SQLite leg
 ```
 
 (Port 5441 here so it does not collide with `polvo-pg` on 5440; CI uses 5440 on its own machine.)
