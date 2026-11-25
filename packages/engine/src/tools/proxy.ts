@@ -307,6 +307,9 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
     if (name === WAIT_TOOL) return holds.wait(scope, (args as { handle?: unknown } | null)?.handle);
     if (name === PERMISSION_TOOL) {
       // Served whether or not it was listed: a harness that asks is never left without an answer.
+      // Not for a harness that asks through `RunPermissions` instead (ACP): its agent never calls
+      // this, so the call is the model's, raising cards of its own (review M2).
+      if (scope.hostPrompts && !scope.permissionTool) return errorReply("There is no tool named permission.");
       try {
         return await deps.permission.ask(scope, args, p._meta);
       } catch (err) {

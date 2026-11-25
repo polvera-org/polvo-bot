@@ -156,7 +156,8 @@ subscription).
 | `HOME`, `USER` | that developer; read only with `POLVO_ISOLATION=none` |
 | `POLVO_ANTIGRAVITY_BIN` | the installed `agy`, overridden by `binaryPath` |
 
-Capabilities: resume, tools, usage, text deltas, context usage, extra folders, permission prompts;
+Capabilities: resume, tools, usage, text deltas, context usage, extra folders, host-answered prompts
+(`hostPrompts`; no MCP `permission` tool);
 cost `none`, compaction `engine`, no images, no hard budget. No `untrusted`, `fork` or `autonomy`:
 untrusted runs, forks and the engine's "work without asking" gate are not offered on agy.
 

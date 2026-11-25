@@ -72,10 +72,17 @@ export interface HarnessCapabilities {
   compaction: "self" | "engine";
   /**
    * Sends the prompts it would show a person for its own tools (shell, file, fetch) to the host's
-   * `permission` tool (Claude: `--permission-prompt-tool`). Absent: unknown, and the engine
-   * infers it from its own configuration.
+   * MCP `permission` tool (Claude: `--permission-prompt-tool`): only then is that tool listed for
+   * its runs. Absent = false.
    */
   permissionPrompt?: boolean;
+  /**
+   * Its adapter answers the agent's own permission requests in the host, through the
+   * `RunPermissions` service (approval cards; the ACP bridge). Unless it also sets
+   * `permissionPrompt`, the MCP `permission` tool is neither listed nor served for its runs: its
+   * agent never calls it, only the model could. Absent = false.
+   */
+  hostPrompts?: boolean;
   /** Implements RunRequest.profile "untrusted" (design §6.1). Absent = false. */
   untrusted?: boolean;
   /**
@@ -556,6 +563,7 @@ export const harnessCapabilitiesSchema = z.strictObject({
   contextUsage: z.boolean(),
   compaction: z.enum(["self", "engine"]),
   permissionPrompt: z.boolean().optional(),
+  hostPrompts: z.boolean().optional(),
   untrusted: z.boolean().optional(),
   extraDirs: z.boolean().optional(),
   fork: z.boolean().optional(),

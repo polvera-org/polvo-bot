@@ -50,6 +50,10 @@ const launched = (req: RunRequest) => fakeAcpRecord(req)[0] as { argv: string[];
 const result = (events: HarnessEvent[]) => events.find((e) => e.kind === "result");
 
 describe("launch", () => {
+  it("asks through the bridge, never through the MCP `permission` tool (review M2)", () => {
+    expect(antigravityProfile.capabilities).toMatchObject({ hostPrompts: true, permissionPrompt: false });
+  });
+
   it("runs `agy acp --gemini-dir <run's own>` with the updater off and an empty HOME of the run's", async () => {
     const req = request();
     const { events } = await run(req);

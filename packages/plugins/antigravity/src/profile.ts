@@ -43,7 +43,9 @@ export const ANTIGRAVITY_CAPABILITIES: HarnessCapabilities = {
   toolCallHoldMs: 110_000,
   contextUsage: true,
   compaction: "engine",
-  permissionPrompt: true,
+  // agy asks through the ACP bridge (`RunPermissions`), never the MCP `permission` tool.
+  permissionPrompt: false,
+  hostPrompts: true,
   extraDirs: true,
 };
 

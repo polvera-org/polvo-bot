@@ -63,7 +63,9 @@ export const CODEX_CAPABILITIES: HarnessCapabilities = {
   toolCallHoldMs: CODEX_TOOL_CALL_HOLD_MS,
   contextUsage: true,
   compaction: "engine",
-  permissionPrompt: true,
+  // Codex asks through the ACP bridge (`RunPermissions`), never the MCP `permission` tool.
+  permissionPrompt: false,
+  hostPrompts: true,
   extraDirs: true,
 };
 

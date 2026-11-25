@@ -39,6 +39,11 @@ export interface RunScope {
   /** The harness sends its permission prompts to the `permission` tool. */
   permissionTool: boolean;
   /**
+   * The harness's adapter asks through `RunPermissions` (ACP, `capabilities.hostPrompts`). Without
+   * `permissionTool` too, the `permission` tool is neither listed nor served (review M2).
+   */
+  hostPrompts?: boolean;
+  /**
    * The run works without asking (design 9.3), set from the gate's answer before the harness
    * starts. Its harness asks nothing, so the `permission` tool is neither listed nor served: the
    * model could otherwise raise approval cards of its own, and an "always allow" on one would

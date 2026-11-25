@@ -28,7 +28,7 @@ export const TEST_PROFILE: AcpProfile = {
     toolCallHoldMs: 60_000,
     contextUsage: true,
     compaction: "engine",
-    permissionPrompt: true,
+    hostPrompts: true,
     extraDirs: true,
   },
   models: TEST_MODELS,

@@ -37,7 +37,7 @@ describe.skipIf(!reachable)("the RunPermissions service", () => {
   beforeAll(async () => {
     db = await openTestDb();
     // A duplex harness has no MCP permission tool: the service is its only way to ask.
-    fake = createFakeHarness({ id: "duplex", capabilities: { permissionPrompt: true } });
+    fake = createFakeHarness({ id: "duplex", capabilities: { hostPrompts: true } });
     t = await startEngine({
       space: await db.space(),
       harnesses: [fake],
@@ -72,6 +72,31 @@ describe.skipIf(!reachable)("the RunPermissions service", () => {
   it("is provided by the engine", () => {
     expect(typeof service.ask).toBe("function");
     expect(typeof service.allowed).toBe("function");
+  });
+
+  it("its runs are neither listed nor served the MCP `permission` tool (review M2)", async () => {
+    const runId = await live();
+    const req = fake.runs.find((r) => r.runId === runId)!;
+    const rpc = async (body: Record<string, unknown>) => {
+      const res = await fetch(req.mcp!.url, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${req.mcp!.token}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...body }),
+      });
+      return (await res.json()) as { result: Record<string, unknown> };
+    };
+    try {
+      const list = await rpc({ method: "tools/list" });
+      expect((list.result.tools as { name: string }[]).map((x) => x.name)).not.toContain("permission");
+      const called = await rpc({
+        method: "tools/call",
+        params: { name: "permission", arguments: { tool_name: "Bash", input: { command: "npm test" } } },
+      });
+      expect(called.result.isError).toBe(true);
+      expect(await t.engine.approvals.list(t.space, { status: "pending", runId })).toEqual([]);
+    } finally {
+      await end(runId);
+    }
   });
 
   it("refuses a run that is not running", async () => {

@@ -150,7 +150,9 @@ export function createClaudeAcpHarness(o: ClaudeAcpHarnessOptions): Harness {
     id: cli.id,
     name: cli.name,
     // The `cli` capabilities (untrusted, fork and autonomy are served), with host-answered prompts.
-    capabilities: { ...cli.capabilities, permissionPrompt: true },
+    // `permissionPrompt` stays the cli's: the runs that stay on `cli` keep the MCP `permission`
+    // tool exactly when `cli` passes `--permission-prompt-tool` (review M2).
+    capabilities: { ...cli.capabilities, hostPrompts: true },
     modelHosts: cli.modelHosts,
     // Getters: the credential and the settings change without the plugin restarting.
     get billing() {
