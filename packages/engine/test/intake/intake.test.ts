@@ -5,6 +5,7 @@ import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import {
   getChannelBinding,
+  getDefaultThread,
   getSession,
   getThread,
   getThreadByOriginKey,
@@ -483,5 +484,89 @@ describe.skipIf(!reachable)("channel intake: who answers", () => {
     expect(await send(dm({ place: { id: "D5", kind: "dm" } }))).toBe(polvo.id);
     configured = "00000000-0000-4000-8000-000000000000";
     expect(await send(dm({ place: { id: "D6", kind: "dm" } }))).toBe(polvo.id);
+  });
+});
+
+// An instance whose chats were not carried over (the settings move left `threads` and
+// `channel_bindings` empty): the first Slack message makes the chat it talks to, and the next one
+// finds it. No main chat is needed, and none is made.
+describe.skipIf(!reachable)("channel intake: no chats yet", () => {
+  let db: TestDb;
+  let t: TestEngine;
+  let fake: FakeHarness;
+  let agent: Agent;
+  const slack = fakeChannel("slack");
+  let n = 0;
+
+  const msg = (over: Partial<InboundMessage> = {}): InboundMessage => ({
+    channelId: "slack",
+    externalId: `e-${(n += 1)}`,
+    conversationKey: `D7:${n}`,
+    place: { id: "D7", kind: "dm" },
+    sender: { externalId: "U1", isOwner: true },
+    text: `hello ${n}`,
+    isThreadReply: false,
+    receivedAt: new Date().toISOString(),
+    ...over,
+  });
+  const send = async (m: InboundMessage, answer: string) => {
+    fake.script(fakeScripts.reply(answer));
+    await t.engine.intake.receive(t.space, m);
+    await until(() => t.engine.runs.activeRunIds().length === 0, "runs to end");
+    await t.engine.idle();
+    await until(() => slack.sent.some((s) => s.text.includes(answer)), `the reply "${answer}"`);
+  };
+  const boundThread = async (key: string) => {
+    const b = await getChannelBinding(t.space, "slack", key);
+    return b ? (await getSession(t.space, b.sessionId))?.threadId : null;
+  };
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    fake = createFakeHarness();
+    t = await startEngine({
+      space: await db.space(),
+      harnesses: [fake],
+      channels: [slack.channel],
+      config: { intakePerMinute: 40 },
+    });
+    agent = await t.agent({ name: "Polvo", canLead: true });
+  });
+  afterAll(async () => {
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  it("the first direct message makes its chat, the second reuses it", async () => {
+    expect(await listAgentThreads(t.space, agent.id)).toHaveLength(0);
+    const first = msg();
+    expect(await getChannelBinding(t.space, "slack", first.conversationKey)).toBeNull();
+
+    await send(first, "first answer");
+    const chat = await getThreadByOriginKey(t.space, "slack:dm:D7");
+    expect(chat).toMatchObject({ agentId: agent.id, origin: "channel", isDefault: false });
+    expect(await boundThread(first.conversationKey)).toBe(chat!.id);
+    expect(slack.sent.at(-1)).toEqual({ placeId: "D7", text: expect.stringContaining("first answer") as unknown });
+
+    const second = msg();
+    await send(second, "second answer");
+    expect(await boundThread(second.conversationKey)).toBe(chat!.id);
+    expect((await listAgentThreads(t.space, agent.id)).map((x) => x.id)).toEqual([chat!.id]);
+    expect(await getDefaultThread(t.space, agent.id)).toBeNull();
+  });
+
+  it("the first mention in a channel makes that Slack thread's chat, and a reply stays in it", async () => {
+    const mention = msg({ conversationKey: "C7:100", place: { id: "C7", kind: "channel" } });
+    await send(mention, "channel answer");
+    const chat = await getThreadByOriginKey(t.space, "slack:C7:100");
+    expect(chat).toMatchObject({ agentId: agent.id, origin: "channel" });
+    expect(slack.sent.at(-1)).toMatchObject({ placeId: "C7", conversationKey: "C7:100" });
+
+    await send(
+      msg({ conversationKey: "C7:100", place: { id: "C7", kind: "channel" }, isThreadReply: true }),
+      "reply answer",
+    );
+    expect(await boundThread("C7:100")).toBe(chat!.id);
+    expect(await listAgentThreads(t.space, agent.id)).toHaveLength(2);
   });
 });

@@ -75,6 +75,7 @@ const ROLE: Record<string, string> = {
   writer: "Writes",
   reviewer: "Checks work",
   operator: "Keeps things moving",
+  planner: "Plans the work",
 };
 const TONE: Record<string, string> = { plain: "Plain-spoken", warm: "Warm", terse: "Brief" };
 const AUTONOMY: Record<string, string> = {

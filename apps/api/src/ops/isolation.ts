@@ -15,6 +15,7 @@ import { createServer, request } from "node:http";
 import type { Server, ServerResponse } from "node:http";
 import path from "node:path";
 
+import { errorMessage } from "@polvo/base";
 import type { IsolationReport, IsolationSelfTest } from "@polvo/engine";
 import type { IsolationReportDto } from "@polvo/shared";
 import type { Logger } from "pino";
@@ -131,8 +132,7 @@ export function createOpsSocket(o: {
         if (req.url === "/isolation/run" && req.method === "POST") {
           o.isolation.run().then(
             (r) => answer(res, 200, r),
-            (err: unknown) =>
-              answer(res, 500, { error: err instanceof Error ? err.message : String(err) }),
+            (err: unknown) => answer(res, 500, { error: errorMessage(err) }),
           );
           return;
         }
@@ -155,10 +155,7 @@ export function createOpsSocket(o: {
       if (!s) return;
       await new Promise<void>((resolve) => s.close(() => resolve()));
       await rm(o.socketPath, { force: true }).catch((err: unknown) =>
-        o.log.warn(
-          { err: err instanceof Error ? err.message : String(err) },
-          "could not remove the ops socket",
-        ),
+        o.log.warn({ err }, "could not remove the ops socket"),
       );
     },
   };
@@ -182,8 +179,8 @@ export function askIsolation(
             if (res.statusCode !== 200)
               reject(new Error(parsed.error ?? `The API answered ${res.statusCode}.`));
             else resolve(parsed);
-          } catch {
-            reject(new Error("The API's answer was not JSON."));
+          } catch (err) {
+            reject(new Error("The API's answer was not JSON.", { cause: err }));
           }
         });
       },

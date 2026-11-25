@@ -45,6 +45,7 @@ export {
   SENSITIVE_HOME,
   type CursorConfigInput,
 } from "./permissions.js";
+export { CursorError, type CursorErrorCode } from "./errors.js";
 export { configDirFor, skillDirName, skillMarkdown, SIGN_IN_PATHS } from "./files.js";
 export {
   checkMcpServer,

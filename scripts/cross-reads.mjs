@@ -34,8 +34,9 @@ export const EXTRA_DEPENDENTS = {
   // apps/api/test/contract loads the web client (apps/web/src/api) and drives the API with it.
   "@polvo/web": ["@polvo/api"],
   // apps/web/test: market-mock.test.ts imports packages/bundles/dist, team-rules.test.ts reads
-  // packages/bundles/content/team.json.
-  "@polvo/bundles": ["@polvo/web"],
+  // packages/bundles/content/team.json. packages/ui/test/agent-presets.test.ts and
+  // apps/www/test/cast.test.ts read packages/bundles/content/agents (each agent's look).
+  "@polvo/bundles": ["@polvo/web", "@polvo/ui", "@polvo/www"],
   // packages/bundles/test/content.test.ts reads packages/site-kit/AGENT_GUIDE.md.
   "@polvo/site-kit": ["@polvo/bundles"],
 };

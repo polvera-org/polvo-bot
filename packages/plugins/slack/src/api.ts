@@ -3,6 +3,7 @@
 // A token never lives in this module: every call takes a `TokenSource` that lends the token for
 // the length of one request (the kernel's `secrets.use`). Errors carry the method and Slack's
 // error code, never the token, the request body or the response body.
+import { CodedError, sleep } from "@polvo/base";
 
 export const SLACK_API_BASE = "https://slack.com/api";
 
@@ -20,7 +21,8 @@ export type TokenSource = <T>(fn: (token: string) => Promise<T>) => Promise<T>;
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
-export class SlackApiError extends Error {
+/** A failed call. Its `code` is Slack's error code, the same as `slackError`. */
+export class SlackApiError extends CodedError<string> {
   constructor(
     readonly method: string,
     /** Slack's `error` field (`invalid_auth`, `channel_not_found`, ...), or `http_<status>`, or `network`. */
@@ -29,7 +31,7 @@ export class SlackApiError extends Error {
     readonly retryAfterMs: number | null,
     readonly needed: string | null,
   ) {
-    super(`slack ${method}: ${slackError}${needed ? ` (needs ${needed})` : ""}`);
+    super(slackError, `slack ${method}: ${slackError}${needed ? ` (needs ${needed})` : ""}`);
     this.name = "SlackApiError";
   }
   /** Worth another try: rate limited, a server error or the network. */
@@ -72,12 +74,10 @@ export interface SlackApi {
   call(method: string, params: SlackParams, token: TokenSource): Promise<SlackBody>;
 }
 
-const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
 export function createSlackApi(o: SlackApiOptions = {}): SlackApi {
   const base = (o.base ?? SLACK_API_BASE).replace(/\/$/, "");
   const doFetch: FetchLike = o.fetch ?? ((url, init) => fetch(url, init));
-  const sleep = o.sleep ?? defaultSleep;
+  const pause = o.sleep ?? sleep;
   const retries = o.retries ?? 3;
 
   async function once(method: string, params: SlackParams, token: TokenSource) {
@@ -95,9 +95,11 @@ export function createSlackApi(o: SlackApiOptions = {}): SlackApi {
       );
     } catch (err) {
       if (err instanceof SlackApiError) throw err;
-      // The message of a network error may echo the request; keep none of it.
+      // The message of a network error may echo the request; keep none of it, not even as the
+      // cause, so no log line can carry it.
       throw new SlackApiError(method, "network", null, null, null);
     }
+    // ignore: a body that is not JSON is reported as the HTTP status just below
     const body = (await res.json().catch(() => null)) as SlackBody | null;
     if (body?.ok) return body;
     const retryAfter = Number(res.headers.get("retry-after"));
@@ -117,7 +119,7 @@ export function createSlackApi(o: SlackApiOptions = {}): SlackApi {
           return await once(method, params, token);
         } catch (err) {
           if (!(err instanceof SlackApiError) || !err.retryable || attempt >= retries) throw err;
-          await sleep(err.retryAfterMs ?? Math.min(8_000, 500 * 2 ** attempt));
+          await pause(err.retryAfterMs ?? Math.min(8_000, 500 * 2 ** attempt));
         }
       }
     },

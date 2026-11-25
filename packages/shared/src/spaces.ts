@@ -46,6 +46,7 @@ export const timeZoneName = z
       new Intl.DateTimeFormat("en", { timeZone: tz });
       return true;
     } catch {
+      // ignore: a RangeError here means the name is not a time zone
       return false;
     }
   }, "Not a time zone the server knows.");

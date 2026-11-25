@@ -5,6 +5,7 @@
 //
 // Every function here that changes a child runs inside `leadLocks` of its lead, except the event
 // listeners at the end (`listenMerge`), which take `eventLocks` of the child chat.
+import { clip, errorMessage } from "@polvo/base";
 import type { Disposable, SpaceRef } from "@polvo/kernel";
 import {
   createReviewItem,
@@ -30,7 +31,6 @@ import type { CheckoutRef, MergeStat, TrialMerge } from "@polvo/workspaces";
 
 import type { SpaceRuntime } from "../core/context.js";
 import { EngineError, isEngineError } from "../core/errors.js";
-import { clip } from "../core/util.js";
 import type { RunLog } from "../events/index.js";
 import type { ProposalActor, ProposalView } from "../proposals/service.js";
 import { defuse } from "../sessions/writeup.js";
@@ -65,15 +65,14 @@ export const limitsOf = (s: SpaceSettings): MergeLimits => ({
 
 export const ownerAuthor = (rt: SpaceRuntime) => ({ name: rt.owner.name, email: rt.owner.email });
 
-export const redactOf = (ctx: Ctx) => (err: unknown) =>
-  ctx.deps.redactor.redact(err instanceof Error ? err.message : String(err));
+export const redactOf = (ctx: Ctx) => (err: unknown) => ctx.deps.redactor.redact(errorMessage(err));
 
 export const isBusyError = (err: unknown): boolean =>
   isEngineError(err, "busy") || isWorkspaceError(err, "busy");
 
 /** The paths a `conflict` error of `finishMerge` names ("conflict markers left in: a, b"). */
 export const pathsOf = (err: unknown): string => {
-  const m = err instanceof Error ? err.message : String(err);
+  const m = errorMessage(err);
   const i = m.indexOf(":");
   return i >= 0 ? m.slice(i + 1).trim() : m;
 };
@@ -243,10 +242,7 @@ async function removeMergedCopy(
   } catch (err) {
     if (isBusyError(err)) return false;
     // The branch could not go (it should be in the lead's branch now): keep it, drop the copy.
-    ctx.log.warn(
-      { childId: child.id, err: ctx.deps.redactor.redactError(err) },
-      "a merged child's branch was kept",
-    );
+    ctx.log.warn({ childId: child.id, err }, "a merged child's branch was kept");
   }
   try {
     await ctx.workspaces.removeChild(childRef, { keepBranch: true });
@@ -303,10 +299,7 @@ export async function closeMerged(
   try {
     await ctx.engine.threads.archive(space, child.childThreadId, { host: true });
   } catch (err) {
-    ctx.log.warn(
-      { childId: child.id, err: ctx.deps.redactor.redactError(err) },
-      "could not archive a merged child's chat",
-    );
+    ctx.log.warn({ childId: child.id, err }, "could not archive a merged child's chat");
   }
   const row = await moveChild(space, child, "merged", MERGED_FROM, {
     mergedSha: sha,
@@ -551,7 +544,7 @@ async function ownerMergeLocked(
   o: { by: { userId: string } },
 ): Promise<MergeOutcome> {
   if (isClosed(child)) throw new EngineError("closed", sentences.closed(child.title));
-  if (isScratch(child)) throw refusalError(await noFolder(space, child));
+  if (isScratch(child)) throw refusalError(await noFolder(ctx, space, child));
   if (child.state === "done")
     throw refusalError(refuse("nothing_to_merge", sentences.nothingToMerge(child.title)));
   if (isBusy(child)) throw new EngineError("child_busy", sentences.childBusy(child.title));
@@ -639,8 +632,7 @@ export function refusalError(r: OrchestrationRefusal): EngineError {
 /** Rows 19 and 20: what became of an independent child's pull request. */
 export function listenMerge(ctx: Ctx): Disposable[] {
   const { engine, deps, log } = ctx;
-  const failed = (what: string) => (err: unknown) =>
-    log.error({ err: deps.redactor.redactError(err) }, what);
+  const failed = (what: string) => (err: unknown) => log.error({ err }, what);
 
   const independentIn = (space: SpaceRef, threadId: string, fn: (c: Child) => Promise<void>) =>
     ctx.eventLocks.run(threadId, async () => {

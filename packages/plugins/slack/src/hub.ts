@@ -72,6 +72,7 @@ function parseEnvelope(data: unknown): SlackEnvelope | null {
       reason: typeof v.reason === "string" ? v.reason : null,
     };
   } catch {
+    // ignore: a frame that is not JSON is no envelope
     return null;
   }
 }
@@ -94,8 +95,9 @@ export function createHub(o: HubOptions): Hub {
     current = s;
     try {
       o.onState?.(s);
-    } catch {
-      /* a state listener never breaks the hub */
+    } catch (err) {
+      // A state listener never breaks the hub.
+      o.log.warn({ err }, "slack hub state listener failed");
     }
   };
 
@@ -145,7 +147,8 @@ export function createHub(o: HubOptions): Hub {
     let ws: SocketLike;
     try {
       ws = o.socket(url);
-    } catch {
+    } catch (err) {
+      o.log.warn({ err }, "slack socket could not be opened; reconnecting");
       return retry("socket");
     }
     socket = ws;
@@ -177,7 +180,7 @@ export function createHub(o: HubOptions): Hub {
         try {
           ws.send(JSON.stringify({ envelope_id: env.envelopeId }));
         } catch {
-          /* the close handler reconnects */
+          // ignore: a socket that cannot send is closing, and the close handler reconnects
         }
       }
       if (env.type === "hello") {
@@ -205,7 +208,7 @@ export function createHub(o: HubOptions): Hub {
         const payload = env.payload;
         void Promise.resolve()
           .then(() => o.onEvents(payload))
-          .catch(() => o.log.warn({}, "slack event handler failed"));
+          .catch((err) => o.log.warn({ err }, "slack event handler failed"));
       }
     });
     ws.addEventListener("close", () => end("closed", false));
@@ -218,7 +221,7 @@ export function createHub(o: HubOptions): Hub {
     try {
       ws.close();
     } catch {
-      /* already closed */
+      // ignore: already closed
     }
   }
 

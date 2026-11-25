@@ -25,6 +25,8 @@
 // - A refusal is "OAuth error: <message>" on the screen.
 import { delimiter } from "node:path";
 
+import { ClaudeError } from "./errors.js";
+
 /** Hosts the CLI reaches during `setup-token`: the token exchange, then the profile. */
 export const SETUP_TOKEN_HOSTS = ["platform.claude.com", "api.anthropic.com"] as const;
 
@@ -74,6 +76,7 @@ export function signInLinkOf(raw: string): SignInLink | null {
   try {
     u = new URL(raw);
   } catch {
+    // ignore: not a URL, so not the sign-in link
     return null;
   }
   if (u.protocol !== "https:" || u.username || u.password || u.port || u.hash) return null;
@@ -437,7 +440,7 @@ export function setupTokenCommand(o: SetupTokenCommandInput): {
   env: Record<string, string>;
 } {
   if (!o.bin.startsWith("/") || /[\0\n\r]/.test(o.bin))
-    throw new Error("setup-token: the CLI path must be absolute");
+    throw new ClaudeError("bad_path", "setup-token: the CLI path must be absolute");
   const env: Record<string, string> = {
     PATH: ["/usr/bin", "/bin"].join(delimiter),
     HOME: o.home,

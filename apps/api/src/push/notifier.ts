@@ -98,7 +98,7 @@ export function createPushNotifier(o: NotifierOptions): PushNotifier {
 
   const track = <T>(p: Promise<T>): Promise<T> => {
     inflight.add(p);
-    void p.finally(() => inflight.delete(p)).catch(() => undefined);
+    void p.finally(() => inflight.delete(p)).catch(() => undefined); // ignore: the caller handles p's own rejection
     return p;
   };
 
@@ -171,7 +171,7 @@ export function createPushNotifier(o: NotifierOptions): PushNotifier {
     const held = w.held;
     // The trailing one opens a window of its own, so a steady drip stays one line per window.
     windows.set(key, { held: null, more: 0, timer: timers.setTimeout(() => closeWindow(key, userId), collapseMs) });
-    void track(send(userId, held, w.more - 1)).catch((err: unknown) => log.error({ err: String(err) }, "push delivery failed"));
+    void track(send(userId, held, w.more - 1)).catch((err: unknown) => log.error({ err }, "push delivery failed"));
   }
 
   async function deliver(userId: string, n: Notice): Promise<void> {
@@ -199,7 +199,7 @@ export function createPushNotifier(o: NotifierOptions): PushNotifier {
           if (!found) return;
           for (const userId of found.userIds) await deliver(userId, found.notice);
         })(),
-      ).catch((err: unknown) => log.error({ err: err instanceof Error ? err.message : String(err), event: what }, "push notification failed"));
+      ).catch((err: unknown) => log.error({ err, event: what }, "push notification failed"));
 
   const subs: Disposable[] = o.sender
     ? [

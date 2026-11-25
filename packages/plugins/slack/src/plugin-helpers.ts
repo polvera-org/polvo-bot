@@ -1,5 +1,6 @@
 // Small pure helpers for the Slack plugin: a bounded recent-key set, the default socket, and the
 // owner-facing wording for refused tokens and failed posts.
+import { errorMessage } from "@polvo/base";
 import { z } from "zod";
 
 import { SlackApiError } from "./api.js";
@@ -28,7 +29,11 @@ export const defaultSocket: SocketFactory = (url) => {
 };
 
 export const errorCode = (err: unknown): string =>
-  err instanceof SlackApiError ? err.slackError : err instanceof Error ? err.message : "error";
+  err instanceof SlackApiError
+    ? err.slackError
+    : err instanceof Error
+      ? errorMessage(err)
+      : "error";
 
 export const list = (items: string[]) =>
   items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;

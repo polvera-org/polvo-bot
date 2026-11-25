@@ -38,6 +38,7 @@ export function isNormalizedRequestPath(rawUrl: string): boolean {
   try {
     return new URL(rawUrl, "http://placeholder").pathname === rawPath;
   } catch {
+    // ignore: a path no URL parser takes is not canonical
     return false;
   }
 }
@@ -90,6 +91,7 @@ export function createGuard(auth: Auth, opts: { publicOrigin: string; allowedHos
     try {
       path = decodeURIComponent(parsed.pathname);
     } catch {
+      // ignore: malformed percent-encoding is answered as a bad request
       return void (await reply.code(400).send(errorBody("validation_error", "Malformed request path.")));
     }
 

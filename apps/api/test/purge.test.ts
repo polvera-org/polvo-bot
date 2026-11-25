@@ -184,7 +184,7 @@ describe("purge: users isolation", () => {
     const { as } = recorder();
     const error = vi.fn();
     expect(await removeUnder(root, `agent-home/${HEX}`, { warn: vi.fn(), error }, as)).toBe(false);
-    expect(error).toHaveBeenCalledWith({ path: `agent-home/${HEX}`, err: "EACCES" }, expect.any(String));
+    expect(error).toHaveBeenCalledWith({ path: `agent-home/${HEX}`, err: expect.objectContaining({ code: "EACCES" }) }, expect.any(String));
     expect(await heldUids(root)).toEqual(new Set([RUN_AS.uid]));
     chmodSync(path.join(root, "agent-home"), 0o755);
     expect(await removeUnder(root, `agent-home/${HEX}`, undefined, as)).toBe(true);

@@ -1,9 +1,12 @@
-import { chmodSync, closeSync, openSync, readFileSync, statSync, truncateSync } from "node:fs";
+import { chmodSync, closeSync, openSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
+import { isErrno } from "@polvo/base/node";
+
+import { DbError } from "../db-error.js";
+
 /** Another live process holds the directory's lock. */
-export class DatabaseLockedError extends Error {
-  readonly code = "database_locked";
+export class DatabaseLockedError extends DbError<"database_locked"> {
   constructor(
     readonly path: string,
     /** The holder's pid, when it could be read. */
@@ -11,6 +14,7 @@ export class DatabaseLockedError extends Error {
     options?: ErrorOptions,
   ) {
     super(
+      "database_locked",
       `another polvo process${pid === undefined ? "" : ` (pid ${pid})`} is using this SQLite ` +
         `database (${path}). SQLite supports one polvo process; stop the other one first.`,
       options,
@@ -19,14 +23,14 @@ export class DatabaseLockedError extends Error {
   }
 }
 
-/** The lock file is neither a polvo lock nor an older polvo's pid file. */
-export class LockFileInvalidError extends Error {
-  readonly code = "lock_file_invalid";
+/** The lock file is not a polvo lock. */
+export class LockFileInvalidError extends DbError<"lock_file_invalid"> {
   constructor(
     readonly path: string,
     options?: ErrorOptions,
   ) {
     super(
+      "lock_file_invalid",
       `${path} is not a polvo lock. If no polvo process is running, delete it and start again.`,
       options,
     );
@@ -54,10 +58,6 @@ const resultCode = (err: unknown): number =>
  * process's POSIX locks).
  */
 export function acquireLock(path: string): () => void {
-  return take(path, false);
-}
-
-function take(path: string, legacyReplaced: boolean): () => void {
   create(path);
   const conn = new DatabaseSync(path); // timeout 0: a held lock fails at once
   try {
@@ -74,17 +74,8 @@ function take(path: string, legacyReplaced: boolean): () => void {
     const pid = code === SQLITE_BUSY ? holderPid(conn) : undefined;
     conn.close();
     if (code === SQLITE_BUSY) throw new DatabaseLockedError(path, pid, { cause: err });
-    if (code !== SQLITE_NOTADB) throw err;
-    const legacy = legacyPid(path);
-    if (legacy === undefined || legacyReplaced)
-      throw new LockFileInvalidError(path, { cause: err });
-    if (legacy !== process.pid && pidAlive(legacy))
-      throw new DatabaseLockedError(path, legacy, { cause: err });
-    // A pid file left by an older polvo whose process is gone: empty it in place (never delete,
-    // see above); SQLite takes an empty file as a new database. Nothing in this process holds a
-    // SQLite lock on it, since it was not a database, so the descriptor this opens drops none.
-    truncateSync(path, 0);
-    return take(path, true);
+    if (code === SQLITE_NOTADB) throw new LockFileInvalidError(path, { cause: err });
+    throw err;
   }
   return () => {
     if (!conn.isOpen) return;
@@ -93,33 +84,12 @@ function take(path: string, legacyReplaced: boolean): () => void {
   };
 }
 
-/**
- * The pid in an older polvo's lock: a plain-text file holding only the owner's pid (written with
- * O_EXCL, never a SQLite database). `undefined` when the file is anything else.
- */
-function legacyPid(path: string): number | undefined {
-  if (statSync(path).size > 20) return undefined;
-  const text = readFileSync(path, "utf8").trim();
-  return /^[1-9]\d*$/.test(text) ? Number(text) : undefined;
-}
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "EPERM") return true;
-    if ((err as NodeJS.ErrnoException).code === "ESRCH") return false;
-    throw err;
-  }
-}
-
 /** Creates the lock file 0600 if it is missing; an existing one is left untouched. */
 function create(path: string): void {
   try {
     closeSync(openSync(path, "wx", 0o600));
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    if (!isErrno(err, "EEXIST")) throw err;
   }
   chmodSync(path, 0o600);
 }
@@ -130,7 +100,7 @@ function holderPid(conn: DatabaseSync): number | undefined {
     const row = conn.prepare("SELECT pid FROM owner").get() as { pid?: unknown } | undefined;
     return typeof row?.pid === "number" ? row.pid : undefined;
   } catch {
-    // Only for the message: a holder that has not committed its pid yet leaves no table.
+    // ignore: only for the message; a holder that has not committed its pid yet leaves no table
     return undefined;
   }
 }

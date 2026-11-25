@@ -25,6 +25,7 @@ import { useAgentProfile, usePauseAgent } from "../../api/agentProfile";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { agentSeed } from "../../lib/agents";
+import { useMessageAgent } from "../../lib/messageAgent";
 import { ProfileBody } from "./ProfileBody";
 import { copyName, PRESENCE_TONE, presenceOf } from "./profileText";
 import "./agents.css";
@@ -41,6 +42,7 @@ export function AgentProfile() {
   const pause = usePauseAgent();
   const create = useCreateAgent();
   const remove = useDeleteAgent();
+  const chat = useMessageAgent();
   const [confirming, setConfirming] = useState(false);
 
   const a = agent.data;
@@ -175,10 +177,11 @@ export function AgentProfile() {
                 {ag.directChat ? (
                   <>
                     {/* Sky: talking to an agent is the conversation, not a consent. */}
+                    {/* No chat yet is fine: the first click makes it. */}
                     <Button
                       variant="sky"
-                      disabled={!thread}
-                      onClick={() => thread && void navigate(`/chat/${thread.id}`)}
+                      disabled={chat.pending}
+                      onClick={() => chat.message(ag.id)}
                     >
                       Message {ag.name}
                     </Button>

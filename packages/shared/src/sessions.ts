@@ -369,5 +369,4 @@ export type PullRequestInput = z.infer<typeof pullRequestInput>;
  * (kind `pull_request`). The pull request opens when the owner approves it; the session then
  * reads `changes: "pr_open"` and carries `prUrl`.
  */
-export const pullRequestResult = approvalSchema;
 export type PullRequestResult = ApprovalDto;

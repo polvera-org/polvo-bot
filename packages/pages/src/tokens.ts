@@ -9,14 +9,15 @@
  *   expiry (12 hours), minted after the owner's session cookie was checked on the entry URL.
  *   A sandboxed page's own requests carry no cookie, so assets load under this prefix instead.
  */
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { sha256Hex } from "@polvo/base/node";
 
 export const PREVIEW_TOKEN_RE = /^[0-9a-f]{32}[0-9a-f]{48}$/;
 export const LIVE_TOKEN_RE = /^[0-9]{1,12}\.[A-Za-z0-9_-]{43}$/;
 export const LIVE_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 export const DEFAULT_PREVIEW_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-export const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
+export const hashToken = (token: string): string => sha256Hex(token);
 
 export function newPreviewToken(spaceId: string): string {
   return `${spaceId.replaceAll("-", "")}${randomBytes(24).toString("hex")}`;

@@ -116,6 +116,7 @@ const toSchema = (schema: z.ZodType, io: "input" | "output"): JsonSchema => {
   try {
     return z.toJSONSchema(schema, { io, unrepresentable: "any" });
   } catch {
+    // ignore: a schema JSON Schema cannot express shows as an open form
     return {};
   }
 };

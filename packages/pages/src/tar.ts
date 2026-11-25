@@ -379,6 +379,7 @@ export async function* readTar(
       yield { type: "file", path, data };
     }
   } finally {
+    // ignore: closes a source we stopped reading; its own failure changes nothing here
     if (!completed) void Promise.resolve(it.return?.(undefined)).catch(() => undefined);
   }
 }

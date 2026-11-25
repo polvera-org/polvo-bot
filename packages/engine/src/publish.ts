@@ -49,7 +49,8 @@ export function fixRefusal(
   if (files.length === 0) return { reason: "no_changes", paths: [] };
   const ci = files.filter((f) => REFUSED_PATHS.some((re) => re.test(f)));
   if (ci.length) return { reason: "ci_or_hooks", paths: ci };
-  if (packageScriptsChanged.length) return { reason: "package_scripts", paths: packageScriptsChanged };
+  if (packageScriptsChanged.length)
+    return { reason: "package_scripts", paths: packageScriptsChanged };
   const sensitive = files.filter((f) => isSensitivePath(f));
   if (sensitive.length) return { reason: "sensitive", paths: sensitive };
   // A harness in a trusted checkout would read these as its own instructions or settings (M3).
@@ -73,7 +74,8 @@ export function mergeRefusal(
   const differ = new Set(differFromBase);
   const guarded = new Set([
     ...changes.files.filter(
-      (f) => REFUSED_PATHS.some((re) => re.test(f)) || isSensitivePath(f) || isStrippedConfigPath(f),
+      (f) =>
+        REFUSED_PATHS.some((re) => re.test(f)) || isSensitivePath(f) || isStrippedConfigPath(f),
     ),
     ...dependencyFilePaths(changes.files),
     ...changes.packageScriptsChanged,
@@ -137,7 +139,9 @@ const repoOf = (key: string | null): { owner: string; repo: string } | undefined
  */
 export function fixRemoteBranch(local: string): string {
   const name = `polvo/${local.slice("agent/".length)}`;
-  return AGENT_BRANCH_RE.test(local) && POLVO_REMOTE_BRANCH_RE.test(name) && name.length <= 60 ? name : local;
+  return AGENT_BRANCH_RE.test(local) && POLVO_REMOTE_BRANCH_RE.test(name) && name.length <= 60
+    ? name
+    : local;
 }
 
 /** The pin ref `createPinnedCheckout` made for a checkout folder (named after the folder). */
@@ -241,8 +245,7 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
     };
     const session = await getSession(space, q.sessionId);
     if (!session) throw new EngineError("not_found", "That session does not exist.");
-    if (!session.branch || !AGENT_BRANCH_RE.test(session.branch))
-      refuse("not_agent_branch");
+    if (!session.branch || !AGENT_BRANCH_RE.test(session.branch)) refuse("not_agent_branch");
     if (!session.workspaceId || !session.checkoutPath)
       throw new EngineError("no_checkout", "That session has no checkout.");
     if (!/^[0-9a-f]{40}$/.test(q.expectHeadSha))
@@ -257,6 +260,7 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
       try {
         assertRemoteBranch(q.base, q.defaultBranch, q.anyBranch === true);
       } catch {
+        // ignore: the owner's refusal below says the same, in the words the tool's caller reads
         refuse("not_own_branch", [q.base]);
       }
     }
@@ -272,7 +276,9 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
     // A merge carries the base's changes: its own gate runs before the push, below.
     const why = merge
       ? null
-      : fixRefusal(changes.files, changes.packageScriptsChanged, (p) => d.redactor.isSensitivePath(p));
+      : fixRefusal(changes.files, changes.packageScriptsChanged, (p) =>
+          d.redactor.isSensitivePath(p),
+        );
     if (why) refuse(why.reason, why.paths);
     const landWhy = land && !merge ? landRefusal(changes.files, changes.packageDepsChanged) : null;
     if (landWhy) refuse(landWhy.reason, landWhy.paths);
@@ -283,6 +289,7 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
     // created, never updated. The name is public (`polvo/fix-<pr>-<sha12>`): someone could make it
     // at the head first, and a fast-forward of theirs would adopt their pull request as Polvo's.
     const fixBranch = fixRemoteBranch(ref.branch);
+    // ignore: unreadable reads as not recorded, so the push only creates (it never overwrites)
     const recorded = land ? null : await d.workspaces.remoteBranchOf(ref).catch(() => null);
     const createOnly = !land && POLVO_REMOTE_BRANCH_RE.test(fixBranch) && fixBranch !== recorded;
     const publish = async (auth?: GitAuth) => {
@@ -301,10 +308,16 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
           ...(auth ? { auth } : {}),
         });
         const facts = await d.workspaces.mergeFacts(ref, { base: merge.baseSha, remoteBase });
-        if (facts.parents.length !== 2 || facts.parents[0] !== q.expectHeadSha || facts.parents[1] !== merge.baseSha)
+        if (
+          facts.parents.length !== 2 ||
+          facts.parents[0] !== q.expectHeadSha ||
+          facts.parents[1] !== merge.baseSha
+        )
           refuse("not_a_merge");
         if (!facts.baseContained) refuse("base_moved");
-        const touched = mergeRefusal(changes, facts.differFromBase, (p) => d.redactor.isSensitivePath(p));
+        const touched = mergeRefusal(changes, facts.differFromBase, (p) =>
+          d.redactor.isSensitivePath(p),
+        );
         if (touched) refuse(touched.reason, touched.paths);
       }
       if (land) {
@@ -351,7 +364,8 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
     } catch (err) {
       if (isWorkspaceError(err, "ci")) refuse("ci_or_hooks");
       if (land && isWorkspaceError(err, "stale")) refuse("head_moved");
-      if (land && isWorkspaceError(err, "refused")) refuse(merge ? "not_a_merge" : "not_one_commit");
+      if (land && isWorkspaceError(err, "refused"))
+        refuse(merge ? "not_a_merge" : "not_one_commit");
       if (createOnly && isWorkspaceError(err, "stale")) refuse("branch_taken", [fixBranch]);
       if (isWorkspaceError(err, "busy"))
         throw new EngineError("busy", "A run holds the checkout; publish after it ends.");

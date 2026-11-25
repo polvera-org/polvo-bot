@@ -384,7 +384,7 @@ describe.skipIf(!reachable)("automations contract (web client against the compos
       expect(firstStep?.status, JSON.stringify(done.nodes)).toBe("succeeded");
     }
     const agents = await c.get<{ items: { name: string }[] }>("/api/agents");
-    expect(agents.json.items.map((x) => x.name)).toEqual(expect.arrayContaining(["Juno", "Quill"]));
+    expect(agents.json.items.map((x) => x.name)).toEqual(expect.arrayContaining(["Polvo", "Quill"]));
     const again = z.array(bundledAutomationSchema).parse(await web.listBundledAutomations());
     expect(again.filter((b) => b.pluginId === "bundles").every((b) => b.installedId !== null)).toBe(true);
   });

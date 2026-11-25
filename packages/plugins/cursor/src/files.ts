@@ -2,7 +2,6 @@
 // skills and, for a run with polvo's tools, a fresh HOME holding `.cursor/mcp.json`. Nothing goes
 // into the checkout or into the space's own HOME. The API key travels in the env; the one file
 // with a secret is the per-run `mcp.json` (the run's MCP token), removed with the run.
-import { createHash } from "node:crypto";
 import {
   chmod,
   chown,
@@ -17,7 +16,11 @@ import {
 } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
+import { errorMessage } from "@polvo/base";
+import { sha256Hex } from "@polvo/base/node";
 import type { Logger, RunRequest, RunSkill } from "@polvo/kernel";
+
+import { CursorError } from "./errors.js";
 
 import { checkMcpServer, mcpJson, RUN_HOME_PREFIX } from "./mcp.js";
 import {
@@ -101,8 +104,10 @@ export async function linkSignIn(
     const target = join(from, rel);
     const exists = await pathPresent(target, { runAs: req.runAs, ...o }).catch((err: unknown) => {
       if (err instanceof PathUncheckedError)
-        throw new Error(
+        throw new CursorError(
+          "path_unchecked",
           `polvo could not check for a Cursor sign-in at ${err.path} (${err.why}), so it does not start a run with polvo's tools signed out.`,
+          { cause: err },
         );
       throw err;
     });
@@ -176,13 +181,14 @@ async function writeConfigFile(path: string, content: string, req: RunRequest): 
  * The kept config dir could not be made or written (`writeRunFiles`). The harness then runs
  * without it: a fresh chat that is not continued later, instead of no run at all.
  */
-export class ChatStoreError extends Error {
+export class ChatStoreError extends CursorError {
   constructor(
     readonly configDir: string,
     cause: unknown,
   ) {
     super(
-      `the folder Cursor keeps its chats in could not be prepared (${cause instanceof Error ? cause.message : String(cause)})`,
+      "chat_store",
+      `the folder Cursor keeps its chats in could not be prepared (${errorMessage(cause)})`,
       { cause },
     );
     this.name = "ChatStoreError";
@@ -202,7 +208,7 @@ export class ChatStoreError extends Error {
  */
 export function configDirFor(req: RunRequest, persistent: boolean): string {
   if (!persistent) return join(req.runDir, "cursor-config");
-  const key = createHash("sha256").update(resolve(req.workdir)).digest("hex").slice(0, 16);
+  const key = sha256Hex(resolve(req.workdir)).slice(0, 16);
   return req.stateDir ? join(req.stateDir, "cursor", key) : join(req.home, ".polvo", "cursor", key);
 }
 
@@ -223,7 +229,7 @@ function insideDir(root: string, path: string): string {
   const target = resolve(root, path);
   const rel = relative(root, target);
   if (!rel || rel.startsWith("..") || rel.startsWith(sep) || resolve(root, rel) !== target)
-    throw new Error(`skill file "${path}" escapes its skill directory`);
+    throw new CursorError("bad_path", `skill file "${path}" escapes its skill directory`);
   return target;
 }
 
@@ -369,7 +375,7 @@ export async function writeRunFilesKeeping(
   } catch (err) {
     if (!(err instanceof ChatStoreError) || o.resuming) throw err;
     o.log?.warn(
-      { runId: req.runId, err: err.message },
+      { runId: req.runId, err },
       "cursor: the chat folder could not be prepared; the run starts a chat that is not kept",
     );
     return { files: await write(false), resumable: false, notice: chatNotKept(err) };
@@ -385,6 +391,6 @@ export async function writeRunFilesKeeping(
 export async function removeRunFiles(files: RunFiles): Promise<void> {
   for (const p of files.written.splice(0))
     await (files.shared ? removeEntry(p) : rm(p, { recursive: true, force: true })).catch(
-      () => undefined,
+      () => undefined, // ignore: best effort, as said above; the engine empties the runDir
     );
 }

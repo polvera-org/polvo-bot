@@ -14,6 +14,8 @@
 import { appendFile, lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 
+import { isErrno } from "@polvo/base/node";
+
 export const HELD_UIDS_FILE = "held-uids.jsonl";
 
 const insideOf = (dataDir: string, rel: string): string | null => {
@@ -39,7 +41,7 @@ export async function heldUids(dataDir: string): Promise<Set<number>> {
   try {
     text = await readFile(path.join(dataDir, HELD_UIDS_FILE), "utf8");
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return held;
+    if (isErrno(err, "ENOENT")) return held;
     throw err;
   }
   for (const line of text.split("\n")) {
@@ -48,6 +50,7 @@ export async function heldUids(dataDir: string): Promise<Set<number>> {
     try {
       entry = JSON.parse(line);
     } catch {
+      // ignore: a torn line (a crash mid-append) holds nothing
       continue;
     }
     const { uid, paths } = (entry ?? {}) as { uid?: unknown; paths?: unknown };
@@ -55,7 +58,7 @@ export async function heldUids(dataDir: string): Promise<Set<number>> {
       continue;
     for (const rel of paths) {
       const abs = typeof rel === "string" ? insideOf(dataDir, rel) : null;
-      if (abs && (await lstat(abs).catch(() => null))) {
+      if (abs && (await lstat(abs).catch(() => null))) { // ignore: absence probe
         held.add(uid);
         break;
       }

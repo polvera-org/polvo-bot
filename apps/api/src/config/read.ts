@@ -76,6 +76,7 @@ export function createReader(env: Env, problems: string[], warnings: string[]): 
       try {
         ok = protocols.includes(new URL(v).protocol);
       } catch {
+        // ignore: not a URL, reported below
         ok = false;
       }
       if (!ok) {

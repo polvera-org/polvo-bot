@@ -149,7 +149,8 @@ export function createClaudePlugin(): Plugin {
     const c = credentialOf(ctx);
     try {
       c.apiKey = await authLender(ctx, host)((auth) => Promise.resolve(isApiKeyAuth(auth)));
-    } catch {
+    } catch (err) {
+      ctx.log.warn({ err }, "claude: the sign-in could not be read; its kind stays unknown");
       c.apiKey = null;
     }
   };

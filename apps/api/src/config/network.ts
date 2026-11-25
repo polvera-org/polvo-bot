@@ -39,7 +39,7 @@ export function allowedHostsFrom(r: Reader, urls: (string | null)[], problems: s
     try {
       hosts.add(new URL(u).hostname.toLowerCase());
     } catch {
-      // Reported by the caller.
+      // ignore: not a URL, reported by the caller
     }
   }
   for (const h of r.list("POLVO_ALLOWED_HOSTS", /,/)) {

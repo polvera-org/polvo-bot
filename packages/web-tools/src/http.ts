@@ -17,7 +17,7 @@ export async function readCapped(res: Response, maxBytes: number): Promise<strin
     if (done) break;
     received += value.byteLength;
     if (received > maxBytes) {
-      await reader.cancel().catch(() => undefined);
+      await reader.cancel().catch(() => undefined); // ignore: the size refusal is thrown; this only stops the download
       throw new Error(`response too large: > ${maxBytes} bytes`);
     }
     text += decoder.decode(value, { stream: true });

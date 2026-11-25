@@ -56,7 +56,7 @@ export function spaceWebKeys(
         } catch (err) {
           if (called) throw err;
           log?.warn(
-            { credentialId: row.id, provider, err: err instanceof Error ? err.name : "error" },
+            { err, credentialId: row.id, provider },
             "web tools: a saved key could not be opened",
           );
         }

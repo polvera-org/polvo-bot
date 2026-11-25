@@ -422,6 +422,7 @@ export function isTimezoneKnown(space: SpaceRef, tz: string): Promise<boolean> {
       await db.one(sql`SELECT now() AT TIME ZONE ${tz}`);
       return true;
     } catch {
+      // ignore: Postgres refusing the zone is the answer
       return false;
     }
   });

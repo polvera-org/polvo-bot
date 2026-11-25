@@ -7,11 +7,12 @@
  * not excluded; the API is the only writer of the deploy store, which keeps that window closed.
  * `root` itself is trusted configuration.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, lstat, mkdir, open, readdir, readlink, rename, rmdir, symlink, unlink } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import { sha256Hex } from "@polvo/base/node";
 
 export class FsafeError extends Error {
   readonly reason: "invalid_path" | "symlink" | "not_directory" | "not_file" | "too_large";
@@ -94,9 +95,9 @@ export async function writeFileExclusive(root: string, rel: string, data: Uint8A
     ok = true;
   } finally {
     await fh.close();
-    if (!ok) await unlink(abs).catch(() => undefined);
+    if (!ok) await unlink(abs).catch(() => undefined); // ignore: the write failed and throws; this only tidies
   }
-  return { sha256: createHash("sha256").update(data).digest("hex"), size: data.length };
+  return { sha256: sha256Hex(data), size: data.length };
 }
 
 /** Opens `rel` read-only without following a symlink anywhere under `root`. */
@@ -124,7 +125,7 @@ export async function symlinkSwap(root: string, linkRel: string, target: string)
   try {
     await rename(tmpAbs, resolveUnder(root, linkRel));
   } catch (err) {
-    await unlink(tmpAbs).catch(() => undefined);
+    await unlink(tmpAbs).catch(() => undefined); // ignore: the rename's error is thrown; this only tidies
     throw err;
   }
 }

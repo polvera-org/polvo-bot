@@ -14,6 +14,7 @@ import {
   sign,
 } from "node:crypto";
 
+import { errorMessage } from "@polvo/base";
 import { PUSH_FINGERPRINT_LENGTH } from "@polvo/shared";
 
 export interface VapidKeys {
@@ -101,6 +102,7 @@ export function checkVapidKeys(publicKey: string, privateKey: string): string[] 
     if (!ecdh.getPublicKey().equals(pub))
       return ["POLVO_VAPID_PUBLIC_KEY and POLVO_VAPID_PRIVATE_KEY are not a pair."];
   } catch {
+    // ignore: reported as a problem
     return ["POLVO_VAPID_PRIVATE_KEY is not a valid P-256 private key."];
   }
   return [];
@@ -191,6 +193,7 @@ export function isPushServiceUrl(endpoint: string): boolean {
   try {
     u = new URL(endpoint);
   } catch {
+    // ignore: not a URL, so not a push service
     return false;
   }
   return u.protocol === "https:" && !u.username && !u.password && !u.port && PUSH_HOSTS.some((re) => re.test(u.hostname));
@@ -209,7 +212,7 @@ export function createWebPushSender(o: { vapid: VapidKeys; fetch?: FetchLike; ti
       try {
         body = encryptPayload(target, Buffer.from(payload, "utf8"));
       } catch (err) {
-        return { status: "failed", code: null, reason: err instanceof Error ? err.message : "encryption failed" };
+        return { status: "failed", code: null, reason: errorMessage(err) };
       }
       const headers: Record<string, string> = {
         authorization: vapidAuthorization(target.endpoint, o.vapid),
@@ -229,7 +232,7 @@ export function createWebPushSender(o: { vapid: VapidKeys; fetch?: FetchLike; ti
         if (res.status >= 200 && res.status < 300) return { status: "sent" };
         if (res.status === 404 || res.status === 410) return { status: "gone", code: res.status };
         // The service's own words, short: they say what was wrong (a bad JWT, a payload too big).
-        const text = (await res.text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 160);
+        const text = (await res.text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 160); // ignore: no body, the status says it
         return { status: "failed", code: res.status, reason: text || `HTTP ${res.status}` };
       } catch (err) {
         return { status: "failed", code: null, reason: err instanceof Error ? err.name : "network error" };

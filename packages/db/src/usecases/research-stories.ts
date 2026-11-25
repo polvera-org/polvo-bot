@@ -9,12 +9,11 @@ import {
   bumpSourceStats,
   getDossier,
   listStorySources,
-  setWatchlist,
   updateStory,
 } from "../repos/research/stories.js";
 import { latestSignals, saveSignals } from "../repos/research/pipeline.js";
 import { js, num, numOrNull, str } from "../repos/research/rows.js";
-import type { RsDossier, RsSignal, RsStorySource, RsWatch, Row } from "../repos/research/rows.js";
+import type { RsDossier, RsSignal, RsStorySource, Row } from "../repos/research/rows.js";
 import { inSpaceTx, onSpace } from "../scope.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
@@ -26,22 +25,6 @@ const ago = (ms: number): Date => new Date(Date.now() - ms);
 /** Cosine distance between two vector expressions: pgvector `<=>`, sqlite-vec on SQLite. */
 const cosineDistance = (db: Db, a: Sql, b: Sql): Sql =>
   db.kind === "pg" ? sql`(${a} <=> ${b})` : sql`vec_distance_cosine(${a}, ${b})`;
-
-// ── Signals and the watchlist (several statements: one transaction) ────────
-
-/** Replaces a run's signal snapshot. */
-export function replaceSignals(
-  space: SpaceRef,
-  runId: number,
-  signals: Omit<RsSignal, "runId">[],
-): Promise<void> {
-  return inSpaceTx(space, (db) => saveSignals(db, runId, signals));
-}
-
-/** Replaces the watchlist. */
-export function replaceWatchlist(space: SpaceRef, rows: RsWatch[]): Promise<void> {
-  return inSpaceTx(space, (db) => setWatchlist(db, rows));
-}
 
 // ── Score ──────────────────────────────────────────────────────────────────
 

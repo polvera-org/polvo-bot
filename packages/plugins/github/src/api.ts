@@ -4,6 +4,7 @@
 // job's log is the one redirect followed, without the token, to GitHub's log hosts only
 // (github-loop design §3.1). Every answer is parsed with a
 // small schema of the fields the plugin reads; everything GitHub sends is untrusted text.
+import { CodedError } from "@polvo/base";
 import { z } from "zod";
 
 import type { GithubEnv } from "./env.js";
@@ -18,9 +19,11 @@ export type GithubErrorKind =
   | "network"
   | "other";
 
-export class GithubError extends Error {
+export class GithubError extends CodedError<GithubErrorKind> {
+  /** The error's `code`, by its older name. */
+  readonly kind: GithubErrorKind;
   constructor(
-    readonly kind: GithubErrorKind,
+    kind: GithubErrorKind,
     message: string,
     readonly status: number | null = null,
     /** `x-accepted-github-permissions` of a 403: what the token lacks, e.g. `pull_requests=write`. */
@@ -28,8 +31,9 @@ export class GithubError extends Error {
     /** For `rate_limited`: when the limit resets. */
     readonly resetAt: Date | null = null,
   ) {
-    super(message);
+    super(kind, message);
     this.name = "GithubError";
+    this.kind = kind;
   }
 }
 

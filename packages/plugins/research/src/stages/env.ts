@@ -1,4 +1,5 @@
 // What every stage works with.
+import { errorMessage } from "@polvo/base";
 import type { Logger, SpaceRef } from "@polvo/kernel";
 
 import type { Clients } from "../clients/types.js";
@@ -38,8 +39,8 @@ export const ESTIMATE = {
 /** Upper bound sent to providers that accept one (DeepAPI `maxCostMicrousd`). */
 export const DEEPAPI_MAX_MICROUSD = 100_000;
 
-export const errorText = (err: unknown): string =>
-  (err instanceof Error ? err.message : String(err)).slice(0, 500);
+/** The error's message, at most 500 characters: what a stored result or a model is told. */
+export const shortError = (err: unknown): string => errorMessage(err).slice(0, 500);
 
 export const add = (counts: Counts, key: string, n = 1) => {
   counts[key] = (counts[key] ?? 0) + n;

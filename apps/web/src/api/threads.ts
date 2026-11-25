@@ -135,6 +135,12 @@ export const listAgentThreads = (
       limit: q.limit,
     },
   });
+/**
+ * The agent's main chat, made the first time it is asked for: an agent need not have one yet
+ * (an instance whose chats were not carried over has none). Asking again answers the same chat.
+ */
+export const openAgentChat = (agentId: string) =>
+  request<Thread>(`/agents/${encodeURIComponent(agentId)}/chat`, { method: "POST" });
 /** A new chat with the agent, besides its default one. */
 export const createThread = (agentId: string, body: ThreadCreateInput = {}) =>
   request<Thread>(agentThreads(agentId), { method: "POST", body });
@@ -169,6 +175,15 @@ export function useCreateThread() {
   return useMutation({
     mutationFn: ({ agentId, title }: { agentId: string; title?: string }) =>
       createThread(agentId, title ? { title } : {}),
+    onSuccess: () => invalidate("threads"),
+  });
+}
+
+/** Get or make the agent's main chat (`openAgentChat`); the chat list then carries it. */
+export function useOpenAgentChat() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: (agentId: string) => openAgentChat(agentId),
     onSuccess: () => invalidate("threads"),
   });
 }

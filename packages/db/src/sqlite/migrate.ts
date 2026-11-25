@@ -3,6 +3,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DatabaseSync } from "node:sqlite";
 
+import { errorMessage } from "@polvo/base";
+
+import { DbError } from "../db-error.js";
 /**
  * SQLite migrations: `migrations/sqlite/{landlord,space}/NNNN_name.sql`, applied in order, each
  * file in one transaction. `PRAGMA user_version` holds the number of files applied, so a file's
@@ -27,7 +30,7 @@ function migrationsIn(folder: string): Migration[] {
     .sort()
     .map((file) => ({ version: Number(FILE_RE.exec(file)![1]) + 1, file }));
   list.forEach((m, i) => {
-    if (m.version !== i + 1) throw new Error(`sqlite migrations: ${folder} has a gap before ${m.file}`);
+    if (m.version !== i + 1) throw new DbError("migration", `sqlite migrations: ${folder} has a gap before ${m.file}`);
   });
   return list;
 }
@@ -50,7 +53,7 @@ export function migrateSqlite(db: DatabaseSync, folder: string): number {
   const list = migrationsIn(folder);
   const current = schemaVersion(db);
   if (current > list.length)
-    throw new Error(`sqlite database is at version ${current}, newer than this polvo (${list.length})`);
+    throw new DbError("migration", `sqlite database is at version ${current}, newer than this polvo (${list.length})`);
   for (const m of list.slice(current)) {
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -59,7 +62,7 @@ export function migrateSqlite(db: DatabaseSync, folder: string): number {
       db.exec("COMMIT");
     } catch (err) {
       db.exec("ROLLBACK");
-      throw new Error(`sqlite migration ${m.file} failed: ${(err as Error).message}`, { cause: err });
+      throw new DbError("migration", `sqlite migration ${m.file} failed: ${errorMessage(err)}`, { cause: err });
     }
   }
   return list.length - current;

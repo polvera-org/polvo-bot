@@ -12,10 +12,11 @@
  * never none. The file server resolves `current` once per request (PAGE-4). The database is the
  * truth for which deploy is live; `reconcile` makes the links match it at boot.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { lstat, mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { FileHandle } from "node:fs/promises";
+import { sha256Hex } from "@polvo/base/node";
 
 import { PagesError } from "./errors.js";
 import {
@@ -160,7 +161,7 @@ export function createDeployStore(root: string): DeployStore {
       const files: Record<string, { sha256: string; size: number }> = {};
       const limits = deployLimits({ maxEntries: 1_000_000, maxFiles: 1_000_000, maxTotalPathBytes: Number.MAX_SAFE_INTEGER });
       for await (const e of readDirectory(base(), deployRel(key), limits)) {
-        if (e.type === "file") files[e.path] = { sha256: createHash("sha256").update(e.data).digest("hex"), size: e.data.length };
+        if (e.type === "file") files[e.path] = { sha256: sha256Hex(e.data), size: e.data.length };
       }
       return deployChecksum(files);
     },
@@ -206,6 +207,7 @@ export function createDeployStore(root: string): DeployStore {
         const st = await lstat(join(base(), deployRel(key), ...rel.split("/")));
         return st.isDirectory();
       } catch {
+        // ignore: absent or unreadable is not a directory we serve
         return false;
       }
     },
@@ -218,7 +220,7 @@ export function createDeployStore(root: string): DeployStore {
     },
 
     async removePage(page) {
-      await unlinkSafe(base(), currentRel(page)).catch(() => undefined);
+      await unlinkSafe(base(), currentRel(page)).catch(() => undefined); // ignore: no live link to remove; the tree goes next
       await removeTreeSafe(base(), pageRel(page));
     },
 
