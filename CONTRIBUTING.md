@@ -170,34 +170,55 @@ pnpm checks --detach                 # in the background: prints where the summa
 pnpm checks --dry-run                # the plan, run nothing
 ```
 
+On the shared check host, start it through the launcher, as root (below):
+`polvo-checks --ref origin/<branch> --detach`.
+
 By default it checks what changed since the merge base with `origin/dev` (committed or not),
 exactly as CI scopes it (`scripts/ci-scope.mjs`). **Only the changed packages are tested**: a
 package is changed when a file under it changed. They are built and linted too, and every package
 that depends on them is typechecked (a cheap guard against a broken API) but not tested. A change
 outside the packages (`scripts/`, root configs, the lockfile, `vitest.shared.ts`) runs the script
-tests and the root lint, and no package's tests. `pnpm checks --all` checks everything, by hand
+tests and the root lint, and no package's tests; a root config (the lockfile, `package.json`,
+`turbo.json`, a `tsconfig`, `eslint.config.js`, `vitest.shared.ts`) also typechecks every package. `pnpm checks --all` checks everything, by hand
 only: nothing runs it by default, here or in CI.
 
 **It takes up to 90% of the machine.** The check host also runs the app, which keeps the rest.
 The whole run (the script, every process it starts and its Postgres container) runs in the
 systemd slice `polvo_checks.slice`, capped at 90% of the CPUs (`CPUQuota`) and 90% of the memory
-(`MemoryMax`, no swap), at nice 19 and idle IO priority, so the app still wins any contention.
-The number of jobs at once and vitest's workers follow from the CPU share. `--limit 20%` changes
-the share (or `POLVO_CHECKS_LIMIT`), `--memory MB` the memory ceiling. `--limit priority` sets no
-CPU quota but the lowest CPU and IO weight: the run only gets the CPU the app leaves idle (memory:
-half by default). `--limit none` runs without a slice (a laptop, CI). The slice needs root: start
-it as root and it runs as the repository's owner; started as another user it refuses unless
-`--limit none`. The summary prints the limit in force, the run's peak memory and any
+but never more than all but 1 GB (`MemoryMax`, no swap), at nice 19 and idle IO priority. CPU
+yields to the app: under contention the app's processes win. Memory does not: the run holds what
+it allocates up to its ceiling, so the app is sure of the 1 GB left and of nothing more, and with
+no swap a host that runs out kills a process; the run's processes are the likelier pick
+(`oom_score_adj` 500). The number of jobs at once and vitest's workers follow from the share of
+the machine's CPUs. `--limit 20%` changes the share (or `POLVO_CHECKS_LIMIT`), `--memory MB` the
+memory ceiling. `--limit priority` sets no CPU quota but the lowest CPU and IO weight: the run
+only gets the CPU the app leaves idle (memory: half by default). `--limit none` runs without a
+slice (a laptop, CI). The summary prints the limit in force, the run's peak memory and any
 out-of-memory kill. Under a CPU quota the test jobs get `POLVO_TEST_SLOW_CPU=1`, and the UI
 suites (`apps/web`, `packages/ui`) give Testing Library's waits 15 s instead of 1 s and each test
 90 s; the assertions are the same. Lint of `apps/web` or `packages/ui` needs about 1.5 GB on its
 own: with a small `--limit` (20% of a 7.7 GB host is 1.59 GB), give that run `--memory 2048`.
 
+**The launcher.** The slice and the Postgres container need root, and `pnpm checks` runs a
+branch's code, so `scripts/checks.mjs` never runs as root (it refuses), and without the launcher
+it refuses any limit but `none`. The launcher,
+[`deploy/checks/polvo-checks`](deploy/checks/polvo-checks), installed root-owned as
+`/usr/local/sbin/polvo-checks`, is the only part root runs: it sets the slice, takes the lock,
+starts Postgres with fixed arguments, and runs `node scripts/checks.mjs` as `polvo-checks`, a
+system user in neither the `docker` nor the `sudo` group, with no new privileges and an empty
+environment. That user's clone is `/opt/polvo/checks/repo`; it fetches from a bare mirror the
+owner's account refreshes from GitHub at each start, so `polvo-checks` holds no credential. It
+takes checks.mjs's options except `--dir` and `--lock` (fixed). Set it up once with
+[`deploy/checks/setup.sh`](deploy/checks/setup.sh) (as root, from a checkout you trust: read both
+files first). With `--ref`, checks.mjs checks the ref out and then runs that ref's own
+checks.mjs, so its scope rules and serial lane apply.
+
 It takes a lock (`/opt/polvo/checks.lock`, or `--lock`), so two runs on one machine queue instead
 of slowing each other down, and it refuses to start with less than 5 GB free. Logs, vitest's JSON
 reports and the summary go to `~/.cache/polvo-checks/runs/<id>/` (`--dir`; temp files under
-`/var/tmp/polvo-checks-<user>/`, outside any home folder); `latest` points at the
-newest run. `summary.txt` has the time of each stage and job, the tests passed, failed and skipped
+`/var/tmp/polvo-checks-<user>/`, outside any home folder); through the launcher, to
+`/opt/polvo/checks/out/runs/<id>/` (temp files in `/opt/polvo/checks/tmp/`). `latest` points at
+the newest run. `summary.txt` has the time of each stage and job, the tests passed, failed and skipped
 per package and backend, the peak load and the verdict; `exit-code` appears when the run is over
 (0 green, 1 a failure). A test file that failed is run again alone at the end: "passes alone"
 means it failed from load, which is still red, and a sign it belongs in the serial lane.
