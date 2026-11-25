@@ -104,6 +104,14 @@ function isPresetId(look: string): look is PolvoPresetId {
 }
 
 /**
+ * The fixed look a saved avatar seed always gets, or `undefined` for a seed drawn from its hash.
+ * Every bundled agent's `avatarSeed` has one (a test in this package guards it).
+ */
+export function avatarPresetOf(seed: string): PolvoPresetId | undefined {
+  return Object.prototype.hasOwnProperty.call(PRESET_BY_SEED, seed) ? PRESET_BY_SEED[seed] : undefined;
+}
+
+/**
  * The drawing for a saved avatar seed: the same seed is the same agent, everywhere. An empty
  * seed is Polvo. `look` overrides it: a preset id, or any part of a spec.
  */
