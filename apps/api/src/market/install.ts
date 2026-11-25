@@ -1,0 +1,107 @@
+// Installing one record from a source into the space, and removing one.
+import { sourceHash } from "@polvo/bundles";
+import { inAgentsTx, isUniqueViolation } from "@polvo/db";
+import type { Agent, AgentOps, Skill } from "@polvo/db";
+import type { SpaceRef } from "@polvo/kernel";
+
+import { conflict, notFound } from "../http/errors.js";
+import type { MarketCtx } from "./entries.js";
+import { agentSlugOf, skillNameOf } from "./hashes.js";
+import { MARKET_PLUGIN } from "./sources.js";
+import type { Source } from "./sources.js";
+
+export async function installSkill(tx: AgentOps, src: Source, key: string): Promise<{ skill: Skill; created: boolean }> {
+  const existing = await tx.findSkillBySource(src.plugin, key);
+  if (existing) return { skill: existing, created: false };
+  const e = src.skills.get(key);
+  if (!e) throw notFound(`The skill "${key}"`);
+  const hash = sourceHash("skill", e);
+  const base = skillNameOf(key);
+  for (let n = 1; n < 20; n++) {
+    const name = n === 1 ? base : `${base}-${n}`;
+    try {
+      const skill = await tx.attempt(() =>
+        tx.createSkill({
+          name,
+          description: e.description,
+          body: e.body,
+          files: e.files ?? [],
+          sourcePlugin: src.plugin,
+          sourceKey: key,
+          sourceVersion: String(e.version),
+          sourceHash: hash,
+          contentHash: hash,
+        }),
+      );
+      return { skill, created: true };
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      const raced = await tx.findSkillBySource(src.plugin, key);
+      if (raced) return { skill: raced, created: false };
+    }
+  }
+  throw conflict(`No free name for the skill "${base}".`);
+}
+
+export async function installAgent(tx: AgentOps, src: Source, key: string): Promise<{ agent: Agent; created: boolean; skills: { skill: Skill; created: boolean }[] }> {
+  const e = src.agents.get(key);
+  if (!e) throw notFound(`The agent "${key}"`);
+  const skills: { skill: Skill; created: boolean }[] = [];
+  for (const k of e.skills) if (src.skills.has(k)) skills.push(await installSkill(tx, src, k));
+  const existing = await tx.findAgentBySource(src.plugin, key);
+  if (existing) return { agent: existing, created: false, skills };
+  const suggested = src.listings.find((l) => l.key === key)?.suggested;
+  const hash = sourceHash("agent", e);
+  const base = agentSlugOf(e.name);
+  for (let n = 1; n < 20; n++) {
+    const slug = n === 1 ? base : `${base.slice(0, 36)}-${n}`;
+    try {
+      const agent = await tx.attempt(async () => {
+        const created = await tx.createAgent({
+          name: e.name,
+          slug,
+          description: e.description,
+          instructions: e.instructions,
+          allowedTools: e.tools,
+          avatarSeed: e.avatarSeed,
+          directChat: e.directChat,
+          // A core agent you chat with works without asking by default (owner's decision,
+          // 2026-11-23). Only on its first install: an update never writes the setting, so an
+          // agent the owner turned off stays off. A plugin's agents (GitHub's) stay off.
+          ...(src.plugin === MARKET_PLUGIN && e.directChat ? { autonomy: true } : {}),
+          runCapMicrousd: suggested?.runCapMicrousd ?? null,
+          weekCapMicrousd: suggested?.weeklyCapMicrousd ?? null,
+          sourcePlugin: src.plugin,
+          sourceKey: key,
+          sourceVersion: String(e.version),
+          sourceHash: hash,
+          contentHash: hash,
+        });
+        await tx.setAgentSkills(created.id, skills.map((s) => s.skill.id));
+        return created;
+      });
+      return { agent, created: true, skills };
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      const raced = await tx.findAgentBySource(src.plugin, key);
+      if (raced) return { agent: raced, created: false, skills };
+    }
+  }
+  throw conflict(`No free name for the agent "${e.name}".`);
+}
+
+export async function removeRecord(c: MarketCtx, space: SpaceRef, kind: "agent" | "skill" | "automation", id: string, by: { userId: string }): Promise<void> {
+  if (kind === "automation") {
+    await c.deps.automations.remove(space, id, by);
+    return;
+  }
+  await inAgentsTx(space, async (tx) => {
+    if (kind === "skill") {
+      await tx.deleteSkill(id);
+      return;
+    }
+    await tx.deleteAgent(id);
+    // Archived with it, every chat: they stay readable (and take no new messages).
+    await tx.archiveAgentThreads(id);
+  });
+}
