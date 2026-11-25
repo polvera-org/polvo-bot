@@ -142,6 +142,6 @@ export function createClaudeAcpHarness(o: ClaudeAcpHarnessOptions): Harness {
     prepare: (req) => (staysOnCli(req) ? cli.prepare(req) : acp.prepare(forAcp(req))),
     start: (req) => (staysOnCli(req) ? cli.start(req) : run(req, "start")),
     resume: (req) => (staysOnCli(req) ? cli.resume(req) : run(req, "resume")),
-    ...(cli.withUpstreamAuth ? { withUpstreamAuth: cli.withUpstreamAuth } : {}),
+    ...(cli.withUpstreamAuth ? { withUpstreamAuth: cli.withUpstreamAuth.bind(cli) } : {}),
   };
 }

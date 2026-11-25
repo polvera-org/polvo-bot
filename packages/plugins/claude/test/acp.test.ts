@@ -149,6 +149,19 @@ describe("the session claude-agent-acp gets", () => {
     expect(optionsSent(req)).toMatchObject({ mcpServersDelivery: "initialize", allowDangerouslySkipPermissions: false, settingSources: [] });
   });
 
+  it("through the model proxy: the proxy's URL and run token, no sign-in, no IS_SANDBOX", async () => {
+    const proxyToken = "p".repeat(48);
+    const req = request({ request: { modelProxy: { url: "http://127.0.0.1:3/anthropic", token: proxyToken } } });
+    req.env = { ...req.env, IS_SANDBOX: "1", CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-in-the-run-env" };
+    await run(harness(), req);
+    const [first] = fakeAcpRecord(req) as [{ argv: string[]; env: Record<string, string> }];
+    expect(first.env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:3/anthropic");
+    expect(first.env.ANTHROPIC_AUTH_TOKEN).toBe(proxyToken);
+    expect(first.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    expect(first.env.IS_SANDBOX).toBeUndefined();
+    expect(JSON.stringify(first.argv)).not.toContain(proxyToken);
+  });
+
   it("hardens with the adapter's mode ids and sets a model by its alias", async () => {
     const req = request({ request: { model: "claude-haiku-5-5" } });
     await run(harness(), req);

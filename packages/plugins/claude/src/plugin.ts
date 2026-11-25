@@ -158,6 +158,22 @@ function authLender(ctx: SpaceContext, host: HostSettings): AuthLender {
   };
 }
 
+/** The `binaryPath` setting, else the host's default. */
+const configuredBin = (ctx: SpaceContext, host: HostSettings) =>
+  typeof ctx.config.binaryPath === "string" && ctx.config.binaryPath
+    ? ctx.config.binaryPath
+    : host.defaultBin;
+
+/**
+ * The `acp` transport's pinned artifacts, from the host only (never a run's PATH): the adapter,
+ * the CLI it drives, and the first `node` on the build path. A missing one refuses the run.
+ */
+const acpBins = (ctx: SpaceContext, host: HostSettings): Record<string, string> => ({
+  [CLAUDE_ACP_BIN]: host.acpBin ?? "claude-agent-acp",
+  [CLAUDE_CLI_BIN]: resolveBin(configuredBin(ctx, host), [host.searchPath]),
+  [NODE_BIN]: resolveBin("node", [host.buildPath.join(delimiter), host.searchPath]),
+});
+
 export function createClaudePlugin(): Plugin {
   let host: HostSettings = hostSettings({});
 
@@ -184,24 +200,9 @@ export function createClaudePlugin(): Plugin {
     }
   };
 
-  const configuredBin = (ctx: SpaceContext) =>
-    typeof ctx.config.binaryPath === "string" && ctx.config.binaryPath
-      ? ctx.config.binaryPath
-      : host.defaultBin;
-
-  /**
-   * The `acp` transport's pinned artifacts, from the host only (never a run's PATH): the adapter,
-   * the CLI it drives, and the first `node` on the build path. A missing one refuses the run.
-   */
-  const acpBins = (ctx: SpaceContext): Record<string, string> => ({
-    [CLAUDE_ACP_BIN]: host.acpBin ?? "claude-agent-acp",
-    [CLAUDE_CLI_BIN]: resolveBin(configuredBin(ctx), [host.searchPath]),
-    [NODE_BIN]: resolveBin("node", [host.buildPath.join(delimiter), host.searchPath]),
-  });
-
   const cliHarnessFor = (ctx: SpaceContext, auth: AuthLender, extraAllowedTools: string[]) =>
     createClaudeHarness({
-      bin: configuredBin(ctx),
+      bin: configuredBin(ctx, host),
       searchPath: host.searchPath,
       auth,
       // The setting can turn it on; the host's default turns it on in development.
@@ -223,7 +224,7 @@ export function createClaudePlugin(): Plugin {
       cli,
       credential,
       auth,
-      bins: acpBins(ctx),
+      bins: acpBins(ctx, host),
       approvals: approvalsFromSettings(ctx.config),
       permissions: ctx.services.maybe(RunPermissions),
       space: ctx.space,
@@ -324,7 +325,7 @@ export function createClaudePlugin(): Plugin {
     },
     async action(ctx, id) {
       if (id !== "testPrompt") return { ok: false, message: `Unknown action ${id}.` };
-      const bin = resolveBin(configuredBin(ctx), [host.searchPath]);
+      const bin = resolveBin(configuredBin(ctx, host), [host.searchPath]);
       // The test prompt runs inside the loan; only its ok/message comes back.
       return authLender(
         ctx,
