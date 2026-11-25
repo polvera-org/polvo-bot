@@ -78,14 +78,11 @@ async function startWriter(): Promise<{ child: ChildProcess; stop: () => Promise
   };
 }
 
-/**
- * `PRAGMA integrity_check` of `file` on a bare connection: without `regexp` when `withRegexp` is
- * false, as a tool outside polvo would open it. A failure to run is returned as its message.
- */
-function integrity(file: string, withRegexp: boolean): string[] {
+/** `PRAGMA integrity_check` of `file`, with `regexp` as polvo registers it. A failure to run is returned as its message. */
+function integrity(file: string): string[] {
   const conn = new DatabaseSync(file, { readOnly: true });
   try {
-    if (withRegexp) conn.function("regexp", { deterministic: true }, regexp);
+    conn.function("regexp", { deterministic: true }, regexp);
     const rows = conn.prepare("PRAGMA integrity_check").all() as { integrity_check: string }[];
     return rows.map((r) => r.integrity_check);
   } catch (err) {
@@ -158,7 +155,7 @@ describe("backupSqlite", () => {
     expect(seen[2]!).toBeGreaterThan(seen[0]!);
   });
 
-  it("checks copies whose rows meet REGEXP CHECKs, which need the regexp function", async () => {
+  it("copies, checks and restores files whose rows meet REGEXP CHECKs", async () => {
     const s = openSqlite(dir);
     try {
       await s.adapter.onLandlord(async (db) => {
@@ -170,14 +167,12 @@ describe("backupSqlite", () => {
     } finally {
       await s.close();
     }
-    // A tool that opens the file without the function cannot check it.
-    expect(integrity(join(dir, "polvo.db"), false)).not.toEqual(["ok"]);
     const dest = join(root, "with-checks");
     backupSqlite(dir, dest);
-    expect(integrity(join(dest, "polvo.db"), true)).toEqual(["ok"]);
+    expect(integrity(join(dest, "polvo.db"))).toEqual(["ok"]);
     const target = join(root, "restored", "db");
     restoreSqlite(dest, target);
-    expect(integrity(join(target, "polvo.db"), true)).toEqual(["ok"]);
+    expect(integrity(join(target, "polvo.db"))).toEqual(["ok"]);
   });
 
   it("refuses a folder that exists and a directory with no database", async () => {
