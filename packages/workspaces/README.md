@@ -14,7 +14,17 @@ const ws = createWorkspaces({ dataDir: "/var/lib/polvo", knownHostsFile: "/var/l
 
 `createWorkspaces(options)` returns the object below. Every path must sit inside `dataDir` when it is
 set. Errors are `WorkspaceError` with a `code` (`confinement`, `notfound`, `busy`, `refused`, `ci`,
-`config`, `conflict`, `base`, `empty`, `toolarge`, `sensitive`, `unsupported`, `git`).
+`config`, `conflict`, `base`, `empty`, `toolarge`, `sensitive`, `unsupported`, `git`). A
+`WorkspaceError` thrown for a caught failure carries it as `cause`.
+
+Two options are worth knowing (the full list is `WorkspacesOptions` in `src/types.ts`):
+
+- `log` (optional, a kernel `Logger`): where handled failures go, such as a best-effort cleanup
+  that left a folder behind or a GitHub call that answered `failed`. Default: nothing is logged.
+- `allowLoopbackHttp: { base }` (dev and test only): remotes under a loopback `http://` base (a
+  fake GitHub) may use plain http. The package reads no environment: the caller decides when to
+  pass it. The API passes it only outside production, from `POLVO_GITHUB_GIT_BASE`. The base must
+  still be a loopback address with no credentials.
 
 ### Mirrors (6.1)
 
@@ -114,9 +124,16 @@ configured in its own `.git/config`, as the harness user only.
 | `saveAttachment({ path, messageId, data, runAs })` | PNG, JPEG, WebP or GIF by magic bytes, at most 10 MB, at most four per message, under `.polvo/attachments/<messageId>/<n>.<ext>`. |
 | `attachmentPromptLine(relPaths)` | The prompt's last line listing them. |
 
-Pure helpers: `slugify`, `isSensitivePath`, `ciConfigPaths`, `assertPushable`, `pushRefspec`,
-`classifyRemoteUrl`, `stripUserInfo`, `parseGithubRemote`, `compareUrl`, `sniffImage`,
-`privilegedCommand`, `buildGitEnv`.
+Pure helpers: `slugify` (re-exported from `@polvo/base`), `isSensitivePath`, `ciConfigPaths`,
+`assertPushable`, `pushRefspec`, `classifyRemoteUrl`, `stripUserInfo`, `parseGithubRemote`,
+`compareUrl`, `sniffImage`, `privilegedCommand`, `buildGitEnv`.
+
+`hostGit(cwd, args, { home?, path?, timeoutMs?, ok? })` runs git in a host folder that is neither a
+mirror nor a checkout (the owner's project folder, a new empty project), with the same hardened env
+as every other git call here: no system or global config, no hooks, no prompt. `home` and `path`
+replace `HOME` and `PATH` so git is found where the host has it. An exit code not in `ok`
+(default `[0]`) throws `WorkspaceError("git")`. The API's settings routes use it
+(`apps/api/src/settings/folders.ts`) with the host's `HOME` and `PATH` from its config.
 
 ## Security notes
 
