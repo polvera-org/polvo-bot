@@ -1,5 +1,9 @@
 // The agent's folders from a create or patch body (multi-folder design): the default and the extras.
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { afterAll, describe, expect, it } from "vitest";
 
 import { foldersOf } from "../src/routes/agents.js";
 
@@ -61,5 +65,39 @@ describe("githubHttpsUrl", async () => {
     expect(githubHttpsUrl("ssh://git@github.com/acme/app.git")).toBe("https://github.com/acme/app.git");
     expect(githubHttpsUrl(" https://github.com/acme/app.git ")).toBe("https://github.com/acme/app.git");
     expect(githubHttpsUrl("git@gitlab.com:acme/app.git")).toBe("git@gitlab.com:acme/app.git");
+  });
+});
+
+describe("expandHome", async () => {
+  const { expandHome } = await import("../src/settings/folders.js");
+  it("takes the home folder from the host's settings, and leaves other paths alone", () => {
+    expect(expandHome("~", { home: "/home/owner" })).toBe("/home/owner");
+    expect(expandHome("~/polvo-workspaces/app", { home: "/home/owner" })).toBe(
+      "/home/owner/polvo-workspaces/app",
+    );
+    expect(expandHome("/srv/app", { home: "/home/owner" })).toBe("/srv/app");
+    expect(expandHome("~")).toBe(os.homedir());
+  });
+});
+
+describe("makeEmptyProject and folderProblem", async () => {
+  const { folderProblem, makeEmptyProject } = await import("../src/settings/folders.js");
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "polvo-folders-"));
+  afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+  const env = { home: tmp, path: process.env.PATH ?? null };
+
+  it("a new empty project is a git project with a first commit", async () => {
+    const dir = path.join(tmp, "fresh");
+    await makeEmptyProject(dir, "main", env);
+    expect(await folderProblem(dir, env)).toBeNull();
+  });
+
+  it("says what is wrong with a folder", async () => {
+    expect(await folderProblem(path.join(tmp, "missing"), env)).toMatchObject({ ok: false });
+    const plain = path.join(tmp, "plain");
+    mkdirSync(plain);
+    expect(await folderProblem(plain, env)).toMatchObject({
+      message: "That folder is not a git project.",
+    });
   });
 });

@@ -1,24 +1,30 @@
 // Workspace folders on this machine: `~` paths, the "new empty folder" option, and the plain
 // words for "can polvo open it?" (`POST /workspaces/:id/check`).
-import { execFile } from "node:child_process";
 import { mkdir, readdir, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 
 import type { WorkspaceCheckDto } from "@polvo/shared";
+import { hostGit, isWorkspaceError } from "@polvo/workspaces";
 
-const run = promisify(execFile);
+/**
+ * The host's HOME and PATH (`ApiConfig.hostEnv`). Unset: the user's home directory, and git looked
+ * for in the usual system folders.
+ */
+export interface HostDirs {
+  home?: string | null;
+  path?: string | null;
+}
 
 /** Where "A new empty folder" puts projects: `~/polvo-workspaces/<name>`. */
 export const NEW_FOLDERS = "polvo-workspaces";
 
-const homeDir = (): string => process.env.HOME || os.homedir();
+const homeDir = (env: HostDirs): string => env.home || os.homedir();
 
 /** `~` and `~/x` become absolute; anything else is left as written. */
-export function expandHome(p: string): string {
-  if (p === "~") return homeDir();
-  if (p.startsWith("~/")) return path.join(homeDir(), p.slice(2));
+export function expandHome(p: string, env: HostDirs = {}): string {
+  if (p === "~") return homeDir(env);
+  if (p.startsWith("~/")) return path.join(homeDir(env), p.slice(2));
   return p;
 }
 
@@ -26,22 +32,14 @@ export function expandHome(p: string): string {
 export const isNewFolderPath = (raw: string): boolean => raw.startsWith(`~/${NEW_FOLDERS}/`);
 
 /** git with no system or user config (no hooks, no signing), so the result is the same everywhere. */
-async function git(cwd: string, args: string[]): Promise<{ ok: boolean; out: string }> {
+async function git(cwd: string, args: string[], env: HostDirs): Promise<{ ok: boolean; out: string }> {
   try {
-    const r = await run("git", args, {
-      cwd,
-      timeout: 30_000,
-      env: {
-        PATH: process.env.PATH ?? "/usr/bin:/bin",
-        HOME: homeDir(),
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_TERMINAL_PROMPT: "0",
-      },
-    });
+    const r = await hostGit(cwd, args, { home: homeDir(env), path: env.path, timeoutMs: 30_000 });
     return { ok: true, out: r.stdout.trim() };
-  } catch {
-    return { ok: false, out: "" };
+  } catch (err) {
+    // A failed git command is the answer here (not a project, no commits); anything else is a bug.
+    if (isWorkspaceError(err, "git")) return { ok: false, out: "" };
+    throw err;
   }
 }
 
@@ -50,12 +48,12 @@ async function git(cwd: string, args: string[]): Promise<{ ok: boolean; out: str
  * which is what the workspaces package needs to mirror it. A folder that is there already and not
  * empty is left as it is (the check then says what is wrong with it, if anything).
  */
-export async function makeEmptyProject(dir: string, branch: string): Promise<void> {
+export async function makeEmptyProject(dir: string, branch: string, env: HostDirs = {}): Promise<void> {
   await mkdir(dir, { recursive: true, mode: 0o755 });
   if ((await readdir(dir)).length > 0) return;
   const id = ["-c", "user.name=polvo", "-c", "user.email=polvo@localhost", "-c", "commit.gpgsign=false"];
-  if (!(await git(dir, ["init", "-q", "-b", branch])).ok) throw new Error("git init failed");
-  if (!(await git(dir, [...id, "commit", "-q", "--allow-empty", "-m", "Start"])).ok)
+  if (!(await git(dir, ["init", "-q", "-b", branch], env)).ok) throw new Error("git init failed");
+  if (!(await git(dir, [...id, "commit", "-q", "--allow-empty", "-m", "Start"], env)).ok)
     throw new Error("the first commit failed");
 }
 
@@ -73,13 +71,14 @@ const noCommits: WorkspaceCheckDto = {
 };
 
 /** A path workspace's folder, as it is now. Null = fine. */
-export async function folderProblem(dir: string): Promise<WorkspaceCheckDto | null> {
+export async function folderProblem(dir: string, env: HostDirs = {}): Promise<WorkspaceCheckDto | null> {
+  // ignore: any stat failure reads as "not there", which is what the screen tells the owner
   const st = await stat(dir).catch(() => null);
   if (!st) return { ok: false, message: `The folder is not there any more (${dir}).`, fix: "Check the path, or remove this workspace." };
   if (!st.isDirectory()) return { ok: false, message: `${dir} is a file, not a folder.`, fix: "Pick the folder the project is in." };
-  const inside = await git(dir, ["rev-parse", "--is-inside-work-tree"]);
+  const inside = await git(dir, ["rev-parse", "--is-inside-work-tree"], env);
   if (!inside.ok) return notGit;
-  const head = await git(dir, ["rev-parse", "--verify", "-q", "HEAD"]);
+  const head = await git(dir, ["rev-parse", "--verify", "-q", "HEAD"], env);
   if (!head.ok) return noCommits;
   return null;
 }

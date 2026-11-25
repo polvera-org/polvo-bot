@@ -289,6 +289,23 @@ export interface GitCall {
   maxOutputBytes?: number;
 }
 
+/**
+ * git in a folder of the host's that is neither a mirror nor a checkout (the owner's project
+ * folder, a new empty project): the hardened env of `git` (no system or global config, no hooks, no
+ * prompt), run in `cwd`. `path` and `home` replace PATH and HOME when given, so git is found where
+ * the host has it. A non-zero exit not in `ok` throws WorkspaceError('git').
+ */
+export function hostGit(
+  cwd: string,
+  args: string[],
+  o: { home?: string | null; path?: string | null; timeoutMs?: number; ok?: number[] } = {},
+): Promise<ExecResult> {
+  const extraEnv: Record<string, string> = {};
+  if (o.home) extraEnv.HOME = o.home;
+  if (o.path) extraEnv.PATH = o.path;
+  return git(args, { cwd, extraEnv, timeoutMs: o.timeoutMs, ok: o.ok });
+}
+
 /** Run git with the hardened env. A non-zero exit not in `ok` throws WorkspaceError('git'). */
 export async function git(args: string[], c: GitCall = {}): Promise<ExecResult> {
   const pre: string[] = [];
