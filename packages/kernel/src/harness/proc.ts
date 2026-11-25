@@ -4,6 +4,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import type { Writable } from "node:stream";
+import { sleep } from "@polvo/base";
+import { isErrno } from "@polvo/base/node";
 
 import type { ProcessLimits, RunAs } from "../points/harness.js";
 
@@ -404,7 +406,7 @@ export function spawnHarness({
     try {
       process.kill(-pid!, sig);
     } catch {
-      /* group already gone */
+      // ignore: the group is already gone
     }
   };
   const groupAlive = () => {
@@ -412,7 +414,7 @@ export function spawnHarness({
       process.kill(-pid!, 0);
       return true;
     } catch (err) {
-      return (err as NodeJS.ErrnoException).code === "EPERM";
+      return isErrno(err, "EPERM");
     }
   };
 
@@ -429,7 +431,7 @@ export function spawnHarness({
           signalGroup("SIGKILL");
           killed = true;
         }
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+        await sleep(POLL_MS);
       }
       await exit;
     })();

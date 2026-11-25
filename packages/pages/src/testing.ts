@@ -187,5 +187,5 @@ export async function createTestPages(
     ...(o.log ? { log: o.log } : {}),
   });
   await service.init();
-  return { service, repo, spaces, dir, cleanup: () => removeAbs(dir).catch(() => undefined) };
+  return { service, repo, spaces, dir, cleanup: () => removeAbs(dir).catch(() => undefined) }; // ignore: a temp dir; the OS sweeps it
 }

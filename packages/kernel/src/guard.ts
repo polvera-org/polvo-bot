@@ -131,7 +131,7 @@ export function guard<T>(
           try {
             opts.onLate(value);
           } catch {
-            // onLate is cleanup after the caller has moved on; its failure has nowhere to go.
+            // ignore: onLate is cleanup after the caller has moved on; its failure has nowhere to go
           }
         }
       },

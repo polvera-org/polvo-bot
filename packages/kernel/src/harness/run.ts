@@ -146,7 +146,7 @@ export function failedHandle(
   q.put({ kind: "error", message, fatal: true, ...(o.retry === false ? { retry: false } : {}) });
   q.close();
   const exit = (async (): Promise<HarnessExit> => {
-    await prepared?.cleanup().catch(() => undefined);
+    await prepared?.cleanup().catch(() => undefined); // ignore: the start already failed and says so; cleanup is best effort
     return { code: null, signal: null, stderrTail: "" };
   })();
   return { events: q.iterable, cancel: () => exit.then(() => undefined), exit };

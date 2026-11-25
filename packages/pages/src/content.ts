@@ -30,18 +30,6 @@ export const CONTENT_TYPES: Readonly<Record<string, string>> = {
   webm: "video/webm",
 };
 
-export const TEXT_TYPES: ReadonlySet<string> = new Set([
-  "html",
-  "css",
-  "js",
-  "mjs",
-  "json",
-  "webmanifest",
-  "txt",
-  "xml",
-  "svg",
-]);
-
 const startsWith = (b: Buffer, sig: readonly number[], at = 0) =>
   b.length >= at + sig.length && sig.every((v, i) => b[at + i] === v);
 const ascii = (b: Buffer, from: number, to: number) => b.subarray(from, to).toString("latin1");
@@ -107,12 +95,14 @@ export function checkContent(file: string, data: Buffer): ContentCheck {
   try {
     text = utf8.decode(data);
   } catch {
+    // ignore: not UTF-8 is the answer, reported as an issue
     return { ok: false, issue: { reason: "not_utf8", message: `"${file}" is not valid UTF-8 text.`, file } };
   }
   if (ext === "json" || ext === "webmanifest") {
     try {
       JSON.parse(text);
     } catch {
+      // ignore: not JSON is the answer, reported as an issue
       return { ok: false, issue: { reason: "invalid_json", message: `"${file}" is not valid JSON.`, file } };
     }
   }

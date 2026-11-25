@@ -59,13 +59,13 @@ export function createFailureLedger(o: { log: Logger; now?: () => number }): Fai
         if (e.consecutive >= DEGRADED_AFTER && e.degradedSince === null) {
           e.degradedSince = t;
           o.log.warn(
-            { plugin: pluginId, space: spaceId, op, err: e.lastError },
+            { plugin: pluginId, space: spaceId, op, err: error },
             "plugin degraded: repeated failures",
           );
         }
         entries.set(k, e);
       } catch {
-        // A sink never throws.
+        // ignore: a sink never throws, and a failure to record one has nowhere to go
       }
     },
     ok(spaceId, pluginId) {

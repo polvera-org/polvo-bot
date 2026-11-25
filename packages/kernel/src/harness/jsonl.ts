@@ -13,6 +13,7 @@ export function parseJsonLine(line: string): Record<string, unknown> | undefined
       ? (value as Record<string, unknown>)
       : undefined;
   } catch {
+    // ignore: not JSON (a banner or a truncated line), so it is not a message
     return undefined;
   }
 }

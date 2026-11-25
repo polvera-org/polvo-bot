@@ -1,6 +1,6 @@
 // Bundled content (architecture 3.5): agents, skills and automations as data. Installing an entry
 // copies it into the space's tables; the copy is then ordinary, editable content.
-import { createHash } from "node:crypto";
+import { sha256Hex } from "@polvo/base/node";
 
 import { z } from "zod";
 
@@ -131,4 +131,4 @@ export function canonicalJson(value: unknown): string {
  * this over the same projection of an entry, so "edited" is `content_hash <> source_hash`.
  */
 export const contentHash = (value: unknown): string =>
-  createHash("sha256").update(canonicalJson(value)).digest("hex");
+  sha256Hex(canonicalJson(value));
