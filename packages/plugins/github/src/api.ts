@@ -30,9 +30,8 @@ export class GithubError extends CodedError<GithubErrorKind> {
     readonly acceptedPermissions: string | null = null,
     /** For `rate_limited`: when the limit resets. */
     readonly resetAt: Date | null = null,
-    options: { cause?: unknown } = {},
   ) {
-    super(kind, message, options);
+    super(kind, message);
     this.name = "GithubError";
     this.kind = kind;
   }
