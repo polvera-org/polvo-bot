@@ -118,7 +118,7 @@ describe.skipIf(!reachable)("market contract (web client against the composed se
     const installed = autos.filter((a) => /morning/i.test(a.name));
     expect(installed).toHaveLength(1);
     expect(installed[0]!.enabled).toBe(false);
-    expect(z.array(agentSchema).parse(await agents.listAgents()).map((a) => a.name)).toContain("Juno");
+    expect(z.array(agentSchema).parse(await agents.listAgents()).map((a) => a.name)).toContain("Polvo");
     // Undone whole (agent and skills too), so the later tests see the catalog as before.
     await web.undoMarketInstall("core/morning-summary", r.added.map((a) => a.id));
     expect((await list()).find((x) => x.id === "core/morning-summary")!.installed).toBe(false);
