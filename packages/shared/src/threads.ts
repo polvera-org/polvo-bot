@@ -261,6 +261,12 @@ export const threadSettingsInput = z
   .extend(workAnswer);
 export type ThreadSettingsInput = z.infer<typeof threadSettingsInput>;
 
+/**
+ * `POST /api/agents/:id/chat` (no body) answers the agent's main chat as a `ThreadDto`, made on
+ * first use. 409 `no_direct_chat` for an agent only other agents ask, 409 `paused` when a paused
+ * agent has none yet.
+ */
+
 /** `POST /api/agents/:id/threads`: a new chat with the agent. */
 export const threadCreateInput = z.object({ title: z.string().trim().min(1).max(120).optional() });
 export type ThreadCreateInput = z.input<typeof threadCreateInput>;
