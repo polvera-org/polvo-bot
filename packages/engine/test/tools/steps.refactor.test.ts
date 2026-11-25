@@ -171,7 +171,15 @@ describe("context", () => {
     const a = openCall(state({ scope, call: { ...state().call, toolCallId: "tc" } }, deps));
     expect(a.live.ctx.callId).toBe("tc");
     expect(a.live.ctx.idempotencyKey).toBe("tc");
-    expect(a.live.ctx.run).toMatchObject({ runId: "r", agentId: "ag" });
+    expect(a.live.ctx.run).toMatchObject({ runId: "r", agentId: "ag", credentialIds: [] });
+    const granted = openCall(
+      state({ scope, call: { ...state().call, grants: { tools: ["t_echo"], credentials: ["c1"] } } }, deps),
+    );
+    expect(granted.live.ctx.run?.credentialIds).toEqual(["c1"]);
+    const slots = openCall(
+      state({ scope, call: { ...state().call, grants: { tools: ["t_echo"], credentials: "plugin_slots" } } }, deps),
+    );
+    expect(slots.live.ctx.run?.credentialIds).toEqual([]);
     run.abort();
     expect(a.live.abort.signal.aborted).toBe(true);
 

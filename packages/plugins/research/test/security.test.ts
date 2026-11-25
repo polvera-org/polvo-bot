@@ -45,7 +45,7 @@ function ctxWith(o: {
   return {
     space,
     services,
-    ...(o.run ? { run: { runId: "r1", sessionId: "s", agentId: "a", checkoutPath: null } } : {}),
+    ...(o.run ? { run: { runId: "r1", sessionId: "s", agentId: "a", checkoutPath: null, credentialIds: [] } } : {}),
   } as unknown as ToolCallContext;
 }
 

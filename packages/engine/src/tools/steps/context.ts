@@ -25,6 +25,7 @@ export function openCall(s: CallState): { live: LiveCall; close: () => void } {
             agentId: scope.agentId,
             checkoutPath: scope.checkoutPath,
             workdir: scope.workdir,
+            credentialIds: Array.isArray(call.grants.credentials) ? call.grants.credentials : [],
           },
         }
       : {}),

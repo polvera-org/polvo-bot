@@ -70,7 +70,7 @@ describe("site to live page", () => {
   it.skipIf(!LOOPBACK)("deploys with the tool, publishes through an approval and serves it", async () => {
     const fakes = createFakeServices();
     for (const t of pageTools(pages.service)) fakes.tools.add(t);
-    const runRef = { runId: randomUUID(), sessionId: randomUUID(), agentId: randomUUID(), checkoutPath: checkout };
+    const runRef = { runId: randomUUID(), sessionId: randomUUID(), agentId: randomUUID(), checkoutPath: checkout, credentialIds: [] };
     const { ctx, emitted } = createToolContext({ space, run: runRef, services: fakes.services });
     const deployTool = pageTools(pages.service).find((t) => t.name === "page_deploy")!;
     const deployed = await deployTool.execute({ name: "launch", title: "Launch day" }, ctx);
