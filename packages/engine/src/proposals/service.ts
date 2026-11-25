@@ -133,7 +133,8 @@ export function createProposals(d: ProposalDeps) {
     parentOpened: bind(parentOpened),
     retarget: bind(retarget),
     checked: bind(checked),
-    blockAbove: async (space: SpaceRef, id: string) => blockAbove(c, space, await mustRow(space, id)),
+    blockAbove: async (space: SpaceRef, id: string) =>
+      blockAbove(c, space, await mustRow(space, id)),
     recover: bind(recover),
     prBaseMoved: bind(prBaseMoved),
     remoteMoved: bind(remoteMoved),

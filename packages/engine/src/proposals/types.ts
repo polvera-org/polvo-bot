@@ -37,13 +37,7 @@ export const LIVE: readonly ProposalState[] = [
   "blocked",
   "failed",
 ];
-export const ALL: readonly ProposalState[] = [
-  ...LIVE,
-  "merged",
-  "closed",
-  "rejected",
-  "withdrawn",
-];
+export const ALL: readonly ProposalState[] = [...LIVE, "merged", "closed", "rejected", "withdrawn"];
 /** What the owner may reject, and what whoever proposed it may withdraw. */
 export const REJECTABLE: readonly ProposalState[] = ["proposed", "approved", "failed", "blocked"];
 export const WITHDRAWABLE: readonly ProposalState[] = ["proposed", "failed", "blocked"];

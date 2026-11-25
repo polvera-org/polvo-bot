@@ -16,10 +16,18 @@ import type { ThreadsCtx } from "./ctx.js";
 import { key, refOf, threadOf } from "./ctx.js";
 import type { ChatCreate } from "./types.js";
 
-export async function create(c: ThreadsCtx, space: SpaceRef, agentId: string, o: ChatCreate = {}): Promise<ThreadRef> {
+export async function create(
+  c: ThreadsCtx,
+  space: SpaceRef,
+  agentId: string,
+  o: ChatCreate = {},
+): Promise<ThreadRef> {
   const origin = o.origin ?? "owner";
   if ((origin === "channel") !== Boolean(o.originKey))
-    throw new EngineError("invalid", "A conversation key is given for a chat a channel made, and only then.");
+    throw new EngineError(
+      "invalid",
+      "A conversation key is given for a chat a channel made, and only then.",
+    );
   if ((origin === "child") !== Boolean(o.parentThreadId))
     throw new EngineError("invalid", "A lead's chat is given for a child chat, and only then.");
   const title = (o.title ?? "").trim().slice(0, 120);
@@ -49,7 +57,12 @@ export async function create(c: ThreadsCtx, space: SpaceRef, agentId: string, o:
   return thread;
 }
 
-export async function rename(c: ThreadsCtx, space: SpaceRef, threadId: string, title: string): Promise<void> {
+export async function rename(
+  c: ThreadsCtx,
+  space: SpaceRef,
+  threadId: string,
+  title: string,
+): Promise<void> {
   const clean = title.trim();
   if (!clean || clean.length > 120)
     throw new EngineError("invalid", "A chat's title has 1 to 120 characters.");

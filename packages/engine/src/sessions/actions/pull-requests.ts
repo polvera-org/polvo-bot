@@ -2,7 +2,14 @@
 // the owner approves the card, and the approval is bound to the exact branch, commit and remote
 // (CHAT-27). The owner's "Open a pull request" on a chat's main folder goes through its proposal.
 import type { Approval, SpaceRef } from "@polvo/kernel";
-import { appendMessage, getSession, getSpaceSettings, getWorkspace, updateSession, updateSessionWorkspace } from "@polvo/db";
+import {
+  appendMessage,
+  getSession,
+  getSpaceSettings,
+  getWorkspace,
+  updateSession,
+  updateSessionWorkspace,
+} from "@polvo/db";
 import type { Workspace } from "@polvo/db";
 import { stripUserInfo } from "@polvo/workspaces";
 import type { CheckoutRef, CheckoutStatus, Workspaces } from "@polvo/workspaces";
@@ -100,8 +107,7 @@ export async function requestPr(
   const workspace = await getWorkspace(space, workspaceId);
   if (!workspace?.remoteUrl)
     throw new EngineError("refused", "This workspace has no remote to push to.");
-  if (!workspace.baseBranch)
-    throw new EngineError("refused", "This workspace has no base branch.");
+  if (!workspace.baseBranch) throw new EngineError("refused", "This workspace has no base branch.");
   let st: CheckoutStatus;
   try {
     st = await c.workspaces.status(ref);
@@ -180,7 +186,10 @@ export async function requestPr(
       .branchChanges(ref)
       .then((changes) => changes.files)
       .catch((err: unknown) => {
-        c.d.log.warn({ err, sessionId }, "could not list the branch's files: the writeup goes without");
+        c.d.log.warn(
+          { err, sessionId },
+          "could not list the branch's files: the writeup goes without",
+        );
         return [] as string[];
       });
     written = await writeupOf(c, space, session, ref, {
@@ -340,7 +349,10 @@ export async function executeApproved(
     outcome.ok = false;
     outcome.error = message;
     await say(`The push did not go through: ${message}`).catch((sayErr: unknown) => {
-      c.d.log.warn({ err: sayErr, sessionId: b.sessionId }, "could not tell the chat about its push");
+      c.d.log.warn(
+        { err: sayErr, sessionId: b.sessionId },
+        "could not tell the chat about its push",
+      );
     });
     await c.audit.record(space, {
       actor: by,
@@ -350,7 +362,10 @@ export async function executeApproved(
     });
   } finally {
     const session = await getSession(space, b.sessionId).catch((readErr: unknown) => {
-      c.d.log.warn({ err: readErr, sessionId: b.sessionId }, "could not read a pushed chat: its thread is not refreshed");
+      c.d.log.warn(
+        { err: readErr, sessionId: b.sessionId },
+        "could not read a pushed chat: its thread is not refreshed",
+      );
       return null;
     });
     if (session?.threadId)
@@ -401,12 +416,18 @@ export async function approvedProposal(
     error = c.redactor.redactError(shown);
     c.d.log.warn({ sessionId: b.sessionId, err: shown }, "push failed");
     await say(`The push did not go through: ${error}`).catch((sayErr: unknown) => {
-      c.d.log.warn({ err: sayErr, sessionId: b.sessionId }, "could not tell the chat about its push");
+      c.d.log.warn(
+        { err: sayErr, sessionId: b.sessionId },
+        "could not tell the chat about its push",
+      );
     });
   } finally {
     if (error) {
       const session = await getSession(space, b.sessionId).catch((readErr: unknown) => {
-        c.d.log.warn({ err: readErr, sessionId: b.sessionId }, "could not read a pushed chat: its listeners get no thread");
+        c.d.log.warn(
+          { err: readErr, sessionId: b.sessionId },
+          "could not read a pushed chat: its listeners get no thread",
+        );
         return null;
       });
       await tellPublished(c, space, {

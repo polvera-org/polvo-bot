@@ -7,7 +7,10 @@ export const GITHUB_TOKEN_SLOT = "token";
 
 /** A clone URL on GitHub (or on the configured fake in tests). */
 export function isGithubUrl(url: string, gitBase?: string | null): boolean {
-  if (gitBase && (url === gitBase || url.startsWith(gitBase.endsWith("/") ? gitBase : `${gitBase}/`)))
+  if (
+    gitBase &&
+    (url === gitBase || url.startsWith(gitBase.endsWith("/") ? gitBase : `${gitBase}/`))
+  )
     return true;
   try {
     const u = new URL(url);
@@ -33,11 +36,11 @@ export function cloneProblem(
 ): string {
   const url = workspace.cloneUrl;
   if (workspace.sourceKind !== "clone" || !url || !isGithubUrl(url, gitBase)) return detail;
-  const refused = /authentication|could not read username|not found|403|401|terminal prompts disabled|repository .* does not exist/i;
+  const refused =
+    /authentication|could not read username|not found|403|401|terminal prompts disabled|repository .* does not exist/i;
   if (!refused.test(detail)) return detail;
   const repo = repoNameOf(url);
   return workspace.cloneCredentialId
     ? `Your GitHub token can't read ${repo}. In GitHub, give the token access to this repository (Contents: read and write), then try again.`
     : `polvo can't read ${repo}. If it is private, connect GitHub first (Plugins → GitHub), then add the folder again.`;
 }
-

@@ -66,10 +66,7 @@ export async function nextSegment(
       if (isWorkspaceError(err, "busy") || isEngineError(err, "busy"))
         return { ok: false, reason: "busy", runId: null };
       // The folder is gone or unreadable: there is nothing to carry and nothing to lose track of.
-      c.log.warn(
-        { sessionId: current.id, err },
-        "could not read the checkout",
-      );
+      c.log.warn({ sessionId: current.id, err }, "could not read the checkout");
     }
     if (state) {
       carry = sameWorkspace;
@@ -176,14 +173,15 @@ export async function compactNow(
  * A fresh conversation (/clear) starts in the agent's default folder as it is now (null:
  * scratch), not in the folder the last one used. Undefined: it already is there, or no agent.
  */
-export async function freshFolder(space: SpaceRef, thread: Thread): Promise<string | null | undefined> {
+export async function freshFolder(
+  space: SpaceRef,
+  thread: Thread,
+): Promise<string | null | undefined> {
   const agentId = thread.agentId;
   if (!agentId) return undefined;
   const agent = await getAgent(space, agentId);
   if (!agent || agent.deletedAt) return undefined;
-  const current = thread.currentSessionId
-    ? await getSession(space, thread.currentSessionId)
-    : null;
+  const current = thread.currentSessionId ? await getSession(space, thread.currentSessionId) : null;
   const want = agent.defaultWorkspaceId ?? null;
   if (want) {
     const ws = await getWorkspace(space, want);

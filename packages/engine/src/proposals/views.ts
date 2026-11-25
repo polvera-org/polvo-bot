@@ -61,7 +61,11 @@ export async function list(
  * The stack a chat shows: its lead's proposals when it is a child, else its own. Live ones,
  * bottom-up, then the ten that ended last.
  */
-export async function forThread(c: ProposalCtx, space: SpaceRef, threadId: string): Promise<ProposalView[]> {
+export async function forThread(
+  c: ProposalCtx,
+  space: SpaceRef,
+  threadId: string,
+): Promise<ProposalView[]> {
   await c.ops.ready(space);
   const { leadThreadId } = await leadOfThread(space, threadId);
   const rows = await listProposals(space, { leadThreadId, states: ALL });
@@ -92,7 +96,10 @@ export async function diff(
   const row = await getProposal(space, id);
   if (!row) return null;
   const pin = await c.ops.pinOf(space, row).catch((err: unknown) => {
-    c.log.debug({ err, proposalId: row.id }, "could not read a proposal's copy: the diff reads the mirror");
+    c.log.debug(
+      { err, proposalId: row.id },
+      "could not read a proposal's copy: the diff reads the mirror",
+    );
     return null;
   });
   const d = await c.session.rangeDiff(space, {
@@ -127,7 +134,10 @@ export async function liveOf(
 
 /** Waits on the owner (design 2.4). */
 export const isWaiting = (p: Pick<ProposalView, "state" | "unpushed">): boolean =>
-  p.state === "proposed" || p.state === "failed" || p.state === "blocked" || (p.state === "open" && p.unpushed);
+  p.state === "proposed" ||
+  p.state === "failed" ||
+  p.state === "blocked" ||
+  (p.state === "open" && p.unpushed);
 
 export function viewOfRow(
   r: Proposal,
@@ -135,7 +145,9 @@ export function viewOfRow(
   agentName: string | null,
   workspaceName: string | null,
 ): ProposalView {
-  const title = thread ? thread.title.trim() || (thread.isDefault ? (agentName ?? "") : "New chat") : "";
+  const title = thread
+    ? thread.title.trim() || (thread.isDefault ? (agentName ?? "") : "New chat")
+    : "";
   return {
     id: r.id,
     leadThreadId: r.leadThreadId,

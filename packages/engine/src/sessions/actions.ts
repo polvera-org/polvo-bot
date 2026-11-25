@@ -50,7 +50,12 @@ export type {
   SessionStatus,
   SyncResult,
 } from "./actions/types.js";
-export { GITHUB_PLUGIN_ID, GITHUB_TOKEN_SLOT, cloneProblem, isGithubUrl } from "./actions/github.js";
+export {
+  GITHUB_PLUGIN_ID,
+  GITHUB_TOKEN_SLOT,
+  cloneProblem,
+  isGithubUrl,
+} from "./actions/github.js";
 export { HELPER_SESSION_REFUSAL } from "./actions/ctx.js";
 export { nextRemoteNames, remoteNameCandidates } from "../proposals/publish.js";
 export { asEngineError, shortReason } from "./errors.js";
@@ -83,7 +88,12 @@ export function createSessionActions(d: SessionActionsDeps) {
     rt: SpaceRuntime,
     session: Session,
     ref: CheckoutRef,
-    o: { message?: string; by: { userId: string }; folder?: SessionWorkspace | null; lease?: Release },
+    o: {
+      message?: string;
+      by: { userId: string };
+      folder?: SessionWorkspace | null;
+      lease?: Release;
+    },
   ) => commitRef(c, space, { rt, session, ref }, o);
   /** Removes the checkout and its branch (`checkout.ts`). */
   const discardRefOf = (

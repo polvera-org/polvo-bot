@@ -110,9 +110,7 @@ export function createReports(ctx: Ctx): Reports {
     // 1. Approved merges first (`merge-review`).
     await ctx
       .mergeApproved(space, leadThreadId)
-      .catch((err: unknown) =>
-        log.error({ leadThreadId, err }, "approved merges failed"),
-      );
+      .catch((err: unknown) => log.error({ leadThreadId, err }, "approved merges failed"));
 
     // 2. A lead chat that cannot take a message.
     const thread = await getThread(space, leadThreadId);
@@ -180,10 +178,7 @@ export function createReports(ctx: Ctx): Reports {
         idempotencyKey: batchKey(rows),
       });
     } catch (err) {
-      log.warn(
-        { leadThreadId, err },
-        "children's reports could not be delivered yet",
-      );
+      log.warn({ leadThreadId, err }, "children's reports could not be delivered yet");
       return;
     }
 

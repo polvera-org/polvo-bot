@@ -158,10 +158,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
         );
       else await workspaces.updateBase({ mirrorPath });
     } catch (err) {
-      deps.log.warn(
-        { workspaceId: workspace.id, err },
-        "could not refresh the workspace's base",
-      );
+      deps.log.warn({ workspaceId: workspace.id, err }, "could not refresh the workspace's base");
     }
   }
 
@@ -200,9 +197,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
             memoryDir: memory.dir,
             runAs: rt.runAs,
           })
-          .catch((err: unknown) =>
-            deps.log.warn({ err }, "could not link agent memory"),
-          );
+          .catch((err: unknown) => deps.log.warn({ err }, "could not link agent memory"));
         const ref = extraCheckoutRefOf(spaces, rt, row)!;
         extras.push({ workspace, path: row.checkoutPath, branch: row.branch, checkout: ref });
         continue;
@@ -238,10 +233,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
           made = await make(slug);
         }
       } catch (err) {
-        deps.log.warn(
-          { workspaceId: workspace.id, err },
-          "could not prepare an extra folder",
-        );
+        deps.log.warn({ workspaceId: workspace.id, err }, "could not prepare an extra folder");
         skipped.push(
           `The folder "${workspace.name}" could not be prepared, so it is not available in this run.`,
         );
@@ -296,9 +288,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
           memoryDir: memory.dir,
           runAs: rt.runAs,
         })
-        .catch((err: unknown) =>
-          deps.log.warn({ err }, "could not link agent memory"),
-        );
+        .catch((err: unknown) => deps.log.warn({ err }, "could not link agent memory"));
       return {
         path: session.checkoutPath,
         checkout: checkoutRefOf(spaces, rt, session),
@@ -411,7 +401,10 @@ export function createWorkdirs(deps: WorkdirDeps) {
     if (pin.mode === "edit" && !pin.branch)
       throw new EngineError("invalid", "An edit checkout needs its agent/* branch.");
     if (pin.merge && (pin.mode !== "edit" || !pin.baseRef || !isBranchName(pin.baseRef)))
-      throw new EngineError("invalid", "A merge needs an edit checkout and the pull request's base branch.");
+      throw new EngineError(
+        "invalid",
+        "A merge needs an edit checkout and the pull request's base branch.",
+      );
     const mirrorPath = spaces.paths(rt).mirror(workspace.id);
     // A base name git allows but our check refuses (rare) would fail the whole review: the diff is
     // made against the folder's base instead, and meta.json says so (review m5).
@@ -449,7 +442,9 @@ export function createWorkdirs(deps: WorkdirDeps) {
         throw new EngineError("conflict", deps.redactor.redact(err.message));
       // A base sync whose merge is not the agent's to resolve (guarded conflicts, nothing to merge).
       if (pin.merge && isWorkspaceError(err, "refused"))
-        throw new EngineError("refused", deps.redactor.redact(err.message), { reason: "merge_refused" });
+        throw new EngineError("refused", deps.redactor.redact(err.message), {
+          reason: "merge_refused",
+        });
       if (isWorkspaceError(err))
         throw new EngineError(
           "workspace_unavailable",

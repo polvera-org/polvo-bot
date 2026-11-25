@@ -42,7 +42,12 @@ export async function toPublishing(
   });
 }
 
-export async function startPublish(c: ProposalCtx, space: SpaceRef, row: Proposal, wait: boolean): Promise<void> {
+export async function startPublish(
+  c: ProposalCtx,
+  space: SpaceRef,
+  row: Proposal,
+  wait: boolean,
+): Promise<void> {
   c.state.inFlight.add(row.id);
   const run = () =>
     publish(c, space, row.id).finally(() => {
@@ -50,7 +55,10 @@ export async function startPublish(c: ProposalCtx, space: SpaceRef, row: Proposa
     });
   if (wait) {
     await run().catch((err: unknown) =>
-      c.log.error({ proposalId: row.id, err: c.redactErr(err) }, "a proposal could not be published"),
+      c.log.error(
+        { proposalId: row.id, err: c.redactErr(err) },
+        "a proposal could not be published",
+      ),
     );
     return;
   }
@@ -71,13 +79,25 @@ export const say = (space: SpaceRef, sessionId: string, text: string, card?: unk
  * The title and body of an open pull request, as approved, sent with its update (`PATCH`). A
  * folder without a token credential sends nothing; a refusal is logged and the push still counts.
  */
-export async function sendText(c: ProposalCtx, space: SpaceRef, workspace: Workspace, row: Proposal, number: number) {
+export async function sendText(
+  c: ProposalCtx,
+  space: SpaceRef,
+  workspace: Workspace,
+  row: Proposal,
+  number: number,
+) {
   const remoteUrl = workspace.remoteUrl;
   if (!workspace.pushCredentialId || !remoteUrl) return;
   try {
     const r = await c.d.credentials.withGitAuth(space, workspace.pushCredentialId, (auth) =>
       auth.kind === "token"
-        ? c.workspaces.updatePr({ remoteUrl, number, token: auth.token, title: row.title, body: row.body })
+        ? c.workspaces.updatePr({
+            remoteUrl,
+            number,
+            token: auth.token,
+            title: row.title,
+            body: row.body,
+          })
         : Promise.resolve(null),
     );
     if (r && !r.ok)
@@ -86,7 +106,10 @@ export async function sendText(c: ProposalCtx, space: SpaceRef, workspace: Works
         "the pull request's title and body were not updated",
       );
   } catch (err) {
-    c.log.warn({ proposalId: row.id, err: c.redactErr(err) }, "the pull request's title and body were not updated");
+    c.log.warn(
+      { proposalId: row.id, err: c.redactErr(err) },
+      "the pull request's title and body were not updated",
+    );
   }
 }
 
@@ -104,14 +127,16 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
   let threadForInfo: string | null = row.sourceThreadId;
   try {
     const pin = await c.ops.pinOf(space, row);
-    if (!pin.ref || !pin.session) throw new EngineError("no_checkout", "This chat has no workspace folder.");
+    if (!pin.ref || !pin.session)
+      throw new EngineError("no_checkout", "This chat has no workspace folder.");
     sessionId = pin.session.id;
     threadForInfo = pin.session.threadId;
     const st = await c.workspaces.status(pin.ref);
     if (st.tipSha !== row.tipSha || !st.clean)
       throw new EngineError("conflict", "the branch changed after the approval");
     const workspace = await getWorkspace(space, row.workspaceId);
-    if (!workspace?.remoteUrl) throw new EngineError("refused", "This workspace has no remote to push to.");
+    if (!workspace?.remoteUrl)
+      throw new EngineError("refused", "This workspace has no remote to push to.");
     const parent = row.parentId ? await getProposal(space, row.parentId) : null;
     if (!parentReady(row, parent))
       throw new EngineError(
@@ -142,9 +167,11 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
           lines: [row.lines, m.lines],
         },
       });
-      await say(space, pin.session.id, `Nothing was pushed: ${BASE_MOVED_NOTE}`).catch((err: unknown) => {
-        c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
-      });
+      await say(space, pin.session.id, `Nothing was pushed: ${BASE_MOVED_NOTE}`).catch(
+        (err: unknown) => {
+          c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
+        },
+      );
       return;
     }
     // An update whose branch gained commits on GitHub (a fix landed on it) would be refused as not
@@ -157,9 +184,11 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
         action: "proposal.remote_moved",
         detail: { pushedSha: row.pushedSha },
       });
-      await say(space, pin.session.id, `Nothing was pushed: ${REMOTE_MOVED_NOTE}`).catch((err: unknown) => {
-        c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
-      });
+      await say(space, pin.session.id, `Nothing was pushed: ${REMOTE_MOVED_NOTE}`).catch(
+        (err: unknown) => {
+          c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
+        },
+      );
       return;
     }
     const out = await publishBranch(c.d, space, {
@@ -180,7 +209,10 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
     // An approved update of an open pull request also sends the title and body it was approved with.
     if (update && prNumber) await sendText(c, space, workspace, row, prNumber);
     // The chat hears it first: by the time anyone sees the row open, the note is there.
-    const opened = { ...(out.prUrl ? { prUrl: out.prUrl, changes: "pr_open" as const } : {}), tipSha: row.tipSha };
+    const opened = {
+      ...(out.prUrl ? { prUrl: out.prUrl, changes: "pr_open" as const } : {}),
+      tipSha: row.tipSha,
+    };
     await updateSession(space, pin.session.id, opened).catch((err: unknown) =>
       c.log.warn(
         { proposalId: row.id, err: c.redactErr(err) },
@@ -234,7 +266,13 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
       actor: by,
       action: "session.pr",
       target: pin.session.id,
-      detail: { proposalId: row.id, branch: row.branch, remoteBranch: out.remoteBranch, sha: row.tipSha, prUrl: out.prUrl },
+      detail: {
+        proposalId: row.id,
+        branch: row.branch,
+        remoteBranch: out.remoteBranch,
+        sha: row.tipSha,
+        prUrl: out.prUrl,
+      },
     });
     await c.session.tellPublished(space, {
       sessionId: pin.session.id,
@@ -257,9 +295,11 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
       detail: { ok: false, error: message, update },
     });
     if (sessionId) {
-      await say(space, sessionId, `The push did not go through: ${message}`).catch((err: unknown) => {
-        c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
-      });
+      await say(space, sessionId, `The push did not go through: ${message}`).catch(
+        (err: unknown) => {
+          c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
+        },
+      );
       await c.audit.record(space, {
         actor: by,
         action: "session.pr",
@@ -282,7 +322,11 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
  * `lower` is open: the proposals on it learn its final remote name, and the approved ones go
  * out, oldest first. Exported for the watcher (S8) as `parentOpened`.
  */
-export async function publishAbove(c: ProposalCtx, space: SpaceRef, lower: Proposal): Promise<void> {
+export async function publishAbove(
+  c: ProposalCtx,
+  space: SpaceRef,
+  lower: Proposal,
+): Promise<void> {
   const above = await listProposals(space, {
     parentId: lower.id,
     states: ["proposed", "approved", "failed"],

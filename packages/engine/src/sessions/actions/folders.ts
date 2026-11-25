@@ -29,7 +29,11 @@ import type { FolderFreshness, SyncResult } from "./types.js";
 const FETCH_TTL_MS = 60_000;
 
 /** Clones a workspace's mirror and records the outcome on its row. Never throws for a clone failure. */
-export async function prepareWorkspace(c: SessionActionsCtx, space: SpaceRef, workspaceId: string): Promise<Workspace | null> {
+export async function prepareWorkspace(
+  c: SessionActionsCtx,
+  space: SpaceRef,
+  workspaceId: string,
+): Promise<Workspace | null> {
   const rt = await c.spaces.resolve(space);
   const workspace = await getWorkspace(space, workspaceId);
   if (!workspace) throw new EngineError("not_found", "That workspace does not exist.");
@@ -42,9 +46,14 @@ export async function prepareWorkspace(c: SessionActionsCtx, space: SpaceRef, wo
     // Mirrors are host-owned; the space's harness group may read them (architecture 6.1).
     await mkdir(path.dirname(mirrorPath), { recursive: true, mode: 0o750 });
     if (rt.gid !== null)
-      await chown(path.dirname(mirrorPath), process.getuid?.() ?? -1, rt.gid).catch((err: unknown) => {
-        c.d.log.warn({ err, workspaceId }, "could not give the mirrors' folder to the space's group");
-      });
+      await chown(path.dirname(mirrorPath), process.getuid?.() ?? -1, rt.gid).catch(
+        (err: unknown) => {
+          c.d.log.warn(
+            { err, workspaceId },
+            "could not give the mirrors' folder to the space's group",
+          );
+        },
+      );
     const clone = (auth?: Parameters<Workspaces["createMirror"]>[0]["auth"]) =>
       c.workspaces.createMirror({ source, mirrorPath, gid: rt.gid, ...(auth ? { auth } : {}) });
     let made: { defaultBranch: string; remoteUrl: string | null } | null = null;
@@ -74,7 +83,11 @@ export async function prepareWorkspace(c: SessionActionsCtx, space: SpaceRef, wo
 }
 
 /** The GitHub token's credential id for a GitHub clone URL, when the plugin has one. */
-export async function gitCredentialFor(c: SessionActionsCtx, space: SpaceRef, cloneUrl: string): Promise<string | null> {
+export async function gitCredentialFor(
+  c: SessionActionsCtx,
+  space: SpaceRef,
+  cloneUrl: string,
+): Promise<string | null> {
   if (!isGithubUrl(cloneUrl, c.d.githubGitBase)) return null;
   return (await getCredentialBySlot(space, GITHUB_PLUGIN_ID, GITHUB_TOKEN_SLOT))?.id ?? null;
 }
@@ -114,11 +127,16 @@ export async function foldersOf(space: SpaceRef, session: Session) {
   const out: { workspaceId: string; baseSha: string }[] = [];
   if (session.workspaceId && session.checkoutPath && session.baseSha)
     out.push({ workspaceId: session.workspaceId, baseSha: session.baseSha });
-  for (const r of rows) if (r.checkoutPath) out.push({ workspaceId: r.workspaceId, baseSha: r.baseSha });
+  for (const r of rows)
+    if (r.checkoutPath) out.push({ workspaceId: r.workspaceId, baseSha: r.baseSha });
   return out;
 }
 
-export async function freshness(c: SessionActionsCtx, space: SpaceRef, sessionId: string): Promise<FolderFreshness[]> {
+export async function freshness(
+  c: SessionActionsCtx,
+  space: SpaceRef,
+  sessionId: string,
+): Promise<FolderFreshness[]> {
   const rt = await c.spaces.resolve(space);
   const session = await getSession(space, sessionId);
   if (!session) throw new EngineError("not_found", "That chat does not exist.");
@@ -134,10 +152,18 @@ export async function freshness(c: SessionActionsCtx, space: SpaceRef, sessionId
         baseSha: f.baseSha,
       })
       .catch((err: unknown) => {
-        c.d.log.debug({ err, workspaceId: workspace.id }, "could not count how far a folder is behind");
+        c.d.log.debug(
+          { err, workspaceId: workspace.id },
+          "could not count how far a folder is behind",
+        );
         return null;
       });
-    items.push({ workspaceId: workspace.id, name: workspace.name, baseBranch: workspace.baseBranch, behind });
+    items.push({
+      workspaceId: workspace.id,
+      name: workspace.name,
+      baseBranch: workspace.baseBranch,
+      behind,
+    });
   }
   return items;
 }
@@ -157,9 +183,13 @@ export async function sync(
   const ref = need(maybe);
   const workspaceId = folder ? folder.workspaceId : session.workspaceId!;
   const workspace = await getWorkspace(space, workspaceId);
-  if (!workspace?.baseBranch) throw new EngineError("no_checkout", "That folder has no base branch.");
+  if (!workspace?.baseBranch)
+    throw new EngineError("no_checkout", "That folder has no base branch.");
   if (c.workspaces.isRunning(ref.checkoutPath))
-    throw new EngineError("busy", "A run is active in this chat. Stop it or wait for it to finish.");
+    throw new EngineError(
+      "busy",
+      "A run is active in this chat. Stop it or wait for it to finish.",
+    );
   // A failed fetch does not stop the sync: it runs against what the mirror has, and says so.
   const fetchError = await fetchBase(c, space, rt, workspace, true);
   const fetched = fetchError ? { fetchError } : {};
@@ -179,7 +209,10 @@ export async function sync(
         baseSha: ref.baseSha,
       })
       .catch((err: unknown) => {
-        c.d.log.debug({ err, workspaceId: workspace.id }, "could not count how far a folder is behind");
+        c.d.log.debug(
+          { err, workspaceId: workspace.id },
+          "could not count how far a folder is behind",
+        );
         return null;
       });
     return res.status === "conflicts"
@@ -209,5 +242,10 @@ export async function sync(
     });
     changed(c, space, session);
   }
-  return { status: res.status, behind: 0, ...(res.merged ? { merged: true as const } : {}), ...fetched };
+  return {
+    status: res.status,
+    behind: 0,
+    ...(res.merged ? { merged: true as const } : {}),
+    ...fetched,
+  };
 }

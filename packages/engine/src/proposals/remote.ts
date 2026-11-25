@@ -2,7 +2,13 @@
 // on it onto the next base down (`retarget`), the watcher's reads are recorded (`checked`,
 // `prBaseMoved`), and commits that landed on a branch on GitHub are noticed and synced.
 import type { SpaceRef } from "@polvo/kernel";
-import { ensureCurrentSegment, getProposal, getWorkspace, updateProposal, updateSession } from "@polvo/db";
+import {
+  ensureCurrentSegment,
+  getProposal,
+  getWorkspace,
+  updateProposal,
+  updateSession,
+} from "@polvo/db";
 import type { Proposal, ProposalPatch, ProposalState, Workspace } from "@polvo/db";
 import type { GitAuth, Workspaces } from "@polvo/workspaces";
 
@@ -41,7 +47,9 @@ export async function retarget(
 ): Promise<Proposal | null> {
   await c.ops.ready(space);
   const found = await mustRow(space, id);
-  return c.locks.run(found.leadThreadId, async () => retargetLocked(c, space, await mustRow(space, id), o));
+  return c.locks.run(found.leadThreadId, async () =>
+    retargetLocked(c, space, await mustRow(space, id), o),
+  );
 }
 
 export async function retargetLocked(
@@ -68,14 +76,31 @@ export async function retargetLocked(
     const pin = await c.ops.pinOf(space, row);
     if (pin.ref) {
       const newParent = patch.parentId ? await getProposal(space, patch.parentId) : null;
-      const m = await measure(c, space, pin.ref, baseOfRow({ ...row, ...patch }, newParent), row.tipSha);
-      Object.assign(patch, { baseSha: m.baseSha, files: m.files, lines: m.lines, reasons: m.reasons });
+      const m = await measure(
+        c,
+        space,
+        pin.ref,
+        baseOfRow({ ...row, ...patch }, newParent),
+        row.tipSha,
+      );
+      Object.assign(patch, {
+        baseSha: m.baseSha,
+        files: m.files,
+        lines: m.lines,
+        reasons: m.reasons,
+      });
       // An approval holds for the range the owner saw: a different one needs a fresh look.
-      if (to === "approved" && (m.baseSha !== row.baseSha || m.files > row.files || m.lines > row.lines))
+      if (
+        to === "approved" &&
+        (m.baseSha !== row.baseSha || m.files > row.files || m.lines > row.lines)
+      )
         to = "proposed";
     }
   } catch (err) {
-    c.log.warn({ proposalId: row.id, err: c.redactErr(err) }, "a retargeted proposal could not be measured again");
+    c.log.warn(
+      { proposalId: row.id, err: c.redactErr(err) },
+      "a retargeted proposal could not be measured again",
+    );
   }
   const now = await move(c, space, row, to, {
     from: [state],
@@ -122,11 +147,21 @@ export async function unstrand(
   parent: Proposal | null,
 ): Promise<Proposal | null> {
   if (row.baseKind !== "stack" || parent?.state !== "merged") return null;
-  return retargetLocked(c, space, row, { lower: parent, needsSync: true, prMoved: false, known: false });
+  return retargetLocked(c, space, row, {
+    lower: parent,
+    needsSync: true,
+    prMoved: false,
+    known: false,
+  });
 }
 
 /** A system note on the lead chat's current segment. A failure is logged. */
-export async function tellLead(c: ProposalCtx, space: SpaceRef, row: Proposal, text: string): Promise<void> {
+export async function tellLead(
+  c: ProposalCtx,
+  space: SpaceRef,
+  row: Proposal,
+  text: string,
+): Promise<void> {
   try {
     const session = await ensureCurrentSegment(space, row.leadThreadId);
     await c.ops.say(space, session.id, text);
@@ -168,7 +203,12 @@ export async function prBaseMoved(
 }
 
 /** The sha of the row's branch on its remote, read with the folder's push credential. */
-export async function remoteHeadOf(c: ProposalCtx, space: SpaceRef, workspace: Workspace, row: Proposal): Promise<string | null> {
+export async function remoteHeadOf(
+  c: ProposalCtx,
+  space: SpaceRef,
+  workspace: Workspace,
+  row: Proposal,
+): Promise<string | null> {
   const pin = await c.ops.pinOf(space, row);
   if (!workspace.remoteUrl || !row.remoteBranch || !pin.ref) return null;
   const read = (auth?: GitAuth) =>
@@ -178,13 +218,23 @@ export async function remoteHeadOf(c: ProposalCtx, space: SpaceRef, workspace: W
       branch: row.remoteBranch!,
       ...(auth ? { auth } : {}),
     });
-  return workspace.pushCredentialId ? c.d.credentials.withGitAuth(space, workspace.pushCredentialId, read) : read();
+  return workspace.pushCredentialId
+    ? c.d.credentials.withGitAuth(space, workspace.pushCredentialId, read)
+    : read();
 }
 
 /** The row's remote branch holds a commit other than the one Polvo last pushed. */
-export async function remoteMovedOn(c: ProposalCtx, space: SpaceRef, workspace: Workspace, row: Proposal): Promise<boolean> {
+export async function remoteMovedOn(
+  c: ProposalCtx,
+  space: SpaceRef,
+  workspace: Workspace,
+  row: Proposal,
+): Promise<boolean> {
   const head = await remoteHeadOf(c, space, workspace, row).catch((err: unknown) => {
-    c.log.debug({ err, proposalId: row.id }, "could not read a proposal's remote branch: not moved");
+    c.log.debug(
+      { err, proposalId: row.id },
+      "could not read a proposal's remote branch: not moved",
+    );
     return null;
   });
   return head !== null && head !== row.pushedSha;
@@ -195,9 +245,21 @@ export async function remoteMovedOn(c: ProposalCtx, space: SpaceRef, workspace: 
  * Checked against the branch itself; then the row says so (`REMOTE_MOVED_NOTE`, once) and the
  * source chat is told how to sync. True when the branch moved.
  */
-export async function remoteMoved(c: ProposalCtx, space: SpaceRef, id: string, o: { headSha: string }): Promise<boolean> {
+export async function remoteMoved(
+  c: ProposalCtx,
+  space: SpaceRef,
+  id: string,
+  o: { headSha: string },
+): Promise<boolean> {
   const row = await getProposal(space, id);
-  if (!row || row.state !== "open" || !row.pushedSha || !row.remoteBranch || o.headSha === row.pushedSha) return false;
+  if (
+    !row ||
+    row.state !== "open" ||
+    !row.pushedSha ||
+    !row.remoteBranch ||
+    o.headSha === row.pushedSha
+  )
+    return false;
   if (row.note === REMOTE_MOVED_NOTE) return true;
   const workspace = await getWorkspace(space, row.workspaceId);
   if (!workspace || !(await remoteMovedOn(c, space, workspace, row))) return false;
@@ -208,17 +270,22 @@ export async function remoteMoved(c: ProposalCtx, space: SpaceRef, id: string, o
     { states: ["open"] },
   );
   if (!now) return false;
-  await c.record(space, { kind: "system" }, "proposal.remote_moved", now, { pushedSha: row.pushedSha, headSha: o.headSha });
+  await c.record(space, { kind: "system" }, "proposal.remote_moved", now, {
+    pushedSha: row.pushedSha,
+    headSha: o.headSha,
+  });
   await changed(c, space, { proposal: now, from: "open", to: "open", actor: { kind: "system" } });
   const pin = await c.ops.pinOf(space, now);
   if (pin.session)
-    await c.ops.say(
-      space,
-      pin.session.id,
-      `New commits landed on ${row.remoteBranch} on GitHub${row.prNumber ? ` (pull request #${row.prNumber})` : ""}. Sync with GitHub from its card before the next update.`,
-    ).catch((err: unknown) => {
-      c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
-    });
+    await c.ops
+      .say(
+        space,
+        pin.session.id,
+        `New commits landed on ${row.remoteBranch} on GitHub${row.prNumber ? ` (pull request #${row.prNumber})` : ""}. Sync with GitHub from its card before the next update.`,
+      )
+      .catch((err: unknown) => {
+        c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
+      });
   return true;
 }
 
@@ -227,7 +294,12 @@ export async function remoteMoved(c: ProposalCtx, space: SpaceRef, id: string, o
  * the chat's branch (a fast-forward, or a merge commit), so the next update is a fast-forward.
  * The proposal follows: its commit is the new tip, `pushedSha` what GitHub has, the note gone.
  */
-export async function syncRemote(c: ProposalCtx, space: SpaceRef, id: string, o: { by: { userId: string } }): Promise<ProposalView> {
+export async function syncRemote(
+  c: ProposalCtx,
+  space: SpaceRef,
+  id: string,
+  o: { by: { userId: string } },
+): Promise<ProposalView> {
   await c.ops.ready(space);
   const found = await mustRow(space, id);
   const row = await c.locks.run(found.leadThreadId, async () => {
@@ -235,9 +307,13 @@ export async function syncRemote(c: ProposalCtx, space: SpaceRef, id: string, o:
     if (row.state !== "open" || !row.remoteBranch || !row.pushedSha)
       throw refused("not_proposed", "Only an open pull request can be synced with GitHub.");
     const pin = await c.ops.pinOf(space, row);
-    if (!pin.ref || !pin.session || !pin.rt) throw new EngineError("no_checkout", "This chat has no workspace folder.");
+    if (!pin.ref || !pin.session || !pin.rt)
+      throw new EngineError("no_checkout", "This chat has no workspace folder.");
     if (c.workspaces.isRunning(pin.ref.checkoutPath))
-      throw new EngineError("busy", "A run is active in this chat. Stop it or wait for it to finish.");
+      throw new EngineError(
+        "busy",
+        "A run is active in this chat. Stop it or wait for it to finish.",
+      );
     const workspace = await getWorkspace(space, row.workspaceId);
     if (!workspace?.remoteUrl) throw new EngineError("refused", "This workspace has no remote.");
     const ref = pin.ref;
@@ -251,20 +327,32 @@ export async function syncRemote(c: ProposalCtx, space: SpaceRef, id: string, o:
       });
     let res: Awaited<ReturnType<Workspaces["syncToRemote"]>>;
     try {
-      res = workspace.pushCredentialId ? await c.d.credentials.withGitAuth(space, workspace.pushCredentialId, run) : await run();
+      res = workspace.pushCredentialId
+        ? await c.d.credentials.withGitAuth(space, workspace.pushCredentialId, run)
+        : await run();
     } catch (err) {
       throw asEngineError(err, c.redactor);
     }
-    if (res.status === "unsaved") throw new EngineError("unsaved_work", "Commit or discard the uncommitted changes first.");
-    if (res.status === "gone") throw new EngineError("conflict", `${row.remoteBranch} is not on GitHub any more.`);
+    if (res.status === "unsaved")
+      throw new EngineError("unsaved_work", "Commit or discard the uncommitted changes first.");
+    if (res.status === "gone")
+      throw new EngineError("conflict", `${row.remoteBranch} is not on GitHub any more.`);
     if (res.status === "conflicts")
-      throw new EngineError("conflict", `What landed on GitHub conflicts with this chat's changes in ${res.conflicts.slice(0, 3).join(", ")}. Resolve them in the chat first.`, {
-        conflicts: res.conflicts,
-      });
+      throw new EngineError(
+        "conflict",
+        `What landed on GitHub conflicts with this chat's changes in ${res.conflicts.slice(0, 3).join(", ")}. Resolve them in the chat first.`,
+        {
+          conflicts: res.conflicts,
+        },
+      );
     // Narrowed once: closures do not keep a `let`'s narrowing.
     const ok = res;
     await updateSession(space, pin.session.id, { tipSha: ok.tipSha });
-    c.d.events.emit("session.changed", { spaceId: space.id, sessionId: pin.session.id, threadId: pin.session.threadId });
+    c.d.events.emit("session.changed", {
+      spaceId: space.id,
+      sessionId: pin.session.id,
+      threadId: pin.session.threadId,
+    });
     const parent = row.parentId ? await getProposal(space, row.parentId) : null;
     const m = await measure(c, space, ref, baseOfRow(row, parent), ok.tipSha);
     const now = await updateProposal(
@@ -283,19 +371,26 @@ export async function syncRemote(c: ProposalCtx, space: SpaceRef, id: string, o:
     );
     if (!now) throw new EngineError("not_open", "Someone else changed this proposal first.");
     const actor: AuditActor = { kind: "owner", ref: o.by.userId };
-    await c.record(space, actor, "proposal.sync", now, { status: ok.status, remoteSha: ok.remoteSha, previousSha: row.tipSha, ...(ok.status === "synced" && ok.merged ? { merged: true } : {}) });
-    await changed(c, space, { proposal: now, from: "open", to: "open", actor });
-    await c.ops.say(
-      space,
-      pin.session.id,
-      ok.status === "current"
-        ? "This chat already has what is on GitHub."
-        : ok.tipSha === ok.remoteSha
-          ? `Synced with ${row.remoteBranch} on GitHub: this chat has what landed there.`
-          : `Synced with ${row.remoteBranch} on GitHub: what landed there is merged in. Approve the update to send this chat's commits on top.`,
-    ).catch((err: unknown) => {
-      c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
+    await c.record(space, actor, "proposal.sync", now, {
+      status: ok.status,
+      remoteSha: ok.remoteSha,
+      previousSha: row.tipSha,
+      ...(ok.status === "synced" && ok.merged ? { merged: true } : {}),
     });
+    await changed(c, space, { proposal: now, from: "open", to: "open", actor });
+    await c.ops
+      .say(
+        space,
+        pin.session.id,
+        ok.status === "current"
+          ? "This chat already has what is on GitHub."
+          : ok.tipSha === ok.remoteSha
+            ? `Synced with ${row.remoteBranch} on GitHub: this chat has what landed there.`
+            : `Synced with ${row.remoteBranch} on GitHub: what landed there is merged in. Approve the update to send this chat's commits on top.`,
+      )
+      .catch((err: unknown) => {
+        c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
+      });
     return now;
   });
   return c.ops.viewOf(space, row);

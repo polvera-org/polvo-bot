@@ -39,7 +39,12 @@ export async function status(
     throw asEngineError(err, c.redactor);
   }
 }
-export async function diff(c: SessionActionsCtx, space: SpaceRef, sessionId: string, o: { workspaceId?: string | null } = {}) {
+export async function diff(
+  c: SessionActionsCtx,
+  space: SpaceRef,
+  sessionId: string,
+  o: { workspaceId?: string | null } = {},
+) {
   const { ref } = await load(c, space, sessionId, o.workspaceId);
   try {
     const checkout = need(ref);
@@ -85,7 +90,9 @@ export async function diffFile(
   const { ref } = await load(c, space, sessionId, o.workspaceId);
   try {
     const checkout = need(ref);
-    const one = await redactedPatches(c, checkout, { patches: [await c.workspaces.diffFile(checkout, file)] });
+    const one = await redactedPatches(c, checkout, {
+      patches: [await c.workspaces.diffFile(checkout, file)],
+    });
     return one.patches[0]!;
   } catch (err) {
     throw asEngineError(err, c.redactor);

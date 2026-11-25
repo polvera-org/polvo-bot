@@ -21,7 +21,10 @@ import type {
 /** The chat's copy as it is now, read from the chat's current segment. */
 export async function pinOf(c: ProposalCtx, space: SpaceRef, row: Proposal): Promise<Pin> {
   const session = await ensureCurrentSegment(space, row.sourceThreadId).catch((err: unknown) => {
-    c.log.warn({ err, proposalId: row.id }, "could not read a proposal's chat: its copy reads as moved");
+    c.log.warn(
+      { err, proposalId: row.id },
+      "could not read a proposal's chat: its copy reads as moved",
+    );
     return null;
   });
   if (!session || session.workspaceId !== row.workspaceId) return { session, ref: null, rt: null };
@@ -34,7 +37,11 @@ export async function pinOf(c: ProposalCtx, space: SpaceRef, row: Proposal): Pro
  * `pinned` when the branch is still at the pinned commit with nothing unsaved; `unsaved` when it
  * is at that commit but the folder has unsaved changes; else `moved`.
  */
-export async function pinState(c: ProposalCtx, space: SpaceRef, row: Proposal): Promise<"pinned" | "unsaved" | "moved"> {
+export async function pinState(
+  c: ProposalCtx,
+  space: SpaceRef,
+  row: Proposal,
+): Promise<"pinned" | "unsaved" | "moved"> {
   const pin = await pinOf(c, space, row);
   if (!pin.ref) return "moved";
   const st = await c.workspaces.status(pin.ref).catch((err: unknown) => {
@@ -73,7 +80,10 @@ export async function goStale(
       });
     }
   } catch (err) {
-    c.log.warn({ proposalId: row.id, err: c.redactErr(err) }, "a stale proposal could not be re-read");
+    c.log.warn(
+      { proposalId: row.id, err: c.redactErr(err) },
+      "a stale proposal could not be re-read",
+    );
   }
   const to: ProposalState = row.state === "open" ? "open" : "proposed";
   const now = await move(c, space, row, to, {
@@ -192,7 +202,9 @@ export async function decide(
   if (o.decision !== "reject" && !o.seen)
     throw new EngineError("invalid", "Say which commit and text you approve.");
   const found = await mustRow(space, id);
-  const r = await c.locks.run(found.leadThreadId, () => decideLocked(c, space, id, { ...o, wait: false }));
+  const r = await c.locks.run(found.leadThreadId, () =>
+    decideLocked(c, space, id, { ...o, wait: false }),
+  );
   return { proposal: await c.ops.viewOf(space, r.proposal), outcome: r.outcome };
 }
 
@@ -219,7 +231,10 @@ export async function decideLocked(
       action: "proposal.reject",
     });
     if (!now)
-      throw new EngineError("not_open", "This pull request proposal is not waiting for a decision.");
+      throw new EngineError(
+        "not_open",
+        "This pull request proposal is not waiting for a decision.",
+      );
     await c.ops.blockAbove(space, now);
     return { proposal: now, outcome: "rejected" };
   }
@@ -272,7 +287,8 @@ export async function approveStack(
     return out;
   });
   const out: { proposal: ProposalView; outcome: ProposalOutcome }[] = [];
-  for (const r of results) out.push({ proposal: await c.ops.viewOf(space, r.proposal), outcome: r.outcome });
+  for (const r of results)
+    out.push({ proposal: await c.ops.viewOf(space, r.proposal), outcome: r.outcome });
   return out;
 }
 

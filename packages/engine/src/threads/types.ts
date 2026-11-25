@@ -185,7 +185,10 @@ export interface ThreadsDeps {
 }
 
 /** The author row the runner would write for this origin (runner `authorOf`). */
-export function authorOf(origin: Origin): { kind: "owner" | "automation" | "system" | "channel"; ref: string } {
+export function authorOf(origin: Origin): {
+  kind: "owner" | "automation" | "system" | "channel";
+  ref: string;
+} {
   switch (origin.kind) {
     case "owner":
       return { kind: "owner", ref: origin.userId };

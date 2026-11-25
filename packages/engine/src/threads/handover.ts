@@ -50,8 +50,7 @@ export async function switchNote(
   if (seen.runs === 0 || seen.busy || c.runs.isActive(session.id)) return null;
   if (session.harness === pick.harness && session.model === pick.model) return null;
   const kept = c.state.handOverNotes.get(session.id);
-  if (kept?.runs === seen.runs)
-    return { sessionId: session.id, runs: seen.runs, note: kept.note };
+  if (kept?.runs === seen.runs) return { sessionId: session.id, runs: seen.runs, note: kept.note };
   const asking = c.state.handOverAsks.get(session.id);
   if (asking?.runs === seen.runs)
     return { sessionId: session.id, runs: seen.runs, note: await asking.note };

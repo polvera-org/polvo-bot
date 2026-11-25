@@ -92,4 +92,3 @@ export type SyncResult = (
   | { status: "conflicts"; behind: number | null; conflicts: string[] }
   | { status: "unsaved" | "kept_changes" | "diverged"; behind: number | null }
 ) & { fetchError?: string };
-

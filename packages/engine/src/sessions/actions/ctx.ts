@@ -75,7 +75,10 @@ export async function writeupOf(
 ): Promise<{ writeup: Writeup; agentName: string }> {
   const agent = session.agentId
     ? await getAgent(space, session.agentId).catch((err: unknown) => {
-        c.d.log.warn({ err, sessionId: session.id }, "could not read a chat's agent: the writeup names none");
+        c.d.log.warn(
+          { err, sessionId: session.id },
+          "could not read a chat's agent: the writeup names none",
+        );
         return null;
       })
     : null;
@@ -126,7 +129,11 @@ export function onPublished(
   return { dispose: () => void c.state.published.delete(fn) };
 }
 
-export async function tellPublished(c: SessionActionsCtx, space: SpaceRef, info: PublishedInfo): Promise<void> {
+export async function tellPublished(
+  c: SessionActionsCtx,
+  space: SpaceRef,
+  info: PublishedInfo,
+): Promise<void> {
   for (const fn of [...c.state.published]) {
     try {
       await fn(space, info);
@@ -139,7 +146,12 @@ export async function tellPublished(c: SessionActionsCtx, space: SpaceRef, info:
  * The session and the checkout an action is about: the default folder when `workspaceId` is
  * absent or the session's own, else the session's checkout of that extra folder (`folder`).
  */
-export async function load(c: SessionActionsCtx, space: SpaceRef, sessionId: string, workspaceId?: string | null) {
+export async function load(
+  c: SessionActionsCtx,
+  space: SpaceRef,
+  sessionId: string,
+  workspaceId?: string | null,
+) {
   const rt = await c.spaces.resolve(space);
   const session = await getSession(space, sessionId);
   if (!session) throw new EngineError("not_found", "That chat does not exist.");

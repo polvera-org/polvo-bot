@@ -13,8 +13,12 @@ describe("rateLimitedUntil", () => {
   });
 
   it("reads a failed workspaces call: its retry time, never before the fallback", () => {
-    expect(rateLimitedUntil({ ok: false, reason: "rate_limited", retryAt: 9_000 }, 1_000)).toBe(9_000);
-    expect(rateLimitedUntil({ ok: false, reason: "rate_limited", retryAt: null }, 1_000)).toBe(1_000);
+    expect(rateLimitedUntil({ ok: false, reason: "rate_limited", retryAt: 9_000 }, 1_000)).toBe(
+      9_000,
+    );
+    expect(rateLimitedUntil({ ok: false, reason: "rate_limited", retryAt: null }, 1_000)).toBe(
+      1_000,
+    );
   });
 
   it("is null for anything else", () => {

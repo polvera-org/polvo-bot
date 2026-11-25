@@ -56,7 +56,8 @@ export async function lowerFor(
   by: ProposalActor,
 ): Promise<{ row: Proposal; created: boolean } | null> {
   const live = await getLiveProposal(space, leadThreadId, workspaceId);
-  if (live) return LOWER_LIVE.includes(live.state as ProposalState) ? { row: live, created: false } : null;
+  if (live)
+    return LOWER_LIVE.includes(live.state as ProposalState) ? { row: live, created: false } : null;
   try {
     const row = await proposeLocked(c, space, {
       sourceThreadId: leadThreadId,
@@ -75,20 +76,35 @@ export async function lowerFor(
  * A lower proposal made for a child whose own proposal was then refused (review m4): withdrawn,
  * so no lead proposal is left behind that nobody asked for. Only while it is still `proposed`.
  */
-export async function unmakeLower(c: ProposalCtx, space: SpaceRef, lower: Proposal, why: unknown): Promise<void> {
+export async function unmakeLower(
+  c: ProposalCtx,
+  space: SpaceRef,
+  lower: Proposal,
+  why: unknown,
+): Promise<void> {
   const row = await getProposal(space, lower.id);
   if (!row || row.state !== "proposed") return;
   await move(c, space, row, "withdrawn", {
     from: ["proposed"],
     actor: { kind: "system" },
     action: "proposal.withdraw",
-    detail: { rollback: true, reason: isEngineError(why) ? (why.detail?.reason ?? why.code) : "error" },
+    detail: {
+      rollback: true,
+      reason: isEngineError(why) ? (why.detail?.reason ?? why.code) : "error",
+    },
   }).catch((err: unknown) =>
-    c.log.warn({ proposalId: lower.id, err: c.redactErr(err) }, "a lower proposal could not be taken back"),
+    c.log.warn(
+      { proposalId: lower.id, err: c.redactErr(err) },
+      "a lower proposal could not be taken back",
+    ),
   );
 }
 
-export async function proposeLocked(c: ProposalCtx, space: SpaceRef, input: ProposeInput): Promise<Proposal> {
+export async function proposeLocked(
+  c: ProposalCtx,
+  space: SpaceRef,
+  input: ProposeInput,
+): Promise<Proposal> {
   const { thread, child, leadThreadId } = await leadOfThread(space, input.sourceThreadId);
   mayAct(input.by, thread, child);
   const session = input.sessionId
@@ -103,7 +119,10 @@ export async function proposeLocked(c: ProposalCtx, space: SpaceRef, input: Prop
     );
   await c.session.refuseOnMergedChild(space, session);
   if (child?.closedAt)
-    throw refused("closed", `${child.title} is closed: its copy is gone and it does not run again.`);
+    throw refused(
+      "closed",
+      `${child.title} is closed: its copy is gone and it does not run again.`,
+    );
   if (input.workspaceId && input.workspaceId !== session.workspaceId)
     throw refused(
       "other_folder",
@@ -112,10 +131,8 @@ export async function proposeLocked(c: ProposalCtx, space: SpaceRef, input: Prop
   const { rt, ref: maybe } = await c.session.load(space, session.id);
   const ref = need(maybe);
   const workspace = await getWorkspace(space, session.workspaceId!);
-  if (!workspace?.remoteUrl)
-    throw refused("no_remote", "This workspace has no remote to push to.");
-  if (!workspace.baseBranch)
-    throw new EngineError("refused", "This workspace has no base branch.");
+  if (!workspace?.remoteUrl) throw refused("no_remote", "This workspace has no remote to push to.");
+  if (!workspace.baseBranch) throw new EngineError("refused", "This workspace has no base branch.");
 
   // Unsaved work is committed as the owner, under the run's lease when it is the agent's own copy.
   const lease =
@@ -135,8 +152,7 @@ export async function proposeLocked(c: ProposalCtx, space: SpaceRef, input: Prop
     throw new EngineError("unsaved_work", "Commit or discard the uncommitted changes first.", {
       files: st.stat.files.length,
     });
-  if (st.appCommits === 0)
-    throw refused("nothing_to_propose", "There is nothing to push yet.");
+  if (st.appCommits === 0) throw refused("nothing_to_propose", "There is nothing to push yet.");
 
   const live = await getLiveProposal(space, thread.id, workspace.id);
   if (live && input.ifExists === "refuse")
@@ -224,7 +240,11 @@ export async function proposeLocked(c: ProposalCtx, space: SpaceRef, input: Prop
     const slug = (given ? branchSlug(given) : null) ?? written?.writeup.branch ?? "changes";
     const remoteBranch =
       live?.remoteBranch ??
-      (await c.session.remoteNameFor(space, workspace, ref, { slug, tipSha: st.tipSha, pushedBefore }));
+      (await c.session.remoteNameFor(space, workspace, ref, {
+        slug,
+        tipSha: st.tipSha,
+        pushedBefore,
+      }));
     const title =
       cleanTitle(
         given ??
@@ -308,7 +328,9 @@ export async function proposeLocked(c: ProposalCtx, space: SpaceRef, input: Prop
         { states: ["open"] },
       );
       if (!row) return proposeLocked(c, space, input);
-      await c.record(space, actor, "proposal.update", row, { unpushed: row.pushedSha !== row.tipSha });
+      await c.record(space, actor, "proposal.update", row, {
+        unpushed: row.pushedSha !== row.tipSha,
+      });
       await changed(c, space, { proposal: row, from: "open", to: "open", actor });
       return row;
     }
@@ -334,7 +356,11 @@ export async function proposeLocked(c: ProposalCtx, space: SpaceRef, input: Prop
  * `merged_into_lead`, `ci_paths`, `limit`, `exists`, `not_allowed`, `closed`, `other_folder`;
  * also `unsaved_work` (with `commitUnsaved: false`), `busy`, `no_checkout`, `not_found`.
  */
-export async function propose(c: ProposalCtx, space: SpaceRef, input: ProposeInput): Promise<ProposalView> {
+export async function propose(
+  c: ProposalCtx,
+  space: SpaceRef,
+  input: ProposeInput,
+): Promise<ProposalView> {
   await c.ops.ready(space);
   const { leadThreadId } = await leadOfThread(space, input.sourceThreadId);
   const row = await c.locks.run(leadThreadId, () => proposeLocked(c, space, input));
@@ -344,7 +370,12 @@ export async function propose(c: ProposalCtx, space: SpaceRef, input: ProposeInp
  * Edits the text, or (`refresh`) re-reads the branch: a new tip is re-pinned and needs a fresh
  * approval. On an `open` row the change waits for the owner's approval to go out.
  */
-export async function update(c: ProposalCtx, space: SpaceRef, id: string, o: ProposalUpdate): Promise<ProposalView> {
+export async function update(
+  c: ProposalCtx,
+  space: SpaceRef,
+  id: string,
+  o: ProposalUpdate,
+): Promise<ProposalView> {
   await c.ops.ready(space);
   const found = await mustRow(space, id);
   const row = await c.locks.run(found.leadThreadId, async () => {
@@ -398,7 +429,12 @@ export async function update(c: ProposalCtx, space: SpaceRef, id: string, o: Pro
       const now = await updateProposal(space, row.id, patch, { states: [row.state] });
       if (!now) throw new EngineError("not_open", "Someone else changed this proposal first.");
       await c.record(space, actor, "proposal.update", now, { previousSha: row.tipSha });
-      await changed(c, space, { proposal: now, from: row.state, to: now.state as ProposalState, actor });
+      await changed(c, space, {
+        proposal: now,
+        from: row.state,
+        to: now.state as ProposalState,
+        actor,
+      });
       return now;
     }
     // Approved, failed or blocked: what the owner approved (or saw fail) changed.

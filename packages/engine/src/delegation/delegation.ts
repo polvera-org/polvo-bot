@@ -498,12 +498,7 @@ export function createDelegation(
       endedAt: new Date(),
       checkoutPath: null,
       changes: "none",
-    }).catch((err: unknown) =>
-      log.error(
-        { sessionId, err },
-        "could not close a helper's session",
-      ),
-    );
+    }).catch((err: unknown) => log.error({ sessionId, err }, "could not close a helper's session"));
   }
 
   // --- the parent run ends ----------------------------------------------------------------------

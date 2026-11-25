@@ -65,8 +65,7 @@ export const limitsOf = (s: SpaceSettings): MergeLimits => ({
 
 export const ownerAuthor = (rt: SpaceRuntime) => ({ name: rt.owner.name, email: rt.owner.email });
 
-export const redactOf = (ctx: Ctx) => (err: unknown) =>
-  ctx.deps.redactor.redact(errorMessage(err));
+export const redactOf = (ctx: Ctx) => (err: unknown) => ctx.deps.redactor.redact(errorMessage(err));
 
 export const isBusyError = (err: unknown): boolean =>
   isEngineError(err, "busy") || isWorkspaceError(err, "busy");
@@ -243,10 +242,7 @@ async function removeMergedCopy(
   } catch (err) {
     if (isBusyError(err)) return false;
     // The branch could not go (it should be in the lead's branch now): keep it, drop the copy.
-    ctx.log.warn(
-      { childId: child.id, err },
-      "a merged child's branch was kept",
-    );
+    ctx.log.warn({ childId: child.id, err }, "a merged child's branch was kept");
   }
   try {
     await ctx.workspaces.removeChild(childRef, { keepBranch: true });
@@ -303,10 +299,7 @@ export async function closeMerged(
   try {
     await ctx.engine.threads.archive(space, child.childThreadId, { host: true });
   } catch (err) {
-    ctx.log.warn(
-      { childId: child.id, err },
-      "could not archive a merged child's chat",
-    );
+    ctx.log.warn({ childId: child.id, err }, "could not archive a merged child's chat");
   }
   const row = await moveChild(space, child, "merged", MERGED_FROM, {
     mergedSha: sha,
@@ -639,8 +632,7 @@ export function refusalError(r: OrchestrationRefusal): EngineError {
 /** Rows 19 and 20: what became of an independent child's pull request. */
 export function listenMerge(ctx: Ctx): Disposable[] {
   const { engine, deps, log } = ctx;
-  const failed = (what: string) => (err: unknown) =>
-    log.error({ err }, what);
+  const failed = (what: string) => (err: unknown) => log.error({ err }, what);
 
   const independentIn = (space: SpaceRef, threadId: string, fn: (c: Child) => Promise<void>) =>
     ctx.eventLocks.run(threadId, async () => {

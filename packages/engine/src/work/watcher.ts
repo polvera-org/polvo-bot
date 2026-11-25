@@ -149,7 +149,13 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
   let started = false;
   let stopped = false;
 
-  const empty = (): WorkReport => ({ read: 0, skipped: 0, failed: 0, limitedUntil: null, swept: 0 });
+  const empty = (): WorkReport => ({
+    read: 0,
+    skipped: 0,
+    failed: 0,
+    limitedUntil: null,
+    swept: 0,
+  });
 
   function schedule(): void {
     if (stopped) return;
@@ -206,7 +212,9 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     try {
       for (const sessionId of sessions) {
         if (stopped) break;
-        const only = new Set(rows.filter((r) => r.sessionId === sessionId).map((r) => r.workspaceId));
+        const only = new Set(
+          rows.filter((r) => r.sessionId === sessionId).map((r) => r.workspaceId),
+        );
         await readSession(space, sessionId, report, only);
       }
     } catch (err) {
@@ -219,7 +227,10 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
   function limited(space: SpaceRef, until: number, report: WorkReport): void {
     report.limitedUntil = until;
     backoff.hold(space.id, until);
-    log.warn({ spaceId: space.id, until: new Date(until).toISOString() }, "GitHub's rate limit: chats' work is read again later");
+    log.warn(
+      { spaceId: space.id, until: new Date(until).toISOString() },
+      "GitHub's rate limit: chats' work is read again later",
+    );
   }
 
   function observe(space: SpaceRef, sessionId: string): Promise<WorkReport> {
@@ -284,7 +295,9 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
   ): Promise<void> {
     const github = d.github();
     const rt = d.spaces.get(space.id);
-    const folders = (await foldersOf(space, sessionId)).filter((f) => !only || only.has(f.workspaceId));
+    const folders = (await foldersOf(space, sessionId)).filter(
+      (f) => !only || only.has(f.workspaceId),
+    );
     if (!github || !rt) {
       report.skipped += folders.length;
       return;
@@ -328,12 +341,21 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     const mirrorPath = d.spaces.paths(rt).mirror(f.workspaceId);
     const ref: CheckoutRef | null =
       f.checkoutPath && f.baseSha
-        ? { mirrorPath, checkoutPath: f.checkoutPath, branch: f.branch, baseSha: f.baseSha, runAs: rt.runAs }
+        ? {
+            mirrorPath,
+            checkoutPath: f.checkoutPath,
+            branch: f.branch,
+            baseSha: f.baseSha,
+            runAs: rt.runAs,
+          }
         : null;
 
     // 1. The hint: the checkout's upstream, else the name the host pushed to, else the default.
     const unread = (err: unknown) => {
-      log.debug({ err, sessionId, workspaceId: f.workspaceId }, "could not read a folder's remote branch name");
+      log.debug(
+        { err, sessionId, workspaceId: f.workspaceId },
+        "could not read a folder's remote branch name",
+      );
       return null;
     };
     const hint = ref ? await d.workspaces.upstreamOf(ref).catch(unread) : null;
@@ -359,7 +381,10 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
       const pulls = bot === null ? [] : await github.pullsByHead(space, fullName, branch);
       const ours: WorkPull[] = [];
       for (const p of pulls)
-        if (p.authorId === bot && (await d.workspaces.inHistory({ mirrorPath, sha: p.headSha, tip })))
+        if (
+          p.authorId === bot &&
+          (await d.workspaces.inHistory({ mirrorPath, sha: p.headSha, tip }))
+        )
           ours.push(p);
       pr = ours.find((p) => p.state === "open") ?? ours[0] ?? null;
     }
@@ -409,4 +434,3 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     tick,
   };
 }
-

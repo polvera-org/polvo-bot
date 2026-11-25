@@ -82,8 +82,7 @@ async function spawnLocked(
   const space: SpaceRef = scope.space;
   const rt = scope.rt;
   const leadThreadId = lead.thread.id;
-  const redact = (err: unknown) =>
-    deps.redactor.redact(errorMessage(err));
+  const redact = (err: unknown) => deps.redactor.redact(errorMessage(err));
 
   const facts = {
     agents: await listAgents(space),
@@ -227,9 +226,7 @@ async function spawnLocked(
   } catch (err) {
     await engine.threads
       .archive(space, ref.threadId, { host: true })
-      .catch((e: unknown) =>
-        ctx.log.error({ err: e }, "could not archive a child chat"),
-      );
+      .catch((e: unknown) => ctx.log.error({ err: e }, "could not archive a child chat"));
     return refuse("unavailable", sentences.unavailable(redact(err)));
   }
 
@@ -322,7 +319,10 @@ async function whoseBranch(
     }
     return null;
   })().catch((err: unknown) => {
-    ctx.log.warn({ err, leadThreadId }, "could not name the child on a branch: the branch is named");
+    ctx.log.warn(
+      { err, leadThreadId },
+      "could not name the child on a branch: the branch is named",
+    );
     return null;
   });
   return found ?? branch;

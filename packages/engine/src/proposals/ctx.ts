@@ -2,8 +2,22 @@
 // the reads and moves every module uses. A module calls another module only through `c.ops`, which
 // `createProposals` fills in before it returns.
 import type { Disposable, Logger, SpaceRef } from "@polvo/kernel";
-import { getChildByThread, getProposal, getSpaceSettings, getThread, setProposalState } from "@polvo/db";
-import type { Child, Proposal, ProposalPatch, ProposalState, Session, Thread, Workspace } from "@polvo/db";
+import {
+  getChildByThread,
+  getProposal,
+  getSpaceSettings,
+  getThread,
+  setProposalState,
+} from "@polvo/db";
+import type {
+  Child,
+  Proposal,
+  ProposalPatch,
+  ProposalState,
+  Session,
+  Thread,
+  Workspace,
+} from "@polvo/db";
 import { ciConfigPaths } from "@polvo/workspaces";
 import type { CheckoutRef, CheckoutStatus, KeyedMutex, Workspaces } from "@polvo/workspaces";
 
@@ -73,7 +87,11 @@ export interface ProposalCtx {
   ops: ProposalOps;
 }
 
-export const refused = (reason: ProposalRefusal, message: string, detail: Record<string, unknown> = {}) =>
+export const refused = (
+  reason: ProposalRefusal,
+  message: string,
+  detail: Record<string, unknown> = {},
+) =>
   new EngineError(reason === "exists" || reason === "blocked" ? "conflict" : "refused", message, {
     reason,
     ...detail,
@@ -92,7 +110,11 @@ export function onChanged(
  * After a change: the lead chat (where the stack shows) and the source chat are told, then the
  * listeners. The audit row is written by the caller, with what it decided.
  */
-export async function changed(c: ProposalCtx, space: SpaceRef, change: ProposalChange): Promise<void> {
+export async function changed(
+  c: ProposalCtx,
+  space: SpaceRef,
+  change: ProposalChange,
+): Promise<void> {
   const p = change.proposal;
   c.d.events.emit("thread.changed", { spaceId: space.id, threadId: p.leadThreadId });
   if (p.sourceThreadId !== p.leadThreadId)
@@ -157,7 +179,12 @@ export async function move(
   });
   if (!moved) return null;
   await c.record(space, o.actor, o.action, moved, o.detail);
-  await changed(c, space, { proposal: moved, from: row.state as ProposalState, to, actor: o.actor });
+  await changed(c, space, {
+    proposal: moved,
+    from: row.state as ProposalState,
+    to,
+    actor: o.actor,
+  });
   return moved;
 }
 
@@ -211,7 +238,11 @@ export async function measure(
 ) {
   let m: Awaited<ReturnType<Workspaces["rangeStat"]>>;
   try {
-    m = await c.workspaces.rangeStat({ mirrorPath: ref.mirrorPath, base: base.guardBase, tip: tipSha });
+    m = await c.workspaces.rangeStat({
+      mirrorPath: ref.mirrorPath,
+      base: base.guardBase,
+      tip: tipSha,
+    });
   } catch (err) {
     throw asEngineError(err, c.redactor);
   }

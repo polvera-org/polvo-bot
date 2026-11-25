@@ -94,7 +94,8 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
   };
   Object.assign(ops, {
     nextSegment: (space, thread, p) => nextSegment(c, space, thread, p),
-    compactSegment: (space, threadId, session, by) => compactSegment(c, space, threadId, session, by),
+    compactSegment: (space, threadId, session, by) =>
+      compactSegment(c, space, threadId, session, by),
     startNext: (space, threadId, only) => startNext(c, space, threadId, only),
   } satisfies ThreadsOps);
 
@@ -180,7 +181,10 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
         pick.model !== null &&
         !(
           await harness.models().catch((err: unknown) => {
-            c.log.warn({ err, harness: pick.harness }, "could not list a harness's models: the pick is refused");
+            c.log.warn(
+              { err, harness: pick.harness },
+              "could not list a harness's models: the pick is refused",
+            );
             return [];
           })
         ).some((m) => m.id === pick.model)
@@ -239,7 +243,8 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
         // then: after a busy refusal the run that was going ends without changing the run count,
         // and a kept note would skip its outcome.
         if (result.ok || result.reason !== "unsaved_work") c.state.handOverNotes.delete(current.id);
-        else if (summary !== null) c.state.handOverNotes.set(current.id, { runs: ran, note: summary });
+        else if (summary !== null)
+          c.state.handOverNotes.set(current.id, { runs: ran, note: summary });
         return result;
       });
     },

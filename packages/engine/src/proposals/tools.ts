@@ -45,7 +45,9 @@ export const proposePullRequestInput = z.object({
   body: z
     .string()
     .max(PROPOSAL_BODY_MAX)
-    .describe("What changed and why, and how you checked it. Plain Markdown; links and mentions are shown as text."),
+    .describe(
+      "What changed and why, and how you checked it. Plain Markdown; links and mentions are shown as text.",
+    ),
   draft: z.boolean().optional().describe("Open it as a draft pull request. Default: false."),
   child: z
     .string()
@@ -73,7 +75,9 @@ export const updatePullRequestInput = z.object({
   refresh: z
     .boolean()
     .optional()
-    .describe("Take the branch's latest work: unsaved changes are committed, and the new commit needs the owner's approval."),
+    .describe(
+      "Take the branch's latest work: unsaved changes are committed, and the new commit needs the owner's approval.",
+    ),
 });
 export type UpdatePullRequestInput = z.infer<typeof updatePullRequestInput>;
 
@@ -272,7 +276,10 @@ export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): Hos
           ? await deps.workspaces
               .behind({ mirrorPath: ref.mirrorPath, baseBranch: base, baseSha: ref.baseSha })
               .catch((err: unknown) => {
-                log.debug({ err, threadId: chat.thread.id }, "could not count how far a chat is behind");
+                log.debug(
+                  { err, threadId: chat.thread.id },
+                  "could not count how far a chat is behind",
+                );
                 return null;
               })
           : null;
@@ -280,7 +287,10 @@ export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): Hos
         const remoteBranch =
           live?.remoteBranch ??
           (await deps.workspaces.remoteBranchOf(ref).catch((err: unknown) => {
-            log.debug({ err, threadId: chat.thread.id }, "could not read the recorded remote branch");
+            log.debug(
+              { err, threadId: chat.thread.id },
+              "could not read the recorded remote branch",
+            );
             return null;
           }));
         const unsaved = st.stat.files.map((f) => f.path);
@@ -297,9 +307,13 @@ export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): Hos
           lines.push("This folder has no remote: its work cannot go out as a pull request.");
         if (live) lines.push(`Pull request proposal "${live.title}": ${stateSentence(live)}`);
         else if (chat.child)
-          lines.push("Your lead proposes pull requests for this chat: say in your report when the work is ready.");
+          lines.push(
+            "Your lead proposes pull requests for this chat: say in your report when the work is ready.",
+          );
         else if (workspace?.remoteUrl)
-          lines.push("No pull request proposal yet. When the owner asks for one, call propose_pull_request.");
+          lines.push(
+            "No pull request proposal yet. When the owner asks for one, call propose_pull_request.",
+          );
         return {
           ok: true,
           output: {
@@ -379,7 +393,10 @@ export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): Hos
           );
         if (view.reasons.length > 0)
           lines.push(`The owner sees these warnings: ${reasonsInWords(view.reasons)}.`);
-        if (child) lines.push(`Do not merge ${child.title} with merge_child: it goes out as its own pull request.`);
+        if (child)
+          lines.push(
+            `Do not merge ${child.title} with merge_child: it goes out as its own pull request.`,
+          );
         lines.push(WAITS);
         return {
           ok: true,
@@ -459,7 +476,8 @@ export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): Hos
               : `Updated. ${stateSentence(after)}`,
           );
         else lines.push(`Updated. ${stateSentence(after)}`);
-        if (after.state === "proposed" || (after.state === "open" && after.unpushed)) lines.push(WAITS);
+        if (after.state === "proposed" || (after.state === "open" && after.unpushed))
+          lines.push(WAITS);
         return {
           ok: true,
           output: { proposal: lineOfProposal(after), message: lines.join(" ") },

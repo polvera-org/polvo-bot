@@ -78,7 +78,12 @@ export async function agentThread(space: SpaceRef, threadId: string): Promise<Th
   return thread;
 }
 
-export async function send(c: ThreadsCtx, space: SpaceRef, threadId: string, msg: Outgoing): Promise<SendResult> {
+export async function send(
+  c: ThreadsCtx,
+  space: SpaceRef,
+  threadId: string,
+  msg: Outgoing,
+): Promise<SendResult> {
   if (c.state.compacting.has(threadId)) {
     // A summary is being written and holds the thread. The message does not wait for it: it is
     // stored now, in order, and starts in the new segment as soon as that exists.

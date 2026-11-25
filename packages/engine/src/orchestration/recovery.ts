@@ -56,10 +56,7 @@ export async function recoverSpace(ctx: Ctx, space: SpaceRef): Promise<Orchestra
         await ctx.workspaces.removeChild(ref, { keepBranch: true });
         await updateSession(space, segment.id, { checkoutPath: null });
       } catch (err) {
-        log.warn(
-          { threadId: thread.id, err },
-          "could not remove the copy of an orphan child chat",
-        );
+        log.warn({ threadId: thread.id, err }, "could not remove the copy of an orphan child chat");
       }
     }
     // Directly: the engine's recovery has not ended the dead runs yet, so `threads.archive`
@@ -82,10 +79,7 @@ export async function spaceOpened(ctx: Ctx, space: SpaceRef): Promise<void> {
     await ctx.reports
       .flush(space, leadThreadId)
       .catch((err: unknown) =>
-        ctx.log.error(
-          { leadThreadId, err },
-          "could not deliver children's reports at start-up",
-        ),
+        ctx.log.error({ leadThreadId, err }, "could not deliver children's reports at start-up"),
       );
   }
 }

@@ -16,7 +16,10 @@ import { BLOCKED_NOTE, INTERRUPTED } from "./types.js";
  * `approved` row whose base is ready goes out: the owner's approval stands. A waiting row whose
  * lower one merged but was not moved off it (the watcher was stopped between the two) moves now.
  */
-export async function recover(c: ProposalCtx, space: SpaceRef): Promise<{ failed: number; resumed: number }> {
+export async function recover(
+  c: ProposalCtx,
+  space: SpaceRef,
+): Promise<{ failed: number; resumed: number }> {
   const rows = await listProposals(space, {
     states: ["publishing", "approved", "proposed", "failed"],
   });
@@ -71,7 +74,10 @@ export function ready(c: ProposalCtx, space: SpaceRef): Promise<void> {
       () => undefined,
       (err: unknown) => {
         c.state.recovered.delete(space.id);
-        c.log.error({ spaceId: space.id, err: c.redactErr(err) }, "proposals could not be recovered");
+        c.log.error(
+          { spaceId: space.id, err: c.redactErr(err) },
+          "proposals could not be recovered",
+        );
       },
     );
     c.state.recovered.set(space.id, p);

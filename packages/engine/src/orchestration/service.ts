@@ -108,9 +108,16 @@ export const isClosed = (c: Pick<Child, "closedAt">): boolean => c.closedAt !== 
 export const isScratch = (c: Pick<Child, "kind">): boolean => c.kind === "scratch";
 
 /** The refusal of a merge, a sync or checks for a scratch child, naming its agent. */
-export async function noFolder(ctx: Ctx, space: SpaceRef, child: Child): Promise<OrchestrationRefusal> {
+export async function noFolder(
+  ctx: Ctx,
+  space: SpaceRef,
+  child: Child,
+): Promise<OrchestrationRefusal> {
   const unread = (err: unknown) => {
-    ctx.log.warn({ err, childId: child.id }, "could not read a scratch child's agent: the child is named");
+    ctx.log.warn(
+      { err, childId: child.id },
+      "could not read a scratch child's agent: the child is named",
+    );
     return null;
   };
   const thread = await getThread(space, child.childThreadId).catch(unread);
@@ -133,7 +140,10 @@ export async function changedNothing(ctx: Ctx, space: SpaceRef, child: Child): P
     const s = await ctx.engine.sessions.status(space, childSession.id);
     return !!s.status && s.status.clean && s.status.appCommits === 0;
   } catch (err) {
-    ctx.log.debug({ err, childId: child.id }, "could not read a child's copy: it reports as before");
+    ctx.log.debug(
+      { err, childId: child.id },
+      "could not read a child's copy: it reports as before",
+    );
     return false;
   }
 }
@@ -241,8 +251,7 @@ export async function copiesOf(ctx: Ctx, space: SpaceRef, child: Child): Promise
  */
 export function listen(ctx: Ctx): Disposable[] {
   const { engine, deps, eventLocks, log } = ctx;
-  const failed = (what: string) => (err: unknown) =>
-    log.error({ err }, what);
+  const failed = (what: string) => (err: unknown) => log.error({ err }, what);
   const spaceOf = (spaceId: string): SpaceRef | null => ctx.spaces.get(spaceId)?.space ?? null;
   const onChild = (
     space: SpaceRef,

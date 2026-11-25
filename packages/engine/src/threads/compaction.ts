@@ -63,7 +63,12 @@ export async function compactSegment(
   });
 }
 
-export async function compact(c: ThreadsCtx, space: SpaceRef, threadId: string, session: Session): Promise<void> {
+export async function compact(
+  c: ThreadsCtx,
+  space: SpaceRef,
+  threadId: string,
+  session: Session,
+): Promise<void> {
   try {
     const result = await compactSegment(c, space, threadId, session);
     if (result && !result.ok)
@@ -102,8 +107,7 @@ export async function afterRun(c: ThreadsCtx, info: FinishedRun): Promise<void> 
     for (const fn of [...c.idleListeners])
       c.tasks.spawn(
         async () => fn(info),
-        (err) =>
-          c.log.error({ threadId, err }, "an idle listener failed"),
+        (err) => c.log.error({ threadId, err }, "an idle listener failed"),
       );
   });
 }

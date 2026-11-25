@@ -218,7 +218,10 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
 
     if (report.limitedUntil !== null) {
       backoff.hold(space.id, report.limitedUntil);
-      log.warn({ spaceId: space.id, until: new Date(report.limitedUntil).toISOString() }, "GitHub's rate limit: pull requests are read again later");
+      log.warn(
+        { spaceId: space.id, until: new Date(report.limitedUntil).toISOString() },
+        "GitHub's rate limit: pull requests are read again later",
+      );
     } else if (report.failed > 0 && report.read === 0)
       backoff.failed(space.id, { at, base: interval, max: WATCH_MAX_BACKOFF_MS });
     else backoff.clear(space.id);
@@ -228,7 +231,13 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
   type Gh = { remoteUrl: string; token: string };
 
   /** A failed GitHub call: a rate limit stops the round; a refusal puts the row off; else counted. */
-  async function failed(space: SpaceRef, row: Proposal, f: GithubFailure, at: number, report: WatchReport) {
+  async function failed(
+    space: SpaceRef,
+    row: Proposal,
+    f: GithubFailure,
+    at: number,
+    report: WatchReport,
+  ) {
     const until = rateLimitedUntil(f, at + interval);
     if (until !== null) throw new RateLimited(until);
     if (f.reason === "auth" || f.reason === "not_found") {
@@ -275,9 +284,11 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
     // Still open, its head not what Polvo pushed: a commit landed on its branch on GitHub (a fix
     // merged into it). The chat is told to sync before its next update (github-autofix 2.2).
     if (row.pushedSha && pr.headSha !== row.pushedSha)
-      await d.proposals.remoteMoved(space, row.id, { headSha: pr.headSha }).catch((err: unknown) =>
-        log.warn({ proposalId: row.id, err }, "could not check the pull request's branch"),
-      );
+      await d.proposals
+        .remoteMoved(space, row.id, { headSha: pr.headSha })
+        .catch((err: unknown) =>
+          log.warn({ proposalId: row.id, err }, "could not check the pull request's branch"),
+        );
     // Its lower one merged in an earlier round and its retarget did not finish: again.
     if (row.baseKind === "stack" && row.parentId) {
       const lower = await getProposal(space, row.parentId);
@@ -315,7 +326,12 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
         let moved: Awaited<ReturnType<typeof d.workspaces.updatePr>>;
         try {
           moved = await d.workspaces.updatePr(
-            { remoteUrl: gh.remoteUrl, number: up.prNumber, token: gh.token, base: lower.baseBranch },
+            {
+              remoteUrl: gh.remoteUrl,
+              number: up.prNumber,
+              token: gh.token,
+              base: lower.baseBranch,
+            },
             { signal: abort.signal },
           );
         } catch (err) {
@@ -331,7 +347,10 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
               status: null,
             })
             .catch((recordErr: unknown) => {
-              log.warn({ err: recordErr, proposalId: up.id }, "could not record a stopped base change");
+              log.warn(
+                { err: recordErr, proposalId: up.id },
+                "could not record a stopped base change",
+              );
             });
           throw err;
         }
@@ -349,7 +368,8 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
         }
         prMoved = true;
       }
-      if (await d.proposals.retarget(space, up.id, { lower, needsSync, prMoved })) report.retargeted++;
+      if (await d.proposals.retarget(space, up.id, { lower, needsSync, prMoved }))
+        report.retargeted++;
     }
   }
 

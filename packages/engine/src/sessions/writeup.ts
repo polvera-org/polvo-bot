@@ -204,7 +204,8 @@ const CLOSING_RE = new RegExp(
 );
 const ONE_REF_RE = new RegExp(ISSUE_REF, "gi");
 /** `@user` or `@org/team`, not an e-mail address (`a@b.c`) or a scoped package in code. */
-const MENTION_RE = /(^|[^A-Za-z0-9_`/.@-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\/[A-Za-z0-9_.-]+)?)/g;
+const MENTION_RE =
+  /(^|[^A-Za-z0-9_`/.@-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\/[A-Za-z0-9_.-]+)?)/g;
 
 /** Applies `fn` to the prose only: fenced code blocks and inline code spans are kept as they are. */
 function inProse(text: string, fn: (prose: string) => string): string {
@@ -260,8 +261,10 @@ function defuseProse(text: string, plain: boolean): string {
     .replace(/!?\[([^\]]+)\]\[[^\]]*\]/g, "$1")
     .replace(/^ {0,3}\[[^\]]+\]:[ \t]*\S.*$/gm, "")
     .replace(/<((?:https?|mailto):[^>\s]+)>/gi, "$1")
-    .replace(CLOSING_RE, (_m, word: string, gap: string, refs: string) =>
-      `${word}${gap}${refs.replace(ONE_REF_RE, (r) => `\`${r}\``)}`,
+    .replace(
+      CLOSING_RE,
+      (_m, word: string, gap: string, refs: string) =>
+        `${word}${gap}${refs.replace(ONE_REF_RE, (r) => `\`${r}\``)}`,
     )
     .replace(MENTION_RE, (_m, before: string, name: string) => `${before}\`@${name}\``);
   // Raw HTML is escaped, never dropped: the words in angle brackets are the writer's text
@@ -357,8 +360,7 @@ export function parseWriteup(
     .map((t) => cut(oneLine(t), TEST_LINE_MAX))
     .filter(Boolean)
     .slice(0, TESTS_MAX);
-  const branch =
-    branchSlug(a.branch) ?? branchSlug(subject.replace(/^[^:]*:\s*/, "")) ?? "changes";
+  const branch = branchSlug(a.branch) ?? branchSlug(subject.replace(/^[^:]*:\s*/, "")) ?? "changes";
   return {
     commit: { subject, body: looksLikeReply(body) ? "" : body },
     branch,
@@ -421,7 +423,9 @@ export function commonDir(files: string[]): string {
  * A plain writeup from the changed files only, for when the agent cannot be asked or its answer
  * failed validation. It says what changed where, never why: polvo does not guess.
  */
-export function fallbackWriteup(f: Pick<WriteupFacts, "files" | "chatTitle" | "agentName">): Writeup {
+export function fallbackWriteup(
+  f: Pick<WriteupFacts, "files" | "chatTitle" | "agentName">,
+): Writeup {
   const files = f.files.map((p) => oneLine(p)).filter(Boolean);
   const n = files.length;
   const dir = commonDir(files);
@@ -471,8 +475,7 @@ export function commitMessageOf(w: Writeup): string {
 }
 
 function checksLine(checks: ChecksNote | null, tipSha: string): string {
-  if (!checks || checks.result === "not_run")
-    return "- Folder check: not run on this branch.";
+  if (!checks || checks.result === "not_run") return "- Folder check: not run on this branch.";
   const at = checks.sha ? checks.sha.slice(0, 12) : "an unknown commit";
   const which =
     checks.sha !== tipSha

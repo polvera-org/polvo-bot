@@ -239,7 +239,10 @@ async function childMoved(
   try {
     return (await ctx.workspaces.status(before.ref)).tipSha !== sha;
   } catch (err) {
-    ctx.log.debug({ err, childId: before.child.id }, "could not read a checked child's copy: treated as moved");
+    ctx.log.debug(
+      { err, childId: before.child.id },
+      "could not read a checked child's copy: treated as moved",
+    );
     return true;
   }
 }
@@ -512,7 +515,10 @@ async function titleOfBranch(
     }
     return null;
   })().catch((err: unknown) => {
-    ctx.log.warn({ err, leadThreadId }, "could not name the child on a branch: the branch is named");
+    ctx.log.warn(
+      { err, leadThreadId },
+      "could not name the child on a branch: the branch is named",
+    );
     return null;
   });
   return found ?? branch;
@@ -599,7 +605,10 @@ async function syncLocked(
           into: leadRef.branch,
         })
         .catch((err: unknown) => {
-          ctx.log.debug({ err, childId: child.id }, "could not count how far a child is behind its lead");
+          ctx.log.debug(
+            { err, childId: child.id },
+            "could not count how far a child is behind its lead",
+          );
           return { behind: 0 };
         })
     ).behind;

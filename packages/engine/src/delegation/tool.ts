@@ -5,7 +5,6 @@ import type { EndReason, RunOutcome, RunState } from "@polvo/kernel";
 import type { Agent } from "@polvo/db";
 import { z } from "zod";
 
-
 export const DELEGATE_TOOL = "delegate";
 
 /** The longest task text kept on the parent's `delegation.started` event. */
