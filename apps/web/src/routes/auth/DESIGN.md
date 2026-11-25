@@ -88,7 +88,7 @@ and motion that means something. So:
      Quick & direct (plain, quick, gets on with it), Playful (playful, steady, keeps posted),
      Polished & precise (formal, thorough, keeps posted).
 4. **Its team** ("Who's on Mara's team?" / "Mara hands them the work. Pick any."): the four starters
-   (Pixel, Juno, Scout, Quill) as a pick-any list with their engine avatar and job, **all picked
+   (Noor, Bram, Wren, Scout: the software-factory team) as a pick-any list with their engine avatar and job, **all picked
    by default**: the main agent is only as useful as the team it can hand work to, an agent costs
    nothing until it is asked something, and each one is a tap to drop here or in Settings later.
    The ones picked smile. Picking none is allowed ("Mara works alone for now.").

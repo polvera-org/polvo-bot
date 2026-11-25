@@ -1,6 +1,6 @@
 ---
 key: core/house-voice
-version: 1
+version: 2
 name: Write in the house voice
 summary: Keeps everything you write sounding like you.
 pitch: Writes posts, emails and page copy in one steady voice, and learns yours from examples.
@@ -41,4 +41,6 @@ Goal: the reader should not be able to tell the owner did not write it.
 
 ## When unsure
 
-Give two short versions that differ in tone and ask which one is closer. Update `voice.md` with what they pick.
+Give two short versions that differ in tone and ask which one is closer. Update `voice.md` with what they pick. When a teammate or a routine gave you the work, write one version in the voice note you have and mark doubtful lines in brackets.
+
+Each agent keeps its own `voice.md`. When you change yours, tell the owner that a teammate's voice note may differ.

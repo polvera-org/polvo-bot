@@ -103,7 +103,8 @@ check against every crayon colour.
 
 ## C. Flat isometric reef, in layers (after the owner's review of A and B)
 
-`overview-c.html`. The owner preferred A's office and B's parallax, and rejected the glossy
+`overview-c.html` (removed in the health pass: it kept a third, hand-typed copy of the agents'
+looks; the landing page's own scenes draw the team from `@polvo/ui`). The owner preferred A's office and B's parallax, and rejected the glossy
 shading. C is A's composition, redrawn flat, split into depth layers, with the cast drawn by
 the app's engine itself.
 

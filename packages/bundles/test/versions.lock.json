@@ -4,28 +4,28 @@
     "hash": "2091f4f631f2563fcf2035289e0b337e5f703c80401150367fe42fd8882bc1b5"
   },
   "core/break-down-a-request": {
-    "version": 1,
-    "hash": "2957febfe076ba91daa084925f4516eadc7a109815a08c9cff6368b0aec4e143"
+    "version": 2,
+    "hash": "3f0d6b5ed150e890dae19b4eddf84ed6a9b7d6221c1643870ab66a50158e2e1a"
   },
   "core/build-a-page": {
-    "version": 4,
-    "hash": "092ebea70f0d72bd100d264324dfee3795e6356e6cdcabf4ea85432c2386e452"
+    "version": 5,
+    "hash": "4b99e11c986a9fd0763b9218d6b89d70a98ad2ba2a57d4eae212e225c69ba9b9"
   },
   "core/define-done": {
-    "version": 1,
-    "hash": "17a03b7ea7e1f032cce1724d4a308eebe3d5ac485d37bc9bbc1000d63ba2c455"
+    "version": 2,
+    "hash": "ff84e1b3a58e56d24b785acaeb8b5d5fb30e3e03eaed98b1aef33160cd08ae5f"
   },
   "core/friday-changelog": {
-    "version": 1,
-    "hash": "6bf122be3046cfa31b8d4ed122e5be9ce51d981f9edfe9c373a8a39b8f06c875"
+    "version": 2,
+    "hash": "257db44ec14cb012605c0e6f598ba8cbfb8f1847c69ba004caba7dd8167aeaa1"
   },
   "core/house-voice": {
-    "version": 1,
-    "hash": "31f00c3a63f734381ed1efb117b3a0e0d7d9755a38a7400000b7945e27652131"
+    "version": 2,
+    "hash": "a6632e98dbf70776002ec5865df2e2b640b7eb24fe2d80f0701170ba5d90b76c"
   },
   "core/juno": {
-    "version": 1,
-    "hash": "a05183d5caf27f6cb94365ef1e768f083af94ae2cb470c277705480f53eb94d5"
+    "version": 2,
+    "hash": "b07bceb3ce79d1d2e262f2afc31683a87ea49c105d2b20fa84f3ffce399d6a28"
   },
   "core/keep-memory-tidy": {
     "version": 1,
@@ -40,24 +40,24 @@
     "hash": "d0ff9ceb337063ec040fc35f83929cd6adedbf02d2129602fb59d9cb27610368"
   },
   "core/morning-summary": {
-    "version": 1,
-    "hash": "4cb78419ddd6206d6239410eb94ef6873409dc8fc763da15351820cbd981303f"
+    "version": 2,
+    "hash": "54c1d7e4dc697677a885fccfdd847c86734293c603f5acc810bafcf5de52c568"
   },
   "core/noor": {
-    "version": 1,
-    "hash": "354e463d588b18d9521c6403d926bf6e1c0b276a6425fbdb6ecefec2fb9eb808"
+    "version": 2,
+    "hash": "ef297313abadc83196d8a21f43b639d9ff430c11086625aa68051a527058c181"
   },
   "core/pixel": {
     "version": 3,
     "hash": "ee57c1e482b38cbf20e5efc55846ebc8359b6139d23d5d2a91c33ca8998f8270"
   },
   "core/plan-my-day": {
-    "version": 1,
-    "hash": "a34d8307e54d036cad4b858fc70bd8d8e14e8d2f5ea5025f1c67fa45b3942942"
+    "version": 2,
+    "hash": "930f58da6afaf4c5cbcb1621f2c1ee331dca8ce502d38ce5930ea090d78615af"
   },
   "core/quill": {
-    "version": 1,
-    "hash": "c9b3f4adf49ee06deef64f71eeff3f3352af3308206fd53799d6b62903c15a2b"
+    "version": 2,
+    "hash": "91ecfa9dd3920a1a3265bb251ca58beb1ae4cac3e6abaa39a17ae04d8f89090e"
   },
   "core/research-brief": {
     "version": 2,
@@ -80,19 +80,19 @@
     "hash": "221a9c1580dda5b21b23360be0029fe2a8cdea52aaf447f1239cb4de7ab31a0c"
   },
   "core/update-the-docs": {
-    "version": 1,
-    "hash": "1d6e96dc371bd4409657e14f20b954dea9f7d9ea60c4e132bcad63fc6d29702d"
+    "version": 2,
+    "hash": "f52b887048e6033a53b2a1c11566b244a181af89b521084b46a28d96b2231605"
   },
   "core/weekly-memory-tidy": {
-    "version": 1,
-    "hash": "0cf086095dffe9ffebbe94b328ec2c2f081084dbba6f74d9486ead30867b7b44"
+    "version": 2,
+    "hash": "5164d54a471c246354d3508bbf55f834b4e7a6aef07998001585a96c167b5db2"
   },
   "core/wren": {
-    "version": 2,
-    "hash": "4bf549666f5fd68355aae446aa19f6d6710d08341c8b8002b88e022c500f5595"
+    "version": 3,
+    "hash": "48c1aa297c0446539429f48bd9341ad611ba179c778420c9122e0ec6a4bd8f8d"
   },
   "core/write-a-changelog": {
-    "version": 1,
-    "hash": "8f726c936298b4a968b4b9fcc0cd067ec3d56e2afb5a483f7de12dd8dd6ddbdc"
+    "version": 2,
+    "hash": "16de6dd2e18fef4d4fce540a8451638fa86c273ff25e052afb6c8cd313c8c3e2"
   }
 }
