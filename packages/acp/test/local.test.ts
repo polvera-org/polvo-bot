@@ -99,7 +99,8 @@ describe("prepareAcpRun", () => {
     mkdirSync(join(r.workdir, ".git"));
     put(join(r.workdir, ".testagent", "x"));
     const { prepared, req: seen } = await prepare(r);
-    expect(seen.instructions).toContain("polvo removed .testagent from this folder before the run: they can start programs.");
+    expect(seen.instructions).toBe(r.instructions);
+    expect(seen.context).toContain("polvo removed .testagent from this folder before the run: they can start programs.");
     expect(existsSync(join(r.runDir, "agent-home"))).toBe(true);
     expect(prepared.env).toMatchObject({ ...r.env, TEST_ACP_KEY: "s".repeat(32), TEST_ACP_LAUNCHED: "1" });
     await prepared.cleanup();

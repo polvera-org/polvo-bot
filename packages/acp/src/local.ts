@@ -156,7 +156,8 @@ export async function prepareAcpRun(i: PrepareInput): Promise<{ prepared: Prepar
     profile.controlFiles.length > 0
       ? await stripControlFiles({ roots: [i.req.workdir, ...(i.req.extraDirs ?? [])], paths: profile.controlFiles })
       : [];
-  const req = removed.length ? { ...i.req, instructions: `${i.req.instructions}\n\n${strippedLine(i.req, removed)}` } : i.req;
+  // Per run, so with the prompt (`context`): the instructions stay the session's own bytes.
+  const req = removed.length ? { ...i.req, context: [i.req.context?.trim(), strippedLine(i.req, removed)].filter(Boolean).join("\n\n") } : i.req;
   await makeHomes(homes, req);
   const cleanup = () =>
     Promise.all(homes.perRun.map((p) => rm(p, { recursive: true, force: true }))).then(() => undefined);

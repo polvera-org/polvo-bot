@@ -114,14 +114,12 @@ export interface AcpProfile {
 
   /** session/new|load|resume `_meta`, built per run (Claude's options, Antigravity's persona). */
   sessionMeta(i: SessionInput): Record<string, unknown> | undefined;
-  /** `std`: session/new.systemPrompt append. `meta`: the profile put it in `sessionMeta`. */
-  persona: "std" | "meta";
   /**
-   * `std` only: send the persona on session/resume and session/load too, so a resumed session
-   * gets the run's current instructions. Only for an agent known to apply it there (ACP lets an
-   * agent keep the stored one). Default false: session/new only.
+   * `std`: `req.instructions` as the systemPrompt append on session/new, resume and load alike
+   * (byte-identical across a session, so the prompt cache holds). `meta`: the profile put it in
+   * `sessionMeta`. Either way `req.context` goes with the prompt, never in the system prompt.
    */
-  personaOnResume?: boolean;
+  persona: "std" | "meta";
   /** The line above the attachment list in the prompt; default names no tool. */
   attachmentsLine?: string;
   /** How `req.mcp` becomes a session/new `mcpServers` entry. */
