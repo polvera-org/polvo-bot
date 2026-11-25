@@ -2,7 +2,7 @@
 // on SQLite) on one machine, as fast as its CPUs allow, with one summary at the end. Made for the
 // shared check host (2 vCPUs): one run at a time (a lock), a throwaway Postgres, its own temp dir,
 // everything removed on exit. Detach it and read the summary later; an ssh drop does not stop it.
-// It may use a fifth of the machine and no more: the rest is the app's (see "The limit" below).
+// It may use up to 90% of the machine: the rest is the app's (see "The limit" below).
 //
 //   pnpm checks [--base ref]            what changed since the merge base with origin/dev (the
 //                                       default, also --changed), as CI scopes it (ci-scope.mjs):
