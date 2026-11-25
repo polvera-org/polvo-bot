@@ -416,6 +416,12 @@ export interface Harness {
    */
   approvals?: ApprovalMode;
   /**
+   * Whether this run's agent sends its prompts to the MCP `permission` tool, for a harness where
+   * that differs per run (Claude with the `acp` transport: only the runs that stay on the CLI).
+   * Read once the run's request is built. Absent: `capabilities.permissionPrompt`.
+   */
+  permissionToolFor?(req: RunRequest): boolean;
+  /**
    * The harness contract the adapter implements. When set, the kernel refuses any value other
    * than `HARNESS_CONTRACT_VERSION` at registration. Absent: the current contract.
    */

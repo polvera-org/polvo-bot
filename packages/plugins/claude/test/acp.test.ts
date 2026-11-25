@@ -1,6 +1,8 @@
 // The `acp` transport against the kernel's scripted ACP agent (`fake-acp.mjs`): harness
 // conformance, the `_meta.claudeCode.options` it sends, tokens off argv, the runs that stay on
 // `cli`, a missing pinned CLI, approvals. No real adapter, CLI or network.
+import { dirname } from "node:path";
+
 import { afterAll, describe, expect, it } from "vitest";
 
 import {
@@ -414,10 +416,10 @@ describe("approvals", () => {
 });
 
 describe("the plugin's transport setting", () => {
-  async function registered(config: Record<string, unknown>) {
+  async function registered(config: Record<string, unknown>, env: Record<string, string> = {}) {
     const host = await createTestHost({
       plugins: [createClaudePlugin()],
-      env: {},
+      env,
       secrets: { claude: {} },
       config: { claude: { binaryPath: FAKE_CLI_PATH, ...config } },
     });
@@ -436,9 +438,46 @@ describe("the plugin's transport setting", () => {
     await dispose();
   });
 
-  it("acp keeps the cli's permission tool for the runs that stay on cli (review M2)", async () => {
+  it("acp drives its own pinned CLI (POLVO_CLAUDE_ACP_CLI_BIN); cli runs keep theirs (review H3)", async () => {
+    // The adapter's CLI stand-in: any absolute file; the fake adapter never runs it.
+    const acpCli = process.execPath;
+    const { h, dispose } = await registered(
+      { transport: "acp" },
+      { POLVO_CLAUDE_ACP_BIN: FAKE_ACP_PATH, POLVO_CLAUDE_ACP_CLI_BIN: acpCli, POLVO_BUILD_PATH: dirname(process.execPath) },
+    );
+    const req = request();
+    const onAcp = await h.prepare(req);
+    await onAcp.cleanup();
+    expect(onAcp.env.CLAUDE_CODE_EXECUTABLE).toBe(acpCli);
+    const forked = tempRunRequest({ fork: true, conversationId: "c-1" });
+    made.push(forked);
+    const onCli = await h.prepare(forked);
+    await onCli.cleanup();
+    expect(onCli.argv[0]).toBe(FAKE_CLI_PATH);
+    expect(onCli.argv).toContain("-p");
+    await dispose();
+  });
+
+  it("acp keeps the cli's permission tool for the runs that stay on cli, per run (review M2)", async () => {
     const { h, dispose } = await registered({ transport: "acp", permissionTool: true });
     expect(h.capabilities).toMatchObject({ hostPrompts: true, permissionPrompt: true });
+    const base = tempRunRequest();
+    made.push(base);
+    // Served over ACP: never offered the MCP `permission` tool.
+    expect(h.permissionToolFor?.(base)).toBe(false);
+    // Fork, untrusted and computer runs go to `cli`, which passes --permission-prompt-tool.
+    expect(h.permissionToolFor?.({ ...base, fork: true, conversationId: "c-1" })).toBe(true);
+    expect(h.permissionToolFor?.({ ...base, profile: "untrusted" })).toBe(true);
+    await dispose();
+    const off = await registered({ transport: "acp", permissionTool: false });
+    expect(off.h.permissionToolFor?.({ ...base, fork: true, conversationId: "c-1" })).toBe(false);
+    await off.dispose();
+  });
+
+  it("cli: no per-run hook, the capability decides as before (review M2)", async () => {
+    const { h, dispose } = await registered({ permissionTool: true });
+    expect("permissionToolFor" in h).toBe(false);
+    expect(h.capabilities.permissionPrompt).toBe(true);
     await dispose();
   });
 

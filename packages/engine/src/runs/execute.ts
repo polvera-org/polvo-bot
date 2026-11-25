@@ -30,6 +30,10 @@ import { afterAttempt, callerAgentIdsOf, estimatorOf, priorCostOf } from "./ctx.
 import type { Active, RunCtx, RunOps } from "./ctx.js";
 import { CHAT_RUNS_BOUND, COMPUTER_NOTICE } from "./types.js";
 
+/** Whether this run is offered the MCP `permission` tool: the harness's per-run answer, else its capability. */
+export const permissionToolOf = (harness: Harness, req: RunRequest): boolean =>
+  harness.permissionToolFor ? harness.permissionToolFor(req) : harness.capabilities.permissionPrompt === true;
+
 export function createExecuteOps(
   c: RunCtx,
 ): Pick<RunOps, "execute" | "forgetConversation" | "chatBoundReached"> {
@@ -202,7 +206,8 @@ export function createExecuteOps(
       holdMs: config.holdMs ?? harness.capabilities.toolCallHoldMs,
       // Only a harness that says it sends its prompts to the `permission` tool is offered it. A
       // harness whose adapter asks through `RunPermissions` (`hostPrompts`, ACP) is not: its agent
-      // never calls it, so only the model could (review M2).
+      // never calls it, so only the model could (review M2). Decided per run once the request is
+      // built (`permissionToolOf`); until then the capability's answer.
       permissionTool: harness.capabilities.permissionPrompt === true,
       ...(harness.capabilities.hostPrompts === true ? { hostPrompts: true } : {}),
       ...(untrusted ? { untrusted: true } : {}),
@@ -271,8 +276,10 @@ export function createExecuteOps(
     // Review N1: never started next to a run working without asking; its harness never ran.
     if (built.refused)
       return c.ops.end(a, { state: "failed", endReason: "error", error: built.refused });
-    // Before the harness starts: an autonomous run is never served the `permission` tool.
+    // Before the harness starts: an autonomous run is never served the `permission` tool, and a
+    // run whose agent asks another way is not offered it (review M2).
     scope.autonomous = autonomy.on;
+    scope.permissionTool = permissionToolOf(harness, req);
     c.ops.noteComputer(a, req);
     a.env = req.env;
     a.network = req.network ? "on" : "off";
@@ -348,6 +355,7 @@ export function createExecuteOps(
       const wasComputer = a.computer !== null;
       ({ req, closeNetwork, autonomy, computerReason } = again);
       scope.autonomous = autonomy.on;
+      scope.permissionTool = permissionToolOf(harness, req);
       c.ops.noteComputer(a, req);
       if (wasComputer !== (a.computer !== null))
         a.log.append({

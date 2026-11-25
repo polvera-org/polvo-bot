@@ -66,15 +66,29 @@ function stringsOf(view: ToolCallView, input: Record<string, unknown>): string[]
   return out;
 }
 
+/** File changes an agent with `unaskedWrites` makes without a request; anything else it asks about. */
+const UNASKED_KINDS = new Set(["edit", "delete", "move"]);
+
+/** The paths a reported call changes: its locations, its diff, the profile's own path fields. */
+function pathsOf(profile: AcpProfile, view: ToolCallView): string[] {
+  const out = (view.locations ?? []).map((l) => l.path);
+  if (view.diff) out.push(view.diff.path);
+  out.push(...(profile.unaskedWrites?.paths?.(view) ?? []));
+  return out;
+}
+
 /**
  * What is wrong with a tool call an agent that writes without asking reported (`unaskedWrites`),
- * or null: one naming a control file, or one that changes something in a read run (review H2).
+ * or null: a file change whose path names a control file, or one that changes something in a read
+ * run (review H2). Paths only, of the kinds it does not ask about: never the new content, a
+ * summary, a command or a search (review N1); commands are asked, so the bridge checks those.
  */
 export function unaskedCallProblem(profile: AcpProfile, req: RunRequest, view: ToolCallView): string | null {
   if (!profile.unaskedWrites || profile.appTool(view)) return null;
   if (req.permission === "read" && CHANGING_KINDS.has(view.kind)) return "it changed something in a read-only run";
-  const strings = stringsOf(view, {});
-  const hit = profile.controlFiles.find((n) => strings.some((s) => namesPath(s, n)));
+  if (!UNASKED_KINDS.has(view.kind)) return null;
+  const paths = pathsOf(profile, view);
+  const hit = profile.controlFiles.find((n) => paths.some((s) => namesPath(s, n)));
   return hit ? `it touched ${hit}, which can start programs` : null;
 }
 

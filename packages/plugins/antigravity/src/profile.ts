@@ -123,6 +123,12 @@ export function antigravityAppTool(call: ToolCallView): string | null {
 
 const str = (raw: Record<string, unknown>, key: string) => (typeof raw[key] === "string" ? raw[key] : undefined);
 
+/** The path fields of agy's raw input (spike 3: `Path`). */
+const pathFields = (raw: Record<string, unknown>): string[] => {
+  const path = str(raw, "Path");
+  return path ? [path] : [];
+};
+
 /**
  * The card's tool name and input. The name is agy's own (`run_command`, `write_file`,
  * `mcp_polvo_…`), stable across calls; else the kind. The input in polvo's canonical keys where
@@ -187,7 +193,8 @@ export const antigravityProfile: AcpProfile = {
   // 2, G4; spike 3, A6). None can be switched off, so they are removed before the run.
   controlFiles: [".agents", ".gemini/config.json"],
   // Edits inside the folder reach no permission request (review H2): read runs are refused, and
-  // a reported tool call naming `.agents` or `.gemini/config.json` ends the run.
-  unaskedWrites: { readOnly: ANTIGRAVITY_NO_READ_ONLY },
+  // a reported file change whose path names `.agents` or `.gemini/config.json` ends the run. The
+  // path is `Path` in agy's raw input (spike 3), never `Content` or `toolSummary` (review N1).
+  unaskedWrites: { readOnly: ANTIGRAVITY_NO_READ_ONLY, paths: (call) => pathFields(call.rawInput ?? {}) },
   auth,
 };

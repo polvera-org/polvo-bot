@@ -165,10 +165,11 @@ export interface AcpProfile {
    * Set for an agent that changes files in its folder without a permission request (Antigravity's
    * `default` mode), so the bridge never sees those changes (review H2). Then a `permission:
    * "read"` run is refused with `readOnly` (it cannot be held read-only), and every reported tool
-   * call is checked as it comes: one naming a control file, or one that changes something in a
-   * read run, ends the run.
+   * call is checked as it comes: a file change (edit, delete, move) whose path names a control
+   * file, or one that changes something in a read run, ends the run. `paths`: the call's path
+   * fields beyond `locations` and the diff (agy: `rawInput.Path`); never content or summaries.
    */
-  unaskedWrites?: { readOnly: string };
+  unaskedWrites?: { readOnly: string; paths?(call: ToolCallView): string[] };
   auth: AcpAuthProfile;
   /** Model proxy env for a run with `req.modelProxy`. Absent: this agent has no proxy route. */
   proxyEnv?(proxy: { url: string; token: string }): Record<string, string>;

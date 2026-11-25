@@ -14,6 +14,8 @@
 //   PATH                   where to find `claude` when the setting is a bare name; never given to runs
 //   POLVO_CLAUDE_BIN       default binary path, overridden by the plugin setting
 //   POLVO_CLAUDE_ACP_BIN   the ACP adapter's entry (`dist/index.js`), for the `acp` transport
+//   POLVO_CLAUDE_ACP_CLI_BIN  the CLI the adapter drives (its own pin, `CLAUDE_ACP_CLI_PIN`); unset:
+//                          the `cli` transport's binary, as in development
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -91,6 +93,8 @@ interface HostSettings {
   defaultBin: string;
   /** The ACP adapter's entry; null: not installed (an `acp` run is then refused). */
   acpBin: string | null;
+  /** The CLI the adapter drives (`CLAUDE_ACP_CLI_PIN`); null: the `cli` transport's binary. */
+  acpCliBin: string | null;
 }
 
 const splitList = (v: string | undefined, sep: string | RegExp): string[] =>
@@ -120,6 +124,7 @@ export function hostSettings(env: Readonly<Record<string, string | undefined>>):
     searchPath: env.PATH,
     defaultBin: env.POLVO_CLAUDE_BIN || "claude",
     acpBin: env.POLVO_CLAUDE_ACP_BIN || null,
+    acpCliBin: env.POLVO_CLAUDE_ACP_CLI_BIN || null,
   };
 }
 
@@ -166,11 +171,12 @@ const configuredBin = (ctx: SpaceContext, host: HostSettings) =>
 
 /**
  * The `acp` transport's pinned artifacts, from the host only (never a run's PATH): the adapter,
- * the CLI it drives, and the first `node` on the build path. A missing one refuses the run.
+ * the CLI it drives (its own pin, never the `cli` transport's, when the host installed it), and
+ * the first `node` on the build path. A missing one refuses the run.
  */
 const acpBins = (ctx: SpaceContext, host: HostSettings): Record<string, string> => ({
   [CLAUDE_ACP_BIN]: host.acpBin ?? "claude-agent-acp",
-  [CLAUDE_CLI_BIN]: resolveBin(configuredBin(ctx, host), [host.searchPath]),
+  [CLAUDE_CLI_BIN]: host.acpCliBin ?? resolveBin(configuredBin(ctx, host), [host.searchPath]),
   [NODE_BIN]: resolveBin("node", [host.buildPath.join(delimiter), host.searchPath]),
 });
 

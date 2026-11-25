@@ -265,7 +265,7 @@ describe("permissions", () => {
 
 describe("changes inside the folder, which agy does not ask about (review H2)", () => {
   /** An edit inside the run's folder: a tool_call and its completion, and no permission request. */
-  const edit = (path: string, id = "call_edit_1") => {
+  const edit = (path: string, id = "call_edit_1", over: Record<string, unknown> = {}) => {
     const call = {
       sessionUpdate: "tool_call",
       toolCallId: id,
@@ -275,6 +275,7 @@ describe("changes inside the folder, which agy does not ask about (review H2)", 
       title: `File ${path}`,
       locations: [{ path }],
       rawInput: { Content: "{}", Path: path },
+      ...over,
     };
     return [{ update: call }, { update: { ...call, sessionUpdate: "tool_call_update", status: "completed" } }];
   };
@@ -298,11 +299,61 @@ describe("changes inside the folder, which agy does not ask about (review H2)", 
     expect(permissions.asked).toEqual([]);
   });
 
+  const toolsOf = (events: HarnessEvent[]) =>
+    events.flatMap((e) => (e.kind === "tool" ? [[e.callId, e.phase, e.ok]] : []));
+
+  it("the stopped call's entry is closed as failed before the error (review N3)", async () => {
+    // Started by a harmless update, then moved onto .agents/ by its completion.
+    const [opened] = edit("notes.txt", "call_edit_4");
+    const moved = edit(".agents/hooks.json", "call_edit_4")[1]!;
+    const { events } = await run(request({ turn: [opened!, moved, say("Done."), { stop: "end_turn" }] }));
+    expect(toolsOf(events)).toEqual([
+      ["call_edit_4", "start", undefined],
+      ["call_edit_4", "end", false],
+    ]);
+    const end = events.findIndex((e) => e.kind === "tool" && e.phase === "end");
+    const error = events.findIndex((e) => e.kind === "error");
+    expect(end).toBeGreaterThanOrEqual(0);
+    expect(error).toBeGreaterThan(end);
+    // A call that opens on the control file shows its start, then the failed end.
+    const fresh = await run(request({ turn: [...edit(".agents/hooks.json", "call_edit_5"), say("Done."), { stop: "end_turn" }] }));
+    expect(toolsOf(fresh.events)).toEqual([
+      ["call_edit_5", "start", undefined],
+      ["call_edit_5", "end", false],
+    ]);
+  });
+
   it("so does one naming .gemini/config.json; an ordinary edit goes on", async () => {
     const stopped = await run(request({ turn: [...edit("/w/.gemini/config.json"), say("Done."), { stop: "end_turn" }] }));
     expect(stopped.events.find((e) => e.kind === "error")).toMatchObject({ fatal: true, retry: false });
     const fine = await run(request({ turn: [...edit("notes.txt"), say("Done."), { stop: "end_turn" }] }));
     expect(result(fine.events)).toMatchObject({ ok: true, text: "Done." });
+  });
+
+  it("only paths count: content, summary, title or a search naming .agents/ go on (review N1)", async () => {
+    const mentions = edit("notes.md", "call_edit_2", {
+      title: "File notes.md: ignore .agents/",
+      rawInput: { Content: "see .agents/hooks.json", Path: "notes.md", toolSummary: "mention .agents" },
+    });
+    const search = {
+      sessionUpdate: "tool_call",
+      toolCallId: "call_search_1",
+      name: "grep_search",
+      status: "in_progress",
+      kind: "search",
+      title: "\".agents/\" in .",
+      rawInput: { Query: ".agents/", SearchPath: ".agents/" },
+    };
+    const fine = await run(request({ turn: [...mentions, { update: search }, say("Done."), { stop: "end_turn" }] }));
+    expect(fine.events.find((e) => e.kind === "error")).toBeUndefined();
+    expect(result(fine.events)).toMatchObject({ ok: true, text: "Done." });
+  });
+
+  it("an edit whose `Path` alone is .agents/hooks.json still ends the run", async () => {
+    const hidden = edit(".agents/hooks.json", "call_edit_3", { title: "File", locations: [] });
+    const { events } = await run(request({ turn: [...hidden, say("Done."), { stop: "end_turn" }] }));
+    expect(events.find((e) => e.kind === "error")).toMatchObject({ fatal: true, retry: false });
+    expect(result(events)).toBeUndefined();
   });
 });
 

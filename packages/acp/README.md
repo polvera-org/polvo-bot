@@ -113,9 +113,13 @@ Options are picked by kind: `allow_once` to allow (none offered: reject), `rejec
 An agent that changes files in its folder without asking (`profile.unaskedWrites`, Antigravity)
 never sends a request for those changes, so the order above cannot see them (review H2). For it
 a `permission: "read"` run is refused before the spawn (`unaskedWrites.readOnly`, never retried),
-and every `tool_call`/`tool_call_update` it reports is checked as it comes: one that names a
-control file (not a polvo tool), or changes something in a read run, ends the run (fatal, never
-retried).
+and every `tool_call`/`tool_call_update` it reports is checked as it comes: a file change (kind
+`edit`, `delete` or `move`; not a polvo tool) whose path names a control file, or a change in a
+read run, ends the run (fatal, never retried; its tool entry, and any other open one, is closed
+with `ok: false` first). Paths only:
+`locations[].path`, the diff's path and the profile's `unaskedWrites.paths` — never the new
+content, a summary, the title, a command or a search (review N1). Commands are asked, so the
+order above checks them.
 
 ## On the host (`local.ts`)
 
@@ -142,9 +146,12 @@ retried).
 - `stripControlFiles`: before the spawn, each of `profile.controlFiles` is removed from the run's
   folder and its extra folders, and from each parent up to the folder holding `.git` (never above
   it; with no checkout found, the folder alone). A symlink is removed itself, never followed. With
-  a run user the delete runs as that user (`rm -rf`), whose checkout it is, so one it made 0700
-  cannot block later runs; the host only checks the path is gone. A path that cannot be removed
-  refuses the run. When something was removed, the agent's
+  a run user the delete runs as that user (`rm -rf`), whose checkout it is; first that user gets
+  its owner rights back on every folder of the control path (`find -P … -type d -exec chmod u+rwx`,
+  never through a link), so a `chmod 0500 .agents` by an earlier run cannot block later runs
+  (review N2); the host only checks the path is gone. A path that cannot be removed refuses the
+  run, with the delete's error and "remove it from the workspace, or reset the workspace". When
+  something was removed, the agent's
   instructions get one line saying so.
 
 ## Sign-in kinds

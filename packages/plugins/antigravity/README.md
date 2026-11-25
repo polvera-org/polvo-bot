@@ -67,9 +67,10 @@ resets it to agy's default); one `session/prompt`.
   `permission: "read"` is refused before agy starts (`ANTIGRAVITY_NO_READ_ONLY`, never retried),
   and the health line says so. The engine's own read runs (conversation summaries for compaction,
   short asks) are refused too and fall back to the engine's transcript summary.
-- **Unasked changes are watched** (the profile's `unaskedWrites`): a reported tool call that
-  names `.agents` or `.gemini/config.json` (path, locations, diff, title or input) ends the run,
-  never retried. agy reports the call when it runs it, so the write may already be done; the next
+- **Unasked changes are watched** (the profile's `unaskedWrites`): a reported file change (edit,
+  delete, move) whose path (`Path`, locations or diff) names `.agents` or `.gemini/config.json`
+  ends the run, never retried. The file's content, `toolSummary` and the title are never matched,
+  so writing about `.agents/` in a README is fine; commands are asked and checked on the request. agy reports the call when it runs it, so the write may already be done; the next
   run's strip removes it.
 - **polvo's tools** arrive as `Run mcp_polvo_<tool>`, kind `other`, with `name: mcp_polvo_<tool>`
   and no marker; matched by name. agy gives up on an MCP call after 3 minutes, so
