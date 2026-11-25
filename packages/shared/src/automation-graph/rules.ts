@@ -5,6 +5,7 @@
 //
 // Every message is written for the person drawing the automation and names the step it is
 // about. The golden file `apps/web/test/automation-validation.golden.ts` pins the sentences.
+import { isRecord } from "@polvo/base";
 import {
   GRAPH_NODE_ID_RE,
   collectTemplates,
@@ -93,9 +94,6 @@ export interface RuleContext<T> {
   types: Map<string, T>;
   triggers: RuleNode[];
 }
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === "object" && !Array.isArray(v);
 
 const error = <T>(c: RuleContext<T>, issue: Issue): void =>
   void c.issues.push({ severity: "error", ...issue });
