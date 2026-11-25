@@ -132,7 +132,7 @@ steps:
     title: "QA + security review — default modes never reach a prompt, no `always` answers, tokens off argv, control files, cancel really stops the shell, exact env, run user, egress hosts per agent, autonomous-run rule for raw-credential agents"
     depends_on: [wiring]
     artifacts: [docs/plans/acp.review.md]
-    status: doing
+    status: done
 
   - id: live
     phase: verify
