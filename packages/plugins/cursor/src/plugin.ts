@@ -308,6 +308,7 @@ export function createCursorPlugin(
           searchPath: host.searchPath,
           buildPath: host.buildPath,
           lend: authLender(ctx, host),
+          log: ctx.log,
         }),
     });
 
@@ -327,7 +328,7 @@ export function createCursorPlugin(
 
   const { enabledBy, locksOf } = createGates({
     checks: { checkContinue, checkTools },
-    read: (ctx) => readCliVersion({ bin: binOf(ctx), searchPath: host.searchPath }),
+    read: (ctx) => readCliVersion({ bin: binOf(ctx), searchPath: host.searchPath, log: ctx.log }),
     lookMs: o.binLookMs,
     freshMs: o.versionFreshMs,
   });
@@ -393,7 +394,7 @@ export function createCursorPlugin(
       ctx.register.harness(harnessFor(ctx, cache, cli));
       // Read the version now, so the capabilities are right before the first health check. A
       // probe that ran meanwhile wins.
-      void readCliVersion({ bin, searchPath: host.searchPath }).then((r) => {
+      void readCliVersion({ bin, searchPath: host.searchPath, log: ctx.log }).then((r) => {
         if (r && r.version !== null && cli.seen === seeded) Object.assign(cli, r);
       });
     },

@@ -38,6 +38,7 @@ export function binIdentity(bin: string): string | null {
     const s = statSync(real);
     return `${real}:${s.ino}:${s.size}:${s.mtimeMs}`;
   } catch {
+    // ignore: a binary that cannot be read has no identity (null), as documented
     return null;
   }
 }
@@ -88,7 +89,7 @@ export function createVersionWatch<C>(o: {
         }
         if (cli.version !== before) o.changed(ctx, before, cli.version);
       })
-      .catch(() => undefined)
+      .catch(() => undefined) // ignore: the version stays as it was; the next look reads again
       .finally(() => reading.delete(cli));
   };
 
