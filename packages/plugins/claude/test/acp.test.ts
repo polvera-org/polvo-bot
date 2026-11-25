@@ -476,7 +476,7 @@ describe("the plugin's transport setting", () => {
 
   it("cli: no per-run hook, the capability decides as before (review M2)", async () => {
     const { h, dispose } = await registered({ permissionTool: true });
-    expect(h.permissionToolFor).toBeUndefined();
+    expect("permissionToolFor" in h).toBe(false);
     expect(h.capabilities.permissionPrompt).toBe(true);
     await dispose();
   });
