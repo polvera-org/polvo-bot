@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PluginConfigError, type HarnessEvent, type RunRequest } from "@polvo/kernel";
 import {
@@ -395,8 +395,13 @@ describe("the Check continue button", () => {
       expect(first).toEqual({ ok: false, message: expect.stringMatching(/Still checking/) });
       // On with no check yet (stored before checks were kept): switched off, with the reason.
       expect(stored(host)).toBe(false);
-      await new Promise((r) => setTimeout(r, 3_000));
-      const second = await host.kernel.action(host.space.id, "cursor", "checkResume");
+      // Pressed again until the check is done: a press meanwhile joins the running check, and a
+      // loaded machine may take longer than the stand-in's 1 s.
+      let second = first;
+      for (const end = Date.now() + 20_000; Date.now() < end; ) {
+        second = await host.kernel.action(host.space.id, "cursor", "checkResume");
+        if (!/Still checking/.test(second.message)) break;
+      }
       expect(second).toEqual({
         ok: true,
         message: expect.stringMatching(/Switch on Continue chats/),
@@ -424,7 +429,23 @@ describe("the Check continue button", () => {
 });
 
 describe("pressing Check continue, with a stand-in probe and check", () => {
+  // The wait, the stand-ins and Date on a fake clock: the order of events is the test's, not a
+  // loaded machine's.
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] }));
+  afterEach(() => void vi.useRealTimers());
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  /** Whether `p` has settled, without waiting for it. */
+  const settled = (p: Promise<unknown>) => {
+    let done = false;
+    const end = () => {
+      done = true;
+    };
+    void p.then(end, end);
+    return async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      return done;
+    };
+  };
   const passed = {
     passed: true,
     message: "Cursor continued a chat and remembered the first prompt.",
@@ -432,8 +453,7 @@ describe("pressing Check continue, with a stand-in probe and check", () => {
 
   it("the wait counts from the press, so a slow probe does not push the answer past it", async () => {
     const checks = createResumeChecks({ waitMs: 400 });
-    const started = Date.now();
-    const r = await checks.press({
+    const pressing = checks.press({
       space: "s",
       settingOn: true,
       save: () => Promise.resolve(),
@@ -446,9 +466,13 @@ describe("pressing Check continue, with a stand-in probe and check", () => {
         return passed;
       },
     });
-    expect(r.message).toMatch(/Still checking/);
-    // Probe and wait in turn would take 700 ms.
-    expect(Date.now() - started).toBeLessThan(600);
+    const answered = settled(pressing);
+    // Probe and wait in turn would take 700 ms: the answer comes at 400.
+    await vi.advanceTimersByTimeAsync(399);
+    expect(await answered()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await answered()).toBe(true);
+    expect((await pressing).message).toMatch(/Still checking/);
   });
 
   it("a press that told a result clears it: overlapping presses never replay an old one", async () => {
@@ -469,12 +493,16 @@ describe("pressing Check continue, with a stand-in probe and check", () => {
     };
     // Press 1 gives up at 100 ms; press 2, at 60 ms, waits for the same check and tells it.
     const first = press(slow);
-    await sleep(60);
-    const second = await press(slow);
+    await vi.advanceTimersByTimeAsync(60);
+    const second = press(slow);
+    await vi.advanceTimersByTimeAsync(60);
     expect(await first).toEqual({ ok: false, message: expect.stringMatching(/Still checking/) });
-    expect(second).toEqual({ ok: true, message: expect.stringMatching(/Continue chats is on/) });
+    expect(await second).toEqual({
+      ok: true,
+      message: expect.stringMatching(/Continue chats is on/),
+    });
     expect(runs).toBe(1);
-    await sleep(20);
+    await vi.advanceTimersByTimeAsync(20);
     // Press 3 runs a new check instead of replaying the one press 2 told.
     const third = await press(() => Promise.resolve({ passed: false, message: "Check 3 failed." }));
     expect(third).toEqual({ ok: false, message: "Check 3 failed. Continue chats stays off." });
