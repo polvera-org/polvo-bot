@@ -18,6 +18,8 @@ import { harnessInstallSchema } from "@polvo/shared";
 import type { HarnessInstallDto } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import type { Logger } from "pino";
+import { autoInstallHarnesses } from "../src/compose/harness.js";
 import { ConfigError, loadConfig } from "../src/config.js";
 import { SKIP_MESSAGE, dbReachable, startWorld, until } from "./support/world.js";
 import type { World } from "./support/world.js";
@@ -206,17 +208,41 @@ describe("POLVO_HARNESS_AUTO_INSTALL", () => {
     POLVO_UNSAFE_NO_ISOLATION: "1",
   };
 
-  it("is empty by default and takes claude and cursor, comma-separated", () => {
+  it("is empty by default and takes harness ids, comma-separated", () => {
     expect(loadConfig(BASE).harnessAutoInstall).toEqual([]);
     expect(
-      loadConfig({ ...BASE, POLVO_HARNESS_AUTO_INSTALL: " Claude, cursor,claude " })
+      loadConfig({ ...BASE, POLVO_HARNESS_AUTO_INSTALL: " Claude, cursor,claude,codex " })
         .harnessAutoInstall,
-    ).toEqual(["claude", "cursor"]);
-    expect(() => loadConfig({ ...BASE, POLVO_HARNESS_AUTO_INSTALL: "claude,codex" })).toThrow(
+    ).toEqual(["claude", "cursor", "codex"]);
+    // The shape is checked here; whether a recipe has the id is checked at start.
+    expect(() => loadConfig({ ...BASE, POLVO_HARNESS_AUTO_INSTALL: "claude,code x" })).toThrow(
       ConfigError,
     );
-    expect(() => loadConfig({ ...BASE, POLVO_HARNESS_AUTO_INSTALL: "codex" })).toThrow(
-      /holds "codex": it takes claude and cursor/,
+    expect(() => loadConfig({ ...BASE, POLVO_HARNESS_AUTO_INSTALL: "../claude" })).toThrow(
+      /holds "..\/claude": it takes harness ids/,
     );
+  });
+
+  it("installs the ids a recipe has, and warns about the others at start", async () => {
+    const warned: unknown[][] = [];
+    const installed: string[] = [];
+    const log = { warn: (...a: unknown[]) => warned.push(a), info: () => {} } as unknown as Logger;
+    autoInstallHarnesses(
+      {
+        ids: () => ["claude", "codex"],
+        status: () => Promise.resolve({ managed: true, installed: null, pinned: "1" } as never),
+        install: (id) => {
+          installed.push(id);
+          return Promise.resolve(null);
+        },
+      },
+      ["codex", "nope"],
+      log,
+    );
+    await until(() => installed.length === 1, "the install");
+    expect(installed).toEqual(["codex"]);
+    expect(warned).toEqual([
+      [{ harness: "nope" }, "POLVO_HARNESS_AUTO_INSTALL names a harness with no install recipe; it is skipped"],
+    ]);
   });
 });
