@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 
+import { errorMessage } from "@polvo/base";
 import type {
   Harness,
   HarnessBilling,
@@ -16,6 +17,8 @@ import type {
   UpstreamAuth,
 } from "@polvo/kernel";
 import { execCapture, failedHandle, runHarnessProcess } from "@polvo/kernel/harness";
+
+import { ClaudeError } from "./errors.js";
 
 import { buildClaudeArgs, computerRun } from "./args.js";
 import {
@@ -180,6 +183,7 @@ function isExecutable(path: string): boolean {
     accessSync(path, constants.X_OK);
     return true;
   } catch {
+    // ignore: the answer is "not executable here"
     return false;
   }
 }
@@ -206,7 +210,10 @@ export function computerBin(bin: string, searchPath: string | undefined): string
   const found = resolveBin(bin, [searchPath]);
   // resolve() folds `..`, so `/opt/polvo-harness/../home/x/claude` is refused.
   if (!isAbsolute(found) || !resolve(found).startsWith(`${HARNESS_DIR}/`))
-    throw new Error(`a computer run starts the CLI from ${HARNESS_DIR} only, not "${bin}"`);
+    throw new ClaudeError(
+      "bad_path",
+      `a computer run starts the CLI from ${HARNESS_DIR} only, not "${bin}"`,
+    );
   return resolve(found);
 }
 
@@ -325,7 +332,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
           prepared = await prepareWith(r, conversationId, auth);
         } catch (err) {
           return refused(
-            `claude: could not prepare the run (${err instanceof Error ? err.message : String(err)})`,
+            `claude: could not prepare the run (${errorMessage(err)})`,
           );
         }
         // A fork gets a new conversation id from the CLI (system/init): it is reported from there.
@@ -348,7 +355,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
       });
     } catch (err) {
       return failedHandle(
-        `claude: could not read the sign-in (${err instanceof Error ? err.message : String(err)})`,
+        `claude: could not read the sign-in (${errorMessage(err)})`,
       );
     }
   }
@@ -403,7 +410,8 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
         // next one is metered.
         const plannedSubscription = effectiveBilling(o.billing, credential).mode === "subscription";
         observe(auth);
-        if (plannedSubscription && isApiKeyAuth(auth)) throw new Error(API_KEY_NOT_SUBSCRIPTION);
+        if (plannedSubscription && isApiKeyAuth(auth))
+          throw new ClaudeError("api_key_not_subscription", API_KEY_NOT_SUBSCRIPTION);
         const upstream = upstreamAuthOf(auth);
         return upstream ? await fn(upstream) : null;
       });
@@ -429,7 +437,7 @@ async function probeInLoan(
     if (!lent) return check({ kind: "none" });
     return {
       status: "unavailable",
-      message: `The Claude Code check failed (${err instanceof Error ? err.message : String(err)}).`,
+      message: `The Claude Code check failed (${errorMessage(err)}).`,
     };
   }
 }
@@ -481,7 +489,7 @@ export function parseLoggedIn(stdout: string): boolean | null {
       const v: unknown = JSON.parse(c);
       if (v && typeof v === "object" && "loggedIn" in v) return v.loggedIn === true;
     } catch {
-      // not this one
+      // ignore: not JSON on its own; the next candidate is tried
     }
   }
   return null;
@@ -543,6 +551,7 @@ export async function deepCheck(o: {
         const v: unknown = JSON.parse(out.stdout);
         return v && typeof v === "object" && (v as Result).type === "result" ? v : null;
       } catch {
+        // ignore: no JSON result is reported as "no result" just below
         return null;
       }
     })();
