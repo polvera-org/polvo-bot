@@ -40,7 +40,7 @@ const healthRatchet = [
   {
     files: [
       "packages/{kernel,db,shared,router,web-tools,workspaces,bundles,acp}/src/**/*.ts",
-      "packages/plugins/cursor/src/**/*.ts",
+      "packages/plugins/{cursor,codex,antigravity}/src/**/*.ts",
       "apps/www/src/**/*.{ts,tsx}",
     ],
     // The kernel's test fakes (fake services, fake harness) are over the target; Tier A warns.
@@ -50,7 +50,7 @@ const healthRatchet = [
   {
     files: [
       "packages/{db,shared,router,web-tools,bundles,site-kit,acp}/src/**/*.ts",
-      "packages/plugins/{claude,cursor,research}/src/**/*.ts",
+      "packages/plugins/{claude,cursor,research,codex,antigravity}/src/**/*.ts",
       "apps/www/src/**/*.{ts,tsx}",
     ],
     rules: { "max-lines-per-function": ["error", MAX_LINES_PER_FUNCTION] },
@@ -67,7 +67,7 @@ const healthRatchet = [
     files: [
       "apps/**/src/**/*.{ts,tsx}",
       "packages/{kernel,db,shared,router,web-tools,workspaces,bundles,engine,ui,site-kit,acp}/src/**/*.ts",
-      "packages/plugins/{claude,slack}/src/**/*.ts",
+      "packages/plugins/{claude,slack,codex,antigravity}/src/**/*.ts",
     ],
     rules: { "max-depth": ["error", 4] },
   },
