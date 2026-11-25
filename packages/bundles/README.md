@@ -50,7 +50,7 @@ The routines that read the owner's priorities, and the memory tidy-up, run as th
 
 Team shape (`content/team.json`): the main agent (`core/lead`) may hand work to every other bundled agent; Juno to Noor and Scout (inputs to a plan; Juno returns plans and runs none); Noor to Scout; Bram to Wren; Pixel to Quill; Quill to Scout. It is acyclic, and no chain from the main agent is longer than the 3 hops `delegate` allows (tested).
 
-Starter picks (`content/starters.json`): Noor, Bram, Wren, Scout, each with a one-line blurb and a suggested first message about the owner's project. The same file names the main agent (`lead`: `core/lead`) and its first message. First run creates it under the owner's chosen name, face and personality, and gives it a line to each starter picked as its team. On an install that adds an agent later (from the market, or Bram and Wren with the GitHub plugin), the team screen suggests the main agent's line to it from `team.json`.
+Starter picks (`content/starters.json`): Noor, Bram, Wren, Scout, each with a one-line blurb and a suggested first message about the owner's project. The same file names the main agent (`lead`: `core/lead`) and its first message. First run creates it under the owner's chosen name, face and personality, and gives it a line to each starter picked as its team. When a plugin installs core agents it needs (Bram and Wren with the GitHub plugin, when missing), the main agent gets a line to each agent that install created, unless the line would make a loop or a chain longer than 3 hops. An agent the owner adds from the Market gets no line on its own: the team screen suggests the main agent's line to it from `team.json`.
 
 ## What lives where
 
@@ -84,6 +84,6 @@ Front matter fields. Every file: `key`, `version`, `name`, `summary` (one line f
 
 ## Things the installer must do (decisions)
 
-- **Agent references in graphs.** `core.prompt_agent` nodes hold a bundled agent **key** in `config.agentId` (for example `core/juno`). On install, replace each such key with the id of the installed agent. Install the automation's `agents` and `skills` first.
+- **Agent references in graphs.** `core.prompt_agent` nodes hold a bundled agent **key** in `config.agentId` (for example `core/lead`). On install, replace each such key with the id of the installed agent. Install the automation's `agents` and `skills` first.
 - **Skill names.** `BundledSkill.name` is a display name ("Build a page"). Derive the `SKILL.md` frontmatter name (a slug such as `build-a-page`) from the key's last segment.
 - **Memory.** Instructions say the memory folder is named in the notes after them (architecture 6.4); the skills never hard-code a path.

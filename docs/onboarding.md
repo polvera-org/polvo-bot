@@ -50,5 +50,6 @@ would make a loop or too long a chain is left out.
 The main agent is also a ready-made agent in the Market, first on the shelf. Add it there, rename it
 and set its traits in its editor, and draw its lines to the team on the team screen. The team
 screen suggests a line from the main agent to every ready-made agent you have (the catalog's
-`team.json`), and also when an agent arrives later, for example Bram and Wren with the GitHub
-plugin.
+`team.json`), and also when you add one from the Market later. When a plugin installs core agents
+it needs (Bram and Wren with the GitHub plugin, when missing), the line from the main agent to each
+of them is drawn at once, unless it would make a loop or a chain longer than 3 hops.
