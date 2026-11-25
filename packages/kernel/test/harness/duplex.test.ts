@@ -79,7 +79,7 @@ function rpc(t: HarnessTransport, o: { onUpdate?(u: Record<string, unknown>): vo
           ? { outcome: "selected", optionId: allow.optionId }
           : { outcome: "cancelled" };
         t.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { outcome } }));
-      } else if (m.id !== undefined) pending.get(String(m.id))?.ok(m);
+      } else if (m.id !== undefined) pending.get(String(m.id as number | string))?.ok(m);
     }
     for (const p of pending.values()) p.fail(new Error("the agent went away"));
   })();
