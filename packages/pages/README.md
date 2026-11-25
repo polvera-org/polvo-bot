@@ -51,7 +51,8 @@ Pruning is data only: `prunable(deployments, liveId, rules)` with `DEFAULT_PRUNE
 ## Pages listener (`createPagesServer`, 127.0.0.1:4430)
 
 - Every response: `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups` (opaque origin: no cookies, no storage, no app access), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: private…`. File responses add `Access-Control-Allow-Origin: *`, because an opaque-origin document loads module scripts and fonts in CORS mode.
-- `/<slug>/<name>/…`: needs `verifySession(req)` (else 401), then 302 to `/_v/<exp>.<hmac>/<slug>/<name>/…`. The token is bound to space and page and lasts 12 hours; a bad or expired one redirects to the entry URL.
+- `/<slug>/<name>/…`: resolves the live page, then needs `verifySession(req, spaceId)` (a session that is a member of the page's space), then 302 to `/_v/<exp>.<hmac>/<slug>/<name>/…`. A missing page and a foreign one answer the same: 404 with a session (`verifySession(req)`), 401 without. The token is bound to space and page and lasts 12 hours; a bad or expired one redirects to the entry URL (after one lookup past the short cache, so a page made again under the same name still opens).
+- Sign-in hand-off: whenever `pagesUrl` and `appUrl` have different origins (a different port counts, so the default dev setup, app on 4410 and pages on 4430, hands off too), a live entry without a session is a 302 to `${appUrl origin}${APP_OPEN_PATH}/<slug>/<name>/…?…` (`/api/pages/open`) instead of the 401. The app checks its session there and redirects back to `liveTokenPath(secret, { spaceId, pageId, slug, name, rest, search })` under `pagesUrl`, minted with the same `secret`; a page that is not live (or in a space the caller is not a member of) is an HTML 404 from `messageHtml`, like the listener's. `verifySession` still runs first, so a listener on the app's host skips the bounce only when the session cookie arrives.
 - `/_p/<token>/…`: a deployment's preview, no session; 410 once expired or replaced. Tokens are 80 hex (space id + random), stored hashed, 7 days by default.
 - GET and HEAD only. Folders redirect to a trailing slash; missing files serve the deploy's own `404.html`. The raw request path is checked (dot segments, encoded slashes, NUL, backslash, dotfiles → 404) before any normalisation. `current` is read once per request, so a reader sees one whole version.
 
@@ -86,7 +87,7 @@ await service.init();
 await service.reconcile(activeSpaces);
 // kernel host contributions: pagesHost(service)  (registers the tools, finishes owner publishes on approval)
 app.register(pagesRoutes, { prefix: "/api/pages", service, resolve, tools: () => services.get(Tools), approvalBinding });
-const listener = createPagesServer({ service, verifySession, secret, appUrl });
+const listener = createPagesServer({ service, verifySession, secret, appUrl, pagesUrl });
 await listener.listen(4430, "127.0.0.1");
 ```
 

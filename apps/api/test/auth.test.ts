@@ -146,9 +146,13 @@ describe.skipIf(!reachable)("auth and setup", () => {
         headers: { origin: "http://127.0.0.1:4420", "x-space-id": randomUUID(), "content-type": "application/json" },
         payload: r.method === "GET" || r.method === "DELETE" ? undefined : "{}",
       });
-      if (res.statusCode !== 401) failures.push(`${r.method} ${r.url} -> ${res.statusCode}`);
+      // A browser navigation (the pages sign-in hand-off) goes to the web app's door instead.
+      if (r.signedOutRedirect) {
+        if (res.statusCode !== 302 || res.headers.location !== "/") failures.push(`${r.method} ${r.url} -> ${res.statusCode} ${String(res.headers.location)}`);
+      } else if (res.statusCode !== 401) failures.push(`${r.method} ${r.url} -> ${res.statusCode}`);
       else expect(res.json()).toMatchObject({ error: { code: "unauthenticated" } });
     }
+    expect(routes.filter((r) => r.signedOutRedirect).map((r) => r.url)).toEqual(["/api/pages/open/*"]);
     expect(failures).toEqual([]);
   });
 

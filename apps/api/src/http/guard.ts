@@ -109,6 +109,9 @@ export function createGuard(auth: Auth, opts: { publicOrigin: string; allowedHos
 
     const result = await auth.api.getSession({ headers: authHeaders(request) });
     if (!result) {
+      if (request.routeOptions.config.signedOut === "redirect") {
+        return void (await reply.code(302).header("location", "/").header("cache-control", "private, no-store").send());
+      }
       return void (await reply.code(401).send(errorBody("unauthenticated", "Sign in first.")));
     }
     request.authUser = { id: result.user.id, name: result.user.name, email: result.user.email };
