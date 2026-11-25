@@ -4,24 +4,60 @@ The only package that touches the database. It opens it (Postgres or SQLite), mi
 and exposes repositories and usecases; no handle, query, table object or driver leaves it.
 Postgres layout follows dex: a landlord in `public` and one schema per space,
 `space_<32 hex of the space id>`. SQLite: `<dir>/polvo.db` is the landlord and
-`<dir>/spaces/<schema_name>.db` one file per space. Architecture section 11 is the spec.
+`<dir>/spaces/<schema_name>.db` one file per space. SQLite is the default; Postgres is opt-in.
 
 ```ts
-import { openDatabase, migrateAll, getOrCreateDefaultThread } from "@polvo/db";
+import { dbConfigFrom, migrateAll, openDatabase, getOrCreateDefaultThread } from "@polvo/db";
 import { upsertItem } from "@polvo/db/research"; // research tables, for plugin-research
-import { openTestDatabase, selectRows } from "@polvo/db/testing"; // other packages' tests
+import { openTestDatabase, selectRows } from "@polvo/db/testing"; // other packages' tests only
 
-await migrateAll(url);
-const db = openDatabase({ kind: "postgres", url });
+const cfg = dbConfigFrom(process.env); // the host reads the env, never this package
+if (cfg.kind === "postgres") await migrateAll(cfg.url); // SQLite migrates as it opens
+openDatabase(cfg);
 const thread = await getOrCreateDefaultThread(space, agentId); // space: { id, schemaName }
 ```
 
-Dependencies: `pg`, `drizzle-orm` (only its Postgres migrator, `src/pg/migrate.ts`),
-`sqlite-vec`, `kysely` (only to hand BetterAuth the SQLite landlord, `src/sqlite/auth.ts`),
-node builtins. Nothing else of ours. No other package may list a driver or
-Drizzle (`scripts/db-boundary.mjs`), import one, or write SQL (`eslint.config.js`,
-"database boundary"); `test/boundary.test.ts` checks that no public export takes or returns
-a handle.
+Dependencies: `pg`, `drizzle-orm` (only its Postgres migrator, `src/pg/migrate.ts`: no Drizzle
+query, schema or builder anywhere), `sqlite-vec`, `kysely` (only to hand BetterAuth the SQLite
+landlord, `src/sqlite/auth.ts`), node builtins (`node:sqlite`). Nothing else of ours.
+
+## The boundary
+
+No SQL, driver or database handle outside this package. Other packages call its repositories and
+usecases with a `SpaceRef` (`{ id, schemaName }`, from the API's guard or the engine's context);
+they never see a connection. Three checks hold it, all in CI:
+
+- **ESLint** (`eslint.config.js`, `dbBoundary`), at `error`: outside `packages/db` no import of
+  `pg`, `node:sqlite`, `sqlite-vec`, `drizzle-orm` or `kysely` (static, dynamic or through
+  `require`), no `sql` tag, and no string or template that starts like a SQL statement, also when
+  it is kept in a variable first. In production sources (`src/` of every package) no import of
+  `@polvo/db/testing` either. Inside the package each driver stays in its adapter folder
+  (`src/pg`, `src/sqlite`).
+- **`node scripts/db-boundary.mjs --strict`** (run by `pnpm lint:root`): only `@polvo/db` may list
+  a driver or Drizzle in its `package.json`, and no source file outside it may name a driver in a
+  form the import rule cannot see (`import("pg")`, `require(…)`, `createRequire(…)("node:sqlite")`).
+- **`test/boundary.test.ts`**: no export of `@polvo/db`, `/github` or `/research` is, takes or
+  returns a connection, query or driver object (read from the TypeScript program), and the lint
+  rules catch a set of probe files.
+
+## Configuration
+
+This package never reads the environment; the host does, with `dbConfigFrom(env)`
+(`src/config.ts`):
+
+| Env | `DbConfig` |
+| --- | --- |
+| `POLVO_DB=postgres://…` (or `postgresql://`) | `{ kind: "postgres", url }` |
+| `POLVO_DB=sqlite:/absolute/dir` | `{ kind: "sqlite", dir }` (a relative dir throws) |
+| `DATABASE_URL` alone | Postgres (installs from before SQLite was the default) |
+| neither | `{ kind: "sqlite", dir: "$POLVO_DATA_DIR/db" }`; without `POLVO_DATA_DIR`, a throw |
+| both | a throw: they could name different databases |
+
+`describeDb(cfg)` is the boot log's `database: sqlite <dir>` or `database: postgres <host>/<db>`
+(never credentials). `implicitSqliteWarning(env, cfg)` returns a warning when SQLite was chosen
+only by default but the host looks like it meant Postgres: a `PG*` or `POSTGRES_*` variable is set,
+or the data folder holds files but no `polvo.db` yet. `apps/api` logs both before it opens the
+database.
 
 ## Schema map
 
@@ -38,8 +74,9 @@ The tables are defined by the migrations: `drizzle/landlord` and `drizzle/tenant
 | `space_members`, `invitations`               | Kept, unused by v1 (AUTH-4)                                                                                                  |
 | `push_subscriptions`, `push_prefs`           | Web Push, per user (migration `0001_web_push`): one row per browser endpoint, and the per-kind switches. `src/repos/push.ts` |
 
-The landlord baseline also creates the `vector` (pgvector) and `pgcrypto` extensions in
-`public`, which is on every tenant `search_path`.
+On Postgres the landlord baseline also creates the `vector` (pgvector) and `pgcrypto` extensions
+in `public`, which is on every tenant `search_path`. On SQLite, `sqlite-vec` is loaded into every
+connection when it opens (`src/sqlite/vec.ts`); a platform without a build of it fails there.
 
 **Per space (`space_<hex>`)**
 
@@ -131,8 +168,12 @@ has no current segment, under the thread row's lock, so callers at once all get 
 ## Connections
 
 Repositories are written once against the `Db` port (`src/db.ts`: `all`, `one`, `run`, `lock`)
-and our own `sql` tag (`src/sql.ts`); `src/scope.ts` gives them a connection on the open
-backend:
+and our own `sql` tag (`src/sql.ts`): every value is a bound parameter, `sql.id(name)` is the only
+way to put in an identifier (validated and quoted), and there is no raw escape. It renders `$1`
+for Postgres and `?` for SQLite. Values cross through codecs (`src/codec.ts`): Postgres keeps its
+native types; SQLite stores timestamps as ISO-8601 UTC text with milliseconds, booleans as 0/1,
+JSON and arrays as JSON text. Where the dialects differ, a repository branches on `db.kind`
+(`"pg"` or `"sqlite"`). `src/scope.ts` gives repositories a connection on the open backend:
 
 - `onSpace(space, fn)` / `inSpaceTx(space, fn)`: one connection (one transaction) on a space.
 - `onLandlord(fn)` / `inLandlordTx(fn)`: the same on the landlord.
@@ -170,14 +211,16 @@ replaced in place when its process is gone; any other non-lock file there fails 
 
 ## Running migrations
 
-```sh
-DATABASE_URL=postgres://... pnpm --filter @polvo/db db:migrate
-```
+At boot `apps/api` migrates before it listens (`polvo migrate` does the same by hand). Re-running
+changes nothing.
 
-From an empty database to current in one command: the landlord, then every space in
-`spaces` (archived ones too). Each runs under a Postgres advisory lock, so concurrent boots
-serialize. Re-running changes nothing. At boot, `apps/api` calls `migrateAll(url)` before it
-listens; a failing space stops the boot with `SpaceMigrationError` naming it.
+- **Postgres**: from an empty database to current, the landlord, then every space in `spaces`
+  (archived ones too), each under an advisory lock, so concurrent boots serialize. A failing space
+  stops the boot with `SpaceMigrationError` naming it. Drizzle's migrator applies
+  `drizzle/{landlord,tenant}` and its journals; that is all of Drizzle this package uses. Without
+  the API: `DATABASE_URL=postgres://... pnpm --filter @polvo/db db:migrate` (Postgres only).
+- **SQLite**: `polvo.db` at open; each space file when it is next opened, or when it is created
+  (`migrateSpace`). Each file's version is its `user_version`.
 
 `provisionSpace(input)` creates a space: the row and owner membership in one transaction,
 then the schema (or file) migrated, with `space_settings`. If that step fails the row is
@@ -279,19 +322,38 @@ folder (architecture 11.4).
 
 ## Tests
 
+One switch for every database suite in the repository, `POLVO_TEST_DB` (`vitest.shared.ts`):
+
 ```sh
+# SQLite: a fresh directory under the temp dir per test file; no server, nothing to set up
+POLVO_TEST_DB=sqlite pnpm --filter @polvo/db test
+
+# Postgres (unset or pg): the scratch database TEST_DATABASE_URL names
 docker exec polvo-pg createdb -U polvo polvo_db   # once
 TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_db pnpm --filter @polvo/db test
 ```
 
-Only `TEST_DATABASE_URL` is read, and the `polvo` database is refused. Without it the DB
-suites are skipped and say so. Each file creates spaces with random ids and drops them
-afterwards; the migration suite creates and drops a throwaway `<db>_mig_<hex>` database to
-start from empty. Files are safe to run in parallel with each other and with other steps
-using other databases. `POLVO_TEST_DB=sqlite` runs the repository suites on a fresh SQLite
-directory per file; Postgres-only suites skip.
+On Postgres only `TEST_DATABASE_URL` (else `POLVO_TEST_DATABASE_URL`) is read, never
+`DATABASE_URL`, and the `polvo` database is refused. Without it the suites skip and say so
+(`POLVO_REQUIRE_TEST_DB=1` makes that a failure). Each file creates spaces with random ids and
+drops them afterwards; the migration suite creates and drops a throwaway `<db>_mig_<hex>` database
+to start from empty. Files are safe to run in parallel with each other and with other steps using
+other databases. Suites that test Postgres itself (its migrations, pool, pgvector, the
+test-database server) skip on SQLite with `describe.skipIf(pgOnly)`; everything else runs on both,
+and CI runs both.
 
-Other packages' tests use `@polvo/db/testing`: `openTestDatabase(cfg)` (throwaway spaces and
-users, dropped by `close()`), fixture rows by table and column (`insertRow`, `updateRows`,
-`deleteRows`, `selectRows`, `countRows`), `hideTable`, `listSpaceStorage`, `dumpRows`, and
-whole test databases (`createDatabase`, `dropDatabase`, …). They never open a connection.
+Two tests guard the schema:
+
+- `test/parity.test.ts` (on the Postgres leg) migrates a throwaway Postgres and a fresh SQLite
+  directory and compares tables, columns, nullability, keys, foreign keys with their `ON DELETE`,
+  unique constraints, indexes and check names. A change to one backend's migrations without the
+  other fails it.
+- `test/settings.test.ts` fails when a table is in neither list of `SETTINGS_TABLES`, or the list
+  names a table that is gone; it also runs an export and import round trip, Postgres to SQLite and
+  back.
+
+Other packages' tests use `@polvo/db/testing` (tests only: the lint refuses it in `src/`):
+`openTestDatabase(cfg)` (throwaway spaces and users, dropped by `close()`), fixture rows by table
+and column (`insertRow`, `updateRows`, `deleteRows`, `selectRows`, `countRows`), `hideTable`,
+`listSpaceStorage`, `dumpRows`, and whole test databases (`createDatabase`, `dropDatabase`, …).
+They never open a connection.
