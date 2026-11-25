@@ -70,7 +70,9 @@ pnpm licenses list --prod   # without development tools
 | fastify, @fastify/multipart, @fastify/static, fastify-type-provider-zod | MIT |
 | better-auth | MIT |
 | drizzle-orm | Apache-2.0 |
+| kysely | MIT |
 | pg | MIT |
+| sqlite-vec | MIT OR Apache-2.0 |
 | pino | MIT |
 | zod | MIT |
 
