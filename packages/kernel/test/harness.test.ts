@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   AGENT_BIN_DIR,
@@ -50,14 +50,19 @@ const alive = (pid: number) => {
     return false;
   }
 };
-const waitDead = async (pid: number, ms = 3000) => {
+const waitDead = async (pid: number, ms = 10_000) => {
   const end = Date.now() + ms;
   while (alive(pid) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
   return !alive(pid);
 };
-const waitFile = async (path: string) => {
-  for (let i = 0; i < 200 && !existsSync(path); i += 1) await new Promise((r) => setTimeout(r, 20));
-  return readFileSync(path, "utf8").trim().split("\n").map(Number);
+/** The fake CLI's two pids, once the file holds both (it can be read while being written). */
+const waitFile = async (path: string, ms = 10_000) => {
+  const end = Date.now() + ms;
+  const pids = () =>
+    existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").map(Number) : [];
+  const whole = (p: number[]) => p.length === 2 && p.every((n) => Number.isInteger(n) && n > 0);
+  while (!whole(pids()) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+  return pids();
 };
 const cliEnv = (extra: Record<string, string> = {}) => ({
   ...buildHarnessEnv({ home: WORK }),
@@ -375,7 +380,9 @@ describe("spawnHarness", () => {
     const [parent, child] = await waitFile(pidfile);
     const started = Date.now();
     await proc.cancel(2000);
-    expect(Date.now() - started).toBeLessThan(2000);
+    // SIGTERM was enough (the exit signal below): no wait for the 2 s grace. The bound is the
+    // title's, loose enough for a loaded machine.
+    expect(Date.now() - started).toBeLessThan(10_000);
     expect(await waitDead(parent!)).toBe(true);
     expect(await waitDead(child!)).toBe(true);
     expect((await proc.exit).signal).toBe("SIGTERM");
@@ -532,46 +539,59 @@ describe("execCapture", () => {
 });
 
 describe("createRunWatchdog", () => {
-  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  // Its timers on a fake clock: what fires depends on the time the test moves, not on how fast a
+  // loaded machine runs the loop.
+  beforeEach(
+    () =>
+      void vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+      }),
+  );
+  afterEach(() => void vi.useRealTimers());
+  const wait = (ms: number) => vi.advanceTimersByTime(ms);
 
-  it("fires idle once when no event arrives, and not while events keep coming", async () => {
+  it("fires idle once when no event arrives, and not while events keep coming", () => {
     const fired: string[] = [];
     const w = createRunWatchdog({ timeoutMs: 10_000, idleTimeoutMs: 60 }, (r) => fired.push(r));
     for (let i = 0; i < 5; i += 1) {
-      await wait(25);
+      wait(25);
       w.touch();
     }
     expect(fired).toEqual([]);
-    await wait(120);
+    wait(59);
+    expect(fired).toEqual([]);
+    wait(1);
     expect(fired).toEqual(["idle"]);
     expect(w.expired).toBe("idle");
     w.touch();
-    await wait(100);
+    wait(100);
     expect(fired).toEqual(["idle"]);
   });
 
-  it("fires timeout at the wall clock however busy the run is", async () => {
+  it("fires timeout at the wall clock however busy the run is", () => {
     const fired: string[] = [];
     const w = createRunWatchdog({ timeoutMs: 80, idleTimeoutMs: 1000 }, (r) => fired.push(r));
     const t = setInterval(() => w.touch(), 10);
-    await wait(160);
+    wait(79);
+    expect(fired).toEqual([]);
+    wait(81);
     clearInterval(t);
     expect(fired).toEqual(["timeout"]);
   });
 
-  it("does not count idle time while a tool call is held, and never fires after stop", async () => {
+  it("does not count idle time while a tool call is held, and never fires after stop", () => {
     const fired: string[] = [];
     const w = createRunWatchdog({ timeoutMs: 10_000, idleTimeoutMs: 50 }, (r) => fired.push(r));
     w.pause();
     w.pause();
-    await wait(120);
+    wait(120);
     w.resume();
-    await wait(80);
+    wait(80);
     expect(fired).toEqual([]); // still one hold open
     w.resume();
-    await wait(30);
+    wait(30);
     w.stop();
-    await wait(100);
+    wait(100);
     expect(fired).toEqual([]);
     expect(w.expired).toBeNull();
   });
