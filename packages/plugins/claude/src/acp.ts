@@ -46,6 +46,12 @@ export const CLAUDE_ACP_MODES = { read: "default", edit: "acceptEdits" } as cons
 export const CLAUDE_ACP_FORBIDDEN_MODES = ["auto", "bypassPermissions"];
 
 /**
+ * Off: the claude.ai account connectors (Gmail, Drive, ...), attached by default with a
+ * subscription login, and their `mcp-proxy.anthropic.com` egress (spike 3, O-12).
+ */
+export const CLAUDEAI_MCP_ENV = { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } as const;
+
+/**
  * The adapter's thinking display (`summarized` | `omitted`); off without it (spike 2). Thoughts
  * are not shown in v1 (the contract has no thinking event), but the summary costs nothing.
  */
@@ -103,14 +109,14 @@ export function claudeAppTool(call: ToolCallView): string | null {
 export function claudeAcpOptions(req: RunRequest, o: ClaudeAcpProfileOptions): Record<string, unknown> {
   const skills = acpHasSkills(req);
   const rules = claudeRules({ req, skills, extraAllowedTools: o.extraAllowedTools });
-  const budget = claudeBudgetUsd(req);
+  // The SDK's budget counts this process only (spike 3, O-2): the cap alone, no prior cost.
+  const budget = claudeBudgetUsd({ ...req, priorCostMicrousd: 0 });
   return {
     settingSources: [],
     allowDangerouslySkipPermissions: false,
     // Without it, a CLI named by CLAUDE_CODE_EXECUTABLE gets the MCP headers on argv (spike 2).
     mcpServersDelivery: "initialize",
-    // O-12: the claude.ai account connectors are still attached with this (spike 2); untrusted
-    // runs stay on `cli` until the option that turns them off is known.
+    // With `CLAUDEAI_MCP_ENV`: no claude.ai account connectors (spike 3, O-12).
     strictMcpConfig: true,
     tools: rules.tools,
     allowedTools: rules.allow,
@@ -119,7 +125,7 @@ export function claudeAcpOptions(req: RunRequest, o: ClaudeAcpProfileOptions): R
     maxTurns: Math.max(1, Math.floor(req.limits.maxTurns)),
     ...(budget !== null ? { maxBudgetUsd: budget } : {}),
     ...(req.model ? { model: req.model } : {}),
-    // O-13: the SDK's `plugins` option, not yet run with the adapter.
+    // O-13: an accepted option key (spike 3, read); the plugin folder itself not yet run.
     plugins: skills ? [{ type: "local", path: acpSkillsDir(req) }] : [],
   };
 }
@@ -132,22 +138,6 @@ function costAmount(update: Record<string, unknown>): number | null {
   return cost.amount;
 }
 
-/**
- * The run's cost from `usage_update.cost` (design §3.5). O-2 is open: spike 2 saw it grow across
- * the processes of one session, spike 1 saw it restart. So when the first value a run sees is at
- * least the conversation's prior cost it is read as per session (the prior cost is taken off),
- * otherwise as per process. This is the only place to change once O-2 is settled.
- */
-function createCostReader(): (update: Record<string, unknown>, req: RunRequest) => number | null {
-  const first = new WeakMap<RunRequest, number>();
-  return (update, req) => {
-    const amount = costAmount(update);
-    if (amount === null) return null;
-    if (!first.has(req)) first.set(req, amount);
-    const prior = Math.max(0, req.priorCostMicrousd) / 1e6;
-    return first.get(req)! >= prior ? Math.max(0, amount - prior) : amount;
-  };
-}
 
 /** The adapter env the run's own env does not set (`req.env` wins, as on `cli`). */
 function adapterEnv(req: RunRequest): Record<string, string> {
@@ -173,6 +163,7 @@ export function claudeAcpProfile(o: ClaudeAcpProfileOptions): AcpProfile {
           // polvo's pinned CLI, never the one the adapter bundles (design §6.2).
           CLAUDE_CODE_EXECUTABLE: bins[CLAUDE_CLI_BIN] ?? CLAUDE_CLI_BIN,
           CLAUDE_CODE_THINKING_DISPLAY: THINKING_DISPLAY,
+          ...CLAUDEAI_MCP_ENV,
         },
       };
     },
@@ -195,7 +186,9 @@ export function claudeAcpProfile(o: ClaudeAcpProfileOptions): AcpProfile {
     // The CLI's own tool names, so "always allow" rules made on `cli` keep matching; its inputs
     // already use the canonical keys (`command`, `file_path`, `url`, `query`, `description`).
     describe: (call) => ({ toolName: toolNameOf(call) ?? (call.kind || "tool"), input: call.rawInput ?? {} }),
-    cost: createCostReader(),
+    // Cumulative per process, from zero after a resume in a new one (spike 3, O-2): with one
+    // process per run, the last value is the run's own cost; the engine adds it to the prior.
+    cost: (update) => costAmount(update),
     // `.claude/**` edits are denied by rule; `.mcp.json` is inert with `settingSources: []`.
     controlFiles: [],
     auth: {

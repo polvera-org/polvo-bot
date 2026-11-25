@@ -111,7 +111,9 @@ default stays `cli`, whose code is unchanged.
   token), then the adapter variables the run's env does not set (`MCP_TOOL_TIMEOUT`,
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`,
   `DISABLE_AUTOUPDATER`, `DISABLE_UPDATES`), `CLAUDE_CODE_EXECUTABLE=<polvo's pinned CLI>` (never
-  the CLI the adapter bundles) and `CLAUDE_CODE_THINKING_DISPLAY=summarized`. `IS_SANDBOX` is
+  the CLI the adapter bundles), `CLAUDE_CODE_THINKING_DISPLAY=summarized` and
+  `ENABLE_CLAUDEAI_MCP_SERVERS=false` (no claude.ai account connectors, no
+  `mcp-proxy.anthropic.com` egress; spike 3). `IS_SANDBOX` is
   removed. A missing adapter, CLI or node refuses the run (`retry: false`).
 - **Session.** On every `session/new`, `session/resume` and `session/load`: polvo's MCP server
   (`http`, bearer header; the token is only in that JSON-RPC message), the instructions as
@@ -122,8 +124,8 @@ default stays `cli`, whose code is unchanged.
   `allowDangerouslySkipPermissions: false`, `mcpServersDelivery: "initialize"` (else the CLI gets
   the MCP headers on argv), `strictMcpConfig: true`, `tools`/`allowedTools`/`disallowedTools` from
   `claudeRules` (exactly what `buildClaudeArgs` puts on the CLI's argv), `settings` from
-  `claudeSettings` inline (bypass always disabled), `maxTurns`, `maxBudgetUsd` (cap plus prior
-  cost, as on `cli`), `model`, and `plugins` with the skills folder (`<runDir>/claude-plugin`,
+  `claudeSettings` inline (bypass always disabled), `maxTurns`, `maxBudgetUsd` (the cap alone:
+  the SDK counts this process only), `model`, and `plugins` with the skills folder (`<runDir>/claude-plugin`,
   written before the run and removed before its exit).
 - **Hardening** (by `@polvo/acp`): mode `acceptEdits` for an edit run, `default` otherwise;
   `auto` and `bypassPermissions` are fatal. The model is set by the adapter's alias
@@ -131,21 +133,27 @@ default stays `cli`, whose code is unchanged.
   echoes the alias), every time, so a loaded session does not keep its transcript's model.
 - **Events.** polvo's tools by `_meta.claudeCode.toolName` (`mcp__polvo__<tool>` → `origin:
   "app"`); card tool names are the CLI's (`Bash`, `Edit`), so rules made on `cli` keep matching;
-  cost from `usage_update.cost` (exact), attachments under "Open them with the Read tool".
+  cost from `usage_update.cost` (exact; cumulative per process and from zero after a resume in a
+  new one, spike 3, so with one process per run it is the run's own cost and the engine adds it
+  to the prior), attachments under "Open them with the Read tool". Compaction is not reported as
+  a `compacted` event: the adapter sends `compaction_update` only when the client declares
+  `session.compaction`, which `@polvo/acp` does not yet.
+- **Health.** The adapter must start and speak polvo's ACP version; the sign-in is the `cli`
+  check's (a token polvo holds, or the CLI's own login), run on polvo's pinned CLI. The adapter's
+  `session/new` passes with no login at all (only the first prompt fails, spike 3), so it never
+  decides "signed in".
 - **Approvals.** `ask`: every request the allow rules do not cover is a card. `auto`: feeds the
   engine's work-without-asking gate (`Harness.approvals`); only a run the gate approved
   (`req.autonomy`) is allowed by the host, each approval noted on the run. Never a bypass flag;
   the deny rules hold in both.
 - **Pins.** `CLAUDE_CLI_PIN` 2.1.332 (≥ 2.1.323 is needed for `mcpServersDelivery`) and
   `CLAUDE_ACP_PIN`, an `NpmPin` for recipe `claude-acp`: `@agentclientprotocol/claude-agent-acp`
-  0.112.0, with its package.json and npm lockfile inline (`src/acp-lock.ts`).
+  0.112.0, with its package.json and npm lockfile inline (`src/acp-lock.ts`), installed with
+  `--omit=optional` (`omitOptional`: no bundled CLI, about 80 MB).
 
-Open (each confined to one place): O-2, whether `usage_update.cost` is per session or per process
-(`createCostReader` in `src/acp.ts`: per session when the first value covers the prior cost); O-9,
-whether the adapter starts without its bundled CLI (`--omit=optional`; `CLAUDE_ACP_PIN.sizeMb`
-counts it); O-12, whether the claude.ai account connectors can be switched off (the reason
-untrusted runs stay on `cli`); O-13, the `plugins` option key for the skills folder; O-1, the
-`cli` transport on 2.1.332. In development the owner's keychain login is refused on `acp` (the base
+Spike 3 settled O-2 (cost per process), O-9 (`--omit=optional` runs), O-12 (connectors off) and
+O-13 (`plugins` is an accepted key; the plugin folder itself is not yet run). Open: O-1, the `cli`
+transport on 2.1.332; untrusted runs still stay on `cli` in this PR. In development the owner's keychain login is refused on `acp` (the base
 lets HOME change only to a folder inside the run's folder); a token works.
 
 Not run against the real adapter here: every test uses the kernel's scripted ACP agent

@@ -11,6 +11,7 @@ import { createAcpHarness, type AcpAuthLender } from "@polvo/acp";
 import type {
   ApprovalMode,
   Harness,
+  HarnessHealth,
   Logger,
   RunHandle,
   RunRequest,
@@ -33,6 +34,7 @@ import {
   acpHasSkills,
   acpSkillsDir,
   claudeAcpProfile,
+  CLAUDE_CLI_BIN,
   toAcpAuth,
   type ClaudeAcpProfileOptions,
 } from "./acp.js";
@@ -75,6 +77,26 @@ function afterExit(handle: RunHandle, cleanup: () => Promise<void>): RunHandle {
     return x;
   });
   return { ...handle, exit };
+}
+
+/**
+ * Health on `acp`: the adapter must start and speak polvo's ACP version, and the sign-in is what
+ * the `cli` check says (a token polvo holds, or the CLI's own login). Never "signed in" from the
+ * adapter's session/new: it passes with no login at all, only the first prompt fails (spike 3, K1).
+ */
+async function probeBoth(
+  acp: Harness,
+  cli: Harness,
+  bins: Record<string, string>,
+  p: Parameters<Harness["probe"]>[0],
+): Promise<HarnessHealth> {
+  const adapter = await acp.probe(p);
+  if (adapter.status !== "ok") return adapter;
+  const own = bins[CLAUDE_CLI_BIN];
+  const signIn = await cli.probe({ ...p, ...(own ? { binary: own } : {}) });
+  if (signIn.status !== "ok") return signIn;
+  const named = adapter.version ? `ACP adapter ${adapter.version}` : "ACP adapter";
+  return { ...signIn, message: `${signIn.message} Through the ${named}.` };
 }
 
 export function createClaudeAcpHarness(o: ClaudeAcpHarnessOptions): Harness {
@@ -138,7 +160,7 @@ export function createClaudeAcpHarness(o: ClaudeAcpHarnessOptions): Harness {
       return o.approvals;
     },
     models: () => cli.models(),
-    probe: (p) => acp.probe(p),
+    probe: (p) => probeBoth(acp, cli, o.bins, p),
     prepare: (req) => (staysOnCli(req) ? cli.prepare(req) : acp.prepare(forAcp(req))),
     start: (req) => (staysOnCli(req) ? cli.start(req) : run(req, "start")),
     resume: (req) => (staysOnCli(req) ? cli.resume(req) : run(req, "resume")),

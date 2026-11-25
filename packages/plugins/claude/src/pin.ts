@@ -60,9 +60,10 @@ export const CLAUDE_ACP_PIN = {
   package: "@agentclientprotocol/claude-agent-acp",
   version: "0.112.0",
   entry: "dist/index.js",
-  // The adapter and its SDK (~8 MB) plus the SDK's bundled CLI for this platform (~400 MB): the
-  // lockfile keeps the optional packages until O-9 says the adapter starts without them.
-  sizeMb: 420,
+  // The adapter and its SDK without the SDK's bundled CLI (an optional package, ~380 MB): polvo
+  // names its own CLI (`CLAUDE_CODE_EXECUTABLE`). Spike 3 (O-9): 78 MB, a full session ran.
+  sizeMb: 80,
+  omitOptional: true,
   manifest: CLAUDE_ACP_MANIFEST,
   lockfile: CLAUDE_ACP_LOCKFILE,
 } as const;

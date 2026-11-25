@@ -42,6 +42,7 @@ import { fixedAuth } from "../src/auth.js";
 import { CLAUDE_ATTACHMENTS_LINE, createClaudeHarness } from "../src/harness.js";
 import { CLAUDE_ACP_PIN } from "../src/pin.js";
 import { createClaudePlugin } from "../src/plugin.js";
+import { fixture } from "./support.js";
 
 const TOKEN = "sk-ant-oat01-acp-conformance-secret";
 const MCP_TOKEN = "m".repeat(64);
@@ -114,8 +115,11 @@ const optionsSent = (req: RunRequest, method = "session/new") =>
 function conformanceFixtures(): HarnessFixtures {
   const base = fakeAcpFixtures(PROFILE, { made, secrets: [TOKEN] });
   const cost = { update: { sessionUpdate: "usage_update", used: 10, size: 1000, cost: { amount: 0.01, currency: "USD" } } };
+  // The sign-in half of the probe is the `cli` check: the fake CLI prints a version.
+  const probe = base.probe ? { ...base.probe, env: { ...base.probe.env, FAKE_CLI_FIXTURE: fixture("probe-signed-in.txt") } } : undefined;
   return {
     ...base,
+    ...(probe ? { probe } : {}),
     request(scenario) {
       const req = base.request(scenario) as RunRequest;
       if (scenario !== "reply") return req;
@@ -139,6 +143,7 @@ describe("the session claude-agent-acp gets", () => {
     expect(JSON.stringify(first.env)).not.toContain(MCP_TOKEN);
     expect(first.env.CLAUDE_CODE_EXECUTABLE).toBe(FAKE_CLI_PATH);
     expect(first.env.CLAUDE_CODE_THINKING_DISPLAY).toBe("summarized");
+    expect(first.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe("false");
     expect(first.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKEN);
     expect(first.env.DISABLE_UPDATES).toBe("1");
     const opened = sent(req, "session/new")[0]!;
@@ -146,7 +151,7 @@ describe("the session claude-agent-acp gets", () => {
       { type: "http", name: "polvo", url: MCP.url, headers: [{ name: "Authorization", value: `Bearer ${MCP_TOKEN}` }] },
     ]);
     expect(JSON.stringify(opened._meta)).not.toContain(MCP_TOKEN);
-    expect(optionsSent(req)).toMatchObject({ mcpServersDelivery: "initialize", allowDangerouslySkipPermissions: false, settingSources: [] });
+    expect(optionsSent(req)).toMatchObject({ mcpServersDelivery: "initialize", allowDangerouslySkipPermissions: false, settingSources: [], strictMcpConfig: true });
   });
 
   it("through the model proxy: the proxy's URL and run token, no sign-in, no IS_SANDBOX", async () => {
@@ -234,7 +239,8 @@ describe("_meta.claudeCode.options", () => {
       disallowedTools: rules.deny,
       settings: expect.objectContaining({ permissions: { disableBypassPermissionsMode: "disable" } }) as unknown,
       maxTurns: Math.floor(req.limits.maxTurns),
-      maxBudgetUsd: 6,
+      // The cap alone: the SDK's budget counts this process only.
+      maxBudgetUsd: 5,
       plugins: [],
     });
     expect(rules.allow).toContain("mcp__polvo__page_publish");
@@ -304,20 +310,18 @@ describe("the profile's small parts", () => {
     });
   });
 
-  it("cost: per session when the first value covers the prior cost, else per process", () => {
+  it("cost: the process's own running total, whatever the prior cost (one process per run)", () => {
     const profile = claudeAcpProfile(PROFILE_OPTIONS);
-    const cost = (amount: number, req: RunRequest) => profile.cost!({ cost: { amount, currency: "USD" } }, req);
-    const session = { priorCostMicrousd: 2_000_000 } as RunRequest;
-    expect(cost(2.5, session)).toBeCloseTo(0.5);
-    expect(cost(3, session)).toBeCloseTo(1);
-    const perProcess = { priorCostMicrousd: 2_000_000 } as RunRequest;
-    expect(cost(0.1, perProcess)).toBeCloseTo(0.1);
-    expect(cost(2.4, perProcess)).toBeCloseTo(2.4);
-    expect(profile.cost!({}, session)).toBeNull();
+    const resumed = { priorCostMicrousd: 2_000_000 } as RunRequest;
+    const cost = (update: Record<string, unknown>) => profile.cost!(update, resumed);
+    expect(cost({ cost: { amount: 0.00029, currency: "USD" } })).toBeCloseTo(0.00029);
+    expect(cost({ cost: { amount: 0.4, currency: "USD" } })).toBeCloseTo(0.4);
+    expect(cost({ cost: { amount: 1, currency: "EUR" } })).toBeNull();
+    expect(cost({})).toBeNull();
   });
 
   it("pins the adapter exactly, lockfile inline, for the claude plugin", () => {
-    expect(CLAUDE_ACP_PIN).toMatchObject({ id: "claude-acp", plugin: "claude", version: "0.112.0", entry: "dist/index.js" });
+    expect(CLAUDE_ACP_PIN).toMatchObject({ id: "claude-acp", plugin: "claude", version: "0.112.0", entry: "dist/index.js", omitOptional: true });
     const lock = JSON.parse(CLAUDE_ACP_PIN.lockfile) as { packages: Record<string, { version?: string; resolved?: string }> };
     expect(lock.packages["node_modules/@agentclientprotocol/claude-agent-acp"]?.version).toBe("0.112.0");
     for (const [path, p] of Object.entries(lock.packages))
@@ -350,6 +354,28 @@ describe("routing and refusals", () => {
     const req = request({ request: over });
     await run(harness({ cli }), req);
     expect(calls).toHaveLength(1);
+  });
+
+  it("health: the adapter must start, and the sign-in is the cli check's, never session/new's", async () => {
+    const env = conformanceFixtures().probe!.env;
+    const asked: (string | undefined)[] = [];
+    const cliWith = (status: "ok" | "unavailable"): Harness => ({
+      ...createClaudeHarness({ bin: FAKE_CLI_PATH }),
+      probe: (p) => {
+        asked.push(p.binary);
+        return Promise.resolve({ status, message: status === "ok" ? "Claude Code 2.1.332, with a token." : "Not signed in." });
+      },
+    });
+    const ok = await harness({ cli: cliWith("ok") }).probe({ env });
+    expect(ok).toMatchObject({ status: "ok", message: expect.stringMatching(/^Claude Code 2\.1\.332, with a token\. Through the ACP adapter/) as unknown });
+    expect(asked).toEqual([FAKE_CLI_PATH]);
+    // The adapter's session/new passes without a login: the cli check still decides.
+    expect(await harness({ cli: cliWith("unavailable") }).probe({ env })).toMatchObject({ status: "unavailable", message: "Not signed in." });
+    // No adapter: the cli check is not asked.
+    asked.length = 0;
+    const missing = await harness({ cli: cliWith("ok") }).probe({ env, binary: "/nonexistent/claude-acp" });
+    expect(missing.status).toBe("unavailable");
+    expect(asked).toEqual([]);
   });
 
   it("an ordinary run goes to the adapter; a missing pinned CLI refuses it, retry false", async () => {
