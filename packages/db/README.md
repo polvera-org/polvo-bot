@@ -221,7 +221,7 @@ export-settings <file>` and `polvo import-settings <file>` (apps/api, `src/ops/c
 3. A new closed value set goes in `src/types.ts` and in the check constraint of both.
 4. Add the repository functions and a test (`POLVO_TEST_DB=sqlite` runs them on SQLite).
    Never edit a migration that has shipped.
-5. Classify a new table in `SETTINGS_TABLES` (`src/usecases/settings.ts`): exported (settings
+5. Classify a new table in `SETTINGS_TABLES` (`src/usecases/settings-tables.ts`): exported (settings
    that move with `polvo export-settings`, in insert order) or excluded, with the reason.
    `test/settings.test.ts` and the export itself fail on a table that is neither.
 
