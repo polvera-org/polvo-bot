@@ -806,7 +806,16 @@ async function inSlice(argv, o) {
   return new Promise((resolve) => {
     const child = spawn(
       "systemd-run",
-      ["--scope", "--quiet", "--collect", `--slice=${SLICE}`, "-p", "OOMPolicy=continue", "--", ...cmd],
+      [
+        "--scope",
+        "--quiet",
+        "--collect",
+        `--slice=${SLICE}`,
+        "-p",
+        "OOMPolicy=continue",
+        "--",
+        ...cmd,
+      ],
       {
         stdio: "inherit",
       },
@@ -853,7 +862,9 @@ async function checks(o) {
   // On the main disk (/var/tmp), not a tmpfs.
   const tmpBase =
     process.env.POLVO_CHECKS_TMP ??
-    (existsSync("/var/tmp") ? `/var/tmp/polvo-checks-${os.userInfo().username}` : path.join(o.dir, "tmp"));
+    (existsSync("/var/tmp")
+      ? `/var/tmp/polvo-checks-${os.userInfo().username}`
+      : path.join(o.dir, "tmp"));
   const tmpRoot = path.join(tmpBase, id);
   const container = `polvo-checks-${id}`;
   const say = (line = "") => process.stdout.write(`${line}\n`);
@@ -982,7 +993,9 @@ async function checks(o) {
       const fs = statfsSync(where);
       const free = fs.bavail * fs.bsize;
       if (free < MIN_FREE_BYTES) {
-        summary.warnings.push(`${(free / 1024 ** 3).toFixed(1)} GB free under ${where}: needs 5 GB`);
+        summary.warnings.push(
+          `${(free / 1024 ** 3).toFixed(1)} GB free under ${where}: needs 5 GB`,
+        );
         return dry ? 2 : finish(2);
       }
     }
