@@ -113,9 +113,12 @@ Options are picked by kind: `allow_once` to allow (none offered: reject), `rejec
 An agent that changes files in its folder without asking (`profile.unaskedWrites`, Antigravity)
 never sends a request for those changes, so the order above cannot see them (review H2). For it
 a `permission: "read"` run is refused before the spawn (`unaskedWrites.readOnly`, never retried),
-and every `tool_call`/`tool_call_update` it reports is checked as it comes: one that names a
-control file (not a polvo tool), or changes something in a read run, ends the run (fatal, never
-retried).
+and every `tool_call`/`tool_call_update` it reports is checked as it comes: a file change (kind
+`edit`, `delete` or `move`; not a polvo tool) whose path names a control file, or a change in a
+read run, ends the run (fatal, never retried). Paths only:
+`locations[].path`, the diff's path and the profile's `unaskedWrites.paths` — never the new
+content, a summary, the title, a command or a search (review N1). Commands are asked, so the
+order above checks them.
 
 ## On the host (`local.ts`)
 
