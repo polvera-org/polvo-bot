@@ -8,6 +8,8 @@ import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 
+import polvo from "./eslint-rules/index.js";
+
 // ---------- health ratchet (docs/reviews/codebase-health.md §3) ----------
 //
 // Nothing may get worse, and the build stays unblocked:
@@ -85,6 +87,30 @@ const healthRatchet = [
   },
   // Security parsers: exempt until fuzz tests exist (H-25).
   { files: ["packages/pages/src/{markup,tar,validate}.ts"], rules: { complexity: "off" } },
+];
+
+// ---------- health policy (docs/plans/health.design.md, 1.7 and 4.3) ----------
+//
+// The repository's own rules (eslint-rules/). They land at "warn"; each health step clears the
+// warnings in the paths it owns, and the `gate` step makes them errors.
+const POLICY_LEVEL = "warn";
+const healthPolicy = [
+  // Registered for every file, so a block below may set a polvo/* rule on any glob.
+  { plugins: { polvo } },
+  {
+    files: ["apps/api/src/**/*.ts", "packages/**/src/**/*.ts"],
+    ignores: ["packages/ui/**", "**/src/testing/**"],
+    rules: {
+      "polvo/catch-policy": POLICY_LEVEL,
+      "polvo/log-shape": POLICY_LEVEL,
+      "polvo/no-helper-copies": POLICY_LEVEL,
+      "polvo/no-process-env": POLICY_LEVEL,
+    },
+  },
+  // The helpers' home.
+  { files: ["packages/base/src/**/*.ts"], rules: { "polvo/no-helper-copies": "off" } },
+  // The process entry and the ops CLI read the environment by design (design 1.7).
+  { files: ["apps/api/src/main.ts", "apps/api/src/ops/cli.ts"], rules: { "polvo/no-process-env": "off" } },
 ];
 
 // ---------- database boundary ----------
@@ -362,7 +388,7 @@ export default tseslint.config(
 
   // Config files, tests and tooling sit outside the build tsconfigs: skip type-aware rules.
   {
-    files: ["**/*.config.{ts,js,mjs}", "**/*.mjs", "vitest.shared.ts"],
+    files: ["**/*.config.{ts,js,mjs}", "**/*.mjs", "vitest.shared.ts", "eslint-rules/**/*.js"],
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: {
       globals: { ...globals.node },
@@ -370,5 +396,6 @@ export default tseslint.config(
   },
 
   ...healthRatchet,
+  ...healthPolicy,
   ...dbBoundary,
 );

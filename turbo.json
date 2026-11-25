@@ -63,12 +63,13 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/eslint.config.js",
+        "$TURBO_ROOT$/eslint-rules/**",
         "$TURBO_ROOT$/tsconfig.base.json"
       ],
       "outputs": []
     },
     "//#lint:root": {
-      "inputs": ["eslint.config.js", "vitest.shared.ts", "tsconfig.base.json", "scripts/**"],
+      "inputs": ["eslint.config.js", "eslint-rules/**", "vitest.shared.ts", "tsconfig.base.json", "scripts/**"],
       "outputs": []
     }
   }
