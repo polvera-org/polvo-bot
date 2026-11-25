@@ -17,6 +17,8 @@ import {
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { isErrno } from "@polvo/base/node";
+
 import { DbError } from "../db-error.js";
 import { SCHEMA_NAME_RE } from "../tenant.js";
 import { LANDLORD_FILE, LOCK_FILE, regexp } from "./adapter.js";
@@ -196,7 +198,7 @@ function newFolder(path: string): void {
   try {
     mkdirSync(path, { mode: 0o700 });
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "EEXIST")
+    if (isErrno(err, "EEXIST"))
       throw new SqliteBackupError("target_exists", `${path} already exists`, { cause: err });
     throw err;
   }
@@ -272,8 +274,7 @@ function plainFile(path: string): boolean {
   try {
     return lstatSync(path).isFile();
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    if (isErrno(err, "ENOENT", "ENOTDIR")) return false;
     throw err;
   }
 }
