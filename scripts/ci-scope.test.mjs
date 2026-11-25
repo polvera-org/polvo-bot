@@ -42,7 +42,13 @@ describe("decide: skip", () => {
   test("documentation at the root, under docs/ and nested Markdown outside packages: skip", () => {
     const s = decide({
       base: "abc",
-      files: ["README.md", "docs/dev.md", "docs/intro.html", "deploy/workspace/README.md", "LICENSE"],
+      files: [
+        "README.md",
+        "docs/dev.md",
+        "docs/intro.html",
+        "deploy/workspace/README.md",
+        "LICENSE",
+      ],
       packages: unused,
     });
     assert.equal(s.mode, "skip");
@@ -113,7 +119,12 @@ describe("decide: changed packages only", () => {
   });
 
   test("root files (workflows, scripts): script tests only", () => {
-    for (const f of [".github/workflows/ci.yml", "scripts/ci-scope.mjs", "scripts/test-lanes.mjs", "Makefile"]) {
+    for (const f of [
+      ".github/workflows/ci.yml",
+      "scripts/ci-scope.mjs",
+      "scripts/test-lanes.mjs",
+      "Makefile",
+    ]) {
       const s = decide({ base: "abc", files: [f], packages: unused });
       assert.equal(s.mode, "affected", f);
       assert.deepEqual(s.groups, [], f);

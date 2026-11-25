@@ -775,7 +775,9 @@ async function checkoutRef(argv, o) {
     return 2;
   };
   if (dry) {
-    process.stdout.write(`--ref ${o.ref}: a real run checks it out first; the plan below is HEAD's\n`);
+    process.stdout.write(
+      `--ref ${o.ref}: a real run checks it out first; the plan below is HEAD's\n`,
+    );
     return checks(o);
   }
   if (o.ref.startsWith("-")) return refused("not a ref");
@@ -1078,7 +1080,9 @@ async function checks(o) {
         }),
       );
     if (doLint)
-      jobs.push(command("lint", turbo, ["run", "lint", ...filters, ...tail], { after: afterBuild }));
+      jobs.push(
+        command("lint", turbo, ["run", "lint", ...filters, ...tail], { after: afterBuild }),
+      );
     if (lintRoot) jobs.push(command("lint-root", "pnpm", ["lint:root"]));
     if (scripts) {
       const files = readdirSync(path.join(ROOT, "scripts"))
