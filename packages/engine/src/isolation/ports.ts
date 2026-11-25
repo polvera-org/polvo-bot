@@ -125,13 +125,6 @@ const COMPUTER_NAMES: Record<ComputerCheckId, string> = {
     "A run user cannot read others' files on the data folder, /run or the harness volume",
 };
 
-/**
- * The API's five capabilities (entrypoint.sh CAPS): CHOWN (0), KILL (5), SETGID (6), SETUID (7)
- * and SETPCAP (8). NET_ADMIN (12) in particular must be gone from the bounding set.
- */
-const API_CAPS = (1n << 0n) | (1n << 5n) | (1n << 6n) | (1n << 7n) | (1n << 8n);
-const CAP_NET_ADMIN = 12n;
-
 export const line = (id: IsolationCheckId, ok: boolean, reason: string): IsolationLine => ({
   id,
   name: NAMES[id],
