@@ -103,10 +103,16 @@ export const APP_OPEN_PATH = "/api/pages/open";
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-function message(res: ServerResponse, status: number, title: string, body: string, head: boolean): void {
-  const html =
+/** The short HTML page the listener (and the app's hand-off) answers with; `body` is trusted HTML. */
+export function messageHtml(title: string, body: string): string {
+  return (
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
-    `<title>${escapeHtml(title)}</title></head><body><main><h1>${escapeHtml(title)}</h1><p>${body}</p></main></body></html>\n`;
+    `<title>${escapeHtml(title)}</title></head><body><main><h1>${escapeHtml(title)}</h1><p>${body}</p></main></body></html>\n`
+  );
+}
+
+function message(res: ServerResponse, status: number, title: string, body: string, head: boolean): void {
+  const html = messageHtml(title, body);
   res.writeHead(status, { ...SECURITY_HEADERS, "cache-control": "private, no-store", "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(html) });
   res.end(head ? undefined : html);
 }
