@@ -385,10 +385,11 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
     const agent = await t.agent({ name: "Stuck", harness: stuck.id });
     const ref = await t.engine.threads.open(t.space, agent.id);
     await say(stuck, ref.threadId, "hi", fakeScripts.reply("Hello."));
+    const before = stuckAsks.length;
     const result = await switchTo(ref.threadId, cursor);
     if (!result.ok) throw new Error(`switch was ${result.reason}`);
-    expect(stuckAsks).toHaveLength(1);
-    const runDir = stuckAsks[0]!.runDir;
+    expect(stuckAsks).toHaveLength(before + 1);
+    const runDir = stuckAsks[before]!.runDir;
     // Given up after the ask's cap and the kill grace, although the harness never ended.
     await until(() => !existsSync(runDir), "the ask's run folder to be removed");
   });
