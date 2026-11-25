@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -367,6 +367,7 @@ describe("spawnHarness", () => {
 
   it("cancel kills the whole process tree, well under ten seconds (CHAT-14)", async () => {
     const pidfile = join(WORK, "hang.pids");
+    rmSync(pidfile, { force: true }); // an earlier run's pids never count
     const proc = spawnHarness({
       bin: FAKE_CLI_PATH,
       args: [],
@@ -392,6 +393,7 @@ describe("spawnHarness", () => {
 
   it("escalates to SIGKILL after the grace period when the tree ignores SIGTERM", async () => {
     const pidfile = join(WORK, "stubborn.pids");
+    rmSync(pidfile, { force: true }); // an earlier run's pids never count
     const proc = spawnHarness({
       bin: FAKE_CLI_PATH,
       args: [],
