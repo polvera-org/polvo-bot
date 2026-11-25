@@ -1,7 +1,8 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
 import { Kysely, SqliteAdapter, SqliteIntrospector, SqliteQueryCompiler } from "kysely";
-import type {
+
+import { DbError } from "../db-error.js";import type {
   CompiledQuery,
   DatabaseConnection,
   Dialect,
@@ -68,14 +69,14 @@ class LandlordConnection implements DatabaseConnection {
   // eslint-disable-next-line require-yield -- the interface wants a generator; SQLite cannot stream
   async *streamQuery<R>(): AsyncIterableIterator<QueryResult<R>> {
     await Promise.resolve();
-    throw new Error("streaming is not supported on the SQLite landlord");
+    throw new DbError("unsupported", "streaming is not supported on the SQLite landlord");
   }
 }
 
 function driver(access: LandlordAccess): Driver {
   const joined = (c: DatabaseConnection): Promise<void> =>
     (c as LandlordConnection).release
-      ? Promise.reject(new Error("a BetterAuth transaction must run through the landlord's inTx"))
+      ? Promise.reject(new DbError("unsupported", "a BetterAuth transaction must run through the landlord's inTx"))
       : Promise.resolve();
   return {
     init: () => Promise.resolve(),

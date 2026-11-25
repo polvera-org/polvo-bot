@@ -17,6 +17,9 @@ import {
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { isErrno } from "@polvo/base/node";
+
+import { DbError } from "../db-error.js";
 import { SCHEMA_NAME_RE } from "../tenant.js";
 import { LANDLORD_FILE, LOCK_FILE, regexp } from "./adapter.js";
 import { acquireLock } from "./lockfile.js";
@@ -82,12 +85,10 @@ export type SqliteBackupErrorCode =
   /** A file of the backup has a schema newer than this polvo's. */
   | "schema_newer";
 
-export class SqliteBackupError extends Error {
-  readonly code: SqliteBackupErrorCode;
+export class SqliteBackupError extends DbError<SqliteBackupErrorCode> {
   constructor(code: SqliteBackupErrorCode, message: string, options?: ErrorOptions) {
-    super(message, options);
+    super(code, message, options);
     this.name = "SqliteBackupError";
-    this.code = code;
   }
 }
 
@@ -197,7 +198,7 @@ function newFolder(path: string): void {
   try {
     mkdirSync(path, { mode: 0o700 });
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "EEXIST")
+    if (isErrno(err, "EEXIST"))
       throw new SqliteBackupError("target_exists", `${path} already exists`, { cause: err });
     throw err;
   }
@@ -273,8 +274,7 @@ function plainFile(path: string): boolean {
   try {
     return lstatSync(path).isFile();
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    if (isErrno(err, "ENOENT", "ENOTDIR")) return false;
     throw err;
   }
 }
