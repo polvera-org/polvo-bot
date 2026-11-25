@@ -103,6 +103,35 @@ describe.skipIf(!reachable)("work without asking, as the runner wires it", () =>
     }
   });
 
+  // Design 4.4: the plugin's approvals setting at "auto", read when the run starts, asks the same
+  // gate as the agent's switch, for a harness the gate can let through, and only for it.
+  it("the plugin's approvals at auto reaches the gate with the agent's switch off", async () => {
+    const able = autonomous("auto-approvals-able");
+    const plain = createFakeHarness({ id: "auto-approvals-plain", name: "Plain harness" });
+    for (const [h, want] of [
+      [able, [HOST_NO]],
+      [plain, []],
+    ] as const) {
+      const t = await boot(h);
+      const agent = await t.agent({ harness: h.id, autonomy: false });
+      for (const [approvals, said] of [
+        ["ask", []],
+        ["auto", want],
+      ] as const) {
+        h.approvals = approvals;
+        h.script(fakeScripts.reply("ok"));
+        const started = await t.engine.runs.start(t.space, {
+          agentId: agent.id,
+          prompt: "Fix it.",
+          origin: owner(t.ownerId),
+        });
+        await t.done(started.runId);
+        expect(h.calls.find((c) => c.req.runId === started.runId)!.req.autonomy).toBeUndefined();
+        expect(autonomyNotices(await t.events(started.runId))).toEqual(said);
+      }
+    }
+  });
+
   // "Polvo picks" (no harness on the agent): the gate runs on the harness the run was given, never
   // before it is picked. A picked harness that cannot asks as usual and says why; a capable one
   // goes on to the host's conditions.

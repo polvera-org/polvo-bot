@@ -8,24 +8,30 @@ import type { HarnessInstaller } from "@polvo/engine";
 
 import type { ApiConfig } from "../config.js";
 
+/** The variable naming a harness CLI: `POLVO_<ID>_BIN`, the recipe id upper-cased, `-` as `_`. */
+export const harnessBinVar = (id: string): string =>
+  `POLVO_${id.toUpperCase().replace(/-/g, "_")}_BIN`;
+
 /**
- * The harness CLIs: `POLVO_CLAUDE_BIN` and `POLVO_CURSOR_BIN`, else (where this process manages
- * them, `installer` given) the installed CLIs' `current` paths. Null: the plugin's own default.
+ * The harness CLIs by recipe id: `POLVO_<ID>_BIN`, else (where this process manages them,
+ * `installer` given) the installed CLI's `current` path. Null: the plugin's own default. The ids
+ * are the installer's recipes, plus any set by name.
  */
 export function harnessBins(
   config: Pick<ApiConfig, "harness">,
-  installer: Pick<HarnessInstaller, "binPath"> | null,
-): { claude: string | null; cursor: string | null } {
-  return {
-    claude: config.harness.claudeBin ?? installer?.binPath("claude") ?? null,
-    cursor: config.harness.cursorBin ?? installer?.binPath("cursor") ?? null,
-  };
+  installer: Pick<HarnessInstaller, "binPath" | "ids"> | null,
+): Record<string, string | null> {
+  const set = config.harness.bins;
+  const ids = new Set([...(installer?.ids() ?? []), ...Object.keys(set)]);
+  return Object.fromEntries(
+    [...ids].map((id) => [id, set[id] ?? installer?.binPath(id) ?? null] as const),
+  );
 }
 
 /** `HostContext.env`: the keys compose's `kernelEnv` emitted, from the configuration. */
 export function pluginHostEnv(
   config: Pick<ApiConfig, "isolation" | "hostEnv" | "harness" | "slackApiBase" | "github" | "credentialsMasterKey">,
-  o: { buildPath: string[]; installer: Pick<HarnessInstaller, "binPath"> | null },
+  o: { buildPath: string[]; installer: Pick<HarnessInstaller, "binPath" | "ids"> | null },
 ): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {
     POLVO_ISOLATION: config.isolation,
@@ -34,12 +40,13 @@ export function pluginHostEnv(
     PATH: config.hostEnv.path ?? undefined,
     POLVO_BUILD_PATH: o.buildPath.join(path.delimiter),
   };
-  const bins = harnessBins(config, o.installer);
   // POLVO_GITHUB_*: host env only (design §6.8), never plugin settings, so a settings edit cannot
   // redirect the GitHub token; the live check points them at a fake GitHub.
   const passthrough: Record<string, string | null> = {
-    POLVO_CLAUDE_BIN: bins.claude,
-    POLVO_CURSOR_BIN: bins.cursor,
+    // POLVO_CLAUDE_BIN, POLVO_CURSOR_BIN, POLVO_CLAUDE_ACP_BIN, POLVO_CODEX_BIN, ...
+    ...Object.fromEntries(
+      Object.entries(harnessBins(config, o.installer)).map(([id, bin]) => [harnessBinVar(id), bin]),
+    ),
     POLVO_SANDBOX_DOMAINS: config.harness.sandboxDomains,
     POLVO_SLACK_API_BASE: config.slackApiBase,
     POLVO_GITHUB_API_BASE: config.github.apiBase,

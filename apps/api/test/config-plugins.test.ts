@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { harnessBins, loadConfig, pluginHostEnv } from "../src/config.js";
+import { harnessBinVar, harnessBins, loadConfig, pluginHostEnv } from "../src/config.js";
 
 const BASE = {
   POLVO_DATA_DIR: "/srv/polvo",
@@ -13,7 +13,10 @@ const BASE = {
   BETTER_AUTH_SECRET: "s".repeat(32),
   POLVO_AGENT_POOL: "61000-61009",
 };
-const installer = { binPath: (id: string) => `/opt/polvo-harness/${id}/current/bin` };
+const installer = {
+  ids: () => ["claude", "claude-acp", "cursor"],
+  binPath: (id: string) => `/opt/polvo-harness/${id}/current/bin`,
+};
 
 describe("pluginHostEnv", () => {
   it("emits the kernel's keys, and only those set", () => {
@@ -57,10 +60,37 @@ describe("pluginHostEnv", () => {
 
   it("the installed CLIs stand in for unset POLVO_*_BIN where this process manages them", () => {
     const c = loadConfig({ ...BASE, POLVO_CURSOR_BIN: "/x/cursor" });
-    expect(harnessBins(c, installer)).toEqual({ claude: "/opt/polvo-harness/claude/current/bin", cursor: "/x/cursor" });
-    expect(harnessBins(c, null)).toEqual({ claude: null, cursor: "/x/cursor" });
+    expect(harnessBins(c, installer)).toEqual({
+      claude: "/opt/polvo-harness/claude/current/bin",
+      "claude-acp": "/opt/polvo-harness/claude-acp/current/bin",
+      cursor: "/x/cursor",
+    });
+    expect(harnessBins(c, null)).toEqual({ cursor: "/x/cursor" });
     const env = pluginHostEnv(c, { buildPath: [], installer });
     expect(env.POLVO_CLAUDE_BIN).toBe("/opt/polvo-harness/claude/current/bin");
+    expect(env.POLVO_CLAUDE_ACP_BIN).toBe("/opt/polvo-harness/claude-acp/current/bin");
     expect(pluginHostEnv(c, { buildPath: [], installer: null })).not.toHaveProperty("POLVO_CLAUDE_BIN");
+  });
+
+  it("passes POLVO_<ID>_BIN on for every harness, by name, with no list to keep", () => {
+    const c = loadConfig({
+      ...BASE,
+      POLVO_CLAUDE_ACP_BIN: "/x/acp.js",
+      POLVO_CODEX_BIN: " /x/codex ",
+      POLVO_ANTIGRAVITY_BIN: "/x/agy",
+      POLVO_CLAUDE_BIN: "",
+      // Not a harness id: never passed on.
+      POLVO_9_BIN: "/x/nine",
+    });
+    expect(c.harness.bins).toEqual({ "claude-acp": "/x/acp.js", codex: "/x/codex", antigravity: "/x/agy" });
+    const env = pluginHostEnv(c, { buildPath: [], installer: null });
+    expect(env).toMatchObject({
+      POLVO_CLAUDE_ACP_BIN: "/x/acp.js",
+      POLVO_CODEX_BIN: "/x/codex",
+      POLVO_ANTIGRAVITY_BIN: "/x/agy",
+    });
+    expect(env).not.toHaveProperty("POLVO_CLAUDE_BIN");
+    expect(env).not.toHaveProperty("POLVO_9_BIN");
+    expect(harnessBinVar("claude-acp")).toBe("POLVO_CLAUDE_ACP_BIN");
   });
 });

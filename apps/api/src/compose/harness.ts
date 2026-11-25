@@ -79,9 +79,10 @@ export function createHarnessServices(o: {
   return { harnessInstaller, managedBins: managedHarness ? harnessInstaller : null, harnessLogin, loginRecipes };
 }
 
+/** `bins`: the harness CLIs by recipe id (`harnessBins`); an id left out is the plugin's default. */
 export function createHarnessProbe(
   config: ApiConfig,
-  bins: { claude: string | null; cursor: string | null },
+  bins: Readonly<Record<string, string | null>>,
   buildPath: string[],
 ): ApiDeps["harnessProbe"] {
   let cached: { at: number; value: HarnessCheck[] } | null = null;
@@ -95,7 +96,7 @@ export function createHarnessProbe(
     try {
       const probeEnv = buildHarnessEnv({ home, tmpdir: home });
       const results = await Promise.all(
-        harnessesForProbe({ claudeBin: bins.claude, cursorBin: bins.cursor, searchPath, devLogin, buildPath }).map(
+        harnessesForProbe({ claudeBin: bins.claude ?? null, cursorBin: bins.cursor ?? null, searchPath, devLogin, buildPath }).map(
           async (h) => ({ h, health: await h.probe({ env: probeEnv }) }),
         ),
       );
@@ -125,10 +126,20 @@ export function createHarnessProbe(
 
 /**
  * `POLVO_HARNESS_AUTO_INSTALL`: each named CLI with nothing installed yet is installed in the
- * background, as if the owner had clicked Install. Never on a host that does not manage them.
+ * background, as if the owner had clicked Install. Never on a host that does not manage them. An
+ * id no recipe has is a warning at boot, and skipped.
  */
-export function autoInstallHarnesses(installer: HarnessInstaller, ids: string[], log: Logger): void {
-  for (const id of ids)
+export function autoInstallHarnesses(
+  installer: Pick<HarnessInstaller, "ids" | "status" | "install">,
+  ids: string[],
+  log: Logger,
+): void {
+  const known = new Set(installer.ids());
+  for (const id of ids) {
+    if (!known.has(id)) {
+      log.warn({ harness: id }, "POLVO_HARNESS_AUTO_INSTALL names a harness with no install recipe; it is skipped");
+      continue;
+    }
     void (async () => {
       const s = await installer.status(id);
       if (!s?.managed || s.installed !== null) return;
@@ -137,6 +148,7 @@ export function autoInstallHarnesses(installer: HarnessInstaller, ids: string[],
     })().catch((err: unknown) =>
       log.warn({ harness: id, err }, "harness CLI install at start did not begin"),
     );
+  }
 }
 
 /** Why the harness sign-in is not offered on this server, or null when it is. */

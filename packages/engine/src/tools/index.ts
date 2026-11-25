@@ -26,10 +26,19 @@ export {
   MAX_APPROVAL_CHARS,
   PERMISSION_TOOL,
   createPermissionTool,
+  createRunPermissions,
   describePermission,
+  parseClaudeRequest,
   ruleChain,
   tooLongForCard,
 } from "./permission.js";
-export type { PermissionBinding, PermissionDeps, PermissionTool } from "./permission.js";
+export type {
+  PermissionAnswer,
+  PermissionBinding,
+  PermissionCard,
+  PermissionDeps,
+  PermissionRequestView,
+  PermissionTool,
+} from "./permission.js";
 export { WAIT_TOOL, createToolProxy } from "./proxy.js";
 export type { ToolProxy, ToolProxyDeps } from "./proxy.js";

@@ -97,7 +97,10 @@ describe("github repo switches", () => {
 
   it("defaults: 20 reviews and 5 fixes a day, claude; params carry them", () => {
     expect(githubRepoSettingsDefaults).toMatchObject({ reviewsPerDay: 20, fixesPerDay: 5, harness: "claude" });
-    expect(githubRepoPatch.safeParse({ harness: "codex" }).success).toBe(false);
+    // Any harness id the kernel would register; which one may run on GitHub is the server's call.
+    expect(githubRepoPatch.safeParse({ harness: "codex" }).success).toBe(true);
+    for (const bad of ["", "x", "Codex", "codex acp", "-codex", "a".repeat(32), "../claude"])
+      expect(githubRepoPatch.safeParse({ harness: bad }).success).toBe(false);
     expect(paramsOf("a/b", githubRepoSettingsDefaults)).toEqual({
       repo: "a/b",
       harness: "claude",

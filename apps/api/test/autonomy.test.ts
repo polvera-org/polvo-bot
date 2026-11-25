@@ -96,7 +96,7 @@ describe.skipIf(!reachable)("work without asking", () => {
       },
     });
     expect(autonomyUnsupported("Cursor")).toBe(
-      "Cursor cannot work without asking in polvo. Only Claude Code can: for the others, what their skip-permissions mode does to the deny rules and to polvo's tools has not been checked. Its runs ask as usual.",
+      'Cursor cannot work without asking from this switch: what its own skip-permissions mode does to the deny rules and to polvo\'s tools has not been checked. Its runs ask as usual. Where its plugin has an Approvals setting, "auto" there lets it answer its own requests.',
     );
     expect((await agent()).autonomy).toBe(false);
     expect(await audits()).toEqual([]);

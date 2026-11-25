@@ -200,9 +200,8 @@ export function createExecuteOps(
       workspaceId: a.session.workspaceId,
       harnessId: harness.id,
       holdMs: config.holdMs ?? harness.capabilities.toolCallHoldMs,
-      // The harness says; one that does not is inferred from the configuration.
-      permissionTool:
-        harness.capabilities.permissionPrompt ?? config.permissionHarnesses.includes(harness.id),
+      // Only a harness that says it sends its prompts to the `permission` tool is offered it.
+      permissionTool: harness.capabilities.permissionPrompt === true,
       ...(untrusted ? { untrusted: true } : {}),
       log: a.log,
       meter: a.meter,

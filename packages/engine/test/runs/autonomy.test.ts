@@ -13,6 +13,7 @@ import { RUN_PROCESS_LIMITS } from "../../src/runs/limits.js";
 import {
   AUTONOMY_YIELDS,
   allUnder,
+  approvalsAskGate,
   autonomyUnsupported,
   carriesRawCredential,
   createRunEnvGuard,
@@ -83,9 +84,20 @@ describe("the autonomy gate", () => {
   it("Cursor never: its capability is off (D3, Claude only)", async () => {
     const d = await decideAutonomy({ ...ok(), harness: CURSOR });
     expect(d).toEqual({ on: false, reason: autonomyUnsupported("Cursor") });
-    expect(d.reason).toMatch(/^Cursor cannot work without asking in polvo\. Only Claude Code can/);
+    expect(d.reason).toMatch(/^Cursor cannot work without asking from this switch:/);
+    // It names the plugin setting that does apply to a harness the gate cannot let through.
+    expect(d.reason).toMatch(/Approvals setting, "auto" there/);
     // A harness that says nothing is a no as well.
     expect((await decideAutonomy({ ...ok(), harness: { name: "X", capabilities: {} } })).on).toBe(false);
+  });
+
+  it("the plugin's approvals at auto asks the gate only for a harness the gate can let through", () => {
+    expect(approvalsAskGate({ approvals: "auto", capabilities: { autonomy: true } })).toBe(true);
+    expect(approvalsAskGate({ approvals: "ask", capabilities: { autonomy: true } })).toBe(false);
+    expect(approvalsAskGate({ capabilities: { autonomy: true } })).toBe(false);
+    // Codex, Antigravity: no autonomy capability, so their adapter decides, never this gate.
+    expect(approvalsAskGate({ approvals: "auto", capabilities: { autonomy: false } })).toBe(false);
+    expect(approvalsAskGate({ approvals: "auto", capabilities: {} })).toBe(false);
   });
 
   it.each<[string, Partial<AutonomyInput["config"]>, IsolationReport | null, RegExp]>([

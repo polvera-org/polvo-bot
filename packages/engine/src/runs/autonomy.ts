@@ -14,10 +14,12 @@
 //    proxy off (`POLVO_MODEL_PROXY=off`), not bound at boot, or a failed grant all say no.
 // Plus: the harness implements it (`capabilities.autonomy`: Claude Code only, owner's decision on
 // D3, 2026-11-20), and the run may edit (a `read` run or a summary never skips anything).
+// Condition 6 is also met by the plugin's approvals setting at "auto" (`approvalsAskGate`).
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 
 import type {
+  Harness,
   HarnessCapabilities,
   PermissionMode,
   RunAs,
@@ -32,7 +34,19 @@ import { autonomyUnderLimits } from "./limits.js";
 
 /** Why a harness without `capabilities.autonomy` asks as usual. Shown in the API, the editor and a run's notice. */
 export const autonomyUnsupported = (harnessName: string): string =>
-  `${harnessName} cannot work without asking in polvo. Only Claude Code can: for the others, what their skip-permissions mode does to the deny rules and to polvo's tools has not been checked. Its runs ask as usual.`;
+  `${harnessName} cannot work without asking from this switch: what its own skip-permissions mode does to the deny rules and to polvo's tools has not been checked. Its runs ask as usual. Where its plugin has an Approvals setting, "auto" there lets it answer its own requests.`;
+
+/**
+ * The plugin's approvals setting (`Harness.approvals`, design 4.4), read when the run starts: for
+ * a harness the gate can let work without asking, "auto" asks the gate exactly as the agent's
+ * switch does, and the whole gate still applies. For any other harness it says nothing here; the
+ * plugin's adapter decides for itself, within the run's own walls.
+ */
+export function approvalsAskGate(
+  harness: Pick<Harness, "approvals"> & { capabilities: Pick<HarnessCapabilities, "autonomy"> },
+): boolean {
+  return harness.approvals === "auto" && harness.capabilities.autonomy === true;
+}
 
 /**
  * The host's half of the gate (conditions 1 to 3 without the run, and the instance switch): null
