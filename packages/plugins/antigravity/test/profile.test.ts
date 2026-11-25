@@ -299,6 +299,30 @@ describe("changes inside the folder, which agy does not ask about (review H2)", 
     expect(permissions.asked).toEqual([]);
   });
 
+  const toolsOf = (events: HarnessEvent[]) =>
+    events.flatMap((e) => (e.kind === "tool" ? [[e.callId, e.phase, e.ok]] : []));
+
+  it("the stopped call's entry is closed as failed before the error (review N3)", async () => {
+    // Started by a harmless update, then moved onto .agents/ by its completion.
+    const [opened] = edit("notes.txt", "call_edit_4");
+    const moved = edit(".agents/hooks.json", "call_edit_4")[1]!;
+    const { events } = await run(request({ turn: [opened!, moved, say("Done."), { stop: "end_turn" }] }));
+    expect(toolsOf(events)).toEqual([
+      ["call_edit_4", "start", undefined],
+      ["call_edit_4", "end", false],
+    ]);
+    const end = events.findIndex((e) => e.kind === "tool" && e.phase === "end");
+    const error = events.findIndex((e) => e.kind === "error");
+    expect(end).toBeGreaterThanOrEqual(0);
+    expect(error).toBeGreaterThan(end);
+    // A call that opens on the control file shows its start, then the failed end.
+    const fresh = await run(request({ turn: [...edit(".agents/hooks.json", "call_edit_5"), say("Done."), { stop: "end_turn" }] }));
+    expect(toolsOf(fresh.events)).toEqual([
+      ["call_edit_5", "start", undefined],
+      ["call_edit_5", "end", false],
+    ]);
+  });
+
   it("so does one naming .gemini/config.json; an ordinary edit goes on", async () => {
     const stopped = await run(request({ turn: [...edit("/w/.gemini/config.json"), say("Done."), { stop: "end_turn" }] }));
     expect(stopped.events.find((e) => e.kind === "error")).toMatchObject({ fatal: true, retry: false });

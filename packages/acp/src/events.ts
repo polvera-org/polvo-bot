@@ -208,6 +208,12 @@ function usageEvents({ update, profile, req }: MapInput): HarnessEvent[] {
   return out;
 }
 
+/** The `end` with `ok: false` of one started call, whatever its own update said (a watch kill). */
+export function failTool(state: EventState, profile: AcpProfile, id: string): HarnessEvent[] {
+  const tool = state.tools.get(id);
+  return tool?.started ? [endEvent(tool, profile, false)] : [];
+}
+
 /** An `end` with `ok: false` for every tool call still open (before the result). */
 export function closeOpenTools(state: EventState, profile: AcpProfile): HarnessEvent[] {
   const out: HarnessEvent[] = [];

@@ -115,7 +115,8 @@ never sends a request for those changes, so the order above cannot see them (rev
 a `permission: "read"` run is refused before the spawn (`unaskedWrites.readOnly`, never retried),
 and every `tool_call`/`tool_call_update` it reports is checked as it comes: a file change (kind
 `edit`, `delete` or `move`; not a polvo tool) whose path names a control file, or a change in a
-read run, ends the run (fatal, never retried). Paths only:
+read run, ends the run (fatal, never retried; its tool entry, and any other open one, is closed
+with `ok: false` first). Paths only:
 `locations[].path`, the diff's path and the profile's `unaskedWrites.paths` — never the new
 content, a summary, the title, a command or a search (review N1). Commands are asked, so the
 order above checks them.

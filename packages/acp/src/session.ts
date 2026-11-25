@@ -15,6 +15,7 @@ import { openConnection, type AcpConnection, type RpcResult } from "./connection
 import {
   closeOpenTools,
   createEventState,
+  failTool,
   mapUpdate,
   modeOf,
   toolView,
@@ -114,21 +115,24 @@ function onUpdate(ctx: Ctx, params: Record<string, unknown>): void {
   const mode = modeOf(update);
   if (mode !== null) return onMode(ctx, mode);
   const events = mapUpdate({ update, state: ctx.state, profile: ctx.profile, req: ctx.req });
-  if (watchCall(ctx, update)) return;
+  if (watchCall(ctx, update, events)) return;
   for (const ev of events) ctx.emit(ev);
 }
 
 /**
  * For an agent that writes in its folder without asking (`unaskedWrites`): a tool call it reports
  * that names a control file, or changes something in a read run, ends the run (review H2). True
- * when it did.
+ * when it did. The call's entry is shown and closed as failed before the error (review N3): its
+ * start if this update opened it, never the end its own update reported, then every other open one.
  */
-function watchCall(ctx: Ctx, update: Record<string, unknown>): boolean {
+function watchCall(ctx: Ctx, update: Record<string, unknown>, events: HarnessEvent[]): boolean {
   if (!ctx.profile.unaskedWrites) return false;
   const id = update.toolCallId ?? update.tool_call_id;
   const view = typeof id === "string" ? toolView(ctx.state, id) : undefined;
   const problem = view ? unaskedCallProblem(ctx.profile, ctx.req, view) : null;
-  if (!problem || !view) return false;
+  if (!problem || !view || typeof id !== "string") return false;
+  for (const ev of events) if (!(ev.kind === "tool" && ev.phase === "end")) ctx.emit(ev);
+  for (const ev of [...failTool(ctx.state, ctx.profile, id), ...closeOpenTools(ctx.state, ctx.profile)]) ctx.emit(ev);
   fatal(ctx, `${ctx.profile.name} ran ${view.title || view.kind} without asking, and ${problem}, so polvo stopped the run.`, false, true);
   return true;
 }
