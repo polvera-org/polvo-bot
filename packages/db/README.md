@@ -183,6 +183,35 @@ listens; a failing space stops the boot with `SpaceMigrationError` naming it.
 then the schema (or file) migrated, with `space_settings`. If that step fails the row is
 removed.
 
+## Settings export and import
+
+`exportSettings()` reads the settings of the open database into a bundle (`polvo-settings`,
+version 1, plain JSON); `importSettings(bundle)` writes one into an empty instance. Either
+backend on either side: Postgres to SQLite and back. The host commands are `polvo
+export-settings <file>` and `polvo import-settings <file>` (apps/api, `src/ops/cli.ts`).
+
+- What moves: users, their BetterAuth `account` rows (password hashes: sign-in keeps working),
+  spaces and members, the first-run claim, push preferences and subscriptions; per space its
+  settings, agents, skills, credentials, workspaces, automations (not their runs), plugin state,
+  permission rules, watched GitHub repositories (poll cache reset) and the market watchlist.
+  `SETTINGS_TABLES` lists every table, with the reason for each one left out: chats, runs,
+  transcripts, approvals, spend, published pages, GitHub loop state, research data, sessions,
+  invitations and the audit log.
+- Values: timestamps as ISO-8601 UTC with milliseconds, JSON and arrays as JSON text, booleans as
+  0/1, bytes as `{ "$base64": "…" }`. Each side converts from and to its own column types, read
+  from the database (Postgres `information_schema`, SQLite `pragma_table_info`).
+- Ids are kept, so every reference holds. Credential ciphertext is kept as it is: the importing
+  instance needs the same `CREDENTIALS_MASTER_KEY`. `verifyCredential` (the host passes one) opens
+  one credential before anything is written and fails with `credentials_key_mismatch`.
+- The target must have no user and no space (`target_not_empty`). The landlord is written in one
+  transaction, then each space (storage, then its rows in one transaction); any failure purges
+  what was written (`purgeInstance`), so the instance is empty again.
+- Errors are `SettingsTransferError` with a `code` (`unclassified_table`, `unsupported_column`,
+  `bundle_invalid`, `bundle_incompatible`, `target_not_empty`, `credentials_key_mismatch`,
+  `import_failed`) and the driver's error as `cause`.
+- The file holds password hashes and encrypted secrets: the CLI writes it 0600 and never
+  overwrites one.
+
 ## Adding a table or column
 
 1. Postgres: write the SQL by hand in a new `drizzle/tenant/<nnnn>_<name>.sql` (or
@@ -192,6 +221,9 @@ removed.
 3. A new closed value set goes in `src/types.ts` and in the check constraint of both.
 4. Add the repository functions and a test (`POLVO_TEST_DB=sqlite` runs them on SQLite).
    Never edit a migration that has shipped.
+5. Classify a new table in `SETTINGS_TABLES` (`src/usecases/settings.ts`): exported (settings
+   that move with `polvo export-settings`, in insert order) or excluded, with the reason.
+   `test/settings.test.ts` and the export itself fail on a table that is neither.
 
 Plugins do not own migrations in v1: every bundled plugin's tables are in the tenant
 folder (architecture 11.4).

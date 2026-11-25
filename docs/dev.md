@@ -235,12 +235,13 @@ workspace container whatever the flag says). Left unset, `POLVO_ISOLATION` is `u
   own sandbox around every shell command, edits limited to the agent's folder, and polvo asking you
   before anything that needs permission.
 
-Only with the container stack stopped (both want 4420), and with a Postgres the host reaches,
-such as `polvo-pg` (the stack's `db` is removed by `pnpm dev:stack:stop`):
+Only with the container stack stopped (both want 4420). The database is SQLite under
+`POLVO_DATA_DIR/db` unless you set `POLVO_DB` to a Postgres the host reaches, such as `polvo-pg`
+(the stack's `db` is removed by `pnpm dev:stack:stop`):
 
 ```sh
 cp apps/api/.env.example apps/api/.env && chmod 600 apps/api/.env
-#   fill in DATABASE_URL, POLVO_DATA_DIR (an absolute folder that exists), POLVO_PUBLIC_URL=
+#   fill in POLVO_DATA_DIR (an absolute folder that exists), POLVO_DB if not SQLite, POLVO_PUBLIC_URL=
 #   http://localhost:4410, BETTER_AUTH_SECRET and CREDENTIALS_MASTER_KEY (openssl rand -hex 32);
 #   uncomment POLVO_ISOLATION=none and POLVO_UNSAFE_NO_ISOLATION=1 (you accept the above)
 node --env-file=apps/api/.env apps/api/bin/polvo.mjs migrate
