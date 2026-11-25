@@ -26,6 +26,7 @@ import { useAgentStatus } from "../api/agentProfile";
 import { RoutineMark } from "../components/RoutineMark";
 import { agentSeed } from "../lib/agents";
 import { chatTime } from "../lib/dates";
+import { useMessageAgent } from "../lib/messageAgent";
 import { markdownToPlain } from "../lib/plainText";
 import { subjectOf } from "./places";
 import { SlotMeter } from "./SlotMeter";
@@ -224,6 +225,42 @@ function AgentGroup({
 }
 
 /**
+ * An agent you can talk to that has no main chat yet (chats are made on first use). Its row looks
+ * like any other; a click makes the chat and opens it. The link is its page, for a new tab.
+ */
+function NewAgentRow({
+  agent,
+  paused,
+  selected,
+}: {
+  agent: Agent;
+  paused: boolean;
+  /** Its page is open. */
+  selected: boolean;
+}) {
+  const href = useHref(`/agents/${agent.id}`);
+  const { onLinkClick } = useMessageAgent();
+  return (
+    <li className="roster-agent" data-testid="roster-agent">
+      <ul className="roster-agent__rows" role="list">
+        <ChatRow
+          name={agent.name}
+          avatar={
+            <AgentAvatar seed={agentSeed(agent)} size={44} state={paused ? "sleeping" : "idle"} />
+          }
+          preview={agent.job || "Say hello"}
+          {...(paused ? { previewPrefix: "Paused · " } : {})}
+          href={href}
+          onClick={onLinkClick(agent.id)}
+          selected={selected}
+          actionLabel={paused ? `${agent.name}, paused` : agent.name}
+        />
+      </ul>
+    </li>
+  );
+}
+
+/**
  * Who needs me: one lime line at the top of the list while anything waits on the owner. It reads
  * the review queue's `count`, the same number as the strip's Review badge. One entry: it names
  * where it comes from and goes there; more: it counts them and goes to Review. It steps aside on
@@ -322,12 +359,15 @@ export function Roster() {
     if (!visible(t) || t.isDefault !== false || t.archived || t.parentThreadId) continue;
     othersOf.set(t.agentId ?? "", [...(othersOf.get(t.agentId ?? "") ?? []), t]);
   }
+  // Agents with no main chat yet: listed after the others, in the agents' order.
+  const withChat = new Set(people.map((t) => t.agentId));
+  const newcomers = (agents.data ?? []).filter((a) => a.directChat !== false && !withChat.has(a.id));
   const routines = routinesOn(threads.data, automations.data);
   const isSelected = (t: Thread) =>
     t.id === subject.threadId ||
     (t.automationId !== null && t.automationId === subject.automationId);
 
-  if (people.length === 0 && routines.length === 0) {
+  if (people.length === 0 && newcomers.length === 0 && routines.length === 0) {
     return (
       <EmptyState
         // Polvo itself, standing by: the list is empty, not broken.
@@ -347,7 +387,7 @@ export function Roster() {
     <>
       <SlotMeter />
       <NeedsYou />
-      {people.length > 0 ? (
+      {people.length > 0 || newcomers.length > 0 ? (
         <ChatList aria-label="Agents">
           {people.map((t) => {
             const agentId = t.agentId ?? "";
@@ -365,6 +405,14 @@ export function Roster() {
               />
             );
           })}
+          {newcomers.map((a) => (
+            <NewAgentRow
+              key={a.id}
+              agent={a}
+              paused={paused.has(a.id)}
+              selected={a.id === subject.agentId}
+            />
+          ))}
         </ChatList>
       ) : null}
       {routines.length > 0 ? (
