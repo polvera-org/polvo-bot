@@ -33,7 +33,7 @@ describe("places", () => {
   it("only the four root screens carry the dock on a phone", () => {
     for (const p of ["/", "/automations", "/pages", "/settings", "/settings/"])
       expect(isRoot(p)).toBe(true);
-    // Overview is on the strip only, so the office keeps its back arrow on a phone.
+    // Home is on the strip only, so the office keeps its back arrow on a phone.
     for (const p of ["/chat/abc", "/settings/general", "/agents", "/automations/new", "/office"])
       expect(isRoot(p)).toBe(false);
   });
@@ -72,10 +72,10 @@ describe("shell: the strip of places", () => {
         .filter((l) => l.getAttribute("aria-current") === "page")
         .map((l) => l.getAttribute("data-tip"));
     expect(current()).toEqual(["Chats"]);
-    expect(within(nav).getAllByRole("link")[0]).toHaveAccessibleName("Overview");
+    expect(within(nav).getAllByRole("link")[0]).toHaveAccessibleName("Home");
 
     for (const [label, to, title] of [
-      ["Overview", "/office", "Office"],
+      ["Home", "/office", "Office"],
       ["Automations", "/automations", "Automations"],
       ["Pages", "/pages", "Pages"],
       ["Settings", "/settings", "Settings"],
@@ -108,7 +108,7 @@ describe("shell: the strip of places", () => {
     expect(document.activeElement).toBe(links[0]);
   });
 
-  it("on a phone, the root screens carry the dock of five, without Overview", async () => {
+  it("on a phone, the root screens carry the dock of five, without Home", async () => {
     renderApp("/", { ...polvera, viewport: "phone" });
     const nav = await dock();
     expect(

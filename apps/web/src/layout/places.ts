@@ -3,7 +3,7 @@ import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
-import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
+import { HouseIcon } from "@phosphor-icons/react/dist/csr/House";
 import type { IconGlyph } from "@polvo/ui";
 
 import { house } from "./glyph";
@@ -11,7 +11,7 @@ import { house } from "./glyph";
 /**
  * The places of the app (docs/design/ux.md, "Information architecture"). Everything else
  * lives one tap inside one of them. Adding one is a design decision, not a code change: Review
- * (the owner's review queue) was added by the orchestration plan (`web-proto`); Overview (the office,
+ * (the owner's review queue) was added by the orchestration plan (`web-proto`); Home (the office,
  * where the team is drawn live) heads the strip on wide screens and stays off the phone's dock.
  */
 export type PlaceId = "overview" | "chats" | "review" | "automations" | "pages" | "settings";
@@ -32,9 +32,9 @@ export interface Place {
 export const PLACES: readonly Place[] = [
   {
     id: "overview",
-    label: "Overview",
+    label: "Home",
     to: "/office",
-    icon: house(SquaresFourIcon),
+    icon: house(HouseIcon),
     wideOnly: true,
   },
   { id: "chats", label: "Chats", to: "/", icon: house(ChatCircleIcon) },
