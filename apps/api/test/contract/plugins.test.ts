@@ -131,7 +131,14 @@ describe.skipIf(!reachable)("plugins contract (web client against the composed s
   it("switching Research on brings its entries into the marketplace, with the routine installed switched off", async () => {
     const on = plugin(await web.updatePlugin("research", { enabled: true }));
     expect(on.contributes.tools.length).toBeGreaterThan(0);
-    const market = z.array(marketEntrySchema).parse((await m.c.get<{ items: unknown[] }>("/api/market")).json.items);
+    // The plugin's bundle installs after the switch answers: wait for it, then read the marketplace.
+    const marketNow = async () =>
+      z.array(marketEntrySchema).parse((await m.c.get<{ items: unknown[] }>("/api/market")).json.items);
+    await until(
+      async () => (await marketNow()).some((e) => e.id === "research/digest" && e.installed),
+      "the routine to be installed",
+    );
+    const market = await marketNow();
     const digest = market.find((e) => e.id === "research/digest")!;
     expect(digest).toMatchObject({ pluginId: "research", kind: "automation", installed: true });
     expect(digest.needs[0]).toMatchObject({ pluginId: "research", enabled: true, bringsIt: true });
