@@ -61,14 +61,14 @@ const recorded = (req: RunRequest) =>
 
 // --- a JSON-RPC client over a transport, just enough for the tests ----------------------------
 
-type Message = Record<string, unknown> & { id?: number | string; method?: string };
+type Message = Record<string, unknown>;
 
 function rpc(t: HarnessTransport, o: { onUpdate?(u: Record<string, unknown>): void } = {}) {
   let next = 0;
   const pending = new Map<string, { ok(m: Message): void; fail(e: Error): void }>();
   const reading = (async () => {
     for await (const line of t.lines) {
-      const m = parseJsonLine(line) as Message | undefined;
+      const m = parseJsonLine(line);
       if (!m) continue;
       if (m.method === "session/update")
         o.onUpdate?.((m.params as { update: Record<string, unknown> }).update);
