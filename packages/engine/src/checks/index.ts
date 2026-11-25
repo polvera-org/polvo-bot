@@ -198,7 +198,7 @@ export function createChecks(d: ChecksDeps): Checks {
       await adoptBeforeRead(d.workspaces, isComputerRun, sessionId, ref, o.lease);
     } catch (err) {
       if (err instanceof EngineError) return notRun(err.message, startedAt);
-      d.log.warn({ sessionId, err: d.redactor.redactError(err) }, "check: adopt failed");
+      d.log.warn({ sessionId, err }, "check: adopt failed");
       return notRun("polvo could not take this chat's commits before the check.", startedAt);
     }
 
@@ -209,7 +209,7 @@ export function createChecks(d: ChecksDeps): Checks {
       sha = st.tipSha;
       dirty = !st.clean;
     } catch (err) {
-      d.log.warn({ sessionId, err: d.redactor.redactError(err) }, "check: copy unreadable");
+      d.log.warn({ sessionId, err }, "check: copy unreadable");
       return notRun("polvo could not read this chat's copy of the folder.", startedAt);
     }
     // A stop that came while the copy was read: the listener below would never hear it.

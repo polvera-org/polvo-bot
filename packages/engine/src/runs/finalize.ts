@@ -65,7 +65,7 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
         }),
       (err) =>
         log.error(
-          { runId: a.run.id, err: redactor.redactError(err) },
+          { runId: a.run.id, err },
           "could not adopt the agent's commits",
         ),
     );
@@ -74,7 +74,7 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
       await upsertSessionWork(a.space, a.session.id, workspaceId, { rewrittenAt: now() }).catch(
         (err: unknown) =>
           log.error(
-            { runId: a.run.id, err: redactor.redactError(err) },
+            { runId: a.run.id, err },
             "could not record the rewritten branch",
           ),
       );
@@ -83,7 +83,7 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
   async function finalizeRun(a: Active): Promise<void> {
     const { space, run } = a;
     const fail = (what: string) => (err: unknown) =>
-      log.error({ runId: run.id, err: redactor.redactError(err) }, what);
+      log.error({ runId: run.id, err }, what);
     const e: RunEnd = a.ending ?? {
       state: "failed",
       endReason: "error",

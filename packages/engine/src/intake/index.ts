@@ -149,7 +149,7 @@ export function createIntake(d: {
     } catch (err) {
       failures?.report(space.id, registered.pluginId, "channel.send", err);
       log.warn(
-        { channelId: msg.channelId, err: redactor.redactError(err) },
+        { channelId: msg.channelId, err },
         "channel reply failed",
       );
     }
@@ -184,7 +184,7 @@ export function createIntake(d: {
           .find((c) => c.value.id === channelId)
           ?.value.answeringAgent?.() ?? null;
     } catch (err) {
-      log.warn({ channelId, err: redactor.redactError(err) }, "channel answering agent failed");
+      log.warn({ channelId, err }, "channel answering agent failed");
     }
     const agents = await listAgents(space, { directChatOnly: true });
     const ok = (id: string | null | undefined) => !!id && agents.some((a) => a.id === id);
@@ -285,7 +285,7 @@ export function createIntake(d: {
         if (await fn(msg)) return;
       } catch (err) {
         log.error(
-          { channelId: msg.channelId, err: redactor.redactError(err) },
+          { channelId: msg.channelId, err },
           "intake listener failed",
         );
       }
@@ -381,7 +381,7 @@ export function createIntake(d: {
         { topLevel: answersTopLevel(thread, b.channelId) },
       );
     } catch (err) {
-      log.warn({ threadId, err: redactor.redactError(err) }, "could not answer a host run in its channel");
+      log.warn({ threadId, err }, "could not answer a host run in its channel");
     }
   });
 

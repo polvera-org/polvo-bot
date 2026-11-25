@@ -349,7 +349,9 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
     l.cleaned = l.cleaned.then(() =>
       cleanUp(l).catch((err: unknown) =>
         o.log.warn(
-          { harness: l.recipe.id, err: err instanceof Error ? err.name : "unknown" },
+          // Only the error's kind: a sign-in's error may carry the fresh token, which the
+          // redactor does not know yet.
+          { harness: l.recipe.id, errKind: err instanceof Error ? err.name : "unknown" },
           "harness sign-in clean-up failed",
         ),
       ),
@@ -375,7 +377,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       l.saving = false;
       // The store's own errors name the slot, never the value; only the error's kind is logged.
       o.log.warn(
-        { harness: l.recipe.id, err: err instanceof Error ? err.name : "unknown" },
+        { harness: l.recipe.id, errKind: err instanceof Error ? err.name : "unknown" },
         "the signed-in token was not saved",
       );
       end(
@@ -530,7 +532,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       );
       l.cleaned = launch(l, bin).catch((err: unknown) => {
         o.log.warn(
-          { harness: id, err: err instanceof Error ? err.message : "unknown" },
+          { harness: id, err },
           "harness sign-in did not start",
         );
         end(l, "failed", `${r.name} could not start its sign-in on this server.`);

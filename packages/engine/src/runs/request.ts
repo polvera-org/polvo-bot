@@ -30,7 +30,7 @@ export function createRequestOps(
 ): Pick<RunOps, "extraEnvOf" | "guidesOf" | "removeUntrustedHome" | "runDirOps" | "buildRequest"> {
   const { r, deps, log, now, envGuard } = c;
   const { spaces } = r;
-  const { config, redactor, workspaces } = deps;
+  const { config, workspaces } = deps;
   const { active, envProviders } = c.state;
   /**
    * The run's own variables (design 8.4): its slot and port base, then each provider's result in
@@ -55,7 +55,7 @@ export function createRequestOps(
         );
       } catch (err) {
         log.error(
-          { runId: a.run.id, err: redactor.redactError(err) },
+          { runId: a.run.id, err },
           "an env provider failed; the run starts without its variables",
         );
       }
@@ -73,7 +73,7 @@ export function createRequestOps(
         if (text && text.trim()) out.push(text);
       } catch (err) {
         log.error(
-          { runId: scope.runId, extension: ext.name, err: redactor.redactError(err) },
+          { runId: scope.runId, extension: ext.name, err },
           "an extension's guide failed",
         );
       }
@@ -142,7 +142,7 @@ export function createRequestOps(
       ? null
       : await ensureHarnessState(spaces.paths(rt).harnessState, rt.gid).catch((err: unknown) => {
           log.warn(
-            { runId: x.runId, err: redactor.redactError(err) },
+            { runId: x.runId, err },
             "the space's harness state folder could not be made",
           );
           return null;
@@ -175,7 +175,7 @@ export function createRequestOps(
       const token = await x.harness
         .withUpstreamAuth((upstream) => mp.grant(upstream, x.runId))
         .catch((err: unknown) => {
-          log.warn({ runId: x.runId, err: redactor.redactError(err) }, "no upstream credential");
+          log.warn({ runId: x.runId, err }, "no upstream credential");
           return null;
         });
       if (token) {
@@ -248,7 +248,7 @@ export function createRequestOps(
           (row) => row?.autonomy === true && !row.deletedAt,
           (err: unknown) => {
             log.warn(
-              { runId: x.runId, err: redactor.redactError(err) },
+              { runId: x.runId, err },
               "could not read the agent's work-without-asking setting; it asks as usual",
             );
             return false;

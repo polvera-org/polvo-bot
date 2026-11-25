@@ -57,7 +57,7 @@ export { outcomeOf };
 
 export function createRunner(r: RunnerDeps): EngineRuns {
   const { deps, spaces, tasks } = r;
-  const { config, redactor } = deps;
+  const { config } = deps;
   const log = deps.log.child({ area: "runs" });
   const now = () => deps.now?.() ?? new Date();
 
@@ -100,7 +100,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           : null,
       onUnswept: (spaceId, uid, err) =>
         log.error(
-          { spaceId, uid, err: redactor.redactError(err) },
+          { spaceId, uid, err },
           "could not confirm that the space's run user has no process left: its runs ask as usual, and a run with a credential after one working without asking is refused",
         ),
     });

@@ -297,7 +297,7 @@ export function createExecuteOps(
       });
     a.checkpoint = setInterval(() => {
       c.ops.checkpoint(a).catch((err: unknown) =>
-        log.error({ runId: run.id, err: redactor.redactError(err) }, "cost checkpoint failed"),
+        log.error({ runId: run.id, err }, "cost checkpoint failed"),
       );
     }, config.checkpointEveryMs);
     a.checkpoint.unref();
@@ -311,10 +311,9 @@ export function createExecuteOps(
         {
           runId: run.id,
           harness: harness.id,
-          err:
-            "thrown" in played
-              ? redactor.redactError(played.thrown)
-              : redactor.redact(a.heldFatal ?? a.resultText ?? ""),
+          ...("thrown" in played
+            ? { err: played.thrown }
+            : { fatal: redactor.redact(a.heldFatal ?? a.resultText ?? "") }),
         },
         "a resumed run failed before any output; starting a fresh conversation",
       );
@@ -421,7 +420,7 @@ export function createExecuteOps(
       const proc = { pid: handle.pid, command: handle.command ?? null };
       await setRunProcess(a.space, a.run.id, proc).catch((err: unknown) =>
         log.warn(
-          { runId: a.run.id, err: redactor.redactError(err) },
+          { runId: a.run.id, err },
           "could not record the harness pid",
         ),
       );

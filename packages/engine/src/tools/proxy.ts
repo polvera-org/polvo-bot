@@ -120,7 +120,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
         if (!tool.available || (await tool.available(scope))) out.push(tool);
       } catch (err) {
         log.warn(
-          { tool: tool.name, err: redactor.redactError(err) },
+          { tool: tool.name, err },
           "host tool availability failed",
         );
       }
@@ -148,7 +148,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
           description = await tool.describe(scope);
         } catch (err) {
           log.warn(
-            { tool: tool.name, err: redactor.redactError(err) },
+            { tool: tool.name, err },
             "host tool description failed",
           );
         }
@@ -309,7 +309,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
       try {
         return await deps.permission.ask(scope, args, p._meta);
       } catch (err) {
-        log.error({ err: redactor.redactError(err) }, "permission tool failed");
+        log.error({ err }, "permission tool failed");
         return {
           text: JSON.stringify({ behavior: "deny", message: "The app could not ask the owner." }),
           isError: false,
@@ -439,7 +439,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
       return new Promise((resolve, reject) => {
         const s = createServer((req, res) => {
           handle(req, res).catch((err: unknown) => {
-            log.error({ err: redactor.redactError(err) }, "tool proxy request failed");
+            log.error({ err }, "tool proxy request failed");
             send(res, 500, rpcError(null, -32603, "internal error"));
           });
         });

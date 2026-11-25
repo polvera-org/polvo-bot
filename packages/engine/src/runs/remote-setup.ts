@@ -18,7 +18,7 @@ export function createRemoteSetupOps(
 ): Pick<RunOps, "issueBrokerToken" | "gitUserOf" | "configureRemotes" | "noteComputer"> {
   const { r, deps, log, computerRuns } = c;
   const { proxy } = r;
-  const { redactor, workspaces } = deps;
+  const { workspaces } = deps;
   /** The broker's endpoint, on the tool proxy's listener (design 4.2). */
   const brokerUrl = (): string => new URL(proxy.url()).origin;
 
@@ -93,7 +93,7 @@ export function createRemoteSetupOps(
         await workspaces.configureRemote(f.checkout, { remoteUrl });
       } catch (err) {
         log.warn(
-          { runId, err: redactor.redactError(err) },
+          { runId, err },
           "could not point a computer run's checkout at its remote",
         );
       }

@@ -27,7 +27,7 @@ export function createStartOps(
 ): Pick<RunOps, "started" | "start" | "computerOriginOf" | "planOf"> {
   const { r, deps, log, computerRuns } = c;
   const { spaces, workdirs } = r;
-  const { config, redactor } = deps;
+  const { config } = deps;
   /** Who started the run, for the computer decision (design 2). Asked only with the switch on. */
   async function computerOriginOf(
     a: Pick<Active, "space" | "rt" | "origin">,
@@ -56,7 +56,7 @@ export function createStartOps(
         try {
           trusted = (await r.channelSenderTrusted?.(a.space, o)) === true;
         } catch (err) {
-          log.warn({ err: redactor.redactError(err) }, "could not check a channel sender");
+          log.warn({ err }, "could not check a channel sender");
         }
         return { kind: "channel", senderTrusted: trusted };
       }
@@ -257,7 +257,7 @@ export function createStartOps(
         if (plan) return plan;
       } catch (err) {
         log.error(
-          { extension: ext.name, err: redactor.redactError(err) },
+          { extension: ext.name, err },
           "an extension could not plan a run",
         );
       }

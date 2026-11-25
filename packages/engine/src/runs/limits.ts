@@ -100,7 +100,7 @@ export function createDiskWatermark(o: {
         free = await read(o.dataDir);
       } catch (err) {
         o.log.warn(
-          { err: err instanceof Error ? err.message : String(err) },
+          { err },
           "could not read the free space on POLVO_DATA_DIR; the run starts",
         );
         return null;

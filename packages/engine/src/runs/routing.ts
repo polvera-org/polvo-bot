@@ -151,7 +151,7 @@ export async function pickHarness(p: {
       skipped: null,
     };
   } catch (err) {
-    p.log.warn({ err: p.redactor.redactError(err) }, "router failed");
+    p.log.warn({ err }, "router failed");
     return byDefault({ code: "router_error", detail: "The router did not answer." });
   }
 }

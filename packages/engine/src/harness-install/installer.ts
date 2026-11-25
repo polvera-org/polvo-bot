@@ -288,7 +288,7 @@ async function sweep(
       () => rm(marker, { force: true }),
       (err: unknown) =>
         o.log.warn(
-          { harness: r.id, version: e, err: err instanceof Error ? err.message : String(err) },
+          { harness: r.id, version: e, err },
           "could not remove an old harness CLI",
         ),
     );
@@ -454,7 +454,7 @@ export function createHarnessInstaller(o: HarnessInstallerOptions): HarnessInsta
                 harness: id,
                 version: r.version,
                 kind: err instanceof InstallFailure ? err.kind : "other",
-                err: err instanceof Error ? err.message : String(err),
+                err,
               },
               "harness CLI install failed",
             );

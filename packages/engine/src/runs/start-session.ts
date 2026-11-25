@@ -100,7 +100,7 @@ export function createStartSessionOps(c: RunCtx): Pick<RunOps, "startInSession">
             agentId: agent.id,
           })
           .catch((err: unknown) =>
-            log.error({ err: redactor.redactError(err) }, "could not record router spend"),
+            log.error({ err }, "could not record router spend"),
           );
     } else if (!registry.harness(harnessId)) {
       throw new EngineError(
@@ -257,7 +257,7 @@ export function createStartSessionOps(c: RunCtx): Pick<RunOps, "startInSession">
       publish: (batch) => hub.publish(run.id, batch),
       onStoreFailure: (err) => {
         log.error(
-          { runId: run.id, err: redactor.redactError(err) },
+          { runId: run.id, err },
           "run events could not be stored",
         );
         c.ops.end(a, {

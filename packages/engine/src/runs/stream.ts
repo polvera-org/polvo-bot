@@ -13,7 +13,7 @@ export function createStreamOps(
 ): Pick<RunOps, "onEvent" | "closeMessage" | "emitUsage" | "checkpoint"> {
   const { deps, log } = c;
   const { tasks } = c.r;
-  const { config, redactor } = deps;
+  const { config } = deps;
   const { active } = c.state;
   function closeMessage(a: Active): void {
     if (a.openMessage === null) return;
@@ -34,7 +34,7 @@ export function createStreamOps(
           tasks.spawn(
             () => updateSession(a.space, sessionId, { conversationId: ev.id }),
             (err) =>
-              log.error({ err: redactor.redactError(err) }, "could not store the conversation id"),
+              log.error({ err }, "could not store the conversation id"),
           );
         }
         break;

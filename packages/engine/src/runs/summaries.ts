@@ -256,7 +256,7 @@ export function createSummaryOps(
         });
       return (text ?? "").trim() || null;
     } catch (err) {
-      log.warn({ sessionId, ref: o.ref, err: redactor.redactError(err) }, "a short ask run failed");
+      log.warn({ sessionId, ref: o.ref, err }, "a short ask run failed");
       return null;
     } finally {
       closeNetwork();

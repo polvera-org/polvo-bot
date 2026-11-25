@@ -365,10 +365,10 @@ export function createSandbox(d: SandboxDeps): SandboxService {
       if (cacheDir) {
         // A cache that cannot be lent is only slower: the batch runs without it.
         await sweepCaches(ops, config.dataDir, now()).catch((err: unknown) =>
-          d.log.warn({ err: errText(err) }, "sandbox: could not sweep old caches"),
+          d.log.warn({ err }, "sandbox: could not sweep old caches"),
         );
         await lendCache(ops, p, uid, cacheDir).catch((err: unknown) =>
-          d.log.warn({ uid, err: errText(err) }, "sandbox: could not lend a cache to the slot"),
+          d.log.warn({ uid, err }, "sandbox: could not lend a cache to the slot"),
         );
         keepCache = true;
       }
@@ -394,7 +394,7 @@ export function createSandbox(d: SandboxDeps): SandboxService {
       return { steps: results };
     } catch (err) {
       if (err instanceof SlotError) {
-        d.log.warn({ uid, err: err.message }, "sandbox: could not prepare the slot");
+        d.log.warn({ uid, err }, "sandbox: could not prepare the slot");
         throw new EngineError("unavailable", `The sandbox could not be prepared: ${d.redactor.redact(err.message)}`);
       }
       throw err;
@@ -405,7 +405,7 @@ export function createSandbox(d: SandboxDeps): SandboxService {
           now: now(),
           ...(d.cacheMaxBytes !== undefined ? { maxBytes: d.cacheMaxBytes } : {}),
         }).catch((err: unknown) => {
-          d.log.warn({ uid, err: errText(err) }, "sandbox: could not keep the slot's cache");
+          d.log.warn({ uid, err }, "sandbox: could not keep the slot's cache");
           return "refused" as const;
         });
         if (kept !== "kept") d.log.info({ uid, why: kept }, "sandbox: the slot's cache was dropped");
@@ -419,5 +419,3 @@ export function createSandbox(d: SandboxDeps): SandboxService {
     }
   }
 }
-
-const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));

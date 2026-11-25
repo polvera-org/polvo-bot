@@ -53,7 +53,7 @@ export function createSchedulingOps(c: RunCtx): Pick<RunOps, "pump" | "launch" |
         try {
           fn(info);
         } catch (err) {
-          log.error({ runId: a.run.id, err: redactor.redactError(err) }, "a slot listener failed");
+          log.error({ runId: a.run.id, err }, "a slot listener failed");
         }
       }
     }
@@ -62,7 +62,7 @@ export function createSchedulingOps(c: RunCtx): Pick<RunOps, "pump" | "launch" |
         try {
           await c.ops.execute(a);
         } catch (err) {
-          log.error({ runId: a.run.id, err: redactor.redactError(err) }, "run failed");
+          log.error({ runId: a.run.id, err }, "run failed");
           end(a, { state: "failed", endReason: "error", error: redactor.redactError(err) });
         } finally {
           try {
@@ -75,7 +75,7 @@ export function createSchedulingOps(c: RunCtx): Pick<RunOps, "pump" | "launch" |
           }
         }
       },
-      (err) => log.error({ runId: a.run.id, err: redactor.redactError(err) }, "run crashed"),
+      (err) => log.error({ runId: a.run.id, err }, "run crashed"),
     );
   }
 
@@ -97,7 +97,7 @@ export function createSchedulingOps(c: RunCtx): Pick<RunOps, "pump" | "launch" |
       a.ahead = null;
       tasks.spawn(
         () => c.ops.finalize(a),
-        (err) => log.error({ runId: a.run.id, err: redactor.redactError(err) }, "run crashed"),
+        (err) => log.error({ runId: a.run.id, err }, "run crashed"),
       );
       // The runs behind it moved up.
       pump();

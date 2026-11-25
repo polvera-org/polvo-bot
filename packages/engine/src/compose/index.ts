@@ -299,7 +299,7 @@ export function createEngine(o: EngineOptions): Engine {
     if (approval.status === "approved" && approval.origin.kind === "session_action")
       tasks.spawn(
         () => actions.executeApproved(space, approval),
-        (err) => log.error({ err: redactor.redactError(err) }, "session action failed"),
+        (err) => log.error({ err }, "session action failed"),
       );
   });
 
@@ -362,7 +362,7 @@ export function createEngine(o: EngineOptions): Engine {
       if (!config.modelProxyOff) await modelProxy.start().catch((err: unknown) => {
         modelProxyDown = true;
         log.error(
-          { err: redactor.redactError(err) },
+          { err },
           "the model proxy could not start: harness credentials stay in the run's env",
         );
       });
@@ -383,7 +383,7 @@ export function createEngine(o: EngineOptions): Engine {
           .loadSpace(space)
           .catch((err: unknown) =>
             log.error(
-              { spaceId: space.id, err: redactor.redactError(err) },
+              { spaceId: space.id, err },
               "could not load the space's secrets",
             ),
           );
@@ -394,7 +394,7 @@ export function createEngine(o: EngineOptions): Engine {
           .recoverSpace(space)
           .catch((err: unknown) =>
             log.error(
-              { spaceId: space.id, extension: ext.name, err: redactor.redactError(err) },
+              { spaceId: space.id, extension: ext.name, err },
               "an extension could not recover the space",
             ),
           );
@@ -420,7 +420,7 @@ export function createEngine(o: EngineOptions): Engine {
           await ext.spaceOpened(space);
         } catch (err) {
           log.error(
-            { spaceId: space.id, extension: ext.name, err: redactor.redactError(err) },
+            { spaceId: space.id, extension: ext.name, err },
             "an extension failed after the space opened",
           );
         }
