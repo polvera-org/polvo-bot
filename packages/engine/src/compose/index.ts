@@ -257,6 +257,7 @@ export function createEngine(o: EngineOptions): Engine {
     workspaces: deps.workspaces,
     credentials: deps.credentials,
     redactor,
+    log,
   };
   const managed = createManagedWorkspaces({
     config,

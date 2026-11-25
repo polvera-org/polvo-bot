@@ -12,7 +12,7 @@
 // changes against the head must be as the base has it, so nothing guarded is the agent's.
 import path from "node:path";
 
-import type { ManagedWorkspaceService, SpaceRef } from "@polvo/kernel";
+import type { Logger, ManagedWorkspaceService, SpaceRef } from "@polvo/kernel";
 import { getSession, getWorkspace, updateSession } from "@polvo/db";
 import {
   AGENT_BRANCH_RE,
@@ -125,6 +125,7 @@ export interface PublishDeps {
   workspaces: Workspaces;
   credentials: CredentialStore;
   redactor: SecretRedactor;
+  log: Logger;
 }
 
 /** `owner/repo` from a managed key such as GitHub's, for a remote that is not github.com. */
@@ -289,8 +290,16 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
     // created, never updated. The name is public (`polvo/fix-<pr>-<sha12>`): someone could make it
     // at the head first, and a fast-forward of theirs would adopt their pull request as Polvo's.
     const fixBranch = fixRemoteBranch(ref.branch);
-    // ignore: unreadable reads as not recorded, so the push only creates (it never overwrites)
-    const recorded = land ? null : await d.workspaces.remoteBranchOf(ref).catch(() => null);
+    // Unreadable reads as not recorded, so the push only creates (it never overwrites).
+    const recorded = land
+      ? null
+      : await d.workspaces.remoteBranchOf(ref).catch((err: unknown) => {
+          d.log.warn(
+            { err, sessionId: q.sessionId },
+            "fix publish: the branch's recorded remote name is unreadable; the push only creates",
+          );
+          return null;
+        });
     const createOnly = !land && POLVO_REMOTE_BRANCH_RE.test(fixBranch) && fixBranch !== recorded;
     const publish = async (auth?: GitAuth) => {
       const head = await d.workspaces.remoteHead({

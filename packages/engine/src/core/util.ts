@@ -1,7 +1,4 @@
-// Small async helpers shared by the engine's areas.
-
-// Moved to @polvo/base (health design 5); re-exported until every area imports them from there.
-export { clip, sleep } from "@polvo/base";
+// Small async helpers shared by the engine's areas. `sleep` and `clip` are @polvo/base's.
 
 export interface Deferred<T> {
   promise: Promise<T>;
