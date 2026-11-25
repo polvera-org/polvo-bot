@@ -53,7 +53,8 @@ One process per run; a run is one `session/prompt`.
 4. **Hardening, every time, new or resumed.** `session/set_mode` to `modes.edit` (an edit run) or
    `modes.read`; the mode the agent then reports (in the answer, else the next
    `current_mode_update` or mode config option, within 5 s) must be that one and not in
-   `forbiddenModes`. Then `session/set_config_option` for the model and `profile.modelOptions`;
+   `forbiddenModes`. Then `session/set_config_option` for the model (`profile.modelValue` when
+   the agent lists it under another value) and `profile.modelOptions`;
    each answer must echo the value. Any mismatch, error or timeout kills the agent with a fatal
    `retry: false` error, before any prompt. A mode reported later in the turn that is not the one
    set kills the run.

@@ -105,6 +105,12 @@ export interface AcpProfile {
   forbiddenModes: string[];
   /** Extra config options sent with the model (reasoning_effort, thought_level). */
   modelOptions(model: string | null): { configId: string; value: string }[];
+  /**
+   * The `model` config value for a polvo model id, when the agent lists it under another value
+   * (Claude: `claude-haiku-5-5` is the option `haiku`, and the agent echoes `haiku`). Default: the
+   * id itself. Hardening checks the echo against this value.
+   */
+  modelValue?(model: string): string;
 
   /** session/new|load|resume `_meta`, built per run (Claude's options, Antigravity's persona). */
   sessionMeta(i: SessionInput): Record<string, unknown> | undefined;

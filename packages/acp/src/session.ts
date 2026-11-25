@@ -231,7 +231,7 @@ async function harden(ctx: Ctx): Promise<boolean> {
   if (mode !== null) ctx.current = mode;
   if (mode !== wanted || profile.forbiddenModes.includes(mode)) return hardeningFailed(ctx, "permission mode");
   const options = [
-    ...(req.model ? [{ configId: "model", value: req.model }] : []),
+    ...(req.model ? [{ configId: "model", value: profile.modelValue?.(req.model) ?? req.model }] : []),
     ...profile.modelOptions(req.model),
   ];
   for (const o of options) if (!(await setOption(ctx, o.configId, o.value))) return false;

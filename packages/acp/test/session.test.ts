@@ -113,6 +113,14 @@ describe("hardening", () => {
     ]);
   });
 
+  it("sends the profile's value for the model and checks the echo against it", async () => {
+    const profile = { ...TEST_PROFILE, modelValue: (m: string) => (m === "deep" ? "deep-alias" : m) };
+    const req = fakeAcpRequest({ profile, turn: FAKE_ACP_TURNS.reply, made, request: { model: "deep" } });
+    const { events } = await collectRun(await createAcpHarness(profile, testOptions()).start(req));
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+    expect(sent(req, "session/set_config_option")[0]).toEqual({ sessionId: "sess-1", configId: "model", value: "deep-alias" });
+  });
+
   it("a refused model is fatal, retry false", async () => {
     const req = request({
       request: { model: "deep" },
