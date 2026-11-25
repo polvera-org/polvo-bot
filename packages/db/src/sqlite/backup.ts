@@ -17,6 +17,7 @@ import {
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { DbError } from "../db-error.js";
 import { SCHEMA_NAME_RE } from "../tenant.js";
 import { LANDLORD_FILE, LOCK_FILE, regexp } from "./adapter.js";
 import { acquireLock } from "./lockfile.js";
@@ -82,12 +83,10 @@ export type SqliteBackupErrorCode =
   /** A file of the backup has a schema newer than this polvo's. */
   | "schema_newer";
 
-export class SqliteBackupError extends Error {
-  readonly code: SqliteBackupErrorCode;
+export class SqliteBackupError extends DbError<SqliteBackupErrorCode> {
   constructor(code: SqliteBackupErrorCode, message: string, options?: ErrorOptions) {
-    super(message, options);
+    super(code, message, options);
     this.name = "SqliteBackupError";
-    this.code = code;
   }
 }
 

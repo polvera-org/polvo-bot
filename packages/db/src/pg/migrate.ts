@@ -5,6 +5,9 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 
+import { errorMessage } from "@polvo/base";
+
+import { DbError } from "../db-error.js";
 import { getDatabaseUrl } from "./pool.js";
 import { SCHEMA_NAME_RE, schemaNameForSpace } from "../tenant.js";
 
@@ -108,12 +111,13 @@ export async function dropSpaceSchema(
 }
 
 /** Raised when one space's migration fails; names the space and keeps the cause. */
-export class SpaceMigrationError extends Error {
+export class SpaceMigrationError extends DbError<"migration"> {
   readonly spaceId: string;
   readonly schemaName: string;
   constructor(spaceId: string, schemaName: string, cause: unknown) {
-    const why = cause instanceof Error ? cause.message : String(cause);
-    super(`tenant migration failed for space ${spaceId} (${schemaName}): ${why}`, { cause });
+    super("migration", `tenant migration failed for space ${spaceId} (${schemaName}): ${errorMessage(cause)}`, {
+      cause,
+    });
     this.name = "SpaceMigrationError";
     this.spaceId = spaceId;
     this.schemaName = schemaName;

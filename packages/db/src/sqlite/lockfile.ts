@@ -1,9 +1,12 @@
 import { chmodSync, closeSync, openSync, readFileSync, statSync, truncateSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
+import { isErrno } from "@polvo/base/node";
+
+import { DbError } from "../db-error.js";
+
 /** Another live process holds the directory's lock. */
-export class DatabaseLockedError extends Error {
-  readonly code = "database_locked";
+export class DatabaseLockedError extends DbError<"database_locked"> {
   constructor(
     readonly path: string,
     /** The holder's pid, when it could be read. */
@@ -11,6 +14,7 @@ export class DatabaseLockedError extends Error {
     options?: ErrorOptions,
   ) {
     super(
+      "database_locked",
       `another polvo process${pid === undefined ? "" : ` (pid ${pid})`} is using this SQLite ` +
         `database (${path}). SQLite supports one polvo process; stop the other one first.`,
       options,
@@ -20,13 +24,13 @@ export class DatabaseLockedError extends Error {
 }
 
 /** The lock file is neither a polvo lock nor an older polvo's pid file. */
-export class LockFileInvalidError extends Error {
-  readonly code = "lock_file_invalid";
+export class LockFileInvalidError extends DbError<"lock_file_invalid"> {
   constructor(
     readonly path: string,
     options?: ErrorOptions,
   ) {
     super(
+      "lock_file_invalid",
       `${path} is not a polvo lock. If no polvo process is running, delete it and start again.`,
       options,
     );
@@ -108,8 +112,8 @@ function pidAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "EPERM") return true;
-    if ((err as NodeJS.ErrnoException).code === "ESRCH") return false;
+    if (isErrno(err, "EPERM")) return true;
+    if (isErrno(err, "ESRCH")) return false;
     throw err;
   }
 }
@@ -119,7 +123,7 @@ function create(path: string): void {
   try {
     closeSync(openSync(path, "wx", 0o600));
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    if (!isErrno(err, "EEXIST")) throw err;
   }
   chmodSync(path, 0o600);
 }
@@ -130,7 +134,7 @@ function holderPid(conn: DatabaseSync): number | undefined {
     const row = conn.prepare("SELECT pid FROM owner").get() as { pid?: unknown } | undefined;
     return typeof row?.pid === "number" ? row.pid : undefined;
   } catch {
-    // Only for the message: a holder that has not committed its pid yet leaves no table.
+    // ignore: only for the message; a holder that has not committed its pid yet leaves no table
     return undefined;
   }
 }
