@@ -30,6 +30,11 @@ export interface NpmPin {
   /** "dist/index.js", relative to the package. */
   entry: string;
   sizeMb: number;
+  /**
+   * Also `--omit=optional`: the lockfile's optional packages are not installed (Claude's adapter
+   * skips its bundled CLI, about 380 MB, when polvo names its own). Absent: installed.
+   */
+  omitOptional?: boolean;
   /** package.json and package-lock.json of a project with this one dependency, committed. */
   manifest: string;
   lockfile: string;
@@ -113,6 +118,7 @@ export function npmRecipe(
           "ci",
           "--ignore-scripts",
           "--omit=dev",
+          ...(pin.omitOptional ? ["--omit=optional"] : []),
           "--no-audit",
           "--no-fund",
           "--registry",

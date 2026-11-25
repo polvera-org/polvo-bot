@@ -137,9 +137,9 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
     expect(second.calls[0]!.req.conversationId).toBe(conversationId);
     const retry = second.calls[1]!.req;
     expect(retry.conversationId ?? null).toBeNull();
-    expect(retry.instructions).toContain("conversation-record");
-    expect(retry.instructions).toContain("Owner: what is 2+2?");
-    expect(retry.instructions).toContain("You: It is 4.");
+    expect(retry.context).toContain("conversation-record");
+    expect(retry.context).toContain("Owner: what is 2+2?");
+    expect(retry.context).toContain("You: It is 4.");
     expect(notices(second.events)).toContain(NOTICE);
     // The failed resume's error is not shown: the run did not fail.
     expect(second.events.some((e) => e.type === "error")).toBe(false);
@@ -219,7 +219,7 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
     const second = await say(blind, ref.threadId, "still there?");
     expect(second.calls.map((c) => c.mode)).toEqual(["resume", "start"]);
     expect(second.outcome).toMatchObject({ state: "succeeded", summary: "Fresh." });
-    expect(second.calls[1]!.req.instructions).toContain("You: It is 4.");
+    expect(second.calls[1]!.req.context).toContain("You: It is 4.");
     expect(second.events.some((e) => e.type === "error")).toBe(false);
     const now = (await session(sessionId))!.conversationId;
     expect(now).toBeTruthy();
@@ -313,7 +313,7 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
     const second = await say(fresh, ref.threadId, "again", fakeScripts.reply("Still 4."));
     expect(second.calls.map((c) => c.mode)).toEqual(["start"]);
     expect(second.calls[0]!.req.conversationId ?? null).toBeNull();
-    expect(second.calls[0]!.req.instructions).toContain("You: It is 4.");
+    expect(second.calls[0]!.req.context).toContain("You: It is 4.");
     expect(notices(second.events)).not.toContain(NOTICE);
     // The stale id is forgotten: once resume is back, it would skip this turn.
     expect((await session(first.sessionId))!.conversationId).not.toBe("old-chat");
@@ -354,8 +354,8 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
       toggled.resume(true);
       const back = await run("what was the hint?", fakeScripts.reply("PELICAN"));
       expect(back.calls.map((c) => c.mode)).toEqual(["start"]);
-      expect(back.calls[0]!.req.instructions).toContain("conversation-record");
-      expect(back.calls[0]!.req.instructions).toContain("Owner: the hint is PELICAN");
+      expect(back.calls[0]!.req.context).toContain("conversation-record");
+      expect(back.calls[0]!.req.context).toContain("Owner: the hint is PELICAN");
       expect((await stored())!.conversationId).toBeTruthy();
     } finally {
       await t2.dispose();
@@ -423,7 +423,7 @@ describe.skipIf(!reachable)("the bound on a chat the harness cannot measure", ()
     const next = await say(blind, ref.threadId, "carry on", fakeScripts.reply("on it"));
     expect(next.calls.map((c) => c.mode)).toEqual(["start"]);
     expect(next.calls[0]!.req.conversationId ?? null).toBeNull();
-    expect(next.calls[0]!.req.instructions).toContain(NOTE);
+    expect(next.calls[0]!.req.context).toContain(NOTE);
     expect(next.sessionId).toBe(s1!.id);
   });
 
@@ -458,7 +458,7 @@ describe.skipIf(!reachable)("the bound on a chat the harness cannot measure", ()
     expect(await segments(ref.threadId)).toHaveLength(1);
     const next = await say(selfish, ref.threadId, "carry on", fakeScripts.reply("on it"));
     expect(next.calls.map((c) => c.mode)).toEqual(["start"]);
-    expect(next.calls[0]!.req.instructions).toContain("conversation-record");
-    expect(next.calls[0]!.req.instructions).toContain("You: ok 1");
+    expect(next.calls[0]!.req.context).toContain("conversation-record");
+    expect(next.calls[0]!.req.context).toContain("You: ok 1");
   });
 });

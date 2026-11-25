@@ -79,7 +79,8 @@ function insideDir(root: string, path: string): string {
   return target;
 }
 
-async function writeSkillsPlugin(dir: string, skills: RunSkill[], req: RunRequest): Promise<void> {
+/** The skills as a CLI plugin in `dir` (`.claude-plugin/plugin.json`, `skills/<slug>/`). */
+export async function writeSkillsPlugin(dir: string, skills: RunSkill[], req: RunRequest): Promise<void> {
   await mkdir(dir, { recursive: true, mode: DIR_MODE });
   await writePrivate(
     join(dir, ".claude-plugin", "plugin.json"),

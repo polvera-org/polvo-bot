@@ -280,6 +280,7 @@ export function createExecuteOps(
     };
     a.estimator.seed(req.prompt);
     a.estimator.seed(req.instructions);
+    a.estimator.seed(req.context ?? "");
     for (const s of req.skills) a.estimator.seed(s.body);
     if (a.ending) return;
 
@@ -366,6 +367,7 @@ export function createExecuteOps(
       a.estimator = afterAttempt(a.estimator.snapshot(), estimatorOf(a, run.model));
       a.estimator.seed(req.prompt);
       a.estimator.seed(req.instructions);
+      a.estimator.seed(req.context ?? "");
       for (const s of req.skills) a.estimator.seed(s.body);
       a.resultOk = null;
       a.resultText = null;
