@@ -6,20 +6,32 @@
 //   polvo vapid-keys                       a fresh Web Push key pair, as env lines
 //   polvo push-test --email <email>        a test notification to every device of that user
 //   polvo verify                           the running API tests its walls again, line by line
+//   polvo export-settings <file>           this instance's settings to a JSON file (mode 0600)
+//   polvo import-settings <file>           those settings into a new, empty instance
 //
 // Development: `pnpm --filter @polvo/api polvo <command>` with POLVO_DB (or DATABASE_URL) in the
 // environment.
-import { lstat } from "node:fs/promises";
+import { lstat, readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { DatabaseLockedError, dbConfigFrom, getUserByEmail, migrateAll, openDatabase, resetPasswordHash } from "@polvo/db";
-import type { DbConfig } from "@polvo/db";
+import {
+  DatabaseLockedError,
+  SettingsTransferError,
+  dbConfigFrom,
+  exportSettings,
+  getUserByEmail,
+  importSettings,
+  migrateAll,
+  openDatabase,
+  resetPasswordHash,
+} from "@polvo/db";
+import type { DbConfig, ImportSettingsSummary, SettingsBundle } from "@polvo/db";
 import type { Logger } from "@polvo/kernel";
 import type { PushTestResultDto } from "@polvo/shared";
 import { hashPassword } from "better-auth/crypto";
 
-import { createIsolationSelfTest, isWorkspaceContainer } from "@polvo/engine";
+import { MASTER_KEY_ENV, createIsolationSelfTest, isWorkspaceContainer, masterKeyFromEnv, openSecrets } from "@polvo/engine";
 
 import { vapidFromEnv } from "../config.js";
 import { askIsolation, opsSocketPath, reportLines } from "./isolation.js";
@@ -37,10 +49,20 @@ Commands:
   push-test --email <email>       Send a test notification to every device of that user.
   verify                          Ask the running API to test its walls again; print each line.
                                   Exit 0 only when every line passes.
+  export-settings <file>          Write this instance's settings (users and sign-in, spaces,
+                                  agents, skills, credentials, workspaces, automations, plugins,
+                                  permission rules) to a new JSON file, mode 0600. No chats,
+                                  runs or history. Stop the server first on SQLite.
+  import-settings <file>          Read such a file into a new, empty instance (refused when it
+                                  has users or spaces). Needs the same CREDENTIALS_MASTER_KEY as
+                                  the exporting instance.
 
 Environment: POLVO_DB (or DATABASE_URL, or POLVO_DATA_DIR for SQLite there); push-test also needs POLVO_VAPID_PUBLIC_KEY,
 POLVO_VAPID_PRIVATE_KEY and POLVO_VAPID_SUBJECT; verify needs POLVO_DATA_DIR and runs as the
-API's own user.`;
+API's own user.
+
+The settings file holds password hashes and encrypted credentials: keep it private, and delete
+it once imported.`;
 
 type Env = Record<string, string | undefined>;
 type Out = { log(msg: string): void; error(msg: string): void };
@@ -146,6 +168,41 @@ export async function verify(env: Env, out: Out, o: { timeoutMs?: number } = {})
   return r.passed ? 0 : 1;
 }
 
+export const SETTINGS_FILE_WARNING =
+  "The file holds password hashes and encrypted credentials: keep it private (mode 0600), and delete it once imported.";
+
+/** `polvo export-settings <file>`: the bundle, written to a new file only its owner can read. */
+export async function exportSettingsTo(file: string): Promise<SettingsBundle> {
+  const bundle = await exportSettings();
+  // `wx`: never overwrite; 0600 from the first byte (the umask can only take bits away).
+  await writeFile(file, `${JSON.stringify(bundle, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  return bundle;
+}
+
+/**
+ * `polvo import-settings <file>`. Before anything is written, one credential of the bundle is
+ * opened with this instance's CREDENTIALS_MASTER_KEY: a different key would leave every secret
+ * unreadable.
+ */
+export async function importSettingsFrom(file: string, env: Env): Promise<ImportSettingsSummary> {
+  const text = await readFile(file, "utf8");
+  let bundle: unknown;
+  try {
+    bundle = JSON.parse(text);
+  } catch (err) {
+    throw new SettingsTransferError("bundle_invalid", `${file} is not JSON`, { cause: err });
+  }
+  const key = masterKeyFromEnv(env);
+  return importSettings(bundle, {
+    verifyCredential: (c) => {
+      if (!key) throw new Error(`${MASTER_KEY_ENV} is not set`);
+      openSecrets(key, { spaceId: c.spaceId, credentialId: c.credentialId }, c);
+    },
+  });
+}
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
 export async function main(
   argv: string[],
   env: Env,
@@ -230,6 +287,43 @@ export async function main(
         await database.close();
       }
     }
+    if (command === "export-settings" || command === "import-settings") {
+      const { positionals } = parseArgs({ args: rest, allowPositionals: true, strict: true });
+      const file = positionals[0];
+      if (!file || positionals.length > 1) {
+        out.error(`Say which file: polvo ${command} <file>.`);
+        return 2;
+      }
+      if (command === "export-settings") {
+        const database = openDatabase(cfg);
+        let bundle: SettingsBundle;
+        try {
+          bundle = await exportSettingsTo(file);
+        } finally {
+          await database.close();
+        }
+        out.log(
+          `Settings written to ${file}: ${plural(bundle.landlord.user?.length ?? 0, "user")}, ${plural(bundle.spaces.length, "space")}.`,
+        );
+        out.log(SETTINGS_FILE_WARNING);
+        return 0;
+      }
+      // A new Postgres database has no tables yet; SQLite migrates its landlord on open.
+      if (cfg.kind === "postgres") await migrateAll(cfg.url);
+      const database = openDatabase(cfg);
+      let summary: ImportSettingsSummary;
+      try {
+        summary = await importSettingsFrom(file, env);
+      } finally {
+        await database.close();
+      }
+      const rows = Object.entries(summary.rows)
+        .map(([table, n]) => `${table} ${n}`)
+        .join(", ");
+      out.log(`Imported ${plural(summary.users, "user")} and ${plural(summary.spaces, "space")} (${rows || "no rows"}).`);
+      out.log(SETTINGS_FILE_WARNING);
+      return 0;
+    }
     out.error(`Unknown command "${command}".\n\n${USAGE}`);
     return 2;
   } catch (err) {
@@ -238,6 +332,15 @@ export async function main(
         `The polvo server${err.pid === undefined ? "" : ` (pid ${err.pid})`} has this SQLite database open, and SQLite allows one polvo process at a time. ` +
           `Stop the server, run "polvo ${command}" again, then start the server.`,
       );
+      return 1;
+    }
+    if (err instanceof SettingsTransferError) {
+      const cause = err.cause instanceof Error ? ` (${err.cause.message})` : "";
+      out.error(`${err.message}${cause}`);
+      return 1;
+    }
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+      out.error(`${(err as NodeJS.ErrnoException).path ?? "The file"} already exists: name a new file, or delete the old one first.`);
       return 1;
     }
     out.error(err instanceof Error ? err.message : String(err));
