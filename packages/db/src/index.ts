@@ -40,6 +40,19 @@ export { dbConfigFrom, describeDb, implicitSqliteWarning } from "./config.js";
 export type { DbConfig, DbEnv } from "./config.js";
 export { closeDatabase, openDatabase } from "./lifecycle.js";
 export { DatabaseLockedError, LockFileInvalidError } from "./sqlite/lockfile.js";
+export {
+  SQLITE_BACKUP_FORMAT,
+  SQLITE_BACKUP_MANIFEST,
+  SqliteBackupError,
+  backupSqlite,
+  restoreSqlite,
+} from "./sqlite/backup.js";
+export type {
+  SqliteBackupErrorCode,
+  SqliteBackupFile,
+  SqliteBackupManifest,
+  SqliteRestoreResult,
+} from "./sqlite/backup.js";
 export type { OpenDatabase } from "./lifecycle.js";
 export type { SpaceRef } from "./db.js";
 export {

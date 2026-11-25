@@ -32,6 +32,11 @@ function migrationsIn(folder: string): Migration[] {
   return list;
 }
 
+/** The version a file of `folder` reaches once every migration ran: the number of files. */
+export function latestSqliteVersion(folder: string): number {
+  return migrationsIn(folder).length;
+}
+
 /** `PRAGMA user_version` of `db`. */
 export function schemaVersion(db: DatabaseSync): number {
   return Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
