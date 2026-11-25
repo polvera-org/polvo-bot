@@ -782,6 +782,22 @@ describe.skipIf(!available)("github.fix", () => {
     expect(await cachedRow(["pnpm test"])).toBeNull();
   });
 
+  // Soak 1, defect 1: an OOM-killed check (exit 137) counted as a failed try.
+  it("stops on a check the system killed with the fix: no failed check, no try spent on it, nothing pushed", async () => {
+    const review = await setup();
+    w.sandbox.onExec((_s, q) => {
+      const killed = q.rev !== sha("a") && q.command === "pnpm test";
+      return { exitCode: killed ? 137 : 0, timedOut: false, output: killed ? "Killed" : "ok", durationMs: 1500 };
+    });
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test"], ...PRESETS.resolve }));
+    expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "checks_failed", fixPrUrl: null } });
+    expect((out as { summary: string }).summary).toContain("was killed");
+    expect((out as { summary: string }).summary).not.toContain("failed with it");
+    expect(editRuns()).toHaveLength(1);
+    expect(w.workspaces.published).toHaveLength(0);
+    expect(w.gh.openedPulls()).toHaveLength(0);
+  });
+
   it("does not trust a cached baseline with a step that did not run", async () => {
     const review = await setup();
     const checks = ["pnpm test"];

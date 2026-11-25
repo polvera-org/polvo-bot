@@ -26,6 +26,7 @@ import {
   runBatch,
   sandboxCacheKey,
   saveBaseline,
+  type Batch,
   type CheckBase,
   type CheckResult,
   type CheckRow,
@@ -85,10 +86,17 @@ export async function runChecks(f: ChecksScope, sessionId: string, fixSha: strin
   const batch = (rev: string, cmds: readonly string[]) =>
     runBatch(sandbox, s, { pluginId: PLUGIN_ID, sessionId, rev, base, cacheKey, commands: cmds, signal: ctx.signal, redact, holdTimeout: ctx.holdTimeout });
   const stopped = { kind: "failed", message: "The checks were stopped before they finished; nothing was pushed." } as const;
+  // A killed step (out of memory) is the sandbox's failure, not the check's or the fix's.
+  const killed = {
+    kind: "failed",
+    message: "A check was killed before it finished (out of memory, or stopped by the system). That says nothing about the fix; nothing was pushed.",
+  } as const;
+  const cut = (b: Batch): Checks => (ctx.signal.aborted || !b.killed ? stopped : killed);
   try {
-    // The baseline: once per head and command list. One the 30-minute bound cut short, or whose
-    // install failed, is unknown (review M2): never cached, never compared. It runs once more;
-    // still unknown, nothing is pushed rather than calling a check "already failing".
+    // The baseline: once per head and command list. One the 30-minute bound cut short, with a
+    // killed step, or whose install failed, is unknown (review M2): never cached, never compared.
+    // It runs once more; still unknown, nothing is pushed rather than calling a check "already
+    // failing".
     let baseline = await cachedBaseline(s, { fullName: review.fullName, headSha: review.headSha, commands });
     for (let i = 0; !baseline && i < 2; i++) {
       const ran = await batch(review.headSha, commands);
@@ -104,18 +112,18 @@ export async function runChecks(f: ChecksScope, sessionId: string, fixSha: strin
       };
     const known = baseline;
     /** The commands at `idx` (declared order) on the fix commit, compared with the baseline. */
-    const judge = async (idx: number[]): Promise<{ rows: CheckRow[]; order: number[] } | null> => {
+    const judge = async (idx: number[]): Promise<{ rows: CheckRow[]; order: number[] } | Checks> => {
       const cmds = idx.map((i) => commands[i]!);
       const before = [known[0]!, ...idx.map((i) => known[i + 1]!)];
       const fix = await batch(fixSha, cmds);
-      if (ctx.signal.aborted || fix.aborted) return null;
+      if (ctx.signal.aborted || fix.aborted) return cut(fix);
       // Flaky: what passed before and failed with the fix runs once more, in a fresh batch, with
       // every step before it (an earlier check may build what it reads).
       const rerun = flakyRerunLength(before, fix.results);
       let second: CheckResult[] | null = null;
       if (rerun > 0) {
         const again = await batch(fixSha, cmds.slice(0, rerun - 1));
-        if (ctx.signal.aborted || again.aborted) return null;
+        if (ctx.signal.aborted || again.aborted) return cut(again);
         second = again.results;
       }
       return { rows: compareChecks(before, fix.results, second), order: idx };
@@ -123,13 +131,13 @@ export async function runChecks(f: ChecksScope, sessionId: string, fixSha: strin
     const all = commands.map((_, i) => i);
     const first = only?.length ? all.filter((i) => only.includes(i)) : all;
     const ran = await judge(first);
-    if (!ran) return stopped;
+    if ("kind" in ran) return ran;
     const rest = all.filter((i) => !first.includes(i));
     if (!rest.length || !ran.rows.every((r) => r.verdict === "fine" || r.verdict === "repaired" || r.verdict === "flaky"))
       return { kind: "ran", rows: ran.rows };
     // The retried commands pass: the rest must pass on this commit too before anything lands.
     const confirm = await judge(rest);
-    if (!confirm) return stopped;
+    if ("kind" in confirm) return confirm;
     return { kind: "ran", rows: mergeRows(ran, confirm) };
   } catch (err) {
     return { kind: "failed", message: `The checks could not run: ${shortError(err)} Nothing was pushed.` };

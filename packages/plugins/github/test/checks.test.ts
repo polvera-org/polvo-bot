@@ -21,9 +21,11 @@ import {
   failureSignature,
   flakyRerunLength,
   INSTALL_COMMAND,
+  KILLED_EXIT,
   knownBaseline,
   markEnv,
   mechanicalOnly,
+  PREP_REQUEUES,
   runBatch,
   stripAnsi,
   tailBytes,
@@ -139,6 +141,54 @@ describe("a batch of checks", () => {
     expect(seen[0]).toMatchObject({ boundMs: BATCH_TIMEOUT_MS, onQueued: hold, signal });
     expect(out.aborted).toBe(true);
     expect(knownBaseline(out.results)).toBe(false);
+  });
+
+  // Soak 1, defect 2: a batch whose slot preparation the bound cut short escalated with nothing run.
+  it("queues a batch the bound stopped before any step ran again, a bounded number of times", async () => {
+    let calls = 0;
+    const prepCut = (cutTimes: number): SandboxService => ({
+      available: () => ({ ok: true }),
+      exec: (_s, q) => {
+        calls++;
+        if (calls <= cutTimes) return Promise.resolve({ steps: [], boundHit: true });
+        return Promise.resolve({ steps: q.steps.map((st) => ({ command: st.command, exitCode: 0, timedOut: false, output: "", durationMs: 5 })) });
+      },
+      dropCache: () => Promise.resolve(),
+    });
+    const q = { pluginId: "github", sessionId: "s", rev: REV, commands: ["pnpm test"], signal: new AbortController().signal, redact: (t: string) => t };
+    const once = await runBatch(prepCut(1), scope, q);
+    expect(calls).toBe(2);
+    expect(once).toMatchObject({ aborted: false, killed: false });
+    expect(once.results.map((x) => x.status)).toEqual(["passed", "passed"]);
+
+    calls = 0;
+    const always = await runBatch(prepCut(Infinity), scope, q);
+    expect(calls).toBe(1 + PREP_REQUEUES);
+    expect(always.aborted).toBe(true);
+    expect(knownBaseline(always.results)).toBe(false);
+
+    // Stopped by the node's own signal: nothing is queued again.
+    calls = 0;
+    const stop = new AbortController();
+    stop.abort();
+    expect((await runBatch(prepCut(Infinity), scope, { ...q, signal: stop.signal })).aborted).toBe(true);
+    expect(calls).toBe(1);
+  });
+
+  // Soak 1, defect 1: an OOM kill (exit 137) is the sandbox's failure, not the check's.
+  it("marks a batch with a step the system killed as killed and aborted, not a fair record", async () => {
+    const sandbox = createFakeSandbox({
+      exec: (_s, q) => (q.command === "pnpm test" ? { exitCode: KILLED_EXIT, timedOut: false, output: "Killed" } : { exitCode: 0, timedOut: false, output: "" }),
+    });
+    const q = { pluginId: "github", sessionId: "s", rev: REV, commands: ["pnpm lint", "pnpm test"], signal: new AbortController().signal, redact: (t: string) => t };
+    expect(await runBatch(sandbox, scope, q)).toMatchObject({ aborted: true, killed: true });
+    // Another exit, or a step past its own timeout, is a check result as before.
+    const red = createFakeSandbox({ exec: (_s, x) => (x.command === "pnpm test" ? { exitCode: 1, timedOut: false, output: "FAIL" } : { exitCode: 0, timedOut: false, output: "" }) });
+    expect(await runBatch(red, scope, q)).toMatchObject({ aborted: false, killed: false });
+    const slow = createFakeSandbox({ exec: (_s, x) => (x.command === "pnpm test" ? { exitCode: KILLED_EXIT, timedOut: true, output: "" } : { exitCode: 0, timedOut: false, output: "" }) });
+    const timedOut = await runBatch(slow, scope, q);
+    expect(timedOut).toMatchObject({ aborted: false, killed: false });
+    expect(timedOut.results[2]!.status).toBe("timed_out");
   });
 
   it("keys the cache on the install and the ordered commands", () => {
