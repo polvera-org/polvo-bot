@@ -1,0 +1,240 @@
+// The Codex plugin: manifest, settings, health and the harness registration. The harness is the
+// ACP base (`@polvo/acp`) with the Codex profile (profile.ts).
+//
+// What the host passes in `HostContext.env` (the composition root fills it; the plugin reads no
+// process.env), the same names as the Claude plugin:
+//   POLVO_ISOLATION   "none" in development: runs are the current user, signed in with their own
+//                     `codex login` (`~/.codex/auth.json`, linked into each run, never copied)
+//   HOME, USER        that user's home and name; read only when POLVO_ISOLATION is "none"
+//   POLVO_BUILD_PATH  directories of node, npm/pnpm and git (PATH syntax): put first on each run's
+//                     PATH, and where `node` for the adapter is found
+//   PATH              where else to find `node`; never given to runs
+//   POLVO_CODEX_BIN   the pinned adapter's entry (`.../@agentclientprotocol/codex-acp/dist/index.js`),
+//                     overridden by the plugin setting
+import { accessSync, constants } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+
+import { approvalsFromSettings, approvalsSettingsField, createAcpHarness, type AcpAuthLender } from "@polvo/acp";
+import { definePlugin, type Harness, type Plugin, type PluginFacts, type SpaceContext } from "@polvo/kernel";
+import {
+  billingFromSettings,
+  billingSettingsFields,
+  buildHarnessEnv,
+  RunPermissions,
+} from "@polvo/kernel/harness";
+
+import { CODEX_MODELS } from "./models.js";
+import { CODEX_ADAPTER_BIN, CODEX_HARNESS_ID, CODEX_MODEL_HOSTS, codexProfile, NODE_BIN } from "./profile.js";
+
+export const CODEX_PLUGIN_ID = "codex";
+/** The secret field an OpenAI API key is stored in. */
+export const CODEX_API_KEY_SLOT = "apiKey";
+
+/**
+ * Said wherever the plugin speaks about cancel: Codex runs each shell command in a session of its
+ * own, so the kill of the adapter's process group does not reach it (spike 3, C6). With a run user
+ * the engine stops every process of that user once the space's last run has ended; without one
+ * (development) nothing does.
+ */
+export const CANCEL_WITHOUT_RUN_USER =
+  "In development (no run user) a stopped Codex run can leave a shell command it started running until it ends by itself.";
+
+/** What the plugins page says about Codex, also while it is off. */
+export const CODEX_FACTS: PluginFacts = {
+  abilities: [
+    "Think, write and answer using the models of your OpenAI account.",
+    "Read the files in the folders you give them, and change them or run commands once you approve (or, with approvals set to automatic, once polvo does).",
+    "Use the skills and tools you give them.",
+    "Read AGENTS.md from the folder. polvo removes a `.codex` folder from it before each run: it can start programs.",
+  ],
+  needs: [
+    "The Codex ACP adapter installed from this page.",
+    "An OpenAI API key pasted below. In development, your own `codex login` on this computer.",
+  ],
+  contributes: () => ({
+    harnesses: [
+      {
+        id: CODEX_HARNESS_ID,
+        name: "Codex",
+        models: CODEX_MODELS.map((m) => ({ id: m.id, name: m.name })),
+        reportsCost: false,
+      },
+    ],
+    channels: [],
+    tools: [],
+    automationNodes: [],
+    bundles: [],
+  }),
+};
+
+interface HostSettings {
+  /** POLVO_ISOLATION=none: no run user, so no OS boundary around runs. */
+  development: boolean;
+  devLogin: { home: string; user: string } | null;
+  buildPath: string[];
+  searchPath: string | undefined;
+  /** The adapter's entry from the host; null: not installed. */
+  adapterBin: string | null;
+}
+
+const splitList = (v: string | undefined, sep: string): string[] =>
+  (v ?? "")
+    .split(sep)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+export function hostSettings(env: Readonly<Record<string, string | undefined>>): HostSettings {
+  const dev = env.POLVO_ISOLATION === "none";
+  return {
+    development: dev,
+    devLogin: dev && env.HOME && env.USER ? { home: env.HOME, user: env.USER } : null,
+    buildPath: [...new Set(splitList(env.POLVO_BUILD_PATH, delimiter))],
+    searchPath: env.PATH,
+    adapterBin: env.POLVO_CODEX_BIN || null,
+  };
+}
+
+function isExecutable(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    // ignore: the answer is "not executable here"
+    return false;
+  }
+}
+
+/** The first executable `name` on `paths`, else `name` itself (the base then refuses the run). */
+function findOnPath(name: string, paths: (string | undefined)[]): string {
+  for (const dir of paths.flatMap((p) => (p ? p.split(delimiter) : []))) {
+    const candidate = join(dir, name);
+    if (dir && isExecutable(candidate)) return candidate;
+  }
+  return name;
+}
+
+/**
+ * The pinned artifacts, from the host and the plugin setting only (never a run's PATH): the
+ * adapter's entry and the first `node` on the build path. A missing one refuses the run.
+ */
+export function codexBins(config: Readonly<Record<string, unknown>>, host: HostSettings): Record<string, string> {
+  const setting = typeof config.binaryPath === "string" && config.binaryPath ? config.binaryPath : null;
+  return {
+    [CODEX_ADAPTER_BIN]: setting ?? host.adapterBin ?? "codex-acp",
+    [NODE_BIN]: findOnPath("node", [host.buildPath.join(delimiter), host.searchPath]),
+  };
+}
+
+/**
+ * API key first; then the developer's own login; else nothing (the run reports not signed in).
+ * The key is lent: `fn` runs inside `ctx.secrets.use`, so the store's leak guard checks what `fn`
+ * returns, and the key is never handed back out of the callback.
+ */
+function authLender(ctx: SpaceContext, host: HostSettings): AcpAuthLender {
+  return async (fn) => {
+    const fallback = () => fn(host.devLogin ? { kind: "login", ...host.devLogin } : { kind: "none" });
+    if (!(await ctx.secrets.has(CODEX_API_KEY_SLOT))) return fallback();
+    return ctx.secrets.use(CODEX_API_KEY_SLOT, (s) => {
+      const value = "value" in s ? s.value : "password" in s ? s.password : "";
+      return value ? fn({ kind: "secret", value }) : fallback();
+    });
+  };
+}
+
+/** A probe env like a run's: built from nothing, HOME a throwaway directory. */
+async function withProbeEnv<T>(fn: (env: Record<string, string>) => Promise<T>): Promise<T> {
+  const home = await mkdtemp(join(tmpdir(), "polvo-codex-probe-"));
+  try {
+    return await fn(buildHarnessEnv({ home, tmpdir: home }));
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
+/** What `approvals` means for Codex (design §4.4). */
+const APPROVALS_HELP =
+  "Codex asks before every file change and every command (its own sandbox cannot run under polvo). Ask: you approve each one. Auto: polvo approves them itself for an edit run that has its own run user, and notes each on the run; a run without one, a read-only run, and anything touching `.codex` still ask or are refused.";
+
+export function createCodexPlugin(): Plugin {
+  let host: HostSettings = hostSettings({});
+  // One harness per space while the plugin is on, so what a probe learns about the sign-in (an API
+  // key forces metered billing) is what the registered harness bills by.
+  const live = new Map<string, Harness>();
+
+  const harnessFor = (ctx: SpaceContext): Harness =>
+    createAcpHarness(codexProfile({ buildPath: host.buildPath }), {
+      bins: codexBins(ctx.config, host),
+      auth: authLender(ctx, host),
+      approvals: approvalsFromSettings(ctx.config),
+      billing: billingFromSettings(ctx.config),
+      permissions: ctx.services.maybe(RunPermissions),
+      space: ctx.space,
+      log: ctx.log,
+    });
+
+  return definePlugin({
+    manifest: {
+      id: CODEX_PLUGIN_ID,
+      name: "Codex",
+      version: "1.0.0",
+      apiVersion: 1,
+      icon: "terminal-window",
+      // `run-permissions`: every request Codex makes is answered through it (design §4.1).
+      uses: { services: [RunPermissions.id], secrets: [CODEX_API_KEY_SLOT], hosts: CODEX_MODEL_HOSTS },
+      summary: "Runs agents on Codex, OpenAI's coding agent, through its ACP adapter.",
+      description:
+        "Agents chat, read files, and change files or run commands through the pinned Codex ACP adapter on this machine. Codex runs read-only: every change and every command is a request polvo answers, by asking you or, with approvals set to automatic, by itself. polvo hands each run its instructions and the app's tools and reads back text, tool calls and context use. Codex reports no cost, so polvo estimates it. A `.codex` folder in the agent's folders is removed before each run.",
+      provides: ["harness", "ui"],
+      // Off until the owner switches it on: checked against the real adapter only in a spike.
+      defaultEnabled: false,
+      settings: {
+        fields: [
+          {
+            key: "binaryPath",
+            kind: "text",
+            label: "Codex ACP adapter",
+            help: "Path to the adapter's `dist/index.js`. Empty: the one installed from this page.",
+          },
+          {
+            key: CODEX_API_KEY_SLOT,
+            kind: "secret",
+            label: "OpenAI API key",
+            help: "Create one at platform.openai.com. Billed per use. In development your own `codex login` on this computer is used when this is empty.",
+            credentialType: "api_key",
+          },
+          approvalsSettingsField(APPROVALS_HELP),
+          ...billingSettingsFields(
+            "Pay per use: polvo's estimate counts against your budgets and a run stops at its budget. Subscription: your ChatGPT plan pays (only with a ChatGPT sign-in, which today is your own `codex login` in development), so runs count $0 here and stop at the turn and time limits below. An API key is always pay per use.",
+          ),
+        ],
+      },
+    },
+    facts: CODEX_FACTS,
+    load(h) {
+      host = hostSettings(h.env);
+    },
+    enable(ctx) {
+      const harness = harnessFor(ctx);
+      live.set(ctx.space.id, harness);
+      ctx.onDispose(() => {
+        if (live.get(ctx.space.id) === harness) live.delete(ctx.space.id);
+      });
+      ctx.register.harness(harness);
+    },
+    async health(ctx) {
+      const harness = live.get(ctx.space.id) ?? harnessFor(ctx);
+      const health = await withProbeEnv((env) => harness.probe({ env }));
+      const message = host.development ? `${health.message} ${CANCEL_WITHOUT_RUN_USER}` : health.message;
+      return {
+        status: health.status,
+        message,
+        ...(health.version ? { detail: { version: health.version } } : {}),
+      };
+    },
+  });
+}
+
+/** The plugin object `apps/api` hands the kernel. */
+export const codexPlugin = createCodexPlugin();
