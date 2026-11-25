@@ -107,7 +107,7 @@ describe("team: the mock API", () => {
     const some = (await (await api(server, "/team/suggested")).json()) as {
       lines: { why: string }[];
     };
-    expect(some.lines).toHaveLength(10);
+    expect(some.lines).toHaveLength(6);
     expect(some.lines[0]!.why).toBe("Juno asks Noor to pin down a vague request.");
   });
 });
@@ -235,9 +235,9 @@ describe("team: the screen", () => {
     expect(
       within(sheet).getByText("Juno asks Scout to find facts before planning."),
     ).toBeInTheDocument();
-    expect(within(sheet).getByText(/This adds 10 helpers/)).toBeInTheDocument();
+    expect(within(sheet).getByText(/This adds 6 helpers/)).toBeInTheDocument();
     await user.click(within(sheet).getByRole("button", { name: "Use the suggested team" }));
-    await waitFor(async () => expect(await lines(server)).toHaveLength(13));
+    await waitFor(async () => expect(await lines(server)).toHaveLength(9));
     expect(await screen.findByText("Your team now works the suggested way.")).toBeInTheDocument();
   });
 

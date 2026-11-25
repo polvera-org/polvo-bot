@@ -252,10 +252,12 @@ describe("market mock: adding, undoing, removing", () => {
     ).body;
     expect(auto.enabled).toBe(false);
     expect(auto.marketEntryId).toBe("core/morning-summary");
-    const juno = (
+    // the routine runs as the main agent, which holds the owner's priorities
+    const lead = (
       await call<{ items: { id: string; name: string }[] }>(s, "GET", "/agents")
-    ).body.items.find((a) => a.name === "Juno");
-    expect(auto.nodes.find((n) => n.config.agentId)?.config.agentId).toBe(juno?.id);
+    ).body.items.find((a) => a.name === "Polvo");
+    expect(lead).toBeTruthy();
+    expect(auto.nodes.find((n) => n.config.agentId)?.config.agentId).toBe(lead?.id);
   });
 
   it("takes back exactly what an add created", async () => {

@@ -161,9 +161,9 @@ describe("first run", () => {
     const boxes = within(team).getAllByRole("checkbox");
     expect(boxes).toHaveLength(4);
     for (const b of boxes) expect(b).toBeChecked();
-    await user.click(within(team).getByRole("checkbox", { name: /Juno/ }));
-    await user.click(within(team).getByRole("checkbox", { name: /Quill/ }));
-    expect(within(team).getByRole("checkbox", { name: /Juno/ })).not.toBeChecked();
+    await user.click(within(team).getByRole("checkbox", { name: /Noor/ }));
+    await user.click(within(team).getByRole("checkbox", { name: /Wren/ }));
+    expect(within(team).getByRole("checkbox", { name: /Noor/ })).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(await h1()).toHaveTextContent("Nice to meet you, Ana. Name your first space.");
@@ -182,12 +182,12 @@ describe("first run", () => {
     expect(
       screen.getByRole("button", { name: /Main agent.*Mara · Calm & thorough/ }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Its team.*Pixel and Scout/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Its team.*Bram and Scout/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /First space.*Padaria Souza/ })).toBeInTheDocument();
     const box = screen.getByLabelText<HTMLTextAreaElement>("Your first message to Mara");
     // Ready to send as it is: what it and its team can do, questions back, a first thing to do.
     expect(box.value).toMatch(/^Hi Mara\. Tell me in a few lines what you and your team can do/);
-    expect(box.value).toMatch(/two or three questions about my business/);
+    expect(box.value).toMatch(/two or three questions about my project/);
     expect(box.value).not.toMatch(/\.\.\.|…|\[|</);
     const sent = box.value;
     await user.click(screen.getByRole("button", { name: "Say hi to Mara" }));
@@ -216,7 +216,7 @@ describe("first run", () => {
         }[];
       }>(server, "/agents")
     ).items;
-    expect(agents.map((a) => a.name).sort()).toEqual(["Mara", "Pixel", "Scout"]);
+    expect(agents.map((a) => a.name).sort()).toEqual(["Bram", "Mara", "Scout"]);
     const mara = agents.find((a) => a.name === "Mara")!;
     expect(mara.avatarSeed).toBe(FIRST_LOOKS[1]);
     expect(mara.instructions).toMatch(/^You are the owner's main agent\./);
@@ -228,7 +228,7 @@ describe("first run", () => {
     const nameOf = new Map(agents.map((a) => [a.id, a.name]));
     expect(
       edges.map((e) => `${nameOf.get(e.fromAgentId)}>${nameOf.get(e.toAgentId)}`).sort(),
-    ).toEqual(["Mara>Pixel", "Mara>Scout"]);
+    ).toEqual(["Mara>Bram", "Mara>Scout"]);
     const threads = (await inSpace<{ items: { agentId: string | null }[] }>(server, "/threads"))
       .items;
     expect(threads[0]!.agentId).toBe(mara.id);
@@ -336,7 +336,7 @@ describe("first run", () => {
     await user.click(await button("Another name"));
     await user.click(screen.getByRole("radio", { name: /Playful/ }));
     await user.click(screen.getByRole("button", { name: "Continue" }));
-    await user.click(await screen.findByRole("checkbox", { name: /Pixel/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /Noor/ }));
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await spaceStep(user);
     expect(await h1()).toHaveTextContent("This computer is ready");
@@ -358,7 +358,7 @@ describe("first run", () => {
     expect(await h1()).toHaveTextContent("Mara is ready to meet you.");
     expect(screen.getByRole("button", { name: /Main agent.*Mara · Playful/ })).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Its team.*Juno, Scout and Quill/ }),
+      screen.getByRole("button", { name: /Its team.*Bram, Wren and Scout/ }),
     ).toBeInTheDocument();
   });
 
@@ -392,10 +392,10 @@ describe("first run", () => {
     await focused(heading);
     expect(await h1()).toHaveAttribute("tabindex", "-1");
     await user.tab();
-    expect(screen.getByRole("checkbox", { name: /Pixel/ })).toHaveFocus();
+    expect(screen.getByRole("checkbox", { name: /Noor/ })).toHaveFocus();
     await user.keyboard(" ");
-    expect(screen.getByRole("checkbox", { name: /Pixel/ })).not.toBeChecked();
-    for (let i = 0; i < 5; i++) await user.tab(); // Juno, Scout, Quill, Back, Continue
+    expect(screen.getByRole("checkbox", { name: /Noor/ })).not.toBeChecked();
+    for (let i = 0; i < 5; i++) await user.tab(); // Bram, Wren, Scout, Back, Continue
     expect(screen.getByRole("button", { name: "Continue" })).toHaveFocus();
     await user.keyboard("{Enter}");
     await user.keyboard("Padaria{Enter}");
@@ -575,7 +575,7 @@ describe("demo switches (mock only)", () => {
   it("offers the catalog's four starter agents with a first message each", async () => {
     const server = startMockServer();
     const status = (await (await server.fetch("/api/setup")).json()) as SetupStatus;
-    expect(status.starters.map((s) => s.name)).toEqual(["Pixel", "Juno", "Scout", "Quill"]);
+    expect(status.starters.map((s) => s.name)).toEqual(["Noor", "Bram", "Wren", "Scout"]);
     for (const s of status.starters) expect(s.firstMessage.length).toBeGreaterThan(10);
   });
 
@@ -599,13 +599,13 @@ describe("demo switches (mock only)", () => {
         email: "ana@example.com",
         password: "correct horse",
         spaceName: "Padaria",
-        lead: { name: "Pixel", avatarSeed: "x", traits: [] },
-        team: ["core/pixel"],
+        lead: { name: "Bram", avatarSeed: "x", traits: [] },
+        team: ["core/bram"],
       }),
     });
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: { message: string } }).error.message).toBe(
-      "Pixel is on the team already. Give your main agent another name.",
+      "Bram is on the team already. Give your main agent another name.",
     );
   });
 });
