@@ -81,7 +81,7 @@ export function AddedMoment({
                 variant={next.helloTo ? "sky" : "secondary"}
                 size="sm"
                 onClick={() => {
-                  if (next.helloTo) void hello(next.helloTo);
+                  if (next.helloTo) hello(next.helloTo);
                   else if (next.to) void navigate(next.to);
                 }}
               >

@@ -34,6 +34,7 @@ import {
 import { copyText } from "../../components/CopyLine";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
+import { useMessageAgent } from "../../lib/messageAgent";
 import { writeDraft } from "../chat/drafts";
 import { changeStarter, nextVersion, openRequest, pageBuilders, recentDecline } from "./lib";
 import { PagePreview } from "./PagePreview";
@@ -87,6 +88,12 @@ export function PageDetail() {
 }
 
 /** Who to talk to about this page, and the chat to do it in. */
+/** Where to ask the maker: a chat it has, or (`threadId` null) its main chat, made when asked. */
+interface MakerChat {
+  agentId: string;
+  threadId: string | null;
+}
+
 function useMaker(page: Page, data: PageGet) {
   const agents = useAgents().data ?? [];
   const skills = useSkills().data ?? [];
@@ -96,10 +103,15 @@ function useMaker(page: Page, data: PageGet) {
   const byId = (id: string | undefined): Agent | null => agents.find((a) => a.id === id) ?? null;
   // The agent that made it; when it is gone (or unknown), any agent that knows how to build pages.
   const agent = byId(made?.agentId) ?? pageBuilders(agents, skills)[0] ?? null;
-  const thread = agent
-    ? ((agent.id === made?.agentId ? made.threadId : null) ??
-      threads.find((t) => t.agentId === agent.id && t.isDefault !== false)?.id ??
-      null)
+  // The chat the page was made in, else the agent's main chat (made on first use if it has none).
+  const thread: MakerChat | null = agent
+    ? {
+        agentId: agent.id,
+        threadId:
+          (agent.id === made?.agentId ? made.threadId : null) ??
+          threads.find((t) => t.agentId === agent.id && t.isDefault !== false)?.id ??
+          null,
+      }
     : null;
   return { agents, agent, thread };
 }
@@ -209,21 +221,27 @@ function Confirms({
 
 function useActions(page: Page, data: PageGet) {
   const navigate = useNavigate();
+  const chat = useMessageAgent();
+  /** Open the maker's chat with `text` waiting in the composer; the owner finishes it. */
+  const askIn = (to: MakerChat, text: string) => {
+    if (to.threadId) {
+      writeDraft(to.threadId, text);
+      void navigate(`/chat/${to.threadId}`);
+    } else chat.message(to.agentId, { before: (id) => writeDraft(id, text) });
+  };
   return {
     /** Open the agent's chat with a start for the message; the owner finishes the sentence. */
-    askForChanges(threadId: string) {
-      writeDraft(threadId, changeStarter(page, data.page.latestVersion));
-      void navigate(`/chat/${threadId}`);
+    askForChanges(to: MakerChat) {
+      askIn(to, changeStarter(page, data.page.latestVersion));
     },
-    askToFix(threadId: string) {
+    askToFix(to: MakerChat) {
       const issues = data.rejected?.issues.length ?? 0;
-      writeDraft(
-        threadId,
+      askIn(
+        to,
         `Your last build of "${page.title}" (${page.name}) was turned away with ${
           issues === 1 ? "a problem" : `${issues} problems`
         }, so nothing was saved. Please fix it and build again.`,
       );
-      void navigate(`/chat/${threadId}`);
     },
   };
 }
