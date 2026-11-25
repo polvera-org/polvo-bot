@@ -370,12 +370,12 @@ export const pluginManifests: PluginManifest[] = [
     icon: "planet",
     summary: "Runs agents on Antigravity, Google's coding agent CLI.",
     description:
-      "Agents chat, read and change files and run commands through the `agy` CLI on this machine. Antigravity asks before every command, every file change and every tool call, and polvo answers: by asking you or, with approvals set to automatic, by itself. It reports no cost, so polvo estimates it. `.agents/` and `.gemini/config.json` in the agent's folders are removed before each run.",
+      "Agents chat, read and change files and run commands through the `agy` CLI on this machine. Antigravity asks before every command, every file change outside its folder and every tool call, and polvo answers: by asking you or, with approvals set to automatic, by itself. Changes to files inside its folder are not asked, so read-only runs are refused, and one that touches `.agents/` or `.gemini/config.json` stops the run. It reports no cost, so polvo estimates it. `.agents/` and `.gemini/config.json` in the agent's folders are removed before each run.",
     provides: ["harness", "ui"],
     abilities: [
       "Think, write and answer using the models Antigravity offers (Gemini, and others Google hosts).",
       "Read and change the files in the folders you give them.",
-      "Asks before every command and file change unless you set approvals to auto.",
+      "Asks before every command, every file change outside its folder and every tool call, unless you set approvals to auto. Changes to files inside its folder are not asked, so it does not run read-only agents.",
       "Use the tools you give them.",
     ],
     needs: [
@@ -416,7 +416,7 @@ export const pluginManifests: PluginManifest[] = [
           credentialType: "api_key",
         },
         approvalsField(
-          "Ask: Antigravity asks before every command, every file change outside its folder and every tool call, and you answer each one the rules do not cover. Auto: polvo approves them itself and notes each on the run; only the run's own walls (its user, its folder, the firewall) still hold. Auto applies only to runs with their own user; otherwise polvo asks.",
+          "Ask: Antigravity asks before every command, every file change outside its folder and every tool call, and you answer each one the rules do not cover; changes inside its folder are not asked. Auto: polvo approves them itself and notes each on the run; only the run's own walls (its user, its folder, the firewall) still hold. Auto applies only to runs with their own user; otherwise polvo asks.",
         ),
         ...billingFields(
           "Subscription: your Google plan pays, so runs count $0 here and stop at the turn and time limits below. Pay per use: polvo's estimate counts against your budgets. A Gemini API key is always billed per use.",

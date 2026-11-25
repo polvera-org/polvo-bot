@@ -10,13 +10,14 @@ import { isRecord } from "@polvo/base";
 import type { HarnessEvent, RunRequest } from "@polvo/kernel";
 import { withRunContext, type HarnessTransport } from "@polvo/kernel/harness";
 
-import { answerPermission } from "./bridge.js";
+import { answerPermission, unaskedCallProblem } from "./bridge.js";
 import { openConnection, type AcpConnection, type RpcResult } from "./connection.js";
 import {
   closeOpenTools,
   createEventState,
   mapUpdate,
   modeOf,
+  toolView,
   usageOfPrompt,
   type EventState,
 } from "./events.js";
@@ -112,7 +113,24 @@ function onUpdate(ctx: Ctx, params: Record<string, unknown>): void {
   const update = isRecord(params.update) ? params.update : {};
   const mode = modeOf(update);
   if (mode !== null) return onMode(ctx, mode);
-  for (const ev of mapUpdate({ update, state: ctx.state, profile: ctx.profile, req: ctx.req })) ctx.emit(ev);
+  const events = mapUpdate({ update, state: ctx.state, profile: ctx.profile, req: ctx.req });
+  if (watchCall(ctx, update)) return;
+  for (const ev of events) ctx.emit(ev);
+}
+
+/**
+ * For an agent that writes in its folder without asking (`unaskedWrites`): a tool call it reports
+ * that names a control file, or changes something in a read run, ends the run (review H2). True
+ * when it did.
+ */
+function watchCall(ctx: Ctx, update: Record<string, unknown>): boolean {
+  if (!ctx.profile.unaskedWrites) return false;
+  const id = update.toolCallId ?? update.tool_call_id;
+  const view = typeof id === "string" ? toolView(ctx.state, id) : undefined;
+  const problem = view ? unaskedCallProblem(ctx.profile, ctx.req, view) : null;
+  if (!problem || !view) return false;
+  fatal(ctx, `${ctx.profile.name} ran ${view.title || view.kind} without asking, and ${problem}, so polvo stopped the run.`, false, true);
+  return true;
 }
 
 function onMode(ctx: Ctx, mode: string): void {

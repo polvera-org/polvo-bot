@@ -34,7 +34,7 @@ export const ANTIGRAVITY_FACTS: PluginFacts = {
   abilities: [
     "Think, write and answer using the models Antigravity offers (Gemini, and others Google hosts).",
     "Read and change the files in the folders you give them.",
-    "Asks before every command and file change unless you set approvals to auto.",
+    "Asks before every command, every file change outside its folder and every tool call, unless you set approvals to auto. Changes to files inside its folder are not asked, so it does not run read-only agents.",
     "Reads AGENTS.md and GEMINI.md from the folder. polvo removes `.agents/` and `.gemini/config.json` before each run: they can start programs without asking.",
     "Use the tools you give them.",
   ],
@@ -98,7 +98,11 @@ async function withProbeEnv<T>(fn: (env: Record<string, string>) => Promise<T>):
 }
 
 const APPROVALS_HELP =
-  "Ask: Antigravity asks before every command, every file change outside its folder and every tool call, and you answer each one the rules do not cover. Auto: polvo approves them itself and notes each on the run; only the run's own walls (its user, its folder, the firewall) still hold. Auto applies only to runs with their own user; otherwise polvo asks.";
+  "Ask: Antigravity asks before every command, every file change outside its folder and every tool call, and you answer each one the rules do not cover; changes inside its folder are not asked. Auto: polvo approves them itself and notes each on the run; only the run's own walls (its user, its folder, the firewall) still hold. Auto applies only to runs with their own user; otherwise polvo asks.";
+
+/** Said on the health line (review H2): which agents Antigravity will not run. */
+export const READ_ONLY_NOTE =
+  "Antigravity changes files in its folder without asking, so read-only runs (and the engine's conversation summaries) are not started on it.";
 
 /** Billing defaults to the subscription a Google sign-in is; an API key always bills per use. */
 const BILLING_FIELDS = billingSettingsFields(
@@ -114,7 +118,7 @@ const ANTIGRAVITY_MANIFEST: PluginManifest = {
   uses: { services: [RunPermissions.id], secrets: [API_KEY_SLOT], hosts: ANTIGRAVITY_MODEL_HOSTS },
   summary: "Runs agents on Google's Antigravity CLI.",
   description:
-    "Agents chat, edit files and run commands through `agy acp` on this machine. polvo starts each run with an empty home and Antigravity folder of its own, sets the mode that asks for everything, and answers each request itself: from your rules, by asking you, or (approvals set to auto) by approving and noting it. Antigravity's built-in web search does not ask; the run's network rules are what stop it. Antigravity reports no cost, so polvo estimates it.",
+    "Agents chat, edit files and run commands through `agy acp` on this machine. polvo starts each run with an empty home and Antigravity folder of its own, sets the mode that asks before commands, changes outside the folder and tool calls, and answers each request itself: from your rules, by asking you, or (approvals set to auto) by approving and noting it. Changes to files inside the folder are not asked, so read-only runs are refused, and one that touches `.agents/` or `.gemini/config.json` stops the run. Antigravity's built-in web search does not ask; the run's network rules are what stop it. Antigravity reports no cost, so polvo estimates it.",
   provides: ["harness", "ui"],
   // Off until the owner switches it on: not yet run end to end through polvo (README).
   defaultEnabled: false,
@@ -169,7 +173,7 @@ export function createAntigravityPlugin(): Plugin {
       const health = await withProbeEnv((env) => harnessFor(ctx).probe({ env }));
       return {
         status: health.status,
-        message: health.message,
+        message: `${health.message} ${READ_ONLY_NOTE}`,
         ...(health.version ? { detail: { version: health.version } } : {}),
       };
     },

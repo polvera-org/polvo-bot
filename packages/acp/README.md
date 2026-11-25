@@ -108,6 +108,13 @@ Every `session/request_permission` is answered by the host, in this order:
 Options are picked by kind: `allow_once` to allow (none offered: reject), `reject_once` to reject
 (none offered: `cancelled`). Never an "always" option, never by option id.
 
+An agent that changes files in its folder without asking (`profile.unaskedWrites`, Antigravity)
+never sends a request for those changes, so the order above cannot see them (review H2). For it
+a `permission: "read"` run is refused before the spawn (`unaskedWrites.readOnly`, never retried),
+and every `tool_call`/`tool_call_update` it reports is checked as it comes: one that names a
+control file (not a polvo tool), or changes something in a read run, ends the run (fatal, never
+retried).
+
 ## On the host (`local.ts`)
 
 - Every artifact in `bins` must be an absolute path that exists; otherwise the run is refused.

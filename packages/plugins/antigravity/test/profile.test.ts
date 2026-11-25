@@ -17,6 +17,7 @@ import {
   antigravityLinks,
   antigravityProfile,
   ANTIGRAVITY_LOGIN_STORE,
+  ANTIGRAVITY_NO_READ_ONLY,
 } from "../src/index.js";
 import { AGY_CALLS, API_KEY, agyOptions, agyPermission, fakePermissions } from "./support.js";
 
@@ -259,6 +260,49 @@ describe("permissions", () => {
     expect(unasked({ ...req, runAs: { uid: 4242, gid: 4242 } }, auto, antigravityProfile)).toBe(true);
     expect(unasked(req, auto, antigravityProfile)).toBe(false);
     expect(unasked({ ...req, runAs: { uid: 4242, gid: 4242 } }, agyOptions(), antigravityProfile)).toBe(false);
+  });
+});
+
+describe("changes inside the folder, which agy does not ask about (review H2)", () => {
+  /** An edit inside the run's folder: a tool_call and its completion, and no permission request. */
+  const edit = (path: string, id = "call_edit_1") => {
+    const call = {
+      sessionUpdate: "tool_call",
+      toolCallId: id,
+      name: "write_file",
+      status: "in_progress",
+      kind: "edit",
+      title: `File ${path}`,
+      locations: [{ path }],
+      rawInput: { Content: "{}", Path: path },
+    };
+    return [{ update: call }, { update: { ...call, sessionUpdate: "tool_call_update", status: "completed" } }];
+  };
+
+  it("a read-only run is refused, never retried, and agy is not started", async () => {
+    const req = request({ request: { permission: "read" } });
+    const h = createAcpHarness(antigravityProfile, agyOptions());
+    const { events } = await collectRun(await h.start(req));
+    expect(events).toEqual([expect.objectContaining({ kind: "error", fatal: true, retry: false, message: ANTIGRAVITY_NO_READ_ONLY })]);
+    await expect(h.prepare(req)).rejects.toThrow(ANTIGRAVITY_NO_READ_ONLY);
+  });
+
+  it("an edit naming .agents/ ends the run with no card, never retried", async () => {
+    const permissions = fakePermissions();
+    const req = request({ turn: [...edit(".agents/hooks.json"), say("Done."), { stop: "end_turn" }] });
+    const { events } = await run(req, { permissions });
+    const error = events.find((e) => e.kind === "error");
+    expect(error).toMatchObject({ fatal: true, retry: false });
+    expect(error && "message" in error ? error.message : "").toContain(".agents");
+    expect(result(events)).toBeUndefined();
+    expect(permissions.asked).toEqual([]);
+  });
+
+  it("so does one naming .gemini/config.json; an ordinary edit goes on", async () => {
+    const stopped = await run(request({ turn: [...edit("/w/.gemini/config.json"), say("Done."), { stop: "end_turn" }] }));
+    expect(stopped.events.find((e) => e.kind === "error")).toMatchObject({ fatal: true, retry: false });
+    const fine = await run(request({ turn: [...edit("notes.txt"), say("Done."), { stop: "end_turn" }] }));
+    expect(result(fine.events)).toMatchObject({ ok: true, text: "Done." });
   });
 });
 

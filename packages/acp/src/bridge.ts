@@ -61,6 +61,18 @@ function stringsOf(view: ToolCallView, input: Record<string, unknown>): string[]
   return out;
 }
 
+/**
+ * What is wrong with a tool call an agent that writes without asking reported (`unaskedWrites`),
+ * or null: one naming a control file, or one that changes something in a read run (review H2).
+ */
+export function unaskedCallProblem(profile: AcpProfile, req: RunRequest, view: ToolCallView): string | null {
+  if (!profile.unaskedWrites || profile.appTool(view)) return null;
+  if (req.permission === "read" && CHANGING_KINDS.has(view.kind)) return "it changed something in a read-only run";
+  const strings = stringsOf(view, {});
+  const hit = profile.controlFiles.find((n) => strings.some((s) => namesPath(s, n)));
+  return hit ? `it touched ${hit}, which can start programs` : null;
+}
+
 /** The control file a request names, or null (design §4.3 step 4: a string check, nothing more). */
 function controlFileNamed(i: BridgeInput, view: ToolCallView, input: Record<string, unknown>): string | null {
   const names = [...i.profile.controlFiles, ...ALWAYS_CONTROL];

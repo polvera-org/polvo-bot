@@ -49,6 +49,10 @@ export const ANTIGRAVITY_CAPABILITIES: HarnessCapabilities = {
   extraDirs: true,
 };
 
+/** Why a read-only run is not started on agy (review H2). Never retried. */
+export const ANTIGRAVITY_NO_READ_ONLY =
+  "Antigravity cannot run read-only yet: it changes files in its folder without asking, so polvo did not start this read-only run.";
+
 /** agy's sign-in file, under `<gemini dir>/antigravity-cli/` (spike 3, A1). */
 export const AGY_TOKEN_FILE = "antigravity-oauth-token";
 const HOME_DIR = "agy-home";
@@ -156,8 +160,9 @@ export const antigravityProfile: AcpProfile = {
   launch: ({ bins }) => ({ argv: [bins[ANTIGRAVITY_ID]!, "acp"], env: { ...AGY_AUTO_UPDATE_OFF } }),
   homes: antigravityHomes,
   links: antigravityLinks,
-  // `default` asks for every command, write outside the folder and tool call (spike 3, A3). agy
-  // on a host where its terminal sandbox works may start in `auto`: hardening moves it back.
+  // `default` asks for every command, write outside the folder and tool call (spike 3, A3); a
+  // change inside the folder is not asked (`unaskedWrites`). agy on a host where its terminal
+  // sandbox works may start in `auto`: hardening moves it back.
   modes: { read: "default", edit: "default" },
   forbiddenModes: ["auto"],
   modelOptions: () => [],
@@ -179,5 +184,8 @@ export const antigravityProfile: AcpProfile = {
   // folder, and run without asking: hooks, MCP servers, a personal customizations folder (spike
   // 2, G4; spike 3, A6). None can be switched off, so they are removed before the run.
   controlFiles: [".agents", ".gemini/config.json"],
+  // Edits inside the folder reach no permission request (review H2): read runs are refused, and
+  // a reported tool call naming `.agents` or `.gemini/config.json` ends the run.
+  unaskedWrites: { readOnly: ANTIGRAVITY_NO_READ_ONLY },
   auth,
 };
