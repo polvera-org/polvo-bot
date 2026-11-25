@@ -75,8 +75,8 @@ export function isPrivateIp(ip: string): boolean {
 }
 
 export class BlockedUrlError extends ResearchError {
-  constructor(message: string) {
-    super("blocked_url", message);
+  constructor(message: string, options?: { cause?: unknown }) {
+    super("blocked_url", message, options);
     this.name = "BlockedUrlError";
   }
 }
@@ -119,8 +119,8 @@ export async function resolvePublicUrl(
   else {
     try {
       addresses = await lookup(host);
-    } catch {
-      throw new BlockedUrlError("host does not resolve");
+    } catch (err) {
+      throw new BlockedUrlError("host does not resolve", { cause: err });
     }
   }
   if (!addresses.length || addresses.some(isPrivateIp))
