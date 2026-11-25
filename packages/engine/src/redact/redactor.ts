@@ -190,6 +190,7 @@ function safeString(v: unknown): string {
   try {
     return JSON.stringify(v) ?? String(v);
   } catch {
+    // ignore: a cycle or a BigInt has no JSON form; the placeholder says so
     return "[unprintable]";
   }
 }
