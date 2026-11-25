@@ -286,7 +286,6 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
       shutdownWaitMs: 3000,
       approvalSweepMs: 60_000,
       limits: { ...DEFAULT_RUN_LIMITS, killGraceMs: 300 },
-      permissionHarnesses: ["fake"],
     },
     log: klog,
     registry: (id) => kernel.registry(id),

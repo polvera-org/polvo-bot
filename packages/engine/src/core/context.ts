@@ -66,8 +66,6 @@ export interface EngineConfig {
   holdMs: number | null;
   /** `POLVO_EGRESS_ALLOW`, already split. */
   egressAllow: string[];
-  /** Harness ids whose `tools/list` includes the `permission` tool. */
-  permissionHarnesses: string[];
   /** USER and LOGNAME of the child in development. */
   harnessUser: string | null;
   /** PATH of the child. Default: `buildHarnessEnv`'s. */
@@ -163,7 +161,6 @@ export const DEFAULT_ENGINE_CONFIG: Omit<EngineConfig, "dataDir"> = {
   toolTimeoutMs: 120_000,
   holdMs: null,
   egressAllow: [],
-  permissionHarnesses: ["claude"],
   harnessUser: null,
   harnessPath: null,
   scratchNetwork: false,

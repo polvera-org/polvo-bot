@@ -188,7 +188,7 @@ describe.skipIf(!reachable)("the permission tool", () => {
 
   beforeAll(async () => {
     db = await openTestDb();
-    fake = createFakeHarness();
+    fake = createFakeHarness({ capabilities: { permissionPrompt: true } });
     plain = createFakeHarness({ id: "plain", name: "Plain" });
     t = await startEngine({
       space: await db.space(),
