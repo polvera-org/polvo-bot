@@ -220,12 +220,12 @@ describe("file sign-ins", () => {
   it("sign out also empties the recipe's state folders as the run user, then removes them (review M3)", async () => {
     const runAs = { uid: 4242, gid: 4242 };
     const calls: { bin: string; args: string[]; runAs: unknown }[] = [];
-    const exec = (async (bin: string, args: string[], opts: { runAs?: unknown }) => {
+    const exec: NonNullable<NonNullable<HarnessLoginOptions["ops"]>["exec"]> = (bin, args, opts) => {
       calls.push({ bin, args, runAs: opts.runAs ?? null });
       const dir = args[1]!;
       if (existsSync(dir)) for (const e of readdirSync(dir)) rmSync(path.join(dir, e), { recursive: true, force: true });
-      return { ok: true, code: 0, stdout: "", stderr: "", error: null };
-    }) as unknown as NonNullable<NonNullable<HarnessLoginOptions["ops"]>["exec"]>;
+      return Promise.resolve({ ok: true, code: 0, stdout: "", stderr: "", error: null });
+    };
     const l = make(fileRecipe(false, {}, { signOutRemoves: ["filecli/home"] }), {
       spaceState: (spaceId) => Promise.resolve({ dir: stateDir(spaceId), runAs }),
       ops: { exec },

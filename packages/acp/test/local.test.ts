@@ -35,14 +35,13 @@ interface ExecCall {
 
 /** Stands in for a command run as the run user: records it and, with `act`, does what it says. */
 function fakeExec(calls: ExecCall[], act = true): typeof execCapture {
-  const exec = async (bin: string, args: string[], opts: { runAs?: RunAs | null }) => {
+  return (bin, args, opts) => {
     calls.push({ bin, args, runAs: opts.runAs ?? null });
     if (act && bin === "/bin/rm") for (const p of args.slice(2)) rmSync(p, { recursive: true, force: true });
     if (act && bin === "/usr/bin/find" && existsSync(args[1]!))
       for (const e of readdirSync(args[1]!)) rmSync(join(args[1]!, e), { recursive: true, force: true });
-    return { ok: true, code: 0, stdout: "", stderr: "", error: null };
+    return Promise.resolve({ ok: true, code: 0, stdout: "", stderr: "", error: null });
   };
-  return exec as unknown as typeof execCapture;
 }
 
 const put = (path: string, content = "x") => {
