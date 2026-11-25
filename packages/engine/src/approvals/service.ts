@@ -148,7 +148,7 @@ export function createApprovals(deps: {
         await fn();
       },
       (err: unknown) =>
-        log.error({ approvalId, err: deps.redactor.redactError(err) }, "approval listener failed"),
+        log.error({ approvalId, err }, "approval listener failed"),
     );
   const waiters = new Map<string, Set<() => void>>();
   const origins = new Map<string, Origin>(); // approvals raised in this process
@@ -371,7 +371,7 @@ export function createApprovals(deps: {
             await rememberer(space, result.view, opts.remember);
           } catch (err) {
             log.error(
-              { approvalId, err: deps.redactor.redactError(err) },
+              { approvalId, err },
               "could not store the allow rule",
             );
           }
@@ -487,7 +487,7 @@ export function createApprovals(deps: {
         for (const rt of spaces.all()) {
           sweep(rt.space).catch((err: unknown) =>
             log.error(
-              { spaceId: rt.space.id, err: deps.redactor.redactError(err) },
+              { spaceId: rt.space.id, err },
               "approval sweep failed",
             ),
           );

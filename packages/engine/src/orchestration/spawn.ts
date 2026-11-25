@@ -224,7 +224,7 @@ async function spawnLocked(
     await engine.threads
       .archive(space, ref.threadId, { host: true })
       .catch((e: unknown) =>
-        ctx.log.error({ err: deps.redactor.redactError(e) }, "could not archive a child chat"),
+        ctx.log.error({ err: e }, "could not archive a child chat"),
       );
     return refuse("unavailable", sentences.unavailable(redact(err)));
   }
@@ -287,7 +287,7 @@ async function spawnLocked(
 /** A child whose task could not be sent: its copy goes (the branch stays), its chat is archived. */
 async function abandon(ctx: Ctx, space: SpaceRef, child: Child, wd: Workdir): Promise<void> {
   const failed = (what: string) => (err: unknown) =>
-    ctx.log.error({ childId: child.id, err: ctx.deps.redactor.redactError(err) }, what);
+    ctx.log.error({ childId: child.id, err }, what);
   if (wd.checkout)
     await ctx.workspaces
       .removeChild(wd.checkout, { keepBranch: true })

@@ -115,7 +115,7 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
       if (stopped) return;
       if (backoff.blocked(space.id)) continue;
       await tick(space).catch((err: unknown) =>
-        log.error({ spaceId: space.id, err: d.redactor.redactError(err) }, "pull requests could not be read"),
+        log.error({ spaceId: space.id, err }, "pull requests could not be read"),
       );
     }
   }
@@ -208,7 +208,7 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
         } catch (err) {
           if (err instanceof RateLimited) throw err;
           report.failed += list.length;
-          log.warn({ spaceId: space.id, err: d.redactor.redactError(err) }, "a folder's pull requests could not be read");
+          log.warn({ spaceId: space.id, err }, "a folder's pull requests could not be read");
         }
       }
     } catch (err) {
@@ -276,7 +276,7 @@ export function createProposalWatcher(d: ProposalWatcherDeps): ProposalWatcher {
     // merged into it). The chat is told to sync before its next update (github-autofix 2.2).
     if (row.pushedSha && pr.headSha !== row.pushedSha)
       await d.proposals.remoteMoved(space, row.id, { headSha: pr.headSha }).catch((err: unknown) =>
-        log.warn({ proposalId: row.id, err: d.redactor.redactError(err) }, "could not check the pull request's branch"),
+        log.warn({ proposalId: row.id, err }, "could not check the pull request's branch"),
       );
     // Its lower one merged in an earlier round and its retarget did not finish: again.
     if (row.baseKind === "stack" && row.parentId) {

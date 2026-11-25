@@ -167,7 +167,7 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     for (const rt of d.spaces.all()) {
       if (stopped) return;
       await tick(rt.space).catch((err: unknown) =>
-        log.error({ spaceId: rt.space.id, err: d.redactor.redactError(err) }, "chats' work could not be read"),
+        log.error({ spaceId: rt.space.id, err }, "chats' work could not be read"),
       );
     }
   }
@@ -194,7 +194,7 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
   async function tickSpace(space: SpaceRef, o: { all?: boolean }): Promise<WorkReport> {
     const report = empty();
     await sweep(space, report).catch((err: unknown) =>
-      log.warn({ spaceId: space.id, err: d.redactor.redactError(err) }, "old network log rows could not be removed"),
+      log.warn({ spaceId: space.id, err }, "old network log rows could not be removed"),
     );
     const at = now();
     if (backoff.until(space.id) > at) return report;
@@ -239,7 +239,7 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
         if (err instanceof RateLimited) limited(space, err.until, report);
         else {
           report.failed++;
-          log.warn({ sessionId, err: d.redactor.redactError(err) }, "a chat's work could not be read");
+          log.warn({ sessionId, err }, "a chat's work could not be read");
         }
       }
       return report;
@@ -303,7 +303,7 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
         }
         report.failed++;
         log.warn(
-          { sessionId, workspaceId: f.workspaceId, err: d.redactor.redactError(err) },
+          { sessionId, workspaceId: f.workspaceId, err },
           "a chat folder's work could not be read from GitHub",
         );
       }

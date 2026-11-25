@@ -25,7 +25,7 @@ export async function handOverNote(
   try {
     return await c.runs.handOver(space, sessionId, o);
   } catch (err) {
-    c.log.warn({ sessionId, err: c.redactor.redactError(err) }, "could not write a hand-over note");
+    c.log.warn({ sessionId, err }, "could not write a hand-over note");
     return null;
   }
 }

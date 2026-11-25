@@ -63,7 +63,7 @@ export async function recoverDelegations(
       }
     } catch (err) {
       d.log.error(
-        { runId: run.id, err: d.redactor.redactError(err) },
+        { runId: run.id, err },
         "could not close a run's delegations",
       );
     }
@@ -81,7 +81,7 @@ export async function recoverDelegations(
       out.sessions.push(sessionId);
     } catch (err) {
       d.log.error(
-        { sessionId, err: d.redactor.redactError(err) },
+        { sessionId, err },
         "could not close a helper's session",
       );
     }

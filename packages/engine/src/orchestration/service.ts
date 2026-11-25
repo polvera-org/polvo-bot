@@ -236,7 +236,7 @@ export async function copiesOf(ctx: Ctx, space: SpaceRef, child: Child): Promise
 export function listen(ctx: Ctx): Disposable[] {
   const { engine, deps, eventLocks, log } = ctx;
   const failed = (what: string) => (err: unknown) =>
-    log.error({ err: deps.redactor.redactError(err) }, what);
+    log.error({ err }, what);
   const spaceOf = (spaceId: string): SpaceRef | null => ctx.spaces.get(spaceId)?.space ?? null;
   const onChild = (
     space: SpaceRef,

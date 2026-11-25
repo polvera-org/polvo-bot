@@ -129,7 +129,7 @@ export function createSessionActions(d: SessionActionsDeps) {
         () => undefined,
         (err: unknown) => {
           if (!isEngineError(err, "not_open"))
-            d.log.warn({ err: redactor.redactError(err) }, "a denied proposal card was not applied");
+            d.log.warn({ err }, "a denied proposal card was not applied");
         },
       );
   });

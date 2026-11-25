@@ -101,7 +101,7 @@ export async function changed(c: ProposalCtx, space: SpaceRef, change: ProposalC
     try {
       await fn(space, change);
     } catch (err) {
-      c.log.error({ err: c.redactor.redactError(err) }, "a proposal listener failed");
+      c.log.error({ err }, "a proposal listener failed");
     }
   }
 }

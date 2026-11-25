@@ -67,7 +67,7 @@ export async function nextSegment(
         return { ok: false, reason: "busy", runId: null };
       // The folder is gone or unreadable: there is nothing to carry and nothing to lose track of.
       c.log.warn(
-        { sessionId: current.id, err: c.redactor.redactError(err) },
+        { sessionId: current.id, err },
         "could not read the checkout",
       );
     }

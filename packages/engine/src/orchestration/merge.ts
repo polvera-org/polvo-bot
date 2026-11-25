@@ -244,7 +244,7 @@ async function removeMergedCopy(
     if (isBusyError(err)) return false;
     // The branch could not go (it should be in the lead's branch now): keep it, drop the copy.
     ctx.log.warn(
-      { childId: child.id, err: ctx.deps.redactor.redactError(err) },
+      { childId: child.id, err },
       "a merged child's branch was kept",
     );
   }
@@ -304,7 +304,7 @@ export async function closeMerged(
     await ctx.engine.threads.archive(space, child.childThreadId, { host: true });
   } catch (err) {
     ctx.log.warn(
-      { childId: child.id, err: ctx.deps.redactor.redactError(err) },
+      { childId: child.id, err },
       "could not archive a merged child's chat",
     );
   }
@@ -640,7 +640,7 @@ export function refusalError(r: OrchestrationRefusal): EngineError {
 export function listenMerge(ctx: Ctx): Disposable[] {
   const { engine, deps, log } = ctx;
   const failed = (what: string) => (err: unknown) =>
-    log.error({ err: deps.redactor.redactError(err) }, what);
+    log.error({ err }, what);
 
   const independentIn = (space: SpaceRef, threadId: string, fn: (c: Child) => Promise<void>) =>
     ctx.eventLocks.run(threadId, async () => {

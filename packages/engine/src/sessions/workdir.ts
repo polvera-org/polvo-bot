@@ -165,7 +165,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
       else await workspaces.updateBase({ mirrorPath });
     } catch (err) {
       deps.log.warn(
-        { workspaceId: workspace.id, err: deps.redactor.redactError(err) },
+        { workspaceId: workspace.id, err },
         "could not refresh the workspace's base",
       );
     }
@@ -207,7 +207,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
             runAs: rt.runAs,
           })
           .catch((err: unknown) =>
-            deps.log.warn({ err: deps.redactor.redactError(err) }, "could not link agent memory"),
+            deps.log.warn({ err }, "could not link agent memory"),
           );
         const ref = extraCheckoutRefOf(spaces, rt, row)!;
         extras.push({ workspace, path: row.checkoutPath, branch: row.branch, checkout: ref });
@@ -245,7 +245,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
         }
       } catch (err) {
         deps.log.warn(
-          { workspaceId: workspace.id, err: deps.redactor.redactError(err) },
+          { workspaceId: workspace.id, err },
           "could not prepare an extra folder",
         );
         skipped.push(
@@ -303,7 +303,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
           runAs: rt.runAs,
         })
         .catch((err: unknown) =>
-          deps.log.warn({ err: deps.redactor.redactError(err) }, "could not link agent memory"),
+          deps.log.warn({ err }, "could not link agent memory"),
         );
       return {
         path: session.checkoutPath,

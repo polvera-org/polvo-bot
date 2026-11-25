@@ -103,7 +103,7 @@ export function createManagedWorkspaces(d: ManagedWorkspacesDeps): ManagedWorksp
       await workspaces
         .removeMirror(spaces.paths(rt).mirror(found.id))
         .catch((err: unknown) =>
-          d.log.warn({ workspaceId: found.id, err: redactor.redactError(err) }, "could not remove a mirror"),
+          d.log.warn({ workspaceId: found.id, err }, "could not remove a mirror"),
         );
     },
 

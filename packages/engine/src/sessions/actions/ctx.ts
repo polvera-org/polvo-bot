@@ -119,7 +119,7 @@ export async function tellPublished(c: SessionActionsCtx, space: SpaceRef, info:
     try {
       await fn(space, info);
     } catch (err) {
-      c.d.log.error({ err: c.redactor.redactError(err) }, "a published listener failed");
+      c.d.log.error({ err }, "a published listener failed");
     }
   }
 }

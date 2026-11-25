@@ -458,7 +458,7 @@ export function createDelegation(
           if (!sub) ended.resolve();
         },
         (err: unknown) => {
-          log.warn({ err: deps.redactor.redactError(err) }, "could not follow a helper's run");
+          log.warn({ err }, "could not follow a helper's run");
           ended.resolve();
         },
       );
@@ -495,7 +495,7 @@ export function createDelegation(
       changes: "none",
     }).catch((err: unknown) =>
       log.error(
-        { sessionId, err: deps.redactor.redactError(err) },
+        { sessionId, err },
         "could not close a helper's session",
       ),
     );

@@ -26,7 +26,7 @@ export interface OrchestrationRecovery {
 }
 
 export async function recoverSpace(ctx: Ctx, space: SpaceRef): Promise<OrchestrationRecovery> {
-  const { log, deps } = ctx;
+  const { log } = ctx;
   const failed: string[] = [];
   const orphans: string[] = [];
 
@@ -57,7 +57,7 @@ export async function recoverSpace(ctx: Ctx, space: SpaceRef): Promise<Orchestra
         await updateSession(space, segment.id, { checkoutPath: null });
       } catch (err) {
         log.warn(
-          { threadId: thread.id, err: deps.redactor.redactError(err) },
+          { threadId: thread.id, err },
           "could not remove the copy of an orphan child chat",
         );
       }
@@ -83,7 +83,7 @@ export async function spaceOpened(ctx: Ctx, space: SpaceRef): Promise<void> {
       .flush(space, leadThreadId)
       .catch((err: unknown) =>
         ctx.log.error(
-          { leadThreadId, err: ctx.deps.redactor.redactError(err) },
+          { leadThreadId, err },
           "could not deliver children's reports at start-up",
         ),
       );

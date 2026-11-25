@@ -200,7 +200,7 @@ export function drain(c: ThreadsCtx, space: SpaceRef, threadId: string): Promise
     try {
       await startNext(c, space, threadId, (m) => c.state.liveQueued.has(m.id));
     } catch (err) {
-      c.log.error({ threadId, err: c.redactor.redactError(err) }, "could not start a queued message");
+      c.log.error({ threadId, err }, "could not start a queued message");
     }
   });
 }

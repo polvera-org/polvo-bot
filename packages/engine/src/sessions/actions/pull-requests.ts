@@ -61,7 +61,7 @@ export async function remoteNameFor(
       head = await headOf(name);
     } catch (err) {
       // The remote cannot be asked now: the push itself refuses a name that is taken (no force).
-      c.d.log.warn({ err: c.redactor.redactError(err) }, "could not look up a remote branch name");
+      c.d.log.warn({ err }, "could not look up a remote branch name");
       return name;
     }
     if (head === null || head === o.tipSha) return name;

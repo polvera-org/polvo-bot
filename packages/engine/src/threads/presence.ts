@@ -59,7 +59,7 @@ export function createPresence(deps: {
         changed(space, threadId);
         return state;
       } catch (err) {
-        deps.log.error({ threadId, err: String(err) }, "could not refresh a thread's state");
+        deps.log.error({ threadId, err }, "could not refresh a thread's state");
         return null;
       }
     },

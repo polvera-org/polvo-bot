@@ -91,7 +91,7 @@ export function createReports(ctx: Ctx): Reports {
       timers.delete(leadThreadId);
       ctx.tasks.spawn(
         () => flush(space, leadThreadId),
-        (err) => log.error({ err: deps.redactor.redactError(err) }, "a report delivery failed"),
+        (err) => log.error({ err }, "a report delivery failed"),
       );
     }, ctx.config.reportBatchMs);
     timers.set(leadThreadId, timer);
@@ -111,7 +111,7 @@ export function createReports(ctx: Ctx): Reports {
     await ctx
       .mergeApproved(space, leadThreadId)
       .catch((err: unknown) =>
-        log.error({ leadThreadId, err: deps.redactor.redactError(err) }, "approved merges failed"),
+        log.error({ leadThreadId, err }, "approved merges failed"),
       );
 
     // 2. A lead chat that cannot take a message.
@@ -181,7 +181,7 @@ export function createReports(ctx: Ctx): Reports {
       });
     } catch (err) {
       log.warn(
-        { leadThreadId, err: deps.redactor.redactError(err) },
+        { leadThreadId, err },
         "children's reports could not be delivered yet",
       );
       return;

@@ -69,7 +69,7 @@ export async function compact(c: ThreadsCtx, space: SpaceRef, threadId: string, 
     if (result && !result.ok)
       c.log.warn({ threadId, reason: result.reason }, "compaction could not open a segment");
   } catch (err) {
-    c.log.error({ threadId, err: c.redactor.redactError(err) }, "compaction failed");
+    c.log.error({ threadId, err }, "compaction failed");
   }
 }
 
@@ -94,7 +94,7 @@ export async function afterRun(c: ThreadsCtx, info: FinishedRun): Promise<void> 
     try {
       next = await c.ops.startNext(space, threadId, (m) => c.state.liveQueued.has(m.id));
     } catch (err) {
-      c.log.error({ threadId, err: c.redactor.redactError(err) }, "could not start a queued message");
+      c.log.error({ threadId, err }, "could not start a queued message");
     }
     if (next) return;
     // Started while the mutex is held, not awaited: each listener runs up to its first await
@@ -103,7 +103,7 @@ export async function afterRun(c: ThreadsCtx, info: FinishedRun): Promise<void> 
       c.tasks.spawn(
         async () => fn(info),
         (err) =>
-          c.log.error({ threadId, err: c.redactor.redactError(err) }, "an idle listener failed"),
+          c.log.error({ threadId, err }, "an idle listener failed"),
       );
   });
 }

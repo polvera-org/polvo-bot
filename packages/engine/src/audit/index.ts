@@ -59,7 +59,7 @@ export function createAudit(deps: { redactor: SecretRedactor; log: Logger }): En
         await writeAs(space, row);
       } catch (err) {
         deps.log.error(
-          { action: row.action, err: deps.redactor.redactError(err) },
+          { action: row.action, err },
           "audit write failed",
         );
       }
