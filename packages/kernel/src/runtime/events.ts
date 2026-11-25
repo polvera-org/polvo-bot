@@ -1,4 +1,4 @@
-import { KernelError, errorMessage } from "../errors.js";
+import { KernelError } from "../errors.js";
 import { guard, type PluginFailureSink } from "../guard.js";
 import type { Disposable, EventBus, KernelEvents } from "../kernel.js";
 import type { Logger } from "../types.js";
@@ -40,8 +40,7 @@ export function createEventBus(log: Logger): CountingEventBus {
         queueMicrotask(() => {
           // A handler disposed between emit and delivery does not run.
           if (!set.has(handler)) return;
-          const failed = (err: unknown) =>
-            log.error({ event: type, err: errorMessage(err) }, "event handler failed");
+          const failed = (err: unknown) => log.error({ event: type, err }, "event handler failed");
           try {
             const result = handler(e);
             if (result && typeof result.then === "function") result.then(undefined, failed);
@@ -89,7 +88,7 @@ export function spaceEvents(bus: EventBus, spaceId: string, o: SpaceEventsOption
           (err: unknown) => {
             o.failures.report(spaceId, o.pluginId, "event", err);
             o.log.error(
-              { plugin: o.pluginId, space: spaceId, event: type, err: errorMessage(err) },
+              { plugin: o.pluginId, space: spaceId, event: type, err },
               "event handler failed",
             );
           },

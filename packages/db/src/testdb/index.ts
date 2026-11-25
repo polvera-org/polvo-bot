@@ -81,7 +81,7 @@ async function withClient<T>(url: string, fn: (c: pg.Client) => Promise<T>): Pro
   try {
     return await fn(c);
   } finally {
-    await c.end().catch(() => undefined);
+    await c.end().catch(() => undefined); // ignore: the client is done with either way
   }
 }
 
@@ -171,7 +171,7 @@ export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
   async function sweep(): Promise<void> {
     if (stopped || !started) return;
     await withAdminClient(d.adminUrl, closeSlotDatabases).catch((err: unknown) =>
-      d.log.warn({ err: d.redactor.redactError(err) }, "test databases: the CONNECT sweep failed"),
+      d.log.warn({ err }, "test databases: the CONNECT sweep failed"),
     );
   }
 
@@ -233,7 +233,7 @@ export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
           const q = IDENTITY_QUERIES.cluster;
           same = (await serverIdentity(d.adminUrl, q)) === (await serverIdentity(live, q));
         } catch {
-          // The live database's user may not be allowed to call pg_control_system().
+          // ignore: the live database's user may not be allowed to call pg_control_system()
           const q = IDENTITY_QUERIES.started;
           same = (await serverIdentity(d.adminUrl, q)) === (await serverIdentity(live, q));
         }
@@ -257,7 +257,7 @@ export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
         return Promise.reject(new Error(LIVE_SERVER_MESSAGE));
       // Serialised per slot.
       const next = (chains.get(slot) ?? Promise.resolve())
-        .catch(() => undefined)
+        .catch(() => undefined) // ignore: the last provision's failure went to its own caller
         .then(() => provision(slot));
       chains.set(slot, next);
       return next;

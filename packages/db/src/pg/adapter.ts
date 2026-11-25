@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 
+import { DbError } from "../db-error.js";
 import type { Adapter } from "../scope.js";
 import type { SpaceRef } from "../db.js";
 import { SCHEMA_NAME_RE } from "../tenant.js";
@@ -15,7 +16,7 @@ import { withCleanClient } from "./pool.js";
 function schemaOf(space: SpaceRef): string {
   // Identifiers cannot be parameterized: validate before any SQL (and before acquiring).
   if (!SCHEMA_NAME_RE.test(space.schemaName))
-    throw new Error(`invalid tenant schema name: ${space.schemaName}`);
+    throw new DbError("invalid", `invalid tenant schema name: ${space.schemaName}`);
   return space.schemaName;
 }
 

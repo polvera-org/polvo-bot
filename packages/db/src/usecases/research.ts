@@ -47,14 +47,15 @@ const summaryField = (db: Db, key: string) =>
 
 /**
  * The run of `job` whose `summary.runKey` is `key`, opened (summary `{runKey, stages: {}}`) if
- * there is none. Serialised per key, so two attempts racing on one key share one run.
+ * there is none. Serialised per space and key, so two attempts racing on one key share one run
+ * (the lock key names the schema: Postgres advisory locks are database-wide).
  */
 export function openResearchRunByKey(
   space: SpaceRef,
   o: { job: string; key: string; trigger: string; pulseSlot: Date },
 ): Promise<{ run: RsRun; created: boolean }> {
   return inSpaceTx(space, async (db) => {
-    await db.lock(`rs_runs:${o.key}`);
+    await db.lock(`rs_runs:${space.schemaName}:${o.key}`);
     const found = await db.one<Row>(sql`
       SELECT * FROM rs_runs WHERE job = ${o.job} AND ${summaryField(db, "runKey")} = ${o.key}
       ORDER BY id LIMIT 1`);
@@ -85,7 +86,7 @@ export function saveResearchStage(
   o: { id: number; stage: string; record: unknown; last: boolean },
 ): Promise<void> {
   return inSpaceTx(space, async (db) => {
-    await db.lock(`rs_runs:id:${o.id}`);
+    await db.lock(`rs_runs:${space.schemaName}:id:${o.id}`);
     const row = await db.one<Row>(sql`SELECT summary FROM rs_runs WHERE id = ${o.id}`);
     if (!row) return;
     const summary = { ...((js.dec(row.summary, db.kind) ?? {}) as Record<string, unknown>) };

@@ -14,8 +14,6 @@ export const GH_RUN_STATES = [
   "skipped",
   "failed",
 ] as const;
-/** `manual`: a re-run the owner asked for; shown as `automation`, exempt from the duplicate rule. */
-export const GH_RUN_SOURCES = ["automation", "tool", "manual"] as const;
 export const GH_RUN_REASONS = {
   skipped: [
     "own_commit",
@@ -49,8 +47,3 @@ export const GH_RUN_REASONS = {
     "base_conflict",
   ],
 } as const;
-/** How a fix reached GitHub: a stacked PR, a commit on the PR's own branch, or a draft PR. */
-export const GH_FIX_DELIVERIES = ["stacked", "landed", "draft"] as const;
-/** A `needs_human` finding posted as its own review thread (design §2.4). */
-export const GH_QUESTION_STATES = ["asked", "answered", "dropped", "fixed", "stale"] as const;
-export const GH_POLL_OUTCOMES = ["ok", "not_modified", "rate_limited", "error"] as const;

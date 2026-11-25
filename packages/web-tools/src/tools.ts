@@ -126,7 +126,7 @@ async function postJson(
     return { ok: false, message: `Could not reach ${o.provider} (${errorName(err)}).`, billed: false };
   }
   if (!res.ok) {
-    await res.body?.cancel().catch(() => undefined);
+    await res.body?.cancel().catch(() => undefined); // ignore: the HTTP status is the answer; this only drops the body
     return { ok: false, message: httpProblem(o.provider, res.status), billed: false };
   }
   try {
@@ -166,6 +166,7 @@ export function hasRiskyLink(text: string): boolean {
     try {
       u = new URL(raw);
     } catch {
+      // ignore: a link we cannot parse is refused as risky
       return true;
     }
     if (u.protocol !== "http:" && u.protocol !== "https:") return true;
@@ -318,8 +319,6 @@ export function webTools(deps: WebToolsDeps): ToolDef[] {
 
   return [search, ask];
 }
-
-export const WEB_TOOL_NAMES = ["search_web", "ask_web"] as const;
 
 async function withKey<T>(
   keys: WebKeys,

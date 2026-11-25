@@ -172,7 +172,7 @@ export function createKernel(deps: KernelDeps): Kernel {
   /** Runs `fn` after every earlier lifecycle change of the space has settled. */
   const locked = <T>(state: SpaceState, fn: () => Promise<T>): Promise<T> => {
     const next = state.tail.then(fn, fn);
-    state.tail = next.catch(() => undefined);
+    state.tail = next.catch(() => undefined); // ignore: the caller awaits `next` and sees the failure
     return next;
   };
 
@@ -220,6 +220,7 @@ export function createKernel(deps: KernelDeps): Kernel {
             try {
               json = JSON.stringify(value);
             } catch {
+              // ignore: not serializable; refused just below as not JSON
               json = undefined;
             }
             if (json === undefined) throw bad(`the value of "${key}" is not JSON`);
@@ -231,7 +232,7 @@ export function createKernel(deps: KernelDeps): Kernel {
           slot.data = next;
         };
         const done = slot.dataTail.then(write, write);
-        slot.dataTail = done.catch(() => undefined);
+        slot.dataTail = done.catch(() => undefined); // ignore: the caller awaits `done` and sees the failure
         return done;
       },
     };
@@ -272,8 +273,8 @@ export function createKernel(deps: KernelDeps): Kernel {
     if (!warnedNames.has(`${pluginId}:${name}`)) {
       warnedNames.add(`${pluginId}:${name}`);
       log.warn(
-        { plugin: pluginId, name },
-        `${kind} name does not start with "${expected}" (the conformance suite requires it)`,
+        { plugin: pluginId, name, kind, expected },
+        "name does not start with the plugin's prefix (the conformance suite requires it)",
       );
     }
     return null;
@@ -425,7 +426,7 @@ export function createKernel(deps: KernelDeps): Kernel {
       } catch (err) {
         ledger.report(spaceId, scope.pluginId, "dispose", err);
         log.error(
-          { plugin: scope.pluginId, space: spaceId, err: failureText("dispose", err) },
+          { plugin: scope.pluginId, space: spaceId, err },
           "disposer failed",
         );
       }
@@ -472,7 +473,7 @@ export function createKernel(deps: KernelDeps): Kernel {
       slot.error = failureText("enable", err);
       ledger.report(state.space.id, manifest.id, "enable", err);
       log.error(
-        { plugin: manifest.id, space: state.space.id, err: slot.error },
+        { plugin: manifest.id, space: state.space.id, err },
         "plugin enable failed",
       );
       return false;
@@ -570,7 +571,7 @@ export function createKernel(deps: KernelDeps): Kernel {
     } catch (err) {
       ledger.report(state.space.id, plugin.manifest.id, "settings.locks", err);
       log.warn(
-        { plugin: plugin.manifest.id, space: state.space.id, err: errorMessage(err) },
+        { plugin: plugin.manifest.id, space: state.space.id, err },
         "setting locks failed: every toggle of the plugin shows off",
       );
       return Object.fromEntries(
@@ -624,7 +625,7 @@ export function createKernel(deps: KernelDeps): Kernel {
       });
     } catch (err) {
       log.error(
-        { plugin: slot.plugin.manifest.id, space: state.space.id, err: errorMessage(err) },
+        { plugin: slot.plugin.manifest.id, space: state.space.id, err },
         "could not switch a locked setting off",
       );
     }
@@ -740,7 +741,7 @@ export function createKernel(deps: KernelDeps): Kernel {
           );
         } catch (err) {
           loadErrors.set(id, failureText("load", err));
-          log.error({ plugin: id, err: failureText("load", err) }, "plugin load failed");
+          log.error({ plugin: id, err }, "plugin load failed");
         }
       }
     },
@@ -979,7 +980,7 @@ export function createKernel(deps: KernelDeps): Kernel {
         try {
           await loadDisposers.pop()!.dispose();
         } catch (err) {
-          log.error({ err: errorMessage(err) }, "disposer failed");
+          log.error({ err }, "disposer failed");
         }
       }
       disposed = true;

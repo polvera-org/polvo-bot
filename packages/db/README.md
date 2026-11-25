@@ -205,9 +205,9 @@ One polvo process per SQLite directory: `polvo.db.lock` is a small SQLite databa
 process holds a write lock for its lifetime. The kernel drops it when the process dies (crash,
 `kill -9`, OOM), so a restart never finds a stale lock; a second process gets
 `DatabaseLockedError` (`code: "database_locked"`, with the holder's pid when readable). The file
-stays in the directory and is never deleted. A plain-text pid file left by an earlier build is
-replaced in place when its process is gone; any other non-lock file there fails with
-`LockFileInvalidError` (`code: "lock_file_invalid"`).
+stays in the directory and is never deleted. Any other file there (a plain-text pid file of an
+unreleased earlier build included) fails with `LockFileInvalidError`
+(`code: "lock_file_invalid"`): delete it once no polvo process runs.
 
 ## Running migrations
 
@@ -218,7 +218,9 @@ changes nothing.
   (archived ones too), each under an advisory lock, so concurrent boots serialize. A failing space
   stops the boot with `SpaceMigrationError` naming it. Drizzle's migrator applies
   `drizzle/{landlord,tenant}` and its journals; that is all of Drizzle this package uses. Without
-  the API: `DATABASE_URL=postgres://... pnpm --filter @polvo/db db:migrate` (Postgres only).
+  the API: `pnpm --filter @polvo/db db:migrate`, which reads `POLVO_DB` or `DATABASE_URL` like
+  the API (`dbConfigFrom`). Unexpected server notices go to the `logger` passed in
+  `migrateAll(url, { logger })`.
 - **SQLite**: `polvo.db` at open; each space file when it is next opened, or when it is created
   (`migrateSpace`). Each file's version is its `user_version`.
 
