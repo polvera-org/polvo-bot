@@ -204,8 +204,8 @@ COPY --chmod=0755 deploy/agent/libexec/git-credential-polvo /opt/polvo/agent/lib
 COPY --chmod=0755 deploy/agent/hooks/pre-push /opt/polvo/agent/hooks/pre-push
 COPY --chmod=0644 deploy/agent/README.md /opt/polvo/agent/README.md
 
-# The firewall template stays where it is (deploy/homelab/polvo.nft); the entrypoint renders it.
-COPY --chmod=0644 deploy/homelab/polvo.nft /opt/polvo/workspace/polvo.nft
+# The firewall template; the entrypoint renders it.
+COPY --chmod=0644 deploy/workspace/polvo.nft /opt/polvo/workspace/polvo.nft
 COPY --chmod=0755 deploy/workspace/entrypoint.sh /opt/polvo/workspace/entrypoint.sh
 
 ENV NODE_ENV=production \

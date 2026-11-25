@@ -1,4 +1,4 @@
-// The firewall template (deploy/homelab/polvo.nft) has two renderers: `deploy.sh install` on the
+// The firewall template (deploy/workspace/polvo.nft) has two renderers: `deploy.sh install` on the
 // homelab, which drops the harness check and sign-in uids' lines, and the workspace entrypoint,
 // which fills them (dev-harness review N5). Each renderer's own sed lines are cut from its script
 // and run here on the same values, so a change to one that the other lacks shows. No nft is needed.
@@ -13,7 +13,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const TEMPLATE = path.join(ROOT, "deploy/homelab/polvo.nft");
+const TEMPLATE = path.join(ROOT, "deploy/workspace/polvo.nft");
 const tmp = mkdtempSync(path.join(tmpdir(), "polvo-nft-render-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 

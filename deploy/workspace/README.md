@@ -19,13 +19,13 @@ child process dropped to a pool user. The design is
 | `compose.homelab.yaml` | The homelab's shape on top of it: bind-mounted data, Postgres on loopback, journald. The homelab runs it since 2026-11-21 ([how](../../docs/research/workspace-container-homelab-cutover.md)). |
 | `install.sh` | The installer: finds or (with your yes) installs a runtime, writes the install dir, starts the stack, checks isolation. See [Install](#install). |
 | `polvo` | The command an install uses: start, stop, status, logs, verify, doctor, upgrade, rollback, backup, restore, uninstall. Installed as `<install dir>/bin/polvo`. |
-| `../homelab/backup.sh`, `../homelab/restore.sh` | Backups. Their `--volume` mode is what `polvo backup` and `polvo restore` run. |
+| `backup.sh`, `restore.sh` | Backups. Their `--volume` mode is what `polvo backup` and `polvo restore` run. |
 | `env.example` | Template of `polvo.env`: the app's settings and secrets. |
 | `postgres.env.example` | Template of `postgres.env`: the live database's password, on Postgres only. |
 | `test-postgres.env.example` | Template of `test-postgres.env`: the test database's superuser password. |
 | `../../.dockerignore` | The build context, as an allowlist: what the image needs, minus secrets and host builds. |
 | `../../.github/workflows/image.yml` | Builds and publishes the image for both architectures on a release tag. |
-| `../homelab/polvo.nft` | The firewall template. Shared with `deploy.sh`, copied into the image unchanged. |
+| `polvo.nft` | The firewall template, copied into the image unchanged; the entrypoint renders it. |
 
 ## Build
 
@@ -864,7 +864,7 @@ polvo restore ~/polvo-backup.tar               # onto an empty install
 polvo restore ~/polvo-backup.tar --force       # onto one in use; a backup of it is taken first
 ```
 
-The archive is one file, mode 0600, made by `../homelab/backup.sh --volume`: the database, the
+The archive is one file, mode 0600, made by `backup.sh --volume`: the database, the
 data volume (GNU tar with numeric owners, ACLs and xattrs, run in a throwaway `pgvector/pgvector`
 container and streamed out, so it works the same on every runtime; `runs/` and `tmp/` left out, as
 on the homelab, and the tool homes under `agent-home/*/`: `.local`, `.cargo/bin`,
@@ -911,7 +911,7 @@ files, for a move to a new machine in one file; store that file like a password.
 always holds a 16-hex fingerprint of the key (a truncated sha256), so a restore can tell you
 whether this install's key matches, and `agent_sign_ins=left-out|included`.
 
-`polvo restore` (`../homelab/restore.sh --volume`) treats the archive as untrusted input. Without
+`polvo restore` (`restore.sh --volume`) treats the archive as untrusted input. Without
 `--yes` it needs a terminal, and says so before anything starts. It reads only the archive's known
 members (`manifest`, `data.tar.gz`, `db.dump` or `sqlite.tar`, `secrets.env`), each once and each a
 plain file (a link, folder or device is refused); refuses a backup of the other database, and a

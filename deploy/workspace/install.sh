@@ -936,7 +936,7 @@ SOURCE_WHY=""
 clone_root_of() {
   local root
   root=$(cd "$1" 2>/dev/null && pwd) || return 1
-  [ -f "$root/deploy/workspace/compose.yaml" ] && [ -f "$root/deploy/homelab/backup.sh" ] &&
+  [ -f "$root/deploy/workspace/compose.yaml" ] && [ -f "$root/deploy/workspace/backup.sh" ] &&
     [ -f "$root/apps/api/src/compose.ts" ] || return 1
   echo "$root"
 }
@@ -1028,12 +1028,7 @@ prepare_dir() {
   [ "$EXISTING" -eq 1 ] || step dir ok "created, readable by you only"
 }
 
-src_path() {
-  case $1 in
-    backup.sh | restore.sh) echo "$SOURCE/deploy/homelab/$1" ;;
-    *) echo "$SOURCE/deploy/workspace/$1" ;;
-  esac
-}
+src_path() { echo "$SOURCE/deploy/workspace/$1"; }
 dest_path() { if [ "$1" = polvo ]; then echo "$DIR/bin/polvo"; else echo "$DIR/$1"; fi; }
 
 fetch_files() {
