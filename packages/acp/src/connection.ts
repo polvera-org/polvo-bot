@@ -96,7 +96,7 @@ export function openConnection(
     if (ctx.method !== PERMISSION_METHOD) throw RequestError.methodNotFound(ctx.method);
     return handlers.onPermission(isRecord(ctx.params) ? ctx.params : {});
   });
-  const conn = app.connect({ writable, readable: readableOf(transport, handlers.onUpdate, counter) });
+  const conn = app.connect({ writable, readable: readableOf(transport, (params) => handlers.onUpdate(params), counter) });
 
   async function call<T>(
     method: string,

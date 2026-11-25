@@ -81,13 +81,12 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harn
     start: (req) => run(req, "start"),
     resume: (req) => run(req, "resume"),
   };
-  const upstreamOf = profile.upstreamAuth;
-  if (upstreamOf && o.auth) {
+  if (profile.upstreamAuth && o.auth) {
     const lender = o.auth;
     harness.withUpstreamAuth = <T>(fn: (auth: UpstreamAuth) => T | Promise<T>): Promise<T | null> =>
       lender(async (auth) => {
         observe(auth);
-        const upstream = upstreamOf(auth);
+        const upstream = profile.upstreamAuth?.(auth) ?? null;
         return upstream ? await fn(upstream) : null;
       });
   }

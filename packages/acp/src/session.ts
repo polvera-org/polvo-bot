@@ -207,7 +207,7 @@ function hardeningFailed(ctx: Ctx, what: string): false {
 async function setOption(ctx: Ctx, configId: string, value: string): Promise<boolean> {
   const r = await ctx.conn.call("session/set_config_option", { sessionId: ctx.sessionId, configId, value }, SETUP_TIMEOUT_MS);
   if (!r.ok) return r.kind === "closed" ? false : hardeningFailed(ctx, `${configId} "${value}"`);
-  const options = Array.isArray(r.value.configOptions) ? r.value.configOptions : [];
+  const options: unknown[] = Array.isArray(r.value.configOptions) ? r.value.configOptions : [];
   const echoed = options.find((o) => isRecord(o) && o.id === configId);
   if (!isRecord(echoed) || echoed.currentValue !== value) return hardeningFailed(ctx, `${configId} "${value}"`);
   return true;

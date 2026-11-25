@@ -50,7 +50,7 @@ export const TEST_PROFILE: AcpProfile = {
   noise: (text) => text.startsWith("Warning: adapter"),
   controlFiles: [".testagent", ".gemini/config.json"],
   auth: {
-    env: (a) => (a.kind === "secret" ? { TEST_ACP_KEY: a.value } : {}),
+    env: (a): Record<string, string> => (a.kind === "secret" ? { TEST_ACP_KEY: a.value } : {}),
     metered: (a) => a.kind === "secret",
     notSignedIn: "The test agent is not signed in.",
   },
