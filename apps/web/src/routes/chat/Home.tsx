@@ -6,6 +6,7 @@ import { useAgents, useThreads, type Thread } from "../../api";
 import { useAgentStatus } from "../../api/agentProfile";
 import { faceOfThread } from "../../layout/status";
 import { agentSeed } from "../../lib/agents";
+import { useMessageAgent } from "../../lib/messageAgent";
 import { APP_NAME, useTabTitle } from "../../lib/title";
 import { useActiveSpace } from "../../state/useActiveSpace";
 
@@ -63,8 +64,13 @@ export function Home() {
   const paused = new Set(statuses.filter((s) => s.paused).map((s) => s.agentId));
   useTabTitle("Chats");
   const team = teamOf(threads.data ?? [], agents);
-  const waiting = team.filter((m) => m.thread.state === "waiting_approval").length;
+  // Agents with no chat yet (chats are made on first use): a tap makes it and opens it.
   const loaded = threads.isSuccess;
+  const newcomers = loaded
+    ? agents.filter((a) => a.directChat && !team.some((m) => m.agent.id === a.id))
+    : [];
+  const chat = useMessageAgent();
+  const waiting = team.filter((m) => m.thread.state === "waiting_approval").length;
 
   return (
     <section className="home polvo-scroll" aria-label="Your team">
@@ -73,7 +79,7 @@ export function Home() {
         <p className="home__text">
           {!loaded ? (
             " "
-          ) : team.length === 0 ? (
+          ) : team.length + newcomers.length === 0 ? (
             "Nobody here yet. Add your first agent and say hello."
           ) : waiting > 0 ? (
             <StatusPill tone="needs">
@@ -86,7 +92,7 @@ export function Home() {
           )}
         </p>
       </div>
-      {loaded && team.length === 0 ? (
+      {loaded && team.length + newcomers.length === 0 ? (
         // Adding an agent starts something; it is not a yes to a question, so it is sky.
         <Button
           variant="sky"
@@ -121,6 +127,23 @@ export function Home() {
               </li>
             );
           })}
+          {newcomers.map((agent) => (
+            <li key={agent.id}>
+              <Link
+                className="home__agent"
+                to={`/agents/${agent.id}`}
+                onClick={chat.onLinkClick(agent.id)}
+              >
+                <AgentAvatar
+                  seed={agentSeed(agent)}
+                  size="xl"
+                  state={paused.has(agent.id) ? "sleeping" : "idle"}
+                />
+                <span className="home__name">{agent.name}</span>
+                <span className="home__job">{paused.has(agent.id) ? "Paused" : agent.job}</span>
+              </Link>
+            </li>
+          ))}
         </ul>
       )}
     </section>

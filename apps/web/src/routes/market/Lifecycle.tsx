@@ -84,7 +84,7 @@ export function StatePanel({ entry, spaceName }: { entry: MarketEntryDetail; spa
             icon={<Icon icon={ChatCircleIcon} />}
             label={`Say hello to ${entry.name}`}
             description="Open your conversation with it."
-            onClick={() => void hello(id)}
+            onClick={() => hello(id)}
           />
         ) : null}
         <LinkRow

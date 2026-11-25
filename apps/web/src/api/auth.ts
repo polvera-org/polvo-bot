@@ -12,7 +12,7 @@ import { useCallback } from "react";
 
 import { setActiveSpaceId } from "../state/activeSpace";
 import { ApiError, browserTimeZone, request } from "./client";
-import { listThreads, sendThreadMessage } from "./threads";
+import { openAgentChat, sendThreadMessage } from "./threads";
 import { isMockTransport } from "./transport";
 
 export type { SetupStatus, StarterAgent, User };
@@ -152,7 +152,8 @@ export function useCompleteSetup() {
       let sent: boolean | null = null;
       if (res.agentId) {
         try {
-          threadId = (await listThreads()).find((t) => t.agentId === res.agentId && t.isDefault !== false)?.id ?? null;
+          // Its main chat, made here if setup did not make it.
+          threadId = (await openAgentChat(res.agentId)).id;
         } catch {
           threadId = null;
         }

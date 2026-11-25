@@ -1,5 +1,5 @@
-// Threads (chats): the chat list, one agent's chats, New chat, the scroll, sending, attachments,
-// `/clear`, settings (rename and archive included), read.
+// Threads (chats): the chat list, one agent's chats, its main chat (made on first use), New chat,
+// the scroll, sending, attachments, `/clear`, settings (rename and archive included), read.
 import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
@@ -12,6 +12,7 @@ import {
   ensureCurrentSegment,
   getAgent,
   getCurrentSegment,
+  getDefaultThread,
   getMessage,
   getRun,
   getThread,
@@ -237,6 +238,29 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
       );
       const t = await mustThread(req, ref.threadId);
       return reply.code(201).send(await loadThread(spaceOf(req), t));
+    },
+  );
+
+  // The agent's main chat, made on first use: "Message <agent>" opens it. Get or create, so a
+  // repeat (or two at once: `threads_default_uq`) answers the same chat.
+  app.post(
+    "/api/agents/:id/chat",
+    { schema: { params: idParam, response: { 200: threadSchema } } },
+    async (req) => {
+      const space = spaceOf(req);
+      const agent = await getAgent(space, req.params.id);
+      if (!agent || agent.deletedAt) throw notFound("That agent");
+      if (!agent.directChat)
+        throw conflict(`${agent.name} only takes work from other agents. Message its lead instead.`, {
+          reason: "no_direct_chat",
+        });
+      const existing = await getDefaultThread(space, agent.id);
+      if (!existing && agent.pausedAt)
+        throw conflict(`${agent.name} is paused, so it takes no new work. Resume it on its page first.`, {
+          reason: "paused",
+        });
+      const threadId = existing?.id ?? (await engine.threads.open(space, agent.id)).threadId;
+      return loadThread(space, await mustThread(req, threadId));
     },
   );
 

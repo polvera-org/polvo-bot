@@ -10,13 +10,13 @@ import {
   usePages,
   usePublishRequests,
   useSkills,
-  useThreads,
   type Agent,
   type Page,
   type PublishRequest,
 } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
+import { useMessageAgent } from "../../lib/messageAgent";
 import { writeDraft } from "../chat/drafts";
 import { isPageSkill, NEW_PAGE_STARTER, openRequest, pageBuilders } from "./lib";
 import { PageRow } from "./PageRow";
@@ -100,16 +100,14 @@ function NoPages() {
   const navigate = useNavigate();
   const agents = useAgents();
   const skills = useSkills();
-  const threads = useThreads();
   const builders = pageBuilders(agents.data ?? [], skills.data ?? []);
   const builder = builders[0] ?? null;
-  const thread = builder ? (threads.data ?? []).find((t) => t.agentId === builder.id && t.isDefault !== false) : undefined;
   const skill = (skills.data ?? []).find(isPageSkill);
+  const chat = useMessageAgent();
 
+  // The builder's main chat (made now if it has none yet), the request waiting in the composer.
   const ask = () => {
-    if (!thread) return;
-    writeDraft(thread.id, NEW_PAGE_STARTER);
-    void navigate(`/chat/${thread.id}`);
+    if (builder) chat.message(builder.id, { before: (id) => writeDraft(id, NEW_PAGE_STARTER) });
   };
 
   return (
@@ -117,12 +115,12 @@ function NoPages() {
       icon={<Icon icon={GlobeIcon} size={40} weight="regular" />}
       title="No pages yet"
       description={
-        thread && builder
+        builder
           ? "Agents make pages, in a chat. Ask one for a small site and it shows up here, ready for you to look at and publish."
           : "Agents make pages, in a chat, with a skill that teaches them how. Give one agent that skill and ask it for a small site."
       }
       action={
-        thread && builder ? (
+        builder ? (
           /* asking an agent is a conversation: sky, not ink */
           <Button variant="sky" leadingIcon={<Icon icon={ChatTextIcon} />} onClick={ask}>
             Ask {builder.name} to make one
