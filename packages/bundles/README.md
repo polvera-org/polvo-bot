@@ -17,12 +17,12 @@ catalog.lead;                        // the main agent first run sets up (core/l
 
 ## The catalog
 
-Agents (9). All are offered in chat. Names are friendly on purpose; they are teammates in a messenger.
+Agents (9). All are offered in chat. Names are friendly on purpose; they are teammates in a messenger. The default team is a small software factory: the main agent plans and hands out work, Noor pins down done, Bram builds, Wren reviews, Scout looks things up, and the owner merges.
 
 | Key | Name | Job | Skills |
 | --- | --- | --- | --- |
 | `core/lead` | Polvo | The main agent: the one you talk to; answers simple things, hands the rest to the team with `delegate`, reports back | break-down-a-request, keep-memory-tidy |
-| `core/juno` | Juno | Breaks a goal into small steps and says what to do first | break-down-a-request, keep-memory-tidy |
+| `core/juno` | Juno | The planner: returns an ordered plan and does not run it | break-down-a-request, keep-memory-tidy |
 | `core/noor` | Noor | Pins down what you mean, so everyone knows when it is done | define-done, keep-memory-tidy |
 | `core/bram` | Bram | Writes and fixes code in your workspace | make-a-code-change, keep-memory-tidy |
 | `core/wren` | Wren | Checks a change and says plainly what is wrong | review-a-change, keep-memory-tidy |
@@ -37,18 +37,20 @@ Automations (4), all core node types only, all installed switched off:
 
 | Key | Trigger | What it does when on |
 | --- | --- | --- |
-| `core/morning-summary` | weekdays 08:00 | Juno posts what matters today to the routine's thread |
-| `core/weekly-memory-tidy` | Sundays 18:00 | Juno tidies its own memory and posts a short report |
-| `core/friday-changelog` | Fridays 16:00 | Quill drafts the week's changelog (draft only) |
-| `core/plan-my-day` | manual | Juno plans the rest of your day on request |
+| `core/morning-summary` | weekdays 08:00 | The main agent posts what matters today to the routine's thread |
+| `core/weekly-memory-tidy` | Sundays 18:00 | The main agent tidies its own memory and posts a short report |
+| `core/friday-changelog` | Fridays 16:00 | Quill drafts the week's changelog in the thread (draft only; no file changes) |
+| `core/plan-my-day` | manual | The main agent plans the rest of your day on request |
 
 There is no keyword-message automation: the only message trigger is `slack.message`, which belongs to the Slack plugin.
 
 Bram and Wren are also the GitHub plugin's fixer and reviewer: its automations name `core/bram` and `core/wren`, and installing one installs them when missing. Those runs are untrusted (no skills, tools or memory reach them), so what both need on a pull request is in their instructions, and the PR-specific rules are in the GitHub prompts.
 
-Team shape (`content/team.json`): Juno may hand work to Noor, Scout, Bram, Pixel, Quill and Sweep; Noor to Scout; Bram to Wren; Pixel to Quill; Quill to Scout. It is acyclic (tested).
+The routines that read the owner's priorities, and the memory tidy-up, run as the main agent (`core/lead`): it is the agent the owner talks to, so its memory holds the priorities. On install `core/lead` resolves to the space's main agent, whatever it was renamed to.
 
-Starter picks (`content/starters.json`): Pixel, Juno, Scout, Quill, each with a one-line blurb and a suggested first message. The same file names the main agent (`lead`: `core/lead`) and its first message. First run creates it under the owner's chosen name, face and personality, and gives it a line to each starter picked as its team. The team shape in `team.json` has no lines from it: on an install that adds it later from the market, the owner draws them on the team screen.
+Team shape (`content/team.json`): the main agent (`core/lead`) may hand work to every other bundled agent; Juno to Noor and Scout (inputs to a plan; Juno returns plans and runs none); Noor to Scout; Bram to Wren; Pixel to Quill; Quill to Scout. It is acyclic, and no chain from the main agent is longer than the 3 hops `delegate` allows (tested).
+
+Starter picks (`content/starters.json`): Noor, Bram, Wren, Scout, each with a one-line blurb and a suggested first message about the owner's project. The same file names the main agent (`lead`: `core/lead`) and its first message. First run creates it under the owner's chosen name, face and personality, and gives it a line to each starter picked as its team. On an install that adds an agent later (from the market, or Bram and Wren with the GitHub plugin), the team screen suggests the main agent's line to it from `team.json`.
 
 ## What lives where
 

@@ -1,16 +1,16 @@
 {
   "key": "core/morning-summary",
-  "version": 1,
+  "version": 2,
   "name": "Morning summary",
-  "summary": "Every weekday morning Juno posts what to focus on today.",
-  "pitch": "A short weekday note from Juno in its own thread: what matters today and what is waiting on you.",
-  "whenOn": "Every weekday at 08:00 (your space's time zone), Juno looks at its memory and the workspace and posts a short plan for the day to this routine's thread. It sends nothing outside the app.",
+  "summary": "Every weekday morning your main agent posts what to focus on today.",
+  "pitch": "A short weekday note from your main agent in its own thread: what matters today and what is waiting on you.",
+  "whenOn": "Every weekday at 08:00 (your space's time zone), your main agent (Polvo, or the name you gave it) looks at what it knows of your priorities and the workspace and posts a short plan for the day to this routine's thread. It sends nothing outside the app.",
   "tags": [
     "routine"
   ],
   "needs": [],
   "agents": [
-    "core/juno"
+    "core/lead"
   ],
   "skills": [
     "core/break-down-a-request"
@@ -32,9 +32,9 @@
       {
         "id": "ask",
         "type": "core.prompt_agent",
-        "label": "Ask Juno",
+        "label": "Ask your main agent",
         "config": {
-          "agentId": "core/juno",
+          "agentId": "core/lead",
           "prompt": "It is {{now}}. Write my morning summary in at most 8 lines: the 3 things that matter most today, anything waiting on me, and one thing you suggest I skip. Use your memory and the workspace. If you have nothing to go on, say so in one line and ask me what my priorities are this week."
         },
         "position": {

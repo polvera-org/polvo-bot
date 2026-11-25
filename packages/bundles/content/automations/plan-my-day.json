@@ -1,16 +1,16 @@
 {
   "key": "core/plan-my-day",
-  "version": 1,
+  "version": 2,
   "name": "Plan my day now",
-  "summary": "A button that asks Juno to plan the rest of your day.",
-  "pitch": "Run it by hand whenever you are stuck: Juno answers with a short plan in its thread.",
-  "whenOn": "Nothing runs by itself. When you press Run now, Juno reads its memory and the workspace and posts a short plan for the rest of your day to this routine's thread.",
+  "summary": "A button that asks your main agent to plan the rest of your day.",
+  "pitch": "Run it by hand whenever you are stuck: your main agent answers with a short plan in its thread.",
+  "whenOn": "Nothing runs by itself. When you press Run now, your main agent reads what it knows of your priorities and the workspace and posts a short plan for the rest of your day to this routine's thread.",
   "tags": [
     "routine"
   ],
   "needs": [],
   "agents": [
-    "core/juno"
+    "core/lead"
   ],
   "skills": [
     "core/break-down-a-request"
@@ -30,9 +30,9 @@
       {
         "id": "ask",
         "type": "core.prompt_agent",
-        "label": "Ask Juno",
+        "label": "Ask your main agent",
         "config": {
-          "agentId": "core/juno",
+          "agentId": "core/lead",
           "prompt": "It is {{now}}. I pressed the button because I want to know what to do next. Give me a plan for the rest of today in at most 6 lines, starting with the one thing to do first. Use your memory and the workspace; if you lack context, ask me one question instead."
         },
         "position": {

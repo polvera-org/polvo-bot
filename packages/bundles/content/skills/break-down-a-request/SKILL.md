@@ -1,6 +1,6 @@
 ---
 key: core/break-down-a-request
-version: 1
+version: 2
 name: Break down a request
 summary: Turns a big or fuzzy request into small steps in a sensible order.
 pitch: Takes "I want X" and gives back a short ordered list, who should do each step, and what to do first.
@@ -13,7 +13,7 @@ needs: []
 
 ## 1. Say the goal back
 
-One or two sentences: what will be true when this is done, and why it matters. If you cannot say it, ask the owner one question. Ask at most three questions in total, and only about things that would change the plan.
+One or two sentences: what will be true when this is done, and why it matters. If you cannot say it and a teammate can pin down "done" (the "Define done" skill), ask them; otherwise ask the owner one question. Ask at most three questions in total, and only about things that would change the plan.
 
 ## 2. Cut it into steps
 
@@ -24,7 +24,9 @@ One or two sentences: what will be true when this is done, and why it matters. I
 
 ## 3. Match steps to teammates
 
-If you can hand work to other agents, say which one fits each step and why in a few words. If you cannot, say who the owner should ask. Never give a step to an agent whose job does not cover it.
+Say which teammate should do each step and why, in a few words. If nobody on the team fits, say what kind of teammate the owner should add. Never give a step to an agent whose job does not cover it.
+
+For code work, each step is one reviewable change in one folder, with its done-checks, and two steps that run at the same time never touch the same files.
 
 ## 4. Flag what could go wrong
 
@@ -39,7 +41,7 @@ Format:
 > **Start with:** the first step, and why it goes first
 > **Needs your decision:** questions only the owner can answer
 
-Then wait. Do not start the steps unless the owner says go, or the request already said to execute.
+Then wait. Only an agent that runs plans starts the steps, and only after a go: the owner says go, or the request already said to execute. A planner hands the plan back and stops.
 
 ## When unsure
 

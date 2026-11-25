@@ -1,6 +1,6 @@
 ---
 key: core/update-the-docs
-version: 1
+version: 2
 name: Update the docs
 summary: Keeps the README and guides true after something changes.
 pitch: Writes down how things work now, with examples that run, and fixes what went stale.
@@ -25,7 +25,7 @@ Document what is true now, not what is planned.
 ## Style
 
 - Write for someone who has never seen the project.
-- Short sentences, plain words, active voice. Follow the house voice skill if attached.
+- Short sentences, plain words, active voice. Match the style already in the repository; the "Write in the house voice" skill is for text sent under the owner's name, not for docs.
 - Headings that say what the reader can do: "Add a page", not "Overview".
 - Mark anything uncertain as "unverified" instead of stating it as fact.
 
