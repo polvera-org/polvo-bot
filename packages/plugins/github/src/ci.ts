@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { ghRepoHasCi } from "@polvo/db/github";
 
 import { isGithubError, type GhActionsRun, type GhCheckRun, type GithubApi, type GithubError } from "./api.js";
-import { JOB_LOG_BYTES } from "./log-hosts.js";
+import { JOB_LOG_BYTES, JOB_LOG_TIMEOUT_MS } from "./log-hosts.js";
 import { stripAnsi, tailBytes } from "./checks.js";
 import { readFailed, unreadableAs, type ReadAt } from "./reads.js";
 import { learnOrLog, withApi, type Scope } from "./scope.js";
@@ -254,8 +254,9 @@ export async function ciFailures(
     if (job.jobId !== null && read < CI_JOBS_READ && left > 0) {
       read++;
       const jobId = job.jobId;
+      // The log is read to its end (its last `JOB_LOG_BYTES` kept): a slow log host gets `JOB_LOG_TIMEOUT_MS`.
       const at: ReadAt = { source: "job log", repo: fullName, sha, jobId, ...(o.pr !== undefined ? { pr: o.pr } : {}) };
-      const log = await withApi(s, (api) => api.jobLog(fullName, jobId, JOB_LOG_BYTES)).catch(
+      const log = await withApi(s, (api) => api.jobLog(fullName, jobId, JOB_LOG_BYTES), AbortSignal.timeout(JOB_LOG_TIMEOUT_MS)).catch(
         unreadableAs(s, at, null),
       );
       // Redacted before it is cut: a secret split by the cut would slip past the redactor.

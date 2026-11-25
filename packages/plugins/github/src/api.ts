@@ -620,7 +620,7 @@ export function createGithubApi(o: GithubApiOptions) {
         await res.body?.cancel().catch(() => undefined);
         throw new GithubError("other", `GitHub's log host answered ${res.status} to ${what}.`, res.status);
       }
-      return lastBytes(res, maxBytes);
+      return lastBytes(res, maxBytes, o.signal);
     },
     /** Re-runs the failed jobs of a finished workflow run. Needs Actions write. */
     async rerunFailedJobs(fullName: string, runId: number): Promise<void> {
