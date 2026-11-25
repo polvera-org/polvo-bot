@@ -12,6 +12,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { errorMessage } from "@polvo/base";
 import type { HarnessEvent, RunRequest, SettingLock } from "@polvo/kernel";
 import { runHarnessProcess } from "@polvo/kernel/harness";
 
@@ -112,6 +113,7 @@ export async function startMcpStub(o: {
       try {
         m = JSON.parse(await readBody(req)) as typeof m;
       } catch {
+        // ignore: a body that is not JSON is the client's error, answered 400
         return void res.writeHead(400).end();
       }
       if (m.id === undefined) return void res.writeHead(202).end();
@@ -140,6 +142,7 @@ export async function startMcpStub(o: {
         .writeHead(200, { "content-type": "application/json" })
         .end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
     })().catch(() => {
+      // ignore: the check stub answers 500; the check judges what the CLI saw
       if (!res.headersSent) res.writeHead(500);
       res.end();
     });
@@ -281,7 +284,7 @@ export async function toolsCheck(o: {
   } catch (err) {
     return {
       passed: false,
-      message: `The check could not run (${err instanceof Error ? err.message : String(err)}).`,
+      message: `The check could not run (${errorMessage(err)}).`,
     };
   } finally {
     await stub?.close();

@@ -50,6 +50,7 @@ function keyedMutex() {
   return async <T>(key: string, fn: () => Promise<T>): Promise<T> => {
     const prev = tails.get(key) ?? Promise.resolve();
     const run = prev.then(fn, fn);
+    // ignore: the tail only orders the next caller; this caller awaits `run` and sees the failure
     const tail = run.then(
       () => undefined,
       () => undefined,

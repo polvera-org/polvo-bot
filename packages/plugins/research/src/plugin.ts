@@ -12,8 +12,9 @@ import { bundle, listings } from "./bundle/index.js";
 import { httpClients } from "./clients/http.js";
 import type { ClientFactory } from "./clients/types.js";
 import { parseConfig, settings, SLOTS } from "./config.js";
+import { ResearchError } from "./errors.js";
 import { newsSearchUrl } from "./stages/sources.js";
-import { errorText } from "./stages/env.js";
+import { shortError } from "./stages/env.js";
 import { spaceStore, type Store } from "./store/db.js";
 import { buildContributions } from "./tools.js";
 
@@ -21,7 +22,7 @@ export const PLUGIN_ID = "research";
 
 /** Never called: the definitions are read for their names and words only. */
 const inert = (): never => {
-  throw new Error("not available while the plugin is switched off");
+  throw new ResearchError("unavailable", "not available while the plugin is switched off");
 };
 
 /** What the plugins page says about Research, also while it is off. */
@@ -103,7 +104,7 @@ export function createResearchPlugin(o: ResearchPluginOptions = {}): Plugin {
       for (const f of failing)
         problems.push(`Source ${f.sourceKey} has been failing: ${f.lastError.slice(0, 120)}`);
     } catch (err) {
-      detail["source status"] = `unknown (${errorText(err).slice(0, 80)})`;
+      detail["source status"] = `unknown (${shortError(err).slice(0, 80)})`;
     }
     if (!config.sources.length)
       return {
@@ -133,11 +134,11 @@ export function createResearchPlugin(o: ResearchPluginOptions = {}): Plugin {
           maxBytes: 2_000_000,
           accept: "application/rss+xml, application/xml, text/xml",
         });
-        if (r.status >= 400) throw new Error(`HTTP ${r.status}`);
+        if (r.status >= 400) throw new ResearchError("upstream", `HTTP ${r.status}`);
         lines.push(`${s.key}: reachable.`);
       } catch (err) {
         failed++;
-        lines.push(`${s.key}: ${errorText(err).slice(0, 120)}.`);
+        lines.push(`${s.key}: ${shortError(err).slice(0, 120)}.`);
       }
     }
     if (!probes.length) lines.push("No free sources to try.");
@@ -151,7 +152,7 @@ export function createResearchPlugin(o: ResearchPluginOptions = {}): Plugin {
         );
       } catch (err) {
         failed++;
-        lines.push(`DeepAPI: ${errorText(err).slice(0, 120)}.`);
+        lines.push(`DeepAPI: ${shortError(err).slice(0, 120)}.`);
       }
     }
     lines.push(

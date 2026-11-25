@@ -1,0 +1,42 @@
+// What the session actions and the proposals share without importing each other (the proposals
+// service is made by the session actions): the typed form of a workspace refusal, a failure as one
+// short line, and what an approved push or pull request did.
+import { isWorkspaceError } from "@polvo/workspaces";
+
+import { EngineError } from "../core/errors.js";
+import type { SecretRedactor } from "../redact/index.js";
+
+/** What an approved push or pull request did (orchestration design 12.3, `onPublished`). */
+export interface PublishedInfo {
+  sessionId: string;
+  threadId: string | null;
+  kind: "pr" | "push";
+  ok: boolean;
+  prUrl: string | null;
+  error: string | null;
+}
+
+/** A failure's redacted text as one short line the owner can read. */
+export function shortReason(detail: string): string {
+  const line = detail.replace(/\s+/g, " ").trim() || "unknown error";
+  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
+}
+
+/**
+ * Turns a `@polvo/workspaces` refusal into the engine's typed error, with the refusal as its
+ * cause (logs keep it; a response body never does). Other errors pass through.
+ */
+export function asEngineError(err: unknown, redactor: SecretRedactor): unknown {
+  if (!isWorkspaceError(err)) return err;
+  const cause = { cause: err };
+  if (err.code === "busy")
+    return new EngineError(
+      "busy",
+      "A run is active in this chat. Stop it or wait for it to finish.",
+      undefined,
+      cause,
+    );
+  if (err.code === "notfound")
+    return new EngineError("no_checkout", redactor.redact(err.message), undefined, cause);
+  return new EngineError("refused", redactor.redact(err.message), { code: err.code }, cause);
+}

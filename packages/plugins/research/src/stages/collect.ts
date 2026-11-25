@@ -6,7 +6,7 @@ import { BudgetRefused } from "../spend.js";
 import { noNul } from "../text/html.js";
 import { PREFIX } from "../text/vec.js";
 import { canonicalUrl, urlHash } from "../text/urls.js";
-import { add, box, errorText, type Counts, type StageEnv } from "./env.js";
+import { add, box, shortError, type Counts, type StageEnv } from "./env.js";
 import { collectNews, collectRss, collectSocial, collectSonar, type RawItem } from "./sources.js";
 
 export const NEAR_DUP_COSINE = 0.92;
@@ -81,7 +81,7 @@ async function runOne(env: StageEnv, source: Source): Promise<SourceResult> {
         : signal.aborted && !env.signal.aborted
           ? "timeout"
           : "error";
-    result.error = errorText(err);
+    result.error = shortError(err);
   }
   result.durationMs = Date.now() - started;
   return result;
@@ -142,7 +142,7 @@ export async function collect(env: StageEnv, runId: number): Promise<Counts> {
       web.forEach(({ i }, j) => (vecs[i] = embedded[j] ?? null));
     } catch (err) {
       counts.embeddings_down = 1;
-      env.log.warn({ err: errorText(err) }, "embeddings unavailable, near-duplicate check skipped");
+      env.log.warn({ err }, "embeddings unavailable, near-duplicate check skipped");
     }
   }
 
@@ -164,7 +164,7 @@ export async function collect(env: StageEnv, runId: number): Promise<Counts> {
       if (err instanceof InvalidUrl) add(counts, "invalid_url");
       else {
         add(counts, "store_errors");
-        env.log.warn({ err: errorText(err) }, "storing an item failed");
+        env.log.warn({ err }, "storing an item failed");
       }
     }
   }

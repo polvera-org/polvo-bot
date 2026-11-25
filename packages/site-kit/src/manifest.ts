@@ -97,14 +97,16 @@ export async function readManifest(siteDir: string): Promise<SiteManifest> {
   let raw: string;
   try {
     raw = await readFile(join(siteDir, MANIFEST_FILE), "utf8");
-  } catch {
-    throw new SiteError("manifest_invalid", `${MANIFEST_FILE} is missing in ${siteDir}. Create the site with \`polvo-site new\`.`);
+  } catch (err) {
+    throw new SiteError("manifest_invalid", `${MANIFEST_FILE} is missing in ${siteDir}. Create the site with \`polvo-site new\`.`, {
+      cause: err,
+    });
   }
   let json: unknown;
   try {
     json = JSON.parse(raw);
-  } catch {
-    throw new SiteError("manifest_invalid", `${MANIFEST_FILE} is not valid JSON.`);
+  } catch (err) {
+    throw new SiteError("manifest_invalid", `${MANIFEST_FILE} is not valid JSON.`, { cause: err });
   }
   const manifest = parseManifest(json);
   for (const page of manifest.pages) {

@@ -4,7 +4,7 @@ export type EntryKind = "agent" | "skill" | "automation";
 
 /** The four trait groups of the trait composer (requirements UX-4), one choice each. */
 export interface AgentTraits {
-  role: "builder" | "researcher" | "writer" | "reviewer" | "operator";
+  role: "builder" | "researcher" | "writer" | "reviewer" | "operator" | "planner";
   tone: "plain" | "warm" | "terse";
   autonomy: "ask-first" | "act-and-report";
   detail: "short" | "thorough";

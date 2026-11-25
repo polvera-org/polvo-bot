@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
+import { errorMessage } from "@polvo/base";
 import type {
   Harness,
   HarnessBilling,
@@ -25,6 +26,7 @@ import {
 } from "@polvo/kernel/harness";
 
 import { binIdentity, createCursorCli, type CliSeen, type CursorCli } from "./cli.js";
+import { CursorError, RESUME_UNVERIFIED } from "./errors.js";
 export { createCursorCli, type CursorCli } from "./cli.js";
 import {
   authEnv,
@@ -210,6 +212,7 @@ function isExecutable(path: string): boolean {
     accessSync(path, constants.X_OK);
     return true;
   } catch {
+    // ignore: the answer is "not executable here"
     return false;
   }
 }
@@ -368,7 +371,7 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
   async function run(req: RunRequest, mode: "start" | "resume"): Promise<RunHandle> {
     if (mode === "resume") {
       if (!capabilities.resume)
-        throw new Error("cursor: resuming a chat is not verified for this CLI yet");
+        throw new CursorError("refused_run", RESUME_UNVERIFIED);
       if (!req.conversationId) return failedHandle("cannot resume: no conversation id");
     }
     const chosen = await usableModel(req.model ?? o.defaultModel ?? null, modelCache);
@@ -389,7 +392,7 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
           // a fresh attempt too: final. Only a chat folder that could not be prepared lets the
           // engine start a resumed run over, in a fresh chat that carries the conversation.
           return failedHandle(
-            `cursor: could not prepare the run (${err instanceof Error ? err.message : String(err)})`,
+            `cursor: could not prepare the run (${errorMessage(err)})`,
             undefined,
             err instanceof ChatStoreError ? {} : { retry: false },
           );
@@ -404,9 +407,7 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
         });
       });
     } catch (err) {
-      return failedHandle(
-        `cursor: could not read the sign-in (${err instanceof Error ? err.message : String(err)})`,
-      );
+      return failedHandle(`cursor: could not read the sign-in (${errorMessage(err)})`);
     }
   }
 
@@ -510,6 +511,7 @@ function spawnRun(o: {
   stopChild = () => {
     if (stopping) return;
     stopping = true;
+    // ignore: stopping is best effort; the run ends anyway
     void handle.cancel().catch(() => undefined);
   };
   return withNoResultDetail(handle, () => detail);
@@ -524,7 +526,7 @@ export async function usableModel(
   cache: Pick<ModelCache, "known">,
 ): Promise<{ model: string; notice: string | null }> {
   if (!asked) return { model: CURSOR_DEFAULT_MODEL, notice: null };
-  const offered = RETIRED_MODELS.has(asked) ? false : await cache.known(asked).catch(() => null);
+  const offered = RETIRED_MODELS.has(asked) ? false : await cache.known(asked).catch(() => null); // ignore: unknown (null) keeps the model
   if (offered !== false) return { model: asked, notice: null };
   return {
     model: CURSOR_DEFAULT_MODEL,
@@ -588,6 +590,7 @@ export async function listLiveModels(o: {
     });
     return live.length ? mergeModels(live) : null;
   } catch {
+    // ignore: a CLI that cannot list answers null, as documented; the curated list is used
     return null;
   } finally {
     await rm(home, { recursive: true, force: true });
@@ -612,7 +615,7 @@ async function probeInLoan(
     if (!lent) return check({ kind: "none" });
     return {
       status: "unavailable",
-      message: `The Cursor check failed (${err instanceof Error ? err.message : String(err)}).`,
+      message: `The Cursor check failed (${errorMessage(err)}).`,
     };
   }
 }
@@ -697,6 +700,7 @@ export async function readCliVersion(o: {
       seen: { bin, id, at: Date.now() },
     };
   } catch {
+    // ignore: a version that cannot be read is unknown (null), as documented
     return null;
   } finally {
     await rm(home, { recursive: true, force: true });
@@ -752,7 +756,7 @@ export async function deepCheck(o: {
     } catch (err) {
       return {
         ok: false,
-        message: `The test prompt could not run (${err instanceof Error ? err.message : String(err)})`,
+        message: `The test prompt could not run (${errorMessage(err)})`,
       };
     }
     const [bin, ...args] = prepared.argv;
@@ -774,6 +778,7 @@ export async function deepCheck(o: {
         } | null;
         return v && typeof v === "object" && v.type === "result" ? v : null;
       } catch {
+        // ignore: no JSON result is judged from the exit and stderr below
         return null;
       }
     })();

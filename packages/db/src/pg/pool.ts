@@ -1,6 +1,7 @@
 import pg from "pg";
 import type { PoolClient, PoolConfig } from "pg";
 
+import { DbError } from "../db-error.js";
 /**
  * The process-wide pool and clean client borrowing, ported from `dex:packages/db/src/pool.ts`.
  * `./adapter.ts` pins borrowed clients to a space. Config is injected: this package never reads
@@ -32,7 +33,7 @@ const DEFAULT_CONNECTION_TIMEOUT_MS = 5_000;
  * `idle_in_transaction_session_timeout` 30 s on every connection.
  */
 export function createPool(url: string, options: CreatePoolOptions = {}): pg.Pool {
-  if (pool) throw new Error("pool already created; closePool() first");
+  if (pool) throw new DbError("config", "pool already created; closePool() first");
   const { logger, ...poolOptions } = options;
   const created = new Pool({
     connectionTimeoutMillis: DEFAULT_CONNECTION_TIMEOUT_MS,
@@ -42,7 +43,7 @@ export function createPool(url: string, options: CreatePoolOptions = {}): pg.Poo
   });
   // Idle-client errors (server restart) must not crash the process.
   created.on("error", (err) => {
-    logger?.error({ err: err.message }, "pg pool idle client error");
+    logger?.error({ err }, "pg pool idle client error");
   });
   pool = created;
   databaseUrl = url;
@@ -50,12 +51,12 @@ export function createPool(url: string, options: CreatePoolOptions = {}): pg.Poo
 }
 
 export function getPool(): pg.Pool {
-  if (!pool) throw new Error("pool not created: call createPool(databaseUrl) at boot");
+  if (!pool) throw new DbError("config", "pool not created: call createPool(databaseUrl) at boot");
   return pool;
 }
 
 export function getDatabaseUrl(): string {
-  if (!databaseUrl) throw new Error("pool not created: call createPool(databaseUrl) at boot");
+  if (!databaseUrl) throw new DbError("config", "pool not created: call createPool(databaseUrl) at boot");
   return databaseUrl;
 }
 
@@ -107,6 +108,7 @@ export async function withCleanClient<T>(
     try {
       await client.query("ROLLBACK; RESET search_path");
     } catch {
+      // ignore: a client that cannot be reset is destroyed instead of reused
       destroy = true;
     }
     client.removeListener("error", onError);

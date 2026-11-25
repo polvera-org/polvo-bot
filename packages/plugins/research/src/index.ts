@@ -33,5 +33,6 @@ export {
 } from "./tools.js";
 export { httpClients } from "./clients/http.js";
 export { ClientError, type ClientFactory, type Clients } from "./clients/types.js";
+export { ResearchError, type ResearchErrorCode } from "./errors.js";
 export { spaceStore, type Store } from "./store/db.js";
 export { STAGES, type Stage } from "./store/runs.js";

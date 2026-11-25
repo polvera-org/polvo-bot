@@ -4,6 +4,7 @@
 //
 // Lock order (design 11.2): `flushLocks`, then `leadLocks`, then `eventLocks`. Code that holds one
 // of them never waits for one earlier in that list.
+import { errorMessage } from "@polvo/base";
 import type { Disposable, Logger, SpaceRef } from "@polvo/kernel";
 import {
   BUSY_CHILD_STATES,
@@ -107,10 +108,21 @@ export const isClosed = (c: Pick<Child, "closedAt">): boolean => c.closedAt !== 
 export const isScratch = (c: Pick<Child, "kind">): boolean => c.kind === "scratch";
 
 /** The refusal of a merge, a sync or checks for a scratch child, naming its agent. */
-export async function noFolder(space: SpaceRef, child: Child): Promise<OrchestrationRefusal> {
-  const thread = await getThread(space, child.childThreadId).catch(() => null);
+export async function noFolder(
+  ctx: Ctx,
+  space: SpaceRef,
+  child: Child,
+): Promise<OrchestrationRefusal> {
+  const unread = (err: unknown) => {
+    ctx.log.warn(
+      { err, childId: child.id },
+      "could not read a scratch child's agent: the child is named",
+    );
+    return null;
+  };
+  const thread = await getThread(space, child.childThreadId).catch(unread);
   const name = thread?.agentId
-    ? ((await getAgent(space, thread.agentId).catch(() => null))?.name ?? null)
+    ? ((await getAgent(space, thread.agentId).catch(unread))?.name ?? null)
     : null;
   return refuse("no_folder", sentences.noFolder(name || child.title));
 }
@@ -127,7 +139,11 @@ export async function changedNothing(ctx: Ctx, space: SpaceRef, child: Child): P
     if (!childRef) return false;
     const s = await ctx.engine.sessions.status(space, childSession.id);
     return !!s.status && s.status.clean && s.status.appCommits === 0;
-  } catch {
+  } catch (err) {
+    ctx.log.debug(
+      { err, childId: child.id },
+      "could not read a child's copy: it reports as before",
+    );
     return false;
   }
 }
@@ -235,8 +251,7 @@ export async function copiesOf(ctx: Ctx, space: SpaceRef, child: Child): Promise
  */
 export function listen(ctx: Ctx): Disposable[] {
   const { engine, deps, eventLocks, log } = ctx;
-  const failed = (what: string) => (err: unknown) =>
-    log.error({ err: deps.redactor.redactError(err) }, what);
+  const failed = (what: string) => (err: unknown) => log.error({ err }, what);
   const spaceOf = (spaceId: string): SpaceRef | null => ctx.spaces.get(spaceId)?.space ?? null;
   const onChild = (
     space: SpaceRef,
@@ -449,7 +464,7 @@ export async function closeChild(
       await ctx.workspaces.removeChild(childRef, { keepBranch: true });
     } catch (err) {
       if (isBusyError(err)) return refuse("child_busy", sentences.childBusy(child.title));
-      const why = ctx.deps.redactor.redact(err instanceof Error ? err.message : String(err));
+      const why = ctx.deps.redactor.redact(errorMessage(err));
       return refuse("unavailable", `${child.title} could not be closed: ${why}`);
     }
     await updateSession(space, childSession.id, { checkoutPath: null });
@@ -460,7 +475,7 @@ export async function closeChild(
     try {
       await ctx.workspaces.removeDirectory({ path: childSession.checkoutPath, runAs: rt.runAs });
     } catch (err) {
-      const why = ctx.deps.redactor.redact(err instanceof Error ? err.message : String(err));
+      const why = ctx.deps.redactor.redact(errorMessage(err));
       return refuse("unavailable", `${child.title} could not be closed: ${why}`);
     }
     await updateSession(space, childSession.id, { checkoutPath: null });

@@ -1,6 +1,8 @@
 // Stage `cluster`: theme clusters, then stories. Ported from cib `apps/pulse/src/cluster.ts`
 // (online clustering with running-mean centroids, topic fit) and `packages/research/src/stories.ts`
 // (items about one event become one story; social posts join as reactions).
+import type { Logger } from "@polvo/kernel";
+
 import { BudgetRefused } from "../spend.js";
 import { fence, parseJsonObject } from "../text/prompt.js";
 import { cosine, PREFIX, runningMean } from "../text/vec.js";
@@ -104,6 +106,7 @@ export async function clusterItems(
     embed?: (texts: string[]) => Promise<number[][]>;
     sameStoryAs?: SameStoryAs;
     maxAsks?: number;
+    log?: Pick<Logger, "warn">;
   } = {},
 ): Promise<{
   states: StoryState[];
@@ -119,7 +122,8 @@ export async function clusterItems(
     try {
       vecs = await opts.embed(usable.map((it) => embedInput(headlineOf(it))));
       if (vecs.length !== usable.length) vecs = null;
-    } catch {
+    } catch (err) {
+      opts.log?.warn({ err }, "embeddings unavailable, stories match on URL and headline only");
       vecs = null;
     }
     const bare = states.filter((s) => !s.vecs.length).slice(-MAX_EXISTING_EMBEDS);
@@ -127,8 +131,9 @@ export async function clusterItems(
       try {
         const sv = await opts.embed(bare.map((s) => embedInput(s.title)));
         if (sv.length === bare.length) bare.forEach((s, i) => s.vecs.push(sv[i]!));
-      } catch {
-        /* those stories match on URL and headline only */
+      } catch (err) {
+        // Those stories match on URL and headline only.
+        opts.log?.warn({ err }, "embeddings of existing stories unavailable");
       }
     }
   }
@@ -237,6 +242,7 @@ async function stories(env: StageEnv, counts: Counts): Promise<void> {
   const { states, assignments, asks } = await clusterItems(items, open, {
     embed: (texts) => env.clients.embed.embed(texts, env.signal),
     ...(sameStoryAs ? { sameStoryAs } : {}),
+    log: env.log,
   });
   if (asks) add(counts, "same_story_checks", asks);
   const touched = [...new Set(assignments.map((a) => a.state))];

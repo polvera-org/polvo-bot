@@ -1,6 +1,7 @@
 // What `spawn` does (design 11.4): a child chat with its own copy, cut from the lead's tip
 // (stacked, after the lead's unsaved work is committed under the lead's run lease) or from the
 // base branch (independent), and its task sent. The call does not wait for the child's run.
+import { clip, errorMessage } from "@polvo/base";
 import type { SpaceRef } from "@polvo/kernel";
 import {
   countLiveChildren,
@@ -23,7 +24,7 @@ import type { Agent, Child, ChildKind, Workspace } from "@polvo/db";
 
 import { billingQuery, describeRefusal } from "../budget/index.js";
 import { isEngineError } from "../core/errors.js";
-import { clip, firstLine } from "../core/util.js";
+import { firstLine } from "../core/util.js";
 import { helperKeeps, intersectGrants, ownGrants } from "../delegation/grants.js";
 import type { HostToolContext, HostToolResult } from "../extension/index.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
@@ -81,8 +82,7 @@ async function spawnLocked(
   const space: SpaceRef = scope.space;
   const rt = scope.rt;
   const leadThreadId = lead.thread.id;
-  const redact = (err: unknown) =>
-    deps.redactor.redact(err instanceof Error ? err.message : String(err));
+  const redact = (err: unknown) => deps.redactor.redact(errorMessage(err));
 
   const facts = {
     agents: await listAgents(space),
@@ -168,11 +168,14 @@ async function spawnLocked(
   if (kind === "stacked") {
     const leadRef = checkoutRefOf(ctx.spaces, rt, leadSession);
     if (!leadRef) return refuse("needs_repository", sentences.noCopy);
-    const pending = await workspaces.pendingMerge(leadRef).catch(() => null);
+    const pending = await workspaces.pendingMerge(leadRef).catch((err: unknown) => {
+      ctx.log.warn({ err, leadThreadId }, "could not read the lead's pending merge: none assumed");
+      return null;
+    });
     if (pending)
       return refuse(
         "merge_in_progress",
-        sentences.mergeInProgress(await whoseBranch(space, leadThreadId, pending.from)),
+        sentences.mergeInProgress(await whoseBranch(ctx, space, leadThreadId, pending.from)),
       );
     const lease = engine.runs.leaseOf(scope.runId);
     if (!lease) return refuse("unavailable", sentences.noLease);
@@ -223,9 +226,7 @@ async function spawnLocked(
   } catch (err) {
     await engine.threads
       .archive(space, ref.threadId, { host: true })
-      .catch((e: unknown) =>
-        ctx.log.error({ err: deps.redactor.redactError(e) }, "could not archive a child chat"),
-      );
+      .catch((e: unknown) => ctx.log.error({ err: e }, "could not archive a child chat"));
     return refuse("unavailable", sentences.unavailable(redact(err)));
   }
 
@@ -287,7 +288,7 @@ async function spawnLocked(
 /** A child whose task could not be sent: its copy goes (the branch stays), its chat is archived. */
 async function abandon(ctx: Ctx, space: SpaceRef, child: Child, wd: Workdir): Promise<void> {
   const failed = (what: string) => (err: unknown) =>
-    ctx.log.error({ childId: child.id, err: ctx.deps.redactor.redactError(err) }, what);
+    ctx.log.error({ childId: child.id, err }, what);
   if (wd.checkout)
     await ctx.workspaces
       .removeChild(wd.checkout, { keepBranch: true })
@@ -305,13 +306,24 @@ async function abandon(ctx: Ctx, space: SpaceRef, child: Child, wd: Workdir): Pr
 const isNone = (folder: string | undefined): boolean => folder?.trim().toLowerCase() === "none";
 
 /** The title of the lead's child on `branch`, or the branch itself. */
-async function whoseBranch(space: SpaceRef, leadThreadId: string, branch: string): Promise<string> {
+async function whoseBranch(
+  ctx: Ctx,
+  space: SpaceRef,
+  leadThreadId: string,
+  branch: string,
+): Promise<string> {
   const found = await (async () => {
     for (const c of await listChildren(space, leadThreadId)) {
       const s = await ensureCurrentSegment(space, c.childThreadId);
       if (s.branch === branch) return c.title;
     }
     return null;
-  })().catch(() => null);
+  })().catch((err: unknown) => {
+    ctx.log.warn(
+      { err, leadThreadId },
+      "could not name the child on a branch: the branch is named",
+    );
+    return null;
+  });
   return found ?? branch;
 }

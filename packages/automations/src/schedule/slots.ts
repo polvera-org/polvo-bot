@@ -46,6 +46,7 @@ export function isSchedule(at: string): boolean {
     parseAt(at);
     return true;
   } catch {
+    // ignore: the answer is "not a schedule"
     return false;
   }
 }
@@ -56,6 +57,7 @@ export function isTimeZone(tz: string): boolean {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
     return true;
   } catch {
+    // ignore: the answer is "not a known zone"
     return false;
   }
 }

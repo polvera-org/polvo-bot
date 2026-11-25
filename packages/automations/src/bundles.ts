@@ -113,7 +113,7 @@ export function renderParams(
   };
 }
 
-/** The longest automation name the owner can save (`automations.ts` `checkInput`). */
+/** The longest automation name the owner can save (`service/save.ts` `checkInput`). */
 const NAME_MAX = 120;
 
 /**

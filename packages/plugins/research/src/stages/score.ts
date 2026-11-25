@@ -76,6 +76,7 @@ const hostOf = (url: string) => {
   try {
     return new URL(url).hostname;
   } catch {
+    // ignore: not a URL, so the text itself stands for the host
     return url;
   }
 };

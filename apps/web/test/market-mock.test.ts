@@ -210,7 +210,7 @@ describe("market mock: adding, undoing, removing", () => {
       }>(s, "GET", `/agents/${res.body.id}`)
     ).body;
     expect(agent.isBundled).toBe(true);
-    expect(agent.bundledVersion).toBe("2");
+    expect(agent.bundledVersion).toBe("3");
     expect(agent.skills).toHaveLength(2);
     expect(agent.traits).toEqual(["warm", "quick", "asks-first"]);
     const again = await call(s, "POST", `/market/${enc("core/juno")}/install`);

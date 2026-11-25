@@ -44,7 +44,7 @@ export function createModelCache(o: {
   async function list(gen: number): Promise<HarnessModel[]> {
     const live = await Promise.resolve()
       .then(o.load)
-      .catch(() => null);
+      .catch(() => null); // ignore: no live list means the curated one, tried again after retryMs
     const ok = live !== null && live.length > 0;
     const models = live && ok ? live : CURSOR_MODELS;
     // A listing started before an invalidate does not overwrite what comes after it.

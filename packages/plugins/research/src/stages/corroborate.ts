@@ -16,7 +16,7 @@ import {
 } from "../text/urls.js";
 import { parseFeedXml } from "../text/xml.js";
 import { stageCountSince } from "../store/runs.js";
-import { add, box, errorText, ESTIMATE, localDayStart, type Counts, type StageEnv } from "./env.js";
+import { add, box, ESTIMATE, localDayStart, type Counts, type StageEnv } from "./env.js";
 import { decodeArticleLink, newsSearchUrl, SONAR_MODEL, stripPublisher } from "./sources.js";
 
 export const MAX_OUTLETS = 5;
@@ -118,7 +118,8 @@ async function searchNews(env: StageEnv, title: string, signal: AbortSignal): Pr
       maxBytes: 2 * 1024 * 1024,
     });
     return res.status === 200 ? parseNewsCandidates(res.text) : [];
-  } catch {
+  } catch (err) {
+    env.log.warn({ err }, "news search for corroboration failed; no candidates from it");
     return [];
   }
 }
@@ -184,7 +185,8 @@ async function gate(env: StageEnv, story: Story, candidates: Candidate[], counts
         env.signal,
       );
       if (vecs.length !== articles.length + 1) vecs = null;
-    } catch {
+    } catch (err) {
+      env.log.warn({ err, storyId: story.id }, "embeddings unavailable for corroboration");
       vecs = null;
     }
   }
@@ -264,7 +266,7 @@ export async function corroborateStory(
         else {
           usedSonar = true;
           add(counts, "sonar_failed");
-          env.log.warn({ err: errorText(err) }, "corroboration search failed");
+          env.log.warn({ err }, "corroboration search failed");
         }
       }
     }
@@ -328,7 +330,7 @@ export async function corroborate(env: StageEnv): Promise<Counts> {
       for (const [k, v] of Object.entries(result.counts)) add(counts, k, v);
     } catch (err) {
       add(counts, "failed");
-      env.log.warn({ err: errorText(err), storyId: story.id }, "corroborating a story failed");
+      env.log.warn({ err, storyId: story.id }, "corroborating a story failed");
     }
   }
   return counts;

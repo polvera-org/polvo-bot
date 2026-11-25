@@ -1,6 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 
+import { errorMessage } from "@polvo/base";
 import * as sqliteVec from "sqlite-vec";
+
+import { DbError } from "../db-error.js";
 
 /**
  * sqlite-vec on SQLite. `rs_embeddings.vec` / `rs_clusters.centroid` hold JSON text; KNN over
@@ -19,9 +22,10 @@ export function loadVec(db: DatabaseSync): void {
   try {
     sqliteVec.load(db);
   } catch (err) {
-    throw new Error(
+    throw new DbError(
+      "unsupported",
       `SQLite needs the sqlite-vec extension, and it did not load on this platform ` +
-        `(${process.platform}-${process.arch}): ${(err as Error).message}. ` +
+        `(${process.platform}-${process.arch}): ${errorMessage(err)}. ` +
         "Install the sqlite-vec build for this platform, or use Postgres (POLVO_DB=postgres://…).",
       { cause: err },
     );

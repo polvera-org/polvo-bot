@@ -82,6 +82,7 @@ export async function chat(r: ChatRequest): Promise<ChatResult> {
       try {
         json = await res.json();
       } catch {
+        // ignore: a body that is not JSON is the "empty" failure, reported as such
         return { ok: false, failure: "empty", detail: "response body is not JSON", costMicrousd: 0 };
       }
       const cost = usdToMicrousd(pick(json, ["usage", "cost"]));
@@ -93,7 +94,7 @@ export async function chat(r: ChatRequest): Promise<ChatResult> {
     })();
     const winner = await Promise.race([run, timedOut]);
     if (winner === "timeout") {
-      void run.catch(() => undefined);
+      void run.catch(() => undefined); // ignore: the timeout is the answer; a late failure has no reader
       return { ok: false, failure: "timeout", detail: "timeout", costMicrousd: 0 };
     }
     return winner;
@@ -122,7 +123,7 @@ export function parseFirstJsonObject(text: string): unknown {
     const whole: unknown = JSON.parse(t);
     if (whole !== null && typeof whole === "object" && !Array.isArray(whole)) return whole;
   } catch {
-    /* fall through to extraction */
+    // ignore: not JSON as a whole, so look for an object inside it
   }
   let from = t.indexOf("{");
   while (from !== -1) {
@@ -145,6 +146,7 @@ export function parseFirstJsonObject(text: string): unknown {
           try {
             return JSON.parse(t.slice(from, i + 1)) as unknown;
           } catch {
+            // ignore: balanced but not JSON; try the next "{"
             break;
           }
         }

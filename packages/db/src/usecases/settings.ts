@@ -15,6 +15,9 @@
  * reference holds; credential ciphertext is kept as it is, so the importing instance needs the
  * same `CREDENTIALS_MASTER_KEY` (the key is bound to the space and credential ids, which move too).
  */
+import { errorMessage, isRecord } from "@polvo/base";
+
+import { DbError } from "../db-error.js";
 import { inLandlordTx, inSpaceTx, onLandlord, onSpace } from "../scope.js";
 import type { Db, SpaceRef } from "../db.js";
 import { createSpaceStorage, purgeInstance } from "../repos/landlord.js";
@@ -52,12 +55,10 @@ export type SettingsErrorCode =
   | "import_failed";
 
 /** A settings export or import that cannot go on; `code` says why, `cause` keeps the driver's error. */
-export class SettingsTransferError extends Error {
-  readonly code: SettingsErrorCode;
+export class SettingsTransferError extends DbError<SettingsErrorCode> {
   constructor(code: SettingsErrorCode, message: string, options?: ErrorOptions) {
-    super(message, options);
+    super(code, message, options);
     this.name = "SettingsTransferError";
-    this.code = code;
   }
 }
 
@@ -251,9 +252,6 @@ export interface ImportSettingsSummary {
   rows: Record<string, number>;
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
 function invalid(message: string): never {
   throw new SettingsTransferError("bundle_invalid", `Not a polvo settings bundle: ${message}`);
 }
@@ -397,14 +395,14 @@ export async function importSettings(
       await inSpaceTx(s, (db) => writeScope(db, "space", s.schemaName, s.tables, counts));
     }
   } catch (err) {
-    const why = err instanceof Error ? err.message : String(err);
+    const why = errorMessage(err);
     try {
       await purgeInstance();
     } catch (purgeErr) {
       throw new SettingsTransferError(
         "import_failed",
         `Import failed (${why}), and removing what it had written failed too ` +
-          `(${purgeErr instanceof Error ? purgeErr.message : String(purgeErr)}). ` +
+          `(${errorMessage(purgeErr)}). ` +
           "Start again from a new, empty database.",
         { cause: err },
       );

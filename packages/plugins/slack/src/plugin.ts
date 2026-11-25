@@ -382,7 +382,7 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
                 timestamp: m.ts,
                 name: WORKING_REACTION,
               })
-              .catch(() => undefined);
+              .catch(() => undefined); // ignore: a working mark left behind is cosmetic
         },
       };
       const channel = makeChannel(ctx, rt, hooks);
@@ -448,7 +448,7 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
               target: r.externalId,
               detail: { sender: r.sender, place: r.place },
             })
-            .catch(() => undefined);
+            .catch((err) => ctx.log.warn({ err }, "slack rejection could not be audited"));
           return;
         }
         const { msg } = r;
@@ -462,7 +462,7 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
         working.set(markKey, queue);
         void rt.slack
           .call("reactions.add", { channel: at.channel, timestamp: at.ts, name: WORKING_REACTION })
-          .catch(() => undefined);
+          .catch(() => undefined); // ignore: the working mark is cosmetic
         const intake = ctx.services.maybe(Intake);
         if (!intake) {
           ctx.log.warn({}, "no Intake service: a Slack message was dropped");
@@ -500,7 +500,7 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
             if (s.kind === "connected" && !rt.identity)
               void rt.slack.identity().then(
                 (id) => void (rt.identity = id),
-                () => undefined,
+                () => undefined, // ignore: read again on the next connect
               );
           },
           log: ctx.log,

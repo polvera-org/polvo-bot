@@ -1,7 +1,7 @@
 // Publishing a branch (pr-proposals design 2.3): the push and the pull request, shared by a
 // proposal the owner approved and by the legacy approval cards (`executeApproved`). Credentials are
 // read for this call only, inside `withGitAuth`; nothing here returns or logs them.
-import type { SpaceRef } from "@polvo/kernel";
+import type { Logger, SpaceRef } from "@polvo/kernel";
 import { POLVO_REMOTE_BRANCH_RE, isWorkspaceError } from "@polvo/workspaces";
 import type { CheckoutRef, GitAuth, Workspaces } from "@polvo/workspaces";
 
@@ -24,6 +24,7 @@ export function nextRemoteNames(name: string, tipSha: string): string[] {
 export interface PublishDeps {
   workspaces: Workspaces;
   credentials: CredentialStore;
+  log: Logger;
 }
 
 /** One push, and the pull request after it. Everything is checked again by `workspaces.push`. */
@@ -72,7 +73,10 @@ export async function publishBranch(
 ): Promise<Published> {
   const { workspaces } = d;
   let remoteBranch = b.remoteBranch;
-  const recordedNow = await workspaces.remoteBranchOf(b.ref).catch(() => null);
+  const recordedNow = await workspaces.remoteBranchOf(b.ref).catch((err: unknown) => {
+    d.log.debug({ err }, "could not read the recorded remote branch: the push only creates");
+    return null;
+  });
   const createOnly = POLVO_REMOTE_BRANCH_RE.test(remoteBranch) && remoteBranch !== recordedNow;
   const names = createOnly ? nextRemoteNames(remoteBranch, b.tipSha) : [remoteBranch];
   const push = async (auth?: GitAuth) => {

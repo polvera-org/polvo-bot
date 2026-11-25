@@ -31,6 +31,7 @@ export {
   type AuthLender,
   type ClaudeAuth,
 } from "./auth.js";
+export { ClaudeError, type ClaudeErrorCode } from "./errors.js";
 export { mcpConfigJson, skillDirName, skillMarkdown, SKILLS_PLUGIN_NAME } from "./files.js";
 export {
   CLAUDE_DEFAULT_MODEL,

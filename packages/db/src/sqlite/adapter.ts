@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import type { Db, SpaceRef } from "../db.js";
+import { DbError } from "../db-error.js";
 import { SpaceNotFoundError } from "../errors.js";
 import type { Adapter } from "../scope.js";
 import { SCHEMA_NAME_RE } from "../tenant.js";
@@ -89,7 +90,7 @@ let active: SqliteDatabase | undefined;
 
 /** The SQLite database `openDatabase` opened, for space provisioning (`migrateSpace`, `destroySpace`). */
 export function activeSqlite(): SqliteDatabase {
-  if (!active) throw new Error("no SQLite database is open");
+  if (!active) throw new DbError("config", "no SQLite database is open");
   return active;
 }
 
@@ -275,13 +276,13 @@ export function openSqlite(dir: string): SqliteDatabase {
 
   const spacePath = (schemaName: string): string => {
     if (!SCHEMA_NAME_RE.test(schemaName))
-      throw new Error(`invalid space schema name: ${schemaName}`);
+      throw new DbError("invalid", `invalid space schema name: ${schemaName}`);
     return join(dir, "spaces", `${schemaName}.db`);
   };
 
   /** A space's file. Only `create` (migrateSpace) makes a missing one; else a purged or unknown space throws. */
   const spaceFile = (schemaName: string, create = false): File => {
-    if (closed) throw new Error("the SQLite database is closed");
+    if (closed) throw new DbError("config", "the SQLite database is closed");
     let file = files.get(schemaName);
     if (!file) {
       const path = spacePath(schemaName);
@@ -293,7 +294,7 @@ export function openSqlite(dir: string): SqliteDatabase {
   };
 
   const landlordFile = (): File => {
-    if (closed || !landlord) throw new Error("the SQLite database is closed");
+    if (closed || !landlord) throw new DbError("config", "the SQLite database is closed");
     return landlord;
   };
 
