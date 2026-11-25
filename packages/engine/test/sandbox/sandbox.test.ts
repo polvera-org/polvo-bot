@@ -44,7 +44,7 @@ import {
   type SandboxSession,
   type SlotOps,
 } from "../../src/sandbox/index.js";
-import { sandboxEnv, sandboxPath, shimDir } from "../../src/sandbox/slot.js";
+import { SlotError, sandboxEnv, sandboxPath, shimDir } from "../../src/sandbox/slot.js";
 import type { EgressProxy } from "../../src/egress/index.js";
 import { NETNS_LAUNCHER, netnsArgv } from "../../src/sandbox/netns.js";
 import type { StepNetwork } from "../../src/sandbox/runtime.js";
@@ -317,6 +317,51 @@ describe("Sandbox.exec queued for a slot (soak1 re-run: the wait counted toward 
     stop.abort();
     const [, b] = await Promise.all([first, second]);
     expect(b.steps).toEqual([]);
+  });
+});
+
+describe("Sandbox.exec stopped while the slot is prepared (github loop: a bound hit read as a broken sandbox)", () => {
+  const q = { pluginId: "github", sessionId: "s" };
+  /** The copy into the slot runs `archive` instead of `git archive`: it never ends on its own. */
+  function copyRuns(archive: string[]) {
+    const rec = recordingOps();
+    const command = rec.ops.command;
+    rec.ops.command = (argv, as, limits, o) =>
+      argv.includes("archive") ? { bin: archive[0]!, args: archive.slice(1) } : command(argv, as, limits, o);
+    return rec.ops;
+  }
+
+  it("a bound that ends during the copy answers boundHit, not an unavailable sandbox", async () => {
+    const out = await sandbox({ ops: copyRuns(["sleep", "30"]) }).exec(SPACE, {
+      ...q,
+      steps: [step("true")],
+      boundMs: 300,
+    });
+    expect(out).toEqual({ steps: [], boundHit: true });
+  });
+
+  it("the caller's stop during the copy answers no steps, without boundHit", async () => {
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 300);
+    const out = await sandbox({ ops: copyRuns(["sleep", "30"]) }).exec(SPACE, {
+      ...q,
+      steps: [step("true")],
+      boundMs: 60_000,
+      signal: stop.signal,
+    });
+    expect(out).toEqual({ steps: [] });
+  });
+
+  it("a copy that fails on its own is still an unavailable sandbox, with the slot's error as cause", async () => {
+    const err: unknown = await sandbox({ ops: copyRuns(["false"]) })
+      .exec(SPACE, { ...q, steps: [step("true")], boundMs: 60_000 })
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(err).toMatchObject({ name: "EngineError", code: "unavailable" });
+    expect((err as Error).cause).toBeInstanceOf(SlotError);
+    expect((err as Error).cause).toMatchObject({ code: "failed" });
   });
 });
 

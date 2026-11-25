@@ -106,7 +106,7 @@ export async function copyCommitted(
     { timeoutMs: COPY_TIMEOUT_MS, ...(o.signal ? { signal: o.signal } : {}) },
   ).finally(releaseUser);
   if (result.timedOut) throw new SlotError("copying the checkout took longer than 5 minutes");
-  if (o.signal?.aborted) throw new SlotError("aborted");
+  if (o.signal?.aborted) throw new SlotError("aborted", "aborted");
   if (result.from !== 0) throw new SlotError(`git archive failed (exit ${result.from}): ${result.errs.from.trim()}`);
   if (result.to !== 0) throw new SlotError(`extracting the copy failed (exit ${result.to}): ${result.errs.to.trim()}`);
 }
@@ -182,7 +182,8 @@ export async function copyHistory(
       ),
       { cwd: "/", env: gitEnv, timeoutMs: COPY_TIMEOUT_MS, max: 256 * 1024, ...signal },
     );
-    if (planned.timedOut || o.signal?.aborted) throw new SlotError("reading the change's history was cut short");
+    if (o.signal?.aborted) throw new SlotError("reading the change's history was cut short", "aborted");
+    if (planned.timedOut) throw new SlotError("reading the change's history was cut short");
     if (planned.code !== 0) throw new SlotError(`reading the change's history failed (exit ${planned.code}): ${planned.output.trim().slice(-400)}`);
     const plan = historyPlan(planned.output, o.rev);
     const pack = ops.command(["/bin/sh", "-c", HISTORY_PACK_SCRIPT, "polvo-pack", o.gitDir], o.sourceAs, false);
@@ -207,7 +208,7 @@ export async function copyHistory(
       { timeoutMs: COPY_TIMEOUT_MS, ...signal },
     );
     if (result.timedOut) throw new SlotError("copying the change's history took longer than 5 minutes");
-    if (o.signal?.aborted) throw new SlotError("aborted");
+    if (o.signal?.aborted) throw new SlotError("aborted", "aborted");
     if (result.from !== 0) throw new SlotError(`packing the change's history failed (exit ${result.from}): ${result.errs.from.trim()}`);
     if (result.to !== 0) throw new SlotError(`making the copy's repository failed (exit ${result.to}): ${result.errs.to.trim()}`);
     return { base: plan.base };

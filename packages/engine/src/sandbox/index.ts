@@ -224,7 +224,7 @@ export function createSandbox(d: SandboxDeps): SandboxService {
         ok: false,
         kind: "not_configured",
         reason:
-          "This install has no sandbox users: POLVO_UNTRUSTED_POOL is not set. Add a uid range for sandboxed checks (for example 62001-62004), rerun deploy.sh install and restart polvo-api.",
+          "This install has no sandbox users: POLVO_UNTRUSTED_POOL is not set. Add a uid range for sandboxed checks (for example 62001-62004), set it up as deploy/workspace/README.md#sandboxed-checks-github-auto-fix says and restart polvo-api.",
       };
     return { ok: true };
   };
@@ -394,9 +394,20 @@ export function createSandbox(d: SandboxDeps): SandboxService {
       }
       return { steps: results };
     } catch (err) {
+      // Stopped while the slot was prepared (the caller, or the bound): not a broken sandbox. What
+      // ran is the answer, and `exec` says whether the bound stopped it; the caller retries later.
+      if (err instanceof SlotError && signal.signal?.aborted) {
+        d.log.info({ uid, err }, "sandbox: stopped while the slot was prepared");
+        return { steps: results };
+      }
       if (err instanceof SlotError) {
         d.log.warn({ uid, err }, "sandbox: could not prepare the slot");
-        throw new EngineError("unavailable", `The sandbox could not be prepared: ${d.redactor.redact(err.message)}`);
+        throw new EngineError(
+          "unavailable",
+          `The sandbox could not be prepared: ${d.redactor.redact(err.message)}`,
+          undefined,
+          { cause: err },
+        );
       }
       throw err;
     } finally {

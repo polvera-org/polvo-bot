@@ -6,7 +6,7 @@
 // to files it could already write. The host only ever creates and chowns two empty folders it has
 // just made itself, in a parent no one else can write.
 //
-// Layout, under DATA/untrusted/ (polvo:polvo 0711, made by `deploy.sh install`):
+// Layout, under DATA/untrusted/ (polvo:polvo 0711, made by the workspace image's entrypoint):
 //   bin/            polvo 0755: the `pnpm` fallback every slot finds last on its PATH
 //   slot-<uid>/     polvo 0711: the slot may enter, never list or create
 //     home/         <uid>:<uid> 0700: HOME, TMPDIR, the pnpm caches
@@ -42,6 +42,7 @@ import type { Stats } from "node:fs";
 import { chmod, lchown, lstat, mkdir, readdir, rename, rm, rmdir, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { CodedError } from "@polvo/base";
 import { privilegedCommand, type RunAs } from "@polvo/workspaces";
 
 import { netnsArgv } from "./netns.js";
@@ -230,9 +231,12 @@ export function defaultSlotOps(): SlotOps {
 
 // --- the slot's folders -----------------------------------------------------------------------
 
-export class SlotError extends Error {
-  constructor(message: string) {
-    super(message);
+/** `aborted`: the batch's signal stopped the copy; `failed`: anything else that left no slot. */
+export type SlotErrorCode = "failed" | "aborted";
+
+export class SlotError extends CodedError<SlotErrorCode> {
+  constructor(message: string, code: SlotErrorCode = "failed") {
+    super(code, message);
     this.name = "SlotError";
   }
 }
