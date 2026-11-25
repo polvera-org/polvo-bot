@@ -22,14 +22,21 @@ export function shortReason(detail: string): string {
   return line.length > 160 ? `${line.slice(0, 159)}…` : line;
 }
 
-/** Turns a `@polvo/workspaces` refusal into the engine's typed error. Other errors pass through. */
+/**
+ * Turns a `@polvo/workspaces` refusal into the engine's typed error, with the refusal as its
+ * cause (logs keep it; a response body never does). Other errors pass through.
+ */
 export function asEngineError(err: unknown, redactor: SecretRedactor): unknown {
   if (!isWorkspaceError(err)) return err;
+  const cause = { cause: err };
   if (err.code === "busy")
     return new EngineError(
       "busy",
       "A run is active in this chat. Stop it or wait for it to finish.",
+      undefined,
+      cause,
     );
-  if (err.code === "notfound") return new EngineError("no_checkout", redactor.redact(err.message));
-  return new EngineError("refused", redactor.redact(err.message), { code: err.code });
+  if (err.code === "notfound")
+    return new EngineError("no_checkout", redactor.redact(err.message), undefined, cause);
+  return new EngineError("refused", redactor.redact(err.message), { code: err.code }, cause);
 }
