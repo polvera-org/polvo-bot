@@ -92,7 +92,7 @@ steps:
     title: "Claude profile — transport setting `cli | acp` on the existing plugin (default cli); adapter pin + recipe; CLI pin ≥ 2.1.323; `_meta.claudeCode.options` built from args.ts rules, `settingSources: []`, `allowDangerouslySkipPermissions: false`, `mcpServersDelivery: initialize`, model proxy env, thinking display; approvals setting (applies to the acp transport; deny rules stay on in both modes); argv-has-no-token test"
     depends_on: [acp-base, install-recipe]
     artifacts: [packages/plugins/claude/]
-    status: doing
+    status: done
 
   - id: codex-plugin
     phase: implement
