@@ -89,6 +89,8 @@ if [ ! -d "$BASE/mirror.git" ]; then
   as "$fetch_user" git --git-dir="$BASE/mirror.git" config remote.origin.fetch '+refs/heads/*:refs/heads/*'
 fi
 as "$fetch_user" git --git-dir="$BASE/mirror.git" fetch --quiet --prune origin
+# A clone of the mirror checks out dev.
+as "$fetch_user" git --git-dir="$BASE/mirror.git" symbolic-ref HEAD refs/heads/dev
 
 # The clone: the checks user's, from the mirror (another user's repository: safe.directory).
 if ! as "$CHECKS_USER" git config --global --get-all safe.directory | grep -qx "$BASE/mirror.git"; then
