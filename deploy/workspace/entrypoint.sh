@@ -1,27 +1,24 @@
 #!/bin/bash
 # entrypoint.sh: start the workspace container (docs/plans/workspace-container.design.md 3.1,
-# with the amendments of section 14). It replaces polvo-firewall.service and the fail-closed
-# ExecStartPre of polvo-api.service. Runs as root holding exactly the capabilities compose grants
+# with the amendments of section 14). Runs as root holding exactly the capabilities compose grants
 # (SETUID SETGID SETPCAP KILL CHOWN NET_ADMIN), in this order:
 #
 #   1. polvo's uid and gid: rewrite that one passwd/group line when POLVO_UID/POLVO_GID differ
-#      from the image's (the homelab's in-place data, design 5.3).
+#      from the image's (data mounted in place from an older install, design 5.3).
 #   2. The data folder: the top level as root (chmod BEFORE chown: root has no CAP_FOWNER once
 #      polvo owns it, spike S1 item 5), every missing subfolder as polvo. Nothing recursive.
 #   3. Render polvo.nft from POLVO_AGENT_POOL, POLVO_UNTRUSTED_POOL, POLVO_MAX_RUNS,
 #      POLVO_TEST_PG_URL and the container's ephemeral port range, then nft -c, nft -f and
 #      nft list. Any failure exits non-zero: no harness ever runs without the filter.
-#   4. umask 0007 (the unit's UMask).
+#   4. umask 0007.
 #   5. Set POLVO_WORKSPACE=container (only reached when 3 succeeded) and exec the command as
 #      polvo with exactly five ambient capabilities and no-new-privs. NET_ADMIN leaves every set,
 #      the bounding set included, so nothing in the container can change the table afterwards.
 #
-# The command: `serve` (the image's default) runs `polvo migrate`, then the API, as the unit
-# does. Anything else is run as given, after the same steps (checks and one-off commands).
+# The command: `serve` (the image's default) runs `polvo migrate`, then the API. Anything else is run as given, after the same steps (checks and one-off commands).
 #
-# The template's placeholders are filled the way `deploy.sh install` fills them. This is a second
-# copy of that renderer on purpose (design 3.1): deploy.sh keeps its own until the systemd path
-# is deleted, and the template file itself is shared, unchanged.
+# This is the template's only renderer (polvo.nft's header says what fills each placeholder);
+# scripts/polvo-nft-render.test.mjs runs its sed lines.
 set -euo pipefail
 umask 022
 
@@ -140,8 +137,8 @@ if [[ -n ${POLVO_UNTRUSTED_POOL:-} ]]; then
   ulast=$RANGE_LAST
 fi
 
-# The folders `deploy.sh install` makes ("Directories"), created as polvo when missing; existing
-# ones are left exactly as they are. "<path> <mode>" pairs.
+# The data folder's roots, created as polvo when missing; existing ones are left exactly as they
+# are. "<path> <mode>" pairs.
 dirs=()
 for d in repos checkouts scratch memory agent-home harness-state runs untrusted; do dirs+=("$d 0711"); done
 if ((ufirst)); then

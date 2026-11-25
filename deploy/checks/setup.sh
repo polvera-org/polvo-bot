@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # One-time setup of the check host for polvo-checks (the launcher next to this file). Run it as
 # root from a checkout you trust, after reading both files: it is the one time repository code
-# runs as root for the checks. Running it again updates the launcher and Node, and leaves the
-# mirror, the clone and the runs alone.
+# runs as root for the checks. Running it again updates the launcher and Node (when it changed),
+# and leaves the mirror, the clone and the runs alone: safe while a check runs.
 #
 #   sudo deploy/checks/setup.sh --fetch-user nicolas [--node /opt/polvo/work/node]
 #                               [--origin git@github.com:polvera-org/polvo-bot.git] [--uid 63999]
@@ -18,7 +18,7 @@
 #     /opt/polvo/checks/home, no login shell;
 #   - /opt/polvo/checks (root 0755) with node/ (root), mirror.git/ (the fetch user's bare mirror,
 #     branches only), repo/ (polvo-checks' clone of the mirror), out/, tmp/ and home/
-#     (polvo-checks);
+#     (polvo-checks), run/ (root: the launcher's Postgres request FIFO and answer);
 #   - /usr/local/sbin/polvo-checks (root 0755), a copy of the launcher; /etc/polvo-checks.conf;
 #     /opt/polvo/checks.lock.
 # Until dev has scripts/checks.mjs, check a branch that has it out once:
@@ -83,14 +83,20 @@ groups=$(id -nG "$CHECKS_USER")
 install -d -o root -g root -m 0755 /opt/polvo "$BASE"
 for d in home tmp; do install -d -o "$CHECKS_USER" -g "$CHECKS_USER" -m 0700 "$BASE/$d"; done
 install -d -o "$CHECKS_USER" -g "$CHECKS_USER" -m 0755 "$BASE/out"
+install -d -o root -g root -m 0755 "$BASE/run"
 
-# Node, root-owned: the checks user runs it and cannot change it.
-rm -rf "$BASE/node.new"
-cp -a "$node" "$BASE/node.new"
-chown -R root:root "$BASE/node.new"
-chmod -R go-w "$BASE/node.new"
-rm -rf "$BASE/node"
-mv "$BASE/node.new" "$BASE/node"
+# Node, root-owned: the checks user runs it and cannot change it. Left alone when it is the same
+# (no -r diff), so running setup again during a check does not pull Node from under it.
+if diff -rq --no-dereference "$node" "$BASE/node" >/dev/null 2>&1; then
+  echo "node: unchanged"
+else
+  rm -rf "$BASE/node.new"
+  cp -a "$node" "$BASE/node.new"
+  chown -R root:root "$BASE/node.new"
+  chmod -R go-w "$BASE/node.new"
+  rm -rf "$BASE/node"
+  mv "$BASE/node.new" "$BASE/node"
+fi
 
 # The mirror: the fetch user's, branches only.
 if [ ! -d "$BASE/mirror.git" ]; then

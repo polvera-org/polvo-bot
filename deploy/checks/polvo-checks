@@ -18,10 +18,17 @@
 #
 # Why a launcher (docs/plans/db-providers.review.md, round 3, M3): the slice and the Postgres
 # container need root, and the code under test is a branch's. So root runs only this file, which
-# never reads the repository: it sets polvo_checks.slice, takes the lock, starts the throwaway
-# Postgres itself with fixed arguments, and runs `node scripts/checks.mjs` as CHECKS_USER, a
-# system user in neither the docker nor the sudo group, with no new privileges and an empty
-# environment. Every folder it hands that user is created by setup.sh under a root-owned BASE, so
+# never runs the repository's code: it sets polvo_checks.slice, takes the lock, starts the
+# throwaway Postgres itself with fixed arguments, and runs `node scripts/checks.mjs` as
+# CHECKS_USER, a system user in neither the docker nor the sudo group, with no new privileges and
+# an empty environment.
+#
+# Postgres starts only when the run asks for it: a run whose scope has no database suite on pg
+# never pays for it. checks.mjs writes one byte into a FIFO (BASE/run/pg-request, root's, writable
+# by the checks user's group only) once it knows it needs Postgres; root starts the container and
+# writes the URL, or "error: …", to BASE/run/pg-url (root's, world-readable). Root reads one byte
+# and ignores what it is. A checks.mjs from before this (a ref that lacks it: its source has no
+# POLVO_CHECKS_PG_REQUEST, read with git as the checks user) gets Postgres up front, as before. Every folder it hands that user is created by setup.sh under a root-owned BASE, so
 # nothing here follows a path the user controls. The user's clone fetches from a bare mirror that
 # FETCH_USER (the owner, who has GitHub access) refreshes first; the checks user holds no
 # credential. checks.mjs handles --ref itself (as the checks user) and re-runs the checked-out
@@ -35,6 +42,7 @@
 #     out/                              --dir: runs/<id>/ (summary.txt, exit-code, logs), latest
 #     tmp/                              the runs' temp files (POLVO_CHECKS_TMP)
 #     home/                             the checks user's HOME (pnpm store, caches)
+#     run/                              root 0755: the Postgres request FIFO and answer (above)
 #   /opt/polvo/checks.lock              the lock (root-owned)
 #   /etc/polvo-checks.conf              FETCH_USER=<name> (optional; no fetch without it)
 #
@@ -68,13 +76,14 @@ inner=""
 limit="90%"
 memory=""
 pg=1
+ref=""
 pass=()
 while [ $# -gt 0 ]; do
   arg=$1
   shift
   # --opt=value → --opt value, for the options read here.
   case $arg in
-    --limit=* | --memory=* | --backends=* | --inner=* | --dir=* | --lock=*)
+    --limit=* | --memory=* | --backends=* | --ref=* | --inner=* | --dir=* | --lock=*)
       set -- "${arg#*=}" "$@"
       arg=${arg%%=*}
       ;;
@@ -105,6 +114,12 @@ while [ $# -gt 0 ]; do
       [ $# -gt 0 ] || die "--backends needs a value"
       case ",$1," in *,pg,*) pg=1 ;; *) pg=0 ;; esac
       pass+=(--backends "$1")
+      shift
+      ;;
+    --ref)
+      [ $# -gt 0 ] || die "--ref needs a value"
+      ref=$1
+      pass+=(--ref "$1")
       shift
       ;;
     --dir | --lock) die "$arg is fixed here ($BASE/out, $LOCK)" ;;
@@ -237,7 +252,12 @@ end_run() {
 }
 die() { end_run 2 "$@"; }
 cleanup() {
+  if [ -n "${server:-}" ]; then
+    kill "$server" 2>/dev/null || true
+    wait "$server" 2>/dev/null || true
+  fi
   docker rm -f "$container" >/dev/null 2>&1 || true
+  rm -f -- "$BASE/run/pg-request" "$BASE/run/pg-url" "$BASE/run/pg-url.new"
 }
 trap cleanup EXIT
 trap 'end_run 130 "stopped"' INT TERM HUP
@@ -268,25 +288,79 @@ if [ -n "$fetch_user" ] && [ -d "$BASE/mirror.git" ]; then
     echo "warning: the mirror fetch failed: checking what it already has"
 fi
 
+# The run's Postgres: started with fixed arguments; sets pg_url, or pg_error and returns 1.
 pg_url=""
-if [ "$pg" = 1 ]; then
+pg_error=""
+start_pg() {
+  local port
   docker run -d --name "$container" --label polvo-checks=1 --cgroup-parent="$SLICE" \
     --oom-score-adj=500 -p 127.0.0.1::5432 \
     -e POSTGRES_USER=polvo -e POSTGRES_PASSWORD=polvo -e POSTGRES_DB=polvo_check \
     --shm-size=256m "$PG_IMAGE" postgres -c fsync=off -c synchronous_commit=off \
-    -c full_page_writes=off -c max_connections=400 >/dev/null || die "docker run failed"
+    -c full_page_writes=off -c max_connections=400 >/dev/null || {
+    pg_error="docker run failed"
+    return 1
+  }
   port=$(docker port "$container" 5432/tcp | sed -n 's/^127\.0\.0\.1:\([0-9]*\)$/\1/p' | head -1)
-  [ -n "$port" ] || die "no port for $container"
+  [ -n "$port" ] || {
+    pg_error="no port for $container"
+    return 1
+  }
   ready() { docker exec "$container" pg_isready -q -h 127.0.0.1 -U polvo -d polvo_check; }
   # pg_isready answers once during the image's init (a unix-socket-only server): ask twice.
   for _ in $(seq 90); do
     if ready && sleep 1 && ready; then
       pg_url="postgres://polvo:polvo@127.0.0.1:$port"
-      break
+      return 0
     fi
     sleep 1
   done
-  [ -n "$pg_url" ] || die "Postgres did not answer within 90 s"
+  pg_error="Postgres did not answer within 90 s"
+  return 1
+}
+
+# Whether the checks.mjs that will run asks for Postgres (above). Its source is read as the checks
+# user with git, from the ref's tree (fetched from the mirror first) or HEAD's; nothing of the
+# repository runs, and what comes back only picks between two safe paths.
+asks_for_pg() {
+  local src
+  src=$(as_user "$CHECKS_USER" sh -c '
+    cd "$1" || exit 1
+    [ -z "$2" ] || git fetch --quiet origin 2>/dev/null || true
+    c=$(git rev-parse --verify --quiet --end-of-options "${2:-HEAD}^{commit}") || exit 1
+    git cat-file blob "$c:scripts/checks.mjs"' sh "$BASE/repo" "$ref" 2>/dev/null | head -c 4000000) || true
+  case $src in *POLVO_CHECKS_PG_REQUEST*) return 0 ;; *) return 1 ;; esac
+}
+
+# Serves one request: waits for a byte in the FIFO, starts Postgres, writes the answer. In the
+# background, so checks.mjs runs in the foreground as before.
+pg_request=$BASE/run/pg-request
+pg_answer=$BASE/run/pg-url
+serve_pg() {
+  local reply
+  exec 8<>"$pg_request"
+  read -r -n 1 -u 8 _ || exit 0
+  if start_pg; then reply=$pg_url; else reply="error: $pg_error"; fi
+  printf '%s\n' "$reply" >"$pg_answer.new"
+  chmod 0644 "$pg_answer.new"
+  mv -f "$pg_answer.new" "$pg_answer"
+}
+
+pg_env=()
+server=""
+if [ "$pg" = 1 ] && asks_for_pg; then
+  install -d -o root -g root -m 0755 "$BASE/run"
+  owned_dir "$BASE/run" root
+  rm -f -- "$pg_request" "$pg_answer" "$pg_answer.new"
+  mkfifo -m 0600 "$pg_request"
+  chgrp "$(id -g "$CHECKS_USER")" "$pg_request"
+  chmod 0620 "$pg_request"
+  (serve_pg) &
+  server=$!
+  pg_env=(POLVO_CHECKS_PG_REQUEST="$pg_request" POLVO_CHECKS_PG_ANSWER="$pg_answer")
+  echo "postgres: not started yet; the run asks for it when its scope needs it"
+elif [ "$pg" = 1 ]; then
+  start_pg || die "$pg_error"
 fi
 
 cd "$BASE/repo"
@@ -294,5 +368,5 @@ status=0
 started=1
 as_user "$CHECKS_USER" POLVO_CHECKS_RUN="$id" POLVO_CHECKS_LOCKED="$LOCK" \
   POLVO_CHECKS_LIMITED="$limit_text" POLVO_CHECKS_SLICE="$SLICE" POLVO_CHECKS_TMP="$BASE/tmp" \
-  POLVO_CHECKS_PG_URL="$pg_url" node scripts/checks.mjs "${checks_args[@]}" || status=$?
+  POLVO_CHECKS_PG_URL="$pg_url" ${pg_env[@]+"${pg_env[@]}"} node scripts/checks.mjs "${checks_args[@]}" || status=$?
 exit "$status"

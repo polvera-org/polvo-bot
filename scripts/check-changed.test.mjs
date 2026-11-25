@@ -54,7 +54,7 @@ describe("plan", () => {
       "pnpm turbo run typecheck --continue",
       "pnpm turbo run test --continue",
       "pnpm test:scripts",
-      `shellcheck -S warning deploy/workspace/install.sh deploy/workspace/polvo deploy/workspace/release-assets.sh deploy/homelab/backup.sh deploy/homelab/restore.sh deploy/checks/polvo-checks deploy/checks/setup.sh`,
+      `shellcheck -S warning deploy/workspace/install.sh deploy/workspace/polvo deploy/workspace/release-assets.sh deploy/workspace/backup.sh deploy/workspace/restore.sh deploy/checks/polvo-checks deploy/checks/setup.sh`,
     ]);
     assert.deepEqual(skippedNames(p), ["isolation", "script tests on macOS"]);
   });

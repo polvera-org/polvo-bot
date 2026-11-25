@@ -29,7 +29,7 @@
 //
 // How it runs (the stages in the summary):
 //   prepare   lock, --ref, free disk (>= 5 GB), scope, install (skipped when the lockfile and Node
-//             did not change since the last install here); the Postgres container starts here
+//             did not change since the last install here); Postgres starts here when a job needs it
 //   parallel  build of what the tests and typecheck need, then typecheck, lint, script tests and
 //             every test job (package x backend x shard, the serial lane's files excluded) under
 //             one concurrency cap, longest first (durations of the last run); tests that need no
@@ -40,7 +40,7 @@
 //
 // Database suites: a package that is @polvo/db or depends on it runs once per backend. Postgres:
 // one pgvector container per run (fsync off, as CI; the launcher's, or started here with --limit
-// none), a database per job named
+// none), only when a job of the plan needs it, a database per job named
 // polvo_check_* (the api suites' template database needs "check" in the name). SQLite: a temp dir
 // per test file, under this run's TMPDIR. POLVO_REQUIRE_TEST_DB=1: a database that does not
 // answer fails instead of skipping.
@@ -52,8 +52,9 @@
 // idle). Both run at nice 19 and idle IO class, and the job cap and vitest workers follow the CPU
 // share of the machine's CPUs. The slice and the Postgres container take root, and this script
 // runs a branch's code, so it never runs as root: the launcher deploy/checks/polvo-checks (root)
-// sets the slice, takes the lock, starts Postgres (POLVO_CHECKS_PG_URL) and runs this script as an
-// unprivileged user. Without the launcher it refuses, unless --limit none (a laptop, CI).
+// sets the slice, takes the lock, runs this script as an unprivileged user, and starts Postgres
+// when this script asks (POLVO_CHECKS_PG_REQUEST, askForPostgres) or, for an older launcher, up
+// front (POLVO_CHECKS_PG_URL). Without the launcher it refuses, unless --limit none (a laptop, CI).
 //
 // Output: <dir>/runs/<id>/ holds one log per job, vitest's JSON reports, summary.txt,
 // summary.json and exit-code (written last; absent while running). <dir>/latest points at the
@@ -62,6 +63,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync,
+  constants as fsConstants,
   existsSync,
   mkdirSync,
   openSync,
@@ -71,6 +73,7 @@ import {
   statfsSync,
   symlinkSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
@@ -499,6 +502,33 @@ async function startPostgres(name, log) {
   throw new Error(`Postgres did not answer within 90 s (${log})`);
 }
 
+/**
+ * Asks the launcher for the run's Postgres, which it starts only on request (deploy/checks/
+ * polvo-checks): one byte into its FIFO `request`, then the answer it writes to `answer`, a URL or
+ * "error: …". Opened without blocking, so a launcher that is gone fails here instead of hanging.
+ */
+export async function askForPostgres(request, answer, { timeoutMs = 300_000, pollMs = 1000 } = {}) {
+  let fd;
+  try {
+    fd = openSync(request, fsConstants.O_WRONLY | fsConstants.O_NONBLOCK);
+  } catch (err) {
+    throw new Error(`asking the launcher for Postgres (${request}): ${err.code ?? err.message}`);
+  }
+  try {
+    writeSync(fd, "1\n");
+  } finally {
+    closeSync(fd);
+  }
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    const text = existsSync(answer) ? readFileSync(answer, "utf8").trim() : "";
+    if (/^postgres:\/\/\S+$/.test(text)) return text;
+    if (text) throw new Error(`the launcher could not start Postgres: ${text.slice(0, 200)}`);
+    await new Promise((res) => setTimeout(res, pollMs));
+  }
+  throw new Error(`the launcher started no Postgres within ${Math.round(timeoutMs / 1000)} s`);
+}
+
 /** Creates a job's database, through the client @polvo/db installs (no Docker needed). */
 async function createDatabase(url, db) {
   if (!/^\w+$/.test(db)) throw new Error(`create database ${db}: not a plain name`);
@@ -814,8 +844,10 @@ async function checks(o) {
       : path.join(o.dir, "tmp"));
   const tmpRoot = path.join(tmpBase, id);
   const container = `polvo-checks-${id}`;
-  // Started by the launcher, which owns the Postgres container (this user has no Docker).
-  const launched = Boolean(process.env.POLVO_CHECKS_PG_URL);
+  // Started by the launcher, which owns the Postgres container (this user has no Docker): it
+  // hands over its URL up front, or starts it when asked.
+  const pgRequest = process.env.POLVO_CHECKS_PG_REQUEST;
+  const launched = Boolean(process.env.POLVO_CHECKS_PG_URL || pgRequest);
   const say = (line = "") => process.stdout.write(`${line}\n`);
   const stages = [];
   let stageStart = Date.now();
@@ -1026,13 +1058,18 @@ async function checks(o) {
       builds.sort();
     }
 
-    // Postgres: the launcher's (already up), or one started now; the jobs that need it wait.
+    // Postgres, only when a job needs it: the launcher's (up already, or started now on request),
+    // or one started here; the jobs that need it wait.
     let pgUrl = null;
     const pgReady = !(tests.some((j) => j.backend === "pg") && !dry)
       ? Promise.resolve(null)
-      : launched
+      : process.env.POLVO_CHECKS_PG_URL
         ? Promise.resolve((pgUrl = process.env.POLVO_CHECKS_PG_URL))
-        : startPostgres(container, path.join(runDir, "postgres.log")).then((u) => (pgUrl = u));
+        : pgRequest
+          ? askForPostgres(pgRequest, process.env.POLVO_CHECKS_PG_ANSWER ?? "").then(
+              (u) => (pgUrl = u),
+            )
+          : startPostgres(container, path.join(runDir, "postgres.log")).then((u) => (pgUrl = u));
     pgReady.catch(() => {});
 
     // The parallel stage: build, static checks and the parallel lane's tests under one cap.

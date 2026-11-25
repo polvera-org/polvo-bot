@@ -93,7 +93,7 @@ the model proxy that keeps the model credential out of agents' environments (and
 ## What has and has not been tested
 
 So you know where to look: development mode on macOS is the setup that has been run the most.
-The setup for a Linux server with per-space OS users and an egress filter (`deploy/homelab`,
-`POLVO_ISOLATION=users`) has tests that are skipped on macOS; its README says what has been run.
+The workspace container, with per-space OS users and an egress filter (`deploy/workspace`,
+`POLVO_ISOLATION=users`), has tests that are skipped on macOS; its README says what has been run.
 The Cursor harness and the Slack plugin are less tested than the Claude Code harness, and the
 GitHub plugin is tested against a fake GitHub; their READMEs say exactly what was verified.

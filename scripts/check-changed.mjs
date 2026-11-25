@@ -27,8 +27,8 @@ export const SHELLCHECKED = [
   "deploy/workspace/install.sh",
   "deploy/workspace/polvo",
   "deploy/workspace/release-assets.sh",
-  "deploy/homelab/backup.sh",
-  "deploy/homelab/restore.sh",
+  "deploy/workspace/backup.sh",
+  "deploy/workspace/restore.sh",
   "deploy/checks/polvo-checks",
   "deploy/checks/setup.sh",
 ];

@@ -23,7 +23,7 @@ services:
       db: { condition: service_healthy }
 
   db:
-    # Pulled, never built. The same image as the homelab's database.
+    # Pulled, never built. The same image as test-db's.
     image: ${POLVO_PG_IMAGE:-pgvector/pgvector:0.8.0-pg17}
     restart: unless-stopped
     labels:

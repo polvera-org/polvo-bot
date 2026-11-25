@@ -61,9 +61,12 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 | `packages/plugins/research` | `@polvo/plugin-research` | A research pipeline: each stage is a tool and an automation step, plus a bundled routine ([README](../packages/plugins/research/README.md)) |
 | `packages/plugins/github` | `@polvo/plugin-github` | Pull-request reviews and small fixes by a bot account: a trigger, review, escalate and fix steps, four tools, the Reviewer agent and two ready-made automations ([README](../packages/plugins/github/README.md), owner's guide: [github.md](github.md)) |
 
-Other folders: `scripts/dev-stack.mjs` (the development stack, see [dev.md](dev.md)) and
-`deploy/homelab` (a setup for a Linux home server, plain or behind a reverse proxy such as
-Caddy; its README says what has been run).
+Other folders: `scripts/dev-stack.mjs` (the development stack, see [dev.md](dev.md)),
+`deploy/workspace` (the image, its Compose stack, `install.sh` and the `polvo` command: how polvo
+is installed and run, [README](../deploy/workspace/README.md)), `deploy/agent` (the tools the
+agent's computer gets inside the image, [README](../deploy/agent/README.md)) and `deploy/checks`
+(the launcher that runs `pnpm checks` on a server, see
+[CONTRIBUTING.md](../CONTRIBUTING.md#the-whole-check-on-one-machine-pnpm-checks)).
 
 ### Who may import whom
 

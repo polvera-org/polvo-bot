@@ -43,10 +43,7 @@ files=$(sed -n 's/^SHIPPED_FILES="\(.*\)"$/\1/p' "$root/deploy/workspace/install
 mkdir -p "$out"
 sums=""
 for f in $files; do
-  case $f in
-    backup.sh | restore.sh) src=$root/deploy/homelab/$f ;;
-    *) src=$root/deploy/workspace/$f ;;
-  esac
+  src=$root/deploy/workspace/$f
   cp "$src" "$out/$f"
   [ "$f" = install.sh ] || sums="$sums $(sha256_of "$out/$f"):$f"
 done

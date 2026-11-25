@@ -16,16 +16,15 @@ child process dropped to a pool user. The design is
 | `compose.postgres.yaml` | Postgres instead of SQLite, on top of it: `db` (live Postgres) and its volume. See [Database](#database). |
 | `compose.dev.yaml` | The development stack `pnpm dev:stack` runs (target `base`, the repository mounted read-only with its secret files covered, project `polvo-dev`). See docs/dev.md. |
 | `compose.isolation.yaml` | The stack `pnpm test:isolation` runs the isolation suites in (target `base`, the repository mounted read-only, project `polvo-isolation`). See CONTRIBUTING.md. |
-| `compose.homelab.yaml` | The homelab's shape on top of it: bind-mounted data, Postgres on loopback, journald. The homelab runs it since 2026-11-21 ([how](../../docs/research/workspace-container-homelab-cutover.md)). |
 | `install.sh` | The installer: finds or (with your yes) installs a runtime, writes the install dir, starts the stack, checks isolation. See [Install](#install). |
 | `polvo` | The command an install uses: start, stop, status, logs, verify, doctor, upgrade, rollback, backup, restore, uninstall. Installed as `<install dir>/bin/polvo`. |
-| `../homelab/backup.sh`, `../homelab/restore.sh` | Backups. Their `--volume` mode is what `polvo backup` and `polvo restore` run. |
+| `backup.sh`, `restore.sh` | Backups. Their `--volume` mode is what `polvo backup` and `polvo restore` run. |
 | `env.example` | Template of `polvo.env`: the app's settings and secrets. |
 | `postgres.env.example` | Template of `postgres.env`: the live database's password, on Postgres only. |
 | `test-postgres.env.example` | Template of `test-postgres.env`: the test database's superuser password. |
 | `../../.dockerignore` | The build context, as an allowlist: what the image needs, minus secrets and host builds. |
 | `../../.github/workflows/image.yml` | Builds and publishes the image for both architectures on a release tag. |
-| `../homelab/polvo.nft` | The firewall template. Shared with `deploy.sh`, copied into the image unchanged. |
+| `polvo.nft` | The firewall template, copied into the image unchanged; the entrypoint renders it. |
 
 ## Build
 
@@ -51,7 +50,7 @@ docker build -f deploy/workspace/Dockerfile \
   with a builder that can push or export a manifest list. Only arm64 has been built so far.
   Releases are built by `.github/workflows/image.yml` (below).
 
-The app lives at `/opt/polvo/current` with the same layout as a homelab release (the repository
+The app lives at `/opt/polvo/current` with the layout of a built checkout (the repository
 tree, `apps/api/dist`, `apps/web/dist`, production `node_modules`), root-owned and read-only to
 everyone else. No harness CLI is in the image: they are installed at run time, as `polvo`, under
 `/opt/polvo-harness` (owned by `polvo`, mode 0755, so pool users can run but not change them); see
@@ -149,19 +148,19 @@ It runs as root, and every failure exits non-zero before any app code runs.
 1. Checks it is root, that `POLVO_DATA_DIR` is unset or `/var/lib/polvo`, and that
    `fs.protected_hardlinks` and `fs.protected_symlinks` are 1.
 2. If `POLVO_UID` or `POLVO_GID` differ from the image's, rewrites the `polvo` line in
-   `/etc/passwd` and `/etc/group` (the homelab sets them to the owner of its existing data).
+   `/etc/passwd` and `/etc/group` (set them to the owner of existing data mounted in place).
 3. Data folder `/var/lib/polvo`: when root owns it (a new volume), `chmod 0711` and then
    `chown polvo:polvo`, in that order, because root has no `CAP_FOWNER` once `polvo` owns it.
    When another uid than `polvo` owns it, it stops and says to set `POLVO_UID`/`POLVO_GID`. The
-   subfolders `deploy.sh install` makes are created as `polvo` when missing; existing ones are
+   data folder's roots are created as `polvo` when missing; existing ones are
    not touched, and nothing is changed recursively. polvo's TMPDIR is `/run/polvo-tmp`, a 256 MB
    tmpfs of its own (compose.yaml): the entrypoint stops unless it is a tmpfs mount, then makes
    it `polvo` 0700. Never in the data volume, which is backed up and outlives the container. A
    `/var/lib/polvo/tmp` left by an older image is emptied as `polvo` and removed.
 4. Renders `polvo.nft` into `/run/polvo/polvo.nft` from `POLVO_AGENT_POOL` (required),
    `POLVO_UNTRUSTED_POOL`, `POLVO_MAX_RUNS` (default 4), the port of `POLVO_TEST_PG_URL` (which
-   must name a loopback address) and the container's `net.ipv4.ip_local_port_range`, with the same
-   refusals as `deploy.sh install`, and fills in the image's two reserved uids:
+   must name a loopback address) and the container's `net.ipv4.ip_local_port_range` (refused when
+   it overlaps polvo's ports, the test Postgres port or the run slots), and fills in the image's two reserved uids:
    `polvo-harness-check` (`IMAGE_CHECK_UID`, refused every packet) and `polvo-harness-login`
    (`IMAGE_LOGIN_UID`, the egress proxy on 127.0.0.1/::1 port 4422 only). Then `nft -c -f`,
    `nft -f` and `nft list table inet polvo`. Both uids are passed to the API as
@@ -291,6 +290,52 @@ Settings › Security in the app shows the same lines.
 Exit 0: every line passed. 1: a line failed, or the test does not apply. 2: the API did not
 answer. It asks the running API over its ops socket (`/var/lib/polvo/ops/api.sock`, the `polvo`
 user's alone), so it must run as `polvo`.
+
+## Sandboxed checks (GitHub Auto fix)
+
+How `Sandbox.exec` runs a fix's checks (review R-01, R-04, R-08; `packages/engine/src/sandbox`).
+The users are baked into the image (`UNTRUSTED_UIDS`); `POLVO_UNTRUSTED_POOL` picks the slots.
+Without it, fixes with checks stop and escalate with the reason.
+
+- A slot user (`polvo-untrusted-NN`) is leased for the whole batch: the install, then each check.
+- The checks never run in the agent's checkout. `git archive HEAD` of the checkout runs as the
+  space's pool user and is extracted by `tar` running as the slot, into
+  `/var/lib/polvo/untrusted/slot-<uid>/work/`. The host chowns nothing but the slot's empty
+  folders, so a symlink in a pull request cannot hand the slot anything outside its own folder.
+  The copy gets a git repository of its own: the change's commits from the merge base, no remote,
+  no credential, no hook (see [docs/github.md](../../docs/github.md), Checks).
+- PATH is `/usr/local/bin:/usr/bin:/bin`, then Node's folder, then `untrusted/bin/`. The slot runs
+  the image's pnpm (`/usr/local/bin/pnpm`, see [Build](#build)); nothing downloads pnpm. The
+  engine's `untrusted/bin/pnpm` is found only when no pnpm is installed, and it says so and exits
+  127. The step env sets `npm_config_manage_package_manager_versions=false` and
+  `npm_config_ignore_scripts=true`, so by default a repo whose `packageManager` names another pnpm
+  runs the installed one instead of fetching its own, and no lifecycle script runs. These are
+  defaults, not walls: a repo's `pnpm-workspace.yaml` overrides both, and pnpm then fetches the
+  pinned version through the registry egress when the step has it. That gains a repo nothing its
+  own step command could not do; the walls are the slot uid, the step's network and the firewall.
+- Each step runs in a user and network namespace of its own (`packages/engine/src/sandbox/netns.ts`):
+  only its own loopback, plus the egress proxy through a relay when the step may use the
+  registry. The seccomp profile allows exactly that ([The seccomp profile](#the-seccomp-profile)).
+  It fails closed: when the namespace cannot be set up, the step fails; it never runs on the
+  container's network. `polvo.nft` stays a second layer: a slot uid reaches the egress proxy only.
+- Limits per process (`prlimit`, `SLOT_LIMITS` in `sandbox/slot.ts`): 1024 processes for the uid,
+  8 GiB of data memory (`RLIMIT_DATA`), 1 GiB per file, 4096 open files, and
+  `NODE_OPTIONS=--max-old-space-size=3072`. There is no address-space cap: Node reserves far more
+  address space than it uses and aborts under one. The container's `POLVO_MEMORY` is the ceiling
+  for everything.
+- Before and after every batch, and after every step, every process of the slot uid is killed
+  (`kill -9 -1` run as the slot), and its `home/` and `work/` are emptied as the slot. A slot that
+  cannot be emptied is never leased again until the API restarts, and the log says so.
+
+**Before switching Auto fix on:**
+
+1. `polvo verify` (or the command in [Check the walls](#check-the-walls)): the
+   `sandbox-refused` line passes.
+2. Switch on Auto fix for one test repository with `checks` set (for example `pnpm test`), open a
+   small PR with a minor finding, and let one fix run.
+3. The fix PR body says the checks passed. If it escalates with `checks_failed`, its summary names
+   the step and exit code; `polvo logs | grep sandbox` shows slot problems. Exit 127 on the
+   install: no pnpm on the PATH.
 
 ## Run the stack
 
@@ -573,7 +618,7 @@ In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 | `POLVO_CONFIG_DIR` | `.` | Folder of `polvo.env`, `postgres.env` and `test-postgres.env`. |
 | `POLVO_DATA_VOLUME` | `polvo_data` | Volume mounted at `/var/lib/polvo`. |
 | `POLVO_HARNESS_VOLUME` | `polvo_harness` | Volume mounted at `/opt/polvo-harness`, so installed CLIs survive recreation. |
-| `POLVO_PG_VOLUME` | `polvo_pgdata` | The live database's volume (the homelab's existing one has this name). |
+| `POLVO_PG_VOLUME` | `polvo_pgdata` | The live database's volume (an older install's existing one has this name). |
 | `POLVO_PG_IMAGE` | `pgvector/pgvector:0.8.0-pg17` | Image of `db` and `test-db`. |
 | `POLVO_INSTALL_ID` | empty | The install's id (32 hex, written by `install.sh`): the value of the label `org.polvera.polvo.install` on every container and the network. Volumes get it from `install.sh`. Empty when you run compose by hand. |
 
@@ -585,17 +630,6 @@ the API refuses it inside the container, with or without that flag.
 
 A second stack next to this one (a development stack, a test run) needs its own project name
 (`docker compose -p <name>`), host ports, subnet and volume names.
-
-### The homelab shape
-
-```sh
-docker compose -f compose.yaml -f compose.homelab.yaml up -d
-```
-
-with `POLVO_CONFIG_DIR=/etc/polvo` in `.env`, and `POLVO_UID`/`POLVO_GID` in `polvo.env` set to
-the owner of `/var/lib/polvo`. It bind-mounts the existing data folder in place, publishes Postgres
-on `127.0.0.1:${POLVO_PG_PORT:-5432}` and logs to journald. Only `docker compose config` has
-checked it; the cutover is W10.
 
 ### Which runtime
 
@@ -695,7 +729,7 @@ pull" until it is.
    (`--project`, default `polvo-ws`), or a volume of its three names, that this install did not
    create stops it with exit 6 and nothing changed. A first install creates its own id
    (`POLVO_INSTALL_ID` in `.env`); everything it makes carries the label
-   `org.polvera.polvo.install=<id>`. So an existing stack of the same name (the homelab's project
+   `org.polvera.polvo.install=<id>`. So an existing stack of the same name (an older stack's project
    is `polvo` with the volume `polvo_pgdata`; a folder called `polvo` gives a hand-run Compose
    project that name too) is never adopted, stopped or removed: choose another `--project`. An
    install made before labels existed is kept as it is (`POLVO_INSTALL_LEGACY=1`), with a
@@ -848,8 +882,7 @@ pull fails nothing has stopped and `.env` is put back. When start, health or ver
 files from `rollback/` come back and the previous image starts again. Ctrl-C, a closed terminal or
 a kill after the snapshot puts the files and `.env` back too (if the new version had started, run
 `polvo start`). One command that changes the stack runs at a time on an install (see
-[The polvo command](#the-polvo-command)). The migrations the new version ran are not undone (as on
-the homelab), and nothing checks that the previous version runs on the migrated schema; the backup
+[The polvo command](#the-polvo-command)). The migrations the new version ran are not undone, and nothing checks that the previous version runs on the migrated schema; the backup
 taken first is the way back for the database (`polvo restore --force`). `polvo rollback` does the
 switch by hand and keeps today's `polvo.env`. On an install from a clone, `polvo upgrade` with no
 version takes the clone's. On a release install, give the digest from the release notes; without
@@ -864,10 +897,9 @@ polvo restore ~/polvo-backup.tar               # onto an empty install
 polvo restore ~/polvo-backup.tar --force       # onto one in use; a backup of it is taken first
 ```
 
-The archive is one file, mode 0600, made by `../homelab/backup.sh --volume`: the database, the
+The archive is one file, mode 0600, made by `backup.sh --volume`: the database, the
 data volume (GNU tar with numeric owners, ACLs and xattrs, run in a throwaway `pgvector/pgvector`
-container and streamed out, so it works the same on every runtime; `runs/` and `tmp/` left out, as
-on the homelab, and the tool homes under `agent-home/*/`: `.local`, `.cargo/bin`,
+container and streamed out, so it works the same on every runtime; `runs/` and `tmp/` left out, and the tool homes under `agent-home/*/`: `.local`, `.cargo/bin`,
 `.cargo/registry`, `.cargo/git`, `go` and `tool-cache`, which are reinstallable), and a manifest
 (`database=sqlite|postgres` among its lines). The harness volume is not in it: the CLIs are
 installed again from the plugin's page.
@@ -891,8 +923,7 @@ A backup restores onto an install of the same database only; to move between the
 **The key and the known sign-in files are left out by default.** The dump holds every saved
 login (Claude token, Cursor key, GitHub, Slack) encrypted with `CREDENTIALS_MASTER_KEY`. An
 archive with the key in it is as good as those logins in clear to whoever gets a copy, and backups
-get copied (cloud drives, other disks). So the default archive cannot decrypt them, as on the
-homelab: keep `polvo.env` in your password manager. The CLIs also write sign-ins into the agents'
+get copied (cloud drives, other disks). So the default archive cannot decrypt them: keep `polvo.env` in your password manager. The CLIs also write sign-ins into the agents'
 HOMEs (Cursor exchanges its API key for tokens it stores there), and agents can leave others; the
 default archive leaves out the known ones under `agent-home/*/` and `untrusted/*/`:
 `.config/cursor`, `.cursor/auth.json`, `.claude/.credentials.json`, `.git-credentials`,
@@ -911,7 +942,7 @@ files, for a move to a new machine in one file; store that file like a password.
 always holds a 16-hex fingerprint of the key (a truncated sha256), so a restore can tell you
 whether this install's key matches, and `agent_sign_ins=left-out|included`.
 
-`polvo restore` (`../homelab/restore.sh --volume`) treats the archive as untrusted input. Without
+`polvo restore` (`restore.sh --volume`) treats the archive as untrusted input. Without
 `--yes` it needs a terminal, and says so before anything starts. It reads only the archive's known
 members (`manifest`, `data.tar.gz`, `db.dump` or `sqlite.tar`, `secrets.env`), each once and each a
 plain file (a link, folder or device is refused); refuses a backup of the other database, and a

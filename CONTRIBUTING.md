@@ -168,8 +168,9 @@ and test in one go.
 on Linux with Docker: install (skipped when the lockfile did not change), the builds the tests
 and the typecheck need, typecheck, lint, the script tests, and every test suite. A package whose
 tests use the database (`@polvo/db` and every package that depends on it) runs twice, on Postgres
-and on SQLite. It starts its own throwaway Postgres (pgvector, fsync off, a random port) and
-removes it, and its temp files, when it ends, fails or is interrupted.
+and on SQLite. When a job of the run needs Postgres, it starts its own throwaway one (pgvector,
+fsync off, a random port) and removes it, and its temp files, when it ends, fails or is
+interrupted. A run with no database suite on Postgres in its scope starts none.
 
 ```sh
 pnpm checks                          # what you changed (vs origin/dev) and what depends on it
@@ -215,9 +216,12 @@ branch's code, so `scripts/checks.mjs` never runs as root (it refuses), and with
 it refuses any limit but `none`. The launcher,
 [`deploy/checks/polvo-checks`](deploy/checks/polvo-checks), installed root-owned as
 `/usr/local/sbin/polvo-checks`, is the only part root runs: it sets the slice, takes the lock,
-starts Postgres with fixed arguments, and runs `node scripts/checks.mjs` as `polvo-checks`, a
-system user in neither the `docker` nor the `sudo` group, with no new privileges and an empty
-environment. That user's clone is `/opt/polvo/checks/repo`; it fetches from a bare mirror the
+and runs `node scripts/checks.mjs` as `polvo-checks`, a system user in neither the `docker` nor
+the `sudo` group, with no new privileges and an empty environment. It starts Postgres, with fixed
+arguments, only when checks.mjs asks for it: one byte into a FIFO under `/opt/polvo/checks/run/`
+that only the checks user's group may write, answered with the URL in a root-owned file there.
+Root reads that one byte and nothing else the checks user wrote. A ref whose checks.mjs predates
+this gets Postgres up front, as before. That user's clone is `/opt/polvo/checks/repo`; it fetches from a bare mirror the
 owner's account refreshes from GitHub at each start, so `polvo-checks` holds no credential. It
 takes checks.mjs's options except `--dir` and `--lock` (fixed). Set it up once with
 [`deploy/checks/setup.sh`](deploy/checks/setup.sh) (as root, from a checkout you trust: read both
@@ -284,11 +288,11 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml): inst
 typecheck and test, with the database suites on Postgres 17 with pgvector and again on SQLite. One
 job, `isolation`, runs
 [the isolation suite](#the-isolation-suite) on every push to `dev` and `main`, and on a PR only
-when it changes the walls' code (`deploy/workspace/`, `deploy/homelab/polvo.nft`,
+when it changes the walls' code (`deploy/workspace/`,
 `packages/kernel/src/harness/`, `packages/workspaces/`, the engine's `runs`, `egress`, `sandbox`
 and `isolation` folders, or the suites themselves). It is not required yet: its time is still
 being measured. Deploys are not part
-of it; they stay manual ([deploy/homelab/README.md](deploy/homelab/README.md)).
+of it; they stay manual ([deploy/workspace/README.md](deploy/workspace/README.md#upgrade)).
 
 **When it runs**
 
@@ -308,7 +312,7 @@ own, `Test (serial lane)`, after the rest of its tests (in the group's first sha
 **Postgres and SQLite.** A test group with database suites (`@polvo/db` and every package that
 depends on it) runs twice, as two jobs: `test (<group>)` on Postgres and `test (<group> sqlite)`
 with `POLVO_TEST_DB=sqlite`. The Postgres leg starts a `pgvector/pgvector:0.8.0-pg17` container
-(pinned by digest) on `127.0.0.1:5440`, with the same server flags as the homelab's test database;
+(pinned by digest) on `127.0.0.1:5440`, with the same server flags as the stack's test database (`test-db`);
 the SQLite leg starts nothing. Both set `TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. With
 that variable a database suite whose Postgres does not answer (it retries for 15 seconds) fails
 instead of skipping, so a slow database cannot turn into a green run with half the suites gone.

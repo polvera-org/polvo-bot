@@ -423,7 +423,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/buildx-cache
-          key: isolation-base-${{ runner.os }}-${{ hashFiles('deploy/workspace/Dockerfile', 'deploy/workspace/entrypoint.sh', 'deploy/homelab/polvo.nft') }}
+          key: isolation-base-${{ runner.os }}-${{ hashFiles('deploy/workspace/Dockerfile', 'deploy/workspace/entrypoint.sh', 'deploy/workspace/polvo.nft') }}
           restore-keys: isolation-base-${{ runner.os }}-
       - name: Image (target base)
         timeout-minutes: 15
@@ -440,7 +440,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/buildx-cache
-          key: isolation-base-${{ runner.os }}-${{ hashFiles('deploy/workspace/Dockerfile', 'deploy/workspace/entrypoint.sh', 'deploy/homelab/polvo.nft') }}
+          key: isolation-base-${{ runner.os }}-${{ hashFiles('deploy/workspace/Dockerfile', 'deploy/workspace/entrypoint.sh', 'deploy/workspace/polvo.nft') }}
 
       - name: Isolation suites
         timeout-minutes: 20
@@ -481,7 +481,7 @@ jobs:
         run: |
           shellcheck --version | head -n 2
           shellcheck -S warning deploy/workspace/install.sh deploy/workspace/polvo \
-            deploy/workspace/release-assets.sh deploy/homelab/backup.sh deploy/homelab/restore.sh \
+            deploy/workspace/release-assets.sh deploy/workspace/backup.sh deploy/workspace/restore.sh \
             deploy/agent/bin/gh deploy/agent/libexec/git-credential-polvo deploy/agent/hooks/pre-push \
             deploy/checks/polvo-checks deploy/checks/setup.sh
 

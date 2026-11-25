@@ -1,18 +1,16 @@
 #!/usr/sbin/nft -f
 # polvo: egress filter for the harness user pool (architecture 7.4, wall 3; 14.2 "Firewall").
 #
-# TEMPLATE. Placeholders are names between at signs; no comment holds one, since a renderer deletes
-# whole lines by placeholder. `deploy.sh install` replaces POOL_FIRST and POOL_LAST with the range
-# in POLVO_AGENT_POOL, and UNTRUSTED_FIRST/UNTRUSTED_LAST with POLVO_UNTRUSTED_POOL (lines with
-# those two are removed when it is empty), removes the CHECK_UID and LOGIN_UID lines (the
-# workspace entrypoint fills them with the image's harness check and sign-in uids instead), checks the result with `nft -c -f`, and writes
-# /etc/polvo/polvo.nft. polvo-firewall.service loads it; polvo-api.service refuses to start while
-# the table is missing. It also fills in the test Postgres port from POLVO_TEST_PG_PORT (that
-# line is removed when POLVO_TEST_PG_URL is empty) and the run slots' port range from
-# POLVO_MAX_RUNS: 20000 to 20000 + 100 * POLVO_MAX_RUNS - 1, and the ephemeral port range from
-# /proc/sys/net/ipv4/ip_local_port_range (refused when it overlaps 4420-4430, a Postgres port or
-# the run slots). It refuses a file with a placeholder left. Changing POLVO_MAX_RUNS or that
-# sysctl: rerun install, so the ranges follow.
+# TEMPLATE. Placeholders are names between at signs; no comment holds one, since the renderer
+# deletes whole lines by placeholder. The workspace entrypoint (entrypoint.sh, step 3) renders it
+# into /run/polvo/polvo.nft at every start: POOL_FIRST and POOL_LAST from POLVO_AGENT_POOL,
+# UNTRUSTED_FIRST/UNTRUSTED_LAST from POLVO_UNTRUSTED_POOL (those lines are removed when it is
+# empty), CHECK_UID and LOGIN_UID from the image's harness check and sign-in uids, the test
+# Postgres port from POLVO_TEST_PG_URL (that line is removed when it is empty), the run slots'
+# port range from POLVO_MAX_RUNS: 20000 to 20000 + 100 * POLVO_MAX_RUNS - 1, and the ephemeral
+# port range from /proc/sys/net/ipv4/ip_local_port_range (refused when it overlaps 4420-4430, the
+# test Postgres port or the run slots). It refuses a file with a placeholder left, checks the
+# result with `nft -c -f`, loads it, and does not start the app when any of that fails.
 #
 # What it does: any packet sent by a process running as a pool uid is accepted only when it goes
 # out on loopback to TCP 4421 (the MCP tool proxy), 4422 (the egress proxy), 4423 (the model
@@ -37,17 +35,14 @@
 # The slot range matches the destination port only, and slots are numbered for the whole
 # process: a pool user of one space can reach a test server another space's run opened on its
 # slot's ports (design 16.2, accepted while every space is the owner's). Nothing of polvo's own
-# listens in that range; `deploy.sh verify` checks that nothing else does either. The ephemeral
-# range is the same kind of exposure, wider: any user's loopback listener on a random port
-# (docs/security.md, "Orchestration: accepted risks"); `deploy.sh verify` lists the ones that
-# are not a pool user's.
+# listens in that range. The ephemeral range is the same kind of exposure, wider: any user's
+# loopback listener on a random port (docs/security.md, "Orchestration: accepted risks").
 #
 # What it does not cover: UNIX sockets (no IP packets). The pool users are in no group that owns
 # a useful socket (not docker, not polvo), and the Postgres socket is inside the container.
 #
-# Independence: this is its own table. A drop or reject here is final no matter what other
-# tables (Docker's, ufw's) accept. `nftables.service` restarting flushes every table; the unit
-# is PartOf=nftables.service, so it is reloaded right after.
+# Independence: this is its own table, in the container's own network namespace. A drop or reject
+# here is final no matter what other tables accept.
 #
 # Inspect:  sudo nft list table inet polvo     (the counters show rejected packets)
 
@@ -118,11 +113,10 @@ table inet polvo {
 		type filter hook output priority filter; policy accept;
 		meta skuid @POOL_FIRST@-@POOL_LAST@ jump harness_out
 		meta skuid @UNTRUSTED_FIRST@-@UNTRUSTED_LAST@ jump untrusted_out
-		# The harness installer's check uid (review M3; the workspace container fills it in from its
-		# image, deploy.sh removes the line): it runs a just-downloaded CLI's `--version` and needs
-		# no network at all, loopback included.
+		# The harness installer's check uid (review M3; filled in from the image): it runs a
+		# just-downloaded CLI's `--version` and needs no network at all, loopback included.
 		meta skuid @CHECK_UID@ counter reject with icmpx type admin-prohibited
-		# The harness sign-in uid (the workspace container fills it in, deploy.sh removes the line).
+		# The harness sign-in uid (filled in from the image).
 		meta skuid @LOGIN_UID@ jump login_out
 	}
 }

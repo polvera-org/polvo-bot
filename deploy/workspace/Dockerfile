@@ -48,9 +48,8 @@ RUN pm=$(node -p 'require("/tmp/polvo-package.json").packageManager.split("+")[0
  && pnpm --version
 
 # ── build: install and compile, on the build machine's own platform ───────────────────────────
-# The same steps as `deploy.sh release` (install --frozen-lockfile, build), limited to what the
-# API serves: @polvo/api with the workspace packages it imports, and @polvo/web (its dist is the
-# web app). tsc and vite output is plain JavaScript, so it is the same on every platform.
+# install --frozen-lockfile, then build, limited to what the API serves: @polvo/api with the
+# workspace packages it imports, and @polvo/web (its dist is the web app). tsc and vite output is plain JavaScript, so it is the same on every platform.
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS build
 ARG PNPM_INTEGRITY
 ENV CI=true
@@ -124,10 +123,10 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -s ../lib/node_modules/pnpm/bin/pnpx.cjs /usr/local/bin/pnpx \
  && node --version && pnpm --version && git --version
 
-# Users (design 5.3). polvo is baked at POLVO_UID/POLVO_GID; the homelab passes its own numbers
-# at run time and the entrypoint rewrites that one line (so data on disk keeps matching). The pool
-# users are baked for fixed ranges, each with a group of the same number, as `deploy.sh install`
-# makes them (no login, no home, locked password); polvo is in every agent group and in no
+# Users (design 5.3). polvo is baked at POLVO_UID/POLVO_GID; data mounted in place from an older
+# install passes its own numbers at run time and the entrypoint rewrites that one line (so data on
+# disk keeps matching). The pool users are baked for fixed ranges, each with a group of the same
+# number (no login, no home, locked password); polvo is in every agent group and in no
 # untrusted group. POLVO_AGENT_POOL and POLVO_UNTRUSTED_POOL must lie inside these ranges.
 ARG POLVO_UID=60999
 ARG POLVO_GID=60999
@@ -204,8 +203,8 @@ COPY --chmod=0755 deploy/agent/libexec/git-credential-polvo /opt/polvo/agent/lib
 COPY --chmod=0755 deploy/agent/hooks/pre-push /opt/polvo/agent/hooks/pre-push
 COPY --chmod=0644 deploy/agent/README.md /opt/polvo/agent/README.md
 
-# The firewall template stays where it is (deploy/homelab/polvo.nft); the entrypoint renders it.
-COPY --chmod=0644 deploy/homelab/polvo.nft /opt/polvo/workspace/polvo.nft
+# The firewall template; the entrypoint renders it.
+COPY --chmod=0644 deploy/workspace/polvo.nft /opt/polvo/workspace/polvo.nft
 COPY --chmod=0755 deploy/workspace/entrypoint.sh /opt/polvo/workspace/entrypoint.sh
 
 ENV NODE_ENV=production \
