@@ -437,18 +437,25 @@ export function createWorkdirs(deps: WorkdirDeps) {
       return { ...made, mirrorPath, mode: pin.mode };
     } catch (err) {
       if (isWorkspaceError(err, "stale"))
-        throw new EngineError("conflict", "stale", { reason: "stale" });
+        throw new EngineError("conflict", "stale", { reason: "stale" }, { cause: err });
       if (isWorkspaceError(err, "conflict"))
-        throw new EngineError("conflict", deps.redactor.redact(err.message));
+        throw new EngineError("conflict", deps.redactor.redact(err.message), undefined, {
+          cause: err,
+        });
       // A base sync whose merge is not the agent's to resolve (guarded conflicts, nothing to merge).
       if (pin.merge && isWorkspaceError(err, "refused"))
-        throw new EngineError("refused", deps.redactor.redact(err.message), {
-          reason: "merge_refused",
-        });
+        throw new EngineError(
+          "refused",
+          deps.redactor.redact(err.message),
+          { reason: "merge_refused" },
+          { cause: err },
+        );
       if (isWorkspaceError(err))
         throw new EngineError(
           "workspace_unavailable",
           `Could not prepare a pinned folder in "${workspace.name}": ${deps.redactor.redact(err.message)}`,
+          undefined,
+          { cause: err },
         );
       throw err;
     }

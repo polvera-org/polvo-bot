@@ -580,7 +580,10 @@ async function ownerMergeLocked(
   try {
     await commitChild(ctx, space, copies, child);
   } catch (err) {
-    if (isBusyError(err)) throw new EngineError("child_busy", sentences.childBusy(child.title));
+    if (isBusyError(err))
+      throw new EngineError("child_busy", sentences.childBusy(child.title), undefined, {
+        cause: err,
+      });
     throw err;
   }
   const t = await ctx.workspaces.tryMerge({

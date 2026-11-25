@@ -57,7 +57,8 @@ export function checkManagedCloneUrl(url: string, gitBase: string | null | undef
     }
   } catch (err) {
     if (err instanceof EngineError) throw err;
-    if (isWorkspaceError(err)) throw new EngineError("invalid", err.message);
+    if (isWorkspaceError(err))
+      throw new EngineError("invalid", err.message, undefined, { cause: err });
     throw err;
   }
 }
