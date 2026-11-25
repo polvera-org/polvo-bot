@@ -36,7 +36,7 @@ import {
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
-import { sleep } from "@polvo/base";
+import { CodedError, sleep } from "@polvo/base";
 import type { Disposable, Logger, RunAs } from "@polvo/kernel";
 import { dropPrivileges, execCapture, type SpawnFn } from "@polvo/kernel/harness";
 
@@ -117,12 +117,9 @@ export interface LoginOwner {
 export type HarnessLoginErrorCode =
   "unavailable" | "not_installed" | "busy" | "no_session" | "not_waiting" | "bad_code";
 
-export class HarnessLoginError extends Error {
-  constructor(
-    readonly code: HarnessLoginErrorCode,
-    message: string,
-  ) {
-    super(message);
+export class HarnessLoginError extends CodedError<HarnessLoginErrorCode> {
+  constructor(code: HarnessLoginErrorCode, message: string) {
+    super(code, message);
     this.name = "HarnessLoginError";
   }
 }
