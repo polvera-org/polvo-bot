@@ -289,13 +289,13 @@ function readManifest(src: string): SqliteBackupManifest {
   } catch (err) {
     throw invalid(`${path} is not JSON`, err);
   }
-  const m = raw as { format?: unknown; created?: unknown; files?: unknown };
+  const m = raw as { format?: unknown; created?: unknown; files?: unknown } | null;
   if (m?.format !== SQLITE_BACKUP_FORMAT) throw invalid(`${path} is not a ${SQLITE_BACKUP_FORMAT} manifest`);
   if (typeof m.created !== "string") throw invalid(`${path} has no created time`);
   if (!Array.isArray(m.files)) throw invalid(`${path} lists no files`);
   const seen = new Set<string>();
   const files = m.files.map((entry: unknown): SqliteBackupFile => {
-    const f = entry as { file?: unknown; schemaVersion?: unknown; bytes?: unknown };
+    const f = entry as { file?: unknown; schemaVersion?: unknown; bytes?: unknown } | null;
     if (typeof f?.file !== "string" || !(f.file === LANDLORD_FILE || SPACE_FILE_RE.test(f.file)))
       throw invalid(`${path} lists a file that no backup has`);
     if (seen.has(f.file)) throw invalid(`${path} lists ${f.file} twice`);
