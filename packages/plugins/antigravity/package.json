@@ -1,0 +1,21 @@
+{
+  "name": "@polvo/plugin-antigravity",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@polvo/acp": "workspace:*",
+    "@polvo/base": "workspace:*",
+    "@polvo/kernel": "workspace:*"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.0"
+  }
+}
