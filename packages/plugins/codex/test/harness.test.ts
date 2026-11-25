@@ -7,7 +7,9 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest } from "@polvo/acp/testing";
 import type { Harness, RunRequest } from "@polvo/kernel";
-import { collectRun, removeRunDirs } from "@polvo/kernel/testing";
+import { collectRun, createTestHost, removeRunDirs } from "@polvo/kernel/testing";
+
+import { CANCEL_WITH_RUN_USER, CANCEL_WITHOUT_RUN_USER, createCodexPlugin } from "../src/index.js";
 
 import {
   API_KEY_AUTH_REQUEST,
@@ -230,5 +232,21 @@ describe("the codex harness", () => {
     const space = harness({ auth: { kind: "space" }, over: { billing: declared } });
     await run(space, request());
     expect(space.billing?.mode).toBe("subscription");
+  });
+});
+
+describe("the codex plugin's health", () => {
+  const health = async (env: Record<string, string>) => {
+    const host = await createTestHost({ plugins: [createCodexPlugin()], env, secrets: { codex: {} }, config: { codex: {} } });
+    try {
+      return (await host.kernel.health(host.space.id, "codex")).message ?? "";
+    } finally {
+      await host.dispose();
+    }
+  };
+
+  it("states the cancel gap with a run user too, not only in development (review L4)", async () => {
+    expect(await health({})).toContain(CANCEL_WITH_RUN_USER);
+    expect(await health({ POLVO_ISOLATION: "none" })).toContain(CANCEL_WITHOUT_RUN_USER);
   });
 });

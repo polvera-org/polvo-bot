@@ -96,7 +96,8 @@ Codex runs each shell command in a session of its own, so the kernel's process-g
 reach it (spike 3, C6). With a run user, the engine stops every process of that user when the
 space's last run has ended (`runs/autonomy.ts`, review N2), so a command left by a cancelled run
 lives at most until then. **In development (no run user) nothing stops it: a cancelled run can
-leave a command running until it ends by itself.** The health message says so there.
+leave a command running until it ends by itself.** The health message says which applies, in
+production too (`CANCEL_WITH_RUN_USER`, review L4): in a busy space the last run may end late.
 
 ## For the wiring step
 

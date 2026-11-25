@@ -40,6 +40,9 @@ export const CODEX_API_KEY_SLOT = "apiKey";
  */
 export const CANCEL_WITHOUT_RUN_USER =
   "In development (no run user) a stopped Codex run can leave a shell command it started running until it ends by itself.";
+/** The same with a run user (review L4): said on the health line in production too. */
+export const CANCEL_WITH_RUN_USER =
+  "A stopped Codex run can leave a shell command it started running until the space's last run ends; in a busy space that can be a long time.";
 
 /** What the plugins page says about Codex, also while it is off. */
 export const CODEX_FACTS: PluginFacts = {
@@ -227,7 +230,7 @@ export function createCodexPlugin(): Plugin {
     async health(ctx) {
       const harness = live.get(ctx.space.id) ?? harnessFor(ctx);
       const health = await withProbeEnv((env) => harness.probe({ env }));
-      const message = host.development ? `${health.message} ${CANCEL_WITHOUT_RUN_USER}` : health.message;
+      const message = `${health.message} ${host.development ? CANCEL_WITHOUT_RUN_USER : CANCEL_WITH_RUN_USER}`;
       return {
         status: health.status,
         message,

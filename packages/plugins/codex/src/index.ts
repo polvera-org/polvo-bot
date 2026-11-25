@@ -4,6 +4,7 @@ export {
   createCodexPlugin,
   codexBins,
   hostSettings,
+  CANCEL_WITH_RUN_USER,
   CANCEL_WITHOUT_RUN_USER,
   CODEX_API_KEY_SLOT,
   CODEX_FACTS,
