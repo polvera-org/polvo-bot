@@ -1,18 +1,83 @@
-// The harness CLIs: the setup screen's probe, the install at start, and why the sign-in is not offered.
+// The harness CLIs: their installer and sign-in, the setup screen's probe, the install at start,
+// and why the sign-in is not offered.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import type { HarnessInstaller } from "@polvo/engine";
+import { createHarnessInstaller, createHarnessLogin, killUidProcesses } from "@polvo/engine";
+import type { EgressProxy, HarnessInstaller, HarnessLogin } from "@polvo/engine";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 import type { HarnessCheck } from "@polvo/shared";
 import type { Logger } from "pino";
 
 import type { ApiConfig } from "../config.js";
 import type { ApiDeps } from "../deps.js";
-import { harnessesForProbe } from "../plugins/registry.js";
+import { harnessLoginRecipes, harnessRecipes, harnessesForProbe } from "../plugins/registry.js";
 
 const PROBE_CACHE_MS = 60_000;
+
+export interface HarnessServices {
+  harnessInstaller: HarnessInstaller;
+  /** The installer when this process manages the CLIs (the workspace container), else null. */
+  managedBins: HarnessInstaller | null;
+  harnessLogin: HarnessLogin;
+  loginRecipes: ReturnType<typeof harnessLoginRecipes>;
+}
+
+/** The harness CLIs' installer and sign-in. `installer` and `login` replace them (tests). */
+export function createHarnessServices(o: {
+  config: ApiConfig;
+  dataDir: string;
+  egress: EgressProxy | null;
+  log: Logger;
+  installer?: HarnessInstaller;
+  login?: HarnessLogin;
+}): HarnessServices {
+  const { config, dataDir, egress, log } = o;
+  // In the workspace container this process installs the CLIs (design amendment 1), and the
+  // plugins run `/opt/polvo-harness/<id>/current/<bin>` unless POLVO_*_BIN says otherwise. The new
+  // CLI's `--version` runs as the reserved check uid, never a space's (review M3): the entrypoint
+  // always sets it in the container. Elsewhere the owner installs.
+  const managedHarness = config.workspaceContainer;
+  const checkUid = config.harnessCheckUid ?? null;
+  if (managedHarness && config.isolation === "users" && checkUid === null)
+    throw new Error("POLVO_HARNESS_CHECK_UID is not set: the workspace entrypoint sets it from the image. Rebuild the image.");
+  const harnessInstaller =
+    o.installer ??
+    createHarnessInstaller({
+      managed: managedHarness,
+      recipes: harnessRecipes(),
+      log: log.child({ area: "harness-install" }),
+      versionAs: managedHarness && checkUid !== null ? { uid: checkUid, gid: checkUid } : null,
+      stopUid: killUidProcesses,
+    });
+
+  // "Log in with your Claude account": the CLI's own sign-in, run on this server as the reserved
+  // sign-in uid (POLVO_HARNESS_LOGIN_UID, the image's `polvo-harness-login`), through the egress
+  // proxy with the sign-in hosts only. Only in the workspace container with users isolation;
+  // anywhere else the page says why and offers pasting a token. A missing uid (an image older
+  // than this code) is not a boot error: the sign-in is just not offered.
+  const loginUid = config.harnessLoginUid ?? null;
+  const loginRecipes = harnessLoginRecipes();
+  const harnessLogin =
+    o.login ??
+    createHarnessLogin({
+      recipes: loginRecipes.map((r) => r.recipe),
+      unavailable: harnessLoginUnavailable({
+        managed: managedHarness,
+        isolation: config.isolation,
+        egress: egress !== null,
+        loginUid,
+      }),
+      loginAs: loginUid !== null ? { uid: loginUid, gid: loginUid } : null,
+      homeRoot: path.join(dataDir, "harness-login"),
+      binPath: (id) => harnessInstaller.binPath(id),
+      egress,
+      stopUid: killUidProcesses,
+      log: log.child({ area: "harness-login" }),
+    });
+  return { harnessInstaller, managedBins: managedHarness ? harnessInstaller : null, harnessLogin, loginRecipes };
+}
 
 export function createHarnessProbe(
   config: ApiConfig,

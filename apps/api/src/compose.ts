@@ -28,11 +28,8 @@ import {
   createWorkWatcher,
   WorkWatcherService,
   createIsolationSelfTest,
-  createHarnessInstaller,
-  createHarnessLogin,
   createSecretRedactor,
   isSensitivePath,
-  killUidProcesses,
 } from "@polvo/engine";
 import type {
   EgressDecision,
@@ -66,7 +63,7 @@ import type { App } from "./app.js";
 import { createAuth, toHeaders } from "./auth.js";
 import type { Auth } from "./auth.js";
 import { harnessBuildPath } from "./compose/build-path.js";
-import { autoInstallHarnesses, createHarnessProbe, harnessLoginUnavailable } from "./compose/harness.js";
+import { autoInstallHarnesses, createHarnessProbe, createHarnessServices } from "./compose/harness.js";
 import { dbPluginStore } from "./compose/plugin-store.js";
 import { routerHook } from "./compose/router-hook.js";
 import { createSpaceOpener } from "./compose/spaces.js";
@@ -76,7 +73,7 @@ import type { ApiDeps } from "./deps.js";
 import { createApiLogger } from "./logger.js";
 import { MARKET_PLUGIN, createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
 import { checkIsolationAtBoot, createOpsSocket, opsSocketPath } from "./ops/isolation.js";
-import { GitHubWork, firstPartyPlugins, harnessLoginRecipes, harnessRecipes } from "./plugins/registry.js";
+import { GitHubWork, firstPartyPlugins } from "./plugins/registry.js";
 import { createHostNotifier } from "./push/index.js";
 import type { PushSender } from "./push/index.js";
 import { spaceRefOf } from "./routes/instance.js";
@@ -264,49 +261,14 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
 
   const buildPath = harnessBuildPath(config, dataDir);
 
-  // The harness CLIs: in the workspace container this process installs them (design amendment
-  // 1), and the plugins run `/opt/polvo-harness/<id>/current/<bin>` unless POLVO_*_BIN says
-  // otherwise. The new CLI's `--version` runs as the reserved check uid, never a space's (review
-  // M3): the entrypoint always sets it in the container. Elsewhere the owner installs.
-  const managedHarness = config.workspaceContainer;
-  const checkUid = config.harnessCheckUid ?? null;
-  if (managedHarness && config.isolation === "users" && checkUid === null)
-    throw new Error("POLVO_HARNESS_CHECK_UID is not set: the workspace entrypoint sets it from the image. Rebuild the image.");
-  const harnessInstaller =
-    opts.harnessInstaller ??
-    createHarnessInstaller({
-      managed: managedHarness,
-      recipes: harnessRecipes(),
-      log: log.child({ area: "harness-install" }),
-      versionAs: managedHarness && checkUid !== null ? { uid: checkUid, gid: checkUid } : null,
-      stopUid: killUidProcesses,
-    });
-  const managedBins = managedHarness ? harnessInstaller : null;
-
-  // "Log in with your Claude account": the CLI's own sign-in, run on this server as the reserved
-  // sign-in uid (POLVO_HARNESS_LOGIN_UID, the image's `polvo-harness-login`), through the egress
-  // proxy with the sign-in hosts only. Only in the workspace container with users isolation;
-  // anywhere else the page says why and offers pasting a token. A missing uid (an image older
-  // than this code) is not a boot error: the sign-in is just not offered.
-  const loginUid = config.harnessLoginUid ?? null;
-  const loginRecipes = harnessLoginRecipes();
-  const harnessLogin =
-    opts.harnessLogin ??
-    createHarnessLogin({
-      recipes: loginRecipes.map((r) => r.recipe),
-      unavailable: harnessLoginUnavailable({
-        managed: managedHarness,
-        isolation: config.isolation,
-        egress: egress !== null,
-        loginUid,
-      }),
-      loginAs: loginUid !== null ? { uid: loginUid, gid: loginUid } : null,
-      homeRoot: path.join(dataDir, "harness-login"),
-      binPath: (id) => harnessInstaller.binPath(id),
-      egress,
-      stopUid: killUidProcesses,
-      log: log.child({ area: "harness-login" }),
-    });
+  const { harnessInstaller, managedBins, harnessLogin, loginRecipes } = createHarnessServices({
+    config,
+    dataDir,
+    egress,
+    log,
+    ...(opts.harnessInstaller ? { installer: opts.harnessInstaller } : {}),
+    ...(opts.harnessLogin ? { login: opts.harnessLogin } : {}),
+  });
 
   // Pages: the store, the service, the target. The listener starts in `start()`.
   const pagesBase = (config.pagesUrl ?? `http://127.0.0.1:${ports.pages}`).replace(/\/+$/, "");
