@@ -1,6 +1,8 @@
 // The `acp` transport against the kernel's scripted ACP agent (`fake-acp.mjs`): harness
 // conformance, the `_meta.claudeCode.options` it sends, tokens off argv, the runs that stay on
 // `cli`, a missing pinned CLI, approvals. No real adapter, CLI or network.
+import { dirname } from "node:path";
+
 import { afterAll, describe, expect, it } from "vitest";
 
 import {
@@ -441,7 +443,7 @@ describe("the plugin's transport setting", () => {
     const acpCli = process.execPath;
     const { h, dispose } = await registered(
       { transport: "acp" },
-      { POLVO_CLAUDE_ACP_BIN: FAKE_ACP_PATH, POLVO_CLAUDE_ACP_CLI_BIN: acpCli },
+      { POLVO_CLAUDE_ACP_BIN: FAKE_ACP_PATH, POLVO_CLAUDE_ACP_CLI_BIN: acpCli, POLVO_BUILD_PATH: dirname(process.execPath) },
     );
     const req = request();
     const onAcp = await h.prepare(req);
