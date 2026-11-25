@@ -123,7 +123,10 @@ export function HarnessSignIn({ plugin, signIn: s }: { plugin: Plugin; signIn: S
           <div>{signOutButton}</div>
         </div>
       );
-    return saved || !s.reason ? null : <p className="harness-sign-in__sub">{s.reason}</p>;
+    // A pasted key is a sign-in too: nothing to explain then.
+    return saved || plugin.state.secretsSet.length > 0 || !s.reason ? null : (
+      <p className="harness-sign-in__sub">{s.reason}</p>
+    );
   }
   if (!s.installed && !(kept && saved))
     return <InstallFirst plugin={plugin} signIn={s} account={account} />;

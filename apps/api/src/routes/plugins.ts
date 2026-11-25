@@ -48,7 +48,7 @@ function fieldsOf(m: KernelManifest): SettingsField[] {
       return {
         ...f,
         options: f.options.map((o) => (o.value === "auto" ? { ...o, warn: AUTO_APPROVALS_WARNING } : { ...o })),
-      } as SettingsField;
+      };
     return { ...f } as SettingsField;
   });
 }
