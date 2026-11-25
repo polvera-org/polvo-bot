@@ -1,6 +1,7 @@
 // Schedule slot maths, ported from `cib:apps/agentd/src/scheduler.ts` (`parseAt`, `slotsBetween`,
 // `nextSlot`, `dayStart`) and extended with `every Nh`. No cron library and no cron syntax
 // (architecture 9.5). Everything is computed in the space's IANA time zone with `Intl` only.
+import { AutomationError } from "../errors.js";
 
 const DAY_MS = 86_400_000;
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -19,8 +20,8 @@ export const SCHEDULE_HELP =
   'Use "daily 08:00", "mon,wed 08:00" (days from mon to sun, 24-hour time) or "every 6h" (1 to 24 hours, counted from midnight).';
 
 /**
- * `daily 08:00` | `mon 08:00` | `mon,wed 08:00` | `every 6h`. Throws an Error that names the bad
- * value and shows the accepted forms.
+ * `daily 08:00` | `mon 08:00` | `mon,wed 08:00` | `every 6h`. Throws an `AutomationError` that
+ * names the bad value and shows the accepted forms.
  */
 export function parseAt(at: string): ParsedAt {
   const text = String(at).trim().toLowerCase().replace(/\s+/g, " ");
@@ -32,7 +33,7 @@ export function parseAt(at: string): ParsedAt {
     return { days: [0, 1, 2, 3, 4, 5, 6], times };
   }
   const m = AT_RE.exec(text);
-  if (!m) throw new Error(`"${at}" is not a schedule. ${SCHEDULE_HELP}`);
+  if (!m) throw new AutomationError("invalid_input", `"${at}" is not a schedule. ${SCHEDULE_HELP}`);
   const days =
     m[1] === "daily"
       ? [0, 1, 2, 3, 4, 5, 6]

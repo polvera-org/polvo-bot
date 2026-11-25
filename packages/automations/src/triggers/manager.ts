@@ -168,10 +168,18 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
       const registered = trigger ? lookup.nodeType(trigger.type) : undefined;
       const node = registered?.value;
       if (!trigger || !registered || !node?.arm)
-        throw new Error("its trigger is missing or its plugin is switched off");
+        throw new AutomationError(
+          "plugin_disabled",
+          "its trigger is missing or its plugin is switched off",
+        );
       const config = registered.value.config.safeParse(trigger.config);
       if (!config.success)
-        throw new Error(`its trigger is not set up: ${config.error.issues[0]?.message ?? ""}`);
+        throw new AutomationError(
+          "invalid_graph",
+          `its trigger is not set up: ${config.error.issues[0]?.message ?? ""}`,
+          [],
+          { cause: config.error },
+        );
       const triggerType = trigger.type;
       const ctx: TriggerContext<unknown> = {
         space,
@@ -194,7 +202,10 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
         },
       });
       if (typeof disposable?.dispose !== "function")
-        throw new Error("its trigger did not hand back a way to stop listening");
+        throw new AutomationError(
+          "invalid_input",
+          "its trigger did not hand back a way to stop listening",
+        );
       armed.set(key, { disposable, pluginId: owner, spaceId: space.id });
       failures()?.ok(space.id, owner, "trigger.arm");
     } catch (err) {
