@@ -36,6 +36,12 @@ On a developer machine pages are served on port 4430:
   private to you. Nothing is put on the public internet.
 - Preview: `http://localhost:4430/_p/<token>/`, from the card.
 
+When pages have their own host (`POLVO_PAGES_URL`, e.g. `https://pages.<app host>`), the app's
+session cookie never reaches it. Opening a live page there without it sends the browser through the
+app (`/api/pages/open/<space-slug>/<name>/…`), which checks your session and sends it back with a
+12-hour link to that page. Signed out, the app shows its sign-in; open the page again after signing
+in.
+
 Every page runs in a sandbox with an opaque origin: no cookies, no storage, no access to the app.
 
 Detail: [packages/pages/README.md](../packages/pages/README.md).
