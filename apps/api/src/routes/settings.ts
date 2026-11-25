@@ -121,7 +121,8 @@ async function checkWorkspace(ctx: RouteContext, req: FastifyRequest, w: Workspa
     if (!again || again.status !== "ready") return problemOf(again ?? w);
     return checkOk;
   }
-  if (w.sourceKind === "path" && w.sourcePath) return (await folderProblem(w.sourcePath)) ?? checkOk;
+  if (w.sourceKind === "path" && w.sourcePath)
+    return (await folderProblem(w.sourcePath, ctx.deps.config.hostEnv)) ?? checkOk;
   return checkOk;
 }
 
@@ -169,11 +170,12 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   app.post("/api/workspaces", { schema: { body: workspaceCreateInput, response: { 201: workspaceSchema } } }, async (req, reply) => {
     const space = spaceOf(req);
     const b = req.body;
-    const sourcePath = b.source.kind === "path" ? expandHome(b.source.path) : null;
+    const hostEnv = ctx.deps.config.hostEnv;
+    const sourcePath = b.source.kind === "path" ? expandHome(b.source.path, hostEnv) : null;
     if (b.source.kind === "path" && sourcePath) {
       if (isNewFolderPath(b.source.path)) {
         try {
-          await makeEmptyProject(sourcePath, b.defaultBranch);
+          await makeEmptyProject(sourcePath, b.defaultBranch, hostEnv);
         } catch (err) {
           log.warn({ err }, "new workspace folder failed");
           throw invalid(`polvo couldn't make the folder ${sourcePath}. Pick a folder you made yourself instead.`);
