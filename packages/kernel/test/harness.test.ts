@@ -67,12 +67,16 @@ const cliEnv = (extra: Record<string, string> = {}) => ({
 describe("buildHarnessEnv", () => {
   it("is built from nothing: an allowlist, git hardening, and explicit additions only", () => {
     process.env.POLVO_TEST_SECRET = "never-inherited";
-    const env = buildHarnessEnv({
-      home: "/h",
-      user: "agent",
-      extra: { ANTHROPIC_API_KEY: "sk-x" },
-    });
-    delete process.env.POLVO_TEST_SECRET;
+    let env: ReturnType<typeof buildHarnessEnv>;
+    try {
+      env = buildHarnessEnv({
+        home: "/h",
+        user: "agent",
+        extra: { ANTHROPIC_API_KEY: "sk-x" },
+      });
+    } finally {
+      delete process.env.POLVO_TEST_SECRET;
+    }
 
     expect(env.HOME).toBe("/h");
     expect(env.USER).toBe("agent");
@@ -273,15 +277,19 @@ describe("spawnHarness", () => {
   it("gives the child exactly the env it was handed and the prompt on stdin", async () => {
     process.env.POLVO_TEST_SECRET = "never-inherited";
     const echo = join(WORK, "echo.json");
-    const proc = spawnHarness({
-      bin: FAKE_CLI_PATH,
-      args: ["--flag", "v"],
-      cwd: WORK,
-      stdin: "the prompt",
-      env: cliEnv({ FAKE_CLI_SCENARIO: "echo", FAKE_CLI_ECHO_FILE: echo }),
-    });
-    const exit = await proc.exit;
-    delete process.env.POLVO_TEST_SECRET;
+    let exit: Awaited<ReturnType<typeof spawnHarness>["exit"]>;
+    try {
+      const proc = spawnHarness({
+        bin: FAKE_CLI_PATH,
+        args: ["--flag", "v"],
+        cwd: WORK,
+        stdin: "the prompt",
+        env: cliEnv({ FAKE_CLI_SCENARIO: "echo", FAKE_CLI_ECHO_FILE: echo }),
+      });
+      exit = await proc.exit;
+    } finally {
+      delete process.env.POLVO_TEST_SECRET;
+    }
     expect(exit).toMatchObject({ code: 0, signal: null, spawnError: null });
     const seen = JSON.parse(readFileSync(echo, "utf8")) as {
       argv: string[];
