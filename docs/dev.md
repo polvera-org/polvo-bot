@@ -49,8 +49,10 @@ It does, in order:
 3. Writes what the container may see of the checkout, an allowlist (see "What a run user can
    read"). It stops when something the API needs is missing (a package's `dist`, `node_modules`).
 4. Starts the Compose project `polvo-dev`: `workspace`, `db` and `test-db`
-   (`deploy/workspace/compose.yaml` with `compose.dev.yaml`). It waits until all three are
-   healthy; the workspace runs the migrations, then the API.
+   (`deploy/workspace/compose.yaml` with `compose.postgres.yaml` and `compose.dev.yaml`). It waits
+   until all three are healthy; the workspace runs the migrations, then the API. The development
+   stack stays on Postgres (an installed polvo defaults to SQLite): its `db` is also where the
+   Postgres test runs below create their scratch databases.
 5. Checks the walls, as run user 61001: the mount holds the allowlist and nothing else, four probe
    files it plants in the checkout first are not there, no other user's environment is readable,
    and `node`, `pnpm` and `git` run. Then `polvo verify`, the API's boot
@@ -261,8 +263,9 @@ pnpm --filter @polvo/api test     # unit, contract and end-to-end tests, in one 
 pnpm test                         # every package (turbo; unchanged packages come from cache)
 ```
 
-The end-to-end tests need `TEST_DATABASE_URL` pointing at a scratch database (never `polvo`), for
-example `postgres://polvo:polvo@127.0.0.1:5440/polvo_api`. Port 5440 is the stack's `db` (create
+The database and end-to-end tests run on SQLite with `POLVO_TEST_DB=sqlite` (a fresh directory
+per test file, no server), or on Postgres with `TEST_DATABASE_URL` pointing at a scratch database
+(never `polvo`), for example `postgres://polvo:polvo@127.0.0.1:5440/polvo_api`. Port 5440 is the stack's `db` (create
 the scratch database with `docker compose -p polvo-dev exec db createdb -U polvo polvo_api`), or
 `polvo-pg` while it still holds the port. Each test file makes
 its own throwaway database there and drops it afterwards. They use a fake agent harness and a
@@ -274,8 +277,9 @@ Every test command, and how to create the scratch database, is in "Tests" in
 
 ## CI on GitHub
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs one job, `check` (install, build,
-lint, typecheck, test) on `ubuntu-24.04`, against Postgres 17 with pgvector. The full guide is
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs install, build, lint, typecheck
+and test on `ubuntu-24.04`, with the database suites on Postgres 17 with pgvector and again on
+SQLite. The full guide is
 "Continuous integration" in [CONTRIBUTING.md](../CONTRIBUTING.md#continuous-integration); in short:
 
 - **PRs into `dev` or `main`, and pushes to them:** only the changed packages are tested (a file
@@ -284,7 +288,8 @@ lint, typecheck, test) on `ubuntu-24.04`, against Postgres 17 with pgvector. The
   "Check everything". **Docs only** (root Markdown, `docs/` except `docs/design/`): CI does not
   run. Drafts and the `dev` to `main` PR are skipped.
 - **Postgres in CI** is a `pgvector/pgvector:0.8.0-pg17` container on `127.0.0.1:5440`, with
-  `TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. Locally the database suites skip when
+  `TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. The SQLite leg sets `POLVO_TEST_DB=sqlite`
+  and starts no container. Locally the database suites skip when
   `TEST_DATABASE_URL` is unset or Postgres does not answer; with `POLVO_REQUIRE_TEST_DB`
   (`1`, `true` or `yes`) they fail instead. That is the one difference you want when you
   reproduce CI.
