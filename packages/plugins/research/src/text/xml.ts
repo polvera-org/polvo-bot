@@ -2,6 +2,7 @@
 // `fast-xml-parser` dependency: feeds are read element by element with regular expressions,
 // only the five XML entities and numeric references are decoded (no DTD, no entity expansion),
 // and the caller caps the document size before it gets here.
+import { ResearchError } from "../errors.js";
 import { decodeEntities } from "./html.js";
 
 export interface FeedEntry {
@@ -80,7 +81,7 @@ export function feedKind(xml: string): "rss" | "rdf" | "atom" | null {
 /** Entries of a feed document. Throws when it is not RSS, RDF or Atom; an empty feed gives []. */
 export function parseFeedXml(xml: string): FeedEntry[] {
   const kind = feedKind(xml);
-  if (!kind) throw new Error("not an RSS or Atom document");
+  if (!kind) throw new ResearchError("unsupported", "not an RSS or Atom document");
   const body = xml.replace(/<!--[\s\S]*?-->/g, "");
   const blocks = elements(body, kind === "atom" ? "entry" : "item").slice(0, MAX_ENTRIES);
   return blocks.map(({ text: entry }) => {

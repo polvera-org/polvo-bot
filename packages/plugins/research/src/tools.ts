@@ -22,6 +22,7 @@ import { z } from "zod";
 
 import type { ClientFactory, Clients } from "./clients/types.js";
 import { SLOTS, type ResearchConfig } from "./config.js";
+import { ResearchError } from "./errors.js";
 import { createMeter } from "./spend.js";
 import { cluster } from "./stages/cluster.js";
 import { collect } from "./stages/collect.js";
@@ -107,7 +108,8 @@ async function runStage(
         ).run
       : await getResearchRun(deps.store, ctx.space, open.researchRunId);
   if (!run)
-    throw new Error(
+    throw new ResearchError(
+      "not_found",
       `There is no research run ${"researchRunId" in open ? open.researchRunId : ""} in this space.`,
     );
   const done = run.stages[stage];
@@ -357,6 +359,7 @@ export async function readRefusal(
   try {
     parsed = new URL(url);
   } catch {
+    // ignore: not a URL, refused as such
     return "That is not a web address.";
   }
   let stored: boolean | null = null;
@@ -391,7 +394,7 @@ export function readTool(deps: ToolDeps): ToolDef {
     async execute(input, ctx) {
       // S-05: a host-side fetch must not become a way out for a run whose network is off.
       const refusal = await readRefusal(deps, input.url, ctx);
-      if (refusal) throw new Error(refusal);
+      if (refusal) throw new ResearchError("refused", refusal);
       const { reader } = await deps.clients({
         secrets: ctx.secrets,
         config: deps.config,

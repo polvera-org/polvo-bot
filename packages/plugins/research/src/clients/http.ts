@@ -8,10 +8,12 @@ import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import type { PluginSecrets } from "@polvo/kernel";
+import { errorMessage } from "@polvo/base";
+import type { Logger, PluginSecrets } from "@polvo/kernel";
 import { openRouterCitations, readCapped } from "@polvo/web-tools";
 
 import { SLOTS, type ResearchConfig } from "../config.js";
+import { ResearchError } from "../errors.js";
 import { decodeEntities, stripHtml } from "../text/html.js";
 import { localEmbed, EMBED_DIM } from "../text/vec.js";
 import { resolvePublicUrl, type Lookup } from "./guard.js";
@@ -33,8 +35,6 @@ const USER_AGENT = "polvo-research/1.0 (feed reader)";
 const MAX_REDIRECTS = 5;
 const OPENROUTER = "https://openrouter.ai/api/v1/chat/completions";
 const DEEPAPI = "https://deepapi.co";
-
-const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /**
  * One GET to `url`, connected to `address` and nowhere else (S-06): the name is never looked up
@@ -109,17 +109,17 @@ export function createWebClient(o: { fetch?: FetchImpl; lookup?: Lookup } = {}):
           : await pinnedFetch(vetted.url, vetted.address, { headers, signal });
         const location = res.headers.get("location");
         if (res.status >= 300 && res.status < 400 && location) {
-          await res.body?.cancel().catch(() => undefined);
+          await res.body?.cancel().catch(() => undefined); // ignore: the body is not read
           current = new URL(location, current).href;
           continue;
         }
         if (!res.ok) {
-          await res.body?.cancel().catch(() => undefined);
+          await res.body?.cancel().catch(() => undefined); // ignore: the body is not read
           return { text: "", url: current, status: res.status };
         }
         return { text: await readCapped(res, maxBytes), url: current, status: res.status };
       }
-      throw new Error(`too many redirects from ${url}`);
+      throw new ResearchError("upstream", `too many redirects from ${url}`);
     },
   };
 }
@@ -128,7 +128,8 @@ export function createWebClient(o: { fetch?: FetchImpl; lookup?: Lookup } = {}):
 
 function apiKeyOf(secret: { type: string } & Record<string, unknown>): string {
   const value = secret.value;
-  if (typeof value !== "string" || !value) throw new Error("the key is not an API key");
+  if (typeof value !== "string" || !value)
+    throw new ResearchError("bad_key", "the key is not an API key");
   return value;
 }
 
@@ -158,17 +159,23 @@ export function createChatClient(o: { secrets: PluginSecrets; fetch?: FetchImpl 
           }),
         );
       } catch (err) {
-        throw new ClientError(`openrouter: ${errorText(err)}`, { billed: "unknown" });
+        throw new ClientError(`openrouter: ${errorMessage(err)}`, {
+          billed: "unknown",
+          cause: err,
+        });
       }
       if (!res.ok) {
-        await res.body?.cancel().catch(() => undefined);
+        await res.body?.cancel().catch(() => undefined); // ignore: the body is not read
         throw new ClientError(`openrouter: HTTP ${res.status}`, { billed: "no" });
       }
       let body: Record<string, unknown>;
       try {
         body = (await res.json()) as Record<string, unknown>;
       } catch (err) {
-        throw new ClientError(`openrouter: ${errorText(err)}`, { billed: "unknown" });
+        throw new ClientError(`openrouter: ${errorMessage(err)}`, {
+          billed: "unknown",
+          cause: err,
+        });
       }
       const usage = body.usage as { cost?: unknown } | undefined;
       const choice = (body.choices as { message?: Record<string, unknown> }[] | undefined)?.[0];
@@ -190,6 +197,7 @@ export function createDeepapiClient(o: {
   fetch?: FetchImpl;
   baseUrl?: string;
   pollDeadlineMs?: number;
+  log?: Pick<Logger, "debug">;
 }): DeepapiClient {
   const doFetch = o.fetch ?? fetch;
   const base = o.baseUrl ?? DEEPAPI;
@@ -211,7 +219,7 @@ export function createDeepapiClient(o: {
       if (body && typeof body === "object")
         return { ...(body as Record<string, unknown>), httpStatus: res.status };
     } catch {
-      /* not JSON */
+      // ignore: not JSON; judged by its status just below
     }
     // A plain 4xx (not 408 or 429) proves the request was refused; anything else may have billed.
     const definitive =
@@ -235,12 +243,13 @@ export function createDeepapiClient(o: {
           const next = last.next as
             { method?: string; path?: string; afterSecs?: number } | undefined;
           if (next?.method !== "GET" || !next.path?.startsWith("/v1/requests/")) break;
-          if (Date.now() > deadline) throw new Error("still running after the poll deadline");
+          if (Date.now() > deadline)
+            throw new ResearchError("timeout", "still running after the poll deadline");
           await sleep((next.afterSecs ?? 5) * 1000, undefined, { signal });
           last = await envelope(await call(next.path, { method: "GET", signal }));
         }
       } catch (err) {
-        throw new ClientError(`deepapi: ${errorText(err)}`, { billed: "unknown" });
+        throw new ClientError(`deepapi: ${errorMessage(err)}`, { billed: "unknown", cause: err });
       }
       const debit = typeof last.debitMicrousd === "number" ? last.debitMicrousd : null;
       if (last.status === "failed" || last.error) {
@@ -270,7 +279,8 @@ export function createDeepapiClient(o: {
         };
         const v = body.balance?.availableMicrousd ?? body.availableMicrousd;
         return typeof v === "number" ? v : null;
-      } catch {
+      } catch (err) {
+        o.log?.debug({ err }, "deepapi balance could not be read");
         return null;
       }
     },
@@ -306,13 +316,19 @@ export function createOllamaEmbedder(o: {
           body: JSON.stringify({ model: o.model, input: batch }),
           signal: AbortSignal.any([AbortSignal.timeout(o.timeoutMs ?? 30_000), signal]),
         });
-        if (!res.ok) throw new Error(`embedding service: HTTP ${res.status}`);
+        if (!res.ok) throw new ResearchError("upstream", `embedding service: HTTP ${res.status}`);
         const { embeddings } = (await res.json()) as { embeddings?: unknown };
         if (!Array.isArray(embeddings) || embeddings.length !== batch.length)
-          throw new Error("embedding service: response size does not match the request");
+          throw new ResearchError(
+            "upstream",
+            "embedding service: response size does not match the request",
+          );
         for (const e of embeddings) {
           if (!Array.isArray(e) || e.length !== EMBED_DIM)
-            throw new Error(`embedding service: expected ${EMBED_DIM} dimensions`);
+            throw new ResearchError(
+              "upstream",
+              `embedding service: expected ${EMBED_DIM} dimensions`,
+            );
           out.push(e.map(Number));
         }
       }
@@ -401,6 +417,7 @@ export function createPageReader(o: { web: WebClient; spacingMs?: number }): Pag
       try {
         parsed = new URL(url);
       } catch {
+        // ignore: not a URL, reported as such
         return fail("error", "invalid URL");
       }
       try {
@@ -411,7 +428,7 @@ export function createPageReader(o: { web: WebClient; spacingMs?: number }): Pag
             o.web
               .get(`${origin}/robots.txt`, { signal, maxBytes: 256 * 1024 })
               .then((r) => (r.status === 200 ? r.text : ""))
-              .catch(() => ""),
+              .catch(() => ""), // ignore: no robots.txt to read means no rules
           );
         if (robotsDisallows(await robots.get(origin)!, parsed.pathname))
           return fail("blocked", "robots.txt disallows it");
@@ -431,7 +448,7 @@ export function createPageReader(o: { web: WebClient; spacingMs?: number }): Pag
               : "ok";
         return { url, status, ...article, chars: article.text.length };
       } catch (err) {
-        return fail("error", errorText(err).slice(0, 200));
+        return fail("error", errorMessage(err).slice(0, 200));
       }
     },
   };
@@ -439,7 +456,15 @@ export function createPageReader(o: { web: WebClient; spacingMs?: number }): Pag
 
 /** The plugin's default: real clients, paid ones only when their key is set. */
 export function httpClients(o: { fetch?: FetchImpl; lookup?: Lookup } = {}): ClientFactory {
-  return async ({ secrets, config }: { secrets: PluginSecrets; config: ResearchConfig }) => {
+  return async ({
+    secrets,
+    config,
+    log,
+  }: {
+    secrets: PluginSecrets;
+    config: ResearchConfig;
+    log?: Pick<Logger, "debug">;
+  }) => {
     const web = createWebClient(o);
     const clients: Clients = {
       web,
@@ -455,7 +480,11 @@ export function httpClients(o: { fetch?: FetchImpl; lookup?: Lookup } = {}): Cli
         ? createChatClient({ secrets, ...(o.fetch ? { fetch: o.fetch } : {}) })
         : null,
       deepapi: (await secrets.has(SLOTS.deepapi))
-        ? createDeepapiClient({ secrets, ...(o.fetch ? { fetch: o.fetch } : {}) })
+        ? createDeepapiClient({
+            secrets,
+            ...(o.fetch ? { fetch: o.fetch } : {}),
+            ...(log ? { log } : {}),
+          })
         : null,
     };
     return clients;

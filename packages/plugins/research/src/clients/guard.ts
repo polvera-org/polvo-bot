@@ -5,6 +5,8 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
+import { ResearchError } from "../errors.js";
+
 export type Lookup = (host: string) => Promise<string[]>;
 
 const defaultLookup: Lookup = async (host) =>
@@ -72,9 +74,9 @@ export function isPrivateIp(ip: string): boolean {
   return true;
 }
 
-export class BlockedUrlError extends Error {
+export class BlockedUrlError extends ResearchError {
   constructor(message: string) {
-    super(message);
+    super("blocked_url", message);
     this.name = "BlockedUrlError";
   }
 }

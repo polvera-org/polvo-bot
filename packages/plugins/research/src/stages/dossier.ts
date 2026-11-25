@@ -8,7 +8,7 @@ import { BudgetRefused } from "../spend.js";
 import { fence, parseJsonObject } from "../text/prompt.js";
 import { domainOf, outletDomain } from "../text/urls.js";
 import { rankStories } from "./corroborate.js";
-import { add, box, errorText, ESTIMATE, localTime, type Counts, type StageEnv } from "./env.js";
+import { add, box, shortError, ESTIMATE, localTime, type Counts, type StageEnv } from "./env.js";
 
 export const DOSSIER_MODEL = "anthropic/claude-haiku-4.5";
 export const MAX_SOURCES = 3;
@@ -233,7 +233,7 @@ async function readCached(
       publishedAt: null,
       text: "",
       chars: 0,
-      error: errorText(err),
+      error: shortError(err),
     };
   }
   add(counts, "reads");
@@ -385,7 +385,7 @@ export async function dossier(env: StageEnv): Promise<Counts> {
         if (err instanceof BudgetRefused) add(counts, "skipped_budget");
         else {
           add(counts, "failed");
-          env.log.warn({ err: errorText(err), storyId: story.id }, "a dossier failed");
+          env.log.warn({ err, storyId: story.id }, "a dossier failed");
         }
       }
     }
