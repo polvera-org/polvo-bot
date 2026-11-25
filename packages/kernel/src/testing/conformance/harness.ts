@@ -2,6 +2,7 @@
 // binary and recorded fixtures: no network, no real CLI. The kernel's own fake harness passes it
 // too, which is what makes the fake a fair stand-in.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { isAbsolute, relative } from "node:path";
 
 import { createRunWatchdog } from "../../harness/watchdog.js";
@@ -51,6 +52,12 @@ export interface HarnessFixtures {
    * `resume`. Called once per run; use new directories each time (`tempRunRequest`).
    */
   request(scenario: HarnessScenario): RunRequest | Promise<RunRequest>;
+  /**
+   * Where the fake binary records what it was started with, for a request: a JSON-lines file
+   * whose first line is `{ argv, env, cwd }` (`FAKE_ACP_RECORD`). When given, the secret check
+   * also runs against the argv the child really got, after the `reply` run.
+   */
+  recordFile?: (req: RunRequest) => string;
   /** Scenarios this harness cannot be made to perform. Say why in the plugin's README. */
   skip?: HarnessScenario[];
   /** Values that must never appear in argv, besides each request's MCP token. */
@@ -120,6 +127,25 @@ function assertMatchesCapabilities(h: Harness, events: HarnessEvent[]): void {
     assert.ok(
       events.every((e) => e.kind !== "text" || !e.delta),
       "capabilities.textDeltas is false but a text delta was emitted",
+    );
+}
+
+/** The fixture's secrets and the request's MCP token: never on argv. */
+const secretsOf = (fixtures: HarnessFixtures, req: RunRequest) => [
+  ...(fixtures.secrets ?? []),
+  ...(req.mcp ? [req.mcp.token] : []),
+];
+
+/** The argv the child really got (`HarnessFixtures.recordFile`) holds none of `secrets`. */
+function assertRecordedArgv(file: string, secrets: string[]): void {
+  const first = readFileSync(file, "utf8").split("\n")[0] ?? "";
+  const recorded = JSON.parse(first) as { argv?: unknown };
+  assert.ok(Array.isArray(recorded.argv), `${file} does not start with the recorded argv`);
+  const argv = (recorded.argv as unknown[]).map(String).join("\u0000");
+  for (const secret of secrets)
+    assert.ok(
+      !argv.includes(secret),
+      "a secret reached the child's argv, where every local user can read it",
     );
 }
 
@@ -194,12 +220,13 @@ export function harnessConformance(
           "argv must be a non-empty list of strings",
         );
         const argv = prepared.argv.join("\u0000");
-        for (const secret of [...(fixtures.secrets ?? []), ...(req.mcp ? [req.mcp.token] : [])]) {
+        for (const secret of secretsOf(fixtures, req)) {
           assert.ok(
             !argv.includes(secret),
             "a secret appears in argv, where every local user can read it",
           );
         }
+        // A duplex harness sends the prompt after spawn, so its `prepared.stdin` is absent.
         if (prepared.stdin?.includes(req.prompt))
           assert.ok(!argv.includes(req.prompt), "the prompt is on stdin and on argv");
         for (const [k, v] of Object.entries(req.env)) {
@@ -249,6 +276,7 @@ export function harnessConformance(
       "code" in exit && "signal" in exit && typeof exit.stderrTail === "string",
       "exit is malformed",
     );
+    if (fixtures.recordFile) assertRecordedArgv(fixtures.recordFile(req), secretsOf(fixtures, req));
     assert.deepEqual(listFiles(req.runDir), before.run, "the run left files in the run directory");
     assert.deepEqual(
       listFiles(req.workdir),

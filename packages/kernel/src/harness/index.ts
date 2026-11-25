@@ -33,6 +33,7 @@ export {
 } from "./proc.js";
 export { createJsonLineParser, parseJsonLine } from "./jsonl.js";
 export { failedHandle, runHarnessProcess, type ProcessRunOptions } from "./run.js";
+export { runHarnessDuplex, type DuplexRunOptions, type HarnessTransport } from "./duplex.js";
 export { createRunWatchdog, type RunWatchdog } from "./watchdog.js";
 export { RunNetwork, type RunNetworkService } from "./run-network.js";
 export {

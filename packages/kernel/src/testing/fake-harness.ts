@@ -550,3 +550,9 @@ export function createFakeHarness(o: FakeHarnessOptions = {}): FakeHarness {
 
 /** Where `fake-cli.mjs` lives: a script that replays a recorded JSONL fixture on stdout. */
 export const FAKE_CLI_PATH = fileURLToPath(new URL("../../bin/fake-cli.mjs", import.meta.url));
+
+/**
+ * Where `fake-acp.mjs` lives: a scripted ACP agent (JSON-RPC over stdio) for duplex adapters.
+ * Driven by `FAKE_ACP_SCRIPT`, `FAKE_ACP_RECORD` and `FAKE_ACP_PIDFILE` (kernel README).
+ */
+export const FAKE_ACP_PATH = fileURLToPath(new URL("../../bin/fake-acp.mjs", import.meta.url));
