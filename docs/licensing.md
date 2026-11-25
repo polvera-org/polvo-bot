@@ -95,7 +95,7 @@ pnpm licenses list --prod   # without development tools
 | Package | Licence |
 | --- | --- |
 | typescript | Apache-2.0 |
-| turbo, eslint, typescript-eslint, prettier, vitest, tsx, drizzle-kit | MIT |
+| turbo, eslint, typescript-eslint, prettier, vitest, tsx | MIT |
 | jsdom, @testing-library/react, @vitejs/plugin-react | MIT |
 
 ### Packages brought in by the ones above
