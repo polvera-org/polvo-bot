@@ -140,7 +140,7 @@ describe("allow rules", () => {
 
   it("the card says what and where in plain words", () => {
     const d = (tool: string, input: Record<string, unknown>) =>
-      describePermission("Scout", tool, input, "/work/checkout").summary;
+      describePermission("Scout", { toolName: tool, input }, "/work/checkout").summary;
     expect(d("Bash", { command: "npm test" })).toBe("Scout wants to run: npm test");
     expect(d("Read", { file_path: "/etc/hosts" })).toBe(
       "Scout wants to read /etc/hosts outside its folder",
