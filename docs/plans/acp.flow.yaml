@@ -76,7 +76,7 @@ steps:
     title: "Engine — permission tool accepts ACP-shaped requests (kind, title, diff, command) next to Claude's; `describePermission` generalised; `permissionHarnesses` default dropped in favour of the capability; harness id lists read from the registry where they are hard-coded today (github params, config AUTO_INSTALLABLE, probe bins); `RunPermissions` service (ask + auto-approval notice) over one `askRequest`; `harness.approvals` feeds the autonomy gate; `POLVO_<ID>_BIN` per harness (design 4.2, 8)"
     depends_on: [kernel-duplex]
     artifacts: [packages/engine/src/tools/permission.ts, packages/engine/src/tools/proxy.ts, packages/engine/src/core/, packages/engine/src/runs/execute.ts, packages/engine/src/runs/request.ts, packages/engine/src/runs/autonomy.ts, packages/engine/test/tools/, packages/shared/src/github/params.ts, packages/shared/src/run-events.ts, apps/api/src/config.ts, apps/api/src/config/plugins.ts, apps/api/src/compose/harness.ts]
-    status: doing
+    status: done
 
   - id: acp-base
     phase: implement
@@ -84,7 +84,7 @@ steps:
     title: "New packages/acp — connection (official client SDK, pinned), session lifecycle (new / load / resume / fork, set_mode + model every time, response checked, fail closed), updates → HarnessEvent, permission bridge (pick options by kind, never `always`), shared plugin setting `approvals: ask | auto` (default ask → approval cards; auto → the host answers allow-once itself, no CLI bypass flag, logged per run), usage / cost / context, probe, `createAcpHarness(profile)`; AcpProfile type; passes harness conformance against the fake agent; pre-run control-file strip in one place (`local.ts`) and `.agents` in pinned.ts; scaffolds the two new plugins' package.json so the lockfile changes once (design 3, 7)"
     depends_on: [kernel-duplex, permission-shape]
     artifacts: [packages/acp/, packages/plugins/codex/package.json, packages/plugins/antigravity/package.json, packages/workspaces/src/pinned.ts, eslint.config.js, pnpm-lock.yaml]
-    status: todo
+    status: doing
 
   - id: claude-acp
     phase: implement
