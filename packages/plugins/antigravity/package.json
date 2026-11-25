@@ -10,6 +10,12 @@
       "default": "./dist/index.js"
     }
   },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
   "dependencies": {
     "@polvo/acp": "workspace:*",
     "@polvo/base": "workspace:*",
