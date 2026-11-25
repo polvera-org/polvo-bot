@@ -353,9 +353,9 @@ describe("a listing", () => {
       screen.getByText(/You changed your copy, so taking the new one would replace your changes/),
     ).toBeInTheDocument();
     expect(screen.getByText("You changed it")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Look at version 2" }));
+    await user.click(screen.getByRole("button", { name: "Look at version 3" }));
     const sheet = await screen.findByRole("dialog", {
-      name: "Take version 2 of Write in the house voice?",
+      name: "Take version 3 of Write in the house voice?",
     });
     expect(within(sheet).getByText("You changed your copy")).toBeInTheDocument();
     const copy = within(sheet).getByRole("checkbox", { name: "Keep my version as a copy" });

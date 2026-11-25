@@ -424,7 +424,7 @@ describe("listings", () => {
       "core/pixel", "core/build-a-page", "core/house-voice", "core/keep-memory-tidy",
     ]);
     expect(catalog.installSet("core/morning-summary")).toEqual({
-      agents: ["core/juno"], skills: ["core/break-down-a-request", "core/keep-memory-tidy"], automations: ["core/morning-summary"],
+      agents: ["core/lead"], skills: ["core/break-down-a-request", "core/keep-memory-tidy"], automations: ["core/morning-summary"],
     });
     expect(catalog.listing("core/morning-summary")!.addsText).toContain("switched off");
     expect(catalog.installSet("core/build-a-page")).toEqual({ agents: [], skills: ["core/build-a-page"], automations: [] });
