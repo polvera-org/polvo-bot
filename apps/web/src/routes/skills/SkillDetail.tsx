@@ -33,13 +33,13 @@ import {
   useMarket,
   useSkill,
   useSkills,
-  useThreads,
   type Agent,
   type Skill,
 } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
 import { agentSeed } from "../../lib/agents";
 import { formatStamp, relativeDay } from "../../lib/dates";
+import { useMessageAgent } from "../../lib/messageAgent";
 import { skillTitle } from "../../lib/skills";
 import { useFailureToast } from "../../lib/toasts";
 import {
@@ -122,7 +122,7 @@ function SkillPage({ skill }: { skill: Skill }) {
   const holders = useHolders(skill);
   const market = useMarket().data ?? [];
   const skills = useSkills().data ?? [];
-  const threads = useThreads().data ?? [];
+  const chat = useMessageAgent();
   const remove = useDeleteSkill();
   const create = useCreateSkill();
   const invalidate = useInvalidateSpace();
@@ -153,9 +153,10 @@ function SkillPage({ skill }: { skill: Skill }) {
     }
   };
 
+  // Its main chat (made now if it has none yet); an agent only other agents ask has its page.
   const tryWith = (agent: Agent) => {
-    const t = threads.find((x) => x.kind === "agent" && x.agentId === agent.id && x.isDefault !== false);
-    void navigate(t ? `/chat/${t.id}` : `/agents/${agent.id}`);
+    if (agent.directChat) chat.message(agent.id);
+    else void navigate(`/agents/${agent.id}`);
   };
   const onTry = () => {
     const [only] = holders.holders;

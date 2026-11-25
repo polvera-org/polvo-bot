@@ -16,7 +16,7 @@ import { useBlocker, useNavigate, useSearchParams } from "react-router";
 import {
   ApiError,
   draftAgentInstructions,
-  listThreads,
+  openAgentChat,
   useAgentEditorOptions,
   useAgents,
   useCreateAgent,
@@ -266,10 +266,12 @@ export function EditorForm({ agent }: { agent?: Agent }) {
         instructions = ensureTraits(instructions, form.traits);
       }
       const made = await createAgent.mutateAsync(toCreateInput({ ...form, instructions }));
+      // Its main chat, for the hello (get or make: it need not exist yet).
       const threadId = made.directChat
-        ? ((await listThreads().catch(() => [])).find(
-            (t) => t.kind === "agent" && t.agentId === made.id && t.isDefault !== false,
-          )?.id ?? null)
+        ? await openAgentChat(made.id).then(
+            (t) => t.id,
+            () => null,
+          )
         : null;
       clearDraft(key);
       allowLeave.current = true;
