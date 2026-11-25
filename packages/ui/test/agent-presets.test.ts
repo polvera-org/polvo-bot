@@ -2,13 +2,14 @@
 // have a fixed preset here, or it would be drawn from its seed's hash. Reads the content files, so
 // ui does not depend on bundles.
 import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { POLVO_PRESETS, agentAvatarSpec } from "../src/index.js";
 import { avatarPresetOf } from "../src/components/AgentAvatar/traits.js";
 
-const agentsDir = fileURLToPath(new URL("../../bundles/content/agents/", import.meta.url));
+const agentsDir = join(dirname(fileURLToPath(import.meta.url)), "../../bundles/content/agents/");
 const seeds = readdirSync(agentsDir)
   .filter((f) => f.endsWith(".md"))
   .map((f) => {

@@ -1,7 +1,7 @@
-// @vitest-environment node
 // The page draws the bundled team with the app's own looks: one source (`@polvo/ui` presets),
 // reached through the seed each agent is saved with in packages/bundles/content/agents.
 import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -10,7 +10,8 @@ import { agentAvatarSpec } from "@polvo/ui";
 import { CAST, CAST_SEEDS } from "../src/cast";
 import { CONNECTIONS } from "../src/content";
 
-const agentsDir = fileURLToPath(new URL("../../../packages/bundles/content/agents/", import.meta.url));
+const here = dirname(fileURLToPath(import.meta.url));
+const agentsDir = join(here, "../../../packages/bundles/content/agents/");
 /** Bundled agent name → its saved avatar seed. */
 const bundled = new Map(
   readdirSync(agentsDir)
@@ -40,12 +41,12 @@ describe("the cast", () => {
     expect(CONNECTIONS.agents.map((a) => a.name).sort()).toEqual([...bundled.keys()].sort());
     for (const a of CONNECTIONS.agents) expect(a.seed, a.name).toBe(bundled.get(a.name));
     // and draws each one from its seed's preset, never a generated look
-    const market = readFileSync(fileURLToPath(new URL("../src/market.tsx", import.meta.url)), "utf8");
+    const market = readFileSync(join(here, "../src/market.tsx"), "utf8");
     expect(market).toContain("spec={agentAvatarSpec(agent.seed)}");
   });
 
   it("keeps no colour, head or accessory of its own", () => {
-    const srcDir = fileURLToPath(new URL("../src/", import.meta.url));
+    const srcDir = join(here, "../src/");
     for (const f of readdirSync(srcDir).filter((x) => /\.tsx?$/.test(x))) {
       const text = readFileSync(srcDir + f, "utf8");
       expect(text, f).not.toMatch(/accessory:\s*"/);
