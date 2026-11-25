@@ -19,21 +19,29 @@ export type GithubErrorKind =
   | "network"
   | "other";
 
+export interface GithubErrorOptions {
+  /** GitHub's HTTP status, when it answered. */
+  status?: number | null;
+  /** `x-accepted-github-permissions` of a 403: what the token lacks, e.g. `pull_requests=write`. */
+  acceptedPermissions?: string | null;
+  /** For `rate_limited`: when the limit resets. */
+  resetAt?: Date | null;
+  cause?: unknown;
+}
+
 export class GithubError extends CodedError<GithubErrorKind> {
   /** The error's `code`, by its older name. */
   readonly kind: GithubErrorKind;
-  constructor(
-    kind: GithubErrorKind,
-    message: string,
-    readonly status: number | null = null,
-    /** `x-accepted-github-permissions` of a 403: what the token lacks, e.g. `pull_requests=write`. */
-    readonly acceptedPermissions: string | null = null,
-    /** For `rate_limited`: when the limit resets. */
-    readonly resetAt: Date | null = null,
-  ) {
-    super(kind, message);
+  readonly status: number | null;
+  readonly acceptedPermissions: string | null;
+  readonly resetAt: Date | null;
+  constructor(kind: GithubErrorKind, message: string, options: GithubErrorOptions = {}) {
+    super(kind, message, { cause: options.cause });
     this.name = "GithubError";
     this.kind = kind;
+    this.status = options.status ?? null;
+    this.acceptedPermissions = options.acceptedPermissions ?? null;
+    this.resetAt = options.resetAt ?? null;
   }
 }
 
@@ -288,24 +296,19 @@ function failure(a: Answer, what: string): GithubError {
   const rate = rateOf(a.headers);
   const limited = (a.status === 403 || a.status === 429) && rate !== null && rate.remaining === 0;
   if (limited || a.status === 429)
-    return new GithubError(
-      "rate_limited",
-      `GitHub's rate limit is used up (${what}).`,
-      a.status,
-      null,
-      rate ? new Date(rate.resetsAt) : null,
-    );
-  if (a.status === 401) return new GithubError("unauthorized", `GitHub refused the token (${what}).`, 401);
+    return new GithubError("rate_limited", `GitHub's rate limit is used up (${what}).`, {
+      status: a.status,
+      resetAt: rate ? new Date(rate.resetsAt) : null,
+    });
+  if (a.status === 401) return new GithubError("unauthorized", `GitHub refused the token (${what}).`, { status: 401 });
   if (a.status === 403)
-    return new GithubError(
-      "forbidden",
-      `GitHub refused ${what}: ${message}`,
-      403,
-      a.headers.get("x-accepted-github-permissions"),
-    );
-  if (a.status === 404) return new GithubError("not_found", `GitHub has no ${what}.`, 404);
-  if (a.status === 422) return new GithubError("invalid", `GitHub refused ${what}: ${message}`, 422);
-  return new GithubError("other", `GitHub answered ${a.status} to ${what}: ${message}`, a.status);
+    return new GithubError("forbidden", `GitHub refused ${what}: ${message}`, {
+      status: 403,
+      acceptedPermissions: a.headers.get("x-accepted-github-permissions"),
+    });
+  if (a.status === 404) return new GithubError("not_found", `GitHub has no ${what}.`, { status: 404 });
+  if (a.status === 422) return new GithubError("invalid", `GitHub refused ${what}: ${message}`, { status: 422 });
+  return new GithubError("other", `GitHub answered ${a.status} to ${what}: ${message}`, { status: a.status });
 }
 
 const enc = encodeURIComponent;
@@ -346,7 +349,7 @@ export function createGithubApi(o: GithubApiOptions) {
       });
     } catch (err) {
       if (o.signal?.aborted) throw err;
-      throw new GithubError("network", `Could not reach GitHub (${opts.what}).`);
+      throw new GithubError("network", `Could not reach GitHub (${opts.what}).`, { cause: err });
     }
     const rate = rateOf(res.headers);
     if (rate) o.onRate?.(rate);
@@ -499,7 +502,7 @@ export function createGithubApi(o: GithubApiOptions) {
         const data: ThreadsPage = answer.data;
         if (data.errors?.length) throw new GithubError("other", `GitHub refused ${what}: ${data.errors[0]!.message.slice(0, 200)}`);
         const list: ThreadList | undefined = data.data?.repository?.pullRequest?.reviewThreads;
-        if (!list) throw new GithubError("not_found", `GitHub has no ${what}.`, 404);
+        if (!list) throw new GithubError("not_found", `GitHub has no ${what}.`, { status: 404 });
         for (const t of list.nodes)
           threads.push({
             id: t.id,
@@ -601,8 +604,8 @@ export function createGithubApi(o: GithubApiOptions) {
       let to: URL;
       try {
         to = new URL(a.headers.get("location") ?? "");
-      } catch {
-        throw new GithubError("other", `GitHub sent no usable address for ${what}.`);
+      } catch (err) {
+        throw new GithubError("other", `GitHub sent no usable address for ${what}.`, { cause: err });
       }
       if (to.protocol !== "https:" || to.username || to.password || !isLogHost(to.hostname))
         throw new GithubError("other", `Refused: ${what} is on ${to.hostname || "no host"}, not a GitHub log host.`);
@@ -617,12 +620,12 @@ export function createGithubApi(o: GithubApiOptions) {
         });
       } catch (err) {
         if (o.signal?.aborted) throw err;
-        throw new GithubError("network", `Could not reach GitHub's log host (${what}).`);
+        throw new GithubError("network", `Could not reach GitHub's log host (${what}).`, { cause: err });
       }
       if (res.status === 404) return null;
       if (res.status !== 200) {
         await res.body?.cancel().catch(() => undefined); // ignore: the body is dropped; its status is the error
-        throw new GithubError("other", `GitHub's log host answered ${res.status} to ${what}.`, res.status);
+        throw new GithubError("other", `GitHub's log host answered ${res.status} to ${what}.`, { status: res.status });
       }
       return lastBytes(res, maxBytes, o.signal);
     },
@@ -652,7 +655,7 @@ export function createGithubApi(o: GithubApiOptions) {
       });
       if (data.errors?.length) throw new GithubError("other", `GitHub refused ${what}: ${data.errors[0]!.message.slice(0, 200)}`);
       const c = data.data?.addPullRequestReviewThreadReply?.comment;
-      if (!c) throw new GithubError("not_found", `GitHub has no such review thread (${what}).`, 404);
+      if (!c) throw new GithubError("not_found", `GitHub has no such review thread (${what}).`, { status: 404 });
       return { id: c.databaseId ?? null, url: c.url ?? null };
     },
     /** Resolves a review thread (GraphQL id). */
@@ -664,7 +667,7 @@ export function createGithubApi(o: GithubApiOptions) {
       });
       if (data.errors?.length) throw new GithubError("other", `GitHub refused ${what}: ${data.errors[0]!.message.slice(0, 200)}`);
       const t = data.data?.resolveReviewThread?.thread;
-      if (!t) throw new GithubError("not_found", `GitHub has no such review thread (${what}).`, 404);
+      if (!t) throw new GithubError("not_found", `GitHub has no such review thread (${what}).`, { status: 404 });
       return t.isResolved;
     },
     async removeLabel(fullName: string, n: number, name: string): Promise<string[]> {
