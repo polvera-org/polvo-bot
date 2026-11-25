@@ -190,7 +190,9 @@ the CPU the app leaves idle, and finishes much sooner on a quiet host (memory: h
 runs as the repository's owner; started as another user it refuses unless `--limit none`. The
 summary prints the limit in force, the run's peak memory and any out-of-memory kill. Under the
 CPU quota the test jobs get `POLVO_TEST_SLOW_CPU=1`, and the UI suites (`apps/web`, `packages/ui`)
-give Testing Library's waits 5 s instead of 1 s; the assertions are the same.
+give Testing Library's waits 15 s instead of 1 s and each test 90 s; the assertions are the
+same. Lint of `apps/web` or `packages/ui` needs about 1.5 GB on its own: it does not fit the
+default 20% of a 7.7 GB host (1.59 GB); give that run `--memory 2048`.
 
 It takes a lock (`/opt/polvo/checks.lock`, or `--lock`), so two runs on one machine queue instead
 of slowing each other down, and it refuses to start with less than 5 GB free. Logs, vitest's JSON
