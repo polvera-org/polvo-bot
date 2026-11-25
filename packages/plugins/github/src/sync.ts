@@ -31,6 +31,7 @@ import { TOKEN_SLOT } from "./connection.js";
 import { cannotPush, ciGated, isOwnBranch, openedByPolvo, sayStop } from "./deliver.js";
 import { cloneUrlOf } from "./env.js";
 import { names, runChecks } from "./fix-checks.js";
+import { claimHead } from "./head-claim.js";
 import { FIX_ESTIMATE_MICROUSD } from "./fix.js";
 import { syncPrompt } from "./prompt.js";
 import { UNTRUSTED_HARNESSES } from "./review.js";
@@ -44,6 +45,9 @@ type Ended = "fixed" | "skipped" | "escalated" | "failed";
 
 /** The sync checkout's local branch, `agent/sync-<pr>-<sha12>`. */
 export const syncCheckoutBranch = (prNumber: number, headSha: string) => `agent/sync-${prNumber}-${headSha.slice(0, 12)}`;
+
+/** A fix of the head is queued or running: the sync does not start beside it. */
+export const FIX_ON_HEAD = "A fix of this head is running; the head it leaves is looked at again.";
 
 /** Marks the one comment a base sync that stopped leaves on the PR. */
 const SYNC_MARKER_PREFIX = "<!-- polvo:sync run=";
@@ -222,16 +226,23 @@ export async function runSync(s: Scope, ctx: Ctx): Promise<Result> {
 /** Claims the row, takes the quota, then the update-branch or the edit run. */
 async function launch(y: Sync, pull: GhPull, state: "behind" | "dirty"): Promise<Result> {
   const { s, ctx, cfg } = y;
-  let row: GhRun;
+  let row: GhRun | null = null;
   try {
-    row = await insertGhRun(s.space, { ...y.base(), state: "queued" });
-    emitRun(s, row);
+    // Never beside a fix of the same head (`head-claim.ts`): one of the two would be wasted.
+    const claim = await claimHead(s, { repo: cfg.repo, prNumber: cfg.prNumber, headSha: cfg.headSha, kind: "sync" }, () =>
+      insertGhRun(s.space, { ...y.base(), state: "queued" }),
+    );
+    if ("claimed" in claim) {
+      row = claim.claimed;
+      emitRun(s, row);
+    }
   } catch (err) {
     if (!isUniqueViolation(err)) throw err;
     const prior = await earlier(s, ctx);
     if (!prior) throw err;
     return answer(prior);
   }
+  if (!row) return y.end("skipped", "stale_head", FIX_ON_HEAD);
   const settle = (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) =>
     settleRow(y, row, { state, reason, message, patch });
   const day = dayOf(s.deps.now(), s.space.timezone);

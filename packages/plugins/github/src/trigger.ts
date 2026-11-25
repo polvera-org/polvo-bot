@@ -25,6 +25,7 @@ import {
   upsertGhRepo,
   type GhPr,
   type GhPrCiPatch,
+  type GhRun,
 } from "@polvo/db/github";
 import { recordGhPoll } from "@polvo/db";
 import { Sandbox, type Disposable, type TriggerContext } from "@polvo/kernel";
@@ -213,7 +214,8 @@ type BaseWatch = { kind: "review" } | { kind: "wait" } | { kind: "sync"; state: 
 /**
  * Whether a new head needs its base first (github-loop design §4.2). A sync of this head that is
  * queued or running, or one that updated it in the last `SYNC_SETTLE_MS`: wait (the head is about
- * to move). One that ended otherwise, or long ago: review.
+ * to move). So does a fix of this head still queued or running: a sync beside it would be wasted
+ * (github-loop review #4). A sync that ended otherwise, or long ago: review.
  * Else GitHub's word: `dirty` (a conflict) or `behind` (protection wants it up to date) syncs;
  * still computing (`mergeable: null`) waits up to `MERGEABLE_WAIT_TICKS` ticks; anything else, or
  * a pull GitHub would not give, reviews. Forks never sync.
@@ -222,7 +224,8 @@ async function baseWatch(s: Scope, pr: GhPr, armed: Armed): Promise<BaseWatch> {
   if (pr.fromFork) return { kind: "review" };
   const runs = await listGhRuns(s.space, { fullName: pr.fullName, prNumber: pr.number, limit: 50 });
   const synced = runs.filter((r) => r.kind === "sync" && r.headSha === pr.headSha);
-  if (synced.some((r) => r.state === "queued" || r.state === "running")) return { kind: "wait" };
+  const live = (r: GhRun) => r.headSha === pr.headSha && (r.state === "queued" || r.state === "running");
+  if (runs.some((r) => (r.kind === "sync" || r.kind === "fix") && live(r))) return { kind: "wait" };
   // GitHub's update-branch answers before it moves the head: give it a while.
   const now = s.deps.now().getTime();
   if (synced.some((r) => r.state === "fixed" && now - (r.finishedAt ?? r.createdAt).getTime() < SYNC_SETTLE_MS)) return { kind: "wait" };

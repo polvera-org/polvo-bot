@@ -88,6 +88,7 @@ import { ciBlockFor, nothingToFix } from "./fix-ci.js";
 import { answer, approvedFor, findingsInScope, isTerminal, startError } from "./fix-result.js";
 export { findingsInScope } from "./fix-result.js";
 import { cloneUrlOf } from "./env.js";
+import { claimHead } from "./head-claim.js";
 import { brokenWords, failedAsBefore, headCiGreen, names, priorRows, retryIndices, runChecks, stuckChecks, type Checks } from "./fix-checks.js";
 export { modelForTry } from "./fix-checks.js";
 import { modelForTry } from "./fix-checks.js";
@@ -340,15 +341,20 @@ async function launch(f: Fix): Promise<Result> {
   const { s, ctx, review } = f;
   const cfg = ctx.config;
   const branch = githubFixBranch(review.prNumber, review.headSha);
-  let row: GhRun;
+  let row: GhRun | null = null;
   try {
-    row = await f.record({ ...f.base(), state: "queued", fixBranch: branch, findings: actedOn(review, f.findings) });
+    // Never beside a base sync of the same head (`head-claim.ts`): one of the two would be wasted.
+    const claim = await claimHead(s, { repo: review.fullName, prNumber: review.prNumber, headSha: review.headSha, kind: "fix" }, () =>
+      f.record({ ...f.base(), state: "queued", fixBranch: branch, findings: actedOn(review, f.findings) }),
+    );
+    if ("claimed" in claim) row = claim.claimed;
   } catch (err) {
     if (!isUniqueViolation(err)) throw err;
     const prior = await earlier(s, ctx);
     if (!prior) throw err;
     return answer(prior);
   }
+  if (!row) return f.end("skipped", "stale_head", SYNC_ON_HEAD);
   let took = false;
   const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
     const done = (await updateGhRun(s.space, row.id, { state, reason, message, finishedAt: s.deps.now(), ...stopPatch(f.base().needsHuman, state), ...patch })) ?? (await getGhRun(s.space, row.id));
@@ -635,6 +641,9 @@ async function finish(
   if (already.length) return settle("fixed", null, `${opened} Already failing before this fix: ${names(already)}.${envText}`, patch);
   return settle("fixed", null, `${opened} Its checks passed.${envText}`, patch);
 }
+
+/** A base sync of the head is queued or running: the fix does not start beside it. */
+export const SYNC_ON_HEAD = "A base sync of this head is running; the fix waits for the head it leaves.";
 
 /** Why a fix that could have landed went out as a PR instead (review M3). */
 export const NOT_LANDED_DEPENDENCIES =
