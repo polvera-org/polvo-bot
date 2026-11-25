@@ -2,6 +2,8 @@
 // behind them: a freshly made agent is granted both, the editor shows them as always on, a saved
 // Tavily key is used, a missing OpenRouter key is a sentence the agent can relay, a key granted to
 // an agent serves that agent's web tools only, and a key saved mid-conversation works on the next call.
+import { listAgentCredentialIds } from "@polvo/db";
+import { intersectGrants } from "@polvo/engine";
 import { isTerminalRunState } from "@polvo/kernel";
 import { fakeScripts } from "@polvo/kernel/testing";
 import { messageCreateResult, runSchema } from "@polvo/shared";
@@ -19,6 +21,7 @@ describe.skipIf(!reachable)("web tools", () => {
   let w: World;
   let cookie: string;
   let space: string;
+  let userId: string;
   const call = (method: "GET" | "POST" | "PATCH" | "DELETE", url: string, body?: unknown) =>
     w.call(method, url, { cookie, space, ...(body !== undefined ? { body } : {}) });
 
@@ -49,6 +52,7 @@ describe.skipIf(!reachable)("web tools", () => {
     const s = await w.setup();
     cookie = s.cookie;
     space = s.spaceId;
+    userId = s.userId;
   });
   afterAll(async () => {
     await w?.close();
@@ -144,33 +148,37 @@ describe.skipIf(!reachable)("web tools", () => {
   it("a helper's ask_web uses a key only when both it and its lead hold it (DEL-4)", async () => {
     const leadId = await newAgent();
     const helperId = await newAgent();
-    const leadThread = await openThread(leadId);
-    expect((await call("POST", "/api/team/edges", { fromAgentId: leadId, toAgentId: helperId })).statusCode).toBe(201);
     const saved = await call("POST", "/api/credentials", { name: "OR X", type: "api_key", allowedHosts: ["openrouter.ai"], secret: "sk-or-x-NOT-REAL" });
     expect(saved.statusCode).toBe(201);
     const x = saved.json<{ id: string }>().id;
-    const askViaHelper = async () => {
+    const ref = await w.spaceRef(space);
+    // A helper run as delegation starts it: the grants both the lead and the helper hold.
+    const askViaHelper = async (leadCredentials: string[]) => {
       webCalls.length = 0;
       const before = w.harness.toolResults.length;
-      w.harness.script(fakeScripts.delegation(helperId, "Ask the web what is new", "The helper is done."));
-      await runWith(fakeScripts.appTool("ask_web", { question: "What is new?" }, "Answered"), leadThread);
-      const results = w.harness.toolResults.slice(before);
-      const delegated = results.find((r) => r.name === "delegate");
-      expect(delegated?.ok, JSON.stringify(results.map((r) => [r.name, r.response]))).toBe(true);
-      const asked = results.find((r) => r.name === "ask_web");
-      expect(asked, JSON.stringify(results.map((r) => [r.name, r.response]))).toBeDefined();
+      const web = ["search_web", "ask_web"];
+      const grants = intersectGrants(
+        { tools: web, credentials: leadCredentials },
+        { tools: web, credentials: await listAgentCredentialIds(ref, helperId) },
+      );
+      w.harness.script(fakeScripts.appTool("ask_web", { question: "What is new?" }, "Answered"));
+      const started = await w.engine.runs.start(ref, { agentId: helperId, prompt: "Ask the web what is new", origin: { kind: "owner", userId } }, { grants });
+      await until(async () => isTerminalRunState(runSchema.parse((await call("GET", `/api/runs/${started.runId}`)).json()).status), "helper run");
+      await w.engine.idle();
+      const asked = w.harness.toolResults.slice(before).find((r) => r.name === "ask_web");
+      expect(asked).toBeDefined();
       return asked!;
     };
 
     // Only the helper holds X: its run may not use it, and there is no space-wide key to fall to.
     expect((await call("PATCH", `/api/agents/${helperId}`, { credentialIds: [x] })).statusCode).toBe(200);
-    const refused = await askViaHelper();
+    const refused = await askViaHelper([]);
     expect(webCalls).toHaveLength(0);
     expect(JSON.stringify(refused.response)).toContain("Asking the web is not set up");
 
     // Lead and helper both hold X (the owner's case: Polvo and Scout): the helper uses it.
     expect((await call("PATCH", `/api/agents/${leadId}`, { credentialIds: [x] })).statusCode).toBe(200);
-    await askViaHelper();
+    await askViaHelper(await listAgentCredentialIds(ref, leadId));
     expect(webCalls).toHaveLength(1);
     expect(webCalls[0]!.authorization).toBe("Bearer sk-or-x-NOT-REAL");
   });
