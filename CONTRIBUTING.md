@@ -178,21 +178,20 @@ outside the packages (`scripts/`, root configs, the lockfile, `vitest.shared.ts`
 tests and the root lint, and no package's tests. `pnpm checks --all` checks everything, by hand
 only: nothing runs it by default, here or in CI.
 
-**It takes a fifth of the machine, no more.** The check host also runs the app, which keeps the
-rest. The whole run (the script, every process it starts and its Postgres container) runs in the
-systemd slice `polvo_checks.slice`, capped at 20% of the CPUs (`CPUQuota`; 0.4 of a CPU on a
-2-vCPU host) and 20% of the memory (`MemoryMax`, no swap), at nice 19 and idle IO priority. The
-number of jobs at once and vitest's workers follow from the CPU share (one and one at 20% of
-2 CPUs). `--limit 30%` changes the share (or `POLVO_CHECKS_LIMIT`), `--memory MB` the memory
-ceiling. `--limit priority` sets no CPU quota but the lowest CPU and IO weight: the run only gets
-the CPU the app leaves idle, and finishes much sooner on a quiet host (memory: half by default).
-`--limit none` runs without a slice (a laptop, CI). The slice needs root: start it as root and it
-runs as the repository's owner; started as another user it refuses unless `--limit none`. The
-summary prints the limit in force, the run's peak memory and any out-of-memory kill. Under the
-CPU quota the test jobs get `POLVO_TEST_SLOW_CPU=1`, and the UI suites (`apps/web`, `packages/ui`)
-give Testing Library's waits 15 s instead of 1 s and each test 90 s; the assertions are the
-same. Lint of `apps/web` or `packages/ui` needs about 1.5 GB on its own: it does not fit the
-default 20% of a 7.7 GB host (1.59 GB); give that run `--memory 2048`.
+**It takes up to 90% of the machine.** The check host also runs the app, which keeps the rest.
+The whole run (the script, every process it starts and its Postgres container) runs in the
+systemd slice `polvo_checks.slice`, capped at 90% of the CPUs (`CPUQuota`) and 90% of the memory
+(`MemoryMax`, no swap), at nice 19 and idle IO priority, so the app still wins any contention.
+The number of jobs at once and vitest's workers follow from the CPU share. `--limit 20%` changes
+the share (or `POLVO_CHECKS_LIMIT`), `--memory MB` the memory ceiling. `--limit priority` sets no
+CPU quota but the lowest CPU and IO weight: the run only gets the CPU the app leaves idle (memory:
+half by default). `--limit none` runs without a slice (a laptop, CI). The slice needs root: start
+it as root and it runs as the repository's owner; started as another user it refuses unless
+`--limit none`. The summary prints the limit in force, the run's peak memory and any
+out-of-memory kill. Under a CPU quota the test jobs get `POLVO_TEST_SLOW_CPU=1`, and the UI
+suites (`apps/web`, `packages/ui`) give Testing Library's waits 15 s instead of 1 s and each test
+90 s; the assertions are the same. Lint of `apps/web` or `packages/ui` needs about 1.5 GB on its
+own: with a small `--limit` (20% of a 7.7 GB host is 1.59 GB), give that run `--memory 2048`.
 
 It takes a lock (`/opt/polvo/checks.lock`, or `--lock`), so two runs on one machine queue instead
 of slowing each other down, and it refuses to start with less than 5 GB free. Logs, vitest's JSON

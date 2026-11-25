@@ -15,7 +15,7 @@
 //   pnpm checks --tests-only            no typecheck, lint or script tests
 //   pnpm checks --detach                run in the background; prints where the summary will be
 //   pnpm checks --dry-run               print the plan, run nothing
-//   --limit 20%    the run's share of the machine: CPU and memory (default 20%, or POLVO_CHECKS_LIMIT);
+//   --limit 90%    the run's share of the machine: CPU and memory (default 90%, or POLVO_CHECKS_LIMIT);
 //                  --limit priority: no CPU quota, lowest CPU and IO priority; --limit none: no limit
 //   --memory MB    the run's memory ceiling (default: the limit's share; 50% with priority)
 //   --cap N        jobs at once (default: from the limit); --workers N  vitest workers per job
@@ -41,8 +41,8 @@
 // answer fails instead of skipping.
 //
 // The limit: the whole run (this script, everything it starts, its Postgres container) runs in the
-// systemd slice polvo_checks.slice. With --limit 20% (the default) the slice gets CPUQuota = 20% of
-// all CPUs and MemoryMax = 20% of the memory, no swap, a low IO weight; with --limit priority it
+// systemd slice polvo_checks.slice. With --limit 90% (the default) the slice gets CPUQuota = 90% of
+// all CPUs and MemoryMax = 90% of the memory, no swap, a low IO weight; with --limit priority it
 // gets no CPU quota but CPU and IO weight 1 (it only gets CPU the app leaves idle). Both run at
 // nice 19 and idle IO class, and the job cap and vitest workers follow the CPU share. Placing the
 // run in the slice takes root: run it as root and it drops to the repository's owner (setpriv);
@@ -563,7 +563,7 @@ function options(argv) {
     return n;
   };
   const cpus = os.availableParallelism();
-  const limit = parseLimit(values.limit ?? process.env.POLVO_CHECKS_LIMIT ?? "20%");
+  const limit = parseLimit(values.limit ?? process.env.POLVO_CHECKS_LIMIT ?? "90%");
   const totalMb = Math.floor(os.totalmem() / 1024 ** 2);
   const memoryMb =
     int(values.memory, "memory") ??
