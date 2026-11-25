@@ -91,10 +91,10 @@ export { routerHook } from "./compose/router-hook.js";
 export interface ComposeOptions {
   /**
    * The host environment, for the redactor only (it must know every secret value in it) and the
-   * implicit-SQLite warning's `PG*` hints. Every setting comes from `config`. The process entry
-   * (`main`) passes its env; default none.
+   * implicit-SQLite warning's `PG*` hints. Every setting comes from `config`. Required, so no
+   * caller gets a redactor that knows none of the host's secrets: `main` passes its env.
    */
-  env?: Env;
+  env: Env;
   /** Replaces the harness plugins (Claude Code and Cursor). Tests pass the kernel's fake harness. */
   harnessPlugins?: Plugin[];
   /** Replaces the Slack plugin (tests: `createSlackPluginForFake`). */
@@ -180,9 +180,9 @@ async function openMigrated(cfg: DbConfig, log: Logger): Promise<OpenDatabase> {
 
 // ── The composition ───────────────────────────────────────────────────────────────────────────
 
-export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Promise<Composed> {
+export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<Composed> {
   // The raw host env: only for the redactor's secrets and the implicit-SQLite warning's hints.
-  const hostEnv: Env = opts.env ?? {};
+  const hostEnv: Env = opts.env;
   // The data folder by its real path, before anything reads it: the engine, workspaces, purge and
   // the harness users all see the same one.
   mkdirSync(config.dataDir, { recursive: true });
