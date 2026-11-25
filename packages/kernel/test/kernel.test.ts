@@ -73,7 +73,7 @@ describe("events", () => {
     expect(seen).toEqual([]); // emit returned before any handler ran
     await tick();
     expect(seen).toEqual(["p1"]);
-    const errors = log.entries.filter((e) => e.level === "error").map((e) => e.data.err);
+    const errors = log.entries.filter((e) => e.level === "error").map((e) => (e.data.err as Error).message);
     expect(errors).toEqual(expect.arrayContaining(["sync boom", "async boom"]));
   });
 
