@@ -13,10 +13,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import type { Disposable } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EgressPolicy } from "../../src/egress/index.js";
 import {
@@ -36,7 +37,9 @@ const GOOD = `goodcode#${STATE}`;
 const FAKE_CLI = String.raw`
 const fs = require("node:fs");
 const mode = process.env.FAKE_MODE || "ok";
-fs.writeFileSync(process.env.PIDFILE, String(process.pid));
+// Written whole, then renamed: a reader never sees an empty or half-written file.
+fs.writeFileSync(process.env.PIDFILE + ".tmp", String(process.pid));
+fs.renameSync(process.env.PIDFILE + ".tmp", process.env.PIDFILE);
 fs.writeFileSync(process.env.HOME + "/marker", "x");
 if (mode === "ignore-term") process.on("SIGTERM", () => {});
 if (mode === "crash") process.exit(3);
@@ -114,13 +117,21 @@ const alive = (pid: number) => {
   }
 };
 
-async function until(ok: () => boolean | Promise<boolean>, ms = 5000): Promise<void> {
+// Polls on node:timers/promises, which the fake clock of the timer tests leaves real.
+async function until(ok: () => boolean | Promise<boolean>, ms = 20_000): Promise<void> {
   const end = Date.now() + ms;
   while (!(await ok())) {
     if (Date.now() > end) throw new Error("timed out");
-    await new Promise((r) => setTimeout(r, 20));
+    await delay(20);
   }
 }
+
+/**
+ * The session's timers on a fake clock (the child, the files and the polling stay real): a time
+ * limit fires when the test moves the clock, never because a loaded machine was slow to start
+ * the fake CLI.
+ */
+const fakeClock = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
 describe("harness sign-in sessions", () => {
   let scratch: string;
@@ -154,12 +165,20 @@ describe("harness sign-in sessions", () => {
       binPath: () => cli,
       egress,
       log,
-      linkTimeoutMs: 5000,
+      // Long: a loaded machine can take seconds to start the fake CLI. The link limit has its
+      // own test.
+      linkTimeoutMs: 60_000,
       ...over,
     });
     return login;
   }
-  const pid = () => Number(readFileSync(path.join(scratch, "pid"), "utf8"));
+  const pidFile = () => path.join(scratch, "pid");
+  const pid = () => Number(readFileSync(pidFile(), "utf8"));
+  /** This test's child, alive: the pid file is removed first, so a past test's pid never counts. */
+  const childStarted = async () => {
+    await until(() => existsSync(pidFile()) && pid() > 0 && alive(pid()));
+    return pid();
+  };
   const waiting = async (l: HarnessLogin) => {
     await until(async () => (await l.status("fake", OWNER))!.session?.state === "waiting");
     return (await l.status("fake", OWNER))!.session!;
@@ -173,7 +192,9 @@ describe("harness sign-in sessions", () => {
     chmodSync(cli, 0o755);
     homeRoot = path.join(scratch, "homes");
   });
+  beforeEach(() => rmSync(pidFile(), { force: true }));
   afterEach(async () => {
+    vi.useRealTimers();
     await login?.close();
     login = null;
     grants = [];
@@ -308,10 +329,12 @@ describe("harness sign-in sessions", () => {
   });
 
   it("no link in time: fails, and the child is reaped", async () => {
+    fakeClock();
     const l = make({ linkTimeoutMs: 300 }, { FAKE_MODE: "silent" });
     await l.start("fake", OWNER, () => Promise.resolve());
-    await until(() => existsSync(path.join(scratch, "pid")) && alive(pid()));
-    const child = pid();
+    const child = await childStarted();
+    expect((await l.status("fake", OWNER))!.session).toMatchObject({ state: "starting" });
+    await vi.advanceTimersByTimeAsync(300);
     await l.settled("fake");
     expect((await l.status("fake", OWNER))!.session).toMatchObject({ state: "failed" });
     expect((await l.status("fake", OWNER))!.session!.error).toMatch(
@@ -322,9 +345,11 @@ describe("harness sign-in sessions", () => {
   });
 
   it("the whole sign-in has a time limit", async () => {
+    fakeClock();
     const l = make({ timeoutMs: 400 });
     await l.start("fake", OWNER, () => Promise.resolve());
     await waiting(l);
+    await vi.advanceTimersByTimeAsync(400);
     await l.settled("fake");
     expect((await l.status("fake", OWNER))!.session).toMatchObject({ state: "expired", url: null });
   });
