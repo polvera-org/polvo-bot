@@ -200,6 +200,23 @@ describe("file sign-ins", () => {
     expect(JSON.stringify(log.entries)).not.toContain(GOOD);
   });
 
+  it("sign out removes the stored file and nothing else; twice, or with none, is fine", async () => {
+    const l = make(fileRecipe(false));
+    expect(await l.signOut("filecli", OWNER.spaceId)).toBe(false);
+    await l.start("filecli", OWNER, () => Promise.resolve());
+    await l.settled("filecli");
+    const dest = path.join(stateDir(OWNER.spaceId), STORE);
+    expect(existsSync(dest)).toBe(true);
+    expect(await l.signOut("filecli", "space-other")).toBe(false);
+    expect(existsSync(dest)).toBe(true);
+    expect(await l.signOut("filecli", OWNER.spaceId)).toBe(true);
+    expect(existsSync(dest)).toBe(false);
+    expect(existsSync(path.dirname(dest))).toBe(true);
+    expect(await l.signedIn("filecli", OWNER.spaceId)).toBe(false);
+    expect(await l.signOut("filecli", OWNER.spaceId)).toBe(false);
+    expect(await l.signOut("nope", OWNER.spaceId)).toBeNull();
+  });
+
   it("a CLI that exits without a login file fails, and nothing is stored", async () => {
     const l = make(fileRecipe(false, { FAKE_MODE: "exit-no-file" }));
     let checks = 0;

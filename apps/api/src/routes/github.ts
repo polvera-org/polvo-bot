@@ -51,7 +51,7 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../app.js";
 import type { ApiDeps } from "../deps.js";
 import { spaceOf, userOf } from "../http/context.js";
-import { ApiError, conflict, invalid, notFound } from "../http/errors.js";
+import { ApiError, SETTINGS_ISSUES_MESSAGE, conflict, invalid, notFound } from "../http/errors.js";
 import {
   GitHubControl,
   GitHubLookup,
@@ -376,6 +376,23 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     const fullName = fullNameOf(req.params);
     const current = await oneRepo(deps, space, fullName);
     if (current.view === "custom") throw conflict(CUSTOM);
+    // The program a repo's runs use must be one that is on here and does untrusted runs (the engine
+    // refuses any other when a run starts): said at save time, on the field.
+    if (req.body.harness !== undefined) {
+      const harness = req.body.harness;
+      const found = deps.kernel.registry(space.id).harnesses().find((h) => h.value.id === harness);
+      if (found?.value.capabilities.untrusted !== true)
+        throw new ApiError("validation_error", SETTINGS_ISSUES_MESSAGE, {
+          issues: [
+            {
+              key: "harness",
+              message: found
+                ? `${found.value.name} cannot run GitHub reviews: it has no mode for code polvo does not trust.`
+                : "That program is not switched on in this space. Pick one of the listed ones.",
+            },
+          ],
+        });
+    }
     const next = applyGithubRepoPatch(current.settings, req.body);
     if (req.body.answerers !== undefined) next.answerers = await answerersOf(deps, space, current.settings.answerers, req.body.answerers);
     // Switching off stays possible on an archived repo; switching on is not.

@@ -9,6 +9,7 @@ import {
   type HarnessInstall as Install,
   type Plugin,
 } from "../../api";
+import { joinNames } from "./model";
 
 const MB = 1024 * 1024;
 const mb = (n: number) => Math.round(n / MB);
@@ -129,6 +130,23 @@ export function HarnessInstall({ plugin }: { plugin: Plugin }) {
         <div>
           <Button size="sm" variant="secondary" onClick={start} loading={busy}>
             Update to {s.pinned}
+          </Button>
+        </div>
+      </div>
+    );
+
+  // The plugin's own CLI is there, but another part it owns is not (Claude Code's ACP adapter,
+  // which only its ACP transport runs): named, with the one button that installs it.
+  if (s.missing?.length)
+    return (
+      <div className="harness-install">
+        <p className="harness-install__sub">
+          {s.name} {s.installed} is installed on this server. Not installed yet:{" "}
+          {joinNames(s.missing)}.
+        </p>
+        <div>
+          <Button size="sm" variant="secondary" onClick={start} loading={busy}>
+            Install {joinNames(s.missing)}
           </Button>
         </div>
       </div>

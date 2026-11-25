@@ -168,6 +168,11 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     expect(githubRepoSchema.parse(await web.updateGithubRepo(OLD, { autoReview: false })).automation).toBeNull();
 
     expect((await refusal(web.updateGithubRepo("acme/nope", { autoReview: true }))).status).toBe(404);
+
+    // A program that is not on in this space, or that cannot do untrusted runs, is refused at save.
+    const program = await refusal(web.updateGithubRepo(APP, { harness: "not-a-program" }));
+    expect(program.status).toBe(400);
+    expect(JSON.stringify(program.details)).toMatch(/not switched on in this space/);
   });
 
   it("fix modes: an existing small fix stays as it is; Everything it can needs a check, then switches over and back", async () => {

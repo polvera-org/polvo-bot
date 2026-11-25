@@ -314,7 +314,7 @@ describe.skipIf(!reachable)("space resources", () => {
     const entries = (await parseItems("/api/market", marketEntrySchema)) as MarketEntryDto[];
     for (const e of entries) marketEntryDetail.parse((await call("GET", `/api/market/${encodeURIComponent(e.id)}`)).json());
     const h = (await call("GET", "/api/harnesses")).json<{ items: unknown[] }>().items;
-    expect(h).toEqual([{ id: "fake", name: expect.any(String) as unknown, models: expect.any(Array) as unknown, reportsCost: true, pluginId: "testkit" }]);
+    expect(h).toEqual([{ id: "fake", name: expect.any(String) as unknown, models: expect.any(Array) as unknown, reportsCost: true, untrusted: expect.any(Boolean) as unknown, pluginId: "testkit" }]);
     budgetSchema.parse((await call("GET", "/api/budget")).json());
   });
 });

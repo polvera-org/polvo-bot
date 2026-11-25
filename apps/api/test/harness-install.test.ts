@@ -92,6 +92,35 @@ describe.skipIf(!reachable)("harness CLI install routes", () => {
     ).toBe("2.1.322 (Claude Code)");
   });
 
+  it("a plugin with two parts: the missing one is named, and Install does both", async () => {
+    // As Claude Code's ACP adapter: owned by the plugin `claude`, checked without a `--version` run.
+    const adapter: HarnessRecipe = {
+      id: "claude-acp",
+      plugin: "claude",
+      name: "Claude Code ACP adapter",
+      version: "0.1.0",
+      bin: "index.js",
+      sizeMb: 1,
+      versionMatches: () => false,
+      verify: () => Promise.resolve(true),
+      fetch: (dir) => writeFile(path.join(dir, "index.js"), "// adapter\n", { mode: 0o755 }),
+    };
+    w.deps.harnessInstaller = createHarnessInstaller({ root, managed: true, recipes: [recipe, adapter], log: createMemoryLogger() });
+    // The CLI is there from the test above; the adapter is not.
+    const before = harnessInstallSchema.parse((await call("GET")).json());
+    expect(before).toMatchObject({ pluginId: "claude", name: "Claude Code", installed: "2.1.322", state: "idle" });
+    expect(before.missing).toEqual(["Claude Code ACP adapter 0.1.0"]);
+    expect((await call("GET", "claude-acp")).statusCode).toBe(404);
+
+    expect((await call("POST")).statusCode).toBe(200);
+    const after = await until(async () => {
+      const s = (await call("GET")).json<HarnessInstallDto>();
+      return s.state === "idle" && !s.missing ? s : null;
+    }, "both parts");
+    expect(after).toMatchObject({ pluginId: "claude", name: "Claude Code", installed: "2.1.322", error: null });
+    expect(w.deps.harnessInstaller.binPath("claude-acp")).toBe(path.join(root, "claude-acp", "current", "index.js"));
+  });
+
   it("outside the container: reports that the owner manages it and refuses to install (409)", async () => {
     useInstaller(false);
     expect((await call("GET")).json<HarnessInstallDto>()).toMatchObject({

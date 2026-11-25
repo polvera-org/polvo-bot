@@ -146,3 +146,18 @@ export async function loginFileStored(state: SpaceState, store: string): Promise
     throw err;
   }
 }
+
+/**
+ * Removes the space's stored login file (sign out). True when there was one. Only the file: the
+ * folders above it are polvo's and stay. A run already linked to it finds nothing next time it
+ * opens the link, and reports not signed in.
+ */
+export async function removeLoginFile(state: SpaceState, store: string): Promise<boolean> {
+  const had = await loginFileStored(state, store);
+  // The copy a sign-in was writing, too: nothing half-made stays behind.
+  for (const p of [path.join(state.dir, store), `${path.join(state.dir, store)}.new`])
+    await rm(p, { force: true }).catch((err: unknown) => {
+      if (!isErrno(err, "ENOTDIR")) throw err;
+    });
+  return had;
+}

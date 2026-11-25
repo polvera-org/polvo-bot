@@ -1,5 +1,6 @@
 import type { SettingsField } from "@polvo/shared";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import { Button, FormField, FormStack, Icon, Input, Select, Switch } from "@polvo/ui";
 import { useState, type FormEvent } from "react";
 
@@ -233,13 +234,26 @@ function ChoiceField({
   const unsettable = !field.required && field.default === undefined;
   const withNone = unsettable ? [{ value: NONE, label: "Not set" }, ...options] : options;
   const current = String(form.values[field.key] ?? "");
+  // What the chosen option costs, said as soon as it is picked and for as long as it stays
+  // (approvals on automatic). No value yet means the default is the choice.
+  const chosen = current === "" ? (field.default ?? "") : current;
+  const warn = Array.isArray(field.options)
+    ? field.options.find((o) => o.value === chosen)?.warn
+    : undefined;
   return (
-    <Select
-      aria-label={field.label}
-      options={withNone}
-      value={current === "" ? (unsettable ? NONE : "") : current}
-      placeholder="Choose one"
-      onChange={(v) => form.setValue(field.key, v === NONE ? "" : v)}
-    />
+    <div className="schema-form__choice">
+      <Select
+        aria-label={field.label}
+        options={withNone.map((o) => ({ value: o.value, label: o.label }))}
+        value={current === "" ? (unsettable ? NONE : "") : current}
+        placeholder="Choose one"
+        onChange={(v) => form.setValue(field.key, v === NONE ? "" : v)}
+      />
+      {warn ? (
+        <p className="schema-form__warn" role="status">
+          <Icon icon={WarningIcon} size={16} weight="bold" /> <span>{warn}</span>
+        </p>
+      ) : null}
+    </div>
   );
 }

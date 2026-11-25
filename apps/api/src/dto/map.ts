@@ -430,10 +430,13 @@ export function approvalDto(a: ApprovalView): ApprovalDto {
 // Automation runs: `dto/automation.ts` (the automations domain).
 export { automationRunDto, automationRunStatus } from "./automation.js";
 
-/** The installer's status of one harness CLI, without its host path. */
-export function harnessInstallDto(s: HarnessInstallStatus): HarnessInstallDto {
+/**
+ * The installer's status of one harness CLI, without its host path. `missing`: the plugin's other
+ * parts that are not at their pin (name and version), when it owns more than one.
+ */
+export function harnessInstallDto(pluginId: string, s: HarnessInstallStatus, missing: string[] = []): HarnessInstallDto {
   return {
-    pluginId: s.id,
+    pluginId,
     name: s.name,
     managed: s.managed,
     pinned: s.pinned,
@@ -443,11 +446,15 @@ export function harnessInstallDto(s: HarnessInstallStatus): HarnessInstallDto {
     receivedBytes: s.receivedBytes,
     totalBytes: s.totalBytes,
     error: s.error,
+    ...(missing.length ? { missing } : {}),
   };
 }
 
-/** A harness sign-in's status. The link is the one the CLI printed, already checked by the recipe. */
-export function harnessSignInDto(s: LoginStatus, slot: string): HarnessSignInDto {
+/**
+ * A harness sign-in's status. The link and the one-time code are the ones the CLI printed, already
+ * checked by the recipe. `slot` null with `signedIn`: a sign-in kept as a login file.
+ */
+export function harnessSignInDto(s: LoginStatus, slot: string | null, signedIn: boolean | null): HarnessSignInDto {
   return {
     pluginId: s.pluginId,
     name: s.name,
@@ -455,11 +462,14 @@ export function harnessSignInDto(s: LoginStatus, slot: string): HarnessSignInDto
     reason: s.reason,
     installed: s.installed,
     slot,
+    signedIn,
     session: s.session
       ? {
           id: s.session.id,
           state: s.session.state,
           url: s.session.url,
+          code: s.session.code,
+          paste: s.session.paste,
           expiresAt: s.session.expiresAt,
           error: s.session.error,
         }

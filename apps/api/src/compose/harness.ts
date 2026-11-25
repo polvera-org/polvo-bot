@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { createHarnessInstaller, createHarnessLogin, killUidProcesses } from "@polvo/engine";
-import type { EgressProxy, HarnessInstaller, HarnessLogin } from "@polvo/engine";
+import type { EgressProxy, HarnessInstaller, HarnessLogin, SpaceState } from "@polvo/engine";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 import type { HarnessCheck } from "@polvo/shared";
 import type { Logger } from "pino";
@@ -30,6 +30,11 @@ export function createHarnessServices(o: {
   dataDir: string;
   egress: EgressProxy | null;
   log: Logger;
+  /**
+   * Where a space keeps a login file (Codex, Antigravity): its harness state folder and its run
+   * user. Absent: those sign-ins are not offered.
+   */
+  spaceState?: (spaceId: string) => Promise<SpaceState>;
   installer?: HarnessInstaller;
   login?: HarnessLogin;
 }): HarnessServices {
@@ -52,7 +57,7 @@ export function createHarnessServices(o: {
       stopUid: killUidProcesses,
     });
 
-  // "Log in with your Claude account": the CLI's own sign-in, run on this server as the reserved
+  // "Log in with your Claude account" (and Codex's and Antigravity's): the CLI's own sign-in, run on this server as the reserved
   // sign-in uid (POLVO_HARNESS_LOGIN_UID, the image's `polvo-harness-login`), through the egress
   // proxy with the sign-in hosts only. Only in the workspace container with users isolation;
   // anywhere else the page says why and offers pasting a token. A missing uid (an image older
@@ -74,6 +79,7 @@ export function createHarnessServices(o: {
       binPath: (id) => harnessInstaller.binPath(id),
       egress,
       stopUid: killUidProcesses,
+      ...(o.spaceState ? { spaceState: o.spaceState } : {}),
       log: log.child({ area: "harness-login" }),
     });
   return { harnessInstaller, managedBins: managedHarness ? harnessInstaller : null, harnessLogin, loginRecipes };
@@ -96,7 +102,7 @@ export function createHarnessProbe(
     try {
       const probeEnv = buildHarnessEnv({ home, tmpdir: home });
       const results = await Promise.all(
-        harnessesForProbe({ claudeBin: bins.claude ?? null, cursorBin: bins.cursor ?? null, searchPath, devLogin, buildPath }).map(
+        harnessesForProbe({ bins, searchPath, devLogin, buildPath }).map(
           async (h) => ({ h, health: await h.probe({ env: probeEnv }) }),
         ),
       );

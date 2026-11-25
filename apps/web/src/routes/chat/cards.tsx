@@ -870,8 +870,9 @@ export function EndCard({
       >
         <p>{run.error}</p>
         <p className="chat-card__note">
-          Sign in once in a terminal on this computer (for Claude Code: run <code>claude</code> and
-          follow the steps), then try again. Settings › Plugins says when it is ready.
+          Sign in from the plugin's page in Plugins, or once in a terminal on this computer (for
+          Claude Code: run <code>claude</code> and follow the steps), then try again. Plugins says
+          when it is ready.
         </p>
       </ChatCard>
     );

@@ -1,6 +1,7 @@
 import { BinocularsIcon } from "@phosphor-icons/react/dist/csr/Binoculars";
 import { CursorIcon } from "@phosphor-icons/react/dist/csr/Cursor";
 import { GithubLogoIcon } from "@phosphor-icons/react/dist/csr/GithubLogo";
+import { PlanetIcon } from "@phosphor-icons/react/dist/csr/Planet";
 import { PuzzlePieceIcon } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
 import { SlackLogoIcon } from "@phosphor-icons/react/dist/csr/SlackLogo";
 import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
@@ -63,6 +64,7 @@ const ICON_GLYPH = new Map<string, IconGlyph>([
   ["slack-logo", SlackLogoIcon],
   ["binoculars", BinocularsIcon],
   ["github-logo", GithubLogoIcon],
+  ["planet", PlanetIcon],
   ["storefront", StorefrontIcon],
   ["puzzle-piece", PuzzlePieceIcon],
 ]);
@@ -71,6 +73,8 @@ const ICON_GLYPH = new Map<string, IconGlyph>([
 const ID_GLYPH = new Map<string, IconGlyph>([
   ["claude", TerminalWindowIcon],
   ["cursor", CursorIcon],
+  ["codex", TerminalWindowIcon],
+  ["antigravity", PlanetIcon],
   ["slack", SlackLogoIcon],
   ["research", BinocularsIcon],
 ]);

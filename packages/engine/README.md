@@ -1155,6 +1155,8 @@ What the owner sees (`LoginSession`): `state`, `url` (the link), `code` (file re
 one-time code to type on the vendor's page, shown while waiting, never logged), `paste` (whether
 `submit` takes a code; false for a device-code sign-in, where `submit` answers `not_waiting`).
 `signedIn(id, spaceId)` says whether the space has a stored login (null for a token recipe).
+`signOut(id, spaceId)` removes that stored file and nothing else (true when there was one, null for
+a token recipe); a run linked to it then reports not signed in.
 
 The login file (file.ts) is never read by polvo: the sign-in HOME is the sign-in uid's (0700), so
 the check (`test -f`, not a link, not empty) and the copy run as that uid, the copy being `cat`
