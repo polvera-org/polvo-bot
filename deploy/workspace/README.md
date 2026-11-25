@@ -416,8 +416,9 @@ Both `POLVO_DB` and `DATABASE_URL` set is a boot error: the two could name diffe
 The boot log names what it opened, without credentials:
 
 ```sh
-docker compose logs workspace | grep '"database: '
-# … "msg":"database: sqlite /var/lib/polvo/db"   or   "database: postgres db:5432/polvo"
+docker compose logs workspace | grep '"database opened"'
+# … "database":"sqlite /var/lib/polvo/db" … "msg":"database opened"
+#   or "database":"postgres db:5432/polvo"
 ```
 
 When neither is set but the install looks like it meant Postgres (a `PGHOST`, `POSTGRES_*` or
@@ -505,8 +506,9 @@ docker compose up -d --wait --remove-orphans
 docker compose exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs verify
 ```
 
-Sign in with the same account; `docker compose logs workspace` shows `database: sqlite
-/var/lib/polvo/db`. Keep `polvo_pgdata` until you are sure, then `docker volume rm polvo_pgdata`.
+Sign in with the same account; the `database opened` line of `docker compose logs workspace`
+has `"database":"sqlite /var/lib/polvo/db"`. Keep `polvo_pgdata` until you are sure, then
+`docker volume rm polvo_pgdata`.
 To go back, restore the two lines from step 2 and `docker compose up -d --wait`.
 
 ### Harness CLIs: install, then sign in
@@ -599,6 +601,10 @@ workspace is a deliberate stop: nothing restarts, and `docker compose up -d` sta
 and look for "Agent's computer: passed.". Off again: `POLVO_COMPUTER=off` (or remove the line) and
 `docker compose up -d`. What it gives agents, the steps around it and the risks:
 [docs/security.md](../../docs/security.md#the-agents-computer).
+
+Every variable `polvo.env` may hold, with its type, default and what a bad value does, is in
+[apps/api/README.md](../../apps/api/README.md#configuration). A bad value stops the API at boot
+with code 2, and every problem is listed together in `docker compose logs workspace`.
 
 In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 

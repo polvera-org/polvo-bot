@@ -233,7 +233,7 @@ createEgressProxy({ host?, port?, ports? = [443], resolve?, addressAllowed?, con
   tunnels(): number;  close(): Promise<void>;
 }
 egressPolicy({ runId, network: "off" | "on", modelHosts, extraAllow? }): EgressPolicy
-egressAllowFromEnv(env)                               // POLVO_EGRESS_ALLOW, comma or space separated
+normalizeHostPattern(raw): string | null             // a host name or *.domain, normalized; null if neither
 ```
 
 Per CONNECT: a live run token in `Proxy-Authorization` (Basic `polvo:<token>` or Bearer), else 407;
@@ -288,7 +288,7 @@ snapshot.estimated)`; on `onCap` stop the harness and end with `BUDGET_END`. Pas
 - Tool pipeline: step 2 `credentials.checkGrant`, step 4 `budget.check`, step 5
   `budget.needsCallApproval`, `ToolCallContext.secrets = credentials.toolSecrets(space, pluginId, grants.credentials)`,
   step 7 `redactor.redactJson` on the output, step 8 `meter.addTool` and `addRunToolCost`.
-- Egress: at run start `egress.grant(token, egressPolicy({ runId, network: workspace.network, modelHosts: harness.modelHosts, extraAllow: egressAllowFromEnv(env) }))`
+- Egress: at run start `egress.grant(token, egressPolicy({ runId, network: workspace.network, modelHosts: harness.modelHosts, extraAllow: config.egressAllow }))`
   and `buildHarnessEnv({ proxyUrl: egress.proxyUrl(token) })` unless isolation is `none`; at run
   end `revoke(token)`. The same 64-hex token as the MCP proxy is fine.
 - Session actions that push: `credentials.withGitAuth(space, workspace.pushCredentialId, (auth) => workspaces.push(c, { remoteUrl, auth }))`.
@@ -298,12 +298,14 @@ snapshot.estimated)`; on `onCap` stop the harness and end with `BUDGET_END`. Pas
 ## Core
 
 Everything below is built by `createEngine` (`src/compose/`). Each part is a folder with a factory
-that takes its dependencies, so each is testable alone; nothing reads `process.env` except
-`engineConfigFromEnv`.
+that takes its dependencies, so each is testable alone; nothing reads `process.env`. The API's
+config module (`apps/api/src/config.ts`, with `config/engine.ts`) parses the environment once and
+builds the `EngineConfig` with `engineConfigOf(apiConfig, dataDir)`. A test builds one as
+`{ ...DEFAULT_ENGINE_CONFIG, dataDir, ...over }`.
 
 ```ts
 const engine = createEngine({
-  config: engineConfigFromEnv(process.env),
+  config: engineConfigOf(apiConfig, dataDir), // apps/api/src/config/engine.ts
   log,
   redactor,
   credentials,

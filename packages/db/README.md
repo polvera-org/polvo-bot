@@ -53,10 +53,11 @@ This package never reads the environment; the host does, with `dbConfigFrom(env)
 | neither | `{ kind: "sqlite", dir: "$POLVO_DATA_DIR/db" }`; without `POLVO_DATA_DIR`, a throw |
 | both | a throw: they could name different databases |
 
-`describeDb(cfg)` is the boot log's `database: sqlite <dir>` or `database: postgres <host>/<db>`
-(never credentials). `implicitSqliteWarning(env, cfg)` returns a warning when SQLite was chosen
-only by default but the host looks like it meant Postgres: a `PG*` or `POSTGRES_*` variable is set,
-or the data folder holds files but no `polvo.db` yet. `apps/api` logs both before it opens the
+`describeDb(cfg)` gives `sqlite <dir>` or `postgres <host>/<db>` (never credentials): the
+`database` field of the API's `database opened` boot line. `implicitSqliteWarning(env, cfg)`
+returns a warning when SQLite was chosen only by default but the host looks like it meant
+Postgres: a `PG*` or `POSTGRES_*` variable is set, or the data folder holds files but no
+`polvo.db` yet. `apps/api` logs both before it opens the
 database.
 
 ## Schema map
