@@ -1,0 +1,143 @@
+# ministack execution flow — ACP as polvo's harness interface.
+# RULE: parallelism is the ABSENCE of a dependency edge. Each implement step owns disjoint files.
+
+slug: acp
+name: ACP harnesses — Claude, Codex, Antigravity on one base
+summary: >-
+  One shared ACP base (JSON-RPC over a kept-open stream) plus a small profile per agent. Claude
+  moves onto it behind a setting (id stays `claude`), Codex and Antigravity arrive as thin plugins.
+  The host answers every permission request, sets mode and model on every new/load/resume, and
+  kills the process group on cancel. Launch stays behind the kernel launcher seam so Sandcrab can
+  later supply the stream. Branch feat/acp, one PR. Every harness plugin gets an approvals setting:
+  `ask` (default, confirm cards) or `auto` (the host approves every request itself; polvo's sandbox
+  is the boundary).
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: spike-1
+    phase: plan
+    agent: nova
+    title: "Spike 1 (22 Nov) — ACP covers the run loop for Claude and Codex; security config stays per agent"
+    depends_on: []
+    artifacts: [docs/research/acp-spike.md]
+    status: done
+
+  - id: spike-2
+    phase: plan
+    agent: nova
+    title: "Spike 2 — agy acp measured; Codex resume/model/deny; Claude pinned CLI + token off argv, mode + model re-send, model proxy, MCP-over-ACP; cross-agent profile table; security findings"
+    depends_on: [spike-1]
+    artifacts: [docs/research/acp-spike-2.md]
+    status: done
+
+  - id: map
+    phase: plan
+    agent: nova
+    title: "Seam map — harness contract v2, launcher, installer/sign-in keyed by plugin id, hard-coded harness ids, conformance suite"
+    depends_on: []
+    artifacts: []
+    status: done
+
+  - id: spike-linux
+    phase: plan
+    agent: ada
+    title: "Spike 3 on the VPS (throwaway, as a pool user, isolated HOME, no permission skip) — Codex: does an isolated CODEX_HOME keep the login, do repo `.codex/config.toml` MCP servers still start, model proxy via CODEX_CONFIG. Antigravity (only what it needs to run at all; spike 3a on the Mac answers most): a login that works with an isolated HOME, auto-update off. Claude: polvo token + isolated HOME — are claude.ai connectors still attached. Writes what each agent needs to run in the box"
+    depends_on: [spike-2]
+    artifacts: [docs/research/acp-spike-3.md]
+    status: doing
+
+  - id: design
+    phase: plan
+    agent: turing
+    title: "Design — transport seam in the kernel (stream + cancel + exit, Sandcrab-neutral), AcpProfile type, base package layout, permission bridge onto the existing approvals path (allow_once / reject_once only), session hardening sequence (set_mode + model on new/load/resume, verify the response), npm-package install recipe, per-agent control-file policy, Claude transport setting and cut-over; refine implement steps"
+    depends_on: [spike-2, map]
+    artifacts: [docs/plans/acp.design.md]
+    status: doing
+
+  - id: kernel-duplex
+    phase: implement
+    agent: ada
+    title: "Kernel — duplex run: `runHarnessProcess` gains an open-stdin transport (lines in, write out, cancel = group kill, exit); nothing ACP-specific and no pid/path leaks to plugins; conformance suite accepts a duplex harness; fake ACP agent fixture (`fake-acp.mjs`, scripted JSON-RPC peer)"
+    depends_on: [design]
+    artifacts: [packages/kernel/src/harness/run.ts, packages/kernel/src/testing/conformance/harness.ts, packages/kernel/bin/fake-acp.mjs, packages/kernel/README.md]
+    status: todo
+
+  - id: install-recipe
+    phase: implement
+    agent: ada
+    title: "Installer — npm-package recipe kind: pinned version + integrity + committed lockfile, `--ignore-scripts`, into /opt/polvo-harness/<id>/<ver>; pins are plain data (a Sandcrab template can bake the same pins)"
+    depends_on: [design]
+    artifacts: [packages/engine/src/harness-install/recipes.ts, packages/engine/src/harness-install/index.ts, packages/engine/README.md]
+    status: todo
+
+  - id: permission-shape
+    phase: implement
+    agent: ada
+    title: "Engine — permission tool accepts ACP-shaped requests (kind, title, diff, command) next to Claude's; `describePermission` generalised; `permissionHarnesses` default dropped in favour of the capability; harness id lists read from the registry where they are hard-coded today (github params, config AUTO_INSTALLABLE, probe bins)"
+    depends_on: [design]
+    artifacts: [packages/engine/src/tools/permission.ts, packages/engine/src/tools/proxy.ts, packages/engine/src/core/context.ts, packages/shared/src/github/params.ts, apps/api/src/config.ts, apps/api/src/config/plugins.ts, apps/api/src/compose/harness.ts]
+    status: todo
+
+  - id: acp-base
+    phase: implement
+    agent: ada
+    title: "New packages/acp — connection (official client SDK, pinned), session lifecycle (new / load / resume / fork, set_mode + model every time, response checked, fail closed), updates → HarnessEvent, permission bridge (pick options by kind, never `always`), shared plugin setting `approvals: ask | auto` (default ask → approval cards; auto → the host answers allow-once itself, no CLI bypass flag, logged per run), usage / cost / context, probe, `createAcpHarness(profile)`; AcpProfile type; passes harness conformance against the fake agent"
+    depends_on: [kernel-duplex, permission-shape]
+    artifacts: [packages/acp/, eslint.config.js, turbo.json]
+    status: todo
+
+  - id: claude-acp
+    phase: implement
+    agent: ada
+    title: "Claude profile — transport setting `cli | acp` on the existing plugin (default cli); adapter pin + recipe; CLI pin ≥ 2.1.323; `_meta.claudeCode.options` built from args.ts rules, `settingSources: []`, `allowDangerouslySkipPermissions: false`, `mcpServersDelivery: initialize`, model proxy env, thinking display; approvals setting (applies to the acp transport; deny rules stay on in both modes); argv-has-no-token test"
+    depends_on: [acp-base, install-recipe]
+    artifacts: [packages/plugins/claude/]
+    status: todo
+
+  - id: codex-plugin
+    phase: implement
+    agent: ada
+    title: "New packages/plugins/codex — profile (INITIAL_AGENT_MODE, modes read-only / workspace-write, MCP naming, no cost → estimated), isolated per-run CODEX_HOME, repo `.codex/` control files refused or stripped, cancel always kills the group then resumes by session id, sign-in (ChatGPT login or API key), pin + recipe, billing subscription mode, approvals setting"
+    depends_on: [acp-base, install-recipe, spike-linux]
+    artifacts: [packages/plugins/codex/, packages/workspaces/src/pinned.ts]
+    status: todo
+
+  - id: agy-plugin
+    phase: implement
+    agent: ada
+    title: "New packages/plugins/antigravity — profile (`agy acp`, persona via `_meta.antigravity.systemPrompt.append`, MCP calls matched by name), approvals setting from the base (`ask` default = a card for every command, write and tool call; `auto` = host allows); uses whatever settings/deny channel spike 3a finds, none if none; auto-update off, binary pin by sha256, sign-in. Not offered for untrusted runs"
+    depends_on: [acp-base, install-recipe, spike-linux]
+    artifacts: [packages/plugins/antigravity/]
+    status: todo
+
+  - id: wiring
+    phase: implement
+    agent: ada
+    title: "Wiring + UI — registry (first-party plugins, recipes, login recipes), api deps, plugin glyphs and labels, GitHub repo harness picker from the live list, onboarding copy, approvals setting control with a plain warning on `auto`, mock fixtures; our own components only, light + dark"
+    depends_on: [claude-acp, codex-plugin, agy-plugin]
+    artifacts: [apps/api/src/plugins/registry.ts, apps/api/package.json, apps/web/src/routes/plugins/model.tsx, apps/web/src/routes/settings/GithubRepos.tsx, apps/web/src/routes/settings/CredentialsSettings.tsx, apps/web/src/routes/auth/Welcome.tsx, apps/web/src/mock/]
+    status: todo
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "QA + security review — default modes never reach a prompt, no `always` answers, tokens off argv, control files, cancel really stops the shell, exact env, run user, egress hosts per agent, autonomous-run rule for raw-credential agents"
+    depends_on: [wiring]
+    artifacts: [docs/plans/acp.review.md]
+    status: todo
+
+  - id: live
+    phase: verify
+    agent: nova
+    title: "Live on the VPS — per agent: chat turn, edit with approval card, denied shell, cancel mid-shell, resume after restart, polvo tool call, a GitHub fix run; Claude `acp` vs `cli` side by side for a day before the default flips"
+    depends_on: [wiring]
+    artifacts: []
+    status: todo
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Docs — architecture (harness contract, ACP base), writing-a-plugin (a new agent = a profile), security (per-agent rows), workspace README (pins), roadmap, changelog"
+    depends_on: [review, live]
+    artifacts: [docs/architecture.md, docs/writing-a-plugin.md, docs/security.md, deploy/workspace/README.md, docs/roadmap.md, CHANGELOG.md]
+    status: todo
