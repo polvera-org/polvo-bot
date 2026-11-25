@@ -79,7 +79,9 @@ const KINDS: Record<Kind, { label: string; name: string; host: string; type: Cre
 
 const credsOf = (a: Agent): string[] => a.credentialIds ?? [];
 
-export const isRouterKey = (c: Credential) => c.allowedHosts.includes(ROUTER_HOST);
+/** A key for OpenRouter (or a subdomain), the host the web tools match too. */
+export const isRouterKey = (c: Credential) =>
+  c.allowedHosts.some((h) => /(^|\.)openrouter\.ai$/.test(h.toLowerCase().replace(/^\*\./, "")));
 /** A Tavily key not tied to a plugin: the one the web search tool uses. */
 export const isSearchKey = (c: Credential) =>
   !c.pluginId && !isRouterKey(c) && c.allowedHosts.some((h) => /(^|\.)tavily\.com$/.test(h));

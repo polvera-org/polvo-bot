@@ -76,6 +76,9 @@ describe("settings: plain helpers", () => {
     const juno = { id: "a", name: "Juno", credentialIds: ["s"] } as unknown as Parameters<typeof whoMayUse>[1][number];
     expect(whoMayUse(search, [juno])).toBe("Who may use it: Juno");
     expect(whoMayUse(key, [])).toMatch(/every agent's web questions/);
+    // An OpenRouter subdomain counts as the routing key, as the web tools match it.
+    expect(purposeOf({ ...key, id: "r", allowedHosts: ["api.openrouter.ai"] })).toMatch(/pick the best program/);
+    expect(purposeOf({ ...key, id: "n", allowedHosts: ["notopenrouter.ai"] })).not.toMatch(/pick the best program/);
     expect(lastUsed(null)).toBe("Never used");
     expect(lastUsed(new Date(Date.now() - 3 * 3_600_000).toISOString())).toMatch(/3 hours ago/);
   });
