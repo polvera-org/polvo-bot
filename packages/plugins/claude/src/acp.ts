@@ -150,7 +150,8 @@ export function claudeAcpProfile(o: ClaudeAcpProfileOptions): AcpProfile {
     id: CLAUDE_HARNESS_ID,
     name: "Claude Code",
     modelHosts: [...CLAUDE_MODEL_HOSTS],
-    capabilities: { ...CLAUDE_CAPABILITIES, permissionPrompt: true },
+    // The adapter asks through the ACP bridge (`RunPermissions`), never the MCP `permission` tool.
+    capabilities: { ...CLAUDE_CAPABILITIES, permissionPrompt: false, hostPrompts: true },
     models: CLAUDE_MODELS,
     probeBin: CLAUDE_ACP_BIN,
     launch: ({ req, bins }) => {

@@ -436,9 +436,16 @@ describe("the plugin's transport setting", () => {
     await dispose();
   });
 
+  it("acp keeps the cli's permission tool for the runs that stay on cli (review M2)", async () => {
+    const { h, dispose } = await registered({ transport: "acp", permissionTool: true });
+    expect(h.capabilities).toMatchObject({ hostPrompts: true, permissionPrompt: true });
+    await dispose();
+  });
+
   it("acp: node <adapter>, host-answered prompts, the approvals setting", async () => {
     const { h, dispose } = await registered({ transport: "acp", approvals: "auto" });
-    expect(h.capabilities.permissionPrompt).toBe(true);
+    // Host-answered prompts, and no MCP `permission` tool unless `cli` passes it (review M2).
+    expect(h.capabilities).toMatchObject({ hostPrompts: true, permissionPrompt: false });
     expect(h.approvals).toBe("auto");
     const { events } = await collectRun(await h.start(request()));
     // No adapter installed on this host: refused, never the CLI's own path.

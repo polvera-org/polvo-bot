@@ -8,7 +8,7 @@ import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import { answerPermission } from "../src/bridge.js";
 import { createEventState } from "../src/events.js";
-import { answerFor, unasked, type AcpPluginOptions } from "../src/index.js";
+import { answerFor, unasked, type AcpPluginOptions, type AcpProfile } from "../src/index.js";
 import { TEST_PROFILE, fakePermissions, testOptions, type FakePermissions } from "./support.js";
 
 const made: RunRequest[] = [];
@@ -38,6 +38,7 @@ async function ask(o: {
   request?: Partial<RunRequest>;
   permissions?: FakePermissions | null;
   over?: Partial<AcpPluginOptions>;
+  ready?: () => boolean;
 }) {
   const permissions = o.permissions === undefined ? fakePermissions() : o.permissions;
   const state = createEventState();
@@ -47,6 +48,7 @@ async function ask(o: {
     profile: TEST_PROFILE,
     req: req(o.request),
     options: testOptions({ permissions, ...o.over }),
+    ...(o.ready ? { ready: o.ready } : {}),
   });
   return { answer, permissions, state };
 }
@@ -63,6 +65,43 @@ describe("answerFor", () => {
 });
 
 describe("answerPermission", () => {
+  it("a throw on the way is a refusal, never an error or an allow without its notice (review L5)", async () => {
+    const throwing: AcpProfile = {
+      ...TEST_PROFILE,
+      describe: () => {
+        throw new Error("bad shape");
+      },
+    };
+    const state = createEventState();
+    const answer = await answerPermission({
+      params: { sessionId: "s", toolCall: exec, options: ALL },
+      state,
+      profile: throwing,
+      req: req(),
+      options: testOptions(),
+    });
+    expect(answer).toEqual(REJECT);
+    expect(state.deniedLast).toBe("polvo refused a request it could not read");
+    const permissions = fakePermissions();
+    permissions.allowed = () => {
+      throw new Error("no notice");
+    };
+    const auto = await ask({ toolCall: exec, request: { runAs: { uid: 4242, gid: 4242 } }, over: { approvals: "auto" }, permissions });
+    expect(auto.answer).toEqual(REJECT);
+  });
+
+  it("before hardening finished, or after a fatal, refuses even in auto (review L2)", async () => {
+    const runAs = { uid: 4242, gid: 4242 };
+    const auto = { approvals: "auto" as const };
+    expect((await ask({ toolCall: exec, request: { runAs }, over: auto })).answer).toEqual(ALLOW);
+    const early = await ask({ toolCall: exec, request: { runAs }, over: auto, ready: () => false });
+    expect(early.answer).toEqual(REJECT);
+    expect(early.permissions!.asked).toEqual([]);
+    expect(early.permissions!.allowedLog).toEqual([]);
+    const granted = await ask({ toolCall: { toolCallId: "t2", kind: "other", title: "mcp.polvo.page_publish" }, ready: () => false });
+    expect(granted.answer).toEqual(REJECT);
+  });
+
   it("asks the owner and answers allow_once", async () => {
     const { answer, permissions } = await ask({ toolCall: exec });
     expect(answer).toEqual(ALLOW);

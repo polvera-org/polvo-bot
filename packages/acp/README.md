@@ -92,7 +92,9 @@ The reply text is the text since the last tool call.
 
 ## Permissions
 
-Every `session/request_permission` is answered by the host, in this order:
+Every `session/request_permission` is answered by the host, in this order. One that arrives
+before hardening finished, or after the run failed or was cancelled, is refused whatever follows
+(review L2).
 
 1. a polvo tool (`profile.appTool`) the run was granted → allow; polvo's tool pipeline is its gate;
 2. a summary or untrusted run → reject;
@@ -108,25 +110,41 @@ Every `session/request_permission` is answered by the host, in this order:
 Options are picked by kind: `allow_once` to allow (none offered: reject), `reject_once` to reject
 (none offered: `cancelled`). Never an "always" option, never by option id.
 
+An agent that changes files in its folder without asking (`profile.unaskedWrites`, Antigravity)
+never sends a request for those changes, so the order above cannot see them (review H2). For it
+a `permission: "read"` run is refused before the spawn (`unaskedWrites.readOnly`, never retried),
+and every `tool_call`/`tool_call_update` it reports is checked as it comes: one that names a
+control file (not a polvo tool), or changes something in a read run, ends the run (fatal, never
+retried).
+
 ## On the host (`local.ts`)
 
 - Every artifact in `bins` must be an absolute path that exists; otherwise the run is refused.
 - `profile.homes(req)`: `perRun` folders (inside `req.runDir`, removed by cleanup) and `make`
-  folders (inside `req.stateDir` or `req.runDir`, kept) are made with mode 2770, group the run's.
-  Every folder made above one is 2750 (the run's group enters, never writes), whatever the umask:
-  a group-writable parent would let a run user swap the home for a link. HOME may be replaced
-  only by a folder inside `req.runDir`.
+  folders (inside `req.stateDir` or `req.runDir`, kept) end with mode 2770, group the run's.
+  Every folder made above one is 2750 (the run's group enters, never writes). Each folder is made
+  0700 (no umask adds a bit), then owned and given its mode through a descriptor opened
+  `O_DIRECTORY|O_NOFOLLOW`: nothing is chowned or chmodded by path, and a link at a folder's place
+  refuses the run (review H1). `make` folders open top down; `perRun` folders stay 0700 until the
+  links are in, then open deepest first. HOME may be replaced only by a folder inside `req.runDir`.
 - `profile.links(i)` (optional): symlinks made after the folders, each `path` strictly inside a
   `perRun` folder and each `target` inside `req.stateDir` (or, in development with no run user,
-  the developer's own login home). Anything else refuses the run (`bad_path`). What is at `path`
-  is removed first, never followed. Antigravity links its conversations and its token file.
+  the developer's own login home). Anything else refuses the run (`bad_path`). They are made in
+  the new, still closed per-run folders. Antigravity links its conversations and its token file.
+- Deletes (review N1, as the engine's `removeRunDir`): the host never deletes recursively by path
+  inside a tree a run user can write. A per-run folder an earlier attempt left, and every per-run
+  folder at cleanup, is emptied as the run user (`find -P … -delete`), then by the host (`find -P`,
+  never following a link), then removed with `rmdir`; its parent is the runDir or a 2750 folder,
+  which no run user can write. A cleanup error is logged, never fatal.
 - Env: `req.env`, then the homes' env, then the sign-in (`profile.auth.env`, or
   `profile.proxyEnv` through the model proxy), then `launch().env`. argv is `launch().argv` plus
   the homes' args; a secret on it refuses the run.
 - `stripControlFiles`: before the spawn, each of `profile.controlFiles` is removed from the run's
   folder and its extra folders, and from each parent up to the folder holding `.git` (never above
-  it; with no checkout found, the folder alone). A symlink is removed itself, never followed. A
-  path that cannot be removed refuses the run. When something was removed, the agent's
+  it; with no checkout found, the folder alone). A symlink is removed itself, never followed. With
+  a run user the delete runs as that user (`rm -rf`), whose checkout it is, so one it made 0700
+  cannot block later runs; the host only checks the path is gone. A path that cannot be removed
+  refuses the run. When something was removed, the agent's
   instructions get one line saying so.
 
 ## Sign-in kinds

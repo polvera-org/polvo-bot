@@ -17,7 +17,7 @@
 // refreshes its token through the link). No run user can replace it or the folders above it, and
 // no other space's run user can enter. Development (no run user): polvo's own, 0600.
 import { spawn } from "node:child_process";
-import { chmod, lstat, mkdir, open, rename, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, rename, rm, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 
 import { isErrno } from "@polvo/base/node";
@@ -28,6 +28,8 @@ import { ensureHarnessState } from "../runs/harness-state.js";
 import { defaultHomeOps } from "../runs/untrusted-home.js";
 
 const PATH_ENV = { PATH: "/usr/bin:/bin" };
+const FIND = "/usr/bin/find";
+const EMPTY_TIMEOUT_MS = 60_000;
 /** The folders polvo makes on the way to the login file. */
 const STORE_DIR_MODE = 0o2750;
 const COPY_TIMEOUT_MS = 30_000;
@@ -160,4 +162,32 @@ export async function removeLoginFile(state: SpaceState, store: string): Promise
       if (!isErrno(err, "ENOTDIR")) throw err;
     });
   return had;
+}
+
+/**
+ * Empties and removes a folder of the space's state that runs write in (sign out: Codex's
+ * CODEX_HOME, whose logs hold token-shaped strings; review M3). Every folder above it is polvo's
+ * 2750, so it cannot be swapped; inside it the run user empties what it made (`find -P … -delete`,
+ * never following a link), then polvo what is left the same way, then the folder goes with
+ * `rmdir` (review N1: never a recursive delete by path). Throws when something is left.
+ */
+export async function removeStateFolder(
+  state: SpaceState,
+  rel: string,
+  exec: typeof execCapture = execCapture,
+): Promise<void> {
+  const dir = path.join(state.dir, rel);
+  let folder: boolean;
+  try {
+    folder = (await lstat(dir)).isDirectory();
+  } catch (err) {
+    if (isErrno(err, "ENOENT", "ENOTDIR")) return;
+    throw err;
+  }
+  if (!folder) return unlink(dir);
+  const args = ["-P", dir, "-xdev", "-mindepth", "1", "-delete"];
+  const opts = { env: PATH_ENV, cwd: "/", timeoutMs: EMPTY_TIMEOUT_MS };
+  if (state.runAs) await exec(FIND, args, { ...opts, runAs: state.runAs });
+  await exec(FIND, args, { ...opts, runAs: null });
+  await rmdir(dir);
 }

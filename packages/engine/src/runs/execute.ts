@@ -200,8 +200,11 @@ export function createExecuteOps(
       workspaceId: a.session.workspaceId,
       harnessId: harness.id,
       holdMs: config.holdMs ?? harness.capabilities.toolCallHoldMs,
-      // Only a harness that says it sends its prompts to the `permission` tool is offered it.
+      // Only a harness that says it sends its prompts to the `permission` tool is offered it. A
+      // harness whose adapter asks through `RunPermissions` (`hostPrompts`, ACP) is not: its agent
+      // never calls it, so only the model could (review M2).
       permissionTool: harness.capabilities.permissionPrompt === true,
+      ...(harness.capabilities.hostPrompts === true ? { hostPrompts: true } : {}),
       ...(untrusted ? { untrusted: true } : {}),
       log: a.log,
       meter: a.meter,

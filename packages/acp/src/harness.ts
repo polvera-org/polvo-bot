@@ -6,6 +6,7 @@ import { errorMessage } from "@polvo/base";
 import type { Harness, HarnessBilling, RunHandle, RunRequest, UpstreamAuth } from "@polvo/kernel";
 import { failedHandle } from "@polvo/kernel/harness";
 
+import { AcpError } from "./errors.js";
 import { launchAcp, prepareAcpRun, probeAcp } from "./local.js";
 import type { AcpAuth, AcpPluginOptions, AcpProfile } from "./profile.js";
 import { createAcpDriver } from "./session.js";
@@ -32,8 +33,14 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harn
   const lendFor = <T>(req: RunRequest, fn: (auth: AcpAuth) => Promise<T>): Promise<T> =>
     req.modelProxy && profile.proxyEnv ? fn({ kind: "none" }) : lend(fn);
 
+  /** The refusal of a read run on an agent that writes in its folder without asking (review H2). */
+  const readRefusal = (req: RunRequest): string | null =>
+    profile.unaskedWrites && req.permission === "read" ? profile.unaskedWrites.readOnly : null;
+
   async function run(req: RunRequest, mode: "start" | "resume"): Promise<RunHandle> {
     if (mode === "resume" && !req.conversationId) return failedHandle("cannot resume: no conversation id");
+    const readOnly = readRefusal(req);
+    if (readOnly) return refused(readOnly);
     const r: RunRequest = mode === "start" ? { ...req, conversationId: null } : req;
     try {
       return await lendFor(r, async (auth) => {
@@ -77,7 +84,11 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harn
     },
     // Returns the child env: with a stored secret that is the credential, and a guarded secret
     // store refuses it. The engine never calls this; start and resume spawn inside the loan.
-    prepare: (req) => lendFor(req, async (auth) => (await prepareAcpRun({ req, profile, options: o, auth })).prepared),
+    prepare: (req) => {
+      const readOnly = readRefusal(req);
+      if (readOnly) return Promise.reject(new AcpError("refused_run", readOnly));
+      return lendFor(req, async (auth) => (await prepareAcpRun({ req, profile, options: o, auth })).prepared);
+    },
     start: (req) => run(req, "start"),
     resume: (req) => run(req, "resume"),
   };

@@ -849,11 +849,12 @@ describe("approvals and transport", () => {
     expect(document.querySelector("select")).toBeNull();
   });
 
-  it("Antigravity says what Ask means there: a card for every command, file change and tool call", async () => {
+  it("Antigravity says what Ask means there: commands, changes outside its folder and tool calls, not edits inside it", async () => {
     renderApp("/plugins/antigravity", polvera);
     expect(
-      await screen.findByText(/asks before every command, every file change outside its folder and every tool call/),
+      await screen.findByText(/asks before every command, every file change outside its folder and every tool call, and you answer/),
     ).toBeInTheDocument();
+    expect(screen.getByText(/changes inside its folder are not asked\. Auto:/)).toBeInTheDocument();
   });
 
   it("the warning stays after saving automatic approvals, and is there on the next visit", async () => {

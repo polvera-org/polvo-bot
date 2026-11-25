@@ -30,7 +30,8 @@ Run for real on 25 November 2026, outside the test suite, on a Linux x64 VPS:
 | `agy --help`, `agy help acp` | `acp` takes `--gemini-dir`, `--login` ("Log in with Google interactively, then exit"), `--disable-telemetry`; there is no `login` subcommand |
 | `agy acp --login --gemini-dir <empty dir>`, stdin a pipe, no login completed | prints a Google link (`redirect_uri=https://antigravity.google/oauth-callback`, a `state`, PKCE) and "Then paste the authorization code, or the full URL of the page you land on, and press Enter:"; stdin closed → "login cancelled", exit 1; a made-up code → "couldn't log in: token exchange failed: …", exit 1. No TTY needed |
 
-Everything the profile does in a session (`default` mode asks for everything, the persona in
+Everything the profile does in a session (`default` mode asks for commands, outside writes and
+tool calls, the persona in
 `_meta`, a refusal ending the turn with no text, MCP tool names, `--gemini-dir` with the token
 file, conversations surviving through a symlink, the four hosts) was seen in spikes 2 and 3 with
 a raw client, not through this plugin.
@@ -57,9 +58,19 @@ does not advertise HTTP, it works) and the persona as
 on new and resume; `session/set_mode default`, checked; the model set again on every run (a load
 resets it to agy's default); one `session/prompt`.
 
-- **Modes.** `default` for read and edit runs alike: it asks before every command, every write
-  outside the folder and every tool call. `auto` is forbidden: where agy's terminal sandbox works
-  it may be the starting mode, and hardening moves it back or refuses the run.
+- **Modes.** `default` for every run: it asks before every command, every write outside the folder
+  and every tool call. **A change to a file inside the folder is not asked**: it never reaches
+  `session/request_permission`, so neither the owner nor polvo's rules see it, in `ask` mode too.
+  `auto` is forbidden: where agy's terminal sandbox works it may be the starting mode, and
+  hardening moves it back or refuses the run.
+- **No read-only runs** (review H2). Nothing can hold agy read-only, so a run with
+  `permission: "read"` is refused before agy starts (`ANTIGRAVITY_NO_READ_ONLY`, never retried),
+  and the health line says so. The engine's own read runs (conversation summaries for compaction,
+  short asks) are refused too and fall back to the engine's transcript summary.
+- **Unasked changes are watched** (the profile's `unaskedWrites`): a reported tool call that
+  names `.agents` or `.gemini/config.json` (path, locations, diff, title or input) ends the run,
+  never retried. agy reports the call when it runs it, so the write may already be done; the next
+  run's strip removes it.
 - **polvo's tools** arrive as `Run mcp_polvo_<tool>`, kind `other`, with `name: mcp_polvo_<tool>`
   and no marker; matched by name. agy gives up on an MCP call after 3 minutes, so
   `toolCallHoldMs` is 110 s.
@@ -123,6 +134,9 @@ engine's `createHarnessLogin` (engine README, "Harness sign-in"):
 - Done when `antigravity-cli/antigravity-oauth-token` is in the sign-in HOME. The engine moves it
   to `<stateDir>/antigravity/signin/antigravity-oauth-token` (`ANTIGRAVITY_LOGIN_STORE`), the
   space's run user's, 0600, in polvo-owned 2750 folders. polvo never reads it.
+- **Sign-out** (the plugins page) removes that token file only. The conversations
+  (`<stateDir>/antigravity/conversations`) are kept, so a chat can go on after signing in again;
+  they hold the chats' text, not the sign-in.
 
 Whatever signs in, the token file is readable by the agent: it runs as the user that must
 read and refresh it.
@@ -146,8 +160,9 @@ SHA-256 of each tarball and of the binary inside.
 ## Settings
 
 `binaryPath` (absolute path to `agy`; empty: `POLVO_ANTIGRAVITY_BIN`), `apiKey` (secret),
-`approvals` (`ask`, the default: a card for everything agy asks; `auto`: polvo approves and notes
-each, only for runs with their own user, otherwise it asks), and the billing fields (default
+`approvals` (`ask`, the default: a card for everything agy asks, which is commands, writes
+outside the folder and tool calls, never edits inside it; `auto`: polvo approves and notes each,
+only for runs with their own user, otherwise it asks), and the billing fields (default
 subscription).
 
 | Host variable | Use |
@@ -156,7 +171,8 @@ subscription).
 | `HOME`, `USER` | that developer; read only with `POLVO_ISOLATION=none` |
 | `POLVO_ANTIGRAVITY_BIN` | the installed `agy`, overridden by `binaryPath` |
 
-Capabilities: resume, tools, usage, text deltas, context usage, extra folders, permission prompts;
+Capabilities: resume, tools, usage, text deltas, context usage, extra folders, host-answered prompts
+(`hostPrompts`; no MCP `permission` tool);
 cost `none`, compaction `engine`, no images, no hard budget. No `untrusted`, `fork` or `autonomy`:
 untrusted runs, forks and the engine's "work without asking" gate are not offered on agy.
 

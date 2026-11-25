@@ -561,8 +561,9 @@ to the proxy, and the owner answers on an approval card in the thread.
 - Name `permission`, host-reserved: no plugin or extension can register it, and it is never in
   `RunRequest.mcp.tools` (the list of tools the model may call). It is listed in `tools/list` for a
   harness whose `capabilities.permissionPrompt` is true (the Claude adapter sets it when it passes
-  the prompt tool); a harness that does not say is listed when its id is in
-  `config.permissionHarnesses` (default `["claude"]`). It is served for any run that calls it.
+  the prompt tool), and served for any run that calls it, except a run of a harness that asks
+  through `RunPermissions` instead (`capabilities.hostPrompts`, ACP) without `permissionPrompt`:
+  there only the model could call it.
 - Request `{ tool_name, input, tool_use_id }`. Reply: one text block of JSON, either
   `{"behavior":"allow","updatedInput":{...}}` (`updatedInput` echoes `input`) or
   `{"behavior":"deny","message":"..."}`. There is no pending reply: the call is held open.

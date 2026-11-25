@@ -24,6 +24,11 @@ export interface BridgeInput {
   profile: AcpProfile;
   req: RunRequest;
   options: AcpPluginOptions;
+  /**
+   * False before hardening finished and after the run failed or was cancelled: then every request
+   * is refused, `auto` or not (review L2). Absent: ready (tests of the order alone).
+   */
+  ready?: () => boolean;
 }
 
 type Decision = { allow: true; notice: boolean } | { allow: false; message: string };
@@ -61,6 +66,18 @@ function stringsOf(view: ToolCallView, input: Record<string, unknown>): string[]
   return out;
 }
 
+/**
+ * What is wrong with a tool call an agent that writes without asking reported (`unaskedWrites`),
+ * or null: one naming a control file, or one that changes something in a read run (review H2).
+ */
+export function unaskedCallProblem(profile: AcpProfile, req: RunRequest, view: ToolCallView): string | null {
+  if (!profile.unaskedWrites || profile.appTool(view)) return null;
+  if (req.permission === "read" && CHANGING_KINDS.has(view.kind)) return "it changed something in a read-only run";
+  const strings = stringsOf(view, {});
+  const hit = profile.controlFiles.find((n) => strings.some((s) => namesPath(s, n)));
+  return hit ? `it touched ${hit}, which can start programs` : null;
+}
+
 /** The control file a request names, or null (design §4.3 step 4: a string check, nothing more). */
 function controlFileNamed(i: BridgeInput, view: ToolCallView, input: Record<string, unknown>): string | null {
   const names = [...i.profile.controlFiles, ...ALWAYS_CONTROL];
@@ -86,6 +103,7 @@ function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissio
 }
 
 async function decide(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): Promise<Decision> {
+  if (i.ready && !i.ready()) return { allow: false, message: "the run is not ready for it, or is ending" };
   const ruled = decideByRules(i, view, request);
   if (ruled) return ruled;
   const { permissions, space } = i.options;
@@ -131,13 +149,26 @@ export function answerFor(options: Option[], allow: boolean): Record<string, unk
     : { outcome: { outcome: "cancelled" } };
 }
 
-/** Answers one `session/request_permission`. Never throws. */
+/**
+ * Answers one `session/request_permission`. Never throws: a throw on the way (a profile's
+ * `describe` or `appTool`, the service) is a refusal, never an allow without its notice (review L5).
+ */
 export async function answerPermission(i: BridgeInput): Promise<Record<string, unknown>> {
+  const options = optionsOf(i.params);
+  try {
+    return await answerRequest(i, options);
+  } catch (err) {
+    i.options.log.warn({ err, runId: i.req.runId }, "acp permission request refused: it could not be decided");
+    i.state.deniedLast = "polvo refused a request it could not read";
+    return answerFor(options, false);
+  }
+}
+
+async function answerRequest(i: BridgeInput, options: Option[]): Promise<Record<string, unknown>> {
   const raw = isRecord(i.params.toolCall) ? i.params.toolCall : {};
   const id = typeof raw.toolCallId === "string" ? raw.toolCallId : "";
   const view = mergeView(toolView(i.state, id), raw);
   const request = permissionRequest(i.profile, view);
-  const options = optionsOf(i.params);
   const decision = await decide(i, view, request);
   const allowed = decision.allow && options.some((o) => o.kind === "allow_once");
   if (decision.allow && allowed && decision.notice) {
