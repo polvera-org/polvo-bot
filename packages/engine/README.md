@@ -18,8 +18,9 @@ Groups import one way, checked by the lint rule `polvo/engine-areas`: safety imp
 not even another safety area; the run environment and harness operations import safety; the core
 imports safety and the run environment, never product or harness operations; product imports
 everything but harness operations. The imports that break this today are listed in `except`
-beside the groups, each with its reason; the core's imports of product are temporary, each
-marked with the change that removes it (`until`).
+beside the groups, each with its reason; none starts in the core or in safety (the rule's tree
+test fails on one). The core reaches product code only through the extension point (`pullRequests`
+below).
 
 | Folder | Group | What |
 | --- | --- | --- |
@@ -779,10 +780,18 @@ parentRunId } }, { parent: scope, grants?, parentRemainingMicrousd?, shareParent
   untrusted run.
 - `spaceOpened(space)` (optional): called at the end of `engine.openSpace`, after the engine's own
   recovery.
+- `pullRequests` (optional, one extension at most; a second one throws at `extend`): pull request
+  proposals behind the owner's cards, `{ refuse, propose, approveFromCard }`. The session actions
+  read it at each call, so the order of construction does not matter. The `proposals` extension
+  (`createProposalExtension`, registered by `createOrchestration`) provides it. With none
+  registered, "Open a pull request" is a plain card (the push and the pull request on approval,
+  as "Push branch" and extra folders get), and a card bound to a proposal tells the chat the push
+  did not go through.
 
 `engine.internals` (`deps`, `spaces`, `workdirs`, `actions`) is for extensions that are part of
-this package (orchestration), not for plugins. `actions.onPublished(fn)` is told at the end of
-every approved push or pull request, whether it worked or not.
+this package (orchestration, proposals), not for plugins. It carries no proposals service.
+`actions.onPublished(fn)` is told at the end of every approved push or pull request, whether it
+worked or not.
 
 ---
 
@@ -1030,9 +1039,11 @@ helper, the budget bound, approvals through three levels, the events the chat fo
 
 ## Pull request proposals and the review queue
 
-`src/proposals/` holds `engine.proposals` (`propose`, `update`, `withdraw`, `decide`,
-`approveStack`, `list`, `forThread`, `diff`), the publish step, stack rules, the watcher
-(`WATCH_INTERVAL_MS`, 60 s) and the agent tools (`git_status`, `propose_pull_request`,
+`src/proposals/` holds the proposals service, `orchestration.proposals` (`propose`, `update`,
+`withdraw`, `decide`, `approveStack`, `list`, `forThread`, `diff`), made by
+`createProposalExtension` (`extension.ts`) with the denied-card listener and the `pullRequests`
+port; the publish step (around `publishBranch` of `src/sessions/publish.ts`, which the plain
+card uses too), stack rules, the watcher (`WATCH_INTERVAL_MS`, 60 s) and the agent tools (`git_status`, `propose_pull_request`,
 `update_pull_request`, `withdraw_pull_request`, `list_pull_requests`). `src/queue/` is the read
 model behind `GET /api/review`: sources for approvals, review items, children and proposals,
 and `waitingCount`, the one number the badge and the pill share. Guide:
@@ -1053,8 +1064,9 @@ kernel.services.provide(OrchestrationService, orchestration);
 ```
 
 The extension is `{ name: "orchestration", hostTools, recoverSpace, spaceOpened, planRun, guide }`.
-`Orchestration` adds `children`, `child`, `stop` and `merge` (the owner's), `review` (`list`,
-`count`, `decide`), `idle()` and `dispose()`. `decide` and `merge` are called only from the
+`Orchestration` adds `proposals` (the pull request proposals it registers as the `proposals`
+extension), `children`, `child`, `stop` and `merge` (the owner's), `review` (`list`, `count`,
+`decide`), `idle()` and `dispose()`. `decide` and `merge` are called only from the
 owner's routes (`requireSpaceOwner`); no tool, hook or listener calls them.
 
 | File | Holds |

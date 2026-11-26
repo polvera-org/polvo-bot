@@ -82,7 +82,8 @@ agent's computer gets inside the image, [README](../deploy/agent/README.md)) and
 - `engine` imports `kernel`, `db` and `workspaces`. It does not import Fastify, a plugin or
   `shared`. Inside it, areas import one way by group:
   [coding-standards.md](coding-standards.md#module-layout) has the rule, `polvo/engine-areas`
-  checks it.
+  checks it. The core imports no product area (delegation, orchestration, proposals, checks,
+  the queue); those register with it through `engine.extend`.
 - `automations` imports `kernel`, `db` and `shared`; `pages` imports `kernel`, `db` and
   `site-kit`. They reach the engine only through the kernel's service keys.
 - `shared` and `router` import `zod` and `base` only.
@@ -329,7 +330,10 @@ Detail: [engine README, "Delegation"](../packages/engine/README.md#delegation).
 Delegation is one helper, in the caller's folder, while the caller waits. Orchestration is the
 other shape: a lead starts **children** that work in parallel, in the background, and report back.
 It is an engine extension (`packages/engine/src/orchestration/`), registered next to delegation
-in `apps/api/src/compose.ts`; the API reaches it through `OrchestrationService`.
+in `apps/api/src/compose.ts`; the API reaches it through `OrchestrationService`. Pull request
+proposals come with it: `createOrchestration` builds them and registers them through
+`engine.extend` as the `proposals` extension, whose `pullRequests` port the owner's "Open a pull
+request" card reads. The API reads them as `orchestration.proposals`.
 
 - **Who leads.** An agent with `can_lead`, in its own chat (depth 0, not a child chat). Only the
   owner sets `can_lead`; setup sets it for the main agent.

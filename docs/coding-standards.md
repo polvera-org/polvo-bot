@@ -64,7 +64,10 @@ should.
 - The engine's areas are in five groups that import one way: safety imports no area; the run
   environment and harness operations import safety; the core imports safety and the run
   environment, never product. Product imports all but harness operations; `src/index.ts` re-exports them all. `ENGINE_AREAS` in
-  `eslint.config.js` lists them, with each accepted exception (`except`) and its reason.
+  `eslint.config.js` lists them, with each accepted exception (`except`) and its reason. No
+  exception starts in the core or in safety: when the core needs product code at run time, the
+  product side registers it through the extension point (`EngineExtension`, such as
+  `pullRequests`), and the core works without it.
 - A new package needs a second consumer, or a dependency rule that a folder cannot enforce. A
   folder with a check comes first.
 - When a file moves, the scripts and lint blocks that name its path change in the same commit.
@@ -224,8 +227,8 @@ rules are errors in `apps/api/src/**` and `packages/**/src/**` (not `packages/ui
 | `polvo/no-spawn` | an import, `export … from`, `import()` or `require()` of `node:child_process`, `child_process`, `node:cluster` or `execa`, and `process.kill` of a process group (`-pid`), outside the local launcher (`packages/kernel/src/harness/local/`) |
 
 Their tests are `eslint-rules/index.test.mjs`, and `eslint-rules/engine-areas.test.mjs`, which
-holds `ENGINE_AREAS` to the folders on disk and its `except` list to the real imports. `pnpm lint`
-runs them (`lint:root`).
+holds `ENGINE_AREAS` to the folders on disk and its `except` list to the real imports, with no
+line from the core or safety. `pnpm lint` runs them (`lint:root`).
 
 ## Tests
 
