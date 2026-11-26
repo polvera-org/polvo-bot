@@ -88,7 +88,10 @@ export function createLocalLauncher(o: LocalLauncherOptions = {}): LocalLauncher
       ...(spec.input !== undefined ? { input: spec.input } : {}),
       merge: spec.stderr === "merge",
       ...(spawnFn ? { spawnFn } : {}),
-      onData: (chunk) => out.put(chunk),
+      // Without `merge` stderr goes to the exit's tail only, never into stdout.
+      onData: (chunk, stream) => {
+        if (stream === "stdout") out.put(chunk);
+      },
     });
     const exit = proc.exit.then((r) => {
       out.close();

@@ -44,17 +44,23 @@ describe("mirrors", () => {
     expect(existsSync(path.join(mirrorPath, "hooks"))).toBe(false);
     expect(readFileSync(path.join(mirrorPath, "info", "exclude"), "utf8")).toContain(".polvo/");
     expect(sh(mirrorPath, "config", "--get", "gc.auto")).toBe("0");
+    // git's progress goes to stderr; each line reaches the caller as it comes, trimmed.
+    expect(lines.some((l) => l.startsWith("Cloning into bare repository"))).toBe(true);
+    expect(lines.every((l) => l === l.trim() && l !== "")).toBe(true);
   });
 
   test("a clone URL workspace (a local bare repo standing in for the remote)", async () => {
     const mirrorPath = path.join(f.data, "repos", "space2", "clone.git");
     mkdirSync(path.dirname(mirrorPath), { recursive: true });
+    const lines: string[] = [];
     const r = await f.ws.createMirror({
       source: { kind: "clone", url: f.remote },
       mirrorPath,
       gid: null,
+      onProgress: (l) => lines.push(l),
     });
     expect(r).toEqual({ defaultBranch: "main", remoteUrl: f.remote });
+    expect(lines.some((l) => l.startsWith("Cloning into bare repository"))).toBe(true);
   });
 
   test("a non-repository path is refused with a plain reason, and nothing is left behind", async () => {

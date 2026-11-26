@@ -124,9 +124,6 @@ export const noSpawn = [
   // lines when the file goes through the launcher; the list is empty, and deleted, after 2f.
   {
     files: [
-      // 2d
-      "packages/engine/src/harness-login/session.ts",
-      "packages/engine/src/harness-login/file.ts",
       // 2e
       "packages/engine/src/isolation/probes.ts",
       "packages/engine/src/isolation/self-test.ts",

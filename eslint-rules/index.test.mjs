@@ -185,6 +185,9 @@ describe("polvo/no-spawn in eslint.config.js", () => {
     // And since 2c: the engine's checks and sandbox slots go through it too.
     deepEqual(await ruleIds(SPAWN, "packages/engine/src/checks/index.ts"), ["polvo/no-spawn"]);
     deepEqual(await ruleIds(SPAWN, "packages/engine/src/sandbox/slot-copy.ts"), ["polvo/no-spawn"]);
+    // And since 2d: the harness sign-in's terminal and its login-file copy.
+    deepEqual(await ruleIds(SPAWN, "packages/engine/src/harness-login/session.ts"), ["polvo/no-spawn"]);
+    deepEqual(await ruleIds(SPAWN, "packages/engine/src/harness-login/file.ts"), ["polvo/no-spawn"]);
     deepEqual(
       await ruleIds('import { spawnHarness } from "@polvo/kernel/harness";\nexport { spawnHarness };\n', "packages/plugins/claude/src/x.ts"),
       ["polvo/no-spawn"],
@@ -195,6 +198,6 @@ describe("polvo/no-spawn in eslint.config.js", () => {
     equal((await ruleIds(SPAWN, "packages/kernel/src/harness/local/x.ts")).includes("polvo/no-spawn"), false);
     equal((await ruleIds(SPAWN, "packages/engine/test/x.test.ts")).includes("polvo/no-spawn"), false);
     equal((await ruleIds(SPAWN, "packages/kernel/src/testing/x.ts")).includes("polvo/no-spawn"), false);
-    equal((await ruleIds(SPAWN, "packages/engine/src/harness-login/session.ts")).includes("polvo/no-spawn"), false);
+    equal((await ruleIds(SPAWN, "packages/engine/src/isolation/probes.ts")).includes("polvo/no-spawn"), false);
   });
 });
