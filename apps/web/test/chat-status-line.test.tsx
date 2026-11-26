@@ -12,7 +12,13 @@ import { SPACE } from "../src/mock/fixtures/ids";
 import type { Row } from "../src/routes/chat/history";
 import { newRunView } from "../src/routes/chat/run";
 import { ChangesSheet } from "../src/routes/chat/sheets";
-import { FolderSync, SYNC_NOTE } from "../src/routes/chat/FolderSync";
+import {
+  conflictWords,
+  FolderSync,
+  resolveLabel,
+  resolveMessage,
+  SYNC_NOTE,
+} from "../src/routes/chat/FolderSync";
 import { folderSwitchWords, StatusLine, type LineFolder } from "../src/routes/chat/StatusLine";
 import {
   gitSummary,
@@ -631,7 +637,11 @@ describe("what moved into the Changes sheet", () => {
     vi.unstubAllEnvs();
   });
 
-  async function sheet(freshness: { behind: number | null; ahead: number | null }[], busy = false) {
+  async function sheet(
+    freshness: { behind: number | null; ahead: number | null }[],
+    busy = false,
+    onAsk: ((text: string) => void) | null = null,
+  ) {
     setActiveSpaceId(SPACE.polvera);
     const qc = new QueryClient({
       defaultOptions: { queries: { staleTime: Infinity, retry: false } },
@@ -656,7 +666,9 @@ describe("what moved into the Changes sheet", () => {
             onDiscard={() => undefined}
             onRequestPr={() => undefined}
             keeping={false}
-            sync={<FolderSync sessionId={SESSION} busy={busy} />}
+            sync={
+              <FolderSync sessionId={SESSION} busy={busy} agentName="Shop Assistant" onAsk={onAsk} />
+            }
             more={<section data-testid="more">Pull requests</section>}
           />
         </ToastProvider>
@@ -700,6 +712,97 @@ describe("what moved into the Changes sheet", () => {
       level.getByTestId("changes-none").compareDocumentPosition(level.getByTestId("more")) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  /** Every sync answers that these files would conflict. */
+  function conflicting(files: string[]) {
+    vi.stubEnv("VITE_MOCK", "0");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string | URL | Request, init?: RequestInit) =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify(
+              init?.method === "POST"
+                ? { status: "conflicts", behind: 2, conflicts: files }
+                : {
+                    items: [
+                      { workspaceId: FOLDER, name: "polvo-bot", baseBranch: "dev", behind: 2, ahead: 1 },
+                    ],
+                  },
+            ),
+            { status: 200 },
+          ),
+        ),
+      ),
+    );
+  }
+
+  it("pins what is sent to the agent when a sync would conflict", () => {
+    const f = { name: "polvo-bot", baseBranch: "dev" };
+    expect(resolveLabel("Shop Assistant")).toBe("Ask Shop Assistant to resolve");
+    expect(conflictWords(f, ["README.md", "src/a.ts"])).toBe(
+      "README.md and src/a.ts changed in dev too, so polvo-bot can't be synced by itself. Nothing was changed.",
+    );
+    expect(resolveMessage(f, ["README.md", "src/a.ts"])).toBe(
+      "Fetch and sync could not bring polvo-bot up to date: merging dev into your branch conflicts in README.md and src/a.ts. Merge the latest dev into your branch, resolve the conflicts in those files so that both sides' changes are kept where they can be, check that it still builds, and tell me what you decided in each file.",
+    );
+    // Every file is named, up to twenty; past that the rest are counted.
+    const many = Array.from({ length: 23 }, (_, i) => `f${i}.ts`);
+    expect(resolveMessage(f, many)).toContain("f19.ts and 3 more.");
+    expect(resolveMessage(f, many)).not.toContain("f20.ts");
+  });
+
+  it("a sync that would conflict names the files and hands them to the agent, as a message", async () => {
+    conflicting(["README.md", "src/a.ts"]);
+    const onAsk = vi.fn();
+    const s = await sheet([{ behind: 2, ahead: 1 }], false, onAsk);
+    expect(s.queryByTestId("sync-conflicts")).toBeNull();
+    fireEvent.click(s.getByRole("button", { name: "Fetch and sync" }));
+    const block = await s.findByTestId("sync-conflicts");
+    expect(block).toHaveTextContent(
+      "README.md and src/a.ts changed in dev too, so polvo-bot can't be synced by itself. Nothing was changed.",
+    );
+    // One way out, and no merge or rebase controls anywhere in the sheet.
+    expect(
+      s
+        .getAllByRole("button")
+        .map((b) => b.textContent)
+        .filter((t) => /merge|rebase/i.test(t ?? "")),
+    ).toEqual([]);
+    expect(s.getByRole("button", { name: "Fetch and sync" })).toBeInTheDocument();
+    fireEvent.click(within(block).getByRole("button", { name: "Ask Shop Assistant to resolve" }));
+    expect(onAsk).toHaveBeenCalledTimes(1);
+    expect(onAsk).toHaveBeenCalledWith(
+      resolveMessage({ name: "polvo-bot", baseBranch: "dev" }, ["README.md", "src/a.ts"]),
+    );
+  });
+
+  it("holds the hand-off while the agent works, and says why", async () => {
+    conflicting(["README.md"]);
+    const onAsk = vi.fn();
+    setActiveSpaceId(SPACE.polvera);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(spaceKey(SPACE.polvera, "sessions", SESSION, "freshness"), {
+      items: [{ workspaceId: FOLDER, name: "polvo-bot", baseBranch: "dev", behind: 2, ahead: 1 }],
+    });
+    const ui = (busy: boolean) => (
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <FolderSync sessionId={SESSION} busy={busy} agentName="Shop Assistant" onAsk={onAsk} />
+        </ToastProvider>
+      </QueryClientProvider>
+    );
+    const view = render(ui(false));
+    fireEvent.click(screen.getByRole("button", { name: "Fetch and sync" }));
+    await screen.findByTestId("sync-conflicts");
+    // A run starts: the button waits and its title says why.
+    view.rerender(ui(true));
+    const ask = screen.getByRole("button", { name: "Ask Shop Assistant to resolve" });
+    expect(ask).toBeDisabled();
+    expect(ask).toHaveAttribute("title", "Wait until the agent is done.");
+    fireEvent.click(ask);
+    expect(onAsk).not.toHaveBeenCalled();
   });
 
   it("holds Fetch and sync while the agent works", async () => {

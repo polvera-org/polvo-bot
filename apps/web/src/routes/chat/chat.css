@@ -1489,10 +1489,20 @@
   justify-content: space-between;
   gap: var(--polvo-space-2);
 }
+.folder-sync__folder {
+  display: grid;
+  gap: var(--polvo-space-1);
+}
 .folder-sync__words {
+  flex: 1 1 14rem;
   min-width: 0;
   font-size: var(--polvo-text-sm);
   overflow-wrap: anywhere;
+}
+/* the sync would conflict: printed under the folder, with the one way out */
+.folder-sync__conflicts {
+  padding-left: var(--polvo-space-3);
+  border-left: 2px solid var(--polvo-border-strong);
 }
 .folder-sync > .sheet-note {
   margin-top: 0;

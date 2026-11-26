@@ -226,7 +226,12 @@ Left to right, each part only when it applies:
   Asking for a pull request closes the sheet and shows the approval card.
 - **What else the sheet holds:**
   - first, while a folder is behind its base: "shop-site is 2 commits behind dev" with **Fetch and
-    sync** (`FolderSync.tsx`). Not drawn when level;
+    sync** (`FolderSync.tsx`). Not drawn when level. A sync is a plain merge, tried without
+    touching the copy; when it would conflict nothing moves, the files are named under the
+    folder, and one sky button, "Ask Shop Assistant to resolve", sends an ordinary message into
+    the conversation (as if typed) asking the agent to merge the base in and resolve those
+    files, then closes the sheet. It waits while a run is going. There are no merge or rebase
+    controls;
   - last, under a hairline and a small label, **Pull requests**: the chat's proposals, the stack
     bottom first with Approve, Edit, Reject…, Retry, "Approve stack", then the ones that ended with
     their links (`ProposalStack.tsx`). A child's chat links here with `?prs=open`, which opens the

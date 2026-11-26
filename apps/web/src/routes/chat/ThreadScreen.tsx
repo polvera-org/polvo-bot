@@ -1046,7 +1046,19 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         onRequestPr={mergedInto ? null : askPr}
         // What stood above the message box: syncing a folder that is behind, then, quietly, the
         // chat's pull requests (a child's show on its lead) and its work as GitHub has it.
-        sync={<FolderSync sessionId={thread.segment.sessionId} busy={running || compactingNow} />}
+        sync={
+          <FolderSync
+            sessionId={thread.segment.sessionId}
+            busy={running || compactingNow}
+            agentName={look.name}
+            // A sync that would conflict is handed to the agent: an ordinary message, sent as if
+            // typed, so it shows in the conversation and runs as a normal turn.
+            onAsk={(text) => {
+              setChangesOpen(false);
+              void sendMessage(text).catch(() => undefined);
+            }}
+          />
+        }
         more={
           <>
             {isChild ? null : <ProposalStack threadId={threadId} />}
