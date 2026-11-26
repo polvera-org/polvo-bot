@@ -583,7 +583,7 @@ plugins), resolved to an absolute path at `prepare`.
 
 | Recipe id | Plugin | Kind | Pin |
 | --- | --- | --- | --- |
-| `claude` | claude | signed binary (today's) | **2.1.332** (≥ 2.1.323 needed; 2.1.332 is what spike 2 ran) **[open]** O-1: re-check `cli` transport on it |
+| `claude` | claude | signed binary (today's) | **2.1.332** for both transports (≥ 2.1.323 needed; the newest release on 2026-11-26; spikes 2 and 3 ran it). O-1 closed: the `cli` transport re-checked on it |
 | `claude-acp` | claude | npm | `@agentclientprotocol/claude-agent-acp` 0.112.0 |
 | `codex` | codex | npm | `@agentclientprotocol/codex-acp` 2.12.0 (bundles `@openai/codex` 0.171.0; no `CODEX_PATH` override) |
 | `antigravity` | antigravity | sha256 binary, like `cursorRecipe` | 1.5.17, sha256 per arch **[open]** O-8: download URL and the Linux hashes |
@@ -810,7 +810,7 @@ Lint rules that will bite:
 
 | # | Fact needed | Isolated to |
 | --- | --- | --- |
-| O-1 | Claude `cli` transport still passes its checks on CLI 2.1.332 (pin bump) | `pin.ts` |
+| O-1 | ~~Claude `cli` transport still passes its checks on CLI 2.1.332 (pin bump)~~ **Closed 2026-11-26**: yes; evidence in `packages/plugins/claude/README.md` ("Checked against") and `test/fixtures/cli-2.1.332.jsonl` | `pin.ts` |
 | O-2 | Is `usage_update.cost` cumulative per session or per process | `claudeAcpProfile.cost` |
 | O-3 | Codex model-proxy route (`CODEX_CONFIG.model_providers`) | `codexProfile.proxyEnv/upstreamAuth` |
 | O-4 | Exact egress hosts for Codex (ChatGPT login vs API key) and Antigravity (API key) | `modelHosts` |
