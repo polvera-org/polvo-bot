@@ -317,6 +317,7 @@ const engine = createEngine({
   events: kernel.events,
   services: kernel.services,
   router, // optional, see "Router hook"
+  launcher, // optional: what starts the engine's own processes; default the bound one (currentLauncher)
 });
 engine.provide(); // Runs, Sessions, Tools, Approvals, Intake, Audit on kernel.services
 await engine.start(); // MCP proxy on 127.0.0.1, approval sweeper
@@ -731,7 +732,9 @@ then SIGKILL after `limits.killGraceMs`, only when `ps` shows that the pid still
 that its command line contains the recorded binary, and that it started after the run row was
 written. Anything else (no such process, another command, an older process, `ps` unreadable) is
 left alone; there is never a kill by pid alone. Runs whose process was stopped are listed in
-`processes` (absent when none). `stopOrphanProcess` is exported for hosts and tests.
+`processes` (absent when none). The stop is the engine launcher's `reap`
+(`{ label: "run:<id>", pid, command, since, graceMs }`); the local launcher's checks above live in
+`@polvo/kernel`'s `harness/local/reap.ts`.
 
 ### Extension point (`src/extension/`)
 
@@ -1102,17 +1105,21 @@ since. After a restart of the test server (its data is in memory) `template1` is
 
 ### The check command (`src/checks/`)
 
-`createChecks({ spaces, workspaces, redactor, log, isActive, timeoutMs?, audit? })` →
+`createChecks({ spaces, workspaces, redactor, log, isActive, timeoutMs?, audit?, launcher? })` →
 `run(space, sessionId, { env, signal?, lease? })`. With `audit`, a result that ran (not `not_run`)
 is recorded as the audit action `session.checks` (target: the session id; detail: result, sha,
 dirty, detail), which the PR writeup reads for "Checks done". A `signal` already aborted, or
 aborted while the copy is read, gives `not_run` ("Stopped before it started."): the check never
 starts. `not_run` when the segment has no copy, is in
 Scratch, the folder has no `check_command`, or the copy is busy and no lease was given. Otherwise
-`/bin/sh -c <command>` in the copy as the harness user, in its own process group, with exactly
-`env`; the group is killed when it ends, on the timeout (`POLVO_CHECK_TIMEOUT_MS`, default 20
-minutes) or on the signal. Answers `{ result, sha, dirty, detail, tail, durationMs }`; `tail` is the
-last 200 lines, redacted.
+`/bin/sh -c <command>` in the copy as the harness user, with exactly `env`: one `exec` of the
+launcher (default the bound one), labelled `check:<sessionId>`, with the copy as its one folder
+and the network the env's proxy variables name (none for a run user without them). The launcher
+holds the run user while it runs, so the space's sweep never stops it. The process group is
+killed when the command ends, on the timeout (`POLVO_CHECK_TIMEOUT_MS`, default 20 minutes) or on
+the signal (SIGTERM, then SIGKILL after 5 s), and the answer comes once nothing of it is left.
+Answers `{ result, sha, dirty, detail, tail, durationMs }`; `tail` is the last 200 lines of
+stdout and stderr together, redacted.
 
 **Scratch children.** `spawn` with `folder: "none"`, or a lead with no folder, makes a child of
 kind `scratch` (`children.kind`, migration 0010): `workspaceId` null, no copy, no branch. Its
@@ -1144,6 +1151,19 @@ no ask. The PR review checkout (`workdir.ts`) diffs against the pull request's o
 extension seams), `test/runs/slots.test.ts`, `test/checks/`, `test/testdb/` (skipped without a
 reachable Postgres), and `apps/api/test/e2e/orchestration.test.ts` over the composed stack, with a
 restart.
+
+## Sandbox slots (`src/sandbox/`)
+
+`Sandbox.exec` (contract G8) runs a fix's checks in a slot uid of `POLVO_UNTRUSTED_POOL`;
+`slot.ts` has the folder layout and the reasons. Every command of a slot is one `exec` of the
+engine's launcher (`SlotOps.exec`, `slotExec`): as the slot, or as the space's run user for the
+git reads, its process group killed on the timeout, the batch's signal and its exit. The
+extract, the copy's repository and the steps run under `SLOT_LIMITS`. The copy of the checkout and of its history are two `exec`s
+joined by a stream (`git archive` into `tar`, `pack-objects` into `index-pack`); one side failing
+stops the other. A step's command line comes from the `StepRuntime` (`runtime.ts`: the network
+namespace launcher, `netns.ts`) without a privilege drop or limits; `runStep` starts it as the
+slot, with the limits and leave to make a user namespace. Before and after each batch,
+`killUidProcesses` (the launcher's `sweep`) stops every process of the slot uid.
 
 ## Harness installer (`src/harness-install/`)
 

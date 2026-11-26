@@ -1,7 +1,6 @@
 // `sweep`: every process of a run user stopped, as that user (R-08, review N2), and whether one is
-// left. The scripts are fixed text; every value reaches them as an argument. Moved from the
-// engine's sandbox/slot-scripts.ts and slot-procs.ts, which use them until they go through
-// `Launcher.sweep`.
+// left. The scripts are fixed text; every value reaches them as an argument. The engine's sandbox
+// slots, its guard and the API's space delete reach it through `Launcher.sweep`.
 import type { RunAs } from "../../points/harness.js";
 import type { SpawnFn } from "./process.js";
 import { runBounded } from "./exec.js";

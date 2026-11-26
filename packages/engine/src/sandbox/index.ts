@@ -21,6 +21,7 @@ import { totalmem } from "node:os";
 import path from "node:path";
 
 import type { Logger, SandboxService, SandboxStep, SandboxStepResult, SpaceRef } from "@polvo/kernel";
+import type { Launcher } from "@polvo/kernel/harness";
 import { getSession, getWorkspace } from "@polvo/db";
 import { isBranchName, type Workspaces } from "@polvo/workspaces";
 
@@ -60,10 +61,12 @@ export {
   SLOT_LIMITS,
   defaultSlotOps,
   killUidProcesses,
+  slotExec,
   slotPaths,
-  STOP_SCRIPT,
   stopUidProcesses,
   uidHasProcesses,
+  type RunResult,
+  type SlotExec,
   type SlotOps,
 } from "./slot.js";
 
@@ -93,7 +96,9 @@ export interface SandboxDeps {
   log: Logger;
   /** Default: the database. */
   session?: (space: SpaceRef, sessionId: string) => Promise<SandboxSession | null>;
-  /** Default: the real host (setpriv, prlimit, node:fs). */
+  /** Starts the slot's commands. Default: the bound one (`currentLauncher`). Unused with `ops`. */
+  launcher?: Launcher;
+  /** Default: the real host (the launcher, node:fs). */
   ops?: SlotOps;
   /** Default `CACHE_MAX_BYTES`. */
   cacheMaxBytes?: number;
@@ -201,7 +206,7 @@ async function dbSession(space: SpaceRef, sessionId: string): Promise<SandboxSes
 
 export function createSandbox(d: SandboxDeps): SandboxService {
   const { config } = d;
-  const ops = d.ops ?? defaultSlotOps();
+  const ops = d.ops ?? defaultSlotOps(d.launcher);
   const lookup = d.session ?? dbSession;
   const now = d.now ?? (() => new Date());
   const cacheOf = (space: SpaceRef, pluginId: string, key: string) =>

@@ -41,8 +41,11 @@
 import type { Stats } from "node:fs";
 import { chmod, lchown, lstat, mkdir, readdir, rename, rm, rmdir, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { Readable, Writable } from "node:stream";
 
-import { privilegedCommand, type RunAs } from "@polvo/workspaces";
+import type { ProcessLimits } from "@polvo/kernel";
+import { HOST, LauncherError, currentLauncher, runIdentity, type Launcher } from "@polvo/kernel/harness";
+import type { RunAs } from "@polvo/workspaces";
 
 import { netnsArgv } from "./netns.js";
 import type { StepRuntime } from "./runtime.js";
@@ -78,10 +81,8 @@ export {
   wipe,
   type SlotErrorCode,
 } from "./slot-dirs.js";
-export { killUidProcesses, stopUidProcesses, tail, uidHasProcesses } from "./slot-procs.js";
-export { STOP_SCRIPT } from "./slot-scripts.js";
+export { killUidProcesses, stopUidProcesses, uidHasProcesses } from "./slot-procs.js";
 
-export const PRLIMIT = "/usr/bin/prlimit";
 /**
  * Per-process caps for everything the slot runs (R-04). No `--as`: Node reserves far more address
  * space than it uses (the V8 cage, WebAssembly guard regions in undici's parser), so an address
@@ -96,12 +97,12 @@ export const PRLIMIT = "/usr/bin/prlimit";
  * cannot fit; 8 GiB fits both. A test run with turbo and vitest workers reached ~512 tasks, so
  * `--nproc` is 1024. The sandbox runs only a fix's checks, so these caps reach nothing else.
  */
-export const SLOT_LIMITS = [
-  "--nproc=1024",
-  "--data=8589934592",
-  "--fsize=1073741824",
-  "--nofile=4096",
-] as const;
+export const SLOT_LIMITS: Readonly<ProcessLimits> = Object.freeze({
+  processes: 1024,
+  dataBytes: 8589934592,
+  fileBytes: 1073741824,
+  openFiles: 4096,
+});
 /** V8 then fails with a clean heap error before RLIMIT_DATA fails a malloc. */
 const NODE_HEAP_MB = 3072;
 
@@ -167,18 +168,41 @@ export function sandboxEnv(dataDir: string, p: SlotPaths, nodeBin?: string): Rec
   };
 }
 
+/** One command of a slot, as `SlotOps.exec` starts it. */
+export interface SlotExec {
+  argv: string[];
+  /** Who runs it: a slot uid, or the space's uid for git reads. Null: the API's own user. */
+  as: RunAs | null;
+  /** Under SLOT_LIMITS. */
+  limits: boolean;
+  cwd: string;
+  env: Record<string, string>;
+  timeoutMs: number;
+  signal?: AbortSignal;
+  /** Bytes of output kept, the last ones. Default 16 KiB. */
+  max?: number;
+  /** It may create a user namespace: the step's network namespace launcher only (netns.ts). */
+  userNamespace?: boolean;
+  /** Written to stdin, which is then closed. Default: nothing. */
+  input?: string | Readable;
+  /** Stdout goes here; `output` then holds the tail of stderr alone. */
+  output?: Writable;
+}
+
+export interface RunResult {
+  code: number | null;
+  timedOut: boolean;
+  /** The tail of stdout and stderr together (stderr alone with `SlotExec.output`). */
+  output: string;
+}
+
 /** What the host does. Injectable so the ownership logic is tested on any OS. */
 export interface SlotOps {
   /**
-   * The command line that runs `argv` as `as` (null: the API's own user), under SLOT_LIMITS when
-   * `limits`. It may create a user namespace only with `allowUserNamespace`: the launcher's.
+   * Runs one command to its end; its whole process group is killed on the timeout, the signal
+   * and its exit. Never rejects for a command that fails or cannot start: that is the result.
    */
-  command(
-    argv: string[],
-    as: RunAs | null,
-    limits: boolean,
-    o?: { allowUserNamespace?: boolean },
-  ): { bin: string; args: string[] };
+  exec(o: SlotExec): Promise<RunResult>;
   /** What isolates a step (runtime.ts): the network namespace launcher today. */
   runtime: StepRuntime;
   lstat(p: string): Promise<Stats | null>;
@@ -203,22 +227,57 @@ export interface SlotOps {
   selfUid: number;
 }
 
-export function defaultSlotOps(): SlotOps {
-  const command: SlotOps["command"] = (argv, as, limits, o) => {
-    const [bin, ...args] = limits ? [PRLIMIT, ...SLOT_LIMITS, "--", ...argv] : argv;
-    return privilegedCommand(bin!, args, as, undefined, o);
-  };
+/**
+ * `o` through the launcher's `exec`: as the slot or the space (the launcher's privilege drop, and
+ * its hold of that user for the command's life), under SLOT_LIMITS when asked, its group killed at
+ * the end. A command the launcher refuses is a failed result, like one that cannot start.
+ */
+export async function slotExec(launcher: Launcher, o: SlotExec): Promise<RunResult> {
+  const r = await launcher
+    .exec({
+      label: o.as ? `sandbox:${o.as.uid}` : "sandbox:host",
+      argv: o.argv,
+      env: o.env,
+      cwd: o.cwd,
+      as: o.as ? runIdentity(o.as) : HOST,
+      limits: o.limits ? SLOT_LIMITS : null,
+      ...(o.userNamespace ? { local: { userNamespace: true } } : {}),
+      timeoutMs: Math.max(1000, o.timeoutMs),
+      killGraceMs: 0,
+      ...(o.input !== undefined ? { input: o.input } : {}),
+      ...(o.output ? { output: o.output, stderr: "tail" as const } : { stderr: "merge" as const }),
+      maxOutputBytes: o.max ?? 16 * 1024,
+      overflow: "tail",
+      ...(o.signal ? { signal: o.signal } : {}),
+    })
+    .catch((err: unknown) => {
+      if (err instanceof LauncherError) return err;
+      throw err;
+    });
+  if (r instanceof LauncherError)
+    return { code: null, timedOut: false, output: `refused: ${r.message}` };
+  const text = o.output ? r.stderr : Buffer.from(r.stdout).toString("utf8");
   return {
-    command,
+    code: r.code,
+    timedOut: r.timedOut,
+    output: r.spawnError ? `${text}\nspawn failed: ${r.spawnError}` : text,
+  };
+}
+
+export function defaultSlotOps(launcher: Launcher = currentLauncher()): SlotOps {
+  return {
+    exec: (o) => slotExec(launcher, o),
     runtime: {
-      // The launcher's own drop may make a user namespace; it refuses one to the step (NO_USERNS).
-      command: ({ argv, uid, network }) =>
-        command(
-          netnsArgv(argv, { uid, relay: network.kind === "proxy" ? { port: network.port, socket: network.socket } : null }),
-          { uid, gid: uid },
-          true,
-          { allowUserNamespace: true },
-        ),
+      // The step starts as the slot, under the limits, through `exec` (runStep): this only adds
+      // the namespace. The launcher's drop lets it make a user namespace; inside, it refuses one
+      // to the step (NO_USERNS).
+      command: ({ argv, uid, network }) => {
+        const [bin, ...args] = netnsArgv(argv, {
+          uid,
+          relay: network.kind === "proxy" ? { port: network.port, socket: network.socket } : null,
+        });
+        return { bin: bin!, args };
+      },
     },
     lstat: (p) => lstat(p).catch(() => null), // ignore: missing reads as null
     mkdir: async (p, mode) => {
@@ -232,7 +291,7 @@ export function defaultSlotOps(): SlotOps {
     rmdir: (p) => rmdir(p),
     rmTree: (p) => rm(p, { recursive: true, force: true }),
     touch: (p, at) => utimes(p, at, at),
-    killUid: (uid) => killUidProcesses(uid),
+    killUid: (uid) => killUidProcesses(uid, launcher),
     selfUid: process.getuid?.() ?? 0,
   };
 }

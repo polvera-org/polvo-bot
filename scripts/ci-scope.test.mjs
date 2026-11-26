@@ -126,7 +126,7 @@ describe("decide: changed packages only", () => {
       "packages/engine/src/checks/index.ts",
       "packages/engine/src/harness-login/session.ts",
       "packages/engine/src/harness-install/installer.ts",
-      "packages/engine/src/recovery/processes.ts",
+      "packages/engine/src/recovery/index.ts",
       "packages/acp/src/local.ts",
     ])
       assert.equal(run([f]).isolation, true, f);

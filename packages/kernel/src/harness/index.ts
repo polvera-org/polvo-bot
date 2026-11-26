@@ -51,17 +51,8 @@ export { failedHandle, runHarnessProcess, type ProcessRunOptions } from "./run.j
 export { runHarnessDuplex, type DuplexRunOptions, type HarnessTransport } from "./duplex.js";
 export { createRunWatchdog, type RunWatchdog } from "./watchdog.js";
 export { addRunUserHold, type RunUserHold } from "./local/index.js";
-// Kept for the engine's sandbox and recovery until they call `Launcher.sweep` and `Launcher.reap`.
-export {
-  BUSY_SCRIPT,
-  KILL_SCRIPT,
-  STOP_SCRIPT,
-  inspectProcess,
-  parseElapsed,
-  stopOrphanProcess,
-  type OrphanProcessResult,
-  type ProcessInfo,
-} from "./local/index.js";
+// The fixed text of the local launcher's `sweep`, for tests that read it.
+export { BUSY_SCRIPT, KILL_SCRIPT, STOP_SCRIPT } from "./local/index.js";
 // The local launcher's pieces, still used outside it until every caller goes through a
 // `Launcher`. Lint rule `polvo/no-spawn` refuses each of these names outside the files that wait
 // for that (eslint.config.js). `NO_USERNS`, `PYTHON_BIN` (sandbox/netns.ts) and `SpawnFn` (tests)

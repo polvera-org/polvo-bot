@@ -6,7 +6,6 @@ import { sha256Hex } from "@polvo/base/node";
 
 import { ensureHostDir, ensureSlotDir, housekeeping, wipe } from "./slot-dirs.js";
 import type { SlotOps, SlotPaths } from "./slot.js";
-import { run } from "./slot-procs.js";
 
 /** Where pull requests' caches wait between batches: the host's, mode 0700. */
 export const cacheRoot = (dataDir: string) => path.join(dataDir, "untrusted-cache");
@@ -98,10 +97,12 @@ export async function stowCache(
   // ignore: "not_clean" is the answer, and the caller drops the cache
   if (!(await ops.killUid(uid).catch(() => false))) return "not_clean";
   if (!(await wipe(ops, p, uid, [p.home, p.work]))) return "not_clean";
-  const checked = await run(
-    ops.command(["/bin/sh", "-c", CACHE_CHECK_SCRIPT, "polvo-cache", p.cache, String(uid), String(ops.selfUid)], { uid, gid: uid }, false),
-    housekeeping(p),
-  );
+  const checked = await ops.exec({
+    argv: ["/bin/sh", "-c", CACHE_CHECK_SCRIPT, "polvo-cache", p.cache, String(uid), String(ops.selfUid)],
+    as: { uid, gid: uid },
+    limits: false,
+    ...housekeeping(p),
+  });
   const answer = checked.output.trim();
   if (checked.code !== 0 || !/^(bad|\d+)$/.test(answer)) return "refused";
   if (answer === "bad") return "refused";

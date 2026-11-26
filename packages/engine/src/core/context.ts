@@ -14,6 +14,7 @@ import type {
   SpaceRef,
 } from "@polvo/kernel";
 import { getSpace, getUser } from "@polvo/db";
+import type { Launcher } from "@polvo/kernel/harness";
 import type { Workspaces } from "@polvo/workspaces";
 
 import type { EngineBudget } from "../budget/index.js";
@@ -190,6 +191,12 @@ export interface EngineDeps {
    * `isolationProven(config, isolation)`. Absent: isolation is not proven.
    */
   isolation?: IsolationSelfTest | null;
+  /**
+   * What starts the engine's own processes: check commands, sandbox slots, sweeps of a run user,
+   * recovery's stop of a leftover harness. Default: the process's bound one (`currentLauncher`),
+   * resolved once by `createEngine`.
+   */
+  launcher?: Launcher;
   /** Free bytes on the filesystem of a folder (the disk watermark). Default: `statfs`. Tests fake it. */
   freeDisk?: (dir: string) => Promise<number>;
   /**

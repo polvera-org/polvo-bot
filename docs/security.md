@@ -68,6 +68,11 @@ Each step of a sandboxed check runs in a fresh user and network namespace
   inside its namespace; a relay there forwards to the egress proxy's unix socket, whose per-step
   token allows the registry hosts alone. A step with network `off` has no relay. Without the
   socket the step does not run.
+- **How it starts.** `runStep` (`packages/engine/src/sandbox/slot-copy.ts`) hands the launcher
+  the namespace command the `StepRuntime` builds, as the slot uid, with `SLOT_LIMITS` and
+  leave to make a user namespace (`local.userNamespace`). The local launcher wraps it as
+  `setpriv … -- prlimit … -- unshare -rn node <launcher> … -- <step>`: the privilege drop and the
+  limits are the launcher's, the namespace is the runtime's.
 - **No namespace of its own making.** The command runs as the slot uid with no capability, under
   `NO_USERNS` (`packages/kernel/src/harness/local/privileges.ts`): it cannot create a nested user namespace,
   and with it cannot gain `CAP_NET_ADMIN` over nf_tables (review M1).
@@ -196,10 +201,12 @@ counts every run of a space, from before its folders are made (`enter`) until it
 ended (`release`), and:
 
 - When the space's last run ends, polvo stops every process of the space's run user (SIGTERM,
-  then SIGKILL, `stopUidProcesses` in `packages/engine/src/sandbox/slot-procs.ts`) and checks that none
-  is left. At boot it does the same for each space before any run of it starts
-  (`engine.openSpace`). Only a uid inside `POLVO_AGENT_POOL` is ever swept, never root, the API's
-  own uid or another space's uid (`sweepableUid`). Without a run user (`POLVO_ISOLATION=none`)
+  then SIGKILL: the launcher's `sweep`, through `stopUidProcesses` in
+  `packages/engine/src/sandbox/slot-procs.ts`; the local one is
+  `packages/kernel/src/harness/local/sweep.ts`) and checks that none is left. At boot it does
+  the same for each space before any run of it starts (`engine.openSpace`). Only a uid inside
+  `POLVO_AGENT_POOL` is ever swept, never root, the API's own uid or another space's uid
+  (`sweepableUid`). Without a run user (`POLVO_ISOLATION=none`)
   nothing is swept; autonomy is off there anyway.
 - A run that would work without asking does so only when the run user was confirmed empty the
   last time no run was active, and no run with a credential has run since. Otherwise it asks as
@@ -214,12 +221,12 @@ polvo's own tasks that run as a run user hold that user from before they spawn u
 exited (`holdRunUser` in `packages/kernel/src/harness/local/holds.ts`): every `exec` of the
 local launcher with a run user (`execCapture` with `runAs`: the file helpers before and after an
 ACP run, Cursor's home checks, the installer's version check, the cap probe), every git and file
-call of `@polvo/workspaces` (`exec`), a folder's check command, the copy of a checkout into a
-sandbox slot, and the isolation self-test's probes. A sweep starts only when no run is counted
-and nothing holds the user; a task that starts while a sweep runs waits for it. So a sweep never
-stops polvo's own work, and a run that is starting waits for the sweep to finish. Holds change no
-claim. If a task still holds the user 2 minutes after the last run ended, the next run starts
-without that sweep, and the space counts as not swept (it fails closed as above). A process
+call of `@polvo/workspaces` (`exec`), a folder's check command, every command of a sandbox slot
+(the copy of a checkout into it included), and the isolation self-test's probes. A sweep starts
+only when no run is counted and nothing holds the user; a task that starts while a sweep runs
+waits for it. So a sweep never stops polvo's own work, and a run that is starting waits for the
+sweep to finish. Holds change no claim. If a task still holds the user 2 minutes after the last
+run ended, the next run starts without that sweep, and the space counts as not swept (it fails closed as above). A process
 started outside these paths as a run user would not be held; the runs' harnesses are counted as
 runs instead.
 

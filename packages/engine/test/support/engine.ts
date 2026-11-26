@@ -19,6 +19,7 @@ import type {
 } from "@polvo/kernel";
 import { createMemoryLogger, createMemoryPluginStateStore } from "@polvo/kernel/testing";
 import type { MemoryLogger } from "@polvo/kernel/testing";
+import type { Launcher } from "@polvo/kernel/harness";
 import { createAgent, createWorkspace, getSpace } from "@polvo/db";
 import type { Agent, AgentCreate, Workspace } from "@polvo/db";
 import { createWorkspaces } from "@polvo/workspaces";
@@ -84,6 +85,8 @@ export interface TestEngineOptions {
   freeDisk?: (dir: string) => Promise<number>;
   /** The space's run guard (EngineDeps.runEnvGuard): a test claims a run working without asking. */
   runEnvGuard?: RunEnvGuard;
+  /** What starts the engine's own processes (EngineDeps.launcher). Default: the bound one. */
+  launcher?: Launcher;
 }
 
 const git = (cwd: string, ...args: string[]) =>
@@ -155,6 +158,7 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
     ...(o.router ? { router: o.router } : {}),
     ...(o.freeDisk ? { freeDisk: o.freeDisk } : {}),
     ...(o.runEnvGuard ? { runEnvGuard: o.runEnvGuard } : {}),
+    ...(o.launcher ? { launcher: o.launcher } : {}),
   });
   engine.provide();
   await engine.start();

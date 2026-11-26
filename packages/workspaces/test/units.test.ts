@@ -12,7 +12,6 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { SETPRIV_BIN, dropPrivileges } from "@polvo/kernel/harness";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import {
@@ -27,7 +26,6 @@ import {
   isSensitivePath,
   makeSlug,
   parseGithubRemote,
-  privilegedCommand,
   pushFailureDetail,
   pushFailureHint,
   pushRefspec,
@@ -35,7 +33,7 @@ import {
   sniffImage,
   stripUserInfo,
 } from "../src/index.js";
-import { SAFE_PATH, git, hostGit, uploadPackFor } from "../src/proc.js";
+import { SAFE_PATH, assertRunAs, git, hostGit, uploadPackFor } from "../src/proc.js";
 import { makeFixture, newCheckout, sh, type Fixture } from "./helpers.js";
 
 const PNG = Buffer.concat([
@@ -51,21 +49,11 @@ const WEBP = Buffer.concat([
 ]);
 
 describe("pure helpers", () => {
-  test("privilege drop is the kernel's dropPrivileges, whose flags its own test asserts", () => {
-    const runAs = { uid: 1001, gid: 2001 };
-    expect(privilegedCommand("git", ["status"], null)).toEqual({ bin: "git", args: ["status"] });
-    expect(privilegedCommand("git", ["status"], runAs)).toEqual(
-      dropPrivileges("git", ["status"], runAs),
-    );
-    expect(privilegedCommand("git", ["status"], runAs).bin).toBe(SETPRIV_BIN);
-    expect(privilegedCommand("git", ["status"], runAs, "/fake/setpriv")).toEqual(
-      dropPrivileges("git", ["status"], runAs, "/fake/setpriv"),
-    );
-    expect(privilegedCommand("unshare", [], runAs, SETPRIV_BIN, { allowUserNamespace: true })).toEqual(
-      dropPrivileges("unshare", [], runAs, SETPRIV_BIN, { allowUserNamespace: true }),
-    );
-    expect(() => privilegedCommand("git", [], { uid: -1, gid: 0 })).toThrow();
-    expect(() => privilegedCommand("git", [], { uid: 1.5, gid: 0 })).toThrow();
+  test("a run user is refused before anything starts unless both ids are non-negative integers", () => {
+    expect(() => assertRunAs({ uid: 1001, gid: 2001 })).not.toThrow();
+    expect(() => assertRunAs(null)).not.toThrow();
+    expect(() => assertRunAs({ uid: -1, gid: 0 })).toThrow(/invalid runAs/);
+    expect(() => assertRunAs({ uid: 1.5, gid: 0 })).toThrow(/invalid runAs/);
   });
 
   test("git env is built from scratch with hooks, fsmonitor and protocols off", () => {

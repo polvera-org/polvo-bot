@@ -67,13 +67,6 @@ export const WIPE_SCRIPT = [
   "done",
 ].join("\n");
 /**
- * The per-uid kill, stop and busy scripts (R-08, review N2) are the local launcher's `sweep`
- * (@polvo/kernel/harness, local/sweep.ts); re-exported for slot-procs.ts until it calls
- * `Launcher.sweep`.
- */
-export { BUSY_SCRIPT, KILL_SCRIPT, STOP_SCRIPT } from "@polvo/kernel/harness";
-
-/**
  * Node 26 ships no corepack, so pnpm is installed once by a privileged step, where a slot can run
  * it and never write it: the image runs `npm install -g` with the version from package.json's
  * packageManager (deploy/workspace/README.md#sandboxed-checks-github-auto-fix). By default a

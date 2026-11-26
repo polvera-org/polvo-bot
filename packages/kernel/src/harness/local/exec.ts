@@ -59,6 +59,9 @@ export async function runBounded(
   let timedOut = false;
   let aborted = false;
   let overflow = false;
+  let paused = false;
+  /** The command has ended: what is left in its pipe is bounded, so it is no longer held back. */
+  let gone = false;
   // Set from callbacks: an object, so the end of this function does not read it as never set.
   const stopped: { p: Promise<void> | null } = { p: null };
   const grace = spec.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
@@ -75,7 +78,16 @@ export async function runBounded(
       spec.onOutput?.(chunk, stream);
       if (stream === "stderr") return;
       if (spec.output) {
-        spec.output.write(chunk);
+        // A slow reader (the other side of a pipeline) pauses the command instead of piling its
+        // output up in this process.
+        if (!spec.output.write(chunk) && !paused && !gone) {
+          paused = true;
+          proc.pauseOutput();
+          spec.output.once("drain", () => {
+            paused = false;
+            proc.resumeOutput();
+          });
+        }
         return;
       }
       if (!out!.push(chunk) && !overflow) {
@@ -100,6 +112,8 @@ export async function runBounded(
   // Once the command itself ended, nothing it started may outlive it: kill what is left in its
   // group, and wait for its pipes at most PIPE_WAIT_MS (a grandchild may have held them).
   await proc.ended;
+  gone = true;
+  proc.resumeOutput();
   clearTimeout(timer);
   spec.signal?.removeEventListener("abort", onAbort);
   proc.signalGroup("SIGKILL");

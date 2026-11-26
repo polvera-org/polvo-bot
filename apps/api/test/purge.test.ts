@@ -4,7 +4,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { NO_USERNS, PYTHON_BIN, createLocalLauncher } from "@polvo/kernel/harness";
+import { NO_USERNS, PYTHON_BIN, bindLauncher, createLocalLauncher } from "@polvo/kernel/harness";
+import { createFakeLauncher } from "@polvo/kernel/testing";
 import { createWorkspaces } from "@polvo/workspaces";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -205,6 +206,20 @@ describe("purge: users isolation", () => {
     const none = vi.fn(() => Promise.resolve(true));
     await stopRunUser(null, none);
     expect(none).not.toHaveBeenCalled();
+  });
+
+  it("by default the kill is the bound launcher's sweep of the run user, with no grace", async () => {
+    let cleared = true;
+    const launcher = createFakeLauncher({ sweep: () => cleared });
+    const unbind = bindLauncher(launcher);
+    try {
+      await stopRunUser({ runAs: RUN_AS });
+      expect(launcher.calls).toEqual([{ kind: "sweep", as: { kind: "run", runAs: RUN_AS }, graceMs: 0 }]);
+      cleared = false;
+      await expect(stopRunUser({ runAs: RUN_AS })).rejects.toThrow(/could not be stopped/);
+    } finally {
+      unbind();
+    }
   });
 
   it("a hold names only folders inside the data folder, and a line it cannot read holds nothing", async () => {

@@ -64,6 +64,9 @@ export interface LocalProcess {
   cancelled(): boolean;
   signalGroup(sig: NodeJS.Signals): void;
   groupAlive(): boolean;
+  /** Stops reading stdout, so the child blocks on a full pipe (a slow reader downstream). */
+  pauseOutput(): void;
+  resumeOutput(): void;
   /** Stops waiting for output: what a grandchild that kept the pipes would still write is dropped. */
   dropPipes(): void;
 }
@@ -185,6 +188,8 @@ export function startProcess(o: StartOptions): LocalProcess {
     cancelled: () => cancelled,
     signalGroup,
     groupAlive,
+    pauseOutput: () => void child.stdout!.pause(),
+    resumeOutput: () => void child.stdout!.resume(),
     dropPipes() {
       child.stdout!.destroy();
       child.stderr!.destroy();

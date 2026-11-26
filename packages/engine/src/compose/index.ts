@@ -18,6 +18,7 @@ import {
   Sessions,
   Tools,
 } from "@polvo/kernel";
+import { currentLauncher, type Launcher } from "@polvo/kernel/harness";
 
 import { createApprovals } from "../approvals/index.js";
 import type { EngineApprovals } from "../approvals/index.js";
@@ -69,6 +70,8 @@ export interface EngineOptions extends EngineDeps {
 /** For extensions that are part of @polvo/engine (orchestration). Not for plugins. */
 export interface EngineInternals {
   deps: EngineDeps;
+  /** `deps.launcher`, resolved once: what starts the engine's own processes. */
+  launcher: Launcher;
   spaces: Spaces;
   workdirs: Workdirs;
   actions: SessionActions;
@@ -115,6 +118,7 @@ export interface Engine {
 export function createEngine(o: EngineOptions): Engine {
   const deps: EngineDeps = o;
   const { config, log, redactor, events } = deps;
+  const launcher = deps.launcher ?? currentLauncher();
   const spaces = new Spaces(config);
   const hub = new EventHub();
   const tasks = new Tasks();
@@ -208,6 +212,7 @@ export function createEngine(o: EngineOptions): Engine {
   });
   const runner = createRunner({
     deps,
+    launcher,
     spaces,
     hub,
     scopes,
@@ -280,6 +285,7 @@ export function createEngine(o: EngineOptions): Engine {
   const sandbox = createSandbox({
     config,
     spaces,
+    launcher,
     workspaces: deps.workspaces,
     redactor,
     egress: deps.egress ?? null,
@@ -314,7 +320,7 @@ export function createEngine(o: EngineOptions): Engine {
 
   let started = false;
   return {
-    internals: { deps, spaces, workdirs, actions },
+    internals: { deps, launcher, spaces, workdirs, actions },
     runs: runner,
     threads,
     sessions,
@@ -423,6 +429,7 @@ export function createEngine(o: EngineOptions): Engine {
           events,
           log,
           isLive: (runId) => hub.isLive(runId),
+          launcher,
           killGraceMs: config.limits.killGraceMs,
         },
         space,
