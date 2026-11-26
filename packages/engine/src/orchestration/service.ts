@@ -28,6 +28,7 @@ import type { Engine } from "../compose/index.js";
 import type { EngineDeps, SpaceRuntime, Spaces } from "../core/context.js";
 import { EngineError, isEngineError } from "../core/errors.js";
 import type { Tasks } from "../core/util.js";
+import type { Proposals } from "../proposals/service.js";
 import type { FinishedRun } from "../runs/index.js";
 import type { SessionActions } from "../sessions/actions.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
@@ -75,6 +76,8 @@ export interface Ctx {
   spaces: Spaces;
   workdirs: Workdirs;
   actions: SessionActions;
+  /** Pull request proposals, made with the `proposals` extension orchestration registers. */
+  proposals: Proposals;
   workspaces: Workspaces;
   config: OrchestrationConfig;
   log: Logger;

@@ -486,7 +486,7 @@ export async function requestChildPr(
   );
   let proposal: ProposalView;
   try {
-    proposal = await ctx.actions.proposals.propose(space, {
+    proposal = await ctx.proposals.propose(space, {
       sourceThreadId: child.childThreadId,
       title: defuse(child.title, { plain: true }).replace(/\s+/g, " ") || "Work of a child",
       body,
@@ -720,7 +720,7 @@ export function listenMerge(ctx: Ctx): Disposable[] {
   });
 
   // A proposal of an independent child that will not go out: the child is the lead's again.
-  const proposals = ctx.actions.proposals.onChanged((space, change) => {
+  const proposals = ctx.proposals.onChanged((space, change) => {
     const p = change.proposal;
     if (!p.childId || (change.to !== "rejected" && change.to !== "withdrawn")) return;
     return independentIn(space, p.sourceThreadId, async (child) => {

@@ -16,9 +16,9 @@ import type { Proposal, ProposalState, Workspace } from "@polvo/db";
 
 import { EngineError } from "../core/errors.js";
 import { shortReason } from "../sessions/errors.js";
+import { publishBranch } from "../sessions/publish.js";
 import type { ProposalCtx } from "./ctx.js";
 import { measure, move, mustRow } from "./ctx.js";
-import { publishBranch } from "./publish.js";
 import { BLOCKABLE, baseOfRow, lowerUnpushed, lowerWontLand, parentReady } from "./stack.js";
 import {
   BASE_MOVED_NOTE,

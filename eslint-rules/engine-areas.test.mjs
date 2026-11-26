@@ -1,7 +1,7 @@
 // polvo/engine-areas against the real tree and the real config (02-engine-boundaries.spec.md,
 // "Enforcement"): ENGINE_AREAS names every area on disk and nothing else, its `except` list is
-// exactly the imports that need it, and the block in eslint.config.js reaches the engine. Run by
-// `lint:root` with the other rule tests.
+// exactly the imports that need it and has no line from the core or safety, and the block in
+// eslint.config.js reaches the engine. Run by `lint:root` with the other rule tests.
 import { deepEqual, equal, ok } from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { describe, it } from "node:test";
@@ -66,6 +66,16 @@ describe("ENGINE_AREAS", () => {
     deepEqual([...new Set(listed)].sort(), [...listed].sort(), "an except line twice");
     // Each import statement is its own message; an except line covers every import of its pair.
     deepEqual([...new Set(found)].sort(), [...listed].sort());
+  });
+
+  it("has no except line from the core or safety: those groups import nothing they may not", () => {
+    const groupOf = (file) => {
+      const area = file.split("/")[0];
+      return Object.entries(ENGINE_AREAS.groups).find(([, areas]) => areas.includes(area))?.[0];
+    };
+    const strict = ENGINE_AREAS.except.filter((e) => ["core", "safety"].includes(groupOf(e.from)));
+    deepEqual(strict.map((e) => `${e.from} -> ${e.to}`), []);
+    for (const e of ENGINE_AREAS.except) ok(groupOf(e.from), `except names a file in no group: ${e.from}`);
   });
 
   it("is on for the engine through eslint.config.js: a core file importing product is refused", async () => {

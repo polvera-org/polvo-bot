@@ -182,10 +182,18 @@ const DRIVER_SPECIFIER = String.raw`/^(pg|node:sqlite|sqlite-vec|better-sqlite3|
 // Specifiers that name nothing but a driver: banned as any string, so `const m = "node:sqlite";
 // await import(m)` is caught too. ("pg" alone is too short to ban as any string.)
 const DRIVER_NAME = String.raw`/^(node:sqlite|sqlite-vec|better-sqlite3|kysely|drizzle-orm)([^\w-].*)?$/`;
-const TESTING = {
-  name: "@polvo/db/testing",
-  message: "@polvo/db/testing is for tests: production code goes through repositories and usecases.",
-};
+// Test-only entries production sources never import.
+const TESTING = [
+  {
+    name: "@polvo/db/testing",
+    message: "@polvo/db/testing is for tests: production code goes through repositories and usecases.",
+  },
+  {
+    name: "@polvo/kernel/testing",
+    message:
+      "@polvo/kernel/testing is for tests: its fakes and the launcher's internals (dropPrivileges, spawnHarness, withRunUser) never run in production. Start a process through the Launcher.",
+  },
+];
 const banDrivers = (keys, extraPaths = []) => [
   DB_LEVEL,
   {
@@ -247,17 +255,19 @@ export const dbBoundary = [
       "no-restricted-syntax": NO_SQL_OUTSIDE_DB,
     },
   },
-  // Production sources: no `@polvo/db/testing` (its generic row helpers bypass the repositories).
+  // Production sources: no `@polvo/db/testing` (its generic row helpers bypass the repositories)
+  // and no `@polvo/kernel/testing` (fakes, and the launcher's internals exported for tests). A
+  // package's own testing entry is test code: `@polvo/acp/testing` builds on the kernel's.
   {
     files: ["apps/*/src/**/*.{ts,tsx}", "packages/**/src/**/*.{ts,tsx}"],
-    ignores: ["packages/db/**", "**/*.test.{ts,tsx}", "**/test/**"],
-    rules: { "no-restricted-imports": banDrivers(ALL_DRIVERS, [TESTING]) },
+    ignores: ["packages/db/**", "**/*.test.{ts,tsx}", "**/test/**", "packages/acp/src/testing.ts"],
+    rules: { "no-restricted-imports": banDrivers(ALL_DRIVERS, TESTING) },
   },
   {
     files: ["packages/db/src/**/*.ts"],
     ignores: ["packages/db/src/testing.ts"],
     rules: {
-      "no-restricted-imports": banDrivers(ALL_DRIVERS, [TESTING]),
+      "no-restricted-imports": banDrivers(ALL_DRIVERS, TESTING),
       "no-restricted-syntax": NO_DRIVER_CALLS,
     },
   },
@@ -312,8 +322,9 @@ export const ENGINE_AREAS = {
   alone: ["safety"],
   /**
    * One line per accepted import (file to file, under root), with the reason. A new line is a
-   * reviewed change; the test fails on a line no import needs. `until`: the sub-step of step 3
-   * that removes it (02-engine-boundaries.spec.md); a line without one stays until Sandcrab.
+   * reviewed change; the test fails on a line no import needs, and on a line from the core or
+   * safety (those never get one). `until`: the change that removes a temporary line; a line
+   * without one stays until Sandcrab.
    */
   except: [
     // The run environment and harness operations into the core: accepted, not inverted.
@@ -326,14 +337,6 @@ export const ENGINE_AREAS = {
     { from: "testdb/index.ts", to: "runs/index.ts", why: "the EnvProvider type: testdb is an env provider for runs" },
     { from: "harness-login/file.ts", to: "runs/harness-state.ts", why: "ensureHarnessState; the ownership work in this file goes with Sandcrab" },
     { from: "harness-login/file.ts", to: "runs/untrusted-home.ts", why: "defaultHomeOps; runs/untrusted-home.ts is on Sandcrab's deleted list" },
-    // The core into product: temporary, each inversion of step 3 removes its lines.
-    { from: "sessions/actions/pull-requests.ts", to: "proposals/publish.ts", why: "publishBranch for a plain card; the file moves to sessions/", until: "3C" },
-    { from: "sessions/actions.ts", to: "proposals/publish.ts", why: "re-export of the remote names for a test; the file moves to sessions/", until: "3C" },
-    { from: "sessions/actions/ctx.ts", to: "checks/index.ts", why: "CHECKS_AUDIT_ACTION; the constant moves to sessions/writeup.ts", until: "3C" },
-    { from: "sessions/actions.ts", to: "proposals/service.ts", why: "the session actions build the proposals service; the port replaces it", until: "3D" },
-    { from: "sessions/actions/ctx.ts", to: "proposals/service.ts", why: "the Proposals type of the actions' context; the port replaces it", until: "3D" },
-    { from: "sessions/actions/ctx.ts", to: "orchestration/refusals.ts", why: "refuseOnMergedChild's sentence; the refusal moves to orchestration/", until: "3D" },
-    { from: "compose/index.ts", to: "proposals/index.ts", why: "the Proposals type of Engine.proposals, which goes", until: "3D" },
   ],
 };
 export const engineAreas = [

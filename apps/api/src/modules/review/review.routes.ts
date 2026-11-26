@@ -49,7 +49,7 @@ export function reviewRoutes(app: ZApp, ctx: RouteContext): void {
     // Read even if a source below fails first, so no promise is left without a handler.
     void items.catch(() => undefined); // ignore: awaited below, where its error is thrown
     void waiting.catch(() => undefined); // ignore: awaited below, where its error is thrown
-    const proposals = ctx.deps.engine.proposals;
+    const proposals = orch.proposals;
     // What the GitHub plugin's review loop leaves on GitHub (github-autofix design 2.6). The
     // plugin off in this space: none.
     const github = ctx.deps.kernel.services.maybe(GitHubControl);

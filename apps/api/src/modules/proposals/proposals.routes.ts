@@ -5,7 +5,8 @@
 // approves a proposal, its own or another's. Refusals are `EngineError`s with `detail.reason` from
 // `PROPOSAL_REFUSALS`; the error handler answers them as the review and children routes do
 // (`409 { error: { code: "conflict", message, details: { reason } } }`), so the web shows the sentence.
-import type { ProposalActor } from "@polvo/engine";
+import { OrchestrationService } from "@polvo/engine";
+import type { ProposalActor, Proposals } from "@polvo/engine";
 import {
   proposalCreateInput,
   proposalDecisionInput,
@@ -24,7 +25,7 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../../app.js";
 import { proposalDto } from "../../dto/proposal.js";
 import { requireSpaceOwner, spaceOf, userOf } from "../../http/context.js";
-import { notFound } from "../../http/errors.js";
+import { ApiError, notFound } from "../../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
 const STATUS: Record<string, DiffFile["status"]> = {
@@ -35,7 +36,16 @@ const STATUS: Record<string, DiffFile["status"]> = {
 };
 
 export function proposalRoutes(app: ZApp, ctx: RouteContext): void {
-  const proposals = () => ctx.deps.engine.proposals;
+  // Proposals come with orchestration (`orchestration.proposals`), always registered in production.
+  const proposals = (): Proposals => {
+    const o = ctx.deps.kernel.services.maybe(OrchestrationService);
+    if (!o)
+      throw new ApiError(
+        "service_unavailable",
+        "Pull request proposals are not available on this server.",
+      );
+    return o.proposals;
+  };
   const owner = (req: FastifyRequest): ProposalActor => ({ kind: "owner", userId: userOf(req).id });
 
   // The stack a chat shows: its lead's proposals when it is a child, else its own. Live ones

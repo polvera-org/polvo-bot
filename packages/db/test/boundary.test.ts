@@ -123,6 +123,10 @@ describe("the boundary lint", () => {
     ],
     ["Kysely", `import { Kysely } from "kysely";\nexport { Kysely };`],
     ["@polvo/db/testing in production code", `export { selectRows } from "@polvo/db/testing";`],
+    [
+      "@polvo/kernel/testing in production code",
+      `export { dropPrivileges, spawnHarness } from "@polvo/kernel/testing";`,
+    ],
   ])("flags %s outside @polvo/db", async (_what, code) => {
     expect(await lint(code, ENGINE_SRC)).toEqual(
       expect.arrayContaining([expect.stringMatching(/^no-restricted-(syntax|imports): /)]),
@@ -131,6 +135,12 @@ describe("the boundary lint", () => {
 
   it.each([
     ["@polvo/db/testing in a test", `export { selectRows } from "@polvo/db/testing";`, ENGINE_TEST],
+    ["@polvo/kernel/testing in a test", `export { createFakeHarness } from "@polvo/kernel/testing";`, ENGINE_TEST],
+    [
+      "@polvo/kernel/testing in a package's own testing entry",
+      `export { FAKE_ACP_PATH } from "@polvo/kernel/testing";`,
+      "packages/acp/src/testing.ts",
+    ],
     ...[
       "Select the folder from the list",
       "select the folder from the list",

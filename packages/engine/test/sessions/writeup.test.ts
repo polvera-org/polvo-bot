@@ -21,7 +21,7 @@ import {
   parseWriteup,
   writeupPrompt,
 } from "../../src/sessions/writeup.js";
-import { nextRemoteNames } from "../../src/sessions/actions.js";
+import { nextRemoteNames } from "../../src/sessions/publish.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";

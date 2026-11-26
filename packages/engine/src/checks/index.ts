@@ -27,6 +27,7 @@ import { EngineError } from "../core/errors.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
 import { adoptBeforeRead, neverComputerRun } from "../sessions/adopt.js";
 import type { IsComputerRun } from "../sessions/adopt.js";
+import { CHECKS_AUDIT_ACTION } from "../sessions/writeup.js";
 
 export interface CheckOutcome {
   result: "passed" | "failed" | "not_run";
@@ -75,8 +76,7 @@ export interface ChecksDeps {
   launcher?: Launcher;
 }
 
-/** The audit action of a recorded check result; its target is the session id. */
-export const CHECKS_AUDIT_ACTION = "session.checks";
+export { CHECKS_AUDIT_ACTION } from "../sessions/writeup.js";
 
 /** Lines of output kept for `tail`. */
 export const CHECK_TAIL_LINES = 200;
