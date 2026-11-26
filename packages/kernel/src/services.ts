@@ -1,6 +1,6 @@
 // Cross-package service keys (architecture 2.3). `engine` provides them at boot; `automations`,
-// the plugins and `pages` consume them and never import `engine`. Fakes for all of them are in
-// `@polvo/kernel/testing`.
+// the plugins and `pages` consume them and never import `engine`. Fakes for all of them but
+// `RunNetwork` and `RunPermissions` (each test writes its own) are in `@polvo/kernel/testing`.
 import { serviceKey, type Disposable, type SpaceRef } from "./kernel.js";
 import type { InboundMessage } from "./points/channel.js";
 import type { EndReason, RunState } from "./points/harness.js";
@@ -18,6 +18,8 @@ export const Redact = serviceKey<Redactor>("redact");
 export const BundledAgents = serviceKey<BundledAgentService>("bundled-agents");
 export const ManagedWorkspaces = serviceKey<ManagedWorkspaceService>("managed-workspaces");
 export const Sandbox = serviceKey<SandboxService>("sandbox");
+export const RunNetwork = serviceKey<RunNetworkService>("run-network");
+export const RunPermissions = serviceKey<RunPermissionsService>("run-permissions");
 
 /** Where a run, a tool call or an approval came from. */
 export type Origin =
@@ -443,4 +445,48 @@ export interface SandboxService {
   ): Promise<{ steps: SandboxStepResult[]; boundHit?: boolean }>;
   /** Drops `key`'s cache (a pull request closed). Nothing when there is none. */
   dropCache(space: SpaceRef, q: { pluginId: string; key: string }): Promise<void>;
+}
+
+// --- run network, run permissions ------------------------------------------------------------
+
+// What a host-side tool may ask about the run that called it (S-05). A tool that reaches the
+// network from the API process (not from the run's sandbox) checks the run's own network setting
+// here, so a run with network off cannot use the tool as a way out. Plugins read it with
+// `services.maybe`.
+export interface RunNetworkService {
+  /**
+   * The network policy of a live run: `off` when its workspace (or scratch folder) has network
+   * off. Null: no such live run in this space (a tool called outside a run, or a finished one).
+   */
+  network(space: SpaceRef, runId: string): "on" | "off" | null;
+  /** The run's profile; null like `network`. */
+  profile(space: SpaceRef, runId: string): RunProfile | null;
+}
+
+// What a duplex harness asks the host when its agent wants to do something the owner may need to
+// approve (ACP `session/request_permission`). The adapter answers the agent itself; this service
+// is where the owner's answer, or a stored rule, comes from, and where an approval the host gave
+// on its own (`Harness.approvals: "auto"`) is recorded on the run. Plugins read it with
+// `services.maybe`; absent, an adapter refuses what it would have asked.
+export interface RunPermissionRequest {
+  toolCallId: string | null;
+  /** Stable per agent; what an "always allow" rule is keyed on. */
+  toolName: string;
+  /** ACP tool kind: read | edit | delete | move | search | execute | fetch | think | other. */
+  kind: string;
+  title: string;
+  /** Canonical keys when known: command, file_path, url, query, description. Else the raw input. */
+  input: Record<string, unknown>;
+  diff?: { path: string; text: string };
+}
+
+export interface RunPermissionsService {
+  /** Asks the owner (or a stored rule). Resolves when decided, expired, or the run ends. Never rejects. */
+  ask(
+    space: SpaceRef,
+    runId: string,
+    request: RunPermissionRequest,
+  ): Promise<{ allow: boolean; message: string }>;
+  /** Records on the run that the host allowed this itself (approvals: auto). */
+  allowed(space: SpaceRef, runId: string, request: RunPermissionRequest): void;
 }

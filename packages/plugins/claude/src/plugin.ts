@@ -21,17 +21,13 @@ import { delimiter, join } from "node:path";
 import { approvalsFromSettings, approvalsSettingsField } from "@polvo/acp";
 import {
   definePlugin,
+  RunPermissions,
   type Harness,
   type Plugin,
   type PluginFacts,
   type SpaceContext,
 } from "@polvo/kernel";
-import {
-  billingFromSettings,
-  billingSettingsFields,
-  buildHarnessEnv,
-  RunPermissions,
-} from "@polvo/kernel/harness";
+import { billingFromSettings, billingSettingsFields, buildHarnessEnv } from "@polvo/kernel/harness";
 
 import { CLAUDE_ACP_BIN, CLAUDE_CLI_BIN, NODE_BIN } from "./acp.js";
 import { createClaudeAcpHarness, type ClaudeTransport } from "./acp-harness.js";

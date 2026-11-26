@@ -18,13 +18,19 @@ import {
   type AcpAuth,
   type AcpAuthLender,
 } from "@polvo/acp";
-import { definePlugin, type Plugin, type PluginFacts, type PluginManifest, type SpaceContext } from "@polvo/kernel";
+import {
+  definePlugin,
+  RunPermissions,
+  type Plugin,
+  type PluginFacts,
+  type PluginManifest,
+  type SpaceContext,
+} from "@polvo/kernel";
 import {
   BILLING_KEY,
   billingFromSettings,
   billingSettingsFields,
   buildHarnessEnv,
-  RunPermissions,
 } from "@polvo/kernel/harness";
 
 import { ANTIGRAVITY_MODELS } from "./models.js";

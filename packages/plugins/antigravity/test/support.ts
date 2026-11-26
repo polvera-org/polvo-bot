@@ -3,7 +3,7 @@
 // shortened, ids kept, the spike's MCP server renamed `polvo`).
 import type { AcpPluginOptions } from "@polvo/acp";
 import { FAKE_ACP_PATH } from "@polvo/acp/testing";
-import type { RunPermissionRequest, RunPermissionsService } from "@polvo/kernel/harness";
+import type { RunPermissionRequest, RunPermissionsService } from "@polvo/kernel";
 import { createMemoryLogger, testSpace } from "@polvo/kernel/testing";
 
 export const API_KEY = "AIza".padEnd(39, "k");

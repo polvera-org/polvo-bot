@@ -8,8 +8,14 @@ import { dirname } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { asComputerRun, FAKE_ACP_PATH, FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest, permissionStep } from "@polvo/acp/testing";
-import type { Harness, RunHandle, RunRequest } from "@polvo/kernel";
-import { AGENT_BIN_DIR, failedHandle, type RunPermissionRequest, type RunPermissionsService } from "@polvo/kernel/harness";
+import type {
+  Harness,
+  RunHandle,
+  RunPermissionRequest,
+  RunPermissionsService,
+  RunRequest,
+} from "@polvo/kernel";
+import { AGENT_BIN_DIR, failedHandle } from "@polvo/kernel/harness";
 import { collectRun, createMemoryLogger, FAKE_CLI_PATH, removeRunDirs, tempRunRequest, testSpace } from "@polvo/kernel/testing";
 import type { MemoryLogger } from "@polvo/kernel/testing";
 

@@ -3,8 +3,8 @@
 // rules, card, hold and consume-once as Claude's `permission` tool. An approval the host gave
 // itself (`approvals: "auto"`) is one notice on the run, redacted like every run event.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { RunPermissions } from "@polvo/kernel/harness";
-import type { RunPermissionRequest, RunPermissionsService } from "@polvo/kernel/harness";
+import { RunPermissions } from "@polvo/kernel";
+import type { RunPermissionRequest, RunPermissionsService } from "@polvo/kernel";
 import { assertRunLog, createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import type { Agent } from "@polvo/db";

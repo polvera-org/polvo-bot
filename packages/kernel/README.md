@@ -294,7 +294,6 @@ const handle = runHarnessDuplex({
 | `spawnHarness(opts)` | Exact env, own process group, privilege drop through `setpriv` when `runAs` is set, line-buffered stdout, last 4096 characters of stderr, `cancel` that kills the tree |
 | `runHarnessProcess(opts)`, `failedHandle(message)` | Above |
 | `runHarnessDuplex(opts)`, `HarnessTransport`, `DuplexRunOptions` | Above: a child that talks over stdin for its whole life |
-| `RunPermissions`, `RunPermissionsService`, `RunPermissionRequest` | Service key (beside `RunNetwork`, read with `services.maybe`) a duplex adapter asks when its agent requests a permission: `ask(space, runId, request)` resolves `{ allow, message }` and never rejects; `allowed(space, runId, request)` records an approval the host gave itself (`approvals: "auto"`) |
 | `parseJsonLine(line)`, `createJsonLineParser()` | One line to an object or undefined; a chunked stream to objects |
 | `createRunWatchdog({ timeoutMs, idleTimeoutMs }, onExpire)` | Wall-clock and idle timers for the engine: `touch()` on every event, `pause()`/`resume()` around a held tool call, `stop()`, `expired` |
 | `execCapture(bin, args, { env, timeoutMs })` | A short command for `probe` (`--version`). Never rejects: `{ ok, code, stdout, stderr, error }` |
@@ -498,6 +497,8 @@ The seams between packages. The engine provides them; everyone else consumes the
 | `Intake` | `ChannelIntake` | `receive` (channel plugins), `listen` (triggers) |
 | `Audit` | `AuditLog` | `write` |
 | `Redact` | `Redactor` | `redact`, `redactJson`, `isSensitivePath` |
+| `RunNetwork` | `RunNetworkService` | For a host-side tool: `network(space, runId)` is the live run's network policy (`on` or `off`) and `profile(space, runId)` its profile; both null outside a live run. Read with `services.maybe` |
+| `RunPermissions` | `RunPermissionsService` | For a duplex adapter whose agent requests a permission: `ask(space, runId, request)` (a `RunPermissionRequest`) resolves `{ allow, message }` and never rejects; `allowed(space, runId, request)` records an approval the host gave itself (`approvals: "auto"`). Read with `services.maybe`; absent, the adapter refuses what it would have asked |
 
 ```ts
 const { sessionId, runId, threadId, segmentIndex } = await services.get(Runs).start(space, {

@@ -1,12 +1,12 @@
 // The runs area's public types and constants. `runner.ts` re-exports them, so `runs/index.ts` and
 // every importer stay as they are.
-import type { RunNetworkService } from "@polvo/kernel/harness";
 import type {
   Disposable,
   EndReason,
   Grants,
   Harness,
   Origin,
+  RunNetworkService,
   RunOutcome,
   RunService,
   RunState,

@@ -16,8 +16,14 @@ import {
   fakeAcpRequest,
   permissionStep,
 } from "@polvo/acp/testing";
-import type { Harness, RunHandle, RunRequest } from "@polvo/kernel";
-import { failedHandle, type RunPermissionRequest, type RunPermissionsService } from "@polvo/kernel/harness";
+import type {
+  Harness,
+  RunHandle,
+  RunPermissionRequest,
+  RunPermissionsService,
+  RunRequest,
+} from "@polvo/kernel";
+import { failedHandle } from "@polvo/kernel/harness";
 import {
   collectRun,
   createMemoryLogger,
