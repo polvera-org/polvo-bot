@@ -1067,7 +1067,8 @@ helper, the budget bound, approvals through three levels, the events the chat fo
 `src/proposals/` holds the proposals service, `orchestration.proposals` (`propose`, `update`,
 `withdraw`, `decide`, `approveStack`, `openUnasked`, `list`, `forThread`, `diff`; `openUnasked`
 is the host's approval where `unaskedAllowed` says the folder opens pull requests without asking
-for this caller), made by
+for this caller, of that proposal and of a lower one the same call made (`made`); an older lower
+one still waiting for the owner stays theirs, and the new one waits on it), made by
 `createProposalExtension` (`extension.ts`) with the denied-card listener and the `pullRequests`
 port; the publish step (around `publishBranch` of `src/sessions/publish.ts`, which the plain
 card uses too), stack rules, the watcher (`WATCH_INTERVAL_MS`, 60 s) and the agent tools (`git_status`, `propose_pull_request`,
