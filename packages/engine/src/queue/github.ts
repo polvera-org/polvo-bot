@@ -167,6 +167,8 @@ function readyChecksWords(checks: GithubQueueItem["checks"], ci: GithubCi | unde
   return ci?.state === null ? "Polvo ran none on this pull request" : checksWords(checks);
 }
 
+const detail = (label: string, value: string | null | undefined) => (value ? [{ label, value }] : []);
+
 /** What each kind is called, says and shows. */
 function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details" | "problem"> {
   const pr = [{ label: "Pull request", value: i.prUrl }];
