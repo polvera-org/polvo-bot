@@ -93,6 +93,28 @@ in flight finished; `isRunning` stays true until then. `CheckoutLocks.action(key
 runs or waits) are the building blocks. `discard`, `push`, `syncToBase`, `carryCheckout` and `removeChild` take no lease: they are
 never called inside a run.
 
+### Folder guards (`guard.ts`)
+
+| Function | What it does |
+| --- | --- |
+| `guardFolder(ref)` | The checkout's files now, for a run that must change nothing (the engine's writeup ask on a harness that writes without asking). Returns `{ dir, before, changed(), restore(), close() }`. Throws `refused`, and keeps nothing, when a file cannot be taken (over `maxFileBytes`, another owner's, a nested repository). Call it under the run lease. |
+| `changed()` | The paths that differ from `before` now (plus `(the branch tip)` when the mirror's branch moved); empty when the folder is as it was. |
+| `restore()` | Puts back every path that differs, then checks again. Throws when that cannot be done or proven; the folder is then left as it is. |
+| `close()` | Removes `dir`, the store holding the files from before. Skip it after a failed restore, so the files can still be recovered. |
+
+The state is the bytes of every tracked and untracked file, minus ignored files and polvo's own
+(`POLVO_EXCLUDES`), staged by the host with the same snapshot code as `status` into an index and
+an object store of the guard's own: a bare repository in `<mirror>/polvo/guard/<random>` (0700
+folder), whose `objects/info/alternates` borrows the mirror's objects for the tip and whose
+`info/attributes` (`* -text -crlf -eol -filter -ident -working-tree-encoding`, above any
+`.gitattributes`) turns every conversion off, so a blob is the file's exact bytes. The checkout's
+`.git` is not read or written; its index and HEAD are not compared. `restore` touches only the
+paths `diff-tree` lists between the two states, as the harness user: what was not there first
+(`rm -f`), then each file back through a new file beside it (`tee`, `chmod +x` for 100755, `ln -s`
+for a link) renamed over the path (`mv -f`), after removing a link or an empty folder in its place.
+It refuses, before writing anything, when the branch moved, a changed file cannot be taken, a path
+is a submodule, or more than 500 paths changed. Empty folders the run made are left.
+
 ### Merges between chats (orchestration design 7)
 
 Branch names must be `agent/*` (else `refused`); a missing branch is `notfound`. The host runs git

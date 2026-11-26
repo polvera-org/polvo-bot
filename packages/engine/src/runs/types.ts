@@ -127,12 +127,21 @@ export interface EngineRuns extends RunService {
    * the spend row, e.g. `writeup:<sessionId>`. `fork: true`: on a copy of the conversation (null
    * when the harness cannot fork). `fork: "prefer"`: on a copy where the harness can fork, else in
    * the conversation itself under the folder's run lock (null while a run holds the folder).
-   * `timeoutMs` caps the run.
+   * `timeoutMs` caps the run. `guard: "folder-unchanged"`: the only way a harness that changes
+   * files without asking (`capabilities.unaskedWrites`) is asked: with edit permission, every
+   * request refused, the session checkout compared before and after; a changed folder gives null
+   * and is put back. Without it, such a harness is not asked (null).
    */
   ask(
     space: SpaceRef,
     sessionId: string,
-    o: { prompt: string; ref: string; fork?: boolean | "prefer"; timeoutMs?: number },
+    o: {
+      prompt: string;
+      ref: string;
+      fork?: boolean | "prefer";
+      timeoutMs?: number;
+      guard?: "folder-unchanged";
+    },
   ): Promise<string | null>;
   onFinished(fn: (run: FinishedRun) => void | Promise<void>): Disposable;
   setHooks(hooks: RunHooks): void;

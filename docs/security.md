@@ -720,10 +720,28 @@ From the office review (`docs/reviews/office-review.md`), after its fixes:
   its run is still editing when the ask ends, the Keep answers busy instead of committing
   half-written files. Each fork leaves a session file in the harness's home, like any run. A
   harness that cannot fork but can resume is asked in the conversation itself, read only too,
-  under the folder's run lock, and not at all while a run holds the folder. Antigravity refuses
-  read-only runs (it writes in its folder without asking), so its ask is refused before anything
-  starts. A harness that
+  under the folder's run lock, and not at all while a run holds the folder. A harness that
   cannot resume is not asked. Either way the plain writeup from the file list is the fallback.
+- **Antigravity's writeup ask runs with edit permission, behind a folder guard.** Antigravity
+  cannot run read-only (it changes files in its folder without asking), so its adapter refuses
+  every read-only run and the engine makes no summary or hand-over ask of it. The writeup ask is
+  the one exception
+  (owner decision, 2026-11-26), and only in a chat with a checkout: it is a summary run with
+  `permission: "edit"`, so the host refuses every request agy makes in it (commands, writes
+  outside the folder, tools) without a card, whatever the Approvals setting; it has no polvo tools
+  and no network beyond the model hosts. It is made under the folder's run lock, never while a run
+  holds it. Before it the host takes the folder's state: the bytes of every tracked and untracked
+  file, ignored ones and `.polvo/` left out (ignored files are never committed or pushed, and
+  `.polvo/` holds polvo's own files and the agent's memory link), with every line-end and filter
+  conversion switched off, in a host-only store in the mirror (`polvo/guard/`). A folder holding a
+  file that state cannot take (over the size cap, another owner's, a nested repository) is not
+  asked. After the ask the state is taken again. If anything differs, the answer is thrown away,
+  the plain writeup is used, and each path the ask changed is put back from the stored bytes, as
+  the harness user, each through a new file renamed over it; files the ask did not change are
+  never rewritten, so the agent's uncommitted work stays. The folder is then compared again. When
+  the paths cannot be put back or the folder still differs, polvo stops there: the folder is left
+  as it is, the store with the files from before is kept, and a warning names it. Not covered: the
+  agent's own `.git`, ignored files, `.polvo/` and empty folders.
 - **A taken remote name moves the push (m1).** A new `polvo/*` name is pushed create-only. When
   someone made a branch of that name after the card, the push goes to the next free name
   (`-2` to `-4`, the short sha) instead, and the chat says which. The owner approved the commit

@@ -16,6 +16,8 @@ export type {
   WorkspacesOptions,
 } from "./workspaces.js";
 
+export type { FolderGuard, FolderState } from "./guard.js";
+
 export { WorkspaceError, isWorkspaceError } from "./errors.js";
 export type { WorkspaceErrorCode } from "./errors.js";
 

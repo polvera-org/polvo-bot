@@ -100,6 +100,13 @@ export interface HarnessCapabilities {
    * list still holds, checked on the pinned CLI. Absent = false, and the engine never asks.
    */
   autonomy?: boolean;
+  /**
+   * Changes files in its folder without a permission request (Antigravity), so it cannot run
+   * `permission: "read"`: its adapter refuses such a run. The engine then asks it nothing but a
+   * guarded summary run (`permission: "edit"`, `purpose: "summary"`: every request refused) whose
+   * folder is compared before and after and put back if it changed. Absent = false.
+   */
+  unaskedWrites?: boolean;
 }
 
 /** The credential the engine's model proxy adds on the host side (S-01). */
@@ -587,6 +594,7 @@ export const harnessCapabilitiesSchema = z.strictObject({
   extraDirs: z.boolean().optional(),
   fork: z.boolean().optional(),
   autonomy: z.boolean().optional(),
+  unaskedWrites: z.boolean().optional(),
 });
 
 export const harnessModelSchema = z.strictObject({

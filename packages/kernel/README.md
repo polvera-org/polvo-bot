@@ -198,8 +198,9 @@ interface Harness {
 | `permissionPrompt?` | Optional. `true`: the CLI sends the prompts it would show a person to the proxy's `permission` tool, which is then listed for its runs. `false` or absent: it does not, and the tool is not listed |
 | `hostPrompts?` | Optional. `true`: the adapter answers its agent's own permission requests in the host, through the `RunPermissions` service (ACP). Independent of `permissionPrompt`: unless it also sets that, the MCP `permission` tool is neither listed nor served for its runs |
 | `extraDirs?` | Optional. `true`: the adapter gives the run `RunRequest.extraDirs` besides its cwd, with the same rules as the cwd (Claude: `--add-dir`). Absent or `false`: the engine sends none, and the agent works in its default folder only |
+| `unaskedWrites?` | Optional. `true`: the agent changes files in its folder without a permission request (Antigravity), so the adapter refuses `permission: "read"`. The engine then asks it nothing but a guarded summary run with `permission: "edit"` (every request refused) whose folder it compares before and after. Absent or `false`: read runs work |
 
-**Permission modes.** `edit` (may change files in the workdir) and `read` (may not). v1 runs every chat turn in `edit`; the summary run uses `read`. `edit` maps to the CLI's "accept edits" mode with an explicit tool allowlist, never to a mode that bypasses permissions (direction file, section 3).
+**Permission modes.** `edit` (may change files in the workdir) and `read` (may not). v1 runs every chat turn in `edit`; the summary run uses `read` (on a harness with `unaskedWrites`, the one guarded ask uses `edit`). `edit` maps to the CLI's "accept edits" mode with an explicit tool allowlist, never to a mode that bypasses permissions (direction file, section 3).
 
 **The request.** `RunRequest` carries everything; the adapter reads nothing from `process.env` or the host's config.
 
