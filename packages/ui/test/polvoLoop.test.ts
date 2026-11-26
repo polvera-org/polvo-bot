@@ -79,9 +79,9 @@ describe("the shared loop", () => {
     paint.mockClear();
     vi.advanceTimersByTime(1000);
     const perSecond = paint.mock.calls.length;
-    // Breathing, maybe one blink: far from 60 frames a second.
+    // Breathing, maybe one blink or a glance aside: far from 60 frames a second.
     expect(perSecond).toBeGreaterThanOrEqual(POLVO_IDLE_FPS - 3);
-    expect(perSecond).toBeLessThan(35);
+    expect(perSecond).toBeLessThan(45);
 
     // Long enough of only breathing (blinks don't count as activity): it holds still.
     vi.advanceTimersByTime(POLVO_SLEEP_AFTER * 1000 + 2000);

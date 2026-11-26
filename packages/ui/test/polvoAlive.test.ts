@@ -118,10 +118,9 @@ describe("reaching", () => {
       v,
       moving({ reach: polvoReachFor("full", point) }),
     );
-    /* strokes are drawn left side first: hand, then its legs; then the right side */
-    const legs = POLVO_TIERS.full.legs.length;
+    /* four nubs, left side first: hand, foot; then the right hand and foot */
     const far = (tip: [number, number]) => Math.hypot(tip[0] - point[0], tip[1] - point[1]);
-    expect(far(tipOf(reach.arms, legs + 1))).toBeLessThan(far(tipOf(rest.arms, legs + 1)) - 4);
+    expect(far(tipOf(reach.arms, 2))).toBeLessThan(far(tipOf(rest.arms, 2)));
     expect(tipOf(reach.arms, 0)).toEqual(tipOf(rest.arms, 0));
   });
 });

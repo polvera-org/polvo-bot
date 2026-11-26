@@ -16,6 +16,7 @@ import {
   agentAvatarExpression,
   agentAvatarSpec,
   isPolvoExpression,
+  polvoStillFrame,
   type AgentAvatarState,
 } from "../src/index.js";
 
@@ -60,10 +61,12 @@ describe("agentAvatarSpec", () => {
     }
   });
 
-  it("spreads seeds over every crayon and more than one head and accessory", () => {
+  it("spreads seeds over every crayon, many body shapes and more than one accessory", () => {
     const specs = SEEDS.map((seed) => agentAvatarSpec(seed));
     expect(new Set(specs.map((s) => s.color)).size).toBe(POLVO_TEAM_COLORS.length);
-    expect(new Set(specs.map((s) => s.head)).size).toBeGreaterThan(3);
+    expect(new Set(specs.map((s) => polvoStillFrame(s, "full", "idle").head)).size).toBeGreaterThan(
+      SEEDS.length / 2,
+    );
     expect(new Set(specs.map((s) => s.accessory)).size).toBeGreaterThan(4);
   });
 

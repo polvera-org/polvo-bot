@@ -85,6 +85,8 @@ export interface PolvoState {
   glanceUntil: number;
   /** When (in `t`) it next glances somewhere by itself, so an avatar at rest is not a statue. */
   nextGlance: number;
+  /** The glance under way is its own idea, not asked for: it is drawn smoothly but does not keep it awake. */
+  selfGlance: boolean;
   /** How far each hand has turned toward the pointer. */
   reach: [PolvoReach, PolvoReach];
   /** Seconds into a hop, or -1. */
@@ -127,6 +129,7 @@ export function createPolvoState(
     glance: AHEAD,
     glanceUntil: 0,
     nextGlance: 1.5 + rng() * 4,
+    selfGlance: false,
     reach: noReach(),
     hopT: -1,
     emoteUntil: 0,
@@ -158,6 +161,7 @@ export function attendPolvo(state: PolvoState, point: readonly [number, number] 
 export function glancePolvo(state: PolvoState, to: PolvoGaze, seconds: number): void {
   state.glance = to;
   state.glanceUntil = state.t + seconds;
+  state.selfGlance = false;
 }
 
 /** Show another expression for a moment, then go back. A spoken line is never interrupted. */
@@ -224,6 +228,7 @@ export function advancePolvo(state: PolvoState, dt: number): void {
     const r = state.rng;
     /* a quick look aside now and then, sometimes a long one, sometimes back to centre */
     glancePolvo(state, r() < 0.25 ? AHEAD : [(r() - 0.5) * 1.6, (r() - 0.5) * 0.9], 0.6 + r() * 1.6);
+    state.selfGlance = true;
     state.nextGlance = state.glanceUntil + 1.2 + r() * 4.5;
   }
   const to = state.pointer?.look ?? (state.t < state.glanceUntil ? state.glance : AHEAD);
@@ -358,12 +363,13 @@ export function polvoPace(
     state.emoteUntil > 0 ||
     state.hopT >= 0 ||
     state.pointer !== null ||
-    state.t < state.glanceUntil + 0.8 ||
+    (!state.selfGlance && state.t < state.glanceUntil + 0.8) ||
     state.reach[0].amount > 0 ||
     state.reach[1].amount > 0;
   if (busy) return "busy";
   const quick =
     state.blinkT >= 0 ||
+    (state.selfGlance && state.t < state.glanceUntil + 0.8) ||
     state.nextBlink - state.t < 0.12 ||
     state.t < quiet.blendUntil ||
     state.glyphT < 0.4;
