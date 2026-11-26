@@ -19,6 +19,10 @@
    so the browser must not also try. */
 .thread-screen > .polvo-screen__body {
   overflow-anchor: none;
+  /* The conversation only ever scrolls up and down. Nothing a message holds (a long command, a
+     wide table, a path with no spaces) may make the column scroll sideways: what is wide wraps,
+     or scrolls inside its own box. */
+  overflow-x: hidden;
 }
 /* the composer brings its own edge; the footer around it stays bare */
 .thread-screen > .polvo-screen__footer {
@@ -29,6 +33,8 @@
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+  min-width: 0;
+  max-width: 100%;
   min-height: 100%;
 }
 .thread-foot {
@@ -613,6 +619,7 @@
   display: flex;
   align-items: center;
   gap: var(--polvo-space-2);
+  min-width: 0;
   min-height: 28px;
   font-size: var(--polvo-text-xs);
   color: var(--polvo-text-subtle);
@@ -698,6 +705,10 @@
 .activity > .polvo-glyph {
   flex: none;
 }
+/* the line may shrink to its column: its label is cut with an ellipsis, it never pushes out */
+.activity.polvo-button {
+  min-width: 0;
+}
 .activity__label {
   min-width: 0;
   overflow: hidden;
@@ -713,12 +724,17 @@
 
 /* the steps: one tap away, never in the conversation by themselves */
 .work {
+  min-width: 0;
   margin: var(--polvo-space-1) 0 var(--polvo-space-2);
   padding-left: var(--polvo-space-2);
   border-left: 2px solid var(--polvo-border);
 }
+/* One column that takes the width it is given, never the width of its longest step: a step's
+   words are one unbroken line while closed (a long command), and an `auto` column would grow to
+   it and push the whole conversation sideways. */
 .work__steps {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -730,10 +746,14 @@
   font-size: var(--polvo-text-xs);
   color: var(--polvo-text-subtle);
 }
+.work-step {
+  min-width: 0;
+}
 .work-step__head.polvo-button {
   --_fg: var(--polvo-text-muted);
   gap: var(--polvo-space-2);
   width: 100%;
+  min-width: 0;
   min-height: 32px;
   padding: 0 var(--polvo-space-2);
   font-size: var(--polvo-text-sm);
@@ -777,6 +797,22 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* an open step shows all of its words: they wrap, breaking anywhere when there is no space */
+.work-step__head[aria-expanded="true"] {
+  align-items: flex-start;
+  padding-block: var(--polvo-space-1);
+  text-align: left;
+}
+.work-step__head[aria-expanded="true"] > .work-step__label {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.work-step__head[aria-expanded="true"] > .work-step__mark {
+  /* level with the first line of the words */
+  padding-top: 2px;
+}
 .work-step__time {
   flex: none;
   font-size: var(--polvo-text-xs);
@@ -785,6 +821,7 @@
 }
 .work-step__detail {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--polvo-space-2);
   margin: var(--polvo-space-1) 0 var(--polvo-space-2);
   padding: 0 var(--polvo-space-2) 0 calc(var(--polvo-space-2) + 14px + var(--polvo-space-2));
@@ -797,17 +834,23 @@
   color: var(--polvo-text-subtle);
 }
 .work-step__detail dd {
+  min-width: 0;
   margin: 0;
   color: var(--polvo-text-muted);
+  /* what went wrong is often a command's output: its lines are kept, and a long one wraps */
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* what was asked for scrolls inside its own box (`polvo-scroll`), up and down only */
 .work-step__detail pre {
+  max-width: 100%;
   max-height: 12rem;
   margin: 0;
   padding: var(--polvo-space-2);
-  overflow: auto;
+  overflow: hidden auto;
   font-family: var(--polvo-font-mono);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   background-color: var(--polvo-surface-2);
   border-radius: var(--polvo-radius-md);
 }
