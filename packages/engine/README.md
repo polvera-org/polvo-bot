@@ -434,8 +434,12 @@ no budget, a run holds the folder, the run failed). Billed as `assist`. With `fo
 continues a copy of the conversation (`RunRequest.fork`, `capabilities.fork`; Claude passes
 `--resume <id> --fork-session`), so the ask never shows up in the agent's next turn; a harness
 without `fork` is not asked. A fork changes nothing, so it takes no run lock and an owner message
-sent meanwhile starts at once. `timeoutMs` caps the whole ask. Writeups use it
-(`src/sessions/writeup.ts`: `createWriteups({ ask, redactor })`).
+sent meanwhile starts at once. With `fork: "prefer"` it forks where the harness can, and otherwise
+resumes the conversation itself: then the ask and its answer stay in the agent's conversation (not
+in the chat: the ask writes no run or message), the ask takes the folder's run lock, and it is not
+started (`null`) while a run holds or waits for the folder. A run of the conversation itself stores
+the conversation id the harness reports, as a turn does. `timeoutMs` caps the run. Writeups use it
+with `fork: "prefer"` (`src/sessions/writeup.ts`: `createWriteups({ ask, redactor })`).
 
 A harness is never started with permissions bypassed: every chat run is `permission: "edit"`, the
 summary run `"read"`.
@@ -1165,9 +1169,11 @@ removes the scratch folder (refused while a run holds it). Recovery fails a busy
 
 `createWriteups({ ask?, redactor })` → `{ writeup(space, sessionId, facts), plain(facts) }`. The
 commit message, branch slug, PR title, summary, context and the commands run come from one
-`runs.ask` on a fork, capped at `WRITEUP_ASK_TIMEOUT_MS` (90 s), taken only when nothing holds the
-copy. `parseWriteup` validates every field; any failure, a timeout or no fork gives the plain
-writeup from the changed files. Text is redacted, then `defuse`d (mentions, closing-keyword
+`runs.ask` with `fork: "prefer"` (a fork where the harness can fork, else the conversation itself),
+capped at `WRITEUP_ASK_TIMEOUT_MS` (90 s), taken only when nothing holds the copy. `parseWriteup`
+validates every field; any failure, a timeout or no answer gives the plain writeup from the changed
+files. Its summary ends with `FALLBACK_NO_ANSWER` when polvo got no answer, or `FALLBACK_UNUSABLE`
+when the agent's answer could not be used. Text is redacted, then `defuse`d (mentions, closing-keyword
 references, credit trailers, HTML, images; code left alone; `defuseCommitBody` also drops a trailing
 trailer block). `composePrBody` lays out What and why, Checks done, Technical context and a footer.
 The commit goes through `commit-tree -F -`. The remote name is `polvo/<slug>`, pushed create-only

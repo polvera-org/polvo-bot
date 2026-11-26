@@ -6,7 +6,13 @@ import { clip } from "@polvo/base";
 import { SUMMARY_PROMPT, harnessEventSchema, summaryRequest } from "@polvo/kernel";
 import { createRunWatchdog } from "@polvo/kernel/harness";
 import type { RunRequest, SpaceRef } from "@polvo/kernel";
-import { getAgent, getSession, listSessionMessages, listSessionRuns } from "@polvo/db";
+import {
+  getAgent,
+  getSession,
+  listSessionMessages,
+  listSessionRuns,
+  updateSession,
+} from "@polvo/db";
 
 import { billingOf, createCostEstimator, isSubscription } from "../budget/index.js";
 import { EngineError } from "../core/errors.js";
@@ -130,15 +136,24 @@ export function createSummaryOps(
    * edits, read permission). Null when it cannot be asked (no resumable harness or conversation,
    * no budget, a run holds the folder) or the run failed; the caller has its own fallback.
    *
-   * `fork` (a writeup, review M4): the run continues a copy of the conversation, so the ask and its
+   * `fork: true` (review M4): the run continues a copy of the conversation, so the ask and its
    * answer never show up in the agent's next real turn. A harness that cannot fork is not asked.
    * A fork with read permission changes nothing, so it does not take the folder's run lock: an
-   * owner message sent meanwhile starts at once. `timeoutMs` caps the whole ask.
+   * owner message sent meanwhile starts at once.
+   *
+   * `fork: "prefer"` (a writeup): a fork where the harness can fork, else a resume of the real
+   * conversation, which then keeps the ask and its answer as a turn the agent sees later (never a
+   * chat turn in the app: the ask writes no run or message). Without `fork` (or with "prefer" on a
+   * harness that cannot fork) the run takes the folder's run lock and stores the conversation id
+   * the harness reports, as a turn does. With "prefer" it is not asked at all while a run holds or
+   * waits for the folder, so it never queues behind a run.
+   *
+   * `timeoutMs` caps the run and, with it, the wait for its end.
    */
   async function askSession(
     space: SpaceRef,
     sessionId: string,
-    o: { prompt: string; ref: string; fork?: boolean; timeoutMs?: number },
+    o: { prompt: string; ref: string; fork?: boolean | "prefer"; timeoutMs?: number },
   ): Promise<string | null> {
     const rt = await spaces.resolve(space);
     const session = await getSession(space, sessionId);
@@ -146,7 +161,8 @@ export function createSummaryOps(
     const harness = session.harness ? deps.registry(space.id).harness(session.harness) : undefined;
     const agent = session.agentId ? await getAgent(space, session.agentId) : null;
     if (!harness || !agent || !harness.capabilities.resume || !session.conversationId) return null;
-    if (o.fork && !harness.capabilities.fork) return null;
+    if (o.fork === true && !harness.capabilities.fork) return null;
+    const fork = o.fork === true || (o.fork === "prefer" && harness.capabilities.fork === true);
 
     const runId = randomUUID();
     const token = randomBytes(32).toString("hex");
@@ -162,7 +178,18 @@ export function createSummaryOps(
       // Review N2: counted before its folder is touched as the run user; released in `finally`.
       await envGuard.enter(space.id, runId, rt.runAs);
       const workdir = await workdirs.ensure(space, rt, session, agent);
-      if (!o.fork) lease = await workspaces.acquireRun(workdir.path);
+      if (!fork) {
+        // A preferred fork that falls back never waits for a run: the caller has its own fallback.
+        // No await between the check and `acquireRun`, which counts this ask as running at once.
+        if (o.fork === "prefer" && workspaces.isRunning(workdir.path)) {
+          log.debug(
+            { sessionId, ref: o.ref },
+            "a short ask was not started: a run holds the folder",
+          );
+          return null;
+        }
+        lease = await workspaces.acquireRun(workdir.path);
+      }
       // The CLI reports the conversation's cumulative cost; what the session's runs cost is not
       // this ask's.
       const prior = await listSessionRuns(space, session.id);
@@ -198,7 +225,7 @@ export function createSummaryOps(
       const req: RunRequest = {
         ...asked,
         prompt: o.prompt,
-        ...(o.fork ? { fork: true } : {}),
+        ...(fork ? { fork: true } : {}),
         limits: {
           ...asked.limits,
           timeoutMs: cap(asked.limits.timeoutMs),
@@ -222,6 +249,8 @@ export function createSummaryOps(
         () => void handle.cancel(config.limits.killGraceMs).catch(() => undefined), // ignore: as said
       );
       let text: string | null = null;
+      // The conversation a run of the real conversation continues in (a fork's copy is never kept).
+      let conversation: string | null = null;
       const consume = (async () => {
         for await (const raw of handle.events) {
           const parsed = harnessEventSchema.safeParse(raw);
@@ -230,6 +259,7 @@ export function createSummaryOps(
           const ev = parsed.data;
           estimator.observe(ev);
           if (ev.kind === "result" && ev.ok) text = ev.text;
+          if (ev.kind === "conversation" && !fork) conversation = ev.id;
         }
         await handle.exit;
         return true;
@@ -247,6 +277,11 @@ export function createSummaryOps(
         }
       } finally {
         watchdog.stop();
+        // Stored as a turn stores it: the next turn resumes where this ask left the conversation.
+        if (conversation !== null && conversation !== session.conversationId)
+          await updateSession(space, sessionId, { conversationId: conversation }).catch(
+            (err: unknown) => log.error({ err, sessionId }, "could not store the conversation id"),
+          );
       }
       const snap = estimator.snapshot();
       // A subscription bills nothing per token: there is nothing to record.

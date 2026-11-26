@@ -1,6 +1,7 @@
 // Writeups (office plan, decisions 11-15): the commit message, branch name and pull request text of
 // a chat's work. The chat's own agent writes the prose in one short resumed run that answers in
-// JSON (`runs.ask`, the same path as `runs.summarize`), because it knows what it changed and why.
+// JSON (`runs.ask`, the same path as `runs.summarize`), because it knows what it changed and why:
+// on a fork of its conversation where the harness can fork, else in the conversation itself.
 // The host keeps the structure: it validates every field, composes the PR body's sections itself
 // and falls back to a plain writeup built from the changed files. The chat reply is never used:
 // polvo-bot#1 was committed with "Quill's part is done, but Scout's part was refused…".
@@ -412,6 +413,13 @@ export function writeupPrompt(f: WriteupFacts): string {
 
 // --- the fallback ---------------------------------------------------------------------------------
 
+/** The fallback summary's last sentence when polvo got no answer: not asked, failed or too slow. */
+export const FALLBACK_NO_ANSWER =
+  "polvo got no description of this change from the agent, so it lists what changed.";
+/** The fallback summary's last sentence when the agent's answer could not be used. */
+export const FALLBACK_UNUSABLE =
+  "The agent's description of this change could not be used, so polvo lists what changed.";
+
 /** The deepest folder every path shares, "" when they share none. */
 export function commonDir(files: string[]): string {
   if (files.length === 0) return "";
@@ -424,10 +432,13 @@ export function commonDir(files: string[]): string {
 
 /**
  * A plain writeup from the changed files only, for when the agent cannot be asked or its answer
- * failed validation. It says what changed where, never why: polvo does not guess.
+ * failed validation. It says what changed where, never why: polvo does not guess. `unusable`: the
+ * agent answered and the answer could not be used; otherwise polvo got no answer (not asked, or
+ * the ask failed or timed out), and the summary does not blame the agent.
  */
 export function fallbackWriteup(
   f: Pick<WriteupFacts, "files" | "chatTitle" | "agentName">,
+  o: { unusable?: boolean } = {},
 ): Writeup {
   const files = f.files.map((p) => oneLine(p)).filter(Boolean);
   const n = files.length;
@@ -461,7 +472,7 @@ export function fallbackWriteup(
     commit: { subject, body: list ? `Files:\n${list}` : "" },
     branch,
     prTitle,
-    summary: `Work from ${from} with ${f.agentName || "an agent"}: ${n === 1 ? "1 file" : `${n} files`} changed${dir ? ` in ${dir}` : ""}. The agent did not describe this change, so polvo listed what changed instead.`,
+    summary: `Work from ${from} with ${f.agentName || "an agent"}: ${n === 1 ? "1 file" : `${n} files`} changed${dir ? ` in ${dir}` : ""}. ${o.unusable ? FALLBACK_UNUSABLE : FALLBACK_NO_ANSWER}`,
     context: list ? `Changed files:\n${list}` : "",
     testsRun: [],
     fromAgent: false,
@@ -504,7 +515,10 @@ export function composePrBody(
         "- The agent reports running (its own account, not checked by polvo):",
         ...w.testsRun.map((t) => `  - \`${oneLine(t).replace(/`/g, "'")}\``),
       ]
-    : ["- The agent reports no commands of its own."];
+    : w.fromAgent
+      ? ["- The agent reports no commands of its own."]
+      : // The plain fallback holds no account from the agent: nothing reported, not "none run".
+        ["- Commands the agent ran: not reported."];
   const title = oneLine(defuse(o.chatTitle));
   const context = defuse(w.context);
   const body = [
@@ -526,20 +540,21 @@ export function composePrBody(
 
 // --- the writer -----------------------------------------------------------------------------------
 
-/** The writeup ask: a fork of the conversation (the agent's own is left as it was), capped. */
+/** The writeup ask's cap, on a fork of the conversation or on the conversation itself. */
 export const WRITEUP_ASK_TIMEOUT_MS = 90_000;
 
 export interface WriteupDeps {
   /** Where a failed ask is logged. Absent: it is not. */
   log?: Logger;
   /**
-   * `runs.ask`: one short run of the session's agent. `fork`: on a copy of its conversation, and
-   * null (no run) when the harness cannot fork. Absent in setups without runs.
+   * `runs.ask`: one short run of the session's agent. `fork: "prefer"`: on a copy of its
+   * conversation where the harness can fork, else in the conversation itself, and null (no run)
+   * while a run holds the folder. Absent in setups without runs.
    */
   ask?: (
     space: SpaceRef,
     sessionId: string,
-    o: { prompt: string; ref: string; fork?: boolean; timeoutMs?: number },
+    o: { prompt: string; ref: string; fork?: boolean | "prefer"; timeoutMs?: number },
   ) => Promise<string | null>;
   redactor: SecretRedactor;
 }
@@ -581,23 +596,25 @@ export function createWriteups(d: WriteupDeps) {
         .ask(space, sessionId, {
           prompt: writeupPrompt(facts),
           ref: `writeup:${sessionId}`,
-          fork: true,
+          // The conversation itself where the harness cannot fork (Codex, Cursor with resume): the
+          // ask then stays in it as a turn, which the prompt is true for as well.
+          fork: "prefer",
           timeoutMs: WRITEUP_ASK_TIMEOUT_MS,
         })
         .catch((err: unknown) => {
           d.log?.warn({ err, sessionId }, "the writeup ask failed: the plain writeup is used");
           return null;
         });
-    const w = parseWriteup(answer, redact) ?? fallbackWriteup(facts);
+    const w = parseWriteup(answer, redact) ?? fallbackWriteup(facts, { unusable: answer !== null });
     const clean = cleaned(w, d.redactor);
     // A redaction or a defused mention can break the subject's shape: the fallback then.
     return isCommitSubject(clean.commit.subject) && clean.prTitle && clean.summary
       ? clean
-      : plain(raw);
+      : plain(raw, { unusable: answer !== null });
   }
   /** The plain writeup, redacted, without asking anyone. */
-  const plain = (raw: WriteupFacts): Writeup =>
-    cleaned(fallbackWriteup(safeFacts(raw)), d.redactor);
+  const plain = (raw: WriteupFacts, o: { unusable?: boolean } = {}): Writeup =>
+    cleaned(fallbackWriteup(safeFacts(raw), o), d.redactor);
   return { writeup, plain };
 }
 

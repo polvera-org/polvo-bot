@@ -719,7 +719,11 @@ From the office review (`docs/reviews/office-review.md`), after its fixes:
   at once can briefly exceed the slot count. An owner message sent meanwhile starts at once; if
   its run is still editing when the ask ends, the Keep answers busy instead of committing
   half-written files. Each fork leaves a session file in the harness's home, like any run. A
-  harness that cannot fork is not asked: the plain writeup from the file list is used.
+  harness that cannot fork but can resume is asked in the conversation itself, read only too,
+  under the folder's run lock, and not at all while a run holds the folder. Antigravity refuses
+  read-only runs (it writes in its folder without asking), so its ask is refused before anything
+  starts. A harness that
+  cannot resume is not asked. Either way the plain writeup from the file list is the fallback.
 - **A taken remote name moves the push (m1).** A new `polvo/*` name is pushed create-only. When
   someone made a branch of that name after the card, the push goes to the next free name
   (`-2` to `-4`, the short sha) instead, and the chat says which. The owner approved the commit
