@@ -45,7 +45,8 @@ export interface NodeTypeInfo {
   /**
    * The form. An object schema; each property may carry `title`, `description`, `examples`,
    * `widget` (`agent`, `workspace`, `tool`, `tool_input`, `textarea`, `schedule`, `harness`,
-   * `model`) and `advanced: true` (hide behind "More").
+   * `model`, `limit`) and `advanced: true` (hide behind "More"). `limit`: an optional number
+   * behind a switch; `limitLabel` names the number, `examples[0]` is filled in when switched on.
    */
   configSchema: JsonSchema;
   outputSchema: JsonSchema;
