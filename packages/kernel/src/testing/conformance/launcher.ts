@@ -82,27 +82,40 @@ function bigText(): string {
 const BIG_TEXT_JS =
   "let s='';for(let i=0;s.length<(1<<20);i++)s+='line '+i+' \\u00fcn\\u00ef c\\u00f8d\\u00e9 \\u2713 \\ud83d\\ude00'+(i%3?'\\n':'\\r\\n')";
 
+/** What every check gets: the identity, spec builders, and the node command line. */
+interface Ctx {
+  as: LaunchIdentity;
+  spawnSpec(argv: string[], extra?: Partial<LaunchSpec>): LaunchSpec;
+  execSpec(argv: string[], extra?: Partial<ExecSpec>): ExecSpec;
+  node(script: string, ...args: string[]): string[];
+}
+type Add = (name: string, run: (l: Launcher) => Promise<void>, timeoutMs?: number) => void;
+
 export function launcherConformance(
   make: () => Launcher,
   o: LauncherConformanceOptions = {},
 ): ConformanceCase[] {
   const as = o.as ?? runIdentity(null);
   const base = { label: "conformance", cwd: "/", as, folders: [] as const };
-  const spawnSpec = (argv: string[], extra: Partial<LaunchSpec> = {}): LaunchSpec => ({
-    ...base,
-    argv,
-    env: ENV,
-    ...extra,
-  });
-  const execSpec = (argv: string[], extra: Partial<ExecSpec> = {}): ExecSpec => {
-    const { folders: _f, ...rest } = base;
-    return { ...rest, argv, env: ENV, timeoutMs: 15_000, ...extra };
+  const ctx: Ctx = {
+    as,
+    spawnSpec: (argv, extra = {}) => ({ ...base, argv, env: ENV, ...extra }),
+    execSpec: (argv, extra = {}) => {
+      const { folders: _f, ...rest } = base;
+      return { ...rest, argv, env: ENV, timeoutMs: 15_000, ...extra };
+    },
+    node: (script, ...args) => [NODE, "-e", script, ...args],
   };
-  const node = (script: string, ...args: string[]) => [NODE, "-e", script, ...args];
   const cases: ConformanceCase[] = [];
-  const add = (name: string, run: (l: Launcher) => Promise<void>, timeoutMs = 30_000) =>
+  const add: Add = (name, run, timeoutMs = 30_000) =>
     cases.push(check(`launcher: ${name}`, () => run(make()), timeoutMs));
+  spawnChecks(add, ctx);
+  execChecks(add, ctx);
+  return cases;
+}
 
+/** Invariants 1 to 4 through `spawn`: env and argv, refusals, start failures, stdin, output, cancel. */
+function spawnChecks(add: Add, { spawnSpec, execSpec, node }: Ctx): void {
   add("the process sees exactly its env, and its argv as given, through no shell", async (l) => {
     process.env.POLVO_LAUNCHER_SENTINEL = "never-inherited";
     let out: Buffer;
@@ -130,12 +143,16 @@ export function launcherConformance(
   });
 
   add("a program that cannot start arrives in the exit, never as a throw", async (l) => {
+    // A launcher that wraps the program (a privilege drop, a sandbox) starts the wrapper, which
+    // then fails: `started` may be true, but the exit must say it failed.
     const h = l.spawn(spawnSpec(["/nonexistent/polvo-launcher-nope"]));
-    assert.equal(h.started, false);
-    assert.equal(h.orphan, null);
     await readAll(h);
     const exit = await h.exit;
     assert.ok(exit.spawnError || exit.code !== 0, "a missing program must not exit 0");
+    if (!h.started) {
+      assert.ok(exit.spawnError, "a process that never started must say why");
+      assert.equal(h.orphan, null);
+    }
     const r = await l.exec(execSpec(["/nonexistent/polvo-launcher-nope"]));
     assert.ok(r.spawnError || r.code !== 0, "a missing program must not exit 0");
   });
@@ -193,7 +210,10 @@ export function launcherConformance(
     await h.cancel(200);
     await h.exit;
   });
+}
 
+/** Invariants 3, 5 and 8 through `exec` and `sweep`: leftovers, bounds, caps, streams, host, sweep. */
+function execChecks(add: Add, { as, spawnSpec, execSpec, node }: Ctx): void {
   add("exec leaves nothing behind, also a grandchild that kept its pipes", async (l) => {
     const leave = (stdio: string) =>
       node(
@@ -289,6 +309,4 @@ export function launcherConformance(
       remove();
     }
   });
-
-  return cases;
 }
