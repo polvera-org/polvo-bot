@@ -180,6 +180,11 @@ const actionsJob = z.object({
   conclusion: z.string().nullable().optional(),
   html_url: z.string().nullable().optional(),
   run_attempt: z.number().optional(),
+  /** The steps that ran; `[]` for a job no runner ever picked up (`neverStarted` in `ci.ts`). */
+  steps: z.array(z.unknown()).optional(),
+  /** The runner that ran it: null (or 0) when none did. */
+  runner_id: z.number().nullable().optional(),
+  runner_name: z.string().nullable().optional(),
 });
 const actionsJobs = z.object({ jobs: z.array(actionsJob) });
 const updateBranchAnswer = z.object({ message: z.string().optional() });

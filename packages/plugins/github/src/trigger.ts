@@ -9,7 +9,8 @@
 // debounce fire once, as one run, keyed by the questions they answer. The CI watch (github-loop
 // design §3.2) reads GitHub CI on each open PR's head until it finishes: green asks `sayReady` again
 // for a clean review of that head; red re-runs the failed jobs once (Actions write) and, still red,
-// fires `ci_failed` once per head for automations that list it. The base watch (design §4.2): with
+// fires `ci_failed` once per head for automations that list it; CI GitHub never started (`not_run`)
+// is read again slowly, with no re-run and no firing. The base watch (design §4.2): with
 // `base_sync` in its events, a new head that is behind its base (where branch protection wants it
 // up to date) or conflicts with it fires `base_sync` instead of the review, once per head and base;
 // once that sync has ended without moving the head, the head gets its review. A head whose review
@@ -371,6 +372,15 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
     if (ci.state === "unknown") {
       // Not pending: the token cannot read CI. Said in the log and on the loop entry; read again slowly.
       s.ctx.log.warn({ repo: pr.fullName, pr: pr.number, sha: head, unreadable: ci.unreadable ?? [] }, "github: CI unreadable, token lacks Actions: Read or Commit statuses: Read");
+      await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: new Date(now.getTime() + CI_UNREADABLE_RETRY_MS), ciUnread: unreadToStore(ci) });
+      return;
+    }
+    if (ci.state === "not_run") {
+      // GitHub failed every job without starting one (seen live: the account's Actions billing had
+      // failed). No re-run (it would not start either), no fix (nothing in the code failed), never
+      // ready. Read again slowly: a re-run or a push once the account is paid up is picked up.
+      if (!(same && pr.ciState === "not_run"))
+        s.ctx.log.info({ repo: pr.fullName, pr: pr.number, sha: head, jobs: ci.failed.length }, "github: GitHub did not start CI on this head (no job ran); not fixed, read again later");
       await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: new Date(now.getTime() + CI_UNREADABLE_RETRY_MS), ciUnread: unreadToStore(ci) });
       return;
     }

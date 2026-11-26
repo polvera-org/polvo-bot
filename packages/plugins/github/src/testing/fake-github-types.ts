@@ -98,7 +98,16 @@ export interface FakeActionsRun {
   conclusion?: string | null;
   run_attempt?: number;
   /** The run's jobs, for `GET /actions/runs/:id/jobs`. */
-  jobs?: { id: number; name: string; status: string; conclusion?: string | null }[];
+  jobs?: {
+    id: number;
+    name: string;
+    status: string;
+    conclusion?: string | null;
+    /** Left out: the job carries none of these (as the fake always did). */
+    steps?: { name: string; status: string; conclusion: string | null; number: number }[];
+    runner_id?: number | null;
+    runner_name?: string | null;
+  }[];
 }
 
 export interface FakeWrite {

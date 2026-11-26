@@ -386,6 +386,10 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     jobs: [{ id: 701, name: "test (api)", status: "completed", conclusion: "failure" }],
     ...o,
   });
+  /** A job GitHub failed without starting it, as the jobs API has it: no runner, no step. */
+  const unstarted = (id: number, name: string) => ({ id, name, status: "completed", conclusion: "failure", steps: [], runner_id: 0, runner_name: "" });
+  const logEntries = () =>
+    (w.scope.ctx.log as unknown as { entries: { level: string; msg: string; data: Record<string, unknown> }[] }).entries;
   /** A clean review of the head under the autonomous rubric, as `post` leaves it. */
   const cleanReview = () =>
     insertGhRun(w.space, {
@@ -573,6 +577,55 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     // The CI fix's ledger row hangs off the PR's newest review.
     expect(t.ci()[0]!.payload).toMatchObject({ reviewId: review.id });
     expect(runsRead()).toBe(reads); // CI was known: only the firing was left
+  });
+
+  // Live: the account's Actions credit ran out. GitHub failed every job within seconds without
+  // starting one, and the watch took it for red: a re-run, then "Fix what CI found" on nothing.
+  it("CI GitHub never started is not_run: no re-run, no ci_failed, never ready; read again slowly until it runs", async () => {
+    w = await world(db);
+    w.gh.pull(REPO, { number: 1, sha: HEAD });
+    setRuns([failing({ jobs: [unstarted(701, "test (api)"), unstarted(702, "lint")] })]);
+    await cleanReview();
+    const t = trigger();
+    await t.poll();
+    const row = (await pr())!;
+    expect(row).toMatchObject({ ciSha: HEAD, ciState: "not_run", ciReranSha: null, ciFiredSha: null, readySha: null });
+    expect(row.ciNextAt!.getTime() - row.ciCheckedAt!.getTime()).toBe(CI_UNREADABLE_RETRY_MS);
+    expect(reruns()).toHaveLength(0);
+    expect(t.ci()).toHaveLength(0);
+    expect(comments()).toHaveLength(0);
+    const said = () => logEntries().filter((e) => e.msg.startsWith("github: GitHub did not start CI on this head"));
+    expect(said().map((e) => e.level)).toEqual(["info"]);
+    // Not due before the slow retry; read again after it, still not run: said once per head.
+    const reads = runsRead();
+    later(CI_UNREADABLE_RETRY_MS - 1_000);
+    await t.poll();
+    expect(runsRead()).toBe(reads);
+    later(1_000);
+    await t.poll();
+    expect(runsRead()).toBe(reads + 1);
+    expect(await pr()).toMatchObject({ ciState: "not_run", ciFiredSha: null });
+    expect(said()).toHaveLength(1);
+    expect(reruns()).toHaveLength(0);
+    // The account is paid up and someone re-runs CI: green, and the clean review is ready.
+    setRuns([{ id: 77, head_sha: HEAD, status: "completed", conclusion: "success", run_attempt: 2 }]);
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    expect(await pr()).toMatchObject({ ciState: "green", readySha: HEAD, ciNextAt: null });
+    expect(comments()).toHaveLength(1);
+    expect(comments()[0]!.body).toContain("CI: green (1 job).");
+    expect(t.ci()).toHaveLength(0);
+  });
+
+  it("a job that really failed beside one never started is red, as before", async () => {
+    w = await world(db);
+    w.gh.pull(REPO, { number: 1, sha: HEAD });
+    setRuns([failing({ jobs: [unstarted(701, "test (api)"), { id: 702, name: "lint", status: "completed", conclusion: "failure", steps: [{ name: "Run lint", status: "completed", conclusion: "failure", number: 1 }], runner_id: 9, runner_name: "GitHub Actions 9" }] })]);
+    await cleanReview();
+    const t = trigger();
+    await t.poll();
+    expect(reruns()).toHaveLength(1);
+    expect(await pr()).toMatchObject({ ciState: "pending", ciReranSha: HEAD });
   });
 
   it("leaves forks and polvo's fix branches alone", async () => {

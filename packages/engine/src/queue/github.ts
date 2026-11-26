@@ -152,15 +152,29 @@ function unreadWords(unread: GithubCi["unread"]): string {
 }
 
 /**
- * The ready entry's checks: polvo's own (`checksWords`), then GitHub CI on the head (passed, or none
- * found when a source could not be read), then what could not be read. "None ran" only when polvo
+ * GitHub CI on the head when GitHub started none of its failed jobs (the plugin's `not_run`, and its
+ * `CI_NOT_RUN`): an account whose Actions billing or spending limit stopped every job.
+ */
+const CI_NOT_RUN_WORDS =
+  "GitHub did not start CI for this commit (no job ran). Check the repository's Actions billing or spending limit, then re-run CI.";
+
+/**
+ * The ready entry's checks: polvo's own (`checksWords`), then GitHub CI on the head (passed, not
+ * started, or none found when a source could not be read), then what could not be read. "None ran" only when polvo
  * ran none and GitHub CI on the head had none, every source read. `ci.state` null (CI not kept for
  * this head): only polvo's own are known.
  */
 function readyChecksWords(checks: GithubQueueItem["checks"], ci: GithubCi | undefined): string {
   const ran = (checks ?? []).some((c) => !c.install);
   const unread = unreadWords(ci?.unread ?? []);
-  const github = ci?.state === "green" ? "GitHub CI passed." : ci?.state === "none" && unread ? "No GitHub CI found on this commit." : "";
+  const github =
+    ci?.state === "green"
+      ? "GitHub CI passed."
+      : ci?.state === "not_run"
+        ? CI_NOT_RUN_WORDS
+        : ci?.state === "none" && unread
+          ? "No GitHub CI found on this commit."
+          : "";
   const tail = [github, unread].filter(Boolean).join(" ");
   if (ran) return tail ? `${checksWords(checks)}. ${tail}` : checksWords(checks);
   if (tail) return tail;

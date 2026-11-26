@@ -127,6 +127,10 @@ describe("github entries", () => {
     );
     // CI not kept for this head: only polvo's own checks are known.
     expect(line({ ci: { state: null, unread: [] } })).toBe("Polvo ran none on this pull request");
+    // GitHub started none of the head's jobs (an account whose Actions billing failed).
+    expect(line({ checks, ci: { state: "not_run", unread: [] } })).toBe(
+      "pnpm lint passed, pnpm test passed. GitHub did not start CI for this commit (no job ran). Check the repository's Actions billing or spending limit, then re-run CI.",
+    );
     // A fix entry is as it was.
     expect(githubEntry(item({ kind: "fix", checks: null }), null).details).toContainEqual({ label: "Checks", value: "None ran on this pull request" });
   });

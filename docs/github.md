@@ -321,6 +321,17 @@ needs you. Each step is a run you can see on the GitHub screen.
    why, as untrusted data, for a fix of its own. Bram is told never to delete, skip or loosen a
    test to make it pass. Reading one job's log may take 60 seconds at most; a log that does not
    arrive in time is left out, and Bram gets that job without its lines.
+
+   **CI GitHub did not start.** When every failed job of the commit is one GitHub never started
+   (no runner was given to it and no step ran, as GitHub does when the account's Actions billing
+   failed or its spending limit is reached), CI is "not run", not red. Polvo re-runs nothing,
+   starts no CI fix and does not call the pull request ready. It reads CI on that commit again
+   every 15 minutes, so once the account is paid up and someone re-runs CI (or pushes), the loop
+   goes on by itself. A commit where some job failed after it started is red, as before. The
+   Review page's loop entry shows **CI** as "GitHub did not start CI for this commit (no job ran).
+   Check the repository's Actions billing or spending limit, then re-run CI." Polvo reads this
+   from the Actions jobs alone: GitHub's own message about the payment is in the check runs'
+   annotations, which a fine-grained token cannot read.
 5. **Ready.** A clean review, no open question and CI green on that exact commit: one "Ready to
    merge" comment, for example:
 
@@ -338,7 +349,8 @@ needs you. Each step is a run you can see on the GitHub screen.
    CI found on this commit.") and then "Could not read the check runs: the GitHub token has no
    access to them.", with what applies to the token. "None ran on this pull request" means Polvo
    ran no checks of its own and GitHub CI on the commit had none, every source read. When no source
-   can be read at all, CI is "unknown" and the pull request is not called ready.
+   can be read at all, CI is "unknown" and the pull request is not called ready. CI that GitHub did
+   not start (step 4) is not ready either.
 
 **Checks before landing.** A select on the repository's row, under "Everything it can"
 (`checksMode`):

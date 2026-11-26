@@ -1,7 +1,7 @@
 import type { GhPr, GhQuestion, GhRun } from "@polvo/db/github";
 import { describe, expect, it } from "vitest";
 
-import { CI_UNREADABLE, loopOf } from "../src/loop.js";
+import { CI_NOT_RUN, CI_UNREADABLE, loopOf } from "../src/loop.js";
 
 const HEAD = "a".repeat(40);
 const at = new Date("2026-11-01T00:00:00Z");
@@ -18,6 +18,7 @@ describe("loopOf: what the loop waits on, first match wins", () => {
     ["an open question before CI", { ciState: "pending" }, [{}], [asked], "answer"],
     ["CI pending before ready", { ciState: "pending", readySha: HEAD }, [{}], [], "ci"],
     ["CI unreadable is waited on, not ready", { ciState: "unknown", readySha: HEAD }, [{}], [], "ci"],
+    ["CI GitHub did not start is waited on, not ready", { ciState: "not_run" }, [{}], [], "ci"],
     ["ready on the head", { readySha: HEAD, ciState: "green" }, [{}], [], "ready"],
     ["the newest run stopped short", {}, [{ kind: "sync", state: "escalated", reason: "base_conflict" }, {}], [], "owner"],
     ["an older stop is history", {}, [{}, { kind: "fix", state: "escalated" }], [], "idle"],
@@ -78,5 +79,12 @@ describe("loopOf: what the loop waits on, first match wins", () => {
 
   it("names unreadable CI on the entry", () => {
     expect(loopOf(pr({ ciState: "unknown" }), [], []).ci).toBe(CI_UNREADABLE);
+  });
+
+  it("says CI GitHub did not start on the entry, with what to do", () => {
+    expect(loopOf(pr({ ciState: "not_run" }), [], []).ci).toBe(CI_NOT_RUN);
+    expect(CI_NOT_RUN).toBe(
+      "GitHub did not start CI for this commit (no job ran). Check the repository's Actions billing or spending limit, then re-run CI.",
+    );
   });
 });

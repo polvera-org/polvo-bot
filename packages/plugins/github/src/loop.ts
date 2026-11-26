@@ -19,6 +19,10 @@ export interface LoopState {
 /** The loop entry's CI line when no CI source could be read. */
 export const CI_UNREADABLE = "CI unreadable — token lacks Actions: Read";
 
+/** CI in words when GitHub started none of the head's failed jobs (`not_run` in `ci.ts`). */
+export const CI_NOT_RUN =
+  "GitHub did not start CI for this commit (no job ran). Check the repository's Actions billing or spending limit, then re-run CI.";
+
 const live = (r: GhRun) => r.state === "queued" || r.state === "running";
 
 /**
@@ -37,7 +41,7 @@ const stopped = (r: GhRun) => r.state === "escalated" || r.state === "failed" ||
 /**
  * `runs` newest first. Precedence: running sync → sync; running review → review; running fix →
  * fix; an open question → answer; the newest run is a review skip the owner must act on → owner;
- * CI pending or unreadable → ci; ready on the head → ready; the newest run stopped short → owner;
+ * CI pending, unreadable or not started → ci; ready on the head → ready; the newest run stopped short → owner;
  * else idle. A `duplicate` skip is not "the newest run": the head's earlier outcome stands.
  */
 export function loopOf(pr: GhPr, runs: GhRun[], questions: GhQuestion[]): LoopState {
@@ -59,7 +63,7 @@ export function loopOf(pr: GhPr, runs: GhRun[], questions: GhQuestion[]): LoopSt
           ? "answer"
           : heldSkip
             ? "owner"
-            : pr.ciState === "pending" || pr.ciState === "unknown"
+            : pr.ciState === "pending" || pr.ciState === "unknown" || pr.ciState === "not_run"
               ? "ci"
               : pr.readySha !== null && pr.readySha === pr.headSha
                 ? "ready"
@@ -71,7 +75,7 @@ export function loopOf(pr: GhPr, runs: GhRun[], questions: GhQuestion[]): LoopSt
     waitingOn,
     round: { used: pr.fixPrs, of: runs.find((r) => r.kind === "fix" && r.roundsMax !== null)?.roundsMax ?? null },
     tries: trying ? { k: Math.max(1, trying.attempts), of: trying.attemptsMax } : null,
-    ci: pr.ciState === "unknown" ? CI_UNREADABLE : pr.ciState,
+    ci: pr.ciState === "unknown" ? CI_UNREADABLE : pr.ciState === "not_run" ? CI_NOT_RUN : pr.ciState,
     lastStop: stop ? { reason: stop.reason, message: stop.message, at: stop.finishedAt ?? stop.createdAt } : null,
   };
 }

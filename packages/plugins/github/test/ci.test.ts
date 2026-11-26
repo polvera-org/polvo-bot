@@ -13,6 +13,7 @@ import {
   foldCi,
   latestRuns,
   logExcerpt,
+  neverStarted,
   storedUnread,
   stripAnsi,
   unreadToStore,
@@ -75,6 +76,40 @@ describe("ci: one state from what could be read", () => {
     expect(timedOut).toMatchObject({ state: "red", failed: [expect.objectContaining({ name: "deploy", runId: 0 })] });
   });
 
+  // Live: the account's Actions credit ran out, and GitHub failed every job within seconds without
+  // giving one a runner. Nothing in the code failed: not red.
+  it("not_run when every failed job never started; one that really failed keeps it red", () => {
+    const notStarted = job({ notStarted: true });
+    const ci = foldCi({ runs: [run({ id: 1, conclusion: "failure" })], failedJobs: [{ ...notStarted, runId: 1 }], checkRuns: [], statuses: [] });
+    expect(ci).toMatchObject({ state: "not_run", failed: [expect.objectContaining({ notStarted: true })] });
+    const mixed = foldCi({
+      runs: [run({ id: 1, conclusion: "failure" })],
+      failedJobs: [{ ...notStarted, runId: 1 }, job({ runId: 1, jobId: 12, name: "lint" })],
+      checkRuns: [],
+      statuses: [],
+    });
+    expect(mixed.state).toBe("red");
+    // A failed run whose jobs could not be read, or a failed status, is a real failure too.
+    expect(foldCi({ runs: [run({ id: 1, conclusion: "failure" }), run({ id: 2, workflow_id: 2, conclusion: "failure" })], failedJobs: [{ ...notStarted, runId: 1 }], checkRuns: [], statuses: [] }).state).toBe("red");
+    expect(foldCi({ runs: [run({ id: 1, conclusion: "failure" })], failedJobs: [{ ...notStarted, runId: 1 }], checkRuns: [], statuses: [{ state: "failure" }] }).state).toBe("red");
+    // Still running: pending, as before.
+    expect(foldCi({ runs: [run({ id: 1, status: "in_progress", conclusion: null })], failedJobs: [notStarted], checkRuns: [], statuses: [] }).state).toBe("pending");
+  });
+
+  // GitHub's "List jobs for a workflow run": `steps` (array), `runner_id` (integer or null) and
+  // `runner_name` (string or null) for each job.
+  it("a job never started: no runner and no step, on that evidence only", () => {
+    expect(neverStarted({ steps: [], runner_id: null, runner_name: null })).toBe(true);
+    expect(neverStarted({ steps: [], runner_id: 0, runner_name: "" })).toBe(true);
+    expect(neverStarted({ steps: [{ name: "Set up job" }], runner_id: null, runner_name: null })).toBe(false);
+    expect(neverStarted({ steps: [], runner_id: 42, runner_name: "GitHub Actions 42" })).toBe(false);
+    expect(neverStarted({ steps: [], runner_id: null, runner_name: "GitHub Actions 42" })).toBe(false);
+    // Fields left out: taken as a job that ran.
+    expect(neverStarted({})).toBe(false);
+    expect(neverStarted({ runner_id: null, runner_name: null })).toBe(false);
+    expect(neverStarted({ steps: [] })).toBe(false);
+  });
+
   it("Actions' own check runs are not counted twice; other apps' are", () => {
     const ci = foldCi({
       runs: [run({ id: 1 })],
@@ -106,6 +141,9 @@ describe("ci: one state from what could be read", () => {
     expect(ciReadyLine({ state: "green", failed: [], reran: false, total: 3 })).toBe("CI: green (3 jobs).");
     expect(ciReadyLine({ state: "green", failed: [], reran: false, total: 1 })).toBe("CI: green (1 job).");
     expect(ciReadyLine({ state: "none", failed: [], reran: false, total: 0 })).toBe("CI: none on this head.");
+    expect(ciReadyLine({ state: "not_run", failed: [job({ notStarted: true })], reran: false, total: 1 })).toBe(
+      "CI: not run. GitHub did not start CI for this commit (no job ran). Check the repository's Actions billing or spending limit, then re-run CI.",
+    );
   });
 
   // Live: a fine-grained token is refused the check runs; "none" was what the other sources said.
