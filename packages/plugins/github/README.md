@@ -18,7 +18,9 @@ limits are in [docs/security.md](../../../docs/security.md).
   trailer (`src/mark.ts`; the key is `POLVO_GITHUB_MARK_KEY`, which the host derives from
   `CREDENTIALS_MASTER_KEY`). A trailer alone, or the bot's id alone, never skips.
 - **Actions:** `github.review` (one COMMENT review from an untrusted, read-only run on the pinned
-  head; Claude only), `github.escalate` (needs-human comment, label and an approval; approve
+  head; Claude only; `maxDiffLines` is optional and absent means no size limit, while a head over
+  a set limit is skipped as `too_large` with one PR comment per head and the loop waits on the
+  owner, `src/size.ts`, `src/loop.ts`), `github.escalate` (needs-human comment, label and an approval; approve
   means "fix it"), `github.fix` (an untrusted edit run on `agent/fix-<pr>-<sha12>`, committed by
   the host, checked in `Sandbox.exec`, published as a stacked PR from `polvo/fix-<pr>-<sha12>`
   into the PR's own branch; a draft
