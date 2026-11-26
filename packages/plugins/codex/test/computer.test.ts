@@ -18,7 +18,7 @@ import { AGENT_BIN_DIR } from "@polvo/kernel/harness";
 import { collectRun, createMemoryLogger, createTestHost, removeRunDirs } from "@polvo/kernel/testing";
 
 import { codexPlugin, createCodexPlugin } from "../src/plugin.js";
-import { CODEX_API_KEY_ENV, CODEX_COMPUTER_CONFIG, CODEX_SANDBOX_NOTE } from "../src/profile.js";
+import { CODEX_API_KEY_ENV, CODEX_BASE_CONFIG, CODEX_COMPUTER_CONFIG, CODEX_SANDBOX_NOTE } from "../src/profile.js";
 import { API_KEY, PROFILE, SHELL_CALL, harness, permissions, say, shellPermission, tempStateDir } from "./support.js";
 
 const made: RunRequest[] = [];
@@ -78,15 +78,18 @@ describe("a computer run on Codex", () => {
       "developer_instructions",
       "features",
       "shell_environment_policy",
+      "skills",
     ]);
+    // The base, plus only the command environment.
+    expect(config).toMatchObject(CODEX_BASE_CONFIG);
   });
 
-  it("a standard run keeps its per-run HOME and no CODEX_CONFIG", async () => {
+  it("a standard run keeps its per-run HOME and gets the base config, without the command environment", async () => {
     const req = request();
     await collectRun(await optedIn().start(req));
     const { env } = launched(req);
     expect(env.HOME).toBe(join(req.runDir, "codex-user"));
-    expect(env.CODEX_CONFIG).toBeUndefined();
+    expect(JSON.parse(env.CODEX_CONFIG!)).toEqual(CODEX_BASE_CONFIG);
   });
 
   it("launches `/bin/sh` with node from the host and the adapter from the harness root", async () => {

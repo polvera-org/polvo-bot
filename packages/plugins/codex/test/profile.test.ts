@@ -7,6 +7,7 @@ import { tempRunRequest } from "@polvo/kernel/testing";
 
 import {
   API_KEY_AUTH_REQUEST,
+  CODEX_BASE_CONFIG,
   CODEX_FORBIDDEN_MODES,
   CODEX_MODES,
   LAUNCH_SCRIPT,
@@ -103,7 +104,7 @@ describe("the codex profile", () => {
     expect(argv.slice(4)).toEqual([signInFile(req, auth), process.execPath, BINS.codex]);
     expect(signInFile(req, auth)).toBe("/home/dev/.codex/auth.json");
     expect(LAUNCH_SCRIPT).toContain('h="${CODEX_HOME:?}"');
-    expect(env).toEqual({ INITIAL_AGENT_MODE: "read-only" });
+    expect(env).toEqual({ INITIAL_AGENT_MODE: "read-only", CODEX_CONFIG: JSON.stringify(CODEX_BASE_CONFIG) });
   });
 });
 

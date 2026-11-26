@@ -19,8 +19,9 @@
 // engine's env as it is: HOME is the computer's (tool homes, `~/.gitconfig`), PATH the engine's
 // (the gh shim first), and CODEX_HOME stays the separate state folder above, so a `~/.codex` in
 // the computer's HOME is never read. `CODEX_COMPUTER_CONFIG` pins Codex's command environment:
-// every variable of the run (broker, proxy, git) reaches `git` and `gh`, never the API key; no
-// login shell, so the image's /etc/profile cannot put its own PATH in front of the shims.
+// every variable of the run (broker, proxy, git) reaches `git` and `gh`, never the API key.
+// Every run (`CODEX_BASE_CONFIG`): no login shell, so the image's /etc/profile cannot put its own
+// PATH in front of the shims; Codex's bundled skills off; the sandbox note.
 //
 // The launch is a small `/bin/sh` step, run as the run user before it execs the adapter: it removes
 // what in CODEX_HOME can start programs or steer the agent (a run's shell command can write there,
@@ -111,43 +112,56 @@ export const CODEX_HOME_CONTROL = [
 ];
 
 /**
- * Said to the model in a computer run (`developer_instructions`; the adapter puts polvo's own
- * instructions after it). Codex's sandbox cannot start under polvo, so a command tried in it first
- * fails ("bwrap: loopback: Failed RTM_NEWADDR"), runs again escalated, and the model reports the
- * failure. Asked to escalate from the first attempt, it did (PATH probe below, one run, a prompt
- * that did not ask for it): one request to the host per command, without the failed try. Text only: a model that ignores it falls
- * back to the failed try and the escalation, never to a command the host is not asked about.
+ * Said to the model (`developer_instructions`; the adapter puts polvo's own instructions after
+ * it). Codex's sandbox cannot start under polvo, so a command tried in it first fails ("bwrap:
+ * loopback: Failed RTM_NEWADDR"), runs again escalated, and the model reports the failure; a
+ * standard run hits the same double attempt (probed). Asked to escalate from the first attempt, it
+ * did (PATH probe below, one run, a prompt that did not ask for it): one request to the host per
+ * command, without the failed try. Text only: a model that ignores it falls back to the failed try
+ * and the escalation, never to a command the host is not asked about.
  */
 export const CODEX_SANDBOX_NOTE =
   "Codex's own sandbox cannot start on this computer. Request escalated permissions (run outside the sandbox) for every shell command, from its first attempt: the host is asked for each one.";
 
 /**
- * `CODEX_CONFIG` for a computer run. No secret in it.
+ * `CODEX_CONFIG` for every run. No secret in it.
  *
- * `shell_environment_policy`: commands get the run's whole environment (the broker's, proxy and
- * git variables included, whatever their names), except the API key. Probed on adapter 2.12.0
- * (2026-11-26, names only): without it an escalated command already saw `*_TOKEN*`, `*_KEY*` and
- * `*_SECRET*` names; with it the same, and `exclude` dropped a name. Pinned so a Codex default that
- * starts filtering cannot cut the computer's variables.
+ * `skills.bundled.enabled: false` hides Codex's bundled skills (`imagegen`, `openai-docs`,
+ * `skill-creator`, `skill-installer`) from the model's skill list (probed on adapter 2.12.0 /
+ * Codex 0.171.0, 2026-11-26); the agent's own skills come through the session folder.
  *
- * `allow_login_shell: false` and `features.shell_snapshot: false` keep the engine's PATH (the
- * agent's shims first). PATH probe (adapter 2.12.0, Codex 0.171.0, 2026-11-26; a `.profile` that
- * resets PATH as Debian's /etc/profile does in the image, a fake `gh` first on the adapter's PATH):
- * by default a command runs in a login shell and sources a snapshot Codex took of a login shell at
- * session start, both with the profile's PATH, so `gh` was not the shim (in the image: "gh: command
- * not found"). Snapshot off alone: still the profile's PATH. Login shell off: the adapter's PATH,
- * after only Codex's own helper folders (`rg`, `apply_patch`, its sandbox helper), so `gh` is the
- * shim. Snapshot off as well, so no login shell runs at session start either.
+ * `allow_login_shell: false` and `features.shell_snapshot: false` keep the launch's PATH. PATH
+ * probe (adapter 2.12.0, Codex 0.171.0, 2026-11-26; a `.profile` that resets PATH as Debian's
+ * /etc/profile does in the image, a fake `gh` first on the adapter's PATH): by default a command
+ * runs in a login shell and sources a snapshot Codex took of a login shell at session start, both
+ * with the profile's PATH, so `gh` was not the shim (in the image: "gh: command not found").
+ * Snapshot off alone: still the profile's PATH. Login shell off: the adapter's PATH, after only
+ * Codex's own helper folders (`rg`, `apply_patch`, its sandbox helper), so `gh` is the shim.
+ * Snapshot off as well, so no login shell runs at session start either. A standard run hit the
+ * same login shell (probed), so it is off there too.
+ */
+export const CODEX_BASE_CONFIG = {
+  skills: { bundled: { enabled: false } },
+  allow_login_shell: false,
+  features: { shell_snapshot: false },
+  developer_instructions: CODEX_SANDBOX_NOTE,
+};
+
+/**
+ * `CODEX_CONFIG` for a computer run: the base, plus `shell_environment_policy`. Commands get the
+ * run's whole environment (the broker's, proxy and git variables included, whatever their names),
+ * except the API key. Probed on adapter 2.12.0 (2026-11-26, names only): without it an escalated
+ * command already saw `*_TOKEN*`, `*_KEY*` and `*_SECRET*` names; with it the same, and `exclude`
+ * dropped a name. Pinned so a Codex default that starts filtering cannot cut the computer's
+ * variables. A standard run keeps Codex's default.
  */
 export const CODEX_COMPUTER_CONFIG = {
+  ...CODEX_BASE_CONFIG,
   shell_environment_policy: {
     inherit: "all",
     ignore_default_excludes: true,
     exclude: [CODEX_API_KEY_ENV, "OPENAI_API_KEY"],
   },
-  allow_login_shell: false,
-  features: { shell_snapshot: false },
-  developer_instructions: CODEX_SANDBOX_NOTE,
 };
 
 /** `/bin/sh -c LAUNCH_SCRIPT codex-launch <sign-in file> <node> <adapter>`, as the run user. */
@@ -281,7 +295,7 @@ function launch(o: CodexProfileOptions, i: LaunchInput): { argv: string[]; env: 
       ...(path !== undefined && path !== req.env.PATH ? { PATH: path } : {}),
       // The mode a new or loaded session starts in (spike 2: load resets to it); set again after.
       INITIAL_AGENT_MODE: CODEX_MODES.read,
-      ...(computer ? { CODEX_CONFIG: JSON.stringify(CODEX_COMPUTER_CONFIG) } : {}),
+      CODEX_CONFIG: JSON.stringify(computer ? CODEX_COMPUTER_CONFIG : CODEX_BASE_CONFIG),
     },
   };
 }
