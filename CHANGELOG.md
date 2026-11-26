@@ -38,6 +38,19 @@
   `POLVO_ANTIGRAVITY_BIN`, ...) and `POLVO_HARNESS_AUTO_INSTALL` take any recipe id.
   [apps/api/README.md](apps/api/README.md#configuration)
 
+### The chat: one status line
+
+- **One line under the message box** replaces the folder picker, the worktree indicator and the
+  Work and pull request strips above it: the branch, where it goes, "2 commits behind, 2 commits
+  ahead of dev", uncommitted files with added and removed lines in green and red, and the open
+  pull request as a link. The branch is a menu of the agent's folders; another folder starts a
+  new conversation, and a dialog says so first.
+- **The Changes sheet** opens from that line and holds the work rows, keeping and discarding,
+  **Fetch and sync** and the pull requests. A conflict offers "Ask the agent to resolve".
+  [docs/github.md](docs/github.md#the-agents-computer-real-git-and-gh)
+- **The composer** grows to full width on a long message with its controls on a row below, has
+  one Send or Stop button, and long error lines wrap instead of scrolling sideways.
+
 ### Chats you can delete, quieter run notices
 
 - **Delete chat** in a chat's menu, after a confirm: the chat, its messages, runs and files go;
@@ -212,8 +225,8 @@ packages a change touched. `pnpm checks` runs everything CI runs on one machine.
   "Agent's computer".
 - **Adopt, not fold.** A computer run's commits go into the chat's branch at run end and before a
   merge or check reads it. [docs/orchestration.md](docs/orchestration.md#computer-runs-the-agents-own-commits)
-- **Work strip** above the message box (branch, pushed and unpushed commits, pull request, checks,
-  View changes), a **Network** section in each run's details, and the space's hosts in Settings ›
+- **Work rows** in the chat (branch, pushed and unpushed commits, pull request, checks,
+  View changes; since moved into the Changes sheet, see "One status line" above), a **Network** section in each run's details, and the space's hosts in Settings ›
   Security. A computer run is not offered the proposal tools or the GitHub chat tools.
 - **New routes:** `GET /api/threads/:id/work`, `GET /api/sessions/:id/work/diff`,
   `GET /api/runs/:id/egress`, `GET /api/space/egress`. New tables `run_egress` and `session_work`;

@@ -49,7 +49,7 @@ works without asking, with a shell. What changes for it, on a deployed host only
 - **Real git.** The folder's `origin` is the GitHub repository; the agent commits, fetches and
   pushes. Its commits are adopted into the chat's branch at run end instead of being turned into
   unsaved changes ([orchestration.md](orchestration.md#computer-runs-the-agents-own-commits)).
-- **The Work strip** reads `session_work`: one row per chat and folder with the pushed branch, its
+- **The chat's status line and Changes sheet** read `session_work`: one row per chat and folder with the pushed branch, its
   head, unpushed commits, the pull request (number, state, draft, base) and the checks on its head,
   kept up to date from GitHub by the work watcher.
 

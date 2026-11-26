@@ -548,10 +548,14 @@ A computer run is not offered `git_status`, the four proposal tools, `github_lis
 `github_comment` or `github_label`. Its commits are taken into the chat's branch at the end of the
 run (and before a merge or check reads the branch), not undone into unsaved changes.
 
-**The Work strip.** Above the message box, a computer run's chat shows one row per folder with
-pushed or unpushed work, and its helpers' rows: the branch, pushed and unpushed commits, the pull
-request and its state, the checks on its head, **View changes** and **Open on GitHub**. Nothing
-there needs approval. Polvo reads it from GitHub with this connection after each computer run and
+**The status line and the Changes sheet.** Under the message box, one line says the folder's
+state: the branch (a menu of the folders the agent may work in; picking another starts a new
+conversation, after a question), the branch it goes into, how far it is from there ("2 commits
+behind, 2 commits ahead of dev"), uncommitted files with their added and removed lines, and the
+open pull request as a link. The middle of the line opens the **Changes** sheet: one row per
+folder with pushed or unpushed work, and its helpers' rows, with the pull request and its state,
+the checks on its head, **View changes**, **Open on GitHub**, keeping and discarding, and **Fetch
+and sync**. On a conflict the sheet offers to ask the agent to resolve it. Polvo reads the rows from GitHub with this connection after each computer run and
 about once a minute (`GET /api/threads/:id/work`). A pull request counts as the chat's when its head
 commit is in the chat's history and the bot account opened it. Flags: "Pushed outside polvo/" and
 "History was rewritten".
