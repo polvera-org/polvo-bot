@@ -75,6 +75,37 @@ describe("stream mapping", () => {
     expect(tools[0]!.input).toEqual({ file_path: "/work/wt/x.txt", content: "hi" });
   });
 
+  it("CLI 2.1.332 (the pin, O-1): skill, app tool, write, two deny rules and a permission-tool no, then the reply", () => {
+    // Recorded on Linux on 2026-11-26 with buildClaudeArgs' argv for an edit run with the
+    // permission tool; the probe's permission tool answered deny.
+    const events = mapFixture("cli-2.1.332");
+    const ends = ofKind(events, "tool").filter((t) => t.phase === "end");
+    expect(ends.map((t) => [t.name, t.origin, t.summary, t.ok])).toEqual([
+      ["Skill", "harness", "Skill polvo:sentinel", true],
+      ["mcp__polvo__echo", "app", "echo", true],
+      ["Write", "harness", "Write out.txt", true],
+      ["Read", "harness", "Read .env", false],
+      ["Bash", "harness", "Bash curl -s https://example.com", false],
+      ["Bash", "harness", "Bash touch /outside/outside.txt", false],
+    ]);
+    expect(ofKind(events, "turn")).toHaveLength(7);
+    expect(ofKind(events, "error")).toEqual([]);
+    expect(ofKind(events, "usage")[0]).toEqual({
+      kind: "usage",
+      inputTokens: 80_553,
+      outputTokens: 762,
+      mode: "total",
+    });
+    expect(ofKind(events, "cost")[0]).toMatchObject({ microusd: 3_477, estimated: false });
+    expect(events.at(-1)).toMatchObject({
+      kind: "result",
+      ok: true,
+      text: "QUOKKA-7731",
+      stopReason: "end_turn",
+      numTurns: 8,
+    });
+  });
+
   it("text deltas add up to the whole message", () => {
     const events = mapFixture("summary");
     const texts = ofKind(events, "text");
