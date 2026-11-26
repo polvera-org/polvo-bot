@@ -1,11 +1,14 @@
 // `session/request_permission` → the answer (design §4.3). The host answers every request itself,
 // in a fixed order: polvo's own tools are gated by polvo's tool pipeline; summary and untrusted
 // runs refuse everything; a read run refuses changes and commands; anything naming a control file
-// is refused; an unasked run allows and records it; otherwise the owner is asked through the
+// is refused; a file change wholly inside the agent's own memory folder is allowed (agent memory
+// design 2.6); an unasked run allows and records it; otherwise the owner is asked through the
 // `RunPermissions` service, and without it the answer is no.
 //
 // Options are picked by `kind` only, never by id, and an "always" option is never chosen: polvo
 // keeps its own rules, the agent must not keep one.
+import { isAbsolute, relative, resolve, sep } from "node:path";
+
 import { clip, isRecord } from "@polvo/base";
 import type { RunPermissionRequest, RunRequest } from "@polvo/kernel";
 
@@ -104,6 +107,54 @@ function controlFileNamed(i: BridgeInput, view: ToolCallView, input: Record<stri
   return null;
 }
 
+/** File changes allowed without asking when every path is inside an allowed root. Never `move`. */
+const ROOTED_KINDS = new Set(["edit", "delete"]);
+
+/** `path` lies strictly inside `root`, both resolved (`..` folded): never `root` itself or a sibling. */
+function insideRoot(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/** Every path, resolved against `cwd`, lies strictly inside one of `roots`; false for none. */
+function insideAny(paths: string[], roots: string[], cwd: string): boolean {
+  if (paths.length === 0 || roots.length === 0) return false;
+  const rs = roots.map((r) => resolve(r));
+  return paths.every((p) => p !== "" && rs.some((r) => insideRoot(r, resolve(cwd, p))));
+}
+
+/**
+ * Paths a request's raw input names besides its locations: string fields whose key reads as a path
+ * (`file_path`, `Path`, `destination`, not `file_text`), and the keys of a `changes` map (a patch over many files).
+ * Each must be inside too, so a call whose locations list only some of its files is still asked.
+ */
+function rawPaths(raw: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(raw)) {
+    if (k === "changes" && isRecord(v)) out.push(...Object.keys(v));
+    else if (/path|file|dest|target|source/i.test(k) && !/text|content/i.test(k)) {
+      if (typeof v === "string") out.push(v);
+      else if (Array.isArray(v)) out.push(...v.filter((x): x is string => typeof x === "string"));
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether a file change touches only the agent's own folders (agent memory design 2.6): an edit or
+ * delete, not a polvo tool, whose every path is inside `req.memoryDir`. A lexical check: paths are
+ * resolved against the session's cwd (`req.workdir`) with `..` folded, nothing read from the disk
+ * (this layer never touches it), so a link inside the folder is not followed. The memory link in
+ * the checkout (`.polvo/memory/<agent>/`) is not mapped: the request does not carry the agent's
+ * slug, so such a path is asked as before. Null `memoryDir` (an untrusted run): never.
+ */
+function ownFoldersOnly(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): boolean {
+  if (!ROOTED_KINDS.has(view.kind) || i.profile.appTool(view)) return false;
+  const roots = [i.req.memoryDir].filter((d): d is string => !!d);
+  const paths = [...pathsOf(i.profile, view), ...rawPaths(view.rawInput ?? {}), ...rawPaths(request.input)];
+  return insideAny(paths, roots, i.req.workdir);
+}
+
 function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): Decision | null {
   const { req, profile } = i;
   const app = profile.appTool(view);
@@ -114,6 +165,7 @@ function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissio
     return { allow: false, message: "this run may read only, so it may not change files or run commands" };
   const control = controlFileNamed(i, view, request.input);
   if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
+  if (ownFoldersOnly(i, view, request)) return { allow: true, notice: false };
   return null;
 }
 

@@ -209,6 +209,87 @@ describe("answerPermission", () => {
   });
 });
 
+// Agent memory design 2.6: a file change wholly inside the agent's own memory folder needs no
+// owner's yes; anything else is asked exactly as before.
+describe("the agent's own memory folder", () => {
+  const MEM = "/mem/agent";
+  const edit = (paths: string[], over: Record<string, unknown> = {}) => ({
+    toolCallId: "m1",
+    kind: "edit",
+    title: "Edit",
+    locations: paths.map((path) => ({ path })),
+    ...over,
+  });
+
+  it("an edit inside it is allowed without a question or a notice", async () => {
+    for (const toolCall of [
+      edit([`${MEM}/MEMORY.md`]),
+      edit([`${MEM}/notes/a.md`, `${MEM}/b.md`]),
+      { toolCallId: "m2", kind: "delete", title: "Delete", locations: [{ path: `${MEM}/old.md` }] },
+      { toolCallId: "m3", kind: "edit", title: "Write", content: [{ type: "diff", path: `${MEM}/x.md`, newText: "y" }] },
+    ]) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toEqual([]);
+      expect(permissions!.allowedLog).toEqual([]);
+    }
+  });
+
+  const asked: [string, Record<string, unknown>, Partial<RunRequest>][] = [
+    ["an edit outside it", edit(["/w/a.ts"]), { memoryDir: MEM }],
+    ["mixed paths", edit([`${MEM}/a.md`, "/w/a.ts"]), { memoryDir: MEM }],
+    ["a `..` escape", edit([`${MEM}/../other/a.md`]), { memoryDir: MEM }],
+    ["a sibling folder sharing its prefix", edit(["/mem/agent-evil/a.md"]), { memoryDir: MEM }],
+    ["the folder itself", { toolCallId: "m4", kind: "delete", title: "Delete", locations: [{ path: MEM }] }, { memoryDir: MEM }],
+    ["no memory folder (an untrusted run's null)", edit([`${MEM}/a.md`]), { memoryDir: null }],
+    ["no path at all", { toolCallId: "m5", kind: "edit", title: `Edit ${MEM}/a.md` }, { memoryDir: MEM }],
+    ["a raw input path outside", edit([`${MEM}/a.md`], { rawInput: { changes: { [`${MEM}/a.md`]: {}, "/w/b.ts": {} } } }), { memoryDir: MEM }],
+    ["a move into it", { toolCallId: "m6", kind: "move", title: "Move", locations: [{ path: `${MEM}/a.md` }] }, { memoryDir: MEM }],
+    [
+      "a shell command naming it",
+      { toolCallId: "m7", kind: "execute", title: `echo x > ${MEM}/a.md`, rawInput: { command: `echo x > ${MEM}/a.md` }, locations: [{ path: `${MEM}/a.md` }] },
+      { memoryDir: MEM },
+    ],
+    ["the link in the checkout (not mapped)", edit([".polvo/memory/agent/MEMORY.md"]), { memoryDir: MEM }],
+  ];
+  for (const [name, toolCall, request] of asked)
+    it(`${name} is asked`, async () => {
+      const { answer, permissions } = await ask({ toolCall, request });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toHaveLength(1);
+    });
+
+  it("a relative path is resolved against the session's cwd", async () => {
+    const r = req();
+    const permissions = fakePermissions();
+    const answer = await answerPermission({
+      params: { toolCall: edit(["notes/a.md"]), options: ALL },
+      state: createEventState(),
+      profile: TEST_PROFILE,
+      req: { ...r, memoryDir: `${r.workdir}/mem` },
+      options: testOptions({ permissions }),
+    });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions.asked).toHaveLength(1);
+    const inside = fakePermissions();
+    const ok = await answerPermission({
+      params: { toolCall: edit(["../mem/a.md"]), options: ALL },
+      state: createEventState(),
+      profile: TEST_PROFILE,
+      req: { ...r, memoryDir: `${r.workdir}/../mem` },
+      options: testOptions({ permissions: inside }),
+    });
+    expect(ok).toEqual(ALLOW);
+    expect(inside.asked).toEqual([]);
+  });
+
+  it("a read run still refuses an edit inside it", async () => {
+    const { answer, permissions } = await ask({ toolCall: edit([`${MEM}/a.md`]), request: { memoryDir: MEM, permission: "read" } });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.asked).toEqual([]);
+  });
+});
+
 describe("unasked", () => {
   const o = testOptions({ approvals: "auto" });
   it("never for summary, untrusted, read or a root run user; auto needs no proxy route", () => {
