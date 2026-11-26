@@ -1,6 +1,6 @@
 // Per-run files the CLI reads: the settings, the MCP config (holds the bearer token), the agent's instructions
 // and the skills plugin. All of them live in `req.runDir`, never in the checkout (SKL-6).
-import { chmod, chown, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, chown, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { skillDirName, skillMarkdown } from "@polvo/acp";
@@ -84,8 +84,18 @@ export async function writeSkillsPlugin(dir: string, skills: RunSkill[], req: Ru
       await writePrivate(insideDir(root, f.path), f.content, req);
     }
   }
-  // Directories need the group bit too; walk the few we created.
-  await own(dir, req, DIR_MODE);
+  // Every folder, not just the top one: the run user (users isolation) is only in the run's
+  // group, so a folder left with the host's group shuts it out of the skills inside, and the CLI
+  // drops the plugin without a word.
+  for (const d of await foldersIn(dir)) await own(d, req, DIR_MODE);
+}
+
+/** `dir` and every folder under it. Written by the host just now: no links to follow. */
+async function foldersIn(dir: string): Promise<string[]> {
+  const found = [dir];
+  for (const e of await readdir(dir, { withFileTypes: true }))
+    if (e.isDirectory()) found.push(...(await foldersIn(join(dir, e.name))));
+  return found;
 }
 
 /** Writes what the run needs into `req.runDir`. Throws on a bad skill file path. */
