@@ -590,6 +590,10 @@ stays here until someone checks it, then moves out with the date and the result.
   seen end to end: a real push and pull request from an approval, a real Claude or Cursor run
   calling the proposal tools, the 60-second watcher moving a stacked pull request's base after
   the lower one merges, and the proposal limits.
+- **Open pull requests without asking.** Tested with the fake GitHub and with a run's scope marked
+  as working without asking (the test engines cannot pass the real gate). Not yet seen live: a
+  real Claude Code run that works without asking calling `propose_pull_request` in a folder with
+  the switch on, the pull request opening on GitHub, and the chat's note and audit rows after it.
 
 Evidence for the first four: [the S7 and S8 spikes](research/workspace-container-spike-s7-s8.md).
 
@@ -627,8 +631,8 @@ How they work: [orchestration.md](orchestration.md#pull-request-proposals). What
 - **Branch names are made by the server** (`polvo/<slug>`, create-only, never forced). The agent
   picks no branch and no base, only `stack: auto|none`. CI paths are refused at propose time and
   again at push, measured against the real base.
-- **Only the owner approves.** Every write route calls `requireSpaceOwner`, and a harness cannot
-  reach the API.
+- **Only the owner approves**, unless the folder opens pull requests without asking (below).
+  Every write route calls `requireSpaceOwner`, and a harness cannot reach the API.
 - **An approval is bound to what the owner saw.** The decision carries the commit (`tipSha`) and a
   hash of the title, body and draft (`textVersion`). If the agent changed either since the card was
   drawn, the answer is `changed` and nothing is pushed. "Approve stack" carries the pair for every
@@ -653,11 +657,46 @@ How they work: [orchestration.md](orchestration.md#pull-request-proposals). What
 
 Accepted: a retarget after a lower pull request merges needs no new approval. It moves no code,
 and the card says it will happen. Channel-origin runs (Slack, Telegram) can still reach the tools;
-every push still needs the owner's approval.
+every push still needs the owner's approval, except in a folder that opens pull requests without
+asking, where a channel-origin run that works without asking is treated like any other.
 
 A computer run is not offered these tools (nor `github_list_prs`, `github_comment`,
 `github_label`): it pushes and opens pull requests itself with git and gh, with no approval card.
 See [The agent's computer](#the-agents-computer).
+
+### Open pull requests without asking
+
+A folder's switch (Settings › Folders, `workspaces.open_prs_unasked`, off by default). Switching it
+is the space owner's alone (403 for a member) and audited as `workspace.open_prs_unasked`.
+
+**What it removes:** the owner's click before code leaves the server for GitHub. A proposal goes
+out with no card when the folder's switch is on and the caller is either:
+
+- an agent's run that works without asking: the run's `autonomous`, set from the one gate of
+  [Work without asking](#work-without-asking-one-space-no-secrets-beside-it). An untrusted,
+  read-only or summary run, a run whose harness is on another sign-in (`ownLoginAutonomy: false`),
+  a server that cannot prove its walls, and a run of an agent whose "Work without asking" is off
+  (and whose plugin's Approvals is not Auto) never pass it, so they get the card as before. An
+  untrusted run has no proposal tools at all; or
+- the owner, with "Open a pull request" in a chat: the card is answered at once in their name.
+
+**What still holds** (the host's approval is `approveLocked`, the same as the owner's, and the
+same publish): the agent holds no key; Polvo names the branch (`polvo/<slug>`, create-only, never
+forced) and picks the base; CI paths are refused at propose and at push; the range is measured
+again before the push; a stacked one waits for the one under it; title and body are cleaned,
+labelled and redacted; a merged child is refused (`merged_into_lead`); the tool still needs the
+run's lease of its copy, and the lead chat's lock holds;
+new commits on an open pull request still need the owner; nothing merges; the plain card (push
+only, an extra folder, no proposals) always asks. Unasked approvals and publishes are audited as
+`system` with `unasked: true` and who they were for, and the chat says what went out.
+
+**What bounds the number.** No rate cap was added. Today: one live proposal per chat and folder
+(`propose_pull_request` refuses a second with `exists`), 10 live per lead chat and 50 per space,
+counted with `open` ones, so at most that many open at once; and a run's own turn, time and
+spending limits. A pull request that merges or closes frees its slot, so over time a looping agent
+in a folder with this on could open one pull request after another, each after its previous one
+closed. Branch protection on GitHub, and the review queue, are where the owner sees and stops
+that.
 
 ## Orchestration: accepted risks
 

@@ -585,7 +585,7 @@ Session actions (`engine.sessions`):
 | `status`, `diff`, `diffFile` | Always allowed, also during a run                                                                                                                                                                                                                                                               |
 | `commit`                     | As the owner. `busy` while a run holds the folder                                                                                                                                                                                                                                               |
 | `discard`                    | Removes checkout and branch. `needsConfirm` first when there is unsaved work. `busy` during a run                                                                                                                                                                                               |
-| `requestPr({ pushOnly? })`   | Refuses with uncommitted changes, with nothing to push, or with no remote. Otherwise creates an approval bound to branch, commit, remote, base, title                                                                                                                                           |
+| `requestPr({ pushOnly? })`   | Refuses with uncommitted changes, with nothing to push, or with no remote. Otherwise creates an approval bound to branch, commit, remote, base, title. A chat's main folder with `openPrsUnasked` (and proposals registered, not `pushOnly`): the approval is decided at once in the owner's name |
 | on approve                   | Consumes the approval, checks that branch, tip, cleanliness and remote still equal the binding, pushes with `credentials.withGitAuth`, opens the pull request, posts a system line with the link, audits. If anything changed since the card was shown nothing is pushed and the thread says so |
 
 `post` (the kernel's) redacts text and card before storing. `prepareWorkspace` clones a
@@ -1044,7 +1044,9 @@ helper, the budget bound, approvals through three levels, the events the chat fo
 ## Pull request proposals and the review queue
 
 `src/proposals/` holds the proposals service, `orchestration.proposals` (`propose`, `update`,
-`withdraw`, `decide`, `approveStack`, `list`, `forThread`, `diff`), made by
+`withdraw`, `decide`, `approveStack`, `openUnasked`, `list`, `forThread`, `diff`; `openUnasked`
+is the host's approval where `unaskedAllowed` says the folder opens pull requests without asking
+for this caller), made by
 `createProposalExtension` (`extension.ts`) with the denied-card listener and the `pullRequests`
 port; the publish step (around `publishBranch` of `src/sessions/publish.ts`, which the plain
 card uses too), stack rules, the watcher (`WATCH_INTERVAL_MS`, 60 s) and the agent tools (`git_status`, `propose_pull_request`,

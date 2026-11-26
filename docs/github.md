@@ -496,13 +496,16 @@ that Polvo itself runs, so the token stays in Polvo:
 | Tool | What it does |
 | --- | --- |
 | `git_status` | Branch, base, how far ahead or behind, unsaved files, and this chat's pull request proposal |
-| `propose_pull_request` | Proposes the chat's branch as a pull request: `title`, `body`, `draft?`, `stack?` (`auto` or `none`), and `child?` for a lead proposing for a stacked child. Unsaved work is committed first. Nothing is sent |
+| `propose_pull_request` | Proposes the chat's branch as a pull request: `title`, `body`, `draft?`, `stack?` (`auto` or `none`), and `child?` for a lead proposing for a stacked child. Unsaved work is committed first. Nothing is sent, unless the folder opens pull requests without asking (below) |
 | `update_pull_request` | Changes a proposal's title, body or draft, or re-reads the branch (`refresh`). On an open pull request the change waits for you |
 | `withdraw_pull_request` | Takes back a proposal that is not approved yet |
 | `list_pull_requests` | This chat's proposals and where each stands |
 
 A proposal appears on the lead chat, and **you** approve it there; only then does Polvo push and
-open the pull request. The agent chooses no branch name and no base: Polvo makes the name
+open the pull request. The exception is a folder with **Open pull requests without asking** on
+(Settings › Folders): there a run that works without asking has its proposal approved by Polvo at
+once, and the pull request opens before the tool answers. You review it on GitHub or in the review
+queue. See [orchestration.md](orchestration.md#pull-request-proposals). The agent chooses no branch name and no base: Polvo makes the name
 (`polvo/<slug>`) and picks the base. An agent cannot push, force-push, delete, merge, close or
 approve. A child does not get `propose_pull_request`: its lead proposes for it. A run on untrusted
 content gets none of these tools. How proposals, stacks and approvals work:
