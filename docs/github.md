@@ -336,6 +336,27 @@ needs you. Each step is a run you can see on the GitHub screen.
    Check the repository's Actions billing or spending limit, then re-run CI." Polvo reads this
    from the Actions jobs alone: GitHub's own message about the payment is in the check runs'
    annotations, which a fine-grained token cannot read.
+
+   **Fixes wait for CI.** Where GitHub CI checks the fixes (**Checks before landing** on "GitHub
+   CI", below), a fix on a commit whose CI GitHub did not start would land with no check at all.
+   So the review still runs and posts, but Bram's fix and the base sync wait: they are skipped
+   with the reason `ci_not_run` before anything is spent (no fix round, no try, none of the day's
+   fix runs) and nothing is pushed. The fix says so once per commit on the pull request, in a
+   comment "polvo is waiting for CI" that starts "Fixes are paused until CI runs." and goes on
+   with the sentence above; no label is added. The Review page's loop entry keeps waiting on you
+   with that CI sentence, and its details add **Fixes**: "Fixes are paused until CI runs." Answers
+   whose fix waited show as "Answered, not started", with the same words. If the fix starts
+   before Polvo has read CI on the new commit, the fix reads it itself first.
+
+   Nothing more is needed from you than getting CI to run. When CI on the same commit then
+   passes (or the commit has no CI), the waiting fix of the review's findings starts once by
+   itself, without a second review of the commit; a waiting base sync goes again if the pull
+   request is still behind or in conflict; waiting answers fire again once CI has finished. When
+   CI fails instead, it goes the usual way: one re-run, then the CI fix. A new commit starts the
+   loop afresh. Starting the waiting fix takes the trigger event `ci_resumed` and the step "Fix
+   what the review found, now CI runs", which "Review and fix issues" has from version 5: an
+   automation installed earlier shows an update in Automations; until it is taken, its fix waits
+   for the next commit. In Polvo's sandbox mode nothing waits: the sandbox checks the fix.
 5. **Ready.** A clean review, no open question and CI green on that exact commit: one "Ready to
    merge" comment, for example:
 
@@ -361,7 +382,9 @@ needs you. Each step is a run you can see on the GitHub screen.
 
 - **GitHub CI** (`ci`, the default): Bram's fix goes onto the branch without Polvo running
   anything, and GitHub CI on the pull request decides. A red CI is the next round. On a
-  repository where CI never ran, Polvo runs your checks in its sandbox instead.
+  repository where Polvo has not yet seen GitHub CI on any pull request, Polvo runs your checks
+  in its sandbox instead. CI that GitHub did not start counts as seen: the workflows are there,
+  so fixes wait for CI rather than fall back to the sandbox (step 4).
 - **Polvo sandbox** (`sandbox`): your checks run in Polvo's sandbox before a fix lands, as
   described [above](#fix-pull-requests-stacked-on-yours). A check that fails only in the sandbox
   while GitHub CI is green on that commit does not hold the pull request back; the ready comment
@@ -375,6 +398,7 @@ needs you. Each step is a run you can see on the GitHub screen.
 | Tries within one fix or sync | 4 under "Review and fix issues" | `attempts` |
 | Base syncs per pull request | 3, at most 10 | `syncsPerPr` |
 | CI re-run, and CI fix fired | once per commit | fixed |
+| A fix or sync that waited for CI, started again | once per wait, when CI ran green | fixed |
 | A red CI waits for the pull request's first review | 3 hours | fixed |
 
 **One change at a time on a head.** A fix and a base sync never run on the same head of a pull
