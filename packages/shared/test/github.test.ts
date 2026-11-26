@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import {
   applyGithubRepoPatch,
@@ -16,6 +17,7 @@ import {
   githubRepoPatch,
   githubRepoSettingsDefaults,
   githubReviewNodeConfig,
+  GITHUB_SUGGESTED_DIFF_LINES,
   githubRunSchema,
   githubTokenProblem,
   GITHUB_TOKEN_FORMAT_MESSAGE,
@@ -209,6 +211,19 @@ describe("github nodes", () => {
     ).toBe("standard");
     expect(githubEscalateNodeConfig.parse({ reviewId: ID }).label).toBe("needs-human");
     expect(githubEscalateNodeConfig.safeParse({ reviewId: ID, extra: 1 }).success).toBe(false);
+  });
+
+  it("the size limit is off unless a number is stored, and a stored number round-trips", () => {
+    const base = { repo: "a/b", prNumber: 1, headSha: SHA, agentId: "x" };
+    expect(githubReviewNodeConfig.parse(base).maxDiffLines).toBeUndefined();
+    expect(githubReviewNodeConfig.parse({ ...base, maxDiffLines: 3000 }).maxDiffLines).toBe(3000);
+    expect(githubReviewNodeConfig.parse({ ...base, maxDiffLines: 8000 }).maxDiffLines).toBe(8000);
+    expect(githubReviewNodeConfig.safeParse({ ...base, maxDiffLines: 99 }).success).toBe(false);
+    expect(githubReviewNodeConfig.safeParse({ ...base, maxDiffLines: 20_001 }).success).toBe(false);
+    const field = (z.toJSONSchema(githubReviewNodeConfig, { io: "input" }) as { properties: Record<string, Record<string, unknown>>; required?: string[] })
+      .properties.maxDiffLines!;
+    expect(field).toMatchObject({ widget: "limit", limitLabel: "Max changed lines", examples: [GITHUB_SUGGESTED_DIFF_LINES], minimum: 100, maximum: 20_000 });
+    expect(field.default).toBeUndefined();
   });
 
   it("caps have hard ceilings a custom automation cannot pass", () => {

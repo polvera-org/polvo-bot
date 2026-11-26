@@ -131,6 +131,9 @@ export const githubPullRequestPayload = z.strictObject({
 });
 export type GithubPullRequestPayload = z.infer<typeof githubPullRequestPayload>;
 
+/** What "Skip large pull requests" fills in when switched on. */
+export const GITHUB_SUGGESTED_DIFF_LINES = 3000;
+
 export const GITHUB_REVIEW_RUBRICS = ["standard", "autonomous"] as const;
 export type GithubReviewRubric = (typeof GITHUB_REVIEW_RUBRICS)[number];
 
@@ -157,10 +160,25 @@ export const githubReviewNodeConfig = z.strictObject({
     .max(GITHUB_MAX_CAPS.reviewsPerPr)
     .default(GITHUB_DEFAULT_CAPS.reviewsPerPr)
     .meta({ title: "Reviews per pull request", advanced: true }),
-  maxDiffLines: z.number().int().min(100).max(20_000).default(3000).meta({
-    title: "Largest diff to review (changed lines)",
-    advanced: true,
-  }),
+  /**
+   * Absent: no limit, every pull request is reviewed whatever its size. A number: a pull request
+   * with more changed lines is skipped (`too_large`). Before the limit was optional, absent meant
+   * 3000; an automation that stored a number keeps it.
+   */
+  maxDiffLines: z
+    .number()
+    .int()
+    .min(100)
+    .max(20_000)
+    .optional()
+    .meta({
+      title: "Skip large pull requests",
+      description: "Off: every pull request is reviewed, whatever its size.",
+      widget: "limit",
+      limitLabel: "Max changed lines",
+      examples: [GITHUB_SUGGESTED_DIFF_LINES],
+      advanced: true,
+    }),
   /**
    * `standard`: findings version 1, anything unsure goes to the owner. `autonomous`: findings
    * version 2, `needs_human` only for architecture or product choices nothing in the repo settles.

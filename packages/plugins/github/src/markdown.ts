@@ -226,6 +226,19 @@ export const buildReviewsUsed = (o: { reviews: number; ledgerId: string }) =>
     reviewsMarker(o.ledgerId),
   ].join("\n");
 
+export const largeMarker = (ledgerId: string) => `<!-- polvo:large run=${ledgerId} -->`;
+export const LARGE_MARKER_RE = /<!-- polvo:large run=([0-9a-f-]{36}) -->/;
+
+/** The one comment when a head was not reviewed for its size (`too_large`). */
+export const buildTooLarge = (o: { lines: string; limit: string; ledgerId: string }) =>
+  [
+    "### Not reviewed: too large",
+    "",
+    `${o.lines} changed lines, over the ${o.limit} limit, so polvo did not review this commit. Raise the limit in polvo's automation settings, or split the pull request.`,
+    "",
+    largeMarker(o.ledgerId),
+  ].join("\n");
+
 export const fixMarker = (ledgerId: string) => `<!-- polvo:fix run=${ledgerId} -->`;
 /** On the comment of a fix that stopped without a PR (`landFixes: "same_repo"`). */
 export const stoppedMarker = (ledgerId: string) => `<!-- polvo:stopped run=${ledgerId} -->`;
