@@ -50,6 +50,14 @@ checked by four `polvo/*` ESLint rules, all errors. The largest files (runner, p
 threads, workspaces, automations, compose, market, sandbox slot, isolation self-test) are split
 into modules over one context object. [docs/coding-standards.md](docs/coding-standards.md#errors)
 
+**For contributors: faster checks.** `pnpm checks --scope step` checks a flow step: build, lint
+and typecheck as before, the changed packages' tests on SQLite only, and in the engine, API and
+web app only the test files related to the change; its summary says it is not a full pass.
+`--scope full` (the default) is the old check. A check host runs several checks at once (slots),
+and a run sizes its jobs, workers and shards from the host's CPUs and memory.
+`node scripts/checks-remote.mjs` sends a commit from a laptop to a check host and starts its check
+there. [docs/dev.md](docs/dev.md#checks-on-a-check-host)
+
 ### SQLite is the default database; Postgres is opt-in
 
 - **SQLite by default.** A new install keeps its database in the data volume, under
