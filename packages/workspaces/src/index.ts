@@ -77,6 +77,21 @@ export {
 } from "./memory-index.js";
 export type { MemoryIndex, ReadIndexInput } from "./memory-index.js";
 
+export {
+  MEMORY_DIFF_MAX_FILES,
+  MEMORY_LIST_MAX_FILES,
+  MEMORY_UNDO_MAX_FILES,
+} from "./memory-history.js";
+export type {
+  ListMemoryInput,
+  MemoryChanges,
+  MemoryChangesInput,
+  MemoryFolder,
+  MemoryFolderFile,
+  UndoMemoryInput,
+  UndoMemoryResult,
+} from "./memory-history.js";
+
 export { CheckoutLocks, KeyedMutex } from "./locks.js";
 export type { LeaseOption, Release } from "./locks.js";
 

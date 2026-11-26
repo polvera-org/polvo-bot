@@ -146,6 +146,9 @@ configured in its own `.git/config`, as the harness user only.
 | --- | --- |
 | `ensureMemory({ root, agentSlug, gid })` | `root` (`$DATA/memory/<spaceHex>`) is a git repo whose `.git` is host-only (0700); `root/<agent>` is the agent's folder (group-writable). Returns `{ dir }`. |
 | `commitMemory({ root, message?, runAs? })` | Commit what changed after a run. `{ sha \| null, files, skipped }`. |
+| `memoryChanges({ root, dir, sha })` | What memory commit `sha` changed in the agent folder `dir`: `{ stat, patches, total, truncated }`, paths relative to the folder. At most 200 files listed; patches capped like `rangeDiff`; sensitive and binary files have no patch. Reads the host-owned history only. |
+| `undoMemory({ root, dir, sha, runAs, message? })` | Undo that change as a new commit (a revert merged onto the folder as it is now; other folders untouched). Files are written back as `runAs`. `{ ok: true, sha, files }`, or `{ ok: false, reason: "conflict" \| "nothing", files }` with nothing written. |
+| `listMemory({ dir, runAs, maxFiles? })` | The agent folder's regular files (path, bytes, modified time), sorted, at most 2000; links never followed. Walked as `runAs` (GNU `find -P -xdev`), or by the host with `lstat` without one. `{ files, totalFiles, totalBytes, truncated }`. |
 | `saveAttachment({ path, messageId, data, runAs })` | PNG, JPEG, WebP or GIF by magic bytes, at most 10 MB, at most four per message, under `.polvo/attachments/<messageId>/<n>.<ext>`. |
 | `attachmentPromptLine(relPaths)` | The prompt's last line listing them. |
 

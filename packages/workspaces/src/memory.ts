@@ -7,6 +7,16 @@ import { exists } from "@polvo/base/node";
 
 import type { WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
+import {
+  MEMORY_IDENT,
+  listMemory,
+  memoryChanges,
+  undoMemory,
+  type HistoryDeps,
+  type ListMemoryInput,
+  type MemoryChangesInput,
+  type UndoMemoryInput,
+} from "./memory-history.js";
 import { readMemoryIndex, type ReadIndexInput } from "./memory-index.js";
 import { assertSlug, isInside, realDir } from "./paths.js";
 import { git, type RunAs } from "./proc.js";
@@ -16,6 +26,70 @@ import type { SkippedFile } from "./types.js";
 export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
   const { memoryLocks, dataDir, hostGit } = core;
   const { snapshotWith } = snap;
+  /** The memory root's `.git`, refused unless it is the host's own directory. */
+  async function hostGitDir(real: string): Promise<string> {
+    const gitDir = path.join(real, ".git");
+    // ignore: no `.git` is refused just below
+    const st = await lstat(gitDir).catch(() => null);
+    if (
+      !st ||
+      st.isSymbolicLink() ||
+      !st.isDirectory() ||
+      st.uid !== (process.getuid?.() ?? st.uid)
+    ) {
+      throw new WorkspaceError("confinement", "memory .git is not the host's directory");
+    }
+    return gitDir;
+  }
+
+  /**
+   * Commit whatever changed under `real`, the memory root, as the host. The caller holds the
+   * root's memory lock.
+   */
+  async function commitLocked(
+    real: string,
+    message: string | undefined,
+    runAs: RunAs | null,
+  ): Promise<{ sha: string | null; files: string[]; skipped: SkippedFile[] }> {
+    const gitDir = await hostGitDir(real);
+    const head = await hostGit(gitDir, ["rev-parse", "--verify", "-q", "HEAD^{commit}"], {
+      ok: [0, 1, 128],
+    });
+    const parent = head.code === 0 ? head.stdout.trim() : null;
+    const index = path.join(gitDir, "index");
+    const { G, skipped } = await snapshotWith(gitDir, real, index, parent, runAs, []);
+    const tree = (await G(["write-tree"])).stdout.trim();
+    const files = parent
+      ? (
+          await G([
+            "diff",
+            "--cached",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--no-ext-diff",
+            parent,
+          ])
+        ).stdout
+          .split("\0")
+          .filter(Boolean)
+      : (await G(["ls-files", "-z"])).stdout.split("\0").filter(Boolean);
+    if (!files.length) return { sha: null, files, skipped };
+    const text =
+      (message ?? "memory: update").replaceAll("\0", "").trim().slice(0, 2000) ||
+      "memory: update";
+    const sha = (
+      await hostGit(gitDir, ["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-F", "-"], {
+        input: `${text}\n`,
+        extraEnv: MEMORY_IDENT,
+      })
+    ).stdout.trim();
+    await hostGit(gitDir, ["update-ref", "HEAD", sha, ...(parent ? [parent] : [])]);
+    return { sha, files, skipped };
+  }
+
+  const history: HistoryDeps = { core, snap, hostGitDir, commitLocked };
+
   return {
     /**
      * The memory repository of a space (`root`, whose `.git` only the host can read) and one agent's
@@ -67,64 +141,17 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
       runAs?: RunAs | null;
     }): Promise<{ sha: string | null; files: string[]; skipped: SkippedFile[] }> {
       const real = await realDir(o.root, await dataDir(), "memory root");
-      return memoryLocks.run(real, async () => {
-        const gitDir = path.join(real, ".git");
-        // ignore: no `.git` is refused just below
-        const st = await lstat(gitDir).catch(() => null);
-        if (
-          !st ||
-          st.isSymbolicLink() ||
-          !st.isDirectory() ||
-          st.uid !== (process.getuid?.() ?? st.uid)
-        ) {
-          throw new WorkspaceError("confinement", "memory .git is not the host's directory");
-        }
-        const head = await hostGit(gitDir, ["rev-parse", "--verify", "-q", "HEAD^{commit}"], {
-          ok: [0, 1, 128],
-        });
-        const parent = head.code === 0 ? head.stdout.trim() : null;
-        const index = path.join(gitDir, "index");
-        const { G, skipped } = await snapshotWith(gitDir, real, index, parent, o.runAs ?? null, []);
-        const tree = (await G(["write-tree"])).stdout.trim();
-        const files = parent
-          ? (
-              await G([
-                "diff",
-                "--cached",
-                "--name-only",
-                "-z",
-                "--no-renames",
-                "--no-ext-diff",
-                parent,
-              ])
-            ).stdout
-              .split("\0")
-              .filter(Boolean)
-          : (await G(["ls-files", "-z"])).stdout.split("\0").filter(Boolean);
-        if (!files.length) return { sha: null, files, skipped };
-        const ident = {
-          GIT_AUTHOR_NAME: "polvo",
-          GIT_AUTHOR_EMAIL: "polvo@localhost",
-          GIT_COMMITTER_NAME: "polvo",
-          GIT_COMMITTER_EMAIL: "polvo@localhost",
-        };
-        const message =
-          (o.message ?? "memory: update").replaceAll("\0", "").trim().slice(0, 2000) ||
-          "memory: update";
-        const sha = (
-          await hostGit(
-            gitDir,
-            ["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-F", "-"],
-            {
-              input: `${message}\n`,
-              extraEnv: ident,
-            },
-          )
-        ).stdout.trim();
-        await hostGit(gitDir, ["update-ref", "HEAD", sha, ...(parent ? [parent] : [])]);
-        return { sha, files, skipped };
-      });
+      return memoryLocks.run(real, () => commitLocked(real, o.message, o.runAs ?? null));
     },
+
+    /** What a memory commit changed in one agent's folder, with bounded patches (memory-history.ts). */
+    memoryChanges: (o: MemoryChangesInput) => memoryChanges(history, o),
+
+    /** Undoes a memory commit in one agent's folder as a new commit (memory-history.ts). */
+    undoMemory: (o: UndoMemoryInput) => undoMemory(history, o),
+
+    /** One agent's memory folder: files, sizes, times; read-only and bounded (memory-history.ts). */
+    listMemory: (o: ListMemoryInput) => listMemory(history, o),
 
     /**
      * The head of `MEMORY.md` (or another index file) in an agent's memory folder, read as the run
