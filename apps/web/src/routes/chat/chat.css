@@ -1206,7 +1206,7 @@
   display: grid;
   gap: var(--polvo-space-1);
 }
-/* One row while the words fit on a line: "+", the words, then the microphone, Stop and Send.
+/* One row while the words fit on a line: "+", the words, then the microphone and Send or Stop.
    The slash list and the pictures, when there are any, sit above on rows of their own. */
 .composer__field {
   --composer-control: var(--polvo-control-h-md);
@@ -1267,8 +1267,9 @@
   align-items: center;
   gap: var(--polvo-space-1);
 }
-/* "+", the microphone, Stop and Send are one size. Stop is the kit's danger button (a flame
-   outline, quiet until pressed), so its circle is exactly Send's. */
+/* "+", the microphone and the last button are one size. That button is Send, or Stop while a run
+   is going and there is nothing to send: the kit's danger button (a flame outline, quiet until
+   pressed) in the same place, so its circle is exactly Send's. */
 .composer__control.polvo-icon-button {
   flex: none;
   width: var(--composer-control);

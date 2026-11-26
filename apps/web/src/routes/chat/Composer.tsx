@@ -69,7 +69,7 @@ interface Pending {
 export interface ComposerProps {
   threadId: string;
   agentName: string;
-  /** A run is going: sending queues, and Stop shows. */
+  /** A run is going: sending queues, and the empty box's button is Stop. */
   running: boolean;
   /** Why nothing can be sent right now (a compaction), or null. The box stays typeable. */
   locked?: string | null;
@@ -92,10 +92,11 @@ export interface ComposerProps {
  *
  * Rule while the agent is working: the box stays open. What you send waits its turn (it shows in
  * the conversation as "Waiting its turn" and can be removed) and goes to the agent when the
- * current task ends. Stop is always next to Send for as long as a run is going.
+ * current task ends. Send and Stop are one button: Stop while a run is going and the box holds
+ * nothing, Send as soon as there is something to send. `/stop` and "+" stop a run at any time.
  *
- * Two forms, one set of elements. A short line is one row: "+", the words, then the microphone,
- * Stop and Send. Words that need a second line (or pictures) take the full width, and the
+ * Two forms, one set of elements. A short line is one row: "+", the words, then the microphone
+ * and Send (or Stop). Words that need a second line (or pictures) take the full width, and the
  * controls move to a row under them. The switch is `data-expanded` on the field, set from a
  * measurement, and CSS does the rest: nothing is mounted again, so focus, the caret and a
  * half-typed character stay where they are.
@@ -161,6 +162,9 @@ export function Composer({
   const ready = pictures.filter((p) => p.state === "ready" && p.id);
   const canSend = (text.trim() !== "" || ready.length > 0) && !uploading && !sending;
 
+  // Nothing to send and a run going: the last button stops it. Blank space is nothing to send.
+  const stops = running && text.trim() === "" && pictures.length === 0;
+
   // Unsent words or pictures: a new build waits for them instead of reloading over them.
   const unsent = text.trim() !== "" || pictures.length > 0 || sending;
   useEffect(() => (unsent ? holdReload() : undefined), [unsent]);
@@ -192,11 +196,10 @@ export function Composer({
   useLayoutEffect(() => {
     latestFit.current = fit;
   });
-  // Stop coming and going changes the room the words have, so it asks again too.
   useLayoutEffect(() => {
     latestFit.current();
-  }, [text, pictures.length, running]);
-  // So does a window that changes width.
+  }, [text, pictures.length]);
+  // A window that changes width asks again.
   useEffect(() => {
     const frame = field.current;
     if (!frame || typeof ResizeObserver === "undefined") return;
@@ -430,9 +433,13 @@ export function Composer({
             aria-label="Voice input"
             onClick={() => toast({ id: "voice-input", title: VOICE_SOON })}
           />
-          {/* Stopping ends the work: flame, an outline of Send's size, quiet until pressed. */}
-          {running ? (
+          {/* One button in the last place. Send is sky: it starts a conversation, it does not
+              give consent. With a run going and nothing to send it is Stop: flame, an outline of
+              the same size, quiet until pressed. It is the same element either way, so the swap
+              takes focus from nowhere, and it happens once, when the box fills or empties. */}
+          {stops ? (
             <IconButton
+              key="primary"
               type="button"
               className="composer__control composer__stop"
               variant="danger"
@@ -440,16 +447,17 @@ export function Composer({
               aria-label="Stop"
               onClick={onStop}
             />
-          ) : null}
-          {/* Send is sky: it starts a conversation, it does not give consent. */}
-          <IconButton
-            type="submit"
-            className="composer__control composer__send"
-            variant="sky"
-            icon={<Icon icon={PaperPlaneRightIcon} weight="fill" />}
-            aria-label="Send"
-            disabled={!!locked || (!canSend && !parseCommand(text))}
-          />
+          ) : (
+            <IconButton
+              key="primary"
+              type="submit"
+              className="composer__control composer__send"
+              variant="sky"
+              icon={<Icon icon={PaperPlaneRightIcon} weight="fill" />}
+              aria-label="Send"
+              disabled={!!locked || (!canSend && !parseCommand(text))}
+            />
+          )}
         </div>
       </div>
       {locked ? (

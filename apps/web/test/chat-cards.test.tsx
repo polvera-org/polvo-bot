@@ -179,7 +179,7 @@ describe("the composer", () => {
       expect(control).toHaveClass("polvo-icon-button", "composer__control");
       expect(field()).toContainElement(control);
     }
-    // In the page's order: plus, the box, the microphone, Send. Nothing is running, so no Stop.
+    // In the page's order: plus, the box, the microphone, Send. Nothing is running, so it is Send.
     const order = [controls[0]!, input, controls[1]!, controls[2]!];
     for (let i = 1; i < order.length; i++) {
       expect(
@@ -189,24 +189,56 @@ describe("the composer", () => {
     expect(await stopButton()).toBeNull();
   });
 
-  it("while it works, Stop is a round outlined button of Send's kind, between microphone and Send", async () => {
+  it("while it works the last button is Stop, and Send again once there is something to send", async () => {
+    const u = user();
     renderApp(`/chat/${threadOf(AGENT.polResearch)}`, { spaceId: SPACE.polvera, resume: false });
-    await box();
+    const input = await box();
     await waitFor(async () => expect(await stopButton()).toBeInTheDocument());
+    const inside = await composer();
+    const last = () => field().querySelector<HTMLElement>(".composer__actions > :last-child")!;
     const stop = (await stopButton())!;
-    const send = await sendButton();
-    const mic = (await composer()).getByRole("button", { name: "Voice input" });
-    // Same round control and the same size class as Send; the kit's danger variant is the flame
-    // outline. That the two circles measure the same is CSS (chat.css), which jsdom does not lay out.
+    const mic = inside.getByRole("button", { name: "Voice input" });
+    // One button, not two: the same round control and size class as Send, in Send's place. The
+    // kit's danger variant is the flame outline. That the circle measures what Send's does is
+    // CSS (chat.css), which jsdom does not lay out.
+    expect(inside.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(stop).toBe(last());
     expect(stop).toHaveClass("polvo-icon-button", "composer__control", "polvo-button--danger");
-    expect(send).toHaveClass("polvo-icon-button", "composer__control", "polvo-button--sky");
-    expect(stop.parentElement).toBe(send.parentElement);
     expect(mic.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(stop.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // The line that says a message will wait is under the box, not in it.
     const hint = screen.getByText(/is working\. What you send now waits its turn\./);
     expect(screen.getByTestId("composer")).toContainElement(hint);
     expect(field()).not.toContainElement(hint);
+
+    // Blank space is nothing to send. The first letter makes it Send, in the same element, and
+    // the caret stays in the box; more letters change nothing.
+    await u.type(input, " ");
+    expect(await stopButton()).toBe(stop);
+    await u.type(input, "a");
+    const send = await sendButton();
+    expect(send).toBe(stop);
+    expect(send).toBe(last());
+    expect(send).toHaveClass("polvo-icon-button", "composer__control", "polvo-button--sky");
+    expect(send).toBeEnabled();
+    expect(await stopButton()).toBeNull();
+    expect(input).toHaveFocus();
+    await u.type(input, "nd more");
+    expect(await sendButton()).toBe(send);
+    // The run can still be stopped with words in the box: the command is in the plus menu.
+    await u.click(inside.getByRole("button", { name: "Attach and commands" }));
+    const menu = await screen.findByRole("menu", { name: "Attach and commands" });
+    expect(within(menu).getByRole("menuitem", { name: /^Stop/ })).toBeEnabled();
+    await u.keyboard("{Escape}");
+    // Emptied, it is Stop again, and it stops.
+    await u.clear(input);
+    expect(await stopButton()).toBe(stop);
+    expect(input).toHaveFocus();
+    await u.click(stop);
+    await idle();
+    await waitFor(() =>
+      expect(screen.queryByText(/What you send now waits its turn/)).toBeNull(),
+    );
+    expect(await sendButton()).toBeDisabled();
   });
 
   it("takes the two-row form for more than one line, and the one-row form once emptied", async () => {

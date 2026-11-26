@@ -122,7 +122,7 @@ now in sky, replaced in place, never a growing list. Stopped at a question it be
 pill with a raised hand. When it ends the same line becomes "Worked 42s · 6 steps" with a check,
 next to the time. Tapping either opens the steps; each step opens once more to the tool, what it
 was asked and what came back. The steps close by themselves when the run ends, so history stays
-calm. Stop sits in the composer for as long as anything runs.
+calm. The message box's last button is Stop for as long as anything runs and the box is empty.
 
 **Sending while the agent works:** allowed. The message shows with a dashed edge as "Waiting its
 turn" with Remove, and starts when the current run ends. Nothing is refused, nothing interrupts.
@@ -190,20 +190,26 @@ some (keep them, discard them, or cancel). Drafts are kept per thread on this de
 One edged field (`Composer.tsx`, the styles in `chat.css`), in two forms made of the same elements:
 
 - **One row** while the words fit on a line: a pill. "+" on the left, the words, and on the right
-  the microphone, Stop while a run is going, and Send.
+  the microphone and one last button: Send, or Stop.
 - **Two rows** once the words need a second line, hold a line break, or pictures are attached: the
   words take the whole width of the field and the controls move to a row under them, "+" on the
-  left, microphone, Stop and Send on the right. The pill relaxes to a rounded rectangle.
+  left, microphone and Send (or Stop) on the right. The pill relaxes to a rounded rectangle.
 - **How it switches.** `data-expanded` on `.composer__field` moves the grid areas; nothing is
   mounted again, so focus, the caret and a half-typed character stay. A wrapped line is measured
   in the one-row form every time (`wraps`): asked at the wider width, a line that just wrapped
   would fit again and the field would flip back and forth. It is asked again when the words
-  change, when Stop comes or goes, and when the field changes width.
+  change and when the field changes width.
 - **Height.** The box grows with the words up to 40% of the window's height, then scrolls by
   wheel, touch and keys. No scrollbar is drawn, at any height.
-- **Controls.** "+", microphone, Stop and Send are the kit's `IconButton` at one size (44px).
-  Send is sky. Stop is the kit's danger button: a flame circle outline of Send's size with the
-  stop glyph, filled with the subtle flame under the pointer. "+" and the microphone are ghosts.
+- **Controls.** "+", the microphone and the last button are the kit's `IconButton` at one size
+  (44px). "+" and the microphone are ghosts.
+- **Send and Stop are one button.** With no run going it is Send, in sky, dimmed while there is
+  nothing to send. With a run going and the box empty (no words but blank space, no pictures) it
+  is Stop: the kit's danger button, a flame circle outline of Send's size with the stop glyph,
+  filled with the subtle flame under the pointer. With a run going and something to send it is
+  Send, and the message waits its turn. It is one element whose name and look change once, when
+  the box fills or empties, so focus stays in the box and nothing is announced per key. To stop
+  with words in the box: the `/stop` command, or Stop in the "+" menu. There is no key for it.
 - **The microphone** is a placeholder. It shows the toast "Voice input is coming soon." and does
   nothing else: no permission is asked and nothing is recorded.
 - **Lines of help** ("Polvo is working. What you send now waits its turn.", why sending is
@@ -316,8 +322,8 @@ status line (its wrap at 360 px, the branch menu opening upward, the sheet's two
 and the fix for a step's long line, which jsdom cannot lay out.
 
 The message box's two forms are also unseen: that the row holds "+", the words, the microphone
-and Send at 360 px (and Stop too while a run is going), that a line switches form exactly when it
+and the last button at 360 px, that a line switches form exactly when it
 wraps and does not flicker at the edge, that no scrollbar shows in any browser, that Stop's circle
-is Send's size, and hover, pressed and disabled on each control in light and dark. The tests cover
+is Send's size and the swap between the two does not flash, and hover, pressed and disabled on each control in light and dark. The tests cover
 the form for a line break and for pictures, the controls' classes and order, and the toast; the
 rest is CSS.
