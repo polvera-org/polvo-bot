@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
+import { createFakeHarness, createFakeLauncher, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import { getSession, updateWorkspace } from "@polvo/db";
 import type { Workspace } from "@polvo/db";
@@ -198,23 +198,50 @@ describe.skipIf(!reachable)("checks", () => {
     expect(Date.now() - t0).toBeLessThan(5_000);
   });
 
-  it("stops on the signal", async () => {
+  it("stops on the signal, and leaves nothing of the command running", async () => {
     // Stopped once the command is running, never on a timer (a loaded machine is slow to start it).
     const started = path.join(t.dataDir, "started");
-    await setCommand(`touch ${started}; sleep 30`);
+    await setCommand(`sleep 30 & echo $! > ${started}; wait`);
     const ac = new AbortController();
     const pending = run({ signal: ac.signal });
-    await until(() => {
+    const pid = await until(() => {
       try {
-        readFileSync(started);
-        return true;
+        return Number(readFileSync(started, "utf8").trim());
       } catch {
-        return false;
+        return 0;
       }
     }, "the command to start", 10_000);
     ac.abort();
     const out = await pending;
     expect(out).toMatchObject({ result: "failed", detail: "Stopped." });
+    // The launcher's exec resolves once the whole group is gone.
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+
+  it("starts the command through the launcher: as the space's run user, in the copy, with the run's network", async () => {
+    const launcher = createFakeLauncher();
+    const via = createChecks({ ...deps, launcher });
+    await setCommand("echo via");
+    const lead = { ...ENV, HTTPS_PROXY: "http://lead-token@127.0.0.1:4422" };
+    expect(await run({ env: lead }, via)).toMatchObject({ result: "passed", tail: "via" });
+    expect(await run({ env: childCheckEnv(lead) }, via)).toMatchObject({ result: "passed" });
+    const [withProxy, without] = launcher.execs();
+    expect(withProxy).toMatchObject({
+      label: `check:${sessionId}`,
+      argv: ["/bin/sh", "-c", "echo via"],
+      env: lead,
+      cwd: checkout,
+      // Development: the space has no run user.
+      as: { kind: "run", runAs: null },
+      folders: [{ path: checkout, mode: "rw" }],
+      network: { kind: "endpoints", endpoints: [{ port: 4422 }] },
+      stderr: "merge",
+      timeoutMs: DEFAULT_CHECK_TIMEOUT_MS,
+      killGraceMs: 5_000,
+    });
+    // A child's checks carry no proxy. In development that reads as an open network; with a run
+    // user it is none (the firewall gives a pool uid the proxies and nothing else).
+    expect(without!.network).toEqual({ kind: "open" });
   });
 
   it("does not start the command when the stop came first", async () => {

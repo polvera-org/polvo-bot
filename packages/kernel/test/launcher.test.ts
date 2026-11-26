@@ -2,6 +2,7 @@
 // developer's own user, builds a run user's command line as the privilege drop always has, holds
 // a run user around `exec` and never around `spawn`, and refuses to sweep the app itself. And the
 // one place a run becomes a spec, `launchSpecOf`.
+import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
 
@@ -30,6 +31,7 @@ import {
   type LaunchSpec,
   type SpawnFn,
 } from "../src/harness/index.js";
+import { stopOrphanProcess } from "../src/harness/local/reap.js";
 import type { PreparedRun, ProcessLimits, RunRequest } from "../src/index.js";
 import { launcherConformance, registerConformance, removeRunDirs, tempRunRequest } from "../src/testing/index.js";
 
@@ -218,6 +220,53 @@ describe("the local launcher", () => {
     expect(await launcher.reap({ label: "run:r1", since: new Date(), graceMs: 10, pid: 1, command: "x" })).toBe("mismatch");
   });
 
+  // Moved from the engine's gaps test (gap 10) with recovery/processes.ts.
+  it("reap stops a group that is the recorded process, never one that is not", async () => {
+    const launcher = createLocalLauncher();
+    // A process that leads its own group and runs until stopped, like a harness CLI.
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+    child.unref();
+    const pid = child.pid!;
+    const alive = () => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const orphan = { label: "run:r1", pid, graceMs: 200 };
+    try {
+      // A different command line: left alone.
+      expect(await launcher.reap({ ...orphan, command: "/no/such/claude", since: new Date() })).toBe("mismatch");
+      // Started long after the run row: a reused pid, left alone.
+      expect(await launcher.reap({ ...orphan, command: process.execPath, since: new Date(Date.now() + 60_000) })).toBe(
+        "mismatch",
+      );
+      // `ps` that cannot answer: left alone.
+      expect(
+        await stopOrphanProcess({
+          pid,
+          command: process.execPath,
+          since: new Date(Date.now() - 60_000),
+          graceMs: 200,
+          inspect: () => Promise.reject(new Error("no ps")),
+        }),
+      ).toBe("unknown");
+      expect(alive()).toBe(true);
+
+      expect(await launcher.reap({ ...orphan, command: process.execPath, since: new Date(Date.now() - 60_000) })).toBe(
+        "stopped",
+      );
+      const until = Date.now() + 15_000;
+      while (alive() && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+      expect(alive()).toBe(false);
+      expect(await launcher.reap({ ...orphan, command: process.execPath, since: new Date(0) })).toBe("gone");
+    } finally {
+      if (alive()) process.kill(-pid, "SIGKILL");
+    }
+  });
+
   it("exec holds the command back while its output stream is full, instead of piling up its output", async () => {
     const total = 8 * 1024 * 1024;
     let taken = 0;
@@ -263,9 +312,8 @@ describe("the local launcher", () => {
   });
 });
 
-// The command lines of local/privileges.ts. This is the only place their exact flags are asserted;
-// @polvo/workspaces' tests check they delegate here. Moved from harness.test.ts and
-// process-limits.test.ts with the functions.
+// The command lines of local/privileges.ts. This is the only place their exact flags are asserted.
+// Moved from harness.test.ts and process-limits.test.ts with the functions.
 describe("the privilege drop", () => {
   const GIB = 1024 ** 3;
   const LIMITS: ProcessLimits = { processes: 1024, dataBytes: 8 * GIB, fileBytes: GIB, openFiles: 8192 };

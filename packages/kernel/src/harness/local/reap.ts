@@ -8,10 +8,7 @@
 //     if it started later, so this rejects an older one; a younger one must also pass both above).
 //
 // Anything that cannot be checked (no `ps`, an unreadable answer) is left alone. Never a blind
-// kill by pid.
-//
-// Moved from the engine's recovery/processes.ts, which re-exports it until recovery calls
-// `Launcher.reap`.
+// kill by pid. The engine's recovery reaches it through `Launcher.reap`.
 import { execFile } from "node:child_process";
 
 import { sleep } from "@polvo/base";
