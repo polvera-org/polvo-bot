@@ -11,6 +11,7 @@ import type {
   HarnessBilling,
   HarnessCapabilities,
   HarnessHealth,
+  Logger,
   PreparedRun,
   RunHandle,
   RunRequest,
@@ -124,6 +125,8 @@ export interface ClaudeHarnessOptions {
   billing?: HarnessBilling;
   /** What the sign-in was last seen to be; the plugin keeps one per space. */
   credential?: ClaudeCredential;
+  /** Gets one line per run start naming the transport (`cli`), so the server shows which served it. */
+  log?: Logger;
 }
 
 /**
@@ -332,6 +335,11 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
       return failedHandle("cannot resume: no conversation id");
     const conversationId = mode === "resume" ? req.conversationId! : uuid();
     const r: RunRequest = mode === "start" ? { ...req, conversationId: null } : req;
+    // The same line as the ACP base's, with this transport.
+    o.log?.info(
+      { runId: req.runId, harness: CLAUDE_HARNESS_ID, transport: "cli", computer: computerRun(req), autonomy: req.autonomy === true },
+      "harness run start",
+    );
     // The child is spawned inside the loan: a stored token reaches its env (proxy off) without
     // ever being returned. The handle that comes back holds no credential.
     try {

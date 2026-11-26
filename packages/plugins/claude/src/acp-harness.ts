@@ -1,6 +1,7 @@
 // Claude Code with the `acp` transport (design §9): one harness, id `claude`, that sends a run to
-// the ACP adapter, except untrusted, fork and computer runs, which stay on the `cli` harness whose
-// guarantees are proven there. Billing, models and the proxy grant are the `cli` harness's (one
+// the ACP adapter, except untrusted and fork runs, which stay on the `cli` harness whose guarantees
+// are proven there. A computer run goes to the adapter: the base checks its binaries and env
+// (`@polvo/acp` computer.ts), and its rules are the `cli` transport's (`claudeRules`). Billing, models and the proxy grant are the `cli` harness's (one
 // credential record for both). The `approvals` setting is exposed for the engine's autonomy gate:
 // for Claude, `auto` only feeds that gate; the host allows unasked only for a gate-approved run
 // (`req.autonomy`), and the deny rules stay on either way. Never a bypass flag on this transport.
@@ -19,7 +20,6 @@ import type {
 } from "@polvo/kernel";
 import { failedHandle, type RunPermissionsService } from "@polvo/kernel/harness";
 
-import { computerRun } from "./args.js";
 import type { AuthLender, ClaudeAuth } from "./auth.js";
 import { writeSkillsPlugin } from "./files.js";
 import {
@@ -42,7 +42,7 @@ import {
 export type ClaudeTransport = "cli" | "acp";
 
 export interface ClaudeAcpHarnessOptions {
-  /** The `cli` harness (`createClaudeHarness`): untrusted, fork and computer runs, billing, models. */
+  /** The `cli` harness (`createClaudeHarness`): untrusted and fork runs, billing, models. */
   cli: Harness;
   /** The credential record the `cli` harness was given. */
   credential: ClaudeCredential;
@@ -56,13 +56,14 @@ export interface ClaudeAcpHarnessOptions {
   profile: ClaudeAcpProfileOptions;
   /** How long the adapter may stay after the result. Default: the base's. */
   settleMs?: number;
+  /** Where a computer run's pinned artifacts must lie. Default: the base's; tests only. */
+  harnessRoot?: string;
 }
 
 const refused = (message: string): RunHandle => failedHandle(message, undefined, { retry: false });
 
-/** Runs that stay on `cli` in this PR (design §9; computer runs: their PATH and binary rules). */
-export const staysOnCli = (req: RunRequest): boolean =>
-  req.profile === "untrusted" || req.fork === true || computerRun(req);
+/** Runs that stay on `cli` (design §9): untrusted runs (file tools only) and forks. */
+export const staysOnCli = (req: RunRequest): boolean => req.profile === "untrusted" || req.fork === true;
 
 /** The run's env as the adapter gets it: never IS_SANDBOX; through the proxy, no credential. */
 function forAcp(req: RunRequest): RunRequest {
@@ -118,6 +119,7 @@ export function createClaudeAcpHarness(o: ClaudeAcpHarnessOptions): Harness {
     ...(o.space ? { space: o.space } : {}),
     log: o.log,
     ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}),
+    ...(o.harnessRoot !== undefined ? { harnessRoot: o.harnessRoot } : {}),
   });
 
   /** As on `cli`: an uncapped (subscription) run on an API key is refused, and marked metered. */
@@ -151,7 +153,8 @@ export function createClaudeAcpHarness(o: ClaudeAcpHarnessOptions): Harness {
     name: cli.name,
     // The `cli` capabilities (untrusted, fork and autonomy are served), with host-answered prompts.
     // `permissionPrompt` stays the cli's, but per run only the runs that stay on `cli` get the
-    // MCP `permission` tool, exactly when `cli` passes `--permission-prompt-tool` (review M2).
+    // MCP `permission` tool, exactly when `cli` passes `--permission-prompt-tool` (review M2). A
+    // computer run is served over ACP: never offered it.
     capabilities: { ...cli.capabilities, hostPrompts: true },
     permissionToolFor: (req) => staysOnCli(req) && cli.capabilities.permissionPrompt === true,
     modelHosts: cli.modelHosts,

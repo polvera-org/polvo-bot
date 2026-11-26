@@ -15,7 +15,7 @@ import { isRecord } from "@polvo/base";
 import type { AcpAuth, AcpProfile, ToolCallView } from "@polvo/acp";
 import { mcpToolName, type RunRequest } from "@polvo/kernel";
 
-import { claudeBudgetUsd, claudeRules } from "./args.js";
+import { claudeBudgetUsd, claudeRules, computerRun } from "./args.js";
 import {
   authEnv,
   isApiKeyAuth,
@@ -155,7 +155,8 @@ export function claudeAcpProfile(o: ClaudeAcpProfileOptions): AcpProfile {
     models: CLAUDE_MODELS,
     probeBin: CLAUDE_ACP_BIN,
     launch: ({ req, bins }) => {
-      const path = runPath(o.buildPath, req.env.PATH);
+      // A computer run's PATH is the engine's, unchanged: the agent's shims first (design 3.3).
+      const path = computerRun(req) ? req.env.PATH : runPath(o.buildPath, req.env.PATH);
       return {
         argv: [bins[NODE_BIN] ?? NODE_BIN, bins[CLAUDE_ACP_BIN] ?? CLAUDE_ACP_BIN],
         env: {
@@ -171,6 +172,11 @@ export function claudeAcpProfile(o: ClaudeAcpProfileOptions): AcpProfile {
     },
     // HOME stays `req.home`, as on `cli`.
     homes: () => ({ env: {}, args: [], make: [], perRun: [] }),
+    // A computer run: the adapter and polvo's CLI from the harness root (as `computerBin` on
+    // `cli`), node from the host's build path, and the engine's env unchanged (the launch keeps
+    // PATH, HOME stays). Its rules are `claudeRules`'s for the run; the host answers allow_once
+    // for a gate-approved one, never a bypass.
+    computer: { hostBins: [NODE_BIN] },
     modes: { ...CLAUDE_ACP_MODES },
     forbiddenModes: [...CLAUDE_ACP_FORBIDDEN_MODES],
     modelOptions: () => [],

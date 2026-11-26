@@ -102,10 +102,23 @@ Prompt and attachment paths go on stdin, behind the run's context (`req.context`
 `transport: acp` (design `docs/plans/acp.design.md` §9). The harness id stays `claude`; the
 default stays `cli`, whose code is unchanged.
 
-- **Which runs.** Untrusted, fork and computer runs always go to the `cli` harness (`staysOnCli`):
-  the untrusted guarantees are proven there, `session/fork` is not used, and a computer run's PATH
-  and binary rules are the CLI's. Everything else goes to the adapter. Billing, models, the
-  credential record and the model-proxy grant are the `cli` harness's.
+- **Which runs.** Untrusted and fork runs always go to the `cli` harness (`staysOnCli`): the
+  untrusted guarantees are proven there, and `session/fork` is not used. Everything else goes to
+  the adapter, computer runs included. Billing, models, the credential record and the model-proxy
+  grant are the `cli` harness's.
+- **Computer runs** (`computer.box`, set only by the engine's gate). The base
+  checks them as `cli` does (`@polvo/acp` computer.ts, `profile.computer = { hostBins: [node] }`):
+  the adapter and the CLI it drives must lie under `/opt/polvo-harness` (`computerBin`'s rule),
+  node outside every folder the run can write, and the engine's env reaches the adapter unchanged
+  (no `buildPath` in front of PATH, so `/opt/polvo/agent/bin` stays first; HOME, git, proxy and
+  broker variables as built), else the run is refused (`retry: false`). The rules are
+  `claudeRules`'s for the run, as on `cli`: no git/curl/wget denies, the web tools offered, every
+  other deny kept. A gate-approved computer run (`req.autonomy`) is where `cli` passes
+  `--dangerously-skip-permissions` and drops `--allowedTools`; here the mode stays `acceptEdits`,
+  the allow list stays, bypass stays disabled, and the host answers every request the rules do
+  not cover with `allow_once`, noted on the run. Same reach, the deny list holds on both.
+- **Which transport served a run.** Each run start logs `harness run start` with `harness`,
+  `transport` (`cli` or `acp`), `computer` and `autonomy`.
 - **Launch.** `node <claude-agent-acp>/dist/index.js` (node: the first on `POLVO_BUILD_PATH`, then
   the host's PATH; the adapter: `POLVO_CLAUDE_ACP_BIN`). Env: the run's, then the sign-in
   (`CLAUDE_CODE_OAUTH_TOKEN`/`ANTHROPIC_API_KEY`, or the proxy's `ANTHROPIC_BASE_URL` and run
