@@ -6,8 +6,8 @@
 // are a fake process table, and on Linux the real `setsid` process in it is one the test spawned.
 import { execFile, execFileSync, spawnSync, type ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import { addRunUserHold, withRunUser } from "@polvo/kernel/harness";
-import { createFakeLauncher } from "@polvo/kernel/testing";
+import { addRunUserHold } from "@polvo/kernel/harness";
+import { createFakeLauncher, withRunUser } from "@polvo/kernel/testing";
 
 import { killUidProcesses, stopUidProcesses } from "../../src/sandbox/index.js";
 import {

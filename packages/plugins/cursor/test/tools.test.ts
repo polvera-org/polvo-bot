@@ -23,12 +23,13 @@ import { PassThrough } from "node:stream";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { MCP_SERVER_NAME, PluginConfigError, type RunRequest } from "@polvo/kernel";
-import { buildHarnessEnv, createLocalLauncher, SETPRIV_BIN, type SpawnFn } from "@polvo/kernel/harness";
+import { buildHarnessEnv, createLocalLauncher, type SpawnFn } from "@polvo/kernel/harness";
 import {
   collectRun,
   createTestHost,
   FAKE_CLI_PATH,
   removeRunDirs,
+  SETPRIV_BIN,
   tempRunRequest,
   type TestHost,
 } from "@polvo/kernel/testing";

@@ -7,14 +7,8 @@ import { PassThrough } from "node:stream";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import {
-  CHOOM_BIN,
-  PRLIMIT_BIN,
-  createLocalLauncher,
-  describeLimitStop,
-  runHarnessProcess,
-  type SpawnFn,
-} from "../src/harness/index.js";
+import { createLocalLauncher, describeLimitStop, runHarnessProcess, type SpawnFn } from "../src/harness/index.js";
+import { CHOOM_BIN, PRLIMIT_BIN } from "../src/harness/local/index.js";
 import type { PreparedRun, ProcessLimits, RunRequest } from "../src/index.js";
 import { collectRun, removeRunDirs, tempRunRequest } from "../src/testing/index.js";
 

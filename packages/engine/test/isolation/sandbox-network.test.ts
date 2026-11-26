@@ -8,7 +8,8 @@ import { spawn } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import path from "node:path";
 
-import { dropPrivileges, execCapture } from "@polvo/kernel/harness";
+import { execCapture } from "@polvo/kernel/harness";
+import { dropPrivileges } from "@polvo/kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { defaultIsolationProbes } from "../../src/isolation/index.js";

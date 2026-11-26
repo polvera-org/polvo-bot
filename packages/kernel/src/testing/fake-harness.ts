@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { errorMessage } from "../errors.js";
-import { eventQueue } from "../harness/proc.js";
+import { eventQueue } from "../harness/queue.js";
 import { failedHandle } from "../harness/run.js";
 import type {
   Harness,

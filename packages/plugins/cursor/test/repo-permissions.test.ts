@@ -17,8 +17,8 @@ import { PassThrough } from "node:stream";
 import { afterAll, describe, expect, it } from "vitest";
 
 import type { RunRequest } from "@polvo/kernel";
-import { NO_USERNS, PYTHON_BIN, SETPRIV_BIN, createLocalLauncher, type SpawnFn } from "@polvo/kernel/harness";
-import { collectRun, FAKE_CLI_PATH, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
+import { NO_USERNS, PYTHON_BIN, createLocalLauncher, type SpawnFn } from "@polvo/kernel/harness";
+import { collectRun, FAKE_CLI_PATH, removeRunDirs, SETPRIV_BIN, tempRunRequest } from "@polvo/kernel/testing";
 
 import { fixedAuth } from "../src/auth.js";
 import { configDirFor } from "../src/files.js";

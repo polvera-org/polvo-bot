@@ -9,14 +9,10 @@ import { PassThrough, Writable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
-  CHOOM_BIN,
   HOST,
   LauncherError,
   NO_USERNS,
-  PRLIMIT_BIN,
   PYTHON_BIN,
-  RUN_OOM_SCORE,
-  SETPRIV_BIN,
   addRunUserHold,
   bindLauncher,
   createLineSplitter,
@@ -24,13 +20,19 @@ import {
   currentLauncher,
   launchNetworkOf,
   launchSpecOf,
-  dropPrivileges,
   runIdentity,
-  withOomScore,
-  withProcessLimits,
   type LaunchSpec,
   type SpawnFn,
 } from "../src/harness/index.js";
+import {
+  CHOOM_BIN,
+  PRLIMIT_BIN,
+  RUN_OOM_SCORE,
+  SETPRIV_BIN,
+  dropPrivileges,
+  withOomScore,
+  withProcessLimits,
+} from "../src/harness/local/index.js";
 import { stopOrphanProcess } from "../src/harness/local/reap.js";
 import type { PreparedRun, ProcessLimits, RunRequest } from "../src/index.js";
 import { launcherConformance, registerConformance, removeRunDirs, tempRunRequest } from "../src/testing/index.js";
@@ -427,6 +429,24 @@ describe("the privilege drop", () => {
     expect(afterDrop.slice(afterDrop.indexOf("--") + 1)).toEqual([CHOOM_BIN, "-n", "800", "--", "claude", "-p"]);
     // No run user, no choom: the app's own processes are not offered to the OOM killer first.
     expect(run({ as: runIdentity(null), oomVictim: true })).toMatchObject({ bin: "claude", args: ["-p"] });
+  });
+
+  it("stays inside the local launcher: @polvo/kernel/harness exports none of its pieces", async () => {
+    const harness: Record<string, unknown> = await import("../src/harness/index.js");
+    for (const name of [
+      "dropPrivileges",
+      "withProcessLimits",
+      "withOomScore",
+      "spawnHarness",
+      "probeChildCaps",
+      "SETPRIV_BIN",
+      "PRLIMIT_BIN",
+      "CHOOM_BIN",
+      "RUN_OOM_SCORE",
+      "holdRunUser",
+      "withRunUser",
+    ])
+      expect(harness, name).not.toHaveProperty(name);
   });
 });
 

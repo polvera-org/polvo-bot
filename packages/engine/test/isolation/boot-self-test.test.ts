@@ -6,7 +6,8 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { createLocalLauncher, dropPrivileges, probeChildCaps } from "@polvo/kernel/harness";
+import { createLocalLauncher } from "@polvo/kernel/harness";
+import { dropPrivileges, probeChildCaps } from "@polvo/kernel/testing";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import {

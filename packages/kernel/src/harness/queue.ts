@@ -1,5 +1,5 @@
 // A single-consumer async queue: how process output and run events are handed from callbacks to
-// an async iterator. Moved from proc.ts, which re-exports it.
+// an async iterator. Moved from proc.ts.
 
 type QueueNode<T> = { ev: T; next: QueueNode<T> | null };
 

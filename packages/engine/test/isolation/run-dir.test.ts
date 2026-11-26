@@ -5,7 +5,8 @@ import { chmod, chown, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/p
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { SETPRIV_BIN, createLocalLauncher, execCapture } from "@polvo/kernel/harness";
+import { createLocalLauncher, execCapture } from "@polvo/kernel/harness";
+import { SETPRIV_BIN } from "@polvo/kernel/testing";
 import { createWorkspaces } from "@polvo/workspaces";
 
 import { afterAll, afterEach, describe, expect, it } from "vitest";

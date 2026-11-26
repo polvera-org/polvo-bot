@@ -14,9 +14,9 @@ import type {
 } from "../points/harness.js";
 import { currentLauncher } from "./bound.js";
 import { linesOf } from "./jsonl.js";
-import { launchSpecOf } from "./launch-spec.js";
+import { binOutsideHomeError, launchSpecOf } from "./launch-spec.js";
 import type { LaunchHandle, Launcher } from "./launcher.js";
-import { binOutsideHomeError, eventQueue } from "./proc.js";
+import { eventQueue } from "./queue.js";
 import { cleanupRun, exitErrorEvent, failedHandle } from "./run.js";
 
 /** A peer that talks in lines for its whole life. Nothing here says it is a local process. */
