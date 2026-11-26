@@ -3,7 +3,7 @@
 // a lower proposal that will not land blocks the upper; the CI guard reads the pull request's real
 // base; a row left publishing by a crash is recovered; text is made inert before it is stored.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -43,6 +43,7 @@ import {
   leadRun,
   put,
   refusalOf,
+  reply,
   startCrew,
   toolStep,
 } from "../orchestration/support.js";
@@ -843,4 +844,43 @@ describe.skipIf(!reachable)("pull request proposals", () => {
         (await listAudit(t.space, { target: proposalId, action: "proposal.approve" }))[0],
       ).toMatchObject({ actorKind: "owner", actorRef: t.ownerId });
     }));
+
+  it("a writeup ask that left changes it could not put back: the owner's proposal is refused, an agent's goes out at its pinned commit", async () => {
+    await withRemote();
+    const { lead, threadId } = await rootChat();
+    const tip = await commit(threadId, "kept.md", "kept\n");
+    const dir = await copyOf(threadId);
+    const caps = t.fake.capabilities as { fork?: boolean; unaskedWrites?: boolean };
+    // A harness that cannot run read-only (Antigravity): its writeup ask leaves a nested repository,
+    // which the folder guard cannot put back.
+    const nested = () => {
+      mkdirSync(path.join(dir, "sub"));
+      execFileSync("git", ["init", "-q", path.join(dir, "sub")]);
+      writeFileSync(path.join(dir, "sub/a.txt"), "a\n");
+      return reply("{}");
+    };
+    caps.fork = false;
+    caps.unaskedWrites = true;
+    try {
+      t.fake.script(nested);
+      await expect(p().propose(t.space, { sourceThreadId: threadId, by: owner() })).rejects.toMatchObject({
+        code: "refused",
+        message: `${t.fake.name} changed files while writing the description and polvo could not put them back. Look at the changes before opening the pull request.`,
+      });
+      expect(await p().forThread(t.space, threadId)).toEqual([]);
+
+      // The agent's own call: nothing the ask changed is committed, the commit pinned before it goes.
+      rmSync(path.join(dir, "sub"), { recursive: true, force: true });
+      t.fake.script(nested);
+      const agent = { kind: "agent" as const, runId: crypto.randomUUID(), threadId, agentId: lead.id };
+      const made = await p().propose(t.space, { sourceThreadId: threadId, by: agent });
+      expect(made).toMatchObject({ state: "proposed", tipSha: tip });
+      expect(gitIn(dir, "rev-parse", "HEAD")).toBe(tip);
+      await p().withdraw(t.space, made.id, { by: owner() });
+    } finally {
+      caps.fork = true;
+      caps.unaskedWrites = false;
+      rmSync(path.join(dir, "sub"), { recursive: true, force: true });
+    }
+  });
 });

@@ -28,6 +28,7 @@ import type { EgressDecision } from "../egress/index.js";
 import type { EventHub, RunLog } from "../events/index.js";
 import type { Extensions } from "../extension/index.js";
 import type { PinnedWorkdir, Workdirs } from "../sessions/workdir.js";
+import type { AskFolderLeft } from "../sessions/writeup.js";
 import type { Presence } from "../threads/presence.js";
 import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
@@ -130,7 +131,8 @@ export interface EngineRuns extends RunService {
    * `timeoutMs` caps the run. `guard: "folder-unchanged"`: the only way a harness that changes
    * files without asking (`capabilities.unaskedWrites`) is asked: with edit permission, every
    * request refused, the session checkout compared before and after; a changed folder gives null
-   * and is put back. Without it, such a harness is not asked (null).
+   * and is put back, or, when that cannot be done or proven, gives `AskFolderLeft` and is left as
+   * it is. Without it, such a harness is not asked (null).
    */
   ask(
     space: SpaceRef,
@@ -142,7 +144,7 @@ export interface EngineRuns extends RunService {
       timeoutMs?: number;
       guard?: "folder-unchanged";
     },
-  ): Promise<string | null>;
+  ): Promise<string | null | AskFolderLeft>;
   onFinished(fn: (run: FinishedRun) => void | Promise<void>): Disposable;
   setHooks(hooks: RunHooks): void;
   /** Refuses new runs, ends the active ones with `shutdown`, waits up to `shutdownWaitMs`. */

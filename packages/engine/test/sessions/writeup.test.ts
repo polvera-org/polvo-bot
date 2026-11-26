@@ -10,6 +10,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -30,6 +31,7 @@ import {
   defuse,
   defuseCommitBody,
   fallbackWriteup,
+  folderLeftRefusal,
   looksLikeReply,
   parseWriteup,
   writeupPrompt,
@@ -211,6 +213,23 @@ describe("the plain writeup says why it is plain", () => {
 
     const good = asking(JSON.stringify(GOOD));
     expect((await good.writeup()).fromAgent).toBe(true);
+  });
+
+  it("marks the plain writeup when the ask changed files polvo could not put back", async () => {
+    const w = createWriteups({
+      redactor: createSecretRedactor({ secrets: [] }),
+      ask: () => Promise.resolve({ folderLeft: true as const, harness: "Antigravity" }),
+    });
+    const left = await w.writeup({ id: "s" } as never, "session", facts);
+    expect(left).toMatchObject({ fromAgent: false, folderLeft: "Antigravity" });
+    expect(left.summary).toContain(FALLBACK_NO_ANSWER);
+    expect(folderLeftRefusal("Antigravity", "commit").message).toBe(
+      "Antigravity changed files while writing the description and polvo could not put them back. Look at the changes before keeping them.",
+    );
+    expect(folderLeftRefusal("Antigravity", "pr").message).toBe(
+      "Antigravity changed files while writing the description and polvo could not put them back. Look at the changes before opening the pull request.",
+    );
+    expect(folderLeftRefusal("Antigravity", "pr").detail).toEqual({ reason: "folder_left" });
   });
 
   it("the PR body of a plain writeup reports no account of commands, not an empty one", () => {
@@ -869,7 +888,8 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
           writeFileSync(path.join(dir, "sub/a.txt"), "a\n");
           return fakeScripts.reply(JSON.stringify(GOOD));
         });
-        expect(await guardedAsk(ref.sessionId)).toBeNull();
+        // Not null: the writeup's caller is told, and refuses to commit or send on it.
+        expect(await guardedAsk(ref.sessionId)).toEqual({ folderLeft: true, harness: fake.name });
         const left = warned(leftAlone);
         expect(left).toHaveLength(warnedBefore + 1);
         // The guard's copy of the files before is kept, and named.
@@ -877,6 +897,60 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
         const now = filesOf(dir);
         expect(Object.keys(now).filter((k) => k.startsWith("sub/"))).toEqual(["sub/a.txt"]);
         for (const [k, v] of Object.entries(before)) expect(now[k]).toEqual(v);
+      } finally {
+        caps().fork = true;
+        caps().unaskedWrites = false;
+      }
+    });
+
+    it("a Keep or a pull request whose ask left changes it could not put back is refused; the next one goes ahead", async () => {
+      const { ref, dir } = await dirtyChat();
+      caps().fork = false;
+      caps().unaskedWrites = true;
+      const nested = () => {
+        mkdirSync(path.join(dir, "sub"));
+        execFileSync("git", ["init", "-q", path.join(dir, "sub")]);
+        writeFileSync(path.join(dir, "sub/a.txt"), "a\n");
+        return fakeScripts.reply(JSON.stringify(GOOD));
+      };
+      try {
+        const head = gitOut(dir, "rev-parse", "HEAD");
+        const before = filesOf(dir);
+        // Keep: refused, nothing committed, the work from before intact.
+        fake.script(nested);
+        await expect(t.engine.sessions.commit(t.space, ref.sessionId, { by: by() })).rejects.toMatchObject({
+          code: "refused",
+          message: `${fake.name} changed files while writing the description and polvo could not put them back. Look at the changes before keeping them.`,
+          detail: { reason: "folder_left" },
+        });
+        expect(gitOut(dir, "rev-parse", "HEAD")).toBe(head);
+        const now = filesOf(dir);
+        for (const [k, v] of Object.entries(before)) expect(now[k]).toEqual(v);
+
+        // The owner looked (and took the nested repository out): the next Keep asks again behind
+        // a fresh guard and commits.
+        rmSync(path.join(dir, "sub"), { recursive: true, force: true });
+        fake.script(fakeScripts.reply(JSON.stringify(GOOD)));
+        const kept = await t.engine.sessions.commit(t.space, ref.sessionId, { by: by() });
+        expect(kept.message.split("\n")[0]).toBe(GOOD.commit.subject);
+        const tip = gitOut(dir, "rev-parse", "HEAD");
+        expect(tip).not.toBe(head);
+
+        // The owner's pull request: refused the same way, no card.
+        const cards = (await t.engine.approvals.list(t.space, { sessionId: ref.sessionId })).length;
+        fake.script(nested);
+        await expect(t.engine.sessions.requestPr(t.space, ref.sessionId, { by: by() })).rejects.toMatchObject({
+          code: "refused",
+          message: `${fake.name} changed files while writing the description and polvo could not put them back. Look at the changes before opening the pull request.`,
+        });
+        expect(await t.engine.approvals.list(t.space, { sessionId: ref.sessionId })).toHaveLength(cards);
+        expect(gitOut(dir, "rev-parse", "HEAD")).toBe(tip);
+
+        rmSync(path.join(dir, "sub"), { recursive: true, force: true });
+        fake.script(fakeScripts.reply(JSON.stringify(GOOD)));
+        const asked = await t.engine.sessions.requestPr(t.space, ref.sessionId, { by: by() });
+        const card = await t.engine.approvals.get(t.space, asked.approvalId);
+        expect(card.binding).toMatchObject({ kind: "pr", title: GOOD.prTitle, tipSha: tip });
       } finally {
         caps().fork = true;
         caps().unaskedWrites = false;

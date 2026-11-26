@@ -13,6 +13,7 @@ import { z } from "zod";
 import type { Logger, SpaceRef } from "@polvo/kernel";
 import { slugify } from "@polvo/workspaces";
 
+import { EngineError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
 
 /** What the writer is told about the work. File paths only, no contents. */
@@ -38,6 +39,39 @@ export interface Writeup {
   testsRun: string[];
   /** False: the plain fallback from the changed files. */
   fromAgent: boolean;
+  /**
+   * Set (to the harness's name) when the ask changed files in the folder and polvo could not put
+   * them back (`AskFolderLeft`): the owner's Keep or pull request refuses (`folderLeftRefusal`).
+   */
+  folderLeft?: string;
+}
+
+/**
+ * What a guarded ask (`guard: "folder-unchanged"`) gives when it changed files in its folder and
+ * polvo could not put them back or could not tell: the restore failed, too many paths, a nested
+ * repository, or the ask did not stop. The folder is left as it is; the guard's copy of the files
+ * before is kept, and a server warning names it.
+ */
+export interface AskFolderLeft {
+  folderLeft: true;
+  /** The harness's name, for the owner's line. */
+  harness: string;
+}
+
+/** `EngineError.detail.reason` of a Keep or pull request refused after an `AskFolderLeft`. */
+export const FOLDER_LEFT_REFUSAL = "folder_left";
+
+/**
+ * The refusal of the Keep (`commit`) or the owner's pull request (`pr`) whose writeup ask changed
+ * files polvo could not put back: nothing is committed or sent on that attempt. The next attempt
+ * asks again behind a fresh guard, so it goes ahead once the owner has looked.
+ */
+export function folderLeftRefusal(harness: string, kind: "commit" | "pr"): EngineError {
+  return new EngineError(
+    "refused",
+    `${harness} changed files while writing the description and polvo could not put them back. Look at the changes before ${kind === "commit" ? "keeping them" : "opening the pull request"}.`,
+    { reason: FOLDER_LEFT_REFUSAL },
+  );
 }
 
 /** The audit action of a recorded check result; its target is the session id. */
@@ -550,8 +584,8 @@ export interface WriteupDeps {
    * `runs.ask`: one short run of the session's agent. `fork: "prefer"`: on a copy of its
    * conversation where the harness can fork, else in the conversation itself, and null (no run)
    * while a run holds the folder. `guard: "folder-unchanged"`: a harness that cannot run
-   * read-only (Antigravity) is asked too, its folder compared before and after. Absent in setups
-   * without runs.
+   * read-only (Antigravity) is asked too, its folder compared before and after; `AskFolderLeft`
+   * when it changed files polvo could not put back. Absent in setups without runs.
    */
   ask?: (
     space: SpaceRef,
@@ -563,7 +597,7 @@ export interface WriteupDeps {
       timeoutMs?: number;
       guard?: "folder-unchanged";
     },
-  ) => Promise<string | null>;
+  ) => Promise<string | null | AskFolderLeft>;
   redactor: SecretRedactor;
 }
 
@@ -594,13 +628,14 @@ export function createWriteups(d: WriteupDeps) {
   });
   /**
    * The writeup of a session's work: the agent's answer when it can be asked and passes validation,
-   * else the plain fallback. Never throws for a failed ask.
+   * else the plain fallback. Never throws for a failed ask. An ask that changed files polvo could
+   * not put back gives the plain writeup with `folderLeft` set.
    */
   async function writeup(space: SpaceRef, sessionId: string, raw: WriteupFacts): Promise<Writeup> {
     const facts = safeFacts(raw);
-    let answer: string | null = null;
+    let asked: string | null | AskFolderLeft = null;
     if (d.ask)
-      answer = await d
+      asked = await d
         .ask(space, sessionId, {
           prompt: writeupPrompt(facts),
           ref: `writeup:${sessionId}`,
@@ -616,6 +651,9 @@ export function createWriteups(d: WriteupDeps) {
           d.log?.warn({ err, sessionId }, "the writeup ask failed: the plain writeup is used");
           return null;
         });
+    if (asked !== null && typeof asked === "object")
+      return { ...plain(raw), folderLeft: asked.harness };
+    const answer = asked;
     const w = parseWriteup(answer, redact) ?? fallbackWriteup(facts, { unusable: answer !== null });
     const clean = cleaned(w, d.redactor);
     // A redaction or a defused mention can break the subject's shape: the fallback then.

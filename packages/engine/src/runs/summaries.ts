@@ -18,6 +18,7 @@ import {
 import { billingOf, createCostEstimator, isSubscription } from "../budget/index.js";
 import { EngineError } from "../core/errors.js";
 import { raceTimeout } from "../core/util.js";
+import type { AskFolderLeft } from "../sessions/writeup.js";
 import { MAX_SUMMARY, priorCostOf } from "./ctx.js";
 import type { RunCtx, RunOps } from "./ctx.js";
 import { recordBody, recordItems } from "./record.js";
@@ -88,10 +89,12 @@ export function createSummaryOps(
     space: SpaceRef,
     sessionId: string,
   ): Promise<{ summary: string; fromHarness: boolean }> {
-    const text = await askSession(space, sessionId, {
+    // Not guarded: never `AskFolderLeft`.
+    const asked = await askSession(space, sessionId, {
       prompt: SUMMARY_PROMPT,
       ref: `summary:${sessionId}`,
     });
+    const text = typeof asked === "string" ? asked : null;
     // Redacted whole, then clipped: a clip could cut a secret into a piece the redactor misses.
     const summary = text ? clip(redactor.redact(text), MAX_SUMMARY) : "";
     return summary
@@ -114,7 +117,9 @@ export function createSummaryOps(
         fork: true,
         timeoutMs: o.askMs,
       }).catch(() => null); // ignore: askSession logs its own failure; the record is the fallback
-      const text = await raceTimeout(ask, o.askMs, null);
+      const asked = await raceTimeout(ask, o.askMs, null);
+      // Not guarded: never `AskFolderLeft`.
+      const text = typeof asked === "string" ? asked : null;
       const note = text ? clip(redactor.redact(text), MAX_SUMMARY) : "";
       if (note) return note;
     }
@@ -196,7 +201,8 @@ export function createSummaryOps(
    * lock, never while a run holds or waits for the folder. A changed folder discards the answer
    * and is put back (`FolderGuard.restore`, only the paths the ask changed); when that cannot be
    * done or proven, the folder is left as it is, the guard's copy of the files before is kept
-   * and a warning names it.
+   * and a warning names it, and the ask gives `AskFolderLeft` (not null): the writeup's caller
+   * refuses to commit or send on it.
    */
   async function askSession(
     space: SpaceRef,
@@ -208,7 +214,7 @@ export function createSummaryOps(
       timeoutMs?: number;
       guard?: "folder-unchanged";
     },
-  ): Promise<string | null> {
+  ): Promise<string | null | AskFolderLeft> {
     const rt = await spaces.resolve(space);
     const session = await getSession(space, sessionId);
     if (!session) throw new EngineError("not_found", "That session does not exist.");
@@ -231,6 +237,7 @@ export function createSummaryOps(
     let guard: FolderGuard | null = null;
     // Kept when the folder was not proven as it was: it holds the files from before the ask.
     let keepGuard = false;
+    const left = (): AskFolderLeft => ({ folderLeft: true, harness: harness.name });
     try {
       const billing = billingOf(harness);
       const plan = await budget.planRun(space, { agentId: agent.id, billing: billing.mode });
@@ -357,6 +364,7 @@ export function createSummaryOps(
               { sessionId, ref: o.ref, kept: guard.dir },
               "a short ask's folder was not checked: it is left as it is",
             );
+            return left();
           }
           return null;
         }
@@ -381,10 +389,11 @@ export function createSummaryOps(
       const answer = (text ?? "").trim() || null;
       if (guard) {
         const folder = await checkFolder(guard, sessionId, o.ref);
-        if (folder !== "same") {
-          keepGuard = folder === "left";
-          return null;
+        if (folder === "left") {
+          keepGuard = true;
+          return left();
         }
+        if (folder !== "same") return null;
       }
       return answer;
     } catch (err) {
@@ -393,6 +402,7 @@ export function createSummaryOps(
       if (guard && exited) {
         await exited.catch(() => undefined); // ignore: the ask's failure is logged above
         keepGuard = (await checkFolder(guard, sessionId, o.ref)) === "left";
+        if (keepGuard) return left();
       }
       return null;
     } finally {

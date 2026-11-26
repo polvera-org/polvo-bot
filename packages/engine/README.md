@@ -453,7 +453,8 @@ refuses its every request, card or not. Under the lock, before the run,
 cannot be taken). After the run, `guard.changed()`: when it lists anything, the answer is dropped,
 `guard.restore()` puts those paths back and a warning lists them; when that throws, or the check
 itself fails, or the run did not stop when told, the folder is left as it is, the guard's store is
-kept (`kept` in the warning) and the answer dropped. Otherwise the store is removed.
+kept (`kept` in the warning) and the answer dropped; `ask` then gives `AskFolderLeft`
+(`{ folderLeft: true, harness }`), not `null`. Otherwise the store is removed.
 
 A harness is never started with permissions bypassed: every chat run is `permission: "edit"`, the
 summary run `"read"` (`"edit"` only for the guarded ask above, which refuses every request).
@@ -1196,7 +1197,11 @@ and `guard: "folder-unchanged"` (Antigravity: an edit-permission ask whose folde
 before and after, its answer dropped and its changes put back when it changed anything), capped at
 `WRITEUP_ASK_TIMEOUT_MS` (90 s), taken only when nothing holds the copy. `parseWriteup`
 validates every field; any failure, a timeout or no answer gives the plain writeup from the changed
-files. Its summary ends with `FALLBACK_NO_ANSWER` when polvo got no answer, or `FALLBACK_UNUSABLE`
+files. An `AskFolderLeft` gives the plain writeup with `folderLeft` (the harness's name) set: the
+Keep (`commitRef`), the owner's pull request (`requestPr`) and the owner's proposal refuse that
+attempt with `folderLeftRefusal` (`detail.reason: "folder_left"`), nothing committed or sent; the
+next attempt asks again behind a fresh guard. An agent's proposal goes on: its commit is pinned
+before the ask. Its summary ends with `FALLBACK_NO_ANSWER` when polvo got no answer, or `FALLBACK_UNUSABLE`
 when the agent's answer could not be used. Text is redacted, then `defuse`d (mentions, closing-keyword
 references, credit trailers, HTML, images; code left alone; `defuseCommitBody` also drops a trailing
 trailer block). `composePrBody` lays out What and why, Checks done, Technical context and a footer.
