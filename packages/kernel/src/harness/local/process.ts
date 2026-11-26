@@ -46,7 +46,10 @@ export interface StartOptions {
   /** Stderr goes to `onData` as `stdout`, and the exit's tail stays empty. */
   merge?: boolean;
   maxStderrChars?: number;
-  /** Each chunk of output as it arrives, in order. */
+  /**
+   * Each chunk of output as it arrives, in order, tagged with its stream. Without `merge`, stderr
+   * chunks arrive here as `stderr` and are kept in the exit's tail as well.
+   */
   onData(chunk: Buffer, stream: "stdout" | "stderr"): void;
   spawnFn?: SpawnFn;
 }
@@ -126,8 +129,12 @@ export function startProcess(o: StartOptions): LocalProcess {
   });
 
   child.stderr!.on("data", (chunk: Buffer) => {
-    if (o.merge) o.onData(chunk, "stdout");
-    else stderrTail = (stderrTail + chunk.toString("utf8")).slice(-maxStderr);
+    if (o.merge) {
+      o.onData(chunk, "stdout");
+    } else {
+      o.onData(chunk, "stderr");
+      stderrTail = (stderrTail + chunk.toString("utf8")).slice(-maxStderr);
+    }
   });
   const stdin = child.stdin;
   stdin?.on("error", () => {});
@@ -264,8 +271,8 @@ export function spawnHarness({
     stdin: stdinMode,
     input: stdin,
     spawnFn,
-    onData(chunk) {
-      for (const line of lines.push(chunk)) onLine?.(line);
+    onData(chunk, stream) {
+      if (stream === "stdout") for (const line of lines.push(chunk)) onLine?.(line);
     },
   });
   const exit = proc.exit.then((r) => {

@@ -282,6 +282,25 @@ function execChecks(add: Add, { as, spawnSpec, execSpec, node }: Ctx): void {
     assert.equal(merged.stderr, "");
   });
 
+  add("exec: onOutput gets each stream's chunks, tagged; stderr stays in the tail and out of stdout", async (l) => {
+    const seen: Record<"stdout" | "stderr", string> = { stdout: "", stderr: "" };
+    const r = await l.exec(
+      execSpec(node("process.stdout.write('o1');process.stderr.write('e1\\n');process.stderr.write('e2\\n')"), {
+        onOutput(chunk, stream) {
+          seen[stream] += Buffer.from(chunk).toString();
+        },
+      }),
+    );
+    assert.equal(r.code, 0);
+    assert.equal(seen.stdout, "o1");
+    assert.equal(seen.stderr, "e1\ne2\n", "stderr chunks must reach onOutput, not only the tail");
+    assert.equal(r.stderr, "e1\ne2\n");
+    assert.equal(Buffer.from(r.stdout).toString(), "o1");
+    const h = l.spawn(spawnSpec(node("process.stdout.write('o');process.stderr.write('e')")));
+    assert.equal((await readAll(h)).toString(), "o");
+    assert.equal((await h.exit).stderrTail, "e");
+  });
+
   add("host runs on the host, as the app's own user", async (l) => {
     if (typeof process.getuid !== "function") return;
     const r = await l.exec({ ...execSpec(node("process.stdout.write(String(process.getuid()))")), as: HOST });
