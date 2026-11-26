@@ -125,8 +125,10 @@ describe("github entries", () => {
         null,
       );
     const large = stop("too_large", "3,342 changed lines, over the 3,000 limit. Raise the limit in the automation's settings or split the pull request.");
-    expect(large).toMatchObject({ title: "Stopped: Add chat tabs", state: "waiting", actions: ["open"] });
-    expect(large.asks).toContain("Raise the limit in the automation's settings, or split the pull request.");
+    expect(large).toMatchObject({ title: "Stopped: Add chat tabs", state: "waiting", actions: ["retry", "open"], retry: { owner: "acme", repo: "app", number: 4 } });
+    // Where the limit is, said once: "Last stop" has the numbers, this has the place.
+    expect(large.asks).toContain('pick its "Review it" step, and under Advanced set Skip large pull requests');
+    expect(large.asks).toContain("Or split the pull request.");
     expect(large.details).toEqual(
       expect.arrayContaining([
         { label: "Waiting on", value: "You: the loop stopped" },
@@ -137,7 +139,38 @@ describe("github entries", () => {
     const cap = stop("pr_cap", "This pull request had its 10 reviews.");
     expect(cap).toMatchObject({ title: "Stopped: Add chat tabs", state: "waiting" });
     expect(cap.asks).toContain("stops reviewing it");
+    expect(cap.asks).toContain("raise Reviews per pull request");
+    expect(cap).toMatchObject({ actions: ["retry", "open"], retry: { owner: "acme", repo: "app", number: 4 } });
     expect(stop("needs_human", "1 finding needs a person.").asks).toContain("Last stop says why");
+  });
+
+  it("only a stop a re-run can get past carries retry", () => {
+    const loop = (waitingOn: "owner" | "review" | "idle", reason: string | null) =>
+      githubEntry(
+        item({ kind: "loop", loop: { waitingOn, round: { used: 0, of: null }, tries: null, ci: null, lastStop: reason ? { reason, message: null, at: new Date() } : null } }),
+        null,
+      );
+    const none = (e: ReturnType<typeof githubEntry>) => {
+      expect(e.actions).toEqual(["open"]);
+      expect(e.retry).toBeUndefined();
+    };
+    // Stopped for another reason: the run says why, a review of the same commit would not help.
+    none(loop("owner", "needs_human"));
+    none(loop("owner", "token_problem"));
+    none(loop("owner", null));
+    // An older size skip under a loop that moved on: under way, nothing to retry.
+    none(loop("review", "too_large"));
+    none(loop("idle", "pr_cap"));
+    // Every other kind, whatever its reason says.
+    none(githubEntry(item({ kind: "rounds", reason: "too_large" }), null));
+    none(githubEntry(item({ kind: "conflict" }), null));
+    expect(githubEntry(item({ kind: "question", question: { text: "Which?", options: [], recommended: null } }), null).retry).toBeUndefined();
+    // A repository name the route could not take: no button rather than a broken one.
+    const odd = githubEntry(
+      item({ kind: "loop", repo: "app", loop: { waitingOn: "owner", round: { used: 0, of: null }, tries: null, ci: null, lastStop: { reason: "too_large", message: null, at: new Date() } } }),
+      null,
+    );
+    none(odd);
   });
 
   it("a plugin that is off gives no entries, and the rest of the queue still shows", async () => {
