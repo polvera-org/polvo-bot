@@ -150,6 +150,7 @@ export const COMPUTER_LINES = [
   "- Your work is in the current directory, a git checkout on its own branch. Commit as you go, with clear messages. Stay on this branch: one chat, one branch.",
   "- To send work out: git push (it goes to a polvo/ branch on GitHub), then gh pr create. Open it as a draft until the tests pass. Never push to the base branch and never merge: the owner merges.",
   "- Use gh for pull requests, issues, labels and comments, and to read CI (gh pr checks, gh run view).",
+  "- What you write on GitHub (issues, pull requests, comments, commit messages) may be read by anyone. Describe the work in the repository's own terms. Never put in credentials, host names or addresses, private details of people, or anything about other organisations or projects.",
   "- Install what you need without root: npm i -g, pnpm, uv tool, pipx, cargo, go, mise. It stays installed for next time. There is no apt and no sudo.",
   "- pnpm runs no dependency build scripts by default and skips versions published in the last day. If a package needs its build script, `pnpm approve-builds` is your call: approve only what you trust.",
   "- Run the tests before you push. A test database is at $POLVO_TEST_DATABASE_URL, and your test servers belong on ports $POLVO_PORT_BASE to $POLVO_PORT_BASE+99.",
