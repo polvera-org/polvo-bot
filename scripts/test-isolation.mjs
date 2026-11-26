@@ -34,7 +34,7 @@
 // Needs Docker with Compose 2.17 or newer. Never changes the Docker context.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,8 +56,11 @@ const AGENT_POOL = "61001-61008";
 const UNTRUSTED_POOL = "62001-62004";
 // The entrypoint's five ambient capabilities (entrypoint.sh, CAPS).
 const CAPS = "+setuid,+setgid,+setpcap,+kill,+chown";
-/** The suites: package folder and vitest arguments. */
-const SUITES = [
+/**
+ * The suites: package folder and vitest arguments. Exported for scripts/path-keys.mjs, which fails
+ * when a folder here holds no test file.
+ */
+export const SUITES = [
   { dir: "packages/engine", args: ["test/isolation/"] },
   { dir: "packages/plugins/cursor", args: ["test/isolation/"] },
   { dir: "apps/api", args: ["--project", "api", "test/isolation/"] },
@@ -67,28 +70,34 @@ const args = new Set(process.argv.slice(2));
 const say = (s) => process.stdout.write(`${s}\n`);
 const warn = (s) => process.stderr.write(`test-isolation: ${s}\n`);
 
-const configDir = mkdtempSync(path.join(tmpdir(), "polvo-isolation-"));
-const env = {
-  ...process.env,
-  POLVO_VERSION: TAG,
-  POLVO_IMAGE: IMAGE,
-  POLVO_BUILD: "isolation",
-  POLVO_CONFIG_DIR: configDir,
-  POLVO_HOST_PORT: HOST_PORT,
-  POLVO_HOST_PAGES_PORT: HOST_PAGES_PORT,
-  POLVO_NET_SUBNET: SUBNET,
-  POLVO_NET_GATEWAY: GATEWAY,
-  POLVO_TRUSTED_PROXY: GATEWAY,
-  POLVO_ISOLATION: "users",
-  POLVO_DATA_VOLUME: `${PROJECT}_data`,
-  POLVO_HARNESS_VOLUME: `${PROJECT}_harness`,
-  POLVO_PG_VOLUME: `${PROJECT}_pgdata`,
-  POLVO_MEMORY: process.env.POLVO_MEMORY ?? "3g",
-};
-// Compose reads `.env` beside compose.yaml; the variables above win over it, and nothing of a
-// developer's own stack settings may leak in.
-delete env.COMPOSE_PROJECT_NAME;
-delete env.COMPOSE_FILE;
+// Set by prepare(), when this file runs as a script: importing it (for SUITES) creates nothing.
+let configDir;
+let env;
+
+function prepare() {
+  configDir = mkdtempSync(path.join(tmpdir(), "polvo-isolation-"));
+  env = {
+    ...process.env,
+    POLVO_VERSION: TAG,
+    POLVO_IMAGE: IMAGE,
+    POLVO_BUILD: "isolation",
+    POLVO_CONFIG_DIR: configDir,
+    POLVO_HOST_PORT: HOST_PORT,
+    POLVO_HOST_PAGES_PORT: HOST_PAGES_PORT,
+    POLVO_NET_SUBNET: SUBNET,
+    POLVO_NET_GATEWAY: GATEWAY,
+    POLVO_TRUSTED_PROXY: GATEWAY,
+    POLVO_ISOLATION: "users",
+    POLVO_DATA_VOLUME: `${PROJECT}_data`,
+    POLVO_HARNESS_VOLUME: `${PROJECT}_harness`,
+    POLVO_PG_VOLUME: `${PROJECT}_pgdata`,
+    POLVO_MEMORY: process.env.POLVO_MEMORY ?? "3g",
+  };
+  // Compose reads `.env` beside compose.yaml; the variables above win over it, and nothing of a
+  // developer's own stack settings may leak in.
+  delete env.COMPOSE_PROJECT_NAME;
+  delete env.COMPOSE_FILE;
+}
 
 const compose = (...a) => [
   "compose",
@@ -397,9 +406,13 @@ function main() {
   return failed ? 1 : 0;
 }
 
-try {
-  process.exitCode = main();
-} catch (err) {
-  warn(err instanceof Error ? err.message : String(err));
-  process.exitCode = 1;
+// Run as a script, not imported. realpath: a path through a symlink (macOS /tmp) still counts.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    prepare();
+    process.exitCode = main();
+  } catch (err) {
+    warn(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+  }
 }
