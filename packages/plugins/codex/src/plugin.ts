@@ -21,11 +21,11 @@ import {
   approvalsSettingsField,
   createAcpHarness,
   type AcpAuthLender,
+  type AcpHarness,
 } from "@polvo/acp";
 import {
   definePlugin,
   RunPermissions,
-  type Harness,
   type Plugin,
   type PluginFacts,
   type SpaceContext,
@@ -170,11 +170,11 @@ const APPROVALS_HELP =
 
 export function createCodexPlugin(): Plugin {
   let host: HostSettings = hostSettings({});
-  // One harness per space while the plugin is on, so what a probe learns about the sign-in (an API
-  // key forces metered billing) is what the registered harness bills by.
-  const live = new Map<string, Harness>();
+  // One harness per space while the plugin is on, so what enable and health learn about the
+  // sign-in (an API key forces metered billing) is what the registered harness bills by.
+  const live = new Map<string, AcpHarness>();
 
-  const harnessFor = (ctx: SpaceContext): Harness =>
+  const harnessFor = (ctx: SpaceContext): AcpHarness =>
     createAcpHarness(codexProfile({ buildPath: host.buildPath }), {
       bins: codexBins(ctx.config, host),
       auth: authLender(ctx, host),
@@ -229,8 +229,11 @@ export function createCodexPlugin(): Plugin {
     load(h) {
       host = hostSettings(h.env);
     },
-    enable(ctx) {
+    async enable(ctx) {
       const harness = harnessFor(ctx);
+      // The engine reads billing when a run starts, before the run lends the sign-in: read it
+      // now, or the first run after a restart is billed per use and stopped by the budget.
+      await harness.readSignIn();
       live.set(ctx.space.id, harness);
       ctx.onDispose(() => {
         if (live.get(ctx.space.id) === harness) live.delete(ctx.space.id);
@@ -239,6 +242,7 @@ export function createCodexPlugin(): Plugin {
     },
     async health(ctx) {
       const harness = live.get(ctx.space.id) ?? harnessFor(ctx);
+      await harness.readSignIn();
       const health = await withProbeEnv((env) => harness.probe({ env }));
       const message = `${health.message} ${host.development ? CANCEL_WITHOUT_RUN_USER : CANCEL_WITH_RUN_USER}`;
       return {

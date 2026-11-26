@@ -34,7 +34,7 @@ const harness = createAcpHarness(codexProfile, {
 | `src/local.ts` | **the only file that touches the host**: pinned artifacts, homes, the control-file strip, argv and env, and the kernel's duplex launcher. Sandcrab replaces this file and the transport. |
 | `src/skills.ts` | the agent's skills as SKILL.md folders (the layout Claude's plugin uses, `skillDirName`, `skillMarkdown`, shared with it) and the run's skills folder. Pure. |
 | `src/computer.ts` | a computer run's checks: pinned artifacts under the harness root, the engine's env unchanged. Pure. |
-| `src/harness.ts` | `createAcpHarness`: start, resume, prepare, probe, models, billing, approvals, `withUpstreamAuth`, the sign-in loan. |
+| `src/harness.ts` | `createAcpHarness`: start, resume, prepare, probe, models, billing, approvals, `withUpstreamAuth`, the sign-in loan, `readSignIn` (what the sign-in is, for billing before the first run). |
 | `src/settings.ts` | the `approvals` plugin setting, shared by every ACP plugin, |
 | `src/login.ts` | `AcpLoginRecipe`: the shape of the engine's file sign-in recipe, which a plugin exports for `apps/api` (a plugin never imports the engine), with `plainText` and `loginEnv` for writing one. |
 | `src/testing.ts` | `@polvo/acp/testing`: scripts for the kernel's fake agent and conformance fixtures. |

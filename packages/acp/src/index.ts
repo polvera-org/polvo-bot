@@ -1,7 +1,7 @@
 // @polvo/acp: the base every ACP harness plugin builds on (design docs/plans/acp.design.md §3).
 // A plugin writes an `AcpProfile` and calls `createAcpHarness(profile, options)`. The scripted
 // agent and conformance fixtures for its tests are in `@polvo/acp/testing`.
-export { createAcpHarness, acpBilling } from "./harness.js";
+export { createAcpHarness, acpBilling, type AcpHarness } from "./harness.js";
 export type {
   AcpAuth,
   AcpAuthLender,
