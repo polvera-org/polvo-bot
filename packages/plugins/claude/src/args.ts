@@ -53,11 +53,30 @@ export const SENSITIVE_HOME = [
   ".gnupg/**",
   ".docker/**",
   ".kube/**",
-  ".claude/**",
   ".claude.json",
   ".netrc",
   ".npmrc",
   "Library/Keychains/**",
+];
+
+/**
+ * Under `~/.claude` (the CLI's own folder): what no run may read. Never the whole folder: the CLI
+ * saves a large tool output to `projects/<project>/<session>/tool-results/` and tells the model to
+ * read it there, and a deny beats the CLI's own allowance for that folder (2.1.332, both
+ * transports). Without a deny the CLI reads its session's saved outputs without asking and asks
+ * for anything else in the folder. `~/.claude` is never edited (`DENIED_ALWAYS`).
+ */
+export const CLAUDE_HOME_READ_DENIED = [
+  // Every conversation's transcript, its subagents' and the prompt history.
+  "**/*.jsonl",
+  ".credentials.json",
+  // Copies of ~/.claude.json, the shell's environment, other folders' file copies and plans.
+  "backups/**",
+  "session-env/**",
+  "shell-snapshots/**",
+  "file-history/**",
+  "plans/**",
+  "todos/**",
 ];
 
 // One string on purpose, as agentd: these are deny entries, not calls.
@@ -80,6 +99,8 @@ const DENIED_ALWAYS = [
   "Read(**/id_*)",
   // Credentials in a home directory. `~` is the CLI's HOME: the owner's own in development.
   ...SENSITIVE_HOME.flatMap((p) => ["Read", "Edit", "Write"].map((t) => `${t}(~/${p})`)),
+  ...["Edit", "Write"].map((t) => `${t}(~/.claude/**)`),
+  ...CLAUDE_HOME_READ_DENIED.map((p) => `Read(~/.claude/${p})`),
   // Settings the CLI could load on --resume must never be agent-writable.
   ...["Edit", "Write"].flatMap((t) => [`${t}(.claude/**)`, `${t}(**/.claude/**)`]),
 ];

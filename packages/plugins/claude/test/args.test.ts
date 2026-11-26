@@ -4,7 +4,12 @@ import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import { resolve } from "node:path";
 
-import { buildClaudeArgs, DEFAULT_BASH_ALLOW, outsideDenies } from "../src/args.js";
+import {
+  buildClaudeArgs,
+  CLAUDE_HOME_READ_DENIED,
+  DEFAULT_BASH_ALLOW,
+  outsideDenies,
+} from "../src/args.js";
 
 const req = (over: Parameters<typeof tempRunRequest>[0] = {}) => {
   const r = tempRunRequest(over);
@@ -250,6 +255,27 @@ describe("claude argv", () => {
     expect(untrusted).not.toContain("--add-dir");
     expect(untrusted.join(" ")).not.toContain("s1--w2");
     expect(buildClaudeArgs({ ...base, req: req() })).not.toContain("--add-dir");
+  });
+
+  it("~/.claude: never edited; transcripts and secrets unreadable, the saved tool outputs readable", () => {
+    for (const r of [req(), req({ profile: "untrusted" }), req({ permission: "read" })]) {
+      const deny = values(buildClaudeArgs({ ...base, req: r }), "--disallowedTools");
+      expect(deny).toEqual(expect.arrayContaining(["Edit(~/.claude/**)", "Write(~/.claude/**)"]));
+      // A deny beats the CLI's own allowance for `projects/<project>/<session>/tool-results/`.
+      expect(deny).not.toContain("Read(~/.claude/**)");
+      const claudeReads = deny.filter((d) => d.startsWith("Read(~/.claude/"));
+      expect(claudeReads).toEqual(CLAUDE_HOME_READ_DENIED.map((p) => `Read(~/.claude/${p})`));
+      expect(claudeReads).toEqual(
+        expect.arrayContaining([
+          "Read(~/.claude/**/*.jsonl)",
+          "Read(~/.claude/.credentials.json)",
+          "Read(~/.claude/shell-snapshots/**)",
+        ]),
+      );
+      // None names the projects folder or a saved output's file type.
+      expect(claudeReads.join(" ")).not.toMatch(/projects|tool-results|\.txt/);
+      expect(deny).toEqual(expect.arrayContaining(["Read(~/.claude.json)"]));
+    }
   });
 
   it("outside roots are denied unless they hold the workdir", () => {
