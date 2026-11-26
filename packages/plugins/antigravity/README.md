@@ -13,13 +13,15 @@ builtins. The design is `docs/plans/acp.design.md`; the facts are from
 import { antigravityPlugin, ANTIGRAVITY_CLI_PIN, antigravityRecipe } from "@polvo/plugin-antigravity";
 ```
 
-**Not registered anywhere yet**, and `defaultEnabled: false`. The `wiring` step adds it, and
-`antigravityLoginRecipe` to the login recipes, in `apps/api/src/plugins/registry.ts`.
+Registered in `apps/api/src/plugins/registry.ts` (the plugin, `antigravityRecipe` and
+`antigravityLoginRecipe`), with `defaultEnabled: false`: the owner switches it on.
 
 ## What was run for real, and what was not
 
-The plugin itself has never run against the real `agy`. Its tests run the kernel's scripted
-agent (`fake-acp.mjs`) with agy's message shapes copied from spike 3's logs (`test/support.ts`).
+The tests run the kernel's scripted agent (`fake-acp.mjs`) with agy's message shapes copied from
+spike 3's logs (`test/support.ts`). The owner's live check of the flow ran agy through polvo on
+2026-11-26 (the `oauth2.googleapis.com` refresh below was seen there); the probes of skills and
+computer runs below used a probe client launched as polvo launches agy, not polvo itself.
 
 Run for real on 25 November 2026, outside the test suite, on a Linux x64 VPS:
 
@@ -96,7 +98,11 @@ reads `skills/`, `config/skills/` and `antigravity-cli/skills/` in its `--gemini
 the run can write there; a `~/.gemini` in HOME is not read). Its six built-ins
 (`agy-customizations`, `antigravity-guide`, `conversations`, `run-workflow`, `swarm_monitor`,
 `swarm_pane`) are written to `<gemini dir>/antigravity-cli/builtin/skills` each run and still
-listed; no switch to hide them was found.
+listed. They cannot be cleanly turned off: probed on 1.5.17 (2026-11-26),
+`includeDefaultCustomizations: false` in `antigravity-cli/settings.json` and the matching
+command-line flag both had no effect, and all six were still listed. Two workarounds were tried
+and not adopted: a custom main agent (`--agent`, its file in the gemini dir's `config/agents/`),
+and a plain file at `antigravity-cli/builtin` so agy cannot write its built-ins there.
 
 ### Control files
 
@@ -197,8 +203,11 @@ model-proxy route: the Google sign-in (a token file linked into the run) or the 
 its env, which agy hands to every command) is within the agent's reach, so an agent working
 without asking can read and copy it, and the agent editor says so beside the switch. The engine's
 gate lets agy runs work without asking and get the agent's computer without a proxy grant, only on
-the space's own sign-in or the stored key (every other condition still holds; the run-env guard
-keeps other harnesses' sign-ins out of reach). `approvals: auto` asks the same gate for every
+the space's own sign-in or the stored key (every other condition still holds). The run-env
+guard keeps a raw credential (a Claude key or login with no model proxy, a Cursor key, a
+developer's login) from overlapping it, but not another own sign-in: Codex and Antigravity runs
+on the space's own sign-ins start beside any run, so any run working without asking can read
+those (`packages/engine` README). `approvals: auto` asks the same gate for every
 agent on agy: only a gate-approved run is answered without asking.
 
 **Computer runs** (`@polvo/acp`, "Computer runs"). HOME is the computer's and every engine

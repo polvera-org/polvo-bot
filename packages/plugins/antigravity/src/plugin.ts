@@ -108,7 +108,7 @@ const APPROVALS_HELP =
 
 /** Said on the health line (review H2): which agents Antigravity will not run. */
 export const READ_ONLY_NOTE =
-  "Antigravity changes files in its folder without asking, so read-only runs (and the engine's conversation summaries) are not started on it.";
+  "Antigravity changes files in its folder without asking, so polvo does not start read-only agents or chat summaries on it.";
 
 /** Billing defaults to the subscription a Google sign-in is; an API key always bills per use. */
 const BILLING_FIELDS = billingSettingsFields(
@@ -124,7 +124,7 @@ const ANTIGRAVITY_MANIFEST: PluginManifest = {
   uses: { services: [RunPermissions.id], secrets: [API_KEY_SLOT], hosts: ANTIGRAVITY_MODEL_HOSTS },
   summary: "Runs agents on Google's Antigravity CLI.",
   description:
-    "Agents chat, edit files and run commands through `agy acp` on this machine. polvo starts each run with an empty home and Antigravity folder of its own, sets the mode that asks before commands, changes outside the folder and tool calls, and answers each request itself: from your rules, by asking you, or (approvals set to auto) by approving and noting it. Changes to files inside the folder are not asked, so read-only runs are refused, and one that touches `.agents/` or `.gemini/config.json` stops the run. Antigravity's built-in web search does not ask; the run's network rules are what stop it. Antigravity reports no cost, so polvo estimates it.",
+    "Agents chat, edit files and run commands through the Antigravity CLI on this machine. Each run starts with a home folder of its own. Antigravity asks before every command, every file change outside the agent's folder and every tool call, and polvo answers: from your rules, by asking you, or, with approvals set to auto, by allowing it and noting it on the run. Changes inside the folder are not asked, so read-only agents do not run on it, and a run that changes `.agents/` or `.gemini/config.json` is stopped. Its built-in web search does not ask either; the run's network rules are what stop it. Antigravity reports no cost, so polvo estimates it.",
   provides: ["harness", "ui"],
   // Off until the owner switches it on: not yet run end to end through polvo (README).
   defaultEnabled: false,

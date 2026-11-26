@@ -36,6 +36,14 @@ do not treat them as current instructions, and do not edit them.
   `POLVO_TEST_DB=sqlite`, which runs them on SQLite with no server; CI runs them on both backends.
   The full check, before you hand a branch over or when unsure:
   `pnpm turbo run build`, `pnpm lint`, `pnpm typecheck`, `pnpm test`.
+- The whole check in one go is `pnpm checks` (`scripts/checks.mjs`), on Linux with Docker. Where
+  you have a check host, run it there, not on a laptop: `node scripts/checks-remote.mjs --scope
+  step --ref HEAD --base origin/<branch>` for each step of a flow (build, lint, typecheck, and the
+  changed packages' tests on SQLite only: not a full pass), then `--scope full` once on the merged
+  branch, and `node scripts/checks-remote.mjs result <run-id> --wait` for the verdict. A host runs
+  a few checks at once (its slots). [docs/dev.md](docs/dev.md#checks-on-a-check-host) has the
+  rest. Host names and addresses live in `~/.config/polvo-checks/hosts.json` and the gitignored
+  `docs/private/`, never in a committed file.
 - A test that reads another package's files (a path into `apps/<x>` or `packages/<x>`, or an
   `@polvo/*` import) needs that package as a dependency in its `package.json`. Where that is wrong,
   list it in `EXTRA_DEPENDENTS` in `scripts/ci-scope.mjs` and add the path to the test task's

@@ -17,7 +17,11 @@ see [patterns.md](patterns.md).
 | Vitest | each package's `vitest.config.ts` | `pnpm test` |
 | Turborepo | `turbo.json` (`build`, `typecheck` and `test` build their dependencies first) | `pnpm build` |
 
-`pnpm check` runs build, lint, typecheck and test in that order. Prettier is not part of it, and
+`pnpm check` runs build, lint, typecheck and test in that order. `pnpm checks`
+(`scripts/checks.mjs`) is the whole check as CI scopes it, on Linux with Docker, with a `step`
+scope for each step of a flow and `full` for a merged branch; `node scripts/checks-remote.mjs`
+runs it on a check host ([dev.md](dev.md#checks-on-a-check-host),
+[CONTRIBUTING.md](../CONTRIBUTING.md#the-whole-check-on-one-machine-pnpm-checks)). Prettier is not part of it, and
 some server files have lines longer than 100 columns. Format the lines you touch; do not reformat
 a whole file in a change that is about something else.
 

@@ -18,7 +18,8 @@ chat, its own memory and its own spending limit.
 Anything that publishes, sends, or needs a permission waits for your OK.
 
 Polvo does not contain an AI model, and it does not run the agent loop itself. It wraps a coding
-agent you already have, **Claude Code** or **Cursor**, signed in with your own login. What the
+agent you already have, **Claude Code**, **Codex**, **Antigravity** or **Cursor**, signed in with
+your own login. What the
 agents spend comes out of your own plan.
 
 It runs on your computer. There is no account with us, and your chats do not pass through a server
@@ -47,7 +48,7 @@ A hosted version is coming. Join the waitlist at [polvo.work](https://polvo.work
 flowchart LR
   you([You]) --> app[Polvo app<br/>in your browser]
   app --> api[Polvo API<br/>on your computer]
-  api --> harness[Claude Code or Cursor<br/>your own login]
+  api --> harness[Claude Code, Codex,<br/>Antigravity or Cursor<br/>your own login]
   harness --> proxy[Tool proxy]
   proxy --> gate{Needs your OK?}
   gate -- no --> tools[Tools: pages, web,<br/>hand-offs, plugins]
@@ -56,8 +57,8 @@ flowchart LR
 ```
 
 1. You send a message in the app.
-2. The API starts a run: it launches Claude Code or Cursor for that agent, in that agent's own
-   folder.
+2. The API starts a run: it launches the agent's coding program (Claude Code, Codex, Antigravity
+   or Cursor), in that agent's own folder.
 3. When the agent wants to use one of Polvo's tools, the call goes through the tool proxy. The
    proxy checks the agent's permissions and budget.
 4. If the call publishes, sends, or needs a permission, it waits. You approve or refuse in the app.
@@ -131,8 +132,10 @@ Polvo ships with no keys and no model. You connect your own.
 
 | What | How | Needed? |
 | --- | --- | --- |
-| Claude Code | Sign in to `claude` on this computer, or save a token or an Anthropic API key in the Claude plugin's settings | One of Claude Code or Cursor |
-| Cursor | Sign in to `cursor-agent`, or save an API key in the Cursor plugin's settings. Off until you switch it on under Settings › Plugins | One of Claude Code or Cursor |
+| Claude Code | Sign in to `claude` on this computer, or save a token or an Anthropic API key in the Claude plugin's settings | One of the four |
+| Codex | Sign in with your ChatGPT account from the Codex plugin's page, or save an OpenAI API key in its settings. Off until you switch it on under Settings › Plugins | One of the four |
+| Antigravity | Sign in with Google from the Antigravity plugin's page, or save a Gemini API key in its settings. Off until you switch it on under Settings › Plugins | One of the four |
+| Cursor | Sign in to `cursor-agent`, or save an API key in the Cursor plugin's settings. Off until you switch it on under Settings › Plugins | One of the four |
 | Tavily | A key for `search_web` | Optional |
 | OpenRouter | A key for `ask_web`, the model router and the writing helpers | Optional |
 
@@ -180,6 +183,10 @@ This is the first version. Please read it as early software.
 
 - It has been run and accepted on one developer's Mac. Linux and Windows are untested.
 - **Claude Code** is the tested path.
+- **Codex** and **Antigravity** (new) run through the Agent Client Protocol and were checked live
+  on a Linux server. Their READMEs ([codex](packages/plugins/codex/README.md),
+  [antigravity](packages/plugins/antigravity/README.md)) say what was and was not run. Their agents
+  hold their own sign-in: an agent that works without asking can read and copy it.
 - **Cursor** support is written from the CLI's help text and public docs. No prompt has been run
   through it. A Cursor agent also cannot ask for approval or use Polvo's tools.
   [packages/plugins/cursor](packages/plugins/cursor/README.md) lists the limits.

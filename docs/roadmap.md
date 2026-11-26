@@ -49,14 +49,11 @@ uninstalls; `polvo upgrade` and `polvo rollback` are in `deploy/workspace/polvo`
 ### The agent's computer
 
 Agents work in their own computer with real `git` and `gh`, in place of a long list of special
-tools. A pull request is the place where you review; the merge is yours. Later steps move the
-agents into a box of their own, apart from the app and its secrets, and let you approve the
-system packages an agent asks for.
-
-### More coding agents
-
-Codex and Gemini, joined through the Agent Client Protocol, so each new agent is a small adapter
-on a shared base.
+tools; every harness that can work without asking gets it (Claude Code, Codex, Antigravity). A
+pull request is the place where you review; the merge is yours. Later steps move the agents into
+a box of their own, apart from the app and its secrets (the Sandcrab sandbox), and let you approve
+the system packages an agent asks for. Until then, Codex and Antigravity agents that work without
+asking can read the space's own sign-ins.
 
 ## Later
 

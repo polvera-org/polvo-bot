@@ -120,9 +120,9 @@ with code 3, "polvo could not start".
 
 | Variable | Type and default | Bad value |
 | --- | --- | --- |
-| `POLVO_CLAUDE_BIN`, `POLVO_CURSOR_BIN` | path. Unset: the installed CLI in the container, else the CLI on `PATH` | |
+| `POLVO_<ID>_BIN` | path of a harness CLI, by installer recipe id upper-cased, `-` as `_`: `POLVO_CLAUDE_BIN`, `POLVO_CLAUDE_ACP_BIN` (the Claude Code ACP adapter's entry), `POLVO_CURSOR_BIN`, `POLVO_CODEX_BIN` (the Codex ACP adapter's `dist/index.js`), `POLVO_ANTIGRAVITY_BIN` (`agy`). Read by name, so a new harness needs no change here. Unset: the installed one in the container, else the plugin's default on `PATH` | |
 | `POLVO_BUILD_PATH` | directories, separated by `:`, put first on every run's `PATH`. Unset: derived from node, pnpm, npm and git | |
-| `POLVO_HARNESS_AUTO_INSTALL` | `claude`, `cursor` or both, comma-separated. Container only | another name: problem |
+| `POLVO_HARNESS_AUTO_INSTALL` | harness recipe ids, comma-separated: `claude`, `claude-acp`, `cursor`, `codex`, `antigravity`. Container only | not an id's shape: problem. An id no recipe has: warning at start |
 | `POLVO_SANDBOX_DOMAINS` | passed to the plugins as written (the Claude plugin parses it) | |
 | `POLVO_PLUGIN_STRICT` | `1`: a plugin's undeclared service use is refused, not only audited | not `1`/`0`: warning, off |
 | `POLVO_SLACK_API_BASE` | the Slack plugin's API base (tests: its fake). Unset: slack.com | |
@@ -162,7 +162,7 @@ missing acknowledgement is not an error.
 | --- | --- |
 | Instance | `GET /health`, `GET /api/about`, `GET /api/me`, `GET/POST /api/setup`, `POST /api/auth/sign-in`, `POST /api/auth/sign-out`, `/api/auth/*`, `GET /api/harnesses`, `GET /api/programs`, `GET /api/instance/isolation` (owner only: the boot self-test), `DELETE /api/account` (hard delete, see [docs/deleting-data.md](../../docs/deleting-data.md)) |
 | Spaces | `GET/POST /api/spaces`, `PATCH /api/spaces/:id`, `POST /api/spaces/:id/archive`, `DELETE /api/spaces/:id` (hard delete), `GET/PATCH /api/space/settings` |
-| Threads | `GET /api/threads`, `GET/PATCH /api/threads/:id`, `GET/POST /api/threads/:id/messages`, `DELETE /api/threads/:id/messages/:messageId`, `POST /api/threads/:id/attachments`, `GET /api/threads/:id/attachments/:attachmentId`, `POST /api/threads/:id/reset`, `POST /api/threads/:id/read` |
+| Threads | `GET /api/threads`, `GET/PATCH/DELETE /api/threads/:id`, `GET/POST /api/threads/:id/messages`, `DELETE /api/threads/:id/messages/:messageId`, `POST /api/threads/:id/attachments`, `GET /api/threads/:id/attachments/:attachmentId`, `POST /api/threads/:id/reset`, `POST /api/threads/:id/read` |
 | Sessions | `GET/POST /api/sessions`, `GET/PATCH /api/sessions/:id`, `POST /api/sessions/:id/messages`, `GET /api/sessions/:id/diff`, `POST /api/sessions/:id/commit`, `POST /api/sessions/:id/discard`, `POST /api/sessions/:id/pr` |
 | Runs | `GET /api/runs/:id`, `POST /api/runs/:id/cancel`, `GET /api/runs/:id/events` (SSE), `GET /api/runs/:id/egress` (the run's hosts) |
 | Work | `GET /api/threads/:id/work` (the chat's Work strip, its children's rows after), `GET /api/space/egress?days=7&refused=false` (the space's hosts, 30 days at most) |
@@ -173,11 +173,24 @@ missing acknowledgement is not an error.
 | Workspaces | `GET/POST /api/workspaces`, `PATCH/DELETE /api/workspaces/:id`, `POST /api/workspaces/:id/check` |
 | Credentials | `GET/POST /api/credentials`, `PATCH/DELETE /api/credentials/:id` (write-only secrets) |
 | Budget | `GET/PATCH /api/budget` |
-| Plugins | `GET /api/plugins`, `GET/PATCH /api/plugins/:id`, `POST /api/plugins/:id/health`, `POST /api/plugins/:id/actions/:action`, `GET/POST /api/plugins/:id/install`, `GET/POST /api/plugins/:id/sign-in`, `POST /api/plugins/:id/sign-in/code`, `POST /api/plugins/:id/sign-in/cancel` |
+| Plugins | `GET /api/plugins`, `GET/PATCH /api/plugins/:id`, `POST /api/plugins/:id/health`, `POST /api/plugins/:id/actions/:action`, `GET/POST /api/plugins/:id/install`, `GET/POST /api/plugins/:id/sign-in`, `POST /api/plugins/:id/sign-in/code`, `POST /api/plugins/:id/sign-in/cancel`, `POST /api/plugins/:id/sign-out` (a sign-in kept as a file: Codex, Antigravity) |
 | Market | `GET /api/market`, `GET /api/market/extras`, `POST /api/market/team`, `GET/DELETE /api/market/:id`, `POST /api/market/:id/install`, `POST /api/market/:id/undo`, `POST /api/market/:id/update` |
 | Automations | `GET/POST /api/automations`, `GET/PATCH/DELETE /api/automations/:id`, `GET /api/automations/node-types`, `GET /api/automations/catalog`, `POST /api/automations/validate`, `GET /api/automations/bundled`, `POST /api/automations/bundled/install`, `POST /api/automations/:id/run`, `GET /api/automations/:id/runs`, `POST /api/automations/:id/duplicate`, `GET /api/automations/:id/update-preview`, `POST /api/automations/:id/update`, `GET /api/automation-runs/:id`, `POST /api/automation-runs/:id/cancel`, `POST /api/automation-runs/:id/retry`, `POST /api/automation-runs/:id/steps/:nodeId/decision` |
 | Pages | Mounted from `@polvo/pages` (`pagesRoutes`) under `/api/pages`; publishing asks for approval (202 `needs_approval`). `GET /api/pages/open/<slug>/<name>/…` (no space header) is the pages listener's sign-in hand-off: signed in, 302 to the page's `/_v/<token>/…` address under the pages address (`POLVO_PAGES_URL`, or the local pages port when unset); signed out, 302 to `/`; a page that is not live or is in a space the caller is not a member of, an HTML 404 ("This page is not published.") |
 | Push (per owner, no space) | `GET /api/push`, `POST /api/push/subscriptions`, `DELETE /api/push/subscriptions/:id`, `POST /api/push/unsubscribe`, `PATCH /api/push/prefs`, `POST /api/push/test`, `POST /api/push/presence`. Off (503 `not_configured` on subscribe and test) without `POLVO_VAPID_PUBLIC_KEY`, `POLVO_VAPID_PRIVATE_KEY`, `POLVO_VAPID_SUBJECT`. `src/push/` holds the sender (RFC 8291/8292 on node:crypto) and the notifier, which listens to `approval.requested` and `run.finished` |
+
+`DELETE /api/threads/:id` deletes a chat for good, with its messages, runs and files, and answers
+204. Its runs' cost moves to spend (kind `deleted_chat`), so budget caps still count it, and the
+audit log gets `thread.delete`. Closed child chats under it go with it. A chat it refuses answers
+409 with `details.reason`: `not_a_chat` (a routine's thread), `default_chat` (the agent's main
+chat), `protected` (a plugin keeps it; `details.by` is its id), `child_chat` (it goes with its
+lead's chat), `lead_chat` (stop or merge its children first) or `busy` (a run is active). A
+thread's `canDelete` says beforehand whether the owner may delete it.
+
+`GET /api/agent-editor/options` lists each harness with `autonomy` and `autonomyReason` (whether
+"Work without asking" may be on for it, and why not) and `autonomyWarning`: for Codex and
+Antigravity, the line shown under the switch, on or off, saying the agent can read and copy the
+space's own sign-ins. Null for every other harness.
 
 SSE (`GET /api/runs/:id/events`): opens with `: stream open`, then `id/event/data` frames, and a
 `: ping` comment every 15 s. Resume with `?after=<seq>` or `Last-Event-ID`.

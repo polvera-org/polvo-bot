@@ -74,8 +74,11 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
   environment: an agent working without asking can read and copy it, and the agent editor says so
   beside the switch. The engine's gate lets Codex runs work without asking and get the agent's
   computer without a proxy grant, only on the space's own sign-in or the stored key (a developer's
-  login is refused); every other condition of the gate still holds, and the run-env guard keeps
-  any other harness's sign-in out of reach (`packages/engine` README). `approvals: auto` asks the
+  login is refused); every other condition of the gate still holds. The run-env guard keeps a
+  raw credential (a Claude key or login with no model proxy, a Cursor key, a developer's login)
+  from overlapping it, but not another own sign-in: Codex and Antigravity runs on the space's own
+  sign-ins start beside any run, so any run working without asking can read those
+  (`packages/engine` README, the run-env guard). `approvals: auto` asks the
   engine's gate as Claude's does, for every agent on Codex: only a gate-approved run is answered
   without asking.
 - **Computer runs** (`@polvo/acp`, "Computer runs"). HOME is the computer's (tool homes,
@@ -155,7 +158,9 @@ lives at most until then. **In development (no run user) nothing stops it: a can
 leave a command running until it ends by itself.** The health message says which applies, in
 production too (`CANCEL_WITH_RUN_USER`, review L4): in a busy space the last run may end late.
 
-## For the wiring step
+## Registration
+
+Registered in `apps/api/src/plugins/registry.ts`:
 
 - `codexPlugin` (id `codex`), harness id `codex`.
 - `CODEX_PIN` for `npmRecipe` (recipe id `codex`, plugin `codex`); no `omitOptional` (the Codex
@@ -167,8 +172,9 @@ production too (`CANCEL_WITH_RUN_USER`, review L4): in a busy space the last run
 
 ## Checked against
 
-`@agentclientprotocol/codex-acp` 2.12.0 bundling `@openai/codex` 0.171.0, in spike 3 only. The
-tests run the kernel's scripted ACP agent; nothing here has run the real adapter.
+`@agentclientprotocol/codex-acp` 2.12.0 bundling `@openai/codex` 0.171.0: spike 3, the probes
+below (a probe client, not polvo), and the owner's live check of the flow through polvo on
+2026-11-26. The tests run the kernel's scripted ACP agent.
 
 Skills (2026-11-26, Codex 0.171.0, adapter 2.12.0, a probe client in read-only mode): a skill in
 `<additional directory>/.agents/skills` was listed, read (after an escalation the client allowed)

@@ -5,7 +5,7 @@ points are. Each package's own README has the detail; this page links to them in
 them.
 
 One rule shapes everything: **Polvo never runs the agent loop.** It starts a coding agent you
-already have (Claude Code or Cursor) as a child process, gives it a prompt, a folder and a short
+already have (Claude Code, Codex, Antigravity or Cursor) as a child process, gives it a prompt, a folder and a short
 list of tools, and records what it does. Polvo is the host around that process: threads, approvals,
 budgets, secrets, automations and pages.
 
@@ -17,7 +17,7 @@ flowchart LR
   api --> engine["Engine<br/>runs, tools, approvals"]
   api --> automations["Automations"]
   api --> pages["Pages"]
-  engine -- "starts a process" --> harness["Harness CLI<br/>Claude Code or Cursor"]
+  engine -- "starts a process" --> harness["Harness CLI<br/>Claude Code, Codex,<br/>Antigravity or Cursor"]
   harness -- "MCP over loopback" --> proxy["Tool proxy<br/>in the engine"]
   proxy --> tools["Tools<br/>host and plugin"]
   kernel["Kernel<br/>plugins, registry, services"] --- engine
@@ -56,7 +56,10 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 | `packages/bundles` | `@polvo/bundles` | The catalog behind the Market: ready-made agents, skills and automations, as data ([README](../packages/bundles/README.md)) |
 | `packages/shared` | `@polvo/shared` | The zod schemas and types the API and the web app share: the DTO contract |
 | `packages/ui` | `@polvo/ui` | The design kit (components, tokens, blocks) and the Polvo character engine ([DESIGN-A.md](../packages/ui/DESIGN-A.md)) |
-| `packages/plugins/claude` | `@polvo/plugin-claude` | The Claude Code harness ([README](../packages/plugins/claude/README.md)) |
+| `packages/acp` | `@polvo/acp` | The base for harnesses that speak the Agent Client Protocol: a plugin describes its agent as an `AcpProfile`, and `createAcpHarness` gives the engine an ordinary `Harness`. A library, not a plugin ([README](../packages/acp/README.md)) |
+| `packages/plugins/claude` | `@polvo/plugin-claude` | The Claude Code harness, with two transports: `cli` (the default, the CLI's own JSON stream) and `acp` (the Claude Code ACP adapter over `@polvo/acp`). Both run one pinned CLI ([README](../packages/plugins/claude/README.md)) |
+| `packages/plugins/codex` | `@polvo/plugin-codex` | The Codex harness, on `@polvo/acp`. Off until switched on ([README](../packages/plugins/codex/README.md)) |
+| `packages/plugins/antigravity` | `@polvo/plugin-antigravity` | The Antigravity CLI harness, on `@polvo/acp`. Off until switched on ([README](../packages/plugins/antigravity/README.md)) |
 | `packages/plugins/cursor` | `@polvo/plugin-cursor` | The Cursor harness. Less tested than Claude Code; its README says exactly what was and was not run ([README](../packages/plugins/cursor/README.md)) |
 | `packages/plugins/slack` | `@polvo/plugin-slack` | Slack: a channel, the `slack_post` tool, a message trigger and a send step. Tested against a fake only ([README](../packages/plugins/slack/README.md)) |
 | `packages/plugins/research` | `@polvo/plugin-research` | A research pipeline: each stage is a tool and an automation step, plus a bundled routine ([README](../packages/plugins/research/README.md)) |
@@ -128,7 +131,8 @@ environment; every problem is reported together and the process exits with code 
    orchestration, `assertGit` stops the start on git older than 2.38. The engine provides the
    kernel's service keys. The host adds `PluginFailures` (the failure ledger), `BundledAgents`
    and `OrchestrationService`.
-7. `kernel.load(firstPartyPlugins())`: Claude, Cursor, Slack, Research, GitHub and the bundles,
+7. `kernel.load(firstPartyPlugins())`: Claude, Cursor, Codex, Antigravity, Slack, Research,
+   GitHub and the bundles,
    from `apps/api/src/plugins/registry.ts`.
 8. The MCP proxy and the model proxy start (`engine.start()`). With `POLVO_TEST_PG_URL` set,
    the test server is checked first (never the live one) and the start fails if it is. The Web
@@ -140,7 +144,7 @@ environment; every problem is reported together and the process exits with code 
 10. `createApp(deps)` builds the Fastify app, and `start()` makes the API and the pages listener
     listen.
 
-Tests swap parts through `ComposeOptions`: a fake harness in place of Claude and Cursor, the Slack
+Tests swap parts through `ComposeOptions`: a fake harness in place of the harness plugins, the Slack
 plugin pointed at its fake, a clock for the scheduler.
 
 ## A request
@@ -234,10 +238,12 @@ and never knows which CLI is behind it.
 
 - `probe` says whether the CLI is installed and signed in. `models` lists what it can run.
 - `prepare(req)` writes per-run config files and returns the command line. `start` and `resume`
-  run it.
+  run it. A CLI that answers one prompt and exits runs under `runHarnessProcess`; one that talks
+  over stdin for its whole life (an ACP agent) under `runHarnessDuplex`, which hands the adapter a
+  transport that shows no pid or path.
 - `capabilities` tell the engine what is true of this CLI: can it resume, does it report cost,
   does it stream text, does it compact its own context, can it send permission prompts to the
-  host. The engine branches on them, so they must be honest.
+  host, can it work without asking. The engine branches on them, so they must be honest.
 - The adapter reads nothing from `process.env`. Everything arrives in the `RunRequest`, including
   the exact child environment.
 - The prompt and the tokens never go on the command line where that can be avoided.
@@ -247,6 +253,15 @@ and never knows which CLI is behind it.
 lines, timeouts, kill the tree). `@polvo/kernel/testing` has a fake harness, a stand-in CLI that
 replays recorded output, and a conformance suite every harness must pass. See
 [the kernel README](../packages/kernel/README.md#harness).
+
+**Harnesses over ACP.** Codex, Antigravity and Claude Code's `acp` transport are written on
+`@polvo/acp`. The plugin is a profile: how to launch the agent, its folders, its modes, its tool
+names, its sign-in. The base speaks the protocol, hardens every session (the mode that asks, the
+model, both checked on the agent's own report), maps its updates to `HarnessEvent`s and answers
+every permission request in the host through the `RunPermissions` service (`hostPrompts`). An
+agent's skills reach Codex and Antigravity as a read-only session folder
+(`<hash>/.agents/skills/<slug>/SKILL.md`); Claude Code gets them as its `polvo` plugin. The base's
+one host-side file is `src/local.ts`. See [the ACP README](../packages/acp/README.md).
 
 ## The MCP tool proxy
 
@@ -268,9 +283,11 @@ Agents reach Polvo's tools through one small MCP server inside the engine
 - Output from a tool marked `untrusted` (web results) reaches the model wrapped in a delimited
   block, so it reads as data and not as instructions.
 
-**The permission tool.** A harness that supports it (Claude Code) sends every prompt it would have
+**The permission tool.** A harness that supports it (Claude Code on the `cli` transport) sends every prompt it would have
 shown a person to the proxy's `permission` tool. The owner answers on an approval card in the
-chat, and may choose "always allow" for that exact command, path or address.
+chat, and may choose "always allow" for that exact command, path or address. An ACP harness does
+not get the tool: its adapter asks the same question in the host (`RunPermissions`), and the owner
+gets the same card.
 
 ## Delegation
 
@@ -422,8 +439,8 @@ requests. They use a separate path through the engine. The threat model and limi
   the change is written as data to `.polvo/pr/`. `mode: "edit"` puts it on an `agent/*` branch.
 - **The untrusted profile.** `profile: "untrusted"` (required with a pinned checkout) gives the
   run read tools only (and edit tools in edit mode): no shell, no web, no app tools, no skills,
-  no memory, never resumed. The harness must declare `capabilities.untrusted`; Claude Code does,
-  Cursor does not.
+  no memory, never resumed. The harness must declare `capabilities.untrusted`; Claude Code does
+  (its untrusted runs stay on the `cli` transport); Cursor, Codex and Antigravity do not.
 - **Committing and publishing.** The agent of an edit run cannot commit, so the host does
   (`ManagedWorkspaces.commitFix`), with sensitive files left out. `publishFix` pushes the local
   `agent/<slug>` branch as `polvo/<slug>`, never forced, and refuses CI, hook and package-manager files, `package.json`
@@ -442,6 +459,9 @@ Each run gets a per-run token and `ANTHROPIC_BASE_URL` pointing at the proxy; th
 that token only, allows only the harness's declared routes, swaps in the real credential and
 streams the answer. The grant is revoked when the run ends. A harness says what to add through
 `Harness.withUpstreamAuth(fn)`, which lends the credential to the grant rather than returning it; a keychain login has nothing to proxy, so it is unchanged.
+Codex and Antigravity have no model-proxy route: their sign-in (the space's own, stored by
+polvo's sign-in from the plugin page, or an API key) is in the run's reach, which is why
+"Work without asking" warns about it ([security.md](security.md#work-without-asking-one-space-no-secrets-beside-it)).
 `POLVO_MODEL_PROXY=off` turns it off. Detail: [security.md](security.md#s-01-the-model-proxy).
 
 ## Notifications (Web Push)
@@ -504,7 +524,10 @@ tables, from hand-written migrations per backend (`packages/db/drizzle/` for Pos
 A thread is an agent's default chat (`is_default`, at most one per agent), another chat of the
 owner's (`origin` `owner`), a chat a channel made (`origin` `channel`, keyed by `origin_key` =
 `<channelId>:<conversationKey>`), or a child (`origin` `child`, `parent_thread_id` set). Checks
-in the database keep those combinations consistent.
+in the database keep those combinations consistent. `protected_by` says who keeps a chat from
+being deleted: `default` for a default chat, a plugin's id for a chat the plugin keeps (Slack's
+direct message), else nothing, and the owner may delete it (`DELETE /api/threads/:id`). A deleted
+chat's cost moves to `spend` (kind `deleted_chat`), so budget caps still count it.
 
 Money is `bigint` micro-USD everywhere. Closed value sets (run states, end reasons) are exported
 as const arrays, so one list feeds the database check and the TypeScript type.

@@ -230,6 +230,8 @@ Cost: `total_cost_usd` is cumulative for the conversation across `--resume` (ver
 
 Written as a plugin in `runDir/claude-plugin` (`.claude-plugin/plugin.json` named `polvo`, `skills/<slug>/SKILL.md` plus files). The model sees them as `polvo:<slug>` and loads them with the `Skill` tool. The sentinel test passed with `--setting-sources ""`: the model called `Skill` and answered with the word only the skill held. The fallback in architecture table 4.1 is not needed. The CLI's bundled skills stay listed too; the user's own `~/.claude/skills` do not.
 
+Both transports write it (`writeSkillsPlugin`). Every folder of the plugin, not just the top one, is the host's, in the run's group, mode 0750: with users isolation the run user is only in the run's group, and a folder left with the host's group shut it out, so Claude Code dropped the whole plugin without a word (fixed 2026-11-26).
+
 ## Compaction
 
 `compaction: "self"`. Manual `/compact` on a resumed session emits `status: compacting`, `status: null` with `compact_result: success`, `compact_boundary` with `trigger: manual`, `pre_tokens`, `post_tokens`, then a result with `num_turns: 0`. Automatic compaction (forced with `--autocompact 100000` on a 300k-token conversation) ran before the next request and reported `compact_result: failed`, `compact_error: too_few_groups`, because that conversation had one turn; a successful automatic compaction was not observed. It is mapped from the same `compact_boundary` with `trigger: auto`.

@@ -18,7 +18,9 @@ team. Workers are never the first thing you meet.
 6. **Setup code.** Only when the server asks for `POLVO_SETUP_TOKEN` (never on a loopback
    development install).
 7. **This computer.** Whether Claude Code or Cursor is installed and signed in. Polvo only looks; it
-   never installs one. You can continue without one; agents answer once one is ready.
+   never installs one. You can continue without one; agents answer once one is ready. Codex and
+   Antigravity are not checked here: switch them on, install and sign in from their pages under
+   Plugins.
 8. **Ready.** A summary, and a first message to your main agent that you can edit, send, or skip.
 
 ## What setup creates: `POST /api/setup`
