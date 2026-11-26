@@ -79,6 +79,7 @@ export function workspaceDto(w: Workspace): WorkspaceDtoOutput {
     managedBy: w.managedByPlugin ?? null,
     signedIn: w.cloneCredentialId !== null,
     checkCommand: w.checkCommand ?? null,
+    openPrsUnasked: w.openPrsUnasked,
     createdAt: iso(w.createdAt),
     updatedAt: iso(w.updatedAt),
   };

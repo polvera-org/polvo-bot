@@ -1,6 +1,7 @@
 // The folder check command and the orchestration numbers (design section 9): saved only by the
 // owner's routes, `PATCH /api/workspaces/:id` and `PATCH /api/space/settings`, with the bounds of
 // the shared schemas.
+import { addMember, listAudit } from "@polvo/db";
 import { spaceSettingsSchema, workspaceSchema } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -14,6 +15,7 @@ describe.skipIf(!reachable)("check command and orchestration settings", () => {
   let w: World;
   let cookie: string;
   let space: string;
+  let userId: string;
   const call = (method: "GET" | "POST" | "PATCH" | "DELETE", url: string, body?: unknown) =>
     w.call(method, url, { cookie, space, ...(body !== undefined ? { body } : {}) });
 
@@ -22,6 +24,7 @@ describe.skipIf(!reachable)("check command and orchestration settings", () => {
     const s = await w.setup();
     cookie = s.cookie;
     space = s.spaceId;
+    userId = s.userId;
   });
   afterAll(async () => {
     await w?.close();
@@ -51,6 +54,42 @@ describe.skipIf(!reachable)("check command and orchestration settings", () => {
     expect(workspaceSchema.parse((await call("PATCH", `/api/workspaces/${ws.id}`, { checkCommand: "   " })).json()).checkCommand).toBeNull();
     await call("PATCH", `/api/workspaces/${ws.id}`, { checkCommand: "pnpm test" });
     expect(workspaceSchema.parse((await call("PATCH", `/api/workspaces/${ws.id}`, { checkCommand: null })).json()).checkCommand).toBeNull();
+  });
+
+  it("opens pull requests without asking only when the space's owner says so, audited", async () => {
+    const ws = workspaceSchema.parse(
+      (await call("POST", "/api/workspaces", { name: "Unasked", source: { kind: "path", path: w.gitRepo() } })).json(),
+    );
+    expect(ws.openPrsUnasked).toBe(false);
+    const audits = async () => listAudit(await w.spaceRef(space), { action: "workspace.open_prs_unasked", target: ws.id });
+
+    // A plain member cannot switch it (403); other fields stay theirs to change.
+    await addMember({ spaceId: space, userId, role: "member" });
+    try {
+      const r = await call("PATCH", `/api/workspaces/${ws.id}`, { openPrsUnasked: true });
+      expect(r.statusCode).toBe(403);
+      expect(r.json<{ error: { message: string } }>().error.message).toBe(
+        "Only the space's owner can change whether pull requests open without asking.",
+      );
+      expect((await call("PATCH", `/api/workspaces/${ws.id}`, { checkCommand: "pnpm test" })).statusCode).toBe(200);
+    } finally {
+      await addMember({ spaceId: space, userId, role: "owner" });
+    }
+    expect(await audits()).toHaveLength(0);
+
+    const on = await call("PATCH", `/api/workspaces/${ws.id}`, { openPrsUnasked: true });
+    expect(on.statusCode).toBe(200);
+    expect(workspaceSchema.parse(on.json())).toMatchObject({ openPrsUnasked: true, checkCommand: "pnpm test" });
+    const listed = (await call("GET", "/api/workspaces")).json<{ items: unknown[] }>().items.map((x) => workspaceSchema.parse(x));
+    expect(listed.find((x) => x.id === ws.id)?.openPrsUnasked).toBe(true);
+    // The same value again changes nothing and writes no second row.
+    await call("PATCH", `/api/workspaces/${ws.id}`, { openPrsUnasked: true });
+    const off = workspaceSchema.parse((await call("PATCH", `/api/workspaces/${ws.id}`, { openPrsUnasked: false })).json());
+    expect(off.openPrsUnasked).toBe(false);
+    const rows = await audits();
+    expect(rows.map((r) => r.detail)).toEqual(expect.arrayContaining([{ on: true }, { on: false }]));
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ actorKind: "owner", actorRef: userId });
   });
 
   it("refuses a change without the owner's session", async () => {

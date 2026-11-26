@@ -16,6 +16,7 @@ import {
   updateSpace,
   updateSpaceSettings,
   updateWorkspace,
+  writeAudit,
 } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import type { Workspace } from "@polvo/db";
@@ -41,7 +42,7 @@ import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../../app.js";
 import { credentialDto, microusd, spaceSettingsDto, workspaceDto } from "../../dto/map.js";
-import { spaceOf } from "../../http/context.js";
+import { requireSpaceOwner, spaceOf, userOf } from "../../http/context.js";
 import { conflict, invalid, notFound } from "../../http/errors.js";
 import { checkOk, expandHome, folderProblem, githubHttpsUrl, isNewFolderPath, makeEmptyProject, problemOf } from "./folders.js";
 import { spaceRefOf } from "../../spaces.js";
@@ -220,12 +221,26 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
       const space = spaceOf(req);
       const w = await getWorkspace(space, req.params.id);
       if (!w || w.archivedAt) throw notFound("That workspace");
+      // Pull requests that go out with no card are the space owner's call, like an agent's
+      // "Work without asking", and the audit log says who switched it and when.
+      const unasked = req.body.openPrsUnasked;
+      const unaskedChanged = unasked !== undefined && unasked !== w.openPrsUnasked;
+      if (unaskedChanged)
+        await requireSpaceOwner(req, "Only the space's owner can change whether pull requests open without asking.");
       const row = await updateWorkspace(space, w.id, {
         ...(req.body.name !== undefined ? { name: req.body.name } : {}),
         ...(req.body.defaultBranch !== undefined ? { baseBranch: req.body.defaultBranch } : {}),
         // Owner-written only: no tool or agent config holds it. Empty means none (null).
         ...(req.body.checkCommand !== undefined ? { checkCommand: req.body.checkCommand || null } : {}),
+        ...(unaskedChanged ? { openPrsUnasked: unasked } : {}),
       });
+      if (unaskedChanged)
+        await writeAudit(space, {
+          actor: { kind: "owner", ref: userOf(req).id },
+          action: "workspace.open_prs_unasked",
+          target: w.id,
+          detail: { on: unasked },
+        });
       return workspaceDto(row!);
     } catch (err) {
       if (isUniqueViolation(err)) throw conflict("A workspace with that name exists already.");
