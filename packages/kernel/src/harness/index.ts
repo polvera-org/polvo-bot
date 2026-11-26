@@ -12,6 +12,7 @@ export {
 export {
   HOST,
   LauncherError,
+  groupOf,
   runIdentity,
   type Capability,
   type ExecOutcome,

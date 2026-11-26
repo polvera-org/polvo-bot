@@ -21,13 +21,22 @@ export type LaunchIdentity =
       kind: "run";
       /** Local launcher only: the OS user. Null: no run users (development). A sandbox launcher ignores it. */
       runAs: RunAs | null;
+      /** What `sweep` stops together. Default: `uid:<runAs.uid>`. Never a secret. The local launcher ignores it. */
+      group?: string;
     };
 
 export const HOST: LaunchIdentity = { kind: "host" };
-export const runIdentity = (runAs: RunAs | null | undefined): LaunchIdentity => ({
+export const runIdentity = (runAs: RunAs | null | undefined, group?: string): LaunchIdentity => ({
   kind: "run",
   runAs: runAs ?? null,
+  ...(group !== undefined ? { group } : {}),
 });
+
+/** `as.group`, else `uid:<runAs.uid>`, else null (the host, or a run identity with neither). */
+export function groupOf(as: LaunchIdentity): string | null {
+  if (as.kind !== "run") return null;
+  return as.group ?? (as.runAs ? `uid:${as.runAs.uid}` : null);
+}
 
 /** A host folder the process may use, seen at the same absolute path. Folders do not nest. */
 export interface LaunchFolder {
