@@ -131,6 +131,8 @@ export type RunPart =
  */
 export interface RunNote {
   id: string;
+  /** The event's number in the run: where it happened among the steps. */
+  seq: number;
   message: string;
   at: string;
 }
@@ -138,6 +140,8 @@ export interface RunNote {
 /** One thing the agent did (a tool call), in the owner's words where the tool gave any. */
 export interface WorkStep {
   id: string;
+  /** The number of the event that started it: steps are listed in this order. */
+  seq: number;
   name: string;
   origin: "harness" | "app";
   summary: string;
@@ -338,6 +342,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
         ...view.steps.filter((s) => s.id !== e.toolCallId),
         {
           id: e.toolCallId,
+          seq: e.seq,
           name: e.name,
           origin: e.origin,
           // In the owner's words, whatever the program called it (see steps.ts).
@@ -500,7 +505,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
       if (place === "never") return next;
       if (place !== "message") {
         // Kept in full, in the engine's words: this is the one place the whole text is read.
-        const note = { id: `${e.runId}:${e.seq}`, message: e.message, at: e.at };
+        const note = { id: `${e.runId}:${e.seq}`, seq: e.seq, message: e.message, at: e.at };
         if (place === "about") next.about = [...view.about, note];
         else next.allowed = [...view.allowed, note];
         return next;
@@ -645,6 +650,7 @@ export function workRows(view: RunView): WorkStep[] {
     .map(
       (note): WorkStep => ({
         id: note.id,
+        seq: note.seq,
         name: "",
         origin: "harness",
         summary: allowedWords(note.message),
@@ -659,10 +665,7 @@ export function workRows(view: RunView): WorkStep[] {
       }),
     );
   if (extra.length === 0) return view.steps;
-  // Event times of one run only grow, so a stable sort by time is the order they happened.
-  return [...view.steps, ...extra].sort(
-    (a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt),
-  );
+  return [...view.steps, ...extra].sort((a, b) => a.seq - b.seq);
 }
 
 /** The quiet line a finished run leaves where its work was: "Worked 42s · 6 steps". */
