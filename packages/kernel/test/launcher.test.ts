@@ -298,6 +298,35 @@ describe("the local launcher", () => {
     expect(taken).toBe(total);
   });
 
+  it("exec loses nothing of a command that ended while its output was held back", async () => {
+    // Small enough to sit in the pipe once the command has exited; the reader takes it later than
+    // the wait for a grandchild's pipes (2 s).
+    const total = 100 * 1024;
+    const chunks: Buffer[] = [];
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    const output = new Writable({
+      highWaterMark: 1024,
+      write(chunk: Buffer, _enc, done) {
+        chunks.push(chunk);
+        void released.then(() => done());
+      },
+    });
+    const pending = createLocalLauncher().exec({
+      label: "x",
+      argv: [process.execPath, "-e", `process.stdout.write(Buffer.alloc(${total}, 7))`],
+      env: {},
+      cwd: "/",
+      as: HOST,
+      timeoutMs: 30_000,
+      output,
+    });
+    setTimeout(release, 3000);
+    const r = await pending;
+    expect(r.code).toBe(0);
+    expect(Buffer.concat(chunks)).toEqual(Buffer.alloc(total, 7));
+  });
+
   it("proves nothing until the host says who proves it, then asks at every call", () => {
     const launcher = createLocalLauncher();
     expect(launcher.capabilities()).toMatchObject({ backend: "local", isolation: { ok: false }, computer: { ok: false } });
