@@ -81,7 +81,7 @@ steps:
     title: "Probes and capabilities replace the self-test booleans"
     depends_on: [2d]
     artifacts: []
-    status: doing
+    status: done
 
   - id: 2f
     phase: implement
@@ -89,7 +89,7 @@ steps:
     title: "Legacy exports dropped; spawn rule with an empty legacy list"
     depends_on: [2e]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: 3a
     phase: implement
