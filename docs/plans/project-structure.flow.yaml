@@ -145,7 +145,7 @@ steps:
     title: "Review of the whole branch against the specs"
     depends_on: [3d, 3b, web-signals]
     artifacts: []
-    status: doing
+    status: done
 
   - id: live
     phase: verify
@@ -153,7 +153,7 @@ steps:
     title: "Full checks, isolation suites, one deploy, live checks"
     depends_on: [review]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: docs
     phase: document
