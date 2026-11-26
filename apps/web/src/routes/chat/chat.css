@@ -346,7 +346,8 @@
   text-align: center;
 }
 
-/* quiet one-liners: the router's pick, "You stopped this", notices */
+/* quiet one-liners: the router's pick, "You stopped this", notices the owner should read.
+   What a run may do is not one of them: it is behind "About this run" at the turn's foot. */
 .chat-quiet,
 .chat-notice {
   margin: 0;
@@ -618,6 +619,41 @@
 }
 .turn-foot__time {
   font-variant-numeric: tabular-nums;
+}
+/* "About this run": the quietest thing on the line. Subtle words' colour, no fill, smaller than
+   the text beside it; under the pointer or the keyboard it turns to plain text colour on the
+   same overlay the line's other buttons use. It has no selected state: open is the popover. */
+.about-run__mark.polvo-icon-button {
+  --_bg-hover: var(--_bg);
+  --_bg-active: var(--_bg);
+  width: 24px;
+  height: 24px;
+  color: var(--polvo-text-subtle);
+}
+.about-run__mark.polvo-icon-button:hover:not(:disabled),
+.about-run__mark.polvo-icon-button:focus-visible,
+.about-run__mark.polvo-icon-button[aria-expanded="true"] {
+  color: var(--polvo-text);
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.about-run__mark.polvo-icon-button .polvo-button__icon > svg {
+  width: 14px;
+  height: 14px;
+}
+.polvo-popover.about-run {
+  width: 22rem;
+  padding: var(--polvo-space-3);
+}
+.about-run__list {
+  display: grid;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  padding: 0;
+  font-size: var(--polvo-text-sm);
+  line-height: var(--polvo-leading-normal);
+  color: var(--polvo-text-muted);
+  list-style: none;
+  overflow-wrap: anywhere;
 }
 .activity.polvo-button {
   --_fg: var(--polvo-text-muted);
@@ -1420,6 +1456,10 @@
   }
   .turn-foot__line {
     min-height: 44px;
+  }
+  .about-run__mark.polvo-icon-button {
+    width: 44px;
+    height: 44px;
   }
 }
 

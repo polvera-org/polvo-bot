@@ -118,7 +118,8 @@ export const NODE_STATES = [
 ] as const;
 export type NodeState = (typeof NODE_STATES)[number];
 
-export const SPEND_KINDS = ["router", "assist", "node"] as const;
+/** `deleted_chat`: the run cost of a chat the owner deleted, kept so the budget still counts it. */
+export const SPEND_KINDS = ["router", "assist", "node", "deleted_chat"] as const;
 export type SpendKind = (typeof SPEND_KINDS)[number];
 
 export const PAGE_STATUSES = ["draft", "live", "unpublished"] as const;

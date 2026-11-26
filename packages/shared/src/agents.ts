@@ -60,7 +60,7 @@ const agentFields = {
   /**
    * Work without asking (workspace container design 9.3): its harness skips its own permission
    * prompts, when the server's gate allows. Off by default. The space owner's only, audited;
-   * refused for a harness that cannot (only Claude Code can).
+   * refused for a harness that cannot (Cursor).
    */
   autonomy: z.boolean(),
 };
@@ -200,10 +200,15 @@ export const agentProgramOption = z.object({
   models: z.array(z.object({ id: z.string(), name: z.string() })),
   /** It can be given more than one folder (Claude `--add-dir`). False or absent: the default only. */
   manyFolders: z.boolean().optional(),
-  /** Can work without asking (only Claude Code). False or absent: its runs always ask. */
+  /** Can work without asking. False or absent: its runs always ask. */
   autonomy: z.boolean().optional(),
   /** Why it cannot, in plain words, when `autonomy` is not true. */
   autonomyReason: z.string().nullable().optional(),
+  /**
+   * What working without asking costs on this harness (it holds the space's sign-in), shown under
+   * the switch, on or off. Null or absent: nothing to warn about.
+   */
+  autonomyWarning: z.string().nullable().optional(),
 });
 export type AgentProgramOption = z.infer<typeof agentProgramOption>;
 

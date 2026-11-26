@@ -39,8 +39,8 @@ const healthRatchet = [
   // Tier B: errors where the code already meets the target.
   {
     files: [
-      "packages/{kernel,db,shared,router,web-tools,workspaces,bundles}/src/**/*.ts",
-      "packages/plugins/cursor/src/**/*.ts",
+      "packages/{kernel,db,shared,router,web-tools,workspaces,bundles,acp}/src/**/*.ts",
+      "packages/plugins/{cursor,codex,antigravity}/src/**/*.ts",
       "apps/www/src/**/*.{ts,tsx}",
     ],
     // The kernel's test fakes (fake services, fake harness) are over the target; Tier A warns.
@@ -49,15 +49,15 @@ const healthRatchet = [
   },
   {
     files: [
-      "packages/{db,shared,router,web-tools,bundles,site-kit}/src/**/*.ts",
-      "packages/plugins/{claude,cursor,research}/src/**/*.ts",
+      "packages/{db,shared,router,web-tools,bundles,site-kit,acp}/src/**/*.ts",
+      "packages/plugins/{claude,cursor,research,codex,antigravity}/src/**/*.ts",
       "apps/www/src/**/*.{ts,tsx}",
     ],
     rules: { "max-lines-per-function": ["error", MAX_LINES_PER_FUNCTION] },
   },
   {
     files: [
-      "packages/{bundles,router,shared,site-kit,web-tools,engine,db}/src/**/*.ts",
+      "packages/{bundles,router,shared,site-kit,web-tools,engine,db,acp}/src/**/*.ts",
       "packages/plugins/*/src/**/*.ts",
       "apps/www/src/**/*.{ts,tsx}",
     ],
@@ -66,14 +66,14 @@ const healthRatchet = [
   {
     files: [
       "apps/**/src/**/*.{ts,tsx}",
-      "packages/{kernel,db,shared,router,web-tools,workspaces,bundles,engine,ui,site-kit}/src/**/*.ts",
-      "packages/plugins/{claude,slack}/src/**/*.ts",
+      "packages/{kernel,db,shared,router,web-tools,workspaces,bundles,engine,ui,site-kit,acp}/src/**/*.ts",
+      "packages/plugins/{claude,slack,codex,antigravity}/src/**/*.ts",
     ],
     rules: { "max-depth": ["error", 4] },
   },
   {
     files: [
-      "packages/{bundles,router,web-tools,pages,site-kit}/src/**/*.ts",
+      "packages/{bundles,router,web-tools,pages,site-kit,acp}/src/**/*.ts",
       "packages/plugins/*/src/**/*.ts",
     ],
     rules: { "max-lines": ["error", { max: 600, skipBlankLines: true, skipComments: true }] },

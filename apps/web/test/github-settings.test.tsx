@@ -36,7 +36,9 @@ import {
   tokenWorks,
   usageText,
 } from "../src/routes/settings/githubWords";
-import { renderApp } from "./helpers";
+import { reviewPrograms } from "../src/routes/settings/GithubRepos";
+import { setActiveSpaceId } from "../src/state/activeSpace";
+import { mountApp, renderApp, startMockServer } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
 const BOT = "polvera-org/polvo-bot";
@@ -485,3 +487,59 @@ describe("github settings: the screen", () => {
     expect(await screen.findByText("The GitHub plugin is switched off")).toBeInTheDocument();
   });
 });
+
+describe("github settings: the program a repo's Reviewer runs on", () => {
+  const harness = (id: string, name: string, untrusted?: boolean) => ({
+    id,
+    name,
+    pluginId: id,
+    models: [],
+    reportsCost: false,
+    ...(untrusted === undefined ? {} : { untrusted }),
+  });
+
+  it("offers only programs that can work on code polvo does not trust; the saved one is never dropped", () => {
+    const on = [harness("claude", "Claude Code", true), harness("codex", "Codex"), harness("cursor", "Cursor", false)];
+    expect(reviewPrograms(on, "claude")).toEqual({
+      options: [{ value: "claude", label: "Claude Code" }],
+      currentOk: true,
+    });
+    // Saved before the rule, or its plugin went off: still shown, by its name when known.
+    expect(reviewPrograms(on, "cursor")).toEqual({
+      options: [
+        { value: "claude", label: "Claude Code" },
+        { value: "cursor", label: "Cursor" },
+      ],
+      currentOk: false,
+    });
+    expect(reviewPrograms([], "gone").options).toEqual([{ value: "gone", label: "gone" }]);
+  });
+
+  it("the picker lists the live programs: Codex switched on is not offered, Claude is", async () => {
+    const user = userEvent.setup();
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    await server.fetch("/api/plugins/codex", {
+      method: "PATCH",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    });
+    const live = (await (
+      await server.fetch("/api/harnesses", { headers: { "x-space-id": SPACE.polvera } })
+    ).json()) as { items: { id: string; untrusted?: boolean }[] };
+    expect(live.items.map((h) => [h.id, h.untrusted === true])).toEqual([
+      ["claude", true],
+      ["codex", false],
+    ]);
+
+    mountApp("/settings/github");
+    const bot = await repoGroup(BOT);
+    const runsOn = await within(bot).findByRole("combobox", { name: `Runs on for ${BOT}` });
+    await waitFor(() => expect(runsOn).toHaveTextContent("Claude"));
+    await user.click(runsOn);
+    const options = within(await screen.findByRole("listbox")).getAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual(["Claude"]);
+    expect(within(bot).getByText("The program the Reviewer thinks with.")).toBeInTheDocument();
+  });
+});
+

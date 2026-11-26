@@ -37,7 +37,8 @@ area's folder. Tests live in `test/<area>/`.
 | `src/checks`     | `orchestration` | The folder's check command (`createChecks`)                   |
 | `src/testdb`     | `orchestration` | A test database per run slot (`POLVO_TEST_PG_URL`)            |
 | `src/isolation`  | `workspace-container` | The boot self-test of the walls; `isolationProven` (design 9.3) |
-| `src/harness-install` | `workspace-container` | Installs the pinned Claude Code and Cursor CLIs under `/opt/polvo-harness` in the container: download, signature or pinned hash, atomic `current` switch |
+| `src/harness-install` | `workspace-container` | Installs the pinned harness CLIs and npm adapters under `/opt/polvo-harness` in the container: download, signature, pinned hash or lockfile integrity, atomic `current` switch |
+| `src/harness-login` | `workspace-container`, `acp` | Signs a harness CLI in from the app: the CLI's own login command as the reserved sign-in uid; a token recipe (Claude) or a file recipe (Codex, Antigravity) |
 
 Tests that need a database run on SQLite with `POLVO_TEST_DB=sqlite` (no server), or on Postgres
 from `TEST_DATABASE_URL` (else `POLVO_TEST_DATABASE_URL`, which a run slot provides), and skip
@@ -280,8 +281,8 @@ directly. Starting the proxy there only exercises the code path; it is not a bou
   text deltas of one message through one `createStreamRedactor` so a split secret is still masked,
   and `flush()` it on `text.done`.
 - Run start: `budget.planRun` (refusal → refuse with `describeRefusal`), `createRunMeter({ capMicrousd })`,
-  `createCostEstimator({ models, model, estimateFactor })`, `seed` the prompt, instructions and
-  skills; on every `HarnessEvent`: `estimator.observe`, then `meter.setOwn(snapshot.costMicrousd,
+  `createCostEstimator({ models, model, estimateFactor })`, `seed` the prompt, instructions,
+  context and skills; on every `HarnessEvent`: `estimator.observe`, then `meter.setOwn(snapshot.costMicrousd,
 snapshot.estimated)`; on `onCap` stop the harness and end with `BUDGET_END`. Pass
   `RunLimits.maxCostMicrousd = plan.capMicrousd` for harnesses with `hardBudget`.
 - Run start and end: `redactor.refreshDotenv(checkoutPath)`.
@@ -422,6 +423,47 @@ sent meanwhile starts at once. `timeoutMs` caps the whole ask. Writeups use it
 A harness is never started with permissions bypassed: every chat run is `permission: "edit"`, the
 summary run `"read"`.
 
+**Work without asking** (`src/runs/autonomy.ts`) is the one gate that lets a run skip its harness's
+prompts; it fails closed. Condition 7 wants the run's model proxy grant, so the harness's sign-in
+stays host-side. Its one exception: a harness with no model-proxy route, running on the
+space's own sign-in or a stored key (`Harness.ownLoginAutonomy`, Codex and Antigravity), passes
+without the grant; its agent can then read and copy that sign-in, and the space's other own
+sign-ins too (below). There is no separate opt-in: the agent's switch is the consent, and the agent
+editor shows `ownLoginWarning` beside it, naming the space's other own sign-ins it reaches.
+Every other condition still holds (run user not root or the engine's, edit run, not untrusted or a
+summary, the host's walls, folders under the data folder, process limits). The decision carries
+`ownLogin: true`, and the run log says once at start which sign-ins the agent can read and copy
+(`ownLoginNotice`: its own first, then the space's other harnesses on their own sign-in).
+While another sign-in is in use (a developer's login) the agent's switch is refused for that
+harness (`harnessAutonomyRefusal`, `ownLoginOff`), and its plugin's `approvals: auto` is not routed
+to the gate (`approvalsAskGate`). Otherwise `auto` asks the gate for every agent on that harness,
+exactly as for Claude.
+
+The run-env guard (same file, review N1/N2): every run of a space is the same user, so a run working
+without asking could read another run's environment. A run with a credential in its environment
+(no model proxy grant) and a run working without asking never overlap. One exception (owner's
+decision, 2026-11-26, until the Sandcrab sandbox): a run whose only credential is an own sign-in
+(`claim`'s `ownSignIn`, from `Harness.ownLoginAutonomy === true`) does not count as a credential.
+Any run of the space that works without asking, whatever its harness, may read those. So
+delegation between Codex, Antigravity and a proxied Claude works both ways. An autonomous Claude
+run says nothing about it in its run log: the guard does not know which own sign-ins the space has.
+
+| Starting run ↓ / active beside → | proxied, asks | proxied, autonomous | own sign-in, asks | own sign-in, autonomous | other credential |
+| --- | --- | --- | --- | --- | --- |
+| proxied, asks | starts | starts | starts | starts | starts |
+| proxied, autonomous | starts | starts | starts | starts | asks as usual |
+| own sign-in, asks | starts | starts | starts | starts | starts |
+| own sign-in, autonomous | starts | starts | starts | starts | asks as usual |
+| other credential | starts | refused | starts | refused | starts |
+
+"Other credential" is every credential that is not an own sign-in: a raw Claude key or login with no
+model proxy, a Cursor run with a stored key, Codex or Antigravity on a developer's login.
+"Since the last confirmed sweep" works the same way: a run working without asking (any harness)
+asks as usual when the space's run user is unconfirmed or an other-credential run ran since; an
+other-credential run is refused when a run working without asking ran since. Own-sign-in runs that
+ask leave nothing in that history. The sweep (`stopUidProcesses` once the space's last run ends) is
+unchanged.
+
 ### Threads and segments (`src/threads/`)
 
 Direction 2 as built. `engine.threads` is what the API calls; the kernel's `Sessions.agentThread`,
@@ -430,11 +472,17 @@ Direction 2 as built. `engine.threads` is what the API calls; the kernel's `Sess
 - **Many threads per agent.** `open(space, agentId)` is the agent's **default** thread
   (`is_default`), never ending and never archived while the agent exists, created with its first
   segment on first use. `create(space, agentId, { title?, origin?, originKey?, parentThreadId?,
-  workspaceId? })` makes another one: the owner's (New chat), a channel's (`originKey` required)
-  or a child's (`parentThreadId` required). `rename`, `archive` and `unarchive` complete it.
+  workspaceId?, protectedBy? })` makes another one: the owner's (New chat), a channel's
+  (`originKey` required) or a child's (`parentThreadId` required); `protectedBy` (a plugin id)
+  keeps it from being deleted. `rename`, `archive`, `unarchive` and `delete` complete it.
   `archive` refuses a default thread (`default_chat`), one with an active run (`busy`), a child's
   unless the host asks (`child_chat`), and a lead's with open children (`lead_chat`); `send` to an
-  archived thread throws `archived`. Two threads of one agent may run at once. A segment is one
+  archived thread throws `archived`. `delete(space, threadId, { by })` removes a chat for good
+  (`deleteChatThread`: rows in one transaction, then its checkouts, scratch and run folders
+  best-effort, an audit row `thread.delete`); it refuses a routine's thread (`not_a_chat`), a
+  default thread (`default_chat`), one a plugin keeps (`refused`, `reason: "protected"`), a child's
+  (`child_chat`, it goes with its lead), a lead's with open children (`lead_chat`) and a busy one
+  (`busy`); closed child chats under it go with it. Two threads of one agent may run at once. A segment is one
   session: one harness conversation, one folder, one pinned harness and model.
 - **A message** (`send`) starts a run in the current segment, resuming the segment's conversation
   when it has one. While a run is active the message is stored as `queued` and starts when the
@@ -465,9 +513,10 @@ reason: "unsaved_work", files, additions, deletions, appCommits, options: ["comm
     0.8) the thread is flagged before the run's terminal event is written. After the run, under the
     thread's mutex, the engine asks for the summary and opens a `compact` segment seeded with it:
     same pinned harness and model, same folder whatever its state (a compaction never asks about
-    unsaved work and never loses it). The summary is added to the new conversation's instructions,
-    next to the pointer to agent memory. A message that arrives meanwhile is stored at once, in
+    unsaved work and never loses it). The summary goes in the first run's `context` (with the
+    prompt), never in its instructions. A message that arrives meanwhile is stored at once, in
     order, and starts in the new segment; commands answer `busy`; the thread shows `working`.
+- **Instructions and context.** `RunRequest.instructions` (`runInstructions`, `untrustedInstructions`, plus guides) holds only what is the same on every run of a session: the agent's own text, who it works for, the folder, branch and extra folders, memory, the tool lines. Harnesses send it as the system prompt each time, byte-identical, so the model's prompt cache holds. `RunRequest.context` (`runContext`) holds what changes per run: the time (`nowLine`), and on a fresh harness conversation the carried summary or hand-over note and the record of earlier turns. Harnesses put it with the prompt, at its start.
 - **Thread state** is derived from rows by `presence.refresh`: `waiting` (a pending approval shows
   in the thread), `working` (an active run, or a summary in flight), `error` (the last run failed,
   timed out or was capped), else `idle`. Preview and unread count are updated at the end of each
@@ -559,8 +608,10 @@ to the proxy, and the owner answers on an approval card in the thread.
 - Name `permission`, host-reserved: no plugin or extension can register it, and it is never in
   `RunRequest.mcp.tools` (the list of tools the model may call). It is listed in `tools/list` for a
   harness whose `capabilities.permissionPrompt` is true (the Claude adapter sets it when it passes
-  the prompt tool); a harness that does not say is listed when its id is in
-  `config.permissionHarnesses` (default `["claude"]`). It is served for any run that calls it.
+  the prompt tool), and served for any run that calls it, except a run of a harness that asks
+  through `RunPermissions` instead (`capabilities.hostPrompts`, ACP) without `permissionPrompt`:
+  there only the model could call it. A harness with `permissionToolFor(req)` decides per run,
+  once the request is built (Claude on `transport: acp`: only the runs that stay on the CLI).
 - Request `{ tool_name, input, tool_use_id }`. Reply: one text block of JSON, either
   `{"behavior":"allow","updatedInput":{...}}` (`updatedInput` echoes `input`) or
   `{"behavior":"deny","message":"..."}`. There is no pending reply: the call is held open.
@@ -641,7 +692,8 @@ nothing. Otherwise `threads.send` into the thread `threadFor` picks:
 3. Else a new thread of the default agent with that `origin_key` (origin `channel`), titled
    `<channel name> DM` (for example "Slack DM") for a direct message, or with the first 60
    characters of the message otherwise. Two first messages racing on `threads_origin_key_uq` end in the
-   same thread.
+   same thread. A message with `keepChat` (Slack sets it on a direct message's top level) marks the
+   new thread with the channel plugin's id (`protectedBy`): the owner cannot delete it.
 
 The binding (`channel_bindings`) is still written for every message; it no longer picks the
 thread. The run's final summary is sent back to the same conversation, redacted and cut to the
@@ -739,7 +791,7 @@ Routes:
 | The owner does                 | Call                                                                                                                                                         |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Opens the chat with an agent   | `engine.threads.open(space, agentId)` (the default chat)                                                                                                     |
-| Starts, renames, archives a chat | `engine.threads.create`, `rename`, `archive`, `unarchive`                                                                                                  |
+| Starts, renames, archives a chat | `engine.threads.create`, `rename`, `archive`, `unarchive`, `delete`                                                                                        |
 | Sends a message                | `engine.threads.send(space, threadId, { text, origin: { kind: "owner", userId }, attachments?, idempotencyKey?, harness?, model? })` → `started` or `queued` |
 | Uploads an image               | `engine.sessions.saveAttachment` first, then pass `{ path, mime }` in `attachments`                                                                          |
 | Watches a run (SSE)            | `engine.hub.subscribe(space, runId, lastEventId, sink)`; replay only: `engine.hub.read`                                                                      |
@@ -1092,3 +1144,91 @@ no ask. The PR review checkout (`workdir.ts`) diffs against the pull request's o
 extension seams), `test/runs/slots.test.ts`, `test/checks/`, `test/testdb/` (skipped without a
 reachable Postgres), and `apps/api/test/e2e/orchestration.test.ts` over the composed stack, with a
 restart.
+
+## Harness installer (`src/harness-install/`)
+
+`createHarnessInstaller({ recipes, managed, ... })` puts each recipe's pinned version at
+`/opt/polvo-harness/<id>/<version>/` and swaps `<id>/current` to it atomically; installer.ts has
+the full contract (modes, the check uid, retention). Recipe kinds, each a function from a pin
+(plain data a plugin's `pin.ts` exports) to a `HarnessRecipe`:
+
+| Kind | Checked by | Example |
+| --- | --- | --- |
+| `claudeRecipe(pin)` | signed release manifest (`gpgv`), then SHA-256 and size | Claude Code |
+| `cursorRecipe(pin)` | SHA-256 pinned per architecture | Cursor CLI |
+| `npmRecipe(pin)` | `npm ci --ignore-scripts` from the pin's committed `package.json` and `package-lock.json` (npm checks each tarball's `integrity`), then the installed version | ACP adapters (ACP design 6.1) |
+
+```ts
+interface NpmPin {
+  id: string;        // recipe id and folder: "codex", "claude-acp"
+  plugin?: string;   // owning plugin when not `id` ("claude")
+  name: string; package: string; version: string;  // version exact
+  entry: string;     // "dist/index.js", relative to the package
+  sizeMb: number;
+  omitOptional?: boolean;  // also --omit=optional (the lockfile's optional packages are skipped)
+  manifest: string;  // package.json of a project with this one dependency
+  lockfile: string;  // its package-lock.json
+}
+npmRecipe(pin, { registry?, npm? }): HarnessRecipe
+installer.idsOf(plugin): string[]   // the recipe ids one plugin owns, in recipe order
+```
+
+- `npm ci --ignore-scripts --omit=dev [--omit=optional] --no-audit --no-fund --registry <registry>` runs in the
+  staged version folder with an exact env: `PATH=/usr/local/bin:/usr/bin:/bin`, `HOME` and
+  `npm_config_cache` in the stage's scratch folder. No install script runs; nothing of the host's
+  npm config is read.
+- Failures the owner reads: `EINTEGRITY` → integrity; a package at another version than the pin
+  → integrity; registry unreachable → network; no space → the "disk is full" message; no `npm` →
+  says so; anything else → npm's last line. The previous version stays current in every case.
+- Layout: `<root>/<id>/<version>/node_modules/<package>/<entry>`; `bin` (and so `binPath`) is that
+  entry. Folders 0755, files 0644 or 0755, as for every recipe.
+- `HarnessRecipe.verify(dir)`, when present, replaces the `<bin> --version` run (an adapter has no
+  documented `--version`); `npmRecipe` checks the installed `package.json` version and that the
+  entry exists. `HarnessRecipe.plugin` (default `id`) lets one plugin own several recipes, such as
+  Claude's CLI and its ACP adapter.
+- Tests (`test/harness-install/npm.test.ts`) run a fake `npm` shell script: no network, no npm.
+
+## Harness sign-in (`src/harness-login/`)
+
+`createHarnessLogin({ recipes, loginAs, homeRoot, binPath, egress, spaceState?, ... })` runs a
+harness CLI's own sign-in command on the server, as the reserved sign-in uid, in a fresh HOME of
+its own, through the egress proxy with the recipe's hosts only. session.ts has the walls (one
+sign-in at a time, every end kills the uid's processes and empties the HOME, nothing the CLI
+prints is logged). Two kinds of recipe share that machinery:
+
+| Kind | The CLI | Done when | Then |
+| --- | --- | --- | --- |
+| token (`TokenLoginRecipe`, no `kind`) | prints a link, takes a pasted code, prints a token | the reader sees the token | `save(token)`: the API stores it as the plugin's secret (Claude `setup-token`) |
+| file (`FileLoginRecipe`, `kind: "file"`) | prints a link, and a one-time code to type on the vendor's page or waits for a pasted code (`checkCode` present) | the recipe's `file` is in the sign-in HOME (polled every `pollMs`, as the sign-in uid) | the file moves to `<stateDir>/<store>`; `stored()` runs (the API's plugin check) |
+
+What the owner sees (`LoginSession`): `state`, `url` (the link), `code` (file recipes: the
+one-time code to type on the vendor's page, shown while waiting, never logged), `paste` (whether
+`submit` takes a code; false for a device-code sign-in, where `submit` answers `not_waiting`).
+`signedIn(id, spaceId)` says whether the space has a stored login (null for a token recipe).
+`signOut(id, spaceId)` removes that stored file and nothing else (true when there was one, null for
+a token recipe); a run linked to it then reports not signed in.
+
+The login file (file.ts) is never read by polvo: the sign-in HOME is the sign-in uid's (0700), so
+the check (`test -f`, not a link, not empty) and the copy run as that uid, the copy being `cat`
+writing into a file polvo opened (`wx`, 0600) and handed over as its stdout. Once the CLI has
+exited (or 5 s after the file appeared), the copy is renamed into place:
+
+```
+<stateDir>/                polvo:<space gid> 2750   (ensureHarnessState)
+  <plugin>/                polvo:<space gid> 2750   run users enter, never write
+    login/ or signin/      polvo:<space gid> 2750
+      <file>               <run uid>:<space gid> 0600
+```
+
+A space's runs share one run uid and group, so the file is that uid's: a run reads it through
+its link and may rewrite it in place (Codex refreshes its token through the link), but no run can
+replace it or a folder above it, and another space's run user cannot enter. In development (no
+run user) it is polvo's own, 0600. A second sign-in replaces it with one `rename`.
+
+`spaceState(spaceId) → { dir, runAs }` is the API's: the space's `EnginePaths.harnessState` and
+its run user (`SpaceRuntime.runAs`). Without it a file sign-in is refused (`unavailable`).
+`start(id, owner, save, stored?)`: `save` is only called for a token recipe.
+
+Tests: `test/harness-login/session.test.ts` (token, a fake CLI speaking a line protocol) and
+`test/harness-login/file.test.ts` (file, a fake CLI that prints a link and code, or takes a
+pasted one, and writes a login file).

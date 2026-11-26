@@ -28,7 +28,8 @@ import { redactorOf, type Scope } from "./scope.js";
  * - `fix_failed`: a fix that did not pass its checks after its last try ("Fix did not pass its checks").
  * - `rounds`: the fix rounds stopped the loop with findings left ("Fix rounds used").
  * - `conflict`: a base sync on the head stopped (`base_conflict`): a person merges the base.
- * - `loop`: none of the above; where the loop stands (`loopOf`), shown as in progress.
+ * - `loop`: none of the above; where the loop stands (`loopOf`), shown as in progress, or as
+ *   waiting on the owner when it stopped (`waitingOn: "owner"`, e.g. a review skipped for size).
  */
 export const GITHUB_QUEUE_KINDS = ["question", "answered", "ready", "fix", "fix_failed", "rounds", "conflict", "loop"] as const;
 export type GithubQueueKind = (typeof GITHUB_QUEUE_KINDS)[number];

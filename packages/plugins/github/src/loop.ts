@@ -12,7 +12,7 @@ export interface LoopState {
   /** The running fix or sync's try. */
   tries: { k: number; of: number | null } | null;
   ci: string | null;
-  /** The newest run that stopped short: escalated or failed. */
+  /** The newest run that stopped short: escalated, failed, or a review skip the owner must act on. */
   lastStop: { reason: string | null; message: string | null; at: Date } | null;
 }
 
@@ -22,17 +22,33 @@ export const CI_UNREADABLE = "CI unreadable — token lacks Actions: Read";
 const live = (r: GhRun) => r.state === "queued" || r.state === "running";
 
 /**
+ * Review skips that stop the loop until a person acts: `too_large` (raise the limit or split the
+ * PR) and `pr_cap` (the PR's reviews are used; new commits are not reviewed). Every other skip
+ * clears by itself or is no stop at all: `daily_cap` (tomorrow), `budget` (the budget refills or
+ * is raised elsewhere), `paused` (the owner's own switch), `stale_head` (a newer head comes),
+ * `duplicate` (the head's earlier outcome stands), `own_commit` (polvo's own head), `draft` (the
+ * PR's author marks it ready, and that fires a review).
+ */
+export const OWNER_SKIPS: ReadonlySet<string> = new Set(["too_large", "pr_cap"]);
+
+const ownerSkip = (r: GhRun) => r.state === "skipped" && r.kind === "review" && OWNER_SKIPS.has(r.reason ?? "");
+const stopped = (r: GhRun) => r.state === "escalated" || r.state === "failed" || ownerSkip(r);
+
+/**
  * `runs` newest first. Precedence: running sync → sync; running review → review; running fix →
- * fix; an open question → answer; CI pending or unreadable → ci; ready on the head → ready; the newest run
- * stopped short → owner; else idle.
+ * fix; an open question → answer; the newest run is a review skip the owner must act on → owner;
+ * CI pending or unreadable → ci; ready on the head → ready; the newest run stopped short → owner;
+ * else idle. A `duplicate` skip is not "the newest run": the head's earlier outcome stands.
  */
 export function loopOf(pr: GhPr, runs: GhRun[], questions: GhQuestion[]): LoopState {
   const running = (kind: GhRun["kind"]) => runs.find((r) => r.kind === kind && live(r));
   const sync = running("sync");
   const review = running("review");
   const fix = running("fix");
-  const done = runs.find((r) => !live(r));
-  const stop = runs.find((r) => r.state === "escalated" || r.state === "failed") ?? null;
+  const done = runs.find((r) => !live(r) && r.reason !== "duplicate");
+  const stop = runs.find(stopped) ?? null;
+  const held = done !== undefined && stop === done;
+  const heldSkip = done !== undefined && held && ownerSkip(done);
   const waitingOn: LoopWait = sync
     ? "sync"
     : review
@@ -41,13 +57,15 @@ export function loopOf(pr: GhPr, runs: GhRun[], questions: GhQuestion[]): LoopSt
         ? "fix"
         : questions.some((q) => q.state === "asked")
           ? "answer"
-          : pr.ciState === "pending" || pr.ciState === "unknown"
-            ? "ci"
-            : pr.readySha !== null && pr.readySha === pr.headSha
-              ? "ready"
-              : done && stop === done
-                ? "owner"
-                : "idle";
+          : heldSkip
+            ? "owner"
+            : pr.ciState === "pending" || pr.ciState === "unknown"
+              ? "ci"
+              : pr.readySha !== null && pr.readySha === pr.headSha
+                ? "ready"
+                : held
+                  ? "owner"
+                  : "idle";
   const trying = sync ?? fix;
   return {
     waitingOn,

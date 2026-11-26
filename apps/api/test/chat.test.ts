@@ -362,6 +362,34 @@ describe.skipIf(!reachable)("chat", () => {
     expect(noUnarchive.json()).toMatchObject({ error: { details: { reason: "agent_deleted" } } });
   });
 
+  it("deletes a chat: 204, then gone; the default chat and a busy chat answer 409", async () => {
+    const { agentId, thread: main } = await agentThread();
+    expect(main.canDelete).toBe(false);
+    const noDelete = await call("DELETE", `/api/threads/${main.id}`);
+    expect(noDelete.statusCode).toBe(409);
+    expect(noDelete.json()).toMatchObject({ error: { details: { reason: "default_chat" } } });
+
+    const other = threadSchema.parse((await call("POST", `/api/agents/${agentId}/threads`, { title: "Scrap" })).json());
+    expect(other.canDelete).toBe(true);
+    w.harness.script(fakeScripts.hang());
+    const started = w.harness.runs.length;
+    const first = messageCreateResult.parse((await call("POST", `/api/threads/${other.id}/messages`, { text: "Go" })).json());
+    await until(() => w.harness.runs.length > started, `run ${first.run!.id} to reach the harness`);
+    const busy = await call("DELETE", `/api/threads/${other.id}`);
+    expect(busy.statusCode).toBe(409);
+    expect(busy.json()).toMatchObject({ error: { details: { reason: "busy" } } });
+    await call("POST", `/api/runs/${first.run!.id}/cancel`);
+    await finished(first.run!.id);
+
+    const del = await call("DELETE", `/api/threads/${other.id}`);
+    expect(del.statusCode).toBe(204);
+    expect((await call("GET", `/api/threads/${other.id}`)).statusCode).toBe(404);
+    expect((await call("GET", `/api/runs/${first.run!.id}`)).statusCode).toBe(404);
+    expect((await call("DELETE", `/api/threads/${other.id}`)).statusCode).toBe(404);
+    const listed = (await call("GET", "/api/threads")).json<{ items: ThreadDto[] }>().items;
+    expect(listed.some((x) => x.id === other.id)).toBe(false);
+  });
+
   it("saves a picture into the chat of the URL, not the agent's default chat", async () => {
     const { agentId, thread: main } = await agentThread();
     const other = threadSchema.parse((await call("POST", `/api/agents/${agentId}/threads`, {})).json());

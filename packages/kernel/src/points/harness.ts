@@ -72,10 +72,17 @@ export interface HarnessCapabilities {
   compaction: "self" | "engine";
   /**
    * Sends the prompts it would show a person for its own tools (shell, file, fetch) to the host's
-   * `permission` tool (Claude: `--permission-prompt-tool`). Absent: unknown, and the engine
-   * infers it from its own configuration.
+   * MCP `permission` tool (Claude: `--permission-prompt-tool`): only then is that tool listed for
+   * its runs. Absent = false.
    */
   permissionPrompt?: boolean;
+  /**
+   * Its adapter answers the agent's own permission requests in the host, through the
+   * `RunPermissions` service (approval cards; the ACP bridge). Unless it also sets
+   * `permissionPrompt`, the MCP `permission` tool is neither listed nor served for its runs: its
+   * agent never calls it, only the model could. Absent = false.
+   */
+  hostPrompts?: boolean;
   /** Implements RunRequest.profile "untrusted" (design §6.1). Absent = false. */
   untrusted?: boolean;
   /**
@@ -177,6 +184,14 @@ export interface HarnessBilling {
   timeoutMs?: number;
 }
 
+/**
+ * Whether the host may answer an agent's permission requests itself. `ask`: every request goes to
+ * the owner (or a stored rule). `auto`: the host allows what the run's own walls already confine,
+ * and records each one on the run. The owner's declaration from the plugin's settings.
+ */
+export const APPROVAL_MODES = ["ask", "auto"] as const;
+export type ApprovalMode = (typeof APPROVAL_MODES)[number];
+
 export interface RunAs {
   uid: number;
   gid: number;
@@ -231,8 +246,18 @@ export interface RunRequest {
   /** Null on the first run of a session (a thread segment). */
   conversationId: string | null;
   model: string | null;
-  /** The agent's instructions plus host lines (memory path, branch, time, a carried summary). */
+  /**
+   * The agent's instructions plus the host lines that hold for the whole session (memory path,
+   * branch, folders, tools). The same bytes on every run of a session, so a harness may send it as
+   * the system prompt each time without busting the model's prompt cache.
+   */
   instructions: string;
+  /**
+   * Per-run context for the model (the time, a carried summary or hand-over note, the record of
+   * earlier turns): what changes between runs of one session. Delivered with this run's prompt,
+   * at its start, never in the system prompt. Absent or empty: none.
+   */
+  context?: string;
   skills: RunSkill[];
   /** The MCP proxy for this run, and the app tools granted to it. Null: no app tools. */
   mcp: { name: "polvo"; url: string; token: string; tools: string[] } | null;
@@ -286,6 +311,7 @@ export interface RunRequest {
 export interface PreparedRun {
   /** Binary and arguments. Never contains the MCP token or any secret. */
   argv: string[];
+  /** Written to stdin, which is then closed. Absent for a duplex harness (`runHarnessDuplex`). */
   stdin?: string;
   /**
    * `req.env` plus adapter-specific variables (auth token, MCP timeout). HOME may be replaced only
@@ -385,6 +411,28 @@ export interface Harness {
   /** How the owner pays for this harness. Absent: `metered`. Read at the start of every run. */
   billing?: HarnessBilling;
   /**
+   * How the owner wants this harness's permission requests answered (`APPROVAL_MODES`), from its
+   * plugin settings. Read at the start of every run, like `billing`. Absent: `ask`.
+   */
+  approvals?: ApprovalMode;
+  /**
+   * For a harness with no model-proxy route, whose runs hold its sign-in in their environment:
+   * whether its runs may work without asking on the sign-in now in use. `true`: it is this
+   * space's own sign-in or a stored key; the engine's gate then lets its runs through without the
+   * proxy grant (the agent can read and copy that sign-in). The engine's run-env guard keeps raw
+   * credentials apart from such runs, but not the space's other own sign-ins: any run that works
+   * without asking may read those. `false`: another sign-in is in use (a developer's
+   * login), so its runs ask as usual. Absent: the harness never runs this way. Read at the start
+   * of every run, like `approvals`.
+   */
+  ownLoginAutonomy?: boolean;
+  /**
+   * Whether this run's agent sends its prompts to the MCP `permission` tool, for a harness where
+   * that differs per run (Claude with the `acp` transport: only the runs that stay on the CLI).
+   * Read once the run's request is built. Absent: `capabilities.permissionPrompt`.
+   */
+  permissionToolFor?(req: RunRequest): boolean;
+  /**
    * The harness contract the adapter implements. When set, the kernel refuses any value other
    * than `HARNESS_CONTRACT_VERSION` at registration. Absent: the current contract.
    */
@@ -406,6 +454,10 @@ export function checkHarness(h: Harness): string[] {
     );
   if (h.billing !== undefined && !(BILLING_MODES as readonly string[]).includes(h.billing.mode))
     problems.push(`billing.mode must be one of ${BILLING_MODES.join(", ")}`);
+  if (h.approvals !== undefined && !(APPROVAL_MODES as readonly string[]).includes(h.approvals))
+    problems.push(`approvals must be one of ${APPROVAL_MODES.join(", ")}`);
+  if (h.ownLoginAutonomy !== undefined && typeof h.ownLoginAutonomy !== "boolean")
+    problems.push("ownLoginAutonomy must be a boolean");
   if (!Array.isArray(h.modelHosts) || !h.modelHosts.every((x) => typeof x === "string"))
     problems.push("modelHosts must be a list of host names");
   for (const fn of ["models", "probe", "prepare", "start", "resume"] as const)
@@ -439,6 +491,8 @@ export function summaryRequest(req: RunRequest): RunRequest {
     purpose: "summary",
     autonomy: false,
     prompt: SUMMARY_PROMPT,
+    // A host question, not a turn of the conversation: no per-run context.
+    context: undefined,
     attachments: [],
     skills: [],
     mcp: null,
@@ -528,6 +582,7 @@ export const harnessCapabilitiesSchema = z.strictObject({
   contextUsage: z.boolean(),
   compaction: z.enum(["self", "engine"]),
   permissionPrompt: z.boolean().optional(),
+  hostPrompts: z.boolean().optional(),
   untrusted: z.boolean().optional(),
   extraDirs: z.boolean().optional(),
   fork: z.boolean().optional(),

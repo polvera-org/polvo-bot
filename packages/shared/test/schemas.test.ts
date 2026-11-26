@@ -150,6 +150,7 @@ describe("threads", () => {
       archived: false,
       child: null,
       otherChats: 0,
+      canDelete: false,
     });
     const child = threadSchema.parse({
       ...thread,

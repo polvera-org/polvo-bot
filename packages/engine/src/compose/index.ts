@@ -16,7 +16,7 @@ import {
   Sessions,
   Tools,
 } from "@polvo/kernel";
-import { RunNetwork } from "@polvo/kernel/harness";
+import { RunNetwork, RunPermissions } from "@polvo/kernel/harness";
 
 import { createApprovals } from "../approvals/index.js";
 import type { EngineApprovals } from "../approvals/index.js";
@@ -51,6 +51,7 @@ import {
   ScopeRegistry,
   createDbRuleStore,
   createPermissionTool,
+  createRunPermissions,
   createToolPipeline,
   createToolProxy,
 } from "../tools/index.js";
@@ -148,6 +149,12 @@ export function createEngine(o: EngineOptions): Engine {
     toolTimeoutMs: config.toolTimeoutMs,
   });
   const permission = createPermissionTool({ approvals, rules });
+  // What a duplex (ACP) harness asks about its agent's permission requests (design 4.1).
+  const runPermissions = createRunPermissions({
+    scopes,
+    permission,
+    log: log.child({ area: "permissions" }),
+  });
   // The agent's computer (design 4.2): lends the space's GitHub token to a computer run's git and
   // gh, per command, on the tool proxy's listener. Lends only to a run the runner issued a token.
   const broker = createCredentialBroker({
@@ -231,7 +238,7 @@ export function createEngine(o: EngineOptions): Engine {
   }) as ReturnType<typeof createRunner> & {
     setThreadStarter(fn: EngineThreads["startRun"]): void;
   };
-  const threads = createThreads({ deps, spaces, runs: runner, actions, presence, tasks });
+  const threads = createThreads({ deps, spaces, runs: runner, actions, presence, audit, tasks });
   runner.setThreadStarter((space, threadId, input, internal) =>
     threads.startRun(space, threadId, input, internal),
   );
@@ -327,6 +334,7 @@ export function createEngine(o: EngineOptions): Engine {
         services.provide(Intake, intake),
         services.provide(Audit, audit),
         services.provide(RunNetwork, runner.runNetwork),
+        services.provide(RunPermissions, runPermissions),
         services.provide(ManagedWorkspaces, managed),
         services.provide(Sandbox, sandbox),
       ];

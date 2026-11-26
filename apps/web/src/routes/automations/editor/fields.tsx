@@ -1,5 +1,5 @@
 // The pieces a step's settings are made of: text that can hold earlier results (as readable
-// chips), the schedule builder, and pickers for agents, workspaces and tools.
+// chips), the schedule builder, pickers for agents, workspaces and tools, and an optional limit.
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import {
   AgentAvatar,
@@ -10,6 +10,7 @@ import {
   Popover,
   SegmentedControl,
   Select,
+  Switch,
   Textarea,
   type SelectOption,
 } from "@polvo/ui";
@@ -436,5 +437,62 @@ export function OptionalPicker({
       onChange={(v) => onChange(v === NONE ? null : v)}
       options={[{ value: NONE, label: noneLabel }, ...options]}
     />
+  );
+}
+
+// ---------- an optional limit behind a switch ----------
+
+export interface LimitFieldProps {
+  /** The switch's words, e.g. "Skip large pull requests". */
+  label: string;
+  hint?: ReactNode;
+  /** The number's label, shown while the switch is on. */
+  numberLabel: string;
+  /** Filled in when the switch goes on. */
+  suggested: number;
+  min?: number;
+  max?: number;
+  /** Absent: off, no limit. */
+  value: number | undefined;
+  error?: ReactNode;
+  onChange: (value: number | undefined) => void;
+}
+
+/**
+ * An optional number behind a switch (`widget: "limit"`). Off stores nothing; on fills in the
+ * suggested number and shows it. Emptying the number keeps the switch on and asks for one: until
+ * then nothing is stored, so there is no limit.
+ */
+export function LimitField(p: LimitFieldProps) {
+  const [emptied, setEmptied] = useState(false);
+  const on = p.value !== undefined || emptied;
+  return (
+    <div className="aed-form">
+      <Switch
+        label={p.label}
+        description={p.hint}
+        checked={on}
+        onCheckedChange={(next) => {
+          setEmptied(false);
+          p.onChange(next ? p.suggested : undefined);
+        }}
+      />
+      {on ? (
+        <Input
+          label={p.numberLabel}
+          error={p.error ?? (p.value === undefined ? "Enter a number, or switch this off." : undefined)}
+          type="number"
+          inputMode="numeric"
+          min={p.min}
+          max={p.max}
+          value={p.value === undefined ? "" : String(p.value)}
+          onChange={(e) => {
+            const raw = e.target.value;
+            setEmptied(raw === "");
+            p.onChange(raw === "" ? undefined : Number(raw));
+          }}
+        />
+      ) : null}
+    </div>
   );
 }

@@ -9,6 +9,7 @@ import { CodedError, errorMessage } from "@polvo/base";
 import { dbConfigFrom } from "@polvo/db";
 import type { DbConfig } from "@polvo/db";
 import type { EngineHostSettings } from "@polvo/engine";
+import { HARNESS_ID_RE } from "@polvo/kernel";
 
 import { engineSettingsFrom } from "./config/engine.js";
 import { isWorkspaceContainer, isolationFrom, requireIsolationFrom } from "./config/isolation.js";
@@ -38,7 +39,7 @@ export {
   trustedProxyFrom,
 } from "./config/network.js";
 export type { GithubBases, SidePorts } from "./config/network.js";
-export { harnessBins, pluginHostEnv } from "./config/plugins.js";
+export { harnessBinVar, harnessBins, pluginHostEnv } from "./config/plugins.js";
 export { createReader } from "./config/read.js";
 export type { Env, Reader, UidRange } from "./config/read.js";
 export { vapidFrom, vapidFromEnv } from "./config/vapid.js";
@@ -144,9 +145,11 @@ export interface ApiConfig {
    */
   vapid?: VapidKeys | null;
   /**
-   * `POLVO_HARNESS_AUTO_INSTALL`: harness CLIs (`claude`, `cursor`) the workspace container
-   * installs in the background after start when none is installed yet. Empty (and absent): none;
-   * the owner installs from the plugin's page. Ignored outside the container.
+   * `POLVO_HARNESS_AUTO_INSTALL`: harness recipe ids (`claude`, `cursor`, ...) the workspace
+   * container installs in the background after start when none is installed yet. Empty (and
+   * absent): none; the owner installs from the plugin's page. Ignored outside the container. An id
+   * no recipe has is a boot warning (`autoInstallHarnesses`), not a problem: the recipes live in
+   * the plugin registry, not here.
    */
   harnessAutoInstall?: string[];
   /** `POLVO_MCP_PORT` (4421), `POLVO_PAGES_PORT` (4430), `POLVO_EGRESS_PORT` (4422): 0 to 65535, 0 picks one. */
@@ -163,10 +166,12 @@ export interface ApiConfig {
   /** The engine's host settings (`config/engine.ts`): autonomy, computer, disk floor, model proxy, sandbox. */
   engine: EngineHostSettings;
   harness: {
-    /** `POLVO_CLAUDE_BIN`. Null: the installed CLI in the container, else `claude` on PATH. */
-    claudeBin: string | null;
-    /** `POLVO_CURSOR_BIN`. Null: the installed CLI in the container, else `cursor-agent` on PATH. */
-    cursorBin: string | null;
+    /**
+     * `POLVO_<ID>_BIN` by harness recipe id (`POLVO_CLAUDE_BIN` → `claude`, `POLVO_CLAUDE_ACP_BIN`
+     * → `claude-acp`, `POLVO_CURSOR_BIN` → `cursor`). Unset: the installed CLI in the container,
+     * else the plugin's own default on PATH.
+     */
+    bins: Record<string, string>;
     /** `POLVO_BUILD_PATH`, split on the path delimiter. Null: derived from node, pnpm, npm and git. */
     buildPath: string[] | null;
     /** `POLVO_SANDBOX_DOMAINS`, passed to the plugins as written (the Claude plugin parses it). */
@@ -188,9 +193,6 @@ export class ConfigError extends CodedError<"config"> {
     this.name = "ConfigError";
   }
 }
-
-/** The harness CLIs `POLVO_HARNESS_AUTO_INSTALL` may name: the harness plugins' ids. */
-const AUTO_INSTALLABLE = ["claude", "cursor"];
 
 /** Sign-in and setup tries per client address per minute. */
 export const DEFAULT_AUTH_RATE_LIMIT = 10;
@@ -355,8 +357,7 @@ export function loadConfig(env: Env): ApiConfig {
     github,
     engine,
     harness: {
-      claudeBin: str("POLVO_CLAUDE_BIN"),
-      cursorBin: str("POLVO_CURSOR_BIN"),
+      bins: harnessBinsFrom(env, r),
       buildPath: buildPath.length ? buildPath : null,
       sandboxDomains: str("POLVO_SANDBOX_DOMAINS"),
     },
@@ -380,11 +381,28 @@ function pluginStrictFrom(r: Reader, warnings: string[]): boolean {
   return v === "1";
 }
 
-/** `POLVO_HARNESS_AUTO_INSTALL`: harness plugin ids, comma-separated, each at most once. */
+const BIN_VAR = /^POLVO_([A-Z][A-Z0-9_]*)_BIN$/;
+
+/**
+ * Every `POLVO_<ID>_BIN` set in the environment, by harness recipe id. Read by name rather than
+ * from a list, so a new harness plugin needs no change here: `POLVO_CLAUDE_BIN` and
+ * `POLVO_CURSOR_BIN` keep working as they always did.
+ */
+function harnessBinsFrom(env: Env, r: Pick<Reader, "str">): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name of Object.keys(env).sort()) {
+    const id = BIN_VAR.exec(name)?.[1]?.toLowerCase().replace(/_/g, "-");
+    const value = r.str(name);
+    if (id && value && HARNESS_ID_RE.test(id)) out[id] = value;
+  }
+  return out;
+}
+
+/** `POLVO_HARNESS_AUTO_INSTALL`: harness recipe ids, comma-separated, each at most once. */
 function harnessAutoInstallFrom(r: Reader, problems: string[]): string[] {
   const ids = [...new Set(r.list("POLVO_HARNESS_AUTO_INSTALL", /,/).map((h) => h.toLowerCase()))];
   for (const h of ids)
-    if (!AUTO_INSTALLABLE.includes(h))
-      problems.push(`POLVO_HARNESS_AUTO_INSTALL holds "${h}": it takes ${AUTO_INSTALLABLE.join(" and ")}, comma-separated.`);
+    if (!HARNESS_ID_RE.test(h))
+      problems.push(`POLVO_HARNESS_AUTO_INSTALL holds "${h}": it takes harness ids such as claude and cursor, comma-separated.`);
   return ids;
 }

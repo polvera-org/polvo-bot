@@ -275,6 +275,51 @@ tests build what they need first: one file starts the built `apps/api/dist/main.
 Every test command, and how to create the scratch database, is in "Tests" in
 [CONTRIBUTING.md](../CONTRIBUTING.md).
 
+## Checks on a check host
+
+The whole check (`pnpm checks`, [`scripts/checks.mjs`](../scripts/checks.mjs)) runs on a Linux
+check host, not on your laptop. A host is set up once with
+[`deploy/checks/setup.sh`](../deploy/checks/setup.sh); the launcher it installs,
+`/usr/local/sbin/polvo-checks`, runs each check as an unprivileged user in a systemd slice. The
+owner's hosts, their addresses and settings are in `docs/private/hosts.md` (not in git).
+
+From the laptop, one command sends a commit and starts its check there:
+
+```sh
+node scripts/checks-remote.mjs --scope step --ref HEAD --base origin/feat/x   # a flow step
+node scripts/checks-remote.mjs --scope full --ref feat/x --base origin/dev    # the merged flow branch
+node scripts/checks-remote.mjs result <run-id> --wait                         # its summary and exit code
+node scripts/checks-remote.mjs status                                         # the host's slots
+```
+
+It pushes the commit and its base over ssh into the host's mirror (`refs/polvo-checks/<sha>`;
+the commit need not be on GitHub, and the host holds no GitHub credential), starts the launcher
+detached, and prints the run id. `--wait` waits for the end and exits with the run's exit code.
+Results stay on the host in `/opt/polvo/checks/out/runs/<id>/`: `exit-code` (written last: 0
+green, 1 a failure), `summary.txt`, `output.txt` and a log per job. The hosts come from
+`~/.config/polvo-checks/hosts.json` (the top of `checks-remote.mjs` shows its shape).
+
+**Two scopes.** Read the first lines of `summary.txt`: they say which one ran.
+
+- `step`, for each step of a flow: build, lint and typecheck as CI scopes them (the changed
+  packages, and their dependents' typecheck), and the tests of the changed packages only, on
+  SQLite only. In `@polvo/engine`, `@polvo/api` and `@polvo/web` only the test files related to
+  the files changed since the base run (`vitest --changed <merge base>`). The summary says
+  `STEP CHECK, NOT A FULL PASS` and the verdict line `scope step: not a full check`.
+- `full`, once on the merged flow branch: the changed packages' whole suites on Postgres and on
+  SQLite, their dependents typechecked. `--all` checks everything. A `full` run is the one that
+  counts before a merge.
+
+**Slots.** A host runs `SLOTS` checks at once (its `/etc/polvo-checks.conf`), each with its own
+clone, lock, temp folder and Postgres; a run waits for a free slot. Jobs at once, vitest workers
+per job and shards of the big suites follow the CPUs and memory of the limit (`sizing()` in
+`checks.mjs`; `--cap`, `--workers` and `--shards` override it), and the runs of all slots share
+that many jobs at once (token files in `out/tokens/`): three runs load the host like one, each
+going slower. The serial lane waits for the other slots' parallel stages, so its timing tests
+still run alone. Every run goes to the hosts file's default host; `--host <name>` sends one to
+another listed host by hand (a fallback while the default is kept idle), with that host's
+`limit`.
+
 ## CI on GitHub
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs install, build, lint, typecheck

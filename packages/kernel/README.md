@@ -172,8 +172,14 @@ interface Harness {
   prepare(req: RunRequest): Promise<PreparedRun>;   // write per-run config, return the command line
   start(req: RunRequest): Promise<RunHandle>;       // req.conversationId is null
   resume(req: RunRequest): Promise<RunHandle>;      // req.conversationId is set
+  billing?: HarnessBilling;                         // the owner's declaration, read every run
+  approvals?: "ask" | "auto";                       // the same: who answers the agent's permission requests
+  ownLoginAutonomy?: boolean;                       // the same: no model-proxy route, and the sign-in in use is the space's own or a stored key
+  permissionToolFor?(req: RunRequest): boolean;     // per run: offered the MCP `permission` tool (default: capabilities.permissionPrompt)
 }
 ```
+
+`billing` and `approvals` come from the plugin's settings (often getters) and are read at the start of every run; `checkHarness` refuses a value outside `BILLING_MODES` or `APPROVAL_MODES`. `approvals` absent means `ask`: every permission request goes to the owner or a stored rule. `auto`: the adapter may allow what the run's own walls already confine, and records each one (`RunPermissions.allowed`, notice `auto_approved`). `ownLoginAutonomy`, for a harness with no model-proxy route (Codex, Antigravity): `true` (the sign-in in use is the space's own or a stored key) lets the engine's "Work without asking" gate pass its runs without a proxy grant, its agent then holding (and able to copy) that sign-in; `false` means another sign-in is in use and its runs ask as usual; absent, the harness never runs this way. `checkHarness` refuses a non-boolean.
 
 **Capabilities.** The router, the composer and the budget code branch on these, so they must be true.
 
@@ -189,7 +195,8 @@ interface Harness {
 | `toolCallHoldMs` | How long the proxy may hold one tool call before answering with a handle |
 | `contextUsage` | Emits `context` events |
 | `compaction` | `self`: the CLI compacts its own context and the adapter emits `compacted`. `engine`: it does not, and the engine summarises and starts a new conversation ([Threads and compaction](#threads-and-compaction)) |
-| `permissionPrompt?` | Optional. `true`: the CLI sends the prompts it would show a person to the proxy's `permission` tool. `false`: it does not. Absent: the engine infers it from its configuration, as before |
+| `permissionPrompt?` | Optional. `true`: the CLI sends the prompts it would show a person to the proxy's `permission` tool, which is then listed for its runs. `false` or absent: it does not, and the tool is not listed |
+| `hostPrompts?` | Optional. `true`: the adapter answers its agent's own permission requests in the host, through the `RunPermissions` service (ACP). Independent of `permissionPrompt`: unless it also sets that, the MCP `permission` tool is neither listed nor served for its runs |
 | `extraDirs?` | Optional. `true`: the adapter gives the run `RunRequest.extraDirs` besides its cwd, with the same rules as the cwd (Claude: `--add-dir`). Absent or `false`: the engine sends none, and the agent works in its default folder only |
 
 **Permission modes.** `edit` (may change files in the workdir) and `read` (may not). v1 runs every chat turn in `edit`; the summary run uses `read`. `edit` maps to the CLI's "accept edits" mode with an explicit tool allowlist, never to a mode that bypasses permissions (direction file, section 3).
@@ -203,7 +210,8 @@ interface Harness {
 | `stateDir?` | The space's folder for state a harness keeps across runs (a chat store), host-owned, outside `home`; the run's group may enter it, not write it. The adapter makes its own folder inside (named for the harness) and gives it to `runAs.gid`. Never for an untrusted run |
 | `extraDirs?` | The session's checkouts of the agent's extra folders, absolute. Only for a harness with `capabilities.extraDirs`; allow each like `workdir` |
 | `conversationId` | Null on the first run of a session (a thread segment) |
-| `model`, `instructions`, `skills` | Where each goes is the adapter's knowledge |
+| `model`, `instructions`, `skills` | Where each goes is the adapter's knowledge. `instructions` is the same bytes on every run of a session (send it as the system prompt each time; the model's prompt cache holds) |
+| `context?` | What changes between runs of a session (the time, a carried summary or hand-over note, the record of earlier turns). Goes with this run's prompt, at its start, in a framed block; never in the system prompt |
 | `mcp` | `{ name: "polvo", url, token, tools }` or null. The token goes in a private file, never on argv. Tools reach the model as `mcpToolName(name)` = `mcp__polvo__<name>` |
 | `permission`, `network` | `network: false` also removes the CLI's own web tools |
 | `env` | The exact child env. `prepare` may add adapter variables (the auth token) but never inherits |
@@ -256,6 +264,28 @@ async function run(req: RunRequest) {
 
 `runHarnessProcess` spawns `prepared.argv` in `req.workdir` with exactly `prepared.env`, as `req.runAs`, in its own process group; parses stdout as JSON lines and ignores anything that is not an object; turns "could not start", "exited without a result" and a throwing `map` into `error` events; and has called `prepared.cleanup()` by the time `exit` resolves. A complete adapter for a made-up CLI, sixty lines, is in `test/support/sample-harness.ts`.
 
+**A duplex adapter.** A CLI that talks over stdin and stdout for its whole life (an ACP agent: JSON-RPC, one message per line) uses `runHarnessDuplex` instead. The kernel starts and owns the process exactly as `runHarnessProcess` does (env, run user, limits, group, cleanup, `pid` and `command` on the handle); the adapter only sees a `HarnessTransport`, which says nothing about processes, so a remote runner can supply its own later.
+
+```ts
+import { runHarnessDuplex } from "@polvo/kernel/harness";
+
+const handle = runHarnessDuplex({
+  req, prepared, name: "codex",                     // prepared.stdin is ignored
+  async drive(transport, emit) {                    // the whole conversation
+    // transport.lines: AsyncIterable<string>, transport.write(line), transport.end(),
+    // transport.kill(graceMs?), transport.closed: Promise<{ code, signal, stderrTail }>
+  },
+  onCancel() { /* e.g. write session/cancel */ },  // optional, sync, before the kill
+  settleMs: 2000,                                   // default
+});
+```
+
+- `drive` is never called when the binary cannot start. A throw from it is one fatal `error` event.
+- When `drive` returns, the kernel ends stdin, waits up to `settleMs` for the child to leave, then kills the group. Nothing the adapter left running outlives the handle.
+- `RunHandle.cancel` calls `onCancel` once, then kills the group at once: cancel is always the group kill, whatever the agent was asked first.
+- After a `result`, anything else emitted is dropped (the result is last). A child that ends with no result and no fatal error from `drive`, and was not cancelled, gets the same "exited without a result" error as a one-shot run.
+- When the child dies while `drive` is still waiting, `drive` has up to `settleMs` to report why (its own fatal error) before the stream closes.
+
 `@polvo/kernel/harness` exports:
 
 | Export | Use |
@@ -263,6 +293,8 @@ async function run(req: RunRequest) {
 | `buildHarnessEnv({ home, path?, user?, proxyUrl?, noProxy?, extra? })` | The whole child env, built from nothing: PATH, HOME, git transports set to `never`, `GIT_ASKPASS=/bin/false`, `GIT_CONFIG_GLOBAL=/dev/null`, `core.hooksPath=/dev/null`. `extra` adds by name and cannot override what the builder sets. The engine calls it to fill `RunRequest.env` |
 | `spawnHarness(opts)` | Exact env, own process group, privilege drop through `setpriv` when `runAs` is set, line-buffered stdout, last 4096 characters of stderr, `cancel` that kills the tree |
 | `runHarnessProcess(opts)`, `failedHandle(message)` | Above |
+| `runHarnessDuplex(opts)`, `HarnessTransport`, `DuplexRunOptions` | Above: a child that talks over stdin for its whole life |
+| `RunPermissions`, `RunPermissionsService`, `RunPermissionRequest` | Service key (beside `RunNetwork`, read with `services.maybe`) a duplex adapter asks when its agent requests a permission: `ask(space, runId, request)` resolves `{ allow, message }` and never rejects; `allowed(space, runId, request)` records an approval the host gave itself (`approvals: "auto"`) |
 | `parseJsonLine(line)`, `createJsonLineParser()` | One line to an object or undefined; a chunked stream to objects |
 | `createRunWatchdog({ timeoutMs, idleTimeoutMs }, onExpire)` | Wall-clock and idle timers for the engine: `touch()` on every event, `pause()`/`resume()` around a held tool call, `stop()`, `expired` |
 | `execCapture(bin, args, { env, timeoutMs })` | A short command for `probe` (`--version`). Never rejects: `{ ok, code, stdout, stderr, error }` |
@@ -517,7 +549,7 @@ type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 | `card` | `toolCallId?`, `card` |
 | `usage` | `turns`, `costMicrousd`, `estimated`, `inputTokens?`, `outputTokens?`, `contextTokens?`, `contextLimitTokens?` |
 | `context.compacted` | `trigger: auto \| manual`, `preTokens?` |
-| `notice` | `code` (one of `NOTICE_CODES`), `message`. Delegation adds `delegation_refused`, `delegation_stopped`, `delegation_interrupted`; a run's test database adds `test_db_unavailable` |
+| `notice` | `code` (one of `NOTICE_CODES`), `message`. Delegation adds `delegation_refused`, `delegation_stopped`, `delegation_interrupted`; a run's test database adds `test_db_unavailable`; an approval the host gave itself (`approvals: "auto"`) adds `auto_approved` |
 | `report` | `report: FinalReport` |
 | `error` | `message` |
 
@@ -562,7 +594,7 @@ A segment can begin with no run yet (the owner types `/new` and nothing else), s
 1. `harness.resume(summaryRequest(req))` on the old conversation. `summaryRequest` keeps the env, workdir and conversation id and sets `purpose: "summary"`, the fixed `SUMMARY_PROMPT`, `permission: "read"`, `mcp: null`, no skills, no attachments, at most 4 turns and 5 minutes.
 2. The summary is the `text` of that run's `result` event. Its cost is real and is recorded.
 3. `Sessions.startSegment(space, threadId, { reason: "compact", summary })`.
-4. The next run starts with `conversationId: null` and the summary in `instructions`. Its log has `segment.started` with `reason: "compact"`.
+4. The next run starts with `conversationId: null` and the summary in `context`. Its log has `segment.started` with `reason: "compact"`.
 
 A harness that cannot resume cannot be asked; the engine then writes the summary from the stored transcript. A harness with `compaction: "self"` needs none of this: the engine turns its `compacted` event into `context.compacted`.
 
@@ -663,6 +695,45 @@ The queue is first in, first out, and a script is taken when a run starts. If a 
 | `FAKE_CLI_REPLACE` | JSON `{ "from": "to" }` applied to every line. `"@flag:--resume\|--session-id"` as the value means the argument after the first of those flags, so the fixture's conversation id becomes the one on argv |
 | `FAKE_CLI_DELAY_MS`, `FAKE_CLI_PIDFILE`, `FAKE_CLI_STDERR`, `FAKE_CLI_EXIT_CODE` | Pause between lines; where `hang` writes its two pids; the crash text and code |
 
+`FAKE_ACP_PATH` is `bin/fake-acp.mjs`, a scripted ACP agent for duplex adapters: a JSON-RPC 2.0 peer over stdio, plain Node. It answers `initialize`, `session/new`, `session/load`, `session/resume`, `session/set_mode`, `session/set_config_option` and `session/prompt`, takes `session/cancel`, and exits 0 when its stdin ends (unless a `hang` step holds it).
+
+| Variable | Meaning |
+| --- | --- |
+| `FAKE_ACP_SCRIPT` | The script, a JSON file (below). Required |
+| `FAKE_ACP_RECORD` | Appends every message it receives there, one JSON line each, after a first line `{ argv, env, cwd }`. Pass `recordFile: (req) => ...` to `harnessConformance` and the secret check also runs on the argv the child really got |
+| `FAKE_ACP_PIDFILE` | Where a `hang` step writes `<pid>\n<child pid>\n` |
+
+```jsonc
+{
+  "agentInfo": { "name": "fake", "version": "1.0.0" },
+  "protocolVersion": 1,                     // what initialize answers
+  "capabilities": { "loadSession": true, "sessionCapabilities": { "resume": {} } },  // agentCapabilities
+  "authRequired": false,                    // true: session/new, load and resume answer -32000 "Authentication required"
+  "errors": { "session/resume": { "code": -32002, "message": "Session not found" } },  // any method, scripted
+  "sessionId": "sess-1",
+  "modes": ["default", "acceptEdits", "auto"],
+  "startMode": "auto",                      // what new sessions report
+  "modeAfterLoad": "auto",                  // after load or resume; absent: startMode
+  "ignoreSetMode": false,                   // true: set_mode answers ok, the mode stays
+  "modeReply": "update",                    // set_mode answers {} then sends current_mode_update; "none": no update
+  "models": ["fast", "deep"],               // configOptions "model"; set_config_option echoes currentValue
+  "modelAfterLoad": "deep",
+  "stringIds": false,                       // its own requests (request_permission) use string ids
+  "turn": [ /* steps, played on session/prompt */ ]
+}
+```
+
+| Step | Effect |
+| --- | --- |
+| `{ "update": {...} }` | A `session/update` notification with that `update` |
+| `{ "permission": { toolCall, options }, onAllow?, onReject?, expectOption? }` | A `session/request_permission` request; then plays `onAllow` (an `allow_*` option picked) or `onReject` (anything else). Picking an option other than `expectOption` makes it exit 9 with a stderr line, so a test that picks an "always" option fails loudly |
+| `{ "sleepMs": n }` | Waits; a `session/cancel` ends the turn with `stopReason: "cancelled"` |
+| `{ "raw": "text" }` | Writes that line as is (a banner, a broken line) |
+| `{ "hang": true }` | Starts a child in the same process group, writes the pidfile, never answers |
+| `{ "exit": 3, "stderr": "boom" }` | Crashes |
+| `{ "error": { code, message } }` | Answers the prompt with that JSON-RPC error |
+| `{ "stop": "end_turn", "usage": {...} }` | Answers the prompt `{ stopReason, usage }`. A turn that runs out of steps answers `end_turn` |
+
 ### Conformance suites
 
 Each suite is a list of named checks, so it runs under any runner.
@@ -693,7 +764,7 @@ Outside a runner: `await runConformance(cases)` or `await runHarnessConformance(
 
 | Suite | Fixtures | What it checks |
 | --- | --- | --- |
-| `harnessConformance(make, fixtures)` | `request(scenario)` for `reply`, `resume`, `tool`, `error`, `crash`, `hang`; `skip?`; `secrets?`; `probe?`; `cancelWithinMs?` | Id, capabilities, model list; `probe` never throws and reports a missing binary; `prepare` puts no secret and no prompt on argv, keeps `req.env`, leaks nothing from `process.env`, and `cleanup` removes what it wrote; `start` gives a conversation id before text and exactly one result last; events match the declared capabilities; `resume` continues the given conversation or rejects; tool events pair; a failed result is reported; a crash ends with a fatal error; cancel stops a hanging run in time and is idempotent; the idle timeout ends a silent run |
+| `harnessConformance(make, fixtures)` | `request(scenario)` for `reply`, `resume`, `tool`, `error`, `crash`, `hang`; `skip?`; `secrets?`; `recordFile?` (the fake's record of what the child got); `probe?`; `cancelWithinMs?` | Id, capabilities, model list; `probe` never throws and reports a missing binary; `prepare` puts no secret and no prompt on argv, keeps `req.env`, leaks nothing from `process.env`, and `cleanup` removes what it wrote; `start` gives a conversation id before text and exactly one result last; events match the declared capabilities; `resume` continues the given conversation or rejects; tool events pair; a failed result is reported; a crash ends with a fatal error; cancel stops a hanging run in time and is idempotent; the idle timeout ends a silent run |
 | `toolConformance(tool, fixtures)` | `input`, `invalidInput?`, `pluginId?`, `context?` (`services`, `secrets`, `run`, `space`), `execute?: false`, `secrets?` | Name, prefix, description, effect; schemas convert to JSON Schema and the input is an object; an outward tool has `confirm`; `confirm` gives an action, a summary and a plain-JSON binding; `estimateCost` and `costMicrousd` are whole numbers; `execute` (with the binding) returns an output that matches the schema; emitted cards are in the closed set; no fixture secret in the output |
 | `channelConformance(channel, fixtures)` | `outbound`, `inbound?()` returning what reached `Intake` | Id and capabilities; `update` exists exactly when `edit` is true; `send` returns an external id; inbound messages match the schema, carry the channel id, have distinct `externalId`s and include one from the owner |
 | `nodeConformance(node, fixtures)` | `config`, `invalidConfig?`, `pluginId?`, `services?`, `space?`, `trigger?`, `run?: false`, `settle?(wait)`, `stimulate?()` | Type, prefix, kind and its methods, ports, policy; schemas convert to JSON Schema and the config is an object; `summarize` is one line; an action's result is valid (output matches, port exists, a `waiting` node has `resume`, and after `settle` it finishes); a trigger arms, fires with a key and a payload that matches `output` after `stimulate`, and stops after dispose |

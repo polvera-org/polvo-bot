@@ -156,7 +156,7 @@ describe.skipIf(!reachable)("the tool pipeline", () => {
 
   beforeAll(async () => {
     db = await openTestDb();
-    fake = createFakeHarness();
+    fake = createFakeHarness({ capabilities: { permissionPrompt: true } });
     t = await startEngine({
       space: await db.space(),
       harnesses: [fake],

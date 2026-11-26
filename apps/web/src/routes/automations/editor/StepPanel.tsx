@@ -19,7 +19,7 @@ import type { ReactNode } from "react";
 
 import { Disclosure } from "../../../components/Disclosure";
 import { useEditor, type EditorApi } from "./context";
-import { AgentPicker, OptionalPicker, RefText, ScheduleField } from "./fields";
+import { AgentPicker, LimitField, OptionalPicker, RefText, ScheduleField } from "./fields";
 import { nodeById } from "./model/graph";
 import { OP_NEEDS_RIGHT, asksFirst, autoLabel, isAutoLabel, opWord } from "./model/words";
 import { StepIcon, runTone, runWords } from "./StepCard";
@@ -86,6 +86,11 @@ type Prop = JsonSchema & {
   description?: string;
   widget?: string;
   advanced?: boolean;
+  /** `widget: "limit"`: the number's label; `examples[0]` is filled in when switched on. */
+  limitLabel?: string;
+  examples?: unknown[];
+  minimum?: number;
+  maximum?: number;
   enum?: string[];
   anyOf?: JsonSchema[];
 };
@@ -372,6 +377,22 @@ function renderField(
           api={api}
         />
       );
+    case "limit": {
+      const suggested = prop.examples?.[0];
+      return (
+        <LimitField
+          label={label}
+          hint={hint}
+          numberLabel={prop.limitLabel ?? label}
+          suggested={typeof suggested === "number" ? suggested : (prop.minimum ?? 0)}
+          min={prop.minimum}
+          max={prop.maximum}
+          value={typeof value === "number" ? value : undefined}
+          error={error}
+          onChange={(v) => setField(key, v)}
+        />
+      );
+    }
     case "harness":
     case "model":
       return (

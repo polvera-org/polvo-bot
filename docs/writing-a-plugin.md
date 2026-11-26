@@ -414,6 +414,15 @@ Absent, empty or unparsable: nobody. The API lets only the space's owner change 
 (`PATCH /api/plugins/:id`), and writes an audit row `plugin.trusted_senders` with the ids before
 and after. A channel that does none of this never starts a computer run.
 
+### Channels: chats the plugin keeps
+
+The owner can delete a chat (`DELETE /api/threads/:id`). A chat your channel needs to exist, such
+as Slack's direct message with the bot, should not be deletable: set `keepChat: true` on the
+`InboundMessage` that makes it. The engine marks the new chat with your plugin's id
+(`threads.protected_by`), the chat's `canDelete` is false, and a delete answers 409 with
+`reason: "protected"`. A chat that already exists keeps the mark it had. Slack sets it on a direct
+message's top level only (`packages/plugins/slack/src/inbound.ts`); its threads stay deletable.
+
 ## 10. Tables
 
 Plugins do not own migrations. Their tables go in the tenant schema in `packages/db`, one
@@ -472,10 +481,10 @@ on Postgres from `TEST_DATABASE_URL` (`postgres://polvo:polvo@127.0.0.1:5440/pol
 development stack), and are skipped with neither. A plugin's tables and queries live in
 `packages/db` (section 10); the plugin itself holds no SQL.
 
-## 12. Harness plugins: state, refusals and billing
+## 12. Harness plugins: state, refusals, ACP and billing
 
 The harness contract is in [packages/kernel/README.md](../packages/kernel/README.md). Three pieces
-a harness plugin needs to know.
+a harness plugin needs to know, then how to write one over ACP.
 
 **`RunRequest.stateDir`.** The space's folder for what a harness keeps across runs (Cursor's chat
 store), at `<data>/harness-state/<hex>`. The host owns it: the run's group may enter and read it,
@@ -490,6 +499,35 @@ A fatal `error` event may carry `retry: false`: a refusal before anything starte
 file, a refused sign-in) that a fresh attempt would meet again. Without it, the engine starts a
 resumed run that failed before any output over once as a fresh conversation. Build it with
 `failedHandle(message, prepared, { retry: false })`.
+
+### A harness over ACP
+
+For an agent that speaks the Agent Client Protocol, do not write the protocol: build on
+[`@polvo/acp`](../packages/acp/README.md). The plugin is an `AcpProfile` (data and pure functions:
+how to launch the agent, its folders and links, its modes, its tool names, its sign-in env) and a
+manifest; `createAcpHarness(profile, options)` gives the `Harness`. Codex
+(`packages/plugins/codex`) and Antigravity (`packages/plugins/antigravity`) are the examples to
+copy. The base gives you:
+
+- one process per run, through the kernel's `runHarnessDuplex`; nothing else sees a pid or a path;
+- hardening on every session, new or resumed: the mode that asks, checked on the agent's own
+  report (`modeReport: "changes"` for an agent that reports only a change), then the model;
+- every permission request answered in the host through `RunPermissions` (`hostPrompts`), the
+  owner's card when it must ask; never an "always" option;
+- the `approvals` setting (`approvalsSettingsField`, `approvalsFromSettings`);
+- the agent's skills as a session folder when the profile sets `skills: "extraRoot"` (the agent
+  must load `<folder>/.agents/skills/<slug>/SKILL.md` from its extra folders);
+- computer runs, when the profile has `computer`; without it they are refused;
+- conformance fixtures in `@polvo/acp/testing` over the kernel's scripted agent (`fake-acp.mjs`),
+  so no test needs the real CLI.
+
+Your agent has no model-proxy route if its sign-in lives in its own files or env. Then pass
+`ownLoginAutonomy: true`: its runs may work without asking on the space's own sign-in or a stored
+key, the agent editor warns that the agent can read and copy it, and that sign-in is no
+credential the run-env guard keeps apart ([security.md](security.md#work-without-asking-one-space-no-secrets-beside-it)).
+A space's own sign-in from the plugins page is a file sign-in recipe (`AcpLoginRecipe`; see
+`codexLoginRecipe`, `antigravityLoginRecipe`), registered in `apps/api/src/plugins/registry.ts`
+with the install recipe.
 
 **Billing.** `billingSettingsFields(help)` gives the plugin the Billing select and the two
 subscription limits, and `billingFromSettings(config, { estimateFactor })` makes `Harness.billing`

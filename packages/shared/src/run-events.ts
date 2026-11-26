@@ -79,6 +79,8 @@ export const NOTICE_CODES = [
   "test_db_unavailable",
   /** The run works without asking (design 9.3), or the agent's setting is on and the gate said no, and why. */
   "autonomy",
+  /** The host allowed an agent's permission request itself (`Harness.approvals: "auto"`), and what. */
+  "auto_approved",
 ] as const;
 export type NoticeCode = (typeof NOTICE_CODES)[number];
 

@@ -1,4 +1,4 @@
-// The record of a conversation so far (record.ts) and how runInstructions carries it.
+// The record of a conversation so far (record.ts) and how runContext carries it.
 import { describe, expect, it } from "vitest";
 
 import {
@@ -9,7 +9,7 @@ import {
   recordBlock,
   recordBody,
   recordItems,
-  runInstructions,
+  runContext,
 } from "../../src/index.js";
 import type { RecordMessage, RecordRun } from "../../src/index.js";
 
@@ -212,13 +212,13 @@ describe("boundRecord and recordBody", () => {
   });
 });
 
-describe("the record in runInstructions", () => {
+describe("the record in runContext", () => {
   const body = "Owner: hi\nYou: hello";
 
   it("goes in its own part, after the hand-over note, as a delimited data block", () => {
-    const text = runInstructions({
+    const text = runContext({
       ...base,
-      session: { branch: null, summary: "NOTE" },
+      session: { summary: "NOTE" },
       record: body,
     });
     const parts = text.split("\n\n---\n\n");
@@ -235,11 +235,11 @@ describe("the record in runInstructions", () => {
   });
 
   it("is not carried when the harness resumes, nor when there is none", () => {
-    expect(runInstructions({ ...base, carrySummary: false, record: body })).not.toContain(
+    expect(runContext({ ...base, carrySummary: false, record: body })).not.toContain(
       "conversation-record",
     );
-    expect(runInstructions({ ...base, record: null })).not.toContain("conversation-record");
-    expect(runInstructions({ ...base, record: "  " })).not.toContain("conversation-record");
+    expect(runContext({ ...base, record: null })).not.toContain("conversation-record");
+    expect(runContext({ ...base, record: "  " })).not.toContain("conversation-record");
   });
 
   it("keeps a planted end marker and a planted instruction inside the block", () => {
@@ -299,11 +299,11 @@ describe("dataBlock against a forged harness frame", () => {
   });
 });
 
-describe("the hand-over note in runInstructions", () => {
+describe("the hand-over note in runContext", () => {
   it("carries a switch's note as data, and a compaction's summary as before", () => {
-    const switched = runInstructions({
+    const switched = runContext({
       ...base,
-      session: { branch: null, summary: "Owner: fix it\nYou: fixed", startedReason: "new" },
+      session: { summary: "Owner: fix it\nYou: fixed", startedReason: "new" },
       record: "Owner: and now?",
     });
     const parts = switched.split("\n\n---\n\n");
@@ -320,9 +320,9 @@ describe("the hand-over note in runInstructions", () => {
     // The record follows the note.
     expect(parts.at(-1)).toMatch(/after that hand-over note/);
 
-    const compacted = runInstructions({
+    const compacted = runContext({
       ...base,
-      session: { branch: null, summary: "So far: x", startedReason: "compact" },
+      session: { summary: "So far: x", startedReason: "compact" },
     });
     expect(compacted).toContain(
       "This conversation continues from an earlier one whose context was full. The hand-over note:\nSo far: x",
@@ -330,10 +330,10 @@ describe("the hand-over note in runInstructions", () => {
     expect(compacted).not.toContain("handover-note");
     // Nothing when the conversation resumes.
     expect(
-      runInstructions({
+      runContext({
         ...base,
         carrySummary: false,
-        session: { branch: null, summary: "x", startedReason: "new" },
+        session: { summary: "x", startedReason: "new" },
       }),
     ).not.toContain("handover-note");
   });

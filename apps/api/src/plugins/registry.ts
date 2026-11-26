@@ -3,11 +3,19 @@
 // comes from the plugin object itself (`plugin.facts`, `manifest.icon`), through the kernel. A
 // new plugin is one entry here; `test/kernel-registry.test.ts` fails if another `src` file imports
 // a plugin package.
+import { APPROVALS_KEY } from "@polvo/acp";
 import { bundles } from "@polvo/bundles";
-import { claudeRecipe, cursorRecipe } from "@polvo/engine";
+import { InstallFailure, claudeRecipe, cursorRecipe, npmRecipe } from "@polvo/engine";
 import type { HarnessLoginRecipe, HarnessRecipe } from "@polvo/engine";
 import type { Harness, Plugin } from "@polvo/kernel";
 import {
+  ANTIGRAVITY_CLI_PIN,
+  antigravityLoginRecipe,
+  antigravityPlugin,
+  antigravityRecipe,
+} from "@polvo/plugin-antigravity";
+import {
+  CLAUDE_ACP_PIN,
   CLAUDE_CLI_PIN,
   CLAUDE_PLUGIN_ID,
   CLAUDE_TOKEN_SLOT,
@@ -22,6 +30,7 @@ import {
   readSetupToken,
   setupTokenCommand,
 } from "@polvo/plugin-claude";
+import { CODEX_PIN, codexLoginRecipe, codexPlugin } from "@polvo/plugin-codex";
 import {
   CURSOR_CLI_PIN,
   createCursorHarness,
@@ -51,8 +60,11 @@ export {
   type InAppAnswer,
 } from "@polvo/plugin-github";
 
+/** The settings key of a harness plugin's approvals choice (`ask` or `auto`), for the plugins route. */
+export { APPROVALS_KEY };
+
 export interface FirstPartyOverrides {
-  /** Replaces Claude Code and Cursor (tests: the kernel's fake harness). */
+  /** Replaces the harness plugins (tests: the kernel's fake harness). */
   harnesses?: Plugin[];
   /** Replaces Slack (tests: one pointed at the plugin's fake). */
   slack?: Plugin;
@@ -63,7 +75,8 @@ export interface FirstPartyOverrides {
 /** The plugins this host ships, in load order. `bundles` is the core catalog (the market). */
 export function firstPartyPlugins(o: FirstPartyOverrides = {}): Plugin[] {
   return [
-    ...(o.harnesses ?? [claudePlugin, cursorPlugin]),
+    // Codex and Antigravity are off until the owner switches them on (`defaultEnabled: false`).
+    ...(o.harnesses ?? [claudePlugin, cursorPlugin, codexPlugin, antigravityPlugin]),
     o.slack ?? slackPlugin,
     o.research ?? createResearchPlugin(),
     // GitHub reads POLVO_GITHUB_API_BASE / _GIT_BASE from the host env at load (tests: the fake).
@@ -72,52 +85,83 @@ export function firstPartyPlugins(o: FirstPartyOverrides = {}): Plugin[] {
   ];
 }
 
-/**
- * Harnesses for the setup screen's CLI check, which runs before any space exists (so not through
- * `kernel.health`). Built from the harness plugins' own adapters.
- */
-export function harnessesForProbe(o: {
-  /** `POLVO_CLAUDE_BIN` (or the installed CLI). Null: `claude` on the search path. */
-  claudeBin: string | null;
-  /** `POLVO_CURSOR_BIN` (or the installed CLI). Null: `cursor-agent` on the search path. */
-  cursorBin: string | null;
+interface ProbeHost {
   /** The host's PATH. */
   searchPath: string | null;
   devLogin: { home: string; user: string } | null;
   buildPath: string[];
-}): Harness[] {
-  const signIn = o.devLogin ? { kind: "login" as const, ...o.devLogin } : { kind: "none" as const };
-  const searchPath = o.searchPath ?? undefined;
+}
+
+const probeSignIn = (host: ProbeHost) =>
+  host.devLogin ? { kind: "login" as const, ...host.devLogin } : { kind: "none" as const };
+
+/**
+ * What the setup screen looks for, before any space exists: the harnesses whose sign-in can live
+ * on the machine or in a pasted token. Codex and Antigravity are switched on and signed in per
+ * space, from their plugin pages, so their check is the plugin's own (`kernel.health`).
+ * `bin`: the recipe id whose `POLVO_<ID>_BIN` (or installed CLI) it runs.
+ */
+const SETUP_PROBES: { bin: string; make(bin: string | null, host: ProbeHost): Harness }[] = [
+  {
+    bin: "claude",
+    make: (bin, host) =>
+      createClaudeHarness({
+        bin: bin ?? "claude",
+        searchPath: host.searchPath ?? undefined,
+        auth: fixedClaudeAuth(probeSignIn(host)),
+        buildPath: host.buildPath,
+      }),
+  },
+  {
+    bin: "cursor",
+    make: (bin, host) =>
+      createCursorHarness({
+        bin: bin ?? "cursor-agent",
+        searchPath: host.searchPath ?? undefined,
+        auth: fixedCursorAuth(probeSignIn(host)),
+        buildPath: host.buildPath,
+      }),
+  },
+];
+
+/**
+ * Harnesses for the setup screen's CLI check, which runs before any space exists (so not through
+ * `kernel.health`). Built from the harness plugins' own adapters.
+ */
+export function harnessesForProbe(
+  o: ProbeHost & {
+    /** The harness CLIs by recipe id (`harnessBins`). Null or left out: the name on the search path. */
+    bins: Readonly<Record<string, string | null>>;
+  },
+): Harness[] {
+  return SETUP_PROBES.map((p) => p.make(o.bins[p.bin] ?? null, o));
+}
+
+/**
+ * How the workspace container installs what each harness plugin runs: the plugin's own pin
+ * (`pin.ts`) with the recipe for its kind. Claude Code owns two (`plugin: "claude"`): the CLI,
+ * which both transports run, and the ACP adapter its `acp` transport drives it through.
+ */
+export function harnessRecipes(): HarnessRecipe[] {
   return [
-    createClaudeHarness({
-      bin: o.claudeBin ?? "claude",
-      searchPath,
-      auth: fixedClaudeAuth(signIn),
-      buildPath: o.buildPath,
-    }),
-    createCursorHarness({
-      bin: o.cursorBin ?? "cursor-agent",
-      searchPath,
-      auth: fixedCursorAuth(signIn),
-      buildPath: o.buildPath,
-    }),
+    claudeRecipe(CLAUDE_CLI_PIN),
+    npmRecipe(CLAUDE_ACP_PIN),
+    cursorRecipe(CURSOR_CLI_PIN),
+    npmRecipe(CODEX_PIN),
+    antigravityRecipe(ANTIGRAVITY_CLI_PIN, { failure: (kind, message) => new InstallFailure(kind, message) }),
   ];
 }
 
 /**
- * How the workspace container installs each harness plugin's CLI: the plugin's own pin (`pin.ts`)
- * with the engine's recipe for that vendor. The ids are the plugin ids.
+ * Signing a harness CLI in from the app (the workspace container). Claude Code: `setup-token`,
+ * read through the plugin's own screen reader and checks; `slot` is the plugin's secret field the
+ * token is stored in, the same one a pasted token goes to. Codex (a one-time code typed on
+ * OpenAI's page) and Antigravity (a code pasted back from Google's) leave a login file the engine
+ * keeps in the space's state folder: no slot. `node`: the node Codex's own CLI runs on.
  */
-export function harnessRecipes(): HarnessRecipe[] {
-  return [claudeRecipe(CLAUDE_CLI_PIN), cursorRecipe(CURSOR_CLI_PIN)];
-}
-
-/**
- * Signing a harness CLI in from the app (the workspace container): Claude Code's `setup-token`,
- * read through the plugin's own screen reader and checks. `slot` is the plugin's secret field the
- * token is stored in, the same one a pasted token goes to.
- */
-export function harnessLoginRecipes(o: { scriptBin?: string } = {}): { recipe: HarnessLoginRecipe; slot: string }[] {
+export function harnessLoginRecipes(
+  o: { scriptBin?: string; node?: string } = {},
+): { recipe: HarnessLoginRecipe; slot: string | null }[] {
   const claude: HarnessLoginRecipe = {
     id: CLAUDE_PLUGIN_ID,
     name: "Claude Code",
@@ -142,5 +186,9 @@ export function harnessLoginRecipes(o: { scriptBin?: string } = {}): { recipe: H
     checkCode: checkSignInCode,
     keystrokes: codeKeystrokes,
   };
-  return [{ recipe: claude, slot: CLAUDE_TOKEN_SLOT }];
+  return [
+    { recipe: claude, slot: CLAUDE_TOKEN_SLOT },
+    { recipe: codexLoginRecipe({ node: o.node ?? process.execPath }), slot: null },
+    { recipe: antigravityLoginRecipe, slot: null },
+  ];
 }

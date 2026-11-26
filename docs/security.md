@@ -11,8 +11,8 @@ The detailed audits are in [docs/reviews/security-review.md](reviews/security-re
 
 Everything below depends on `POLVO_ISOLATION`:
 
-- **`none` (development, your Mac).** Agents run as your own OS user, with your own Claude login,
-  inside the harness's own sandbox. There is no second user and no network filter.
+- **`none` (development, your Mac).** Agents run as your own OS user, with your own logins,
+  inside the harness's own sandbox where it has one. There is no second user and no network filter.
   [dev.md](dev.md) says plainly what this does and does not protect.
 - **`users` (a deployed host).** Each space's agents run as their own OS user from
   `POLVO_AGENT_POOL`, network access goes through the egress proxy, and repository code (fix
@@ -140,12 +140,31 @@ GitHub's runs use the core agents Wren (reviews) and Bram (fixes), and those unt
 work without asking. A bundle update never writes the switch, and existing agents were not changed when the
 default moved (2026-11-23). A member's new agent starts with it off.
 
-The switch may be on when the agent's harness is Claude Code or "polvo picks". It is refused for
-an agent pinned to a harness without the capability (Cursor). With "polvo picks", the run's gate
+It is the one switch for every harness. The switch may be on when the agent's harness is Claude
+Code, Codex, Antigravity or "polvo picks". It is refused for an agent pinned to a harness without
+the capability (Cursor), and for Codex or Antigravity while the sign-in in use is not the space's
+own or a stored key (a developer's login). With "polvo picks", the run's gate
 (`decideRunAutonomy` in `packages/engine/src/runs/autonomy.ts`) runs after the harness is picked,
-never before: a run on Claude Code works without asking; a run on a harness that cannot asks as
-usual, and the chat says so ("Asks as usual: Cursor cannot work without asking in polvo. ...").
-The switch only asks; every condition below still has to hold for each run.
+never before: a run on a harness that can works without asking; a run on one that cannot asks as
+usual, and the chat says so ("Asks as usual: Cursor cannot work without asking from this switch:
+..."). The switch only asks; every condition below still has to hold for each run.
+
+**Codex and Antigravity: the agent holds the sign-in.** Claude Code reaches its model through
+polvo's model proxy, so its sign-in stays in the host. Codex and Antigravity have no such route:
+their sign-in (the space's own, stored by the sign-in on the plugin page, or an API key saved in
+the plugin) is a file or a variable inside the run's reach. The gate lets them work without asking
+on that sign-in anyway (`Harness.ownLoginAutonomy`). There is no separate setting: the agent's
+switch is the consent, and the agent editor shows a warning line under it, on or off, for these
+two harnesses: "Codex works without asking: it can read and copy this space's Codex sign-in, and
+this space's Antigravity sign-in too. polvo's sandbox and network rules are the only boundary."
+(the second part names the space's other own sign-ins). Such a run's log says the same once at
+start.
+
+**The plugin's Approvals setting.** Codex, Antigravity and Claude Code (its `acp` transport only)
+have an **Approvals** setting, `ask` (the default) or `auto`. `auto` asks the same gate as the agent's switch, for every
+agent on that harness: only a run the gate approves is answered without asking, and polvo notes
+each request it allowed on the run (it shows as a step in the run's list). Every other run still
+asks.
 
 ### One space, no secrets beside it
 
@@ -156,7 +175,12 @@ the two apart in time (`createRunEnvGuard` in `packages/engine/src/runs/autonomy
 
 - A run carries a credential unless its request has a per-run model proxy grant
   (`carriesRawCredential`). That covers a Cursor run with a stored key, a Claude run whose grant
-  failed, and any harness polvo knows nothing about.
+  failed, Codex or Antigravity on a developer's login, and any harness polvo knows nothing about.
+- **The exception: own sign-ins** (owner's decision, 2026-11-26, until the Sandcrab sandbox). A
+  run whose only credential is the space's own Codex or Antigravity sign-in, or the key saved in
+  that plugin, does not count as carrying one. It starts beside any run, and any run that works
+  without asking may read it. That is what lets an Antigravity lead working without asking hand
+  work to a Codex child, and the other way round.
 - While such a run is active in the space, a run that would work without asking asks as usual,
   and the chat says why.
 - While a run that works without asking is active in the space, a run that would carry a
@@ -197,9 +221,14 @@ without that sweep, and the space counts as not swept (it fails closed as above)
 started outside these paths as a run user would not be held; the runs' harnesses are counted as
 runs instead.
 
+**What stays protected.** A raw credential (a Claude key or login with no model proxy grant, a
+Cursor key, a developer's login) and a run that works without asking never overlap, as above.
+The engine README has the full table of which run starts beside which.
+
 **What stays open.** Same-user processes can still read each other's memory and files in general.
-While another run of the same space is active, a run that works without asking can read three of
-that run's tokens:
+A run that works without asking, on any harness, can read the space's own Codex and Antigravity
+sign-ins and saved keys whenever they are in a run's reach (the exception above). While another run
+of the same space is active, it can also read three of that run's tokens:
 
 - its per-run model proxy token (`ANTHROPIC_AUTH_TOKEN`): it can call the model on the owner's
   account through that run's grant;
@@ -233,8 +262,9 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
 2. **Isolation `users`.** Never in development mode (`POLVO_ISOLATION=none`).
 3. **Not an untrusted run** (GitHub reviews and fixes) and not a short ask (a summary, a writeup,
    a hand-over).
-4. **Work without asking** said yes for this run: the agent's own switch, on a run whose harness
-   is Claude Code (pinned or picked by polvo), and
+4. **Work without asking** said yes for this run: the agent's own switch (or its plugin's
+   Approvals set to `auto`), on a run whose harness can work without asking (Claude Code, Codex or
+   Antigravity, pinned or picked by polvo), and
    every condition of [the gate above](#work-without-asking-one-space-no-secrets-beside-it),
    after the space's run-env claim. A computer run is an autonomous run for `createRunEnvGuard`,
    through the same one claim.
@@ -366,7 +396,9 @@ Also accepted:
 3. From the compose folder, `docker compose up -d` for the whole project.
 4. Run `polvo verify`. The "Agent's computer" group must say `passed`.
 5. In the agent's settings (Advanced), check that **Work without asking** is on (the default for
-   new agents). Its runs must be on Claude Code: pinned, or picked by polvo.
+   new agents). Its runs must be on Claude Code, Codex or Antigravity: pinned, or picked by polvo.
+   Codex and Antigravity get it on the space's own sign-in or a saved key only, and their agent
+   can then read that sign-in (the warning under the switch).
 6. Optional: in the Slack plugin's settings, list the Slack member ids that may start computer
    runs under **Who gets the agent's computer**.
 
@@ -505,15 +537,15 @@ stays here until someone checks it, then moves out with the date and the result.
 - **Cursor with permissions skipped.** `--force` (alias `--yolo`) exists on the pinned Cursor CLI
   (2026.11.17). From reading its bundled code it also trusts the workspace and approves web fetch
   and web search by itself. It was never run with the flag, so its effect on deny rules, on MCP
-  tools and as root is unknown. Decision (2026-11-20): autonomy ships for Claude only; Cursor
+  tools and as root is unknown. Decision (2026-11-20): autonomy shipped for Claude only (Codex and Antigravity followed on 2026-11-26); Cursor
   stays fail-closed until one supervised run with a throwaway key in a throwaway container
   checks it.
-- **Claude sign-in with no browser, last step.** In the container, `setup-token` on the pinned
-  Claude CLI (2.1.322) prints the link and asks for the code, and Polvo reads that output
+- **Claude sign-in with no browser, last step.** In the container, `setup-token` on the
+  Claude CLI then pinned (2.1.322; not re-run on 2.1.332, the pin since 2026-11-26) prints the link and asks for the code, and Polvo reads that output
   correctly. The code exchange needs a real account and was not tried. One sign-in through the
   Claude plugin's page in a running container closes this.
 - **Claude `Write(...)` deny rules match nothing** on 2.1.322, with or without permissions
-  skipped. Bash, `Read(...)` and `Edit(...)` rules do block. The plugin sends an `Edit(...)` rule
+  skipped. Not re-checked on 2.1.332, the pin since 2026-11-26; the plugin still sends the twin. Bash, `Read(...)` and `Edit(...)` rules do block. The plugin sends an `Edit(...)` rule
   beside every `Write(...)` one, so its deny list holds. **Invariant: never ship a `Write(...)`
   deny without its `Edit(...)` twin**, and check this again whenever the CLI pin moves.
   `Bash(...)` rules match the literal command prefix only (`git -C . push`, `env git push` or a

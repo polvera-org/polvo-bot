@@ -591,6 +591,7 @@ describe("engine-gaps additions", () => {
     expect(harnessCapabilitiesSchema.safeParse({ ...base, permissionPrompt: "yes" }).success).toBe(
       false,
     );
+    expect(harnessCapabilitiesSchema.safeParse({ ...base, hostPrompts: true }).success).toBe(true);
   });
 
   it("an agent can be an author, and delegation has notice codes", async () => {

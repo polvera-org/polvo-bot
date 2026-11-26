@@ -1,0 +1,90 @@
+---
+slug: acp
+name: ACP harnesses
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# ACP harnesses — Execution Plan
+
+One shared ACP base and a small profile per agent: Claude moves onto it behind a setting, Codex and
+Antigravity arrive as thin plugins. Two spikes are done; they show the run loop works for all
+three. Codex needs two guards. Each plugin has an approvals setting: ask with confirm cards by default, or approve everything.
+
+<PhaseTimeline src="./acp.flow.yaml" />
+
+## What the spikes found
+
+| | Claude | Codex | Antigravity (`agy acp`) |
+| --- | --- | --- | --- |
+| Run loop over ACP | works | works | works |
+| Launch | adapter 0.112 + our pinned CLI | `@agentclientprotocol/codex-acp` 2.12 | native, 1.5.17 |
+| Starts in a mode that asks the host | no (`auto`) | no (`agent`) | yes here; docs say `auto` elsewhere |
+| Fix | set mode after every new / load / resume | same, plus `INITIAL_AGENT_MODE` | same |
+| Cancel stops the shell command | yes | **no** | yes |
+| Repo file that runs code unasked | no, with settings sources off | **`.codex/config.toml`** | **`.agents/mcp_config.json`** |
+| Deny rules / settings channel | yes | mode only | **none found** |
+| Login with an isolated home | yes (token) | not verified | **lost** |
+| Cost reported | yes | no | no |
+| Status | ready | ready with two guards | ships; in ask mode it asks for everything |
+
+Full detail: `docs/research/acp-spike.md`, `docs/research/acp-spike-2.md`.
+
+## Decisions in this plan
+
+- **Shape: a base library plus one plugin per agent**, not one `acp` plugin. Install, sign-in and
+  health are keyed by plugin id today, and that stays simple this way. A new agent later is a
+  profile and a pin.
+- **Claude keeps the id `claude`.** It gains a transport setting, `cli` or `acp`, default `cli`.
+  The default flips after a day side by side on the VPS; the old stream code is removed in a later
+  PR. No data change.
+- **The host is the only one who approves.** It sets mode and model on every new, loaded and
+  resumed session and checks the answer. It only ever answers "allow once" or "reject once".
+  Permission requests go through the approval cards you have now.
+- **Cancel always kills the process group**, then the next turn resumes by session id. This is
+  what makes Codex safe to cancel.
+- **Codex is the adapter from the ACP organisation.** Zed's own `codex-acp` is archived; this one
+  replaced it.
+- **Approvals are a setting on each harness plugin: `ask` or `auto`. Default `ask`.**
+  - `ask`: confirm cards, as today. Claude and Codex pre-allow what their rules cover and ask for
+    the rest. Antigravity has no rules channel, so it asks for every command, write and tool call.
+  - `auto` (yolo): no cards. The host answers "allow once" to every request itself, so no CLI runs
+    with a bypass flag and each auto-approval is still logged on the run. The boundary is polvo's
+    sandbox: a low-power user, an exact environment and the network allowlist. Hard deny rules
+    that Claude and Codex support stay on in both modes.
+  - Security guidance for the agents themselves lives in the agent definitions (your new roster,
+    later).
+- **Nothing here blocks Sandcrab.** The base talks to a stream with cancel and exit. It never sees
+  a pid or a host path. Pins are plain data a Sandcrab template can bake. No box or daemon work.
+
+## Flow
+
+Steps sitting side-by-side run in parallel; arrows are real dependencies.
+
+<ExecutionFlowchart src="./acp.flow.yaml" />
+
+## Work
+
+<TodoList src="./acp.flow.yaml" />
+
+## Risks & open questions
+
+- **Antigravity has one hard need left:** a login that works with a per-run home. Without it the
+  agent cannot start in the box at all. The running spike answers this.
+- **Autonomous runs.** An agent on a subscription login with no model proxy holds a raw credential,
+  so autonomous runs in the same space wait while it runs. This applies to Codex and Antigravity
+  until each has a proxy route.
+- **claude.ai connectors** were attached to Claude sessions on the Mac even with settings sources
+  off. Spike 3 checks whether that still happens with polvo's token and an isolated home.
+- **Two moving pins per agent.** The adapters release daily. We pin exact versions and update on
+  purpose. Antigravity updates itself unless told not to.
+- **Repo instruction files** (`AGENTS.md`, `GEMINI.md`) steer Codex and Antigravity the way
+  `CLAUDE.md` steers Claude. The plan treats that as accepted; files that start processes are
+  refused or stripped.
+- **Unattended runs on Antigravity need `auto`.** The GitHub loop and scheduled runs have nobody
+  to tap a card, and Antigravity has no rules to pre-allow anything. In `ask` mode it is
+  chat-only. Should the setting be per plugin only, or also per agent?
+- **Claude on the old `cli` transport** keeps today's behaviour; the setting applies once it is on
+  `acp`.
+- **Spike 3 runs the agent CLIs on the VPS** with your Codex and Antigravity logins. It needs you
+  to sign in there once, or to tell me which login to use.

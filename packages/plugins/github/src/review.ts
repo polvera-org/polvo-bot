@@ -50,6 +50,7 @@ import { buildReview, buildReviewsUsed, diffIndex, POLVO_MARKER_RE, REVIEWS_MARK
 import { LEDGER_LINES, reviewPrompt, type LedgerLine, type OpenLine } from "./prompt.js";
 import { askQuestions } from "./questions.js";
 import { sayReady } from "./ready.js";
+import { sayTooLarge, tooLargeText } from "./size.js";
 import { botIdOrNull, botUserId, emitRun, ownCommit, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
 import { unreadableAs } from "./reads.js";
 import { dayOf } from "./store.js";
@@ -73,7 +74,8 @@ export interface ReviewRequest {
   model?: string;
   reviewsPerDay: number;
   reviewsPerPr: number;
-  maxDiffLines: number;
+  /** Absent: no size limit. Over it, the review is skipped (`too_large`) and the PR told once. */
+  maxDiffLines?: number;
   origin: Origin;
   idempotencyKey: string;
   /** The trigger fired on a draft (its `includeDrafts` was on). */
@@ -88,7 +90,7 @@ export type ReviewStep = { kind: "waiting"; row: GhRun } | { kind: "done"; row: 
 
 const automationOf = (o: Origin) => (o.kind === "automation" ? o : null);
 
-function message(reason: GithubRunReason, o: { day?: number; pr?: number } = {}): string {
+function message(reason: GithubRunReason, o: { day?: number; pr?: number; lines?: number; limit?: number } = {}): string {
   switch (reason) {
     case "paused":
       return "GitHub runs are paused.";
@@ -105,7 +107,7 @@ function message(reason: GithubRunReason, o: { day?: number; pr?: number } = {})
     case "daily_cap":
       return `Today's ${o.day ?? 0} reviews for this repo are used. More tomorrow.`;
     case "too_large":
-      return "The change is too large to review.";
+      return tooLargeText(o.lines ?? 0, o.limit ?? 0);
     case "budget":
       return "The budget for this agent or the space is used up.";
     default:
@@ -236,8 +238,12 @@ async function counters(c: Ctx, pull: GhPull): Promise<{ stop: ReviewStep } | { 
   }
   if (daily.reviews >= req.reviewsPerDay)
     return { stop: await end(c, "skipped", "daily_cap", message("daily_cap", { day: req.reviewsPerDay })) };
-  if ((pull.additions ?? 0) + (pull.deletions ?? 0) > req.maxDiffLines)
-    return { stop: await end(c, "skipped", "too_large", message("too_large")) };
+  const lines = (pull.additions ?? 0) + (pull.deletions ?? 0);
+  if (req.maxDiffLines !== undefined && lines > req.maxDiffLines) {
+    const stop = await end(c, "skipped", "too_large", message("too_large", { lines, limit: req.maxDiffLines }));
+    if (a) await sayTooLarge(s, { repo: req.repo, prNumber: req.prNumber, row: stop.row, lines, limit: req.maxDiffLines });
+    return { stop };
+  }
   const budget = await c.services.get(Budget).check(s.space, { agentId: req.agentId, estimateMicrousd: REVIEW_ESTIMATE_MICROUSD });
   if (!budget.ok) return { stop: await end(c, "skipped", "budget", message("budget")) };
   return { source };
@@ -539,7 +545,6 @@ function requestOf(row: GhRun): ReviewRequest {
     harness: row.harness === "cursor" ? "cursor" : "claude",
     reviewsPerDay: 0,
     reviewsPerPr: 0,
-    maxDiffLines: 0,
     origin: row.automationId && row.automationRunId && row.nodeId
       ? { kind: "automation", automationId: row.automationId, automationRunId: row.automationRunId, nodeId: row.nodeId }
       : { kind: "owner", userId: "" },

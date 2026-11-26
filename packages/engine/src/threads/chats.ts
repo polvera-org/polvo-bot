@@ -1,8 +1,12 @@
-// Threads: many chats. A chat that is not the default one is made, renamed, archived and brought
-// back here.
+// Threads: many chats. A chat that is not the default one is made, renamed, archived, brought
+// back and deleted here.
+import path from "node:path";
+
 import type { SpaceRef, ThreadRef } from "@polvo/kernel";
 import {
+  DEFAULT_PROTECTOR,
   createChatThread,
+  deleteChatThread,
   getActiveRun,
   getAgent,
   getCurrentSegment,
@@ -10,8 +14,13 @@ import {
   setThreadArchived,
   setThreadTitle,
 } from "@polvo/db";
+import type { ChatDeleteFacts, DeletedChat } from "@polvo/db";
+import type { CheckoutRef } from "@polvo/workspaces";
 
+import type { SpaceRuntime } from "../core/context.js";
 import { EngineError, pausedError } from "../core/errors.js";
+import { removeRunDir } from "../runs/run-dir.js";
+import { checkoutRefOf, extraCheckoutRefOf } from "../sessions/workdir.js";
 import type { ThreadsCtx } from "./ctx.js";
 import { key, refOf, threadOf } from "./ctx.js";
 import type { ChatCreate } from "./types.js";
@@ -40,6 +49,7 @@ export async function create(
       origin,
       originKey: o.originKey ?? null,
       parentThreadId: o.parentThreadId ?? null,
+      protectedBy: o.protectedBy ?? null,
       workspaceId,
     },
     ({ agent, workspace, parent }) => {
@@ -129,4 +139,109 @@ export async function unarchive(c: ThreadsCtx, space: SpaceRef, threadId: string
     return true;
   });
   if (done) c.presence.changed(space, threadId);
+}
+
+/** `EngineError.detail.reason` of a delete refused because a plugin keeps the chat. */
+export const PROTECTED_CHAT_REFUSAL = "protected";
+
+/** Refuses what may not be deleted; read inside the delete's transaction. */
+function refuseDelete(c: ThreadsCtx, f: ChatDeleteFacts): void {
+  const { thread } = f;
+  if (thread.kind !== "agent")
+    throw new EngineError("not_a_chat", "A routine's thread goes when its routine is deleted.");
+  if (thread.isDefault || thread.protectedBy === DEFAULT_PROTECTOR)
+    throw new EngineError("default_chat", "The agent's main chat cannot be deleted.");
+  if (thread.protectedBy)
+    throw new EngineError("refused", "This chat belongs to a plugin and cannot be deleted.", {
+      reason: PROTECTED_CHAT_REFUSAL,
+      by: thread.protectedBy,
+    });
+  if (thread.parentThreadId || thread.origin === "child")
+    throw new EngineError("child_chat", "A child chat goes when its lead's chat is deleted.");
+  if (f.openChildren > 0)
+    throw new EngineError("lead_chat", "Stop or merge this chat's children first.");
+  if (f.activeRunId || f.tree.some((t) => c.state.compacting.has(t.id)))
+    throw new EngineError("busy", "The agent is working in this chat. Stop it first.", {
+      runId: f.activeRunId,
+    });
+}
+
+/** True when `p` is inside one of `roots` (never a root itself). */
+const inside = (p: string, roots: string[]): boolean =>
+  roots.some((r) => p.startsWith(path.resolve(r) + path.sep));
+
+/**
+ * The deleted chat's files, best-effort: each segment's checkout (and its branch in the mirror)
+ * or scratch folder, each extra-folder checkout, and the folders of its runs. Only paths inside
+ * the space's checkouts and scratch roots are touched. A failure is logged and skipped.
+ */
+async function removeChatFiles(c: ThreadsCtx, rt: SpaceRuntime, gone: DeletedChat): Promise<void> {
+  const paths = c.spaces.paths(rt);
+  const roots = [paths.checkoutsRoot, paths.scratchRoot];
+  const seen = new Set<string>();
+  const drop = async (at: string | null, ref: CheckoutRef | null) => {
+    if (!at) return;
+    const where = path.resolve(at);
+    if (seen.has(where)) return;
+    seen.add(where);
+    if (!inside(where, roots)) {
+      c.log.warn({ path: where }, "a deleted chat's folder is outside the space's roots: left");
+      return;
+    }
+    try {
+      if (ref) await c.workspaces.discard(ref, { force: true });
+      else await c.workspaces.removeDirectory({ path: where, runAs: rt.runAs });
+      c.redactor.forgetDotenv(at);
+    } catch (err) {
+      c.log.warn({ err, path: where }, "could not remove a deleted chat's folder");
+    }
+  };
+  for (const s of gone.sessions) await drop(s.checkoutPath, checkoutRefOf(c.spaces, rt, s));
+  for (const f of gone.folders) await drop(f.checkoutPath, extraCheckoutRefOf(c.spaces, rt, f));
+  for (const runId of gone.runIds)
+    await removeRunDir(paths.runDir(runId), rt.runAs, c.config.isolation === "users", {
+      removeDirectory: (o) => c.workspaces.removeDirectory(o),
+      left: (name, code) =>
+        c.log.warn({ runId, name, code }, "a deleted chat's run folder entry could not be removed"),
+    });
+}
+
+/**
+ * Deletes a chat for good (`EngineThreads.delete`): the rows in one transaction under the chat's
+ * lock, then its files after the commit. The harnesses' own stored conversations stay where each
+ * harness keeps them; with the sessions gone nothing here resumes them.
+ */
+export async function remove(
+  c: ThreadsCtx,
+  space: SpaceRef,
+  threadId: string,
+  o: { by: { userId: string } },
+): Promise<void> {
+  if (c.state.compacting.has(threadId))
+    throw new EngineError("busy", "This chat is being summarised. Try again in a moment.");
+  const rt = await c.spaces.resolve(space);
+  const gone = await c.locks.run(key(space, threadId), async () => {
+    const thread = await threadOf(space, threadId);
+    if (thread.currentSessionId && c.runs.isActive(thread.currentSessionId))
+      throw new EngineError("busy", "The agent is working in this chat. Stop it first.", {
+        runId: null,
+      });
+    return deleteChatThread(space, threadId, (f) => refuseDelete(c, f));
+  });
+  if (!gone) throw new EngineError("not_found", "That thread does not exist.");
+  await removeChatFiles(c, rt, gone).catch((err: unknown) =>
+    c.log.warn({ err, threadId }, "could not remove a deleted chat's files"),
+  );
+  await c.audit?.record(space, {
+    actor: { kind: "owner", ref: o.by.userId },
+    action: "thread.delete",
+    target: threadId,
+    detail: {
+      title: gone.tree[0]?.title ?? "",
+      agentId: gone.tree[0]?.agentId ?? null,
+      chats: gone.tree.length,
+      runs: gone.runIds.length,
+    },
+  });
+  for (const t of gone.tree) c.presence.changed(space, t.id);
 }

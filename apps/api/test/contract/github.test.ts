@@ -168,6 +168,11 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     expect(githubRepoSchema.parse(await web.updateGithubRepo(OLD, { autoReview: false })).automation).toBeNull();
 
     expect((await refusal(web.updateGithubRepo("acme/nope", { autoReview: true }))).status).toBe(404);
+
+    // A program that is not on in this space, or that cannot do untrusted runs, is refused at save.
+    const program = await refusal(web.updateGithubRepo(APP, { harness: "not-a-program" }));
+    expect(program.status).toBe(400);
+    expect(JSON.stringify(program.details)).toMatch(/not switched on in this space/);
   });
 
   it("fix modes: an existing small fix stays as it is; Everything it can needs a check, then switches over and back", async () => {
@@ -292,7 +297,10 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     gh.pull(APP, { number: 1, sha: "1".repeat(40), title: "Add a thing", user: { login: "dev", id: 42 }, head: { ref: "feat", sha: "1".repeat(40), repo: { full_name: APP } }, base: { ref: "main" } });
     const fired = await m.c.call("POST", `/api/plugins/github/repos/${APP}/pulls/1/run`, { note: "again" });
     expect(fired.status).toBe(201);
-    z.array(githubRunSchema).parse(fired.json);
+    // The answer waits for the review step's ledger row: it says at once whether the review started.
+    const rows = z.array(githubRunSchema).parse(fired.json);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ kind: "review", repo: APP, prNumber: 1 });
   });
 
   it("answer a question in Polvo: the session, the options, once; a failed post on GitHub keeps the answer", async () => {

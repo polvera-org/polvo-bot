@@ -68,6 +68,8 @@ export type ThreadRow = {
   /** The lead's chat, for a child chat. */
   parentThreadId?: string | null;
   archived?: boolean;
+  /** Who keeps the chat from being deleted: a plugin id (Slack's direct message). Absent: nobody. */
+  protectedBy?: string | null;
 };
 /** `id` is the space id. Spend is worked out from the runs; only the limits are stored. */
 export type BudgetRow = {

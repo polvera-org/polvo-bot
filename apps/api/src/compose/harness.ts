@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { createHarnessInstaller, createHarnessLogin, killUidProcesses } from "@polvo/engine";
-import type { EgressProxy, HarnessInstaller, HarnessLogin } from "@polvo/engine";
+import type { EgressProxy, HarnessInstaller, HarnessLogin, SpaceState } from "@polvo/engine";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 import type { HarnessCheck } from "@polvo/shared";
 import type { Logger } from "pino";
@@ -30,6 +30,11 @@ export function createHarnessServices(o: {
   dataDir: string;
   egress: EgressProxy | null;
   log: Logger;
+  /**
+   * Where a space keeps a login file (Codex, Antigravity): its harness state folder and its run
+   * user. Absent: those sign-ins are not offered.
+   */
+  spaceState?: (spaceId: string) => Promise<SpaceState>;
   installer?: HarnessInstaller;
   login?: HarnessLogin;
 }): HarnessServices {
@@ -52,7 +57,7 @@ export function createHarnessServices(o: {
       stopUid: killUidProcesses,
     });
 
-  // "Log in with your Claude account": the CLI's own sign-in, run on this server as the reserved
+  // "Log in with your Claude account" (and Codex's and Antigravity's): the CLI's own sign-in, run on this server as the reserved
   // sign-in uid (POLVO_HARNESS_LOGIN_UID, the image's `polvo-harness-login`), through the egress
   // proxy with the sign-in hosts only. Only in the workspace container with users isolation;
   // anywhere else the page says why and offers pasting a token. A missing uid (an image older
@@ -74,14 +79,16 @@ export function createHarnessServices(o: {
       binPath: (id) => harnessInstaller.binPath(id),
       egress,
       stopUid: killUidProcesses,
+      ...(o.spaceState ? { spaceState: o.spaceState } : {}),
       log: log.child({ area: "harness-login" }),
     });
   return { harnessInstaller, managedBins: managedHarness ? harnessInstaller : null, harnessLogin, loginRecipes };
 }
 
+/** `bins`: the harness CLIs by recipe id (`harnessBins`); an id left out is the plugin's default. */
 export function createHarnessProbe(
   config: ApiConfig,
-  bins: { claude: string | null; cursor: string | null },
+  bins: Readonly<Record<string, string | null>>,
   buildPath: string[],
 ): ApiDeps["harnessProbe"] {
   let cached: { at: number; value: HarnessCheck[] } | null = null;
@@ -95,7 +102,7 @@ export function createHarnessProbe(
     try {
       const probeEnv = buildHarnessEnv({ home, tmpdir: home });
       const results = await Promise.all(
-        harnessesForProbe({ claudeBin: bins.claude, cursorBin: bins.cursor, searchPath, devLogin, buildPath }).map(
+        harnessesForProbe({ bins, searchPath, devLogin, buildPath }).map(
           async (h) => ({ h, health: await h.probe({ env: probeEnv }) }),
         ),
       );
@@ -125,10 +132,20 @@ export function createHarnessProbe(
 
 /**
  * `POLVO_HARNESS_AUTO_INSTALL`: each named CLI with nothing installed yet is installed in the
- * background, as if the owner had clicked Install. Never on a host that does not manage them.
+ * background, as if the owner had clicked Install. Never on a host that does not manage them. An
+ * id no recipe has is a warning at boot, and skipped.
  */
-export function autoInstallHarnesses(installer: HarnessInstaller, ids: string[], log: Logger): void {
-  for (const id of ids)
+export function autoInstallHarnesses(
+  installer: Pick<HarnessInstaller, "ids" | "status" | "install">,
+  ids: string[],
+  log: Logger,
+): void {
+  const known = new Set(installer.ids());
+  for (const id of ids) {
+    if (!known.has(id)) {
+      log.warn({ harness: id }, "POLVO_HARNESS_AUTO_INSTALL names a harness with no install recipe; it is skipped");
+      continue;
+    }
     void (async () => {
       const s = await installer.status(id);
       if (!s?.managed || s.installed !== null) return;
@@ -137,6 +154,7 @@ export function autoInstallHarnesses(installer: HarnessInstaller, ids: string[],
     })().catch((err: unknown) =>
       log.warn({ harness: id, err }, "harness CLI install at start did not begin"),
     );
+  }
 }
 
 /** Why the harness sign-in is not offered on this server, or null when it is. */

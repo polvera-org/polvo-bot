@@ -11,6 +11,7 @@ import {
 } from "../../../api";
 import { Disclosure } from "../../../components/Disclosure";
 import { LinkRow } from "../../../components/LinkRow";
+import { WarnLine } from "../../../components/WarnLine";
 import { FolderPicker } from "./FolderPicker";
 import { AUTONOMY_GUARANTEE, autonomyBlock } from "./form";
 import type { EditorForm, FormErrors } from "./form";
@@ -51,10 +52,8 @@ export function AdvancedSection({
       ? options.programs.filter((p) => p.enabled || p.id === form.harness)
       : harnesses.map((h) => ({ ...h, enabled: true, ready: true, reason: null }));
   const harness = programs.find((h) => h.id === form.harness);
-  const autonomyBlocked = autonomyBlock(
-    options?.programs.find((p) => p.id === form.harness),
-    options?.autonomy,
-  );
+  const program = options?.programs.find((p) => p.id === form.harness);
+  const autonomyBlocked = autonomyBlock(program, options?.autonomy);
   const toggle = (list: string[], id: string, on: boolean) =>
     on ? [...list, id] : list.filter((x) => x !== id);
   const spaceLimit = (n: number | null | undefined) =>
@@ -232,6 +231,12 @@ export function AdvancedSection({
             disabled={!form.autonomy && autonomyBlocked !== null}
             onCheckedChange={(on) => onChange({ autonomy: on })}
           />
+          {/* A harness that holds the space's sign-in while it works without asking: said on or off. */}
+          {program?.autonomyWarning ? (
+            <div className="agent-editor__aside">
+              <WarnLine>{program.autonomyWarning}</WarnLine>
+            </div>
+          ) : null}
         </RowGroup>
 
         <RowGroup title="Who it works with">

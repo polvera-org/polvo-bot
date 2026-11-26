@@ -135,7 +135,8 @@ function reviewNode(scopeOf: ScopeOf): NodeType<GithubReviewNodeConfig, GithubRe
         ...(ctx.config.model ? { model: ctx.config.model } : {}),
         reviewsPerDay: ctx.config.reviewsPerDay,
         reviewsPerPr: ctx.config.reviewsPerPr,
-        maxDiffLines: ctx.config.maxDiffLines,
+        // Absent: no size limit (the switch "Skip large pull requests" is off).
+        ...(ctx.config.maxDiffLines !== undefined ? { maxDiffLines: ctx.config.maxDiffLines } : {}),
         origin: automationOrigin(ctx),
         idempotencyKey: ctx.idempotencyKey,
         // A trigger that fired on a draft had `includeDrafts` on.

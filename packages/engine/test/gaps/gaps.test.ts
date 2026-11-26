@@ -384,8 +384,6 @@ describe.skipIf(!reachable)("engine gaps", () => {
     const e = await startEngine({
       space,
       harnesses: [says, denies],
-      // The configuration names `denies`: the harness's own `false` wins.
-      config: { permissionHarnesses: ["denies"] },
     });
     try {
       const listed = async (harness: ReturnType<typeof createFakeHarness>) => {

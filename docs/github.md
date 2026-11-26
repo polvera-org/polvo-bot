@@ -31,7 +31,7 @@ Open **Plugins**, find **GitHub** and switch it on for the space. It is off by d
 **Settings › GitHub** (`/settings/github`). The screen walks you through the rest.
 
 The GitHub plugin needs the Claude plugin too: reviews run on Claude Code only for now (see
-[Choosing the program](#choosing-the-program-claude-or-cursor)).
+[Choosing the program](#choosing-the-program)).
 
 ## 2. Connect a bot account
 
@@ -125,16 +125,19 @@ When Auto review is on, two more things appear:
 
 A repository can also be **paused** on its own with its **Pause** button.
 
-### Choosing the program: Claude or Cursor
+### Choosing the program
 
-The picker offers **Claude Code** and **Cursor**. Today only Claude Code can run GitHub reviews
-and fixes. If you pick Cursor, each run stops with this message: "Cursor can't run GitHub reviews
-safely yet. Pick Claude for this repo."
+**Runs on** lists the programs switched on in this space that can work on code Polvo does not
+trust. Today that is **Claude Code** only. Saving another is refused on the field ("Codex cannot
+run GitHub reviews: it has no mode for code polvo does not trust."). A repository saved earlier
+with Cursor keeps it in the list, with a hint to pick another, and each of its runs stops with
+"Cursor can't run GitHub reviews safely yet. Pick Claude for this repo."
 
 Why: a pull request is written by someone else, so a review run must be locked down. It may only
 read files in the pull request's folder, with no shell, no web, no app tools and no memory (see
-[Safety](#the-safety-rules-in-plain-words)). The Claude Code adapter enforces that. The Cursor
-adapter cannot yet be held to it, so Polvo refuses rather than run it with less protection.
+[Safety](#the-safety-rules-in-plain-words)). The Claude Code adapter enforces that. Cursor, Codex
+and Antigravity cannot yet be held to it, so Polvo refuses rather than run them with less
+protection.
 
 ### The diff a review sees
 
@@ -399,7 +402,22 @@ and a run that waits for you links to its approval.
 
 A run is **skipped**, with the reason, when the repository is paused, the daily or per-PR limit is
 used, the budget is used up, the pull request is a draft, from a fork (fixes), moved on to a new
-commit, or is too large to review (more than 3000 changed lines by default).
+commit, or is larger than its size limit. There is no size limit unless you set one: in the
+automation's review step, under Advanced, switch on **Skip large pull requests** and set **Max
+changed lines** (3000 when you switch it on). A pull request skipped for its size gets one short
+comment per commit, and its entry on the Review page waits on you with the numbers.
+
+**Review again.** An entry stopped for its size, or because the pull request used its reviews
+(**Reviews per pull request**, in the same step under Advanced), has a **Review again** button on
+the Review page. Change the limit first: in Automations, open the repository's automation, pick
+its "Review it" step and look under Advanced. Then press the button. Polvo reviews the same
+commit, and the entry moves to "Under way". If the limit is unchanged, the review is skipped again
+and the page says why; the entry stays, and the pull request gets no second comment.
+
+**Skips that pass by themselves.** A review skipped because the day's reviews or the budget were
+used is tried again on the same commit after the next midnight (in the space's time zone), once a
+day until it runs. One skipped while the repository was paused is tried again on the next poll
+after you resume it. You do not need to push a new commit.
 
 ## It is all automations
 

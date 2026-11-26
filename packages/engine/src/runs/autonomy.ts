@@ -12,12 +12,20 @@
 // 7. The run reaches its model through polvo's model proxy, with a per-run grant (S-01). Without
 //    it the harness's own sign-in is in the run's env, readable with nothing to ask first: the
 //    proxy off (`POLVO_MODEL_PROXY=off`), not bound at boot, or a failed grant all say no.
-// Plus: the harness implements it (`capabilities.autonomy`: Claude Code only, owner's decision on
-// D3, 2026-11-20), and the run may edit (a `read` run or a summary never skips anything).
+//    The one exception (owner's decision, 2026-11-26): a harness with no model-proxy route that
+//    runs on the space's own sign-in or a stored key (`Harness.ownLoginAutonomy`, Codex and
+//    Antigravity) passes without the grant. Its agent can then read and copy that sign-in, and
+//    (owner's decision, 2026-11-26) the other sign-ins of this kind in the space too: the run-env
+//    guard below no longer keeps those apart, only every other credential. There is no separate
+//    opt-in: the agent's switch is the consent, and the editor warns beside it (`ownLoginWarning`).
+// Plus: the harness implements it (`capabilities.autonomy`: Claude Code, Codex and
+// Antigravity), and the run may edit (a `read` run or a summary never skips
+// anything). Condition 6 is also met by the plugin's approvals setting at "auto" (`approvalsAskGate`).
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 
 import type {
+  Harness,
   HarnessCapabilities,
   PermissionMode,
   RunAs,
@@ -32,7 +40,67 @@ import { autonomyUnderLimits } from "./limits.js";
 
 /** Why a harness without `capabilities.autonomy` asks as usual. Shown in the API, the editor and a run's notice. */
 export const autonomyUnsupported = (harnessName: string): string =>
-  `${harnessName} cannot work without asking in polvo. Only Claude Code can: for the others, what their skip-permissions mode does to the deny rules and to polvo's tools has not been checked. Its runs ask as usual.`;
+  `${harnessName} cannot work without asking from this switch: what its own skip-permissions mode does to the deny rules and to polvo's tools has not been checked. Its runs ask as usual. Where its plugin has an Approvals setting, "auto" there lets it answer its own requests.`;
+
+/**
+ * Why a harness that works without asking on its own sign-in does not now: the sign-in in use is
+ * neither the space's own nor a stored key (`Harness.ownLoginAutonomy` is false).
+ */
+export const ownLoginOff = (harnessName: string): string =>
+  `${harnessName} works without asking only on this space's own ${harnessName} sign-in or a key saved in its plugin settings, and neither is in use now. Its runs ask as usual.`;
+
+type OwnHarness = Pick<Harness, "ownLoginAutonomy" | "name">;
+
+/**
+ * ", and this space's Antigravity sign-in too", naming the space's other harnesses on their own
+ * sign-in now (`ownLoginAutonomy` true), or nothing. Any run that works without asking reaches them.
+ */
+function alsoReaches(self: string, space: readonly OwnHarness[]): string {
+  const names = [...new Set(space.filter((h) => h.ownLoginAutonomy === true && h.name !== self).map((h) => h.name))];
+  if (names.length === 0) return "";
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `, and this space's ${list} sign-in${names.length > 1 ? "s" : ""} too`;
+}
+
+/**
+ * The run-log line of a run that works without asking on its own sign-in (`ownLoginAutonomy`).
+ * `space`: the space's harnesses, for the other own sign-ins it reaches.
+ */
+export const ownLoginNotice = (harnessName: string, space: readonly OwnHarness[] = []): string =>
+  `${harnessName} works without asking: it can read and copy this space's ${harnessName} sign-in${alsoReaches(harnessName, space)}.`;
+
+/**
+ * The warning beside the agent's switch for a harness that works without asking on its own
+ * sign-in (it declares `ownLoginAutonomy`); null for any other. Shown with the switch on or off.
+ * `space`: the space's harnesses, for the other own sign-ins it reaches.
+ */
+export function ownLoginWarning(harness: OwnHarness, space: readonly OwnHarness[] = []): string | null {
+  if (harness.ownLoginAutonomy === undefined) return null;
+  return `${harness.name} works without asking: it can read and copy this space's ${harness.name} sign-in${alsoReaches(harness.name, space)}. polvo's sandbox and network rules are the only boundary.`;
+}
+
+type GateHarness = Pick<Harness, "ownLoginAutonomy"> & { capabilities: Pick<HarnessCapabilities, "autonomy"> };
+
+/**
+ * Why this harness can never work without asking now, or null when the gate may let it: its
+ * capability is off, or it runs on its own sign-in and the one in use is not this space's.
+ */
+export function harnessAutonomyRefusal(harness: GateHarness & { name: string }): string | null {
+  if (harness.capabilities.autonomy !== true) return autonomyUnsupported(harness.name);
+  if (harness.ownLoginAutonomy === false) return ownLoginOff(harness.name);
+  return null;
+}
+
+/**
+ * The plugin's approvals setting (`Harness.approvals`, design 4.4), read when the run starts: for
+ * a harness the gate can let work without asking, "auto" asks the gate exactly as the agent's
+ * switch does, and the whole gate still applies. For any other harness (and one whose sign-in
+ * in use is not this space's own) it says nothing here; the plugin's adapter decides for itself, within the run's
+ * own walls.
+ */
+export function approvalsAskGate(harness: Pick<Harness, "approvals"> & GateHarness): boolean {
+  return harness.approvals === "auto" && harness.capabilities.autonomy === true && harness.ownLoginAutonomy !== false;
+}
 
 /**
  * The host's half of the gate (conditions 1 to 3 without the run, and the instance switch): null
@@ -58,7 +126,7 @@ export interface AutonomyInput {
   selfTest: Pick<IsolationSelfTest, "report"> | null | undefined;
   /** The agent's own setting ("Work without asking"). */
   agentSetting: boolean;
-  harness: { name: string; capabilities: Pick<HarnessCapabilities, "autonomy"> };
+  harness: { name: string; capabilities: Pick<HarnessCapabilities, "autonomy">; ownLoginAutonomy?: boolean };
   profile: RunProfile;
   permission: PermissionMode;
   runAs: RunAs | null;
@@ -70,10 +138,14 @@ export interface AutonomyInput {
   modelProxy: boolean;
 }
 
-/** `on`: the run works without asking. `reason`: why not, when the agent asked for it; null when it did not. */
+/**
+ * `on`: the run works without asking. `reason`: why not, when the agent asked for it; null when it
+ * did not. `ownLogin`: on through the own-sign-in exception (no model proxy grant).
+ */
 export interface AutonomyDecision {
   on: boolean;
   reason: string | null;
+  ownLogin?: boolean;
 }
 
 const off = (reason: string | null): AutonomyDecision => ({ on: false, reason });
@@ -109,12 +181,15 @@ export async function decideAutonomy(i: AutonomyInput): Promise<AutonomyDecision
   // Condition 4: before anything else, so no other answer can read as "almost".
   if (i.profile === "untrusted") return off("An untrusted run never works without asking.");
   if (i.harness.capabilities.autonomy !== true) return off(autonomyUnsupported(i.harness.name));
+  // The sign-in in use is not this space's own: nothing below could make it yes.
+  if (!i.modelProxy && i.harness.ownLoginAutonomy === false) return off(ownLoginOff(i.harness.name));
   // Conditions 1 to 3 and the instance switch.
   const host = hostAutonomy(i.config, i.selfTest);
   if (host) return off(host);
   if (i.permission !== "edit") return off("A read-only run never works without asking.");
-  // Condition 7.
-  if (!i.modelProxy)
+  // Condition 7, or its one exception: this harness runs on the space's own sign-in.
+  const ownLogin = !i.modelProxy && i.harness.ownLoginAutonomy === true;
+  if (!i.modelProxy && !ownLogin)
     return off(
       "polvo's model proxy is not running for this run, so it asks as usual: without the proxy, the harness's sign-in would be in the run's environment.",
     );
@@ -131,7 +206,7 @@ export async function decideAutonomy(i: AutonomyInput): Promise<AutonomyDecision
     // ignore: the refusal says why, and the run asks as usual
     return off("A folder of this run could not be checked, so it asks as usual.");
   }
-  return { on: true, reason: null };
+  return ownLogin ? { on: true, reason: null, ownLogin: true } : { on: true, reason: null };
 }
 
 /**
@@ -181,6 +256,15 @@ export async function decideRunAutonomy(
 // autonomous run has run since the last confirmed sweep. Anything unknown (a sweep that failed, a
 // restart, a uid outside the pool) counts as the worst case. Without a run user (development,
 // `POLVO_ISOLATION=none`) nothing is ever swept, and autonomy is off there anyway.
+//
+// The own sign-ins (owner's decision, 2026-11-26): a run whose only credential is the sign-in of a
+// harness that works without asking on it (`Harness.ownLoginAutonomy` true: this space's own Codex
+// or Antigravity sign-in, or the key saved in that plugin) does not count as a credential here. Any
+// run of the space working without asking, whatever its harness, may read those; the owner accepts
+// that until the Sandcrab sandbox. So such a run starts beside any run, an autonomous run stays
+// autonomous beside it, and neither looks at the other in the history. An own-sign-in run that
+// works without asking is an autonomous run like any other. Every other credential (no
+// `ownLoginAutonomy`, or it is false: a developer's login) keeps the rule above.
 
 /**
  * True when this built request puts a provider credential (a sign-in token or a key) in its
@@ -190,6 +274,18 @@ export async function decideRunAutonomy(
  */
 export function carriesRawCredential(req: Pick<RunRequest, "modelProxy">): boolean {
   return !req.modelProxy?.token;
+}
+
+/**
+ * What a claim is told about the run: its request's grant, its run user, and `ownSignIn`, true
+ * when its harness is on an own sign-in (`Harness.ownLoginAutonomy === true`) so that sign-in is
+ * the only credential it carries.
+ */
+export type ClaimRequest = Pick<RunRequest, "modelProxy"> & { runAs?: RunAs | null; ownSignIn?: boolean };
+
+/** True when the run carries a credential the guard keeps apart from runs working without asking. */
+function guardedCredential(req: ClaimRequest): boolean {
+  return carriesRawCredential(req) && req.ownSignIn !== true;
 }
 
 /** Why an autonomous run asks as usual this time. Shown after "Asks as usual: ". */
@@ -257,12 +353,7 @@ export interface RunEnvGuard {
    * starts. Synchronous, so no other claim can come between the check and the record. A later
    * claim for the same run (the fresh-chat retry) replaces its earlier one.
    */
-  claim(
-    spaceId: string,
-    runId: string,
-    req: Pick<RunRequest, "modelProxy"> & { runAs?: RunAs | null },
-    gate: AutonomyDecision,
-  ): EnvClaim;
+  claim(spaceId: string, runId: string, req: ClaimRequest, gate: AutonomyDecision): EnvClaim;
   /**
    * The run's process has ended. When it was the space's last run, the space's run user is swept,
    * once nothing of polvo's own holds it. Safe to call more than once, or for a run never claimed.
@@ -286,6 +377,7 @@ export interface RunEnvGuard {
   settled(spaceId: string): Promise<void>;
 }
 
+/** `credential`: a guarded one (`guardedCredential`). An own-sign-in run is `other` or `autonomous`. */
 type RunKind = "autonomous" | "credential" | "other";
 
 interface SpaceState {
@@ -300,7 +392,7 @@ interface SpaceState {
   unconfirmed: boolean;
   /** A run that worked without asking was recorded since the last confirmed sweep. */
   autonomousSince: boolean;
-  /** A run with a credential in its environment was recorded since the last confirmed sweep. */
+  /** A run with a guarded credential in its environment was recorded since the last confirmed sweep. */
   credentialSince: boolean;
 }
 
@@ -478,7 +570,7 @@ export function createRunEnvGuard(
       s.runs.delete(runId);
       const others = [...s.runs.values()];
       const record = (kind: RunKind) => s.runs.set(runId, kind);
-      if (carriesRawCredential(req)) {
+      if (guardedCredential(req)) {
         if (others.includes("autonomous")) {
           if (entered) record("other");
           return { ok: false, why: "autonomous" };
@@ -489,11 +581,14 @@ export function createRunEnvGuard(
         }
         record("credential");
         if (tracked) s.credentialSince = true;
-        // The gate never says yes without the grant; should it, the credential wins and it asks.
+        // The gate never says yes without the grant or an own sign-in; should it, the credential
+        // wins and it asks.
         return { ok: true, autonomy: gate.on ? off(AUTONOMY_YIELDS) : gate };
       }
       record("other");
       if (!gate.on) return { ok: true, autonomy: gate };
+      // A credential with the gate's plain yes (no own sign-in): never, as above.
+      if (carriesRawCredential(req) && gate.ownLogin !== true) return { ok: true, autonomy: off(AUTONOMY_YIELDS) };
       if (others.includes("credential")) return { ok: true, autonomy: off(AUTONOMY_YIELDS) };
       if (tracked && (s.unconfirmed || s.credentialSince))
         return { ok: true, autonomy: off(AUTONOMY_UNSWEPT) };

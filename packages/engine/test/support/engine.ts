@@ -138,7 +138,6 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
     shutdownWaitMs: 3000,
     approvalSweepMs: 60_000,
     limits: { ...DEFAULT_RUN_LIMITS, killGraceMs: 300 },
-    permissionHarnesses: ["fake"],
     // The watermark reads the test machine's disk only in the tests that set it (runs/limits).
     minFreeGb: 0,
     ...o.config,

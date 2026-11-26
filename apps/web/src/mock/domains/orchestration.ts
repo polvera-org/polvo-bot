@@ -16,7 +16,7 @@ import {
 
 import { reasonWords, waitsForMerge } from "../../lib/children";
 import { GITHUB_QUEUE_SPACE, githubQueueEntries } from "../fixtures/githubQueue";
-import { answeredGithubQuestions } from "./github";
+import { answeredGithubQuestions, reviewingGithubPulls } from "./github";
 import { QUEUE_APPROVALS, UNREADABLE_CHILDREN } from "../fixtures/orchestration";
 import { HttpError, notFound, parse, route, type MockContext } from "../http";
 import { APPROVALS, type ApprovalRow } from "../player";
@@ -519,7 +519,7 @@ export const routes = [
       ...live.flatMap((c) => childEntry(ctx, c)),
       ...proposalEntries(ctx),
       // What the GitHub plugin's review loop leaves on GitHub: it links out; a question is answered here.
-      ...(ctx.space() === GITHUB_QUEUE_SPACE ? githubQueueEntries(new Date(ctx.now()), answeredGithubQuestions(ctx)) : []),
+      ...(ctx.space() === GITHUB_QUEUE_SPACE ? githubQueueEntries(new Date(ctx.now()), answeredGithubQuestions(ctx), reviewingGithubPulls(ctx)) : []),
     ].sort(compareEntries);
     const count = waitingCount(entries);
     return { entries, count, items: rows.map((r) => reviewDto(ctx, r)), ready, open: count };

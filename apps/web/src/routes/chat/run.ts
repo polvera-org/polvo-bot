@@ -125,9 +125,23 @@ export type RunPart =
   | CompactedPart
   | ChildPart;
 
+/**
+ * A notice that is not part of the answer, kept in the engine's own words: what the run may do
+ * (behind the turn's "About this run"), or a request the host allowed without asking (a step).
+ */
+export interface RunNote {
+  id: string;
+  /** The event's number in the run: where it happened among the steps. */
+  seq: number;
+  message: string;
+  at: string;
+}
+
 /** One thing the agent did (a tool call), in the owner's words where the tool gave any. */
 export interface WorkStep {
   id: string;
+  /** The number of the event that started it: steps are listed in this order. */
+  seq: number;
   name: string;
   origin: "harness" | "app";
   summary: string;
@@ -140,6 +154,8 @@ export interface WorkStep {
   error: string | null;
   startedAt: string;
   durationMs: number | null;
+  /** A request the host allowed without asking (no tool step says it): what was asked, in full. */
+  allowed?: string;
 }
 
 export interface RunUsage {
@@ -162,6 +178,10 @@ export interface RunView {
   error: string | null;
   parts: RunPart[];
   steps: WorkStep[];
+  /** What this run may do and where it works: said behind "About this run", never in the answer. */
+  about: RunNote[];
+  /** Requests the host allowed without asking. Drawn among the steps (see `workRows`). */
+  allowed: RunNote[];
   startedAt: string | null;
   finishedAt: string | null;
   usage: RunUsage | null;
@@ -183,6 +203,8 @@ export function newRunView(runId: string, status: RunState = "queued"): RunView 
     error: null,
     parts: [],
     steps: [],
+    about: [],
+    allowed: [],
     startedAt: null,
     finishedAt: null,
     usage: null,
@@ -203,6 +225,68 @@ export function noticeWords(code: NoticeCode, message: string): string | null {
   const named = /^Working in (.+) on branch .+\.$/.exec(message);
   if (named) return `Working in ${named[1]}.`;
   return /scratch folder|no workspace/i.test(message) ? null : message;
+}
+
+/**
+ * Where a notice is shown. `message`: in the turn, as a line the owner should read (it warns, or
+ * explains what went wrong or was undone). `about`: what the run may do, behind the turn's quiet
+ * "About this run". `steps`: among the run's steps. `never`: the API does not send it.
+ * By code, so a new code has to be placed here before it compiles.
+ */
+export type NoticePlace = "message" | "about" | "steps" | "never";
+const NOTICE_PLACE: Readonly<Record<NoticeCode, NoticePlace>> = {
+  // Its opening line ("Working in book on branch …") is `about`; see `noticePlace`.
+  workspace: "message",
+  router_skipped: "never",
+  commits_folded: "message",
+  restart: "message",
+  budget_warning: "message",
+  harness_note: "message",
+  delegation_refused: "message",
+  delegation_stopped: "message",
+  delegation_interrupted: "message",
+  test_db_unavailable: "message",
+  autonomy: "about",
+  auto_approved: "steps",
+};
+
+/** The line that opens a conversation in a folder. The one `workspace` notice that is not news. */
+const OPENING = /^Working in .+ on branch .+\./;
+
+export function noticePlace(code: NoticeCode, message: string): NoticePlace {
+  if (code === "workspace" && OPENING.test(message)) return "about";
+  return NOTICE_PLACE[code];
+}
+
+const PAST: Readonly<Record<string, string>> = {
+  Run: "Ran",
+  Change: "Changed",
+  Read: "Read",
+  Fetch: "Fetched",
+  Search: "Searched",
+  Use: "Used",
+};
+
+/**
+ * A request that was allowed without asking, as something done. The engine words it as the
+ * question an approval card asks ("Run a command: Scout wants to run: gh auth status"); nobody
+ * was asked, so the step reads "Ran a command: gh auth status".
+ */
+export function allowedWords(message: string): string {
+  const cut = message.indexOf(": ");
+  const action = cut === -1 ? message : message.slice(0, cut);
+  const summary = cut === -1 ? "" : message.slice(cut + 2);
+  const verb = action.split(" ")[0] ?? "";
+  const past = PAST[verb] ? `${PAST[verb]}${action.slice(verb.length)}` : action;
+  const asked =
+    /^.*? wants to (?:run: |change |read |fetch |search the web for |use )([\s\S]*)$/.exec(summary);
+  let what = asked?.[1] ?? summary;
+  if (asked && verb === "Use") {
+    // "wants to use Tidy on notes.md": the tool is already named in the action.
+    const name = action.slice(verb.length + 1);
+    what = what.startsWith(name) ? what.slice(name.length).replace(/^ on /, "") : what;
+  }
+  return what ? `${past}: ${what}` : past;
 }
 
 const replacePart = (parts: RunPart[], next: RunPart): RunPart[] =>
@@ -258,6 +342,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
         ...view.steps.filter((s) => s.id !== e.toolCallId),
         {
           id: e.toolCallId,
+          seq: e.seq,
           name: e.name,
           origin: e.origin,
           // In the owner's words, whatever the program called it (see steps.ts).
@@ -416,6 +501,15 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
       const message = noticeWords(e.code, e.message);
       // Nothing worth saying (an agent with no folder works in its own: that is the default).
       if (message === null) return next;
+      const place = noticePlace(e.code, e.message);
+      if (place === "never") return next;
+      if (place !== "message") {
+        // Kept in full, in the engine's words: this is the one place the whole text is read.
+        const note = { id: `${e.runId}:${e.seq}`, seq: e.seq, message: e.message, at: e.at };
+        if (place === "about") next.about = [...view.about, note];
+        else next.allowed = [...view.allowed, note];
+        return next;
+      }
       next.parts = [
         ...view.parts,
         { kind: "notice", id: `${e.runId}:${e.seq}`, code: e.code, message, at: e.at },
@@ -526,11 +620,60 @@ export function costLine(usage: RunUsage): string | null {
   return parts.join(" · ");
 }
 
+/** What a step was asked for, where the program said: its command, file, address or search. */
+function subjectOf(step: WorkStep): string | null {
+  const input = step.input;
+  if (typeof input !== "object" || input === null) return null;
+  const fields: Record<string, unknown> = { ...input };
+  for (const key of ["command", "file_path", "path", "url", "query"]) {
+    const value = fields[key];
+    if (typeof value === "string" && value.trim() !== "") return value.trim();
+  }
+  return null;
+}
+
+/**
+ * Every row of a run's steps, in the order they happened: its tool calls, and the requests the
+ * host allowed without asking that no tool call already stands for. A program usually reports
+ * the call it asked about as a step of its own; then that step is the row and the request adds
+ * nothing. (The notice carries no tool call id; the step's own command, file or address is found
+ * in its text. The engine cuts those at 300 characters.)
+ */
+export function workRows(view: RunView): WorkStep[] {
+  if (view.allowed.length === 0) return view.steps;
+  const subjects = view.steps
+    .map(subjectOf)
+    .filter((s): s is string => s !== null)
+    .map((s) => s.slice(0, 250));
+  const extra = view.allowed
+    .filter((note) => !subjects.some((s) => note.message.includes(s)))
+    .map(
+      (note): WorkStep => ({
+        id: note.id,
+        seq: note.seq,
+        name: "",
+        origin: "harness",
+        summary: allowedWords(note.message),
+        progress: null,
+        input: null,
+        ok: true,
+        result: null,
+        error: null,
+        startedAt: note.at,
+        durationMs: null,
+        allowed: note.message,
+      }),
+    );
+  if (extra.length === 0) return view.steps;
+  return [...view.steps, ...extra].sort((a, b) => a.seq - b.seq);
+}
+
 /** The quiet line a finished run leaves where its work was: "Worked 42s · 6 steps". */
 export function workLine(view: RunView): string | null {
-  if (view.steps.length === 0) return null;
+  const count = workRows(view).length;
+  if (count === 0) return null;
   const ms = runDurationMs(view);
-  const steps = `${view.steps.length} ${view.steps.length === 1 ? "step" : "steps"}`;
+  const steps = `${count} ${count === 1 ? "step" : "steps"}`;
   const verb = view.status === "cancelled" ? "Stopped after" : "Worked";
   return ms === null ? steps : `${verb} ${formatDuration(ms)} · ${steps}`;
 }

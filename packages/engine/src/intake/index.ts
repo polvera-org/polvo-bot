@@ -225,10 +225,11 @@ export function createIntake(d: {
     if (!thread) {
       const agentId = await defaultAgent(space, msg.channelId);
       if (!agentId) return null;
-      const channelName = deps
+      const registered = deps
         .registry(space.id)
         .channels()
-        .find((c) => c.value.id === msg.channelId)?.value.name;
+        .find((c) => c.value.id === msg.channelId);
+      const channelName = registered?.value.name;
       const title = dm
         ? `${channelName || msg.channelId} DM`
         : msg.text.trim().replace(/\s+/g, " ").slice(0, 60);
@@ -237,6 +238,8 @@ export function createIntake(d: {
           origin: "channel",
           originKey,
           ...(title ? { title } : {}),
+          // The channel keeps this chat: the owner cannot delete it in the app.
+          ...(msg.keepChat && registered ? { protectedBy: registered.pluginId } : {}),
         });
         await bind(space, msg, ref.sessionId);
         return ref.threadId;

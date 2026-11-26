@@ -111,9 +111,22 @@ export const threadSchema = z.object({
     .default(null),
   /** On a default chat: how many other chats the agent has (not archived, not children). */
   otherChats: z.number().int().nonnegative().default(0),
+  /**
+   * The owner may delete the chat (`DELETE /api/threads/:id`). False for a routine's thread, an
+   * agent's default chat, a chat a plugin keeps (Slack's direct message) and a child chat (it
+   * goes with its lead). A chat that is working is refused at delete time (409 `busy`).
+   */
+  canDelete: z.boolean().default(false),
 });
 /** Fields added for many chats per agent. Optional in the type only; the schema fills them in. */
-type ThreadDtoAdded = "isDefault" | "origin" | "parentThreadId" | "archived" | "child" | "otherChats";
+type ThreadDtoAdded =
+  | "isDefault"
+  | "origin"
+  | "parentThreadId"
+  | "archived"
+  | "child"
+  | "otherChats"
+  | "canDelete";
 /**
  * `title`: the agent's name for a default chat; for any other chat its own title, or "New chat"
  * when that is empty.

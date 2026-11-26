@@ -27,6 +27,8 @@ export const harnessContribution = z.object({
   models: z.array(z.object({ id: z.string(), name: z.string() })),
   /** Whether the harness reports cost; false = budgets are estimates. */
   reportsCost: z.boolean(),
+  /** Whether it can do untrusted runs (GitHub reviews and fixes). Absent: it cannot. */
+  untrusted: z.boolean().optional(),
 });
 export type HarnessContribution = z.infer<typeof harnessContribution>;
 
@@ -68,7 +70,16 @@ export const settingsFieldSchema = z.discriminatedUnion("kind", [
     kind: z.literal("select"),
     /** A fixed list, or ids the web app loads from the space. */
     options: z.union([
-      z.array(z.object({ value: z.string(), label: z.string() })).min(1),
+      z
+        .array(
+          z.object({
+            value: z.string(),
+            label: z.string(),
+            /** Shown under the control, as a warning, while this option is the chosen one. */
+            warn: z.string().optional(),
+          }),
+        )
+        .min(1),
       z.object({ from: z.enum(["agents", "workspaces"]) }),
     ]),
     default: z.string().optional(),
@@ -296,14 +307,20 @@ export const harnessInstallSchema = z.object({
   totalBytes: z.number().int().nonnegative().nullable(),
   /** The last install's failure, written for the owner. */
   error: z.string().nullable(),
+  /**
+   * A plugin with more than one thing to install (Claude Code: the CLI and its ACP adapter): the
+   * other parts that are not at their pinned version yet, by name and version. Install does them too.
+   */
+  missing: z.array(z.string()).optional(),
 });
 export type HarnessInstallDto = z.infer<typeof harnessInstallSchema>;
 
 /**
  * `GET|POST /plugins/:id/sign-in`: signing a harness CLI in from the app (Claude Code's
- * `setup-token`, run on the server). `available: false` with a `reason` where the server cannot
- * (outside the workspace container) or while someone else is signing in; the page then offers
- * pasting a token. `session` is the caller's own sign-in, running or just ended.
+ * `setup-token`, Codex's and Antigravity's own sign-in, run on the server). `available: false`
+ * with a `reason` where the server cannot (outside the workspace container) or while someone else
+ * is signing in; the page then offers pasting a token. `session` is the caller's own sign-in,
+ * running or just ended. `POST /plugins/:id/sign-out` removes a kept sign-in (`signedIn`).
  */
 export const harnessSignInStateSchema = z.enum([
   "starting",
@@ -322,14 +339,23 @@ export const harnessSignInSchema = z.object({
   reason: z.string().nullable(),
   /** The CLI is installed where the sign-in runs it; false: install it first. */
   installed: z.boolean(),
-  /** The plugin's secret field the token is saved in: the one a pasted token goes to. */
-  slot: z.string(),
+  /**
+   * The plugin's secret field the token is saved in: the one a pasted token goes to. Null for a
+   * sign-in that keeps a login file on the server instead (Codex, Antigravity): see `signedIn`.
+   */
+  slot: z.string().nullable(),
+  /** A sign-in kept as a login file: whether this space has one. Null for a token sign-in. */
+  signedIn: z.boolean().nullable(),
   session: z
     .object({
       id: z.string().uuid(),
       state: harnessSignInStateSchema,
-      /** The sign-in link while the server waits for the code; always https on Claude's pages. */
+      /** The sign-in link while the server waits; always https on the vendor's pages. */
       url: z.string().url().nullable(),
+      /** A one-time code to type on the page the link opens (Codex); null when there is none. */
+      code: z.string().max(64).nullable(),
+      /** Whether a code is pasted back here (`/sign-in/code`); false: the page finishes it alone. */
+      paste: z.boolean(),
       expiresAt: z.string(),
       /** What went wrong, written for the owner. */
       error: z.string().nullable(),

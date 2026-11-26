@@ -1,0 +1,30 @@
+// @polvo/acp: the base every ACP harness plugin builds on (design docs/plans/acp.design.md §3).
+// A plugin writes an `AcpProfile` and calls `createAcpHarness(profile, options)`. The scripted
+// agent and conformance fixtures for its tests are in `@polvo/acp/testing`.
+export { createAcpHarness, acpBilling } from "./harness.js";
+export type {
+  AcpAuth,
+  AcpAuthLender,
+  AcpAuthProfile,
+  AcpFailure,
+  AcpHomes,
+  AcpLink,
+  AcpPluginOptions,
+  AcpProfile,
+  LaunchInput,
+  SessionInput,
+  ToolCallView,
+} from "./profile.js";
+export { AcpError, type AcpErrorCode } from "./errors.js";
+export {
+  APPROVALS_KEY,
+  approvalsFromSettings,
+  approvalsSettingsField,
+} from "./settings.js";
+export { answerFor, permissionRequest, unasked } from "./bridge.js";
+export { modeOf } from "./events.js";
+export { ATTACHMENTS_LINE, MODE_REPORT_MS, SETUP_TIMEOUT_MS, promptText } from "./session.js";
+export { SKILLS_KEEP_MS, stripControlFiles } from "./local.js";
+export { acpSkillsRoot, skillDirName, skillFiles, skillMarkdown, type SkillFile } from "./skills.js";
+export { acpComputerRun, HARNESS_ROOT } from "./computer.js";
+export { loginEnv, plainText, type AcpLoginRecipe, type AcpLoginView } from "./login.js";

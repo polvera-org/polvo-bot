@@ -151,6 +151,40 @@ describe.skipIf(!available)("github.review", () => {
     expect(w.fakes.runs.started).toHaveLength(1);
   });
 
+  it("has no size limit unless one is set", async () => {
+    await setup();
+    w.gh.pull(REPO, { number: 3, sha: sha("d"), additions: 90_000, files: [{ filename: "src/a.ts", patch: PATCH }] });
+    expect(await review({ prNumber: 3, headSha: sha("d"), maxDiffLines: undefined })).toMatchObject({ state: "escalated" });
+    expect(w.fakes.runs.started).toHaveLength(1);
+  });
+
+  it("over the limit: the numbers in the ledger, and one note on the PR per head", async () => {
+    await setup();
+    const notes = () => (w.gh.state.repos[REPO]!.comments[3] ?? []).filter((c) => c.body.includes("### Not reviewed: too large"));
+    w.gh.pull(REPO, { number: 3, sha: sha("d"), additions: 3000, deletions: 342 });
+    const row = await review({ prNumber: 3, headSha: sha("d") });
+    expect(row).toMatchObject({
+      state: "skipped",
+      reason: "too_large",
+      message: "3,342 changed lines, over the 3,000 limit. Raise the limit in the automation's settings or split the pull request.",
+    });
+    expect(notes()).toHaveLength(1);
+    expect(notes()[0]!.body).toContain("3,342 changed lines, over the 3,000 limit, so polvo did not review this commit.");
+    expect(notes()[0]!.body).toContain(`<!-- polvo:large run=${row.id} -->`);
+    // The same head again (a re-poll after a restart, the owner's re-run): skipped again, no second note.
+    expect(await review({ prNumber: 3, headSha: sha("d") })).toMatchObject({ reason: "too_large" });
+    expect(notes()).toHaveLength(1);
+    // A new head over the limit gets its own note.
+    w.gh.pull(REPO, { number: 3, sha: sha("e"), additions: 4000 });
+    expect(await review({ prNumber: 3, headSha: sha("e") })).toMatchObject({ reason: "too_large" });
+    expect(notes()).toHaveLength(2);
+    // The chat tool's review (no automation) posts no note.
+    w.gh.pull(REPO, { number: 4, sha: sha("f"), additions: 4000 });
+    expect(await review({ prNumber: 4, headSha: sha("f"), origin: { kind: "owner", userId: "u" } })).toMatchObject({ reason: "too_large" });
+    expect(w.gh.state.repos[REPO]!.comments[4] ?? []).toHaveLength(0);
+    expect(w.fakes.runs.started).toHaveLength(0);
+  });
+
   it("skips paused repos, stale heads, drafts and polvo's own commits", async () => {
     await setup();
     expect(await review({ headSha: sha("f") })).toMatchObject({ state: "skipped", reason: "stale_head" });

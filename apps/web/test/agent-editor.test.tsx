@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -432,5 +432,37 @@ describe("agent editor: work without asking", () => {
       headers: { "x-space-id": SPACE.polvera },
     });
     expect(((await res.json()) as { autonomy: boolean }).autonomy).toBe(true);
+    // Claude Code reaches its model through polvo's proxy: no sign-in warning under the switch.
+    expect(screen.queryByText(/can read and copy this space's/)).toBeNull();
+  });
+
+  it.each([
+    ["codex", "Codex", "Antigravity"],
+    ["antigravity", "Antigravity", "Codex"],
+  ])("%s: the one switch is available, and under it, on or off, a warning that the agent can copy the own sign-ins", async (id, name, other) => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/", polvera);
+    // Switched on in Plugins, nothing else: no plugin setting stands between the owner and the switch.
+    const on = await server.fetch(`/api/plugins/${id}`, {
+      method: "PATCH",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(on.status).toBe(200);
+    cleanup();
+    mountApp(`/agents/${AGENT.polZine}/edit`);
+    await screen.findByRole("heading", { level: 1, name: "Edit Zine Editor" });
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    await user.click(await screen.findByRole("combobox", { name: "Harness" }));
+    await user.click(await screen.findByRole("option", { name: new RegExp(`^${name}`) }));
+    const toggle = await screen.findByRole("switch", { name: /Work without asking/ });
+    expect(toggle).toBeEnabled();
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    const warning = `${name} works without asking: it can read and copy this space's ${name} sign-in, and this space's ${other} sign-in too. polvo's sandbox and network rules are the only boundary.`;
+    expect(screen.getByText(warning).closest(".warn-line")).toHaveAttribute("role", "status");
+    expect(screen.queryByText(/^Not available\./)).toBeNull();
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText(warning)).toBeInTheDocument();
   });
 });

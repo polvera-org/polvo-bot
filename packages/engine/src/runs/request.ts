@@ -15,11 +15,11 @@ import { computerToolNames } from "../computer/index.js";
 import { egressPolicy } from "../egress/index.js";
 import { computerSelfTestPassed } from "../isolation/index.js";
 import type { RunScope } from "../tools/scope.js";
-import { decideRunAutonomy, refusedMessage } from "./autonomy.js";
+import { approvalsAskGate, decideRunAutonomy, refusedMessage } from "./autonomy.js";
 import { decideComputer } from "./computer.js";
 import type { Active, BuiltRequest, RequestInput, RunCtx, RunOps } from "./ctx.js";
 import { ensureHarnessState } from "./harness-state.js";
-import { runInstructions, untrustedInstructions } from "./instructions.js";
+import { nowLine, runContext, runInstructions, untrustedInstructions } from "./instructions.js";
 import { processLimitsFor } from "./limits.js";
 import { makeRunTmp } from "./run-dir.js";
 import { portBaseOf } from "./slots.js";
@@ -256,10 +256,12 @@ export function createRequestOps(
             return false;
           },
         );
+    // The plugin's approvals setting (design 4.4), read now like `billing`: "auto" asks the same gate.
+    const wanted = agentSetting || (!x.summary && approvalsAskGate(x.harness));
     const gate = await decideRunAutonomy({
       config,
       selfTest: deps.isolation,
-      agentSetting,
+      agentSetting: wanted,
       harness: x.harness,
       engineUid: process.getuid?.() ?? null,
       req,
@@ -270,7 +272,9 @@ export function createRequestOps(
     // the guard before its folders were made, so what earlier runs left is already swept or known
     // unswept. A computer run is an autonomous run here (G5): it is decided from this claim's
     // answer, never around it.
-    const claimed = envGuard.claim(space.id, x.runId, req, gate);
+    // `ownSignIn`: its only credential is an own sign-in, which runs working without asking may read.
+    const ownSignIn = x.harness.ownLoginAutonomy === true;
+    const claimed = envGuard.claim(space.id, x.runId, { modelProxy: req.modelProxy, runAs: req.runAs, ownSignIn }, gate);
     if (!claimed.ok) {
       closeModel();
       return {
@@ -371,13 +375,14 @@ export function createRequestOps(
           : {}),
         ...(x.extraEnv ? { extra: x.extraEnv } : {}),
       });
+      // Instructions: the same bytes on every run of the session (the system prompt, cached).
+      // Context: what changes per run (the time, a carried summary, the record), with the prompt.
+      const at = now();
       req.instructions =
         (untrusted
           ? untrustedInstructions({
               agent: a.agent,
               ownerName: rt.owner.name,
-              timezone: space.timezone,
-              now: now(),
               mode: untrusted.mode,
               hiddenLine: strippedNotice(untrusted.stripped),
             })
@@ -390,17 +395,22 @@ export function createRequestOps(
             workspace: x.workdir.workspace,
             workdir: x.workdir.path,
             extras: extras.map((e) => ({ name: e.workspace.name, path: e.path, branch: e.branch })),
-            timezone: space.timezone,
-            now: now(),
             hasTools: mcp !== null,
             memoryDir,
             tools,
-            carrySummary: conversationId === null,
-            record,
             ...(computer ? { computer: true } : {}),
           }),
           ...guides,
         ].join("\n\n");
+      req.context = untrusted
+        ? nowLine({ now: at, timezone: space.timezone })
+        : runContext({
+            session: a.session,
+            timezone: space.timezone,
+            now: at,
+            carrySummary: conversationId === null,
+            record,
+          });
       return { req, closeNetwork, autonomy, refused: null, computerReason };
     } catch (err) {
       closeNetwork();

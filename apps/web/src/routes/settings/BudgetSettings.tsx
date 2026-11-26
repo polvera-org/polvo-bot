@@ -146,8 +146,8 @@ export function BudgetSettings() {
                     <p className="set-lede">Some of these amounts are estimates.</p>
                   ) : null}
                   <p className="set-lede">
-                    Work paid for by a subscription (Billing in the Claude Code or Cursor plugin
-                    settings) counts $0 here. Paid tools it uses still count.
+                    Work paid for by a subscription (Billing in the settings of the plugin an
+                    agent runs on) counts $0 here. Paid tools it uses still count.
                   </p>
                 </div>
               </RowGroup>

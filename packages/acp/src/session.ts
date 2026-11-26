@@ -1,0 +1,391 @@
+// One ACP run over a transport (design §3.2): initialize → session/new, or resume (load when
+// resume is not offered) → harden → one session/prompt → the result. One process per run; the
+// next turn starts a new process and resumes by session id.
+//
+// Hardening fails closed, on every new and resumed session alike: the mode polvo sets must be the
+// one the agent then reports, never a forbidden one, and the model must be the one sent. Anything
+// else ends the run before the prompt is sent. A forbidden or other mode reported later in the
+// turn kills the agent. Nothing here sees a process, a pid or a file: only the transport.
+import { isRecord } from "@polvo/base";
+import type { HarnessEvent, RunRequest } from "@polvo/kernel";
+import { withRunContext, type HarnessTransport } from "@polvo/kernel/harness";
+
+import { answerPermission, unaskedCallProblem } from "./bridge.js";
+import { openConnection, type AcpConnection, type RpcResult } from "./connection.js";
+import {
+  closeOpenTools,
+  createEventState,
+  failTool,
+  mapUpdate,
+  modeOf,
+  toolView,
+  usageOfPrompt,
+  type EventState,
+} from "./events.js";
+import type { AcpFailure, AcpPluginOptions, AcpProfile } from "./profile.js";
+import { acpSkillsRoot } from "./skills.js";
+
+export const ACP_PROTOCOL_VERSION = 1;
+/** A request before the prompt that gets no answer this long ends the run (design §3.6). */
+export const SETUP_TIMEOUT_MS = 60_000;
+/** How long the mode report may take after `session/set_mode` (design §3.2, 4b). */
+export const MODE_REPORT_MS = 5_000;
+const AUTH_REQUIRED = -32000;
+
+export interface DriveInput {
+  req: RunRequest;
+  profile: AcpProfile;
+  options: AcpPluginOptions;
+  mode: "start" | "resume";
+}
+
+export interface AcpDriver {
+  drive(transport: HarnessTransport, emit: (ev: HarnessEvent) => void): Promise<void>;
+  /** Best effort `session/cancel`, so the agent can save its transcript; the kernel then kills. */
+  onCancel(): void;
+}
+
+interface Ctx extends DriveInput {
+  emit: (ev: HarnessEvent) => void;
+  transport: HarnessTransport;
+  conn: AcpConnection;
+  state: EventState;
+  sessionId: string | null;
+  current: string | null;
+  /** The mode ids session/new, load or resume offered (`availableModes`), when it listed them. */
+  offered: string[] | null;
+  wanted: string | null;
+  hardened: boolean;
+  modeWaiters: ((mode: string) => void)[];
+  replaying: boolean;
+  cancelled: boolean;
+  failed: boolean;
+  /** Resolves when the run was failed mid-turn (a mode change): the prompt is not awaited further. */
+  stop: Promise<null>;
+  stopNow: () => void;
+}
+
+export const ATTACHMENTS_LINE = "Attached files, relative to the working directory:";
+
+/**
+ * The prompt, plus the attachments as paths relative to the working directory, behind the run's
+ * framed context (`withRunContext`) when it has one. `nonce`: for tests.
+ */
+export function promptText(
+  req: RunRequest,
+  profile?: Pick<AcpProfile, "attachmentsLine">,
+  nonce?: string,
+): string {
+  let message = req.prompt;
+  if (req.attachments.length > 0) {
+    const list = req.attachments.map((a) => `- ${a.path} (${a.mime})`).join("\n");
+    message = `${message}\n\n${profile?.attachmentsLine ?? ATTACHMENTS_LINE}\n${list}`;
+  }
+  return withRunContext(req, message, nonce);
+}
+
+/** The default reading of a JSON-RPC error, after the profile's own. */
+export function classify(profile: AcpProfile, err: { code: number; message: string }): AcpFailure | null {
+  const own = profile.classifyError?.(err);
+  if (own) return own;
+  if (err.code === AUTH_REQUIRED || /auth(entication|orization)? required/i.test(err.message))
+    return { message: profile.auth.notSignedIn, retry: false };
+  return null;
+}
+
+function fatal(ctx: Ctx, message: string, retry = true, kill = false): false {
+  if (ctx.failed || ctx.cancelled) return false;
+  ctx.failed = true;
+  ctx.emit({ kind: "error", message, fatal: true, ...(retry ? {} : { retry: false as const }) });
+  if (kill) void ctx.transport.kill();
+  ctx.stopNow();
+  return false;
+}
+
+/** A failed call before the prompt: the agent went away (the kernel says so), or a fatal error. */
+function setupFailed(ctx: Ctx, what: string, r: RpcResult<unknown> & { ok: false }, retry = true): false {
+  if (r.kind === "closed") return false;
+  if (r.kind === "error") {
+    const known = classify(ctx.profile, r);
+    if (known) return fatal(ctx, known.message, known.retry);
+  }
+  return fatal(ctx, `${ctx.profile.name} ${what} (${r.message}).`, retry, r.kind === "timeout");
+}
+
+function onUpdate(ctx: Ctx, params: Record<string, unknown>): void {
+  if (ctx.replaying || ctx.failed) return;
+  const update = isRecord(params.update) ? params.update : {};
+  const mode = modeOf(update);
+  if (mode !== null) return onMode(ctx, mode);
+  const events = mapUpdate({ update, state: ctx.state, profile: ctx.profile, req: ctx.req });
+  if (watchCall(ctx, update, events)) return;
+  for (const ev of events) ctx.emit(ev);
+}
+
+/**
+ * For an agent that writes in its folder without asking (`unaskedWrites`): a tool call it reports
+ * that names a control file, or changes something in a read run, ends the run (review H2). True
+ * when it did. The call's entry is shown and closed as failed before the error (review N3): its
+ * start if this update opened it, never the end its own update reported, then every other open one.
+ */
+function watchCall(ctx: Ctx, update: Record<string, unknown>, events: HarnessEvent[]): boolean {
+  if (!ctx.profile.unaskedWrites) return false;
+  const id = update.toolCallId ?? update.tool_call_id;
+  const view = typeof id === "string" ? toolView(ctx.state, id) : undefined;
+  const problem = view ? unaskedCallProblem(ctx.profile, ctx.req, view) : null;
+  if (!problem || !view || typeof id !== "string") return false;
+  for (const ev of events) if (!(ev.kind === "tool" && ev.phase === "end")) ctx.emit(ev);
+  for (const ev of [...failTool(ctx.state, ctx.profile, id), ...closeOpenTools(ctx.state, ctx.profile)]) ctx.emit(ev);
+  fatal(ctx, `${ctx.profile.name} ran ${view.title || view.kind} without asking, and ${problem}, so polvo stopped the run.`, false, true);
+  return true;
+}
+
+function onMode(ctx: Ctx, mode: string): void {
+  ctx.current = mode;
+  for (const w of ctx.modeWaiters.splice(0)) w(mode);
+  if (ctx.hardened && (mode !== ctx.wanted || ctx.profile.forbiddenModes.includes(mode)))
+    fatal(ctx, `${ctx.profile.name} switched to the permission mode "${mode}" during the run, so polvo stopped it.`, false, true);
+}
+
+/** The next mode the agent reports, or null after `ms`. */
+function nextMode(ctx: Ctx, ms: number): Promise<string | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    ctx.modeWaiters.push((mode) => {
+      clearTimeout(timer);
+      resolve(mode);
+    });
+  });
+}
+
+// --- 1, 2, 3: initialize and the session -------------------------------------------------------
+
+interface AgentFeatures {
+  resume: boolean;
+  load: boolean;
+}
+
+async function initialize(ctx: Ctx): Promise<AgentFeatures | null> {
+  const r = await ctx.conn.call("initialize", {
+    protocolVersion: ACP_PROTOCOL_VERSION,
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+    clientInfo: { name: "polvo", version: "1" },
+  }, SETUP_TIMEOUT_MS);
+  if (!r.ok) {
+    setupFailed(ctx, "did not start", r);
+    return null;
+  }
+  if (r.value.protocolVersion !== ACP_PROTOCOL_VERSION) {
+    const got = JSON.stringify(r.value.protocolVersion ?? null);
+    fatal(ctx, `${ctx.profile.name} speaks ACP version ${got}; polvo speaks ${ACP_PROTOCOL_VERSION}, so the run was not started.`, false);
+    return null;
+  }
+  const caps = isRecord(r.value.agentCapabilities) ? r.value.agentCapabilities : {};
+  const sessionCaps = caps.sessionCapabilities ?? caps.session_capabilities;
+  return {
+    resume: isRecord(sessionCaps) && isRecord(sessionCaps.resume),
+    load: caps.loadSession === true || caps.load_session === true,
+  };
+}
+
+function sessionParams(ctx: Ctx): Record<string, unknown> {
+  const { req, profile, options, mode } = ctx;
+  const summary = req.purpose === "summary";
+  const meta = profile.sessionMeta({ req, mode, options });
+  // The skills folder `local.ts` wrote: the agent reads `.agents/skills` in each extra folder.
+  const skills = acpSkillsRoot(req, profile);
+  const extra = [...(req.extraDirs ?? []), ...(skills ? [skills] : [])];
+  return {
+    cwd: req.workdir,
+    ...(extra.length ? { additionalDirectories: extra } : {}),
+    mcpServers: !summary && req.mcp ? [profile.mcpServer(req.mcp)] : [],
+    ...(meta ? { _meta: meta } : {}),
+  };
+}
+
+const currentModeOf = (value: Record<string, unknown>): string | null => {
+  const modes = value.modes;
+  if (isRecord(modes) && typeof modes.currentModeId === "string") return modes.currentModeId;
+  return typeof value.currentModeId === "string" ? value.currentModeId : null;
+};
+
+const offeredModesOf = (value: Record<string, unknown>): string[] | null => {
+  const modes = value.modes;
+  if (!isRecord(modes) || !Array.isArray(modes.availableModes)) return null;
+  return modes.availableModes.flatMap((m) => (isRecord(m) && typeof m.id === "string" ? [m.id] : []));
+};
+
+/**
+ * The `std` persona (design §2): the same on new, resume and load. `req.instructions` is the same
+ * bytes on every run of a session, so resending it keeps the agent's system prompt, and the
+ * model's prompt cache, as they were.
+ */
+function personaParams(ctx: Ctx): Record<string, unknown> {
+  const { req, profile } = ctx;
+  if (profile.persona !== "std" || !req.instructions) return {};
+  return { systemPrompt: { mode: "append", content: [{ type: "text", text: req.instructions }] } };
+}
+
+async function openSession(ctx: Ctx, features: AgentFeatures): Promise<boolean> {
+  const { req, profile } = ctx;
+  const base = { ...sessionParams(ctx), ...personaParams(ctx) };
+  if (ctx.mode === "start") {
+    const r = await ctx.conn.call("session/new", base, SETUP_TIMEOUT_MS);
+    if (!r.ok) return setupFailed(ctx, "could not start a conversation", r);
+    if (typeof r.value.sessionId !== "string" || !r.value.sessionId)
+      return fatal(ctx, `${profile.name} started a conversation without an id.`);
+    ctx.sessionId = r.value.sessionId;
+    ctx.current = currentModeOf(r.value);
+    ctx.offered = offeredModesOf(r.value);
+    return true;
+  }
+  const sessionId = req.conversationId!;
+  const method = features.resume ? "session/resume" : features.load ? "session/load" : null;
+  if (!method) return fatal(ctx, `${profile.name} cannot continue a conversation.`);
+  // A load replays the conversation as updates; they are not this run's.
+  ctx.replaying = method === "session/load";
+  const r = await ctx.conn.call(method, { sessionId, ...base }, SETUP_TIMEOUT_MS);
+  ctx.replaying = false;
+  if (!r.ok) return setupFailed(ctx, "could not continue the conversation", r);
+  ctx.sessionId = sessionId;
+  ctx.current = currentModeOf(r.value);
+  ctx.offered = offeredModesOf(r.value);
+  return true;
+}
+
+// --- 4: harden ---------------------------------------------------------------------------------
+
+function hardeningFailed(ctx: Ctx, what: string): false {
+  return fatal(ctx, `${ctx.profile.name} did not accept the ${what} polvo set, so the run was not started.`, false, true);
+}
+
+async function setOption(ctx: Ctx, configId: string, value: string): Promise<boolean> {
+  const r = await ctx.conn.call("session/set_config_option", { sessionId: ctx.sessionId, configId, value }, SETUP_TIMEOUT_MS);
+  if (!r.ok) return r.kind === "closed" ? false : hardeningFailed(ctx, `${configId} "${value}"`);
+  const options: unknown[] = Array.isArray(r.value.configOptions) ? r.value.configOptions : [];
+  const echoed = options.find((o) => isRecord(o) && o.id === configId);
+  if (!isRecord(echoed) || echoed.currentValue !== value) return hardeningFailed(ctx, `${configId} "${value}"`);
+  return true;
+}
+
+async function harden(ctx: Ctx): Promise<boolean> {
+  const { req, profile } = ctx;
+  const edit = req.permission === "edit" && req.purpose !== "summary";
+  const wanted = edit ? profile.modes.edit : profile.modes.read;
+  ctx.wanted = wanted;
+  if (ctx.offered && !ctx.offered.includes(wanted)) return hardeningFailed(ctx, "permission mode");
+  // An agent that reports only changes says nothing when the session already is in the mode
+  // (Codex and Antigravity, whose sessions start in it): the session's own report stands, and
+  // any report that arrives meanwhile still counts (it moved `ctx.current`).
+  const unchanged = profile.modeReport === "changes" && ctx.current === wanted;
+  const reported = unchanged ? null : nextMode(ctx, MODE_REPORT_MS);
+  const r = await ctx.conn.call("session/set_mode", { sessionId: ctx.sessionId, modeId: wanted }, SETUP_TIMEOUT_MS);
+  if (!r.ok) return r.kind === "closed" ? false : hardeningFailed(ctx, "permission mode");
+  const mode = currentModeOf(r.value) ?? (reported ? await reported : ctx.current);
+  if (mode !== null) ctx.current = mode;
+  if (mode !== wanted || profile.forbiddenModes.includes(mode)) return hardeningFailed(ctx, "permission mode");
+  const options = [
+    ...(req.model ? [{ configId: "model", value: profile.modelValue?.(req.model) ?? req.model }] : []),
+    ...profile.modelOptions(req.model),
+  ];
+  for (const o of options) if (!(await setOption(ctx, o.configId, o.value))) return false;
+  // A model change must not have moved the mode.
+  if (ctx.current !== wanted) return hardeningFailed(ctx, "permission mode");
+  ctx.hardened = true;
+  return true;
+}
+
+// --- 5, 6, 7: the prompt and the result --------------------------------------------------------
+
+function finish(ctx: Ctx, result: Extract<HarnessEvent, { kind: "result" }>): void {
+  for (const ev of closeOpenTools(ctx.state, ctx.profile)) ctx.emit(ev);
+  const dropped = ctx.conn.dropped();
+  if (dropped > 0)
+    ctx.emit({ kind: "error", message: `${ctx.profile.name} sent ${dropped} lines polvo could not read; they were ignored.`, fatal: false });
+  ctx.emit({ ...result, numTurns: ctx.state.turns });
+}
+
+async function prompt(ctx: Ctx): Promise<void> {
+  const call = ctx.conn.call("session/prompt", {
+    sessionId: ctx.sessionId,
+    prompt: [{ type: "text", text: promptText(ctx.req, ctx.profile) }],
+  });
+  const r = await Promise.race([call, ctx.stop]);
+  if (!r || ctx.failed || ctx.cancelled) return;
+  if (!r.ok) {
+    if (r.kind !== "error") return; // the agent went away: the kernel reports the exit
+    const known = classify(ctx.profile, r);
+    if (known) {
+      fatal(ctx, known.message, known.retry);
+      return;
+    }
+    finish(ctx, { kind: "result", ok: false, text: r.message, stopReason: "error" });
+    return;
+  }
+  const stopReason = typeof r.value.stopReason === "string" ? r.value.stopReason : "end_turn";
+  if (ctx.profile.capabilities.usage) for (const ev of usageOfPrompt(r.value)) ctx.emit(ev);
+  const { text, deniedLast } = ctx.state;
+  // An agent ends the turn itself after a refusal (Codex: `cancelled`): the session goes on.
+  const ok = stopReason === "end_turn" || stopReason === "cancelled";
+  const reply = text || (deniedLast ? `Stopped: ${deniedLast}` : "");
+  finish(ctx, { kind: "result", ok, text: reply, stopReason });
+}
+
+/** The driver for one run. `drive` is handed to the kernel's duplex runner by `local.ts`. */
+export function createAcpDriver(input: DriveInput): AcpDriver {
+  let ctx: Ctx | null = null;
+  let cancelled = false;
+  return {
+    async drive(transport, emit) {
+      let stopNow = () => {};
+      const stop = new Promise<null>((resolve) => {
+        stopNow = () => resolve(null);
+      });
+      const run: Ctx = {
+        ...input,
+        emit,
+        transport,
+        conn: openConnection(transport, {
+          onUpdate: (params) => onUpdate(run, params),
+          onPermission: (params) =>
+            answerPermission({
+              params,
+              state: run.state,
+              profile: run.profile,
+              req: run.req,
+              options: run.options,
+              ready: () => run.hardened && !run.failed && !run.cancelled,
+            }),
+        }),
+        state: createEventState(),
+        sessionId: null,
+        current: null,
+        offered: null,
+        wanted: null,
+        hardened: false,
+        modeWaiters: [],
+        replaying: false,
+        cancelled,
+        failed: false,
+        stop,
+        stopNow: () => stopNow(),
+      };
+      ctx = run;
+      try {
+        const features = await initialize(run);
+        if (!features || !(await openSession(run, features))) return;
+        run.emit({ kind: "conversation", id: run.sessionId! });
+        if (await harden(run)) await prompt(run);
+      } finally {
+        run.conn.close();
+      }
+    },
+    onCancel() {
+      cancelled = true;
+      if (!ctx) return;
+      ctx.cancelled = true;
+      if (ctx.sessionId) ctx.conn.notify("session/cancel", { sessionId: ctx.sessionId });
+      ctx.stopNow();
+    },
+  };
+}

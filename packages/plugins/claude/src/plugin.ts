@@ -13,12 +13,28 @@
 //   POLVO_SANDBOX_DOMAINS  comma-separated hosts shell commands may reach when a run has network
 //   PATH                   where to find `claude` when the setting is a bare name; never given to runs
 //   POLVO_CLAUDE_BIN       default binary path, overridden by the plugin setting
+//   POLVO_CLAUDE_ACP_BIN   the ACP adapter's entry (`dist/index.js`), for the `acp` transport
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-import { definePlugin, type Plugin, type PluginFacts, type SpaceContext } from "@polvo/kernel";
-import { billingFromSettings, billingSettingsFields, buildHarnessEnv } from "@polvo/kernel/harness";
+import { approvalsFromSettings, approvalsSettingsField } from "@polvo/acp";
+import {
+  definePlugin,
+  type Harness,
+  type Plugin,
+  type PluginFacts,
+  type SpaceContext,
+} from "@polvo/kernel";
+import {
+  billingFromSettings,
+  billingSettingsFields,
+  buildHarnessEnv,
+  RunPermissions,
+} from "@polvo/kernel/harness";
+
+import { CLAUDE_ACP_BIN, CLAUDE_CLI_BIN, NODE_BIN } from "./acp.js";
+import { createClaudeAcpHarness, type ClaudeTransport } from "./acp-harness.js";
 
 import { authEnv, isApiKeyAuth, NOT_SIGNED_IN, type AuthLender, type ClaudeAuth } from "./auth.js";
 import {
@@ -73,6 +89,8 @@ interface HostSettings {
   buildPath: string[];
   searchPath: string | undefined;
   defaultBin: string;
+  /** The ACP adapter's entry; null: not installed (an `acp` run is then refused). */
+  acpBin: string | null;
 }
 
 const splitList = (v: string | undefined, sep: string | RegExp): string[] =>
@@ -101,8 +119,17 @@ export function hostSettings(env: Readonly<Record<string, string | undefined>>):
     buildPath,
     searchPath: env.PATH,
     defaultBin: env.POLVO_CLAUDE_BIN || "claude",
+    acpBin: env.POLVO_CLAUDE_ACP_BIN || null,
   };
 }
+
+/** The `transport` setting: `cli` unless it says `acp`. */
+export const transportFromSettings = (config: Readonly<Record<string, unknown>>): ClaudeTransport =>
+  config.transport === "acp" ? "acp" : "cli";
+
+/** What the `approvals` setting means for Claude (design §4.4). */
+const APPROVALS_HELP =
+  "Used with the ACP transport. Ask: you approve each command or change the allow rules do not cover. Auto: an edit run that passes polvo's checks for working without asking (its own run user, the model proxy, the container) is approved by polvo itself and each approval is noted on the run; anything else still asks. The deny rules hold in both.";
 
 const splitRules = (v: unknown): string[] =>
   typeof v === "string"
@@ -131,6 +158,23 @@ function authLender(ctx: SpaceContext, host: HostSettings): AuthLender {
   };
 }
 
+/** The `binaryPath` setting, else the host's default. */
+const configuredBin = (ctx: SpaceContext, host: HostSettings) =>
+  typeof ctx.config.binaryPath === "string" && ctx.config.binaryPath
+    ? ctx.config.binaryPath
+    : host.defaultBin;
+
+/**
+ * The `acp` transport's pinned artifacts, from the host only (never a run's PATH): the adapter,
+ * the CLI it drives (the `cli` transport's own), and the first `node` on the build path. A
+ * missing one refuses the run.
+ */
+const acpBins = (ctx: SpaceContext, host: HostSettings): Record<string, string> => ({
+  [CLAUDE_ACP_BIN]: host.acpBin ?? "claude-agent-acp",
+  [CLAUDE_CLI_BIN]: resolveBin(configuredBin(ctx, host), [host.searchPath]),
+  [NODE_BIN]: resolveBin("node", [host.buildPath.join(delimiter), host.searchPath]),
+});
+
 export function createClaudePlugin(): Plugin {
   let host: HostSettings = hostSettings({});
 
@@ -157,22 +201,39 @@ export function createClaudePlugin(): Plugin {
     }
   };
 
-  const harnessFor = (ctx: SpaceContext) =>
+  const cliHarnessFor = (ctx: SpaceContext, auth: AuthLender, extraAllowedTools: string[]) =>
     createClaudeHarness({
-      bin:
-        typeof ctx.config.binaryPath === "string" && ctx.config.binaryPath
-          ? ctx.config.binaryPath
-          : host.defaultBin,
+      bin: configuredBin(ctx, host),
       searchPath: host.searchPath,
-      auth: authLender(ctx, host),
+      auth,
       // The setting can turn it on; the host's default turns it on in development.
       permissionTool: ctx.config.permissionTool === true || host.permissionToolDefault,
-      extraAllowedTools: splitRules(ctx.config.extraAllowedTools),
+      extraAllowedTools,
       buildPath: host.buildPath,
       sandbox: host.sandbox,
       billing: billingFromSettings(ctx.config),
       credential: credentialOf(ctx),
+      log: ctx.log,
     });
+
+  const harnessFor = (ctx: SpaceContext): Harness => {
+    const credential = credentialOf(ctx);
+    const auth = authLender(ctx, host);
+    const extraAllowedTools = splitRules(ctx.config.extraAllowedTools);
+    const cli = cliHarnessFor(ctx, auth, extraAllowedTools);
+    if (transportFromSettings(ctx.config) !== "acp") return cli;
+    return createClaudeAcpHarness({
+      cli,
+      credential,
+      auth,
+      bins: acpBins(ctx, host),
+      approvals: approvalsFromSettings(ctx.config),
+      permissions: ctx.services.maybe(RunPermissions),
+      space: ctx.space,
+      log: ctx.log,
+      profile: { sandbox: host.sandbox, buildPath: host.buildPath, extraAllowedTools },
+    });
+  };
 
   /** A probe env like a run's: built from nothing, HOME a throwaway directory unless logging in. */
   async function withProbeEnv<T>(fn: (env: Record<string, string>) => Promise<T>): Promise<T> {
@@ -191,7 +252,8 @@ export function createClaudePlugin(): Plugin {
       version: "1.0.0",
       apiVersion: 1,
       icon: "terminal-window",
-      uses: { services: [], secrets: [TOKEN_SLOT], hosts: CLAUDE_MODEL_HOSTS },
+      // `run-permissions`: the `acp` transport asks the owner through it (design §4.1).
+      uses: { services: [RunPermissions.id], secrets: [TOKEN_SLOT], hosts: CLAUDE_MODEL_HOSTS },
       summary: "Runs agents on Claude Code, Anthropic's coding agent CLI.",
       description:
         "Agents chat, edit files and run commands through the `claude` CLI on this machine. polvo hands each run its instructions, skills and the app's tools, and reads back text, tool calls, cost and context use. Runs never bypass permissions: file edits in the agent's folder are accepted, a short list of build commands is allowed, and anything else is refused.",
@@ -226,6 +288,18 @@ export function createClaudePlugin(): Plugin {
             help: "Instead of refusing a command that is not allowed, Claude Code asks polvo's `permission` tool. Always on in development.",
             default: false,
           },
+          {
+            key: "transport",
+            kind: "select",
+            label: "Transport",
+            help: "How polvo talks to Claude Code. CLI: one `claude -p` per run, as before. ACP: the pinned Claude Code ACP adapter driving the same CLI, with every permission request answered by polvo (cards in Ask, see Approvals). Untrusted and fork runs always use the CLI.",
+            options: [
+              { value: "cli", label: "CLI" },
+              { value: "acp", label: "ACP" },
+            ],
+            default: "cli",
+          },
+          approvalsSettingsField(APPROVALS_HELP),
           ...billingSettingsFields(
             "Pay per use: the cost Claude Code reports counts against your budgets and a run stops at its budget. Subscription: your Claude plan pays (a `claude setup-token` token, or your own sign-in in development), so runs count $0 here and stop at the turn and time limits below. Paid tools still count. An Anthropic API key is always pay per use.",
           ),
@@ -253,11 +327,7 @@ export function createClaudePlugin(): Plugin {
     },
     async action(ctx, id) {
       if (id !== "testPrompt") return { ok: false, message: `Unknown action ${id}.` };
-      const configured =
-        typeof ctx.config.binaryPath === "string" && ctx.config.binaryPath
-          ? ctx.config.binaryPath
-          : host.defaultBin;
-      const bin = resolveBin(configured, [host.searchPath]);
+      const bin = resolveBin(configuredBin(ctx, host), [host.searchPath]);
       // The test prompt runs inside the loan; only its ok/message comes back.
       return authLender(
         ctx,

@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 
 import { useAgents, useWorkspaces, type Plugin } from "../../api";
 import { Disclosure } from "../../components/Disclosure";
+import { WarnLine } from "../../components/WarnLine";
 import { Rich } from "./model";
 import type { SchemaFormState } from "./formState";
 
@@ -233,13 +234,22 @@ function ChoiceField({
   const unsettable = !field.required && field.default === undefined;
   const withNone = unsettable ? [{ value: NONE, label: "Not set" }, ...options] : options;
   const current = String(form.values[field.key] ?? "");
+  // What the chosen option costs, said as soon as it is picked and for as long as it stays
+  // (approvals on automatic). No value yet means the default is the choice.
+  const chosen = current === "" ? (field.default ?? "") : current;
+  const warn = Array.isArray(field.options)
+    ? field.options.find((o) => o.value === chosen)?.warn
+    : undefined;
   return (
-    <Select
-      aria-label={field.label}
-      options={withNone}
-      value={current === "" ? (unsettable ? NONE : "") : current}
-      placeholder="Choose one"
-      onChange={(v) => form.setValue(field.key, v === NONE ? "" : v)}
-    />
+    <div className="schema-form__choice">
+      <Select
+        aria-label={field.label}
+        options={withNone.map((o) => ({ value: o.value, label: o.label }))}
+        value={current === "" ? (unsettable ? NONE : "") : current}
+        placeholder="Choose one"
+        onChange={(v) => form.setValue(field.key, v === NONE ? "" : v)}
+      />
+      {warn ? <WarnLine>{warn}</WarnLine> : null}
+    </div>
   );
 }

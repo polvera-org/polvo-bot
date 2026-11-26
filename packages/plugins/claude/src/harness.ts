@@ -11,12 +11,13 @@ import type {
   HarnessBilling,
   HarnessCapabilities,
   HarnessHealth,
+  Logger,
   PreparedRun,
   RunHandle,
   RunRequest,
   UpstreamAuth,
 } from "@polvo/kernel";
-import { execCapture, failedHandle, runHarnessProcess } from "@polvo/kernel/harness";
+import { execCapture, failedHandle, runHarnessProcess, withRunContext } from "@polvo/kernel/harness";
 
 import { ClaudeError } from "./errors.js";
 
@@ -124,6 +125,8 @@ export interface ClaudeHarnessOptions {
   billing?: HarnessBilling;
   /** What the sign-in was last seen to be; the plugin keeps one per space. */
   credential?: ClaudeCredential;
+  /** Gets one line per run start naming the transport (`cli`), so the server shows which served it. */
+  log?: Logger;
 }
 
 /**
@@ -152,7 +155,7 @@ export function effectiveBilling(
 const refused = (message: string): RunHandle => failedHandle(message, undefined, { retry: false });
 
 /** Records what a lent sign-in is; `none` (env or proxy carries it) tells nothing. */
-function observeCredential(credential: ClaudeCredential, auth: ClaudeAuth): void {
+export function observeCredential(credential: ClaudeCredential, auth: ClaudeAuth): void {
   if (auth.kind !== "none") credential.apiKey = isApiKeyAuth(auth);
 }
 
@@ -161,7 +164,7 @@ function observeCredential(credential: ClaudeCredential, auth: ClaudeAuth): void
  * run is refused rather than spend without a cap, and the credential is marked so the next run is
  * metered.
  */
-function uncappedOnApiKey(
+export function uncappedOnApiKey(
   req: RunRequest,
   auth: ClaudeAuth,
   credential: ClaudeCredential,
@@ -224,11 +227,22 @@ export function runPath(buildPath: string[], runPathValue: string | undefined): 
   return [...new Set(dirs.filter(Boolean))].join(delimiter);
 }
 
-/** The prompt, plus the attachments as paths the Read tool opens (images included). */
-export function promptWithAttachments(req: RunRequest): string {
-  if (req.attachments.length === 0) return req.prompt;
-  const list = req.attachments.map((a) => `- ${a.path} (${a.mime})`).join("\n");
-  return `${req.prompt}\n\nAttached files, relative to the working directory. Open them with the Read tool:\n${list}`;
+/** The line above the attachment list: the Read tool opens them (images included). */
+export const CLAUDE_ATTACHMENTS_LINE =
+  "Attached files, relative to the working directory. Open them with the Read tool:";
+
+/**
+ * The prompt, plus the attachments as paths the Read tool opens (images included), behind the
+ * run's framed context (`req.context`: the time, a carried summary, the record) when it has one.
+ * The instructions stay in the system prompt file, the same bytes every run. `nonce`: for tests.
+ */
+export function promptWithAttachments(req: RunRequest, nonce?: string): string {
+  let message = req.prompt;
+  if (req.attachments.length > 0) {
+    const list = req.attachments.map((a) => `- ${a.path} (${a.mime})`).join("\n");
+    message = `${message}\n\n${CLAUDE_ATTACHMENTS_LINE}\n${list}`;
+  }
+  return withRunContext(req, message, nonce);
 }
 
 /**
@@ -321,6 +335,11 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
       return failedHandle("cannot resume: no conversation id");
     const conversationId = mode === "resume" ? req.conversationId! : uuid();
     const r: RunRequest = mode === "start" ? { ...req, conversationId: null } : req;
+    // The same line as the ACP base's, with this transport.
+    o.log?.info(
+      { runId: req.runId, harness: CLAUDE_HARNESS_ID, transport: "cli", computer: computerRun(req), autonomy: req.autonomy === true },
+      "harness run start",
+    );
     // The child is spawned inside the loan: a stored token reaches its env (proxy off) without
     // ever being returned. The handle that comes back holds no credential.
     try {
@@ -470,7 +489,7 @@ async function checkCli(
 }
 
 /** The run env without any Claude credential variable (the proxy carries it instead). */
-function withoutCredentials(env: Record<string, string>): Record<string, string> {
+export function withoutCredentials(env: Record<string, string>): Record<string, string> {
   const out = { ...env };
   for (const k of [TOKEN_ENV, API_KEY_ENV, "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"])
     delete out[k];

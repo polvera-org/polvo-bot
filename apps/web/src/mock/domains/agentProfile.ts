@@ -8,6 +8,7 @@ import {
 } from "@polvo/shared";
 
 import { agentTools } from "../fixtures/agents";
+import { pluginManifests } from "../fixtures/plugins";
 import { profileExtras, startPaused, TOOL_FACTS, unknownTool } from "../fixtures/agentProfile";
 import { notFound, parse, route, type MockContext } from "../http";
 import {
@@ -62,7 +63,8 @@ function call<R>(
   return r.handler({ ...ctx, params }) as R;
 }
 
-const programName = (id: string) => (id === "claude" ? "Claude Code" : id === "cursor" ? "Cursor" : id);
+/** The program's plugin by its name on the plugins page ("Claude Code"); an unknown id as it is. */
+const programName = (id: string) => pluginManifests.find((m) => m.id === id)?.name ?? id;
 
 /** Can this agent work right now? Paused, its program not ready, or its folder not ready. */
 function readinessOf(ctx: MockContext, agent: AgentRow): AgentReadiness {

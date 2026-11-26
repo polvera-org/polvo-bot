@@ -269,10 +269,14 @@ const ROWS: Row[] = [
     pick: (c) => c.harnessAutoInstall,
     valid: [" Claude, cursor,claude ", ["claude", "cursor"]],
     empty: value([]),
-    invalid: ["codex", problem('POLVO_HARNESS_AUTO_INSTALL holds "codex"')],
+    invalid: ["code x", problem('POLVO_HARNESS_AUTO_INSTALL holds "code x"')],
   },
-  { name: "POLVO_CLAUDE_BIN", pick: (c) => c.harness.claudeBin, valid: [" /opt/claude ", "/opt/claude"], empty: value(null) },
-  { name: "POLVO_CURSOR_BIN", pick: (c) => c.harness.cursorBin, valid: ["/opt/cursor", "/opt/cursor"], empty: value(null) },
+  // POLVO_<ID>_BIN, by recipe id: the two older names and the new ones read the same way.
+  { name: "POLVO_CLAUDE_BIN", pick: (c) => c.harness.bins.claude ?? null, valid: [" /opt/claude ", "/opt/claude"], empty: value(null) },
+  { name: "POLVO_CURSOR_BIN", pick: (c) => c.harness.bins.cursor ?? null, valid: ["/opt/cursor", "/opt/cursor"], empty: value(null) },
+  { name: "POLVO_CLAUDE_ACP_BIN", pick: (c) => c.harness.bins["claude-acp"] ?? null, valid: ["/opt/acp/index.js", "/opt/acp/index.js"], empty: value(null) },
+  { name: "POLVO_CODEX_BIN", pick: (c) => c.harness.bins.codex ?? null, valid: ["/opt/codex", "/opt/codex"], empty: value(null) },
+  { name: "POLVO_ANTIGRAVITY_BIN", pick: (c) => c.harness.bins.antigravity ?? null, valid: ["/opt/agy", "/opt/agy"], empty: value(null) },
   {
     name: "POLVO_BUILD_PATH",
     pick: (c) => c.harness.buildPath,

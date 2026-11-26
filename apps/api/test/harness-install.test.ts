@@ -2,7 +2,7 @@
 // the install for the owner only, refused outside the workspace container, 404 for a plugin with
 // no CLI. The installer runs over a temporary root with a recipe that writes a script, so nothing
 // is downloaded. Also: the pinned Claude release key verifies a real, recorded release manifest.
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,8 @@ import { harnessInstallSchema } from "@polvo/shared";
 import type { HarnessInstallDto } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import type { Logger } from "pino";
+import { autoInstallHarnesses } from "../src/compose/harness.js";
 import { ConfigError, loadConfig } from "../src/config.js";
 import { SKIP_MESSAGE, dbReachable, startWorld, until } from "./support/world.js";
 import type { World } from "./support/world.js";
@@ -90,6 +92,42 @@ describe.skipIf(!reachable)("harness CLI install routes", () => {
     ).toBe("2.1.322 (Claude Code)");
   });
 
+  it("a plugin with two parts: the missing one is named, and Install does both", async () => {
+    // As Claude Code's ACP adapter: owned by the plugin `claude`, checked without a `--version` run.
+    const adapter: HarnessRecipe = {
+      id: "claude-acp",
+      plugin: "claude",
+      name: "Claude Code ACP adapter",
+      version: "0.1.0",
+      bin: "index.js",
+      sizeMb: 1,
+      versionMatches: () => false,
+      verify: () => Promise.resolve(true),
+      fetch: (dir) => writeFile(path.join(dir, "index.js"), "// adapter\n", { mode: 0o755 }),
+    };
+    // A folder left by a retired recipe (`claude-acp-cli`, before both transports shared one CLI):
+    // no recipe names it, so the page and Install never see it.
+    const retired = path.join(root, "claude-acp-cli", "2.1.332");
+    await mkdir(retired, { recursive: true });
+    await writeFile(path.join(retired, "claude"), '#!/bin/sh\necho "2.1.332 (Claude Code)"\n', { mode: 0o755 });
+    w.deps.harnessInstaller = createHarnessInstaller({ root, managed: true, recipes: [recipe, adapter], log: createMemoryLogger() });
+    // The CLI is there from the test above; the adapter is not.
+    const before = harnessInstallSchema.parse((await call("GET")).json());
+    expect(before).toMatchObject({ pluginId: "claude", name: "Claude Code", installed: "2.1.322", state: "idle" });
+    expect(before.missing).toEqual(["Claude Code ACP adapter 0.1.0"]);
+    expect((await call("GET", "claude-acp")).statusCode).toBe(404);
+    expect((await call("GET", "claude-acp-cli")).statusCode).toBe(404);
+
+    expect((await call("POST")).statusCode).toBe(200);
+    const after = await until(async () => {
+      const s = (await call("GET")).json<HarnessInstallDto>();
+      return s.state === "idle" && !s.missing ? s : null;
+    }, "both parts");
+    expect(after).toMatchObject({ pluginId: "claude", name: "Claude Code", installed: "2.1.322", error: null });
+    expect(w.deps.harnessInstaller.binPath("claude-acp")).toBe(path.join(root, "claude-acp", "current", "index.js"));
+    expect(w.deps.harnessInstaller.ids()).not.toContain("claude-acp-cli");
+  });
+
   it("outside the container: reports that the owner manages it and refuses to install (409)", async () => {
     useInstaller(false);
     expect((await call("GET")).json<HarnessInstallDto>()).toMatchObject({
@@ -158,7 +196,7 @@ describe.skipIf(!hasGpgv)("the pinned Claude release key", () => {
   });
   afterAll(() => rm(work, { recursive: true, force: true }));
 
-  it("verifies Anthropic's signed manifest of the pinned version (recorded 2026-11-19)", async () => {
+  it("verifies Anthropic's signed manifest of the pinned version", async () => {
     const ok = await verifyDetached({
       data: path.join(fixtures, `manifest-${CLAUDE_CLI_PIN.version}`),
       signature: path.join(fixtures, `manifest-${CLAUDE_CLI_PIN.version}.sig`),
@@ -206,17 +244,41 @@ describe("POLVO_HARNESS_AUTO_INSTALL", () => {
     POLVO_UNSAFE_NO_ISOLATION: "1",
   };
 
-  it("is empty by default and takes claude and cursor, comma-separated", () => {
+  it("is empty by default and takes harness ids, comma-separated", () => {
     expect(loadConfig(BASE).harnessAutoInstall).toEqual([]);
     expect(
-      loadConfig({ ...BASE, POLVO_HARNESS_AUTO_INSTALL: " Claude, cursor,claude " })
+      loadConfig({ ...BASE, POLVO_HARNESS_AUTO_INSTALL: " Claude, cursor,claude,codex " })
         .harnessAutoInstall,
-    ).toEqual(["claude", "cursor"]);
-    expect(() => loadConfig({ ...BASE, POLVO_HARNESS_AUTO_INSTALL: "claude,codex" })).toThrow(
+    ).toEqual(["claude", "cursor", "codex"]);
+    // The shape is checked here; whether a recipe has the id is checked at start.
+    expect(() => loadConfig({ ...BASE, POLVO_HARNESS_AUTO_INSTALL: "claude,code x" })).toThrow(
       ConfigError,
     );
-    expect(() => loadConfig({ ...BASE, POLVO_HARNESS_AUTO_INSTALL: "codex" })).toThrow(
-      /holds "codex": it takes claude and cursor/,
+    expect(() => loadConfig({ ...BASE, POLVO_HARNESS_AUTO_INSTALL: "../claude" })).toThrow(
+      /holds "..\/claude": it takes harness ids/,
     );
+  });
+
+  it("installs the ids a recipe has, and warns about the others at start", async () => {
+    const warned: unknown[][] = [];
+    const installed: string[] = [];
+    const log = { warn: (...a: unknown[]) => warned.push(a), info: () => {} } as unknown as Logger;
+    autoInstallHarnesses(
+      {
+        ids: () => ["claude", "codex"],
+        status: () => Promise.resolve({ managed: true, installed: null, pinned: "1" } as never),
+        install: (id) => {
+          installed.push(id);
+          return Promise.resolve(null);
+        },
+      },
+      ["codex", "nope"],
+      log,
+    );
+    await until(() => installed.length === 1, "the install");
+    expect(installed).toEqual(["codex"]);
+    expect(warned).toEqual([
+      [{ harness: "nope" }, "POLVO_HARNESS_AUTO_INSTALL names a harness with no install recipe; it is skipped"],
+    ]);
   });
 });

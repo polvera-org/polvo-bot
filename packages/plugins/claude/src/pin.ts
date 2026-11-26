@@ -4,8 +4,15 @@
 // SHA-256 against the manifest. Raise the version here, and only here, after checking the plugin
 // against the new CLI (README.md, "Checked against").
 
+import { CLAUDE_ACP_LOCKFILE, CLAUDE_ACP_MANIFEST } from "./acp-lock.js";
+
 export const CLAUDE_CLI_PIN = {
-  version: "2.1.322",
+  // One CLI for both transports: the `cli` transport runs it, the `acp` transport's adapter drives
+  // it (`CLAUDE_CODE_EXECUTABLE`). 2.1.332: the newest release (2026-11-26), and the adapter needs
+  // ≥ 2.1.323 (`mcpServersDelivery: "initialize"`). The `cli` checks were re-run on it on
+  // 2026-11-26 (README.md, "Checked against"); its manifest was checked with gpgv against the key
+  // below on 2026-11-25.
+  version: "2.1.332",
   /**
    * The release signing key's fingerprint, as printed in Anthropic's setup docs. A manifest counts
    * as signed only when gpgv reports a valid signature by this primary key.
@@ -42,4 +49,45 @@ tRXBlKObfElkPN3lTUbUnJOW4U8uSjH8VRP+AujKWMDFe7x0zCs+iYY1mTOvbrTS
 =oqMI
 -----END PGP PUBLIC KEY BLOCK-----
 `,
+} as const;
+
+/**
+ * The oldest CLI the `acp` transport's adapter runs on: 0.112.0 sends its MCP servers with
+ * `mcpServersDelivery: "initialize"`, which CLIs before 2.1.323 fail with (spike 2). A server whose
+ * installed CLI is older (one installed before the pin moved) gets a plain message on `acp`.
+ */
+export const CLAUDE_ACP_MIN_CLI = "2.1.323";
+
+/** Whether `version` (`x.y.z`) is older than {@link CLAUDE_ACP_MIN_CLI}; false when unreadable. */
+export function belowAcpMinCli(version: string | undefined): boolean {
+  const parse = (v: string | undefined) => /^(\d+)\.(\d+)\.(\d+)/.exec(v ?? "")?.slice(1).map(Number);
+  const v = parse(version);
+  const min = parse(CLAUDE_ACP_MIN_CLI)!;
+  if (!v) return false;
+  for (let i = 0; i < 3; i += 1) if (v[i] !== min[i]) return v[i]! < min[i]!;
+  return false;
+}
+
+/** What `acp` says on a CLI below {@link CLAUDE_ACP_MIN_CLI}. */
+export const acpCliTooOld = (version: string): string =>
+  `Claude Code ${version} is too old for ACP. Update it on this page to ${CLAUDE_CLI_PIN.version}.`;
+
+/**
+ * The ACP adapter for the `acp` transport (design §6.2): an npm recipe (`npmRecipe` in
+ * @polvo/engine takes this as its `NpmPin`), installed beside the CLI and owned by this plugin.
+ * Launched as `node <entry>` with `CLAUDE_CODE_EXECUTABLE` set to the pinned CLI above.
+ */
+export const CLAUDE_ACP_PIN = {
+  id: "claude-acp",
+  plugin: "claude",
+  name: "Claude Code ACP adapter",
+  package: "@agentclientprotocol/claude-agent-acp",
+  version: "0.112.0",
+  entry: "dist/index.js",
+  // The adapter and its SDK without the SDK's bundled CLI (an optional package, ~380 MB): polvo
+  // names its own CLI (`CLAUDE_CODE_EXECUTABLE`). Spike 3 (O-9): 78 MB, a full session ran.
+  sizeMb: 80,
+  omitOptional: true,
+  manifest: CLAUDE_ACP_MANIFEST,
+  lockfile: CLAUDE_ACP_LOCKFILE,
 } as const;

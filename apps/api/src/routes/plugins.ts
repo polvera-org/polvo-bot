@@ -2,9 +2,11 @@
 // `kernel.reconfigure`, secret fields through the credential store's plugin slots), actions,
 // enable and disable. `requiredBy` comes from `@polvo/automations`. What a switched-off plugin
 // would give (abilities, needs, contributions) comes from `../plugins/facts.ts`. A harness
-// plugin's CLI install (the workspace container's one-click install) is `/install`, and signing
-// that CLI in from the page ("Log in with your Claude account") is `/sign-in`.
+// plugin's CLI install (the workspace container's one-click install) is `/install`, signing
+// that CLI in from the page ("Log in with your Claude account") is `/sign-in`, and removing a
+// sign-in the server keeps as a file (Codex, Antigravity) is `/sign-out`.
 import { getBootstrap, listPluginStates, writeAudit } from "@polvo/db";
+import type { HarnessInstallStatus, HarnessInstaller, LoginStatus } from "@polvo/engine";
 import { TRUSTED_SENDERS_KEY, guard, parseTrustedSenders, validatePluginConfig } from "@polvo/kernel";
 import type { PluginHealth as KernelHealth, PluginManifest as KernelManifest, SecretValue, SpaceRef } from "@polvo/kernel";
 import {
@@ -29,14 +31,32 @@ import { ApiError, SETTINGS_ISSUES_MESSAGE, conflict, notFound } from "../http/e
 import { createRateLimiter } from "../http/rate-limit.js";
 import { MARKET_PLUGIN } from "../market/service.js";
 import { factsOf, offContributes } from "../plugins/facts.js";
+import { APPROVALS_KEY } from "../plugins/registry.js";
 
 const idParam = z.object({ id: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/) });
 
 /** When each (space, plugin) health was last checked: the kernel keeps the result, not the time. */
 const checkedAt = new Map<string, string>();
 
+/** Under a harness plugin's approvals choice while it is on automatic. */
+const AUTO_APPROVALS_WARNING = "Commands run without asking. The sandbox is the only boundary.";
+
+/** The settings choices that carry a warning: key → the choice's value and its warning. */
+const WARNED: Record<string, { value: string; warn: string }> = {
+  [APPROVALS_KEY]: { value: "auto", warn: AUTO_APPROVALS_WARNING },
+};
+
 function fieldsOf(m: KernelManifest): SettingsField[] {
-  return (m.settings?.fields ?? []).map((f) => ({ ...f }) as SettingsField);
+  return (m.settings?.fields ?? []).map((f) => {
+    // The kernel's settings schema has no warning; the choices that need one are named here.
+    const warned = WARNED[f.key];
+    if (f.kind === "select" && warned && Array.isArray(f.options))
+      return {
+        ...f,
+        options: f.options.map((o) => (o.value === warned.value ? { ...o, warn: warned.warn } : { ...o })),
+      };
+    return { ...f } as SettingsField;
+  });
 }
 
 const sentence = (s: string) => {
@@ -56,8 +76,12 @@ export function splitFix(message: string): { message: string; fix?: string } {
   return { message: sentence(m[1]), fix: sentence(m[2]!) };
 }
 
-/** What was checked, from what the plugin reported. Harness plugins: installed, then signed in. */
-function checksOf(manifest: KernelManifest, h: KernelHealth): PluginHealth["checks"] {
+/**
+ * What was checked, from what the plugin reported. Harness plugins: installed, then signed in.
+ * `noLogin`: the plugin signs in from its page into a login file, and this space has neither
+ * that file nor a pasted key; its check passes without one, so the row says so itself.
+ */
+function checksOf(manifest: KernelManifest, h: KernelHealth, noLogin = false): PluginHealth["checks"] {
   if (!manifest.provides.includes("harness"))
     return [{ id: "working", label: "Working", state: h.status === "ok" ? "ok" : "problem", ...(h.status === "ok" ? {} : { note: splitFix(h.message).message }) }];
   const version = h.detail?.version;
@@ -72,12 +96,13 @@ function checksOf(manifest: KernelManifest, h: KernelHealth): PluginHealth["chec
     {
       id: "signed-in",
       label: "Signed in",
-      state: notFound ? "unknown" : h.status === "ok" ? "ok" : "problem",
+      state: notFound ? "unknown" : h.status === "ok" && !noLogin ? "ok" : "problem",
+      ...(!notFound && h.status === "ok" && noLogin ? { note: "Not signed in yet" } : {}),
     },
   ];
 }
 
-function healthDto(manifest: KernelManifest, h: KernelHealth, at: string): PluginHealth {
+function healthDto(manifest: KernelManifest, h: KernelHealth, at: string, noLogin = false): PluginHealth {
   const { message, fix } = splitFix(h.message);
   const detail = Object.fromEntries(Object.entries(h.detail ?? {}).filter(([, v]) => typeof v === "string"));
   return {
@@ -85,7 +110,7 @@ function healthDto(manifest: KernelManifest, h: KernelHealth, at: string): Plugi
     message,
     ...(fix ? { fix } : {}),
     ...(Object.keys(detail).length ? { detail } : {}),
-    checks: checksOf(manifest, h),
+    checks: checksOf(manifest, h, noLogin),
     checkedAt: at,
   };
 }
@@ -103,7 +128,13 @@ async function contributesOf(deps: ApiDeps, space: SpaceRef, id: string, enabled
       deps.kernel.failures.report(space.id, h.pluginId, "harness.models", err);
       models = [];
     }
-    harnesses.push({ id: h.value.id, name: h.value.name, models, reportsCost: h.value.capabilities.cost !== "none" });
+    harnesses.push({
+      id: h.value.id,
+      name: h.value.name,
+      models,
+      reportsCost: h.value.capabilities.cost !== "none",
+      untrusted: h.value.capabilities.untrusted === true,
+    });
   }
   return {
     harnesses,
@@ -154,7 +185,9 @@ async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map
   const config = { ...((row?.config as Record<string, unknown> | undefined) ?? {}) };
   for (const k of Object.keys(locked)) config[k] = false;
   const key = `${space.id}:${id}`;
-  const health = status?.health ? healthDto(manifest, status.health, checkedAt.get(key) ?? new Date().toISOString()) : null;
+  const health = status?.health
+    ? healthDto(manifest, status.health, checkedAt.get(key) ?? new Date().toISOString(), slots.length === 0 && (await lacksLogin(deps, space, id)))
+    : null;
   let guide: unknown = null;
   try {
     guide = facts?.setupGuide?.() ?? null;
@@ -196,6 +229,38 @@ async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map
       ...(status?.failures ? { failures: status.failures } : {}),
     },
   };
+}
+
+/**
+ * True when the plugin signs in from its page into a login file (Codex, Antigravity) and this
+ * space has none. Never in development, where runs use the developer's own login instead.
+ */
+async function lacksLogin(deps: ApiDeps, space: SpaceRef, id: string): Promise<boolean> {
+  if (deps.config.isolation === "none" || !deps.harnessLogin) return false;
+  try {
+    return (await deps.harnessLogin.signedIn(id, space.id)) === false;
+  } catch (err) {
+    deps.log.warn({ err, pluginId: id }, "could not read whether the plugin is signed in: shown as its check says");
+    return false;
+  }
+}
+
+/**
+ * One install status for a plugin's page, from every recipe it owns (Claude Code: the CLI and its
+ * ACP adapter): the part that is installing or failed leads, else the plugin's own; the other
+ * parts not at their pin are `missing`. Null: the plugin has nothing to install.
+ */
+async function pluginInstall(installer: HarnessInstaller | undefined, pluginId: string) {
+  if (!installer) return null;
+  const ids = installer.idsOf(pluginId);
+  const parts = (await Promise.all(ids.map((id) => installer.status(id)))).filter(
+    (s): s is HarnessInstallStatus => s !== null,
+  );
+  const own = parts.find((s) => s.id === pluginId) ?? parts[0];
+  if (!own) return null;
+  const shown = parts.find((s) => s.state === "installing") ?? parts.find((s) => s.state === "failed") ?? own;
+  const missing = parts.filter((s) => s !== shown && s.managed && s.installed !== s.pinned).map((s) => `${s.name} ${s.pinned}`);
+  return { ids, own, dto: harnessInstallDto(pluginId, shown, missing) };
 }
 
 /** The secret as the store takes it for a field's credential type. */
@@ -329,34 +394,38 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
   // Reading is open to the space's members; installing changes what every space runs, so it is
   // the server's owner's (the account setup made), and in a space they own (review m2). The
   // download is this process's own, never a run's (no egress rule applies).
-  const installStatus = async (id: string) => {
-    const s = await deps.harnessInstaller?.status(id);
+  const installOf = async (id: string) => {
+    const s = await pluginInstall(deps.harnessInstaller, id);
     if (!s) throw notFound("A CLI to install for that plugin");
     return s;
   };
 
   app.get("/api/plugins/:id/install", { schema: { params: idParam, response: { 200: harnessInstallSchema } } }, async (req) =>
-    harnessInstallDto(await installStatus(req.params.id)),
+    (await installOf(req.params.id)).dto,
   );
 
   app.post("/api/plugins/:id/install", { schema: { params: idParam, response: { 200: harnessInstallSchema } } }, async (req) => {
-    const s = await installStatus(req.params.id);
-    await requireSpaceOwner(req, `Only the space's owner can install ${s.name}.`);
+    const { ids, own } = await installOf(req.params.id);
+    await requireSpaceOwner(req, `Only the space's owner can install ${own.name}.`);
     const claim = await getBootstrap();
     if (claim?.ownerUserId !== userOf(req).id)
-      throw new ApiError("forbidden", `Only the owner of this server can install ${s.name}: it changes what every space runs.`);
-    if (!s.managed) throw conflict(`On this machine you install ${s.name} yourself; polvo uses the one on its PATH or the path in the settings.`);
-    return harnessInstallDto((await deps.harnessInstaller!.install(req.params.id))!);
+      throw new ApiError("forbidden", `Only the owner of this server can install ${own.name}: it changes what every space runs.`);
+    if (!own.managed) throw conflict(`On this machine you install ${own.name} yourself; polvo uses the one on its PATH or the path in the settings.`);
+    // Every part the plugin owns; one already at its pin ends at once.
+    for (const id of ids) await deps.harnessInstaller!.install(id);
+    return (await installOf(req.params.id)).dto;
   });
 
   signInRoutes(app, deps);
 }
 
 // Signing the CLI in from the page (workspace container only): the server runs the CLI's own
-// sign-in as the reserved sign-in uid, shows the link, takes the code and stores the token in
-// the plugin's secret slot, exactly as a pasted one. Everything is the space owner's, the start
-// also the server owner's (it runs a process on the server, like an install). Only the person
-// who started a sign-in sees it. Starting and sending a code are rate limited per account.
+// sign-in as the reserved sign-in uid and shows the link. A token sign-in (Claude Code) takes the
+// code and stores the token in the plugin's secret slot, exactly as a pasted one. A file sign-in
+// (Codex, Antigravity) has no slot: the login file the CLI wrote is kept in the space's state
+// folder, and `/sign-out` removes it. Everything is the space owner's, the start also the server
+// owner's (it runs a process on the server, like an install). Only the person who started a
+// sign-in sees it. Starting and sending a code are rate limited per account.
 function signInRoutes(app: ZApp, deps: ApiDeps): void {
   const startLimit = createRateLimiter({ limit: 6, windowMs: 10 * 60_000 });
   const codeLimit = createRateLimiter({ limit: 10, windowMs: 60_000 });
@@ -368,51 +437,67 @@ function signInRoutes(app: ZApp, deps: ApiDeps): void {
   };
   const signIn = async (req: FastifyRequest & { params: { id: string } }) => {
     const login = deps.harnessLogin;
-    const slot = deps.harnessLoginSlots?.[req.params.id];
-    if (!login?.ids().includes(req.params.id) || !slot) throw notFound("A sign-in for that plugin");
+    const id = req.params.id;
+    if (!login?.ids().includes(id)) throw notFound("A sign-in for that plugin");
     await requireSpaceOwner(req, "Only the space's owner can sign this in.");
-    return { login, id: req.params.id, slot, owner: { spaceId: spaceOf(req).id, userId: userOf(req).id } };
+    const space = spaceOf(req);
+    const slot = deps.harnessLoginSlots?.[id] ?? null;
+    const dto = async (s: LoginStatus | null) =>
+      harnessSignInDto(
+        s!,
+        slot,
+        await login.signedIn(id, space.id).catch((err: unknown) => {
+          req.log.warn({ err, pluginId: id }, "could not read whether the plugin is signed in: shown as unknown");
+          return null;
+        }),
+      );
+    return { login, id, slot, space, dto, owner: { spaceId: space.id, userId: userOf(req).id } };
+  };
+  /** The plugin's check, as after a settings save. A failure leaves the status as it was. */
+  const recheck = async (req: FastifyRequest, space: SpaceRef, id: string) => {
+    const on = deps.kernel.status(space.id).find((s) => s.pluginId === id)?.enabled ?? false;
+    if (on)
+      await checkNow(deps, space, id).catch((err: unknown) =>
+        req.log.warn({ err, pluginId: id }, "plugin check after a sign-in failed: status left as it was"),
+      );
   };
 
   app.get("/api/plugins/:id/sign-in", { schema: { params: idParam, response: { 200: harnessSignInSchema } } }, async (req) => {
-    const { login, id, slot, owner } = await signIn(req);
-    return harnessSignInDto((await login.status(id, owner))!, slot);
+    const { login, id, owner, dto } = await signIn(req);
+    return dto(await login.status(id, owner));
   });
 
   app.post("/api/plugins/:id/sign-in", { schema: { params: idParam, response: { 200: harnessSignInSchema } } }, async (req, reply) => {
-    const { login, id, slot, owner } = await signIn(req);
+    const { login, id, slot, owner, space, dto } = await signIn(req);
     const claim = await getBootstrap();
     const manifest = deps.kernel.manifests().find((m) => m.id === id);
-    const field = manifest ? fieldsOf(manifest).find((f) => f.key === slot && f.kind === "secret") : undefined;
-    if (!manifest || !field) throw notFound("A sign-in for that plugin");
+    const field = manifest && slot ? fieldsOf(manifest).find((f) => f.key === slot && f.kind === "secret") : undefined;
+    if (!manifest || (slot && !field)) throw notFound("A sign-in for that plugin");
     if (claim?.ownerUserId !== owner.userId)
       throw new ApiError("forbidden", `Only the owner of this server can sign ${manifest.name} in from here: it runs on the server.`);
     limit(startLimit, req, reply);
-    const space = spaceOf(req);
     // The token goes where a pasted one goes (the PATCH above), then the check runs as after a save.
+    // A file sign-in saves nothing here: the engine keeps the file, then the check runs.
     const save = async (token: string) => {
+      if (!slot || !field) throw new Error("this sign-in has no token field");
       await deps.credentials.setSlot(space, {
         pluginId: id,
         slot,
         secret: slotSecret(slot, "token", token),
         label: `${manifest.name}: ${field.label}`,
       });
-      const on = deps.kernel.status(space.id).find((s) => s.pluginId === id)?.enabled ?? false;
-      if (on)
-        await checkNow(deps, space, id).catch((err: unknown) =>
-          req.log.warn({ err, pluginId: id }, "plugin check after a sign-in failed: status left as it was"),
-        );
+      await recheck(req, space, id);
     };
-    return harnessSignInDto((await login.start(id, owner, save))!, slot);
+    return dto(await login.start(id, owner, save, () => recheck(req, space, id)));
   });
 
   app.post(
     "/api/plugins/:id/sign-in/code",
     { schema: { params: idParam, body: harnessSignInCodeInput, response: { 200: harnessSignInSchema } } },
     async (req, reply) => {
-      const { login, id, slot, owner } = await signIn(req);
+      const { login, id, owner, dto } = await signIn(req);
       limit(codeLimit, req, reply);
-      return harnessSignInDto((await login.submit(id, owner, req.body.sessionId, req.body.code))!, slot);
+      return dto(await login.submit(id, owner, req.body.sessionId, req.body.code));
     },
   );
 
@@ -420,8 +505,18 @@ function signInRoutes(app: ZApp, deps: ApiDeps): void {
     "/api/plugins/:id/sign-in/cancel",
     { schema: { params: idParam, body: harnessSignInCancelInput, response: { 200: harnessSignInSchema } } },
     async (req) => {
-      const { login, id, slot, owner } = await signIn(req);
-      return harnessSignInDto((await login.cancel(id, owner, req.body.sessionId))!, slot);
+      const { login, id, owner, dto } = await signIn(req);
+      return dto(await login.cancel(id, owner, req.body.sessionId));
     },
   );
+
+  // Removes the login file a file sign-in left (nothing else: a pasted key is cleared in the
+  // settings). The next run finds no login and says so. 404 for a plugin that keeps none.
+  app.post("/api/plugins/:id/sign-out", { schema: { params: idParam, response: { 200: harnessSignInSchema } } }, async (req) => {
+    const { login, id, owner, space, dto } = await signIn(req);
+    if ((await login.signOut(id, space.id)) === null) throw notFound("A sign-in to remove for that plugin");
+    await writeAudit(space, { actor: { kind: "owner", ref: owner.userId }, action: "plugin.sign_out", target: id, detail: {} });
+    await recheck(req, space, id);
+    return dto(await login.status(id, owner));
+  });
 }

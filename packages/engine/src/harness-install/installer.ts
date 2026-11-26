@@ -57,12 +57,14 @@ export interface RecipeStep {
 }
 
 export interface HarnessRecipe {
-  /** The plugin id, and the folder under the root. */
+  /** The recipe id, and the folder under the root. */
   id: string;
+  /** The plugin whose page shows and installs it. Default: `id`. One plugin may own several. */
+  plugin?: string;
   name: string;
   /** The pinned version: the folder's name, and what `--version` must print. */
   version: string;
-  /** The executable inside the version folder. */
+  /** The executable inside the version folder (with `verify`: the entry file a plugin runs). */
   bin: string;
   /** About how much disk an install needs, for the "disk full" message. */
   sizeMb: number;
@@ -70,6 +72,11 @@ export interface HarnessRecipe {
   fetch(dir: string, step: RecipeStep): Promise<void>;
   /** Whether `<bin> --version` printed the pinned version. */
   versionMatches(stdout: string): boolean;
+  /**
+   * Checks the filled folder instead of running `<bin> --version` (an npm adapter has no
+   * documented `--version`). False: the install fails and nothing changes.
+   */
+  verify?(dir: string): Promise<boolean>;
 }
 
 export interface HarnessInstallStatus {
@@ -126,6 +133,8 @@ export interface HarnessInstallerOptions {
 
 export interface HarnessInstaller {
   ids(): string[];
+  /** The recipe ids a plugin owns (its `plugin`, else its `id`), in recipe order. */
+  idsOf(plugin: string): string[];
   /** Null for an id that has no recipe. */
   status(id: string): Promise<HarnessInstallStatus | null>;
   /**
@@ -409,7 +418,12 @@ export function createHarnessInstaller(o: HarnessInstallerOptions): HarnessInsta
         await r.fetch(pkg, step);
         await openUp(pkg);
         job.phase = "verify";
-        await checkOnce(r, path.join(pkg, r.bin));
+        if (!r.verify) await checkOnce(r, path.join(pkg, r.bin));
+        else if (!(await r.verify(pkg)))
+          throw new InstallFailure(
+            "run",
+            `The downloaded ${r.name} did not pass its check on this server. Nothing was changed.`,
+          );
         await rename(pkg, final);
       } finally {
         await rm(stage, { recursive: true, force: true });
@@ -425,6 +439,8 @@ export function createHarnessInstaller(o: HarnessInstallerOptions): HarnessInsta
 
   return {
     ids: () => [...recipes.keys()],
+    idsOf: (plugin) =>
+      [...recipes.values()].filter((r) => (r.plugin ?? r.id) === plugin).map((r) => r.id),
     status,
     async install(id) {
       const r = recipes.get(id);

@@ -1,13 +1,19 @@
 // pnpm checks: the whole check (install, build, typecheck, lint, every test suite on Postgres and
 // on SQLite) on one machine, as fast as its CPUs allow, with one summary at the end. Made for the
-// shared check host (2 vCPUs): one run at a time (a lock), a throwaway Postgres, its own temp dir,
-// everything removed on exit. Detach it and read the summary later; an ssh drop does not stop it.
-// It may use up to 90% of the machine: the rest is the app's (see "The limit" below).
+// check hosts (deploy/checks/): runs in slots (each its own clone, lock and Postgres), a throwaway
+// Postgres, its own temp dir, everything removed on exit. Detach it and read the summary later; an
+// ssh drop does not stop it. From a laptop: scripts/checks-remote.mjs sends a commit to a host.
 //
 //   pnpm checks [--base ref]            what changed since the merge base with origin/dev (the
 //                                       default, also --changed), as CI scopes it (ci-scope.mjs):
 //                                       the changed packages are tested, their dependents only
 //                                       typechecked; root changes run the script tests
+//   pnpm checks --scope step            a flow step's check: build, lint and typecheck as above,
+//                                       the changed packages' tests on SQLite only, and in engine,
+//                                       api and web only the test files related to the changed
+//                                       files (vitest --changed). Not a full pass: the summary says so
+//   pnpm checks --scope full            the default: both databases, every test file of the
+//                                       changed packages (run once on the merged flow branch)
 //   pnpm checks --all                   everything (by hand only; nothing runs it by default)
 //   pnpm checks --only engine --only db only these packages (name, folder, or the name's last part)
 //   pnpm checks --backends sqlite       the database suites on these backends only (pg,sqlite)
@@ -16,25 +22,29 @@
 //   pnpm checks --tests-only            no typecheck, lint or script tests
 //   pnpm checks --detach                run in the background; prints where the summary will be
 //   pnpm checks --dry-run               print the plan, run nothing
-//   polvo-checks [options]              on the check host, as root: the launcher, which runs this
+//   polvo-checks [options]              on a check host, as root: the launcher, which runs this
 //                                       as an unprivileged user in the limit (deploy/checks/)
 //   --limit 90%    the run's share of the machine: CPU and memory (default 90%, or POLVO_CHECKS_LIMIT);
 //                  --limit priority: no CPU quota, lowest CPU and IO priority; --limit none: no limit
-//   --memory MB    the run's memory ceiling (default: the limit's share, at most all but 1 GB; 50%
-//                  with priority)
-//   --cap N        jobs at once (default: from the limit); --workers N  vitest workers per job
+//   --memory MB    the memory ceiling (default: the limit's share, at most all but 1 GB; 50% with
+//                  priority); with POLVO_CHECKS_SLOTS=n (the launcher's) n runs share the cap
+//   --cap N        jobs at once; --workers N  vitest workers per job; --shards engine=6,api=4
+//                  test jobs per package (default: all three from the CPUs and memory, sizing())
 //   --vitest=ARG   one more argument for every vitest job (repeatable), e.g. --vitest=--no-isolate
 //   --lock path    the lock (default /opt/polvo/checks.lock, or POLVO_CHECKS_LOCK)
 //   --dir path     logs, summaries and temp files (default ~/.cache/polvo-checks, or POLVO_CHECKS_DIR)
 //
 // How it runs (the stages in the summary):
 //   prepare   lock, --ref, free disk (>= 5 GB), scope, install (skipped when the lockfile and Node
-//             did not change since the last install here); Postgres starts here when a job needs it
+//             did not change since the last install in this checkout); Postgres starts here when
+//             a job needs it
 //   parallel  build of what the tests and typecheck need, then typecheck, lint, script tests and
 //             every test job (package x backend x shard, the serial lane's files excluded) under
 //             one concurrency cap, longest first (durations of the last run); tests that need no
 //             build start while it builds
-//   serial    the serial lane (scripts/test-lanes.mjs), one job at a time, nothing else running
+//   serial    the serial lane (scripts/test-lanes.mjs), one job at a time, nothing else running:
+//             not in this run, and not in another slot's parallel stage (a shared lock in --dir,
+//             serial.lock, that this stage takes exclusively, for at most 10 minutes)
 //   rerun     each failed test file alone, to tell a load flake from a real failure (the run stays
 //             red either way)
 //
@@ -47,14 +57,15 @@
 //
 // The limit: the whole run (this script, everything it starts, its Postgres container) runs in the
 // systemd slice polvo_checks.slice. With --limit 90% (the default) the slice gets CPUQuota = 90% of
-// all CPUs and MemoryMax = 90% of the memory (at most all but 1 GB), no swap, a low IO weight; with
-// --limit priority it gets no CPU quota but CPU and IO weight 1 (it only gets CPU the app leaves
-// idle). Both run at nice 19 and idle IO class, and the job cap and vitest workers follow the CPU
-// share of the machine's CPUs. The slice and the Postgres container take root, and this script
-// runs a branch's code, so it never runs as root: the launcher deploy/checks/polvo-checks (root)
-// sets the slice, takes the lock, runs this script as an unprivileged user, and starts Postgres
-// when this script asks (POLVO_CHECKS_PG_REQUEST, askForPostgres) or, for an older launcher, up
-// front (POLVO_CHECKS_PG_URL). Without the launcher it refuses, unless --limit none (a laptop, CI).
+// all CPUs and MemoryMax = 90% of the memory (at most all but 1 GB, or the host's RESERVE_MB), no
+// swap, a low IO weight; with --limit priority it gets no CPU quota but CPU and IO weight 1 (it
+// only gets CPU the app leaves idle). Both run at nice 19 and idle IO class. The job cap, vitest
+// workers and shards follow the CPU share and the run's memory (sizing()). The slice and the
+// Postgres container take root, and this script runs a branch's code, so it never runs as root:
+// the launcher deploy/checks/polvo-checks (root) sets the slice, takes a slot, runs this script as
+// an unprivileged user, and starts Postgres when this script asks (POLVO_CHECKS_PG_REQUEST,
+// askForPostgres) or, for an older launcher, up front (POLVO_CHECKS_PG_URL). Without the launcher
+// it refuses, unless --limit none (a laptop, CI).
 //
 // Output: <dir>/runs/<id>/ holds one log per job, vitest's JSON reports, summary.txt,
 // summary.json and exit-code (written last; absent while running). <dir>/latest points at the
@@ -69,6 +80,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statfsSync,
   symlinkSync,
@@ -94,12 +106,30 @@ export const MIN_FREE_BYTES = 5 * 1024 ** 3;
 export const PG_IMAGE =
   "pgvector/pgvector:0.8.0-pg17@sha256:40b404964359299eefdd5f8518facf1886c562848cf4de13b6eaf91cb70c2b87";
 /**
- * Test jobs per package: the big suites split with vitest --shard so the cap stays busy to the
- * end, instead of one long job finishing alone. Measured on the check host (2 vCPUs).
+ * Test jobs per package on a small host: the big suites split with vitest --shard so the cap stays
+ * busy to the end, instead of one long job finishing alone. Measured on the 2-vCPU check host.
+ * sizing() adds shards when a run has CPUs for them.
  */
 export const SHARDS = { "@polvo/engine": 3, "@polvo/api": 2 };
+/**
+ * The big suites' share of the test work, in job minutes per backend on the 2-vCPU host
+ * (2026-11-26): sizing() splits each into shards of about equal size.
+ */
+export const SHARD_WEIGHT = { "@polvo/engine": 7, "@polvo/api": 7.5, "@polvo/web": 8 };
+/**
+ * Vitest workers per CPU at once: 2.2 on a small host (2 vCPUs; the database suites wait on their
+ * database a lot), 1.5 from 8 CPUs up (16 threads: at 2.6 the web suites' waits ran out).
+ */
+export const OVERCOMMIT = { small: 2.2, big: 1.5 };
+/** Memory a test job holds, roughly: its vitest process, and each worker. */
+export const JOB_MB = 300;
+export const WORKER_MB = 250;
+/** The packages a step run narrows to the test files related to the changed files. */
+export const NARROWED = ["@polvo/engine", "@polvo/api", "@polvo/web"];
 /** Runs kept under <dir>/runs. */
-const KEEP_RUNS = 10;
+const KEEP_RUNS = 30;
+/** How long the serial stage waits for other slots' parallel stages (and they for it). */
+const SERIAL_WAIT_SECS = 600;
 /** Failed test files re-run alone at the end, at most. */
 const RERUN_MAX = 6;
 
@@ -136,27 +166,52 @@ export function pickPackages(packages, only) {
 const slug = (name) => name.replace(/^@polvo\//, "").replace(/[^\w-]+/g, "-");
 
 /**
- * The test jobs for the chosen packages: { id, kind: "test", pkg, dir, backend, shard, lane }.
- * `backend` is "pg", "sqlite" or null (no database suites). The serial lane is one job per
- * package, never sharded, on the first backend only: its files time the sandbox or test the
+ * The test jobs for the chosen packages: { id, kind: "test", pkg, dir, backend, shard, lane,
+ * changed }. `backend` is "pg", "sqlite" or null (no database suites). The serial lane is one job
+ * per package, never sharded, on the first backend only: its files time the sandbox or test the
  * walls, none of them reads the database, and every job there is time nothing else can use.
+ * `changed` (a commit): the packages in `narrowed` run only the test files related to what changed
+ * since it (vitest --changed); their jobs carry it.
  */
-export function testJobs(packages, { backends, shards = SHARDS, serial = SERIAL }) {
+export function testJobs(
+  packages,
+  { backends, shards = SHARDS, serial = SERIAL, changed = null, narrowed = NARROWED },
+) {
   const jobs = [];
   for (const p of packages) {
     const dbs = p.db ? backends : [null];
+    const since = changed && narrowed.includes(p.name) ? changed : null;
+    const extra = since ? { changed: since } : {};
     for (const backend of dbs) {
       const n = shards[p.name] ?? 1;
       for (let i = 1; i <= n; i++) {
         const shard = n > 1 ? `${i}/${n}` : "";
         const id = [slug(p.name), backend, shard && `${i}of${n}`].filter(Boolean).join("-");
-        jobs.push({ id, kind: "test", pkg: p.name, dir: p.path, backend, shard, lane: "parallel" });
+        jobs.push({
+          id,
+          kind: "test",
+          pkg: p.name,
+          dir: p.path,
+          backend,
+          shard,
+          lane: "parallel",
+          ...extra,
+        });
       }
     }
     if ((serial[p.name] ?? []).length > 0 && dbs.length > 0) {
       const backend = dbs[0];
       const id = [slug(p.name), backend, "serial"].filter(Boolean).join("-");
-      jobs.push({ id, kind: "test", pkg: p.name, dir: p.path, backend, shard: "", lane: "serial" });
+      jobs.push({
+        id,
+        kind: "test",
+        pkg: p.name,
+        dir: p.path,
+        backend,
+        shard: "",
+        lane: "serial",
+        ...extra,
+      });
     }
   }
   return jobs;
@@ -168,6 +223,11 @@ export function vitestArgs(job, { workers, report, extra = [] }) {
   if (job.shard) args.push(`--shard=${job.shard}`);
   if (job.lane === "serial") args.push("--passWithNoTests", ...serialArgs(job.pkg));
   else args.push(...parallelArgs(job.pkg));
+  // Narrowed: only what the change reaches, which may be no file at all.
+  if (job.changed) {
+    args.push(`--changed=${job.changed}`);
+    if (job.lane !== "serial") args.push("--passWithNoTests");
+  }
   args.push(...extra, "--reporter=default", "--reporter=json", `--outputFile.json=${report}`);
   return args;
 }
@@ -283,8 +343,17 @@ function table(rows) {
 /** The summary text: stages, jobs, suites x backends, reruns, verdict. */
 export function summaryText(s) {
   const out = [];
-  out.push(`polvo checks ${s.id}  ${s.head}${s.dirty ? " (+ local changes)" : ""}  mode ${s.mode}`);
+  const scope = s.scope ?? "full";
+  out.push(
+    `polvo checks ${s.id}  ${s.head}${s.dirty ? " (+ local changes)" : ""}  scope ${scope}  mode ${s.mode}`,
+  );
+  if (scope === "step")
+    out.push(
+      "  STEP CHECK, NOT A FULL PASS: only the changed packages' tests, not their dependents';",
+      "  run --scope full once on the merged branch.",
+    );
   for (const r of s.reasons ?? []) out.push(`  - ${r}`);
+  for (const n of s.narrowed ?? []) out.push(`  - narrowed: ${n}`);
   out.push("", "stages");
   out.push(table([["stage", "time"], ...s.stages.map((st) => [st.name, fmtSecs(st.secs)])]));
   out.push("", "jobs");
@@ -328,7 +397,9 @@ export function summaryText(s) {
       );
   }
   for (const w of s.warnings ?? []) out.push(`warning: ${w}`);
-  const used = s.load?.slicePeakMb ? `, the run's peak memory ${s.load.slicePeakMb} MB` : "";
+  const used = s.load?.slicePeakMb
+    ? `, the ${s.slots > 1 ? "slice's (all slots')" : "run's"} peak memory ${s.load.slicePeakMb} MB`
+    : "";
   const oom = s.load?.oomKills
     ? `, ${s.load.oomKills} out-of-memory kills in the slice (since boot)`
     : "";
@@ -338,13 +409,22 @@ export function summaryText(s) {
     oom;
   out.push(
     "",
-    `load: peak ${s.load?.peak ?? "?"} (1 min avg), end ${s.load?.end ?? "?"}${mem}; ${s.cpus} CPUs, cap ${s.cap}, ${s.workers} vitest workers per job${s.vitest?.length ? ` (+ ${s.vitest.join(" ")})` : ""}`,
+    `load: peak ${s.load?.peak ?? "?"} (1 min avg), end ${s.load?.end ?? "?"}${mem}; ${s.cpus} CPUs, cap ${s.cap}, ${s.workers} vitest workers per job${s.vitest?.length ? ` (+ ${s.vitest.join(" ")})` : ""}${shardText(s.shards)}${s.slots > 1 ? `; the ${s.slots} slots share ${s.cap} jobs at once` : ""}`,
   );
   out.push(`limit: ${s.limit ?? "none"}`);
   out.push(`logs: ${s.runDir}`);
-  out.push(`${s.ok ? "GREEN" : "RED"}  total ${fmtSecs(s.totalSecs)}`);
+  const which =
+    scope === "step"
+      ? "scope step: not a full check"
+      : `scope ${scope}`;
+  out.push(`${s.ok ? "GREEN" : "RED"}  ${which}  total ${fmtSecs(s.totalSecs)}`);
   return `${out.join("\n")}\n`;
 }
+
+const shardText = (shards) => {
+  const parts = Object.entries(shards ?? {}).map(([p, n]) => `${p.replace(/^@polvo\//, "")} ${n}`);
+  return parts.length > 0 ? `, shards ${parts.join(", ")}` : "";
+};
 
 /** Test jobs folded into package x backend (shards and lanes added up). */
 export function suiteRows(jobs) {
@@ -389,6 +469,115 @@ function run(cmd, args, { cwd = ROOT, env = process.env, log }) {
       done(127);
     });
     child.on("exit", (code, signal) => done(code ?? (signal ? 128 : 1), signal));
+  });
+}
+
+/** Whether a process is alive (signal 0; the runs of all slots are the same user). */
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+}
+
+/**
+ * Jobs at once across the host's slots: `n` token files in `dir`, each held by one job of one run
+ * (created exclusively, holding the run's pid; a token whose pid is gone is taken over). Several
+ * runs at once then load the host like one. `acquire()` resolves to a release function, in the
+ * order asked (this run's longest-first order); `releaseAll()` drops this run's tokens.
+ */
+export function hostTokens(dir, n, { pid = process.pid, alive = pidAlive, pollMs = 500 } = {}) {
+  mkdirSync(dir, { recursive: true });
+  const queue = [];
+  const held = new Set();
+  let timer = null;
+  const claim = (file) => {
+    try {
+      writeFileSync(file, `${pid}\n`, { flag: "wx" });
+      held.add(file);
+      return true;
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+      return false;
+    }
+  };
+  const take = () => {
+    for (let i = 0; i < n; i++) {
+      const file = path.join(dir, String(i));
+      if (claim(file)) return file;
+      let owner = 0;
+      try {
+        owner = Number(readFileSync(file, "utf8").trim());
+      } catch {
+        // just released
+      }
+      // Empty: being written. A dead owner's token is free: once.
+      if (owner > 0 && owner !== pid && !alive(owner)) {
+        rmSync(file, { force: true });
+        if (claim(file)) return file;
+      }
+    }
+    return null;
+  };
+  const release = (file) => () => {
+    if (!held.delete(file)) return;
+    rmSync(file, { force: true });
+    pump();
+  };
+  function pump() {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    while (queue.length > 0) {
+      const file = take();
+      if (!file) break;
+      queue.shift()(release(file));
+    }
+    if (queue.length > 0) timer = setTimeout(pump, pollMs);
+  }
+  return {
+    acquire: () =>
+      new Promise((resolve) => {
+        queue.push(resolve);
+        pump();
+      }),
+    releaseAll: () => {
+      if (timer) clearTimeout(timer);
+      queue.length = 0;
+      for (const file of held) rmSync(file, { force: true });
+      held.clear();
+    },
+  };
+}
+
+/**
+ * Holds `file` locked with flock(1), shared or exclusive, until `release()`: resolves to
+ * { release } once held, or null when there is no flock or the wait passed `timeoutSecs`.
+ */
+function holdLock(file, { exclusive, timeoutSecs }) {
+  if (!has("flock")) return Promise.resolve(null);
+  const child = spawn(
+    "flock",
+    [exclusive ? "-x" : "-s", "-w", String(timeoutSecs), file, "sh", "-c", "echo held; exec sleep 2147483647"],
+    { stdio: ["ignore", "pipe", "ignore"], detached: true },
+  );
+  children.add(child);
+  const release = () => {
+    children.delete(child);
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {
+      // already gone
+    }
+  };
+  return new Promise((resolve) => {
+    child.stdout.once("data", () => resolve({ release }));
+    child.on("error", () => resolve(null));
+    child.on("exit", () => {
+      children.delete(child);
+      resolve(null);
+    });
   });
 }
 
@@ -557,12 +746,14 @@ function options(argv) {
     options: {
       all: { type: "boolean", default: false },
       changed: { type: "boolean", default: false },
+      scope: { type: "string", default: "full" },
       base: { type: "string" },
       ref: { type: "string" },
       only: { type: "string", multiple: true, default: [] },
-      backends: { type: "string", default: "pg,sqlite" },
+      backends: { type: "string" },
       cap: { type: "string" },
       workers: { type: "string" },
+      shards: { type: "string" },
       limit: { type: "string" },
       memory: { type: "string" },
       vitest: { type: "string", multiple: true, default: [] },
@@ -576,7 +767,12 @@ function options(argv) {
   });
   if (values.all && values.changed) throw new Error("--all and --changed: pick one");
   if (values.changed && values.only.length > 0) throw new Error("--changed and --only: pick one");
-  const backends = values.backends
+  if (values.scope !== "step" && values.scope !== "full")
+    throw new Error(`--scope ${values.scope}: step or full`);
+  if (values.scope === "step" && (values.all || values.only.length > 0))
+    throw new Error("--scope step checks what changed since --base: not with --all or --only");
+  // A step runs the database suites on SQLite, the backend the owner deploys on; full on both.
+  const backends = (values.backends ?? (values.scope === "step" ? "sqlite" : "pg,sqlite"))
     .split(",")
     .map((b) => b.trim())
     .filter(Boolean);
@@ -594,19 +790,74 @@ function options(argv) {
   const limit = parseLimit(values.limit ?? process.env.POLVO_CHECKS_LIMIT ?? "90%");
   const memoryMb =
     int(values.memory, "memory") ?? defaultMemoryMb(limit, Math.floor(os.totalmem() / 1024 ** 2));
+  // The launcher's slots: runs at once on this host, sharing its job tokens (hostTokens()).
+  const slots = int(process.env.POLVO_CHECKS_SLOTS, "slots (POLVO_CHECKS_SLOTS)") ?? 1;
   // The CPU share decides how many jobs and workers: 0.4 of a CPU is one job with one worker.
   const share = limit.kind === "quota" ? (cpus * limit.pct) / 100 : cpus;
+  const size = sizing({
+    cpus: share,
+    memoryMb,
+    cap: int(values.cap, "cap"),
+    workers: int(values.workers, "workers"),
+    shards: values.shards === undefined ? undefined : parseShards(values.shards),
+  });
   return {
     ...values,
     backends,
     cpus,
+    share,
+    slots,
     limit,
     memoryMb,
-    cap: int(values.cap, "cap") ?? Math.max(1, Math.round(share)),
-    workers: int(values.workers, "workers") ?? Math.max(1, Math.min(2, Math.round(share))),
+    ...size,
     lock: values.lock ?? process.env.POLVO_CHECKS_LOCK ?? "/opt/polvo/checks.lock",
     dir: values.dir ?? process.env.POLVO_CHECKS_DIR,
   };
+}
+
+/** Packages typechecked, or linted, at once in their job: 1 up to a cap of 3, at most 4. */
+export const staticConcurrency = (cap) => Math.max(1, Math.min(4, Math.floor(cap / 2)));
+
+/** `--shards engine=6,api=4`: package (name, or its last part) → test jobs per backend. */
+export function parseShards(v) {
+  const out = {};
+  for (const part of String(v).split(",").filter(Boolean)) {
+    const m = /^(@polvo\/)?([\w-]+)=(\d+)$/.exec(part.trim());
+    if (!m || Number(m[3]) < 1) throw new Error(`--shards ${v}: like engine=6,api=4`);
+    out[`@polvo/${m[2]}`] = Number(m[3]);
+  }
+  return out;
+}
+
+/**
+ * How a run spends the CPUs and memory of its limit: { cap, workers, shards }.
+ *   cpus      the CPUs of the limit (its share of the machine's)
+ *   memoryMb  the memory of the limit (the slice's ceiling), or null (no ceiling)
+ *   cap, workers, shards   --cap, --workers, --shards: they win
+ * Workers: 2 per job, as measured best on the small host, 3 from 8 CPUs up. Jobs at once: about
+ * OVERCOMMIT vitest workers per CPU, and no more than the memory holds at JOB_MB a job and
+ * WORKER_MB a worker. Shards: the big suites split so that each job is about an equal part of the
+ * work (SHARD_WEIGHT) once the cap has room, never fewer than SHARDS. Runs in other slots share the
+ * same cap through the host's job tokens (hostTokens()), so each run may plan for the whole limit.
+ */
+export function sizing({ cpus, memoryMb = null, cap, workers, shards }) {
+  const w = workers ?? (cpus >= 8 ? 3 : Math.max(1, Math.min(2, Math.round(cpus))));
+  const over = cpus >= 8 ? OVERCOMMIT.big : OVERCOMMIT.small;
+  let c = cap ?? Math.max(1, Math.round((cpus * over) / w));
+  if (cap === undefined && memoryMb)
+    c = Math.max(1, Math.min(c, Math.floor(memoryMb / (JOB_MB + w * WORKER_MB))));
+  // Shards only pay when jobs run side by side: each one collects its modules again.
+  let sh = shards;
+  if (!sh) {
+    sh = {};
+    if (c > 1) {
+      const total = Object.values(SHARD_WEIGHT).reduce((a, b) => a + b, 0);
+      for (const [pkg, weight] of Object.entries(SHARD_WEIGHT))
+        sh[pkg] = Math.max(SHARDS[pkg] ?? 1, Math.round((weight * c) / total));
+      for (const [pkg, n] of Object.entries(sh)) if (n <= 1) delete sh[pkg];
+    }
+  }
+  return { cap: c, workers: w, shards: sh };
 }
 
 /** `--limit`: "20%" (a CPU and memory quota), "priority" or "none". */
@@ -642,7 +893,7 @@ export function limitText(limit, { cpus, memoryMb }) {
 const USAGE = readFileSync(SELF, "utf8")
   .split("\n")
   .filter((l) => l.startsWith("//"))
-  .slice(0, 28)
+  .slice(0, 35)
   .map((l) => l.replace(/^\/\/ ?/, ""))
   .join("\n");
 
@@ -836,7 +1087,7 @@ async function checks(o) {
   const runDir = path.join(o.dir, "runs", id);
   // Temp files outside any home folder: tests that look for a user's own config files up the
   // tree (the Cursor plugin refuses a folder under ~/.claude/settings.json) must not find one.
-  // On the main disk (/var/tmp), not a tmpfs.
+  // On the main disk (/var/tmp) unless the launcher gives a folder (its slot's, maybe a tmpfs).
   const tmpBase =
     process.env.POLVO_CHECKS_TMP ??
     (existsSync("/var/tmp")
@@ -863,17 +1114,21 @@ async function checks(o) {
     os.setPriority(19);
     spawnSync("ionice", ["-c", "3", "-p", String(process.pid)], { stdio: "ignore" });
   }
-  const state = readJson(path.join(o.dir, "state.json"), { install: null, durations: {} });
+  const state = readJson(path.join(o.dir, "state.json"), { durations: {} });
   const summary = {
     id,
     runDir,
     cpus: o.cpus,
     cap: o.cap,
     workers: o.workers,
+    shards: o.shards,
+    slots: o.slots,
     vitest: o.vitest,
     limit: limited ?? limitText(o.limit, o),
+    scope: o.scope,
     mode: "",
     reasons: [],
+    narrowed: [],
     stages,
     jobs: [],
     reruns: [],
@@ -901,11 +1156,14 @@ async function checks(o) {
   };
   const sampler = setInterval(sample, 5000);
 
+  // The host's job tokens, shared with the other slots' runs (hostTokens()).
+  let tokens = null;
   let cleaned = false;
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
     clearInterval(sampler);
+    tokens?.releaseAll();
     killChildren("SIGKILL");
     if (!dry && !launched && has("docker")) removeContainers(`name=^${container}$`);
     rmSync(tmpRoot, { recursive: true, force: true });
@@ -957,7 +1215,8 @@ async function checks(o) {
       rmSync(path.join(o.dir, "latest"), { force: true });
       symlinkSync(runDir, path.join(o.dir, "latest"));
       pruneRuns(o.dir);
-      // Leftovers of a run that was killed: we hold the lock, so no other run is alive.
+      // Leftovers of a run that was killed: we hold the lock, so no other run is alive. (Through
+      // the launcher the lock is a slot's, and so is tmpBase: another slot's files are elsewhere.)
       if (!launched && has("docker")) removeContainers("label=polvo-checks=1");
       for (const old of existsSync(tmpBase) ? readdirSync(tmpBase) : [])
         if (old !== id) rmSync(path.join(tmpBase, old), { recursive: true, force: true });
@@ -979,14 +1238,23 @@ async function checks(o) {
     }
     stage("setup");
 
-    // Install: skipped when the lockfile, the workspace file and Node are what the last install saw.
+    // Install: skipped when the lockfile, the workspace file and Node are what the last install in
+    // this checkout saw (its key is kept in node_modules: slots have a checkout each).
     const installKey = createHash("sha256")
       .update(readFileSync(path.join(ROOT, "pnpm-lock.yaml")))
       .update(readFileSync(path.join(ROOT, "pnpm-workspace.yaml")))
       .update(`${process.version} ${ROOT}`)
       .digest("hex");
+    const keyFile = path.join(ROOT, "node_modules", ".polvo-checks-install");
+    // The key also names the install it was written after (pnpm's own record), so an install by
+    // anything else in this checkout, such as a branch with an older copy of this script, is seen.
+    const modulesFile = path.join(ROOT, "node_modules", ".modules.yaml");
+    const installMark = () =>
+      `${installKey} ${createHash("sha256").update(readFileSync(modulesFile)).digest("hex")}`;
     const installed =
-      existsSync(path.join(ROOT, "node_modules", ".modules.yaml")) && state.install === installKey;
+      existsSync(modulesFile) &&
+      existsSync(keyFile) &&
+      readFileSync(keyFile, "utf8").trim() === installMark();
     if (installed || dry) say(`install: ${installed ? "skipped, lockfile unchanged" : "needed"}`);
     else {
       say("install: pnpm install --frozen-lockfile");
@@ -996,8 +1264,7 @@ async function checks(o) {
       const status = r.code === 0 ? "passed" : "failed";
       summary.jobs.push({ id: "install", kind: "setup", status, secs: r.secs });
       if (r.code !== 0) return finish(1);
-      state.install = installKey;
-      saveState(o.dir, state);
+      writeFileSync(keyFile, `${installMark()}\n`);
     }
     stage("install");
 
@@ -1008,6 +1275,8 @@ async function checks(o) {
     let lintRoot = true;
     let scripts = true;
     let typecheckFilters;
+    // A step run narrows these packages' tests to what the change reaches, since this commit.
+    let changedSince = null;
     if (o.only.length > 0) {
       chosen = pickPackages(all, o.only);
       everything = false;
@@ -1033,6 +1302,11 @@ async function checks(o) {
         lintRoot = s.lint_root;
         scripts = s.scripts;
       }
+      if (o.scope === "step") {
+        if (s.mode === "affected" && s.base) changedSince = s.base;
+        else if (s.mode === "full")
+          summary.narrowed.push("none: no base to compare with, so every test file of every package");
+      }
     } else summary.mode = "all";
     if (o["tests-only"]) {
       lintRoot = false;
@@ -1044,9 +1318,18 @@ async function checks(o) {
     // A root config change typechecks every package, even with none changed.
     const doTypecheck = !o["tests-only"] && (chosen.length > 0 || typecheckFilters.length > 0);
 
-    // Shards only pay when jobs run side by side: each one collects its modules again.
-    const shards = o.cap > 1 ? SHARDS : {};
-    const tests = testJobs(chosen, { backends: o.backends, shards });
+    const shards = o.shards;
+    const tests = testJobs(chosen, { backends: o.backends, shards, changed: changedSince });
+    if (changedSince)
+      for (const p of chosen.filter((c) => NARROWED.includes(c.name)))
+        summary.narrowed.push(
+          `${p.name}: only the test files related to the files changed since ${changedSince.slice(0, 12)} (vitest --changed)`,
+        );
+    if (o.scope === "step") {
+      if (summary.narrowed.length === 0 && chosen.length > 0)
+        summary.narrowed.push("not engine, api or web: the changed packages' whole suites");
+      summary.reasons.push(`database suites on ${o.backends.join(" and ")} only`);
+    }
     const { builds, testNeedsBuild } =
       chosen.length > 0
         ? buildsNeeded(["test", ...(doLint ? ["lint"] : [])], filters)
@@ -1103,12 +1386,20 @@ async function checks(o) {
     const jobs = [];
     if (builds.length > 0) {
       const args = ["run", "build", ...builds.map((n) => `--filter=${n}`)];
-      args.push(`--concurrency=${o.cpus}`, "--output-logs=errors-only");
+      // As many at once as the run has jobs: its cap already follows its CPUs and memory.
+      args.push(`--concurrency=${Math.max(2, o.cap)}`, "--output-logs=errors-only");
       jobs.push(command("build", turbo, args, { first: true }));
     }
     const afterBuild = builds.length > 0 ? ["build"] : [];
     // --only: the builds they need ran in the build job; turbo restores nothing under the tests.
-    const tail = ["--only", "--concurrency=1", "--output-logs=errors-only", "--continue"];
+    // One package at a time on a small host (tsc and eslint hold a large heap each); more when
+    // the run has jobs to spare, so they do not end alone after the tests.
+    const tail = [
+      "--only",
+      `--concurrency=${staticConcurrency(o.cap)}`,
+      "--output-logs=errors-only",
+      "--continue",
+    ];
     // Lint the changed packages; typecheck them and their dependents.
     if (doTypecheck)
       jobs.push(
@@ -1195,9 +1486,29 @@ async function checks(o) {
       const secs = r.secs !== undefined ? ` ${fmtSecs(r.secs)}` : "";
       say(`${r.status.padEnd(7)} ${j.id}${secs}${r.why ? ` (${r.why})` : ""}`);
     };
+    // Other slots' serial stages wait for this parallel stage, and it for theirs (serial.lock).
+    const serialLock = path.join(o.dir, "serial.lock");
+    const shared = await holdLock(serialLock, { exclusive: false, timeoutSecs: SERIAL_WAIT_SECS });
+    // With slots, each job also takes one of the host's o.cap job tokens: runs in other slots
+    // share them, so the host never runs more than o.cap jobs whatever the number of runs.
+    let planned = ordered;
+    if (o.slots > 1) {
+      tokens = hostTokens(path.join(o.dir, "tokens"), o.cap);
+      planned = ordered.map((j) => ({
+        ...j,
+        run: async () => {
+          const release = await tokens.acquire();
+          try {
+            return await j.run();
+          } finally {
+            release();
+          }
+        },
+      }));
+    }
     // Each result goes into the summary as it ends, so a stopped run still shows what finished.
     const parallel = await pool(
-      ordered,
+      planned,
       o.cap,
       (j) => say(`start   ${j.id}`),
       (j, r) => {
@@ -1206,8 +1517,19 @@ async function checks(o) {
       },
     );
     stage("parallel");
+    shared?.release();
 
-    // The serial lane: one job at a time, nothing else running.
+    // The serial lane and the re-runs: one job at a time, nothing else running, here or in
+    // another slot (once its parallel stage ends; at most SERIAL_WAIT_SECS).
+    let alone = { release() {} };
+    if (serialTests.length > 0 || summary.jobs.some((j) => j.kind === "test" && j.status === "failed")) {
+      alone = await holdLock(serialLock, { exclusive: true, timeoutSecs: SERIAL_WAIT_SECS });
+      if (!alone)
+        summary.warnings.push(
+          `the serial lane ran without waiting any longer for other slots (${SERIAL_WAIT_SECS} s, ${serialLock})`,
+        );
+      stage("wait");
+    }
     for (const j of serialTests) {
       const blocked = testNeedsBuild.get(j.pkg) && parallel.get("build")?.status !== "passed";
       say(`start   ${j.id}`);
@@ -1232,6 +1554,7 @@ async function checks(o) {
       summary.reruns.push({ job: j.id, file, alone: r.status });
     }
     if (failed.length > 0) stage("rerun");
+    alone?.release();
 
     // Durations, for the next run's order.
     for (const j of summary.jobs)
@@ -1266,8 +1589,11 @@ function countTests(dir) {
   return n;
 }
 
+/** Writes state.json whole (a rename): runs in other slots read it at their start. */
 function saveState(dir, state) {
-  writeFileSync(path.join(dir, "state.json"), `${JSON.stringify(state, null, 2)}\n`);
+  const file = path.join(dir, "state.json");
+  writeFileSync(`${file}.${process.pid}`, `${JSON.stringify(state, null, 2)}\n`);
+  renameSync(`${file}.${process.pid}`, file);
 }
 
 function pruneRuns(dir) {

@@ -1,50 +1,64 @@
 #!/usr/bin/env bash
-# polvo-checks: starts `pnpm checks` (scripts/checks.mjs) on the shared check host, inside its
-# limit, as a user that cannot reach root. Installed by deploy/checks/setup.sh as
-# /usr/local/sbin/polvo-checks (root:root 0755); run it as root.
+# polvo-checks: starts `pnpm checks` (scripts/checks.mjs) on a check host, inside its limit, as a
+# user that cannot reach root. Installed by deploy/checks/setup.sh as /usr/local/sbin/polvo-checks
+# (root:root 0755); run it as root.
 #
 #   polvo-checks [checks.mjs options]              in the foreground (a systemd scope)
 #   polvo-checks --detach [checks.mjs options]     a systemd service: an ssh drop does not stop it
 #   polvo-checks --ref origin/feat/x --detach      the usual: check a pushed branch
+#   polvo-checks --ref <sha> --base <sha> --scope step --detach
+#                                                  what scripts/checks-remote.mjs runs, after it
+#                                                  pushed both commits to the mirror
 #   polvo-checks --dry-run [--ref …]               the plan, as the checks user; nothing runs
+#   polvo-checks --status                          the slots: which run holds each
 #
-# checks.mjs's options pass through (--all, --only, --backends, --ref, --tests-only, --cap,
-# --workers, --vitest=…), except:
-#   --limit 90%|priority   read here: it sets the slice (default 90%, as checks.mjs)
+# checks.mjs's options pass through (--all, --scope, --only, --backends, --tests-only, --cap,
+# --workers, --shards, --vitest=…), except:
+#   --ref REF      read here: the slot's clone fetches the mirror and checks REF out (detached,
+#                  as the checks user, local changes dropped), then that ref's own checks.mjs runs
+#   --limit 90%|priority   read here: it sets the slice (default: LIMIT in the settings, else 90%)
 #   --memory MB            read here: the slice's MemoryMax (default: the limit's share of the
-#                          memory, at most all but 1 GB; half with priority)
-#   --dir, --lock          refused: the run's folder and the lock are fixed (below)
+#                          memory, at most all but RESERVE_MB; half with priority)
+#   --dir, --lock          refused: the run's folder and the locks are fixed (below)
 #   --limit none           refused: a run here always has the limit
 #
 # Why a launcher (docs/plans/db-providers.review.md, round 3, M3): the slice and the Postgres
 # container need root, and the code under test is a branch's. So root runs only this file, which
-# never runs the repository's code: it sets polvo_checks.slice, takes the lock, starts the
+# never runs the repository's code: it sets polvo_checks.slice, takes a slot, starts the
 # throwaway Postgres itself with fixed arguments, and runs `node scripts/checks.mjs` as
 # CHECKS_USER, a system user in neither the docker nor the sudo group, with no new privileges and
-# an empty environment.
+# an empty environment. Git, for --ref, also runs as that user, with hooks off.
+#
+# Slots: SLOTS runs at once (the settings; 1 by default). Each slot has its own clone, lock, temp
+# folder, Postgres container and request FIFO, so runs in two slots share nothing but the slice
+# (its CPU quota and memory ceiling) and the out/ folder. A run takes the first free slot, or
+# waits for one. checks.mjs sizes itself for its share: the slice's CPUs and memory over SLOTS.
 #
 # Postgres starts only when the run asks for it: a run whose scope has no database suite on pg
-# never pays for it. checks.mjs writes one byte into a FIFO (BASE/run/pg-request, root's, writable
-# by the checks user's group only) once it knows it needs Postgres; root starts the container and
-# writes the URL, or "error: …", to BASE/run/pg-url (root's, world-readable). Root reads one byte
-# and ignores what it is. A checks.mjs from before this (a ref that lacks it: its source has no
-# POLVO_CHECKS_PG_REQUEST, read with git as the checks user) gets Postgres up front, as before. Every folder it hands that user is created by setup.sh under a root-owned BASE, so
-# nothing here follows a path the user controls. The user's clone fetches from a bare mirror that
-# FETCH_USER (the owner, who has GitHub access) refreshes first; the checks user holds no
-# credential. checks.mjs handles --ref itself (as the checks user) and re-runs the checked-out
-# ref's own checks.mjs.
+# never pays for it. checks.mjs writes one byte into a FIFO (BASE/run/pg-request-<slot>, root's,
+# writable by the checks user's group only) once it knows it needs Postgres; root starts the
+# container and writes the URL, or "error: …", to BASE/run/pg-url-<slot> (root's, world-readable).
+# Root reads one byte and ignores what it is. A checks.mjs from before this (a ref that lacks it:
+# its source has no POLVO_CHECKS_PG_REQUEST, read with git as the checks user) gets Postgres up
+# front, as before. With PG_TMPFS=1 its data is on a tmpfs inside the container. Every folder it
+# hands that user is created by setup.sh under a root-owned BASE, so nothing here follows a path
+# the user controls. The checks user holds no credential: its clones fetch from a bare mirror that
+# FETCH_USER (the owner, who has GitHub access) refreshes first, or, on a host that holds no
+# credential (PUSH_USER), that a laptop pushes commits into over ssh (refs/polvo-checks/<sha>).
 #
 # Layout (setup.sh makes it):
 #   /opt/polvo/checks/                  root:root 0755
 #     node/                             root-owned Node (and pnpm) the checks user runs
-#     mirror.git/                       FETCH_USER's bare mirror of origin (branches only)
-#     repo/                             the checks user's clone (origin = the mirror)
+#     mirror.git/                       FETCH_USER's or PUSH_USER's bare mirror
+#     repo/, repo-<n>/                  the checks user's clones (origin = the mirror): slot 1, slot n
 #     out/                              --dir: runs/<id>/ (summary.txt, exit-code, logs), latest
-#     tmp/                              the runs' temp files (POLVO_CHECKS_TMP)
+#     tmp/                              the runs' temp files (POLVO_CHECKS_TMP: tmp/<slot>/; short:
+#                                       gpg's agent socket path in a test must fit 107 bytes)
 #     home/                             the checks user's HOME (pnpm store, caches)
-#     run/                              root 0755: the Postgres request FIFO and answer (above)
-#   /opt/polvo/checks.lock              the lock (root-owned)
-#   /etc/polvo-checks.conf              FETCH_USER=<name> (optional; no fetch without it)
+#     run/                              root 0755: the Postgres request FIFOs and answers (above)
+#   /opt/polvo/checks.lock, .lock.<n>   the slots' locks (root-owned)
+#   /etc/polvo-checks.conf              the settings: FETCH_USER=<name> or PUSH_USER=<name>,
+#                                       SLOTS, LIMIT, RESERVE_MB, PG_TMPFS (all optional)
 #
 # Exit code: checks.mjs's (0 green, 1 a failure, 2 refused, 130 interrupted); 2 for a bad option
 # here; with --detach, 0 once the service started.
@@ -68,12 +82,28 @@ usage() {
   sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
 }
 
+# A setting from the settings file: the last `KEY=value` line whose value matches `pattern`.
+setting() {
+  sed -n "s/^$1=\\($2\\)\$/\\1/p" "$CONF" 2>/dev/null | tail -1
+}
+
+slots=$(setting SLOTS '[1-9]')
+slots=${slots:-1}
+reserve=$(setting RESERVE_MB '[1-9][0-9]*')
+reserve=${reserve:-1024}
+pg_tmpfs=$(setting PG_TMPFS '1')
+
+slot_repo() { if [ "$1" = 1 ]; then echo "$BASE/repo"; else echo "$BASE/repo-$1"; fi; }
+slot_lock() { if [ "$1" = 1 ]; then echo "$LOCK"; else echo "$LOCK.$1"; fi; }
+
 # ── Options ──────────────────────────────────────────────────────────────────────────────────
 
 detach=0
 dry=0
+status_only=0
 inner=""
-limit="90%"
+limit=$(setting LIMIT '[0-9.]*%')
+limit=${limit:-90%}
 memory=""
 pg=1
 ref=""
@@ -95,6 +125,7 @@ while [ $# -gt 0 ]; do
       ;;
     --detach) detach=1 ;;
     --dry-run) dry=1 ;;
+    --status) status_only=1 ;;
     --inner)
       [ $# -gt 0 ] || die "--inner needs a run id"
       inner=$1
@@ -119,7 +150,6 @@ while [ $# -gt 0 ]; do
     --ref)
       [ $# -gt 0 ] || die "--ref needs a value"
       ref=$1
-      pass+=(--ref "$1")
       shift
       ;;
     --dir | --lock) die "$arg is fixed here ($BASE/out, $LOCK)" ;;
@@ -128,6 +158,20 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$(id -u)" = 0 ] || die "run it as root (it runs the checks as $CHECKS_USER)"
+
+if [ "$status_only" = 1 ]; then
+  for n in $(seq "$slots"); do
+    lockf=$(slot_lock "$n")
+    if [ -e "$lockf" ] && ! flock -n "$lockf" true; then echo "slot $n: busy"; else echo "slot $n: free"; fi
+  done
+  systemctl list-units 'polvo-checks-*' --no-legend --plain | awk '{ print "run: " $1 }'
+  exit 0
+fi
+
+if [ -n "$ref" ]; then
+  case $ref in -*) die "--ref $ref: not a ref" ;; esac
+  [[ $ref =~ ^[A-Za-z0-9._/@^~-]+$ ]] || die "--ref $ref: not a ref"
+fi
 
 limit=$(printf '%s' "$limit" | tr '[:upper:]' '[:lower:]')
 case $limit in
@@ -156,7 +200,8 @@ owned_dir() {
 }
 owned_dir "$BASE" root
 owned_dir "$BASE/node" root
-for d in repo out tmp home; do owned_dir "$BASE/$d" "$CHECKS_USER"; done
+for d in out tmp home; do owned_dir "$BASE/$d" "$CHECKS_USER"; done
+for n in $(seq "$slots"); do owned_dir "$(slot_repo "$n")" "$CHECKS_USER"; done
 id -nG "$CHECKS_USER" | tr ' ' '\n' | grep -qxE 'docker|sudo|root|adm|wheel' &&
   die "$CHECKS_USER is in a privileged group ($(id -nG "$CHECKS_USER")): it must be in neither docker nor sudo"
 [ "$(id -u "$CHECKS_USER")" != 0 ] || die "$CHECKS_USER is uid 0"
@@ -169,15 +214,16 @@ if [ "$limit" = priority ]; then
   limit_text="priority: no CPU quota, CPU and IO weight 1, nice 19, memory $memory MB, no swap"
 else
   pct=${limit%\%}
-  # Memory: the share, but at most all but 1 GB, which stays the app's (no swap: a global OOM
-  # could pick an app process). checks.mjs's options() has the same default.
-  [ -n "$memory" ] || memory=$(awk -v t="$total_mb" -v p="$pct" 'BEGIN { m = int(t * p / 100); if (m > t - 1024) m = t - 1024; if (m < 256) m = 256; print m }')
+  # Memory: the share, but at most all but RESERVE_MB, which stays the host's (no swap: a global
+  # OOM could pick an app process). checks.mjs's options() has the same default.
+  [ -n "$memory" ] || memory=$(awk -v t="$total_mb" -v p="$pct" -v r="$reserve" 'BEGIN { m = int(t * p / 100); if (m > t - r) m = t - r; if (m < 256) m = 256; print m }')
   quota=$(awk -v c="$cpus" -v p="$pct" 'BEGIN { printf "%d", c * p + 0.5 }')
   props=("CPUQuota=$quota%" CPUWeight=100 IOWeight=10)
   share=$(awk -v c="$cpus" -v p="$pct" 'BEGIN { printf "%.2f", c * p / 100 }')
   limit_text="$limit: CPU $share of $cpus, memory $memory MB, no swap, IO weight 10, nice 19"
 fi
 props+=("MemoryMax=${memory}M" MemorySwapMax=0)
+[ "$slots" = 1 ] || limit_text="$limit_text; $slots slots share it"
 
 # Runs a command as `user`: its own uid, gid and groups, no new privileges, an empty environment
 # but for the variables given ("K=V" words before the command).
@@ -196,8 +242,8 @@ checks_args=("${pass[@]}" --limit "$limit" --memory "$memory" --dir "$BASE/out")
 if [ "$dry" = 1 ]; then
   cd "$BASE/repo"
   status=0
-  as_user "$CHECKS_USER" POLVO_CHECKS_TMP="$BASE/tmp" node scripts/checks.mjs "${checks_args[@]}" \
-    --dry-run || status=$?
+  as_user "$CHECKS_USER" POLVO_CHECKS_TMP="$BASE/tmp" POLVO_CHECKS_SLOTS="$slots" \
+    node scripts/checks.mjs "${checks_args[@]}" ${ref:+--ref "$ref"} --dry-run || status=$?
   exit "$status"
 fi
 
@@ -207,7 +253,7 @@ if [ -z "$inner" ]; then
   systemctl set-property --runtime "$SLICE" "${props[@]}" ||
     die "systemctl set-property $SLICE failed"
   id=$(date +%Y%m%d-%H%M%S)-$$
-  again=("$SELF" --inner "$id" --limit "$limit" --memory "$memory" "${pass[@]}")
+  again=("$SELF" --inner "$id" --limit "$limit" --memory "$memory" ${ref:+--ref "$ref"} "${pass[@]}")
   if [ "$detach" = 1 ]; then
     # The service writes its output through the checks user (see below): systemd, as root, never
     # opens a file in a folder that user controls.
@@ -215,7 +261,7 @@ if [ -z "$inner" ]; then
       -p OOMPolicy=continue -- "${again[@]}" --detach
     run_dir="$BASE/out/runs/$id"
     cat <<EOF
-checks started in the background: unit polvo-checks-$id, limit $limit_text.
+checks started in the background: run $id, unit polvo-checks-$id, limit $limit_text.
   follow:  tail -f $run_dir/output.txt
   done when $run_dir/exit-code exists; summary: $run_dir/summary.txt
   stop:    systemctl stop polvo-checks-$id
@@ -225,7 +271,7 @@ EOF
   exec systemd-run --scope --slice="$SLICE" --quiet --collect -p OOMPolicy=continue -- "${again[@]}"
 fi
 
-# ── Inside the slice (root): lock, mirror, Postgres, then checks.mjs as the checks user ──────
+# ── Inside the slice (root): slot, mirror, ref, Postgres, then checks.mjs as the checks user ──
 
 id=$inner
 container="polvo-checks-$id"
@@ -251,41 +297,76 @@ end_run() {
   exit "$code"
 }
 die() { end_run 2 "$@"; }
+slot=""
 cleanup() {
   if [ -n "${server:-}" ]; then
     kill "$server" 2>/dev/null || true
     wait "$server" 2>/dev/null || true
   fi
   docker rm -f "$container" >/dev/null 2>&1 || true
-  rm -f -- "$BASE/run/pg-request" "$BASE/run/pg-url" "$BASE/run/pg-url.new"
+  [ -z "$slot" ] || rm -f -- "$BASE/run/pg-request-$slot" "$BASE/run/pg-url-$slot" "$BASE/run/pg-url-$slot.new"
 }
 trap cleanup EXIT
 trap 'end_run 130 "stopped"' INT TERM HUP
 # The run, not the app, is what a global OOM should pick (inherited by everything below).
 echo 500 >/proc/$$/oom_score_adj
 
-exec 9>>"$LOCK"
-if ! flock -n 9; then
-  echo "lock $LOCK: waiting while another check holds it…"
-  flock 9
+# A slot: the first whose lock is free, else wait for one. The lock is opened read-only (flock
+# needs no write access), so the checks user, which inherits it, cannot write to the file.
+take_slot() {
+  local n lockf
+  for n in $(seq "$slots"); do
+    lockf=$(slot_lock "$n")
+    [ -e "$lockf" ] || install -o root -g root -m 0644 /dev/null "$lockf"
+    exec 9<"$lockf"
+    if flock -n 9; then
+      slot=$n
+      return 0
+    fi
+    exec 9<&-
+  done
+  return 1
+}
+if ! take_slot; then
+  echo "all $slots slots are busy: waiting for one…"
+  until take_slot; do sleep 3; done
 fi
+lock=$(slot_lock "$slot")
+repo=$(slot_repo "$slot")
+echo "slot $slot of $slots ($repo)"
 
 # A process of the checks user outside the slice is something else sharing its uid (a container),
 # which that user could signal and read the environment of: refuse.
 others=$( (ps -o pid=,cgroup= -u "$CHECKS_USER" || true) | awk '$2 !~ /polvo_checks\.slice/ { printf "%s ", $1 }')
 [ -z "$others" ] || die "processes outside the slice run as $CHECKS_USER's uid ($others): a container sharing it? (deploy/checks/setup.sh --uid)"
 
-# Leftovers of a run that was killed.
-stale=$(docker ps -aq --filter label=polvo-checks=1)
+# Leftovers of a run in this slot that was killed (we hold its lock, so it is not alive).
+stale=$(docker ps -aq --filter label=polvo-checks-slot="$slot")
 # shellcheck disable=SC2086 # ids, one per word
 [ -z "$stale" ] || docker rm -f $stale >/dev/null || true
 
-# The mirror, refreshed as its owner (the checks user has no GitHub access).
-fetch_user=$(sed -n 's/^FETCH_USER=\([a-z_][a-z0-9_-]*\)$/\1/p' "$CONF" 2>/dev/null | tail -1)
+# The mirror, refreshed as its owner (the checks user has no GitHub access). A PUSH_USER mirror
+# is never fetched: what it checks was pushed into it.
+fetch_user=$(setting FETCH_USER '[a-z_][a-z0-9_-]*')
 if [ -n "$fetch_user" ] && [ -d "$BASE/mirror.git" ]; then
   owned_dir "$BASE/mirror.git" "$fetch_user"
   as_user "$fetch_user" timeout 300 git --git-dir="$BASE/mirror.git" fetch --quiet --prune origin ||
     echo "warning: the mirror fetch failed: checking what it already has"
+fi
+
+# Git as the checks user, in the slot's clone, with its hooks and fsmonitor off: what a branch's
+# code may have left in that clone's .git runs nowhere here, before the run's own limits apply.
+git_as_checks() {
+  as_user "$CHECKS_USER" git -C "$repo" -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+    -c advice.detachedHead=false "$@"
+}
+if [ -n "$ref" ]; then
+  git_as_checks fetch --quiet --prune origin || echo "warning: fetching the mirror into $repo failed"
+  git_as_checks checkout --quiet --force --detach "$ref" ||
+    die "--ref $ref: not found in the mirror (pushed? fetched?)"
+  echo "ref: $ref = $(git_as_checks log --oneline -1)"
+elif ! git_as_checks rev-parse -q --verify HEAD >/dev/null; then
+  die "slot $slot's clone has nothing checked out yet: pass --ref"
 fi
 
 # The run's Postgres: started with fixed arguments; sets pg_url, or pg_error and returns 1.
@@ -293,11 +374,14 @@ pg_url=""
 pg_error=""
 start_pg() {
   local port
-  docker run -d --name "$container" --label polvo-checks=1 --cgroup-parent="$SLICE" \
-    --oom-score-adj=500 -p 127.0.0.1::5432 \
+  local data=()
+  # On a host with slow disks its data lives in memory, in the slice's ceiling.
+  [ -z "$pg_tmpfs" ] || data=(--tmpfs "/var/lib/postgresql/data:rw,size=8g")
+  docker run -d --name "$container" --label polvo-checks=1 --label polvo-checks-slot="$slot" \
+    --cgroup-parent="$SLICE" --oom-score-adj=500 -p 127.0.0.1::5432 ${data[@]+"${data[@]}"} \
     -e POSTGRES_USER=polvo -e POSTGRES_PASSWORD=polvo -e POSTGRES_DB=polvo_check \
-    --shm-size=256m "$PG_IMAGE" postgres -c fsync=off -c synchronous_commit=off \
-    -c full_page_writes=off -c max_connections=400 >/dev/null || {
+    --shm-size=1g "$PG_IMAGE" postgres -c fsync=off -c synchronous_commit=off \
+    -c full_page_writes=off -c max_connections=1000 >/dev/null || {
     pg_error="docker run failed"
     return 1
   }
@@ -320,22 +404,18 @@ start_pg() {
 }
 
 # Whether the checks.mjs that will run asks for Postgres (above). Its source is read as the checks
-# user with git, from the ref's tree (fetched from the mirror first) or HEAD's; nothing of the
-# repository runs, and what comes back only picks between two safe paths.
+# user with git, from HEAD's tree (the ref, checked out above); nothing of the repository runs, and
+# what comes back only picks between two safe paths.
 asks_for_pg() {
   local src
-  src=$(as_user "$CHECKS_USER" sh -c '
-    cd "$1" || exit 1
-    [ -z "$2" ] || git fetch --quiet origin 2>/dev/null || true
-    c=$(git rev-parse --verify --quiet --end-of-options "${2:-HEAD}^{commit}") || exit 1
-    git cat-file blob "$c:scripts/checks.mjs"' sh "$BASE/repo" "$ref" 2>/dev/null | head -c 4000000) || true
+  src=$(git_as_checks cat-file blob HEAD:scripts/checks.mjs 2>/dev/null | head -c 4000000) || true
   case $src in *POLVO_CHECKS_PG_REQUEST*) return 0 ;; *) return 1 ;; esac
 }
 
 # Serves one request: waits for a byte in the FIFO, starts Postgres, writes the answer. In the
 # background, so checks.mjs runs in the foreground as before.
-pg_request=$BASE/run/pg-request
-pg_answer=$BASE/run/pg-url
+pg_request=$BASE/run/pg-request-$slot
+pg_answer=$BASE/run/pg-url-$slot
 serve_pg() {
   local reply
   exec 8<>"$pg_request"
@@ -363,10 +443,11 @@ elif [ "$pg" = 1 ]; then
   start_pg || die "$pg_error"
 fi
 
-cd "$BASE/repo"
+cd "$repo"
 status=0
 started=1
-as_user "$CHECKS_USER" POLVO_CHECKS_RUN="$id" POLVO_CHECKS_LOCKED="$LOCK" \
-  POLVO_CHECKS_LIMITED="$limit_text" POLVO_CHECKS_SLICE="$SLICE" POLVO_CHECKS_TMP="$BASE/tmp" \
-  POLVO_CHECKS_PG_URL="$pg_url" ${pg_env[@]+"${pg_env[@]}"} node scripts/checks.mjs "${checks_args[@]}" || status=$?
+as_user "$CHECKS_USER" POLVO_CHECKS_RUN="$id" POLVO_CHECKS_LOCK="$lock" POLVO_CHECKS_LOCKED="$lock" \
+  POLVO_CHECKS_LIMITED="$limit_text" POLVO_CHECKS_SLICE="$SLICE" POLVO_CHECKS_SLOTS="$slots" \
+  POLVO_CHECKS_TMP="$BASE/tmp/$slot" POLVO_CHECKS_PG_URL="$pg_url" ${pg_env[@]+"${pg_env[@]}"} \
+  node scripts/checks.mjs "${checks_args[@]}" || status=$?
 exit "$status"

@@ -25,10 +25,14 @@ import { checkoutRefOf } from "../sessions/workdir.js";
 import type { Workdir } from "../sessions/workdir.js";
 import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { RunScope } from "../tools/scope.js";
-import type { AutonomyDecision } from "./autonomy.js";
+import { ownLoginNotice, type AutonomyDecision } from "./autonomy.js";
 import { afterAttempt, callerAgentIdsOf, estimatorOf, priorCostOf } from "./ctx.js";
 import type { Active, RunCtx, RunOps } from "./ctx.js";
 import { CHAT_RUNS_BOUND, COMPUTER_NOTICE } from "./types.js";
+
+/** Whether this run is offered the MCP `permission` tool: the harness's per-run answer, else its capability. */
+export const permissionToolOf = (harness: Harness, req: RunRequest): boolean =>
+  harness.permissionToolFor ? harness.permissionToolFor(req) : harness.capabilities.permissionPrompt === true;
 
 export function createExecuteOps(
   c: RunCtx,
@@ -200,9 +204,12 @@ export function createExecuteOps(
       workspaceId: a.session.workspaceId,
       harnessId: harness.id,
       holdMs: config.holdMs ?? harness.capabilities.toolCallHoldMs,
-      // The harness says; one that does not is inferred from the configuration.
-      permissionTool:
-        harness.capabilities.permissionPrompt ?? config.permissionHarnesses.includes(harness.id),
+      // Only a harness that says it sends its prompts to the `permission` tool is offered it. A
+      // harness whose adapter asks through `RunPermissions` (`hostPrompts`, ACP) is not: its agent
+      // never calls it, so only the model could (review M2). Decided per run once the request is
+      // built (`permissionToolOf`); until then the capability's answer.
+      permissionTool: harness.capabilities.permissionPrompt === true,
+      ...(harness.capabilities.hostPrompts === true ? { hostPrompts: true } : {}),
       ...(untrusted ? { untrusted: true } : {}),
       log: a.log,
       meter: a.meter,
@@ -269,8 +276,10 @@ export function createExecuteOps(
     // Review N1: never started next to a run working without asking; its harness never ran.
     if (built.refused)
       return c.ops.end(a, { state: "failed", endReason: "error", error: built.refused });
-    // Before the harness starts: an autonomous run is never served the `permission` tool.
+    // Before the harness starts: an autonomous run is never served the `permission` tool, and a
+    // run whose agent asks another way is not offered it (review M2).
     scope.autonomous = autonomy.on;
+    scope.permissionTool = permissionToolOf(harness, req);
     c.ops.noteComputer(a, req);
     a.env = req.env;
     a.network = req.network ? "on" : "off";
@@ -281,6 +290,7 @@ export function createExecuteOps(
     };
     a.estimator.seed(req.prompt);
     a.estimator.seed(req.instructions);
+    a.estimator.seed(req.context ?? "");
     for (const s of req.skills) a.estimator.seed(s.body);
     if (a.ending) return;
 
@@ -290,6 +300,13 @@ export function createExecuteOps(
     const said = a.computer ? COMPUTER_NOTICE : autonomyNotice(autonomy);
     if (said) a.log.append({ type: "notice", code: "autonomy", message: said });
     if (computerReason) a.log.append({ type: "notice", code: "autonomy", message: computerReason });
+    // The own-sign-in exception (autonomy.ts, condition 7): said once, when the run starts.
+    if (autonomy.on && autonomy.ownLogin)
+      a.log.append({
+        type: "notice",
+        code: "autonomy",
+        message: ownLoginNotice(harness.name, deps.registry(space.id).harnesses().map((r) => r.value)),
+      });
     if (a.firstOfSession)
       a.log.append({
         type: "notice",
@@ -345,6 +362,7 @@ export function createExecuteOps(
       const wasComputer = a.computer !== null;
       ({ req, closeNetwork, autonomy, computerReason } = again);
       scope.autonomous = autonomy.on;
+      scope.permissionTool = permissionToolOf(harness, req);
       c.ops.noteComputer(a, req);
       if (wasComputer !== (a.computer !== null))
         a.log.append({
@@ -367,6 +385,7 @@ export function createExecuteOps(
       a.estimator = afterAttempt(a.estimator.snapshot(), estimatorOf(a, run.model));
       a.estimator.seed(req.prompt);
       a.estimator.seed(req.instructions);
+      a.estimator.seed(req.context ?? "");
       for (const s of req.skills) a.estimator.seed(s.body);
       a.resultOk = null;
       a.resultText = null;

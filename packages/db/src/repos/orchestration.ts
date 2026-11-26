@@ -89,6 +89,7 @@ const Threads = table<Thread>("threads", {
   parentThreadId: "parent_thread_id",
   origin: "origin",
   originKey: "origin_key",
+  protectedBy: "protected_by",
   createdAt: ["created_at", ts],
   updatedAt: ["updated_at", ts],
 });

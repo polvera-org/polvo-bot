@@ -76,6 +76,7 @@ Every message starts a scripted run. A word in the message picks the script (`SC
 | long, essay, explain, detail                           | `long`       | A long streamed answer with headings, a list, a table, code and a link        |
 | steps, investigate, audit, thorough                    | `steps`      | Many steps (one of them fails and is retried), then a short answer            |
 | image, picture, sketch, chart, draw                    | `image`      | A picture in the conversation                                                 |
+| computer, unattended, shell                            | `computer`   | A run that works without asking: what it may do is behind "About this run", an allowed command is a step |
 | approve, install, deploy, push, run                    | `approval`   | Steps, then an approval card. Approve or Deny picks the branch                |
 | delegate, ask, research                                | `delegation` | Hands a task to a helper; the card opens the helper's work (needs an agent it may ask) |
 | fix, change, edit, write, refactor, add, update        | `diff`       | Changes to keep or discard, one private file among them (needs a workspace)   |
@@ -255,6 +256,8 @@ GET    /plugins/github/runs?limit=&cursor=        GET /plugins/github/runs/:id
 POST   /plugins/github/demo          (mock only: { scenario }, see fixtures/github.ts)
 POST   /plugins/github/questions/:id/answer       POST /plugins/github/questions/:id/answer/post
        (the review queue's question; a note with "offline" plays a failed post on GitHub)
+POST   /plugins/github/repos/:owner/:repo/pulls/:number/run
+       (the review queue's "Review again": the size stop starts, the review cap stop is skipped again)
 GET    /market                       POST /market/:id/install
 
 GET    /workspaces                   POST /workspaces

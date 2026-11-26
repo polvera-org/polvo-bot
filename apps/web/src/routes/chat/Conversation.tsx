@@ -19,7 +19,7 @@ import {
 } from "./cards";
 import { useChatEnv } from "./env";
 import type { Row } from "./history";
-import { isRunning, pendingApproval, type RunPart, type RunView } from "./run";
+import { isRunning, pendingApproval, workLine, type RunPart, type RunView } from "./run";
 import { clock, compactionNumbers, dividerWords, type DividerKind } from "./words";
 
 /** A line across the conversation. Tap it for the one sentence that explains it. */
@@ -273,7 +273,7 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
           <ChangesCard run={run} actionable={actionable} />
         ) : null}
         <EndCard run={run} prompt={row.prompt?.text ?? ""} canAct={newest} />
-        {run.status === "cancelled" && run.steps.length === 0 ? (
+        {run.status === "cancelled" && workLine(run) === null ? (
           <p className="chat-quiet">You stopped this.</p>
         ) : null}
         <TurnFoot run={run} />

@@ -19,3 +19,5 @@ export {
   verifyDetached,
 } from "./recipes.js";
 export type { ClaudePin, CursorPin } from "./recipes.js";
+export { NPM_REGISTRY, npmRecipe } from "./npm.js";
+export type { NpmPin } from "./npm.js";

@@ -29,7 +29,51 @@ export const coreNodeTypes: AutomationNodeType[] = [
   },
 ];
 
-/** The four first-party plugins v1 ships. Host-level manifests; enablement is per space. */
+/** As the real API: under a harness plugin's approvals choice while it is on automatic. */
+const AUTO_APPROVALS_WARNING = "Commands run without asking. The sandbox is the only boundary.";
+
+/** The approvals choice Claude Code, Codex and Antigravity share: ask (the default) or automatic. */
+const approvalsField = (help: string): PluginManifest["settings"]["fields"][number] => ({
+  key: "approvals",
+  kind: "select",
+  label: "Approvals",
+  help,
+  options: [
+    { value: "ask", label: "Ask me" },
+    { value: "auto", label: "Approve automatically", warn: AUTO_APPROVALS_WARNING },
+  ],
+  default: "ask",
+});
+
+const billingFields = (help: string, byDefault: "metered" | "subscription"): PluginManifest["settings"]["fields"] => [
+  {
+    key: "billing",
+    kind: "select",
+    label: "Billing",
+    help,
+    options: [
+      { value: "metered", label: "Pay per use (API prices)" },
+      { value: "subscription", label: "Subscription (flat plan)" },
+    ],
+    default: byDefault,
+  },
+  {
+    key: "subscriptionMaxTurns",
+    kind: "number",
+    label: "Subscription: most turns per run",
+    help: "Used only with a subscription. A run stops after this many turns. The server's own limit still applies if it is lower.",
+    default: 80,
+  },
+  {
+    key: "subscriptionTimeoutMin",
+    kind: "number",
+    label: "Subscription: longest run, in minutes",
+    help: "Used only with a subscription. A run stops after this many minutes. The server's own limit still applies if it is lower.",
+    default: 30,
+  },
+];
+
+/** The first-party plugins the app ships. Host-level manifests; enablement is per space. */
 export const pluginManifests: PluginManifest[] = [
   {
     id: "claude",
@@ -56,6 +100,8 @@ export const pluginManifests: PluginManifest[] = [
           id: "claude",
           name: "Claude",
           reportsCost: true,
+          // The only program that can work on code polvo does not trust (GitHub reviews).
+          untrusted: true,
           models: [
             { id: "sonnet", name: "Claude Sonnet" },
             { id: "opus", name: "Claude Opus" },
@@ -100,6 +146,20 @@ export const pluginManifests: PluginManifest[] = [
           default: false,
           advanced: true,
         },
+        {
+          key: "transport",
+          kind: "select",
+          label: "Transport",
+          help: "How polvo talks to Claude Code. CLI: one `claude -p` per run, as before. ACP: the pinned Claude Code ACP adapter driving the same CLI, with every permission request answered by polvo (cards in Ask, see Approvals). Untrusted, fork and computer runs always use the CLI.",
+          options: [
+            { value: "cli", label: "CLI" },
+            { value: "acp", label: "ACP" },
+          ],
+          default: "cli",
+        },
+        approvalsField(
+          "Used with the ACP transport. Ask: you approve each command or change the allow rules do not cover. Auto: an edit run that passes polvo's checks for working without asking (its own run user, the model proxy, the container) is approved by polvo itself and each approval is noted on the run; anything else still asks. The deny rules hold in both.",
+        ),
         {
           key: "billing",
           kind: "select",
@@ -237,6 +297,133 @@ export const pluginManifests: PluginManifest[] = [
         { id: "checkResume", label: "Check continue" },
         { id: "checkTools", label: "Check tools" },
       ],
+    },
+    needsCredentials: [],
+  },
+  {
+    id: "codex",
+    name: "Codex",
+    version: "1.0.0",
+    icon: "terminal-window",
+    summary: "Runs agents on Codex, OpenAI's coding agent, through its ACP adapter.",
+    description:
+      "Agents chat, read files, and change files or run commands through the pinned Codex ACP adapter on this machine. Codex runs read-only: every change and every command is a request polvo answers, by asking you or, with approvals set to automatic, by itself. Codex reports no cost, so polvo estimates it. A `.codex` folder in the agent's folders is removed before each run.",
+    provides: ["harness", "ui"],
+    abilities: [
+      "Think, write and answer using the models of your OpenAI account.",
+      "Read the files in the folders you give them, and change them or run commands once you approve (or, with approvals set to automatic, once polvo does).",
+      "Use the skills and tools you give them.",
+    ],
+    needs: [
+      "The Codex ACP adapter installed from this page.",
+      "A ChatGPT sign-in from this page, or an OpenAI API key pasted below.",
+    ],
+    requires: [],
+    contributes: {
+      harnesses: [
+        {
+          id: "codex",
+          name: "Codex",
+          reportsCost: false,
+          models: [
+            { id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
+            { id: "gpt-6.2-astra", name: "GPT-6.2 Astra" },
+          ],
+        },
+      ],
+      channels: [],
+      automationNodes: [],
+      tools: [],
+      bundles: [],
+    },
+    settings: {
+      fields: [
+        {
+          key: "binaryPath",
+          kind: "text",
+          label: "Codex ACP adapter",
+          help: "Path to the adapter's `dist/index.js`. Empty: the one installed from this page.",
+        },
+        {
+          key: "apiKey",
+          kind: "secret",
+          label: "OpenAI API key",
+          help: "Create one at platform.openai.com. Billed per use. When set it is used instead of a ChatGPT sign-in.",
+          credentialType: "api_key",
+        },
+        approvalsField(
+          "Codex asks before every file change and every command (its own sandbox cannot run under polvo). Ask: you approve each one. Auto: every agent on Codex works without asking, as if its own \"Work without asking\" switch were on, whenever polvo's checks for that pass, and it can then read and copy this space's ChatGPT sign-in or the API key saved here; polvo notes each approval on the run. A run that does not pass, a read-only run, and anything touching `.codex` still ask or are refused.",
+        ),
+        ...billingFields(
+          "Pay per use: polvo's estimate counts against your budgets and a run stops at its budget. Subscription: your ChatGPT plan pays (only with a ChatGPT sign-in), so runs count $0 here and stop at the turn and time limits below. An API key is always pay per use.",
+          "metered",
+        ),
+      ],
+      actions: [],
+    },
+    needsCredentials: [],
+  },
+  {
+    id: "antigravity",
+    name: "Antigravity",
+    version: "1.0.0",
+    icon: "planet",
+    summary: "Runs agents on Antigravity, Google's coding agent CLI.",
+    description:
+      "Agents chat, read and change files and run commands through the `agy` CLI on this machine. Antigravity asks before every command, every file change outside its folder and every tool call, and polvo answers: by asking you or, with approvals set to automatic, by itself. Changes to files inside its folder are not asked, so read-only runs are refused, and one that touches `.agents/` or `.gemini/config.json` stops the run. It reports no cost, so polvo estimates it. `.agents/` and `.gemini/config.json` in the agent's folders are removed before each run.",
+    provides: ["harness", "ui"],
+    abilities: [
+      "Think, write and answer using the models Antigravity offers (Gemini, and others Google hosts).",
+      "Read and change the files in the folders you give them.",
+      "Asks before every command, every file change outside its folder and every tool call, unless you set approvals to auto. Changes to files inside its folder are not asked, so it does not run read-only agents.",
+      "Use the tools you give them.",
+    ],
+    needs: [
+      "The Antigravity CLI (`agy`) installed on this machine.",
+      "A Google sign-in from this page, or a Gemini API key pasted below.",
+    ],
+    requires: [],
+    contributes: {
+      harnesses: [
+        {
+          id: "antigravity",
+          name: "Antigravity",
+          reportsCost: false,
+          models: [
+            { id: "gemini-4-neon", name: "Gemini 4 Neon" },
+            { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+          ],
+        },
+      ],
+      channels: [],
+      automationNodes: [],
+      tools: [],
+      bundles: [],
+    },
+    settings: {
+      fields: [
+        {
+          key: "binaryPath",
+          kind: "text",
+          label: "Antigravity CLI",
+          help: "Absolute path to `agy`. Empty: the one installed from this page.",
+        },
+        {
+          key: "apiKey",
+          kind: "secret",
+          label: "Gemini API key",
+          help: "Billed per use. When set it is used instead of a Google sign-in. Antigravity passes it to every command it runs, so the agent can read it.",
+          credentialType: "api_key",
+        },
+        approvalsField(
+          "Ask: Antigravity asks before every command, every file change outside its folder and every tool call, and you answer each one the rules do not cover; changes inside its folder are not asked. Auto: every agent on Antigravity works without asking, as if its own \"Work without asking\" switch were on, whenever polvo's checks for that pass, and it can then read and copy this space's Google sign-in or the API key saved here; polvo notes each approval on the run. A run that does not pass still asks.",
+        ),
+        ...billingFields(
+          "Subscription: your Google plan pays, so runs count $0 here and stop at the turn and time limits below. Pay per use: polvo's estimate counts against your budgets. A Gemini API key is always billed per use.",
+          "subscription",
+        ),
+      ],
+      actions: [],
     },
     needsCredentials: [],
   },
@@ -507,7 +694,9 @@ export interface PluginRuntimeRow {
   installStartedAt?: string;
   /** Claude, Cursor: what the last pretend install said when it failed. */
   installError?: string;
-  /** Claude: the pretend "Log in with your Claude account" (`/plugins/:id/sign-in`). */
+  /** Codex, Antigravity: a sign-in is kept on the pretend server as a login file. */
+  loginKept?: boolean;
+  /** Claude, Codex, Antigravity: the pretend sign-in from the page (`/plugins/:id/sign-in`). */
   signIn?: {
     id: string;
     state: "starting" | "waiting" | "checking" | "signed_in" | "failed" | "cancelled" | "expired";
@@ -538,6 +727,17 @@ export const SCENARIOS: Record<string, { id: PluginScenario; label: string }[]> 
     { id: "install_fails", label: "Not installed, and the install fails" },
     { id: "not_signed_in", label: "Installed, not signed in" },
     { id: "try_fails", label: "Working, but Try it fails" },
+  ],
+  // Signed in or not is not a demo state here: sign in and out on the page itself.
+  codex: [
+    { id: "ok", label: "Installed" },
+    { id: "not_installed", label: "Not installed" },
+    { id: "install_fails", label: "Not installed, and the install fails" },
+  ],
+  antigravity: [
+    { id: "ok", label: "Installed" },
+    { id: "not_installed", label: "Not installed" },
+    { id: "install_fails", label: "Not installed, and the install fails" },
   ],
   slack: [
     { id: "ok", label: "Connected" },

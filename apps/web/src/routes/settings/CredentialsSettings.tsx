@@ -62,6 +62,8 @@ const PLUGIN_LABEL: Record<string, string> = {
   research: "Research",
   claude: "Claude Code",
   cursor: "Cursor",
+  codex: "Codex",
+  antigravity: "Antigravity",
 };
 
 type Kind = "router" | "search" | "slack" | "other";

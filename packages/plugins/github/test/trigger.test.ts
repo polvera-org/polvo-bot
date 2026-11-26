@@ -189,6 +189,145 @@ describe.skipIf(!available)("github.pull_request", () => {
     expect(new Set(t.fired.map((f) => f.key)).size).toBe(4);
   });
 
+  describe("a review skipped for a reason that passes by itself", () => {
+    const HEAD = sha("a");
+    const skip = (reason: string, over: Partial<Parameters<typeof insertGhRun>[1]> = {}) =>
+      insertGhRun(w.space, {
+        kind: "review",
+        state: "skipped",
+        reason,
+        source: "automation",
+        harness: "claude",
+        automationId: AUTOMATION,
+        fullName: REPO,
+        prNumber: 1,
+        prTitle: "PR 1",
+        prUrl: `${w.gh.url}/${REPO}/pull/1`,
+        headSha: HEAD,
+        fromFork: false,
+        createdAt: w.clock.now,
+        finishedAt: w.clock.now,
+        ...over,
+      });
+    /** The head fired, as on any tick after its debounce. */
+    async function firedHead() {
+      w = await world(db);
+      w.gh.pull(REPO, { number: 1, sha: HEAD });
+      const t = trigger();
+      await t.poll();
+      later(61_000);
+      await t.poll();
+      expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${HEAD}`]);
+      return t;
+    }
+    const comments = () => w.gh.state.repos[REPO]!.comments[1] ?? [];
+
+    it("the daily cap: the same head fires again after midnight, once, and not before", async () => {
+      const t = await firedHead(); // 09:02 UTC
+      const row = await skip("daily_cap");
+      // Every tick of the day the cap holds: nothing fires, nothing is said on the PR.
+      for (const time of ["09:05", "12:00", "18:00", "23:58"]) {
+        w.clock.now = new Date(`2026-11-10T${time}:00Z`);
+        await t.poll();
+      }
+      expect(t.fired).toHaveLength(1);
+      // 00:02 the next day: the counters started again.
+      w.clock.now = new Date("2026-11-11T00:02:00Z");
+      await t.poll();
+      expect(t.fired).toHaveLength(2);
+      expect(t.fired[1]).toMatchObject({ key: `${REPO}#1@${HEAD}:again:${row.id}:2026-11-11`, overlap: "allow" });
+      expect(t.fired[1]!.payload).toMatchObject({ repo: REPO, prNumber: 1, headSha: HEAD });
+      // The run has not written its row yet: later ticks do not ask again.
+      later(61_000);
+      await t.poll();
+      later(61_000);
+      await t.poll();
+      expect(t.fired).toHaveLength(2);
+      // Another poller of the same automation (the process started again) asks under the same
+      // key, which the automation's runs keep unique: no second run.
+      const next = trigger();
+      await next.poll();
+      await next.poll();
+      expect(next.fired.map((f) => f.key).filter((k) => k.includes(":again:"))).toEqual([t.fired[1]!.key]);
+      expect(comments()).toHaveLength(0);
+    });
+
+    it("skipped again, it waits for the next midnight; reviewed, it is left alone", async () => {
+      const t = await firedHead();
+      await skip("daily_cap");
+      w.clock.now = new Date("2026-11-11T00:02:00Z");
+      await t.poll();
+      expect(t.fired).toHaveLength(2);
+      // The retry met the cap again: a new row, today's. Nothing more today, at any tick.
+      const second = await skip("daily_cap");
+      for (const hours of [1, 8, 14]) {
+        w.clock.now = new Date(`2026-11-11T${String(hours).padStart(2, "0")}:30:00Z`);
+        await t.poll();
+      }
+      expect(t.fired).toHaveLength(2);
+      w.clock.now = new Date("2026-11-12T00:05:00Z");
+      await t.poll();
+      expect(t.fired).toHaveLength(3);
+      expect(t.fired[2]!.key).toBe(`${REPO}#1@${HEAD}:again:${second.id}:2026-11-12`);
+      // That one was reviewed: the newest row of the head is no skip, so nothing fires again.
+      await skip("daily_cap", { state: "posted", reason: null });
+      w.clock.now = new Date("2026-11-13T00:05:00Z");
+      await t.poll();
+      expect(t.fired).toHaveLength(3);
+    });
+
+    it("a pause fires again on the next tick that polls; a run still going holds it back", async () => {
+      const t = await firedHead();
+      const row = await skip("paused");
+      const fix = await skip("paused", { kind: "fix", state: "running", reason: null, finishedAt: null });
+      later(61_000);
+      await t.poll();
+      expect(t.fired).toHaveLength(1);
+      await updateGhRun(w.space, fix.id, { state: "fixed" });
+      await upsertGhRepo(w.space, REPO, { paused: true });
+      later(61_000);
+      await t.poll(); // still paused: the tick does not poll
+      expect(t.fired).toHaveLength(1);
+      await upsertGhRepo(w.space, REPO, { paused: false });
+      later(61_000);
+      await t.poll();
+      expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${HEAD}`, `${REPO}#1@${HEAD}:again:${row.id}:2026-11-10`]);
+    });
+
+    it("a skip the owner must act on, another automation's skip and an older head's are not tried again", async () => {
+      const t = await firedHead();
+      await skip("daily_cap", { automationId: "44444444-4444-4444-8444-444444444444" });
+      await skip("daily_cap", { headSha: sha("9") });
+      for (const reason of ["too_large", "pr_cap", "stale_head", "draft", "own_commit", "duplicate"]) {
+        later(1_000);
+        await skip(reason);
+        w.clock.now = new Date(w.clock.now.getTime() + 2 * 86_400_000);
+        await t.poll();
+        expect(t.fired).toHaveLength(1);
+      }
+    });
+
+    it("counts toward the per-tick limit", async () => {
+      w = await world(db);
+      for (const n of [1, 2, 3]) w.gh.pull(REPO, { number: n, sha: sha(String(n)) });
+      const t = trigger({ catchUp: 2 });
+      await t.poll();
+      later(61_000);
+      await t.poll();
+      await t.poll();
+      expect(t.fired).toHaveLength(3);
+      for (const n of [1, 2, 3]) await skip("budget", { prNumber: n, headSha: sha(String(n)) });
+      w.clock.now = new Date("2026-11-11T00:02:00Z");
+      await t.poll();
+      expect(t.fired).toHaveLength(5);
+      // The two already asked for do not hold the third back.
+      await t.poll();
+      await t.poll();
+      expect(t.fired).toHaveLength(6);
+      expect(new Set(t.fired.map((f) => f.key)).size).toBe(6);
+    });
+  });
+
   it("answers GitHub's rate limit with the time it resets", async () => {
     w = await world(db);
     w.gh.state.rateRemaining = 0;

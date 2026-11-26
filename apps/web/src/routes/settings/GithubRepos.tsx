@@ -21,7 +21,7 @@ import {
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 
-import { errorMessage, pluginIssues } from "../../api";
+import { errorMessage, pluginIssues, useHarnesses, type Harness } from "../../api";
 import {
   usePauseGithubRepo,
   useResetGithubAutomation,
@@ -45,11 +45,21 @@ import {
 } from "./githubWords";
 import type { UseQueryResult } from "@tanstack/react-query";
 
-/** The two programs a repo's Reviewer can run on. "Harness" is never shown. */
-const PROGRAMS = [
-  { value: "claude", label: "Claude Code" },
-  { value: "cursor", label: "Cursor" },
-];
+/**
+ * The programs a repo's Reviewer can run on: the ones switched on in this space that can work on
+ * code polvo does not trust. The saved one stays in the list while it is not among them, so the
+ * control never shows a blank. "Harness" is never shown.
+ */
+export function reviewPrograms(
+  harnesses: Harness[],
+  current: string,
+): { options: { value: string; label: string }[]; currentOk: boolean } {
+  const options = harnesses.filter((h) => h.untrusted).map((h) => ({ value: h.id, label: h.name }));
+  const currentOk = options.some((o) => o.value === current);
+  if (!currentOk)
+    options.push({ value: current, label: harnesses.find((h) => h.id === current)?.name ?? current });
+  return { options, currentOk };
+}
 
 export interface ReposProps {
   query: UseQueryResult<{ items: GithubRepo[]; truncated: boolean }>;
@@ -124,7 +134,9 @@ function RepoRow({
   const update = useUpdateGithubRepo();
   const pause = usePauseGithubRepo();
   const { toast } = useToast();
+  const harnesses = useHarnesses();
   const s = repo.settings;
+  const programs = reviewPrograms(harnesses.data ?? [], s.harness);
   const latest = runs.find((x) => x.repo === repo.fullName);
   const usage = usageText(limits?.repos.find((u) => u.repo === repo.fullName));
   const custom = repo.view === "custom";
@@ -226,15 +238,15 @@ function RepoRow({
                 <div className="gh-repo__field">
                   <Select
                     label={<ForRepo name="Runs on" repo={repo.fullName} />}
-                    hint="The program the Reviewer thinks with."
-                    options={PROGRAMS}
+                    hint={
+                      programs.currentOk || !harnesses.data
+                        ? "The program the Reviewer thinks with."
+                        : "This program is switched off here, or cannot review code from GitHub. Pick another, or switch it on in Plugins."
+                    }
+                    options={programs.options}
                     value={s.harness}
                     disabled={busy}
-                    onChange={(v) =>
-                      v !== s.harness
-                        ? change({ harness: v === "cursor" ? "cursor" : "claude" })
-                        : undefined
-                    }
+                    onChange={(v) => (v !== s.harness ? change({ harness: v }) : undefined)}
                   />
                 </div>
                 {showsFixSettings(s, blocked) ? (

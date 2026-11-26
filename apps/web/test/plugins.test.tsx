@@ -4,7 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 
 import { PLUGINS_REFRESH_MS } from "../src/api";
 import { spaceKey } from "../src/api/queryClient";
-import { MOCK_SIGN_IN_STATE, MOCK_SIGN_IN_URL } from "../src/mock/domains/plugins";
+import {
+  MOCK_ANTIGRAVITY_SIGN_IN_URL,
+  MOCK_CODEX_SIGN_IN_CODE,
+  MOCK_CODEX_SIGN_IN_URL,
+  MOCK_SIGN_IN_STATE,
+  MOCK_SIGN_IN_URL,
+} from "../src/mock/domains/plugins";
 import { SPACE } from "../src/mock/fixtures/ids";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { mountApp, renderApp, startMockServer } from "./helpers";
@@ -71,7 +77,7 @@ describe("plugin page", () => {
     expect(mine).toEqual(["What it adds", "Is it working?", "What it needs from you"]);
     expect(screen.getByText("Your agents can:")).toBeInTheDocument();
     expect(
-      await screen.findByText(/Claude Code 2\.1\.322 is installed and signed in/),
+      await screen.findByText(/Claude Code 2\.1\.332 is installed and signed in/),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Claude Code" })).toBeChecked();
   });
@@ -524,7 +530,7 @@ describe("the harness CLI this server installs (the mock plays the workspace con
   it("says which version is installed when it is", async () => {
     renderApp("/plugins/claude", polvera);
     expect(
-      await screen.findByText("Claude Code 2.1.322 is installed on this server."),
+      await screen.findByText("Claude Code 2.1.332 is installed on this server."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Install Claude Code/ })).toBeNull();
   });
@@ -536,12 +542,12 @@ describe("the harness CLI this server installs (the mock plays the workspace con
     expect(banner.closest(".polvo-banner")).toHaveClass("polvo-banner--warning");
     await user.click(screen.getByRole("button", { name: "Install Claude Code" }));
     expect(
-      await screen.findByText("Installing Claude Code 2.1.322 on this server."),
+      await screen.findByText("Installing Claude Code 2.1.332 on this server."),
     ).toBeInTheDocument();
     expect(await screen.findByText(/^(Downloading|Checking the download)/)).toBeInTheDocument();
     expect(
       await screen.findByText(
-        "Claude Code 2.1.322 is installed on this server.",
+        "Claude Code 2.1.332 is installed on this server.",
         {},
         { timeout: 6000 },
       ),
@@ -555,7 +561,7 @@ describe("the harness CLI this server installs (the mock plays the workspace con
     await openIn("install_fails");
     await user.click(await screen.findByRole("button", { name: "Install Claude Code" }));
     const title = await screen.findByText(
-      "Claude Code 2.1.322 was not installed.",
+      "Claude Code 2.1.332 was not installed.",
       {},
       { timeout: 6000 },
     );
@@ -709,3 +715,181 @@ describe("Log in with your Claude account (the mock plays the workspace containe
     expect(screen.queryByRole("button", { name: /Paste a token instead/ })).toBeNull();
   });
 });
+
+describe("Codex and Antigravity: a sign-in the server keeps (the mock plays the workspace container)", () => {
+  it("both are on the list, switched off until the owner switches them on", async () => {
+    renderApp("/plugins", polvera);
+    const off = await screen.findByRole("region", { name: /Switched off/ });
+    for (const name of ["Codex", "Antigravity", "Cursor"]) {
+      const row = within(off).getByRole("link", { name: new RegExp(name) });
+      expect(row).toHaveTextContent("Off");
+      expect(row.querySelector(".polvo-nav-row__icon svg")).not.toBeNull();
+    }
+    const on = screen.getByRole("region", { name: /Switched on/ });
+    expect(within(on).getByRole("link", { name: /Claude Code/ })).toBeInTheDocument();
+  });
+
+  it("Codex: shows the link and a one-time code to copy, takes nothing back, then says signed in and signs out", async () => {
+    const user = userEvent.setup();
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    renderApp("/plugins/codex", polvera);
+    const button = await screen.findByRole("button", { name: "Log in with your ChatGPT account" });
+    // The API key is another way to pay, not a fallback: it stays in the open.
+    expect(screen.queryByRole("button", { name: /Paste a token instead/ })).toBeNull();
+    expect(screen.getAllByText(/OpenAI API key/).length).toBeGreaterThan(0);
+    expect(screen.getByPlaceholderText("Paste it here")).toBeInTheDocument();
+
+    await user.click(button);
+    // No tab opens in the click: the owner needs the code first.
+    expect(open).not.toHaveBeenCalled();
+    const code = await screen.findByRole("group", { name: "One-time code for ChatGPT" }, { timeout: 4000 });
+    expect(code).toHaveTextContent(MOCK_CODEX_SIGN_IN_CODE);
+    expect(within(code).getByRole("button", { name: "Copy code" })).toBeInTheDocument();
+    expect(screen.getByText("Enter this code on the page that opens.")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Link to sign in to ChatGPT" })).toHaveTextContent(
+      MOCK_CODEX_SIGN_IN_URL,
+    );
+    // Nothing is pasted back: no box, no Submit.
+    expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
+    expect(screen.queryByPlaceholderText(/Paste the/)).toBeNull();
+    expect(screen.getByText(/Nothing is\s+pasted back here/)).toBeInTheDocument();
+    expect(screen.getByText(/The code works until/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Open the ChatGPT page" }));
+    expect(open).toHaveBeenLastCalledWith(MOCK_CODEX_SIGN_IN_URL, "_blank", "noopener,noreferrer");
+
+    // The owner finishes on OpenAI's page; the sign-in ends by itself and the code is gone.
+    expect(
+      await screen.findByText("Signed in with your ChatGPT account.", {}, { timeout: 8000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(MOCK_CODEX_SIGN_IN_CODE)).toBeNull();
+    expect(screen.getByRole("button", { name: "Log in again" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(
+      await screen.findByRole("button", { name: "Log in with your ChatGPT account" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Signed in with your ChatGPT account.")).toBeNull();
+    open.mockRestore();
+  }, 20_000);
+
+  it("Antigravity: shows the link, no one-time code, and takes the code or the whole address back", async () => {
+    const user = userEvent.setup();
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    renderApp("/plugins/antigravity", polvera);
+    await user.click(await screen.findByRole("button", { name: "Log in with your Google account" }));
+    const field = await screen.findByLabelText("Code or address from the Google page", {}, { timeout: 4000 });
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group", { name: /One-time code/ })).toBeNull();
+    expect(screen.getByRole("group", { name: "Link to sign in to Google" })).toHaveTextContent(
+      MOCK_ANTIGRAVITY_SIGN_IN_URL,
+    );
+    expect(field).toHaveAttribute(
+      "placeholder",
+      "Paste the authorization code, or the full address of the page you land on",
+    );
+
+    // Something that is not this sign-in's code is refused on the field; the sign-in keeps waiting.
+    await user.type(field, "not-this-one");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(await screen.findByText(/That is not this sign-in's code/)).toBeInTheDocument();
+
+    await user.clear(field);
+    await user.type(field, `https://antigravity.google/oauth-callback?code=4/0Abc&state=${MOCK_SIGN_IN_STATE}`);
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(
+      await screen.findByText("Signed in with your Google account.", {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    open.mockRestore();
+  }, 20_000);
+
+  it("the install comes first when the CLI is not on the server", async () => {
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    await server.fetch(`/api/plugins/codex/demo`, {
+      method: "POST",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ scenario: "not_installed" }),
+    });
+    mountApp("/plugins/codex");
+    expect(
+      await screen.findByText(/To log in with your ChatGPT account, install Codex on this server first/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Install Codex ACP adapter" })).toBeInTheDocument();
+  });
+});
+
+describe("approvals and transport", () => {
+  it.each([
+    ["codex", "Codex"],
+    ["antigravity", "Antigravity"],
+    ["claude", "Claude Code"],
+  ])("%s: Ask me by default with no warning; Approve automatically warns at once, before saving", async (id, name) => {
+    const user = userEvent.setup();
+    renderApp(`/plugins/${id}`, polvera);
+    await screen.findByRole("heading", { level: 1, name: new RegExp(name) });
+    const approvals = await screen.findByRole("combobox", { name: "Approvals" });
+    expect(approvals).toHaveTextContent("Ask me");
+    const warning = "Commands run without asking. The sandbox is the only boundary.";
+    expect(screen.queryByText(warning)).toBeNull();
+
+    await user.click(approvals);
+    const choices = within(await screen.findByRole("listbox")).getAllByRole("option");
+    expect(choices.map((o) => o.textContent)).toEqual(["Ask me", "Approve automatically"]);
+    await user.click(screen.getByRole("option", { name: "Approve automatically" }));
+    const shown = await screen.findByText(warning);
+    expect(shown.closest(".warn-line")).toHaveAttribute("role", "status");
+    // It is a change like any other: nothing is saved until the owner says so.
+    expect(screen.getByRole("button", { name: "Save settings" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("combobox", { name: "Approvals" }));
+    await user.click(await screen.findByRole("option", { name: "Ask me" }));
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+    expect(document.querySelector("select")).toBeNull();
+  });
+
+  it.each([
+    ["codex", "Codex", "ChatGPT sign-in"],
+    ["antigravity", "Antigravity", "Google sign-in"],
+  ])("%s: no separate work-without-asking setting; Approvals says what automatic means for the sign-in", async (id, name, signIn) => {
+    renderApp(`/plugins/${id}`, polvera);
+    await screen.findByRole("heading", { level: 1, name: new RegExp(name) });
+    await screen.findByRole("combobox", { name: "Approvals" });
+    expect(screen.queryByRole("combobox", { name: "Work without asking on this sign-in" })).toBeNull();
+    expect(
+      screen.getByText(new RegExp(`Auto: every agent on ${name} works without asking.*can then read and copy this space's ${signIn}`)),
+    ).toBeInTheDocument();
+  });
+
+  it("Antigravity says what Ask means there: commands, changes outside its folder and tool calls, not edits inside it", async () => {
+    renderApp("/plugins/antigravity", polvera);
+    expect(
+      await screen.findByText(/asks before every command, every file change outside its folder and every tool call, and you answer/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/changes inside its folder are not asked\. Auto:/)).toBeInTheDocument();
+  });
+
+  it("the warning stays after saving automatic approvals, and is there on the next visit", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins/codex", polvera);
+    await user.click(await screen.findByRole("combobox", { name: "Approvals" }));
+    await user.click(await screen.findByRole("option", { name: "Approve automatically" }));
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull());
+    expect(screen.getByText("Commands run without asking. The sandbox is the only boundary.")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Approvals" })).toHaveTextContent("Approve automatically");
+  });
+
+  it("Claude Code's transport is a choice of two, CLI by default, with what each does", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins/claude", polvera);
+    const transport = await screen.findByRole("combobox", { name: "Transport" });
+    expect(transport).toHaveTextContent("CLI");
+    expect(screen.getByText(/How polvo talks to Claude Code/)).toBeInTheDocument();
+    await user.click(transport);
+    const choices = within(await screen.findByRole("listbox")).getAllByRole("option");
+    expect(choices.map((o) => o.textContent)).toEqual(["CLI", "ACP"]);
+  });
+});
+

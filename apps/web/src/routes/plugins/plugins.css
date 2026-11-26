@@ -195,6 +195,36 @@
   flex-wrap: wrap;
   gap: var(--polvo-space-2);
 }
+/* the one-time code to type on the vendor's page: large, in the number face, with Copy beside it */
+.harness-sign-in__code-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.harness-sign-in__one-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+  border-radius: var(--polvo-radius-md);
+  background-color: var(--polvo-surface-2);
+}
+.harness-sign-in__one-time-text {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  color: var(--polvo-text);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-2xl);
+  font-weight: var(--polvo-weight-bold);
+  letter-spacing: 0.08em;
+  line-height: var(--polvo-leading-tight);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 
 /* ---- is it working? One line with a mark, the fix, then the checks as ruled facts ---- */
 
@@ -522,4 +552,11 @@
 .schema-form__locked {
   display: block;
   margin-top: var(--polvo-space-1);
+}
+/* a choice and, under it, what the chosen option costs (approvals on automatic): a `WarnLine`. */
+.schema-form__choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--polvo-space-2);
+  min-width: 0;
 }

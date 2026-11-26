@@ -10,6 +10,7 @@ import {
   openSync,
   readFileSync,
   readSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -17,14 +18,22 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import {
+  JOB_MB,
+  NARROWED,
   PG_IMAGE,
+  SHARDS,
+  WORKER_MB,
   askForPostgres,
   defaultMemoryMb,
   longestFirst,
   parseLimit,
+  parseShards,
   pickPackages,
   pool,
   readReport,
+  hostTokens,
+  sizing,
+  staticConcurrency,
   suiteRows,
   summaryText,
   testJobs,
@@ -102,6 +111,41 @@ describe("plan", () => {
     );
     assert.ok(ser.includes("--passWithNoTests") && ser.includes("test/sandbox/"));
     assert.ok(!ser.some((a) => a.startsWith("--exclude") || a.startsWith("--shard")));
+  });
+
+  test("a step narrows engine, api and web to the tests the change reaches; others run whole", () => {
+    const pkgs = [
+      { name: "@polvo/engine", path: "packages/engine", db: true },
+      { name: "@polvo/web", path: "apps/web", db: false },
+      { name: "@polvo/kernel", path: "packages/kernel", db: false },
+    ];
+    const jobs = testJobs(pkgs, {
+      backends: ["sqlite"],
+      shards: { "@polvo/engine": 2 },
+      serial: { "@polvo/engine": ["test/sandbox/"] },
+      changed: "abc123",
+    });
+    assert.deepEqual(
+      jobs.map((j) => [j.id, j.changed ?? null]),
+      [
+        ["engine-sqlite-1of2", "abc123"],
+        ["engine-sqlite-2of2", "abc123"],
+        ["engine-sqlite-serial", "abc123"],
+        ["web", "abc123"],
+        ["kernel", null],
+      ],
+    );
+    assert.deepEqual(NARROWED, ["@polvo/engine", "@polvo/api", "@polvo/web"]);
+    const par = vitestArgs(jobs[0], { workers: 3, report: "r.json" });
+    assert.ok(par.includes("--changed=abc123") && par.includes("--passWithNoTests"));
+    assert.ok(par.includes("--shard=1/2") && par.includes("--exclude=test/sandbox/**"));
+    const ser = vitestArgs(jobs[2], { workers: 3, report: "r.json" });
+    assert.ok(ser.includes("--changed=abc123") && ser.includes("test/sandbox/"));
+    assert.equal(ser.filter((a) => a === "--passWithNoTests").length, 1);
+    const whole = vitestArgs(jobs[4], { workers: 3, report: "r.json" });
+    assert.ok(!whole.some((a) => a.startsWith("--changed") || a === "--passWithNoTests"));
+    // No commit to compare with: nothing is narrowed.
+    assert.ok(testJobs(pkgs, { backends: ["sqlite"], shards: {} }).every((j) => !j.changed));
   });
 
   test("longest first, ties in input order", () => {
@@ -257,7 +301,114 @@ describe("summary", () => {
     assert.match(text, /engine-pg-2of2\s+failed/);
     assert.match(text, /@polvo\/engine\s+14\/1\/1 FAIL/);
     assert.match(text, /passes alone .* test\/b\.test\.ts/);
-    assert.match(text, /RED\s+total 2m10s/);
+    assert.match(text, /RED\s+scope full\s+total 2m10s/);
+    assert.doesNotMatch(text, /STEP CHECK/);
+  });
+
+  test("a step run says plainly that it is not a full pass, and what it narrowed", () => {
+    const text = summaryText({
+      id: "x",
+      head: "abc fix",
+      mode: "changed (affected)",
+      scope: "step",
+      reasons: ["merge base with abc"],
+      narrowed: ["@polvo/engine: only the test files related to the files changed since abc"],
+      stages: [],
+      jobs: [],
+      cpus: 16,
+      cap: 8,
+      workers: 3,
+      shards: { "@polvo/engine": 4 },
+      slots: 3,
+      runDir: "/r",
+      ok: true,
+      totalSecs: 75,
+    });
+    assert.match(text, /scope step\s+mode changed \(affected\)/);
+    assert.match(text, /STEP CHECK, NOT A FULL PASS/);
+    assert.match(text, /narrowed: @polvo\/engine: only the test files related/);
+    assert.match(text, /shards engine 4; the 3 slots share 8 jobs at once/);
+    assert.match(text, /GREEN\s+scope step: not a full check\s+total 1m15s/);
+  });
+});
+
+describe("sizing", () => {
+  test("the 2-vCPU host at 90% keeps its measured plan: 2 jobs, 2 workers, engine in 3, api in 2", () => {
+    assert.deepEqual(sizing({ cpus: 1.8, memoryMb: 6911 }), { cap: 2, workers: 2, shards: SHARDS });
+    // A small share: one job, one worker, no shards.
+    assert.deepEqual(sizing({ cpus: 0.4, memoryMb: 1587 }), { cap: 1, workers: 1, shards: {} });
+  });
+
+  test("a big host: more jobs, 3 workers, the big suites in more shards, within the memory", () => {
+    // 16 threads, as measured green on one: 8 jobs of 3 workers, engine, api and web in 3 each.
+    const big = sizing({ cpus: 16, memoryMb: 28677 });
+    assert.deepEqual(big, {
+      cap: 8,
+      workers: 3,
+      shards: { "@polvo/engine": 3, "@polvo/api": 3, "@polvo/web": 3 },
+    });
+    // The memory caps the jobs.
+    const tight = sizing({ cpus: 16, memoryMb: 4000 });
+    assert.equal(tight.cap, Math.floor(4000 / (JOB_MB + 3 * WORKER_MB)));
+    assert.ok(tight.shards["@polvo/engine"] >= SHARDS["@polvo/engine"]);
+    assert.ok(sizing({ cpus: 32, memoryMb: null }).shards["@polvo/web"] >= 4);
+  });
+
+  test("--cap, --workers and --shards win; one job at a time has no shards", () => {
+    assert.deepEqual(sizing({ cpus: 16, memoryMb: 1000, cap: 12, workers: 4, shards: { "@polvo/api": 6 } }), {
+      cap: 12,
+      workers: 4,
+      shards: { "@polvo/api": 6 },
+    });
+    assert.deepEqual(sizing({ cpus: 16, memoryMb: null, cap: 1 }).shards, {});
+    assert.deepEqual(parseShards("engine=6,@polvo/api=4,web=2"), {
+      "@polvo/engine": 6,
+      "@polvo/api": 4,
+      "@polvo/web": 2,
+    });
+    assert.throws(() => parseShards("engine=0"), /like engine=6/);
+    // Typecheck and lint: one package at a time on the small host, up to 4 on a big one.
+    assert.deepEqual([1, 2, 3, 4, 8, 12].map(staticConcurrency), [1, 1, 1, 2, 4, 4]);
+    assert.throws(() => parseShards("engine"), /like engine=6/);
+  });
+});
+
+describe("host tokens", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "checks-tokens-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+
+  test("runs share n tokens: one run's waiters get them in order as the other's are released", async () => {
+    const a = hostTokens(path.join(dir, "share"), 2, { pid: 101, alive: () => true, pollMs: 5 });
+    const b = hostTokens(path.join(dir, "share"), 2, { pid: 202, alive: () => true, pollMs: 5 });
+    const a1 = await a.acquire();
+    const a2 = await a.acquire();
+    const order = [];
+    const b1 = b.acquire().then((r) => (order.push("b1"), r));
+    const b2 = b.acquire().then((r) => (order.push("b2"), r));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(order, [], "both tokens are a's");
+    a1();
+    const rb1 = await b1;
+    assert.deepEqual(order, ["b1"]);
+    a2();
+    const rb2 = await b2;
+    assert.deepEqual(order, ["b1", "b2"]);
+    rb1();
+    rb1(); // twice is once
+    rb2();
+    assert.deepEqual(readdirSync(path.join(dir, "share")), []);
+  });
+
+  test("a token whose run is gone is taken over; releaseAll drops this run's", async () => {
+    const d = path.join(dir, "stale");
+    const dead = hostTokens(d, 1, { pid: 303, alive: () => true });
+    await dead.acquire();
+    // 303 is gone now (it never released).
+    const live = hostTokens(d, 1, { pid: 404, alive: (p) => p !== 303, pollMs: 5 });
+    await live.acquire();
+    assert.equal(readFileSync(path.join(d, "0"), "utf8"), "404\n");
+    live.releaseAll();
+    assert.deepEqual(readdirSync(d), []);
   });
 });
 
@@ -283,7 +434,22 @@ describe("limit and launcher", () => {
 
   test("the launcher starts the same Postgres image and computes the same memory ceiling", () => {
     assert.ok(LAUNCHER.includes(`PG_IMAGE="${PG_IMAGE}"`));
-    assert.match(LAUNCHER, /if \(m > t - 1024\) m = t - 1024/);
+    // All but the host's reserve (RESERVE_MB, 1024 unless set), as defaultMemoryMb.
+    assert.match(LAUNCHER, /if \(m > t - r\) m = t - r/);
+    assert.match(LAUNCHER, /reserve=\$\{reserve:-1024\}/);
+  });
+
+  test("the launcher's slots: a lock, clone, temp folder and Postgres each; git as the checks user, hooks off", () => {
+    assert.match(LAUNCHER, /exec 9<"\$lockf"/);
+    assert.match(LAUNCHER, /if flock -n 9; then/);
+    assert.match(LAUNCHER, /--label polvo-checks-slot="\$slot"/);
+    assert.match(LAUNCHER, /docker ps -aq --filter label=polvo-checks-slot="\$slot"/);
+    assert.match(LAUNCHER, /pg_request=\$BASE\/run\/pg-request-\$slot/);
+    // Short: a test's gpg agent socket under it must fit 107 bytes.
+    assert.match(LAUNCHER, /POLVO_CHECKS_TMP="\$BASE\/tmp\/\$slot"/);
+    assert.match(LAUNCHER, /POLVO_CHECKS_LOCK="\$lock" POLVO_CHECKS_LOCKED="\$lock"/);
+    assert.match(LAUNCHER, /as_user "\$CHECKS_USER" git -C "\$repo" -c core\.hooksPath=\/dev\/null/);
+    assert.match(LAUNCHER, /checkout --quiet --force --detach "\$ref"/);
   });
 
   test("the launcher starts Postgres on request, through a FIFO only the checks group writes", () => {

@@ -24,7 +24,11 @@ import {
   type ChildMergeResult,
   type QueueEntry,
 } from "../../api";
-import { retryGithubAnswerPost, useAnswerGithubQuestion } from "../../api/github";
+import {
+  retryGithubAnswerPost,
+  useAnswerGithubQuestion,
+  useReviewGithubPullAgain,
+} from "../../api/github";
 import { UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
 import { mergeOutcomeWords, refusalWords } from "../../lib/children";
 import { ProposalCard } from "../chat/ProposalStack";
@@ -51,9 +55,12 @@ export function Actions({ entry, onDecided }: { entry: QueueEntry; onDecided?: (
       // Its card brings its own buttons: `ProposalEntry`.
       return null;
     case "github":
-      // A question can be answered here; the rest is settled on GitHub. Polvo never merges.
-      return entry.actions.includes("answer") ? (
-        <GithubAnswer entry={entry} onDecided={onDecided} />
+      // A question can be answered here, and a review that was skipped for a limit asked for
+      // again; the rest is settled on GitHub. Polvo never merges.
+      if (entry.actions.includes("answer"))
+        return <GithubAnswer entry={entry} onDecided={onDecided} />;
+      return entry.actions.includes("retry") && entry.retry ? (
+        <GithubReviewAgain pull={entry.retry} />
       ) : null;
   }
 }
@@ -472,6 +479,39 @@ function GithubAnswer({ entry, onDecided }: { entry: QueueEntry; onDecided?: () 
           Send answer
         </Button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * A pull request whose review was skipped for a limit (its size, its review cap): once the owner
+ * changed the limit, "Review again" runs the automation on the same commit. It is not a decision
+ * about a change, so it is not counted in the rhythm and plays no sound: the queue is read again,
+ * and the entry moves to "Under way" once its review started. A review skipped again, or one that
+ * failed to start, says why and the entry stays.
+ */
+function GithubReviewAgain({ pull }: { pull: NonNullable<QueueEntry["retry"]> }) {
+  const again = useReviewGithubPullAgain();
+  const { toast } = useToast();
+  const refused = (title: string) => toast({ title, variant: "danger" });
+  return (
+    <div className="review-item__actions">
+      <Button
+        variant="primary"
+        loading={again.isPending}
+        onClick={() =>
+          again.mutate(pull, {
+            onSuccess: (runs) => {
+              const stopped = runs.find((r) => r.state === "skipped" || r.state === "failed");
+              if (stopped) refused(stopped.message ?? "Polvo did not review it again. The run says why.");
+              else toast({ title: "Reviewing it again.", variant: "success" });
+            },
+            onError: (err) => refused(errorMessage(err, "Couldn't start the review. Try again.")),
+          })
+        }
+      >
+        Review again
+      </Button>
     </div>
   );
 }
