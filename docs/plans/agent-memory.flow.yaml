@@ -93,7 +93,7 @@ steps:
     title: "web: 'memory: N files changed' on the run with diff and undo; the agent page shows the memory folder and sizes. Own components, light and dark"
     depends_on: ["memory-api"]
     artifacts: ["apps/web/src/routes/chat/", "apps/web/src/routes/agents/", "apps/web/src/api/"]
-    status: todo
+    status: doing
 
   - id: shared
     phase: implement
