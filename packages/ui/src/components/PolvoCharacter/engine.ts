@@ -44,21 +44,11 @@ export function polvoColor(color: string): string {
   return COLOR_IDS.has(color) ? `var(--polvo-char-${color})` : color;
 }
 
-export type PolvoHead =
-  | "polvo"
-  | "round"
-  | "tall"
-  | "wide"
-  | "bulb"
-  | "bell"
-  | "drop"
-  | "heart"
-  | "mushroom"
-  | "star"
-  | "cloud"
-  | "ghost"
-  | "bean"
-  | "squircle";
+/**
+ * Body shapes. `blob` is procedural: its outline is grown from the spec's `shape` seed (see
+ * blobOutline). The rest are the older fixed superellipses, kept for Polvo and saved looks.
+ */
+export type PolvoHead = "polvo" | "round" | "tall" | "wide" | "bulb" | "bell" | "blob";
 
 interface HeadShape {
   rx: number;
@@ -77,90 +67,8 @@ export const POLVO_HEADS: Readonly<Record<PolvoHead, HeadShape>> = {
   wide: { rx: 1.08, ry: 0.92, taper: 0.0, n: 2.5 },
   bulb: { rx: 1.0, ry: 1.02, taper: -0.1, n: 2.3 },
   bell: { rx: 0.96, ry: 1.0, taper: 0.11, n: 2.4 },
-  /* the body shapes below are drawn from SHAPES (unit-space outlines); rx/ry still size them */
-  drop: { rx: 0.95, ry: 1.04, taper: 0, n: 2 },
-  heart: { rx: 1.04, ry: 0.98, taper: 0, n: 2 },
-  mushroom: { rx: 1.0, ry: 1.0, taper: 0, n: 2 },
-  star: { rx: 1.02, ry: 1.02, taper: 0, n: 2 },
-  cloud: { rx: 1.04, ry: 0.94, taper: 0, n: 2 },
-  ghost: { rx: 0.94, ry: 1.02, taper: 0, n: 2 },
-  bean: { rx: 1.02, ry: 0.96, taper: 0, n: 2 },
-  squircle: { rx: 0.96, ry: 0.96, taper: 0, n: 4.2 },
+  blob: { rx: 1, ry: 1, taper: 0, n: 2 },
 };
-
-/*
- * Outline shapes, as "is this unit-space point inside?" tests (x right, y down, about -1..1).
- * Each is star-shaped around the origin, so one ray per angle finds its edge. The outline is
- * traced once per shape and cached; the quadratic smoothing in closedPath() rounds every corner,
- * which is what keeps a heart's point or a mushroom's rim soft.
- */
-type Inside = (x: number, y: number) => boolean;
-const disk = (x: number, y: number, cx: number, cy: number, r: number): boolean =>
-  (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
-const SHAPES: Partial<Record<PolvoHead, Inside>> = {
-  drop: (x, y) => disk(x, y, 0, 0.24, 0.76) || (y <= 0.24 && y >= -1 && Math.abs(x) <= (y + 1) * 0.6),
-  heart: (x, y) =>
-    disk(x, y, -0.46, -0.36, 0.52) ||
-    disk(x, y, 0.46, -0.36, 0.52) ||
-    (y >= -0.36 && y <= 0.92 && Math.abs(x) <= (0.92 * (0.92 - y)) / 1.2),
-  mushroom: (x, y) =>
-    (y <= 0.12 && ((x / 1.08) ** 2 + ((y + 0.12) / 0.88) ** 2 <= 1)) ||
-    (Math.abs(x) <= 0.44 && y >= -0.1 && y <= 0.98),
-  star: (x, y) => {
-    const a = Math.atan2(y, x) + Math.PI / 2;
-    return Math.hypot(x, y) <= 0.84 + 0.16 * Math.cos(6 * a);
-  },
-  cloud: (x, y) =>
-    disk(x, y, -0.5, 0.16, 0.56) ||
-    disk(x, y, 0.5, 0.16, 0.56) ||
-    disk(x, y, 0.06, -0.3, 0.66) ||
-    (Math.abs(x) <= 0.6 && y >= 0 && y <= 0.7),
-  ghost: (x, y) =>
-    (y <= 0 && disk(x, y, 0, 0, 0.92)) ||
-    (y > 0 && Math.abs(x) <= 0.92 && y <= 0.82 + 0.13 * Math.cos(x * Math.PI * 1.65)),
-  bean: (x, y) => disk(x, y, -0.36, 0.1, 0.66) || disk(x, y, 0.38, -0.12, 0.62) || disk(x, y, 0, 0, 0.58),
-};
-
-const OUTLINE_N = 64;
-const outlines = new Map<PolvoHead, readonly (readonly [number, number])[]>();
-/* The edge of a shape along each of OUTLINE_N rays, scaled so its box is [-1, 1] on both axes. */
-function unitOutline(head: PolvoHead): readonly (readonly [number, number])[] | null {
-  const inside = SHAPES[head];
-  if (!inside) return null;
-  const hit = outlines.get(head);
-  if (hit) return hit;
-  const raw: [number, number][] = [];
-  for (let i = 0; i < OUTLINE_N; i++) {
-    const th = (i / OUTLINE_N) * Math.PI * 2;
-    const c = Math.cos(th);
-    const s = Math.sin(th);
-    let lo = 0;
-    let hi = 2;
-    for (let k = 0; k < 22; k++) {
-      const mid = (lo + hi) / 2;
-      if (inside(c * mid, s * mid)) lo = mid;
-      else hi = mid;
-    }
-    raw.push([c * lo, s * lo]);
-  }
-  let x0 = Infinity;
-  let x1 = -Infinity;
-  let y0 = Infinity;
-  let y1 = -Infinity;
-  for (const [x, y] of raw) {
-    x0 = Math.min(x0, x);
-    x1 = Math.max(x1, x);
-    y0 = Math.min(y0, y);
-    y1 = Math.max(y1, y);
-  }
-  const sx = 2 / (x1 - x0);
-  const sy = 2 / (y1 - y0);
-  const mx = (x0 + x1) / 2;
-  const my = (y0 + y1) / 2;
-  const out = raw.map(([x, y]) => [(x - mx) * sx, (y - my) * sy] as const);
-  outlines.set(head, out);
-  return out;
-}
 
 export type PolvoAccessory =
   "none" | "glasses" | "cap" | "beret" | "visor" | "headset" | "pencil" | "sprout";
@@ -310,8 +218,8 @@ export const POLVO_TIERS: Readonly<Record<PolvoTier, PolvoTierSpec>> = {
   full: {
     head: { cx: 50, cy: 50, rx: 30, ry: 30 },
     sw: 8,
-    eyeR: 3.7,
-    gap: 11.4,
+    eyeR: 3.4,
+    gap: 9.4,
     line: 3.2,
     mouthW: 7,
     depth: 3,
@@ -344,8 +252,8 @@ export const POLVO_TIERS: Readonly<Record<PolvoTier, PolvoTierSpec>> = {
   mid: {
     head: { cx: 50, cy: 50, rx: 32, ry: 32 },
     sw: 9.5,
-    eyeR: 4.4,
-    gap: 13,
+    eyeR: 4.1,
+    gap: 10.6,
     line: 4.2,
     mouthW: 8.4,
     depth: 3.4,
@@ -377,8 +285,8 @@ export const POLVO_TIERS: Readonly<Record<PolvoTier, PolvoTierSpec>> = {
   small: {
     head: { cx: 50, cy: 50, rx: 35, ry: 34 },
     sw: 11,
-    eyeR: 5.3,
-    gap: 14.2,
+    eyeR: 5,
+    gap: 11.8,
     line: 5.5,
     mouthW: 9.8,
     depth: 4,
@@ -407,8 +315,8 @@ export const POLVO_TIERS: Readonly<Record<PolvoTier, PolvoTierSpec>> = {
   tiny: {
     head: { cx: 50, cy: 50, rx: 38, ry: 37 },
     sw: 12,
-    eyeR: 6.6,
-    gap: 15.6,
+    eyeR: 6.1,
+    gap: 13,
     line: 7,
     mouthW: 11,
     depth: 4.4,
@@ -629,6 +537,18 @@ export const POLVO_EXPRESSIONS: Readonly<Record<PolvoExpression, ExpressionSpec>
   },
 };
 
+/* Brows (for the agents that have them): [raise in eye radii, slant in degrees, + = worried]. */
+const BROWS: Partial<Record<PolvoExpression, readonly [number, number]>> = {
+  happy: [0.25, 0],
+  thinking: [0.45, -8],
+  working: [-0.15, -14],
+  needs: [0.6, 6],
+  done: [0.3, 0],
+  sleeping: [-0.25, 0],
+  failed: [0.15, 20],
+  hello: [0.25, 0],
+};
+
 /** The states an agent can be in, in the order a state sheet shows them (`hello` is a gesture). */
 export const POLVO_EXPRESSION_ORDER: readonly PolvoExpression[] = [
   "idle",
@@ -725,7 +645,22 @@ export interface PolvoSpec {
   idleMouth: PolvoIdleMouth;
   /** A resting tilt of the whole body, degrees. */
   tiltK: number;
+  /** Seed for a `blob` body's outline. Empty: the spec's own seed. */
+  shape: string;
+  /** Second body colour (a crayon id or a CSS colour), or "" for one colour. */
+  color2: string;
+  /** Where the second colour goes. */
+  tone: PolvoTone;
+  /** Small rare marks on the face. */
+  quirks: readonly PolvoQuirk[];
 }
+
+/** Where a two-tone body wears its second colour. */
+export type PolvoTone = "none" | "crown" | "belly" | "spots" | "nubs";
+/** Rare face marks: they give two agents with the same shape and colour a different face. */
+export type PolvoQuirk = "blush" | "freckles" | "monobrow" | "brows" | "mole";
+const TONES: readonly PolvoTone[] = ["none", "crown", "belly", "spots", "nubs"];
+const QUIRKS: readonly PolvoQuirk[] = ["blush", "freckles", "monobrow", "brows", "mole"];
 
 /** Resting mouths. `none` hides it until a state needs one (surprise, a frown, a grin, speech). */
 export type PolvoIdleMouth = "smile" | "flat" | "small" | "none";
@@ -754,6 +689,10 @@ export const POLVO: Readonly<PolvoSpec> = {
   gazeY: 0,
   idleMouth: "smile",
   tiltK: 0,
+  shape: "",
+  color2: "",
+  tone: "none",
+  quirks: [],
 };
 
 /** Fill anything a partial spec leaves out with Polvo's own values; unknown shapes fall back. */
@@ -762,6 +701,8 @@ export function normalizePolvoSpec(spec: Partial<PolvoSpec> = {}): PolvoSpec {
   if (!Object.prototype.hasOwnProperty.call(POLVO_HEADS, s.head)) s.head = "round";
   if (!POLVO_ACCESSORIES.includes(s.accessory)) s.accessory = "none";
   if (!IDLE_MOUTHS.includes(s.idleMouth)) s.idleMouth = "smile";
+  if (!TONES.includes(s.tone) || (s.tone !== "none" && !s.color2)) s.tone = "none";
+  s.quirks = Array.isArray(s.quirks) ? s.quirks.filter((q) => QUIRKS.includes(q)) : [];
   return s;
 }
 
@@ -788,7 +729,8 @@ export function generatePolvoAgent(
   while (taken.names[name] && guard++ < 80) name = pick(POLVO_NAMES);
   taken.colors[color] = true;
   taken.names[name] = true;
-  const head = pick(headIds);
+  pick(headIds); /* still drawn, so every later draw (and so each seed's look) stays put */
+  const head: PolvoHead = "blob";
   const freeAcc = pick(POLVO_ACCESSORIES);
   return normalizePolvoSpec({
     seed,
@@ -800,20 +742,355 @@ export function generatePolvoAgent(
     head,
     accessory: role ? role.acc : freeAcc,
     gapK: 0.9 + r() * 0.26,
-    eyeYK: -0.12 + r() * 0.3,
+    eyeYK: -0.12 + r() * 0.22,
     mouthK: 0.82 + r() * 0.36,
     spread: 0.9 + r() * 0.22,
     curlK: 0.75 + r() * 0.45,
     phase: r(),
     /* drawn after the older fields, so existing seeds keep their colour, shape and accessory */
     eyeTall: r() < 0.5 ? 0 : 0.7 + r() * 0.7,
-    eyeK: 0.85 + r() * 0.35,
+    eyeK: 0.8 + r() * 0.32,
     faceX: (r() - 0.5) * 0.36,
     gazeX: (r() - 0.5) * 0.7,
     gazeY: (r() - 0.5) * 0.5,
     idleMouth: pick(IDLE_MOUTHS),
     tiltK: (r() - 0.5) * 9,
+    ...twoTone(r, color),
+    quirks: rollQuirks(r),
   });
+}
+
+/* Crayon pairs too close to read as two colours. */
+const NEAR: Readonly<Record<string, readonly string[]>> = {
+  moss: ["leaf", "sun"],
+  leaf: ["moss"],
+  sun: ["moss", "sand"],
+  sand: ["stone", "sun"],
+  stone: ["sand"],
+  coral: ["rose"],
+  rose: ["coral"],
+};
+
+/* About a third of the seeds wear two colours: another crayon, or a deeper shade of their own. */
+function twoTone(r: () => number, color: string): Pick<PolvoSpec, "color2" | "tone"> {
+  const roll = r();
+  const pickTone = r();
+  const pickColor = r();
+  const shade = r() < 0.3;
+  if (roll > 0.36) return { color2: "", tone: "none" };
+  const tone = (["crown", "belly", "spots", "nubs"] as const)[Math.floor(pickTone * 4)]!;
+  if (shade) return { tone, color2: `color-mix(in oklab, var(--polvo-char-${color}) 70%, var(--polvo-char-ink))` };
+  const others = POLVO_TEAM_COLORS.filter((c) => c !== color && !(NEAR[color] ?? []).includes(c));
+  return { tone, color2: others[Math.floor(pickColor * others.length)]! };
+}
+
+/* Each quirk is rare; at most two, and never two brow kinds at once. */
+function rollQuirks(r: () => number): PolvoQuirk[] {
+  const odds: Record<PolvoQuirk, number> = {
+    blush: 0.18,
+    freckles: 0.11,
+    brows: 0.12,
+    monobrow: 0.06,
+    mole: 0.06,
+  };
+  const out: PolvoQuirk[] = [];
+  for (const q of QUIRKS) {
+    const hit = r() < odds[q];
+    if (!hit || out.length >= 2) continue;
+    if ((q === "monobrow" && out.includes("brows")) || (q === "brows" && out.includes("monobrow")))
+      continue;
+    out.push(q);
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* 3b. Procedural bodies                                               */
+/* ------------------------------------------------------------------ */
+
+/*
+ * A `blob` body is grown from its seed: a superellipse of random squareness, aspect and taper,
+ * a couple of soft wobbles, and now and then one or two features (a point, ears, heart lobes,
+ * petals, a ghost skirt, a lump, a bean's dent, a crown, a tuft). Whatever comes out, the outline
+ * is then pushed out wherever it would cut into the face's footprint plus a margin, so every face
+ * this engine can draw (any eyes, mouth, brows, blush, gaze, offset) lands on the body.
+ * All of it is unit space (about -1..1, y down), traced once per spec and cached.
+ */
+type UPt = readonly [number, number];
+
+interface FaceBox {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
+/* The face's footprint over every tier, in unit body space, before the margin. Only what this
+   spec can actually draw counts: cheeks widen it for blush or freckles, brows raise its top. */
+function faceBox(spec: PolvoSpec): FaceBox {
+  const box: FaceBox = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+  const cheeks = spec.quirks.includes("blush") || spec.quirks.includes("freckles");
+  const brows = spec.quirks.includes("brows") || spec.quirks.includes("monobrow");
+  for (const T of Object.values(POLVO_TIERS)) {
+    const rx = T.head.rx;
+    const ry = T.head.ry;
+    const eR = T.eyeR * spec.eyeK;
+    const fx = spec.faceX * 0.5;
+    const side = cheeks ? 2.3 : 1.24 + 0.75; /* widest eye (or cheek) plus a sideways glance */
+    const half = (T.gap * Math.sqrt(spec.eyeK) + eR * side) / rx;
+    const eyeY = T.eyeY + spec.eyeYK;
+    const up = brows ? 2.9 : 1.24 + 0.55; /* raised brows, or the widest eye looking up */
+    const top = eyeY - (eR * (up + spec.eyeTall * 0.62)) / ry;
+    const mouthY = eyeY + (T.mouthY - T.eyeY) * 0.62;
+    const low = mouthY + (T.depth * 3.4 + T.line * 0.5) / ry;
+    const bottom = Math.max(low, cheeks ? eyeY + (eR * 2.9) / ry : 0);
+    box.x0 = Math.min(box.x0, fx - half);
+    box.x1 = Math.max(box.x1, fx + half);
+    box.y0 = Math.min(box.y0, top);
+    box.y1 = Math.max(box.y1, bottom);
+  }
+  return box;
+}
+
+const FACE_MARGIN = 0.06;
+
+/* Distance from the origin, along angle th, to the edge of the face's safe zone: a soft
+   superellipse round the footprint, wide enough that the footprint's corners stay inside. */
+function safeRay(b: FaceBox, th: number): number {
+  const cx = (b.x0 + b.x1) / 2;
+  const cy = (b.y0 + b.y1) / 2;
+  const hx = ((b.x1 - b.x0) / 2) * 1.2 + FACE_MARGIN;
+  const hy = ((b.y1 - b.y0) / 2) * 1.2 + FACE_MARGIN;
+  const inside = (x: number, y: number) =>
+    Math.pow(Math.abs(x - cx) / hx, 3) + Math.pow(Math.abs(y - cy) / hy, 3) <= 1;
+  const c = Math.cos(th);
+  const sn = Math.sin(th);
+  let far = 0;
+  for (let d = 0; d <= 1.6; d += 0.01) if (inside(c * d, sn * d)) far = d;
+  return far;
+}
+
+function angDiff(a: number, b: number): number {
+  return Math.atan2(Math.sin(a - b), Math.cos(a - b));
+}
+
+type Bump = (th: number) => number;
+const bump = (at: number, w: number, a: number): Bump => (th) => a * Math.exp(-((angDiff(th, at) / w) ** 2));
+const TOP = -Math.PI / 2;
+const BOTTOM = Math.PI / 2;
+
+const FEATURES: readonly { w: number; make: (r: () => number) => Bump[] }[] = [
+  { w: 4, make: () => [] },
+  {
+    w: 1.4,
+    make: (r) => [bump(TOP + (r() - 0.5) * 0.7, 0.3 + r() * 0.22, 0.24 + r() * 0.2)],
+  },
+  {
+    w: 1.4,
+    make: (r) => {
+      const d = 0.5 + r() * 0.35;
+      const w = 0.15 + r() * 0.1;
+      const a = 0.14 + r() * 0.14;
+      return [bump(TOP - d, w, a), bump(TOP + d, w, a)];
+    },
+  },
+  {
+    w: 0.9,
+    make: (r) => [
+      bump(TOP - 0.62, 0.36, 0.1 + r() * 0.05),
+      bump(TOP + 0.62, 0.36, 0.1 + r() * 0.05),
+      bump(TOP, 0.15, -0.14 - r() * 0.06),
+      bump(BOTTOM, 0.34, 0.2 + r() * 0.12),
+    ],
+  },
+  {
+    w: 1.1,
+    make: (r) => {
+      const k = 5 + Math.floor(r() * 4);
+      const a = 0.06 + r() * 0.06;
+      return [(th) => a * Math.cos(k * (th - TOP))];
+    },
+  },
+  {
+    w: 1,
+    make: (r) => {
+      const k = 8 + Math.floor(r() * 4);
+      const a = 0.045 + r() * 0.035;
+      return [
+        (th) => {
+          const s = Math.sin(th);
+          return s > 0.15 ? (a * Math.cos(k * th) + 0.08) * Math.min(1, (s - 0.15) * 3) : 0;
+        },
+      ];
+    },
+  },
+  {
+    w: 1,
+    make: (r) => [
+      bump(TOP + (r() < 0.5 ? -1 : 1) * (0.85 + r() * 0.45), 0.3 + r() * 0.15, 0.12 + r() * 0.1),
+    ],
+  },
+  { w: 0.8, make: (r) => [bump(r() < 0.5 ? 0 : Math.PI, 0.42, -0.1 - r() * 0.05)] },
+  {
+    w: 0.8,
+    make: (r) => {
+      const a = 0.08 + r() * 0.06;
+      return [bump(TOP, 0.13, a), bump(TOP - 0.48, 0.13, a), bump(TOP + 0.48, 0.13, a)];
+    },
+  },
+  { w: 0.8, make: (r) => [bump(TOP + (r() - 0.5) * 0.9, 0.09 + r() * 0.04, 0.2 + r() * 0.14)] },
+];
+
+function pickFeature(r: () => number): Bump[] {
+  const total = FEATURES.reduce((t, f) => t + f.w, 0);
+  let x = r() * total;
+  for (const feat of FEATURES) {
+    x -= feat.w;
+    if (x <= 0) return feat.make(r);
+  }
+  return [];
+}
+
+const BLOB_N = 72;
+
+interface BlobParts {
+  outline: readonly UPt[];
+  /** Second-colour areas in unit space (crown, belly or spots), each a closed polygon. */
+  tone: readonly (readonly UPt[])[];
+}
+
+const blobs = new Map<string, BlobParts>();
+
+function inPolygon(p: readonly UPt[], x: number, y: number): boolean {
+  let inside = false;
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    const a = p[i]!;
+    const b = p[j]!;
+    if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0])
+      inside = !inside;
+  }
+  return inside;
+}
+
+/* Keep the part of a polygon on the side of the line y = y0 + slope * x that `keep` names. */
+function clipHalf(p: readonly UPt[], y0: number, slope: number, keep: "above" | "below"): UPt[] {
+  const side = (q: UPt) => (keep === "above" ? y0 + slope * q[0] - q[1] : q[1] - y0 - slope * q[0]);
+  const out: UPt[] = [];
+  for (let i = 0; i < p.length; i++) {
+    const a = p[i]!;
+    const b = p[(i + 1) % p.length]!;
+    const sa = side(a);
+    const sb = side(b);
+    if (sa >= 0) out.push(a);
+    if (sa >= 0 !== sb >= 0) {
+      const t = sa / (sa - sb);
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  return out;
+}
+
+/** The outline (and two-tone areas) of a `blob` body, in unit space. */
+function blobParts(spec: PolvoSpec): BlobParts {
+  const key = JSON.stringify([
+    spec.shape || spec.seed,
+    spec.eyeK,
+    spec.eyeYK,
+    spec.faceX,
+    spec.eyeTall,
+    spec.tone,
+    spec.quirks,
+  ]);
+  const hit = blobs.get(key);
+  if (hit) return hit;
+  const r = polvoRng(`${spec.shape || spec.seed}|blob`);
+  const n = r() < 0.15 ? 3.2 + r() * 1.4 : 1.9 + r() * 0.8;
+  const ax = 0.84 + r() * 0.22;
+  const ay = 0.88 + r() * 0.18;
+  const taper = (r() - 0.5) * 0.4;
+  const wobbles: Bump[] = [0, 1].map(() => {
+    const k = 2 + Math.floor(r() * 5);
+    const a = r() * 0.05;
+    const ph = r() * TAU;
+    return (th: number) => a * Math.cos(k * th + ph);
+  });
+  const bumps = [...wobbles, ...pickFeature(r), ...(r() < 0.25 ? pickFeature(r) : [])];
+
+  let pts: [number, number][] = [];
+  for (let i = 0; i < BLOB_N; i++) {
+    const th = (i / BLOB_N) * TAU;
+    const c = Math.cos(th);
+    const sn = Math.sin(th);
+    const r0 = 1 / Math.pow(Math.pow(Math.abs(c) / ax, n) + Math.pow(Math.abs(sn) / ay, n), 1 / n);
+    let x = r0 * c;
+    const y = r0 * sn;
+    x *= 1 + taper * y;
+    const len = Math.hypot(x, y);
+    const grow = bumps.reduce((t, b) => t + b(th), 0);
+    const k = Math.max(0.3, len + grow) / len;
+    pts.push([x * k, y * k]);
+  }
+  /* centre it and make its larger side span the whole box */
+  const fit = (p: [number, number][]) => {
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let y0 = Infinity;
+    let y1 = -Infinity;
+    for (const [x, y] of p) {
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    }
+    const k = 2 / Math.max(x1 - x0, y1 - y0);
+    const mx = (x0 + x1) / 2;
+    const my = (y0 + y1) / 2;
+    return p.map(([x, y]) => [(x - mx) * k, (y - my) * k] as [number, number]);
+  };
+  pts = fit(pts);
+  /* the face's safe zone wins over the shape */
+  const face = faceBox(spec);
+  pts = pts.map(([x, y]) => {
+    const th = Math.atan2(y, x);
+    const d = safeRay(face, th);
+    const len = Math.hypot(x, y);
+    return len >= d ? [x, y] : [Math.cos(th) * d, Math.sin(th) * d];
+  });
+  let most = 0;
+  for (const [x, y] of pts) most = Math.max(most, Math.abs(x), Math.abs(y));
+  if (most > 1) pts = pts.map(([x, y]) => [x / most, y / most]);
+
+  const tone: UPt[][] = [];
+  const tr = polvoRng(`${spec.shape || spec.seed}|tone`);
+  if (spec.tone === "crown") {
+    const slope = (tr() - 0.5) * 0.3;
+    const y0 = face.y0 - FACE_MARGIN - Math.abs(slope) * 0.9 - 0.02;
+    if (y0 > -0.7) tone.push(clipHalf(pts, y0, slope, "above"));
+  } else if (spec.tone === "belly") {
+    const slope = (tr() - 0.5) * 0.24;
+    const y0 = face.y1 + FACE_MARGIN + Math.abs(slope) * 0.9 + 0.02;
+    if (y0 < 0.72) tone.push(clipHalf(pts, y0, slope, "below"));
+  } else if (spec.tone === "spots") {
+    const placed: [number, number, number][] = [];
+    for (let tries = 0; tries < 60 && tone.length < 3; tries++) {
+      const cx = (tr() - 0.5) * 1.8;
+      const cy = (tr() - 0.5) * 1.8;
+      const rad = 0.09 + tr() * 0.12;
+      const clearFace =
+        cx + rad < face.x0 - 0.03 || cx - rad > face.x1 + 0.03 || cy + rad < face.y0 - 0.03 || cy - rad > face.y1 + 0.03;
+      const ring: UPt[] = [];
+      for (let i = 0; i < 16; i++) ring.push([cx + Math.cos((i / 16) * TAU) * rad, cy + Math.sin((i / 16) * TAU) * rad]);
+      const inside = ring.every(([x, y]) => inPolygon(pts, x * 1.08 - cx * 0.08, y * 1.08 - cy * 0.08));
+      const apart = placed.every(([x, y, q]) => Math.hypot(x - cx, y - cy) > rad + q + 0.08);
+      if (clearFace && inside && apart) {
+        tone.push(ring);
+        placed.push([cx, cy, rad]);
+      }
+    }
+  }
+  const parts: BlobParts = { outline: pts, tone };
+  blobs.set(key, parts);
+  return parts;
 }
 
 /** Polvo plus one agent per role, all from one seed. */
@@ -836,6 +1113,9 @@ type Pt = readonly [number, number];
 
 interface HeadBox {
   head: PolvoHead;
+  /** A blob body's outline in unit space, or null for a superellipse. */
+  outline: readonly Pt[] | null;
+  tone: readonly (readonly Pt[])[];
   cx: number;
   cy: number;
   rx: number;
@@ -850,7 +1130,18 @@ function headBox(spec: PolvoSpec, T: PolvoTierSpec, breath: number): HeadBox {
   const bottom = T.head.cy + T.head.ry * h.ry;
   /* breathing squashes: a taller body is a little narrower, so it reads as soft, not as a zoom */
   const rx = T.head.rx * h.rx * (1 - breath * 0.7);
-  return { head: spec.head, cx: T.head.cx, cy: bottom - ry, rx, ry, taper: h.taper, n: h.n };
+  const blob = spec.head === "blob" ? blobParts(spec) : null;
+  return {
+    head: spec.head,
+    outline: blob?.outline ?? null,
+    tone: blob?.tone ?? [],
+    cx: T.head.cx,
+    cy: bottom - ry,
+    rx,
+    ry,
+    taper: h.taper,
+    n: h.n,
+  };
 }
 
 /* Where a ray from the body's centre at angle th leaves an outline shape (unit space). */
@@ -873,7 +1164,7 @@ function outlineRay(o: readonly Pt[], th: number): Pt {
 }
 
 function superPoint(hb: HeadBox, th: number, grow = 0): Pt {
-  const o = unitOutline(hb.head);
+  const o = hb.outline;
   if (o) {
     const [ux, uy] = outlineRay(o, th);
     const len = Math.hypot(ux * hb.rx, uy * hb.ry) || 1;
@@ -912,7 +1203,7 @@ function openPath(p: readonly Pt[]): string {
 }
 
 function headPath(hb: HeadBox): string {
-  const o = unitOutline(hb.head);
+  const o = hb.outline;
   if (o) return closedPath(o.map(([x, y]) => [hb.cx + x * hb.rx, hb.cy + y * hb.ry] as const));
   const pts: Pt[] = [];
   for (let i = 0; i < 28; i++) pts.push(superPoint(hb, (i / 28) * TAU));
@@ -991,6 +1282,9 @@ export interface PolvoAccessoryParts {
   inkW: number;
 }
 
+function ellipse(x: number, y: number, rx: number, ry: number): string {
+  return `M${f(x - rx)} ${f(y)}a${f(rx)} ${f(ry)} 0 1 0 ${f(rx * 2)} 0a${f(rx)} ${f(ry)} 0 1 0 ${f(-rx * 2)} 0Z`;
+}
 function ring(x: number, y: number, r: number): string {
   return `M${f(x - r)} ${f(y)}a${f(r)} ${f(r)} 0 1 0 ${f(r * 2)} 0a${f(r)} ${f(r)} 0 1 0 ${f(-r * 2)} 0`;
 }
@@ -1003,7 +1297,7 @@ function leaf(x: number, y: number, dx: number, dy: number): string {
 
 /* Half-width of the head at height y. */
 function widthAt(hb: HeadBox, y: number): number {
-  const o = unitOutline(hb.head);
+  const o = hb.outline;
   if (o) {
     const yy = clamp((y - hb.cy) / hb.ry, -0.999, 0.999);
     let w = 0;
@@ -1460,6 +1754,9 @@ export function polvoTarget(
   v.mb = m.b;
   v.mx = mouthName === "flat" && e.mouth === "smile" ? 0 : m.x;
   v.my = m.y;
+  const brow = BROWS[expression] ?? [0, 0];
+  v.br = brow[0];
+  v.bs = brow[1];
   v.droop = e.droop;
   v.sway = e.sway;
   v.breath = e.breath;
@@ -1563,6 +1860,15 @@ export interface PolvoFrame {
   /** Tentacle stroke width. */
   sw: number;
   arms: string;
+  /** The nubs' colour: the body's, or its second colour for a "nubs" two-tone. */
+  armsColor: string;
+  /** Second-colour areas painted over the body. */
+  tone: string;
+  color2: string;
+  /** Cheek blush (filled), freckles and mole (dots), brows (strokes). */
+  blush: string;
+  marks: { d: string; sw: number };
+  brow: { d: string; sw: number };
   /** The held pencil, painted over the arms and under the head. */
   back: string;
   head: string;
@@ -1718,6 +2024,55 @@ export function polvoFrame(
     };
   };
 
+  /* quirks: blush and freckles sit on the cheeks, brows over the eyes; all follow the face */
+  const has = (q: PolvoQuirk) => !quiet && spec.quirks.includes(q);
+  const eyeAt = (i: 0 | 1): Pt => [
+    hb.cx + faceDx + (i === 0 ? -gap : gap) * spec.eyeK ** 0.5 + lookE[0] * 0.75 * eyeR,
+    eyeY + lookE[1] * 0.55 * eyeR,
+  ];
+  let blushD = "";
+  let marksD = "";
+  let browD = "";
+  if (has("blush") || has("freckles")) {
+    for (const i of [0, 1] as const) {
+      const [ex, ey] = eyeAt(i);
+      const out = i === 0 ? -1 : 1;
+      const cx = ex + out * eyeR * 0.95;
+      const cy = ey + eyeR * 2.05;
+      if (has("blush")) blushD += ellipse(cx, cy, eyeR * 1.3, eyeR * 0.78);
+      if (has("freckles") && tier !== "tiny")
+        for (const [dx, dy] of [
+          [-0.75, 0.05],
+          [0.05, -0.4],
+          [0.7, 0.2],
+        ] as const)
+          marksD += `M${f(cx + dx * eyeR * out)} ${f(cy + dy * eyeR)}h0.01`;
+    }
+  }
+  if (has("mole") && tier !== "tiny") {
+    const [ex, ey] = eyeAt(spec.phase < 0.5 ? 0 : 1);
+    marksD += `M${f(ex + (spec.phase < 0.5 ? -1 : 1) * eyeR * 0.6)} ${f(ey + eyeR * 3.1)}h0.01`;
+  }
+  const pillUp = spec.eyeTall * eyeR * 0.5;
+  const browY = (ey: number) => ey - eyeR * (1.75 + num(v, "br")) - pillUp;
+  if (has("monobrow")) {
+    const [lx, ly] = eyeAt(0);
+    const [rx2] = eyeAt(1);
+    const y = browY(ly);
+    const dip = num(v, "bs") * 0.04 * eyeR;
+    browD = `M${f(lx - eyeR * 1.2)} ${f(y + dip)}Q${f((lx + rx2) / 2)} ${f(y - eyeR * 0.5 - dip * 2)} ${f(rx2 + eyeR * 1.2)} ${f(y + dip)}`;
+  } else if (has("brows")) {
+    for (const i of [0, 1] as const) {
+      const [ex, ey] = eyeAt(i);
+      const out = i === 0 ? -1 : 1;
+      const y = browY(ey);
+      const tilt = (num(v, "bs") * DEG) * 1;
+      const half = eyeR * 1.05;
+      /* + slant lifts the inner end: worried; - lowers it: focused */
+      browD += `M${f(ex - out * half)} ${f(y - Math.sin(tilt) * half)}L${f(ex + out * half)} ${f(y + Math.sin(tilt) * half * 0.6)}`;
+    }
+  }
+
   let mouth: PolvoFrame["mouth"] = null;
   const mv = clock.talk >= 0 ? 1 : num(v, "mv");
   if (!quiet && opts.mouth !== false && mv > 0.08) {
@@ -1773,6 +2128,12 @@ export function polvoFrame(
     color: spec.color,
     sw: T.sw * NUB_SW,
     arms,
+    armsColor: spec.tone === "nubs" && spec.color2 ? spec.color2 : spec.color,
+    tone: hb.tone.map((poly) => closedPath(poly.map(([x, y]) => [hb.cx + x * hb.rx, hb.cy + y * hb.ry] as const))).join(""),
+    color2: spec.color2,
+    blush: blushD,
+    marks: { d: marksD, sw: eyeR * 0.5 },
+    brow: { d: browD, sw: T.line * 1.05 },
     back,
     head: headPath(hb),
     acc,

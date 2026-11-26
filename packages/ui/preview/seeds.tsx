@@ -11,7 +11,6 @@ import {
   Button,
   Input,
   POLVO_HEADS,
-  POLVO_PRESETS,
   PolvoCharacter,
   SegmentedControl,
   Select,
@@ -30,7 +29,21 @@ const WORDS = [
 ];
 const randomSeed = () =>
   `${WORDS[Math.floor(Math.random() * WORDS.length)]}-${Math.floor(Math.random() * 1000)}`;
-const wall = () => Array.from({ length: 24 }, randomSeed);
+const wall = () => Array.from({ length: 36 }, randomSeed);
+
+/* The saved avatar seeds of the bundled team: the same strings the app stores, so a preset here
+   is drawn exactly as it is in the app (hero and row alike). */
+const TEAM_SEEDS = [
+  "polvo",
+  "scout-researcher",
+  "pixel-page-maker",
+  "quill-writer",
+  "juno-planner",
+  "noor-clarifier",
+  "sweep-operator",
+  "bram-builder",
+  "wren-reviewer",
+];
 
 const HEAD_OPTIONS = [
   { value: "seed", label: "Shape: from seed" },
@@ -48,6 +61,8 @@ function describe(spec: PolvoSpec): string {
     `face x ${spec.faceX.toFixed(2)}`,
     `gaze ${spec.gazeX.toFixed(2)}, ${spec.gazeY.toFixed(2)}`,
     `tilt ${spec.tiltK.toFixed(1)}°`,
+    spec.tone !== "none" ? `two-tone ${spec.tone}` : "one colour",
+    spec.quirks.length ? `quirks ${spec.quirks.join(", ")}` : "no quirks",
     `accessory ${spec.accessory}`,
   ].join(" · ");
 }
@@ -157,15 +172,9 @@ function App() {
       <section>
         <h2>Bundled team</h2>
         <div className="seeds-wall">
-          {(Object.keys(POLVO_PRESETS) as (keyof typeof POLVO_PRESETS)[]).map((id) => (
+          {TEAM_SEEDS.map((id) => (
             <button key={id} type="button" className="seeds-cell" onClick={() => setSeed(id)}>
-              <AgentAvatar
-                seed={id}
-                look={accessories ? id : { ...POLVO_PRESETS[id], accessory: "none" }}
-                size={px}
-                state={state}
-                animated={animated}
-              />
+              <AgentAvatar seed={id} look={look} size={px} state={state} animated={animated} />
               <span>{id}</span>
             </button>
           ))}

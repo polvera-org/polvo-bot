@@ -11,6 +11,10 @@ const INK = "var(--polvo-char-ink)";
 /* accessories and glyph marks off the body take the page's text colour, so they show in dark */
 const FG = "var(--polvo-char-fg)";
 
+/* blush is a warmer shade of the body, freckles a deeper one: both come from tokens, no raw colour */
+const blushOf = (body: string) => `color-mix(in oklab, ${body} 55%, var(--polvo-char-blush))`;
+const markOf = (body: string) => `color-mix(in oklab, ${body} 45%, var(--polvo-char-ink))`;
+
 const f = (n: number): string => String(Math.round(n * 100) / 100);
 
 const ROUND = { strokeLinecap: "round", strokeLinejoin: "round" } as const;
@@ -26,11 +30,20 @@ export function PolvoParts({ frame }: { frame: PolvoFrame }) {
         data-part="arms"
         d={frame.arms}
         strokeWidth={f(frame.sw)}
-        style={stroke(body)}
+        style={stroke(polvoColor(frame.armsColor))}
         {...ROUND}
       />
       <path data-part="back" d={frame.back} style={{ fill: FG }} />
       <path data-part="head" d={frame.head} style={{ fill: body }} />
+      <path data-part="tone" d={frame.tone} style={{ fill: polvoColor(frame.color2 || frame.color) }} />
+      <path data-part="blush" d={frame.blush} style={{ fill: blushOf(body) }} />
+      <path
+        data-part="marks"
+        d={frame.marks.d}
+        strokeWidth={f(frame.marks.sw)}
+        style={stroke(markOf(body))}
+        {...ROUND}
+      />
       <path data-part="accFill" d={acc.fill} style={{ fill: FG }} />
       <path
         data-part="accThick"
@@ -68,6 +81,13 @@ export function PolvoParts({ frame }: { frame: PolvoFrame }) {
         {...ROUND}
       />
       <path
+        data-part="brow"
+        d={frame.brow.d}
+        strokeWidth={f(frame.brow.sw)}
+        style={stroke(INK)}
+        {...ROUND}
+      />
+      <path
         data-part="accInk"
         d={acc.ink}
         strokeWidth={f(acc.inkW)}
@@ -102,12 +122,16 @@ const PART_NAMES = [
   "arms",
   "back",
   "head",
+  "tone",
+  "blush",
+  "marks",
   "accFill",
   "accThick",
   "accThin",
   "eye0",
   "eye1",
   "mouth",
+  "brow",
   "accInk",
   "glyphA",
   "glyphB",
@@ -148,10 +172,19 @@ export function paintPolvoParts(n: PolvoNodes, frame: PolvoFrame): void {
   attr(n.root, "transform", frame.transform);
   attr(n.arms, "d", frame.arms);
   attr(n.arms, "stroke-width", f(frame.sw));
-  paint(n.arms, "stroke", body);
+  paint(n.arms, "stroke", polvoColor(frame.armsColor));
   attr(n.back, "d", frame.back);
   attr(n.head, "d", frame.head);
   paint(n.head, "fill", body);
+  attr(n.tone, "d", frame.tone);
+  paint(n.tone, "fill", polvoColor(frame.color2 || frame.color));
+  attr(n.blush, "d", frame.blush);
+  paint(n.blush, "fill", blushOf(body));
+  attr(n.marks, "d", frame.marks.d);
+  attr(n.marks, "stroke-width", f(frame.marks.sw));
+  paint(n.marks, "stroke", markOf(body));
+  attr(n.brow, "d", frame.brow.d);
+  attr(n.brow, "stroke-width", f(frame.brow.sw));
   attr(n.accFill, "d", acc.fill);
   attr(n.accThick, "d", acc.thick);
   attr(n.accThick, "stroke-width", f(acc.thickW));

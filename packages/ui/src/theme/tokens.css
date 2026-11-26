@@ -161,6 +161,8 @@
     --polvo-char-lime: #d9ed92;
     --polvo-char-lime-rim: #a9c24a;
     --polvo-char-flame: #eb5e28;
+    /* cheek blush: mixed into the body colour (color-mix), so it is a warmer shade of each crayon */
+    --polvo-char-blush: #ff4f6d;
     --polvo-char-fg: var(--polvo-text);
     --polvo-char-bg: var(--polvo-bg);
 
