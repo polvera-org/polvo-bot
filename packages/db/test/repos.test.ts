@@ -90,6 +90,8 @@ import {
   getRun,
   listRunEvents,
   markRunRunning,
+  setRunMemory,
+  setRunMemoryUndo,
 } from "../src/repos/runs.js";
 import { createSession } from "../src/repos/sessions.js";
 import { getSpaceSettings, updateSpaceSettings } from "../src/repos/settings.js";
@@ -417,6 +419,27 @@ describe.skipIf(!reachable)("repositories", () => {
       ]).toEqual([500, 500, 0]);
       expect(leaf!.rootRunId).toBe(ids[0]);
       expect(runSpend(root!)).toBe(500);
+    });
+
+    it("a run's memory commit is recorded once and undone once", async () => {
+      const s = await withSpaceDb(S, (db) => createSession(db, { agentId: agent.id, title: "memory" }));
+      const r = await withSpaceDb(S, (db) => createRun(db, { sessionId: s.id, agentId: agent.id, harness: "claude" }));
+      if (!r.ok) throw new Error("run not created");
+      expect(r.run).toMatchObject({ memorySha: null, memoryDir: null, memoryFiles: null, memoryUndoSha: null });
+      expect(await withSpaceDb(S, (db) => setRunMemoryUndo(db, r.run.id, "b".repeat(40)))).toBeNull();
+      const sha = "a".repeat(40);
+      expect(
+        await withSpaceDb(S, (db) => setRunMemory(db, r.run.id, { sha, dir: "ada", files: 2 })),
+      ).toMatchObject({ memorySha: sha, memoryDir: "ada", memoryFiles: 2 });
+      expect(
+        await withSpaceDb(S, (db) => setRunMemory(db, r.run.id, { sha: "c".repeat(40), dir: "x", files: 1 })),
+      ).toBeNull();
+      expect(await withSpaceDb(S, (db) => setRunMemoryUndo(db, r.run.id, "b".repeat(40)))).toMatchObject({
+        memorySha: sha,
+        memoryUndoSha: "b".repeat(40),
+      });
+      expect(await withSpaceDb(S, (db) => setRunMemoryUndo(db, r.run.id, "d".repeat(40)))).toBeNull();
+      expect((await withSpaceDb(S, (db) => getRun(db, r.run.id)))!.memoryUndoSha).toBe("b".repeat(40));
     });
   });
 

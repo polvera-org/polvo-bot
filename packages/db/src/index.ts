@@ -301,6 +301,8 @@ export const {
   markRunRunning,
   finishRun,
   setRunHarness,
+  setRunMemory,
+  setRunMemoryUndo,
   setRunProcess,
   checkpointRunUsage,
   addRunToolCost,
