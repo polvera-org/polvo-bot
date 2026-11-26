@@ -516,8 +516,9 @@ the folder; off by default). Only the space's owner can switch it, and each chan
   [security.md](security.md#work-without-asking-one-space-no-secrets-beside-it)). A run that asks
   still waits for you, as above.
 - The approval is the same one yours is: the pinned commit and text, the range measured again
-  before the push, a stacked one after the one under it (which is approved the same way when it
-  was waiting). Only `proposed` rows are approved this way.
+  before the push, a stacked one after the one under it. The one under it is approved this way
+  only when the same call made it; one that was already waiting for you stays yours, with its
+  card, and the new one waits on it. Only `proposed` rows are approved this way.
 - Your own "Open a pull request" in a chat needs no second click: its card is answered at once in
   your name and stays in the chat as the record. "Push branch", an extra folder's button and an
   engine without proposals keep the plain card, which always asks.

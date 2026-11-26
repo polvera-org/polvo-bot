@@ -446,8 +446,12 @@ export function proposalTools(engine: Engine, o: ProposalToolsDeps): HostTool[] 
       let unasked = false;
       if (view.state === "proposed") {
         try {
+          // The lower proposal goes too only when this call made it: one made earlier still
+          // waits for the owner, and this one waits on it.
+          const madeLower = child && !lowerBefore && view.parentId ? [view.parentId] : [];
           const opened = await proposals.openUnasked(space, view.id, {
             by: actor(scope, chat.thread.id),
+            made: madeLower,
           });
           if (opened) {
             view = opened.proposal;

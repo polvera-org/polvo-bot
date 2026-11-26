@@ -3,7 +3,7 @@
 // a lower proposal that will not land blocks the upper; the CI guard reads the pull request's real
 // base; a row left publishing by a crash is recovered; text is made inert before it is stored.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -43,6 +43,7 @@ import {
   leadRun,
   put,
   refusalOf,
+  reply,
   startCrew,
   toolStep,
 } from "../orchestration/support.js";
@@ -823,6 +824,42 @@ describe.skipIf(!reachable)("pull request proposals", () => {
       expect(await listAudit(t.space, { target: made.id, action: "proposal.publish" })).toHaveLength(1);
     }));
 
+  it("without asking: only the rows the call made go out; an older lower one waiting for the owner stays theirs", () =>
+    unasked(async () => {
+      const remote = await withRemote();
+      // The lead's own proposal, from a run that asks: it waits for the owner, with its card.
+      const f = await stacked();
+      const lead = { kind: "agent" as const, runId: crypto.randomUUID(), threadId: f.leadThreadId, agentId: f.lead.id };
+      const lower = await p().propose(t.space, { sourceThreadId: f.leadThreadId, title: "Lead part", body: "", by: lead });
+      expect(lower.state).toBe("proposed");
+      // Later, a run that works without asking proposes the child on top of it.
+      const child = await p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "Child part", body: "", by: lead });
+      expect(child.parentId).toBe(lower.id);
+      const r = (await p().openUnasked(t.space, child.id, { by: { ...lead, autonomous: true }, made: [] }))!;
+      expect(r.outcome).toBe("waiting_parent");
+      expect(r.proposal.state).toBe("approved");
+      await t.settle();
+      // The lower one is still the owner's to decide, and nothing went out.
+      expect((await p().get(t.space, lower.id))!.state).toBe("proposed");
+      expect(await p().waiting(t.space)).toContainEqual(expect.objectContaining({ id: lower.id }));
+      expect(heads(remote)).toBe("");
+      await p().decide(t.space, lower.id, { decision: "reject", by: by() });
+
+      // Both made by one call: both go out, bottom-up.
+      const g = await stacked();
+      const lead2 = { kind: "agent" as const, runId: crypto.randomUUID(), threadId: g.leadThreadId, agentId: g.lead.id };
+      const both = await p().propose(t.space, { sourceThreadId: g.child.childThreadId, title: "Both", body: "", by: lead2 });
+      expect(both.parentId).toBeTruthy();
+      const r2 = (await p().openUnasked(t.space, both.id, { by: { ...lead2, autonomous: true }, made: [both.parentId!] }))!;
+      // The lower one publishes first; the new one is approved and goes out once it is open.
+      expect(["publishing", "waiting_parent"]).toContain(r2.outcome);
+      expect((await p().get(t.space, both.id))!.state).not.toBe("proposed");
+      await t.settle();
+      expect((await p().get(t.space, both.parentId!))!.state).toBe("open");
+      expect((await p().get(t.space, both.id))!.state).toBe("open");
+      expect(heads(remote).split("\n")).toHaveLength(2);
+    }));
+
   it("without asking: the owner's own button needs no second confirmation", () =>
     unasked(async () => {
       const remote = await withRemote();
@@ -843,4 +880,43 @@ describe.skipIf(!reachable)("pull request proposals", () => {
         (await listAudit(t.space, { target: proposalId, action: "proposal.approve" }))[0],
       ).toMatchObject({ actorKind: "owner", actorRef: t.ownerId });
     }));
+
+  it("a writeup ask that left changes it could not put back: the owner's proposal is refused, an agent's goes out at its pinned commit", async () => {
+    await withRemote();
+    const { lead, threadId } = await rootChat();
+    const tip = await commit(threadId, "kept.md", "kept\n");
+    const dir = await copyOf(threadId);
+    const caps = t.fake.capabilities as { fork?: boolean; unaskedWrites?: boolean };
+    // A harness that cannot run read-only (Antigravity): its writeup ask leaves a nested repository,
+    // which the folder guard cannot put back.
+    const nested = () => {
+      mkdirSync(path.join(dir, "sub"));
+      execFileSync("git", ["init", "-q", path.join(dir, "sub")]);
+      writeFileSync(path.join(dir, "sub/a.txt"), "a\n");
+      return reply("{}");
+    };
+    caps.fork = false;
+    caps.unaskedWrites = true;
+    try {
+      t.fake.script(nested);
+      await expect(p().propose(t.space, { sourceThreadId: threadId, by: owner() })).rejects.toMatchObject({
+        code: "refused",
+        message: `${t.fake.name} changed files while writing the description and polvo could not put them back. Look at the changes before opening the pull request.`,
+      });
+      expect(await p().forThread(t.space, threadId)).toEqual([]);
+
+      // The agent's own call: nothing the ask changed is committed, the commit pinned before it goes.
+      rmSync(path.join(dir, "sub"), { recursive: true, force: true });
+      t.fake.script(nested);
+      const agent = { kind: "agent" as const, runId: crypto.randomUUID(), threadId, agentId: lead.id };
+      const made = await p().propose(t.space, { sourceThreadId: threadId, by: agent });
+      expect(made).toMatchObject({ state: "proposed", tipSha: tip });
+      expect(execFileSync("git", ["-C", dir, "rev-parse", "HEAD"]).toString().trim()).toBe(tip);
+      await p().withdraw(t.space, made.id, { by: owner() });
+    } finally {
+      caps.fork = true;
+      caps.unaskedWrites = false;
+      rmSync(path.join(dir, "sub"), { recursive: true, force: true });
+    }
+  });
 });

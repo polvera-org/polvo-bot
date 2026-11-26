@@ -317,12 +317,17 @@ export async function approveStack(
  * then the same publish (push, pull request, notes, events, audit), waited for. Only `proposed`
  * rows are approved; nothing is retried. Null when it is not allowed: the proposal waits for the
  * owner as before.
+ *
+ * Only `id` and the rows in `made` (the lower proposal the same `propose` call made under it) are
+ * approved. A lower row made earlier that still waits for the owner (proposed by a run that asks,
+ * or while the switch was off) stays theirs, with its card: `id` is approved and waits on it
+ * (`waiting_parent`), and goes out once the owner's approval opens the lower one.
  */
 export async function openUnasked(
   c: ProposalCtx,
   space: SpaceRef,
   id: string,
-  o: { by: ProposalActor },
+  o: { by: ProposalActor; made?: readonly string[] },
 ): Promise<{ proposal: ProposalView; outcome: ProposalOutcome } | null> {
   await c.ops.ready(space);
   const found = await mustRow(space, id);
@@ -336,7 +341,9 @@ export async function openUnasked(
     };
     const rows = await listProposals(space, { leadThreadId: row.leadThreadId, states: LIVE });
     let outcome: ProposalOutcome = "changed";
+    const ours = new Set([id, ...(o.made ?? [])]);
     for (const at of chainTo(new Map(rows.map((x) => [x.id, x])), id)) {
+      if (!ours.has(at.id)) continue;
       const now = await mustRow(space, at.id);
       if (now.state !== "proposed") continue;
       // The run's own copy is held by the run: its push goes under the run's lease.

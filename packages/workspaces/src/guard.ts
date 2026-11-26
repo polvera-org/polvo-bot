@@ -9,7 +9,7 @@
 // filters, `ident`, encodings), so a blob holds the file's exact bytes whatever the repository's
 // `.gitattributes` says. The checkout's own `.git` is never read or written.
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import type { WsCore } from "./core.js";
@@ -51,7 +51,8 @@ export interface FolderGuard {
    * Puts back every path that differs from `before`, then checks the folder against it again.
    * Only those paths are touched; a file the run did not change is never rewritten. Throws when it
    * cannot be done or proven (`refused`: the branch moved, a file it cannot read such as a nested
-   * repository, too many paths, a folder that still differs after; `git`: a write that failed):
+   * repository, too many paths, a path whose folder resolves outside the checkout, a folder that
+   * still differs after; `git`: a write that failed):
    * the folder is then not put back any further, and `dir` still holds the files from before.
    */
   restore(): Promise<void>;
@@ -144,10 +145,32 @@ export function createGuardOps(core: WsCore, snap: SnapshotOps) {
     const asUser = (bin: string, args: string[], input?: Buffer) =>
       util(bin, args, { runAs: c.runAs, launcher, ...(input ? { input } : {}) });
 
+    /**
+     * Refuses a path whose folder, resolved, is not inside the checkout: a folder swapped for a link
+     * would make the writes below land outside it. The nearest folder that exists is resolved;
+     * `mkdir -p` makes the rest under it.
+     */
+    async function parentInside(rel: string, abs: string): Promise<void> {
+      for (let at = path.dirname(abs); ; at = path.dirname(at)) {
+        let real: string;
+        try {
+          real = await realpath(at);
+        } catch (err) {
+          const missing = (err as NodeJS.ErrnoException).code === "ENOENT";
+          if (missing && at !== checkout && at !== path.dirname(at)) continue;
+          throw new WorkspaceError("refused", `the folder of ${rel} cannot be checked`, { cause: err });
+        }
+        if (real !== checkout && !real.startsWith(checkout + path.sep))
+          throw new WorkspaceError("refused", `the folder of ${rel} is outside the checkout now`);
+        return;
+      }
+    }
+
     /** One path back to its state before: written through a new file beside it, then renamed over it. */
     async function putBack(x: Change): Promise<void> {
       const rel = safeRepoRel(x.path);
       const abs = path.join(checkout, rel);
+      await parentInside(rel, abs);
       // ignore: not there is fine for every case below
       const st = await lstat(abs).catch(() => null);
       if (!x.before) {
@@ -189,9 +212,10 @@ export function createGuardOps(core: WsCore, snap: SnapshotOps) {
         throw new WorkspaceError("refused", `too many changed files to put back (${changes.length})`);
       // Checked before anything is written: a path git would refuse, or a submodule.
       for (const x of changes) {
-        safeRepoRel(x.path);
+        const rel = safeRepoRel(x.path);
         if (x.before && !PUT_BACK_MODES.has(x.before.mode))
           throw new WorkspaceError("refused", `${x.path} is not a file or a link (${x.before.mode})`);
+        await parentInside(rel, path.join(checkout, rel));
       }
       // What was not there goes first: a file can then take the place of a folder made meanwhile.
       for (const x of changes.filter((y) => !y.before)) await putBack(x);

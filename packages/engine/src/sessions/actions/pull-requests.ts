@@ -19,7 +19,7 @@ import type { ApprovalView } from "../../approvals/index.js";
 import { EngineError } from "../../core/errors.js";
 import { asEngineError } from "../errors.js";
 import { publishBranch, remoteNameCandidates } from "../publish.js";
-import { branchSlug, composePrBody } from "../writeup.js";
+import { branchSlug, composePrBody, folderLeftRefusal } from "../writeup.js";
 import type { Writeup } from "../writeup.js";
 import type { SessionActionsCtx } from "./ctx.js";
 import {
@@ -209,6 +209,8 @@ export async function requestPr(
       files,
       baseBranch: workspace.baseBranch,
     });
+    // The ask changed files polvo could not put back: no card on this attempt.
+    if (written.writeup.folderLeft) throw folderLeftRefusal(written.writeup.folderLeft, "pr");
   }
   const slug = (title ? branchSlug(title) : null) ?? written?.writeup.branch ?? "changes";
   const remoteBranch = await remoteNameFor(c, space, workspace, ref, {
