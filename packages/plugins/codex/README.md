@@ -36,8 +36,19 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
   Not `CODEX_HOME/skills`: the launch empties it each run and the runs of a space share it. Codex
   reads a skill with a shell command, so it asks the host like any other read (refused in a read
   run). Its own built-ins (`imagegen`, `openai-docs`, `skill-creator`, `skill-installer`) are
-  extracted to `CODEX_HOME/skills/.system` and still listed; `skills.bundled.enabled = false` in
-  its config hides them (probed), not set.
+  extracted to `CODEX_HOME/skills/.system`; `skills.bundled.enabled = false` (every run's config,
+  below) hides them from the model's list (probed). The ChatGPT account's remote plugins
+  (`canva:*`, `pages:*`, `work-pets:*`, …) are downloaded into `CODEX_HOME/plugins/cache` each
+  session and listed as skills; no setting found turns them off (probed on Codex 0.171.0,
+  2026-11-26: `features.remote_plugin = false` and `features.plugins = false` both still
+  downloaded and listed them).
+- **Config.** Every run gets `CODEX_CONFIG` (JSON, no secret) = `CODEX_BASE_CONFIG`:
+  `skills.bundled.enabled = false`, `allow_login_shell = false`, `features.shell_snapshot = false`
+  and `developer_instructions` = `CODEX_SANDBOX_NOTE`. A standard run hit the same login shell
+  (its PATH reset, so the build path was lost) and the same failed sandbox try as a computer run
+  (probed), so the PATH settings and the note below apply to both. A computer run adds
+  `shell_environment_policy` (`CODEX_COMPUTER_CONFIG`); a standard run keeps Codex's default
+  command environment. No approval policy, sandbox or permission profile is set.
 - **`.codex/`** is removed from the run's folder and every extra folder before each run
   (`controlFiles`; the adapter forces `trusted` on them, so no setting stops it, spike 3 C2).
 - **Mode.** Always `read-only` (`INITIAL_AGENT_MODE` and `session/set_mode` after new, resume and
@@ -71,8 +82,8 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
   `~/.gitconfig`), PATH the engine's (the agent's shims first), every engine variable passed
   unchanged; `CODEX_HOME` stays the space's state folder, so a `~/.codex` there is never read. The
   launch is `/bin/sh` (the control-file step) with node from the build path (`hostBins`) and the
-  adapter from `/opt/polvo-harness`. `CODEX_CONFIG` = `CODEX_COMPUTER_CONFIG`:
-  `shell_environment_policy` inherit all, default excludes off, `CODEX_API_KEY` and
+  adapter from `/opt/polvo-harness`. `CODEX_CONFIG` = `CODEX_COMPUTER_CONFIG`, the base config
+  plus `shell_environment_policy` inherit all, default excludes off, `CODEX_API_KEY` and
   `OPENAI_API_KEY` excluded. Probed on adapter 2.12.0 (2026-11-26, variable names only): an
   escalated command saw `*_TOKEN*`, `*_KEY*` and `*_SECRET*` names with and without it, and
   `exclude` dropped the excluded name; pinned so a later default cannot cut the computer's
