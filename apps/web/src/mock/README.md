@@ -213,7 +213,8 @@ POST   /sessions/:id/messages        → { message, run }
 GET    /sessions/:id/diff
 POST   /sessions/:id/commit          → { session, commit, skipped }   (private files are left out)
 POST   /sessions/:id/discard
-POST   /sessions/:id/pr              → a pending Approval (201); the pull request opens on approve
+POST   /sessions/:id/pr              → a pending Approval (201); the pull request opens on approve.
+                                       A folder with openPrsUnasked: approved at once, opened now
 GET    /threads/:id/proposals        → { items }: the lead chat's stack, bottom first, then the ended
 POST   /threads/:id/proposals        { workspaceId?, title?, body?, draft?, stack } → the proposal (201)
 GET    /proposals                    GET /proposals/:id        PATCH /proposals/:id

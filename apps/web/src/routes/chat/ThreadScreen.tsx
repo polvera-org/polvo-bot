@@ -133,6 +133,9 @@ const AVATAR_STATE: Record<Thread["state"], AgentAvatarState> = {
 
 /** How long the agent looks pleased after finishing something while you watched. */
 const CHEER_MS = 2600;
+/** "Open a pull request" in a folder that opens them without asking: no card, it goes out now. */
+export const PR_UNASKED_TOAST =
+  "Sending it now, without asking, as this folder's settings allow. The pull request shows in this chat when it is open.";
 
 /**
  * The face in the header: the agent's expression right now. It follows the run you are watching,
@@ -376,7 +379,12 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       // The server has the agent write the branch, title and description for the approval card.
       { id: session.id },
       {
-        onSuccess: setPrApproval,
+        // A folder that opens pull requests without asking answers with the card already approved:
+        // nothing to confirm, the pull request is on its way.
+        onSuccess: (approval) => {
+          if (approval.status === "pending") setPrApproval(approval);
+          else toast({ title: PR_UNASKED_TOAST, variant: "success" });
+        },
         onError: (err) => fail(err, "Couldn't prepare that. Try again."),
       },
     );
