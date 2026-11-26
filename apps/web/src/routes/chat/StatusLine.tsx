@@ -64,7 +64,14 @@ function Middle({ line }: { line: StatusLineState }) {
           className={`status-line__part${p.tone === "waiting" ? " is-waiting" : ""}`}
           data-part={p.key}
         >
-          {p.text}
+          {p.diff ? (
+            <>
+              {p.diff.words} <span className="status-line__add">+{p.diff.additions}</span>{" "}
+              <span className="status-line__del">−{p.diff.deletions}</span>
+            </>
+          ) : (
+            p.text
+          )}
         </span>
       ))}
     </span>

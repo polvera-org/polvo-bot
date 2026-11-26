@@ -157,6 +157,13 @@ function pairs(dark: boolean): Pair[] {
     add(tone, `${tone}-subtle`, 4.5);
     add("text", `${tone}-subtle`, 4.5);
   }
+  // a diff's counts are small words on the page (the chat's status line) and on a surface (the
+  // Changes sheet's rows), both of which can be hovered and pressed
+  for (const [state, overlay] of STATES) {
+    for (const fg of ["diff-add", "diff-del"]) {
+      for (const bg of ["bg", "surface"]) add(fg, bg, 4.5, overlay, state);
+    }
+  }
   // code blocks sit on surface-2
   for (const s of ["comment", "keyword", "string", "number", "title", "attr", "variable"]) {
     add(`syntax-${s}`, "surface-2", 4.5);

@@ -1400,6 +1400,14 @@
   color: var(--polvo-text);
   font-weight: var(--polvo-weight-semibold);
 }
+/* the two counts after "3 uncommitted files": the Changes sheet's colours for the same numbers.
+   The words before them keep the line's colour. */
+.status-line__add {
+  color: var(--polvo-diff-add);
+}
+.status-line__del {
+  color: var(--polvo-diff-del);
+}
 .status-line__pr {
   font-weight: var(--polvo-weight-regular);
   overflow-wrap: anywhere;
@@ -1619,11 +1627,13 @@
   font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
 }
+/* lines added and removed, here and in the status line: the theme's two diff colours. The sign
+   says which, the colour only helps. */
 .diff-file__add {
-  color: var(--polvo-success);
+  color: var(--polvo-diff-add);
 }
 .diff-file__del {
-  color: var(--polvo-danger);
+  color: var(--polvo-diff-del);
 }
 .diff-file__chevron {
   flex: none;

@@ -22,6 +22,8 @@ export interface StatusPart {
   text: string;
   /** What a screen reader hears, when the text is too terse ("+12 −4"). */
   spoken?: string;
+  /** The text's two counts apart from its words, so each can be drawn in its own colour. */
+  diff?: { words: string; additions: number; deletions: number };
   tone: "plain" | "waiting";
 }
 
@@ -208,6 +210,9 @@ export function statusLineOf(a: StatusLineInput): StatusLineState | null {
         spoken: lines
           ? `${files}: ${plural(r.additions, "line")} added, ${r.deletions} removed`
           : files,
+        ...(lines
+          ? { diff: { words: files, additions: r.additions, deletions: r.deletions } }
+          : {}),
         tone: "waiting",
       });
     } else parts.push({ key: "uncommitted", text: "Uncommitted files", tone: "waiting" });

@@ -237,7 +237,7 @@ Left to right, each part only when it applies:
 | The branch | `agent/fix-title`, in mono, after a branch icon. Once pushed, the branch on GitHub (`polvo/fix-title`). Before the first message: `shop-site · no branch yet`. A child its lead merged: `Merged into <lead chat>`, alone |
 | Where it goes | `→ dev`: the pull request's base, else the folder's base branch. Left out when not known |
 | Git | `2 commits behind, 2 commits ahead of dev`; only the half that is not zero (`3 commits behind dev`, `1 commit ahead of dev`); nothing when level |
-| Uncommitted files | `3 uncommitted files +12 −4`, in ink and semibold. `Uncommitted files` with no number when no finished turn is on screen; `Uncommitted files in docs` for another folder of the chat |
+| Uncommitted files | `3 uncommitted files +12 −4`, in ink and semibold; the two counts in the diff colours (below). `Uncommitted files` with no number when no finished turn is on screen; `Uncommitted files in docs` for another folder of the chat |
 | Not pushed | `2 commits not pushed yet`, only once the branch is on GitHub (before that, "ahead" counts the same commits); `New commits not sent yet` on an open proposal |
 | A pull request on its way | `Pull request waits for your OK` (ink and semibold), `Pull request is being opened`, `Pull request could not be opened`, `Pull request waits on another one`. A lead whose helpers proposed some: `2 pull requests wait for your OK` |
 | The open pull request | `Pull request #53 open` (or `draft`), a link to GitHub. One that was merged or closed is not said, and nothing is counted |
@@ -274,7 +274,10 @@ Left to right, each part only when it applies:
     sheet;
   - then **On GitHub**: one row per folder with pushed or unpushed work, the chat's own and its
     helpers', with the pull request, the checks and "View changes" (`WorkRows.tsx`). Read-only.
-- **Colour.** Muted words; what is the owner's to settle in ink. No lime and no flame. Every colour
+- **Colour.** Muted words; what is the owner's to settle in ink. No lime and no flame. The one
+  exception is the pair of counts: lines added in `--polvo-diff-add` (a muted green), lines
+  removed in `--polvo-diff-del` (a muted red), the same two tokens the Changes sheet's file rows
+  use. Each number keeps its sign, so the colour is never the only signal. Every colour
   is a theme token, so light and dark both hold. The open menu's button is a fill and hover is an
   overlay on top, so a hovered open button still reads as open.
 - **Read-only.** An archived chat and a deleted agent's chat show the same words with no buttons.

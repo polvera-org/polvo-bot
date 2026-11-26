@@ -480,6 +480,11 @@ describe("the status line on screen", () => {
     const line = screen.getByTestId("status-line");
     expect(line).toHaveTextContent(/^agent\/fix-title→ dev3 uncommitted files \+12 −4$/);
     expect(line).toHaveClass("status-line--waiting");
+    // The two counts are elements of their own (each in its diff colour); the words are not.
+    const part = line.querySelector('[data-part="uncommitted"]')!;
+    expect(part.querySelector(".status-line__add")).toHaveTextContent(/^\+12$/);
+    expect(part.querySelector(".status-line__del")).toHaveTextContent(/^−4$/);
+    expect(part.querySelectorAll("span")).toHaveLength(2);
     expect(line.querySelector('[data-part="uncommitted"]')).toHaveClass("is-waiting");
     expect(line.querySelector('[data-part="target"]')).not.toHaveClass("is-waiting");
   });
