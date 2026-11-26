@@ -37,7 +37,7 @@ export interface Snap {
 export function createSnapshotOps(core: WsCore) {
   const {
     maxFileBytes,
-    setprivBin,
+    launcher,
     isHidden,
     indexLocks,
     dataDir,
@@ -114,7 +114,7 @@ export function createSnapshotOps(core: WsCore) {
   ) {
     const G = (args: string[], c: Partial<GitCall> = {}) =>
       git(args, {
-        setprivBin,
+        launcher,
         timeoutMs: 300_000,
         ...c,
         gitDir,

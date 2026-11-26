@@ -22,7 +22,7 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
     netTimeout,
     allowLocal,
     remoteOpts,
-    setprivBin,
+    launcher,
     mirrorLocks,
     dataDir,
     hostGit,
@@ -185,7 +185,7 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
             protocols: ["file"],
             safeDirs: [mirror],
             cwd: path.dirname(target),
-            setprivBin,
+            launcher,
             timeoutMs: 300_000,
           },
         );
@@ -225,7 +225,7 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
         for (const part of chunks(roots))
           await util("/bin/rm", ["-rf", "--", ...part.map((p) => path.join(target, p))], {
             runAs: o.runAs,
-            setprivBin,
+            launcher,
           });
         if (branch && files.length) {
           const file = strippedFile(mirror, branch);
@@ -272,7 +272,7 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
         // may write. The host never writes or chowns by path in its folder (review N1).
         const share = async (file: string, body: string) => {
           if (o.runAs)
-            await util("/usr/bin/tee", ["--", file], { runAs: o.runAs, input: body, setprivBin });
+            await util("/usr/bin/tee", ["--", file], { runAs: o.runAs, input: body, launcher });
           else await writeFile(file, body, { flag: "wx", mode: 0o644 });
         };
         await share(p("pr/diff.patch"), diff);

@@ -1,44 +1,29 @@
-// Process plumbing: the privilege drop, a bounded child-process runner, and the hardened git env.
-// Every child gets an env built from scratch, never process.env.
-import { spawn } from "node:child_process";
+// Process plumbing: a bounded command through the launcher (@polvo/kernel/harness), and the
+// hardened git env. Every child gets an env built from scratch, never process.env.
+import { accessSync, constants } from "node:fs";
+import path from "node:path";
 
 import type { RunAs } from "@polvo/kernel";
-import { dropPrivileges, holdRunUser, SETPRIV_BIN } from "@polvo/kernel/harness";
+import {
+  HOST,
+  LauncherError,
+  currentLauncher,
+  runIdentity,
+  type ExecOutcome,
+  type ExecSpec,
+  type Launcher,
+} from "@polvo/kernel/harness";
 
 import { WorkspaceError } from "./errors.js";
 
 /** The harness OS user a command runs as. `null` means the current user (POLVO_ISOLATION=none). */
 export type { RunAs } from "@polvo/kernel";
 
-export { SETPRIV_BIN };
 export const SAFE_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin";
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
-
-/**
- * The command line that runs `bin args` as `runAs`: the kernel's `dropPrivileges`, the one setpriv
- * line every run-user child gets (its comment gives the flags and why), after refusing an id that
- * is not a non-negative integer. Linux only: `setpriv` does not exist on macOS, where runAs is
- * always null.
- */
-export function privilegedCommand(
-  bin: string,
-  args: string[],
-  runAs: RunAs | null,
-  setprivBin = SETPRIV_BIN,
-  o: { allowUserNamespace?: boolean } = {},
-): { bin: string; args: string[] } {
-  if (!runAs) return { bin, args };
-  if (
-    !Number.isInteger(runAs.uid) ||
-    !Number.isInteger(runAs.gid) ||
-    runAs.uid < 0 ||
-    runAs.gid < 0
-  ) {
-    throw new WorkspaceError("config", "invalid runAs");
-  }
-  return dropPrivileges(bin, args, runAs, setprivBin, o);
-}
+/** Stderr kept for the result: the last 1 MiB of characters. */
+const MAX_STDERR_CHARS = 1024 * 1024;
 
 export interface ExecResult {
   code: number;
@@ -46,7 +31,7 @@ export interface ExecResult {
   stderr: string;
   /** Stdout as bytes (a pack), the same output as `stdout`. */
   raw: Buffer;
-  /** Stdout went over its cap: the child was killed and `code` is -1. */
+  /** Stdout went over its cap: the command was killed and `code` is -1. */
   overflow: boolean;
 }
 
@@ -56,94 +41,110 @@ export interface ExecOptions {
   runAs?: RunAs | null;
   timeoutMs?: number;
   input?: string | Buffer;
-  setprivBin?: string;
+  /** Default: the bound launcher (`currentLauncher()`). Tests pass a stand-in. */
+  launcher?: Launcher;
   /** Called with each stderr line (clone progress). */
   onStderrLine?: (line: string) => void;
-  /** Kill the child once stdout passes this many bytes. Default 64 MB. */
+  /** Kill the command once stdout passes this many bytes. Default 64 MB. */
   maxOutputBytes?: number;
 }
 
 /**
- * Spawn without a shell. Resolves on exit with the code; never rejects on a non-zero exit. As a
- * run user, it holds that user from before the spawn until the process has closed, so the
- * engine's sweep of a space's run user never stops it (review N2).
+ * Refuses a run user whose ids are not non-negative integers: they become setpriv arguments. A
+ * config error, thrown before anything starts.
  */
-export async function exec(bin: string, args: string[], o: ExecOptions): Promise<ExecResult> {
-  const cmd = privilegedCommand(bin, args, o.runAs ?? null, o.setprivBin);
-  const release = await holdRunUser(o.runAs);
-  try {
-    return await spawnExec(cmd, o);
-  } finally {
-    release();
+export function assertRunAs(runAs: RunAs | null | undefined): void {
+  if (!runAs) return;
+  if (
+    !Number.isInteger(runAs.uid) ||
+    !Number.isInteger(runAs.gid) ||
+    runAs.uid < 0 ||
+    runAs.gid < 0
+  ) {
+    throw new WorkspaceError("config", "invalid runAs");
   }
 }
 
-function spawnExec(cmd: { bin: string; args: string[] }, o: ExecOptions): Promise<ExecResult> {
-  return new Promise((resolve) => {
-    const out: Buffer[] = [];
-    const err: Buffer[] = [];
-    let size = 0;
-    let settled = false;
-    let lineBuf = "";
-    let overflow = false;
-    const maxOut = o.maxOutputBytes ?? MAX_OUTPUT_BYTES;
-    const finish = (code: number, extra = "") => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      const raw = Buffer.concat(out);
-      resolve({
-        code,
-        stdout: raw.toString("utf8"),
-        stderr: Buffer.concat(err).toString("utf8") + extra,
-        raw,
-        overflow,
-      });
-    };
-    const child = spawn(cmd.bin, cmd.args, {
-      cwd: o.cwd,
-      env: o.env,
-      stdio: [o.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-    });
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      finish(-1, `\ntimed out after ${o.timeoutMs ?? DEFAULT_TIMEOUT_MS}ms`);
-    }, o.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-    child.stdout!.on("data", (b: Buffer) => {
-      size += b.length;
-      if (size > maxOut) {
-        overflow = true;
-        child.kill("SIGKILL");
-        finish(-1, "\noutput too large");
-        return;
-      }
-      out.push(b);
-    });
-    child.stderr!.on("data", (b: Buffer) => {
-      if (err.reduce((n, x) => n + x.length, 0) < 1024 * 1024) err.push(b);
-      if (o.onStderrLine) {
-        lineBuf += b.toString("utf8");
-        const lines = lineBuf.split(/[\r\n]/);
-        lineBuf = lines.pop() ?? "";
-        for (const line of lines) if (line.trim()) o.onStderrLine(line.trim());
-      }
-    });
-    child.on("error", (e: NodeJS.ErrnoException) =>
-      finish(-1, `spawn failed: ${e.code ?? e.message}`),
-    );
-    child.on("close", (code) => finish(code ?? -1));
-    if (o.input !== undefined && child.stdin) {
-      child.stdin.on("error", () => {});
-      child.stdin.end(o.input);
-    }
-  });
+/** Each complete stderr line, trimmed and non-empty, as chunks arrive. */
+function stderrLines(onLine: (line: string) => void) {
+  const decoder = new TextDecoder();
+  let buf = "";
+  return (chunk: Uint8Array) => {
+    buf += decoder.decode(chunk, { stream: true });
+    const lines = buf.split(/[\r\n]/);
+    buf = lines.pop() ?? "";
+    for (const line of lines) if (line.trim()) onLine(line.trim());
+  };
+}
+
+/**
+ * Runs `bin args` without a shell through the launcher (`launcher.exec`): as `runAs` when given
+ * (the launcher holds that user from before the start until the command is gone, so the engine's
+ * sweep of a space's run user never stops it, review N2), else as the app. The command leads its
+ * own process group, and at the timeout, the output cap and its own exit the whole group is
+ * killed. Resolves on exit with the code; never rejects on a non-zero exit. A command that could
+ * not start, or that the launcher refused, resolves with `code: -1` and the reason in `stderr`.
+ * Throws WorkspaceError('config') for a run user with invalid ids.
+ */
+export async function exec(bin: string, args: string[], o: ExecOptions): Promise<ExecResult> {
+  assertRunAs(o.runAs);
+  const timeoutMs = o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const onStderr = o.onStderrLine ? stderrLines(o.onStderrLine) : null;
+  const spec: ExecSpec = {
+    label: `workspaces:${path.basename(bin)}`,
+    argv: [bin, ...args],
+    env: o.env,
+    // A relative or absent cwd is the app's own, as before the launcher.
+    cwd: path.resolve(o.cwd ?? process.cwd()),
+    as: o.runAs ? runIdentity(o.runAs) : HOST,
+    timeoutMs,
+    killGraceMs: 0,
+    maxOutputBytes: o.maxOutputBytes ?? MAX_OUTPUT_BYTES,
+    overflow: "kill",
+    maxStderrChars: MAX_STDERR_CHARS,
+    ...(o.input !== undefined ? { input: o.input } : {}),
+    ...(onStderr
+      ? {
+          onOutput(chunk: Uint8Array, stream: "stdout" | "stderr") {
+            if (stream === "stderr") onStderr(chunk);
+          },
+        }
+      : {}),
+  };
+  let r: ExecOutcome;
+  try {
+    r = await (o.launcher ?? currentLauncher()).exec(spec);
+  } catch (err) {
+    if (!(err instanceof LauncherError)) throw err;
+    return { code: -1, stdout: "", stderr: `refused: ${err.message}`, raw: Buffer.alloc(0), overflow: false };
+  }
+  return resultOf(r, timeoutMs);
+}
+
+/** The launcher's outcome as `ExecResult`: `code: -1` and a suffix for a start failure, the bound and the cap. */
+function resultOf(r: ExecOutcome, timeoutMs: number): ExecResult {
+  const raw = Buffer.from(r.stdout.buffer, r.stdout.byteOffset, r.stdout.byteLength);
+  const extra = r.spawnError
+    ? `spawn failed: ${r.spawnError}`
+    : r.timedOut
+      ? `\ntimed out after ${timeoutMs}ms`
+      : r.overflow
+        ? "\noutput too large"
+        : "";
+  return {
+    code: extra ? -1 : (r.code ?? -1),
+    stdout: raw.toString("utf8"),
+    stderr: r.stderr + extra,
+    raw,
+    overflow: r.overflow,
+  };
 }
 
 /** Run a fixed system utility (mkdir, ln, rm, chmod, tee), optionally as the harness user. */
 export async function util(
   bin: string,
   args: string[],
-  o: { runAs: RunAs | null; input?: string | Buffer; setprivBin?: string; ok?: number[] },
+  o: { runAs: RunAs | null; input?: string | Buffer; launcher?: Launcher; ok?: number[] },
 ): Promise<ExecResult> {
   const res = await exec(bin, args, {
     // From /: the child never starts in a folder of the host's (every path given is absolute).
@@ -151,7 +152,7 @@ export async function util(
     env: { PATH: SAFE_PATH, LC_ALL: "C", HOME: "/nonexistent" },
     runAs: o.runAs,
     input: o.input,
-    setprivBin: o.setprivBin,
+    launcher: o.launcher,
   });
   if (!(o.ok ?? [0]).includes(res.code)) {
     throw new WorkspaceError(
@@ -284,16 +285,38 @@ export interface GitCall {
   input?: string | Buffer;
   timeoutMs?: number;
   ok?: number[];
-  setprivBin?: string;
+  launcher?: Launcher;
   onStderrLine?: (line: string) => void;
   maxOutputBytes?: number;
+  /** The git program. Default `git`, looked up on the env's PATH by the child. */
+  bin?: string;
+}
+
+/**
+ * `bin` as the first executable of that name on `searchPath`, the lookup the child would make
+ * itself; `bin` unchanged when none is found (the start then fails with ENOENT).
+ */
+function onPath(bin: string, searchPath: string): string {
+  for (const dir of searchPath.split(":")) {
+    if (!path.isAbsolute(dir)) continue;
+    const full = path.join(dir, bin);
+    try {
+      accessSync(full, constants.X_OK);
+      return full;
+    } catch {
+      // ignore: not here, try the next folder
+    }
+  }
+  return bin;
 }
 
 /**
  * git in a folder of the host's that is neither a mirror nor a checkout (the owner's project
  * folder, a new empty project): the hardened env of `git` (no system or global config, no hooks, no
  * prompt), run in `cwd`. `path` and `home` replace PATH and HOME when given, so git is found where
- * the host has it. A non-zero exit not in `ok` throws WorkspaceError('git').
+ * the host has it: looked up here on that PATH, because the launcher refuses a bare name when PATH
+ * reaches into HOME (a Mac's `~/.local/bin`), a guard meant for run users' children, not the
+ * host's own git. A non-zero exit not in `ok` throws WorkspaceError('git').
  */
 export function hostGit(
   cwd: string,
@@ -303,7 +326,8 @@ export function hostGit(
   const extraEnv: Record<string, string> = {};
   if (o.home) extraEnv.HOME = o.home;
   if (o.path) extraEnv.PATH = o.path;
-  return git(args, { cwd, extraEnv, timeoutMs: o.timeoutMs, ok: o.ok });
+  const bin = o.path ? onPath("git", o.path) : "git";
+  return git(args, { cwd, extraEnv, timeoutMs: o.timeoutMs, ok: o.ok, bin });
 }
 
 /** Run git with the hardened env. A non-zero exit not in `ok` throws WorkspaceError('git'). */
@@ -314,13 +338,13 @@ export async function git(args: string[], c: GitCall = {}): Promise<ExecResult> 
   const safeDirs = [...(c.safeDirs ?? [])];
   if (c.gitDir) safeDirs.push(c.gitDir);
   if (c.workTree) safeDirs.push(c.workTree);
-  const res = await exec("git", ["--no-pager", ...pre, ...args], {
+  const res = await exec(c.bin ?? "git", ["--no-pager", ...pre, ...args], {
     cwd: c.cwd ?? "/",
     env: buildGitEnv({ safeDirs, protocols: c.protocols, extra: c.extraEnv }),
     runAs: c.runAs ?? null,
     input: c.input,
     timeoutMs: c.timeoutMs,
-    setprivBin: c.setprivBin,
+    launcher: c.launcher,
     onStderrLine: c.onStderrLine,
     maxOutputBytes: c.maxOutputBytes,
   });

@@ -8,6 +8,7 @@ import { lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/pro
 import path from "node:path";
 
 import type { Logger } from "@polvo/kernel";
+import type { Launcher } from "@polvo/kernel/harness";
 
 import { WorkspaceError } from "./errors.js";
 import type { CheckoutLocks, KeyedMutex, LeaseOption } from "./locks.js";
@@ -261,7 +262,7 @@ export async function moveBack(G: AgentGit, checkout: string, tree: string, from
 /** What `createWorkspaces` lends the merge code. Internal. */
 export interface MergeDeps {
   log: Logger;
-  setprivBin?: string;
+  launcher?: Launcher;
   maxFileBytes: number;
   checkoutLocks: CheckoutLocks;
   mirrorLocks: KeyedMutex;
@@ -439,7 +440,7 @@ export function createMergeOps(d: MergeDeps) {
     if (runAs) {
       const r = await util("/bin/cat", ["--", cur], {
         runAs,
-        setprivBin: d.setprivBin,
+        launcher: d.launcher,
         ok: [0, 1],
       });
       if (r.code !== 0) return null;

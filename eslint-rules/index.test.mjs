@@ -180,6 +180,8 @@ describe("polvo/no-spawn in eslint.config.js", () => {
   it("fails outside the local launcher", async () => {
     deepEqual(await ruleIds(SPAWN, "packages/engine/src/x.ts"), ["polvo/no-spawn"]);
     deepEqual(await ruleIds(SPAWN, "apps/api/src/x.ts"), ["polvo/no-spawn"]);
+    // Off the legacy list since 2b: workspaces starts its git and file commands through the launcher.
+    deepEqual(await ruleIds(SPAWN, "packages/workspaces/src/proc.ts"), ["polvo/no-spawn"]);
     deepEqual(
       await ruleIds('import { spawnHarness } from "@polvo/kernel/harness";\nexport { spawnHarness };\n', "packages/plugins/claude/src/x.ts"),
       ["polvo/no-spawn"],
@@ -190,6 +192,6 @@ describe("polvo/no-spawn in eslint.config.js", () => {
     equal((await ruleIds(SPAWN, "packages/kernel/src/harness/local/x.ts")).includes("polvo/no-spawn"), false);
     equal((await ruleIds(SPAWN, "packages/engine/test/x.test.ts")).includes("polvo/no-spawn"), false);
     equal((await ruleIds(SPAWN, "packages/kernel/src/testing/x.ts")).includes("polvo/no-spawn"), false);
-    equal((await ruleIds(SPAWN, "packages/workspaces/src/proc.ts")).includes("polvo/no-spawn"), false);
+    equal((await ruleIds(SPAWN, "packages/engine/src/checks/index.ts")).includes("polvo/no-spawn"), false);
   });
 });
