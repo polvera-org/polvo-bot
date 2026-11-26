@@ -77,7 +77,7 @@ describe("plugin page", () => {
     expect(mine).toEqual(["What it adds", "Is it working?", "What it needs from you"]);
     expect(screen.getByText("Your agents can:")).toBeInTheDocument();
     expect(
-      await screen.findByText(/Claude Code 2\.1\.322 is installed and signed in/),
+      await screen.findByText(/Claude Code 2\.1\.332 is installed and signed in/),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Claude Code" })).toBeChecked();
   });
