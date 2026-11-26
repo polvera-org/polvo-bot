@@ -1224,9 +1224,9 @@ describe("isolationProof", () => {
     ["none", undefined, null, ISOLATION_NONE_REASON],
   ] as const)("isolation %s, container %s: as isolationProven, with its reason", (isolation, workspaceContainer, test, reason) => {
     const config = { isolation, workspaceContainer };
-    const want = isolationProven(config, test as never);
+    const want = isolationProven(config, test);
     expect(want).toBe(reason === null);
-    expect(isolationProof(config, test as never).isolation).toEqual(want ? ok : { ok: false, reason });
+    expect(isolationProof(config, test).isolation).toEqual(want ? ok : { ok: false, reason });
   });
 
   it("computer: as computerSelfTestPassed, naming what did not pass, and never ok without isolation", async () => {
