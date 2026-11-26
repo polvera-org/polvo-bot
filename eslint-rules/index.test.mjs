@@ -154,6 +154,75 @@ tester.run("polvo/no-spawn", rules["no-spawn"], {
   ],
 });
 
+// A small engine: two groups that may import each other one way, one that stands alone.
+const AREAS = [
+  {
+    root: "packages/engine/src",
+    groups: { safety: ["redact", "secrets"], core: ["runs", "sessions", "publish.ts"], product: ["proposals"], entry: ["index.ts"] },
+    may: { safety: [], core: ["safety"], product: ["safety", "core"], entry: ["safety", "core", "product"] },
+    alone: ["safety"],
+    except: [{ from: "sessions/actions.ts", to: "proposals/service.ts", why: "until the port", until: "3D" }],
+  },
+];
+const at = (file) => `packages/engine/src/${file}`;
+const areaCase = (file, code, extra = {}) => ({ code, filename: at(file), options: AREAS, ...extra });
+const edge = (data) => ({ messageId: "edge", data });
+const areasTester = new RuleTester({ languageOptions: { parser: tseslint.parser, ecmaVersion: "latest", sourceType: "module" } });
+areasTester.run("polvo/engine-areas", rules["engine-areas"], {
+  valid: [
+    // the same area, a nested file of it
+    areaCase("runs/runner.ts", "import { x } from './limits.js';"),
+    areaCase("runs/a/b.ts", "import { x } from '../limits.js';"),
+    // another area of the same group (core is not `alone`)
+    areaCase("runs/runner.ts", "import { s } from '../sessions/index.js';"),
+    // a group its `may` lists
+    areaCase("sessions/x.ts", "import { r } from '../redact/index.js';"),
+    areaCase("proposals/x.ts", "import { s } from '../sessions/index.js';"),
+    // a root file is its own area, in the group that names it
+    areaCase("publish.ts", "import { s } from './sessions/index.js';"),
+    areaCase("proposals/x.ts", "import { p } from '../publish.js';"),
+    // the entry re-exports every area
+    areaCase("index.ts", "export * from './proposals/index.js';"),
+    // an exception: exactly this file to exactly this file
+    areaCase("sessions/actions.ts", "import { createProposals } from '../proposals/service.js';"),
+    // packages, node builtins and paths that leave the root are not areas
+    areaCase("redact/x.ts", "import { z } from 'zod'; import { a } from '@polvo/kernel'; import { b } from 'node:fs';"),
+    areaCase("redact/x.ts", "import { t } from '../../test/support.js';"),
+    // a file outside the root is not checked, unclassified or not
+    { code: "import { x } from '../proposals/index.js';", filename: "packages/kernel/src/zzz/x.ts", options: AREAS },
+    // script text is not an import
+    areaCase("sessions/x.ts", "const s = \"import('../proposals/index.js')\";"),
+  ],
+  invalid: [
+    // the core into product: a value, a type-only import, a re-export, export *, import(), import("…").T
+    {
+      ...areaCase("sessions/x.ts", "import { createProposals } from '../proposals/service.js';"),
+      errors: [edge({ fromGroup: "core", from: "sessions", toGroup: "product", to: "proposals", file: "sessions/x.ts", target: "proposals/service.ts" })],
+    },
+    { ...areaCase("runs/x.ts", "import type { Proposals } from '../proposals/index.js';"), errors: [{ messageId: "edge" }] },
+    { ...areaCase("runs/x.ts", "export { publish } from '../proposals/publish.js';"), errors: [{ messageId: "edge" }] },
+    { ...areaCase("runs/x.ts", "export * from '../proposals/index.js';"), errors: [{ messageId: "edge" }] },
+    { ...areaCase("runs/x.ts", "const p = await import('../proposals/index.js');"), errors: [{ messageId: "edge" }] },
+    { ...areaCase("runs/x.ts", "let p: import('../proposals/index.js').Proposals;"), errors: [{ messageId: "edge" }] },
+    // an `alone` group: not even another area of its own group
+    {
+      ...areaCase("redact/x.ts", "import { s } from '../secrets/index.js';"),
+      errors: [edge({ fromGroup: "safety", from: "redact", toGroup: "safety", to: "secrets", file: "redact/x.ts", target: "secrets/index.ts" })],
+    },
+    // a group its `may` does not list (safety imports nothing), and nobody imports the entry
+    { ...areaCase("secrets/x.ts", "import { r } from '../runs/index.js';"), errors: [{ messageId: "edge" }] },
+    { ...areaCase("runs/x.ts", "import { e } from '../index.js';"), errors: [{ messageId: "edge" }] },
+    // an exception is one file to one file: another file of the area, or another target, is refused
+    { ...areaCase("sessions/other.ts", "import { createProposals } from '../proposals/service.js';"), errors: [{ messageId: "edge" }] },
+    { ...areaCase("sessions/actions.ts", "import { x } from '../proposals/index.js';"), errors: [{ messageId: "edge" }] },
+    // an unclassified folder: every file of it, and every import of it
+    { ...areaCase("zzz/x.ts", "export const x = 1;"), errors: [{ messageId: "unclassified", data: { area: "zzz" } }] },
+    { ...areaCase("runs/x.ts", "import { z } from '../zzz/index.js';"), errors: [{ messageId: "unclassified", data: { area: "zzz" } }] },
+    // so is a root file no group names
+    { ...areaCase("stray.ts", "export const x = 1;"), errors: [{ messageId: "unclassified", data: { area: "stray.ts" } }] },
+  ],
+});
+
 // The rule through the repository's own blocks (eslint.config.js `noSpawn`), at real paths: what
 // it catches where, and the files it leaves alone.
 describe("polvo/no-spawn in eslint.config.js", () => {
