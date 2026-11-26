@@ -1,0 +1,216 @@
+// The Sandcrab launcher (pilot): every `run` spec in a Sandcrab sandbox, every `host` spec on the
+// wrapped local launcher, unchanged. Design: docs/plans/sandcrab-launcher.design.md; what the
+// pilot covers of it: docs/plans/sandcrab-launcher.pilot.md.
+//
+// - One sandbox per `spawn` and one per `exec` (no pool yet): created for the call, destroyed
+//   before the exit or the outcome is handed back, so nothing a call started outlives it.
+// - Labels `polvo.owner` (this install), `polvo.group` (`groupOf(as)`) and `polvo.label`
+//   (the spec's label for a spawn, `pool` for an exec) are how `sweep` and `reap` find sandboxes.
+// - Every sandbox has a server-side TTL renewed while the call lives, so a crashed polvo's
+//   sandboxes expire by themselves.
+import type { Capabilities, Sandbox, SandcrabClient } from "@sandcrab/sdk";
+
+import {
+  LauncherError,
+  groupOf,
+  type ExecOutcome,
+  type ExecSpec,
+  type LaunchHandle,
+  type LaunchIdentity,
+  type LaunchSpec,
+  type Launcher,
+  type LauncherCapabilities,
+  type ReapResult,
+} from "../launcher.js";
+import { checkLaunchSpec } from "../launch-spec.js";
+import { runSandboxExec } from "./exec.js";
+import { spawnInSandbox } from "./spawn.js";
+import {
+  DEFAULT_STDERR_CHARS,
+  processOf,
+  sandboxSpecOf,
+  tailBytesFor,
+  type SandboxShape,
+} from "./map.js";
+
+export interface SandcrabLauncherOptions {
+  /** A connected client of @sandcrab/sdk. The launcher does not close it. */
+  client: SandcrabClient;
+  /** Every `host` spec goes here unchanged. */
+  local: Launcher;
+  /** The template every sandbox is made from. */
+  template: string;
+  /** This install's owner label. */
+  owner: string;
+  /** Read-only mounts every sandbox gets: the harness root. */
+  programDirs?: readonly string[];
+  /** `runAs`: the spec's uid:gid (Docker). `peer`: the server's default (libkrun). */
+  sandboxUser: "runAs" | "peer";
+  /** Server-side TTL of a sandbox, renewed while the call lives. Default 2 minutes. */
+  ttlMs?: number;
+}
+
+export interface SandcrabLauncher extends Launcher {
+  /** Reads the server's capabilities; with `selftest`, runs the template's self-test. Never rejects. */
+  ready(o?: { selftest?: boolean }): Promise<void>;
+  /** Destroys every sandbox of this owner. Never rejects. */
+  close(): Promise<void>;
+}
+
+const DEFAULT_TTL_MS = 120_000;
+/** Sandcrab's per-sandbox mount cap, until `ready()` read the server's. */
+const DEFAULT_MAX_MOUNTS = 16;
+
+/** The group a `run` spec's sandbox is swept by; `invalid_spec` for the host or no group. */
+function groupFor(as: LaunchIdentity, what: string): string {
+  const group = groupOf(as);
+  if (as.kind !== "run")
+    throw new LauncherError("invalid_spec", `${what} refuses the host identity`);
+  if (group === null)
+    throw new LauncherError(
+      "invalid_spec",
+      `${what} refuses a run identity with neither a run user nor a group`,
+    );
+  return group;
+}
+
+export function createSandcrabLauncher(o: SandcrabLauncherOptions): SandcrabLauncher {
+  const { client, local } = o;
+  let caps: Capabilities | null = null;
+  let notReady: string | null = "The Sandcrab launcher has not read the server's capabilities yet.";
+  /** Sandbox creates in flight, by group: `sweep` waits for them and stops what they start. */
+  const creating = new Map<string, Set<{ swept: boolean; settled: Promise<unknown> }>>();
+
+  const shape = (): SandboxShape => ({
+    template: o.template,
+    owner: o.owner,
+    programDirs: o.programDirs ?? [],
+    sandboxUser: o.sandboxUser,
+    maxMounts: caps?.max_mounts ?? DEFAULT_MAX_MOUNTS,
+    nprocScope: caps?.nproc_scope ?? "sandbox",
+    ttlMs: o.ttlMs ?? DEFAULT_TTL_MS,
+  });
+
+  /** Creates the sandbox; null when a sweep of its group ran meanwhile (then it is gone again). */
+  async function create(
+    spec: Parameters<SandcrabClient["createSandbox"]>[0],
+    group: string,
+    signal?: AbortSignal,
+  ): Promise<Sandbox | null> {
+    const entry = { swept: false, settled: Promise.resolve() as Promise<unknown> };
+    const made = client.createSandbox(spec, signal ? { signal } : {});
+    entry.settled = made.catch(() => null); // ignore: the caller reads the same rejection
+    const set = creating.get(group) ?? new Set();
+    creating.set(group, set);
+    set.add(entry);
+    try {
+      const sb = await made;
+      if (!entry.swept) return sb;
+      await destroy(sb);
+      return null;
+    } finally {
+      set.delete(entry);
+      if (set.size === 0) creating.delete(group);
+    }
+  }
+
+  async function destroy(sb: Sandbox): Promise<void> {
+    try {
+      await sb.destroy();
+    } catch {
+      // ignore: gone already, or the server is; its TTL ends it then
+    }
+  }
+
+  function spawn(spec: LaunchSpec): LaunchHandle {
+    if (spec.as.kind === "host") return local.spawn(spec);
+    checkLaunchSpec(spec, "spawn");
+    const group = groupFor(spec.as, "spawn");
+    const s = shape();
+    const sbSpec = sandboxSpecOf(spec, group, spec.label, s);
+    const proc = {
+      ...processOf(spec, s),
+      stderrTailBytes: tailBytesFor(DEFAULT_STDERR_CHARS),
+      stdin: spec.stdin ?? "end",
+      ...(spec.input !== undefined ? { input: spec.input } : {}),
+    };
+    return spawnInSandbox(proc, s.ttlMs, () => create(sbSpec, group), destroy);
+  }
+
+  async function exec(spec: ExecSpec): Promise<ExecOutcome> {
+    if (spec.as.kind === "host") return local.exec(spec);
+    checkLaunchSpec(spec, "exec");
+    const group = groupFor(spec.as, "exec");
+    const s = shape();
+    const sbSpec = sandboxSpecOf(spec, group, "pool", s);
+    const proc = processOf(spec, s);
+    return runSandboxExec(spec, proc, s.ttlMs, (signal) => create(sbSpec, group, signal), destroy);
+  }
+
+  async function sweep(as: LaunchIdentity): Promise<boolean> {
+    const group = groupFor(as, "sweep");
+    const inFlight = [...(creating.get(group) ?? [])];
+    for (const e of inFlight) e.swept = true;
+    await Promise.all(inFlight.map((e) => e.settled));
+    const r = await client.destroyByLabel({ "polvo.owner": o.owner, "polvo.group": group });
+    return r.empty;
+  }
+
+  async function reap(orphan: { label: string; since: Date }): Promise<ReapResult> {
+    try {
+      const found = await client.listSandboxes({
+        labels: { "polvo.owner": o.owner, "polvo.label": orphan.label },
+        createdAfter: orphan.since,
+      });
+      if (found.length === 0) return "gone";
+      await Promise.all(found.map((i) => destroy(client.sandbox(i.sandbox_id))));
+      return "stopped";
+    } catch {
+      // ignore: not connected; recovery tries again at the next start
+      return "unknown";
+    }
+  }
+
+  function capabilities(): LauncherCapabilities {
+    const backend = caps ? `sandcrab:${caps.backend}` : "sandcrab";
+    const snap = client.capabilitiesSnapshot(o.template).isolation;
+    let isolation = snap.ok ? { ok: true, reason: null } : { ok: false, reason: snap.reason };
+    if (notReady) isolation = { ok: false, reason: notReady };
+    else if (caps && !(caps.supports_host_dir_mounts && caps.supports_forwards))
+      isolation = {
+        ok: false,
+        reason: "The Sandcrab server cannot mount folders or forward ports.",
+      };
+    const computer = isolation.ok
+      ? {
+          ok: false,
+          reason: "Polvo's own computer checks do not run on the Sandcrab launcher yet.",
+        }
+      : isolation;
+    return { backend, isolation, computer };
+  }
+
+  return {
+    spawn,
+    exec: (spec) => Promise.resolve().then(() => exec(spec)),
+    sweep: (as) => Promise.resolve().then(() => sweep(as)),
+    reap,
+    capabilities,
+    async ready(r = {}) {
+      try {
+        caps = await client.capabilities(o.template);
+        if (r.selftest) await client.selftest(o.template);
+        notReady = null;
+      } catch (err) {
+        notReady = `The Sandcrab server did not answer: ${(err as Error).message}`;
+      }
+    },
+    async close() {
+      try {
+        await client.destroyByLabel({ "polvo.owner": o.owner });
+      } catch {
+        // ignore: the server is gone, and its sandboxes with it, or their TTL ends them
+      }
+    },
+  };
+}
