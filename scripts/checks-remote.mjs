@@ -135,7 +135,9 @@ finish() {
   if [ "$1" = 0 ]; then verdict=GREEN; else verdict=RED; fi
   {
     echo "ISOLATION \${sha:0:12}: $verdict (exit $1) in $(( $(date +%s) - start )) s"
-    grep -E '^(== |  (pass|FAIL)  |test:isolation |polvo-isolation: | FAIL )|Test Files|^ +Tests ' "$dir/output.txt"
+    # vitest colours its lines inside the container: without the colours for the summary.
+    sed 's/\\x1b\\[[0-9;]*m//g' "$dir/output.txt" |
+      grep -E '^(== |  (pass|FAIL)  |test:isolation |polvo-isolation: | FAIL )|^ +(Test Files|Tests) '
   } >"$dir/summary.txt"
   echo "$1" >"$dir/exit-code"
   exit "$1"

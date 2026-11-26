@@ -143,6 +143,7 @@ describe("isolation", () => {
     assert.ok(ISOLATION_RUNNER.includes(`git clone --quiet ${MIRROR} "$repo"`));
     assert.ok(ISOLATION_RUNNER.indexOf('>"$dir/summary.txt"') < ISOLATION_RUNNER.indexOf('>"$dir/exit-code"'));
     assert.match(ISOLATION_RUNNER, /export POLVO_ISOLATION_SUBNET=\$subnet/);
+    assert.ok(ISOLATION_RUNNER.includes(String.raw`sed 's/\x1b\[[0-9;]*m//g' "$dir/output.txt" |`));
     assert.match(ISOLATION_RUNNER, /node scripts\/test-isolation\.mjs\nfinish \$\?/);
   });
 });
