@@ -830,9 +830,18 @@ describe("the status line's look", () => {
     // No colour of its own: every colour is a token that both themes define.
     expect(block).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i);
     const colours = [...block.matchAll(/color:\s*([^;]+);/g)].map((m) => m[1]);
+    // Words in the three inks; the two diff tokens are for the pair of counts and nothing else.
     expect(new Set(colours)).toEqual(
-      new Set(["var(--polvo-text-muted)", "var(--polvo-text-subtle)", "var(--polvo-text)"]),
+      new Set([
+        "var(--polvo-text-muted)",
+        "var(--polvo-text-subtle)",
+        "var(--polvo-text)",
+        "var(--polvo-diff-add)",
+        "var(--polvo-diff-del)",
+      ]),
     );
+    expect(block).toMatch(/\.status-line__add \{\s*color: var\(--polvo-diff-add\);\s*\}/);
+    expect(block).toMatch(/\.status-line__del \{\s*color: var\(--polvo-diff-del\);\s*\}/);
     // The open menu's button is a fill, and hover an overlay on top: hovered, it still reads open.
     expect(block).toMatch(/\.status-line__branch\[aria-expanded="true"\] \{[^}]*--_bg: var\(--polvo-surface-2\)/);
     expect(block).toMatch(/\.status-line > \.polvo-button:hover \{[^}]*background-image: linear-gradient\(var\(--polvo-hover-overlay\)/);
