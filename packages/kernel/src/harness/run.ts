@@ -11,15 +11,8 @@ import type {
   RunRequest,
 } from "../points/harness.js";
 import { parseJsonLine } from "./jsonl.js";
-import {
-  RUN_OOM_SCORE,
-  binOutsideHomeError,
-  describeLimitStop,
-  eventQueue,
-  spawnHarness,
-  type ProcExit,
-  type SpawnFn,
-} from "./proc.js";
+import { RUN_OOM_SCORE, spawnHarness, type SpawnFn } from "./local/index.js";
+import { binOutsideHomeError, describeLimitStop, eventQueue, type ProcExit } from "./proc.js";
 
 export interface ProcessRunOptions {
   req: RunRequest;

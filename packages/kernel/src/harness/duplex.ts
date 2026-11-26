@@ -12,13 +12,8 @@ import type {
   RunHandle,
   RunRequest,
 } from "../points/harness.js";
-import {
-  RUN_OOM_SCORE,
-  binOutsideHomeError,
-  eventQueue,
-  spawnHarness,
-  type SpawnFn,
-} from "./proc.js";
+import { RUN_OOM_SCORE, spawnHarness, type SpawnFn } from "./local/index.js";
+import { binOutsideHomeError, eventQueue } from "./proc.js";
 import { cleanupRun, exitErrorEvent, failedHandle } from "./run.js";
 
 /** A peer that talks in lines for its whole life. Nothing here says it is a local process. */

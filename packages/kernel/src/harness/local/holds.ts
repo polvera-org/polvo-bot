@@ -4,9 +4,10 @@
 // holds the run user from before it spawns until it has exited: the sweep waits until nothing
 // holds the user, and a hold taken while a sweep runs waits for the sweep to end first.
 //
-// The engine registers what a hold does (`addRunUserHold`); the spawn sites only call
-// `holdRunUser`. With no engine registered, or without a run user, a hold does nothing.
-import type { RunAs } from "../points/harness.js";
+// The engine registers what a hold does (`addRunUserHold`); the local launcher's `exec` calls
+// `holdRunUser` (and, until every spawn site goes through it, those sites do). With no engine
+// registered, or without a run user, a hold does nothing.
+import type { RunAs } from "../../points/harness.js";
 
 /** Holds `runAs` until the returned function is called. Must never reject. */
 export type RunUserHold = (runAs: RunAs) => Promise<() => void>;
