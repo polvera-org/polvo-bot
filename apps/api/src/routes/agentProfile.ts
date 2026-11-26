@@ -30,8 +30,9 @@ import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
 import { spaceOf } from "../http/context.js";
+import { loadAgentDto } from "../dto/load.js";
 import { notFound } from "../http/errors.js";
-import { loadAgentDto, programOptions } from "./agents.js";
+import { programOptions } from "../modules/agents/programs.js";
 
 const idParam = z.object({ id: z.uuid() });
 

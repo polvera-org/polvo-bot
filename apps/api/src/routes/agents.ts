@@ -1,8 +1,7 @@
 // Agents, the agent editor's options and its writing help (AGT-4).
-import { getAgentWithGrants, inAgentsTx, isUniqueViolation, listAgents, pgErrorCode } from "@polvo/db";
+import { inAgentsTx, isUniqueViolation, listAgents, pgErrorCode } from "@polvo/db";
 import type { AgentOps, AgentPatch as DbAgentPatch } from "@polvo/db";
-import { harnessAutonomyRefusal, ownLoginWarning } from "@polvo/engine";
-import { guard } from "@polvo/kernel";
+import { harnessAutonomyRefusal } from "@polvo/engine";
 import type { SpaceRef } from "@polvo/kernel";
 import {
   agentDraftInput,
@@ -15,26 +14,21 @@ import {
   syncTraits,
   traitsInInstructions,
 } from "@polvo/shared";
-import type { AgentDtoOutput as AgentDto, AgentEditorOptions, AgentProgramOption } from "@polvo/shared";
+import type { AgentDtoOutput as AgentDto, AgentEditorOptions } from "@polvo/shared";
 import { z } from "zod";
 
 import type { FastifyRequest } from "fastify";
 
 import type { RouteContext, ZApp } from "../app.js";
 import type { ApiDeps } from "../deps.js";
-import { agentDto, microusdOrNull } from "../dto/map.js";
+import { loadAgentDto } from "../dto/load.js";
+import { microusdOrNull } from "../dto/map.js";
 import { requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
 import { ApiError, assistFailure, conflict, invalid, notFound } from "../http/errors.js";
 import { agentSlugOf, rehashAgent } from "../market/service.js";
-import type { Market } from "../market/service.js";
+import { programOptions } from "../modules/agents/programs.js";
 
 const idParam = z.object({ id: z.uuid() });
-
-export async function loadAgentDto(space: SpaceRef, id: string, market: Market): Promise<AgentDto | null> {
-  const g = await getAgentWithGrants(space, id);
-  if (!g || g.agent.deletedAt) return null;
-  return agentDto(g.agent, g, { updateAvailable: market.updateAvailable("agent", g.agent) });
-}
 
 /**
  * The default folder and the extra ones from a create or patch body (design: multi-folder).
@@ -123,66 +117,6 @@ async function auditAutonomy(tx: AgentOps, deps: ApiDeps, req: FastifyRequest, a
     target: agentId,
     detail: deps.redactor.redactJson({ on, harness }),
   });
-}
-
-/**
- * The programs agents can think with, as this machine has them: every harness plugin, whether it
- * is switched on in the space, and whether its check passes. A plugin never checked is checked now.
- */
-export async function programOptions(deps: ApiDeps, space: SpaceRef): Promise<AgentProgramOption[]> {
-  const harnessPlugins = deps.kernel.manifests().filter((m) => m.provides.includes("harness"));
-  const status = new Map(deps.kernel.status(space.id).map((s) => [s.pluginId, s]));
-  const registered = deps.kernel.registry(space.id).harnesses();
-  const out: AgentProgramOption[] = [];
-  for (const m of harnessPlugins) {
-    const st = status.get(m.id);
-    const enabled = st?.enabled ?? false;
-    const mine = registered.filter((h) => h.pluginId === m.id);
-    if (!enabled || mine.length === 0) {
-      out.push({
-        id: m.id,
-        name: m.name,
-        enabled: false,
-        ready: false,
-        reason: `${m.name} is switched off. Switch it on in Plugins to use it.`,
-        models: [],
-      });
-      continue;
-    }
-    let health = st?.health;
-    if (!health) {
-      try {
-        health = await deps.kernel.health(space.id, m.id);
-      } catch (err) {
-        deps.log.debug({ err, pluginId: m.id }, "harness plugin check failed: shown as not checked");
-        health = undefined;
-      }
-    }
-    for (const { value: h, pluginId } of mine) {
-      let models: { id: string; name: string }[] = [];
-      try {
-        // Plugin code: bounded, so a hung model list cannot hang the agent form (H-02).
-        models = (await guard(pluginId, "harness.models", () => h.models())).map((x) => ({ id: x.id, name: x.name }));
-      } catch (err) {
-        deps.kernel.failures.report(space.id, pluginId, "harness.models", err);
-        models = [];
-      }
-      const ok = !st?.error && (health?.status ?? "ok") === "ok";
-      out.push({
-        id: h.id,
-        name: h.name,
-        enabled: true,
-        ready: ok,
-        reason: ok ? null : (st?.error ?? health?.message ?? `${h.name} is not ready.`),
-        models,
-        manyFolders: h.capabilities.extraDirs === true,
-        autonomy: harnessAutonomyRefusal(h) === null,
-        autonomyReason: harnessAutonomyRefusal(h),
-        autonomyWarning: ownLoginWarning(h, registered.map((r) => r.value)),
-      });
-    }
-  }
-  return out;
 }
 
 export function agentRoutes(app: ZApp, ctx: RouteContext): void {

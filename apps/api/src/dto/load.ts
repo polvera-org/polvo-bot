@@ -1,8 +1,9 @@
 // Loaders: read what a DTO needs from the space, then map it. Shared by the routes that answer
-// threads, sessions and transcripts.
+// threads, sessions, transcripts and agents.
 import type { Engine } from "@polvo/engine";
 import {
   countOtherThreads,
+  getAgentWithGrants,
   getActiveRun,
   getAgent,
   getAutomationRun,
@@ -31,6 +32,7 @@ import type { Session, Thread, ThreadListItem, Workspace } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import { INTERNAL_NOTICE_CODES, childNoteCardSchema, isTerminalRunState } from "@polvo/shared";
 import type {
+  AgentDtoOutput as AgentDto,
   ApprovalDto,
   RunDto,
   RunEvent,
@@ -41,7 +43,8 @@ import type {
   ThreadTranscript,
 } from "@polvo/shared";
 
-import { approvalDto, automationRunDto, iso, messageDto, runDto, sessionDto, threadDto } from "./map.js";
+import type { Market } from "../market/service.js";
+import { agentDto, approvalDto, automationRunDto, iso, messageDto, runDto, sessionDto, threadDto } from "./map.js";
 import type { AttachmentUrl, ThreadFacts } from "./map.js";
 
 /** `/api/threads/:threadId/attachments/:id?space=`: an `<img>` cannot send the space header. */
@@ -316,6 +319,13 @@ export async function loadTranscript(
     session,
     approvals,
   };
+}
+
+/** An agent with its grants, as the wire carries it; null when it is missing or deleted. */
+export async function loadAgentDto(space: SpaceRef, id: string, market: Market): Promise<AgentDto | null> {
+  const g = await getAgentWithGrants(space, id);
+  if (!g || g.agent.deletedAt) return null;
+  return agentDto(g.agent, g, { updateAvailable: market.updateAvailable("agent", g.agent) });
 }
 
 export { getSession };
