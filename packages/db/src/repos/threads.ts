@@ -779,7 +779,7 @@ export async function deleteChats(
     if (cost <= 0) continue;
     await db.run(sql`
       INSERT INTO spend (id, kind, ref, agent_id, microusd, estimated, created_at)
-      VALUES (${newId()}, 'deleted_chat', ${ref}, ${(r.agent_id ?? null) as string | null}, ${cost},
+      VALUES (${newId()}, 'deleted_chat', ${ref}, ${r.agent_id ?? null}, ${cost},
         ${bool.enc(bool.dec(r.cost_estimated, db.kind), db.kind)},
         ${ts.enc(ts.dec(r.created_at, db.kind), db.kind)})`);
   }
