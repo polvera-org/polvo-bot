@@ -24,9 +24,6 @@ const KEEP_MS = 17 * 7 * 24 * 60 * 60 * 1000;
 const MAX_ENTRIES = 5000;
 const EMPTY: readonly Decision[] = Object.freeze([]);
 
-/** When this page load began: the visit's progress counts decisions from here. */
-export const VISIT_START = Date.now();
-
 const cache = new Map<string, readonly Decision[]>();
 const listeners = new Set<() => void>();
 

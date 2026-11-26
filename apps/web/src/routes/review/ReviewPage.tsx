@@ -4,7 +4,7 @@ import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import { SpeakerHighIcon } from "@phosphor-icons/react/dist/csr/SpeakerHigh";
 import { SpeakerSlashIcon } from "@phosphor-icons/react/dist/csr/SpeakerSlash";
 import { Button, EmptyState, FilterChip, Icon, SegmentedControl } from "@polvo/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import { useReview, type QueueEntry } from "../../api";
@@ -12,13 +12,13 @@ import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { QueueItem } from "./Entry";
-import { useDecisionLog, VISIT_START } from "./history";
+import { useDecisionLog } from "./history";
 import {
-  decidable,
   filterCounts,
   matches,
   nextAfterDecision,
   skipTarget,
+  splitQueue,
   type QueueFilter,
 } from "./queue";
 import { Rhythm } from "./Rhythm";
@@ -42,11 +42,15 @@ import "./review.css";
  *
  * Two ways to go through it: the list, and one by one (`?focus=<entry id>`), where deciding an
  * entry moves on to the next, Previous / Next (or the arrow keys, j / k) step through, and Skip
- * (or S) moves on without deciding. Filter chips narrow either view to one kind.
+ * (or S) moves on without deciding. Filter chips narrow either view to one kind. Both walk only
+ * what waits on the owner (`waitsOnOwner`, the rule behind `count`); what is decided and being
+ * carried out is listed after the queue, under "Under way".
  */
 export function ReviewPage() {
   const review = useReview();
   const on = useSoundOn();
+  // When this visit to the page began: its progress counts decisions from here.
+  const [visitStart] = useState(() => Date.now());
   return (
     <PageScaffold
       title="Review"
@@ -56,7 +60,6 @@ export function ReviewPage() {
           variant="ghost"
           size="sm"
           className="review-sound"
-          aria-label="Sound"
           aria-pressed={on}
           title="A short sound when you decide, and a chime when nothing is left"
           leadingIcon={<Icon icon={on ? SpeakerHighIcon : SpeakerSlashIcon} size={16} />}
@@ -68,12 +71,18 @@ export function ReviewPage() {
             }
           }}
         >
-          <span className="review-sound__label">{on ? "Sound on" : "Muted"}</span>
+          <span className="review-sound__label">Sound</span>
         </Button>
       }
     >
-      {/* Any touch of the page lets the sounds play later, when the server has answered. */}
-      <div className="review-page" onPointerDownCapture={primeSound} onKeyDownCapture={primeSound}>
+      {/* Any touch of the page lets the sounds play later, when the server has answered. A click
+          too: on a touch screen the pointer going down does not count as a gesture, the tap does. */}
+      <div
+        className="review-page"
+        onPointerDownCapture={primeSound}
+        onClickCapture={primeSound}
+        onKeyDownCapture={primeSound}
+      >
         {/* Never "empty" here: the rhythm stays on top, and `ReviewBody` says when nothing waits. */}
         <QueryView
           query={review}
@@ -81,58 +90,101 @@ export function ReviewPage() {
           isEmpty={() => false}
           empty={{ title: "Nothing waits on you" }}
         >
-          {(d) => <ReviewBody entries={d.entries} count={d.count} />}
+          {(d) => <ReviewBody entries={d.entries} visitStart={visitStart} />}
         </QueryView>
       </div>
     </PageScaffold>
   );
 }
 
-/** The rhythm on top, then the queue, or the empty state once nothing is left. */
-function ReviewBody({ entries, count }: { entries: QueueEntry[]; count: number }) {
+/** How long after a decision an emptied queue still earns its chime. */
+const CHIME_WINDOW_MS = 15_000;
+
+/**
+ * The rhythm on top, then the queue, or the empty state once nothing waits on the owner; then what
+ * is under way. Everything on the page counts the same entries: those that wait on the owner.
+ */
+function ReviewBody({ entries, visitStart }: { entries: QueueEntry[]; visitStart: number }) {
   const spaceId = useActiveSpaceId();
   const { log, record } = useDecisionLog(spaceId);
   const [pulse, setPulse] = useState(0);
-  const thisVisit = log.filter((d) => d.at >= VISIT_START).length;
+  const thisVisit = log.filter((d) => d.at >= visitStart).length;
+  const { queue, underWay } = splitQueue(entries);
+  const waiting = queue.length;
+
+  // The chime: when the queue empties after a decision taken here. Played as the count goes to
+  // none, so two quick decisions cannot miss it, and never on the first read of the page.
+  const decidedAt = useRef(0);
+  const before = useRef(waiting);
+  useEffect(() => {
+    const was = before.current;
+    before.current = waiting;
+    if (was > 0 && waiting === 0 && Date.now() - decidedAt.current < CHIME_WINDOW_MS)
+      playTone("zero");
+  }, [waiting]);
 
   const decided = (entry: QueueEntry) => {
     const now = Date.now();
+    decidedAt.current = now;
     record({ at: now, kind: entry.kind, waited: Math.max(0, now - Date.parse(entry.since)) });
     setPulse((p) => p + 1);
-    const left = count - (decidable(entry) ? 1 : 0);
-    playTone(left <= 0 ? "zero" : "decided");
+    // The last one gets the chime instead, once the queue is read again.
+    if (waiting > 1) playTone("decided");
   };
 
   return (
     <div className="review-body">
-      <Rhythm log={log} count={count} decidedThisVisit={thisVisit} pulse={pulse} />
-      {entries.length === 0 ? (
+      <Rhythm log={log} count={waiting} decidedThisVisit={thisVisit} pulse={pulse} />
+      {waiting === 0 ? (
         <EmptyState
           icon={<Icon icon={ListChecksIcon} size={40} />}
           title="Nothing waits on you"
           description={
-            thisVisit > 0
-              ? `You decided ${thisVisit === 1 ? "1 thing" : `${thisVisit} things`} on this visit. What comes next waits here.`
-              : "An agent's or an automation's request for your OK, a helper's merge that is past a limit or touches a sensitive file, a helper that finished with changes, and a pull request to open or tick off all wait here for you."
+            <>
+              {thisVisit > 0
+                ? `You decided ${thisVisit === 1 ? "1 thing" : `${thisVisit} things`} on this visit. What comes next waits here.`
+                : "An agent's or an automation's request for your OK, a helper's merge that is past a limit or touches a sensitive file, a helper that finished with changes, and a pull request to open or tick off all wait here for you."}
+              {underWay.length > 0 ? (
+                <>
+                  {" "}
+                  <span data-testid="review-underway-count">
+                    {underWay.length} under way, listed below.
+                  </span>
+                </>
+              ) : null}
+            </>
           }
           action={
             thisVisit > 0 ? (
-              <Link className="review-link" to="/">
+              <Link className="review-link" to="/office">
                 Back to Home
               </Link>
             ) : undefined
           }
         />
       ) : (
-        <Queue entries={entries} onDecided={decided} />
+        <Queue entries={queue} onDecided={decided} />
       )}
+      {underWay.length > 0 ? (
+        <section className="review-underway" aria-labelledby="review-underway-title">
+          <h2 className="review-underway__title polvo-label" id="review-underway-title">
+            Under way
+          </h2>
+          <ol className="review-list">
+            {underWay.map((e) => (
+              <QueueItem key={e.id} entry={e} />
+            ))}
+          </ol>
+        </section>
+      ) : null}
     </div>
   );
 }
 
 /**
  * Typing in a field or answering a dialog: the keys are theirs. In a set of options (the view
- * switch, a GitHub answer's choices) the arrow keys move the choice, so only they are left alone.
+ * switch, a GitHub answer's choices) and in the matrix the arrow keys move the choice, so only
+ * they are left alone.
  */
 function keysBusy(target: EventTarget | null, key: string): boolean {
   if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return true;
@@ -140,10 +192,12 @@ function keysBusy(target: EventTarget | null, key: string): boolean {
   return (
     target.isContentEditable ||
     ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) ||
-    (key.startsWith("Arrow") && target.closest('[role="radiogroup"]') !== null)
+    (key.startsWith("Arrow") &&
+      target.closest('[role="radiogroup"], .review-matrix__grid') !== null)
   );
 }
 
+/** The queue: only entries that wait on the owner come in here. */
 function Queue({
   entries: all,
   onDecided,
@@ -182,7 +236,7 @@ function Queue({
     if (moved) setFocus(moved);
   });
 
-  const first = (list: readonly QueueEntry[]) => (list.find(decidable) ?? list[0])?.id ?? null;
+  const first = (list: readonly QueueEntry[]) => list[0]?.id ?? null;
   const step = (by: 1 | -1) => {
     const next = entries[at + by];
     if (next) setFocus(next.id);

@@ -10,6 +10,18 @@ import type { QueueEntry, QueueKind } from "../../api";
 /** Waits on the owner (what `count` counts): something to decide, or to settle on GitHub. */
 export const decidable = (e: QueueEntry) => waitsOnOwner(e);
 
+/**
+ * The entries in two parts, each in the server's order: `queue`, what waits on the owner (one by
+ * one, Skip and the chips only ever see these), and `underWay`, the rest (decided and being
+ * carried out, or with nothing to decide here), which the page lists after the queue.
+ */
+export function splitQueue(entries: readonly QueueEntry[]): {
+  queue: QueueEntry[];
+  underWay: QueueEntry[];
+} {
+  return { queue: entries.filter(decidable), underWay: entries.filter((e) => !decidable(e)) };
+}
+
 /** The filter chips above the queue. `null` (none picked) shows every entry. */
 export type QueueFilter = "blocking" | "approvals" | "merges" | "pull_requests" | "github";
 
@@ -36,19 +48,22 @@ export function matches(entry: QueueEntry, filter: QueueFilter | null): boolean 
   return FILTER_KINDS[filter].includes(entry.kind);
 }
 
-/** The chips worth showing: each with how many entries it keeps; a chip that keeps none is left out. */
+/**
+ * The chips worth showing: each with how many entries that wait on the owner it keeps; a chip
+ * that keeps none is left out.
+ */
 export function filterCounts(
   entries: readonly QueueEntry[],
 ): { value: QueueFilter; label: string; count: number }[] {
   return FILTERS.map((f) => ({
     ...f,
-    count: entries.filter((e) => matches(e, f.value)).length,
+    count: entries.filter((e) => decidable(e) && matches(e, f.value)).length,
   })).filter((f) => f.count > 0);
 }
 
 /**
  * After deciding `decided`: the next entry still waiting on the owner, the ones after it first,
- * then from the top. Falls back to any other entry; `undefined` when nothing else is left.
+ * then from the top. `undefined` when nothing else waits: an entry under way is never next.
  */
 export function nextAfterDecision(
   entries: readonly QueueEntry[],
@@ -56,7 +71,7 @@ export function nextAfterDecision(
 ): QueueEntry | undefined {
   const i = entries.findIndex((e) => e.id === decided);
   const rest = [...entries.slice(i + 1), ...entries.slice(0, Math.max(0, i))];
-  return rest.find(decidable) ?? rest[0];
+  return rest.find(decidable);
 }
 
 /** Skip: the entry after `at`, wrapping round to the first. `undefined` with one entry or none. */

@@ -1,11 +1,20 @@
 import { FlameIcon } from "@phosphor-icons/react/dist/csr/Flame";
 import { Icon, ScrollArea } from "@polvo/ui";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 
 import { formatDate } from "../../lib/dates";
 import {
   averageWait,
   buildMatrix,
+  dayKey,
   formatWait,
   levelOf,
   recentCounts,
@@ -29,6 +38,29 @@ export function waitingWords(count: number): string {
 }
 
 /**
+ * Today's day key, kept current: it changes at local midnight, so a page left open moves "today"
+ * on (the matrix, today's count, the streak) without a reload.
+ */
+function useToday(): string {
+  const [today, setToday] = useState(() => dayKey(new Date()));
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const arm = () => {
+      const now = new Date();
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+      // A little past midnight; set again each time, so a timer that fired early still catches it.
+      timer = setTimeout(() => {
+        setToday(dayKey(new Date()));
+        arm();
+      }, midnight - now.getTime() + 1000);
+    };
+    arm();
+    return () => clearTimeout(timer);
+  }, []);
+  return today;
+}
+
+/**
  * The top of the Review page: the streak and the week's numbers, 16 weeks of decisions as a
  * matrix, and how far this visit has come. Everything counts decisions taken on this page in this
  * browser (`history.ts`); the matrix's caption says so.
@@ -46,8 +78,10 @@ export function Rhythm({
   /** Changes on each decision: the today square pops once. */
   pulse: number;
 }) {
-  const days = useMemo(() => buildMatrix(log), [log]);
-  const { today, week } = recentCounts(log);
+  const today = useToday();
+  // `today` is a dependency so the last square moves on after midnight.
+  const days = useMemo(() => buildMatrix(log), [log, today]);
+  const { today: decidedToday, week } = recentCounts(log);
   const streak = streakOf(log);
   const wait = averageWait(log);
   const rail = progress(decidedThisVisit, count);
@@ -67,7 +101,7 @@ export function Rhythm({
           </p>
           <p className="review-kpis">
             <span>
-              Today <strong>{today} decided</strong>
+              Today <strong>{decidedToday} decided</strong>
             </span>
             <span>
               This week <strong>{week} decided</strong>
@@ -122,13 +156,26 @@ function dayWords(d: MatrixDay): string {
   return `${when}${d.isToday ? " (today)" : ""} · ${d.count} decided`;
 }
 
+/** Where an arrow key takes the matrix's caption: a week sideways, a day up or down. */
+const MATRIX_KEYS: Record<string, number> = {
+  ArrowLeft: -7,
+  ArrowRight: 7,
+  ArrowUp: -1,
+  ArrowDown: 1,
+  Home: -Infinity,
+  End: Infinity,
+};
+
 /**
  * Weeks as columns, weekdays as rows, darker for more decisions. Pointing at (or tapping) a square
- * reads its day out in the caption line. One image for a screen reader, with a summary.
+ * reads its day out in the caption line; so do the arrow keys once the matrix has the focus (one
+ * tab stop, starting on today). One image for a screen reader, with a summary; the caption is
+ * read out as it changes.
  */
 function Matrix({ days, cleared, pulse }: { days: MatrixDay[]; cleared: boolean; pulse: number }) {
   const [hover, setHover] = useState<number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const hintId = useId();
   // On a narrow screen the matrix scrolls: start at its end, where today is.
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -152,6 +199,16 @@ function Matrix({ days, cleared, pulse }: { days: MatrixDay[]; cleared: boolean;
     const idx = target instanceof HTMLElement ? target.dataset.idx : undefined;
     if (idx !== undefined) setHover(Number(idx));
   };
+  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const by = MATRIX_KEYS[event.key];
+    if (by === undefined || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    const end = days.length - 1;
+    const next = Math.max(0, Math.min(end, (hover ?? end) + by));
+    setHover(next);
+    // On a narrow screen the matrix scrolls: keep the day being read in view.
+    event.currentTarget.children[next]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
 
   return (
     <div className="review-matrix">
@@ -172,9 +229,17 @@ function Matrix({ days, cleared, pulse }: { days: MatrixDay[]; cleared: boolean;
               className="review-matrix__grid"
               role="img"
               aria-label={`Last ${weeks} weeks: ${plural(total, "decision")} on ${plural(active, "day")}.`}
+              aria-describedby={hintId}
+              tabIndex={0}
               onPointerOver={(e) => pick(e.target)}
               onPointerDown={(e) => pick(e.target)}
-              onPointerLeave={() => setHover(null)}
+              // A finger leaves as soon as it lifts: only a mouse moving away clears the caption.
+              onPointerLeave={(e) => {
+                if (e.pointerType === "mouse") setHover(null);
+              }}
+              onFocus={() => setHover((h) => h ?? days.length - 1)}
+              onBlur={() => setHover(null)}
+              onKeyDown={onKey}
             >
               {days.map((d, i) => (
                 <span
@@ -197,8 +262,11 @@ function Matrix({ days, cleared, pulse }: { days: MatrixDay[]; cleared: boolean;
           </div>
         </div>
       </ScrollArea>
+      <span id={hintId} className="polvo-sr-only">
+        Use the arrow keys to read each day.
+      </span>
       <div className="review-matrix__foot">
-        <span>
+        <span role="status" data-testid="review-matrix-caption">
           {shown
             ? dayWords(shown)
             : `${weeks} weeks of your decisions on this page, in this browser`}

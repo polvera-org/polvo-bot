@@ -50,11 +50,11 @@
   background-color: var(--polvo-sky-tint);
   color: var(--polvo-sky-text);
 }
-/* nothing waits after this visit's decisions: lime, the one place it means "done by you" */
+/* nothing waits after this visit's decisions: ink, as the rail below. Never lime: lime only ever
+   means something waits on the owner. */
 .review-streak__icon--hot {
-  background-color: var(--polvo-lime);
-  border: 1.5px solid var(--polvo-lime-line);
-  color: var(--polvo-on-lime);
+  background-color: var(--polvo-solid);
+  color: var(--polvo-on-solid);
 }
 .review-kpis {
   display: flex;
@@ -151,8 +151,13 @@
 .review-matrix__legend i[data-level]:not([data-level="0"]) {
   background-color: var(--_heat);
 }
+.review-matrix__grid:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 1px;
+}
+/* today: a strong neutral edge (not lime: nothing here waits on the owner) */
 .review-matrix__cell--today {
-  border: 1.5px solid var(--polvo-lime-line);
+  border: 1.5px solid var(--polvo-border-strong);
 }
 .review-matrix__cell--today.review-matrix__cell--cleared {
   border-color: var(--polvo-solid);
@@ -276,7 +281,16 @@
   border-radius: 4px;
 }
 
-/* the header's sound switch: the words go on a phone, the icon stays */
+/* ---- what is under way: after the queue, under its own plain heading ---- */
+.review-underway {
+  display: grid;
+  gap: var(--polvo-space-2);
+}
+.review-underway__title {
+  margin: 0;
+}
+
+/* the header's sound switch: the word goes on a phone, the icon stays */
 @media (max-width: 767px) {
   .review-sound__label {
     position: absolute;
