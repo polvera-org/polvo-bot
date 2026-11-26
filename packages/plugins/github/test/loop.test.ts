@@ -5,7 +5,7 @@ import { CI_NOT_RUN, CI_UNREADABLE, loopOf } from "../src/loop.js";
 
 const HEAD = "a".repeat(40);
 const at = new Date("2026-11-01T00:00:00Z");
-const pr = (p: Partial<GhPr> = {}) => ({ headSha: HEAD, fixPrs: 0, ciState: null, readySha: null, ...p }) as GhPr;
+const pr = (p: Partial<GhPr> = {}) => ({ headSha: HEAD, ciSha: HEAD, fixPrs: 0, ciState: null, readySha: null, ...p }) as GhPr;
 const run = (p: Partial<GhRun>) =>
   ({ kind: "review", state: "posted", attempts: 0, attemptsMax: null, roundsMax: null, reason: null, message: null, createdAt: at, finishedAt: at, ...p }) as GhRun;
 const asked = { state: "asked" } as GhQuestion;
@@ -19,6 +19,7 @@ describe("loopOf: what the loop waits on, first match wins", () => {
     ["CI pending before ready", { ciState: "pending", readySha: HEAD }, [{}], [], "ci"],
     ["CI unreadable is waited on, not ready", { ciState: "unknown", readySha: HEAD }, [{}], [], "ci"],
     ["CI GitHub did not start waits on the owner, not on CI", { ciState: "not_run" }, [{}], [], "owner"],
+    ["CI GitHub did not start on the last head says nothing of a new one", { ciState: "not_run", ciSha: "b".repeat(40) }, [{}], [], "idle"],
     ["CI red after the head's CI fix was started waits on the owner", { ciState: "red", ciFiredSha: HEAD }, [{}, { kind: "fix", state: "escalated" }], [], "owner"],
     ["CI red before its fix was started is not a stop", { ciState: "red", ciFiredSha: null }, [{}], [], "idle"],
     ["a fix still running on a red head is waited on", { ciState: "red", ciFiredSha: HEAD }, [{ kind: "fix", state: "running" }], [], "fix"],
@@ -86,6 +87,7 @@ describe("loopOf: what the loop waits on, first match wins", () => {
 
   it("says CI GitHub did not start on the entry, with what to do", () => {
     expect(loopOf(pr({ ciState: "not_run" }), [], []).ci).toBe(CI_NOT_RUN);
+    expect(loopOf(pr({ ciState: "not_run", ciSha: "b".repeat(40) }), [], []).ci).toBeNull();
     expect(CI_NOT_RUN).toBe(
       "GitHub did not start CI for this commit (no job ran). Check the repository's Actions billing or spending limit, then re-run CI.",
     );

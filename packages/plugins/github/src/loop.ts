@@ -39,12 +39,18 @@ const ownerSkip = (r: GhRun) => r.state === "skipped" && r.kind === "review" && 
 const stopped = (r: GhRun) => r.state === "escalated" || r.state === "failed" || ownerSkip(r);
 
 /**
+ * GitHub started none of the head's jobs (`not_run`): read on this very head. A new head keeps the
+ * last head's state until the CI watch reads it, and one it does not watch (a draft) never is.
+ */
+const notRun = (pr: GhPr) => pr.ciState === "not_run" && pr.ciSha === pr.headSha;
+
+/**
  * CI on the head that polvo will do nothing more about, so only a person can move it: GitHub
  * started none of its jobs (billing, a spending limit), or it is red and the head's one CI fix
  * was already started (`ciFiredSha`). Seen live: a clean re-review after a CI fix that changed
  * nothing left the entry "in progress, waiting on a new commit" for good.
  */
-const ciStuck = (pr: GhPr) => pr.ciState === "not_run" || (pr.ciState === "red" && pr.ciFiredSha === pr.headSha);
+const ciStuck = (pr: GhPr) => notRun(pr) || (pr.ciState === "red" && pr.ciFiredSha === pr.headSha);
 
 /**
  * `runs` newest first. Precedence: running sync → sync; running review → review; running fix →
@@ -84,7 +90,7 @@ export function loopOf(pr: GhPr, runs: GhRun[], questions: GhQuestion[]): LoopSt
     waitingOn,
     round: { used: pr.fixPrs, of: runs.find((r) => r.kind === "fix" && r.roundsMax !== null)?.roundsMax ?? null },
     tries: trying ? { k: Math.max(1, trying.attempts), of: trying.attemptsMax } : null,
-    ci: pr.ciState === "unknown" ? CI_UNREADABLE : pr.ciState === "not_run" ? CI_NOT_RUN : pr.ciState,
+    ci: pr.ciState === "unknown" ? CI_UNREADABLE : pr.ciState === "not_run" ? (notRun(pr) ? CI_NOT_RUN : null) : pr.ciState,
     lastStop: stop ? { reason: stop.reason, message: stop.message, at: stop.finishedAt ?? stop.createdAt } : null,
   };
 }
