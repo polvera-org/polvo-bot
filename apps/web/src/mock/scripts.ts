@@ -23,6 +23,8 @@ import type { Step } from "./player";
  * - `page`: builds a page that can be previewed and published.
  * - `delegation`: hands part of the work to another agent. Needs someone to ask.
  * - `budget`: stops at the spending limit. `failure`: stops on an error.
+ * - `restart`: the app restarts mid-command (a deploy): the engine's restart notice, the open
+ *   step closed, the run ended with reason `shutdown`.
  * - `compact`: the conversation is tidied up half way and carries on.
  * - `image`: answers with a picture.
  *
@@ -40,6 +42,7 @@ export const SCRIPT_KINDS = [
   "delegation",
   "budget",
   "failure",
+  "restart",
   "compact",
   "image",
   "computer",
@@ -51,6 +54,7 @@ export const SCRIPT_TRIGGERS: { kind: ScriptKind; words: string[]; needs?: strin
   { kind: "expire", words: ["expire", "expires", "timeout"] },
   { kind: "budget", words: ["budget", "expensive", "limit"] },
   { kind: "failure", words: ["fail", "crash", "break"] },
+  { kind: "restart", words: ["restart", "reboot"] },
   { kind: "compact", words: ["compact", "tidy", "summarise", "summarize"] },
   { kind: "page", words: ["page", "site", "website", "landing"] },
   { kind: "long", words: ["long", "essay", "explain", "detail"] },
@@ -681,6 +685,47 @@ export function buildScript(input: ScriptInput): Script {
         endReason: "error",
         error: "The search service did not answer, so I could not look this up.",
         tokens: [4_100, 90],
+      });
+      return { steps: b.steps };
+    }
+
+    case "restart": {
+      // What the engine writes when the app stops during a run (`EngineRuns.shutdown`).
+      b.text("Let me run the tests first.");
+      const toolCallId = input.id();
+      b.push({
+        type: "tool.started",
+        toolCallId,
+        name: "Bash",
+        origin: "harness",
+        summary: "Running the tests",
+        input: { command: "pnpm test" },
+      });
+      b.push({ type: "tool.progress", toolCallId, message: "12 of 40 files" }, 700);
+      b.push(
+        {
+          type: "notice",
+          code: "restart",
+          message:
+            "The app restarted while this run was active. Files in the working folder are kept.",
+        },
+        900,
+      );
+      b.push(
+        {
+          type: "tool.finished",
+          toolCallId,
+          name: "Bash",
+          ok: false,
+          error: "The run ended before this call finished.",
+        },
+        20,
+      );
+      b.finish({
+        summary: "Let me run the tests first.",
+        state: "cancelled",
+        endReason: "shutdown",
+        tokens: [3_200, 60],
       });
       return { steps: b.steps };
     }

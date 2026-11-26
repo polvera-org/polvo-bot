@@ -401,7 +401,7 @@ Ending. The first caller of `end()` wins; every ending runs the same `finalize`:
 | The harness reported success                                                   | `succeeded`                                |
 | The harness reported failure, or died without a result                         | `failed` / `error`                         |
 | Owner pressed Stop (`stop`, audited)                                           | `cancelled` / `user`                       |
-| `shutdown()` or `closeSpace`                                                   | `cancelled` / `shutdown`                   |
+| `shutdown()` (after a `restart` notice) or `closeSpace`                        | `cancelled` / `shutdown`                   |
 | Wall clock, or no event for `idleTimeoutMs` (paused while a tool call is held) | `timed_out` / `timeout`, `idle`            |
 | Turn limit                                                                     | `capped` / `turns`                         |
 | Run cap, agent week or space week crossed, at start or mid-run                 | `capped` / `budget`                        |
@@ -750,6 +750,12 @@ failed / restart`. Expired approvals are swept and thread states recomputed. Fol
 conversation ids and queued messages are untouched: the next message resumes the same
 conversation in the same folder.
 
+A graceful stop (`engine.shutdown()`) writes the same `notice restart` to each active run before
+it ends it with `shutdown` (`restartNotice` in `src/events/restart.ts` is the one sentence for
+both), so the notice is stored even when the `shutdownWaitMs` wait runs out. Recovery does not
+write it a second time for a run whose log already has it; a run the stop ended has nothing left
+for recovery to do. A run the owner had already stopped keeps its own end and gets no notice.
+
 A harness process the host's crash left running is stopped before its run is ended. The engine
 records the harness's pid (the leader of its own process group) and binary on the run row
 (`runs.pid`, `runs.harness_command`) when the harness starts. Recovery sends SIGTERM to the group,
@@ -882,7 +888,7 @@ TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_engine_core pnpm -
 | Approval compare-and-set under 16 concurrent decisions; consumed once under 12 concurrent consumers; expiry; decision after expiry; survives another engine over the same database                                                                                                                                               | `test/approvals/approvals.test.ts`                              |
 | Thread lifecycle: first message, resume, queue order, `/new` clean and dirty, `/clear`, workspace change, self-compaction, engine compaction with a message arriving mid-summary, serialised commands, one first segment under concurrent opens                                                                                  | `test/threads/threads.test.ts`                                  |
 | Session actions: busy during a run, status and diff, push only as approved and only if unchanged, discard with confirmation, scratch, attachments, memory link                                                                                                                                                                   | `test/sessions/sessions.test.ts`                                |
-| Recovery after a crash while running (open tool call, pending approval, unsaved file, queued message), while queued, and before the first event; automation approvals stay answerable; a live run is not an orphan                                                                                                               | `test/recovery/recovery.test.ts`                                |
+| Recovery after a crash while running (open tool call, pending approval, unsaved file, queued message), while queued, and before the first event; automation approvals stay answerable; a live run is not an orphan; a graceful stop: the notice once                                                                             | `test/recovery/recovery.test.ts`                                |
 | Intake: owner gate, dedup, listeners, commands, rate limit, redacted reply                                                                                                                                                                                                                                                       | `test/intake/intake.test.ts`                                    |
 | Extension point: host tool through the proxy, child run parentage, grants and cost roll-up, thrown error redacted                                                                                                                                                                                                                | `test/extension/extension.test.ts`                              |
 | `provide` with a host's own `Budget`; extension recovery hook; per-run tool description; helper routing and spend; helper approval in the root thread; helper session refused; refusal notice; rules in the database and the file import; harness permission capability; a leftover process group stopped, a mismatched one left | `test/gaps/gaps.test.ts`                                        |

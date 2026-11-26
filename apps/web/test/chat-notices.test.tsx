@@ -185,6 +185,23 @@ describe("a turn on the mock", () => {
     expect(within(lastTurn()).queryByRole("button", { name: "About this run" })).toBeNull();
   });
 
+  it("says so when the app restarted mid-turn: the notice, no step left running, no Stop", async () => {
+    const u = user();
+    shop();
+    await say(u, "Run the tests, then restart");
+    await idle();
+    const turn = lastTurn();
+    expect(turn.querySelector(".chat-notice")).toHaveTextContent(
+      "The app restarted while this run was active. Files in the working folder are kept.",
+    );
+    const line = within(turn).getByTestId("work-line");
+    expect(line).toHaveTextContent(/Ended by a restart after .+ · 1 step/);
+    expect(turn).not.toHaveTextContent(/You stopped this|Stopped after/);
+    await u.click(line);
+    expect(turn.querySelector(".work-step--running")).toBeNull();
+    expect(within(turn).getAllByTestId("work-step")).toHaveLength(1);
+  });
+
   it("still prints a warning in the turn", async () => {
     const u = user();
     shop();
