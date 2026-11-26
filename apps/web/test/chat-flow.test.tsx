@@ -143,10 +143,14 @@ describe("a thread on the mock", () => {
     await u.click(within(dialog).getByRole("button", { name: "Delete chat" }));
     const zine = `/chat/${threadOf(AGENT.polZine)}`;
     await waitFor(() => expect(router.state.location.pathname).toBe(zine));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    await box();
+    // The main chat's own menu: the screen has moved over once its composer names the agent.
+    await waitFor(async () =>
+      expect(await box()).toHaveAttribute("placeholder", "Message Zine Editor"),
+    );
     await u.click(bar().getByRole("button", { name: "Chat options" }));
-    await screen.findByRole("menuitem", { name: "New chat" });
+    await screen.findByRole("menuitem", { name: "New chat" }, { timeout: 5000 });
     expect(screen.queryByRole("menuitem", { name: "Delete chat…" })).toBeNull();
   });
 
