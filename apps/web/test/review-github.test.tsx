@@ -118,7 +118,8 @@ describe("GitHub on the review page", () => {
     renderApp("/review", muse);
     const total = (await screen.findAllByTestId("review-entry")).length;
     await user.click(within(entryOf(`Stopped: ${CAP}`)).getByRole("button", { name: "Review again" }));
-    expect(await screen.findByText("This pull request had its 10 reviews.")).toBeInTheDocument();
+    // The entry's "Last stop" row says the same sentence, so the toast is the second one.
+    await waitFor(() => expect(screen.getAllByText("This pull request had its 10 reviews.").length).toBeGreaterThan(1));
     expect(screen.queryByText("Reviewing it again.")).not.toBeInTheDocument();
     await waitFor(() => expect(within(entryOf(`Stopped: ${CAP}`)).getByRole("button", { name: "Review again" })).toBeEnabled());
     expect(within(waitingList()).getByText(`Stopped: ${CAP}`)).toBeInTheDocument();
@@ -145,7 +146,8 @@ describe("GitHub on the review page", () => {
     await waitFor(() => expect(within(waitingList()).getAllByTestId("review-entry")).toHaveLength(1));
     const focused = () => within(waitingList()).getByTestId("review-entry");
     await user.click(within(focused()).getByRole("button", { name: "Review again" }));
-    expect(await screen.findByText("This pull request had its 10 reviews.")).toBeInTheDocument();
+    // The entry's "Last stop" row says the same sentence, so the toast is the second one.
+    await waitFor(() => expect(screen.getAllByText("This pull request had its 10 reviews.").length).toBeGreaterThan(1));
     expect(focused()).toHaveTextContent(`Stopped: ${CAP}`);
   });
 
