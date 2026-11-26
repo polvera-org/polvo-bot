@@ -134,7 +134,7 @@ mirror nor a checkout (the owner's project folder, a new empty project), with th
 as every other git call here: no system or global config, no hooks, no prompt. `home` and `path`
 replace `HOME` and `PATH` so git is found where the host has it. An exit code not in `ok`
 (default `[0]`) throws `WorkspaceError("git")`. The API's settings routes use it
-(`apps/api/src/settings/folders.ts`) with the host's `HOME` and `PATH` from its config.
+(`apps/api/src/modules/settings/folders.ts`) with the host's `HOME` and `PATH` from its config.
 
 ## Security notes
 

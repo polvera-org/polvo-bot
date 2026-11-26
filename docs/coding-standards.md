@@ -61,6 +61,10 @@ should.
 - Larger packages are split by area: a folder with its own `index.ts`, re-exported from
   `src/index.ts` with one line (`packages/engine/src/`). An area never exports from inside another
   area's folder.
+- A new package needs a second consumer, or a dependency rule that a folder cannot enforce. A
+  folder with a check comes first.
+- When a file moves, the scripts and lint blocks that name its path change in the same commit.
+  `scripts/path-keys.mjs` fails on a path that matches no file.
 - Dependencies point one way. The kernel imports nothing of ours; plugins import the kernel and
   never the engine; packages reach the engine through the kernel's service keys. The full list is
   in [architecture.md](architecture.md#who-may-import-whom).
@@ -82,8 +86,8 @@ should.
 | Package | `@polvo/<name>`; plugins `@polvo/plugin-<name>` in `packages/plugins/<name>` | `@polvo/plugin-slack` |
 | Factory | `create<Thing>` | `createKernel`, `createPagesService` |
 | Definition helper | `define<Thing>` | `definePlugin`, `defineTool`, `defineNode` |
-| Route module | `<domain>Routes(app, ctx)` in `apps/api/src/routes/<domain>.ts` | `skillRoutes` |
-| DTO mapper | `<thing>Dto(row)` in `apps/api/src/dto/map.ts` | `skillDto` |
+| Route module | `<name>Routes(app, ctx)` in `apps/api/src/modules/<domain>/<domain>.routes.ts` | `skillRoutes` in `modules/skills/skills.routes.ts` |
+| DTO mapper | `<thing>Dto(row)` in `apps/api/src/dto/` (`map.ts`, or `<domain>.ts` beside it) | `skillDto` |
 | Shared schema | `<thing>Schema` (output), `<thing>InputSchema`, `<thing>PatchSchema`; types `<Thing>Dto`, `<Thing>Input`, `<Thing>Patch` | `skillSchema`, `SkillPatch` |
 | React component | `PascalCase.tsx` | `SkillRow.tsx` |
 | Hook | `use<Thing>` | `useSkills`, `useSpaceQuery` |
@@ -95,8 +99,9 @@ should.
 | CSS class in the kit | `polvo-<component>`, `polvo-<component>--<variant>` | `polvo-button--sky` |
 | Design token | `--polvo-<name>` | `--polvo-text-muted` |
 
-Other file names follow their neighbours. Both `camelCase.ts` and `kebab-case.ts` exist; match the
-folder you are in.
+Server files are kebab-case; `apps/api/test/module-layout.test.ts` checks `apps/api/src`.
+`packages/shared` keeps two older names (`agentProfile.ts`, `agentStyle.ts`). In the web app and
+the kit a component is `PascalCase.tsx` and other files match the folder they are in.
 
 Units go in the name: money is an integer number of micro-dollars (`costMicrousd`), and durations
 are milliseconds (`timeoutMs`).
@@ -217,7 +222,8 @@ Their tests are `eslint-rules/index.test.mjs`, run by `pnpm lint` (`lint:root`).
 ## Tests
 
 - Tests live in a `test/` folder beside `src/`, not next to the files they test. The engine keeps
-  `test/<area>/` to mirror `src/<area>/`.
+  `test/<area>/` to mirror `src/<area>/`. The API keeps one contract test per module,
+  `test/contract/<domain>.test.ts`. A test moves in the commit that moves its subject.
 - Everything runs under Vitest with no browser. UI tests use jsdom and Testing Library. Do not add
   browser automation; visual review is done by a person.
 - **Database tests run on a real database, both backends.** `POLVO_TEST_DB=sqlite` gives each
@@ -241,9 +247,16 @@ Their tests are `eslint-rules/index.test.mjs`, run by `pnpm lint` (`lint:root`).
 
 ## Routes and services (`apps/api`)
 
-- A route module is a function `xRoutes(app, ctx)` registered in `src/app.ts`. `ctx` carries
-  `deps` (`src/deps.ts`): the packages, already built. A route can reach a package only through
-  what `deps` lists.
+- A route module is a folder, `src/modules/<domain>/`, with `<domain>.routes.ts` and the helpers
+  only its routes use. A route file exports one function `xRoutes(app, ctx)`, registered by hand
+  in `src/app.ts`. `ctx` carries `deps` (`src/deps.ts`): the packages, already built. A route can
+  reach a package only through what `deps` lists.
+- A module never imports another module, and nothing but `src/app.ts` imports a module. Code
+  that two modules share, or that boot, config or the ops CLI also needs, is host code outside
+  `modules/`: `src/http/` for Fastify plumbing and errors, `src/dto/` for mappers, a named file or
+  folder at `src/` for the rest (`market/`, `push/`, `spaces.ts`).
+  `test/module-layout.test.ts` checks both rules; an exception is an entry in its `ALLOWED` list
+  with a reason.
 - Routes are thin: validate, call, map, answer. Logic lives in a package or a repository.
 - A route declares zod schemas for its `params`, `querystring` and `body`, and for its `response`
   where it answers JSON of one shape. The shapes come from `@polvo/shared`. Fastify validates the
@@ -251,7 +264,10 @@ Their tests are `eslint-rules/index.test.mjs`, run by `pnpm lint` (`lint:root`).
 - Database access goes through `@polvo/db`'s functions with the request's space,
   `spaceOf(req)` from `src/http/context.ts`. Several statements that must be one transaction are
   one usecase in `packages/db/src/usecases/api.ts`, not a loop of calls in the route.
-- Rows are mapped to DTOs in `src/dto/map.ts` and nowhere else.
+- Rows are mapped to DTOs in `src/dto/` and nowhere else.
+- The route table is pinned in `test/fixtures/route-table.txt`. A new or changed route updates it
+  (`POLVO_UPDATE_ROUTE_TABLE=1` on `test/route-table.test.ts`), so the API surface shows in the
+  diff.
 - Authentication, the space check and the CSRF check are one global guard
   (`src/http/guard.ts`). A route does not check them again. A host-level route opts out of the
   space check with `config: { space: "none" }`.

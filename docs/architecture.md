@@ -87,8 +87,9 @@ agent's computer gets inside the image, [README](../deploy/agent/README.md)) and
 - `apps/api` is the only place that imports everything and wires it together.
 - `apps/web` imports `shared` and `ui`. It never imports a server package.
 
-Across packages, import the public entry (`@polvo/<pkg>`) only. ESLint refuses
-`@polvo/*/src` and `@polvo/*/dist/*`.
+Across packages, import the public entry (`@polvo/<pkg>`) or an entry in its `exports`. ESLint
+refuses `@polvo/*/src` and `@polvo/*/dist/*`. Package edges are the `dependencies` of each
+`package.json`; a new edge is a change there.
 
 A package's edges are the workspace packages in its `package.json`. `scripts/package-edges.mjs`
 (part of `pnpm lint:root`) checks three of them: only `apps/api` depends on `engine` or on a
@@ -174,6 +175,10 @@ The guard resolves that space to a `SpaceRef` (`spaceOf(req)`), and routes pass 
 A route validates its input and its response with zod schemas from `@polvo/shared`, calls a
 repository or a package, maps rows to DTOs, and returns. Errors are always
 `{ error: { code, message, details? } }`.
+
+Routes are grouped by domain in `apps/api/src/modules/<domain>/`, one folder per resource
+family, and registered by hand in `apps/api/src/app.ts`. A module imports host code (`http/`,
+`dto/`, `market/`, `push/`) and packages, never another module.
 
 ## A message becomes a run
 

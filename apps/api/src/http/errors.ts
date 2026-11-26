@@ -7,6 +7,7 @@ import { EngineError, HarnessLoginError } from "@polvo/engine";
 import type { EngineErrorCode, HarnessLoginErrorCode } from "@polvo/engine";
 import { KernelError, PluginConfigError } from "@polvo/kernel";
 import type { KernelErrorCode } from "@polvo/kernel";
+import type { AssistResult } from "@polvo/router";
 import { API_ERROR_STATUS } from "@polvo/shared";
 import type { ApiErrorBody, ApiErrorCode } from "@polvo/shared";
 import type { FastifyError, FastifyReply, FastifyRequest } from "fastify";
@@ -51,6 +52,17 @@ export const conflict = (message: string, details?: unknown): ApiError =>
   new ApiError("conflict", message, details);
 export const invalid = (message: string, details?: unknown): ApiError =>
   new ApiError("validation_error", message, details);
+
+/** A failed help call: no key is 503 `not_configured`; anything else is the model's fault. */
+export function assistFailure(r: Extract<AssistResult, { ok: false }>): ApiError {
+  if (r.reason === "unavailable")
+    return new ApiError(
+      "not_configured",
+      "Writing help needs an OpenRouter key, and none is set. Write it yourself, or add a key in Settings.",
+    );
+  if (r.reason === "invalid_input") return invalid("That is too long for the helper. Shorten it and try again.");
+  return new ApiError("upstream_error", "The helper did not answer. Try again, or write it by hand.");
+}
 
 const ENGINE_CODES: Record<EngineErrorCode, ErrorCode> = {
   not_found: "not_found",

@@ -1,7 +1,8 @@
 // The GitHub plugin: a bot account's token, the pull-request trigger and the review, escalate and
 // fix steps, four tools, and the Reviewer with two ready-made automations that the repo switches
 // install per repository (contract §1–4). Polling is the kernel's (G4); the screen is
-// `/settings/github`, served by `apps/api/src/routes/github.ts` through `GitHubControl`.
+// `/settings/github`, served by `apps/api/src/modules/github/github.routes.ts` through
+// `GitHubControl`.
 import { getGhIdentity, listGhRuns } from "@polvo/db/github";
 import {
   definePlugin,

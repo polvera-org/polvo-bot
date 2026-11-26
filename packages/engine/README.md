@@ -1081,7 +1081,7 @@ lead's `onIdle`, `spaceOpened`.
 without the proxy variables, so the child's code gets no network and never the lead's egress
 token. The result is kept only if the child did not move during the check.
 
-**API.** `apps/api/src/routes/children.ts` and `review.ts`; push notice `review.requested`; a
+**API.** `apps/api/src/modules/children/children.routes.ts` and `modules/review/review.routes.ts`; push notice `review.requested`; a
 child thread's runs send no run notification.
 
 ### Test databases (`src/testdb/`)

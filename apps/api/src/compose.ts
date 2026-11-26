@@ -76,7 +76,7 @@ import { checkIsolationAtBoot, createOpsSocket, opsSocketPath } from "./ops/isol
 import { GitHubWork, firstPartyPlugins } from "./plugins/registry.js";
 import { createHostNotifier } from "./push/index.js";
 import type { PushSender } from "./push/index.js";
-import { spaceRefOf } from "./routes/instance.js";
+import { spaceRefOf } from "./spaces.js";
 import { webKeys } from "./web-keys.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
