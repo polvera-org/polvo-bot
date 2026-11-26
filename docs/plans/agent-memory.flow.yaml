@@ -53,7 +53,7 @@ steps:
     title: "workspaces: readMemoryIndex reads MEMORY.md as the run user, regular file only, cut at 500 lines or 70 KB with the cut line"
     depends_on: ["plan-approval"]
     artifacts: ["packages/workspaces/src/memory.ts", "packages/workspaces/test/"]
-    status: doing
+    status: done
 
   - id: inject
     phase: implement
@@ -61,7 +61,7 @@ steps:
     title: "engine: new memory paragraph in runInstructions (static bytes); memory block in runContext after the time, through the redactor; read on a new segment or after a compacted event; never for untrusted or summary runs"
     depends_on: ["read-index"]
     artifacts: ["packages/engine/src/runs/instructions.ts", "packages/engine/src/runs/request.ts", "packages/engine/test/"]
-    status: todo
+    status: doing
 
   - id: acp-rule
     phase: implement
@@ -85,7 +85,7 @@ steps:
     title: "api: per run, the memory files it changed with their diff, and an undo that adds a new commit; per agent, the folder listing with sizes, read-only"
     depends_on: ["read-index"]
     artifacts: ["packages/workspaces/src/memory.ts", "apps/api/src/modules/runs/", "apps/api/src/modules/agents/", "apps/api/src/dto/"]
-    status: todo
+    status: doing
 
   - id: memory-web
     phase: implement
