@@ -327,7 +327,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       ...(agent?.defaultWorkspaceId ? [agent.defaultWorkspaceId] : []),
     ]);
     return (workspaces ?? []).filter((w) => ids.has(w.id)).map((w) => ({ id: w.id, name: w.name }));
-  }, [agent?.workspaceIds, agent?.defaultWorkspaceId, workspaces]);
+  }, [agent, workspaces]);
   const waitingApprovals = data?.approvals;
 
   // A thread is read when its end has been seen: it is open, the window is in front, and the

@@ -328,7 +328,7 @@ describe("what the status line says", () => {
     // Merged on GitHub: not said.
     expect(
       statusLineOf(
-        input({ work: [work({ pr: { ...pr, state: "merged" } as SessionWorkDto["pr"] })] }),
+        input({ work: [work({ pr: { ...pr, state: "merged" } })] }),
       )!.pr,
     ).toBeNull();
     // A helper's row is not this chat's.
@@ -523,7 +523,8 @@ describe("the status line on screen", () => {
       vi.stubGlobal(
         "fetch",
         vi.fn((url: string | URL | Request, init?: RequestInit) => {
-          const body = init?.body ? (JSON.parse(String(init.body)) as unknown) : undefined;
+          const body =
+            typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
           const path = new URL(String(url instanceof Request ? url.url : url), "http://x").pathname;
           sent.push({ method: init?.method ?? "GET", path, body });
           const res = answer?.(body) ?? { status: 200, body: {} };
@@ -532,7 +533,8 @@ describe("the status line on screen", () => {
       );
       return sent;
     }
-    const changes = (sent: { method: string }[]) => sent.filter((c) => c.method !== "GET");
+    const changes = <T extends { method: string }>(sent: T[]) =>
+      sent.filter((c) => c.method !== "GET");
 
     it("lists the agent's folders with the current one marked; picking it changes nothing", () => {
       const sent = stubApi();
@@ -684,7 +686,8 @@ describe("what moved into the Changes sheet", () => {
       "fetch",
       vi.fn((url: string | URL | Request, init?: RequestInit) => {
         const path = new URL(String(url instanceof Request ? url.url : url), "http://x").pathname;
-        if (init?.method === "POST") sent.push({ path, body: JSON.parse(String(init.body)) });
+        if (init?.method === "POST" && typeof init.body === "string")
+          sent.push({ path, body: JSON.parse(init.body) as unknown });
         return Promise.resolve(
           new Response(JSON.stringify(init?.method === "POST" ? { status: "synced", behind: 0 } : { items: [] }), {
             status: 200,
