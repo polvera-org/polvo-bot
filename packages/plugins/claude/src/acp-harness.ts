@@ -5,7 +5,7 @@
 // credential record for both). The `approvals` setting is exposed for the engine's autonomy gate:
 // for Claude, `auto` only feeds that gate; the host allows unasked only for a gate-approved run
 // (`req.autonomy`), and the deny rules stay on either way. Never a bypass flag on this transport.
-import { rm } from "node:fs/promises";
+import { realpath, rm } from "node:fs/promises";
 
 import { errorMessage } from "@polvo/base";
 import { createAcpHarness, type AcpAuthLender } from "@polvo/acp";
@@ -38,6 +38,7 @@ import {
   toAcpAuth,
   type ClaudeAcpProfileOptions,
 } from "./acp.js";
+import { acpCliTooOld, belowAcpMinCli } from "./pin.js";
 
 export type ClaudeTransport = "cli" | "acp";
 
@@ -80,6 +81,15 @@ function afterExit(handle: RunHandle, cleanup: () => Promise<void>): RunHandle {
   return { ...handle, exit };
 }
 
+/** The file a CLI path resolves to (an update swaps `current`); null when it cannot be read. */
+const fileOf = (bin: string | undefined): Promise<string | null> =>
+  bin
+    ? realpath(bin).catch(() => {
+        // ignore: an unreadable path is never "too old"; the run or check reports it as missing
+        return null;
+      })
+    : Promise.resolve(null);
+
 /**
  * Health on `acp`: the adapter must start and speak polvo's ACP version, and the sign-in is what
  * the `cli` check says (a token polvo holds, or the CLI's own login). Never "signed in" from the
@@ -90,11 +100,20 @@ async function probeBoth(
   cli: Harness,
   bins: Record<string, string>,
   p: Parameters<Harness["probe"]>[0],
+  tooOld: Map<string, string>,
 ): Promise<HarnessHealth> {
   const adapter = await acp.probe(p);
   if (adapter.status !== "ok") return adapter;
   const own = bins[CLAUDE_CLI_BIN];
   const signIn = await cli.probe({ ...p, ...(own ? { binary: own } : {}) });
+  // A CLI older than the adapter's floor: said plainly, and remembered by the file it resolves
+  // to, so `acp` runs on it are refused at once (an update swaps the file, which clears it).
+  const at = await fileOf(own);
+  if (at) tooOld.delete(at);
+  if (signIn.version && belowAcpMinCli(signIn.version)) {
+    if (at) tooOld.set(at, signIn.version);
+    return { status: "unavailable", version: signIn.version, message: acpCliTooOld(signIn.version) };
+  }
   if (signIn.status !== "ok") return signIn;
   const named = adapter.version ? `ACP adapter ${adapter.version}` : "ACP adapter";
   return { ...signIn, message: `${signIn.message} Through the ${named}.` };
@@ -103,6 +122,13 @@ async function probeBoth(
 export function createClaudeAcpHarness(o: ClaudeAcpHarnessOptions): Harness {
   const { cli, credential } = o;
   const lend = o.auth;
+  /** CLI files the last check found too old for the adapter, with their version. */
+  const tooOld = new Map<string, string>();
+  const cliTooOld = async (): Promise<string | null> => {
+    const at = tooOld.size ? await fileOf(o.bins[CLAUDE_CLI_BIN]) : null;
+    const v = at ? tooOld.get(at) : undefined;
+    return v ? acpCliTooOld(v) : null;
+  };
   // The stored sign-in, lent to the adapter's spawn; what it is feeds the `cli` billing record.
   const acpLend: AcpAuthLender | null = lend
     ? (fn) =>
@@ -130,6 +156,8 @@ export function createClaudeAcpHarness(o: ClaudeAcpHarnessOptions): Harness {
   }
 
   async function run(req: RunRequest, mode: "start" | "resume"): Promise<RunHandle> {
+    const old = await cliTooOld();
+    if (old) return refused(old);
     try {
       if (await uncapped(req)) return refused(API_KEY_NOT_SUBSCRIPTION);
     } catch (err) {
@@ -166,7 +194,7 @@ export function createClaudeAcpHarness(o: ClaudeAcpHarnessOptions): Harness {
       return o.approvals;
     },
     models: () => cli.models(),
-    probe: (p) => probeBoth(acp, cli, o.bins, p),
+    probe: (p) => probeBoth(acp, cli, o.bins, p, tooOld),
     prepare: (req) => (staysOnCli(req) ? cli.prepare(req) : acp.prepare(forAcp(req))),
     start: (req) => (staysOnCli(req) ? cli.start(req) : run(req, "start")),
     resume: (req) => (staysOnCli(req) ? cli.resume(req) : run(req, "resume")),

@@ -2,7 +2,9 @@
 // conformance, the `_meta.claudeCode.options` it sends, tokens off argv, the runs that stay on
 // `cli`, a missing pinned CLI, approvals (computer runs: acp-computer.test.ts). No real adapter,
 // CLI or network.
-import { dirname } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -43,7 +45,7 @@ import { createClaudeAcpHarness, type ClaudeAcpHarnessOptions } from "../src/acp
 import { buildClaudeArgs, claudeRules } from "../src/args.js";
 import { fixedAuth } from "../src/auth.js";
 import { CLAUDE_ATTACHMENTS_LINE, createClaudeHarness } from "../src/harness.js";
-import { CLAUDE_ACP_PIN } from "../src/pin.js";
+import { belowAcpMinCli, CLAUDE_ACP_MIN_CLI, CLAUDE_ACP_PIN, CLAUDE_CLI_PIN } from "../src/pin.js";
 import { createClaudePlugin } from "../src/plugin.js";
 import { fixture } from "./support.js";
 
@@ -56,6 +58,12 @@ const BINS = { [CLAUDE_ACP_BIN]: FAKE_ACP_PATH, [CLAUDE_CLI_BIN]: FAKE_CLI_PATH,
 
 const made: RunRequest[] = [];
 afterAll(() => made.forEach(removeRunDirs));
+
+// The recorded signed-in probe (CLI 2.1.322) at the pinned version: `acp` refuses CLIs below 2.1.323.
+const probeDir = mkdtempSync(join(tmpdir(), "polvo-claude-acp-probe-"));
+const PROBE_SIGNED_IN = join(probeDir, "probe-signed-in.txt");
+writeFileSync(PROBE_SIGNED_IN, readFileSync(fixture("probe-signed-in.txt"), "utf8").replace("2.1.322", CLAUDE_CLI_PIN.version));
+afterAll(() => rmSync(probeDir, { recursive: true, force: true }));
 
 interface Asked extends RunPermissionsService {
   asked: RunPermissionRequest[];
@@ -118,8 +126,8 @@ const optionsSent = (req: RunRequest, method = "session/new") =>
 function conformanceFixtures(): HarnessFixtures {
   const base = fakeAcpFixtures(PROFILE, { made, secrets: [TOKEN] });
   const cost = { update: { sessionUpdate: "usage_update", used: 10, size: 1000, cost: { amount: 0.01, currency: "USD" } } };
-  // The sign-in half of the probe is the `cli` check: the fake CLI prints a version.
-  const probe = base.probe ? { ...base.probe, env: { ...base.probe.env, FAKE_CLI_FIXTURE: fixture("probe-signed-in.txt") } } : undefined;
+  // The sign-in half of the probe is the `cli` check: the fake CLI prints the pinned version.
+  const probe = base.probe ? { ...base.probe, env: { ...base.probe.env, FAKE_CLI_FIXTURE: PROBE_SIGNED_IN } } : undefined;
   return {
     ...base,
     ...(probe ? { probe } : {}),
@@ -380,6 +388,54 @@ describe("routing and refusals", () => {
     expect(asked).toEqual([]);
   });
 
+  describe("the CLI floor (2.1.323, the adapter's MCP delivery)", () => {
+    const TOO_OLD = "Claude Code 2.1.322 is too old for ACP. Update it on this page to 2.1.332.";
+    const cliAt = (version: string | undefined, status: "ok" | "unavailable" = "ok"): Harness => ({
+      ...createClaudeHarness({ bin: FAKE_CLI_PATH }),
+      probe: () =>
+        Promise.resolve({ status, message: status === "ok" ? "Signed in." : "Not signed in.", ...(version ? { version } : {}) }),
+    });
+    const env = () => conformanceFixtures().probe!.env;
+
+    it("compares x.y.z numerically; an unreadable version is never below", () => {
+      expect(CLAUDE_ACP_MIN_CLI).toBe("2.1.323");
+      expect(belowAcpMinCli("2.1.322")).toBe(true);
+      expect(belowAcpMinCli("2.0.999")).toBe(true);
+      expect(belowAcpMinCli("2.1.323")).toBe(false);
+      expect(belowAcpMinCli("2.1.332")).toBe(false);
+      expect(belowAcpMinCli("2.2.0")).toBe(false);
+      expect(belowAcpMinCli(undefined)).toBe(false);
+      expect(belowAcpMinCli("dev build")).toBe(false);
+    });
+
+    it("below: the check fails with a plain message, signed in or not, and an acp run is refused with it", async () => {
+      const h = harness({ cli: cliAt("2.1.322") });
+      expect(await h.probe({ env: env() })).toEqual({ status: "unavailable", version: "2.1.322", message: TOO_OLD });
+      expect(await harness({ cli: cliAt("2.1.322", "unavailable") }).probe({ env: env() })).toMatchObject({ message: TOO_OLD });
+      const { events } = await run(h, request());
+      expect(events).toEqual([expect.objectContaining({ kind: "error", fatal: true, retry: false, message: TOO_OLD })]);
+    });
+
+    it.each([["at", "2.1.323"], ["above", "2.1.332"], ["unreadable", undefined]])(
+      "%s: the check is the cli's, and acp runs go on",
+      async (_name, version) => {
+        const h = harness({ cli: cliAt(version) });
+        expect(await h.probe({ env: env() })).toMatchObject({ status: "ok", message: expect.stringMatching(/^Signed in\. Through the ACP adapter/) as unknown });
+        expect((await run(h, request())).events.at(-1)).toMatchObject({ kind: "result", ok: true });
+      },
+    );
+
+    it("a later check on an updated CLI lets acp runs through again", async () => {
+      let version = "2.1.322";
+      const cli: Harness = { ...cliAt(undefined), probe: () => Promise.resolve({ status: "ok", message: "Signed in.", version }) };
+      const h = harness({ cli });
+      expect((await h.probe({ env: env() })).status).toBe("unavailable");
+      version = "2.1.332";
+      expect((await h.probe({ env: env() })).status).toBe("ok");
+      expect((await run(h, request())).events.at(-1)).toMatchObject({ kind: "result", ok: true });
+    });
+  });
+
   it("an ordinary run goes to the adapter; a missing pinned CLI refuses it, retry false", async () => {
     const { cli, calls } = recordingCli();
     const h = harness({ cli, bins: { ...BINS, [CLAUDE_CLI_BIN]: "/nonexistent/claude" } });
@@ -438,17 +494,21 @@ describe("the plugin's transport setting", () => {
     await dispose();
   });
 
-  it("acp drives its own pinned CLI (POLVO_CLAUDE_ACP_CLI_BIN); cli runs keep theirs (review H3)", async () => {
-    // The adapter's CLI stand-in: any absolute file; the fake adapter never runs it.
-    const acpCli = process.execPath;
+  it("acp and cli run one CLI, POLVO_CLAUDE_BIN's; the retired POLVO_CLAUDE_ACP_CLI_BIN is ignored (O-1)", async () => {
     const { h, dispose } = await registered(
-      { transport: "acp" },
-      { POLVO_CLAUDE_ACP_BIN: FAKE_ACP_PATH, POLVO_CLAUDE_ACP_CLI_BIN: acpCli, POLVO_BUILD_PATH: dirname(process.execPath) },
+      { transport: "acp", binaryPath: "" },
+      {
+        POLVO_CLAUDE_BIN: FAKE_CLI_PATH,
+        POLVO_CLAUDE_ACP_BIN: FAKE_ACP_PATH,
+        // Left in an older server's env: names nothing any more.
+        POLVO_CLAUDE_ACP_CLI_BIN: process.execPath,
+        POLVO_BUILD_PATH: dirname(process.execPath),
+      },
     );
     const req = request();
     const onAcp = await h.prepare(req);
     await onAcp.cleanup();
-    expect(onAcp.env.CLAUDE_CODE_EXECUTABLE).toBe(acpCli);
+    expect(onAcp.env.CLAUDE_CODE_EXECUTABLE).toBe(FAKE_CLI_PATH);
     const forked = tempRunRequest({ fork: true, conversationId: "c-1" });
     made.push(forked);
     const onCli = await h.prepare(forked);

@@ -62,8 +62,8 @@ function runtimeOf(ctx: MockContext, id: string): PluginRuntimeRow {
 const PINNED: Record<string, { name: string; version: string; bytes: number; host: string }> = {
   claude: {
     name: "Claude Code",
-    version: "2.1.322",
-    bytes: 341_501_368,
+    version: "2.1.332",
+    bytes: 402_325_736,
     host: "downloads.claude.ai",
   },
   cursor: {
@@ -355,7 +355,7 @@ function healthOf(
     return programHealth(rt, cfg, {
       name: "Claude Code",
       bin: "claude",
-      version: "2.1.322",
+      version: "2.1.332",
       tokenKey: "token",
       loginCommand: "claude",
       where: "claude.com/claude-code",

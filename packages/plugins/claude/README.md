@@ -9,6 +9,8 @@ await kernel.load([claudePlugin, ...]);
 
 Checked against `claude` 2.1.322 on macOS on 2026-11-10, with 22 short real prompts (15 for the harness, 7 for the development boundary). Recorded output is in `test/fixtures/` (scrubbed: paths, user name, credential expiry); every parser test runs on it.
 
+Pinned to `claude` 2.1.332 (`CLAUDE_CLI_PIN`), for both transports. Re-checked on 2.1.332 on Linux on 2026-11-26 (O-1), with the exact argv `buildClaudeArgs` builds and seven short Haiku runs: every flag above is still accepted (`--permission-prompt-tool`, `--max-turns` and `--append-system-prompt-file` are hidden from `--help` and work); every stream field `src/stream.ts` reads is still there, with only new fields added (`test/fixtures/cli-2.1.332.jsonl`); the skills plugin, the HTTP MCP config with `--strict-mcp-config`, a Write in the checkout, a `Read(**/.env*)` and a `Bash(curl:*)` deny, a `Read(//etc/**)` deny on a `dontAsk` read run, and `mcp__polvo__permission` (called with `{ tool_name, input, tool_use_id }`, its deny honoured, the command never ran) all behaved as on 2.1.322; `--resume` kept the session id and the conversation, `--fork-session` got a new id, a manual `/compact` gave `compact_boundary`, `--max-turns 1` gave `error_max_turns`, `total_cost_usd` stayed cumulative across `--resume` with `model_usage_since_last_result` per process, `auth status --json` gave `loggedIn` both ways, and with no login the result was `is_error` with subtype `success`. Not re-run on 2.1.332: the macOS development sandbox (Seatbelt), `--dangerously-skip-permissions` (never run in a check), `setup-token`, `--add-dir` (listed in `--help`), and the `MCP_TOOL_TIMEOUT` hold.
+
 ## What the host passes
 
 `HostContext.env` (the composition root fills it):
@@ -23,7 +25,6 @@ Checked against `claude` 2.1.322 on macOS on 2026-11-10, with 22 short real prom
 | `PATH`                              | Where a bare binary name is looked up. Never given to runs                                                                                                                     |
 | `POLVO_CLAUDE_BIN`                  | Default binary, overridden by the `binaryPath` setting                                                                                                                         |
 | `POLVO_CLAUDE_ACP_BIN`              | The ACP adapter's entry (`…/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js`), for the `acp` transport. Unset: an `acp` run is refused                        |
-| `POLVO_CLAUDE_ACP_CLI_BIN`          | The CLI the adapter drives (`CLAUDE_ACP_CLI_PIN`, recipe `claude-acp-cli`), for the `acp` transport only. Unset: the `cli` transport's binary (development)                     |
 
 Settings: `binaryPath`, `token` (secret: a `claude setup-token` token, or an `sk-ant-api…` key), `extraAllowedTools` (comma separated rules such as `Bash(make:*)`), `permissionTool` (toggle; turns the tool on outside development too), `transport` (`cli`, the default, or `acp`), `approvals` (`ask`, the default, or `auto`; used by the `acp` transport).
 
@@ -124,7 +125,7 @@ default stays `cli`, whose code is unchanged.
   (`CLAUDE_CODE_OAUTH_TOKEN`/`ANTHROPIC_API_KEY`, or the proxy's `ANTHROPIC_BASE_URL` and run
   token), then the adapter variables the run's env does not set (`MCP_TOOL_TIMEOUT`,
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`,
-  `DISABLE_AUTOUPDATER`, `DISABLE_UPDATES`), `CLAUDE_CODE_EXECUTABLE=<the acp CLI pin>` (never
+  `DISABLE_AUTOUPDATER`, `DISABLE_UPDATES`), `CLAUDE_CODE_EXECUTABLE=<polvo's pinned CLI>` (never
   the CLI the adapter bundles), `CLAUDE_CODE_THINKING_DISPLAY=summarized` and
   `ENABLE_CLAUDEAI_MCP_SERVERS=false` (no claude.ai account connectors, no
   `mcp-proxy.anthropic.com` egress; spike 3). `IS_SANDBOX` is
@@ -153,30 +154,34 @@ default stays `cli`, whose code is unchanged.
   a `compacted` event: the adapter sends `compaction_update` only when the client declares
   `session.compaction`, which `@polvo/acp` does not yet.
 - **Health.** The adapter must start and speak polvo's ACP version; the sign-in is the `cli`
-  check's (a token polvo holds, or the CLI's own login), run on the CLI the adapter drives. The adapter's
+  check's (a token polvo holds, or the CLI's own login), run on polvo's pinned CLI. The adapter's
   `session/new` passes with no login at all (only the first prompt fails, spike 3), so it never
   decides "signed in".
 - **Approvals.** `ask`: every request the allow rules do not cover is a card. `auto`: feeds the
   engine's work-without-asking gate (`Harness.approvals`); only a run the gate approved
   (`req.autonomy`) is allowed by the host, each approval noted on the run. Never a bypass flag;
   the deny rules hold in both.
-- **Pins: which transport runs which CLI.** The `cli` transport (and every run `acp` leaves on
-  `cli`) runs `CLAUDE_CLI_PIN` 2.1.322, recipe `claude`: the version everything under "Checked
-  against" and the S7/S8 autonomy rules were verified on. The `acp` transport's adapter drives its
-  own `CLAUDE_ACP_CLI_PIN` 2.1.332, recipe `claude-acp-cli` (same signed-release recipe and key,
-  its own folder, `POLVO_CLAUDE_ACP_CLI_BIN`): it needs ≥ 2.1.323 for `mcpServersDelivery`, and
-  spike 2 ran the adapter on it. So moving to `acp` never changes what `cli` users run. The two
-  pins converge when `acp` becomes the default (after O-1, the `cli` checks re-run on the newer
-  CLI). The adapter is `CLAUDE_ACP_PIN`, an `NpmPin` for recipe `claude-acp`:
+- **Pins.** One CLI for both transports: `CLAUDE_CLI_PIN` 2.1.332, recipe `claude`,
+  `POLVO_CLAUDE_BIN` (the `cli` transport runs it; the adapter drives it). The adapter needs
+  ≥ 2.1.323 for `mcpServersDelivery`; 2.1.332 is the newest release on 2026-11-26 (`latest` on
+  Anthropic's release channel and on npm) and the one spikes 2 and 3 ran the adapter on. The
+  adapter is `CLAUDE_ACP_PIN`, an `NpmPin` for recipe `claude-acp`:
   `@agentclientprotocol/claude-agent-acp` 0.112.0, with its package.json and npm lockfile inline
   (`src/acp-lock.ts`), installed with `--omit=optional` (`omitOptional`: no bundled CLI, about
-  80 MB). The plugin page installs all three parts with one button; while only the `claude` CLI
-  is installed it says so on one line ("Not installed yet: Claude Code ACP adapter 0.112.0 and
-  Claude Code for ACP 2.1.332"), without a warning.
+  80 MB). The plugin page installs both parts with one button. A server that installed the CLI
+  before the move to 2.1.332 shows "Claude Code 2.1.322 is installed. This version of polvo is
+  checked with 2.1.332." with **Update to 2.1.332**; until then both transports run 2.1.322.
+  `CLAUDE_ACP_MIN_CLI` (2.1.323: the adapter's MCP delivery fails on older CLIs) guards `acp`: its
+  check fails with "Claude Code 2.1.322 is too old for ACP. Update it on this page to 2.1.332.",
+  and once a check has seen that, `acp` runs on the same CLI file are refused with the same message
+  (an update swaps the file, so the next run goes through). A version the check cannot read never
+  blocks; the `cli` check is unchanged. The `claude-acp-cli` folder an earlier build
+  installed under `/opt/polvo-harness` has no recipe any more: nothing reads it, and it can be
+  deleted by hand.
 
 Spike 3 settled O-2 (cost per process), O-9 (`--omit=optional` runs), O-12 (connectors off) and
-O-13 (`plugins` is an accepted key; the plugin folder itself is not yet run). Open: O-1, the `cli`
-transport on 2.1.332 (until then `cli` stays on 2.1.322, see "Pins"); untrusted runs still stay on `cli` in this PR. In development the owner's keychain login is refused on `acp` (the base
+O-13 (`plugins` is an accepted key; the plugin folder itself is not yet run). O-1 (the `cli`
+transport on 2.1.332) was closed on 2026-11-26, see "Checked against" at the top. Untrusted runs still stay on `cli` in this PR. In development the owner's keychain login is refused on `acp` (the base
 lets HOME change only to a folder inside the run's folder); a token works.
 
 Not run against the real adapter here: every test uses the kernel's scripted ACP agent

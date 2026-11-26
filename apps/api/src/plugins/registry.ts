@@ -15,7 +15,6 @@ import {
   antigravityRecipe,
 } from "@polvo/plugin-antigravity";
 import {
-  CLAUDE_ACP_CLI_PIN,
   CLAUDE_ACP_PIN,
   CLAUDE_CLI_PIN,
   CLAUDE_PLUGIN_ID,
@@ -140,16 +139,13 @@ export function harnessesForProbe(
 
 /**
  * How the workspace container installs what each harness plugin runs: the plugin's own pin
- * (`pin.ts`) with the recipe for its kind. Claude Code owns three (`plugin: "claude"`): the CLI
- * its `cli` transport runs, and for the `acp` transport the ACP adapter and the CLI that adapter
- * drives (its own pin until `acp` is the default; same signed-release recipe, its own folder).
+ * (`pin.ts`) with the recipe for its kind. Claude Code owns two (`plugin: "claude"`): the CLI,
+ * which both transports run, and the ACP adapter its `acp` transport drives it through.
  */
 export function harnessRecipes(): HarnessRecipe[] {
-  const { id, plugin, name } = CLAUDE_ACP_CLI_PIN;
   return [
     claudeRecipe(CLAUDE_CLI_PIN),
     npmRecipe(CLAUDE_ACP_PIN),
-    { ...claudeRecipe(CLAUDE_ACP_CLI_PIN), id, plugin, name },
     cursorRecipe(CURSOR_CLI_PIN),
     npmRecipe(CODEX_PIN),
     antigravityRecipe(ANTIGRAVITY_CLI_PIN, { failure: (kind, message) => new InstallFailure(kind, message) }),
