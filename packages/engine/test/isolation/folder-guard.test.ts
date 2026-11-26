@@ -39,7 +39,8 @@ describe.skipIf(!IN_CONTAINER)("isolation: the folder guard as the run user", ()
     const checkout = f.dirs.checkout!;
     const mirror = f.dirs.mirror!;
     const branch = `agent/iso-${f.hex.slice(0, 8)}`;
-    const baseSha = execFileSync("git", ["--git-dir", mirror, "rev-parse", `refs/heads/${branch}^{commit}`], {
+    // The checkout starts at the mirror's base branch; its own branch is not in the mirror yet.
+    const baseSha = execFileSync("git", ["--git-dir", mirror, "rev-parse", "HEAD^{commit}"], {
       env: { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", HOME: "/nonexistent" },
     })
       .toString()
