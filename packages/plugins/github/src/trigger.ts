@@ -41,7 +41,7 @@ import {
 import { isGithubError, type GhPull } from "./api.js";
 import { sandboxCacheKey } from "./checks.js";
 import { shortError } from "./common.js";
-import { ciBackoff, ciOfHead, CI_UNREADABLE_RETRY_MS, type CiState } from "./ci.js";
+import { ciBackoff, ciOfHead, CI_UNREADABLE_RETRY_MS, unreadToStore, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
 import { dueAnswers, readAnswers } from "./questions.js";
 import { dayOf, nextMidnight } from "./store.js";
@@ -370,11 +370,12 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
     if (ci.state === "unknown") {
       // Not pending: the token cannot read CI. Said in the log and on the loop entry; read again slowly.
       s.ctx.log.warn({ repo: pr.fullName, pr: pr.number, sha: head, unreadable: ci.unreadable ?? [] }, "github: CI unreadable, token lacks Actions: Read or Commit statuses: Read");
-      await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: new Date(now.getTime() + CI_UNREADABLE_RETRY_MS) });
+      await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: new Date(now.getTime() + CI_UNREADABLE_RETRY_MS), ciUnread: unreadToStore(ci) });
       return;
     }
     const waiting = ci.state === "pending";
-    await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: waiting ? again() : null });
+    // What could not be read is kept with the state: the Review page's ready entry says so.
+    await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: waiting ? again() : null, ciUnread: unreadToStore(ci) });
     if (waiting) return;
     if (ci.state === "green" || ci.state === "none") return ready(s, pr, ci);
     if (await rerun(s, pr, ci, now, save)) return;

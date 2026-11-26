@@ -10,6 +10,14 @@ limits are in [docs/security.md](../../../docs/security.md).
 
 - **Connection:** the bot account's token in the plugin's `token` secret slot, checked against
   GitHub before it is saved (`GitHubControl.checkCandidate`).
+- **CI** (`src/ci.ts`): GitHub CI on a head from three sources: Actions workflow runs (the token's
+  Actions: Read), check runs, and commit statuses (Commit statuses: Read). A fine-grained token
+  has no Checks permission, so on a private repository the check runs are refused (403); a classic
+  token needs the `repo` scope for them. A source that cannot be read is left out
+  (`CiState.unread`), kept on the PR with the state (`gh_prs.ci_unread`), and named in the ready
+  comment (`ciReadyLine`) and on the Review page's ready entry. Only no source at all is `unknown`,
+  which holds "ready" back. A refusal is logged at `warn` once a day per repository and source
+  (`REFUSAL_LOG_MS` in `src/reads.ts`), at `debug` in between.
 - **Trigger** `github.pull_request`: polls a repo's open PRs on the kernel poller with ETags, waits
   for pushes to settle, fires once per head commit (`<repo>#<n>@<sha>`, `overlap: "allow"`), at
   most `catchUp` PRs per tick. A head whose review was skipped for a reason that passes by itself

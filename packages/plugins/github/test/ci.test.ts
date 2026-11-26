@@ -13,7 +13,10 @@ import {
   foldCi,
   latestRuns,
   logExcerpt,
+  storedUnread,
   stripAnsi,
+  unreadToStore,
+  unreadWords,
   type CiJob,
 } from "../src/ci.js";
 import { githubEnv } from "../src/env.js";
@@ -103,6 +106,39 @@ describe("ci: one state from what could be read", () => {
     expect(ciReadyLine({ state: "green", failed: [], reran: false, total: 3 })).toBe("CI: green (3 jobs).");
     expect(ciReadyLine({ state: "green", failed: [], reran: false, total: 1 })).toBe("CI: green (1 job).");
     expect(ciReadyLine({ state: "none", failed: [], reran: false, total: 0 })).toBe("CI: none on this head.");
+  });
+
+  // Live: a fine-grained token is refused the check runs; "none" was what the other sources said.
+  it("names what could not be read: refused, failed, both; none becomes none found", () => {
+    const refused = [{ source: "check runs" as const, denied: true }];
+    const green = { state: "green" as const, failed: [], reran: false, total: 2, unread: refused };
+    expect(ciReadyLine(green)).toBe("CI: green (2 jobs). polvo could not read the check runs: the GitHub token has no access to them.");
+    expect(ciReadyLine({ ...green, state: "none", total: 0 })).toBe(
+      "CI: none found on this head. polvo could not read the check runs: the GitHub token has no access to them.",
+    );
+    expect(
+      unreadWords([
+        { source: "workflow runs", denied: true },
+        { source: "check runs", denied: true },
+        { source: "commit statuses", denied: false },
+      ]),
+    ).toBe(
+      "polvo could not read the workflow runs and the check runs: the GitHub token has no access to them. polvo could not read the commit statuses.",
+    );
+    expect(unreadWords([])).toBe("");
+    expect(unreadWords(undefined)).toBe("");
+  });
+
+  it("reads back what gh_prs keeps of the unread sources; anything else is nothing", () => {
+    const unread = [{ source: "check runs", denied: true }];
+    expect(storedUnread(unread)).toEqual(unread);
+    expect(storedUnread(null)).toEqual([]);
+    expect(storedUnread([{ source: "elsewhere", denied: true }])).toEqual([]);
+    expect(unreadToStore({ state: "green", failed: [], reran: false, total: 1 })).toBeNull();
+    expect(unreadToStore({ state: "green", failed: [], reran: false, total: 1, unread: [] })).toBeNull();
+    expect(unreadToStore({ state: "green", failed: [], reran: false, total: 1, unread: [{ source: "check runs", denied: true }] })).toEqual([
+      { source: "check runs", denied: true },
+    ]);
   });
 
   it("backs off 30 s, 60 s, 2 min, then 5 min while pending", () => {

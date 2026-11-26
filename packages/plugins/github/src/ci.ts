@@ -1,12 +1,14 @@
 // GitHub CI as input and gate (github-loop design §3.1). What the PR's head looks like on GitHub:
 // its Actions runs first (the token's Actions read), check runs and commit statuses as a
 // supplement (a fine-grained token may not read check runs). `unknown` only when no source could
-// be read. A failed job's log is attacker-controlled text (the PR's code prints it): it reaches a
+// be read. A source that could not be read while others were is kept (`unread`): the state is
+// what the rest says, and the ready comment and the Review page say what was not read. A failed job's log is attacker-controlled text (the PR's code prints it): it reaches a
 // model only through `ciFailuresPrompt`, ANSI-stripped, redacted, cut to its failure lines and
 // capped, and it is never posted to GitHub.
 import { randomBytes } from "node:crypto";
 
 import { ghRepoHasCi } from "@polvo/db/github";
+import { z } from "zod";
 
 import { isGithubError, type GhActionsRun, type GhCheckRun, type GithubApi, type GithubError } from "./api.js";
 import { JOB_LOG_BYTES, JOB_LOG_TIMEOUT_MS } from "./log-hosts.js";
@@ -43,6 +45,20 @@ export interface CiState {
   total: number;
   /** The sources the token could not read, e.g. `actions runs: 403 (actions=read)`. */
   unreadable?: string[];
+  /** The same, for the owner: which source, and whether GitHub refused the token (403). */
+  unread?: CiUnread[];
+}
+
+/** A CI source, as the owner reads its name. */
+export type CiSource = "workflow runs" | "check runs" | "commit statuses";
+
+/**
+ * A CI source that could not be read. `denied`: GitHub refused it (403: the token has no access);
+ * else it failed another way (401, 404).
+ */
+export interface CiUnread {
+  source: CiSource;
+  denied: boolean;
 }
 
 /** A failed job with the excerpt of its log, for the Fixer. */
@@ -87,7 +103,12 @@ export const unreadable = (err: unknown): err is GithubError =>
  * is logged (`readFailed`). A 403's accepted permissions are learned first (`withApi` only learns
  * from what is thrown out of it), and with `why` what failed is noted for `CiState.unreadable`.
  */
-export async function orNull<T>(s: Scope, p: Promise<T>, at: ReadAt, why?: { label: string; out: string[] }): Promise<T | null> {
+export async function orNull<T>(
+  s: Scope,
+  p: Promise<T>,
+  at: ReadAt,
+  why?: { label: string; out: string[]; source?: CiSource; unread?: CiUnread[] },
+): Promise<T | null> {
   try {
     return await p;
   } catch (err) {
@@ -95,6 +116,7 @@ export async function orNull<T>(s: Scope, p: Promise<T>, at: ReadAt, why?: { lab
     readFailed(s, err, at);
     if (err.kind === "forbidden" && err.acceptedPermissions) await learnOrLog(s, err.acceptedPermissions);
     why?.out.push(`${why.label}: ${err.status ?? err.kind}${err.acceptedPermissions ? ` (${err.acceptedPermissions})` : ""}`);
+    if (why?.source) why.unread?.push({ source: why.source, denied: err.kind === "forbidden" });
     return null;
   }
 }
@@ -177,14 +199,16 @@ async function failedJobsOf(s: Scope, api: GithubApi, at: Omit<ReadAt, "source">
 export async function ciOf(s: Scope, fullName: string, sha: string, pr?: number): Promise<CiState> {
   return withApi(s, async (api) => {
     const out: string[] = [];
+    const unread: CiUnread[] = [];
+    const why = (label: string, source: CiSource) => ({ label, out, source, unread });
     const at = { repo: fullName, sha, ...(pr !== undefined ? { pr } : {}) };
-    const all = await orNull(s, api.actionsRuns(fullName, sha), { ...at, source: "workflow runs" }, { label: "actions runs", out });
+    const all = await orNull(s, api.actionsRuns(fullName, sha), { ...at, source: "workflow runs" }, why("actions runs", "workflow runs"));
     const runs = all ? latestRuns(all.filter((r) => r.head_sha.toLowerCase() === sha.toLowerCase())) : null;
     const failedJobs = runs ? await failedJobsOf(s, api, at, runs) : [];
-    const checkRuns = await orNull(s, api.checkRuns(fullName, sha), { ...at, source: "check runs" }, { label: "check runs", out });
-    const statuses = await orNull(s, api.statuses(fullName, sha), { ...at, source: "statuses" }, { label: "commit statuses", out });
+    const checkRuns = await orNull(s, api.checkRuns(fullName, sha), { ...at, source: "check runs" }, why("check runs", "check runs"));
+    const statuses = await orNull(s, api.statuses(fullName, sha), { ...at, source: "statuses" }, why("commit statuses", "commit statuses"));
     const ci = foldCi({ runs, failedJobs, checkRuns, statuses });
-    return out.length ? { ...ci, unreadable: out } : ci;
+    return out.length ? { ...ci, unreadable: out, unread } : ci;
   });
 }
 
@@ -289,12 +313,45 @@ export function ciFailuresPrompt(failures: CiFailure[], nonce = randomBytes(9).t
   ].join("\n");
 }
 
-/** The ready comment's CI line (github-loop design §3.3). */
-export function ciReadyLine(ci: CiState): string {
-  if (ci.state === "green") return `CI: green (${ci.total} job${ci.total === 1 ? "" : "s"}).`;
-  if (ci.state === "none") return "CI: none on this head.";
-  return `CI: ${ci.state}.`;
+const andList = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+/**
+ * What could not be read, in words: "polvo could not read the check runs: the GitHub token has no
+ * access to them." for a refusal, "polvo could not read the check runs." for another failure.
+ * Empty when everything was read.
+ */
+export function unreadWords(unread: readonly CiUnread[] | undefined): string {
+  const names = (denied: boolean) => [...new Set((unread ?? []).filter((u) => u.denied === denied).map((u) => `the ${u.source}`))];
+  const denied = names(true);
+  const failed = names(false);
+  return [
+    ...(denied.length ? [`polvo could not read ${andList(denied)}: the GitHub token has no access to them.`] : []),
+    ...(failed.length ? [`polvo could not read ${andList(failed)}.`] : []),
+  ].join(" ");
 }
+
+/**
+ * The ready comment's CI line (github-loop design §3.3). A source that could not be read is named:
+ * the state is what the others said, and "none" is only none found.
+ */
+export function ciReadyLine(ci: CiState): string {
+  const unread = unreadWords(ci.unread);
+  const tail = unread ? ` ${unread}` : "";
+  if (ci.state === "green") return `CI: green (${ci.total} job${ci.total === 1 ? "" : "s"}).${tail}`;
+  if (ci.state === "none") return unread ? `CI: none found on this head.${tail}` : "CI: none on this head.";
+  return `CI: ${ci.state}.${tail}`;
+}
+
+const ciUnreadSchema = z.array(z.object({ source: z.enum(["workflow runs", "check runs", "commit statuses"]), denied: z.boolean() }));
+
+/** `gh_prs.ci_unread` read back: what could not be read on `ci_sha`; [] when nothing (or not recorded). */
+export function storedUnread(value: unknown): CiUnread[] {
+  const parsed = ciUnreadSchema.safeParse(value);
+  return parsed.success ? parsed.data : [];
+}
+
+/** What `gh_prs.ci_unread` keeps of a read: null when every source was read. */
+export const unreadToStore = (ci: CiState): CiUnread[] | null => (ci.unread?.length ? ci.unread : null);
 
 /**
  * How long after a head was first seen `none` is not believed, in a repo whose pull requests have
