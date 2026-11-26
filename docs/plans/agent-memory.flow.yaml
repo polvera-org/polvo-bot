@@ -77,7 +77,7 @@ steps:
     title: "Spike: build the Rust qmd for Linux in the workspace image; time qmd update and qmd search (BM25); confirm the cache path can sit under the space's HOME. Numbers only, nothing shipped"
     depends_on: ["plan-approval"]
     artifacts: ["docs/research/qmd-spike.md"]
-    status: doing
+    status: done
 
   - id: memory-api
     phase: implement
