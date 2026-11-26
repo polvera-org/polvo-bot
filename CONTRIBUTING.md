@@ -35,8 +35,8 @@ pnpm build
 pnpm dev:stack
 ```
 
-[docs/dev.md](docs/dev.md) has the one-time `docker run` line for Postgres, what `dev:stack` does,
-the ports, the logs, and how to stop and reset. Read "What development mode means" there before
+[docs/dev.md](docs/dev.md) has what `dev:stack` needs and does, the ports, the logs, and how to
+stop and reset. Read "What a run user can read" and "Without the container (unsafe)" there before
 you point an agent at your own folders.
 
 To work on the app's screens without a server, run only the web app. In development it talks to

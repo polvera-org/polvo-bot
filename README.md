@@ -76,8 +76,10 @@ been run.
 - **Node 26 or newer** and **pnpm 10** (the repo pins `pnpm@10.30.3`; Node 26 has no corepack,
   so install it with `npm install -g pnpm@10.30.3`).
 - **Docker**, to run the development stack (the API, its Postgres and a test Postgres).
-- **Claude Code** (`claude`), installed and signed in. Or the Cursor CLI (`cursor-agent`); see the
-  note on Cursor under [Status](#status).
+- A sign-in for an agent: Claude Code on this computer, to make a token with `claude setup-token`,
+  or a Cursor API key. The CLI itself is installed into the stack from the plugin's page; see
+  "Trying an agent run" in [docs/dev.md](docs/dev.md) and the note on Cursor under
+  [Status](#status).
 - **git**.
 
 ### Steps
@@ -124,7 +126,7 @@ Use `localhost`, not `127.0.0.1`, in the browser. The sign-in cookie belongs to 
 | 4421 | Tool proxy for agents |
 | 4430 | Published pages and previews |
 
-[docs/dev.md](docs/dev.md) covers logs, resetting by hand, and what development mode means.
+[docs/dev.md](docs/dev.md) covers logs, resetting by hand, and running without the container.
 
 ## Configuration: bring your own keys
 
@@ -159,12 +161,13 @@ comment. Never commit or paste that file.
 - **Approval gates.** Publishing, sending, pushing and permission requests wait for you.
 - **Limits.** Each agent has a budget. Hand-offs between agents only follow the lines you drew.
 
-Read this before you point agents at your own folders. In development mode agents run as your own
-user, with your own Claude Code login. There is no separate system user and no network filter.
-Claude Code's own sandbox, edits limited to the agent's folder, and Polvo's approvals still apply.
-The stricter mode (`POLVO_ISOLATION=users`), which gives agents their own system users and a
-network filter, is written for Linux and has not been run. "What development mode means" in
-[docs/dev.md](docs/dev.md) says this in full.
+Read this before you point agents at your own folders. `pnpm dev:stack` runs the API in the
+workspace container with `POLVO_ISOLATION=users`, the mode a deployed Polvo runs: each space's
+agents run as their own Linux user behind a per-user network filter, and sign in per space on the
+plugin's page (your own Claude Code login is not used). `POLVO_ISOLATION=none`, where agents run
+as you, with your own login and no network filter, is the explicit unsafe option: the API refuses
+it unless `POLVO_UNSAFE_NO_ISOLATION=1` is set, and always inside the container.
+[docs/dev.md](docs/dev.md) and [docs/security.md](docs/security.md) say what each mode protects.
 
 Found a security problem? Please report it privately. [SECURITY.md](SECURITY.md) says how.
 
@@ -187,9 +190,11 @@ This is the first version. Please read it as early software.
   on a Linux server. Their READMEs ([codex](packages/plugins/codex/README.md),
   [antigravity](packages/plugins/antigravity/README.md)) say what was and was not run. Their agents
   hold their own sign-in: an agent that works without asking can read and copy it.
-- **Cursor** support is written from the CLI's help text and public docs. No prompt has been run
-  through it. A Cursor agent also cannot ask for approval or use Polvo's tools.
-  [packages/plugins/cursor](packages/plugins/cursor/README.md) lists the limits.
+- **Cursor** support was first written from the CLI's help text and public docs; the plugin's
+  README says what has since been seen with cursor-agent 2026.11.10. Cursor cannot ask before it
+  acts: anything outside its rules is refused. Polvo's tools and continuing a chat are
+  experimental, off until the plugin's own check passes on the installed CLI and you switch them
+  on. [packages/plugins/cursor](packages/plugins/cursor/README.md) lists the limits.
 - An installed polvo ([deploy/workspace](deploy/workspace/README.md), one container) keeps its
   database in SQLite files in its data volume by default; Postgres is opt-in
   (`install.sh --postgres`).
