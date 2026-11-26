@@ -25,6 +25,8 @@
 // is thrown away and one comment on the PR says why (`stopWithoutPr`).
 // GitHub CI (github-loop design §4.1, `fix-ci.ts`): every "Review and fix issues" try gets the
 // head's failed CI jobs as marked data; the `ci` scope fixes only those, and needs CI red to start.
+// Where GitHub CI checks what lands and GitHub did not start it on the head, the fix waits for CI
+// (`ci_not_run`, `ci-pause.ts`) before anything is taken.
 import {
   findGhRunOfNode,
   getGhDaily,
@@ -85,6 +87,7 @@ import {
   sidePrAllowed,
 } from "./deliver.js";
 import { ciBlockFor, nothingToFix } from "./fix-ci.js";
+import { ciPaused, CI_PAUSED_TEXT, sayCiPaused } from "./ci-pause.js";
 import { answer, approvedFor, findingsInScope, isTerminal, startError } from "./fix-result.js";
 export { findingsInScope } from "./fix-result.js";
 import { cloneUrlOf } from "./env.js";
@@ -232,6 +235,9 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
   if (!UNTRUSTED_HARNESSES.includes(cfg.harness)) return f.end("failed", "harness_error", CURSOR_REFUSED_FIX);
   if (await pauseOf(s, review.fullName)) return f.end("skipped", "paused", "GitHub runs are paused.");
   if (review.fromFork) return f.end("skipped", "fork", "This PR comes from a fork, so it gets a review only.");
+  // GitHub CI checks what lands and did not run on this head: the fix waits, nothing taken (`ci-pause.ts`).
+  if (resolves(cfg) && (await ciPaused(s, cfg, f.review, ctx.log)))
+    return f.end("skipped", "ci_not_run", CI_PAUSED_TEXT).finally(() => sayCiPaused(s, ctx.log, f.review));
   if (cfg.findings === "approved" && !(await approvedFor(ctx, review)))
     return f.end("skipped", "nothing_to_fix", "Nothing was approved for a fix on this review.");
   const nothing = await nothingToFix(f);

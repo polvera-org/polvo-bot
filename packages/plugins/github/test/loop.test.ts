@@ -78,7 +78,25 @@ describe("loopOf: what the loop waits on, first match wins", () => {
       tries: { k: 2, of: 4 },
       ci: "red",
       lastStop: { reason: "attempts_used", message: "Broke pnpm test.", at },
+      fixesPaused: false,
     });
+  });
+
+  // Owner decision 2026-11-26: a fix that waits for CI GitHub did not start is no stop of its own;
+  // the entry waits on the owner through CI, and says the fixes are paused.
+  it("a fix or sync of the head that waits for CI: waits on the owner, fixes paused, on this head only", () => {
+    const waiting = (kind: GhRun["kind"]) => run({ kind, state: "skipped", reason: "ci_not_run", headSha: HEAD });
+    for (const kind of ["fix", "sync"] as const) {
+      const l = loopOf(pr({ ciState: "not_run" }), [waiting(kind), run({ headSha: HEAD })], []);
+      expect(l).toMatchObject({ waitingOn: "owner", ci: CI_NOT_RUN, fixesPaused: true, lastStop: null });
+    }
+    // CI ran since, or a new head came: nothing is paused any more.
+    expect(loopOf(pr({ ciState: "green" }), [waiting("fix")], []).fixesPaused).toBe(false);
+    expect(loopOf(pr({ ciState: "not_run", ciSha: "b".repeat(40) }), [waiting("fix")], []).fixesPaused).toBe(false);
+    // A clean review, nothing waited: CI alone holds it.
+    expect(loopOf(pr({ ciState: "not_run" }), [run({ headSha: HEAD })], []).fixesPaused).toBe(false);
+    // The resumed fix runs: the loop waits on it.
+    expect(loopOf(pr({ ciState: "green" }), [run({ kind: "fix", state: "running", headSha: HEAD }), waiting("fix")], []).waitingOn).toBe("fix");
   });
 
   it("names unreadable CI on the entry", () => {

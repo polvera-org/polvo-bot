@@ -86,7 +86,7 @@ describe("bundle", () => {
   });
 
   it("wires Review and fix issues: autonomous review, every fixable finding, answers on the current head", () => {
-    expect(reviewResolvePrs).toMatchObject({ key: "github/review-resolve-prs", version: 4, name: "Review and fix issues" });
+    expect(reviewResolvePrs).toMatchObject({ key: "github/review-resolve-prs", version: 5, name: "Review and fix issues" });
     expect(reviewResolvePrs.agents).toEqual([KEYS.reviewer, KEYS.fixer]);
     const { graph } = renderParams(reviewResolvePrsGraph, paramsOf("acme/app", all));
     const node = (id: string) => graph.nodes.find((n) => n.id === id)!;
@@ -95,7 +95,7 @@ describe("bundle", () => {
 
     expect(node("when").config).toMatchObject({
       repo: "acme/app",
-      events: ["opened", "new_commit", "ready_for_review", "answered", "ci_failed", "base_sync"],
+      events: ["opened", "new_commit", "ready_for_review", "answered", "ci_failed", "base_sync", "ci_resumed"],
       answerers: [{ id: 7, login: "owner" }],
     });
     // An answer never starts a review: it goes straight to the fix of the answers.
@@ -107,7 +107,11 @@ describe("bundle", () => {
     // It reads only which event started the run, and says so: CI may have failed on a run started otherwise.
     expect(node("is_ci").label).toBe("Started by a CI failure?");
     expect(edge("is_ci", "true")).toEqual(["fix_ci"]);
-    expect(edge("is_ci", "false")).toEqual(["is_base"]);
+    expect(edge("is_ci", "false")).toEqual(["is_resumed"]);
+    // A fix that waited for GitHub CI goes on once CI ran: the review's findings, no second review.
+    expect(node("is_resumed").config).toEqual({ left: "{{trigger.event}}", op: "eq", right: "ci_resumed" });
+    expect(edge("is_resumed", "true")).toEqual(["fix_resumed"]);
+    expect(edge("is_resumed", "false")).toEqual(["is_base"]);
     expect(node("is_base").config).toEqual({ left: "{{trigger.event}}", op: "eq", right: "base_sync" });
     expect(edge("is_base", "true")).toEqual(["sync"]);
     expect(edge("is_base", "false")).toEqual(["review"]);
@@ -126,6 +130,7 @@ describe("bundle", () => {
     const fix = { agentId: KEYS.fixer, attempts: 4, retryModel: "claude-sonnet-5-5", landFixes: "own_prs", noChecks: "refuse", checks: ["pnpm test"] };
     expect(node("fix_ci").config).toMatchObject({ ...fix, findings: "ci", reviewId: "{{trigger.reviewId}}", headSha: "{{trigger.headSha}}" });
     expect(node("fix_all").config).toMatchObject({ ...fix, findings: "all", reviewId: "{{nodes.review.output.reviewId}}" });
+    expect(node("fix_resumed").config).toMatchObject({ ...fix, findings: "all", reviewId: "{{trigger.reviewId}}", headSha: "{{trigger.headSha}}" });
     expect(node("fix_answers").config).toMatchObject({
       ...fix,
       findings: "answered",
