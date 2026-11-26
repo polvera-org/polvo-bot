@@ -615,6 +615,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       for await (const b of child.stdout) onOutput(l, out.write(Buffer.from(b)));
       return child.exit;
     })();
+    // ignore: a reader that threw is logged, and ends the sign-in, just below
     l.closed = read.then(
       () => undefined,
       () => undefined,

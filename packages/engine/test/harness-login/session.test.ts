@@ -279,19 +279,19 @@ describe("harness sign-in sessions", () => {
     await l.submit("fake", OWNER, s.id, GOOD);
     await l.settled("fake");
     expect((await l.status("fake", OWNER))!.session!.state).toBe("signed_in");
-    expect(launcher.spawns()).toEqual([
-      {
-        label: "sign-in:fake",
-        argv: [process.execPath, cli],
-        env: expect.objectContaining({ HOME: home }),
-        cwd: "/",
-        as: { kind: "run", runAs: loginAs },
-        folders: [{ path: home, mode: "rw" }],
-        network: { kind: "endpoints", endpoints: [{ port: 4422 }] },
-        stdin: "open",
-        stderr: "merge",
-      },
-    ]);
+    expect(launcher.spawns()).toHaveLength(1);
+    const { env, ...spec } = launcher.spawns()[0]!;
+    expect(spec).toEqual({
+      label: "sign-in:fake",
+      argv: [process.execPath, cli],
+      cwd: "/",
+      as: { kind: "run", runAs: loginAs },
+      folders: [{ path: home, mode: "rw" }],
+      network: { kind: "endpoints", endpoints: [{ port: 4422 }] },
+      stdin: "open",
+      stderr: "merge",
+    });
+    expect(env.HOME).toBe(home);
     // The uid is cleared before the terminal starts and after it ended.
     expect(stopped.length).toBeGreaterThanOrEqual(2);
     expect(new Set(stopped)).toEqual(new Set([loginAs.uid]));
