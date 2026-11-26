@@ -20,8 +20,9 @@ import { setActiveSpaceId } from "../src/state/activeSpace";
 import { user } from "./chat-helpers";
 
 /*
- * Pull request proposals against the real API's shapes (`apps/api/src/routes/proposals.ts`): the
- * network transport is on (`VITE_MOCK=0`) and `fetch` answers as the server does.
+ * Pull request proposals against the real API's shapes
+ * (`apps/api/src/modules/proposals/proposals.routes.ts`): the network transport is on
+ * (`VITE_MOCK=0`) and `fetch` answers as the server does.
  */
 
 const SPACE_ID = "00000000-0000-4000-8000-00000000aaaa";

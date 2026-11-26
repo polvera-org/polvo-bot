@@ -8,7 +8,8 @@ import { spaceKey } from "./queryClient";
 
 /**
  * The office: who is running right now, how many runs of each at once, and who each run works
- * for (`GET /api/office`, `apps/api/src/routes/office.ts`; plan "office", "The contract").
+ * for (`GET /api/office`, `apps/api/src/modules/office/office.routes.ts`; plan "office", "The
+ * contract").
  *
  * The shape is `officeSchema` in `packages/shared/src/office.ts`. Only agents with running or
  * waiting runs are listed. `workingFor` names the owner as `{ kind: "owner", agentId: null,

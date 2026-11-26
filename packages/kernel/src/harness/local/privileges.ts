@@ -48,9 +48,9 @@ export const NO_USERNS = [
 
 /**
  * The one setpriv command line for running `bin args` as `runAs`. Every child that runs as a run
- * user goes through here: the local launcher's `spawn`, `exec` and `sweep` (harness runs, git and
- * file helpers, checks, sandbox slots, sweeps) and the callers not moved to it yet (the sign-in,
- * the isolation probes). `null` runs `bin args` as the current user (development, `POLVO_ISOLATION=none`). Linux only.
+ * user goes through here, by the local launcher's `spawn`, `exec` and `sweep`: harness runs,
+ * sign-ins, git and file helpers, checks, sandbox slots, the isolation probes and sweeps. `null`
+ * runs `bin args` as the current user (development, `POLVO_ISOLATION=none`). Linux only.
  *
  * The flags, and why:
  * - `--inh-caps=-all --ambient-caps=-all --bounding-set=-all`: mandatory. Node's

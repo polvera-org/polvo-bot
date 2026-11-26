@@ -8,7 +8,8 @@ import { spaceKey } from "./queryClient";
 
 /**
  * Orchestration: a lead chat's children and the machine's run slots, on the real API
- * (`apps/api/src/routes/children.ts`, `routes/instance.ts`; design 4.2, 11.8, 12.6).
+ * (`apps/api/src/modules/children/children.routes.ts`, `modules/instance/instance.routes.ts`;
+ * design 4.2, 11.8, 12.6).
  *
  * - `GET /api/threads/:id/children` → `{ items }`, oldest first. 404 for a chat not in the space.
  * - `POST /api/children/:id/stop` `{ discard }` → the child. 409 `closed`, `child_busy` (discard

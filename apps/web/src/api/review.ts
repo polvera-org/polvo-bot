@@ -15,8 +15,8 @@ import { useInvalidateSpace } from "./hooks";
 import { spaceKey } from "./queryClient";
 
 /**
- * The owner's review queue, on the real API (`apps/api/src/routes/review.ts`; design 2.9, 4.3):
- * one queue of everything that waits on the owner, whatever its source.
+ * The owner's review queue, on the real API (`apps/api/src/modules/review/review.routes.ts`;
+ * design 2.9, 4.3): one queue of everything that waits on the owner, whatever its source.
  *
  * - `GET /api/review` → `{ entries, count, ... }`: `entries` in the server's order (blocking
  *   first, then the soonest to expire, then the oldest); `count` is what waits on the owner, the

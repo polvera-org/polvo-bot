@@ -294,9 +294,9 @@ describe("team: runs in a child chat", () => {
 // ---- the wire: the API's answer, the mock's, a failure, the poll --------------------------------
 
 /**
- * `GET /api/office` as `apps/api/src/routes/office.ts` sends it: agents by id, the owner as
- * "you" first then askers by name, waiting runs naming who they are for too, and a routine's run
- * counted but listed for nobody (Bram).
+ * `GET /api/office` as `apps/api/src/modules/office/office.routes.ts` sends it: agents by id, the
+ * owner as "you" first then askers by name, waiting runs naming who they are for too, and a
+ * routine's run counted but listed for nobody (Bram).
  */
 const SERVER_BODY = JSON.stringify({
   agents: [

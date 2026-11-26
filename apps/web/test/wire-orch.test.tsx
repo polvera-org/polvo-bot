@@ -43,8 +43,9 @@ import { user } from "./chat-helpers";
 import { startMockServer } from "./helpers";
 
 /*
- * The orchestration screens against the real API's shapes (`apps/api/src/routes/children.ts`,
- * `review.ts`, `settings.ts`, `agents.ts`; design 4.2, 4.3, 12.6, 13.2): the network transport is
+ * The orchestration screens against the real API's shapes (`apps/api/src/modules/<domain>/`:
+ * `children/children.routes.ts`, `review/review.routes.ts`, `settings/settings.routes.ts`,
+ * `agents/agents.routes.ts`; design 4.2, 4.3, 12.6, 13.2): the network transport is
  * on (`VITE_MOCK=0`) and `fetch` answers as the server does. The mock appears at the end, where it
  * must refuse what the server refuses.
  */
