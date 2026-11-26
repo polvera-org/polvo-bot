@@ -534,8 +534,16 @@ is written for reviewers by the chat's own agent, not copied from its reply to t
   conversation itself, with the same prompt, cap and checks. The ask and its answer stay in the
   agent's conversation, so its next turn can see them; they are not shown in the chat. This ask
   takes the folder's run lock: it is not made while a run of the chat is going, and a message the
-  owner sends meanwhile starts when it ends (about 90 seconds at most). Antigravity cannot run read-only,
-  so its ask is refused and the plain writeup is used. A harness that cannot resume is not asked.
+  owner sends meanwhile starts when it ends (about 90 seconds at most). A harness that cannot
+  resume is not asked.
+- **Antigravity** cannot run read-only: it changes files in its folder without asking. It is
+  asked the same way as a harness that cannot fork, but with edit permission and a check of the
+  folder around the ask: every command, write outside the folder or tool it asks for in that run
+  is refused without a card, and polvo compares the folder's files before and after. If the ask
+  changed any file, its answer is not used, the plain writeup is, and the files it changed are put
+  back as they were; the chat's uncommitted work stays as it was. If polvo cannot put them back,
+  it leaves the folder as it is and logs a warning. A chat with no folder (scratch) is not asked.
+  `docs/security.md` has the details.
 - **The plain writeup** lists the changed files. Its summary says "polvo got no description of
   this change from the agent, so it lists what changed." when the agent was not asked or did not
   answer in time, and "The agent's description of this change could not be used, so polvo lists
