@@ -32,6 +32,7 @@ const harness = createAcpHarness(codexProfile, {
 | `src/bridge.ts` | `session/request_permission` → the answer. |
 | `src/probe.ts` | the health check's conversation. |
 | `src/local.ts` | **the only file that touches the host**: pinned artifacts, homes, the control-file strip, argv and env, and the kernel's duplex launcher. Sandcrab replaces this file and the transport. |
+| `src/skills.ts` | the agent's skills as SKILL.md folders (the layout Claude's plugin uses, `skillDirName`, `skillMarkdown`, shared with it) and the run's skills folder. Pure. |
 | `src/computer.ts` | a computer run's checks: pinned artifacts under the harness root, the engine's env unchanged. Pure. |
 | `src/harness.ts` | `createAcpHarness`: start, resume, prepare, probe, models, billing, approvals, `withUpstreamAuth`, the sign-in loan. |
 | `src/settings.ts` | the `approvals` plugin setting, shared by every ACP plugin, |
@@ -44,7 +45,7 @@ One process per run; a run is one `session/prompt`.
 
 1. `initialize` (protocol version 1, no file system and no terminal offered to the agent). Any
    other version refuses the run (`retry: false`).
-2. `session/new` with the run's folder, its extra folders, polvo's MCP server (`profile.mcpServer`;
+2. `session/new` with the run's folder, its extra folders (then the skills folder, below), polvo's MCP server (`profile.mcpServer`;
    the bearer token travels only inside this message, never on argv or in env), `_meta` from
    `profile.sessionMeta`, and for `persona: "std"` the instructions as `systemPrompt` (append).
    A resume uses `session/resume`, or `session/load` when resume is not offered (the replayed
@@ -145,6 +146,7 @@ order above checks them.
   folder at cleanup, is emptied as the run user (`find -P … -delete`), then by the host (`find -P`,
   never following a link), then removed with `rmdir`; its parent is the runDir or a 2750 folder,
   which no run user can write. A cleanup error is logged, never fatal.
+- Skills (`profile.skills: "extraRoot"`, see "Skills" below): written after the homes.
 - Env: `req.env`, then the homes' env, then the sign-in (`profile.auth.env`, or
   `profile.proxyEnv` through the model proxy), then `launch().env`. argv is `launch().argv` plus
   the homes' args; a secret on it refuses the run.
@@ -158,6 +160,37 @@ order above checks them.
   run, with the delete's error and "remove it from the workspace, or reset the workspace". When
   something was removed, the agent's
   instructions get one line saying so.
+
+## Skills
+
+For a profile with `skills: "extraRoot"` (Codex, Antigravity) the base delivers the agent's skills
+(`req.skills`). Both agents load `<folder>/.agents/skills/<name>/SKILL.md` from every folder of
+the session's `additionalDirectories` (probed 2026-11-26: Codex 0.171.0 through adapter 2.12.0,
+whose `refreshSkills` makes them Codex skill roots; Antigravity 1.5.17). Each listed a planted
+skill, read its SKILL.md and followed it, on `session/new` and on `session/resume`, and a folder
+left out on the next resume took its skill with it.
+
+- **What.** One folder per skill named by `skillDirName` (`-2`, `-3` for a repeat), its SKILL.md
+  with `name` and `description` front matter (`skillMarkdown`), then its bundled files; a bundled
+  file that escapes its folder refuses the run (`bad_path`). The layout of Claude's skills plugin.
+- **Where.** `<stateDir>/<profile id>/skills/<hash>/.agents/skills/…`, the hash of every file in
+  it: a run with the same skills gets the same path (the agent's skill list, and so the prompt
+  cache, stay as they were); a changed or removed skill is a new folder without it; agents of one
+  space with other skills never share one. Not in `req.runDir`: Codex reads a file with a shell
+  command it asks the host about, and the bridge refuses any request that names the run's folder.
+  Not in `CODEX_HOME/skills` or the `--gemini-dir`: the runs of a space share CODEX_HOME, and the
+  run can write both. The folder is added after `req.extraDirs` to `additionalDirectories` on new,
+  resume and load; it is not stripped (it is not a checkout).
+- **Who may change it.** The folder, everything in it and every folder above it up to the state
+  folder are the host's, 2750 (the run's group enters and reads, never writes); files 0640. It may
+  not lie inside a `homes` folder (`bad_path`). Since no run can write there, the host writes and
+  removes by path. A new folder is written under `.new-<uuid>` and renamed into place whole, so a
+  run beside it sees all of it or none; when another run put the same folder first, its copy wins.
+- **Kept, then swept.** Not removed at cleanup (another run may use it). A run marks its folder
+  used (mtime) and removes the folders beside it unused for `SKILLS_KEEP_MS` (7 days), leftovers
+  of an unfinished write included. A session idle longer gets its folder written again.
+- **None** for a summary or untrusted run, a run with no skills, or no `req.stateDir`.
+- Profiles without `skills` get nothing from the base (Claude writes its own plugin).
 
 ## Computer runs
 
@@ -234,6 +267,11 @@ registerConformance(
 ```
 
 ## Not done here
+
+- Skills: the agents' own built-in skills still show (Codex: `imagegen`, `openai-docs`,
+  `skill-creator`, `skill-installer`; Antigravity: six of its own). Codex hides its built-ins
+  with the config `skills.bundled.enabled = false` (probed: the model then listed only polvo's);
+  not set, the owner decides. No such switch was found for Antigravity.
 
 - No real agent has been run through this package. The three profiles (Claude, Codex,
   Antigravity) are later steps.

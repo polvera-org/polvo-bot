@@ -30,6 +30,14 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
   `<stateDir>/codex/login/auth.json`; for a development login at `<login home>/.codex/auth.json`;
   for an API key at `<runDir>/codex-login/auth.json`, where the adapter's API-key login is written
   and removed with the run, so a key taken off the settings page is not used again.
+- **Skills.** The agent's skills reach Codex through the base (`skills: "extraRoot"`, see
+  `@polvo/acp`'s README): a folder `<stateDir>/codex/skills/<hash>` the run can read and not
+  change, given as a session folder; the adapter makes its `.agents/skills` a Codex skill root.
+  Not `CODEX_HOME/skills`: the launch empties it each run and the runs of a space share it. Codex
+  reads a skill with a shell command, so it asks the host like any other read (refused in a read
+  run). Its own built-ins (`imagegen`, `openai-docs`, `skill-creator`, `skill-installer`) are
+  extracted to `CODEX_HOME/skills/.system` and still listed; `skills.bundled.enabled = false` in
+  its config hides them (probed), not set.
 - **`.codex/`** is removed from the run's folder and every extra folder before each run
   (`controlFiles`; the adapter forces `trusted` on them, so no setting stops it, spike 3 C2).
 - **Mode.** Always `read-only` (`INITIAL_AGENT_MODE` and `session/set_mode` after new, resume and
@@ -150,6 +158,12 @@ production too (`CANCEL_WITH_RUN_USER`, review L4): in a busy space the last run
 
 `@agentclientprotocol/codex-acp` 2.12.0 bundling `@openai/codex` 0.171.0, in spike 3 only. The
 tests run the kernel's scripted ACP agent; nothing here has run the real adapter.
+
+Skills (2026-11-26, Codex 0.171.0, adapter 2.12.0, a probe client in read-only mode): a skill in
+`<additional directory>/.agents/skills` was listed, read (after an escalation the client allowed)
+and followed, on new and on resume; dropped on a later resume, it was gone. Codex also lists
+`CODEX_HOME/skills`, `$HOME/.agents/skills` and the checkout's `.agents/skills` (the last is not a
+control file here).
 
 Not verified against the real adapter: the API-key login through `DEFAULT_AUTH_REQUEST`, whether it
 writes through the `auth.json` link, and its egress hosts (`api.openai.com` is assumed); that Codex
