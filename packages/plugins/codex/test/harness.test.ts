@@ -15,7 +15,9 @@ import { CANCEL_WITH_RUN_USER, CANCEL_WITHOUT_RUN_USER, createCodexPlugin } from
 import {
   API_KEY_AUTH_REQUEST,
   CODEX_API_KEY_ENV,
+  CODEX_BASE_CONFIG,
   CODEX_HOME_CONTROL,
+  CODEX_SANDBOX_NOTE,
 } from "../src/profile.js";
 import {
   API_KEY,
@@ -75,12 +77,25 @@ describe("the codex launch", () => {
     expect(env[CODEX_API_KEY_ENV]).toBe(API_KEY);
     expect(env.DEFAULT_AUTH_REQUEST).toBe(API_KEY_AUTH_REQUEST);
     expect(env.DEFAULT_AUTH_REQUEST).not.toContain(API_KEY);
-    expect(env.CODEX_CONFIG).toBeUndefined();
+    expect(JSON.parse(env.CODEX_CONFIG!)).toEqual(CODEX_BASE_CONFIG);
     expect(JSON.stringify(argv)).not.toContain(API_KEY);
     expect(JSON.stringify(argv)).not.toContain(MCP.token);
     // The per-run HOME and sign-in folder went with the run; CODEX_HOME stays for resume.
     expect(existsSync(join(req.runDir, "codex-user"))).toBe(false);
     expect(lstatSync(codexHome).isDirectory()).toBe(true);
+  });
+
+  it("every run's config: bundled skills off, no login shell or snapshot, the sandbox note; Codex's default command environment", async () => {
+    const req = request();
+    await run(harness(), req);
+    const config = JSON.parse(launched(req).env.CODEX_CONFIG!) as Record<string, unknown>;
+    // Exact: no approval policy, sandbox, permission profile or `shell_environment_policy`.
+    expect(Object.keys(config).sort()).toEqual(["allow_login_shell", "developer_instructions", "features", "skills"]);
+    expect(config.skills).toEqual({ bundled: { enabled: false } });
+    expect(config.allow_login_shell).toBe(false);
+    expect(config.features).toEqual({ shell_snapshot: false });
+    expect(config.developer_instructions).toBe(CODEX_SANDBOX_NOTE);
+    expect(launched(req).env.CODEX_CONFIG).not.toContain(API_KEY);
   });
 
   it("links CODEX_HOME/auth.json to the run's own file for an API key, and to the login's file for a login", async () => {
