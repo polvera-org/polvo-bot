@@ -218,6 +218,7 @@ export function createClaudePlugin(): Plugin {
       sandbox: host.sandbox,
       billing: billingFromSettings(ctx.config),
       credential: credentialOf(ctx),
+      log: ctx.log,
     });
 
   const harnessFor = (ctx: SpaceContext): Harness => {
@@ -296,7 +297,7 @@ export function createClaudePlugin(): Plugin {
             key: "transport",
             kind: "select",
             label: "Transport",
-            help: "How polvo talks to Claude Code. CLI: one `claude -p` per run, as before. ACP: the pinned Claude Code ACP adapter driving the same CLI, with every permission request answered by polvo (cards in Ask, see Approvals). Untrusted, fork and computer runs always use the CLI.",
+            help: "How polvo talks to Claude Code. CLI: one `claude -p` per run, as before. ACP: the pinned Claude Code ACP adapter driving the same CLI, with every permission request answered by polvo (cards in Ask, see Approvals). Untrusted and fork runs always use the CLI.",
             options: [
               { value: "cli", label: "CLI" },
               { value: "acp", label: "ACP" },

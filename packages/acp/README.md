@@ -32,6 +32,7 @@ const harness = createAcpHarness(codexProfile, {
 | `src/bridge.ts` | `session/request_permission` → the answer. |
 | `src/probe.ts` | the health check's conversation. |
 | `src/local.ts` | **the only file that touches the host**: pinned artifacts, homes, the control-file strip, argv and env, and the kernel's duplex launcher. Sandcrab replaces this file and the transport. |
+| `src/computer.ts` | a computer run's checks: pinned artifacts under the harness root, the engine's env unchanged. Pure. |
 | `src/harness.ts` | `createAcpHarness`: start, resume, prepare, probe, models, billing, approvals, `withUpstreamAuth`, the sign-in loan. |
 | `src/settings.ts` | the `approvals` plugin setting, shared by every ACP plugin. |
 | `src/login.ts` | `AcpLoginRecipe`: the shape of the engine's file sign-in recipe, which a plugin exports for `apps/api` (a plugin never imports the engine), with `plainText` and `loginEnv` for writing one. |
@@ -153,6 +154,33 @@ order above checks them.
   run, with the delete's error and "remove it from the workspace, or reset the workspace". When
   something was removed, the agent's
   instructions get one line saying so.
+
+## Computer runs
+
+A computer run (`req.computer.box`, set only by the engine's gate, on top of `req.autonomy`;
+never an untrusted or summary run: `acpComputerRun`) gets what the Claude `cli` transport
+guarantees one (`src/computer.ts`), or is not started:
+
+- A profile without `computer` refuses it before anything is spawned (`retry: false`). Codex and
+  Antigravity do: each replaces HOME with a per-run folder, so the computer's HOME (tool homes,
+  the agent's own `~/.gitconfig`) never reaches their commands, and what they pass on to a command
+  (the broker's variables) is unchecked. The engine sends neither one a computer run today (no
+  `capabilities.autonomy`).
+- With `computer: { hostBins }` (Claude): every pinned artifact must resolve under
+  `/opt/polvo-harness` (`HARNESS_ROOT`, as `computerBin` on `cli`; `..` folded), except the
+  `hostBins` (node from the build path), which must lie outside every folder the run can write
+  (workdir, extra folders, memory, HOME, the run's folder, the state folder, TMPDIR); the program
+  started must be an absolute path outside those folders too; and every variable of `req.env`
+  must reach the agent unchanged: PATH (the agent's shims first, no build path in front), HOME,
+  git, proxy and broker variables. Anything else refuses the run (`bad_path` / `refused_run`, never
+  retried), naming the artifact or the variables, never a value.
+- Permissions: as for any run. A gate-approved run (`req.autonomy`) gets `allow_once` for every
+  request the order above reaches at step 6, each noted with `RunPermissions.allowed`; it is never
+  asked, and no bypass mode or option is ever chosen.
+
+Every run start logs `harness run start` with `runId`, `harness` (the profile id), `transport:
+"acp"`, `computer` and `autonomy`; the Claude plugin's `cli` harness logs the same line with
+`transport: "cli"`.
 
 ## Sign-in kinds
 

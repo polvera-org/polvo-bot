@@ -1,6 +1,7 @@
 // The `acp` transport against the kernel's scripted ACP agent (`fake-acp.mjs`): harness
 // conformance, the `_meta.claudeCode.options` it sends, tokens off argv, the runs that stay on
-// `cli`, a missing pinned CLI, approvals. No real adapter, CLI or network.
+// `cli`, a missing pinned CLI, approvals (computer runs: acp-computer.test.ts). No real adapter,
+// CLI or network.
 import { dirname } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
@@ -350,7 +351,6 @@ describe("routing and refusals", () => {
   it.each([
     ["untrusted", { profile: "untrusted" as const }],
     ["fork", { fork: true, conversationId: "c-1" }],
-    ["computer", { computer: { box: true, credential: false } }],
   ])("a %s run stays on cli", async (_name, over) => {
     const { cli, calls } = recordingCli();
     const req = request({ request: over });
@@ -465,9 +465,11 @@ describe("the plugin's transport setting", () => {
     made.push(base);
     // Served over ACP: never offered the MCP `permission` tool.
     expect(h.permissionToolFor?.(base)).toBe(false);
-    // Fork, untrusted and computer runs go to `cli`, which passes --permission-prompt-tool.
+    // Fork and untrusted runs go to `cli`, which passes --permission-prompt-tool.
     expect(h.permissionToolFor?.({ ...base, fork: true, conversationId: "c-1" })).toBe(true);
     expect(h.permissionToolFor?.({ ...base, profile: "untrusted" })).toBe(true);
+    // A computer run is served over ACP.
+    expect(h.permissionToolFor?.({ ...base, computer: { box: true, credential: true } })).toBe(false);
     await dispose();
     const off = await registered({ transport: "acp", permissionTool: false });
     expect(off.h.permissionToolFor?.({ ...base, fork: true, conversationId: "c-1" })).toBe(false);

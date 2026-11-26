@@ -170,6 +170,14 @@ export interface AcpProfile {
    * fields beyond `locations` and the diff (agy: `rawInput.Path`); never content or summaries.
    */
   unaskedWrites?: { readOnly: string; paths?(call: ToolCallView): string[] };
+  /**
+   * Set when the agent serves a computer run (`req.computer.box`) with the guarantees the Claude
+   * `cli` transport gives one (`computer.ts`): every pinned artifact under the harness root but
+   * `hostBins` (host tools such as node, outside every folder the run can write), and the
+   * engine's env (HOME and PATH included) passed through unchanged. Absent: a computer run is
+   * refused before the spawn, never retried.
+   */
+  computer?: { hostBins: string[] };
   auth: AcpAuthProfile;
   /** Model proxy env for a run with `req.modelProxy`. Absent: this agent has no proxy route. */
   proxyEnv?(proxy: { url: string; token: string }): Record<string, string>;
@@ -191,4 +199,6 @@ export interface AcpPluginOptions {
   extra?: Record<string, unknown>;
   /** How long the child may stay after the result before its group is killed. Default 2000. */
   settleMs?: number;
+  /** Where a computer run's pinned artifacts must lie. Default `/opt/polvo-harness`; tests only. */
+  harnessRoot?: string;
 }

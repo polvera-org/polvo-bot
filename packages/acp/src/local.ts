@@ -28,6 +28,7 @@ import {
 } from "@polvo/kernel";
 import { execCapture, runHarnessDuplex } from "@polvo/kernel/harness";
 
+import { acpComputerRun, checkComputerLaunch, HARNESS_ROOT } from "./computer.js";
 import { AcpError } from "./errors.js";
 import { PROBE_TIMEOUT_MS, createProbeDriver } from "./probe.js";
 import type { AcpAuth, AcpHomes, AcpLink, AcpPluginOptions, AcpProfile } from "./profile.js";
@@ -407,6 +408,7 @@ export async function prepareAcpRun(i: PrepareInput): Promise<{ prepared: Prepar
     const joined = argv.join("\u0000");
     if (secretsOf(req, auth).some((s) => joined.includes(s)))
       throw new AcpError("refused_run", `${profile.name}: a secret would be on the command line, so the run was not started.`);
+    if (acpComputerRun(req)) checkComputerLaunch({ req, profile, bins, argv, env, root: options.harnessRoot ?? HARNESS_ROOT });
     return { prepared: { argv, env, cleanup }, req };
   } catch (err) {
     await cleanup();
