@@ -327,9 +327,6 @@ export const ENGINE_AREAS = {
     { from: "harness-login/file.ts", to: "runs/harness-state.ts", why: "ensureHarnessState; the ownership work in this file goes with Sandcrab" },
     { from: "harness-login/file.ts", to: "runs/untrusted-home.ts", why: "defaultHomeOps; runs/untrusted-home.ts is on Sandcrab's deleted list" },
     // The core into product: temporary, each inversion of step 3 removes its lines.
-    { from: "sessions/actions/pull-requests.ts", to: "proposals/publish.ts", why: "publishBranch for a plain card; the file moves to sessions/", until: "3C" },
-    { from: "sessions/actions.ts", to: "proposals/publish.ts", why: "re-export of the remote names for a test; the file moves to sessions/", until: "3C" },
-    { from: "sessions/actions/ctx.ts", to: "checks/index.ts", why: "CHECKS_AUDIT_ACTION; the constant moves to sessions/writeup.ts", until: "3C" },
     { from: "sessions/actions.ts", to: "proposals/service.ts", why: "the session actions build the proposals service; the port replaces it", until: "3D" },
     { from: "sessions/actions/ctx.ts", to: "proposals/service.ts", why: "the Proposals type of the actions' context; the port replaces it", until: "3D" },
     { from: "sessions/actions/ctx.ts", to: "orchestration/refusals.ts", why: "refuseOnMergedChild's sentence; the refusal moves to orchestration/", until: "3D" },

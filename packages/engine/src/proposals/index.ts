@@ -41,8 +41,6 @@ export type {
   Proposals,
   ProposeInput,
 } from "./service.js";
-export { nextRemoteNames, publishBranch, remoteNameCandidates } from "./publish.js";
-export type { PublishBinding, PublishDeps, Published } from "./publish.js";
 export {
   BLOCKABLE,
   LOWER_LIVE,

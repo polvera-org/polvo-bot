@@ -57,7 +57,6 @@ export {
   isGithubUrl,
 } from "./actions/github.js";
 export { HELPER_SESSION_REFUSAL } from "./actions/ctx.js";
-export { nextRemoteNames, remoteNameCandidates } from "../proposals/publish.js";
 export { asEngineError, shortReason } from "./errors.js";
 export type { PublishedInfo } from "./errors.js";
 

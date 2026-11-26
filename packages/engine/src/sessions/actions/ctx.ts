@@ -14,7 +14,6 @@ import type { CheckoutRef, FilePatch, Release, Workspaces } from "@polvo/workspa
 
 import type { EngineApprovals } from "../../approvals/index.js";
 import type { EngineAudit } from "../../audit/index.js";
-import { CHECKS_AUDIT_ACTION } from "../../checks/index.js";
 import type { Spaces } from "../../core/context.js";
 import { EngineError } from "../../core/errors.js";
 import { MERGED_INTO_LEAD_REFUSAL, sentences } from "../../orchestration/refusals.js";
@@ -23,6 +22,7 @@ import type { SecretRedactor } from "../../redact/index.js";
 import type { IsComputerRun } from "../adopt.js";
 import type { PublishedInfo } from "../errors.js";
 import { checkoutRefOf, extraCheckoutRefOf } from "../workdir.js";
+import { CHECKS_AUDIT_ACTION } from "../writeup.js";
 import type { ChecksNote, Writeup, WriteupFacts, createWriteups } from "../writeup.js";
 import type { SessionActionsDeps } from "./types.js";
 

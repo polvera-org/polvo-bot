@@ -16,8 +16,8 @@ import type { CheckoutRef, CheckoutStatus, Workspaces } from "@polvo/workspaces"
 
 import type { ApprovalView } from "../../approvals/index.js";
 import { EngineError } from "../../core/errors.js";
-import { publishBranch, remoteNameCandidates } from "../../proposals/publish.js";
 import { asEngineError } from "../errors.js";
+import { publishBranch, remoteNameCandidates } from "../publish.js";
 import { branchSlug, composePrBody } from "../writeup.js";
 import type { Writeup } from "../writeup.js";
 import type { SessionActionsCtx } from "./ctx.js";
