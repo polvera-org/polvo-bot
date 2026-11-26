@@ -13,7 +13,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Memory and the sandbox](memory-and-sandbox.md) | Where an agent's memory lives and how the sandbox lets it in |
 | [Pages](pages.md) | How agents build small websites: build, private preview, publish with your OK |
 | [The Market](market.md) | Ready-made agents, skills and automations, and how updates keep your names and looks |
-| [Leads and children](orchestration.md) | A lead agent that runs children in parallel: the tools, reports, merge limits and the review queue, the check command, run slots, test databases, many chats per agent, Slack threads, children with no folder, commit and pull request text, the /office page |
+| [Leads and children](orchestration.md) | A lead agent that runs children in parallel: the tools, reports, merge limits and the Review page (what waits, Under way, your rhythm), the check command, run slots, test databases, many chats per agent, Slack threads, children with no folder, commit and pull request text, the /office page |
 | [GitHub](github.md) | Pull-request reviews and small fixes by a bot account: the token, repos, Auto review and Auto fix, limits, pause, escalations, what it never does, the safety rules |
 | [Notifications](notifications.md) | Notifications on your phone or computer: turning them on (iPhone: Home Screen first), what notifies, the test; for admins, the VAPID keys |
 | [Deleting data](deleting-data.md) | Deleting a space or the whole account, and what is left behind |
@@ -25,8 +25,8 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Architecture](architecture.md) | The apps and packages, how a message becomes a run, the event stream, the harness contract, the tool proxy, delegation, automations, pages, plugins, the data model |
 | [Coding standards](coding-standards.md) | TypeScript, module layout, naming, errors, tests, routes, migrations, the DTO contract, the frontend rules, interface copy, secrets |
 | [Patterns](patterns.md) | Recipes: add an API route, a web screen, a plugin, an automation step, a bundled agent or skill, an MCP tool |
-| [Writing a plugin](writing-a-plugin.md) | The plugin guide, with GitHub as the example: manifest, `apiVersion`, `uses`, the registry, deadlines and the failure ledger, `ctx.jobs`, nodes and per-instance automations, tools and `confirm`, bundled agents, untrusted runs, conformance |
-| [Security notes](security.md) | The two isolation modes, the threat model for agents on untrusted pull requests, enforced versus advisory controls, the model proxy, known limits |
+| [Writing a plugin](writing-a-plugin.md) | The plugin guide, with GitHub as the example: manifest, `apiVersion`, `uses`, the registry, deadlines and the failure ledger, `ctx.jobs`, nodes and per-instance automations, tools and `confirm`, bundled agents, untrusted runs, chats a channel keeps, harnesses over ACP, conformance |
+| [Security notes](security.md) | The two isolation modes, Work without asking and own sign-ins, the agent's computer, the threat model for agents on untrusted pull requests, enforced versus advisory controls, the model proxy, known limits |
 | [Design system](design-system.md) | Direction A in short: tokens, the four colours, no nested cards, icons, the character engine |
 | [Brief for coding agents](../AGENTS.md) | The rules for a coding agent working in this repository |
 
@@ -39,7 +39,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Security policy](../SECURITY.md) | How to report a vulnerability, and what counts |
 | [Code of conduct](../CODE_OF_CONDUCT.md) | Contributor Covenant 2.1 |
 | [Changelog](../CHANGELOG.md) | What changed |
-| [Roadmap](roadmap.md) | What comes next: the one-command install, the agent's computer, more coding agents |
+| [Roadmap](roadmap.md) | What comes next: the one-command install, the agent's computer in a box of its own |
 
 ## Package and app READMEs
 
@@ -59,7 +59,10 @@ The detail of each part lives next to its code.
 | Router and writing helpers | [packages/router](../packages/router/README.md) |
 | The catalog | [packages/bundles](../packages/bundles/README.md) |
 | Design kit | [packages/ui/DESIGN-A.md](../packages/ui/DESIGN-A.md), [theme](../packages/ui/src/theme/README.md) |
+| The base for ACP harnesses | [packages/acp](../packages/acp/README.md) |
 | Claude Code harness | [packages/plugins/claude](../packages/plugins/claude/README.md) |
+| Codex harness | [packages/plugins/codex](../packages/plugins/codex/README.md) |
+| Antigravity harness | [packages/plugins/antigravity](../packages/plugins/antigravity/README.md) |
 | Cursor harness | [packages/plugins/cursor](../packages/plugins/cursor/README.md) |
 | Slack | [packages/plugins/slack](../packages/plugins/slack/README.md) |
 | Research | [packages/plugins/research](../packages/plugins/research/README.md) |
