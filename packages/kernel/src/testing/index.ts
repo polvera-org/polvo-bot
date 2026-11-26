@@ -76,3 +76,11 @@ export { createToolContext, toolConformance, type ToolFixtures } from "./conform
 export { channelConformance, type ChannelFixtures } from "./conformance/channel.js";
 export { createNodeRunContext, nodeConformance, type NodeFixtures } from "./conformance/node.js";
 export { pluginConformance, type PluginFixtures } from "./conformance/plugin.js";
+export {
+  createFakeLauncher,
+  type FakeExecAnswer,
+  type FakeLauncher,
+  type FakeLauncherOptions,
+  type FakeLaunchCall,
+} from "./fake-launcher.js";
+export { launcherConformance, type LauncherConformanceOptions } from "./conformance/launcher.js";
