@@ -57,7 +57,7 @@ steps:
     title: "Workspaces go through the launcher"
     depends_on: [2a]
     artifacts: []
-    status: doing
+    status: done
 
   - id: 2c
     phase: implement
@@ -65,7 +65,7 @@ steps:
     title: "Checks, sandbox and recovery go through the launcher"
     depends_on: [2b]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: 2d
     phase: implement
