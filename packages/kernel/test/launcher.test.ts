@@ -8,8 +8,14 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  CHOOM_BIN,
   HOST,
   LauncherError,
+  NO_USERNS,
+  PRLIMIT_BIN,
+  PYTHON_BIN,
+  RUN_OOM_SCORE,
+  SETPRIV_BIN,
   addRunUserHold,
   bindLauncher,
   createLineSplitter,
@@ -17,10 +23,14 @@ import {
   currentLauncher,
   launchNetworkOf,
   launchSpecOf,
+  dropPrivileges,
   runIdentity,
+  withOomScore,
+  withProcessLimits,
+  type LaunchSpec,
   type SpawnFn,
 } from "../src/harness/index.js";
-import type { PreparedRun, RunRequest } from "../src/index.js";
+import type { PreparedRun, ProcessLimits, RunRequest } from "../src/index.js";
 import { launcherConformance, registerConformance, removeRunDirs, tempRunRequest } from "../src/testing/index.js";
 
 const made: RunRequest[] = [];
@@ -117,6 +127,20 @@ describe("the local launcher", () => {
     expect(spawned[2]!.args.slice(-3)).toEqual(["--", "/usr/bin/unshare", "-rn"]);
   });
 
+  it("reports a program that cannot start as not started, with the reason, and no orphan", async () => {
+    const h = createLocalLauncher().spawn({
+      label: "x",
+      argv: ["/nonexistent/polvo-nope"],
+      env: {},
+      cwd: "/",
+      as: runIdentity(null),
+      folders: [],
+    });
+    expect(h.started).toBe(false);
+    expect(h.orphan).toBeNull();
+    expect(await h.exit).toMatchObject({ code: null, spawnError: "ENOENT", unavailable: false });
+  });
+
   it("refuses a malformed spec before anything starts", async () => {
     const { spawnFn, spawned } = recordingSpawn();
     const launcher = createLocalLauncher({ spawnFn });
@@ -205,6 +229,96 @@ describe("the local launcher", () => {
     expect(launcher.capabilities().isolation).toEqual({ ok: true, reason: null });
     ok = false;
     expect(launcher.capabilities().isolation).toEqual({ ok: false, reason: "a line failed" });
+  });
+});
+
+// The command lines of local/privileges.ts. This is the only place their exact flags are asserted;
+// @polvo/workspaces' tests check they delegate here. Moved from harness.test.ts and
+// process-limits.test.ts with the functions.
+describe("the privilege drop", () => {
+  const GIB = 1024 ** 3;
+  const LIMITS: ProcessLimits = { processes: 1024, dataBytes: 8 * GIB, fileBytes: GIB, openFiles: 8192 };
+  const run = (over: Partial<LaunchSpec> = {}) => {
+    const { spawnFn, spawned } = recordingSpawn();
+    createLocalLauncher({ spawnFn }).spawn({
+      label: "run:x",
+      argv: ["claude", "-p"],
+      env: {},
+      cwd: "/",
+      as: runIdentity({ uid: 61000, gid: 61000 }),
+      folders: [],
+      ...over,
+    });
+    return spawned[0]!;
+  };
+
+  it("drops privileges through setpriv with every capability set cleared, never node's uid/gid", () => {
+    expect(dropPrivileges("claude", ["-p"], null)).toEqual({ bin: "claude", args: ["-p"] });
+    expect(dropPrivileges("claude", ["-p"], { uid: 2001, gid: 2002 })).toEqual({
+      bin: SETPRIV_BIN,
+      args: [
+        "--reuid=2001",
+        "--regid=2002",
+        "--clear-groups",
+        "--inh-caps=-all",
+        "--ambient-caps=-all",
+        "--bounding-set=-all",
+        "--no-new-privs",
+        "--",
+        PYTHON_BIN,
+        ...NO_USERNS,
+        "claude",
+        "-p",
+      ],
+    });
+    // Only the sandbox launcher may create a user namespace (review M1).
+    expect(
+      dropPrivileges("unshare", ["-rn"], { uid: 2001, gid: 2002 }, SETPRIV_BIN, { allowUserNamespace: true }).args.slice(-3),
+    ).toEqual(["--", "unshare", "-rn"]);
+    expect(SETPRIV_BIN).toBe("/usr/bin/setpriv");
+    expect(dropPrivileges("git", [], { uid: 1, gid: 1 }, "/opt/fake-setpriv").bin).toBe("/opt/fake-setpriv");
+
+    const spawned = run({ as: runIdentity({ uid: 2001, gid: 2002 }) });
+    expect(spawned.bin).toBe(SETPRIV_BIN);
+    expect(spawned.args).toEqual(dropPrivileges("claude", ["-p"], { uid: 2001, gid: 2002 }).args);
+    expect(spawned.opts).toMatchObject({ detached: true, env: {} });
+    expect(spawned.opts).not.toHaveProperty("uid");
+    expect(spawned.opts).not.toHaveProperty("gid");
+  });
+
+  it("prlimit runs inside setpriv, as the run user, with all four limits, then the CLI", () => {
+    expect(PRLIMIT_BIN).toBe("/usr/bin/prlimit");
+    expect(withProcessLimits("claude", ["-p"], null)).toEqual({ bin: "claude", args: ["-p"] });
+    expect(withProcessLimits("claude", ["-p"], LIMITS)).toEqual({
+      bin: PRLIMIT_BIN,
+      args: ["--nproc=1024", `--data=${8 * GIB}`, `--fsize=${GIB}`, "--nofile=8192", "--", "claude", "-p"],
+    });
+    const spawned = run({ limits: LIMITS });
+    expect(spawned.bin).toBe(SETPRIV_BIN);
+    const dash = spawned.args.indexOf("--");
+    expect(spawned.args.slice(0, dash)).toContain("--reuid=61000");
+    // NO_USERNS outermost (review M1): the child may not create a user namespace.
+    expect(spawned.args.slice(dash + 1)).toEqual([
+      PYTHON_BIN,
+      ...NO_USERNS,
+      PRLIMIT_BIN,
+      ...withProcessLimits("claude", ["-p"], LIMITS).args,
+    ]);
+  });
+
+  it("choom goes innermost: setpriv, then prlimit, then choom -n 800, then the CLI (G3)", () => {
+    expect(CHOOM_BIN).toBe("/usr/bin/choom");
+    expect(RUN_OOM_SCORE).toBe(800);
+    expect(withOomScore("claude", ["-p"], null)).toEqual({ bin: "claude", args: ["-p"] });
+    expect(withOomScore("claude", ["-p"], 800)).toEqual({ bin: CHOOM_BIN, args: ["-n", "800", "--", "claude", "-p"] });
+    expect(() => withOomScore("claude", [], 2000)).toThrow(/oom score/);
+    const { bin, args } = run({ limits: LIMITS, oomVictim: true });
+    expect(bin).toBe(SETPRIV_BIN);
+    const afterDrop = args.slice(args.indexOf("--") + 1 + 1 + NO_USERNS.length);
+    expect(afterDrop[0]).toBe(PRLIMIT_BIN);
+    expect(afterDrop.slice(afterDrop.indexOf("--") + 1)).toEqual([CHOOM_BIN, "-n", "800", "--", "claude", "-p"]);
+    // No run user, no choom: the app's own processes are not offered to the OOM killer first.
+    expect(run({ as: runIdentity(null), oomVictim: true })).toMatchObject({ bin: "claude", args: ["-p"] });
   });
 });
 

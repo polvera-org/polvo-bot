@@ -71,6 +71,8 @@ const byScenario =
     ({ ...scenarioScripts, ...scripts })[req.env.FAKE_SCENARIO as HarnessScenario] ??
     fakeScripts.reply();
 const fakeFixtures = {
+  // The fake plays its script in this process: it starts no child for the launcher to see.
+  inProcess: true,
   request(scenario: HarnessScenario) {
     const req = request(scenario === "resume" ? { conversationId: "conv-earlier" } : {});
     req.env.FAKE_SCENARIO = scenario;
@@ -348,7 +350,7 @@ describe("harness conformance catches adapters that break the contract", () => {
       createFakeHarness({ defaultScript: byScenario() }),
       fakeFixtures,
     );
-    expect(passed).toHaveLength(12);
+    expect(passed).toHaveLength(13);
   });
 
   it("a secret on argv, a leaked host env and files left behind", async () => {
@@ -359,7 +361,7 @@ describe("harness conformance catches adapters that break the contract", () => {
       token: "t".repeat(64),
       tools: [],
     };
-    const withMcp: HarnessFixtures = { request: (s) => ({ ...fakeFixtures.request(s), mcp }) };
+    const withMcp: HarnessFixtures = { inProcess: true, request: (s) => ({ ...fakeFixtures.request(s), mcp }) };
     const patched = (prepare: Harness["prepare"]): Harness =>
       Object.assign(Object.create(fake) as Harness, { prepare });
 

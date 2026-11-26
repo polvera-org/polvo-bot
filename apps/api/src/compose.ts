@@ -43,6 +43,7 @@ import type {
 } from "@polvo/engine";
 import { Budget, BundledAgents, PluginFailures, Redact, createKernel } from "@polvo/kernel";
 import type { Kernel, Plugin } from "@polvo/kernel";
+import { bindLauncher, createLocalLauncher } from "@polvo/kernel/harness";
 import {
   createDbPagesRepo,
   createDbSpaceResolver,
@@ -212,6 +213,10 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     log: log.child({ area: "workspaces" }),
     ...(loopbackGitBase ? { allowLoopbackHttp: { base: loopbackGitBase } } : {}),
   });
+  // Every process the app starts goes through this launcher (@polvo/kernel/harness): bound for
+  // the whole process before anything below can start one, put back when the app stops. Nothing
+  // proves its capabilities yet: the gates still read the self-test.
+  const unbindLauncher = bindLauncher(createLocalLauncher());
   let egress: EgressProxy | null = null;
   let egressPort: number | null = null;
   // Each CONNECT's decision goes to the engine's egress log (`run_egress`, agent's computer design
@@ -257,6 +262,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   } catch (err) {
     if (egress) await egress.close();
     await database.close();
+    unbindLauncher();
     throw err;
   }
 
@@ -515,6 +521,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
         await harnessLogin.close();
         if (egress) await egress.close();
         await database.close();
+        unbindLauncher();
       })();
       return stopped;
     },

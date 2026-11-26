@@ -1,13 +1,15 @@
 // The privilege drop, for real (design 3.1, 7.4): a child started through the kernel's one setpriv
 // line (`dropPrivileges`, via `probeChildCaps` and `execCapture`) as a pool uid holds nothing and
-// cannot get anything back. And the process that starts runs holds what the entrypoint gave the
-// API, nothing more. Inside the workspace container only (support.ts).
+// cannot get anything back. The local launcher passes its conformance suite as a pool uid. And the
+// process that starts runs holds what the entrypoint gave the API, nothing more. Inside the
+// workspace container only (support.ts).
 import { readFile, readdir } from "node:fs/promises";
 
-import { dropPrivileges, execCapture, probeChildCaps } from "@polvo/kernel/harness";
+import { createLocalLauncher, dropPrivileges, execCapture, probeChildCaps, runIdentity } from "@polvo/kernel/harness";
+import { launcherConformance, registerConformance } from "@polvo/kernel/testing";
 import { describe, expect, it } from "vitest";
 
-import { A, B, IN_CONTAINER, as } from "./support.js";
+import { A, B, IN_CONTAINER, SWEPT, as } from "./support.js";
 
 const CAP_FIELDS = ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"] as const;
 /** CAP_NET_ADMIN's bit (linux/capability.h). */
@@ -32,6 +34,10 @@ async function apiPid(): Promise<number> {
   }
   throw new Error("the API is not running in this container");
 }
+
+describe.skipIf(!IN_CONTAINER)("isolation: the local launcher as a pool uid", () => {
+  registerConformance(launcherConformance(() => createLocalLauncher(), { as: runIdentity(SWEPT) }), it);
+});
 
 describe.skipIf(!IN_CONTAINER)("isolation: the privilege drop", () => {
   it("gives a pool uid's child all five capability sets zero", async () => {

@@ -98,7 +98,7 @@ export async function linkSignIn(
   from: string,
   home: string,
   req: Pick<RunRequest, "runAs">,
-  o: Pick<HomeCheckOptions, "spawnFn"> = {},
+  o: Pick<HomeCheckOptions, "launcher"> = {},
 ): Promise<void> {
   for (const rel of SIGN_IN_PATHS) {
     const target = join(from, rel);

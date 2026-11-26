@@ -1,15 +1,11 @@
-// Process helpers for harness adapters that are not the launcher itself: what a limit stop
-// means, a short captured command (`execCapture`), the capability probe. The process plumbing is
-// the local launcher's (local/); its old names are re-exported from here for the callers that
-// still import them from this file.
-import {
-  dropPrivileges,
-  nodeSpawn,
-  SETPRIV_BIN,
-  spawnHarness,
-  type ProcExit,
-  type SpawnFn,
-} from "./local/index.js";
+// Process helpers for harness adapters on top of the launcher: what a limit stop means, a short
+// captured command (`execCapture`), the capability probe. The process plumbing is the local
+// launcher's (local/).
+import { resolve } from "node:path";
+
+import { currentLauncher } from "./bound.js";
+import { HOST, runIdentity, type Launcher } from "./launcher.js";
+import { createLocalLauncher, type ProcExit } from "./local/index.js";
 import type { ProcessLimits, RunAs } from "../points/harness.js";
 
 export { binOutsideHomeError } from "./launch-spec.js";
@@ -48,41 +44,29 @@ const CAP_FIELDS = ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"];
 /**
  * Capability sets of a process started exactly like a harness child (Linux: reads its own
  * /proc/self/status). Resolves e.g. `{ CapEff: '0000000000000000', ... }`; rejects when the probe fails.
- * `setprivBin` is for tests, like `dropPrivileges`' own.
+ * `setprivBin` is for tests, like `dropPrivileges`' own, until they pass a `launcher`.
  */
-export function probeChildCaps(
+export async function probeChildCaps(
   runAs: RunAs | null | undefined,
-  { spawnFn = nodeSpawn, setprivBin = SETPRIV_BIN }: { spawnFn?: SpawnFn; setprivBin?: string } = {},
+  o: { launcher?: Launcher; setprivBin?: string } = {},
 ): Promise<Record<string, string>> {
-  const cmd = dropPrivileges("/bin/cat", ["/proc/self/status"], runAs, setprivBin);
-  return new Promise((resolve, reject) => {
-    const child = spawnFn(cmd.bin, cmd.args, {
-      env: { PATH: "/usr/bin:/bin" },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let out = "";
-    let err = "";
-    child.stdout!.on("data", (b: Buffer | string) => {
-      out += String(b);
-    });
-    child.stderr!.on("data", (b: Buffer | string) => {
-      err += String(b);
-    });
-    child.on("error", (e: NodeJS.ErrnoException) =>
-      reject(new Error(`cap probe could not start: ${e.code ?? e.message}`)),
-    );
-    child.on("close", (code) => {
-      if (code !== 0) {
-        reject(new Error(`cap probe exited ${code}: ${err.trim().slice(0, 200)}`));
-        return;
-      }
-      const caps: Record<string, string> = {};
-      for (const m of out.matchAll(/^(Cap\w+):\s*([0-9a-f]+)$/gm)) {
-        if (CAP_FIELDS.includes(m[1]!)) caps[m[1]!] = m[2]!;
-      }
-      resolve(caps);
-    });
+  const launcher =
+    o.launcher ?? (o.setprivBin ? createLocalLauncher({ bins: { setpriv: o.setprivBin } }) : currentLauncher());
+  const r = await launcher.exec({
+    label: "probe:child-caps",
+    argv: ["/bin/cat", "/proc/self/status"],
+    env: { PATH: "/usr/bin:/bin" },
+    cwd: "/",
+    as: runAs ? runIdentity(runAs) : HOST,
+    timeoutMs: 30_000,
   });
+  if (r.spawnError) throw new Error(`cap probe could not start: ${r.spawnError}`);
+  if (r.code !== 0) throw new Error(`cap probe exited ${r.code}: ${r.stderr.trim().slice(0, 200)}`);
+  const caps: Record<string, string> = {};
+  for (const m of Buffer.from(r.stdout).toString("utf8").matchAll(/^(Cap\w+):\s*([0-9a-f]+)$/gm)) {
+    if (CAP_FIELDS.includes(m[1]!)) caps[m[1]!] = m[2]!;
+  }
+  return caps;
 }
 
 export interface ExecResult {
@@ -95,10 +79,23 @@ export interface ExecResult {
   error: string | null;
 }
 
+/** Captured stdout of `execCapture`: more is cut off and the command stopped. */
+const EXEC_CAPTURE_MAX_BYTES = 8 * 1024 * 1024;
+
+/** Stdout as `readline` gave it before: lines without their `\n` (or `\r\n`), joined by `\n`. */
+function joinedLines(bytes: Uint8Array): string {
+  const text = Buffer.from(bytes).toString("utf8");
+  const lines = text.split("\n").map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
+  if (lines.at(-1) === "") lines.pop();
+  return lines.join("\n");
+}
+
 /**
  * Runs a short command and captures its output, for `Harness.probe` (`claude --version`). Exact
- * env, own process group, killed as a tree at the timeout. Never rejects. With `runAs` it runs as
- * that user, through the same privilege drop as a harness child.
+ * env, own process group, killed as a tree at the timeout and when it ends, stdout capped at
+ * 8 MiB. Through `launcher.exec` (default: the bound launcher). Never rejects for a command that
+ * fails; rejects with `LauncherError` for a spec no launcher may start. With `runAs` it runs as
+ * that user, held for the engine's sweep, through the same privilege drop as a harness child.
  */
 export async function execCapture(
   bin: string,
@@ -109,41 +106,37 @@ export async function execCapture(
     cwd?: string;
     stdin?: string;
     runAs?: RunAs | null;
-    spawnFn?: SpawnFn;
+    launcher?: Launcher;
   },
 ): Promise<ExecResult> {
-  const lines: string[] = [];
-  const proc = spawnHarness({
-    bin,
-    args,
+  const r = await (opts.launcher ?? currentLauncher()).exec({
+    label: `exec:${bin}`,
+    argv: [bin, ...args],
     env: opts.env,
-    onLine: (line) => lines.push(line),
-    ...(opts.cwd ? { cwd: opts.cwd } : {}),
-    ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
-    ...(opts.runAs ? { runAs: opts.runAs } : {}),
-    ...(opts.spawnFn ? { spawnFn: opts.spawnFn } : {}),
+    // A relative or absent cwd is the app's own, as before the launcher.
+    cwd: resolve(opts.cwd ?? process.cwd()),
+    as: opts.runAs ? runIdentity(opts.runAs) : HOST,
+    timeoutMs: opts.timeoutMs ?? 10_000,
+    killGraceMs: 500,
+    maxOutputBytes: EXEC_CAPTURE_MAX_BYTES,
+    ...(opts.stdin !== undefined ? { input: opts.stdin } : {}),
   });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    void proc.cancel(500);
-  }, opts.timeoutMs ?? 10_000);
-  const exit = await proc.exit;
-  clearTimeout(timer);
-  const error = exit.spawnError
-    ? exit.spawnError
-    : timedOut
+  const error = r.spawnError
+    ? r.spawnError
+    : r.timedOut
       ? "timeout"
-      : exit.code === 0
-        ? null
-        : exit.signal
-          ? `signal ${exit.signal}`
-          : `exit ${exit.code}`;
+      : r.overflow
+        ? "output too large"
+        : r.code === 0
+          ? null
+          : r.signal
+            ? `signal ${r.signal}`
+            : `exit ${r.code}`;
   return {
     ok: error === null,
-    code: exit.code,
-    stdout: lines.join("\n"),
-    stderr: exit.stderrTail,
+    code: r.code,
+    stdout: joinedLines(r.stdout),
+    stderr: r.stderr,
     error,
   };
 }
