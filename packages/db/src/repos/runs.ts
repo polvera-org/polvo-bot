@@ -367,6 +367,26 @@ export async function lastContextTokens(db: Db, sessionId: string): Promise<numb
   return Number.isFinite(n) ? n : null;
 }
 
+/**
+ * Whether the session's newest run other than `exceptRunId` recorded `context.compacted`: its
+ * harness compacted the conversation by itself, so what the segment's first message carried may
+ * be summarised away. Runs are ordered as `lastContextTokens` orders them.
+ */
+export async function lastRunCompacted(
+  db: Db,
+  sessionId: string,
+  exceptRunId: string,
+): Promise<boolean> {
+  const row = await db.one(sql`
+    SELECT 1 AS hit FROM run_events e
+    WHERE e.type = 'context.compacted' AND e.run_id = (
+      SELECT r.id FROM runs r WHERE r.session_id = ${sessionId} AND r.id <> ${exceptRunId}
+      ORDER BY r.created_at DESC, r.seq DESC
+      LIMIT 1)
+    LIMIT 1`);
+  return row != null;
+}
+
 /** Throws unless the row exists; for callers that already know it does. */
 export async function requireRun(db: Db, id: string): Promise<Run> {
   return runRow(one(await db.all(sql`SELECT * FROM runs WHERE id = ${id}`), `run ${id}`), db.kind);

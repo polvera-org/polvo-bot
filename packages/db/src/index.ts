@@ -309,6 +309,7 @@ export const {
   listRunEvents,
   listAgentRunsSince,
   lastContextTokens,
+  lastRunCompacted,
   requireRun,
 } = spaceFns(runs);
 export { runSpend } from "./repos/runs.js";

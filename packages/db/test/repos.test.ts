@@ -88,6 +88,7 @@ import {
   finishRun,
   getActiveRun,
   getRun,
+  lastRunCompacted,
   listRunEvents,
   markRunRunning,
 } from "../src/repos/runs.js";
@@ -417,6 +418,37 @@ describe.skipIf(!reachable)("repositories", () => {
       ]).toEqual([500, 500, 0]);
       expect(leaf!.rootRunId).toBe(ids[0]);
       expect(runSpend(root!)).toBe(500);
+    });
+
+    it("lastRunCompacted: only the session's newest other run counts", async () => {
+      const s = await withSpaceDb(S, (db) => createSession(db, { agentId: agent.id, title: "c" }));
+      const run = async (events: string[]) => {
+        const r = await withSpaceDb(S, (db) =>
+          createRun(db, { sessionId: s.id, agentId: agent.id, harness: "claude" }),
+        );
+        if (!r.ok) throw new Error("run");
+        await withSpaceDb(S, (db) =>
+          appendRunEvents(
+            db,
+            r.run.id,
+            events.map((type, i) => ({ seq: i + 1, type, data: {} })),
+          ),
+        );
+        await withSpaceDb(S, (db) => finishRun(db, r.run.id, { status: "succeeded" }));
+        return r.run.id;
+      };
+      const compacted = (except: string) =>
+        withSpaceDb(S, (db) => lastRunCompacted(db, s.id, except));
+      const other = randomUUID();
+      expect(await compacted(other)).toBe(false);
+      const first = await run(["run.status", "context.compacted", "text.delta"]);
+      expect(await compacted(other)).toBe(true);
+      // The run asking is never its own "last run".
+      expect(await compacted(first)).toBe(false);
+      await new Promise((r) => setTimeout(r, 5));
+      const second = await run(["run.status", "text.delta"]);
+      expect(await compacted(other)).toBe(false);
+      expect(await compacted(second)).toBe(true);
     });
   });
 
