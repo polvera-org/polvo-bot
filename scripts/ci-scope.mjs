@@ -80,6 +80,11 @@ export const ISOLATION_PATHS = [
   // What apps/api/test/isolation runs for real: purging a space's files, and `polvo verify`.
   "apps/api/src/purge.ts",
   "apps/api/src/ops/",
+  // The launcher the API binds and proves, and the sweep of the sign-in uid it wires.
+  "apps/api/src/compose.ts",
+  "apps/api/src/compose/harness.ts",
+  // Run by the pool-uid suite (packages/engine/test/isolation/privilege-drop.test.ts).
+  "packages/kernel/src/testing/conformance/launcher.ts",
   "scripts/test-isolation.mjs",
 ];
 /** ISOLATION_PATHS as one regex. */
