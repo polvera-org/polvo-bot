@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import type { Server } from "node:net";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
+import { createFakeHarness, createFakeLauncher, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import type { RunEvent, RunRequest, UpstreamAuth } from "@polvo/kernel";
 import { getRun, updateAgent } from "@polvo/db";
@@ -154,6 +154,28 @@ describe.skipIf(!reachable)("work without asking, as the runner wires it", () =>
     const r2 = await t2.engine.runs.start(t2.space, { agentId: a2.id, prompt: "Fix it.", origin: owner(t2.ownerId) });
     await t2.done(r2.runId);
     expect(autonomyNotices(await t2.events(r2.runId))).toEqual([HOST_NO]);
+  });
+
+  // 01-launcher spec, 2e: the gate reads the launcher's capabilities at each decision, never a
+  // copy: a proof that changes between two runs (a `polvo verify` that failed, or passed) changes
+  // the second run's answer and the switch's text at once.
+  it("reads the launcher's capabilities at each run: a proof that flips between two runs flips the second", async () => {
+    const h = autonomous("auto-caps-flip");
+    const DOWN = { ok: false, reason: "A wall did not hold on this test server, so agents always ask." };
+    const launcher = createFakeLauncher({ capabilities: { isolation: DOWN } });
+    const t = await startEngine({ space: await db.space(), harnesses: [h], launcher });
+    engines.push(t);
+    expect(t.engine.runs.autonomyHost()).toBe(DOWN.reason);
+    expect((await runOnce(t, h)).notices).toEqual([`Asks as usual: ${DOWN.reason}`]);
+    launcher.setCapabilities({ isolation: { ok: true, reason: null } });
+    expect(t.engine.runs.autonomyHost()).toBeNull();
+    // Past the host's half, the run's own: this engine has no run user, so still no, for that reason.
+    const second = await runOnce(t, h);
+    expect(second.req.autonomy).toBeUndefined();
+    expect(second.notices).toEqual(["Asks as usual: This run has no separate run user, so it asks as usual."]);
+    launcher.setCapabilities({ isolation: DOWN });
+    expect(t.engine.runs.autonomyHost()).toBe(DOWN.reason);
+    expect((await runOnce(t, h)).notices).toEqual([`Asks as usual: ${DOWN.reason}`]);
   });
 
   // M1: the three ways a run has no per-run model proxy grant. In each, the request reaches the

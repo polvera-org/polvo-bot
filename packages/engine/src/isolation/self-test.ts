@@ -17,16 +17,18 @@
 // The result lives in this process's memory only: never written to disk, so a later process
 // cannot inherit a pass it did not earn. `run()` again re-tests. Outside the workspace container
 // (or with isolation `none`) nothing privileged runs and the answer is "not applicable", never a
-// pass. `isolationProven` is the one predicate later steps (autonomy, W11) read.
+// pass. `isolationProof` turns it into the launcher's capabilities, which the gates (autonomy,
+// W11, and the computer) read; `isolationProven` and `computerSelfTestPassed` are its two halves.
 //
 // The computer lines (agent-computer design 5.1, G1 and G2) run in the same pass when the caller
 // gives `computer`: a pool uid cannot read the API's env, reach the database, reach the API or
 // pages ports on any of the container's addresses, or read a file it does not own under the data
 // folder, /run or the harness volume. They sit in `computerLines`, apart from `lines`: a failure
-// there closes the computer gate (`computerSelfTestPassed`) and nothing else. No line names a
+// there closes the computer gate (`computer` in `isolationProof`) and nothing else. No line names a
 // value it read: the database is shown as host and port, never its URL.
 import { errorMessage } from "@polvo/base";
 import type { Logger, RunAs } from "@polvo/kernel";
+import type { Capability, LauncherCapabilities } from "@polvo/kernel/harness";
 
 import type { EngineConfig } from "../core/context.js";
 import { apiPortLine, dataLine, dbLine, environLine } from "./lines-computer.js";
@@ -352,4 +354,44 @@ export function computerSelfTestPassed(
   for (const id of COMPUTER_CHECK_IDS)
     if (!lines.some((l) => l.id === id && l.ok)) failed.push(id);
   return { passed: failed.length === 0, failed };
+}
+
+/** Why the walls are not proven, for each cause the host can have. Shown under the agent's switch. */
+export const ISOLATION_NONE_REASON =
+  "This server runs agents without isolation (POLVO_ISOLATION=none), so they always ask.";
+export const NOT_IN_CONTAINER_REASON =
+  "This server does not run in polvo's workspace container, so agents always ask.";
+export const SELF_TEST_NOT_PASSED_REASON =
+  "The isolation self-test has not passed on this server (polvo verify), so agents always ask.";
+
+/**
+ * What the self-test proves, as the local launcher's capabilities (`LocalLauncher.prove`): the
+ * host calls it on every `capabilities()`, so a later run of the self-test (`polvo verify`) opens
+ * or shuts the gates at once. `isolation` is `isolationProven`, with the cause the host has as
+ * its reason; `computer` is `computerSelfTestPassed`, naming what did not pass. `selfTest` null:
+ * nothing was tested (a host without the self-test, test engines), so isolation is never proven.
+ */
+export function isolationProof(
+  config: Pick<EngineConfig, "isolation" | "workspaceContainer">,
+  selfTest: Pick<IsolationSelfTest, "report"> | null | undefined,
+): Pick<LauncherCapabilities, "isolation" | "computer"> {
+  const isolation: Capability = isolationProven(config, selfTest)
+    ? { ok: true, reason: null }
+    : {
+        ok: false,
+        reason:
+          config.isolation !== "users"
+            ? ISOLATION_NONE_REASON
+            : config.workspaceContainer !== true
+              ? NOT_IN_CONTAINER_REASON
+              : SELF_TEST_NOT_PASSED_REASON,
+      };
+  const c = computerSelfTestPassed(config, selfTest);
+  const computer: Capability = c.passed
+    ? { ok: true, reason: null }
+    : {
+        ok: false,
+        reason: `The computer self-test has not passed on this server (polvo verify): ${c.failed.join(", ")}.`,
+      };
+  return { isolation, computer };
 }
