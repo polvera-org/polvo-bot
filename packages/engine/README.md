@@ -2,9 +2,10 @@
 
 Runs, sessions, the event log, the MCP tool proxy, approvals, and the safety layer they stand
 on. It provides the kernel's service keys at boot (`Runs`, `Tools`, `Approvals`, `Sessions`,
-`Budget`, `Intake`, `Audit`, `Redact`). Architecture sections 4 to 8 are the spec.
+`Budget`, `Intake`, `Audit`, `Redact`, `ManagedWorkspaces`, `Sandbox`, `RunNetwork`,
+`RunPermissions`). Architecture sections 4 to 8 are the spec.
 
-Imports `@polvo/kernel`, `@polvo/db`, `@polvo/workspaces` and node builtins. No fastify, no
+Imports `@polvo/kernel`, `@polvo/db`, `@polvo/workspaces`, `@polvo/base` and node builtins. No fastify, no
 plugin, no `@polvo/shared`.
 
 ## Layout
@@ -784,8 +785,8 @@ left alone; there is never a kill by pid alone. Runs whose process was stopped a
 
 ### Extension point (`src/extension/`)
 
-`src/delegation/` exports nothing yet. What it needs from the core is `EngineExtension`,
-registered with `engine.extend(ext)`:
+Product areas (`src/delegation/`, `src/orchestration/`, `src/proposals/`) register with the core
+through `EngineExtension`, via `engine.extend(ext)`:
 
 - `hostTools`: tools the host serves through the proxy (`delegate`). They run inside the hold
   mechanism, so `call` may take as long as a child run. `available(scope)` decides per run.
@@ -822,7 +823,7 @@ worked or not.
 
 ## What the API must call
 
-Construction, in this order (the composition root, step `assemble`):
+Construction, in this order (`apps/api/src/compose.ts`):
 
 1. `createSecretRedactor`, `createCredentialStore`, `createBudgetService`, `createWorkspaces`,
    `createEgressProxy` (+ `listen`) as in "Safety" above.
@@ -835,9 +836,10 @@ Construction, in this order (the composition root, step `assemble`):
    `kernel.services.provide(OrchestrationService, orchestration)`, `engine.provide()`,
    `await engine.start()` (which also checks the test server when `POLVO_TEST_PG_URL` is set, and
    fails when it is the live one). `provide()` registers `Runs`, `Sessions`, `Tools`, `Approvals`,
-   `Intake` and `Audit` (taken keys throw, as before), and `Budget` (the budget service passed to
-   `createEngine`) and `Redact` (its redactor) only when the host has not provided them: a host
-   that already did keeps its own. `Credentials` and `Workspaces` stay the host's job.
+   `Intake`, `Audit`, `RunNetwork`, `RunPermissions`, `ManagedWorkspaces` and `Sandbox` (taken keys
+   throw), and `Budget` (the budget service passed to `createEngine`) and `Redact` (its redactor)
+   only when the host has not provided them: a host that already did keeps its own. `Credentials`
+   and `Workspaces` stay the host's job.
 4. Per space: `await kernel.openSpace(space)` first, then `await engine.openSpace(space)`. It runs
    each extension's recovery hook (delegation's included) before its own; calling
    `delegation.recoverSpace(space)` first as well is harmless.
@@ -866,7 +868,7 @@ Routes:
 | Adds a workspace               | insert the row, then `engine.sessions.prepareWorkspace(space, id)`                                                                                           |
 | Stale folders                  | `engine.sessions.listStale(space)`                                                                                                                           |
 
-Notes for `assemble`:
+Notes for composition:
 
 - In development (`POLVO_ISOLATION=none`) harness conversations are keyed by working directory. A
   carried segment keeps its checkout path, and a resumed segment always runs in the path it
@@ -916,10 +918,9 @@ database and data directory. No process is actually killed.
 
 What the engine still works around:
 
-| Package         | Missing                                                           | What the engine does instead                               |
-| --------------- | ----------------------------------------------------------------- | ---------------------------------------------------------- |
-| `@polvo/kernel` | `ApprovalDraft` session actions are only `pr` and `discard`       | Push-only uses `pr` with `binding.kind = "push"`           |
-| `@polvo/shared` | Its mirror of `NOTICE_CODES` lacks the three `delegation_*` codes | The chat shows them as unknown notices until it is updated |
+| Package         | Missing                                                     | What the engine does instead                     |
+| --------------- | ----------------------------------------------------------- | ------------------------------------------------ |
+| `@polvo/kernel` | `ApprovalDraft` session actions are only `pr` and `discard` | Push-only uses `pr` with `binding.kind = "push"` |
 
 ## Deviations from the architecture
 

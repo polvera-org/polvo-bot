@@ -5,8 +5,8 @@ someone's behalf. People should start with [README.md](README.md) and
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Polvo is a self-hosted chat app. The owner talks to one main agent, Polvo, which leads a small
-team of agents. Agents run on harnesses the owner already has (Claude Code, Cursor). The app never
-runs the agent loop itself.
+team of agents. Agents run on harnesses the owner already has (Claude Code, Codex, Antigravity or
+Cursor). The app never runs the agent loop itself.
 
 ## Read first
 
@@ -46,9 +46,9 @@ for background; do not treat them as current instructions, and do not edit them.
   `docs/private/`, never in a committed file.
 - A test that reads another package's files (a path into `apps/<x>` or `packages/<x>`, or an
   `@polvo/*` import) needs that package as a dependency in its `package.json`. Where that is wrong,
-  list it in `EXTRA_DEPENDENTS` in `scripts/ci-scope.mjs` and add the path to the test task's
-  `inputs` in `turbo.json`; otherwise CI does not run the test when that package changes.
-  `node scripts/cross-reads.mjs` (CI's static job) fails on a read that is neither.
+  list it in `EXTRA_DEPENDENTS` in `scripts/cross-reads.mjs` and add the path to the test task's
+  `inputs` in `turbo.json`; otherwise Turborepo can serve a stale cached test result when that
+  package changes. `node scripts/cross-reads.mjs` (CI's static job) fails on a read that is neither.
 - Never use a raw HTML control where `@polvo/ui` has a component: no bare `<select>`, unstyled
   inputs or default scrollbars. If a component is missing, add it to `@polvo/ui` and use it
   everywhere.
@@ -98,8 +98,8 @@ One home for each kind of file. The check named in brackets fails when the rule 
   and the `polvo/engine-areas` rule for the engine's areas (`ENGINE_AREAS` in `eslint.config.js`).
   A new edge is a change to one of them, named in the commit message.
 - **An exception** is an entry with a one-line reason in the list beside the check (`ALLOWED` in
-  the module test, `except` in `ENGINE_AREAS`, `EXTRA_DEPENDENTS`). There are no exceptions in
-  prose.
+  the module test, `except` in `ENGINE_AREAS`, `EXTRA_DEPENDENTS` in `scripts/cross-reads.mjs`).
+  There are no exceptions in prose.
 - **When you move or rename a file**, fix the scripts, lint blocks and deploy files that name its
   path in the same commit. `node scripts/path-keys.mjs` (part of `pnpm lint:root`) fails on a
   path that matches nothing.

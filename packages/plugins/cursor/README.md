@@ -1,6 +1,6 @@
 # @polvo/plugin-cursor
 
-The Cursor harness: `cursor-agent -p --output-format stream-json` behind harness contract v2 (`@polvo/kernel`). Imports `@polvo/kernel` and node builtins only.
+The Cursor harness: `cursor-agent -p --output-format stream-json` behind harness contract v2 (`@polvo/kernel`). Imports `@polvo/kernel`, `@polvo/base` and node builtins only.
 
 ```ts
 import { cursorPlugin } from "@polvo/plugin-cursor";
@@ -170,7 +170,7 @@ Once `cursor-agent login` has been run (or a key pasted) and, ideally, `cursor-a
 4. With a newer CLI only: `--stream-partial-output` (`partialOutput`). (`--list-models` and `--trust` were checked on 2026.11.10 by the owner; MCP is proved per space by Check tools.)
 5. Through a logging CONNECT proxy: which hosts it reaches (`modelHosts`, architecture 7.4).
 
-## For `assemble`
+## Composition
 
 ```ts
 import { cursorPlugin } from "@polvo/plugin-cursor";

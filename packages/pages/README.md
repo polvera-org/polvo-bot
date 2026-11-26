@@ -2,7 +2,7 @@
 
 Static pages an agent builds and the owner publishes (architecture 13). Validation, an immutable deploy store with an atomic live pointer, publish targets, previews, the page tools, the API routes and the sandboxed pages listener.
 
-Imports `@polvo/kernel`, `@polvo/db`, `zod`, node builtins and (types only, optional peer) `fastify`. Never the engine or `apps/*`.
+Imports `@polvo/kernel`, `@polvo/db`, `@polvo/base`, `zod`, node builtins and (types only, optional peer) `fastify`. Never the engine or `apps/*`.
 
 | Import | What is in it |
 | --- | --- |

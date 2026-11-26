@@ -4,7 +4,8 @@ Automations for polvo-bot: checking a graph, running it, firing it on time, and 
 restart in the middle (architecture section 9, requirements AUTO-1 to AUTO-20).
 
 An automation is a small graph: one trigger, then steps. A **routine** is an automation that is
-switched on. This package imports `@polvo/kernel`, `@polvo/db`, `zod` and node builtins. Everything
+switched on. This package imports `@polvo/kernel`, `@polvo/db`, `@polvo/shared`, `@polvo/base`,
+`zod` and node builtins. Everything
 it needs from the engine (agent runs, tools, approvals, threads, budget, redaction) goes through
 kernel service keys, so it never imports the engine or a plugin.
 

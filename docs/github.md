@@ -485,22 +485,26 @@ after you resume it. You do not need to push a new commit.
 
 ## It is all automations
 
-The switches are a friendly view of two ready-made automations the plugin brings:
+The switches are a friendly view of three ready-made automations the plugin brings:
 
 - **Review new PRs**: when a pull request changes, review it; if anything needs a person, ask;
   if you approve, fix what you approved.
 - **Review and fix PRs**: the same, plus fixing the minor findings straight away.
+- **Review and fix issues**: reviews with the autonomous rubric, fixes findings with checks, fixes
+  failed CI, merges the base branch in when behind or in conflict, and continues when you answer a
+  question.
 
 Switching **Auto review** on installs "Review new PRs" for that repository and turns it on.
-Switching **Auto fix** on turns on "Review and fix PRs" in its place. The program and the limits
-you choose are that automation's settings.
+Switching **Auto fix** on turns on "Review and fix PRs" or "Review and fix issues" in its place,
+depending on the mode you pick. The program and the limits you choose are that automation's
+settings.
 
 So you can open them in **Automations** like any other, and:
 
 - **edit** them: change a step, the waiting time, the label, add checks;
 - **duplicate** one and change the copy;
 - **build your own** from the GitHub steps: *A pull request changes*, *Review*, *Escalate*,
-  *Fix*, *Comment*, *Label*, *List pull requests*.
+  *Fix*, *Bring a pull request up to date with its base*, *Comment*, *Label*, *List pull requests*.
 
 Once you edit a repository's automation, its row on the GitHub screen says **Custom automation**,
 links to it, and the switches step aside. **Reset…** puts back the ready-made automation with the
@@ -511,7 +515,7 @@ A switched-off automation is never deleted, so its history stays.
 
 The safety rules below are inside the GitHub steps themselves, so a custom automation keeps them.
 
-Agents can use GitHub too, in a chat: list pull requests freely, and comment, label or ask the
+Agents can use GitHub too, in a chat: list pull requests freely, and comment, label or ask
 Wren for a review after you approve each one.
 
 ## What an agent can do with git
