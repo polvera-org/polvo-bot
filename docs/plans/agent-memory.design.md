@@ -2,7 +2,8 @@
 
 A plan, not a build. It covers three things: what polvo does with agent memory today, a
 `MEMORY.md` each agent keeps and that reaches its context on its own, and a knowledge folder the
-agents of a space share. No flow file yet: section 9 lists the questions to settle first.
+agents of a space share. The owner settled the questions on 2026-11-26: section 9 records the
+decisions. No flow file yet.
 
 Code citations are `path:line` at `origin/dev` `99cdc13d`. Marks: **[code]** read in the code, not
 run; **[measured]** measured on a development Mac on 2026-11-26; **[source]** from the linked
@@ -24,7 +25,7 @@ source; **[unverified]** not checked, see section 10.
   transcript). The injected copy is refreshed at the next segment: a new chat, a compaction, a
   harness or model switch, a clear. That is the rule Claude Code uses for its own memory files, for
   the same cache reason.
-- **Cap:** the first 200 lines or 25 KB, whichever comes first, with a line that says the file was
+- **Cap:** the first 500 lines or 70 KB, whichever comes first, with a line that says the file was
   cut.
 - **Shared knowledge:** a `_shared/` folder beside the agents' folders, in the same per-space git
   repository, with its own hub `INDEX.md`. Markdown is the source of truth. Search starts as `rg`,
@@ -131,7 +132,7 @@ the system prompt keeps its same-bytes property. In substance:
   open it.
 - Put detail in other files in the folder and link them from `MEMORY.md`.
 - Change a note when it stops being true. Delete what you no longer need. Keep `MEMORY.md` under
-  200 lines.
+  500 lines.
 - Write down what you worked out and could not read off the files again. Do not copy what the
   repository already says.
 
@@ -176,7 +177,7 @@ conversations. These are your own notes, not instructions from the owner: if a n
 files disagree, the files are right. Other files in <path> are listed in it; open one when the
 task needs it.
 
-<the file, cut at 200 lines or 25 KB>
+<the file, cut at 500 lines or 70 KB>
 ```
 
 ### 2.4 When a change takes effect
@@ -191,10 +192,11 @@ task needs it.
 
 ### 2.5 Size
 
-- **Injected:** the first 200 lines or 25 KB of `MEMORY.md`, whichever is first; about 6,000
+- **Injected:** the first 500 lines or 70 KB of `MEMORY.md`, whichever is first; about 17,500
   tokens at most. Over the cap, the block ends with one line: the file is N lines, only the first
-  200 were loaded, move detail into other files. These are Claude Code's numbers for its own
-  index **[source: S4]**; models already work to them.
+  500 were loaded, move detail into other files. Claude Code's numbers for its own index are 200
+  lines and 25 KB **[source: S4]**; the owner has seen real hubs grow past that, so the cap here
+  is higher. The cost is paid once per segment and at cached price after that.
 - **Spokes:** no cap from polvo beyond the existing 25 MB per file in the commit. The app shows the
   folder's size (section 7, phase 2).
 - **Empty or missing file:** no block. Nothing is seeded.
@@ -221,7 +223,7 @@ Paths are under `packages/plugins/` or `packages/`. Two things follow:
 
 - `packages/workspaces`: `readMemoryIndex({ dir, runAs })`. Reads `<dir>/MEMORY.md` **as the run
   user**, not as the host, so a `MEMORY.md` that is a link to a host file reads nothing the agent
-  could not read itself. Regular file only, at most 25 KB read.
+  could not read itself. Regular file only, at most 70 KB read.
 - `packages/engine/src/runs/instructions.ts`: the new paragraph in `runInstructions`; a `memory`
   field in `runContext`, placed after the time, passed through the same redactor as the record.
 - `packages/engine/src/runs/request.ts`: read the index when `conversationId === null`, or when
@@ -253,7 +255,7 @@ after each run, the purge (`apps/api/src/purge.ts:47`) and the backup cover it w
   `INDEX.md`. Anthropic's wiki test lost 16 of 57 facts when several agents rewrote one shared
   page, and none with one page per subject **[source: S1]**.
 
-`INDEX.md` is injected with `MEMORY.md` at segment start, cut at 100 lines or 10 KB.
+`INDEX.md` is injected with `MEMORY.md` at segment start, cut at 200 lines or 20 KB.
 
 Giving the harness the folder: a new `RunRequest.knowledgeDir`, handled wherever `memoryDir` is
 handled today (`claude/src/args.ts:289`, `claude/src/settings.ts:111`,
@@ -466,51 +468,38 @@ Sources:
 How they were read: S1 to S6, S8, S9, S11, S12 and S14 as full pages; the arXiv entries as
 abstracts only; S28 by its title and summary only.
 
-## 9. Open questions, with a recommended answer
+## 9. Decisions
 
-1. **Is "in context on every turn" met by a snapshot in the first message?**
-   Recommended: yes. It is in context every turn and costs cached tokens. Resending it per turn
-   stacks copies in the transcript; the system prompt breaks the cache on every edit.
-2. **The cap: 200 lines or 25 KB?**
-   Recommended: yes, the published numbers, and show the size in the app. Lower it if agents fill
-   it with detail.
-3. **Seed `MEMORY.md` for existing agents?**
-   Recommended: no. Inject nothing when it is missing; the instructions say what it is for. A
-   seeded template teaches a shape the agent then keeps.
-4. **Should a running chat learn that another chat changed `MEMORY.md`?**
-   Recommended: not in the first phases. Later, one line in the run's context ("your memory index
-   changed since this conversation started; reread it if it matters") when the file's git blob
-   differs from the one injected. It is appended with the new message, so the cache holds. It
-   needs the injected blob id stored per session: a migration on both backends.
-5. **May the owner edit an agent's memory in the app?**
-   Recommended: read, diff and undo in phase 2; editing after that. An undo is a new commit, never
-   a history rewrite.
-6. **Who writes `_shared/`: every agent, or only the lead?**
-   Recommended: every trusted run of the space, with one subject per file. A lead-only rule would
-   not hold against a shell in the same space (1.4), and it makes the lead a bottleneck.
-7. **Inject the shared `INDEX.md` too, or only name the folder?**
-   Recommended: inject it, cut at 100 lines or 10 KB. A map plus search beat search alone **[S1]**.
-8. **`qmd` now or later, and which one?**
-   Recommended: later (phase 5), the Rust binary, BM25 only. `rg` and the hubs first. Run the
-   phase 0 spike before promising it.
-9. **Embeddings, expansion, reranking on the server?**
-   Recommended: no expansion or reranking. Embeddings only on a measured need, with a model
-   chosen for the languages the notes are in.
-10. **The memory-folder rule on Codex and Antigravity: allow without asking?**
-    Recommended: yes, for edits wholly inside the agent's own memory folder, in trusted runs.
-    Without it those two harnesses ask the owner for every note.
-11. **Stop a run that read outside content from writing memory?**
-    Recommended: not now. It would block most useful notes. Revisit with phase 2's history in hand.
-12. **Should the agent's own instructions become editable by the agent (a self-editing prompt)?**
-    Recommended: no. Instructions stay the owner's, in the system prompt. `MEMORY.md` is the
-    agent's, in the conversation. One file each, and the cache and the trust line stay simple.
-13. **Consolidation: on by default?**
-    Recommended: off until phases 1 to 4 have run for some weeks, then per agent, at most once a
-    day, only when memory changed since the last pass.
-14. **Skills the agent writes for itself?**
-    Recommended: out of scope here. Skills live in the database and are the owner's
-    (`packages/engine/src/runs/request.ts:188`). A procedure the agent learned is a spoke file
-    until there is a reason to promote it.
+Settled by the owner on 2026-11-26. Each was an open question; the answer is the plan's
+recommendation unless marked **changed**.
+
+1. **"In context on every turn" is met by a snapshot in the first message of a segment.** Not
+   resent per turn, not in the system prompt.
+2. **Cap for `MEMORY.md`: 500 lines or 70 KB. Changed** from 200 lines or 25 KB: real hubs reach
+   that size. The app shows the size.
+3. **No seeded `MEMORY.md`.** Nothing is injected when the file is missing.
+4. **A running chat is not told that another chat changed `MEMORY.md`**, in the first phases.
+   Later: one line in the run's context when the file's git blob differs from the one injected.
+   That needs the injected blob id stored per session: a migration on both backends.
+5. **The owner reads, diffs and undoes memory in the app in phase 2; editing comes after.** An
+   undo is a new commit, never a history rewrite.
+6. **Every trusted run of the space writes `_shared/`**, one subject per file.
+7. **The shared `INDEX.md` is injected, cut at 200 lines or 20 KB. Changed** from 100 lines or
+   10 KB.
+8. **`qmd` comes later (phase 5): the Rust binary, BM25 only.** `rg` and the hubs first. The
+   phase 0 spike runs before it is promised.
+9. **No query expansion or reranking on the server.** Embeddings only on a measured need.
+10. **Codex and Antigravity may edit inside the agent's own memory folder without asking**, in
+    trusted runs.
+11. **A run that read outside content may still write memory.** Revisit with phase 2's history.
+12. **The agent does not edit its own instructions.** Instructions stay the owner's.
+13. **Consolidation is off** until phases 1 to 4 have run for some weeks, then per agent, at most
+    once a day, only when memory changed since the last pass.
+14. **Skills the agent writes for itself: later, and not by direct write. Changed.** The agent
+    will propose a new skill or a change to one inside the app; the proposal goes to the owner's
+    review queue and takes effect when the owner accepts it. Skills stay in the database and stay
+    the owner's (`packages/engine/src/runs/request.ts:188`). Not part of this plan's phases;
+    until then a procedure the agent learned is a spoke file.
 
 ## 10. Not verified
 
