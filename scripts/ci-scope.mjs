@@ -68,6 +68,12 @@ export const ISOLATION_PATHS = [
   "packages/engine/src/egress/",
   "packages/engine/src/sandbox/",
   "packages/engine/src/isolation/",
+  // They start processes as other users: a check, a sign-in, an install, recovery's group kill.
+  "packages/engine/src/checks/",
+  "packages/engine/src/harness-login/",
+  "packages/engine/src/harness-install/",
+  "packages/engine/src/recovery/",
+  "packages/acp/src/local.ts",
   "packages/engine/test/isolation/",
   "packages/plugins/cursor/test/isolation/",
   "apps/api/test/isolation/",
