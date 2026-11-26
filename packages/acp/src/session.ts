@@ -23,6 +23,7 @@ import {
   type EventState,
 } from "./events.js";
 import type { AcpFailure, AcpPluginOptions, AcpProfile } from "./profile.js";
+import { acpSkillsRoot } from "./skills.js";
 
 export const ACP_PROTOCOL_VERSION = 1;
 /** A request before the prompt that gets no answer this long ends the run (design §3.6). */
@@ -191,9 +192,12 @@ function sessionParams(ctx: Ctx): Record<string, unknown> {
   const { req, profile, options, mode } = ctx;
   const summary = req.purpose === "summary";
   const meta = profile.sessionMeta({ req, mode, options });
+  // The skills folder `local.ts` wrote: the agent reads `.agents/skills` in each extra folder.
+  const skills = acpSkillsRoot(req, profile);
+  const extra = [...(req.extraDirs ?? []), ...(skills ? [skills] : [])];
   return {
     cwd: req.workdir,
-    ...(req.extraDirs?.length ? { additionalDirectories: req.extraDirs } : {}),
+    ...(extra.length ? { additionalDirectories: extra } : {}),
     mcpServers: !summary && req.mcp ? [profile.mcpServer(req.mcp)] : [],
     ...(meta ? { _meta: meta } : {}),
   };

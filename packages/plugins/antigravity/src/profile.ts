@@ -208,6 +208,10 @@ export const antigravityProfile: AcpProfile = {
   }),
   appTool: antigravityAppTool,
   describe: antigravityDescribe,
+  // The agent's skills: agy reads `<dir>/.agents/skills` of every session folder (probed
+  // 2026-11-26 on 1.5.17: listed, read without a request and followed, on resume too). Its
+  // `--gemini-dir` (`skills/`, `config/skills/`) works as well, but the run can write there.
+  skills: "extraRoot",
   // Read from the run's folder and each parent up to the checkout root, and from every extra
   // folder, and run without asking: hooks, MCP servers, a personal customizations folder (spike
   // 2, G4; spike 3, A6). None can be switched off, so they are removed before the run.

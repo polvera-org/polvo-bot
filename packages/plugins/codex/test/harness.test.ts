@@ -1,10 +1,11 @@
 // The Codex harness on the scripted ACP agent: the launch (env, argv, the per-run layout and the
 // sign-in link), what is removed before a run, the mode it is held in, and how its requests are
 // answered. No real adapter, no Codex CLI, no network.
-import { lstatSync, mkdirSync, readlinkSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { acpSkillsRoot } from "@polvo/acp";
 import { FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest } from "@polvo/acp/testing";
 import type { Harness, RunRequest } from "@polvo/kernel";
 import { collectRun, createTestHost, removeRunDirs } from "@polvo/kernel/testing";
@@ -123,6 +124,25 @@ describe("the codex launch", () => {
     expect(existsSync(join(codexHome, "state_5.sqlite"))).toBe(true);
     expect(existsSync(join(req.workdir, ".codex"))).toBe(false);
     expect(CODEX_HOME_CONTROL).toContain(".env");
+  });
+
+  it("gives the agent's skills as a session folder in the state, outside CODEX_HOME, new and resumed", async () => {
+    const skill = { name: "Research brief", description: "Write a brief.", body: "Read, then write." };
+    const { stateDir, codexHome, over } = withState({ skills: [skill], extraDirs: ["/tmp/extra"] });
+    const req = request({ request: over });
+    await run(harness(), req);
+    const root = acpSkillsRoot(req, PROFILE)!;
+    expect(root.startsWith(join(stateDir, "codex", "skills") + "/")).toBe(true);
+    expect(root.startsWith(codexHome)).toBe(false);
+    expect(sent(req, "session/new")[0]!.additionalDirectories).toEqual(["/tmp/extra", root]);
+    expect(readFileSync(join(root, ".agents", "skills", "research-brief", "SKILL.md"), "utf8")).toContain("name: research-brief");
+    const resumed = request({ request: { ...over, conversationId: "sess-earlier" } });
+    await run(harness(), resumed);
+    const opened = [...sent(resumed, "session/resume"), ...sent(resumed, "session/load")][0]!;
+    expect(opened.additionalDirectories).toEqual(["/tmp/extra", root]);
+    const summary = request({ request: { ...over, purpose: "summary" } });
+    await run(harness(), summary);
+    expect(sent(summary, "session/new")[0]!.additionalDirectories).toEqual(["/tmp/extra"]);
   });
 
   it("without a state folder keeps CODEX_HOME inside the run's folder and removes it", async () => {

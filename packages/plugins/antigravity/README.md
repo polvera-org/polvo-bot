@@ -86,6 +86,18 @@ resets it to agy's default); one `session/prompt`.
 - **Web search does not ask.** agy's built-in search runs without a permission request, and a
   run with network off cannot remove it. The run's egress allowlist is what stops it.
 
+### Skills
+
+The agent's skills reach agy through the base (`skills: "extraRoot"`, see `@polvo/acp`'s README):
+a folder `<stateDir>/antigravity/skills/<hash>` the run can read and not change, given as a
+session folder; agy reads its `.agents/skills`. Probed 2026-11-26 on 1.5.17: listed, read without
+a permission request and followed, on new and on resume; dropped on a later resume, gone. agy also
+reads `skills/`, `config/skills/` and `antigravity-cli/skills/` in its `--gemini-dir` (not used:
+the run can write there; a `~/.gemini` in HOME is not read). Its six built-ins
+(`agy-customizations`, `antigravity-guide`, `conversations`, `run-workflow`, `swarm_monitor`,
+`swarm_pane`) are written to `<gemini dir>/antigravity-cli/builtin/skills` each run and still
+listed; no switch to hide them was found.
+
 ### Control files
 
 agy reads `.agents/` (hooks, MCP servers, rules, skills, agents, plugins) and

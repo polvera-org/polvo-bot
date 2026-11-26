@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readlinkSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { createAcpHarness, unasked, type AcpPluginOptions, type ToolCallView } from "@polvo/acp";
+import { acpSkillsRoot, createAcpHarness, unasked, type AcpPluginOptions, type ToolCallView } from "@polvo/acp";
 import { fakeAcpRecord, fakeAcpRequest } from "@polvo/acp/testing";
 import type { HarnessEvent, RunRequest } from "@polvo/kernel";
 import { collectRun, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
@@ -139,6 +139,19 @@ describe("homes and links", () => {
     expect(statSync(join(stateDir, "antigravity", "conversations")).isDirectory()).toBe(true);
     await prepared.cleanup();
     expect(existsSync(join(r.runDir, "agy-gemini"))).toBe(false);
+  });
+
+  it("gives the agent's skills as a session folder in the state, never in the run's gemini dir", async () => {
+    const r = request();
+    const stateDir = join(r.home, "..", "state");
+    mkdirSync(stateDir);
+    const skilled = { ...r, stateDir, skills: [{ name: "Keep memory tidy", description: "Tidy.", body: "Merge duplicates." }] };
+    await run(skilled);
+    const root = acpSkillsRoot(skilled, antigravityProfile)!;
+    expect(root.startsWith(join(stateDir, "antigravity", "skills") + "/")).toBe(true);
+    expect(sent(skilled, "session/new")[0]!.additionalDirectories).toEqual([root]);
+    expect(existsSync(join(root, ".agents", "skills", "keep-memory-tidy", "SKILL.md"))).toBe(true);
+    expect(root.startsWith(join(r.runDir, "agy-gemini"))).toBe(false);
   });
 
   it("a developer's login links their token file and, for macOS, their keychains", () => {

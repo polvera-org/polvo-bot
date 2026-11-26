@@ -24,6 +24,7 @@ export {
 export { answerFor, permissionRequest, unasked } from "./bridge.js";
 export { modeOf } from "./events.js";
 export { ATTACHMENTS_LINE, MODE_REPORT_MS, SETUP_TIMEOUT_MS, promptText } from "./session.js";
-export { stripControlFiles } from "./local.js";
+export { SKILLS_KEEP_MS, stripControlFiles } from "./local.js";
+export { acpSkillsRoot, skillDirName, skillFiles, skillMarkdown, type SkillFile } from "./skills.js";
 export { acpComputerRun, HARNESS_ROOT } from "./computer.js";
 export { loginEnv, plainText, type AcpLoginRecipe, type AcpLoginView } from "./login.js";

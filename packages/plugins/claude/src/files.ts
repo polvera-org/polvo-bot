@@ -3,6 +3,7 @@
 import { chmod, chown, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
+import { skillDirName, skillMarkdown } from "@polvo/acp";
 import type { RunRequest, RunSkill } from "@polvo/kernel";
 
 import { ClaudeError } from "./errors.js";
@@ -48,28 +49,8 @@ export function mcpConfigJson(mcp: NonNullable<RunRequest["mcp"]>): string {
   });
 }
 
-/** Skill directory names the CLI accepts: lowercase, digits and hyphens. */
-export function skillDirName(name: string): string {
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 64);
-  return slug || "skill";
-}
-
-/** SKILL.md with front matter. JSON strings are valid YAML scalars, so values are quoted that way. */
-export function skillMarkdown(skill: RunSkill, dirName: string): string {
-  return [
-    "---",
-    `name: ${dirName}`,
-    `description: ${JSON.stringify(skill.description.replace(/\s+/g, " ").trim())}`,
-    "---",
-    "",
-    skill.body.trimEnd(),
-    "",
-  ].join("\n");
-}
+// The skill folder's name and SKILL.md are the ones every agent gets (`@polvo/acp`'s `skills.ts`).
+export { skillDirName, skillMarkdown };
 
 function insideDir(root: string, path: string): string {
   const target = resolve(root, path);
