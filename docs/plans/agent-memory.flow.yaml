@@ -61,7 +61,7 @@ steps:
     title: "engine: new memory paragraph in runInstructions (static bytes); memory block in runContext after the time, through the redactor; read on a new segment or after a compacted event; never for untrusted or summary runs"
     depends_on: ["read-index"]
     artifacts: ["packages/engine/src/runs/instructions.ts", "packages/engine/src/runs/request.ts", "packages/engine/test/"]
-    status: doing
+    status: done
 
   - id: acp-rule
     phase: implement
@@ -85,7 +85,7 @@ steps:
     title: "api: per run, the memory files it changed with their diff, and an undo that adds a new commit; per agent, the folder listing with sizes, read-only"
     depends_on: ["read-index"]
     artifacts: ["packages/workspaces/src/memory.ts", "apps/api/src/modules/runs/", "apps/api/src/modules/agents/", "apps/api/src/dto/"]
-    status: doing
+    status: done
 
   - id: memory-web
     phase: implement
@@ -93,7 +93,7 @@ steps:
     title: "web: 'memory: N files changed' on the run with diff and undo; the agent page shows the memory folder and sizes. Own components, light and dark"
     depends_on: ["memory-api"]
     artifacts: ["apps/web/src/routes/chat/", "apps/web/src/routes/agents/", "apps/web/src/api/"]
-    status: doing
+    status: done
 
   - id: shared
     phase: implement
@@ -101,7 +101,7 @@ steps:
     title: "_shared/ per space: folder and link at .polvo/memory/_shared/, RunRequest.knowledgeDir handled wherever memoryDir is, INDEX.md injected with MEMORY.md (200 lines or 20 KB), instructions for the shared folder, the acp rule extended to it"
     depends_on: ["inject", "acp-rule", "memory-api"]
     artifacts: ["packages/workspaces/src/", "packages/kernel/src/harness/launch-spec.ts", "packages/plugins/claude/src/", "packages/plugins/cursor/src/permissions.ts", "packages/acp/src/", "packages/engine/src/runs/"]
-    status: todo
+    status: doing
 
   - id: verify-core
     phase: verify
