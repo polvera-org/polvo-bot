@@ -241,7 +241,7 @@ export function WorkspacesSettings() {
 /** The words of the folder's "Open pull requests without asking" switch, pinned in tests. */
 export const PRS_UNASKED_LABEL = "Open pull requests without asking";
 export const PRS_UNASKED_HELP =
-  "When an agent that works without asking, or you, open a pull request from this folder, it goes out with no approval card: the agent pushes its branch and opens the pull request itself. You review it on GitHub or in the review queue. polvo never merges it.";
+  "When an agent that works without asking, or you, open a pull request from this folder, it goes out with no approval card: polvo pushes the branch and opens the pull request. You review it on GitHub or in the review queue. polvo never merges it.";
 
 /**
  * "Open pull requests without asking" for one folder. Off by default; only the space's owner may

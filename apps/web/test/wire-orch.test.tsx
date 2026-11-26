@@ -1048,7 +1048,8 @@ describe("lead settings on the real API", () => {
     const toggle = await screen.findByRole("switch", { name: `${PRS_UNASKED_LABEL} for book` });
     expect(toggle).toHaveAttribute("aria-checked", "false");
     expect(screen.getByText(PRS_UNASKED_HELP)).toBeInTheDocument();
-    expect(PRS_UNASKED_HELP).toContain("the agent pushes its branch and opens the pull request itself");
+    expect(PRS_UNASKED_HELP).toContain("it goes out with no approval card: polvo pushes the branch and opens the pull request.");
+    expect(PRS_UNASKED_HELP).not.toContain("the agent pushes");
     expect(PRS_UNASKED_HELP).toContain("You review it on GitHub or in the review queue");
     expect(PRS_UNASKED_HELP).toContain("polvo never merges it");
 
