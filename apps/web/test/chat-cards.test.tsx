@@ -1,11 +1,12 @@
 import type { ApprovalDto } from "@polvo/shared";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { ToastProvider } from "@polvo/ui";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { APPROVALS } from "../src/mock/player";
 import { T } from "../src/mock/types";
-import { VOICE_SOON, wraps } from "../src/routes/chat/Composer";
+import { Composer, STOP_GUARD_MS, VOICE_SOON, wraps } from "../src/routes/chat/Composer";
 import {
   box,
   composer,
@@ -239,6 +240,57 @@ describe("the composer", () => {
       expect(screen.queryByText(/What you send now waits its turn/)).toBeNull(),
     );
     expect(await sendButton()).toBeDisabled();
+  });
+
+  it("a second press on Send does not stop the run: Stop waits a moment after a send", async () => {
+    const u = user();
+    const onStop = vi.fn();
+    const onSend = vi.fn(() => Promise.resolve());
+    // Only the clock is faked: the guard reads the time, nothing here waits on a timer.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      render(
+        <ToastProvider>
+          <Composer
+            threadId="thread-stop-guard"
+            agentName="Polvo"
+            running
+            commands={{
+              running: true,
+              hasChanges: false,
+              hasKept: false,
+              canOpenPr: false,
+              hasConversation: true,
+              hasHistory: true,
+            }}
+            onSend={onSend}
+            onCommand={vi.fn()}
+            onStop={onStop}
+            upload={() => Promise.reject(new Error("not in this test"))}
+            onUploadError={vi.fn()}
+          />
+        </ToastProvider>,
+      );
+      const input = await box();
+      await u.type(input, "And the dates");
+      const button = await sendButton();
+      await u.click(button);
+      expect(onSend).toHaveBeenCalledTimes(1);
+      // The same button is Stop now, and looks it: not disabled, only deaf for a moment.
+      await waitFor(async () => expect(await stopButton()).toBe(button));
+      expect(button).toBeEnabled();
+      await u.click(button);
+      expect(onStop).not.toHaveBeenCalled();
+      vi.setSystemTime(Date.now() + STOP_GUARD_MS - 1);
+      await u.click(button);
+      expect(onStop).not.toHaveBeenCalled();
+      vi.setSystemTime(Date.now() + 1);
+      await u.click(button);
+      expect(onStop).toHaveBeenCalledTimes(1);
+      expect(onSend).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("takes the two-row form for more than one line, and the one-row form once emptied", async () => {

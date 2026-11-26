@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { AGENT, AUTOMATION, routineThread, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { CHAT } from "../src/mock/fixtures/orchestration";
+import { STOP_GUARD_MS } from "../src/routes/chat/Composer";
 import { box, composer, idle, lastTurn, say, sendButton, stopButton, user } from "./chat-helpers";
 import { mountApp, renderApp } from "./helpers";
 
@@ -251,6 +252,9 @@ describe("a thread on the mock", () => {
       expect(screen.getAllByTestId("message").at(-1)).not.toHaveTextContent("And the dates"),
     );
 
+    // A message was just sent, and for a moment after that the button does not stop (a double
+    // press on Send must not). Let that moment pass.
+    await new Promise((done) => setTimeout(done, STOP_GUARD_MS));
     await u.click((await stopButton())!);
     await idle();
     expect(lastTurn()).toHaveTextContent(/Stopped after|You stopped this/);

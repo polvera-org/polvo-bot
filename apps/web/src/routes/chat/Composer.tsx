@@ -48,6 +48,12 @@ export const MAX_PICTURES = 4;
 export const VOICE_SOON = "Voice input is coming soon.";
 
 /**
+ * For this long after a send, the button that the send turned into Stop ignores being pressed, so
+ * a double press on Send sends once and stops nothing. It looks like Stop the whole time.
+ */
+export const STOP_GUARD_MS = 600;
+
+/**
  * Whether what the box measured is more than one line of text. `line` and `padding` are the
  * box's computed line height and its top and bottom padding together; a line height that cannot
  * be read (no stylesheet, as in jsdom) never counts as wrapped.
@@ -130,6 +136,8 @@ export function Composer({
   const file = useRef<HTMLInputElement>(null);
   const listId = useId();
   const { toast } = useToast();
+  /** When the last message was sent (see STOP_GUARD_MS). */
+  const sentAt = useRef(Number.NEGATIVE_INFINITY);
 
   /** The retired `/new` was typed: say what replaced it until the box changes again. */
   const [newHint, setNewHint] = useState(false);
@@ -235,6 +243,7 @@ export function Composer({
     if (!canSend) return;
     const sent = text;
     const kept = pictures;
+    sentAt.current = Date.now();
     setSending(true);
     // Cleared at once so the next thought can be typed; put back if sending fails.
     change("");
@@ -445,7 +454,9 @@ export function Composer({
               variant="danger"
               icon={<Icon icon={StopIcon} weight="fill" />}
               aria-label="Stop"
-              onClick={onStop}
+              onClick={() => {
+                if (Date.now() - sentAt.current >= STOP_GUARD_MS) onStop();
+              }}
             />
           ) : (
             <IconButton

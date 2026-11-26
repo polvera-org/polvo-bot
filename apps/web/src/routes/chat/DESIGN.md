@@ -210,6 +210,9 @@ One edged field (`Composer.tsx`, the styles in `chat.css`), in two forms made of
   Send, and the message waits its turn. It is one element whose name and look change once, when
   the box fills or empties, so focus stays in the box and nothing is announced per key. To stop
   with words in the box: the `/stop` command, or Stop in the "+" menu. There is no key for it.
+  For 600 ms after a send the button ignores being pressed as Stop (`STOP_GUARD_MS`), so a double
+  press on Send sends once and stops nothing; it looks like Stop throughout, and `/stop` and the
+  "+" menu do not wait.
 - **The microphone** is a placeholder. It shows the toast "Voice input is coming soon." and does
   nothing else: no permission is asked and nothing is recorded.
 - **Lines of help** ("Polvo is working. What you send now waits its turn.", why sending is
