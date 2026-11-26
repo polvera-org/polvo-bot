@@ -180,6 +180,7 @@ finish $?
  * and is writable by the login's group; the runner's file is the login's alone.
  */
 export const ISOLATION_START = `set -eu
+umask 022
 s=\${1:+sudo -n}
 user=$(id -un) group=$(id -gn)
 id=$(date +%Y%m%d-%H%M%S)-$$
