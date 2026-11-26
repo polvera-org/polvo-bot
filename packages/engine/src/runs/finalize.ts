@@ -23,6 +23,7 @@ import { WorkWatcherService } from "../work/watcher.js";
 import { adoptAtRunEnd, commitsAtRunEnd } from "./computer.js";
 import { MAX_SUMMARY, outcomeOf } from "./ctx.js";
 import type { Active, RunCtx, RunOps } from "./ctx.js";
+import { recordRunMemory } from "./memory.js";
 import { removeRunDir } from "./run-dir.js";
 import type { FinishedRun, RunEnd } from "./types.js";
 
@@ -202,11 +203,13 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
       }
     }
     if (a.workdir && a.workdir.memoryDir !== null) {
+      const memoryDir = a.workdir.memoryDir;
       await workspaces
         .commitMemory({
           root: spaces.paths(a.rt).memoryRoot,
           message: `Memory after run ${run.id}`,
         })
+        .then((m) => recordRunMemory(space, run.id, memoryDir, m))
         .catch(fail("could not commit agent memory"));
     }
 

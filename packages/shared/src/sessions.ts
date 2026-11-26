@@ -176,6 +176,16 @@ export const messageCreateInput = z
   });
 export type MessageCreateInput = z.input<typeof messageCreateInput>;
 
+/**
+ * What a run changed in its agent's memory folder (agent memory, phase 2): how many files, and
+ * whether the owner undid it. `GET /api/runs/:id/memory` has the files and diffs.
+ */
+export const runMemorySchema = z.object({
+  files: z.number().int().positive(),
+  undone: z.boolean(),
+});
+export type RunMemoryDto = z.infer<typeof runMemorySchema>;
+
 export const runSchema = z.object({
   id: z.uuid(),
   sessionId: z.uuid(),
@@ -191,6 +201,11 @@ export const runSchema = z.object({
   startedAt: isoDate.nullable(),
   finishedAt: isoDate.nullable(),
   createdAt: isoDate,
+  /**
+   * The run's memory change; null when it changed no memory (untrusted runs never do). The API
+   * always sends it; optional only for payloads built before it existed.
+   */
+  memory: runMemorySchema.nullable().optional(),
 });
 export type RunDto = z.infer<typeof runSchema>;
 

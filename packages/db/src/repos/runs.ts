@@ -183,6 +183,38 @@ export function finishRun(
 }
 
 /**
+ * Records the memory commit made after a run (agent memory design, phase 2): its sha, the agent
+ * folder it changed (relative to the memory root) and how many files of it. Written once, while
+ * nothing is recorded: null when the run has a memory commit already.
+ */
+export function setRunMemory(
+  db: Db,
+  id: string,
+  m: { sha: string; dir: string; files: number },
+): Promise<Run | null> {
+  return updateOne(
+    db,
+    sql`UPDATE runs SET memory_sha = ${m.sha}, memory_dir = ${m.dir}, memory_files = ${m.files},
+      updated_at = ${stamp(db.kind)}
+    WHERE id = ${id} AND memory_sha IS NULL
+    RETURNING *`,
+  );
+}
+
+/**
+ * Records the commit that undid a run's memory change. Compare-and-set: null when the run has no
+ * memory change or it was undone already.
+ */
+export function setRunMemoryUndo(db: Db, id: string, undoSha: string): Promise<Run | null> {
+  return updateOne(
+    db,
+    sql`UPDATE runs SET memory_undo_sha = ${undoSha}, updated_at = ${stamp(db.kind)}
+    WHERE id = ${id} AND memory_sha IS NOT NULL AND memory_undo_sha IS NULL
+    RETURNING *`,
+  );
+}
+
+/**
  * Sets the harness and model of a run that has not started yet (the router decides after the
  * run row exists). Compare-and-set on `queued`: null when the run is running or over.
  */
