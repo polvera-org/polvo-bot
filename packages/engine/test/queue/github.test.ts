@@ -187,6 +187,36 @@ describe("github entries", () => {
     expect(stop("needs_human", "1 finding needs a person.").asks).toContain("Last stop says why");
   });
 
+  // Owner decision 2026-11-26: where GitHub CI checks the fixes and GitHub did not start it, the
+  // fix waits for CI. The entry keeps the CI stop and says the fixes are paused.
+  it("a loop whose fix waits for CI GitHub did not start: the CI stop, and fixes paused in its details", () => {
+    const notRun =
+      "GitHub did not start CI for this commit (no job ran). Check the repository's Actions billing or spending limit, then re-run CI.";
+    const loop = (fixesPaused: boolean) =>
+      githubEntry(
+        item({
+          kind: "loop",
+          loop: { waitingOn: "owner", round: { used: 0, of: 3 }, tries: null, ci: notRun, lastStop: null, fixesPaused },
+        }),
+        null,
+      );
+    const paused = loop(true);
+    expect(paused).toMatchObject({ title: "Stopped: Add chat tabs", state: "waiting", asks: notRun, actions: ["open"] });
+    expect(paused.details).toEqual(
+      expect.arrayContaining([
+        { label: "CI", value: notRun },
+        { label: "Fixes", value: "Fixes are paused until CI runs." },
+      ]),
+    );
+    expect(waitsOnOwner(paused)).toBe(true);
+    // Nothing waited (a clean review): CI alone is said.
+    expect(loop(false).details.map((d) => d.label)).not.toContain("Fixes");
+    // Answers whose fix waits for CI go on by themselves once it runs.
+    const answered = githubEntry(item({ kind: "answered", count: 1, reason: "ci_not_run", message: `Fixes are paused until CI runs. ${notRun}` }), null);
+    expect(answered.asks).toContain("starts it again by itself");
+    expect(answered.problem).toBe(`Answered, not started: Fixes are paused until CI runs. ${notRun}`);
+  });
+
   it("only a stop a re-run can get past carries retry", () => {
     const loop = (waitingOn: "owner" | "review" | "idle", reason: string | null) =>
       githubEntry(

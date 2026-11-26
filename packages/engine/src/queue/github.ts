@@ -61,7 +61,12 @@ export interface GithubLoop {
   tries: { k: number; of: number | null } | null;
   ci: string | null;
   lastStop: { reason: string | null; message: string | null; at: Date } | null;
+  /** A fix or base sync of the head waits for GitHub CI, which GitHub did not start. */
+  fixesPaused?: boolean;
 }
+
+/** A fix or sync that waits for GitHub CI to run (the plugin's `CI_PAUSED`). */
+export const FIXES_PAUSED_WORDS = "Fixes are paused until CI runs.";
 
 const WAIT_WORDS: Record<GithubLoop["waitingOn"], string> = {
   sync: "Merging its base",
@@ -83,6 +88,7 @@ function loopDetails(l: GithubLoop | undefined): { label: string; value: string 
     { label: "Round", value: `${l.round.used}${of(l.round.of)}` },
     ...(l.tries ? [{ label: "Try", value: `${l.tries.k}${of(l.tries.of)}` }] : []),
     ...detail("CI", l.ci),
+    ...(l.fixesPaused ? [{ label: "Fixes", value: FIXES_PAUSED_WORDS }] : []),
     ...detail("Last stop", stop),
   ];
 }
@@ -124,7 +130,7 @@ function stopWords(reason: string | null, ci: string | null = null): string {
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** The refusals of a fix of answers that pass by themselves (the plugin's `DEFERRED_REFUSALS`). */
-const PASSING = new Set(["daily_cap", "budget", "paused", "stale_head"]);
+const PASSING = new Set(["daily_cap", "budget", "paused", "stale_head", "ci_not_run"]);
 
 function checksWords(checks: GithubQueueItem["checks"]): string {
   const ran = (checks ?? []).filter((c) => !c.install);
