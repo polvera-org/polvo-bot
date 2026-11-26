@@ -466,6 +466,7 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     w = await world(db);
     w.gh.pull(REPO, { number: 1, sha: HEAD });
     setRuns([failing()]);
+    await cleanReview();
     const t = trigger();
     await t.poll();
     expect(reruns().map((x) => x.path)).toEqual([`/repos/${REPO}/actions/runs/77/rerun-failed-jobs`]);
@@ -514,10 +515,32 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     w.gh.state.tokens[TOKEN]!.permissions = { actions: "read" };
     w.gh.pull(REPO, { number: 1, sha: HEAD });
     setRuns([failing()]);
+    await cleanReview();
     const t = trigger();
     await t.poll();
     expect(t.ci()).toHaveLength(1);
     expect(await pr()).toMatchObject({ ciState: "red", ciReranSha: HEAD, ciFiredSha: HEAD });
+  });
+
+  // Seen live: CI failed seconds after the PR opened, before its first review, and "Fix what CI
+  // found" could not start for want of a review id.
+  it("a red CI on a PR with no review yet waits, and fires with the review's id once there is one", async () => {
+    w = await world(db);
+    w.gh.state.tokens[TOKEN]!.permissions = { actions: "read" };
+    w.gh.pull(REPO, { number: 1, sha: HEAD });
+    setRuns([failing()]);
+    const t = trigger();
+    await t.poll();
+    expect(t.ci()).toHaveLength(0);
+    const waiting = (await pr())!;
+    expect(waiting).toMatchObject({ ciState: "red", ciFiredSha: null });
+    expect(waiting.ciNextAt).not.toBeNull();
+    const review = await cleanReview();
+    later(30_000);
+    await t.poll();
+    expect(t.ci()).toHaveLength(1);
+    expect(t.ci()[0]!.payload).toMatchObject({ event: "ci_failed", reviewId: review.id });
+    expect(await pr()).toMatchObject({ ciFiredSha: HEAD, ciNextAt: null });
   });
 
   it("does not fire while a review or fix of the PR runs, and fires when it is done", async () => {

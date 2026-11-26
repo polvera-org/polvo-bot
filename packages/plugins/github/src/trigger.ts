@@ -321,7 +321,8 @@ async function baseWatch(s: Scope, pr: GhPr, armed: Armed): Promise<BaseWatch> {
 /**
  * A PR with a review, fix or sync still queued or running: `ci_failed` waits (that run gets CI
  * data). Else the newest review of the PR, whatever its head, for the CI fix's ledger row (`ci`
- * scope), or null when it has none.
+ * scope), or null when it has none: `ci_failed` then waits too, since "Fix what CI found" needs
+ * a review id and cannot start without one.
  */
 async function busy(s: Scope, pr: GhPr): Promise<{ busy: true } | { busy: false; reviewId: string | null }> {
   const runs = await listGhRuns(s.space, { fullName: pr.fullName, prNumber: pr.number, limit: 50 });
@@ -382,11 +383,13 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
   }
   if (!(tctx.config.events as readonly string[]).includes("ci_failed") || pr.ciFiredSha === head) return;
   const b = await busy(s, pr);
-  if (b.busy) {
+  // No review yet (CI can fail within seconds of the PR opening, before its first review is
+  // queued): the fix has no review to hang its findings on, so the firing waits for one.
+  if (b.busy || !b.reviewId) {
     await save({ ciNextAt: again() });
     return;
   }
-  const payload = githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "ci_failed", ...(b.reviewId ? { reviewId: b.reviewId } : {}) });
+  const payload = githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "ci_failed", reviewId: b.reviewId });
   await tctx.fire({ key: `${pr.fullName}#${pr.number}@${head}:ci`, payload, overlap: "allow" });
   await save({ ciFiredSha: head, ciNextAt: null });
 }
