@@ -21,6 +21,7 @@ import {
   newRunView,
   pendingApproval,
   replayRun,
+  stoppedLine,
   workLine,
   type RunView,
 } from "../src/routes/chat/run";
@@ -125,6 +126,47 @@ describe("the run reducer", () => {
     expect(workLine(run)).toBeNull();
   });
 
+  it("says a restart ended the turn, not the owner's Stop", () => {
+    const NOTICE = "The app restarted while this run was active. Files in the working folder are kept.";
+    const start = [
+      ev(1, { type: "run.status", status: "running" }, t(0)),
+      ev(2, { type: "tool.started", toolCallId: "t1", name: "Bash", origin: "harness", summary: "Running the tests" }, t(1)),
+    ];
+    const restarted = reduce([
+      ...start,
+      ev(3, { type: "notice", code: "restart", message: NOTICE }, t(9)),
+      ev(4, { type: "tool.finished", toolCallId: "t1", name: "Bash", ok: false, error: "The run ended before this call finished." }, t(9)),
+      ev(5, { type: "run.status", status: "cancelled", endReason: "shutdown" }, t(9)),
+    ]);
+    expect(isRunning(restarted)).toBe(false);
+    expect(restarted.steps).toMatchObject([{ ok: false }]);
+    expect(restarted.parts).toMatchObject([{ kind: "notice", code: "restart", message: NOTICE }]);
+    expect(workLine(restarted)).toBe("Ended by a restart after 9s · 1 step");
+    expect(stoppedLine(restarted)).toBeNull();
+
+    const stopped = reduce([
+      ...start,
+      ev(3, { type: "tool.finished", toolCallId: "t1", name: "Bash", ok: false }, t(9)),
+      ev(4, { type: "run.status", status: "cancelled", endReason: "user" }, t(9)),
+    ]);
+    expect(workLine(stopped)).toBe("Stopped after 9s · 1 step");
+
+    // No steps: the line under the turn says who stopped it.
+    const quiet = (endReason: string, notice: boolean) =>
+      reduce([
+        ev(1, { type: "run.status", status: "running" }, t(0)),
+        ...(notice ? [ev(2, { type: "notice", code: "restart", message: NOTICE }, t(3))] : []),
+        ev(3, { type: "run.status", status: "cancelled", endReason }, t(3)),
+      ]);
+    expect(stoppedLine(quiet("user", false))).toBe("You stopped this.");
+    expect(stoppedLine(quiet("shutdown", true))).toBeNull();
+    // A turn stored before the engine wrote the notice still says what happened.
+    expect(stoppedLine(quiet("shutdown", false))).toBe(
+      "The app restarted while this run was active.",
+    );
+    expect(stoppedLine(reduce(start))).toBeNull();
+  });
+
   it("a failed run keeps the plain-words reason", () => {
     const run = reduce([
       ev(1, { type: "run.status", status: "running" }),
@@ -195,6 +237,7 @@ const PROMPTS: Record<ScriptKind, string> = {
   delegation: "Ask the stock checker what is left",
   budget: "This will be expensive",
   failure: "Make it crash",
+  restart: "Run the tests, then restart",
   compact: "Tidy up what we know",
   image: "Draw a chart of sales",
   computer: "Check it from your own computer",
@@ -237,6 +280,7 @@ describe("what streams is what replays", () => {
       const expected: Partial<Record<ScriptKind, Partial<RunView>>> = {
         budget: { status: "capped", endReason: "budget" },
         failure: { status: "failed", endReason: "error" },
+        restart: { status: "cancelled", endReason: "shutdown" },
       };
       expect(live).toMatchObject(expected[kind] ?? { status: "succeeded" });
       if (kind === "steps") expect(live.steps.length).toBeGreaterThan(4);
@@ -245,6 +289,10 @@ describe("what streams is what replays", () => {
       if (kind === "page") expect(live.parts.some((p) => p.kind === "card" && p.card.kind === "page")).toBe(true);
       if (kind === "image") expect(live.parts.some((p) => p.kind === "card" && p.card.kind === "image")).toBe(true);
       if (kind === "delegation") expect(live.parts.find((p) => p.kind === "delegation")).toMatchObject({ state: "succeeded" });
+      if (kind === "restart") {
+        expect(live.parts.find((p) => p.kind === "notice")).toMatchObject({ code: "restart" });
+        expect(live.steps).toMatchObject([{ ok: false }]);
+      }
       if (kind === "compact") expect(live.parts.some((p) => p.kind === "compacted")).toBe(true);
       if (kind === "approval") expect(live.parts.find((p) => p.kind === "approval")).toMatchObject({ status: "approved" });
       if (kind === "long") expect(live.parts.filter((p) => p.kind === "text").map((p) => (p.kind === "text" ? p.text.length : 0)).reduce((a, b) => a + b, 0)).toBeGreaterThan(1500);

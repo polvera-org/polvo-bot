@@ -71,6 +71,7 @@ Every message starts a scripted run. A word in the message picks the script (`SC
 | expire, expires, timeout                               | `expire`     | An approval that nobody has to answer: it expires after 20 seconds            |
 | budget, expensive, limit                               | `budget`     | A warning, then the run stops at the per-task limit ("Paused at the spending limit") |
 | fail, crash, break                                     | `failure`    | A step fails twice, then the run fails with a plain reason and "Try again"    |
+| restart, reboot                                        | `restart`    | The app restarts mid-command: the restart notice, the step closed, "Ended by a restart after …" |
 | compact, tidy, summarise, summarize                    | `compact`    | The program tidies its own context mid-run: a "Context tidied up" line        |
 | page, site, website, landing                           | `page`       | Builds a page (it really appears under Pages) and posts a card: preview, publish |
 | long, essay, explain, detail                           | `long`       | A long streamed answer with headings, a list, a table, code and a link        |
