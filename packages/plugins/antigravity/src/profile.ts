@@ -7,9 +7,15 @@
 // outlive it, as links into the space's state folder (`antigravityLinks`, made by `@polvo/acp`):
 // the conversations (`session/load` needs them) and the Google sign-in's token file, one real
 // file so a refresh written in place lands where the next run reads it.
+//
+// A computer run (`req.computer.box`, only behind the plugin's own-sign-in opt-in) keeps the
+// engine's HOME (the computer's, with its tool homes) and env; `--gemini-dir` stays the run's own,
+// so a `~/.gemini` there (GEMINI.md, `config/mcp_config.json`) is never read: probed on agy 1.5.17
+// (2026-11-26), planted there it did nothing, planted in the `--gemini-dir` it steered the reply
+// and started its MCP command. agy hands its whole env to the commands it runs (spike 3, A4).
 import { join } from "node:path";
 
-import type { AcpAuth, AcpHomes, AcpLink, AcpProfile, LaunchInput, ToolCallView } from "@polvo/acp";
+import { acpComputerRun, type AcpAuth, type AcpHomes, type AcpLink, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
 import type { HarnessCapabilities, RunRequest } from "@polvo/kernel";
 
 import { ANTIGRAVITY_MODELS } from "./models.js";
@@ -47,6 +53,8 @@ export const ANTIGRAVITY_CAPABILITIES: HarnessCapabilities = {
   permissionPrompt: false,
   hostPrompts: true,
   extraDirs: true,
+  // Only behind the plugin's own-sign-in opt-in (`Harness.ownLoginAutonomy`): no model proxy.
+  autonomy: true,
 };
 
 /** Why a read-only run is not started on agy (review H2). Never retried. */
@@ -68,16 +76,18 @@ export const ANTIGRAVITY_LOGIN_STORE = join(ANTIGRAVITY_ID, "signin", AGY_TOKEN_
 /** The space's sign-in folder: where the Google sign-in's token file is kept between runs. */
 export const signInDir = (stateDir: string) => join(stateDir, ANTIGRAVITY_ID, "signin");
 
+/** The run's folders. A computer run keeps its HOME; its `--gemini-dir` is the run's own still. */
 export function antigravityHomes(req: RunRequest): AcpHomes {
+  const computer = acpComputerRun(req);
   const home = join(req.runDir, HOME_DIR);
   const gemini = geminiDir(req);
   const state = stateOf(req);
   return {
-    env: { HOME: home },
+    env: computer ? {} : { HOME: home },
     args: ["--gemini-dir", gemini],
     // Not the sign-in folder: polvo's sign-in makes it, and no run may write in it.
     make: state ? [join(state, "conversations")] : [],
-    perRun: [home, gemini, join(gemini, CLI_DIR)],
+    perRun: [...(computer ? [] : [home]), gemini, join(gemini, CLI_DIR)],
   };
 }
 
@@ -168,6 +178,8 @@ export const antigravityProfile: AcpProfile = {
   launch: ({ bins }) => ({ argv: [bins[ANTIGRAVITY_ID]!, "acp"], env: { ...AGY_AUTO_UPDATE_OFF } }),
   homes: antigravityHomes,
   links: antigravityLinks,
+  // A computer run: agy from the harness root, nothing from the host, the engine's env unchanged.
+  computer: { hostBins: [] },
   // `default` asks for every command, write outside the folder and tool call (spike 3, A3); a
   // change inside the folder is not asked (`unaskedWrites`). agy on a host where its terminal
   // sandbox works may start in `auto`: hardening moves it back.
