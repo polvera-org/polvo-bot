@@ -113,7 +113,7 @@ steps:
     title: "Publish and the checks audit constant move into sessions"
     depends_on: [3a]
     artifacts: []
-    status: doing
+    status: done
 
   - id: 4
     phase: implement
@@ -129,7 +129,7 @@ steps:
     title: "Pull request port on the engine extension"
     depends_on: [3c, 4]
     artifacts: []
-    status: todo
+    status: done
 
   - id: web-signals
     phase: implement
@@ -145,7 +145,7 @@ steps:
     title: "Review of the whole branch against the specs"
     depends_on: [3d, 3b, web-signals]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: live
     phase: verify
