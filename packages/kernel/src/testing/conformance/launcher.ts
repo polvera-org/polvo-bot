@@ -85,9 +85,9 @@ const BIG_TEXT_JS =
 /** What every check gets: the identity, spec builders, and the node command line. */
 interface Ctx {
   as: LaunchIdentity;
-  spawnSpec(argv: string[], extra?: Partial<LaunchSpec>): LaunchSpec;
-  execSpec(argv: string[], extra?: Partial<ExecSpec>): ExecSpec;
-  node(script: string, ...args: string[]): string[];
+  spawnSpec: (argv: string[], extra?: Partial<LaunchSpec>) => LaunchSpec;
+  execSpec: (argv: string[], extra?: Partial<ExecSpec>) => ExecSpec;
+  node: (script: string, ...args: string[]) => string[];
 }
 type Add = (name: string, run: (l: Launcher) => Promise<void>, timeoutMs?: number) => void;
 
