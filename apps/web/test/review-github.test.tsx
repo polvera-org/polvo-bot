@@ -57,6 +57,10 @@ describe("GitHub on the review page", () => {
     );
     expect(within(entryOf("Ready to merge")).getByRole("link", { name: /^Open on GitHub/ })).toBeInTheDocument();
     expect(entryOf("Ready to merge")).toHaveTextContent("Polvo never merges");
+    // CI read, and what could not be read named: never "None ran" when CI ran.
+    expect(entryOf("Ready to merge")).toHaveTextContent(
+      "GitHub CI passed. Could not read the check runs: the GitHub token has no access to them.",
+    );
     // What went wrong says so in flame; the rest waits on you in lime.
     expect(entryOf("Answered, not started")).toHaveTextContent(
       "Answered, not started: Today's 10 fix runs for this repo are used. More tomorrow.",
