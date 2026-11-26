@@ -41,7 +41,7 @@ steps:
     title: "RunNetwork and RunPermissions join the kernel service keys"
     depends_on: [specs]
     artifacts: []
-    status: todo
+    status: done
 
   - id: 2a
     phase: implement
