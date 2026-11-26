@@ -339,33 +339,85 @@ describe("the sweep of a space's run user (review N2)", () => {
     });
   });
 
-  it("own sign-in runs (Codex): the same harness follows freely; another's credential waits for a sweep, both ways", async () => {
-    const t = processTable();
-    const g = createRunEnvGuard({ sweep: t.sweep });
+  // The own sign-ins (owner, 2026-11-26): a run whose only credential is an own sign-in (Codex,
+  // Antigravity) is not looked at in the history either; every other credential still is.
+  describe("own sign-ins since the last confirmed sweep", () => {
     const OWN: AutonomyDecision = { on: true, reason: null, ownLogin: true };
-    const codex = { ...NO_GRANT, harness: "codex", runAs: S1 };
-    const cursor = { ...NO_GRANT, harness: "cursor", runAs: S1 };
-    expect(await g.sweepIdle("s1", S1)).toBe(true);
-    await g.enter("s1", "c1", S1);
-    expect(g.claim("s1", "c1", codex, OWN)).toEqual({ ok: true, autonomy: OWN });
-    // Codex's standard run beside it, and a second own run: the same sign-in.
-    await g.enter("s1", "c2", S1);
-    expect(g.claim("s1", "c2", codex, NOT_ASKED)).toEqual({ ok: true, autonomy: NOT_ASKED });
-    await g.enter("s1", "c3", S1);
-    expect(g.claim("s1", "c3", codex, OWN)).toEqual({ ok: true, autonomy: OWN });
-    g.release("s1", "c1");
-    g.release("s1", "c2");
-    g.release("s1", "c3");
-    await g.settled("s1");
-    // The sweep confirmed the user empty at the last zero: Cursor may start.
-    await g.enter("s1", "cursor", S1);
-    expect(g.claim("s1", "cursor", cursor, NOT_ASKED)).toEqual({ ok: true, autonomy: NOT_ASKED });
-    g.release("s1", "cursor");
-    // A failed sweep after Cursor: a Codex own run would hold Cursor's leftovers in reach, so it asks.
-    t.add(S1.uid, 999_999, false);
-    await g.settled("s1");
-    await g.enter("s1", "c4", S1);
-    expect(g.claim("s1", "c4", codex, OWN)).toEqual({ ok: true, autonomy: UNSWEPT });
+    const codex = { ...NO_GRANT, ownSignIn: true, runAs: S1 };
+    const agy = { ...NO_GRANT, ownSignIn: true, runAs: S1 };
+    const cursor = { ...NO_GRANT, runAs: S1 };
+
+    it("delegation: Antigravity, Codex and a proxied Claude working without asking, side by side and one after another", async () => {
+      const t = processTable();
+      const g = createRunEnvGuard({ sweep: t.sweep });
+      expect(await g.sweepIdle("s1", S1)).toBe(true);
+      await g.enter("s1", "agy", S1);
+      expect(g.claim("s1", "agy", agy, OWN)).toEqual({ ok: true, autonomy: OWN });
+      // Its child on Codex, then Codex's own child on Claude, while the parents still work.
+      await g.enter("s1", "codex", S1);
+      expect(g.claim("s1", "codex", codex, OWN)).toEqual({ ok: true, autonomy: OWN });
+      await g.enter("s1", "claude", S1);
+      expect(g.claim("s1", "claude", { ...GRANT, runAs: S1 }, ON)).toEqual({ ok: true, autonomy: ON });
+      // One ends beside the others (no sweep): its sign-in is no credential the next one waits on.
+      g.release("s1", "codex");
+      await g.enter("s1", "codex-2", S1);
+      expect(g.claim("s1", "codex-2", codex, NOT_ASKED)).toEqual({ ok: true, autonomy: NOT_ASKED });
+      g.release("s1", "agy");
+      g.release("s1", "claude");
+      await g.enter("s1", "auto", S1);
+      expect(g.claim("s1", "auto", { ...GRANT, runAs: S1 }, ON)).toEqual({ ok: true, autonomy: ON });
+      // Codex's run keeps the space from a sweep. A Cursor run still waits for one: runs worked
+      // without asking since the last.
+      g.release("s1", "auto");
+      await g.enter("s1", "cursor", S1);
+      expect(g.claim("s1", "cursor", cursor, NOT_ASKED)).toEqual({ ok: false, why: "unswept" });
+    });
+
+    it("an own-sign-in run that asks starts whatever ran before; one working without asking still needs a confirmed user", async () => {
+      // Never swept in this process (a restart): anything may have run.
+      const g = createRunEnvGuard({ sweep: processTable({ fail: true }).sweep });
+      await g.enter("s1", "codex", S1);
+      expect(g.claim("s1", "codex", codex, NOT_ASKED)).toEqual({ ok: true, autonomy: NOT_ASKED });
+      await g.enter("s1", "agy", S1);
+      expect(g.claim("s1", "agy", agy, OWN)).toEqual({ ok: true, autonomy: UNSWEPT });
+      // Unswept, the protected credential is refused as before.
+      await g.enter("s1", "cursor", S1);
+      expect(g.claim("s1", "cursor", cursor, NOT_ASKED)).toEqual({ ok: false, why: "unswept" });
+    });
+
+    it("after an own-sign-in run working without asking, another credential waits for a confirmed sweep", async () => {
+      let fail = false;
+      const t = processTable();
+      const g = createRunEnvGuard({
+        sweep: { ...t.sweep, stop: (uid) => (fail ? Promise.resolve(false) : t.sweep.stop(uid)) },
+      });
+      await g.enter("s1", "codex", S1);
+      expect(g.claim("s1", "codex", codex, OWN)).toEqual({ ok: true, autonomy: OWN });
+      fail = true;
+      g.release("s1", "codex");
+      await g.settled("s1");
+      await g.enter("s1", "cursor", S1);
+      expect(g.claim("s1", "cursor", cursor, NOT_ASKED)).toEqual({ ok: false, why: "unswept" });
+      g.release("s1", "cursor");
+      await g.settled("s1");
+      fail = false;
+      await g.enter("s1", "cursor-2", S1);
+      expect(g.claim("s1", "cursor-2", cursor, NOT_ASKED)).toEqual({ ok: true, autonomy: NOT_ASKED });
+    });
+
+    it("after another credential, an own-sign-in run working without asking waits for a confirmed sweep", async () => {
+      const t = processTable();
+      const g = createRunEnvGuard({ sweep: t.sweep });
+      expect(await g.sweepIdle("s1", S1)).toBe(true);
+      await g.enter("s1", "cursor", S1);
+      expect(g.claim("s1", "cursor", cursor, NOT_ASKED)).toEqual({ ok: true, autonomy: NOT_ASKED });
+      g.release("s1", "cursor");
+      // A failed sweep after Cursor: its leftovers may be there, so the Codex run asks.
+      t.add(S1.uid, 999_999, false);
+      await g.settled("s1");
+      await g.enter("s1", "c1", S1);
+      expect(g.claim("s1", "c1", codex, OWN)).toEqual({ ok: true, autonomy: UNSWEPT });
+    });
   });
 
   it("a credential run that ends beside another run leaves autonomy off until the space is swept", async () => {

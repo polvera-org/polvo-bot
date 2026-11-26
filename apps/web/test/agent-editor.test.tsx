@@ -433,13 +433,13 @@ describe("agent editor: work without asking", () => {
     });
     expect(((await res.json()) as { autonomy: boolean }).autonomy).toBe(true);
     // Claude Code reaches its model through polvo's proxy: no sign-in warning under the switch.
-    expect(screen.queryByText(/holds this space's/)).toBeNull();
+    expect(screen.queryByText(/can read and copy this space's/)).toBeNull();
   });
 
   it.each([
-    ["codex", "Codex"],
-    ["antigravity", "Antigravity"],
-  ])("%s: the one switch is available, and under it, on or off, a warning that the agent can copy the sign-in", async (id, name) => {
+    ["codex", "Codex", "Antigravity"],
+    ["antigravity", "Antigravity", "Codex"],
+  ])("%s: the one switch is available, and under it, on or off, a warning that the agent can copy the own sign-ins", async (id, name, other) => {
     const user = userEvent.setup();
     const { server } = renderApp("/", polvera);
     // Switched on in Plugins, nothing else: no plugin setting stands between the owner and the switch.
@@ -458,7 +458,7 @@ describe("agent editor: work without asking", () => {
     const toggle = await screen.findByRole("switch", { name: /Work without asking/ });
     expect(toggle).toBeEnabled();
     expect(toggle).toHaveAttribute("aria-checked", "false");
-    const warning = `${name} holds this space's ${name} sign-in while it works without asking: it can read and copy it. polvo's sandbox and network rules are the only boundary.`;
+    const warning = `${name} works without asking: it can read and copy this space's ${name} sign-in, and this space's ${other} sign-in too. polvo's sandbox and network rules are the only boundary.`;
     expect(screen.getByText(warning).closest(".warn-line")).toHaveAttribute("role", "status");
     expect(screen.queryByText(/^Not available\./)).toBeNull();
     await user.click(toggle);
