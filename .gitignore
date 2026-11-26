@@ -47,3 +47,6 @@ e2e/screenshots/
 
 # development stack (scripts/dev-stack.mjs): logs and pid files
 .dev/
+
+# Private notes (personal hosts, addresses): never committed
+docs/private/
