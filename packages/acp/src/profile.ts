@@ -199,6 +199,13 @@ export interface AcpPluginOptions {
   auth?: AcpAuthLender;
   /** The plugin's approvals setting (`approvalsFromSettings`). */
   approvals: "ask" | "auto";
+  /**
+   * The plugin's own-sign-in opt-in (`ownLoginSettingsField`), for an agent with no model-proxy
+   * route. Absent: the harness offers none (`Harness.ownLoginAutonomy` stays absent). Set: the
+   * harness reports it, true only while the sign-in lent is the space's own (`space`) or a stored
+   * key (`secret`); and the `approvals: "auto"` shortcut of `unasked` gives way to the engine's gate.
+   */
+  ownLoginAutonomy?: boolean;
   billing?: HarnessBilling;
   /** `ctx.services.maybe(RunPermissions)`. Absent: what would be asked is refused. */
   permissions?: RunPermissionsService | null;

@@ -174,11 +174,12 @@ interface Harness {
   resume(req: RunRequest): Promise<RunHandle>;      // req.conversationId is set
   billing?: HarnessBilling;                         // the owner's declaration, read every run
   approvals?: "ask" | "auto";                       // the same: who answers the agent's permission requests
+  ownLoginAutonomy?: boolean;                       // the same: the owner opted in to work without asking on the space's own sign-in
   permissionToolFor?(req: RunRequest): boolean;     // per run: offered the MCP `permission` tool (default: capabilities.permissionPrompt)
 }
 ```
 
-`billing` and `approvals` come from the plugin's settings (often getters) and are read at the start of every run; `checkHarness` refuses a value outside `BILLING_MODES` or `APPROVAL_MODES`. `approvals` absent means `ask`: every permission request goes to the owner or a stored rule. `auto`: the adapter may allow what the run's own walls already confine, and records each one (`RunPermissions.allowed`, notice `auto_approved`).
+`billing` and `approvals` come from the plugin's settings (often getters) and are read at the start of every run; `checkHarness` refuses a value outside `BILLING_MODES` or `APPROVAL_MODES`. `approvals` absent means `ask`: every permission request goes to the owner or a stored rule. `auto`: the adapter may allow what the run's own walls already confine, and records each one (`RunPermissions.allowed`, notice `auto_approved`). `ownLoginAutonomy`, for a harness with no model-proxy route (Codex, Antigravity): `true` lets the engine's "Work without asking" gate pass its runs without a proxy grant, its agent then holding (and able to copy) the space's own sign-in; `false` means the opt-in exists and is off; absent, there is none. `checkHarness` refuses a non-boolean.
 
 **Capabilities.** The router, the composer and the budget code branch on these, so they must be true.
 

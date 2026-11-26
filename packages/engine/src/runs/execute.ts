@@ -25,7 +25,7 @@ import { checkoutRefOf } from "../sessions/workdir.js";
 import type { Workdir } from "../sessions/workdir.js";
 import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { RunScope } from "../tools/scope.js";
-import type { AutonomyDecision } from "./autonomy.js";
+import { ownLoginNotice, type AutonomyDecision } from "./autonomy.js";
 import { afterAttempt, callerAgentIdsOf, estimatorOf, priorCostOf } from "./ctx.js";
 import type { Active, RunCtx, RunOps } from "./ctx.js";
 import { CHAT_RUNS_BOUND, COMPUTER_NOTICE } from "./types.js";
@@ -300,6 +300,9 @@ export function createExecuteOps(
     const said = a.computer ? COMPUTER_NOTICE : autonomyNotice(autonomy);
     if (said) a.log.append({ type: "notice", code: "autonomy", message: said });
     if (computerReason) a.log.append({ type: "notice", code: "autonomy", message: computerReason });
+    // The own-sign-in exception (autonomy.ts, condition 7): said once, when the run starts.
+    if (autonomy.on && autonomy.ownLogin)
+      a.log.append({ type: "notice", code: "autonomy", message: ownLoginNotice(harness.name) });
     if (a.firstOfSession)
       a.log.append({
         type: "notice",

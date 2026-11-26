@@ -165,8 +165,8 @@ SHA-256 of each tarball and of the binary inside.
 `binaryPath` (absolute path to `agy`; empty: `POLVO_ANTIGRAVITY_BIN`), `apiKey` (secret),
 `approvals` (`ask`, the default: a card for everything agy asks, which is commands, writes
 outside the folder and tool calls, never edits inside it; `auto`: polvo approves and notes each,
-only for runs with their own user, otherwise it asks), and the billing fields (default
-subscription).
+only for runs with their own user, otherwise it asks), `ownLoginAutonomy` ("Work without asking
+on this sign-in", `off` by default; see below), and the billing fields (default subscription).
 
 | Host variable | Use |
 | --- | --- |
@@ -176,11 +176,26 @@ subscription).
 
 Capabilities: resume, tools, usage, text deltas, context usage, extra folders, host-answered prompts
 (`hostPrompts`; no MCP `permission` tool);
-cost `none`, compaction `engine`, no images, no hard budget. No `untrusted`, `fork` or `autonomy`:
-untrusted runs, forks and the engine's "work without asking" gate are not offered on agy. No
-computer runs either (no `computer` on the profile, `@polvo/acp` "Computer runs"): agy runs with a
-per-run HOME, so the computer's HOME never reaches its commands; a run with `computer.box` is
-refused before agy starts, never retried. The engine sends none today (no `autonomy`).
+cost `none`, compaction `engine`, no images, no hard budget. No `untrusted` or `fork`.
+`autonomy`: yes, behind the opt-in.
+
+**Work without asking on this sign-in** (`ownLoginAutonomy`). agy has no model-proxy route: the
+Google sign-in (a token file linked into the run) or the Gemini API key (in its env, which agy
+hands to every command) is within the agent's reach. On, the owner accepts that an agent working
+without asking can read and copy it; the engine's gate then lets agy runs work without asking and
+get the agent's computer without a proxy grant (every other condition still holds; the run-env
+guard keeps other harnesses' sign-ins out of reach). Off, "Work without asking" is refused for agy
+and `approvals: auto` works as before; on, `auto` waits for the engine's gate.
+
+**Computer runs** (`@polvo/acp`, "Computer runs"). HOME is the computer's and every engine
+variable reaches agy unchanged (agy passes its whole env to commands, spike 3 A4); `--gemini-dir`
+stays the run's own folder with the sign-in and conversation links. Probed on agy 1.5.17
+(2026-11-26, throwaway HOME): a `GEMINI.md` and a `config/mcp_config.json` planted in
+`$HOME/.gemini` did nothing (no marker in the reply, no MCP process); the same files in the
+`--gemini-dir` steered the reply and started the MCP command. A `settings.json` there has no
+observable effect either way, so it is untested. agy comes from `/opt/polvo-harness`, with no host
+artifact. A read run is still refused, and a reported change to `.agents/` or
+`.gemini/config.json` still ends the run.
 
 ## Tests
 

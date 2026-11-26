@@ -15,6 +15,12 @@
 //   in `read-only`: every write and every command arrives as a request the host answers. Never
 //   `agent`, `agent-full-access` or `workspace-write`.
 //
+// A computer run (`req.computer.box`, only behind the plugin's own-sign-in opt-in) keeps the
+// engine's env as it is: HOME is the computer's (tool homes, `~/.gitconfig`), PATH the engine's
+// (the gh shim first), and CODEX_HOME stays the separate state folder above, so a `~/.codex` in
+// the computer's HOME is never read. `CODEX_COMPUTER_CONFIG` pins Codex's command environment:
+// every variable of the run (broker, proxy, git) reaches `git` and `gh`, never the API key.
+//
 // The launch is a small `/bin/sh` step, run as the run user before it execs the adapter: it removes
 // what in CODEX_HOME can start programs or steer the agent (a run's shell command can write there,
 // and the next run would load it without asking), and links the sign-in. The script is a constant;
@@ -22,7 +28,7 @@
 import { delimiter, join } from "node:path";
 
 import { isRecord } from "@polvo/base";
-import type { AcpAuth, AcpHomes, AcpProfile, LaunchInput, ToolCallView } from "@polvo/acp";
+import { acpComputerRun, type AcpAuth, type AcpHomes, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
 import type { HarnessCapabilities, RunRequest } from "@polvo/kernel";
 
 import { CODEX_HOME_STATE, CODEX_LOGIN_STORE } from "./login.js";
@@ -67,6 +73,8 @@ export const CODEX_CAPABILITIES: HarnessCapabilities = {
   permissionPrompt: false,
   hostPrompts: true,
   extraDirs: true,
+  // Only behind the plugin's own-sign-in opt-in (`Harness.ownLoginAutonomy`): no model proxy.
+  autonomy: true,
 };
 
 /** Where the API-key sign-in is read from (the adapter checks `CODEX_API_KEY`, then `OPENAI_API_KEY`). */
@@ -101,6 +109,21 @@ export const CODEX_HOME_CONTROL = [
   "auth.json",
 ];
 
+/**
+ * `CODEX_CONFIG` for a computer run: commands get the run's whole environment (the broker's,
+ * proxy and git variables included, whatever their names), except the API key. Probed on
+ * adapter 2.12.0 (2026-11-26, names only): without it an escalated command already saw
+ * `*_TOKEN*`, `*_KEY*` and `*_SECRET*` names; with it the same, and `exclude` dropped a name.
+ * Pinned so a Codex default that starts filtering cannot cut the computer's variables. No secret.
+ */
+export const CODEX_COMPUTER_CONFIG = {
+  shell_environment_policy: {
+    inherit: "all",
+    ignore_default_excludes: true,
+    exclude: [CODEX_API_KEY_ENV, "OPENAI_API_KEY"],
+  },
+};
+
 /** `/bin/sh -c LAUNCH_SCRIPT codex-launch <sign-in file> <node> <adapter>`, as the run user. */
 export const LAUNCH_SCRIPT = [
   "set -e",
@@ -122,16 +145,20 @@ function runPath(buildPath: string[], own: string | undefined): string | undefin
   return [...new Set([...buildPath, ...(own ? own.split(delimiter) : [])].filter(Boolean))].join(delimiter);
 }
 
-/** The run's folders (see the top of this file). Without `stateDir` nothing survives the run. */
+/**
+ * The run's folders (see the top of this file). Without `stateDir` nothing survives the run. A
+ * computer run keeps its HOME.
+ */
 export function codexHomes(req: RunRequest): AcpHomes {
+  const computer = acpComputerRun(req);
   const home = join(req.runDir, "codex-user");
   const login = join(req.runDir, "codex-login");
   const codexHome = req.stateDir ? join(req.stateDir, CODEX_HOME_STATE) : join(req.runDir, "codex-home");
   return {
-    env: { HOME: home, CODEX_HOME: codexHome },
+    env: computer ? { CODEX_HOME: codexHome } : { HOME: home, CODEX_HOME: codexHome },
     args: [],
     make: req.stateDir ? [codexHome] : [],
-    perRun: [home, login, ...(req.stateDir ? [] : [codexHome])],
+    perRun: [...(computer ? [] : [home]), login, ...(req.stateDir ? [] : [codexHome])],
   };
 }
 
@@ -211,7 +238,9 @@ const NOISE = /^Warning: (This session was recorded with model|Falling back from
 
 function launch(o: CodexProfileOptions, i: LaunchInput): { argv: string[]; env: Record<string, string> } {
   const { req, bins } = i;
-  const path = runPath(o.buildPath, req.env.PATH);
+  const computer = acpComputerRun(req);
+  // A computer run's PATH is the engine's, unchanged: the agent's shims first (design 3.3).
+  const path = computer ? req.env.PATH : runPath(o.buildPath, req.env.PATH);
   return {
     argv: [
       "/bin/sh",
@@ -226,6 +255,7 @@ function launch(o: CodexProfileOptions, i: LaunchInput): { argv: string[]; env: 
       ...(path !== undefined && path !== req.env.PATH ? { PATH: path } : {}),
       // The mode a new or loaded session starts in (spike 2: load resets to it); set again after.
       INITIAL_AGENT_MODE: CODEX_MODES.read,
+      ...(computer ? { CODEX_CONFIG: JSON.stringify(CODEX_COMPUTER_CONFIG) } : {}),
     },
   };
 }
@@ -240,6 +270,9 @@ export function codexProfile(o: CodexProfileOptions): AcpProfile {
     probeBin: CODEX_ADAPTER_BIN,
     launch: (i) => launch(o, i),
     homes: codexHomes,
+    // A computer run: the adapter from the harness root, node from the host's build path, the
+    // launch `/bin/sh` (absolute, outside every run folder), and the engine's env unchanged.
+    computer: { hostBins: [NODE_BIN] },
     modes: { ...CODEX_MODES },
     forbiddenModes: [...CODEX_FORBIDDEN_MODES],
     // The adapter (2.12.0, `updateSessionConfig`) sends `config_option_update` only when an option

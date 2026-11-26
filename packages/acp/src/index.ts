@@ -16,7 +16,14 @@ export type {
   ToolCallView,
 } from "./profile.js";
 export { AcpError, type AcpErrorCode } from "./errors.js";
-export { APPROVALS_KEY, approvalsFromSettings, approvalsSettingsField } from "./settings.js";
+export {
+  APPROVALS_KEY,
+  approvalsFromSettings,
+  approvalsSettingsField,
+  OWN_LOGIN_KEY,
+  ownLoginFromSettings,
+  ownLoginSettingsField,
+} from "./settings.js";
 export { answerFor, permissionRequest, unasked } from "./bridge.js";
 export { modeOf } from "./events.js";
 export { ATTACHMENTS_LINE, MODE_REPORT_MS, SETUP_TIMEOUT_MS, promptText } from "./session.js";

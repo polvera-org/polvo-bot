@@ -45,6 +45,23 @@ const approvalsField = (help: string): PluginManifest["settings"]["fields"][numb
   default: "ask",
 });
 
+/** As the real API: under the own-sign-in opt-in of Codex and Antigravity while it is on. */
+const OWN_LOGIN_WARNING =
+  "The agent works without asking and can read and copy this space's sign-in or key. The sandbox and the network allowlist are the only boundary.";
+
+/** Codex's and Antigravity's own-sign-in opt-in (`@polvo/acp` `ownLoginSettingsField`): off by default. */
+const ownLoginField = (agent: string, signIn: string): PluginManifest["settings"]["fields"][number] => ({
+  key: "ownLoginAutonomy",
+  kind: "select",
+  label: "Work without asking on this sign-in",
+  help: `On: an agent on ${agent} with "Work without asking" gets its own computer and is not asked before it acts. It can then read and copy this space's ${signIn}, or the API key pasted here (the same risk). polvo's sandbox and network allowlist are the only boundary. Off: ${agent} runs ask as usual.`,
+  options: [
+    { value: "off", label: "Off" },
+    { value: "on", label: "On", warn: OWN_LOGIN_WARNING },
+  ],
+  default: "off",
+});
+
 const billingFields = (help: string, byDefault: "metered" | "subscription"): PluginManifest["settings"]["fields"] => [
   {
     key: "billing",
@@ -354,6 +371,7 @@ export const pluginManifests: PluginManifest[] = [
         approvalsField(
           "Codex asks before every file change and every command (its own sandbox cannot run under polvo). Ask: you approve each one. Auto: polvo approves them itself for an edit run that has its own run user, and notes each on the run; a run without one, a read-only run, and anything touching `.codex` still ask or are refused.",
         ),
+        ownLoginField("Codex", "ChatGPT sign-in"),
         ...billingFields(
           "Pay per use: polvo's estimate counts against your budgets and a run stops at its budget. Subscription: your ChatGPT plan pays (only with a ChatGPT sign-in), so runs count $0 here and stop at the turn and time limits below. An API key is always pay per use.",
           "metered",
@@ -418,6 +436,7 @@ export const pluginManifests: PluginManifest[] = [
         approvalsField(
           "Ask: Antigravity asks before every command, every file change outside its folder and every tool call, and you answer each one the rules do not cover; changes inside its folder are not asked. Auto: polvo approves them itself and notes each on the run; only the run's own walls (its user, its folder, the firewall) still hold. Auto applies only to runs with their own user; otherwise polvo asks.",
         ),
+        ownLoginField("Antigravity", "Google sign-in"),
         ...billingFields(
           "Subscription: your Google plan pays, so runs count $0 here and stop at the turn and time limits below. Pay per use: polvo's estimate counts against your budgets. A Gemini API key is always billed per use.",
           "subscription",

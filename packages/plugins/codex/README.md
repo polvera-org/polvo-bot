@@ -48,12 +48,26 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
 - **Cards.** Tool names by kind: `shell` (`command`), `edit` (`file_path`), `read` (`file_path`),
   `search` (`query`), `fetch` (`url`). The exec-policy amendment ("don't ask again") is never picked.
 - **Cost.** None reported (`cost: "none"`): the engine estimates. Models are unpriced. Compaction:
-  `engine`. No `untrusted`, `fork` or `autonomy`.
-- **No computer runs.** The profile sets no `computer` (`@polvo/acp`, "Computer runs"): Codex runs
-  with a per-run HOME, so the computer's HOME (tool homes, the agent's `~/.gitconfig`) never
-  reaches its commands, and what Codex passes on to a command (the broker's variables) is
-  unchecked. A run with `computer.box` is refused before the spawn, never retried. The engine
-  sends none today: a computer run needs the autonomy gate, which needs `capabilities.autonomy`.
+  `engine`. No `untrusted` or `fork`. `autonomy`: yes, behind the opt-in below.
+- **Work without asking on this sign-in** (`ownLoginAutonomy`, `off` by default). Codex has no
+  model-proxy route, so its sign-in (the space's ChatGPT login, or the API key) is in the run's
+  environment. On, the owner accepts that an agent working without asking can read and copy it:
+  the engine's gate then lets Codex runs work without asking and get the agent's computer without
+  a proxy grant; every other condition of the gate still holds, and the run-env guard keeps any
+  other harness's sign-in out of reach (`packages/engine` README). Off, the agent's "Work without
+  asking" is refused for Codex, and `approvals: auto` works as before. On, `auto` asks the
+  engine's gate as Claude's does: only a gate-approved run is answered without asking.
+- **Computer runs** (`@polvo/acp`, "Computer runs"). HOME is the computer's (tool homes,
+  `~/.gitconfig`), PATH the engine's (the agent's shims first), every engine variable passed
+  unchanged; `CODEX_HOME` stays the space's state folder, so a `~/.codex` there is never read. The
+  launch is `/bin/sh` (the control-file step) with node from the build path (`hostBins`) and the
+  adapter from `/opt/polvo-harness`. `CODEX_CONFIG` = `CODEX_COMPUTER_CONFIG`:
+  `shell_environment_policy` inherit all, default excludes off, `CODEX_API_KEY` and
+  `OPENAI_API_KEY` excluded. Probed on adapter 2.12.0 (2026-11-26, variable names only): an
+  escalated command saw `*_TOKEN*`, `*_KEY*` and `*_SECRET*` names with and without it, and
+  `exclude` dropped the excluded name; pinned so a later default cannot cut the computer's
+  variables. The mode stays `read-only`; every escalation is answered by the host (allow_once and
+  a note for a gate-approved run).
 
 ## Sign-in
 

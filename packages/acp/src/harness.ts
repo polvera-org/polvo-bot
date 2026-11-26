@@ -25,9 +25,14 @@ export function acpBilling(declared: HarnessBilling | undefined, metered: boolea
 export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harness {
   // What the last lent sign-in was: null until one was seen. Without a lender, nothing is billed.
   let metered: boolean | null = o.auth ? null : false;
+  // The kind of the last lent sign-in: null until one was seen.
+  let kind: AcpAuth["kind"] | null = null;
   const observe = (auth: AcpAuth) => {
+    kind = auth.kind;
     if (auth.kind !== "none") metered = profile.auth.metered(auth);
   };
+  /** The sign-ins the own-sign-in opt-in covers: the space's own login and a stored key. */
+  const ownSignIn = (k: AcpAuth["kind"]) => k === "space" || k === "secret";
   const lend = <T>(fn: (auth: AcpAuth) => Promise<T>): Promise<T> =>
     o.auth ? o.auth(fn) : fn({ kind: "none" });
   /** A run through the model proxy carries no sign-in: the proxy adds it host-side. */
@@ -58,6 +63,10 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harn
     try {
       return await lendFor(r, async (auth) => {
         observe(auth);
+        // Gate-approved on the own-sign-in opt-in, but lent another kind (a developer's login):
+        // not what the owner opted in to.
+        if (o.ownLoginAutonomy !== undefined && r.autonomy === true && !r.modelProxy && !ownSignIn(auth.kind))
+          return refused(`${profile.name} works without asking only on this space's own sign-in or key, so this run was not started.`);
         let prepared: Awaited<ReturnType<typeof prepareAcpRun>>;
         try {
           prepared = await prepareAcpRun({ req: r, profile, options: o, auth });
@@ -105,6 +114,13 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harn
     start: (req) => run(req, "start"),
     resume: (req) => run(req, "resume"),
   };
+  // Absent unless the plugin offers the opt-in. Before any sign-in was lent (null) it is the
+  // plugin's: a developer's login exists only in development, where the gate always says no.
+  if (o.ownLoginAutonomy !== undefined)
+    Object.defineProperty(harness, "ownLoginAutonomy", {
+      enumerable: true,
+      get: () => o.ownLoginAutonomy === true && (kind === null || ownSignIn(kind)),
+    });
   if (profile.upstreamAuth && o.auth) {
     const lender = o.auth;
     harness.withUpstreamAuth = <T>(fn: (auth: UpstreamAuth) => T | Promise<T>): Promise<T | null> =>

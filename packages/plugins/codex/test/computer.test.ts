@@ -1,34 +1,123 @@
-// Codex and the agent's computer: Codex replaces HOME with a per-run folder and what it passes on
-// to a command is unchecked, so it cannot keep a computer run's guarantees (`@polvo/acp`
-// computer.ts). A computer run, with or without the gate's yes, is refused before the spawn and
-// never retried; the engine sends Codex none today (no `capabilities.autonomy`). Approvals on a
-// standard run: `ask` is a card; a gate-approved run or `auto` with a run user is allow_once and
-// a notice.
+// Codex and the agent's computer (only behind the plugin's own-sign-in opt-in): a computer run
+// keeps the engine's env as it is (HOME the computer's, PATH with the agent's shims first, the
+// broker's variables), CODEX_HOME stays the separate state folder, Codex's command environment is
+// pinned to pass everything but the API key, the launch is `/bin/sh` with the adapter from the
+// harness root and node from the host. Codex stays in `read-only`; a gate-approved escalation is
+// answered allow_once and noted, never asked. Approvals: `ask` is a card; `auto` with a run user
+// is allow_once, unless the opt-in is on, then only the engine's gate decides.
+import { dirname, join } from "node:path";
+
 import { afterAll, describe, expect, it } from "vitest";
 
-import { unasked } from "@polvo/acp";
-import { asComputerRun, fakeAcpRecord, fakeAcpRequest } from "@polvo/acp/testing";
+import { OWN_LOGIN_KEY, ownLoginFromSettings, ownLoginSettingsField, unasked } from "@polvo/acp";
+import { asComputerRun, FAKE_ACP_PATH, fakeAcpRecord, fakeAcpRequest } from "@polvo/acp/testing";
 import type { RunRequest } from "@polvo/kernel";
+import { AGENT_BIN_DIR } from "@polvo/kernel/harness";
 import { collectRun, createMemoryLogger, removeRunDirs } from "@polvo/kernel/testing";
 
-import { PROFILE, SHELL_CALL, harness, permissions, say, shellPermission } from "./support.js";
+import { CODEX_API_KEY_ENV, CODEX_COMPUTER_CONFIG } from "../src/profile.js";
+import { API_KEY, PROFILE, SHELL_CALL, harness, permissions, say, shellPermission, tempStateDir } from "./support.js";
 
 const made: RunRequest[] = [];
 afterAll(() => made.forEach(removeRunDirs));
 
+/** The fake adapter's folder stands in for `/opt/polvo-harness`. */
+const ROOT = dirname(FAKE_ACP_PATH);
 const turn = [SHELL_CALL, shellPermission({ expectOption: "allow_once" }), say("Done."), { stop: "end_turn" }];
 const request = (over: Partial<RunRequest> = {}) => fakeAcpRequest({ profile: PROFILE, turn, made, request: over });
+const launched = (req: RunRequest) => fakeAcpRecord(req)[0] as { env: Record<string, string> };
+const optedIn = (p = permissions(false)) => harness({ over: { permissions: p, harnessRoot: ROOT, ownLoginAutonomy: true } });
 
 describe("a computer run on Codex", () => {
-  it.each([true, false])("is refused before the spawn, never retried (autonomy %s)", async (autonomy) => {
-    const p = permissions();
-    const req = asComputerRun(request(), { autonomy });
-    const { events } = await collectRun(await harness({ over: { permissions: p } }).start(req));
+  it("gets the engine's env unchanged: the computer's HOME, the shims first, the broker; CODEX_HOME apart", async () => {
+    const stateDir = tempStateDir();
+    const req = asComputerRun(request({ stateDir }));
+    const { events } = await collectRun(await optedIn().start(req));
+    expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+    const { env } = launched(req);
+    for (const [k, v] of Object.entries(req.env)) expect(env[k], k).toBe(v);
+    expect(env.HOME).toBe(req.home);
+    expect(env.PATH!.split(":")[0]).toBe(AGENT_BIN_DIR);
+    expect(env.POLVO_BROKER_URL).toBeDefined();
+    expect(env.CODEX_HOME).toBe(join(stateDir, "codex", "home"));
+    expect(env.INITIAL_AGENT_MODE).toBe("read-only");
+  });
+
+  it("pins Codex's command environment to everything but the API key, with no secret in it", async () => {
+    const req = asComputerRun(request());
+    await collectRun(await optedIn().start(req));
+    const { env } = launched(req);
+    expect(JSON.parse(env.CODEX_CONFIG!)).toEqual(CODEX_COMPUTER_CONFIG);
+    expect(CODEX_COMPUTER_CONFIG.shell_environment_policy).toMatchObject({ inherit: "all", ignore_default_excludes: true });
+    expect(CODEX_COMPUTER_CONFIG.shell_environment_policy.exclude).toContain(CODEX_API_KEY_ENV);
+    expect(env.CODEX_CONFIG).not.toContain(API_KEY);
+    // The key travels as before, in its own variable.
+    expect(env[CODEX_API_KEY_ENV]).toBe(API_KEY);
+  });
+
+  it("a standard run keeps its per-run HOME and no CODEX_CONFIG", async () => {
+    const req = request();
+    await collectRun(await optedIn().start(req));
+    const { env } = launched(req);
+    expect(env.HOME).toBe(join(req.runDir, "codex-user"));
+    expect(env.CODEX_CONFIG).toBeUndefined();
+  });
+
+  it("launches `/bin/sh` with node from the host and the adapter from the harness root", async () => {
+    const prepared = await optedIn().prepare(asComputerRun(request()));
+    expect(prepared.argv[0]).toBe("/bin/sh");
+    expect(prepared.argv.slice(-2)).toEqual([process.execPath, FAKE_ACP_PATH]);
+    await prepared.cleanup();
+  });
+
+  it("an adapter outside the harness root is refused, never retried", async () => {
+    const req = asComputerRun(request());
+    const { events } = await collectRun(await harness({ over: { ownLoginAutonomy: true } }).start(req));
     expect(events).toEqual([
-      { kind: "error", message: expect.stringContaining("Codex cannot take a computer run yet") as unknown, fatal: true, retry: false },
+      { kind: "error", message: expect.stringContaining("/opt/polvo-harness") as unknown, fatal: true, retry: false },
     ]);
-    expect(() => fakeAcpRecord(req)).toThrow();
+  });
+
+  it("stays in read-only; the escalation is allowed once and noted, never asked", async () => {
+    const p = permissions(false);
+    const req = asComputerRun(request());
+    const { events } = await collectRun(await optedIn(p).start(req));
+    expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+    expect(fakeAcpRecord(req).filter((m) => m.method === "session/set_mode").map((m) => (m.params as { modeId: string }).modeId)).toEqual(["read-only"]);
     expect(p.asked).toEqual([]);
+    expect(p.allowedLog.map((r) => r.toolName)).toEqual(["shell"]);
+  });
+});
+
+describe("the own-sign-in opt-in", () => {
+  it("is a select, off by default, whose help says the agent can copy the sign-in", () => {
+    const field = ownLoginSettingsField("Codex", "ChatGPT sign-in");
+    expect(field).toMatchObject({ key: OWN_LOGIN_KEY, kind: "select", default: "off" });
+    expect(field.help).toMatch(/read and copy this space's ChatGPT sign-in, or the API key pasted here/);
+    expect(field.help).toMatch(/sandbox and network allowlist are the only boundary/);
+    expect(ownLoginFromSettings({})).toBe(false);
+    expect(ownLoginFromSettings({ [OWN_LOGIN_KEY]: "on" })).toBe(true);
+  });
+
+  it("the harness reports it: absent without, false when off, true on the space's login or a key", async () => {
+    expect(harness().ownLoginAutonomy).toBeUndefined();
+    expect(harness({ over: { ownLoginAutonomy: false } }).ownLoginAutonomy).toBe(false);
+    const keyed = harness({ over: { ownLoginAutonomy: true } });
+    expect(keyed.ownLoginAutonomy).toBe(true);
+    await collectRun(await keyed.start(request()));
+    expect(keyed.ownLoginAutonomy).toBe(true);
+    const space = harness({ auth: { kind: "space" }, over: { ownLoginAutonomy: true } });
+    await collectRun(await space.start(request({ stateDir: tempStateDir() })));
+    expect(space.ownLoginAutonomy).toBe(true);
+  });
+
+  it("a developer's login is not covered: the getter turns false, a gate-approved run is refused", async () => {
+    const h = harness({ auth: { kind: "login", home: "/nonexistent-dev-home", user: "dev" }, over: { ownLoginAutonomy: true } });
+    const { events } = await collectRun(await h.start(request({ autonomy: true })));
+    expect(events).toEqual([
+      { kind: "error", message: expect.stringContaining("only on this space's own sign-in or key") as unknown, fatal: true, retry: false },
+    ]);
+    expect(h.ownLoginAutonomy).toBe(false);
   });
 });
 
@@ -49,10 +138,14 @@ describe("approvals on a standard run", () => {
     expect(p.allowedLog.map((r) => r.toolName)).toEqual(["shell"]);
   });
 
-  it("auto: unasked only for a run with its own non-root user (no model-proxy route)", () => {
+  it("auto: unasked only for a run with its own non-root user; with the opt-in on, only the gate's yes", () => {
     const o = { approvals: "auto" as const, bins: {}, log: createMemoryLogger() };
-    expect(unasked({ ...request(), runAs: { uid: 1500, gid: 1500 } }, o, PROFILE)).toBe(true);
+    const withUser = { ...request(), runAs: { uid: 1500, gid: 1500 } };
+    expect(unasked(withUser, o, PROFILE)).toBe(true);
     expect(unasked({ ...request(), runAs: null }, o, PROFILE)).toBe(false);
-    expect(unasked({ ...request(), runAs: { uid: 1500, gid: 1500 } }, { ...o, approvals: "ask" }, PROFILE)).toBe(false);
+    expect(unasked(withUser, { ...o, approvals: "ask" }, PROFILE)).toBe(false);
+    // The opt-in on: the engine's gate is asked for `auto` (approvalsAskGate), so its answer counts.
+    expect(unasked(withUser, { ...o, ownLoginAutonomy: true }, PROFILE)).toBe(false);
+    expect(unasked({ ...withUser, autonomy: true }, { ...o, ownLoginAutonomy: true }, PROFILE)).toBe(true);
   });
 });

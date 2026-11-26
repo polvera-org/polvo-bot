@@ -423,6 +423,32 @@ sent meanwhile starts at once. `timeoutMs` caps the whole ask. Writeups use it
 A harness is never started with permissions bypassed: every chat run is `permission: "edit"`, the
 summary run `"read"`.
 
+**Work without asking** (`src/runs/autonomy.ts`) is the one gate that lets a run skip its harness's
+prompts; it fails closed. Condition 7 wants the run's model proxy grant, so the harness's sign-in
+stays host-side. Its one exception: a harness whose plugin the owner opted in to unattended runs on
+the space's own sign-in (`Harness.ownLoginAutonomy`, Codex and Antigravity, setting "Work without
+asking on this sign-in") passes without the grant; its agent can then read and copy that sign-in.
+Every other condition still holds (run user not root or the engine's, edit run, not untrusted or a
+summary, the host's walls, folders under the data folder, process limits). The decision carries
+`ownLogin: true`, and the run log says once at start that the agent holds this space's sign-in.
+With the opt-in off the agent's switch is refused for that harness (`harnessAutonomyRefusal`), and
+its plugin's `approvals: auto` is not routed to the gate (`approvalsAskGate`).
+
+The run-env guard (same file, review N1/N2): every run of a space is the same user, so a run working
+without asking could read another run's environment. Who may run beside whom, now that a run can be
+both (an own-sign-in run holds its harness's sign-in and works without asking):
+
+| Starting run → / running beside ↓ | proxied, asks | proxied, autonomous | credential run of H | own-sign-in run of H | credential run of another harness | own-sign-in run of another harness |
+| --- | --- | --- | --- | --- | --- | --- |
+| proxied, autonomous | starts | starts | asks as usual | asks as usual | asks as usual | asks as usual |
+| credential run of H | starts | refused | starts | starts | starts | refused |
+| own-sign-in run of H | starts | refused | starts | starts | asks as usual (then a credential run of H) | refused |
+
+"Since the last confirmed sweep" works the same way: an own-sign-in run of H asks as usual when the
+space's run user is unconfirmed or another harness's credential run ran since; a credential run of
+H is refused when a proxied autonomous run or another harness's own-sign-in run ran since. The
+sweep (`stopUidProcesses` once the space's last run ends) is unchanged.
+
 ### Threads and segments (`src/threads/`)
 
 Direction 2 as built. `engine.threads` is what the API calls; the kernel's `Sessions.agentThread`,

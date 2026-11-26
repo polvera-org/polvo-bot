@@ -235,13 +235,13 @@ describe("codex requests", () => {
 });
 
 describe("the codex harness", () => {
-  it("declares no untrusted, fork or autonomy, engine compaction and no cost", () => {
+  it("declares no untrusted or fork, autonomy (behind its opt-in), engine compaction and no cost", () => {
     const h = harness();
     // Asks through the bridge; never offered the MCP `permission` tool (review M2).
     expect(h.capabilities).toMatchObject({ cost: "none", compaction: "engine", permissionPrompt: false, hostPrompts: true, extraDirs: true });
     expect(h.capabilities.untrusted).toBeUndefined();
     expect(h.capabilities.fork).toBeUndefined();
-    expect(h.capabilities.autonomy).toBeUndefined();
+    expect(h.capabilities.autonomy).toBe(true);
     expect(h.modelHosts).toContain("*.oaiusercontent.com");
     expect(h.approvals).toBe("ask");
   });

@@ -36,12 +36,14 @@ type Decision = { allow: true; notice: boolean } | { allow: false; message: stri
 /**
  * Whether the host may allow without asking (design §4.4). The engine's gate (`req.autonomy`), or
  * for an agent with no model-proxy route the plugin's `auto` setting, and then only for a run
- * with its own low-power user.
+ * with its own low-power user. Once the plugin's own-sign-in opt-in is on, the engine's gate is
+ * asked for `auto` too (`approvalsAskGate`), so only its answer counts: the two never disagree.
  */
 export function unasked(req: RunRequest, o: AcpPluginOptions, profile: AcpProfile): boolean {
   if (req.purpose === "summary" || req.profile === "untrusted" || req.permission !== "edit")
     return false;
   if (req.autonomy === true) return true;
+  if (o.ownLoginAutonomy === true) return false;
   return o.approvals === "auto" && !profile.proxyEnv && req.runAs != null && req.runAs.uid !== 0;
 }
 

@@ -16,7 +16,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-import { approvalsFromSettings, approvalsSettingsField, createAcpHarness, type AcpAuthLender } from "@polvo/acp";
+import {
+  approvalsFromSettings,
+  approvalsSettingsField,
+  createAcpHarness,
+  ownLoginFromSettings,
+  ownLoginSettingsField,
+  type AcpAuthLender,
+} from "@polvo/acp";
 import { definePlugin, type Harness, type Plugin, type PluginFacts, type SpaceContext } from "@polvo/kernel";
 import {
   billingFromSettings,
@@ -172,6 +179,7 @@ export function createCodexPlugin(): Plugin {
       bins: codexBins(ctx.config, host),
       auth: authLender(ctx, host),
       approvals: approvalsFromSettings(ctx.config),
+      ownLoginAutonomy: ownLoginFromSettings(ctx.config),
       billing: billingFromSettings(ctx.config),
       permissions: ctx.services.maybe(RunPermissions),
       space: ctx.space,
@@ -209,6 +217,7 @@ export function createCodexPlugin(): Plugin {
             credentialType: "api_key",
           },
           approvalsSettingsField(APPROVALS_HELP),
+          ownLoginSettingsField("Codex", "ChatGPT sign-in"),
           ...billingSettingsFields(
             "Pay per use: polvo's estimate counts against your budgets and a run stops at its budget. Subscription: your ChatGPT plan pays (only with a ChatGPT sign-in: from this page, or your own `codex login` in development), so runs count $0 here and stop at the turn and time limits below. An API key is always pay per use.",
           ),

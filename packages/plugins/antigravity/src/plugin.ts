@@ -11,7 +11,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { approvalsFromSettings, approvalsSettingsField, createAcpHarness, type AcpAuth, type AcpAuthLender } from "@polvo/acp";
+import {
+  approvalsFromSettings,
+  approvalsSettingsField,
+  createAcpHarness,
+  ownLoginFromSettings,
+  ownLoginSettingsField,
+  type AcpAuth,
+  type AcpAuthLender,
+} from "@polvo/acp";
 import { definePlugin, type Plugin, type PluginFacts, type PluginManifest, type SpaceContext } from "@polvo/kernel";
 import {
   BILLING_KEY,
@@ -138,6 +146,7 @@ const ANTIGRAVITY_MANIFEST: PluginManifest = {
         credentialType: "api_key",
       },
       approvalsSettingsField(APPROVALS_HELP),
+      ownLoginSettingsField("Antigravity", "Google sign-in"),
       ...BILLING_FIELDS,
     ],
   },
@@ -154,6 +163,7 @@ export function createAntigravityPlugin(): Plugin {
       bins: { [ANTIGRAVITY_ID]: binOf(ctx) },
       auth: authLender(ctx, host),
       approvals: approvalsFromSettings(ctx.config),
+      ownLoginAutonomy: ownLoginFromSettings(ctx.config),
       billing: billingFromSettings({ [BILLING_KEY]: "subscription", ...ctx.config }),
       permissions: ctx.services.maybe(RunPermissions),
       space: ctx.space,
