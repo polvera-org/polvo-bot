@@ -204,6 +204,8 @@ export function runDto(r: Run): RunDto {
     startedAt: isoOrNull(r.startedAt),
     finishedAt: isoOrNull(r.finishedAt),
     createdAt: iso(r.createdAt),
+    memory:
+      r.memorySha && r.memoryFiles ? { files: r.memoryFiles, undone: r.memoryUndoSha !== null } : null,
   };
 }
 

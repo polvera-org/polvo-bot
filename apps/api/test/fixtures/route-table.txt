@@ -17,6 +17,7 @@ GET /api/agent-editor/options private space -
 GET /api/agent-status private space -
 GET /api/agents private space -
 GET /api/agents/:id private space -
+GET /api/agents/:id/memory private space -
 GET /api/agents/:id/profile private space -
 GET /api/agents/:id/threads private space -
 GET /api/approvals private space -
@@ -63,6 +64,7 @@ GET /api/review private space -
 GET /api/runs/:id private space -
 GET /api/runs/:id/egress private space -
 GET /api/runs/:id/events private space -
+GET /api/runs/:id/memory private space -
 GET /api/sessions private space -
 GET /api/sessions/:id private space -
 GET /api/sessions/:id/diff private space -
@@ -155,6 +157,7 @@ POST /api/push/unsubscribe private no-space -
 POST /api/review/:id/decision private space -
 POST /api/runs/:id/approvals/:approvalId private space -
 POST /api/runs/:id/cancel private space -
+POST /api/runs/:id/memory/undo private space -
 POST /api/sessions private space -
 POST /api/sessions/:id/commit private space -
 POST /api/sessions/:id/discard private space -
