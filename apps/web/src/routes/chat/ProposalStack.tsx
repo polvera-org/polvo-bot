@@ -1,13 +1,11 @@
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
 import { ArrowsClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowsClockwise";
 import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
-import { CaretUpIcon } from "@phosphor-icons/react/dist/csr/CaretUp";
 import { GitDiffIcon } from "@phosphor-icons/react/dist/csr/GitDiff";
-import { GitPullRequestIcon } from "@phosphor-icons/react/dist/csr/GitPullRequest";
 import { StackIcon } from "@phosphor-icons/react/dist/csr/Stack";
 import { Button, ConfirmDialog, Icon, ScrollArea, StatusPill, useToast } from "@polvo/ui";
 import { useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link } from "react-router";
 
 import {
   errorMessage,
@@ -26,8 +24,6 @@ import {
   proposalOutcomeWords,
   proposalReasonWords,
   proposalStatus,
-  proposalsSummary,
-  proposalWaits,
 } from "../../lib/children";
 import { safeHref } from "../../lib/links";
 import { EditProposal, RejectProposal } from "./ProposalDialogs";
@@ -105,15 +101,12 @@ function stackOutcome(res: ProposalStackResult): {
 }
 
 /**
- * Above the message box of a lead's chat, and of a chat that proposed its own work: its pull
- * request proposals. Closed, one line says how they stand; open, the stack bottom first, then the
- * ones that ended. Nothing when the chat has none.
+ * In the Changes sheet of a lead's chat, and of a chat that proposed its own work: its pull
+ * request proposals, the stack bottom first, then the ones that ended. Nothing when the chat has
+ * none. The status line under the message box says when one waits for the owner's OK.
  */
 export function ProposalStack({ threadId }: { threadId: string }) {
   const proposals = useThreadProposals(threadId);
-  const [params] = useSearchParams();
-  // The child's chat links here with `?prs=open`, so the stack opens where it was pointed to.
-  const [open, setOpen] = useState(params.get("prs") === "open");
   const [confirming, setConfirming] = useState<{ top: Proposal; goes: Proposal[] } | null>(null);
   const approveStack = useApproveProposalStack();
   const { toast } = useToast();
@@ -126,8 +119,6 @@ export function ProposalStack({ threadId }: { threadId: string }) {
   const levels = levelsOf(live);
   const byId = new Map(mine.map((p) => [p.id, p]));
   const stacks = stacksToApprove(live);
-  const id = `proposals-${threadId}`;
-  const waiting = live.some(proposalWaits);
 
   const sendStack = () => {
     if (!confirming) return;
@@ -154,70 +145,56 @@ export function ProposalStack({ threadId }: { threadId: string }) {
 
   return (
     <section
-      className={`proposal-stack${waiting ? " proposal-stack--needs" : ""}`}
+      className="proposal-stack sheet-section"
       aria-label="Pull requests of this chat"
       data-testid="proposal-stack"
     >
-      <Button
-        variant="ghost"
-        className="proposal-stack__summary"
-        leadingIcon={<Icon icon={GitPullRequestIcon} size={18} />}
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span className="proposal-stack__words">{proposalsSummary(mine)}</span>
-        <Icon icon={CaretUpIcon} size={16} className="proposal-stack__caret" />
-      </Button>
-      {open ? (
-        <div className="proposal-stack__body polvo-scroll" id={id}>
-          {stacks.length > 0 ? (
-            <div className="proposal-stack__bar">
-              {stacks.map((s) => (
-                <Button
-                  key={s.top.id}
-                  size="sm"
-                  variant="primary"
-                  leadingIcon={<Icon icon={StackIcon} size={14} />}
-                  onClick={() => setConfirming(s)}
-                >
-                  {stacks.length === 1 ? "Approve stack" : `Approve stack up to ${s.top.title}`}
-                </Button>
-              ))}
-            </div>
-          ) : null}
-          {live.length > 0 ? (
-            <ol className="proposal-stack__rows" aria-label="Bottom of the stack first">
-              {live.map((p) => (
-                <li
-                  key={p.id}
-                  className="proposal-stack__row"
-                  style={{
-                    ["--proposal-level" as string]: String(Math.min(levels.get(p.id) ?? 0, 4)),
-                  }}
-                >
-                  <ProposalCard
-                    proposal={p}
-                    lower={p.parentId ? (byId.get(p.parentId) ?? null) : null}
-                    hereId={threadId}
-                  />
-                </li>
-              ))}
-            </ol>
-          ) : null}
-          {ended.length > 0 ? (
-            <>
-              <h3 className="proposal-stack__ended polvo-label">Ended</h3>
-              <ul className="proposal-stack__rows" aria-label="Ended">
-                {ended.map((p) => (
-                  <li key={p.id} className="proposal-stack__row">
-                    <EndedRow proposal={p} />
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : null}
+      <h3 className="sheet-section__head polvo-label">Pull requests</h3>
+      {stacks.length > 0 ? (
+        <div className="proposal-stack__bar">
+          {stacks.map((s) => (
+            <Button
+              key={s.top.id}
+              size="sm"
+              variant="primary"
+              leadingIcon={<Icon icon={StackIcon} size={14} />}
+              onClick={() => setConfirming(s)}
+            >
+              {stacks.length === 1 ? "Approve stack" : `Approve stack up to ${s.top.title}`}
+            </Button>
+          ))}
         </div>
+      ) : null}
+      {live.length > 0 ? (
+        <ol className="proposal-stack__rows" aria-label="Bottom of the stack first">
+          {live.map((p) => (
+            <li
+              key={p.id}
+              className="proposal-stack__row"
+              style={{
+                ["--proposal-level" as string]: String(Math.min(levels.get(p.id) ?? 0, 4)),
+              }}
+            >
+              <ProposalCard
+                proposal={p}
+                lower={p.parentId ? (byId.get(p.parentId) ?? null) : null}
+                hereId={threadId}
+              />
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {ended.length > 0 ? (
+        <>
+          <h4 className="proposal-stack__ended polvo-label">Ended</h4>
+          <ul className="proposal-stack__rows" aria-label="Ended">
+            {ended.map((p) => (
+              <li key={p.id} className="proposal-stack__row">
+                <EndedRow proposal={p} />
+              </li>
+            ))}
+          </ul>
+        </>
       ) : null}
 
       <ConfirmDialog

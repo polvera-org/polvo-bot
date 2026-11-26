@@ -74,16 +74,18 @@ describe("a thread on the mock", () => {
     expect(within(again).getByText("Tool")).toBeInTheDocument();
   });
 
-  it("the top bar says what the agent is doing and where; dividers explain themselves", async () => {
+  it("the top bar says what the agent is doing; dividers explain themselves", async () => {
     const u = user();
     renderApp(`/chat/${threadOf(AGENT.polLesson)}`, { ...polvera, resume: false });
     await screen.findByRole("heading", { level: 1, name: "Lesson Writer" });
-    // No header of its own on a wide screen: the status and the folder are in the top bar.
+    // No header of its own on a wide screen: the status is in the top bar.
     expect(main().querySelector(".polvo-screen__bar")).toBeNull();
     await waitFor(() =>
       expect(bar().getByTestId("thread-status")).toHaveTextContent("Needs your OK"),
     );
-    expect(bar().getByRole("button", { name: "Works in book" })).toBeInTheDocument();
+    // Where it works is said once, in the line under the message box, not in the bar.
+    expect(bar().queryByRole("button", { name: /Works in/ })).toBeNull();
+    expect(await screen.findByTestId("status-line")).toBeInTheDocument();
     expect(await screen.findByTestId("approval-card")).toHaveTextContent(/Needs your OK:/);
 
     // Two conversations in one scroll, with a quiet line between them that explains itself.

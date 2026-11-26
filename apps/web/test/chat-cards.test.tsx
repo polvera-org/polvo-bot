@@ -16,6 +16,8 @@ const statusLine = async () => {
   await screen.findByTestId("status-line");
   return () => screen.getByTestId("status-line");
 };
+/** The part of the line that opens the Changes sheet: where the branch goes and its state. */
+const changes = () => screen.getByTestId("status-open");
 
 /** The page a page card is about: its thumbnail links to the page's own screen. */
 const pageName = (card: HTMLElement) =>
@@ -229,9 +231,9 @@ describe("cards in the conversation", () => {
     shop();
     // Before any work: the branch and where it goes, calm, and nothing else.
     const line = await statusLine();
-    await waitFor(() => expect(line()).toHaveTextContent(/^agent\/\S+ → main$/));
+    await waitFor(() => expect(line()).toHaveTextContent(/^agent\/\S+→ main$/));
     expect(line()).not.toHaveClass("status-line--waiting");
-    expect(line()).toHaveAccessibleName(/^Branch agent\/\S+, going into main\. Open the changes$/);
+    expect(changes()).toHaveAccessibleName(/^Branch agent\/\S+, going into main\. Open the changes$/);
 
     await say(u, "Fix the date format in the footer");
     await idle();
@@ -250,10 +252,10 @@ describe("cards in the conversation", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
 
     await waitFor(() =>
-      expect(line()).toHaveTextContent(/^agent\/\S+ → main\d+ uncommitted files \+\d+ −\d+$/),
+      expect(line()).toHaveTextContent(/^agent\/\S+→ main\d+ uncommitted files \+\d+ −\d+$/),
     );
     expect(line()).toHaveClass("status-line--waiting");
-    expect(line()).toHaveAccessibleName(
+    expect(changes()).toHaveAccessibleName(
       /^Branch agent\/\S+, going into main\. \d+ uncommitted files: \d+ lines? added, \d+ removed\. Open the changes$/,
     );
   });
@@ -266,7 +268,7 @@ describe("cards in the conversation", () => {
     const line = await statusLine();
     await waitFor(() => expect(line()).toHaveTextContent(/uncommitted files/));
 
-    await u.click(line());
+    await u.click(changes());
     const sheet = await screen.findByRole("dialog", { name: "Changes" });
     const files = await within(sheet).findAllByTestId("diff-file");
     expect(files.length).toBeGreaterThan(1);
@@ -290,7 +292,7 @@ describe("cards in the conversation", () => {
     expect(await screen.findByText("Changes kept")).toBeInTheDocument();
     expect(screen.getByText("1 private file left out.")).toBeInTheDocument();
     await waitFor(() =>
-      expect(line()).toHaveTextContent(/^agent\/\S+ → mainKept changes not sent anywhere yet$/),
+      expect(line()).toHaveTextContent(/^agent\/\S+→ main1 commit ahead of main$/),
     );
     expect(line()).not.toHaveClass("status-line--waiting");
     // Keeping asked nothing more: no pull request offer followed it.
@@ -298,7 +300,7 @@ describe("cards in the conversation", () => {
     expect(screen.queryByRole("button", { name: /pull request/i })).toBeNull();
 
     // The owner asks for one by hand, from the sheet. The approval card is the only thing shown.
-    await u.click(line());
+    await u.click(changes());
     const again = await screen.findByRole("dialog", { name: "Changes" });
     expect(again).toHaveTextContent(
       "No uncommitted files. The kept changes are saved in the project's history and not sent anywhere yet.",
@@ -314,9 +316,9 @@ describe("cards in the conversation", () => {
       await screen.findByText("Allowed. The pull request opens in a moment."),
     ).toBeInTheDocument();
     await waitFor(() =>
-      expect(line()).toHaveTextContent(/^agent\/\S+ → mainPull request #\d+ open$/),
+      expect(line()).toHaveTextContent(/^agent\/\S+→ main1 commit ahead of mainPull request #\d+ open$/),
     );
-    await u.click(line());
+    await u.click(changes());
     const sent = await screen.findByRole("dialog", { name: "Changes" });
     expect(sent).toHaveTextContent(
       "No uncommitted files. The changes were sent for review as a pull request.",
@@ -347,7 +349,7 @@ describe("cards in the conversation", () => {
       return real(url, init);
     };
 
-    await u.click(line());
+    await u.click(changes());
     const sheet = await screen.findByRole("dialog", { name: "Changes" });
     await u.click(within(sheet).getByRole("button", { name: "Keep changes" }));
     const writing = await within(sheet).findByRole("button", { name: "Writing the message…" });
@@ -356,9 +358,9 @@ describe("cards in the conversation", () => {
     expect(sent).toEqual(["commit"]);
     held.commit!();
     expect(await screen.findByText("Changes kept")).toBeInTheDocument();
-    await waitFor(() => expect(line()).toHaveTextContent(/Kept changes not sent anywhere yet/));
+    await waitFor(() => expect(line()).toHaveTextContent(/1 commit ahead of main$/));
 
-    await u.click(line());
+    await u.click(changes());
     const kept = await screen.findByRole("dialog", { name: "Changes" });
     await u.click(within(kept).getByRole("button", { name: "Open a pull request…" }));
     const describing = await within(kept).findByRole("button", {
@@ -383,7 +385,7 @@ describe("cards in the conversation", () => {
     await idle();
     const line = await statusLine();
     await waitFor(() => expect(line()).toHaveTextContent(/uncommitted files/));
-    await u.click(line());
+    await u.click(changes());
     const sheet = await screen.findByRole("dialog", { name: "Changes" });
     await u.click(within(sheet).getByRole("button", { name: "Open a pull request…" }));
     const ask = await screen.findByRole("dialog", { name: "Needs your OK: Open a pull request" });
@@ -396,7 +398,7 @@ describe("cards in the conversation", () => {
     await u.click(within(waiting).getByRole("button", { name: "Not now" }));
     await waitFor(() => expect(screen.queryByLabelText("Waiting for you")).toBeNull());
 
-    await u.click(line());
+    await u.click(changes());
     const again = await screen.findByRole("dialog", { name: "Changes" });
     await u.click(within(again).getByRole("button", { name: "Discard…" }));
     const confirm = await screen.findByRole("dialog", { name: "Discard these changes?" });
@@ -404,7 +406,7 @@ describe("cards in the conversation", () => {
     await u.click(within(confirm).getByRole("button", { name: "Discard changes" }));
     expect(await screen.findByText("Changes discarded")).toBeInTheDocument();
     // Back to calm: the branch alone. The turn keeps its record of what it had changed.
-    await waitFor(() => expect(line()).toHaveTextContent(/^agent\/\S+ → main$/));
+    await waitFor(() => expect(line()).toHaveTextContent(/^agent\/\S+→ main$/));
     expect(line()).not.toHaveClass("status-line--waiting");
     expect(within(lastTurn()).getByTestId("changes-card")).toHaveTextContent(/Changed \d+ files/);
   });
@@ -427,7 +429,7 @@ describe("cards in the conversation", () => {
     await u.paste("/commit");
     await u.keyboard("{Enter}");
     expect(await screen.findByText("Changes kept")).toBeInTheDocument();
-    await waitFor(() => expect(line()).toHaveTextContent(/Kept changes not sent anywhere yet/));
+    await waitFor(() => expect(line()).toHaveTextContent(/1 commit ahead of main$/));
   });
 
   // `/new` is gone (orchestration): a new chat is its own chat, so waiting changes stay put.

@@ -1,15 +1,10 @@
 import { ArrowsClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowsClockwise";
 import type { FolderFreshness, SessionSyncResult } from "@polvo/shared";
 import { Button, Icon, useToast } from "@polvo/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 
-import { errorMessage } from "../../api";
-import { getSessionFreshness, syncSession } from "../../api/chat";
-import { spaceKey } from "../../api/queryClient";
-import { useActiveSpaceId } from "../../state/activeSpace";
-
-/** How often the hint asks again while the chat is open. */
-const FRESHNESS_MS = 60_000;
+import { errorMessage, useInvalidateSpace } from "../../api";
+import { syncSession, useSessionFreshness } from "../../api/chat";
 
 /** "polvo-bot is 12 commits behind dev". */
 export function behindWords(f: Pick<FolderFreshness, "name" | "baseBranch" | "behind">): string {
@@ -72,23 +67,19 @@ function statusWords(name: string, r: SessionSyncResult): { title: string; ok: b
   }
 }
 
+/** What "Fetch and sync" does, said under it in the Changes sheet. */
+export const SYNC_NOTE =
+  "Fetch and sync brings in what the base branch gained. Kept changes stay, with the base merged in.";
+
 /**
- * A quiet line above the composer while a folder's copy is behind its base branch, with
- * "Fetch and sync". Nothing shows when every folder is current or the chat has no git folder.
+ * In the Changes sheet, while a folder's copy is behind its base branch: how far, and "Fetch and
+ * sync". Nothing shows when every folder is current or the chat has no git folder. The status
+ * line under the message box says the same count and opens the sheet.
  */
 export function FolderSync({ sessionId, busy }: { sessionId: string | null; busy: boolean }) {
-  const spaceId = useActiveSpaceId();
-  const qc = useQueryClient();
+  const invalidate = useInvalidateSpace();
   const { toast } = useToast();
-  const key = spaceKey(spaceId, "sessions", sessionId ?? "", "freshness");
-  const fresh = useQuery({
-    queryKey: key,
-    queryFn: () => getSessionFreshness(sessionId!),
-    enabled: spaceId !== null && sessionId !== null,
-    refetchInterval: FRESHNESS_MS,
-    staleTime: FRESHNESS_MS / 2,
-    retry: false,
-  });
+  const fresh = useSessionFreshness(sessionId);
   const sync = useMutation({
     mutationFn: (f: FolderFreshness) => syncSession(sessionId!, f.workspaceId),
     onSuccess: (r, f) => {
@@ -98,14 +89,14 @@ export function FolderSync({ sessionId, busy }: { sessionId: string | null; busy
         ...(words.description ? { description: words.description } : {}),
         variant: words.ok ? "success" : "info",
       });
-      void qc.invalidateQueries({ queryKey: key });
+      void invalidate("sessions", sessionId ?? "", "freshness");
     },
     onError: (err) => toast({ title: errorMessage(err, "Couldn't sync. Try again."), variant: "danger" }),
   });
   const behind = (fresh.data?.items ?? []).filter((f) => (f.behind ?? 0) > 0);
   if (!sessionId || behind.length === 0) return null;
   return (
-    <div className="folder-sync" role="status">
+    <div className="folder-sync" role="status" data-testid="folder-sync">
       {behind.map((f) => (
         <div key={f.workspaceId} className="folder-sync__row">
           <span className="folder-sync__words">{behindWords(f)}</span>
@@ -122,6 +113,7 @@ export function FolderSync({ sessionId, busy }: { sessionId: string | null; busy
           </Button>
         </div>
       ))}
+      <p className="sheet-note">{SYNC_NOTE}</p>
     </div>
   );
 }

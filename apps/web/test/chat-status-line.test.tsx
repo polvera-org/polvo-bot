@@ -3,15 +3,19 @@ import { join } from "node:path";
 
 import type { FinalReport, ProposalDto, SessionDto, SessionWorkDto } from "@polvo/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { ToastProvider } from "@polvo/ui";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { spaceKey } from "../src/api/queryClient";
 import { SPACE } from "../src/mock/fixtures/ids";
 import type { Row } from "../src/routes/chat/history";
 import { newRunView } from "../src/routes/chat/run";
-import { StatusLine } from "../src/routes/chat/StatusLine";
+import { ChangesSheet } from "../src/routes/chat/sheets";
+import { FolderSync, SYNC_NOTE } from "../src/routes/chat/FolderSync";
+import { folderSwitchWords, StatusLine, type LineFolder } from "../src/routes/chat/StatusLine";
 import {
+  gitSummary,
   statusLineOf,
   statusLineWords,
   type StatusLineInput,
@@ -19,14 +23,17 @@ import {
 import { setActiveSpaceId } from "../src/state/activeSpace";
 
 /*
- * The chat's status line: the folder's working state in one quiet line under the message box. It
- * replaced the cards that asked about changes after a turn (chat-cards.test.tsx has the flow).
+ * The chat's status line: the folder's working state in one quiet line under the message box,
+ * and the only place it is said. It replaced the cards that asked about changes after a turn
+ * (chat-cards.test.tsx has the flow), and then the folder button of the top bar and the three
+ * strips above the message box (behind its base, work on GitHub, pull requests).
  */
 
 const THREAD = "00000000-0000-4000-8000-0000000000a1";
 const SESSION = "00000000-0000-4000-8000-0000000000a2";
 const FOLDER = "00000000-0000-4000-8000-0000000000a3";
 const LEAD = "00000000-0000-4000-8000-0000000000a4";
+const DOCS = "00000000-0000-4000-8000-0000000000a5";
 
 const session = (over: Partial<SessionDto> = {}): SessionDto =>
   ({
@@ -91,7 +98,21 @@ const work = (over: Partial<SessionWorkDto> = {}): SessionWorkDto =>
     ...over,
   }) as SessionWorkDto;
 
-const texts = (a: StatusLineInput) => statusLineOf(a)?.map((p) => p.text);
+/** The line as read: the branch, where it goes, then each part, then the open pull request. */
+const texts = (a: StatusLineInput) => {
+  const line = statusLineOf(a);
+  if (!line) return null;
+  return [
+    line.target ? `${line.head.text} → ${line.target}` : line.head.text,
+    ...line.parts.map((p) => p.text),
+    ...(line.pr ? [line.pr.text] : []),
+  ];
+};
+const fresh = (behind: number | null, ahead: number | null | undefined, baseBranch = "dev") => ({
+  baseBranch,
+  behind,
+  ahead,
+});
 
 describe("what the status line says", () => {
   it("is nothing for a chat without a folder", () => {
@@ -99,11 +120,13 @@ describe("what the status line says", () => {
     expect(statusLineOf(input({ workspaceName: null, session: null }))).toBeNull();
   });
 
-  it("clean: the branch and where it goes, and nothing else", () => {
-    const parts = statusLineOf(input())!;
-    expect(parts.map((p) => p.text)).toEqual(["agent/fix-title → dev"]);
-    expect(parts.every((p) => p.tone === "plain")).toBe(true);
-    expect(statusLineWords(parts)).toBe("Branch agent/fix-title, going into dev");
+  it("clean and level: the branch and where it goes, and nothing else", () => {
+    const line = statusLineOf(input({ freshness: fresh(0, 0) }))!;
+    expect(line.head).toEqual({ text: "agent/fix-title", spoken: "Branch agent/fix-title", branch: true });
+    expect(line.target).toBe("dev");
+    expect(line.parts).toEqual([]);
+    expect(line.pr).toBeNull();
+    expect(statusLineWords(line)).toBe("Branch agent/fix-title, going into dev");
   });
 
   it("is the branch alone when the base is not known", () => {
@@ -115,19 +138,44 @@ describe("what the status line says", () => {
     expect(texts(input({ session: session({ branch: null }) }))).toEqual([
       "polvo-bot · no branch yet",
     ]);
+    expect(statusLineOf(input({ session: null }))!.head.branch).toBe(false);
+  });
+
+  it("sums git up against the base: behind, ahead, both, or nothing when level", () => {
+    expect(gitSummary(2, 2, "dev")).toBe("2 commits behind, 2 commits ahead of dev");
+    expect(gitSummary(1, 1, "main")).toBe("1 commit behind, 1 commit ahead of main");
+    expect(gitSummary(3, 0, "dev")).toBe("3 commits behind dev");
+    expect(gitSummary(0, 1, "dev")).toBe("1 commit ahead of dev");
+    expect(gitSummary(0, 0, "dev")).toBeNull();
+
+    expect(texts(input({ freshness: fresh(2, 2) }))).toEqual([
+      "agent/fix-title → dev",
+      "2 commits behind, 2 commits ahead of dev",
+    ]);
+    // A count the server could not tell (or an older server that does not send it) is not guessed.
+    expect(texts(input({ freshness: fresh(null, undefined) }))).toEqual(["agent/fix-title → dev"]);
+    expect(texts(input({ freshness: fresh(4, null) }))).toEqual([
+      "agent/fix-title → dev",
+      "4 commits behind dev",
+    ]);
+    expect(statusLineOf(input({ freshness: fresh(2, 2) }))!.parts[0]).toMatchObject({
+      key: "git",
+      tone: "plain",
+    });
   });
 
   it("counts the uncommitted files with their lines, and that part alone is stronger", () => {
-    const parts = statusLineOf(
-      input({ session: session({ changes: "uncommitted" }), report: report(3, 12, 4) }),
+    const line = statusLineOf(
+      input({
+        session: session({ changes: "uncommitted" }),
+        report: report(3, 12, 4),
+        freshness: fresh(1, 0),
+      }),
     )!;
-    expect(parts.map((p) => p.text)).toEqual([
-      "agent/fix-title → dev",
-      "3 uncommitted files +12 −4",
-    ]);
-    expect(parts.map((p) => p.tone)).toEqual(["plain", "waiting"]);
-    expect(statusLineWords(parts)).toBe(
-      "Branch agent/fix-title, going into dev. 3 uncommitted files: 12 lines added, 4 removed",
+    expect(line.parts.map((p) => p.text)).toEqual(["1 commit behind dev", "3 uncommitted files +12 −4"]);
+    expect(line.parts.map((p) => p.tone)).toEqual(["plain", "waiting"]);
+    expect(statusLineWords(line)).toBe(
+      "Branch agent/fix-title, going into dev. 1 commit behind dev. 3 uncommitted files: 12 lines added, 4 removed",
     );
     expect(
       texts(input({ session: session({ changes: "uncommitted" }), report: report(1, 0, 0) })),
@@ -158,19 +206,25 @@ describe("what the status line says", () => {
     ]);
   });
 
-  it("says kept changes were not sent anywhere yet", () => {
-    expect(texts(input({ session: session({ changes: "committed" }) }))).toEqual([
+  it("says nothing more about kept changes than that the branch is ahead", () => {
+    const kept = session({ changes: "committed" });
+    expect(texts(input({ session: kept, freshness: fresh(0, 2) }))).toEqual([
       "agent/fix-title → dev",
-      "Kept changes not sent anywhere yet",
+      "2 commits ahead of dev",
     ]);
+    expect(JSON.stringify(statusLineOf(input({ session: kept })))).not.toMatch(/not sent anywhere/);
   });
 
-  it("shows a proposal: its branch on GitHub, its base and its state", () => {
+  it("says where a pull request on its way stands, in words", () => {
     const kept = session({ changes: "committed" });
     expect(texts(input({ session: kept, proposals: [proposal()] }))).toEqual([
       "polvo/fix-title → dev",
       "Pull request waits for your OK",
     ]);
+    // It waits on the owner, and it is answered in the Changes sheet: the stronger part.
+    expect(statusLineOf(input({ session: kept, proposals: [proposal()] }))!.parts[0]!.tone).toBe(
+      "waiting",
+    );
     expect(
       texts(input({ session: kept, proposals: [proposal({ state: "publishing" })] })),
     ).toEqual(["polvo/fix-title → dev", "Pull request is being opened"]);
@@ -178,26 +232,37 @@ describe("what the status line says", () => {
       "polvo/fix-title → dev",
       "Pull request could not be opened",
     ]);
-    const open = proposal({ state: "open", prNumber: 12 });
-    expect(texts(input({ session: session({ changes: "pr_open" }), proposals: [open] }))).toEqual([
+    expect(texts(input({ session: kept, proposals: [proposal({ state: "blocked" })] }))).toEqual([
       "polvo/fix-title → dev",
-      "Pull request #12 open",
+      "Pull request waits on another one",
     ]);
+  });
+
+  it("links the open pull request, and says nothing of one that was merged or closed", () => {
+    const url = "https://github.com/a/b/pull/12";
+    const open = proposal({ state: "open", prNumber: 12, prUrl: url });
+    const sent = session({ changes: "pr_open" });
+    expect(statusLineOf(input({ session: sent, proposals: [open] }))!.pr).toEqual({
+      text: "Pull request #12 open",
+      href: url,
+    });
     expect(
-      texts(
-        input({
-          session: session({ changes: "pr_open" }),
-          proposals: [{ ...open, draft: true, unpushed: true }],
-        }),
-      ),
+      texts(input({ session: sent, proposals: [{ ...open, draft: true, unpushed: true }] })),
     ).toEqual(["polvo/fix-title → dev", "New commits not sent yet", "Pull request #12 draft"]);
+    // An address that is not a plain link is never one.
     expect(
-      texts(input({ proposals: [proposal({ state: "merged", prNumber: 12 })] })),
-    ).toEqual(["polvo/fix-title → dev", "Pull request #12 merged"]);
+      statusLineOf(input({ session: sent, proposals: [{ ...open, prUrl: "javascript:alert(1)" }] }))!
+        .pr,
+    ).toEqual({ text: "Pull request #12 open", href: undefined });
+    for (const state of ["merged", "closed"] as const)
+      expect(texts(input({ proposals: [proposal({ state, prNumber: 12, prUrl: url })] }))).toEqual([
+        "polvo/fix-title → dev",
+      ]);
   });
 
   it("ignores another chat's proposal, another branch's, and one that was rejected or withdrawn", () => {
     const other = proposal({
+      leadThreadId: LEAD,
       source: { threadId: LEAD, title: "Other", agentId: null, agentName: null },
     });
     const old = proposal({ branch: "agent/earlier", state: "merged", prNumber: 3 });
@@ -205,15 +270,61 @@ describe("what the status line says", () => {
     expect(texts(input({ proposals: [other, old, no] }))).toEqual(["agent/fix-title → dev"]);
   });
 
-  it("shows the work as GitHub has it: commits not pushed yet and the pull request", () => {
+  it("says how many pull requests of the chat's helpers wait for the owner's OK", () => {
+    const helper = (n: number, over: Partial<ProposalDto> = {}) =>
+      proposal({
+        id: `00000000-0000-4000-8000-0000000000c${n}`,
+        branch: `agent/helper-${n}`,
+        source: { threadId: LEAD, title: `Helper ${n}`, agentId: null, agentName: null },
+        ...over,
+      });
+    const one = statusLineOf(input({ proposals: [helper(1)] }))!;
+    expect(one.parts).toEqual([
+      { key: "pr", text: "1 pull request waits for your OK", tone: "waiting" },
+    ]);
+    // With the chat's own: one count for all that wait. One on its way does not wait.
+    expect(
+      texts(
+        input({
+          session: session({ changes: "committed" }),
+          proposals: [proposal(), helper(1), helper(2, { state: "publishing" })],
+        }),
+      ),
+    ).toEqual(["polvo/fix-title → dev", "2 pull requests wait for your OK"]);
+    // A chat with no folder of its own still says so, and says nothing else.
+    const bare = statusLineOf(
+      input({ workspaceName: null, session: null, proposals: [helper(1), helper(2)] }),
+    )!;
+    expect(bare.head.text).toBe("");
+    expect(bare.parts.map((p) => p.text)).toEqual(["2 pull requests wait for your OK"]);
+    // A child's chat is answered with its lead's stack: none of it is this chat's to approve.
+    expect(texts(input({ proposals: [helper(1, { leadThreadId: LEAD })] }))).toEqual([
+      "agent/fix-title → dev",
+    ]);
+  });
+
+  it("says commits are not pushed only once the branch is on GitHub", () => {
     expect(texts(input({ work: [work({ unpushed: 2 })] }))).toEqual([
       "polvo/fix-title → dev",
       "2 commits not pushed yet",
     ]);
-    const pr = { number: 40, url: "", state: "open", draft: true, title: "", base: "main" };
+    // Nothing on GitHub yet: "ahead" already counts the same commits.
     expect(
-      texts(input({ work: [work({ unpushed: 1, pr: pr as SessionWorkDto["pr"] })] })),
-    ).toEqual(["polvo/fix-title → main", "1 commit not pushed yet", "Pull request #40 draft"]);
+      texts(input({ work: [work({ remoteBranch: null, unpushed: 2 })], freshness: fresh(0, 2) })),
+    ).toEqual(["agent/fix-title → dev", "2 commits ahead of dev"]);
+    const pr = { number: 40, url: "https://github.com/a/b/pull/40", state: "open", draft: true, title: "", base: "main" };
+    const line = statusLineOf(
+      input({ work: [work({ unpushed: 1, pr: pr as SessionWorkDto["pr"] })] }),
+    )!;
+    expect(line.target).toBe("main");
+    expect(line.parts.map((p) => p.text)).toEqual(["1 commit not pushed yet"]);
+    expect(line.pr).toEqual({ text: "Pull request #40 draft", href: pr.url });
+    // Merged on GitHub: not said.
+    expect(
+      statusLineOf(
+        input({ work: [work({ pr: { ...pr, state: "merged" } as SessionWorkDto["pr"] })] }),
+      )!.pr,
+    ).toBeNull();
     // A helper's row is not this chat's.
     expect(texts(input({ work: [work({ sessionId: LEAD, unpushed: 5 })] }))).toEqual([
       "agent/fix-title → dev",
@@ -235,6 +346,7 @@ describe("what the status line says", () => {
         input({
           session: session({ changes: "uncommitted" }),
           report: report(2, 1, 1),
+          freshness: fresh(2, 2),
           mergedInto: { title: "Chapter 4 sprint" },
         }),
       ),
@@ -243,7 +355,11 @@ describe("what the status line says", () => {
 });
 
 describe("the status line on screen", () => {
-  afterEach(() => setActiveSpaceId(null));
+  afterEach(() => {
+    setActiveSpaceId(null);
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
 
   const turn = (sessionId: string, r: ReturnType<typeof report> | null, id: string): Row =>
     ({
@@ -256,34 +372,60 @@ describe("the status line on screen", () => {
       sessionId,
     });
 
+  const FOLDERS: LineFolder[] = [
+    { id: FOLDER, name: "polvo-bot" },
+    { id: DOCS, name: "docs" },
+  ];
+
   function show(p: {
     session?: SessionDto | null;
     workspaceName?: string | null;
     rows?: Row[];
     mergedInto?: { title: string } | null;
     onOpen?: (() => void) | null;
+    folders?: LineFolder[];
+    started?: boolean;
+    freshness?: { behind: number | null; ahead: number | null };
+    proposals?: ProposalDto[];
   }) {
     setActiveSpaceId(SPACE.polvera);
     const qc = new QueryClient({
       defaultOptions: { queries: { staleTime: Infinity, retry: false } },
     });
-    qc.setQueryData(spaceKey(SPACE.polvera, "workspaces"), [{ id: FOLDER, defaultBranch: "dev" }]);
-    qc.setQueryData(spaceKey(SPACE.polvera, "proposals", "thread", THREAD), []);
+    qc.setQueryData(spaceKey(SPACE.polvera, "workspaces"), [
+      { id: FOLDER, name: "polvo-bot", defaultBranch: "dev" },
+      { id: DOCS, name: "docs", defaultBranch: "main" },
+    ]);
+    qc.setQueryData(spaceKey(SPACE.polvera, "proposals", "thread", THREAD), p.proposals ?? []);
     qc.setQueryData(spaceKey(SPACE.polvera, "work", "thread", THREAD), []);
+    qc.setQueryData(spaceKey(SPACE.polvera, "sessions", SESSION, "freshness"), {
+      items: [
+        {
+          workspaceId: FOLDER,
+          name: "polvo-bot",
+          baseBranch: "dev",
+          ...(p.freshness ?? { behind: 0, ahead: 0 }),
+        },
+      ],
+    });
     const onOpen = p.onOpen === undefined ? vi.fn() : p.onOpen;
     const view = render(
       <QueryClientProvider client={qc}>
-        <StatusLine
-          threadId={THREAD}
-          session={p.session === undefined ? session() : p.session}
-          workspaceName={p.workspaceName === undefined ? "polvo-bot" : p.workspaceName}
-          rows={p.rows ?? []}
-          mergedInto={p.mergedInto ?? null}
-          onOpen={onOpen}
-        />
+        <ToastProvider>
+          <StatusLine
+            threadId={THREAD}
+            session={p.session === undefined ? session() : p.session}
+            workspaceName={p.workspaceName === undefined ? "polvo-bot" : p.workspaceName}
+            rows={p.rows ?? []}
+            mergedInto={p.mergedInto ?? null}
+            onOpen={onOpen}
+            folders={p.folders ?? []}
+            started={p.started ?? true}
+          />
+        </ToastProvider>
       </QueryClientProvider>,
     );
-    return { ...view, onOpen };
+    return { ...view, onOpen, qc };
   }
 
   it("draws nothing for a chat without a folder", () => {
@@ -291,14 +433,29 @@ describe("the status line on screen", () => {
     expect(screen.queryByTestId("status-line")).toBeNull();
   });
 
-  it("clean: a calm button with the branch, which opens the changes", () => {
+  it("clean: the branch as words, and a calm button that opens the changes", () => {
     const { onOpen } = show({});
-    const line = screen.getByRole("button", {
+    const line = screen.getByTestId("status-line");
+    expect(line).toHaveTextContent(/^agent\/fix-title→ dev$/);
+    expect(line).not.toHaveClass("status-line--waiting");
+    // One folder: nowhere else to go, so the branch is not a button.
+    expect(screen.getByTestId("status-branch").tagName).toBe("SPAN");
+    const open = screen.getByRole("button", {
       name: "Branch agent/fix-title, going into dev. Open the changes",
     });
-    expect(line).toHaveTextContent(/^agent\/fix-title → dev$/);
-    expect(line).not.toHaveClass("status-line--waiting");
-    fireEvent.click(line);
+    expect(open).toHaveTextContent(/^→ dev$/);
+    fireEvent.click(open);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("says how far the branch is from its base, and opens the changes from there", () => {
+    const { onOpen } = show({ freshness: { behind: 2, ahead: 2 } });
+    const open = screen.getByTestId("status-open");
+    expect(open).toHaveTextContent(/^→ dev2 commits behind, 2 commits ahead of dev$/);
+    expect(open).toHaveAccessibleName(
+      "Branch agent/fix-title, going into dev. 2 commits behind, 2 commits ahead of dev. Open the changes",
+    );
+    fireEvent.click(open);
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
@@ -315,29 +472,239 @@ describe("the status line on screen", () => {
       ],
     });
     const line = screen.getByTestId("status-line");
-    expect(line).toHaveTextContent(/^agent\/fix-title → dev3 uncommitted files \+12 −4$/);
+    expect(line).toHaveTextContent(/^agent\/fix-title→ dev3 uncommitted files \+12 −4$/);
     expect(line).toHaveClass("status-line--waiting");
     expect(line.querySelector('[data-part="uncommitted"]')).toHaveClass("is-waiting");
-    expect(line.querySelector('[data-part="branch"]')).not.toHaveClass("is-waiting");
+    expect(line.querySelector('[data-part="target"]')).not.toHaveClass("is-waiting");
   });
 
-  it("is words only, not a button, before the first message, on a merged child and where nothing can be changed", () => {
+  it("shows the open pull request as a link to GitHub, outside the button", () => {
+    const url = "https://github.com/a/b/pull/53";
+    show({
+      session: session({ changes: "pr_open" }),
+      proposals: [proposal({ state: "open", prNumber: 53, prUrl: url })],
+    });
+    const link = screen.getByRole("link", { name: /Pull request #53 open/ });
+    expect(link).toHaveAttribute("href", url);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(screen.getByTestId("status-open")).not.toContainElement(link);
+  });
+
+  it("is words only before the first message with one folder, on a merged child and where nothing can be changed", () => {
     const first = show({ session: null });
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByTestId("status-line")).toHaveTextContent("polvo-bot · no branch yet");
     first.unmount();
 
-    const merged = show({ mergedInto: { title: "Chapter 4 sprint" } });
+    const merged = show({ mergedInto: { title: "Chapter 4 sprint" }, folders: FOLDERS });
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByTestId("status-line")).toHaveTextContent("Merged into Chapter 4 sprint");
     merged.unmount();
 
     // An archived chat, or one whose agent was deleted: it still says the state, read-only.
-    show({ session: session({ changes: "uncommitted" }), onOpen: null });
+    show({ session: session({ changes: "uncommitted" }), onOpen: null, folders: FOLDERS });
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByTestId("status-line")).toHaveTextContent(
-      "Branch agent/fix-title, going into dev. Uncommitted files",
+      /^agent\/fix-title→ devUncommitted files$/,
     );
+  });
+
+  describe("the branch as the way to another folder", () => {
+    /** Every request the line sends, answered by `answer` (default: 200 with the thread). */
+    function stubApi(answer?: (body: unknown) => { status: number; body: unknown } | undefined) {
+      const sent: { method: string; path: string; body: unknown }[] = [];
+      vi.stubEnv("VITE_MOCK", "0");
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((url: string | URL | Request, init?: RequestInit) => {
+          const body = init?.body ? (JSON.parse(String(init.body)) as unknown) : undefined;
+          const path = new URL(String(url instanceof Request ? url.url : url), "http://x").pathname;
+          sent.push({ method: init?.method ?? "GET", path, body });
+          const res = answer?.(body) ?? { status: 200, body: {} };
+          return Promise.resolve(new Response(JSON.stringify(res.body), { status: res.status }));
+        }),
+      );
+      return sent;
+    }
+    const changes = (sent: { method: string }[]) => sent.filter((c) => c.method !== "GET");
+
+    it("lists the agent's folders with the current one marked; picking it changes nothing", () => {
+      const sent = stubApi();
+      show({ folders: FOLDERS });
+      const branch = screen.getByRole("button", {
+        name: "Branch agent/fix-title. Work in another folder",
+      });
+      expect(branch).toHaveTextContent(/^agent\/fix-title$/);
+      fireEvent.click(branch);
+      const menu = screen.getByRole("menu", { name: "Folders this agent can work in" });
+      const items = within(menu).getAllByRole("menuitem");
+      expect(items.map((i) => i.textContent)).toEqual(["polvo-bot, in use", "docs"]);
+      expect(items[0]).toHaveAttribute("aria-current", "true");
+      expect(items[1]).not.toHaveAttribute("aria-current");
+      fireEvent.click(items[0]!);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(changes(sent)).toEqual([]);
+    });
+
+    it("asks before switching, says it starts a new conversation, and Cancel changes nothing", () => {
+      const sent = stubApi();
+      show({ folders: FOLDERS });
+      fireEvent.click(screen.getByTestId("status-branch"));
+      fireEvent.click(screen.getByRole("menuitem", { name: "docs" }));
+      const words = folderSwitchWords("docs", true);
+      const dialog = screen.getByRole("dialog", { name: "Start a new conversation in docs?" });
+      expect(words.title).toBe("Start a new conversation in docs?");
+      expect(dialog).toHaveTextContent(words.description);
+      expect(words.description).toMatch(/This conversation ends here/);
+      expect(words.description).toMatch(/starts a new one in docs/);
+      expect(words.description).toMatch(/you are asked what to do with them first/);
+      expect(changes(sent)).toEqual([]);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(changes(sent)).toEqual([]);
+    });
+
+    it("switches on confirm with the same call the folder sheet makes", async () => {
+      const sent = stubApi();
+      show({ folders: FOLDERS });
+      fireEvent.click(screen.getByTestId("status-branch"));
+      fireEvent.click(screen.getByRole("menuitem", { name: "docs" }));
+      fireEvent.click(screen.getByRole("button", { name: "Start new conversation" }));
+      await waitFor(() => expect(changes(sent)).toHaveLength(1));
+      expect(changes(sent)[0]).toMatchObject({
+        method: "PATCH",
+        path: `/api/threads/${THREAD}`,
+        body: { workspaceId: DOCS },
+      });
+      expect(await screen.findByText("Now working in docs")).toBeInTheDocument();
+    });
+
+    it("asks about changes nobody settled when the server says so, and repeats with the answer", async () => {
+      const unsaved = {
+        reason: "unsaved_work",
+        files: 2,
+        additions: 5,
+        deletions: 1,
+        appCommits: 0,
+        options: ["commit", "discard"],
+      };
+      const sent = stubApi((body) =>
+        (body as { decision?: string } | undefined)?.decision
+          ? undefined
+          : body
+            ? {
+                status: 409,
+                body: { error: { code: "conflict", message: "Unsaved work", details: unsaved } },
+              }
+            : undefined,
+      );
+      show({ folders: FOLDERS, session: session({ changes: "uncommitted" }) });
+      fireEvent.click(screen.getByTestId("status-branch"));
+      fireEvent.click(screen.getByRole("menuitem", { name: "docs" }));
+      fireEvent.click(screen.getByRole("button", { name: "Start new conversation" }));
+      const ask = await screen.findByRole("dialog", { name: "First, the changes" });
+      expect(ask).toHaveTextContent("2 files changed (+5 −1).");
+      fireEvent.click(within(ask).getByRole("button", { name: "Keep changes and switch" }));
+      await waitFor(() => expect(changes(sent)).toHaveLength(2));
+      expect(changes(sent)[1]!.body).toEqual({ workspaceId: DOCS, decision: "commit" });
+    });
+
+    it("offers the folders before the first message too, and says nothing is left behind", () => {
+      stubApi();
+      show({ session: null, folders: FOLDERS, started: false });
+      const branch = screen.getByRole("button", {
+        name: "polvo-bot · no branch yet. Work in another folder",
+      });
+      fireEvent.click(branch);
+      fireEvent.click(screen.getByRole("menuitem", { name: "docs" }));
+      expect(screen.getByRole("dialog")).toHaveTextContent(
+        "Nothing has been said in this conversation yet, so nothing is left behind. It starts in docs.",
+      );
+    });
+  });
+});
+
+describe("what moved into the Changes sheet", () => {
+  afterEach(() => {
+    setActiveSpaceId(null);
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  async function sheet(freshness: { behind: number | null; ahead: number | null }[], busy = false) {
+    setActiveSpaceId(SPACE.polvera);
+    const qc = new QueryClient({
+      defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+    });
+    qc.setQueryData(spaceKey(SPACE.polvera, "sessions", SESSION, "freshness"), {
+      items: freshness.map((f, i) => ({
+        workspaceId: i === 0 ? FOLDER : DOCS,
+        name: i === 0 ? "polvo-bot" : "docs",
+        baseBranch: "dev",
+        ...f,
+      })),
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <ChangesSheet
+            open
+            onClose={() => undefined}
+            session={session()}
+            workspaceName="polvo-bot"
+            onKeep={() => undefined}
+            onDiscard={() => undefined}
+            onRequestPr={() => undefined}
+            keeping={false}
+            sync={<FolderSync sessionId={SESSION} busy={busy} />}
+            more={<section data-testid="more">Pull requests</section>}
+          />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    return within(await screen.findByRole("dialog", { name: "Changes" }));
+  }
+
+  it("offers Fetch and sync there while the folder is behind, and syncs that folder", async () => {
+    const sent: { path: string; body: unknown }[] = [];
+    vi.stubEnv("VITE_MOCK", "0");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string | URL | Request, init?: RequestInit) => {
+        const path = new URL(String(url instanceof Request ? url.url : url), "http://x").pathname;
+        if (init?.method === "POST") sent.push({ path, body: JSON.parse(String(init.body)) });
+        return Promise.resolve(
+          new Response(JSON.stringify(init?.method === "POST" ? { status: "synced", behind: 0 } : { items: [] }), {
+            status: 200,
+          }),
+        );
+      }),
+    );
+    const s = await sheet([{ behind: 2, ahead: 1 }]);
+    const sync = s.getByTestId("folder-sync");
+    expect(sync).toHaveTextContent("polvo-bot is 2 commits behind dev");
+    expect(sync).toHaveTextContent(SYNC_NOTE);
+    fireEvent.click(within(sync).getByRole("button", { name: "Fetch and sync" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ path: `/api/sessions/${SESSION}/sync`, body: { workspaceId: FOLDER } });
+    expect(await screen.findByText("polvo-bot is up to date")).toBeInTheDocument();
+  });
+
+  it("does not offer it when the folder is level; the quiet sections come last", async () => {
+    const level = await sheet([{ behind: 0, ahead: 3 }]);
+    expect(level.queryByTestId("folder-sync")).toBeNull();
+    expect(level.queryByRole("button", { name: "Fetch and sync" })).toBeNull();
+    // The quiet sections come last, after the files and the notes.
+    expect(level.getByTestId("more")).toBeInTheDocument();
+    expect(
+      level.getByTestId("changes-none").compareDocumentPosition(level.getByTestId("more")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("holds Fetch and sync while the agent works", async () => {
+    const s = await sheet([{ behind: 1, ahead: 0 }], true);
+    expect(s.getByRole("button", { name: "Fetch and sync" })).toBeDisabled();
   });
 });
 
@@ -355,6 +722,19 @@ describe("the status line's look", () => {
     expect(new Set(colours)).toEqual(
       new Set(["var(--polvo-text-muted)", "var(--polvo-text-subtle)", "var(--polvo-text)"]),
     );
+    // The open menu's button is a fill, and hover an overlay on top: hovered, it still reads open.
+    expect(block).toMatch(/\.status-line__branch\[aria-expanded="true"\] \{[^}]*--_bg: var\(--polvo-surface-2\)/);
+    expect(block).toMatch(/\.status-line > \.polvo-button:hover \{[^}]*background-image: linear-gradient\(var\(--polvo-hover-overlay\)/);
+    expect(block).not.toMatch(/--_bg-hover/);
+  });
+
+  it("never scrolls sideways: the line wraps, and a long branch name is cut with an ellipsis", () => {
+    expect(block).toMatch(/\.status-line \{[^}]*flex-wrap: wrap/);
+    expect(block).toMatch(/\.status-line \{[^}]*max-width: 100%/);
+    expect(block).toMatch(/\.status-line > \.polvo-button \{[^}]*min-width: 0/);
+    expect(block).toMatch(/\.status-line__name \{[^}]*text-overflow: ellipsis/);
+    expect(block).toMatch(/\.status-line__part \{[^}]*overflow-wrap: anywhere/);
+    expect(block).not.toMatch(/overflow-x/);
   });
 
   it("never reads as an error or as a question: no flame and no lime", () => {

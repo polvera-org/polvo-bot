@@ -1,39 +1,10 @@
-/* ---- the Work strip above the message box (agent-computer design 8.5) ---- */
+/* ---- the chat's work as GitHub has it, in the Changes sheet (agent-computer design 8.5) ---- */
 
-/* Same shape as the helpers' strip: a line that opens into printed rows, no cards. */
-.work-strip {
+/* Printed rows, no cards. */
+.work-rows__list {
   display: grid;
-  border-top: 1px solid var(--polvo-border);
-}
-.work-strip__summary.polvo-button {
-  justify-content: flex-start;
-  gap: var(--polvo-space-2);
-  width: 100%;
-  min-height: 44px;
-  height: auto;
-  padding: var(--polvo-space-2) var(--polvo-page-gutter);
-  font-weight: var(--polvo-weight-semibold);
-  white-space: normal;
-  text-align: left;
-  border-radius: 0;
-}
-.work-strip__words {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.work-strip__caret {
-  flex: none;
-  color: var(--polvo-text-subtle);
-}
-.work-strip__summary[aria-expanded="true"] .work-strip__caret {
-  transform: rotate(180deg);
-}
-.work-strip__rows {
-  display: grid;
-  max-height: min(40dvh, 22rem);
   margin: 0;
-  padding: 0 var(--polvo-page-gutter) var(--polvo-space-2);
-  overflow-y: auto;
+  padding: 0;
   list-style: none;
 }
 

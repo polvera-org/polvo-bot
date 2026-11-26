@@ -107,8 +107,8 @@ hides in a tab you are not looking at.
 ## What they see first
 
 - **Thread:** the newest messages, already at the bottom, right under the top bar: the agent's
-  face on its tab, what it is doing and where it works at the bar's end ("Working", "shop-site").
-  No spinner in the middle: a skeleton, then the conversation.
+  face on its tab and what it is doing at the bar's end ("Working"). Where it works is said once,
+  in the line under the message box. No spinner in the middle: a skeleton, then the conversation.
 - **A thread never used:** the agent, looking pleased, says hello in one line and offers two or
   three first messages made from its job, its skills and where it works. A tap puts one in the box.
 - **Home** (wide screens only; on a phone the chat list is home): the space's name, one line, and
@@ -176,7 +176,7 @@ Nothing on this screen is labelled Advanced; the less common things are one tap 
 | Normal | Your bubbles on the right, the agent's words printed beside its face, day labels, one work line per turn |
 | A lot | Read in pages of 40, newest first; long messages fold with "Show all"; "Jump to latest" once scrolled away, "New messages" when something arrived |
 | Running | Sky live line, streamed answer, Stop; new messages wait their turn |
-| Waiting for the owner | Consent card in the turn, lime in the top bar, on the tab and on the live line; an approval the owner started (a pull request) waits at the end of the conversation |
+| Waiting for the owner | Consent card in the turn, lime in the top bar, on the tab and on the live line; an approval the owner started (a pull request) waits at the end of the conversation; a pull request an agent proposed waits in the Changes sheet, and the status line says so |
 | Paused | A printed line above the box says so, with Resume; the face sleeps |
 | Automation thread | Run entries, no message box: "Run now" (sky) and "Open the automation" |
 | Phone, 360 px | Bubbles up to the full width less a gutter; the Send button sends, Enter makes a line; targets 44 px |
@@ -188,33 +188,66 @@ some (keep them, discard them, or cancel). Drafts are kept per thread on this de
 ## The status line
 
 A chat that works in a folder has one quiet line under the message box (`StatusLine.tsx`, the words
-in `workState.ts`). It states the folder's working state and asks nothing. Nothing in the
-conversation asks whether to keep or discard changes or suggests a pull request: the only card
-about a pull request is the approval card, when an agent proposed one or the owner asked for one.
+in `workState.ts`). It is the only place the folder, the branch and the state of git are said:
+nothing about them stands in the top bar or above the message box. It states and asks nothing.
+Nothing in the conversation asks whether to keep or discard changes or suggests a pull request: the
+only card about a pull request is the approval card, when an agent proposed one or the owner asked
+for one.
 
-| State | What the line reads |
+Left to right, each part only when it applies:
+
+| Part | What it reads |
 | --- | --- |
-| No folder | Nothing: the line is not drawn |
-| Folder, before the first message | `shop-site · no branch yet` (words only, not a button) |
-| Clean | `agent/fix-title → dev`: the branch and the folder's base branch, in mono. The base is left out when it is not known. Once pushed, the branch is the one on GitHub (`polvo/fix-title`) |
-| Uncommitted files | adds `3 uncommitted files +12 −4`, in ink and semibold: the only stronger part. `Uncommitted files` with no number when no finished turn is on screen; `Uncommitted files in docs` for another folder of the chat |
-| Kept, not sent | adds `Kept changes not sent anywhere yet` |
-| Commits not pushed | adds `2 commits not pushed yet` (the Work strip's count), or `New commits not sent yet` on an open proposal |
-| Pull request | adds `Pull request waits for your OK`, `Pull request is being opened`, `Pull request could not be opened`, `Pull request waits on another one`, or `Pull request #12 open` (`draft`, `merged`, `closed`) |
-| A child its lead merged | `Merged into <lead chat>` alone (words only): its branch is gone |
-| Archived chat, deleted agent | The same words, not a button |
+| The branch | `agent/fix-title`, in mono, after a branch icon. Once pushed, the branch on GitHub (`polvo/fix-title`). Before the first message: `shop-site · no branch yet`. A child its lead merged: `Merged into <lead chat>`, alone |
+| Where it goes | `→ dev`: the pull request's base, else the folder's base branch. Left out when not known |
+| Git | `2 commits behind, 2 commits ahead of dev`; only the half that is not zero (`3 commits behind dev`, `1 commit ahead of dev`); nothing when level |
+| Uncommitted files | `3 uncommitted files +12 −4`, in ink and semibold. `Uncommitted files` with no number when no finished turn is on screen; `Uncommitted files in docs` for another folder of the chat |
+| Not pushed | `2 commits not pushed yet`, only once the branch is on GitHub (before that, "ahead" counts the same commits); `New commits not sent yet` on an open proposal |
+| A pull request on its way | `Pull request waits for your OK` (ink and semibold), `Pull request is being opened`, `Pull request could not be opened`, `Pull request waits on another one`. A lead whose helpers proposed some: `2 pull requests wait for your OK` |
+| The open pull request | `Pull request #53 open` (or `draft`), a link to GitHub. One that was merged or closed is not said, and nothing is counted |
 
-- **Colour.** Muted words; uncommitted files in ink. No lime (it does not wait on a yes) and no
-  flame (nothing failed). Every colour is a theme token, so light and dark both hold.
-- **It opens the Changes sheet**, where the owner acts by hand: Discard…, Open a pull request… and
-  Keep changes while files are uncommitted; Open a pull request… once they are kept; a link to the
-  pull request once it is open. The same actions are the `/diff`, `/commit`, `/discard` and `/pr`
-  commands behind the composer's plus button. Asking for a pull request closes the sheet and shows
-  the approval card.
-- **When it moves.** The count is what the folder held when the newest finished turn of the
-  conversation ended (the run's report), so it changes when a turn ends and never while one runs.
-  Keeping and discarding refresh the session, which clears it.
-- **Phone.** The parts wrap onto a second line; a long branch name breaks anywhere.
+- **What the two numbers mean.** Behind: commits the folder's base branch gained since this
+  conversation's copy was made or last synced. Ahead: commits on the conversation's branch that the
+  base branch does not have (kept changes, and the merge commit a sync makes). Both come from
+  `GET /sessions/:id/freshness`, read when the chat opens, when a turn ends, when changes are kept,
+  discarded or sent, and once a minute. A count the server could not tell is left out, not guessed.
+  Kept changes are not said in other words: "ahead" is that.
+- **The branch is the way to another folder.** It is a button that opens a menu (the kit's `Menu`)
+  of the folders the agent may work in, the current one checked. Picking another asks first
+  (`ConfirmDialog`): "Start a new conversation in docs?", with what happens to this one. Cancel
+  changes nothing. Confirm makes the same change as "Works in…" under "…"; when changes are not
+  settled the server asks, and the same "First, the changes" dialog answers. With one folder there
+  is nowhere to go, so the branch is words. "No folder" stays under "…" › "Works in…", which is
+  also where a chat without a folder picks one (it has no line).
+- **The rest opens the Changes sheet** (one button: where it goes and the state). There the owner
+  acts by hand: Discard…, Open a pull request… and Keep changes while files are uncommitted; Open
+  a pull request… once they are kept; a link to the pull request once it is open. The same actions
+  are the `/diff`, `/commit`, `/discard` and `/pr` commands behind the composer's plus button.
+  Asking for a pull request closes the sheet and shows the approval card.
+- **What else the sheet holds:**
+  - first, while a folder is behind its base: "shop-site is 2 commits behind dev" with **Fetch and
+    sync** (`FolderSync.tsx`). Not drawn when level;
+  - last, under a hairline and a small label, **Pull requests**: the chat's proposals, the stack
+    bottom first with Approve, Edit, Reject…, Retry, "Approve stack", then the ones that ended with
+    their links (`ProposalStack.tsx`). A child's chat links here with `?prs=open`, which opens the
+    sheet;
+  - then **On GitHub**: one row per folder with pushed or unpushed work, the chat's own and its
+    helpers', with the pull request, the checks and "View changes" (`WorkRows.tsx`). Read-only.
+- **Colour.** Muted words; what is the owner's to settle in ink. No lime and no flame. Every colour
+  is a theme token, so light and dark both hold. The open menu's button is a fill and hover is an
+  overlay on top, so a hovered open button still reads as open.
+- **Read-only.** An archived chat and a deleted agent's chat show the same words with no buttons.
+- **Phone.** The line wraps onto a second line; a long branch name is cut with an ellipsis; a part
+  with no space breaks anywhere. It never scrolls sideways.
+
+## Width
+
+The conversation scrolls up and down only (`overflow-x: hidden` on the thread's scroll). What is
+wide wraps or scrolls inside its own box with the kit's `polvo-scroll` scrollbar: code blocks,
+tables and diffs sideways in their box, a step's "Asked for" up and down in its box. A step's words
+are one line cut with an ellipsis while it is closed and wrap, breaking anywhere, once it is open;
+"What went wrong" keeps its lines and wraps. The list of steps is one column that takes the width
+it is given (`minmax(0, 1fr)`), so a long command with no spaces cannot widen it.
 
 ## Controls
 
@@ -246,4 +279,6 @@ what to do next.
 ## Not checked
 
 Nobody has looked at this in a browser since the restyle. Light and dark, hover against open, and
-360 px are right by the rules above and by reading the CSS, not by eye.
+360 px are right by the rules above and by reading the CSS, not by eye. That includes the single
+status line (its wrap at 360 px, the branch menu opening upward, the sheet's two quiet sections)
+and the fix for a step's long line, which jsdom cannot lay out.

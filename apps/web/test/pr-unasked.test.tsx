@@ -22,6 +22,8 @@ const statusLine = async () => {
   await screen.findByTestId("status-line");
   return () => screen.getByTestId("status-line");
 };
+/** The part of the line that opens the Changes sheet: where the branch goes and its state. */
+const changes = () => screen.getByTestId("status-open");
 
 /** The Shop Assistant's folder opens pull requests without asking. */
 const unasked = (server: MockServer) =>
@@ -61,7 +63,7 @@ describe("open pull requests without asking", () => {
     await idle();
     const line = await statusLine();
     await waitFor(() => expect(line()).toHaveTextContent(/uncommitted files/));
-    await u.click(line());
+    await u.click(changes());
     const sheet = await screen.findByRole("dialog", { name: "Changes" });
     await u.click(within(sheet).getByRole("button", { name: "Open a pull request…" }));
     expect(await screen.findByText(PR_UNASKED_TOAST)).toBeInTheDocument();
@@ -75,7 +77,7 @@ describe("open pull requests without asking", () => {
     }[];
     expect(approvals.some((a) => a.kind === "pull_request" && a.status === "approved")).toBe(true);
     await waitFor(() =>
-      expect(line()).toHaveTextContent(/^agent\/\S+ → mainPull request #\d+ open$/),
+      expect(line()).toHaveTextContent(/^agent\/\S+→ main1 commit ahead of mainPull request #\d+ open$/),
     );
   });
 

@@ -574,8 +574,29 @@ export const routes = [
 
   route("POST", "/sessions/:id/messages", (ctx) => sendPrompt(ctx, sessionOf(ctx), ctx.body), 201),
 
-  /** The demo's folders are always current: nothing to sync. */
-  route("GET", "/sessions/:id/freshness", () => ({ items: [] })),
+  /**
+   * The demo's folders are never behind (nothing to sync). Kept changes are one commit the base
+   * does not have, until a pull request takes them (the demo's pull requests are not merged).
+   */
+  route("GET", "/sessions/:id/freshness", (ctx) => {
+    const session = sessionOf(ctx);
+    const ws = session.workspaceId
+      ? ctx.db.table<WorkspaceRow>(T.workspaces).get(session.workspaceId)
+      : undefined;
+    if (!ws || !session.branch) return { items: [] };
+    const kept = session.changes === "committed" || session.changes === "pr_open";
+    return {
+      items: [
+        {
+          workspaceId: ws.id,
+          name: ws.name,
+          baseBranch: ws.defaultBranch ?? "main",
+          behind: 0,
+          ahead: kept ? 1 : 0,
+        },
+      ],
+    };
+  }),
   route("POST", "/sessions/:id/sync", () => ({ status: "current", behind: 0 })),
 
   route("GET", "/sessions/:id/diff", (ctx) => {

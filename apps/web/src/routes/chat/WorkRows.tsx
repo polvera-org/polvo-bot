@@ -1,12 +1,10 @@
 import { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
-import { CaretUpIcon } from "@phosphor-icons/react/dist/csr/CaretUp";
-import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
 import { Badge, Button, Icon, StatusPill } from "@polvo/ui";
 import { useState } from "react";
 
 import { useChildren, useThreadWork, type Child, type SessionWork } from "../../api";
 import { safeHref } from "../../lib/links";
-import { checksStatus, prStatus, workBranch, workPushed, workSummary } from "../../lib/work";
+import { checksStatus, prStatus, workBranch, workPushed } from "../../lib/work";
 import { WorkChangesSheet } from "./sheets";
 
 import "./work.css";
@@ -105,41 +103,28 @@ function WorkRow({ work: w, helper }: { work: SessionWork; helper: Child | null 
 }
 
 /**
- * Above the message box (agent-computer design 8.5): the chat's work as GitHub has it, one row per
- * folder with pushed or unpushed work, then its helpers' rows. Read-only: nothing to approve.
- * Closed, one line; nothing at all when no folder has work.
+ * In the Changes sheet (agent-computer design 8.5): the chat's work as GitHub has it, one row per
+ * folder with pushed or unpushed work, then its helpers' rows, each with its pull request, its
+ * checks and what it changes. Read-only: nothing to approve. Nothing at all when no folder has
+ * work.
  */
-export function WorkStrip({ threadId }: { threadId: string }) {
+export function WorkRows({ threadId }: { threadId: string }) {
   const work = useThreadWork(threadId);
   const children = useChildren(threadId);
-  const [open, setOpen] = useState(false);
   const list = work.data ?? [];
   if (list.length === 0) return null;
-  const id = `work-${threadId}`;
   return (
-    <section className="work-strip" aria-label="Work on GitHub" data-testid="work-strip">
-      <Button
-        variant="ghost"
-        className="work-strip__summary"
-        leadingIcon={<Icon icon={GitBranchIcon} size={18} />}
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span className="work-strip__words">{workSummary(list)}</span>
-        <Icon icon={CaretUpIcon} size={16} className="work-strip__caret" />
-      </Button>
-      {open ? (
-        <ul className="work-strip__rows polvo-scroll" id={id} role="list">
-          {list.map((w) => (
-            <WorkRow
-              key={`${w.sessionId}:${w.workspaceId}`}
-              work={w}
-              helper={helperOf(w, children.data ?? [])}
-            />
-          ))}
-        </ul>
-      ) : null}
+    <section className="work-rows sheet-section" aria-label="Work on GitHub" data-testid="work-rows">
+      <h3 className="sheet-section__head polvo-label">On GitHub</h3>
+      <ul className="work-rows__list" role="list">
+        {list.map((w) => (
+          <WorkRow
+            key={`${w.sessionId}:${w.workspaceId}`}
+            work={w}
+            helper={helperOf(w, children.data ?? [])}
+          />
+        ))}
+      </ul>
     </section>
   );
 }

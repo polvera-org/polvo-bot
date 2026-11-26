@@ -1,43 +1,8 @@
-/* ---- pull request proposals: the stack above the message box, and one proposal's card ---- */
+/* ---- pull request proposals: the stack in the Changes sheet, and one proposal's card ---- */
 
-/* The same frame as the children strip: a hairline above, one line closed, rows open. */
 .proposal-stack {
   display: grid;
-  border-top: 1px solid var(--polvo-border);
-}
-/* Something in it waits on the owner: a lime rule on the left, as everything that is their turn. */
-.proposal-stack--needs {
-  border-left: 3px solid var(--polvo-lime-line);
-}
-.proposal-stack__summary.polvo-button {
-  justify-content: flex-start;
   gap: var(--polvo-space-2);
-  width: 100%;
-  min-height: 44px;
-  height: auto;
-  padding: var(--polvo-space-2) var(--polvo-page-gutter);
-  font-weight: var(--polvo-weight-semibold);
-  white-space: normal;
-  text-align: left;
-  border-radius: 0;
-}
-.proposal-stack__words {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.proposal-stack__caret {
-  flex: none;
-  color: var(--polvo-text-subtle);
-}
-.proposal-stack__summary[aria-expanded="true"] .proposal-stack__caret {
-  transform: rotate(180deg);
-}
-.proposal-stack__body {
-  display: grid;
-  gap: var(--polvo-space-2);
-  max-height: min(50dvh, 28rem);
-  padding: 0 var(--polvo-page-gutter) var(--polvo-space-2);
-  overflow-y: auto;
 }
 .proposal-stack__bar {
   display: flex;

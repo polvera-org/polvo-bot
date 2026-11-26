@@ -49,16 +49,15 @@
   z-index: 5;
 }
 
-/* The chat's controls at the end of the shell's top bar (wide screens). The status pill and the
-   folder need room: under 1100px the tab's mark and the turn's live line say the same. */
+/* The chat's controls at the end of the shell's top bar (wide screens). The status pill needs
+   room: under 1100px the tab's mark and the turn's live line say the same. */
 .thread-parent .thread-parent__name {
   max-width: 14rem;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 @media (max-width: 1099px) {
-  .thread-status,
-  .thread-folder {
+  .thread-status {
     display: none;
   }
 }
@@ -1250,23 +1249,6 @@
   box-shadow: none;
   outline: none;
 }
-/* above the composer: a folder's copy is behind its base branch */
-.folder-sync {
-  display: grid;
-  gap: var(--polvo-space-1);
-  padding: 0 var(--polvo-space-3) var(--polvo-space-1);
-}
-.folder-sync__row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--polvo-space-2);
-}
-.folder-sync__words {
-  font-size: var(--polvo-text-xs);
-  color: var(--polvo-text-muted);
-}
 .composer__hint {
   margin: 0;
   padding: 0 var(--polvo-space-3) var(--polvo-space-1);
@@ -1278,28 +1260,67 @@
    and no flame (nothing failed). */
 .status-line {
   display: flex;
-  align-items: baseline;
-  gap: var(--polvo-space-2);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--polvo-space-1);
+  min-width: 0;
   max-width: 100%;
   margin: var(--polvo-space-1) 0 0;
-  padding: var(--polvo-space-1) var(--polvo-space-3);
+  padding: 0 var(--polvo-space-1);
   font-size: var(--polvo-text-xs);
   font-weight: var(--polvo-weight-regular);
   line-height: 1.4;
   color: var(--polvo-text-muted);
   text-align: left;
 }
-.status-line.polvo-button {
+/* its two buttons (the branch, the state) are the kit's ghost Button, quiet as the words */
+.status-line > .polvo-button {
   --_fg: var(--polvo-text-muted);
+  flex: 0 1 auto;
   justify-content: flex-start;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+  max-width: 100%;
   height: auto;
   min-height: var(--polvo-control-h-sm);
+  padding: var(--polvo-space-1) var(--polvo-space-2);
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
   white-space: normal;
+  text-align: left;
 }
-.status-line > .polvo-icon,
-.status-line > .polvo-button__icon {
+.status-line .polvo-button__icon,
+.status-line .polvo-glyph {
   flex: none;
-  align-self: center;
+}
+/* hover vs open: the open menu's button is a fill and ink, hover an overlay laid on top */
+.status-line__branch[aria-expanded="true"] {
+  --_bg: var(--polvo-surface-2);
+  --_fg: var(--polvo-text);
+}
+.status-line > .polvo-button:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.status-line__head,
+.status-line__still,
+.status-line__pr {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--polvo-space-1) var(--polvo-space-2);
+}
+/* a long branch name gives way first: one line, cut with an ellipsis, never a sideways scroll */
+.status-line__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.status-line__name--branch {
+  font-family: var(--polvo-font-mono);
 }
 .status-line__parts {
   display: flex;
@@ -1317,12 +1338,16 @@
   color: var(--polvo-text-subtle);
   font-weight: var(--polvo-weight-regular);
 }
-.status-line__part--branch {
+.status-line__part--target {
   font-family: var(--polvo-font-mono);
 }
 .status-line__part.is-waiting {
   color: var(--polvo-text);
   font-weight: var(--polvo-weight-semibold);
+}
+.status-line__pr {
+  font-weight: var(--polvo-weight-regular);
+  overflow-wrap: anywhere;
 }
 /* the kit's picker is opened from the "+" menu; its own button is not shown */
 .composer__file {
@@ -1449,6 +1474,37 @@
   margin: var(--polvo-space-3) 0 0;
   font-size: var(--polvo-text-sm);
   color: var(--polvo-text-muted);
+}
+/* in the Changes sheet: how far the folder is behind its base, with "Fetch and sync" */
+.folder-sync {
+  display: grid;
+  gap: var(--polvo-space-1);
+  padding-bottom: var(--polvo-space-3);
+  border-bottom: 1px solid var(--polvo-border);
+}
+.folder-sync__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--polvo-space-2);
+}
+.folder-sync__words {
+  min-width: 0;
+  font-size: var(--polvo-text-sm);
+  overflow-wrap: anywhere;
+}
+.folder-sync > .sheet-note {
+  margin-top: 0;
+}
+/* the quiet sections at the end of the Changes sheet: a hairline, a small label, printed rows */
+.sheet-section {
+  margin-top: var(--polvo-space-5);
+  padding-top: var(--polvo-space-3);
+  border-top: 1px solid var(--polvo-border);
+}
+.sheet-section__head {
+  margin: 0 0 var(--polvo-space-1);
 }
 /* changed files: hairline rows, one under the other. An open file shows its lines below. */
 .diff-files {

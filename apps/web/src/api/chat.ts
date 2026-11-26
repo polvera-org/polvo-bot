@@ -17,10 +17,12 @@ import type {
   SessionFreshness,
   SessionSyncResult,
 } from "@polvo/shared";
-import { useIsMutating, useMutation } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery } from "@tanstack/react-query";
 
+import { useActiveSpaceId } from "../state/activeSpace";
 import { ApiError, request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
+import { spaceKey } from "./queryClient";
 
 /**
  * The engine side of chat: sessions (one conversation of a thread, or a piece of handed-off
@@ -65,6 +67,23 @@ export const getSessionDiff = (id: string, workspaceId?: string) =>
   );
 /** Each git folder of the chat against its base branch (the server fetches at most once a minute). */
 export const getSessionFreshness = (id: string) => request<SessionFreshness>(`${s(id)}/freshness`);
+/** How often an open chat asks again how far its folders are from their base. */
+const FRESHNESS_MS = 60_000;
+/**
+ * Each git folder of the conversation against its base branch: the status line's "behind" and
+ * "ahead", and the Changes sheet's "Fetch and sync". One read for both, asked again once a minute.
+ */
+export function useSessionFreshness(sessionId: string | null) {
+  const spaceId = useActiveSpaceId();
+  return useQuery({
+    queryKey: spaceKey(spaceId, "sessions", sessionId ?? "", "freshness"),
+    queryFn: () => getSessionFreshness(sessionId!),
+    enabled: spaceId !== null && sessionId !== null,
+    refetchInterval: FRESHNESS_MS,
+    staleTime: FRESHNESS_MS / 2,
+    retry: false,
+  });
+}
 /** Fetch the base and move a clean copy of one folder to it. Absent `workspaceId`: the default folder. */
 export const syncSession = (id: string, workspaceId?: string) =>
   request<SessionSyncResult>(`${s(id)}/sync`, {

@@ -15,7 +15,7 @@ import {
   SkeletonList,
   useToast,
 } from "@polvo/ui";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import {
   ApiError,
@@ -101,7 +101,9 @@ function DiffFileView({ file, startOpen }: { file: DiffFile; startOpen: boolean 
  * What the agent changed, as the lines added and removed in each file. A sheet, so the
  * conversation stays where it was underneath. It is also where the owner acts on the changes by
  * hand: keep them, discard them, or ask for a pull request. Nothing in the conversation asks; the
- * status line under the message box opens this.
+ * status line under the message box opens this. It also holds what used to stand above the
+ * message box: "Fetch and sync" while the folder is behind (`sync`, first), and the chat's pull
+ * requests and its work on GitHub (`more`, last, quietly).
  */
 export function ChangesSheet({
   open,
@@ -113,6 +115,8 @@ export function ChangesSheet({
   onRequestPr,
   keeping,
   busy = false,
+  sync,
+  more,
 }: {
   open: boolean;
   onClose: () => void;
@@ -125,6 +129,10 @@ export function ChangesSheet({
   keeping: boolean;
   /** A run is going or the conversation is being compacted: the actions wait. */
   busy?: boolean;
+  /** How far the folder is behind its base, with "Fetch and sync". Draws nothing when level. */
+  sync?: ReactNode;
+  /** The chat's pull requests and its work on GitHub, each under its own small heading. */
+  more?: ReactNode;
 }) {
   const waiting = session?.changes === "uncommitted";
   // Read only while there is something uncommitted: a clean folder has no diff to show.
@@ -179,6 +187,7 @@ export function ChangesSheet({
         )
       }
     >
+      {sync}
       {!waiting ? (
         <p className="sheet-note" data-testid="changes-none">
           {kept ? KEPT_NOTE : prHref ? SENT_NOTE : NONE_NOTE}
@@ -216,6 +225,7 @@ export function ChangesSheet({
           </a>
         </p>
       ) : null}
+      {more}
     </Sheet>
   );
 }
@@ -302,8 +312,8 @@ export function ProposalChangesSheet({
 }
 
 /**
- * "View changes" of a row of the Work strip: the folder's changes, read-only, with the same rows
- * as the chat's changes. The strip holds no buttons that change anything.
+ * "View changes" of a row of the chat's work on GitHub: the folder's changes, read-only, with the
+ * same rows as the chat's changes. Those rows hold no buttons that change anything.
  */
 export function WorkChangesSheet({
   open,
@@ -430,8 +440,8 @@ export function ApprovalSheet({
  * back 409 `unsaved_work`; then `unsaved` holds the question and `answer` repeats the same change
  * with the owner's decision.
  */
-function useSettings(thread: Thread, onDone: () => void) {
-  const update = useUpdateThreadSettings(thread.id);
+export function useSettings(threadId: string, onDone: () => void) {
+  const update = useUpdateThreadSettings(threadId);
   const { toast } = useToast();
   const [asking, setAsking] = useState<{
     body: ThreadSettingsInput;
@@ -487,7 +497,7 @@ export function ModelSheet({
   thread: Thread;
 }) {
   const harnesses = useHarnesses();
-  const { apply, busy, question } = useSettings(thread, onClose);
+  const { apply, busy, question } = useSettings(thread.id, onClose);
   const { harness, model } = thread.segment;
   return (
     <Sheet
@@ -558,7 +568,7 @@ export function WorkspaceSheet({
   thread: Thread;
 }) {
   const workspaces = useWorkspaces();
-  const { apply, busy, question } = useSettings(thread, onClose);
+  const { apply, busy, question } = useSettings(thread.id, onClose);
   const current = thread.segment.workspaceId;
   const started = thread.segment.sessionId !== null;
   const pick = (id: string | null, name: string) =>
