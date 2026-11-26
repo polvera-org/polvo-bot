@@ -5,8 +5,9 @@ import { chmod, chown, mkdir, rmdir } from "node:fs/promises";
 import path from "node:path";
 
 import { buildHarnessEnv } from "@polvo/kernel/harness";
-import type { RunRequest } from "@polvo/kernel";
-import { getAgent, listAgentSkills } from "@polvo/db";
+import type { RunRequest, SpaceRef } from "@polvo/kernel";
+import { getAgent, lastRunCompacted, listAgentSkills } from "@polvo/db";
+import type { Agent, Session } from "@polvo/db";
 import { attachmentPromptLine, strippedNotice } from "@polvo/workspaces";
 
 import { harnessCostCap } from "../budget/index.js";
@@ -19,6 +20,7 @@ import { decideComputer } from "./computer.js";
 import type { Active, BuiltRequest, RequestInput, RunCtx, RunOps } from "./ctx.js";
 import { ensureHarnessState } from "./harness-state.js";
 import { nowLine, runContext, runInstructions, untrustedInstructions } from "./instructions.js";
+import type { IndexSnapshot } from "./instructions.js";
 import { processLimitsFor } from "./limits.js";
 import { makeRunTmp } from "./run-dir.js";
 import { portBaseOf } from "./slots.js";
@@ -29,7 +31,7 @@ export function createRequestOps(
 ): Pick<RunOps, "extraEnvOf" | "guidesOf" | "removeUntrustedHome" | "runDirOps" | "buildRequest"> {
   const { r, deps, log, now, envGuard } = c;
   const { spaces } = r;
-  const { config, workspaces } = deps;
+  const { config, workspaces, redactor } = deps;
   const { active, envProviders } = c.state;
   /**
    * The run's own variables (design 8.4): its slot and port base, then each provider's result in
@@ -78,6 +80,52 @@ export function createRequestOps(
       }
     }
     return out;
+  }
+
+  /**
+   * The index files a harness conversation starts with (agent memory design 2.3, 2.4): the
+   * agent's `MEMORY.md`, read as the run user and redacted. Read for the first run of a
+   * conversation, and for the first after the harness compacted it by itself (the snapshot may
+   * be summarised away, and the compaction rewrote the cached prefix anyway). Never for an
+   * untrusted run (no memory folder) or a short ask. A read that fails is logged and carries
+   * nothing: it never fails the run.
+   */
+  async function indexesOf(p: {
+    space: SpaceRef;
+    session: Pick<Session, "id">;
+    agent: Pick<Agent, "id">;
+    runId: string;
+    runAs: SpaceRuntime["runAs"];
+    memoryDir: string | null;
+    conversationId: string | null;
+    summary: boolean;
+  }): Promise<{ memory: IndexSnapshot | null }> {
+    const none = { memory: null };
+    if (!p.memoryDir || p.summary) return none;
+    if (p.conversationId !== null) {
+      const compacted = await lastRunCompacted(p.space, p.session.id, p.runId).catch(
+        (err: unknown) => {
+          log.warn(
+            { runId: p.runId, err },
+            "could not tell whether the last run compacted its conversation; no memory index",
+          );
+          return false;
+        },
+      );
+      if (!compacted) return none;
+    }
+    const dir = p.memoryDir;
+    try {
+      const read = await workspaces.readMemoryIndex({ dir, runAs: p.runAs });
+      if (!read) return none;
+      return { memory: { ...read, dir, text: redactor.redact(read.text) } };
+    } catch (err) {
+      log.warn(
+        { runId: p.runId, agentId: p.agent.id, err },
+        "could not read the agent's MEMORY.md; the run starts without it",
+      );
+      return none;
+    }
   }
 
   // --- executing ----------------------------------------------------------------------------
@@ -196,6 +244,16 @@ export function createRequestOps(
       !untrusted && conversationId === null
         ? await c.ops.conversationRecord(space, a.session.id, x.runId)
         : null;
+    const indexes = await indexesOf({
+      space,
+      session: a.session,
+      agent: a.agent,
+      runId: x.runId,
+      runAs: rt.runAs,
+      memoryDir,
+      conversationId,
+      summary: x.summary === true,
+    });
     const prompt =
       x.attachments.length > 0
         ? `${x.prompt}\n\n${attachmentPromptLine(x.attachments.map((f) => f.path))}`
@@ -375,7 +433,8 @@ export function createRequestOps(
         ...(x.extraEnv ? { extra: x.extraEnv } : {}),
       });
       // Instructions: the same bytes on every run of the session (the system prompt, cached).
-      // Context: what changes per run (the time, a carried summary, the record), with the prompt.
+      // Context: what changes per run (the time, the memory index, a carried summary, the
+      // record), with the prompt.
       const at = now();
       req.instructions =
         (untrusted
@@ -409,6 +468,7 @@ export function createRequestOps(
             now: at,
             carrySummary: conversationId === null,
             record,
+            ...indexes,
           });
       return { req, closeNetwork, autonomy, refused: null, computerReason };
     } catch (err) {

@@ -24,6 +24,7 @@ import type { Launcher } from "@polvo/kernel/harness";
 import { createAgent, createWorkspace, getSpace } from "@polvo/db";
 import type { Agent, AgentCreate, Workspace } from "@polvo/db";
 import { createWorkspaces } from "@polvo/workspaces";
+import type { Workspaces } from "@polvo/workspaces";
 
 import {
   DEFAULT_ENGINE_CONFIG,
@@ -54,6 +55,8 @@ export interface TestEngine {
   redactor: SecretRedactor;
   credentials: CredentialStore;
   agent(over?: Partial<AgentCreate>): Promise<Agent>;
+  /** Where an agent's memory folder is (`ensureMemory` makes it on the agent's first run). */
+  memoryDir(agent: Pick<Agent, "slug">): string;
   /** A git repository with one commit, registered as a ready workspace. */
   workspace(name?: string): Promise<Workspace>;
   /** The run's stored events. */
@@ -94,6 +97,8 @@ export interface TestEngineOptions {
    * the config gives (POLVO_ISOLATION=none by default).
    */
   launcher?: Launcher;
+  /** Wraps the engine's workspaces (EngineDeps.workspaces): a test makes one of its calls fail. */
+  workspaces?: (w: Workspaces) => Workspaces;
 }
 
 /** A local launcher that proves what `config` and no self-test prove: nothing, with the config's reason. */
@@ -168,7 +173,9 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
     redactor,
     credentials,
     budget: createBudgetService(),
-    workspaces: createWorkspaces({ dataDir, allowLocalRemotes: true, isSensitivePath }),
+    workspaces: (o.workspaces ?? ((w) => w))(
+      createWorkspaces({ dataDir, allowLocalRemotes: true, isSensitivePath }),
+    ),
     ...(o.router ? { router: o.router } : {}),
     ...(o.freeDisk ? { freeDisk: o.freeDisk } : {}),
     ...(o.runEnvGuard ? { runEnvGuard: o.runEnvGuard } : {}),
@@ -199,6 +206,8 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
         ...over,
       });
     },
+    memoryDir: (agent) =>
+      path.join(dataDir, "memory", space.schemaName.slice("space_".length), agent.slug),
     async workspace(name = `ws-${randomBytes(3).toString("hex")}`) {
       const repo = path.join(dataDir, "sources", name);
       mkdirSync(repo, { recursive: true });
