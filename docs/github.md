@@ -69,6 +69,14 @@ It takes about five minutes.
      real at once, with no re-run. Actions write also lets the token cancel or re-run any
      workflow.
 
+     **Check runs** are the third CI source Polvo reads. A fine-grained token cannot read them on
+     a private repository: GitHub's fine-grained permissions have no Checks permission, so there
+     is nothing to tick. GitHub Actions results come through Actions instead; what is missed is
+     the check runs of other apps (a CI service that reports as a GitHub App). Polvo then goes on
+     with what it could read, and the "Ready to merge" comment and the Review page entry say the
+     check runs were not read. (A classic token reads a private repository's check runs with the
+     `repo` scope, but Polvo is set up for a fine-grained token.)
+
    - **Never give it Workflows or Administration**, nor Secrets, Environments, Webhooks, Pages or
      Deployments. One effect of no Workflows: GitHub refuses
      to push a chat's branch that was made on an older base whose workflow files differ from the
@@ -316,6 +324,16 @@ needs you. Each step is a run you can see on the GitHub screen.
 
    A repository with no CI at all can be ready without it. On a new commit in a repository that
    has CI, Polvo waits 3 minutes for GitHub to start it before it reads "no CI".
+
+   A CI source the token could not read does not hold the pull request back when another one was
+   read: the state is what the others say, and both the comment and the Review page name what was
+   not read. With the check runs refused, the comment's line reads "CI: green (1 job). polvo could
+   not read the check runs: the GitHub token has no access to them." and "none" becomes "CI: none
+   found on this head.". The Review page entry's **Checks** says "GitHub CI passed." (or "No GitHub
+   CI found on this commit.") and then "Could not read the check runs: the GitHub token has no
+   access to them.", with what applies to the token. "None ran on this pull request" means Polvo
+   ran no checks of its own and GitHub CI on the commit had none, every source read. When no source
+   can be read at all, CI is "unknown" and the pull request is not called ready.
 
 **Checks before landing.** A select on the repository's row, under "Everything it can"
 (`checksMode`):
@@ -587,6 +605,10 @@ docker compose logs workspace | grep 'github read failed: treated as unreadable'
 The line's fields say which read it was: `source` (`workflow runs`, `failed jobs`, `check runs`,
 `statuses`, `job log`, `comments` or `review threads`), `repo`, `pr`, `sha`, `jobId` for a job
 log, GitHub's HTTP `status` when there was one, and `err`. No URL or token is logged.
+
+A refusal (HTTP 403: the token has no access) stays GitHub's answer until the token changes, so it
+is a `warn` once a day per space, repository and `source`, and a `debug` line on the reads in
+between. Each process starts the count again. Other failures are a `warn` every time.
 
 ## Limits of this version
 

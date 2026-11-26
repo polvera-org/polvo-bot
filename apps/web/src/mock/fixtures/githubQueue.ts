@@ -79,7 +79,12 @@ const ROWS: Row[] = [
     asks: "Reviewed, nothing left to fix and no question open. Merge it on GitHub: Polvo never merges.",
     details: [
       { label: "Fixed", value: "4 findings, 1 decision" },
-      { label: "Checks", value: "pnpm lint passed, pnpm typecheck passed, pnpm test passed" },
+      // Polvo's own checks passed, GitHub CI passed, and the token was refused the check runs.
+      {
+        label: "Checks",
+        value:
+          "pnpm lint passed, pnpm typecheck passed, pnpm test passed. GitHub CI passed. Could not read the check runs: the GitHub token has no access to them. Fine-grained tokens cannot be given access to check runs; a classic token needs the repo scope. Checks from apps other than GitHub Actions are not seen.",
+      },
       repo(48),
       { label: "Pull request", value: pr(48) },
     ],
