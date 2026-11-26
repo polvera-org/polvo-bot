@@ -5,7 +5,7 @@ import type { TriggerContext } from "@polvo/kernel";
 import { GITHUB_PR_EVENTS, githubPullRequestTriggerConfig, type GithubPullRequestTriggerConfig } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { CI_UNREADABLE_RETRY_MS } from "../src/ci.js";
+import { CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS } from "../src/ci.js";
 import type { FakeActionsRun } from "../src/testing/index.js";
 import { pollOnce, SYNC_SETTLE_MS } from "../src/trigger.js";
 import {
@@ -626,6 +626,39 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     await t.poll();
     expect(reruns()).toHaveLength(1);
     expect(await pr()).toMatchObject({ ciState: "pending", ciReranSha: HEAD });
+  });
+
+  // A first review that never comes (the daily review limit refused it) must not keep a red head
+  // waiting for ever.
+  it("a red CI whose PR gets no review stops waiting after CI_REVIEW_WAIT_MS, says why once, never fires", async () => {
+    w = await world(db);
+    w.gh.state.tokens[TOKEN]!.permissions = { actions: "read" };
+    w.gh.pull(REPO, { number: 1, sha: HEAD });
+    setRuns([failing()]);
+    const t = trigger();
+    await t.poll();
+    expect(await pr()).toMatchObject({ ciState: "red", ciFiredSha: null });
+    const redAt = (await pr())!.ciCheckedAt!.getTime();
+    // Waits on the backoff, a ledger read each time: GitHub is not asked again.
+    const reads = runsRead();
+    while (w.clock.now.getTime() - redAt < CI_REVIEW_WAIT_MS - 300_000) {
+      later(300_000);
+      await t.poll();
+    }
+    expect((await pr())!.ciNextAt).not.toBeNull();
+    later(300_000);
+    await t.poll();
+    expect(await pr()).toMatchObject({ ciState: "red", ciFiredSha: null, ciNextAt: null });
+    expect(t.ci()).toHaveLength(0);
+    const gaveUp = () => logEntries().filter((e) => e.msg.startsWith("github: CI failed on this head and no review came"));
+    expect(gaveUp().map((e) => e.level)).toEqual(["info"]);
+    // Not read again, and not said again, for this head; a review now does not fire it either.
+    await cleanReview();
+    later(3_600_000);
+    await t.poll();
+    expect(gaveUp()).toHaveLength(1);
+    expect(t.ci()).toHaveLength(0);
+    expect(runsRead()).toBe(reads);
   });
 
   it("leaves forks and polvo's fix branches alone", async () => {

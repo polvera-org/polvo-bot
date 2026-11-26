@@ -88,6 +88,13 @@ export const CI_BACKOFF_MS = [30_000, 60_000, 120_000, 300_000] as const;
 export const CI_UNREADABLE_RETRY_MS = 15 * 60_000;
 
 /**
+ * How long a red head waits for its pull request's first review before `ci_failed` gives up on it
+ * (the fix needs a review id): 3 hours, 36 reads at the backoff's last step. A review that never
+ * comes (the daily review limit refused it) would otherwise keep the head read for ever.
+ */
+export const CI_REVIEW_WAIT_MS = 3 * 60 * 60_000;
+
+/**
  * A finished job GitHub never started: no runner took it and no step ran ("List jobs for a
  * workflow run": `runner_id` null or 0, `runner_name` empty, `steps` empty). Seen live when the
  * account's Actions billing failed: every job failed within seconds, nothing in the code to fix.

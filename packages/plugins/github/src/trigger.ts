@@ -42,7 +42,7 @@ import {
 import { isGithubError, type GhPull } from "./api.js";
 import { sandboxCacheKey } from "./checks.js";
 import { shortError } from "./common.js";
-import { ciBackoff, ciOfHead, CI_UNREADABLE_RETRY_MS, unreadToStore, type CiState } from "./ci.js";
+import { ciBackoff, ciOfHead, CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS, unreadToStore, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
 import { dueAnswers, readAnswers } from "./questions.js";
 import { dayOf, nextMidnight } from "./store.js";
@@ -394,7 +394,18 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
   if (!(tctx.config.events as readonly string[]).includes("ci_failed") || pr.ciFiredSha === head) return;
   const b = await busy(s, pr);
   // No review yet (CI can fail within seconds of the PR opening, before its first review is
-  // queued): the fix has no review to hang its findings on, so the firing waits for one.
+  // queued): the fix has no review to hang its findings on, so the firing waits for one, for
+  // `CI_REVIEW_WAIT_MS` from the red read at most. Then this head is left (`ci_next_at` null: not
+  // read again), said once; a new head is read afresh.
+  const redAt = ci ? now : pr.ciCheckedAt;
+  if (!b.busy && !b.reviewId && redAt && now.getTime() - redAt.getTime() >= CI_REVIEW_WAIT_MS) {
+    s.ctx.log.info(
+      { repo: pr.fullName, pr: pr.number, sha: head, waitedMs: now.getTime() - redAt.getTime() },
+      "github: CI failed on this head and no review came to fix it from; the CI fix is not started for this head",
+    );
+    await save({ ciNextAt: null });
+    return;
+  }
   if (b.busy || !b.reviewId) {
     await save({ ciNextAt: again() });
     return;

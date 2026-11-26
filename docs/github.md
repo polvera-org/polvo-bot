@@ -320,7 +320,11 @@ needs you. Each step is a run you can see on the GitHub screen.
    (needs Actions write), then hands Bram the failing jobs and the lines of their logs that say
    why, as untrusted data, for a fix of its own. Bram is told never to delete, skip or loosen a
    test to make it pass. Reading one job's log may take 60 seconds at most; a log that does not
-   arrive in time is left out, and Bram gets that job without its lines.
+   arrive in time is left out, and Bram gets that job without its lines. That fix hangs off the
+   pull request's review, so a red CI on a pull request with no review yet waits for one. It
+   waits 3 hours at most: if no review comes (the daily review limit refused it, for example),
+   Polvo stops reading CI on that commit, starts no fix for it, and logs one `info` line saying
+   so. A new commit is watched afresh.
 
    **CI GitHub did not start.** When every failed job of the commit is one GitHub never started
    (no runner was given to it and no step ran, as GitHub does when the account's Actions billing
@@ -371,6 +375,7 @@ needs you. Each step is a run you can see on the GitHub screen.
 | Tries within one fix or sync | 4 under "Review and fix issues" | `attempts` |
 | Base syncs per pull request | 3, at most 10 | `syncsPerPr` |
 | CI re-run, and CI fix fired | once per commit | fixed |
+| A red CI waits for the pull request's first review | 3 hours | fixed |
 
 **One change at a time on a head.** A fix and a base sync never run on the same head of a pull
 request at once: both would change the branch from that commit, and the second to land would find
