@@ -55,9 +55,29 @@ export const CROSS_PATHS = { "docs/design/": "@polvo/ui" };
 /** Agent instructions and packs: read by no build, test or lint (D5, extended). */
 const DOCS_PREFIXES = ["docs/", ".github/ISSUE_TEMPLATE/", ".claude/", ".ministack/"];
 
-/** The walls' code: the isolation suites run when one of these changed (ci.yml's PR filter). */
-export const ISOLATION_PATHS =
-  /^(deploy\/workspace\/|packages\/kernel\/src\/harness\/|packages\/workspaces\/|packages\/engine\/src\/(runs|egress|sandbox|isolation)\/|packages\/engine\/test\/isolation\/|packages\/plugins\/cursor\/test\/isolation\/|apps\/api\/test\/isolation\/|scripts\/test-isolation\.mjs$)/;
+/**
+ * The walls' code: the isolation suites run when one of these changed (ci.yml's PR filter). A
+ * folder ends in "/" and covers everything under it; anything else is one file and covers itself.
+ * Each entry must match a file (scripts/path-keys.mjs, in `pnpm lint:root`).
+ */
+export const ISOLATION_PATHS = [
+  "deploy/workspace/",
+  "packages/kernel/src/harness/",
+  "packages/workspaces/",
+  "packages/engine/src/runs/",
+  "packages/engine/src/egress/",
+  "packages/engine/src/sandbox/",
+  "packages/engine/src/isolation/",
+  "packages/engine/test/isolation/",
+  "packages/plugins/cursor/test/isolation/",
+  "apps/api/test/isolation/",
+  // What apps/api/test/isolation runs for real: purging a space's files, and `polvo verify`.
+  "apps/api/src/purge.ts",
+  "apps/api/src/ops/",
+  "scripts/test-isolation.mjs",
+];
+/** ISOLATION_PATHS as one regex. */
+export const ISOLATION = pathsRegex(ISOLATION_PATHS);
 /** What install.sh and its test cover: the script tests run on macOS too (D11). */
 export const MACOS_PATHS =
   /^(deploy\/workspace\/(install\.sh|polvo|release-assets\.sh)|scripts\/workspace-install\.test\.mjs)$/;
@@ -84,6 +104,12 @@ export const ROOT_CONFIG =
 
 const PACKAGE_AREAS = ["apps/", "packages/"];
 const ZERO_SHA = /^0+$/;
+
+/** A list of folders ("x/": everything under it) and files (only itself) as one anchored regex. */
+export function pathsRegex(paths) {
+  const esc = (p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^(${paths.map((p) => (p.endsWith("/") ? esc(p) : `${esc(p)}$`)).join("|")})`);
+}
 
 /**
  * What one changed file asks for. `kind`: package (apps/, packages/), cross (a CROSS_PATHS file:
@@ -229,7 +255,7 @@ export function decide({ base, files, packages }) {
     groups: groupsFor(names),
     // The root lint holds the database boundary check: cheap, so always.
     lint_root: true,
-    isolation: all.some((f) => ISOLATION_PATHS.test(f)),
+    isolation: all.some((f) => ISOLATION.test(f)),
     scripts: side.length > 0,
     macos: side.some((f) => MACOS_PATHS.test(f)),
   };
