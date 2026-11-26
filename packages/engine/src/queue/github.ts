@@ -104,13 +104,20 @@ function retryOf(i: GithubQueueItem): { owner: string; repo: string; number: num
 }
 
 /** What a loop that stopped asks of the owner, by the stop's reason (the plugin's `OWNER_SKIPS` and the rest). */
-function stopWords(reason: string | null): string {
+/** A stopped loop whose CI is red: the CI fix had its go, or the newest run stopped short. */
+export const CI_RED_STOP_WORDS =
+  "CI is failing on this pull request and Polvo is not fixing it further. Open the failed checks on GitHub. A new commit starts the loop again.";
+
+function stopWords(reason: string | null, ci: string | null = null): string {
+  // CI nobody started is said first: no review limit or last stop matters until it runs.
+  if (ci === CI_NOT_RUN_WORDS) return CI_NOT_RUN_WORDS;
   switch (reason) {
     case "too_large":
       return 'Polvo did not review it: the change is over the automation\'s size limit. To change the limit, open the automation in Automations, pick its "Review it" step, and under Advanced set Skip large pull requests. Then review it again here. Or split the pull request.';
     case "pr_cap":
       return 'Polvo used its reviews on this pull request and stops reviewing it. New commits are not reviewed. For more, raise Reviews per pull request under Advanced in the automation\'s "Review it" step, then review it again here.';
     default:
+      if (ci === "red") return CI_RED_STOP_WORDS;
       return "The loop stopped and waits on you. Last stop says why; the run has the rest.";
   }
 }
@@ -254,7 +261,7 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
       const stopped = i.loop?.waitingOn === "owner";
       return {
         title: stopped ? `Stopped: ${i.prTitle}` : `In the loop: ${i.prTitle}`,
-        asks: stopped ? stopWords(i.loop?.lastStop?.reason ?? null) : "Polvo is still working on this pull request. Nothing to do yet.",
+        asks: stopped ? stopWords(i.loop?.lastStop?.reason ?? null, i.loop?.ci ?? null) : "Polvo is still working on this pull request. Nothing to do yet.",
         details: [...loopDetails(i.loop), repo, ...pr],
         problem: null,
       };

@@ -39,9 +39,18 @@ const ownerSkip = (r: GhRun) => r.state === "skipped" && r.kind === "review" && 
 const stopped = (r: GhRun) => r.state === "escalated" || r.state === "failed" || ownerSkip(r);
 
 /**
+ * CI on the head that polvo will do nothing more about, so only a person can move it: GitHub
+ * started none of its jobs (billing, a spending limit), or it is red and the head's one CI fix
+ * was already started (`ciFiredSha`). Seen live: a clean re-review after a CI fix that changed
+ * nothing left the entry "in progress, waiting on a new commit" for good.
+ */
+const ciStuck = (pr: GhPr) => pr.ciState === "not_run" || (pr.ciState === "red" && pr.ciFiredSha === pr.headSha);
+
+/**
  * `runs` newest first. Precedence: running sync → sync; running review → review; running fix →
  * fix; an open question → answer; the newest run is a review skip the owner must act on → owner;
- * CI pending, unreadable or not started → ci; ready on the head → ready; the newest run stopped short → owner;
+ * CI pending or unreadable → ci; ready on the head → ready; the newest run stopped short, or CI
+ * stuck (`ciStuck`) → owner;
  * else idle. A `duplicate` skip is not "the newest run": the head's earlier outcome stands.
  */
 export function loopOf(pr: GhPr, runs: GhRun[], questions: GhQuestion[]): LoopState {
@@ -63,11 +72,11 @@ export function loopOf(pr: GhPr, runs: GhRun[], questions: GhQuestion[]): LoopSt
           ? "answer"
           : heldSkip
             ? "owner"
-            : pr.ciState === "pending" || pr.ciState === "unknown" || pr.ciState === "not_run"
+            : pr.ciState === "pending" || pr.ciState === "unknown"
               ? "ci"
               : pr.readySha !== null && pr.readySha === pr.headSha
                 ? "ready"
-                : held
+                : held || ciStuck(pr)
                   ? "owner"
                   : "idle";
   const trying = sync ?? fix;
