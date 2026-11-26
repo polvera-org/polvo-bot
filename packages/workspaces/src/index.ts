@@ -70,6 +70,13 @@ export { FETCH_REF_RE, isStrippedConfigPath, strippedNotice, strippedOf } from "
 export { attachmentPromptLine, sniffImage } from "./attachments.js";
 export type { ImageType } from "./attachments.js";
 
+export {
+  MEMORY_INDEX_FILE,
+  MEMORY_INDEX_MAX_BYTES,
+  MEMORY_INDEX_MAX_LINES,
+} from "./memory-index.js";
+export type { MemoryIndex, ReadIndexInput } from "./memory-index.js";
+
 export { CheckoutLocks, KeyedMutex } from "./locks.js";
 export type { LeaseOption, Release } from "./locks.js";
 
