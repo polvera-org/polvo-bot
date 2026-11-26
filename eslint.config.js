@@ -279,6 +279,67 @@ export const dbBoundary = [
   },
 ];
 
+// ---------- engine areas (docs/plans/project-structure/02-engine-boundaries.spec.md) ----------
+//
+// The folders of packages/engine/src are areas, each in one group, and a group imports only the
+// groups in its `may` (and its own, unless it is in `alone`). The core never imports a product
+// area, so the product layer can leave the package. A local rule, not no-restricted-imports: it
+// resolves the file an import names, fails on a folder in no group, and replaces no other rule's
+// options. eslint-rules/engine-areas.test.mjs holds this list to the disk and to the real imports.
+export const ENGINE_AREAS = {
+  root: "packages/engine/src",
+  groups: {
+    safety: ["secrets", "redact", "budget", "egress"],
+    environment: ["sandbox", "isolation", "computer", "testdb"],
+    core: [
+      "core", "events", "routing", "approvals", "audit", "extension", "tools", "runs",
+      "threads", "sessions", "intake", "recovery", "work", "compose",
+      "publish.ts", "workspaces-service.ts",
+    ],
+    product: ["delegation", "orchestration", "proposals", "checks", "queue"],
+    "harness-ops": ["harness-install", "harness-login"],
+    entry: ["index.ts"],
+  },
+  may: {
+    safety: [],
+    environment: ["safety"],
+    core: ["safety", "environment"],
+    product: ["safety", "environment", "core"],
+    "harness-ops": ["safety"],
+    entry: ["safety", "environment", "core", "product", "harness-ops"],
+  },
+  /** Groups whose areas do not import each other either. */
+  alone: ["safety"],
+  /**
+   * One line per accepted import (file to file, under root), with the reason. A new line is a
+   * reviewed change; the test fails on a line no import needs. `until`: the sub-step of step 3
+   * that removes it (02-engine-boundaries.spec.md); a line without one stays until Sandcrab.
+   */
+  except: [
+    // The run environment and harness operations into the core: accepted, not inverted.
+    { from: "sandbox/index.ts", to: "core/context.ts", why: "EngineConfig and SpaceRuntime types; a local slice would be a second type to keep in step" },
+    { from: "sandbox/index.ts", to: "core/errors.ts", why: "the engine's error type; core/errors.ts imports @polvo/base only" },
+    { from: "isolation/ports.ts", to: "core/context.ts", why: "the EngineConfig type; most of isolation/ goes with Sandcrab" },
+    { from: "isolation/self-test.ts", to: "core/context.ts", why: "the EngineConfig type; most of isolation/ goes with Sandcrab" },
+    { from: "isolation/ports.ts", to: "runs/slots.ts", why: "the run slots' port numbers; most of isolation/ goes with Sandcrab" },
+    { from: "computer/broker.ts", to: "audit/index.ts", why: "the EngineAudit type; audit/ imports one type of redact/ and nothing else" },
+    { from: "testdb/index.ts", to: "runs/index.ts", why: "the EnvProvider type: testdb is an env provider for runs" },
+    { from: "harness-login/file.ts", to: "runs/harness-state.ts", why: "ensureHarnessState; the ownership work in this file goes with Sandcrab" },
+    { from: "harness-login/file.ts", to: "runs/untrusted-home.ts", why: "defaultHomeOps; runs/untrusted-home.ts is on Sandcrab's deleted list" },
+    // The core into product: temporary, each inversion of step 3 removes its lines.
+    { from: "sessions/actions/pull-requests.ts", to: "proposals/publish.ts", why: "publishBranch for a plain card; the file moves to sessions/", until: "3C" },
+    { from: "sessions/actions.ts", to: "proposals/publish.ts", why: "re-export of the remote names for a test; the file moves to sessions/", until: "3C" },
+    { from: "sessions/actions/ctx.ts", to: "checks/index.ts", why: "CHECKS_AUDIT_ACTION; the constant moves to sessions/writeup.ts", until: "3C" },
+    { from: "sessions/actions.ts", to: "proposals/service.ts", why: "the session actions build the proposals service; the port replaces it", until: "3D" },
+    { from: "sessions/actions/ctx.ts", to: "proposals/service.ts", why: "the Proposals type of the actions' context; the port replaces it", until: "3D" },
+    { from: "sessions/actions/ctx.ts", to: "orchestration/refusals.ts", why: "refuseOnMergedChild's sentence; the refusal moves to orchestration/", until: "3D" },
+    { from: "compose/index.ts", to: "proposals/index.ts", why: "the Proposals type of Engine.proposals, which goes", until: "3D" },
+  ],
+};
+export const engineAreas = [
+  { files: ["packages/engine/src/**/*.ts"], rules: { "polvo/engine-areas": ["error", ENGINE_AREAS] } },
+];
+
 export default tseslint.config(
   {
     ignores: [
@@ -416,4 +477,5 @@ export default tseslint.config(
   ...healthRatchet,
   ...healthPolicy,
   ...dbBoundary,
+  ...engineAreas,
 );
