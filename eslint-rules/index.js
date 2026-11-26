@@ -335,40 +335,28 @@ const noSpawn = {
         type: "object",
         properties: {
           modules: { type: "array", items: { type: "string" } },
-          names: { type: "array", items: { type: "string" } },
         },
         additionalProperties: false,
       },
     ],
     messages: {
       module: "`{{ name }}` starts processes: go through a Launcher (currentLauncher() or execCapture from @polvo/kernel/harness).",
-      name: "`{{ name }}` is the local launcher's own piece: go through a Launcher (launcher.spawn, launcher.exec, execCapture).",
       groupKill: "process.kill on a process group: stop it through its LaunchHandle (cancel) or Launcher.sweep.",
     },
   },
   create(context) {
     const opts = context.options[0] ?? {};
     const modules = new Set(opts.modules ?? []);
-    const names = new Set(opts.names ?? []);
     const checkSource = (source, node) => {
       const name = literalOf(source);
       if (name !== null && modules.has(name)) context.report({ node, messageId: "module", data: { name } });
-      return name;
-    };
-    const checkNames = (node, from, specifiers) => {
-      if (from !== "@polvo/kernel/harness") return;
-      for (const spec of specifiers) {
-        const imported = spec.type === "ImportSpecifier" ? spec.imported : spec.type === "ExportSpecifier" ? spec.local : null;
-        const name = imported?.type === "Identifier" ? imported.name : literalOf(imported);
-        if (name && names.has(name)) context.report({ node: spec, messageId: "name", data: { name } });
-      }
     };
     return {
       ImportDeclaration(node) {
-        checkNames(node, checkSource(node.source, node), node.specifiers);
+        checkSource(node.source, node);
       },
       ExportNamedDeclaration(node) {
-        if (node.source) checkNames(node, checkSource(node.source, node), node.specifiers);
+        if (node.source) checkSource(node.source, node);
       },
       ExportAllDeclaration(node) {
         checkSource(node.source, node);

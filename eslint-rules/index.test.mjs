@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { ESLint, RuleTester } from "eslint";
 import tseslint from "typescript-eslint";
 
-import { noSpawn } from "../eslint.config.js";
+import config, { noSpawn } from "../eslint.config.js";
 import polvo from "./index.js";
 
 RuleTester.describe = describe;
@@ -127,11 +127,13 @@ tester.run("polvo/no-process-env", rules["no-process-env"], {
   ],
 });
 
-const SPAWN_OPTIONS = [{ modules: ["node:child_process", "child_process", "node:cluster", "execa"], names: ["spawnHarness", "dropPrivileges"] }];
+const SPAWN_OPTIONS = [{ modules: ["node:child_process", "child_process", "node:cluster", "execa"] }];
 tester.run("polvo/no-spawn", rules["no-spawn"], {
   valid: [
     { code: "import { execCapture, runHarnessProcess } from '@polvo/kernel/harness';", options: SPAWN_OPTIONS },
     { code: "import { spawnHarness } from './local/index.js';", options: SPAWN_OPTIONS },
+    // a name is never checked: what @polvo/kernel/harness does not export, the typecheck refuses
+    { code: "import { spawnHarness } from '@polvo/kernel/harness';", options: SPAWN_OPTIONS },
     { code: "import { readFile } from 'node:fs';", options: SPAWN_OPTIONS },
     { code: "process.kill(pid, 0);", options: SPAWN_OPTIONS },
     { code: "child.kill('SIGKILL');", options: SPAWN_OPTIONS },
@@ -147,12 +149,6 @@ tester.run("polvo/no-spawn", rules["no-spawn"], {
     { code: "export * from 'node:cluster';", options: SPAWN_OPTIONS, errors: [{ messageId: "module" }] },
     { code: "const cp = await import('node:child_process');", options: SPAWN_OPTIONS, errors: [{ messageId: "module" }] },
     { code: "const cp = require('child_process');", options: SPAWN_OPTIONS, errors: [{ messageId: "module" }] },
-    {
-      code: "import { spawnHarness, execCapture } from '@polvo/kernel/harness';",
-      options: SPAWN_OPTIONS,
-      errors: [{ messageId: "name", data: { name: "spawnHarness" } }],
-    },
-    { code: "export { dropPrivileges } from '@polvo/kernel/harness';", options: SPAWN_OPTIONS, errors: [{ messageId: "name" }] },
     { code: "process.kill(-pid, 'SIGTERM');", options: SPAWN_OPTIONS, errors: [{ messageId: "groupKill" }] },
     { code: "process.kill(-child.pid, 0);", options: SPAWN_OPTIONS, errors: [{ messageId: "groupKill" }] },
   ],
@@ -191,10 +187,19 @@ describe("polvo/no-spawn in eslint.config.js", () => {
     // And since 2e: the isolation self-test's probes. No file is left on the legacy list.
     deepEqual(await ruleIds(SPAWN, "packages/engine/src/isolation/probes.ts"), ["polvo/no-spawn"]);
     deepEqual(await ruleIds(SPAWN, "packages/engine/src/isolation/self-test.ts"), ["polvo/no-spawn"]);
-    deepEqual(
-      await ruleIds('import { spawnHarness } from "@polvo/kernel/harness";\nexport { spawnHarness };\n', "packages/plugins/claude/src/x.ts"),
-      ["polvo/no-spawn"],
-    );
+  });
+
+  it("has no legacy list (2f): one block, no names, and nothing in eslint.config.js turns it off", () => {
+    deepEqual(noSpawn.length, 1);
+    deepEqual(Object.keys(noSpawn[0].rules["polvo/no-spawn"][1]), ["modules"]);
+    // The rule takes no names list any more (the legacy option until 2f).
+    deepEqual(Object.keys(rules["no-spawn"].meta.schema[0].properties), ["modules"]);
+    equal(rules["no-spawn"].meta.schema[0].additionalProperties, false);
+    const off = config.filter((b) => {
+      const level = b.rules?.["polvo/no-spawn"];
+      return level !== undefined && (Array.isArray(level) ? level[0] : level) !== "error";
+    });
+    deepEqual(off, []);
   });
 
   it("passes in the local launcher and in tests", async () => {

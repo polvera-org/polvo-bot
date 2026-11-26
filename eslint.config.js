@@ -94,25 +94,9 @@ const healthRatchet = [
 // Every process polvo starts goes through a `Launcher` (@polvo/kernel/harness); only the local
 // launcher (packages/kernel/src/harness/local/) imports node:child_process. A local rule, not
 // no-restricted-imports: a later block setting that rule would replace dbBoundary's options.
-const NO_SPAWN = {
-  modules: ["node:child_process", "child_process", "node:cluster", "execa"],
-  // The local launcher's pieces @polvo/kernel/harness still exports for the files below.
-  names: [
-    "dropPrivileges",
-    "withProcessLimits",
-    "withOomScore",
-    "spawnHarness",
-    "SpawnHarnessOptions",
-    "SpawnedHarness",
-    "probeChildCaps",
-    "SETPRIV_BIN",
-    "PRLIMIT_BIN",
-    "CHOOM_BIN",
-    "RUN_OOM_SCORE",
-    "holdRunUser",
-    "withRunUser",
-  ],
-};
+// The local launcher's own pieces (dropPrivileges, spawnHarness, ...) are not exported by
+// @polvo/kernel/harness, so the typecheck refuses them; no file is exempt from the rule.
+const NO_SPAWN = { modules: ["node:child_process", "child_process", "node:cluster", "execa"] };
 // Exported for eslint-rules/index.test.mjs, which lints probe files with it.
 export const noSpawn = [
   {
