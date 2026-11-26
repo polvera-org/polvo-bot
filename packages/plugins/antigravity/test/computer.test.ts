@@ -1,9 +1,9 @@
-// Antigravity and the agent's computer (only behind the plugin's own-sign-in opt-in): a computer
+// Antigravity and the agent's computer (only for a run the engine's gate let work without asking): a computer
 // run keeps the engine's env as it is (HOME the computer's, PATH with the agent's shims first, the
 // broker's variables), while `--gemini-dir` stays the run's own with the sign-in and conversation
 // links, so a `~/.gemini` in the computer's HOME is never read. agy hands that whole env to its
 // commands (spike 3, A4). Its read-run refusal and control-file watch stay. Approvals: `ask` is a
-// card; a gate-approved run is allow_once and a notice; with the opt-in on, `auto` waits for the gate.
+// card; a gate-approved run is allow_once and a notice; declared (as the plugin does), `auto` waits for the gate.
 import { mkdtempSync, readlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,9 +14,9 @@ import { createAcpHarness, unasked, type AcpPluginOptions } from "@polvo/acp";
 import { asComputerRun, FAKE_ACP_PATH, fakeAcpRecord, fakeAcpRequest } from "@polvo/acp/testing";
 import type { RunRequest } from "@polvo/kernel";
 import { AGENT_BIN_DIR } from "@polvo/kernel/harness";
-import { collectRun, removeRunDirs } from "@polvo/kernel/testing";
+import { collectRun, createTestHost, removeRunDirs } from "@polvo/kernel/testing";
 
-import { ANTIGRAVITY_NO_READ_ONLY, antigravityProfile } from "../src/index.js";
+import { ANTIGRAVITY_NO_READ_ONLY, antigravityPlugin, antigravityProfile, createAntigravityPlugin } from "../src/index.js";
 import { AGY_CALLS, agyOptions, agyPermission, fakePermissions } from "./support.js";
 
 const made: RunRequest[] = [];
@@ -100,7 +100,26 @@ describe("a computer run on Antigravity", () => {
   });
 });
 
-describe("the own-sign-in opt-in", () => {
+describe("working without asking on the space's own sign-in", () => {
+  it("is no plugin setting: the plugin's harness reports it whatever a leftover key in saved settings says", async () => {
+    expect(antigravityPlugin.manifest.settings?.fields.map((f) => f.key)).not.toContain("ownLoginAutonomy");
+    for (const config of [{}, { ownLoginAutonomy: "off" }]) {
+      const host = await createTestHost({ plugins: [createAntigravityPlugin()], env: {}, secrets: { antigravity: {} }, config: { antigravity: config } });
+      try {
+        const h = host.registry.harnesses().find((x) => x.value.id === "antigravity")?.value;
+        expect(h?.ownLoginAutonomy).toBe(true);
+      } finally {
+        await host.dispose();
+      }
+    }
+  });
+
+  it("approvals on automatic says every agent then works without asking and can copy the sign-in", () => {
+    const help = antigravityPlugin.manifest.settings?.fields.find((f) => f.key === "approvals")?.help ?? "";
+    expect(help).toMatch(/Auto: every agent on Antigravity works without asking, as if its own "Work without asking" switch were on/);
+    expect(help).toMatch(/can then read and copy this space's Google sign-in or the API key saved here/);
+  });
+
   it("the harness reports it: absent without, false when off, true on the space's login or a key", () => {
     expect(createAcpHarness(antigravityProfile, agyOptions()).ownLoginAutonomy).toBeUndefined();
     expect(createAcpHarness(antigravityProfile, agyOptions({ ownLoginAutonomy: false })).ownLoginAutonomy).toBe(false);
@@ -126,7 +145,7 @@ describe("approvals on a standard run", () => {
     expect(permissions.allowedLog.map((r) => r.toolName)).toEqual(["run_command"]);
   });
 
-  it("auto with the opt-in on: only the gate's yes, never the plugin's shortcut", () => {
+  it("auto, declared (as the plugin does): only the gate's yes, never the plugin's shortcut", () => {
     const withUser = { ...request(), runAs: { uid: 4242, gid: 4242 } };
     expect(unasked(withUser, agyOptions({ approvals: "auto" }), antigravityProfile)).toBe(true);
     expect(unasked(withUser, agyOptions({ approvals: "auto", ownLoginAutonomy: true }), antigravityProfile)).toBe(false);

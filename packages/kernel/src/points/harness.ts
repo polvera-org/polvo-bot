@@ -417,11 +417,12 @@ export interface Harness {
   approvals?: ApprovalMode;
   /**
    * For a harness with no model-proxy route, whose runs hold its sign-in in their environment:
-   * whether the owner opted in to runs that work without asking on this space's own sign-in
-   * (accepting that the agent can read and copy it). The engine's gate then lets its runs through
-   * without the proxy grant, and its run-env guard keeps every other harness's sign-in out of
-   * reach. `false`: the harness offers the opt-in and it is off. Absent: no such opt-in. Read at
-   * the start of every run, like `approvals`.
+   * whether its runs may work without asking on the sign-in now in use. `true`: it is this
+   * space's own sign-in or a stored key; the engine's gate then lets its runs through without the
+   * proxy grant (the agent can read and copy that sign-in), and its run-env guard keeps every
+   * other harness's sign-in out of reach. `false`: another sign-in is in use (a developer's
+   * login), so its runs ask as usual. Absent: the harness never runs this way. Read at the start
+   * of every run, like `approvals`.
    */
   ownLoginAutonomy?: boolean;
   /**

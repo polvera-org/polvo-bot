@@ -20,9 +20,6 @@ export {
   APPROVALS_KEY,
   approvalsFromSettings,
   approvalsSettingsField,
-  OWN_LOGIN_KEY,
-  ownLoginFromSettings,
-  ownLoginSettingsField,
 } from "./settings.js";
 export { answerFor, permissionRequest, unasked } from "./bridge.js";
 export { modeOf } from "./events.js";

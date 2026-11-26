@@ -2,7 +2,7 @@
 // new agent where the harness allows it and the owner makes it, changed by the space's owner only, every change audited, and refused with its reason for a
 // harness that cannot (Cursor, owner's decision on D3) rather than stored and ignored.
 import { addMember, listAudit } from "@polvo/db";
-import { autonomyUnsupported } from "@polvo/engine";
+import { autonomyUnsupported, ownLoginOff } from "@polvo/engine";
 import { agentEditorOptions, agentSchema } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -82,6 +82,35 @@ describe.skipIf(!reachable)("work without asking", () => {
     const fake = o.programs.find((p) => p.id === "fake")!;
     expect(fake.autonomy).toBe(false);
     expect(fake.autonomyReason).toBe(autonomyUnsupported("Fake harness"));
+    // It reaches its model through polvo's proxy: nothing to warn about under the switch.
+    expect(fake.autonomyWarning).toBeNull();
+  });
+
+  it("a harness on the space's own sign-in (as Codex): the switch is available, with the warning shown under it", async () => {
+    capable(true);
+    const harness = w.harness;
+    const program = async () =>
+      agentEditorOptions.parse((await call("GET", "/api/agent-editor/options")).json()).programs.find((p) => p.id === "fake")!;
+    try {
+      harness.ownLoginAutonomy = true;
+      expect(await program()).toMatchObject({
+        autonomy: true,
+        autonomyReason: null,
+        autonomyWarning:
+          "Fake harness holds this space's Fake harness sign-in while it works without asking: it can read and copy it. polvo's sandbox and network rules are the only boundary.",
+      });
+      // Another sign-in in use (a developer's login): not available, and the warning stays.
+      harness.ownLoginAutonomy = false;
+      const off = await program();
+      expect(off.autonomy).toBe(false);
+      expect(off.autonomyReason).toBe(ownLoginOff("Fake harness"));
+      expect(off.autonomyReason).toBe(
+        "Fake harness works without asking only on this space's own Fake harness sign-in or a key saved in its plugin settings, and neither is in use now. Its runs ask as usual.",
+      );
+      expect(off.autonomyWarning).toContain("it can read and copy it");
+    } finally {
+      delete harness.ownLoginAutonomy;
+    }
   });
 
   it("a harness that cannot (as Cursor) is refused with the reason, and nothing is stored", async () => {

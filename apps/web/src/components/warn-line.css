@@ -1,0 +1,14 @@
+/* what a choice costs, under its control: flame words on the page, no box. Tokens only. */
+.warn-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  color: var(--polvo-danger);
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-medium);
+}
+.warn-line svg {
+  flex: none;
+  margin-top: 0.15em;
+}

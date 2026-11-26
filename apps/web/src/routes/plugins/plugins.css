@@ -553,24 +553,10 @@
   display: block;
   margin-top: var(--polvo-space-1);
 }
-/* a choice and, under it, what the chosen option costs (approvals on automatic): flame words on
-   the page, no box. */
+/* a choice and, under it, what the chosen option costs (approvals on automatic): a `WarnLine`. */
 .schema-form__choice {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--polvo-space-2);
   min-width: 0;
-}
-.schema-form__warn {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--polvo-space-2);
-  margin: 0;
-  color: var(--polvo-danger);
-  font-size: var(--polvo-text-sm);
-  font-weight: var(--polvo-weight-medium);
-}
-.schema-form__warn svg {
-  flex: none;
-  margin-top: 0.15em;
 }

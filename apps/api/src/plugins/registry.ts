@@ -3,7 +3,7 @@
 // comes from the plugin object itself (`plugin.facts`, `manifest.icon`), through the kernel. A
 // new plugin is one entry here; `test/kernel-registry.test.ts` fails if another `src` file imports
 // a plugin package.
-import { APPROVALS_KEY, OWN_LOGIN_KEY } from "@polvo/acp";
+import { APPROVALS_KEY } from "@polvo/acp";
 import { bundles } from "@polvo/bundles";
 import { InstallFailure, claudeRecipe, cursorRecipe, npmRecipe } from "@polvo/engine";
 import type { HarnessLoginRecipe, HarnessRecipe } from "@polvo/engine";
@@ -61,11 +61,8 @@ export {
   type InAppAnswer,
 } from "@polvo/plugin-github";
 
-/**
- * The settings keys of a harness plugin's approvals choice (`ask` or `auto`) and its own-sign-in
- * opt-in (`off` or `on`, Codex and Antigravity), for the plugins route.
- */
-export { APPROVALS_KEY, OWN_LOGIN_KEY };
+/** The settings key of a harness plugin's approvals choice (`ask` or `auto`), for the plugins route. */
+export { APPROVALS_KEY };
 
 export interface FirstPartyOverrides {
   /** Replaces the harness plugins (tests: the kernel's fake harness). */

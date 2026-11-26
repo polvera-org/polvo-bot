@@ -31,7 +31,7 @@ import { ApiError, SETTINGS_ISSUES_MESSAGE, conflict, notFound } from "../http/e
 import { createRateLimiter } from "../http/rate-limit.js";
 import { MARKET_PLUGIN } from "../market/service.js";
 import { factsOf, offContributes } from "../plugins/facts.js";
-import { APPROVALS_KEY, OWN_LOGIN_KEY } from "../plugins/registry.js";
+import { APPROVALS_KEY } from "../plugins/registry.js";
 
 const idParam = z.object({ id: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/) });
 
@@ -41,14 +41,9 @@ const checkedAt = new Map<string, string>();
 /** Under a harness plugin's approvals choice while it is on automatic. */
 const AUTO_APPROVALS_WARNING = "Commands run without asking. The sandbox is the only boundary.";
 
-/** Under a harness plugin's own-sign-in opt-in while it is on (Codex, Antigravity). */
-const OWN_LOGIN_WARNING =
-  "The agent works without asking and can read and copy this space's sign-in or key. The sandbox and the network allowlist are the only boundary.";
-
 /** The settings choices that carry a warning: key → the choice's value and its warning. */
 const WARNED: Record<string, { value: string; warn: string }> = {
   [APPROVALS_KEY]: { value: "auto", warn: AUTO_APPROVALS_WARNING },
-  [OWN_LOGIN_KEY]: { value: "on", warn: OWN_LOGIN_WARNING },
 };
 
 function fieldsOf(m: KernelManifest): SettingsField[] {

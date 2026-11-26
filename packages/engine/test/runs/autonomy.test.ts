@@ -24,6 +24,7 @@ import {
   hostAutonomy,
   ownLoginNotice,
   ownLoginOff,
+  ownLoginWarning,
   type AutonomyDecision,
   type AutonomyInput,
 } from "../../src/runs/autonomy.js";
@@ -129,25 +130,27 @@ describe("the autonomy gate", () => {
     expect((await decideAutonomy({ ...ok(), engineUid: null })).on).toBe(false);
   });
 
-  // The one exception to condition 7 (owner, 2026-11-26): a harness opted in on its own sign-in.
+  // The one exception to condition 7 (owner, 2026-11-26): a harness on the space's own sign-in.
+  // No separate opt-in: `false` only means the sign-in in use is not this space's own.
   const CODEX_ON = { name: "Codex", capabilities: { autonomy: true }, ownLoginAutonomy: true };
   const CODEX_OFF = { name: "Codex", capabilities: { autonomy: true }, ownLoginAutonomy: false };
 
-  it("own sign-in, opted in: yes without the grant, marked as the exception; with a grant, the plain yes", async () => {
+  it("own sign-in: yes without the grant, marked as the exception; with a grant, the plain yes", async () => {
     expect(await decideAutonomy({ ...ok(), harness: CODEX_ON, modelProxy: false })).toEqual({ on: true, reason: null, ownLogin: true });
     expect(await decideAutonomy({ ...ok(), harness: CODEX_ON })).toEqual({ on: true, reason: null });
   });
 
-  it("own sign-in, opt-in off: no, and the reason names the plugin setting", async () => {
+  it("another sign-in in use: no, and the reason says which sign-ins count, naming no setting", async () => {
     const d = await decideAutonomy({ ...ok(), harness: CODEX_OFF, modelProxy: false });
     expect(d).toEqual({ on: false, reason: ownLoginOff("Codex") });
     expect(d.reason).toBe(
-      'Codex works without asking only once "Work without asking on this sign-in" is on in its plugin settings: its sign-in is in the run\'s environment, with no model proxy in between. Its runs ask as usual.',
+      "Codex works without asking only on this space's own Codex sign-in or a key saved in its plugin settings, and neither is in use now. Its runs ask as usual.",
     );
+    expect(d.reason).not.toMatch(/Work without asking on this sign-in/);
     expect(ownLoginNotice("Codex")).toBe("Codex works without asking and holds this space's Codex sign-in: it can read and copy it.");
   });
 
-  it("own sign-in, opted in: every other condition still holds", async () => {
+  it("own sign-in: every other condition still holds", async () => {
     const own = { ...ok(), harness: CODEX_ON, modelProxy: false };
     expect((await decideAutonomy({ ...own, permission: "read" })).on).toBe(false);
     expect((await decideAutonomy({ ...own, profile: "untrusted" })).on).toBe(false);
@@ -160,14 +163,24 @@ describe("the autonomy gate", () => {
     expect((await decideAutonomy({ ...own, harness: { ...CODEX_ON, capabilities: {} } })).on).toBe(false);
   });
 
-  it("whether a harness may ever: capability, then its opt-in", () => {
+  it("whether a harness may ever: capability, then the sign-in in use", () => {
     expect(harnessAutonomyRefusal(CLAUDE)).toBeNull();
     expect(harnessAutonomyRefusal(CODEX_ON)).toBeNull();
     expect(harnessAutonomyRefusal(CODEX_OFF)).toBe(ownLoginOff("Codex"));
     expect(harnessAutonomyRefusal(CURSOR)).toBe(autonomyUnsupported("Cursor"));
-    // approvals "auto" asks the gate only once the opt-in is on; off, the plugin decides alone.
+    // approvals "auto" asks the gate as for Claude; on another sign-in the plugin decides alone.
     expect(approvalsAskGate({ approvals: "auto", ...CODEX_ON })).toBe(true);
+    expect(approvalsAskGate({ approvals: "auto", ...CLAUDE })).toBe(true);
     expect(approvalsAskGate({ approvals: "auto", ...CODEX_OFF })).toBe(false);
+  });
+
+  it("the warning beside the agent's switch: only for a harness on its own sign-in, whatever is in use", () => {
+    const text =
+      "Codex holds this space's Codex sign-in while it works without asking: it can read and copy it. polvo's sandbox and network rules are the only boundary.";
+    expect(ownLoginWarning(CODEX_ON)).toBe(text);
+    expect(ownLoginWarning(CODEX_OFF)).toBe(text);
+    expect(ownLoginWarning(CLAUDE)).toBeNull();
+    expect(ownLoginWarning(CURSOR)).toBeNull();
   });
 
   it("without the run's model proxy grant: no, whatever else holds (M1)", async () => {
@@ -346,7 +359,7 @@ describe("one space at a time: credentials and work without asking (review N1)",
     expect(g.claim("s1", "auto", GRANT, ON)).toEqual({ ok: true, autonomy: ON });
   });
 
-  // The own-sign-in exception (owner, 2026-11-26). Codex and Antigravity runs, opted in, hold their
+  // The own-sign-in exception (owner, 2026-11-26). Codex and Antigravity runs hold their
   // own sign-in and work without asking: the same harness may overlap with itself; any other
   // harness's credential never comes within reach of one.
   describe("own sign-in runs (ownLoginAutonomy)", () => {
@@ -367,7 +380,7 @@ describe("one space at a time: credentials and work without asking (review N1)",
       expect(g.claim("s1", "c1", codex, OWN)).toEqual({ ok: true, autonomy: OWN });
       expect(g.claim("s1", "cursor", cursor, NOT_ASKED)).toEqual({ ok: false, why: "autonomous" });
       expect(g.claim("s1", "agy", agy, NOT_ASKED)).toEqual({ ok: false, why: "autonomous" });
-      // Another harness opted in too: it would hold its own sign-in next to Codex's reader.
+      // Another own-sign-in harness: it would hold its own sign-in next to Codex's reader.
       expect(g.claim("s1", "agy-own", agy, OWN)).toEqual({ ok: false, why: "autonomous" });
       // A Claude run with no grant (a raw key): refused as well.
       expect(g.claim("s1", "claude-raw", { ...NO_GRANT, harness: "claude" }, NOT_ASKED)).toEqual({ ok: false, why: "autonomous" });

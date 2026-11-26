@@ -8,7 +8,7 @@
 // the conversations (`session/load` needs them) and the Google sign-in's token file, one real
 // file so a refresh written in place lands where the next run reads it.
 //
-// A computer run (`req.computer.box`, only behind the plugin's own-sign-in opt-in) keeps the
+// A computer run (`req.computer.box`, only for a run the engine's gate let work without asking) keeps the
 // engine's HOME (the computer's, with its tool homes) and env; `--gemini-dir` stays the run's own,
 // so a `~/.gemini` there (GEMINI.md, `config/mcp_config.json`) is never read: probed on agy 1.5.17
 // (2026-11-26), planted there it did nothing, planted in the `--gemini-dir` it steered the reply
@@ -57,7 +57,7 @@ export const ANTIGRAVITY_CAPABILITIES: HarnessCapabilities = {
   permissionPrompt: false,
   hostPrompts: true,
   extraDirs: true,
-  // Only behind the plugin's own-sign-in opt-in (`Harness.ownLoginAutonomy`): no model proxy.
+  // On the space's own sign-in only (`Harness.ownLoginAutonomy`): no model proxy.
   autonomy: true,
 };
 
