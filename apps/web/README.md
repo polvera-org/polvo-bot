@@ -26,7 +26,7 @@ and Postgres ([docs/dev.md](../../docs/dev.md)).
 | `src/layout/` | The app shell, navigation strip/dock (`places.ts`, `MainDock.tsx`), Settings destinations (`destinations.ts`), run slot meter (`SlotMeter.tsx`) |
 | `src/components/` | Shared app components (`PageScaffold`, `QueryView`, `BackButton` and friends) |
 | `src/lib/` | Shared helpers (viewport media queries, tab title, back navigation) |
-| `src/state/` | Client-side UI state (active space, open chat tabs, theme) |
+| `src/state/` | Client-side UI state (active space, theme) |
 | `src/mock/` | In-browser mock server and fixtures ([src/mock/README.md](src/mock/README.md)) |
 | `src/router.tsx` | Central route table mounting every area's `<area>Routes` |
 | `public/sw.js` | Service worker for Web Push notifications |

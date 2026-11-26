@@ -84,8 +84,9 @@ agent's computer gets inside the image, [README](../deploy/agent/README.md)) and
   [coding-standards.md](coding-standards.md#module-layout) has the rule, `polvo/engine-areas`
   checks it. The core imports no product area (delegation, orchestration, proposals, checks,
   the queue); those register with it through `engine.extend`.
-- `automations` imports `kernel`, `db` and `shared`; `pages` imports `kernel`, `db` and
-  `site-kit`. They reach the engine only through the kernel's service keys.
+- `automations` imports `kernel`, `db` and `shared`; `pages` imports `kernel` and `db`
+  (it uses `site-kit` only in its tests). They reach the engine only through the kernel's service
+  keys.
 - `shared` and `router` import `zod` and `base` only.
 - `apps/api` is the only place that imports everything and wires it together.
 - `apps/web` imports `shared` and `ui`. It never imports a server package.
