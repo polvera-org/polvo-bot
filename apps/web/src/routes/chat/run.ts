@@ -674,6 +674,23 @@ export function workLine(view: RunView): string | null {
   if (count === 0) return null;
   const ms = runDurationMs(view);
   const steps = `${count} ${count === 1 ? "step" : "steps"}`;
-  const verb = view.status === "cancelled" ? "Stopped after" : "Worked";
+  const verb =
+    view.status !== "cancelled"
+      ? "Worked"
+      : view.endReason === "shutdown"
+        ? "Ended by a restart after"
+        : "Stopped after";
   return ms === null ? steps : `${verb} ${formatDuration(ms)} · ${steps}`;
+}
+
+/**
+ * The line under a stopped turn that has no work line: who stopped it. A turn the app's restart
+ * ended (`shutdown`) is not the owner's Stop; its restart notice says so, and a turn stored
+ * before the engine wrote that notice gets the same sentence here. Null: nothing to add.
+ */
+export function stoppedLine(view: RunView): string | null {
+  if (view.status !== "cancelled" || workLine(view) !== null) return null;
+  if (view.endReason !== "shutdown") return "You stopped this.";
+  const noticed = view.parts.some((p) => p.kind === "notice" && p.code === "restart");
+  return noticed ? null : "The app restarted while this run was active.";
 }

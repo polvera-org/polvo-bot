@@ -47,6 +47,8 @@ export interface GhPr {
   ciNextAt: Date | null;
   ciReranSha: string | null;
   ciFiredSha: string | null;
+  /** What the CI watch could not read on `ciSha` (the GitHub plugin's shape); null when all of it was read, or not recorded. */
+  ciUnread: unknown;
   closedAt: Date | null;
   updatedAt: Date;
 }
@@ -204,6 +206,7 @@ export const PR = table<GhPr>("gh_prs", {
   ciNextAt: ["ci_next_at", nts],
   ciReranSha: "ci_reran_sha",
   ciFiredSha: "ci_fired_sha",
+  ciUnread: ["ci_unread", anyJson],
   closedAt: ["closed_at", nts],
   updatedAt: ["updated_at", ts],
 });

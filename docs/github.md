@@ -21,6 +21,11 @@ internals in [the plugin's README](../packages/plugins/github/README.md) and in
   with a `needs-human` label on the pull request, and as a notification on your phone if you
   turned those on.
 
+Wren and Bram are the same two agents your main agent has on its team. Switching a repository
+on uses the ones in the space, and adds the one that is missing. An agent it adds joins the team
+under your main agent, so the main agent can ask it in a chat too. One that was in the space
+already keeps the lines you drew, and a space with no main agent gets no line.
+
 Polvo **never approves, requests changes, merges, or pushes to your branch.** With the
 [agent's computer](#the-agents-computer-real-git-and-gh) on, your own agents also push their own
 branches and open pull requests with this account; they still do not merge.
@@ -68,6 +73,14 @@ It takes about five minutes.
      says "CI unreadable — token lacks Actions: Read". With Actions read-only, a red CI is taken as
      real at once, with no re-run. Actions write also lets the token cancel or re-run any
      workflow.
+
+     **Check runs** are the third CI source Polvo reads. A fine-grained token cannot read them on
+     a private repository: GitHub's fine-grained permissions have no Checks permission, so there
+     is nothing to tick. GitHub Actions results come through Actions instead; what is missed is
+     the check runs of other apps (a CI service that reports as a GitHub App). Polvo then goes on
+     with what it could read, and the "Ready to merge" comment and the Review page entry say the
+     check runs were not read. (A classic token reads a private repository's check runs with the
+     `repo` scope, but Polvo is set up for a fine-grained token.)
 
    - **Never give it Workflows or Administration**, nor Secrets, Environments, Webhooks, Pages or
      Deployments. One effect of no Workflows: GitHub refuses
@@ -317,6 +330,16 @@ needs you. Each step is a run you can see on the GitHub screen.
    A repository with no CI at all can be ready without it. On a new commit in a repository that
    has CI, Polvo waits 3 minutes for GitHub to start it before it reads "no CI".
 
+   A CI source the token could not read does not hold the pull request back when another one was
+   read: the state is what the others say, and both the comment and the Review page name what was
+   not read. With the check runs refused, the comment's line reads "CI: green (1 job). polvo could
+   not read the check runs: the GitHub token has no access to them." and "none" becomes "CI: none
+   found on this head.". The Review page entry's **Checks** says "GitHub CI passed." (or "No GitHub
+   CI found on this commit.") and then "Could not read the check runs: the GitHub token has no
+   access to them.", with what applies to the token. "None ran on this pull request" means Polvo
+   ran no checks of its own and GitHub CI on the commit had none, every source read. When no source
+   can be read at all, CI is "unknown" and the pull request is not called ready.
+
 **Checks before landing.** A select on the repository's row, under "Everything it can"
 (`checksMode`):
 
@@ -496,13 +519,16 @@ that Polvo itself runs, so the token stays in Polvo:
 | Tool | What it does |
 | --- | --- |
 | `git_status` | Branch, base, how far ahead or behind, unsaved files, and this chat's pull request proposal |
-| `propose_pull_request` | Proposes the chat's branch as a pull request: `title`, `body`, `draft?`, `stack?` (`auto` or `none`), and `child?` for a lead proposing for a stacked child. Unsaved work is committed first. Nothing is sent |
+| `propose_pull_request` | Proposes the chat's branch as a pull request: `title`, `body`, `draft?`, `stack?` (`auto` or `none`), and `child?` for a lead proposing for a stacked child. Unsaved work is committed first. Nothing is sent, unless the folder opens pull requests without asking (below) |
 | `update_pull_request` | Changes a proposal's title, body or draft, or re-reads the branch (`refresh`). On an open pull request the change waits for you |
 | `withdraw_pull_request` | Takes back a proposal that is not approved yet |
 | `list_pull_requests` | This chat's proposals and where each stands |
 
 A proposal appears on the lead chat, and **you** approve it there; only then does Polvo push and
-open the pull request. The agent chooses no branch name and no base: Polvo makes the name
+open the pull request. The exception is a folder with **Open pull requests without asking** on
+(Settings › Folders): there a run that works without asking has its proposal approved by Polvo at
+once, and the pull request opens before the tool answers. You review it on GitHub or in the review
+queue. See [orchestration.md](orchestration.md#pull-request-proposals). The agent chooses no branch name and no base: Polvo makes the name
 (`polvo/<slug>`) and picks the base. An agent cannot push, force-push, delete, merge, close or
 approve. A child does not get `propose_pull_request`: its lead proposes for it. A run on untrusted
 content gets none of these tools. How proposals, stacks and approvals work:
@@ -587,6 +613,10 @@ docker compose logs workspace | grep 'github read failed: treated as unreadable'
 The line's fields say which read it was: `source` (`workflow runs`, `failed jobs`, `check runs`,
 `statuses`, `job log`, `comments` or `review threads`), `repo`, `pr`, `sha`, `jobId` for a job
 log, GitHub's HTTP `status` when there was one, and `err`. No URL or token is logged.
+
+A refusal (HTTP 403: the token has no access) stays GitHub's answer until the token changes, so it
+is a `warn` once a day per space, repository and `source`, and a `debug` line on the reads in
+between. Each process starts the count again. Other failures are a `warn` every time.
 
 ## Limits of this version
 

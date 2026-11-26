@@ -40,6 +40,7 @@ import { CheckList, ChoiceList, LookPicker } from "./ChoiceList";
 import {
   PERSONALITIES,
   chosenTeam,
+  githubNote,
   initialLooks,
   isPolvoLook,
   leadMessage,
@@ -472,6 +473,9 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
                 ? `${leadName} works alone for now.`
                 : "No one yet. You can make your own later."}
             </p>
+          ) : null}
+          {githubNote(team) ? (
+            <p className="auth-note auth-note--start">{githubNote(team)}</p>
           ) : null}
         </>
       );

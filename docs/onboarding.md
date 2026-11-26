@@ -13,7 +13,9 @@ team. Workers are never the first thing you meet.
    A ready-made agent's name is refused, because hand-offs find teammates by name.
 4. **Its team.** The starters (Noor, Bram, Wren, Scout: clarifier, builder, reviewer, researcher),
    all picked by default. Picking none is allowed; you can add them, and Pixel, Juno, Quill and
-   Sweep, later from the Market.
+   Sweep, later from the Market. Bram and Wren are also the agents the
+   [GitHub plugin](github.md) uses on pull requests, and a line under the list says so. Picking
+   them here and connecting GitHub later makes no second pair: the plugin finds the two you have.
 5. **Space.** The name of your first space.
 6. **Setup code.** Only when the server asks for `POLVO_SETUP_TOKEN` (never on a loopback
    development install).

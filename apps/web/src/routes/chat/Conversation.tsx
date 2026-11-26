@@ -19,7 +19,7 @@ import {
 } from "./cards";
 import { useChatEnv } from "./env";
 import type { Row } from "./history";
-import { isRunning, pendingApproval, workLine, type RunPart, type RunView } from "./run";
+import { isRunning, pendingApproval, stoppedLine, type RunPart, type RunView } from "./run";
 import { clock, compactionNumbers, dividerWords, type DividerKind } from "./words";
 
 /** A line across the conversation. Tap it for the one sentence that explains it. */
@@ -228,6 +228,7 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
   const env = useChatEnv();
   const { run } = row;
   const running = isRunning(run);
+  const stopped = stoppedLine(run);
   const pick = run.pick ? env.thinksWith(run.pick.harness, run.pick.model) : null;
   const pickLine = pick
     ? `Using ${pick}${env.workspaceName ? ` · in ${env.workspaceName}` : ""}`
@@ -273,9 +274,7 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
           <ChangesCard run={run} actionable={actionable} />
         ) : null}
         <EndCard run={run} prompt={row.prompt?.text ?? ""} canAct={newest} />
-        {run.status === "cancelled" && workLine(run) === null ? (
-          <p className="chat-quiet">You stopped this.</p>
-        ) : null}
+        {stopped ? <p className="chat-quiet">{stopped}</p> : null}
         <TurnFoot run={run} />
       </div>
     </article>
@@ -309,7 +308,7 @@ export function Conversation({
 }: ConversationProps) {
   const env = useChatEnv();
   const lastTurn = [...rows].reverse().find((r) => r.kind === "turn");
-  // The changes that can be kept or discarded are the newest ones of the current conversation.
+  // The newest changes of the current conversation: their record says where a child's work went.
   const changes = [...rows]
     .reverse()
     .find(

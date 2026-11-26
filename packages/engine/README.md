@@ -401,7 +401,7 @@ Ending. The first caller of `end()` wins; every ending runs the same `finalize`:
 | The harness reported success                                                   | `succeeded`                                |
 | The harness reported failure, or died without a result                         | `failed` / `error`                         |
 | Owner pressed Stop (`stop`, audited)                                           | `cancelled` / `user`                       |
-| `shutdown()` or `closeSpace`                                                   | `cancelled` / `shutdown`                   |
+| `shutdown()` (after a `restart` notice) or `closeSpace`                        | `cancelled` / `shutdown`                   |
 | Wall clock, or no event for `idleTimeoutMs` (paused while a tool call is held) | `timed_out` / `timeout`, `idle`            |
 | Turn limit                                                                     | `capped` / `turns`                         |
 | Run cap, agent week or space week crossed, at start or mid-run                 | `capped` / `budget`                        |
@@ -428,17 +428,36 @@ so a parent's cap counts what its children spend.
 (read-only, no tools) and its cost recorded with `budget.record({ kind: "assist" })`. If the
 harness cannot resume or answers nothing, the summary is built from the transcript instead.
 
-`runs.ask(space, sessionId, { prompt, ref, fork?, timeoutMs? })` is one short read-only run of the
+`runs.ask(space, sessionId, { prompt, ref, fork?, timeoutMs?, guard? })` is one short read-only run of the
 session's own conversation that answers `prompt`, or `null` (no resumable harness or conversation,
 no budget, a run holds the folder, the run failed). Billed as `assist`. With `fork: true` it
 continues a copy of the conversation (`RunRequest.fork`, `capabilities.fork`; Claude passes
 `--resume <id> --fork-session`), so the ask never shows up in the agent's next turn; a harness
 without `fork` is not asked. A fork changes nothing, so it takes no run lock and an owner message
-sent meanwhile starts at once. `timeoutMs` caps the whole ask. Writeups use it
-(`src/sessions/writeup.ts`: `createWriteups({ ask, redactor })`).
+sent meanwhile starts at once. With `fork: "prefer"` it forks where the harness can, and otherwise
+resumes the conversation itself: then the ask and its answer stay in the agent's conversation (not
+in the chat: the ask writes no run or message), the ask takes the folder's run lock, and it is not
+started (`null`) while a run holds or waits for the folder. A run of the conversation itself stores
+the conversation id the harness reports, as a turn does. `timeoutMs` caps the run. Writeups use it
+with `fork: "prefer"` and `guard: "folder-unchanged"` (`src/sessions/writeup.ts`:
+`createWriteups({ ask, redactor })`).
+
+A harness with `capabilities.unaskedWrites` (Antigravity: it changes files in its folder without a
+permission request, so its adapter refuses `permission: "read"`) is asked only with
+`guard: "folder-unchanged"`; without it `ask` gives `null` and starts nothing, so `summarize` and
+`handOver` fall back as for a harness that cannot resume. The guarded ask needs a session checkout
+(a scratch chat gives `null`), takes the run lock like a resume of the conversation (`null` while a
+run holds or waits for the folder), and is the summary run with `permission: "edit"`: the adapter
+refuses its every request, card or not. Under the lock, before the run,
+`workspaces.guardFolder(checkout)` stores the folder's state (refused, so `null`, when a file
+cannot be taken). After the run, `guard.changed()`: when it lists anything, the answer is dropped,
+`guard.restore()` puts those paths back and a warning lists them; when that throws, or the check
+itself fails, or the run did not stop when told, the folder is left as it is, the guard's store is
+kept (`kept` in the warning) and the answer dropped; `ask` then gives `AskFolderLeft`
+(`{ folderLeft: true, harness }`), not `null`. Otherwise the store is removed.
 
 A harness is never started with permissions bypassed: every chat run is `permission: "edit"`, the
-summary run `"read"`.
+summary run `"read"` (`"edit"` only for the guarded ask above, which refuses every request).
 
 **Work without asking** (`src/runs/autonomy.ts`) is the one gate that lets a run skip its harness's
 prompts; it fails closed. Condition 7 wants the run's model proxy grant, so the harness's sign-in
@@ -581,7 +600,7 @@ Session actions (`engine.sessions`):
 | `status`, `diff`, `diffFile` | Always allowed, also during a run                                                                                                                                                                                                                                                               |
 | `commit`                     | As the owner. `busy` while a run holds the folder                                                                                                                                                                                                                                               |
 | `discard`                    | Removes checkout and branch. `needsConfirm` first when there is unsaved work. `busy` during a run                                                                                                                                                                                               |
-| `requestPr({ pushOnly? })`   | Refuses with uncommitted changes, with nothing to push, or with no remote. Otherwise creates an approval bound to branch, commit, remote, base, title                                                                                                                                           |
+| `requestPr({ pushOnly? })`   | Refuses with uncommitted changes, with nothing to push, or with no remote. Otherwise creates an approval bound to branch, commit, remote, base, title. A chat's main folder with `openPrsUnasked` (and proposals registered, not `pushOnly`): the approval is decided at once in the owner's name |
 | on approve                   | Consumes the approval, checks that branch, tip, cleanliness and remote still equal the binding, pushes with `credentials.withGitAuth`, opens the pull request, posts a system line with the link, audits. If anything changed since the card was shown nothing is pushed and the thread says so |
 
 `post` (the kernel's) redacts text and card before storing. `prepareWorkspace` clones a
@@ -746,6 +765,12 @@ failed / restart`. Expired approvals are swept and thread states recomputed. Fol
 conversation ids and queued messages are untouched: the next message resumes the same
 conversation in the same folder.
 
+A graceful stop (`engine.shutdown()`) writes the same `notice restart` to each active run before
+it ends it with `shutdown` (`restartNotice` in `src/events/restart.ts` is the one sentence for
+both), so the notice is stored even when the `shutdownWaitMs` wait runs out. Recovery does not
+write it a second time for a run whose log already has it; a run the stop ended has nothing left
+for recovery to do. A run the owner had already stopped keeps its own end and gets no notice.
+
 A harness process the host's crash left running is stopped before its run is ended. The engine
 records the harness's pid (the leader of its own process group) and binary on the run row
 (`runs.pid`, `runs.harness_command`) when the harness starts. Recovery sends SIGTERM to the group,
@@ -878,7 +903,7 @@ TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_engine_core pnpm -
 | Approval compare-and-set under 16 concurrent decisions; consumed once under 12 concurrent consumers; expiry; decision after expiry; survives another engine over the same database                                                                                                                                               | `test/approvals/approvals.test.ts`                              |
 | Thread lifecycle: first message, resume, queue order, `/new` clean and dirty, `/clear`, workspace change, self-compaction, engine compaction with a message arriving mid-summary, serialised commands, one first segment under concurrent opens                                                                                  | `test/threads/threads.test.ts`                                  |
 | Session actions: busy during a run, status and diff, push only as approved and only if unchanged, discard with confirmation, scratch, attachments, memory link                                                                                                                                                                   | `test/sessions/sessions.test.ts`                                |
-| Recovery after a crash while running (open tool call, pending approval, unsaved file, queued message), while queued, and before the first event; automation approvals stay answerable; a live run is not an orphan                                                                                                               | `test/recovery/recovery.test.ts`                                |
+| Recovery after a crash while running (open tool call, pending approval, unsaved file, queued message), while queued, and before the first event; automation approvals stay answerable; a live run is not an orphan; a graceful stop: the notice once                                                                             | `test/recovery/recovery.test.ts`                                |
 | Intake: owner gate, dedup, listeners, commands, rate limit, redacted reply                                                                                                                                                                                                                                                       | `test/intake/intake.test.ts`                                    |
 | Extension point: host tool through the proxy, child run parentage, grants and cost roll-up, thrown error redacted                                                                                                                                                                                                                | `test/extension/extension.test.ts`                              |
 | `provide` with a host's own `Budget`; extension recovery hook; per-run tool description; helper routing and spend; helper approval in the root thread; helper session refused; refusal notice; rules in the database and the file import; harness permission capability; a leftover process group stopped, a mismatched one left | `test/gaps/gaps.test.ts`                                        |
@@ -1040,7 +1065,10 @@ helper, the budget bound, approvals through three levels, the events the chat fo
 ## Pull request proposals and the review queue
 
 `src/proposals/` holds the proposals service, `orchestration.proposals` (`propose`, `update`,
-`withdraw`, `decide`, `approveStack`, `list`, `forThread`, `diff`), made by
+`withdraw`, `decide`, `approveStack`, `openUnasked`, `list`, `forThread`, `diff`; `openUnasked`
+is the host's approval where `unaskedAllowed` says the folder opens pull requests without asking
+for this caller, of that proposal and of a lower one the same call made (`made`); an older lower
+one still waiting for the owner stays theirs, and the new one waits on it), made by
 `createProposalExtension` (`extension.ts`) with the denied-card listener and the `pullRequests`
 port; the publish step (around `publishBranch` of `src/sessions/publish.ts`, which the plain
 card uses too), stack rules, the watcher (`WATCH_INTERVAL_MS`, 60 s) and the agent tools (`git_status`, `propose_pull_request`,
@@ -1165,9 +1193,17 @@ removes the scratch folder (refused while a run holds it). Recovery fails a busy
 
 `createWriteups({ ask?, redactor })` → `{ writeup(space, sessionId, facts), plain(facts) }`. The
 commit message, branch slug, PR title, summary, context and the commands run come from one
-`runs.ask` on a fork, capped at `WRITEUP_ASK_TIMEOUT_MS` (90 s), taken only when nothing holds the
-copy. `parseWriteup` validates every field; any failure, a timeout or no fork gives the plain
-writeup from the changed files. Text is redacted, then `defuse`d (mentions, closing-keyword
+`runs.ask` with `fork: "prefer"` (a fork where the harness can fork, else the conversation itself)
+and `guard: "folder-unchanged"` (Antigravity: an edit-permission ask whose folder is compared
+before and after, its answer dropped and its changes put back when it changed anything), capped at
+`WRITEUP_ASK_TIMEOUT_MS` (90 s), taken only when nothing holds the copy. `parseWriteup`
+validates every field; any failure, a timeout or no answer gives the plain writeup from the changed
+files. An `AskFolderLeft` gives the plain writeup with `folderLeft` (the harness's name) set: the
+Keep (`commitRef`), the owner's pull request (`requestPr`) and the owner's proposal refuse that
+attempt with `folderLeftRefusal` (`detail.reason: "folder_left"`), nothing committed or sent; the
+next attempt asks again behind a fresh guard. An agent's proposal goes on: its commit is pinned
+before the ask. Its summary ends with `FALLBACK_NO_ANSWER` when polvo got no answer, or `FALLBACK_UNUSABLE`
+when the agent's answer could not be used. Text is redacted, then `defuse`d (mentions, closing-keyword
 references, credit trailers, HTML, images; code left alone; `defuseCommitBody` also drops a trailing
 trailer block). `composePrBody` lays out What and why, Checks done, Technical context and a footer.
 The commit goes through `commit-tree -F -`. The remote name is `polvo/<slug>`, pushed create-only

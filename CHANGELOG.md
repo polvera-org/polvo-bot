@@ -72,7 +72,8 @@
   starters, with first messages about your project. Juno is a planner only: it returns an ordered
   plan and runs none of it, with lines to Noor and Scout only. The morning summary, Plan my day and
   the weekly memory tidy run as the main agent. When a plugin installs core agents (Bram and Wren
-  with GitHub), the main agent gets a line to each at once.
+  with GitHub), the main agent gets a line to each at once. The team step of first run says what
+  Bram and Wren do once GitHub is connected.
   [packages/bundles/README.md](packages/bundles/README.md),
   [docs/onboarding.md](docs/onboarding.md)
 - **New boot refusals (exit 2).** These values used to crash the start later (exit 3) or were

@@ -37,7 +37,11 @@ import { ChildrenStrip } from "../src/routes/chat/ChildrenStrip";
 import { useLiveRun } from "../src/routes/chat/useLiveRun";
 import { ReviewPage } from "../src/routes/review/ReviewPage";
 import { LeadsSettings } from "../src/routes/settings/LeadsSettings";
-import { WorkspacesSettings } from "../src/routes/settings/WorkspacesSettings";
+import {
+  PRS_UNASKED_HELP,
+  PRS_UNASKED_LABEL,
+  WorkspacesSettings,
+} from "../src/routes/settings/WorkspacesSettings";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { user } from "./chat-helpers";
 import { startMockServer } from "./helpers";
@@ -1017,6 +1021,48 @@ describe("lead settings on the real API", () => {
       { checkCommand: "pnpm turbo run typecheck" },
       { checkCommand: null },
     ]);
+  });
+
+  it("open pull requests without asking: off by default, says what it means, saves the switch", async () => {
+    let current = workspaceSchema.parse({
+      id: WS,
+      name: "book",
+      source: { kind: "path", path: "/srv/book" },
+      defaultBranch: "main",
+      status: "ready",
+      createdAt: at(600),
+      updatedAt: at(60),
+    });
+    let answer: Answer | null = null;
+    const calls = stubApi((c) => {
+      if (c.path === "/api/workspaces") return { body: { items: [current] } };
+      if (c.method === "PATCH" && c.path === `/api/workspaces/${WS}`) {
+        if (answer) return answer;
+        current = { ...current, openPrsUnasked: (c.body as { openPrsUnasked: boolean }).openPrsUnasked };
+        return { body: current };
+      }
+      return undefined;
+    });
+    const u = user();
+    mount(<WorkspacesSettings />);
+    const toggle = await screen.findByRole("switch", { name: `${PRS_UNASKED_LABEL} for book` });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText(PRS_UNASKED_HELP)).toBeInTheDocument();
+    expect(PRS_UNASKED_HELP).toContain("it goes out with no approval card: polvo pushes the branch and opens the pull request.");
+    expect(PRS_UNASKED_HELP).not.toContain("the agent pushes");
+    expect(PRS_UNASKED_HELP).toContain("You review it on GitHub or in the review queue");
+    expect(PRS_UNASKED_HELP).toContain("polvo never merges it");
+
+    await u.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+    // A member is refused by the server; the screen says why and the switch stays as it was.
+    answer = refusal(403, "forbidden", "Only the space's owner can change whether pull requests open without asking.");
+    await u.click(toggle);
+    expect(
+      await screen.findByText("Only the space's owner can change whether pull requests open without asking."),
+    ).toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(posts(calls).map((c) => c.body)).toEqual([{ openPrsUnasked: true }, { openPrsUnasked: false }]);
   });
 });
 

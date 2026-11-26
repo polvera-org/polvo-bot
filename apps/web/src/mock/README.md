@@ -71,6 +71,7 @@ Every message starts a scripted run. A word in the message picks the script (`SC
 | expire, expires, timeout                               | `expire`     | An approval that nobody has to answer: it expires after 20 seconds            |
 | budget, expensive, limit                               | `budget`     | A warning, then the run stops at the per-task limit ("Paused at the spending limit") |
 | fail, crash, break                                     | `failure`    | A step fails twice, then the run fails with a plain reason and "Try again"    |
+| restart, reboot                                        | `restart`    | The app restarts mid-command: the restart notice, the step closed, "Ended by a restart after …" |
 | compact, tidy, summarise, summarize                    | `compact`    | The program tidies its own context mid-run: a "Context tidied up" line        |
 | page, site, website, landing                           | `page`       | Builds a page (it really appears under Pages) and posts a card: preview, publish |
 | long, essay, explain, detail                           | `long`       | A long streamed answer with headings, a list, a table, code and a link        |
@@ -213,7 +214,8 @@ POST   /sessions/:id/messages        → { message, run }
 GET    /sessions/:id/diff
 POST   /sessions/:id/commit          → { session, commit, skipped }   (private files are left out)
 POST   /sessions/:id/discard
-POST   /sessions/:id/pr              → a pending Approval (201); the pull request opens on approve
+POST   /sessions/:id/pr              → a pending Approval (201); the pull request opens on approve.
+                                       A folder with openPrsUnasked: approved at once, opened now
 GET    /threads/:id/proposals        → { items }: the lead chat's stack, bottom first, then the ended
 POST   /threads/:id/proposals        { workspaceId?, title?, body?, draft?, stack } → the proposal (201)
 GET    /proposals                    GET /proposals/:id        PATCH /proposals/:id
@@ -250,6 +252,8 @@ GET    /plugins/github/overview      GET /plugins/github/limits
 GET    /plugins/github/connection    POST /plugins/github/connection   DELETE /plugins/github/connection
 POST   /plugins/github/connection/check
 GET    /plugins/github/repos         PATCH /plugins/github/repos/:owner/:repo
+       (a PATCH that renders a repo's automation adds Wren and Bram from the Market's catalog
+        when the space lacks them, each one added with a line from the main agent, as the API)
 POST   /plugins/github/repos/:owner/:repo/pause   POST /plugins/github/pause
 POST   /plugins/github/repos/:owner/:repo/automation/reset   { discardEdits: true }
 GET    /plugins/github/runs?limit=&cursor=        GET /plugins/github/runs/:id

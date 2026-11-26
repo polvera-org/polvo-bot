@@ -3,6 +3,7 @@ import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
+import { GitPullRequestIcon } from "@phosphor-icons/react/dist/csr/GitPullRequest";
 import {
   Banner,
   Button,
@@ -22,6 +23,7 @@ import {
   unsavedWorkOf,
   useHarnesses,
   useProposalDiff,
+  useSessionActionPending,
   useSessionDiff,
   useUpdateThreadSettings,
   useWorkDiff,
@@ -34,6 +36,7 @@ import {
   type UnsavedWorkDetails,
   type WorkDecision,
 } from "../../api";
+import { safeHref } from "../../lib/links";
 import { markdownToPlain } from "../../lib/plainText";
 import { FactValue, useAnswerApproval } from "./cards";
 import { fileVerb, plural, splitPath } from "./words";
@@ -96,7 +99,9 @@ function DiffFileView({ file, startOpen }: { file: DiffFile; startOpen: boolean 
 
 /**
  * What the agent changed, as the lines added and removed in each file. A sheet, so the
- * conversation stays where it was underneath.
+ * conversation stays where it was underneath. It is also where the owner acts on the changes by
+ * hand: keep them, discard them, or ask for a pull request. Nothing in the conversation asks; the
+ * status line under the message box opens this.
  */
 export function ChangesSheet({
   open,
@@ -105,7 +110,9 @@ export function ChangesSheet({
   workspaceName,
   onKeep,
   onDiscard,
+  onRequestPr,
   keeping,
+  busy = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -113,11 +120,32 @@ export function ChangesSheet({
   workspaceName: string | null;
   onKeep: () => void;
   onDiscard: () => void;
+  /** Ask for a pull request (the approval card follows). Null: not from here (a merged child). */
+  onRequestPr: (() => void) | null;
   keeping: boolean;
+  /** A run is going or the conversation is being compacted: the actions wait. */
+  busy?: boolean;
 }) {
-  const diff = useSessionDiff(session?.id ?? "", open);
-  const files = diff.data?.files ?? [];
   const waiting = session?.changes === "uncommitted";
+  // Read only while there is something uncommitted: a clean folder has no diff to show.
+  const diff = useSessionDiff(session?.id ?? "", open && waiting);
+  const prPending = useSessionActionPending("pr");
+  const files = waiting ? (diff.data?.files ?? []) : [];
+  const kept = session?.changes === "committed";
+  const canPr = Boolean(session?.canOpenPr && onRequestPr && (waiting || kept));
+  const prHref = session?.changes === "pr_open" ? safeHref(session.prUrl) : undefined;
+  const wait = busy ? "Wait until the agent is done." : undefined;
+  const pr = canPr ? (
+    <Button
+      leadingIcon={<Icon icon={GitPullRequestIcon} />}
+      loading={prPending}
+      disabled={busy}
+      title={wait}
+      onClick={onRequestPr ?? undefined}
+    >
+      {prPending ? "Writing the description…" : "Open a pull request…"}
+    </Button>
+  ) : null;
   return (
     <Sheet
       open={open}
@@ -125,24 +153,37 @@ export function ChangesSheet({
       size="lg"
       title="Changes"
       description={
-        diff.data
+        waiting && diff.data
           ? `${plural(files.length, "file")}${workspaceName ? ` in ${workspaceName}` : ""}. Lines with + were added, lines with − were removed.`
           : undefined
       }
       footer={
         waiting ? (
           <>
-            <Button variant="ghost" onClick={onDiscard}>
+            <Button variant="ghost" disabled={busy} title={wait} onClick={onDiscard}>
               Discard…
             </Button>
-            <Button variant="primary" loading={keeping} onClick={onKeep}>
+            {pr}
+            <Button
+              variant="primary"
+              loading={keeping}
+              disabled={busy}
+              title={wait}
+              onClick={onKeep}
+            >
               {keeping ? "Writing the message…" : "Keep changes"}
             </Button>
           </>
-        ) : undefined
+        ) : (
+          (pr ?? undefined)
+        )
       }
     >
-      {diff.isPending ? (
+      {!waiting ? (
+        <p className="sheet-note" data-testid="changes-none">
+          {kept ? KEPT_NOTE : prHref ? SENT_NOTE : NONE_NOTE}
+        </p>
+      ) : diff.isPending ? (
         <SkeletonList label="Loading the changes" rows={4} />
       ) : diff.isError ? (
         <Banner
@@ -157,7 +198,9 @@ export function ChangesSheet({
           They are still there. Nothing was kept or discarded.
         </Banner>
       ) : files.length === 0 ? (
-        <p className="sheet-note">No changes waiting in this conversation.</p>
+        <p className="sheet-note" data-testid="changes-none">
+          {NONE_NOTE}
+        </p>
       ) : (
         <ul className="diff-files" role="list">
           {files.map((f, i) => (
@@ -165,9 +208,27 @@ export function ChangesSheet({
           ))}
         </ul>
       )}
+      {waiting && files.length > 0 ? <p className="sheet-note">{WAITING_NOTE}</p> : null}
+      {prHref ? (
+        <p className="sheet-note">
+          <a className="polvo-link" href={prHref} target="_blank" rel="noreferrer">
+            See the pull request on GitHub
+          </a>
+        </p>
+      ) : null}
     </Sheet>
   );
 }
+
+/** What the Changes sheet says under the files while nobody has kept them. */
+export const WAITING_NOTE =
+  "Nothing is saved yet. Keeping saves these files in the project's history; discarding puts them back.";
+export const NONE_NOTE = "No changes waiting in this conversation.";
+/** What it says when everything is kept and nothing went out. */
+export const KEPT_NOTE =
+  "No uncommitted files. The kept changes are saved in the project's history and not sent anywhere yet.";
+/** What it says when everything went out as a pull request. */
+export const SENT_NOTE = "No uncommitted files. The changes were sent for review as a pull request.";
 
 /**
  * "View changes" of a pull request proposal: what the owner approves, as pinned (its base commit

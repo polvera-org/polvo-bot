@@ -106,6 +106,19 @@
 .set-row__line--bad {
   color: var(--polvo-danger);
 }
+/* A folder: its row, then its switches under the text, lined up with it. */
+.set-folder {
+  display: grid;
+  min-width: 0;
+}
+.set-folder__body {
+  display: grid;
+  gap: var(--polvo-space-3);
+  padding: 0 var(--polvo-space-4) var(--polvo-space-4)
+    calc(var(--polvo-space-4) + 36px + var(--polvo-space-3));
+  min-width: 0;
+}
+
 .set-row__end {
   flex: none;
   display: flex;
@@ -270,6 +283,9 @@
 @media (max-width: 767px) {
   .set-row {
     padding: var(--polvo-space-3);
+  }
+  .set-folder__body {
+    padding: 0 var(--polvo-space-3) var(--polvo-space-4);
   }
 }
 

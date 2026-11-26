@@ -436,6 +436,32 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     expect(t.ci()).toHaveLength(0);
   });
 
+  // Live: the warn came on every read of a running CI. GitHub's refusal stands until the token
+  // changes: warned once per repository and read, then debug; the PR keeps what was not read.
+  it("check runs refused while CI runs: warned once, kept on the PR, said on the ready comment", async () => {
+    w = await world(db);
+    w.gh.pull(REPO, { number: 1, sha: HEAD });
+    w.gh.state.repos[REPO]!.checks = { [HEAD]: { denied: ["runs"] } };
+    setRuns([{ id: 5, head_sha: HEAD, status: "in_progress" }]);
+    const t = trigger();
+    await t.poll();
+    await cleanReview();
+    for (const wait of [30_000, 60_000, 120_000]) {
+      later(wait);
+      await t.poll();
+    }
+    expect(runsRead()).toBe(4);
+    const entries = (w.scope.ctx.log as unknown as { entries: { level: string; msg: string; data: { source?: string } }[] }).entries;
+    const refusals = entries.filter((e) => e.msg === "github read failed: treated as unreadable" && e.data.source === "check runs");
+    expect(refusals.map((e) => e.level)).toEqual(["warn", "debug", "debug", "debug"]);
+    expect(await pr()).toMatchObject({ ciState: "pending", ciUnread: [{ source: "check runs", denied: true }] });
+    setRuns([{ id: 5, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    later(300_000);
+    await t.poll();
+    expect(await pr()).toMatchObject({ ciState: "green", readySha: HEAD, ciUnread: [{ source: "check runs", denied: true }] });
+    expect(comments()[0]!.body).toContain("CI: green (1 job). polvo could not read the check runs: the GitHub token has no access to them.");
+  });
+
   it("re-runs the failed jobs once per head, then fires ci_failed once", async () => {
     w = await world(db);
     w.gh.pull(REPO, { number: 1, sha: HEAD });

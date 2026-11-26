@@ -279,9 +279,7 @@ describe("a child whose work is proposed on its lead", () => {
       readOnly: false,
       thinksWith: (h, m) => `${h} ${m}`,
       openModel: null,
-      openChanges: null,
       say: null,
-      requestPr: () => undefined,
     };
     const run: RunView = {
       ...newRunView("00000000-0000-4000-8000-000000000002", "succeeded"),

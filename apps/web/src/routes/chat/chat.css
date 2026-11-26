@@ -1230,6 +1230,57 @@
   font-size: var(--polvo-text-xs);
   color: var(--polvo-text-muted);
 }
+/* under the composer: the folder's branch, uncommitted files and pull request, in one quiet line.
+   Muted words at rest; only files nobody kept yet are printed in ink. No lime (it asks nothing)
+   and no flame (nothing failed). */
+.status-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--polvo-space-2);
+  max-width: 100%;
+  margin: var(--polvo-space-1) 0 0;
+  padding: var(--polvo-space-1) var(--polvo-space-3);
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-regular);
+  line-height: 1.4;
+  color: var(--polvo-text-muted);
+  text-align: left;
+}
+.status-line.polvo-button {
+  --_fg: var(--polvo-text-muted);
+  justify-content: flex-start;
+  height: auto;
+  min-height: var(--polvo-control-h-sm);
+  white-space: normal;
+}
+.status-line > .polvo-icon,
+.status-line > .polvo-button__icon {
+  flex: none;
+  align-self: center;
+}
+.status-line__parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--polvo-space-2);
+  min-width: 0;
+}
+.status-line__part {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.status-line__part + .status-line__part::before {
+  content: "·";
+  margin-right: var(--polvo-space-2);
+  color: var(--polvo-text-subtle);
+  font-weight: var(--polvo-weight-regular);
+}
+.status-line__part--branch {
+  font-family: var(--polvo-font-mono);
+}
+.status-line__part.is-waiting {
+  color: var(--polvo-text);
+  font-weight: var(--polvo-weight-semibold);
+}
 /* the kit's picker is opened from the "+" menu; its own button is not shown */
 .composer__file {
   display: none;

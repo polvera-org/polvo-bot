@@ -9,19 +9,22 @@
 // (`ciOfHead`). Checks of an older head never count (review m2); where none were ever declared the
 // comment says they were not run, and where they were declared but none ran on this head it holds back (N2). Then the bot says so once on the PR, and `gh_prs` keeps the head
 // (`ready_sha`), which the Review page reads. A new head leaves it behind, so the entry closes by
-// itself. Polvo never merges.
+// itself. Polvo never merges. A CI source the token could not read (check runs, for a fine-grained
+// token) does not hold it back when another source was read: the state is what that one says, and
+// the comment and the Review page name what was not read (`gh_prs.ci_unread`).
 import {
   getGhPr,
   latestGhChecksOfHead,
   listGhQuestions,
   listGhRuns,
+  setGhPrCi,
   setGhPrReady,
   type GhRun,
 } from "@polvo/db/github";
 import { githubFindingsSchema } from "@polvo/shared";
 import { z } from "zod";
 
-import { ciLetsReady, ciOfHead, ciReadyLine, type CiState } from "./ci.js";
+import { ciLetsReady, ciOfHead, ciReadyLine, unreadToStore, type CiState } from "./ci.js";
 import { buildReady, READY_MARKER_RE } from "./markdown.js";
 import { botIdOrNull, withApi, type Scope } from "./scope.js";
 
@@ -162,5 +165,15 @@ export async function sayReady(s: Scope, review: GhRun, o: { ci?: CiState } = {}
     );
     await withApi(s, (api) => api.comment(fullName, prNumber, body));
   }
+  // CI read here, not by the CI watch: kept as the watch keeps it, so the Review page's entry says
+  // what was read and what was not. Green or none is the watch's last word on a head too.
+  if (!o.ci)
+    await setGhPrCi(s.space, fullName, prNumber, headSha, {
+      ciSha: headSha,
+      ciState: ci.state,
+      ciCheckedAt: s.deps.now(),
+      ciNextAt: null,
+      ciUnread: unreadToStore(ci),
+    });
   return setGhPrReady(s.space, fullName, prNumber, headSha);
 }

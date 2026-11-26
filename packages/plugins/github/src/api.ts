@@ -563,7 +563,11 @@ export function createGithubApi(o: GithubApiOptions) {
         z.array(pull),
         { what: `the pull requests of ${branch} in ${fullName}` },
       ).then((r) => r.data),
-    /** The check runs on a commit (at most 100). Needs the token's checks read permission. */
+    /**
+     * The check runs on a commit (at most 100). GitHub's list of what a fine-grained token's
+     * permissions open has no Checks and no check-runs endpoint: on a private repository it is
+     * refused (403). A classic token needs the `repo` scope for a private repository.
+     */
     checkRuns: async (fullName: string, sha: string) =>
       (
         await json("GET", `${repoPath(fullName)}/commits/${enc(sha)}/check-runs?per_page=100`, checkRuns, {

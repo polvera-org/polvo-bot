@@ -30,6 +30,12 @@ export const workspaceSchema = z.object({
   signedIn: z.boolean().default(false),
   /** The command `run_checks` runs in a copy of this folder (e.g. `pnpm test`). Null: none. Owner-written only. */
   checkCommand: z.string().nullable().default(null),
+  /**
+   * "Open pull requests without asking": a pull request proposed from this folder by an agent's
+   * run that works without asking, or by the owner's own "Open a pull request", goes out with no
+   * approval card. Polvo still never merges. Owner-written only. Default off.
+   */
+  openPrsUnasked: z.boolean().default(false),
   createdAt: isoDate,
   updatedAt: isoDate,
 });
@@ -39,11 +45,12 @@ export const workspaceSchema = z.object({
  */
 export type WorkspaceDto = Omit<
   z.infer<typeof workspaceSchema>,
-  "managedBy" | "signedIn" | "checkCommand"
+  "managedBy" | "signedIn" | "checkCommand" | "openPrsUnasked"
 > & {
   managedBy?: string | null;
   signedIn?: boolean;
   checkCommand?: string | null;
+  openPrsUnasked?: boolean;
 };
 /** What the API serves: every field present. */
 export type WorkspaceDtoOutput = z.infer<typeof workspaceSchema>;
@@ -61,6 +68,8 @@ export const workspacePatchInput = z
     defaultBranch: z.string().trim().min(1).max(200),
     /** Null or an empty string removes it (saved as null). */
     checkCommand: z.string().trim().max(500).nullable(),
+    /** The space owner's alone (403 otherwise); the change is audited. */
+    openPrsUnasked: z.boolean(),
   })
   .partial();
 export type WorkspacePatchInput = z.input<typeof workspacePatchInput>;

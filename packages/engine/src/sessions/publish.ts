@@ -4,7 +4,7 @@
 // Credentials are read for this call only, inside `withGitAuth`; nothing here returns or logs them.
 import type { Logger, SpaceRef } from "@polvo/kernel";
 import { POLVO_REMOTE_BRANCH_RE, isWorkspaceError } from "@polvo/workspaces";
-import type { CheckoutRef, GitAuth, Workspaces } from "@polvo/workspaces";
+import type { CheckoutRef, GitAuth, Release, Workspaces } from "@polvo/workspaces";
 
 import type { CredentialStore } from "../secrets/index.js";
 
@@ -50,6 +50,11 @@ export interface PublishBinding {
   draft?: boolean;
   /** False: push only (an update of an open pull request, or a legacy "Push branch" card). */
   openPr: boolean;
+  /**
+   * The lease of the run that holds the checkout and asked for this (a pull request its folder
+   * opens without asking, from inside the run). Without it a running checkout is `busy`.
+   */
+  lease?: Release;
 }
 
 export interface Published {
@@ -83,15 +88,19 @@ export async function publishBranch(
   const push = async (auth?: GitAuth) => {
     for (let i = 0; ; i++) {
       try {
-        await workspaces.push(b.ref, {
-          remoteUrl: b.remoteUrl,
-          baseBranch: b.base,
-          remoteBranch: names[i]!,
-          guardBase: b.guardBase ?? b.base,
-          expectSha: b.tipSha,
-          ...(createOnly ? { createOnly: true } : {}),
-          ...(auth ? { auth } : {}),
-        });
+        await workspaces.push(
+          b.ref,
+          {
+            remoteUrl: b.remoteUrl,
+            baseBranch: b.base,
+            remoteBranch: names[i]!,
+            guardBase: b.guardBase ?? b.base,
+            expectSha: b.tipSha,
+            ...(createOnly ? { createOnly: true } : {}),
+            ...(auth ? { auth } : {}),
+          },
+          b.lease ? { lease: b.lease } : {},
+        );
         remoteBranch = names[i]!;
         return;
       } catch (err) {
