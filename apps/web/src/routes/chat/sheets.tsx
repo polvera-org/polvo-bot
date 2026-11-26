@@ -39,7 +39,7 @@ import {
 import { safeHref } from "../../lib/links";
 import { markdownToPlain } from "../../lib/plainText";
 import { FactValue, useAnswerApproval } from "./cards";
-import { fileVerb, plural, splitPath } from "./words";
+import { fileVerb, plural, splitPath, type FileStatus } from "./words";
 
 /* ---- changes, file by file ---- */
 
@@ -50,7 +50,37 @@ function lineClass(line: string): string {
   return "diff__line";
 }
 
-function DiffFileView({ file, startOpen }: { file: DiffFile; startOpen: boolean }) {
+/** A file as a diff row draws it: the chat's changes, a proposal's, or a run's memory change. */
+export type DiffRowFile = Pick<DiffFile, "path" | "additions" | "deletions" | "hidden"> & {
+  status: FileStatus;
+  /** Null: not shown (hidden, binary, or left out for size). */
+  patch: string | null;
+  binary?: boolean;
+  /** The patch was left out for size. */
+  truncated?: boolean;
+};
+
+const PRIVATE_NOTE =
+  "A private file (keys or logins). What is in it is not shown, and it is never kept.";
+
+/** Why a file has no lines to show, when it is not a private one. */
+const unshown = (file: DiffRowFile) =>
+  file.binary
+    ? "Not a text file, so there are no lines to show."
+    : file.truncated
+      ? "Too large to show here."
+      : "Its lines are not shown.";
+
+export function DiffFileView({
+  file,
+  startOpen,
+  privateNote = PRIVATE_NOTE,
+}: {
+  file: DiffRowFile;
+  startOpen: boolean;
+  /** What an open private file says instead of its lines. */
+  privateNote?: string;
+}) {
   const [open, setOpen] = useState(startOpen);
   const { folder, name } = splitPath(file.path);
   return (
@@ -66,7 +96,7 @@ function DiffFileView({ file, startOpen }: { file: DiffFile; startOpen: boolean 
           <span className="diff-file__folder">{folder}</span>
           {name}
         </span>
-        {file.hidden ? null : (
+        {file.hidden || file.binary ? null : (
           <span className="diff-file__count">
             <span className="diff-file__add">+{file.additions}</span>{" "}
             <span className="diff-file__del">−{file.deletions}</span>
@@ -79,9 +109,9 @@ function DiffFileView({ file, startOpen }: { file: DiffFile; startOpen: boolean 
       </Button>
       {open ? (
         file.hidden ? (
-          <p className="diff-file__private">
-            A private file (keys or logins). What is in it is not shown, and it is never kept.
-          </p>
+          <p className="diff-file__private">{privateNote}</p>
+        ) : file.patch === null ? (
+          <p className="diff-file__private">{unshown(file)}</p>
         ) : (
           <pre className="diff polvo-scroll">
             {file.patch.split("\n").map((line, i) => (

@@ -19,6 +19,7 @@ import {
 } from "./cards";
 import { useChatEnv } from "./env";
 import type { Row } from "./history";
+import { MemoryLine } from "./Memory";
 import { isRunning, pendingApproval, stoppedLine, type RunPart, type RunView } from "./run";
 import { clock, compactionNumbers, dividerWords, type DividerKind } from "./words";
 
@@ -221,6 +222,8 @@ const sameTurn = (a: TurnProps, b: TurnProps) =>
   a.row.run === b.row.run &&
   a.row.live === b.row.live &&
   a.row.prompt === b.row.prompt &&
+  a.row.memory?.files === b.row.memory?.files &&
+  a.row.memory?.undone === b.row.memory?.undone &&
   a.newest === b.newest &&
   a.actionable === b.actionable;
 
@@ -275,6 +278,14 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
         ) : null}
         <EndCard run={run} prompt={row.prompt?.text ?? ""} canAct={newest} />
         {stopped ? <p className="chat-quiet">{stopped}</p> : null}
+        {row.memory && !running ? (
+          <MemoryLine
+            runId={run.runId}
+            memory={row.memory}
+            agentName={env.agent.name}
+            canUndo={!env.readOnly}
+          />
+        ) : null}
         <TurnFoot run={run} />
       </div>
     </article>

@@ -249,6 +249,7 @@ export function past(s: PastSession, out: ChatSeed): void {
       error: null,
       lastSeq: events.length,
       costUsd: usage?.type === "usage" ? usage.costMicrousd / 1_000_000 : null,
+      memory: null,
       startedAt: at,
       finishedAt: finished ? last : null,
       createdAt: at,
