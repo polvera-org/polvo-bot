@@ -140,7 +140,7 @@ steps:
     title: "Live on the VPS — per agent: chat turn, edit with approval card, denied shell, cancel mid-shell, resume after restart, polvo tool call, a GitHub fix run; Claude `acp` vs `cli` side by side for a day before the default flips"
     depends_on: [wiring]
     artifacts: []
-    status: doing
+    status: done
 
   - id: docs
     phase: document
@@ -148,4 +148,4 @@ steps:
     title: "Docs — architecture (harness contract, ACP base), writing-a-plugin (a new agent = a profile), security (per-agent rows), workspace README (pins), roadmap, changelog"
     depends_on: [review, live]
     artifacts: [docs/architecture.md, docs/writing-a-plugin.md, docs/security.md, deploy/workspace/README.md, docs/roadmap.md, CHANGELOG.md]
-    status: todo
+    status: done
