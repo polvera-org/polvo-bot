@@ -39,7 +39,7 @@ export function OfficePage() {
   const now = office.isError ? undefined : office.data;
   const team = useMemo(
     () => (agents.data && edges.data ? buildTeam(agents.data, edges.data, now) : null),
-    [agents.data, edges.data],
+    [agents.data, edges.data, now],
   );
   const line = office.isError ? OFFICE_UNREAD : officeLine(now?.capacity);
 
