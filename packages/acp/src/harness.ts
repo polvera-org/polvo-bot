@@ -6,6 +6,7 @@ import { errorMessage } from "@polvo/base";
 import type { Harness, HarnessBilling, RunHandle, RunRequest, UpstreamAuth } from "@polvo/kernel";
 import { failedHandle } from "@polvo/kernel/harness";
 
+import { acpComputerRun, noComputer } from "./computer.js";
 import { AcpError } from "./errors.js";
 import { launchAcp, prepareAcpRun, probeAcp } from "./local.js";
 import type { AcpAuth, AcpPluginOptions, AcpProfile } from "./profile.js";
@@ -33,14 +34,26 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harn
   const lendFor = <T>(req: RunRequest, fn: (auth: AcpAuth) => Promise<T>): Promise<T> =>
     req.modelProxy && profile.proxyEnv ? fn({ kind: "none" }) : lend(fn);
 
-  /** The refusal of a read run on an agent that writes in its folder without asking (review H2). */
-  const readRefusal = (req: RunRequest): string | null =>
-    profile.unaskedWrites && req.permission === "read" ? profile.unaskedWrites.readOnly : null;
+  /**
+   * A run this agent must not take, before anything is spawned: a read run on an agent that writes
+   * in its folder without asking (review H2), or a computer run on one that cannot keep the
+   * computer's guarantees (`profile.computer`).
+   */
+  const refusal = (req: RunRequest): string | null => {
+    if (profile.unaskedWrites && req.permission === "read") return profile.unaskedWrites.readOnly;
+    if (acpComputerRun(req) && !profile.computer) return noComputer(profile.name);
+    return null;
+  };
 
   async function run(req: RunRequest, mode: "start" | "resume"): Promise<RunHandle> {
     if (mode === "resume" && !req.conversationId) return failedHandle("cannot resume: no conversation id");
-    const readOnly = readRefusal(req);
-    if (readOnly) return refused(readOnly);
+    const no = refusal(req);
+    if (no) return refused(no);
+    // Which transport served a run: the Claude plugin serves some runs on its `cli` harness.
+    o.log.info(
+      { runId: req.runId, harness: profile.id, transport: "acp", computer: acpComputerRun(req), autonomy: req.autonomy === true },
+      "harness run start",
+    );
     const r: RunRequest = mode === "start" ? { ...req, conversationId: null } : req;
     try {
       return await lendFor(r, async (auth) => {
@@ -85,8 +98,8 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harn
     // Returns the child env: with a stored secret that is the credential, and a guarded secret
     // store refuses it. The engine never calls this; start and resume spawn inside the loan.
     prepare: (req) => {
-      const readOnly = readRefusal(req);
-      if (readOnly) return Promise.reject(new AcpError("refused_run", readOnly));
+      const no = refusal(req);
+      if (no) return Promise.reject(new AcpError("refused_run", no));
       return lendFor(req, async (auth) => (await prepareAcpRun({ req, profile, options: o, auth })).prepared);
     },
     start: (req) => run(req, "start"),

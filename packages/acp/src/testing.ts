@@ -110,6 +110,32 @@ export function fakeAcpRequest(o: {
   return useFakeScript(req, fakeAcpScript(o.profile, o.turn, o.script));
 }
 
+/**
+ * Makes `req` a computer run as the engine builds one (agent's computer design 2, 3): the grants
+ * set, network on, `autonomy` unless told otherwise, and the engine's computer env (agent shims
+ * first on PATH, tool homes, git over https, the egress proxy, the broker's variables with the
+ * `credential` grant), keeping the fake's script variables.
+ */
+export function asComputerRun(req: RunRequest, o: { autonomy?: boolean; credential?: boolean } = {}): RunRequest {
+  const credential = o.credential ?? true;
+  const fake = Object.fromEntries(Object.entries(req.env).filter(([k]) => k.startsWith("FAKE_ACP_")));
+  req.computer = { box: true, credential };
+  req.autonomy = o.autonomy ?? true;
+  req.network = true;
+  req.env = {
+    ...buildHarnessEnv({
+      home: req.home,
+      proxyUrl: "http://run-token@127.0.0.1:3128",
+      computer: {
+        gitUser: { name: "Agent", email: "agent@polvo.invalid" },
+        broker: credential ? { url: "http://127.0.0.1:3129", tokenFile: join(req.runDir, "broker-token") } : null,
+      },
+    }),
+    ...fake,
+  };
+  return req;
+}
+
 /** What the fake received: `{ argv, env, cwd }` first, then one message per line. */
 export function fakeAcpRecord(req: RunRequest): Record<string, unknown>[] {
   return readFileSync(req.env.FAKE_ACP_RECORD!, "utf8")
