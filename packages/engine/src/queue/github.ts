@@ -39,8 +39,19 @@ export interface GithubQueueItem {
   fixed?: number;
   decisions?: number;
   checks?: { command: string; install: boolean; passed: boolean }[] | null;
+  /** `ready`: GitHub CI on the head as the plugin last read it, and the sources it could not read. */
+  ci?: GithubCi;
   draft?: boolean;
   loop?: GithubLoop;
+}
+
+/**
+ * GitHub CI on a ready head (the plugin's `gh_prs.ci_state` and `ci_unread`). `state` null: not
+ * read on this head. `unread`: a source the token could not read; `denied` when GitHub refused it.
+ */
+export interface GithubCi {
+  state: string | null;
+  unread: { source: string; denied: boolean }[];
 }
 
 /** Where a PR's loop stands (the plugin's `LoopState`). */
@@ -114,7 +125,47 @@ function checksWords(checks: GithubQueueItem["checks"]): string {
   return ran.map((c) => `${c.command} ${c.passed ? "passed" : "failed"}`).join(", ");
 }
 
-const detail = (label: string, value: string | null | undefined) => (value ? [{ label, value }] : []);
+const andList = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+/**
+ * What to grant for a refused source. A fine-grained token has no Checks permission (GitHub's list
+ * of what its permissions open has no check-runs endpoint); a classic token reads a private
+ * repository's check runs with the `repo` scope (GitHub's check-runs reference).
+ */
+const GRANT: Record<string, string> = {
+  "workflow runs": "Give the token Actions: Read.",
+  "commit statuses": "Give the token Commit statuses: Read.",
+  "check runs":
+    "Fine-grained tokens cannot be given access to check runs; a classic token needs the repo scope. Checks from apps other than GitHub Actions are not seen.",
+};
+
+/** The sources that could not be read, in words, with what to grant for a refusal. Empty when none. */
+function unreadWords(unread: GithubCi["unread"]): string {
+  const names = (denied: boolean) => [...new Set(unread.filter((u) => u.denied === denied).map((u) => u.source))];
+  const denied = names(true);
+  const failed = names(false);
+  const the = (xs: string[]) => andList(xs.map((x) => `the ${x}`));
+  return [
+    ...(denied.length ? [`Could not read ${the(denied)}: the GitHub token has no access to them.`, ...denied.flatMap((d) => GRANT[d] ?? [])] : []),
+    ...(failed.length ? [`Could not read ${the(failed)}.`] : []),
+  ].join(" ");
+}
+
+/**
+ * The ready entry's checks: polvo's own (`checksWords`), then GitHub CI on the head (passed, or none
+ * found when a source could not be read), then what could not be read. "None ran" only when polvo
+ * ran none and GitHub CI on the head had none, every source read. `ci.state` null (CI not kept for
+ * this head): only polvo's own are known.
+ */
+function readyChecksWords(checks: GithubQueueItem["checks"], ci: GithubCi | undefined): string {
+  const ran = (checks ?? []).some((c) => !c.install);
+  const unread = unreadWords(ci?.unread ?? []);
+  const github = ci?.state === "green" ? "GitHub CI passed." : ci?.state === "none" && unread ? "No GitHub CI found on this commit." : "";
+  const tail = [github, unread].filter(Boolean).join(" ");
+  if (ran) return tail ? `${checksWords(checks)}. ${tail}` : checksWords(checks);
+  if (tail) return tail;
+  return ci?.state === null ? "Polvo ran none on this pull request" : checksWords(checks);
+}
 
 /** What each kind is called, says and shows. */
 function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details" | "problem"> {
@@ -148,7 +199,7 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
         asks: "Reviewed, nothing left to fix and no question open. Merge it on GitHub: Polvo never merges.",
         details: [
           { label: "Fixed", value: `${plural(i.fixed ?? 0, "finding")}, ${plural(i.decisions ?? 0, "decision")}` },
-          { label: "Checks", value: checksWords(i.checks) },
+          { label: "Checks", value: readyChecksWords(i.checks, i.ci) },
           repo,
           ...pr,
         ],
