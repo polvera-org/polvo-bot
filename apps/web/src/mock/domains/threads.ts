@@ -367,6 +367,8 @@ function manyChats(ctx: MockContext, row: ThreadRowX) {
     parentThreadId: row.parentThreadId ?? null,
     archived: row.archived === true,
     child: row.origin === "child" ? childOfThread(ctx, row.id) : null,
+    canDelete:
+      !isDefault && row.origin !== "child" && !row.parentThreadId && !row.protectedBy,
     otherChats: isDefault
       ? ctx.db
           .table<ThreadRowX>(T.threads)
@@ -749,6 +751,39 @@ export const routes = [
   ),
 
   route("GET", "/threads/:id", (ctx) => dtoOf(ctx, threadOf(ctx))),
+
+  /**
+   * Deletes a chat for good, as the server does: never a main chat, a chat a plugin keeps or a
+   * child chat; not while it works or while its children are open. Its segments, messages and
+   * runs go too; the closed child chats under it go with it.
+   */
+  route("DELETE", "/threads/:id", (ctx) => {
+    const row = threadOf(ctx);
+    const refuse = (reason: string, message: string) =>
+      new HttpError("conflict", message, { reason });
+    if (row.kind !== "agent")
+      throw refuse("not_a_chat", "A routine's thread goes when its routine is deleted.");
+    if (isDefaultChat(row)) throw refuse("default_chat", "The agent's main chat cannot be deleted.");
+    if (row.protectedBy)
+      throw refuse("protected", "This chat belongs to a plugin and cannot be deleted.");
+    if (row.origin === "child")
+      throw refuse("child_chat", "A child chat goes when its lead's chat is deleted.");
+    if (openChildren(ctx, row.id).length > 0)
+      throw refuse("lead_chat", "Stop or merge this chat's children first.");
+    const table = ctx.db.table<ThreadRowX>(T.threads);
+    const doomed = [row, ...table.where((t) => t.parentThreadId === row.id)];
+    const sessions = ctx.db
+      .table<SessionRow>(T.sessions)
+      .where((s) => doomed.some((t) => t.id === s.threadId));
+    if (sessions.some((s) => activeRun(ctx, s.id)))
+      throw refuse("busy", "The agent is working in this chat. Stop it first.");
+    const ids = new Set(sessions.map((s) => s.id));
+    ctx.db.table<MessageRow>(T.messages).removeWhere((m) => ids.has(m.sessionId));
+    ctx.db.table<RunRow>(T.runs).removeWhere((r) => ids.has(r.sessionId));
+    ctx.db.table<SessionRow>(T.sessions).removeWhere((s) => ids.has(s.id));
+    table.removeWhere((t) => doomed.some((d) => d.id === t.id));
+    return undefined;
+  }),
 
   route("GET", "/threads/:id/messages", (ctx) => transcript(ctx, threadOf(ctx))),
 

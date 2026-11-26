@@ -59,6 +59,11 @@ export const removeQueuedMessage = (id: string, messageId: string) =>
 /** What the conversation thinks with and where it works. See `ThreadSettingsInput`. */
 export const updateThreadSettings = (id: string, body: ThreadSettingsInput) =>
   request<Thread>(t(id), { method: "PATCH", body });
+/**
+ * Deletes a chat for good, with its messages, runs and files. 409 with `reason` when it may not
+ * go (`default_chat`, `protected`, `child_chat`, `lead_chat`) or is working (`busy`).
+ */
+export const deleteThread = (id: string) => request<void>(t(id), { method: "DELETE" });
 
 const isImageType = (type: string): type is AttachmentDto["mediaType"] =>
   (ATTACHMENT_MEDIA_TYPES as readonly string[]).includes(type);
@@ -195,6 +200,22 @@ export function useEditThread() {
     mutationFn: ({ id, ...body }: { id: string; title?: string; archived?: boolean }) =>
       updateThreadSettings(id, body),
     onSuccess: () => invalidate("threads"),
+  });
+}
+
+/**
+ * Deletes a chat (`deleteThread`). The chat lists read again; the deleted chat's own reads are
+ * left alone (read again they would answer 404 on the screen that is leaving it).
+ */
+export function useDeleteThread() {
+  const qc = useQueryClient();
+  const spaceId = useActiveSpaceId();
+  return useMutation({
+    mutationFn: (id: string) => deleteThread(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "threads"), exact: true });
+      void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "threads", "agent") });
+    },
   });
 }
 

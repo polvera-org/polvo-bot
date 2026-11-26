@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { AGENT, AUTOMATION, routineThread, SPACE, threadOf } from "../src/mock/fixtures/ids";
+import { CHAT } from "../src/mock/fixtures/orchestration";
 import { box, composer, idle, lastTurn, say, sendButton, stopButton, user } from "./chat-helpers";
 import { mountApp, renderApp } from "./helpers";
 
@@ -126,6 +127,27 @@ describe("a thread on the mock", () => {
     expect(router.state.location.pathname).toMatch(/^\/chat\//);
     expect(await screen.findByText("Say hello to Copywriter")).toBeInTheDocument();
     expect(screen.queryAllByTestId("message")).toHaveLength(0);
+  });
+
+  it("deletes a chat after asking, then opens the agent's main chat; the main chat offers no delete", async () => {
+    const u = user();
+    const { router } = renderApp(`/chat/${CHAT.zineGlossary}`, polvera);
+    await box();
+    await u.click(bar().getByRole("button", { name: "Chat options" }));
+    await u.click(await screen.findByRole("menuitem", { name: "Delete chat…" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Delete this chat?");
+    expect(dialog).toHaveTextContent(
+      "Its messages and run history are removed. This cannot be undone.",
+    );
+    await u.click(within(dialog).getByRole("button", { name: "Delete chat" }));
+    const zine = `/chat/${threadOf(AGENT.polZine)}`;
+    await waitFor(() => expect(router.state.location.pathname).toBe(zine));
+
+    await box();
+    await u.click(bar().getByRole("button", { name: "Chat options" }));
+    await screen.findByRole("menuitem", { name: "New chat" });
+    expect(screen.queryByRole("menuitem", { name: "Delete chat…" })).toBeNull();
   });
 
   it("clearing asks first and says what happens, then leaves a marker where the messages were", async () => {
