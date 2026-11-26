@@ -1210,11 +1210,16 @@ installer.idsOf(plugin): string[]   // the recipe ids one plugin owns, in recipe
 
 ## Harness sign-in (`src/harness-login/`)
 
-`createHarnessLogin({ recipes, loginAs, homeRoot, binPath, egress, spaceState?, ... })` runs a
-harness CLI's own sign-in command on the server, as the reserved sign-in uid, in a fresh HOME of
-its own, through the egress proxy with the recipe's hosts only. session.ts has the walls (one
-sign-in at a time, every end kills the uid's processes and empties the HOME, nothing the CLI
-prints is logged). Two kinds of recipe share that machinery:
+`createHarnessLogin({ recipes, loginAs, homeRoot, binPath, egress, spaceState?, launcher?, ... })`
+runs a harness CLI's own sign-in command on the server, as the reserved sign-in uid, in a fresh
+HOME of its own, through the egress proxy with the recipe's hosts only. session.ts has the walls
+(one sign-in at a time, every end kills the uid's processes and empties the HOME, nothing the CLI
+prints is logged). Every child goes through the launcher (default the bound one): the terminal is
+a `spawn` labelled `sign-in:<id>`, as `runIdentity(loginAs)`, with the HOME as its one folder, the
+proxy's port as its one endpoint, stdin open for the pasted code and stderr merged into the
+output the reader sees; a cancel is the handle's `cancel`, then the uid's sweep (`stopUid`). The
+file commands (`find -delete`, `test -f`, the copy) are `exec`s through the same launcher. Two
+kinds of recipe share that machinery:
 
 | Kind | The CLI | Done when | Then |
 | --- | --- | --- | --- |
@@ -1230,7 +1235,8 @@ a token recipe); a run linked to it then reports not signed in.
 
 The login file (file.ts) is never read by polvo: the sign-in HOME is the sign-in uid's (0700), so
 the check (`test -f`, not a link, not empty) and the copy run as that uid, the copy being `cat`
-writing into a file polvo opened (`wx`, 0600) and handed over as its stdout. Once the CLI has
+whose output the launcher streams into a file polvo opened (`wx`, 0600); the bytes pass through
+polvo's memory on the way and nowhere else. Once the CLI has
 exited (or 5 s after the file appeared), the copy is renamed into place:
 
 ```
