@@ -89,6 +89,12 @@ export const inboundMessageSchema = z.strictObject({
   }),
   text: z.string(),
   isThreadReply: z.boolean(),
+  /**
+   * The chat this message makes, if it makes one, is the channel's own and cannot be deleted in
+   * the app (Slack: a direct message's top level). It is marked with the plugin's id. A chat that
+   * exists already keeps its mark.
+   */
+  keepChat: z.boolean().optional(),
   /** ISO time. */
   receivedAt: z.string().min(1),
 });

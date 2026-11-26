@@ -115,6 +115,7 @@ export function interpret(event: SlackMessageEvent, c: InterpretContext): Interp
   if (!addressed && !watched) return { kind: "ignore", reason: "not_addressed" };
 
   const externalId = `${channel}:${ts}`;
+  const isThreadReply = threadTs !== null && threadTs !== ts;
   if (!c.ownerUserId) return { kind: "ignore", reason: "no_owner_set" };
   if (user !== c.ownerUserId)
     return addressed
@@ -136,7 +137,9 @@ export function interpret(event: SlackMessageEvent, c: InterpretContext): Interp
       place: { id: channel, kind: isDm ? "dm" : "channel" },
       sender: { externalId: user, isOwner: true },
       text,
-      isThreadReply: threadTs !== null && threadTs !== ts,
+      isThreadReply,
+      // A direct message's top level is the one chat Slack keeps: the app does not delete it.
+      ...(isDm && !isThreadReply ? { keepChat: true } : {}),
       receivedAt: (c.now?.() ?? new Date()).toISOString(),
     },
   };

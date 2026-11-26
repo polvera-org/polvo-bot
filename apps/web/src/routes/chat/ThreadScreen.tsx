@@ -10,6 +10,7 @@ import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
 import {
   AgentAvatar,
@@ -68,6 +69,7 @@ import { useIsPhone } from "../../lib/viewport";
 import { usePageVisible } from "../../lib/visible";
 import { ApprovalCard, DiscardChanges } from "./cards";
 import { ChildrenStrip } from "./ChildrenStrip";
+import { DeleteChat } from "./DeleteChat";
 import { ProposalStack } from "./ProposalStack";
 import { WorkStrip } from "./WorkStrip";
 import { RenameChat } from "./RenameChat";
@@ -252,6 +254,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const [prApproval, setPrApproval] = useState<Approval | null>(null);
   const [seed, setSeed] = useState<{ text: string; nonce: number } | null>(null);
   const [renaming, setRenaming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const createChat = useCreateThread();
   const editChat = useEditThread();
 
@@ -731,6 +734,13 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         >
           Edit {look.name}
         </MenuItem>
+        {/* Hidden, not greyed: the server refuses a main chat, a plugin's and a child's. */}
+        {thread.canDelete === true ? <MenuSeparator /> : null}
+        {thread.canDelete === true ? (
+          <MenuItem danger icon={<Icon icon={TrashIcon} />} onSelect={() => setDeleting(true)}>
+            Delete chat…
+          </MenuItem>
+        ) : null}
       </Menu>
     );
 
@@ -1020,6 +1030,14 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         onClose={() => setWorkspaceOpen(false)}
         thread={thread}
       />
+      {thread.canDelete === true ? (
+        <DeleteChat
+          open={deleting}
+          threadId={threadId}
+          agentId={thread.agentId}
+          onClose={() => setDeleting(false)}
+        />
+      ) : null}
     </PageScaffold>
   );
 }

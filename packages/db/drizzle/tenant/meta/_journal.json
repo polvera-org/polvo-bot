@@ -176,6 +176,13 @@
       "when": 1795483587246,
       "tag": "0024_github_loop",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795483647246,
+      "tag": "0025_chat_delete",
+      "breakpoints": true
     }
   ]
 }

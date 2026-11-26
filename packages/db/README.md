@@ -104,7 +104,9 @@ changes both. Money is `bigint` micro-USD, read as a JS number.
 The product's unit (direction 2): a chat. An agent has one default chat (`is_default`, unique
 per agent through `threads_default_uq`) and any number of others; `origin` says how a chat
 began: `owner`, `channel` (with a unique `origin_key`, `<channelId>:<conversationKey>`) or
-`child` (with `parent_thread_id`, the lead's chat). A routine has one thread
+`child` (with `parent_thread_id`, the lead's chat). `protected_by` says who keeps a chat from
+being deleted: `default` (every default chat), a plugin id (a chat the plugin made, Slack's
+direct message), or null. A routine has one thread
 (`threads.automation_id` is unique). A thread is an ordered list
 of segments; a segment is one session (`sessions.thread_id`, `segment_index`,
 `started_reason` = `first | new | clear | compact | workspace_changed`, optional
@@ -129,6 +131,7 @@ seq, hiding everything older without deleting it.
 | `startSegment(db, threadId, { reason, summary?, workspaceId? })`                                                        | Ends the open segment, opens the next, in one statement                                                                           |
 | `newSegment`, `clearThread`                                                                                             | A new segment (reason `new`, internal), `/clear`                                                                                  |
 | `markThreadRead`, `setThreadState`, `recordThreadActivity`                                                              | Unread, presence, preview                                                                                                         |
+| `deleteChatThread(space, threadId, guard)` (usecase)                                                                    | Deletes a chat, the closed child chats under it and their helper sessions in one transaction, after `guard` saw the facts; the runs' cost moves to `spend` (`deleted_chat`) |
 
 `appendMessage` updates the thread's preview, activity time and unread count by itself.
 

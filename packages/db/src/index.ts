@@ -244,8 +244,9 @@ export const {
 } = spaceFns(threads);
 export const { startSegment, moveQueuedMessages, ensureCurrentSegment, newSegment, clearThread } =
   spaceTxFns(threads);
-export { SIDEBAR_OTHER_CHATS } from "./repos/threads.js";
+export { DEFAULT_PROTECTOR, SIDEBAR_OTHER_CHATS } from "./repos/threads.js";
 export type {
+  DeletedChats,
   ThreadListItem,
   ThreadItem,
   ThreadPage,

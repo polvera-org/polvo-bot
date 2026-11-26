@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { createMockServer, type MockServer } from "../src/mock";
 import { AGENT, AUTOMATION, routineThread, SPACE, threadOf } from "../src/mock/fixtures/ids";
+import { CHAT } from "../src/mock/fixtures/orchestration";
 
 let server: MockServer;
 afterEach(() => server?.dispose());
@@ -381,6 +382,29 @@ describe("mock threads", () => {
     await call("DELETE", `/agents/${made.body.id}`, SPACE.caci);
     expect((await list(SPACE.caci)).some((t) => t.agentId === made.body.id)).toBe(false);
     expect((await call("GET", `/threads/${mine?.id}`, SPACE.caci)).status).toBe(404);
+  });
+
+  it("deletes a chat the owner made; a main chat and a chat Slack keeps answer 409", async () => {
+    start();
+    const main = (await call<ThreadDto>("GET", `/threads/${threadOf(AGENT.polZine)}`, SPACE.polvera)).body;
+    expect(main.canDelete).toBe(false);
+    const noMain = await call<{ error: { details: { reason: string } } }>(
+      "DELETE",
+      `/threads/${main.id}`,
+      SPACE.polvera,
+    );
+    expect(noMain).toMatchObject({ status: 409, body: { error: { details: { reason: "default_chat" } } } });
+
+    const kept = (await call<ThreadDto>("GET", `/threads/${CHAT.zineQuestions}`, SPACE.polvera)).body;
+    expect(kept).toMatchObject({ origin: "channel", canDelete: false });
+    const noKept = await call("DELETE", `/threads/${kept.id}`, SPACE.polvera);
+    expect(noKept).toMatchObject({ status: 409, body: { error: { details: { reason: "protected" } } } });
+
+    const other = (await call<ThreadDto>("GET", `/threads/${CHAT.zineCover}`, SPACE.polvera)).body;
+    expect(other.canDelete).toBe(true);
+    expect((await call("DELETE", `/threads/${other.id}`, SPACE.polvera)).status).toBe(204);
+    expect((await call("GET", `/threads/${other.id}`, SPACE.polvera)).status).toBe(404);
+    expect((await list(SPACE.polvera)).some((t) => t.id === other.id)).toBe(false);
   });
 
   it("threads of another space are invisible", async () => {

@@ -217,6 +217,22 @@ describe.skipIf(!reachable)("channel intake", () => {
     expect(await listAgentThreads(t.space, agent.id)).toHaveLength(3);
   });
 
+  it("a chat made by a message the channel keeps is marked with the plugin; it cannot be deleted", async () => {
+    fake.script(fakeScripts.reply("kept"));
+    await t.engine.intake.receive(
+      t.space,
+      inbound("hello", { place: { id: "D9", kind: "dm" }, keepChat: true }),
+    );
+    await settle();
+    const kept = (await getThreadByOriginKey(t.space, "chat:dm:D9"))!;
+    expect(kept.protectedBy).toEqual(expect.any(String));
+    await expect(
+      t.engine.threads.delete(t.space, kept.id, { by: { userId: t.ownerId } }),
+    ).rejects.toMatchObject({ code: "refused", detail: { reason: "protected" } });
+    // Without the flag nothing is kept (the D1 chat above).
+    expect((await getThread(t.space, await dmChat()))?.protectedBy).toBeNull();
+  });
+
   it("a top-level message in a channel gets its own chat; replies in its thread stay there", async () => {
     const top = inbound("channel question", {
       conversationKey: "C1:400",

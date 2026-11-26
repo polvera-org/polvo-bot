@@ -415,7 +415,16 @@ const CHILDREN: ChildSpec[] = [
 ];
 
 /** Six other chats of the Zine Editor (and one archived), newest first. */
-const ZINE_CHATS: { id: string; title: string; ask: string; answer: string; minutesAgo: number; archived?: boolean }[] = [
+const ZINE_CHATS: {
+  id: string;
+  title: string;
+  ask: string;
+  answer: string;
+  minutesAgo: number;
+  archived?: boolean;
+  /** A chat Slack made and keeps: it cannot be deleted. */
+  slack?: boolean;
+}[] = [
   {
     id: CHAT.zineCover,
     title: "Cover ideas for issue 3",
@@ -429,6 +438,7 @@ const ZINE_CHATS: { id: string; title: string; ask: string; answer: string; minu
     ask: "Which reader questions should the next issue answer?",
     answer: "Two keep coming back: why it forgets the start of a long chat, and why it is sure when it is wrong.",
     minutesAgo: 5 * H,
+    slack: true,
   },
   {
     id: CHAT.zineGlossary,
@@ -663,6 +673,7 @@ export function orchestration(out: ChatSeed): OrchestrationSeed {
         createdAt: ago(0, 0, c.minutesAgo + 1),
         sessionN: n,
         archived: c.archived === true,
+        ...(c.slack ? { origin: "channel" as const, protectedBy: "slack" } : {}),
       }),
     );
   });
