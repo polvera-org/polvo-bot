@@ -851,7 +851,9 @@ describe.skipIf(!reachable)("pull request proposals", () => {
       const both = await p().propose(t.space, { sourceThreadId: g.child.childThreadId, title: "Both", body: "", by: lead2 });
       expect(both.parentId).toBeTruthy();
       const r2 = (await p().openUnasked(t.space, both.id, { by: { ...lead2, autonomous: true }, made: [both.parentId!] }))!;
-      expect(r2.outcome).toBe("publishing");
+      // The lower one publishes first; the new one is approved and goes out once it is open.
+      expect(["publishing", "waiting_parent"]).toContain(r2.outcome);
+      expect((await p().get(t.space, both.id))!.state).not.toBe("proposed");
       await t.settle();
       expect((await p().get(t.space, both.parentId!))!.state).toBe("open");
       expect((await p().get(t.space, both.id))!.state).toBe("open");
