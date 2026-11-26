@@ -272,7 +272,9 @@ export function createRequestOps(
     // the guard before its folders were made, so what earlier runs left is already swept or known
     // unswept. A computer run is an autonomous run here (G5): it is decided from this claim's
     // answer, never around it.
-    const claimed = envGuard.claim(space.id, x.runId, { modelProxy: req.modelProxy, runAs: req.runAs, harness: x.harness.id }, gate);
+    // `ownSignIn`: its only credential is an own sign-in, which runs working without asking may read.
+    const ownSignIn = x.harness.ownLoginAutonomy === true;
+    const claimed = envGuard.claim(space.id, x.runId, { modelProxy: req.modelProxy, runAs: req.runAs, ownSignIn }, gate);
     if (!claimed.ok) {
       closeModel();
       return {

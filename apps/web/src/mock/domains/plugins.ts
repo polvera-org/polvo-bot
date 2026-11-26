@@ -518,11 +518,15 @@ function autonomyRefusal(h: { id: string; name: string }): string | null {
   return h.id === "claude" || OWN_SIGN_IN.includes(h.id) ? null : autonomyUnsupported(h.name);
 }
 
-/** As the engine's `ownLoginWarning`: under the agent's switch for Codex and Antigravity, on or off. */
-export const ownLoginWarning = (h: { id: string; name: string }): string | null =>
-  OWN_SIGN_IN.includes(h.id)
-    ? `${h.name} holds this space's ${h.name} sign-in while it works without asking: it can read and copy it. polvo's sandbox and network rules are the only boundary.`
-    : null;
+/**
+ * As the engine's `ownLoginWarning`: under the agent's switch for Codex and Antigravity, on or off.
+ * The mock plays both signed in, so each names the other.
+ */
+export const ownLoginWarning = (h: { id: string; name: string }): string | null => {
+  if (!OWN_SIGN_IN.includes(h.id)) return null;
+  const other = h.id === "codex" ? "Antigravity" : "Codex";
+  return `${h.name} works without asking: it can read and copy this space's ${h.name} sign-in, and this space's ${other} sign-in too. polvo's sandbox and network rules are the only boundary.`;
+};
 
 /** `GET /agent-editor/options` programs: every harness plugin, switched on or not, and why not ready. */
 export function programOptions(ctx: MockContext): AgentProgramOption[] {

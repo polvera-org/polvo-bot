@@ -190,7 +190,7 @@ export async function programOptions(deps: ApiDeps, space: SpaceRef): Promise<Ag
         manyFolders: h.capabilities.extraDirs === true,
         autonomy: harnessAutonomyRefusal(h) === null,
         autonomyReason: harnessAutonomyRefusal(h),
-        autonomyWarning: ownLoginWarning(h),
+        autonomyWarning: ownLoginWarning(h, registered.map((r) => r.value)),
       });
     }
   }

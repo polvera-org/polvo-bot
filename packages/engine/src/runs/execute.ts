@@ -302,7 +302,11 @@ export function createExecuteOps(
     if (computerReason) a.log.append({ type: "notice", code: "autonomy", message: computerReason });
     // The own-sign-in exception (autonomy.ts, condition 7): said once, when the run starts.
     if (autonomy.on && autonomy.ownLogin)
-      a.log.append({ type: "notice", code: "autonomy", message: ownLoginNotice(harness.name) });
+      a.log.append({
+        type: "notice",
+        code: "autonomy",
+        message: ownLoginNotice(harness.name, deps.registry(space.id).harnesses().map((r) => r.value)),
+      });
     if (a.firstOfSession)
       a.log.append({
         type: "notice",

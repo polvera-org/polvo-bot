@@ -97,7 +97,7 @@ describe.skipIf(!reachable)("work without asking", () => {
         autonomy: true,
         autonomyReason: null,
         autonomyWarning:
-          "Fake harness holds this space's Fake harness sign-in while it works without asking: it can read and copy it. polvo's sandbox and network rules are the only boundary.",
+          "Fake harness works without asking: it can read and copy this space's Fake harness sign-in. polvo's sandbox and network rules are the only boundary.",
       });
       // Another sign-in in use (a developer's login): not available, and the warning stays.
       harness.ownLoginAutonomy = false;
@@ -107,7 +107,7 @@ describe.skipIf(!reachable)("work without asking", () => {
       expect(off.autonomyReason).toBe(
         "Fake harness works without asking only on this space's own Fake harness sign-in or a key saved in its plugin settings, and neither is in use now. Its runs ask as usual.",
       );
-      expect(off.autonomyWarning).toContain("it can read and copy it");
+      expect(off.autonomyWarning).toContain("it can read and copy this space's Fake harness sign-in");
     } finally {
       delete harness.ownLoginAutonomy;
     }

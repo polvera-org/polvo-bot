@@ -427,30 +427,42 @@ summary run `"read"`.
 prompts; it fails closed. Condition 7 wants the run's model proxy grant, so the harness's sign-in
 stays host-side. Its one exception: a harness with no model-proxy route, running on the
 space's own sign-in or a stored key (`Harness.ownLoginAutonomy`, Codex and Antigravity), passes
-without the grant; its agent can then read and copy that sign-in. There is no separate opt-in: the
-agent's switch is the consent, and the agent editor shows `ownLoginWarning` beside it.
+without the grant; its agent can then read and copy that sign-in, and the space's other own
+sign-ins too (below). There is no separate opt-in: the agent's switch is the consent, and the agent
+editor shows `ownLoginWarning` beside it, naming the space's other own sign-ins it reaches.
 Every other condition still holds (run user not root or the engine's, edit run, not untrusted or a
 summary, the host's walls, folders under the data folder, process limits). The decision carries
-`ownLogin: true`, and the run log says once at start that the agent holds this space's sign-in.
+`ownLogin: true`, and the run log says once at start which sign-ins the agent can read and copy
+(`ownLoginNotice`: its own first, then the space's other harnesses on their own sign-in).
 While another sign-in is in use (a developer's login) the agent's switch is refused for that
 harness (`harnessAutonomyRefusal`, `ownLoginOff`), and its plugin's `approvals: auto` is not routed
 to the gate (`approvalsAskGate`). Otherwise `auto` asks the gate for every agent on that harness,
 exactly as for Claude.
 
 The run-env guard (same file, review N1/N2): every run of a space is the same user, so a run working
-without asking could read another run's environment. Who may run beside whom, now that a run can be
-both (an own-sign-in run holds its harness's sign-in and works without asking):
+without asking could read another run's environment. A run with a credential in its environment
+(no model proxy grant) and a run working without asking never overlap. One exception (owner's
+decision, 2026-11-26, until the Sandcrab sandbox): a run whose only credential is an own sign-in
+(`claim`'s `ownSignIn`, from `Harness.ownLoginAutonomy === true`) does not count as a credential.
+Any run of the space that works without asking, whatever its harness, may read those. So
+delegation between Codex, Antigravity and a proxied Claude works both ways. An autonomous Claude
+run says nothing about it in its run log: the guard does not know which own sign-ins the space has.
 
-| Starting run → / running beside ↓ | proxied, asks | proxied, autonomous | credential run of H | own-sign-in run of H | credential run of another harness | own-sign-in run of another harness |
-| --- | --- | --- | --- | --- | --- | --- |
-| proxied, autonomous | starts | starts | asks as usual | asks as usual | asks as usual | asks as usual |
-| credential run of H | starts | refused | starts | starts | starts | refused |
-| own-sign-in run of H | starts | refused | starts | starts | asks as usual (then a credential run of H) | refused |
+| Starting run ↓ / active beside → | proxied, asks | proxied, autonomous | own sign-in, asks | own sign-in, autonomous | other credential |
+| --- | --- | --- | --- | --- | --- |
+| proxied, asks | starts | starts | starts | starts | starts |
+| proxied, autonomous | starts | starts | starts | starts | asks as usual |
+| own sign-in, asks | starts | starts | starts | starts | starts |
+| own sign-in, autonomous | starts | starts | starts | starts | asks as usual |
+| other credential | starts | refused | starts | refused | starts |
 
-"Since the last confirmed sweep" works the same way: an own-sign-in run of H asks as usual when the
-space's run user is unconfirmed or another harness's credential run ran since; a credential run of
-H is refused when a proxied autonomous run or another harness's own-sign-in run ran since. The
-sweep (`stopUidProcesses` once the space's last run ends) is unchanged.
+"Other credential" is every credential that is not an own sign-in: a raw Claude key or login with no
+model proxy, a Cursor run with a stored key, Codex or Antigravity on a developer's login.
+"Since the last confirmed sweep" works the same way: a run working without asking (any harness)
+asks as usual when the space's run user is unconfirmed or an other-credential run ran since; an
+other-credential run is refused when a run working without asking ran since. Own-sign-in runs that
+ask leave nothing in that history. The sweep (`stopUidProcesses` once the space's last run ends) is
+unchanged.
 
 ### Threads and segments (`src/threads/`)
 
