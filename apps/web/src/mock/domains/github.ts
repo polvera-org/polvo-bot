@@ -1,4 +1,5 @@
 import {
+  GITHUB_BUNDLE_KEYS,
   GITHUB_NODE_TYPES,
   GITHUB_PLUGIN_ID,
   applyGithubRepoPatch,
@@ -46,6 +47,7 @@ import { defaultRuntime, type PluginRuntimeRow } from "../fixtures/plugins";
 import { GITHUB_QUEUE_SPACE, githubQueueEntries, githubReviewAgain } from "../fixtures/githubQueue";
 import { conflict, HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
 import { T, type AgentRow, type AutomationRow, type AutomationRunRow } from "../types";
+import { ensurePluginAgents } from "./market";
 import { enabledPlugins } from "./plugins";
 import { inSpace } from "./util";
 
@@ -87,6 +89,25 @@ function setScenario(ctx: MockContext, scenario: GithubScenario, hasToken: boole
 /** The Reviewer the managed automations ask: the space's agent called Reviewer, if it has one. */
 function reviewerId(ctx: MockContext): string | undefined {
   return inSpace<AgentRow>(ctx, T.agents).find((a) => a.name === "Reviewer")?.id;
+}
+
+/**
+ * A managed automation's graph as installing it renders it: Wren (`core/wren`) reviews and Bram
+ * (`core/bram`) fixes and syncs, added from the catalog when the space lacks them, each one added
+ * with a line from the main agent (`ensurePluginAgents`, as the API's `bundleDeps`).
+ */
+function managedGraph(ctx: MockContext, kind: ManagedKind, r: GhRepoRow, s: GithubRepoSettings) {
+  const ids = ensurePluginAgents(ctx, [GITHUB_BUNDLE_KEYS.reviewer, GITHUB_BUNDLE_KEYS.fixer]);
+  const reviewer = ids[GITHUB_BUNDLE_KEYS.reviewer] ?? reviewerId(ctx) ?? "github/reviewer";
+  const fixer = ids[GITHUB_BUNDLE_KEYS.fixer] ?? reviewer;
+  const g = githubGraph(kind, paramsOf(r.fullName, s), reviewer);
+  const fixes: string[] = [GITHUB_NODE_TYPES.fix, GITHUB_NODE_TYPES.sync];
+  return {
+    nodes: g.nodes.map((n) =>
+      fixes.includes(n.type) ? { ...n, config: { ...n.config, agentId: fixer } } : n,
+    ),
+    edges: g.edges,
+  };
 }
 
 /** Puts a freshly built scenario in the store, taking out what the previous one put there. */
@@ -323,8 +344,7 @@ function installOrUpdate(
 ): AutomationRow {
   const autos = ctx.db.table<AutomationRow>(T.automations);
   const sources = ctx.db.table<GhSourceRow>(SOURCES);
-  const agentId = reviewerId(ctx) ?? "github/reviewer";
-  const g = githubGraph(kind, paramsOf(r.fullName, s), agentId);
+  const g = managedGraph(ctx, kind, r, s);
   const name = `${MANAGED_NAME[kind]} · ${r.fullName}`;
   const id = r.managed[kind];
   const existing = id ? autos.get(id) : undefined;
@@ -564,7 +584,7 @@ export const routes = [
     parse(githubAutomationResetInput, ctx.body);
     const m = managedOf(ctx, r);
     if (!m.custom || !m.row || !m.kind) throw conflict("This repository's automation has no edits to reset.");
-    const g = githubGraph(m.kind, paramsOf(r.fullName, r.settings), reviewerId(ctx) ?? "github/reviewer");
+    const g = managedGraph(ctx, m.kind, r, r.settings);
     const name = `${MANAGED_NAME[m.kind]} · ${r.fullName}`;
     ctx.db.table<GhSourceRow>(SOURCES).update(m.row.id, {
       name,

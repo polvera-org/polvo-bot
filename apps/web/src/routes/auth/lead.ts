@@ -1,3 +1,4 @@
+import { GITHUB_BUNDLE_KEYS } from "@polvo/shared";
 import { agentAvatarSpec } from "@polvo/ui";
 
 import type { StarterAgent } from "../../api";
@@ -182,4 +183,19 @@ export function chosenTeam(starters: StarterAgent[], team: string[] | null): Sta
 export function listNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * Wren and Bram are also the GitHub plugin's reviewer and fixer: its automations ask the same two
+ * agents, so picking them here and connecting GitHub later makes no second pair. One line under
+ * the team says so, for whichever of the two is picked; null when neither is.
+ */
+export function githubNote(team: StarterAgent[]): string | null {
+  const wren = team.find((s) => s.id === GITHUB_BUNDLE_KEYS.reviewer)?.name;
+  const bram = team.find((s) => s.id === GITHUB_BUNDLE_KEYS.fixer)?.name;
+  if (wren && bram)
+    return `Once GitHub is connected, ${wren} can review your pull requests and ${bram} can fix what the review found.`;
+  if (wren) return `Once GitHub is connected, ${wren} can review your pull requests.`;
+  if (bram) return `Once GitHub is connected, ${bram} can fix what a pull request review found.`;
+  return null;
 }
