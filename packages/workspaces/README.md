@@ -127,9 +127,7 @@ configured in its own `.git/config`, as the harness user only.
 
 Pure helpers: `slugify` (re-exported from `@polvo/base`), `isSensitivePath`, `ciConfigPaths`,
 `assertPushable`, `pushRefspec`, `classifyRemoteUrl`, `stripUserInfo`, `parseGithubRemote`,
-`compareUrl`, `sniffImage`, `buildGitEnv`. `privilegedCommand` (the setpriv command line) is
-exported for the engine's checks and sandbox only, which still start their own processes; the
-package itself does not use it.
+`compareUrl`, `sniffImage`, `buildGitEnv`.
 
 `hostGit(cwd, args, { home?, path?, timeoutMs?, ok? })` runs git in a host folder that is neither a
 mirror nor a checkout (the owner's project folder, a new empty project), with the same hardened env
