@@ -5,11 +5,24 @@ import { describe, expect, it } from "vitest";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { APPROVALS } from "../src/mock/player";
 import { T } from "../src/mock/types";
-import { box, composer, idle, lastTurn, say, sendButton, user } from "./chat-helpers";
+import { VOICE_SOON, wraps } from "../src/routes/chat/Composer";
+import {
+  box,
+  composer,
+  idle,
+  lastTurn,
+  say,
+  sendButton,
+  stopButton,
+  user,
+} from "./chat-helpers";
 import { renderApp } from "./helpers";
 
 /** The chat's own controls: at the end of the shell's top bar on a wide screen. */
 const bar = () => within(document.querySelector<HTMLElement>(".shell-bar__context")!);
+
+/** The message box's edged field: `data-expanded` on it is the two-row form. */
+const field = () => document.querySelector<HTMLElement>(".composer__field")!;
 
 /** The line under the message box: found once it is there, then read fresh each time. */
 const statusLine = async () => {
@@ -140,6 +153,92 @@ describe("the composer", () => {
     await waitFor(() => expect(phone).toHaveValue(""));
   });
 
+  it("the microphone only says that voice input is coming", async () => {
+    const u = user();
+    shop();
+    const input = await box();
+    await u.type(input, "half");
+    await u.click((await composer()).getByRole("button", { name: "Voice input" }));
+    expect(await screen.findByText(VOICE_SOON)).toBeInTheDocument();
+    expect(VOICE_SOON).toBe("Voice input is coming soon.");
+    // Nothing else happened: the words are still there and nothing was sent.
+    expect(input).toHaveValue("half");
+    expect(screen.queryAllByTestId("message").some((m) => /half/.test(m.textContent))).toBe(false);
+  });
+
+  it("the round controls are one kind: plus, then the words, then microphone and Send", async () => {
+    shop();
+    const input = await box();
+    const inside = await composer();
+    const controls = [
+      inside.getByRole("button", { name: "Attach and commands" }),
+      inside.getByRole("button", { name: "Voice input" }),
+      await sendButton(),
+    ];
+    for (const control of controls) {
+      expect(control).toHaveClass("polvo-icon-button", "composer__control");
+      expect(field()).toContainElement(control);
+    }
+    // In the page's order: plus, the box, the microphone, Send. Nothing is running, so no Stop.
+    const order = [controls[0]!, input, controls[1]!, controls[2]!];
+    for (let i = 1; i < order.length; i++) {
+      expect(
+        order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    expect(await stopButton()).toBeNull();
+  });
+
+  it("while it works, Stop is a round outlined button of Send's kind, between microphone and Send", async () => {
+    renderApp(`/chat/${threadOf(AGENT.polResearch)}`, { spaceId: SPACE.polvera, resume: false });
+    await box();
+    await waitFor(async () => expect(await stopButton()).toBeInTheDocument());
+    const stop = (await stopButton())!;
+    const send = await sendButton();
+    const mic = (await composer()).getByRole("button", { name: "Voice input" });
+    // Same round control and the same size class as Send; the kit's danger variant is the flame
+    // outline. That the two circles measure the same is CSS (chat.css), which jsdom does not lay out.
+    expect(stop).toHaveClass("polvo-icon-button", "composer__control", "polvo-button--danger");
+    expect(send).toHaveClass("polvo-icon-button", "composer__control", "polvo-button--sky");
+    expect(stop.parentElement).toBe(send.parentElement);
+    expect(mic.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(stop.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The line that says a message will wait is under the box, not in it.
+    const hint = screen.getByText(/is working\. What you send now waits its turn\./);
+    expect(screen.getByTestId("composer")).toContainElement(hint);
+    expect(field()).not.toContainElement(hint);
+  });
+
+  it("takes the two-row form for more than one line, and the one-row form once emptied", async () => {
+    const u = user();
+    shop();
+    const input = await box();
+    expect(field()).not.toHaveAttribute("data-expanded");
+    // A short line stays one row. (Whether a long line wrapped is measured, and jsdom measures
+    // nothing: `wraps` below is that rule.)
+    await u.type(input, "alpha");
+    expect(field()).not.toHaveAttribute("data-expanded");
+    await u.keyboard("{Shift>}{Enter}{/Shift}");
+    expect(field()).toHaveAttribute("data-expanded", "true");
+    // The same box, still focused, with the caret where it was.
+    expect(input).toHaveFocus();
+    expect(input).toBe(await box());
+    await u.keyboard("omega");
+    expect(input).toHaveValue("alpha\nomega");
+    await u.clear(input);
+    expect(field()).not.toHaveAttribute("data-expanded");
+    expect(input).toHaveFocus();
+  });
+
+  it("a line has wrapped when the box measures more than a line and a half", () => {
+    // 16px text at 1.55, 10px of padding above and below.
+    expect(wraps(45, 24.8, 20)).toBe(false);
+    expect(wraps(70, 24.8, 20)).toBe(true);
+    // No stylesheet (a line height of "normal"): never a guess.
+    expect(wraps(500, Number.NaN, 20)).toBe(false);
+    expect(wraps(70, 24.8, Number.NaN)).toBe(true);
+  });
+
   it("attaches a picture, shows it before sending, and sends it with the message", async () => {
     const u = user();
     const { container } = shop();
@@ -154,8 +253,11 @@ describe("the composer", () => {
     await waitFor(() => expect(strip.querySelector(".is-ready")).not.toBeNull());
     // A picture alone is a message.
     expect(await sendButton()).toBeEnabled();
+    // Pictures take the two-row form; without them (and without words) it is one row again.
+    expect(field()).toHaveAttribute("data-expanded", "true");
     await u.click(within(strip).getByRole("button", { name: "Remove mug.png" }));
     expect(screen.queryByRole("list", { name: "Pictures to send" })).toBeNull();
+    expect(field()).not.toHaveAttribute("data-expanded");
     expect(await sendButton()).toBeDisabled();
 
     fireEvent.change(input, { target: { files: [file] } });

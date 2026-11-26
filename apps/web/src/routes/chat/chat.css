@@ -1200,58 +1200,112 @@
   }
 }
 
-/* ---- composer: one pill-edged field, a round sky button to send ---- */
+/* ---- composer: one pill-edged field, round controls of one size ---- */
 
 .composer {
   display: grid;
   gap: var(--polvo-space-1);
+}
+/* One row while the words fit on a line: "+", the words, then the microphone, Stop and Send.
+   The slash list and the pictures, when there are any, sit above on rows of their own. */
+.composer__field {
+  --composer-control: var(--polvo-control-h-md);
+  --composer-inset: var(--polvo-space-2);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "slash slash slash"
+    "pictures pictures pictures"
+    "plus box actions";
+  align-items: center;
+  column-gap: var(--polvo-space-1);
   padding: var(--polvo-space-1);
   background-color: var(--polvo-field-bg);
   border: var(--polvo-control-border) solid var(--polvo-border-strong);
+  /* a pill: half the height of one row. A length, not the pill token, so it can ease to the
+     rounded rectangle below. */
+  border-radius: calc(
+    var(--composer-control) / 2 + var(--polvo-space-1) + var(--polvo-control-border) + 1px
+  );
+  transition: border-radius var(--polvo-duration-fast) var(--polvo-ease-standard);
+}
+/* More than one line, or pictures (Composer.tsx sets the attribute): the words take the whole
+   width and the controls move to a row under them. Same elements, other areas. */
+.composer__field[data-expanded="true"] {
+  --composer-inset: var(--polvo-space-3);
+  grid-template-areas:
+    "slash slash slash"
+    "pictures pictures pictures"
+    "box box box"
+    "plus . actions";
+  border-radius: var(--polvo-radius-xl);
+}
+/* the open slash list is a block on top: a pill cannot hold it */
+.composer__field.has-commands {
   border-radius: var(--polvo-radius-xl);
 }
 /* the edge turns ink while you write in it */
-.composer:focus-within {
+.composer__field:focus-within {
   border-color: var(--polvo-text);
 }
-.composer__row {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--polvo-space-1);
+.composer__field > .slash {
+  grid-area: slash;
 }
-.composer__row > .polvo-field {
-  flex: 1;
+.composer__field > .composer__pictures {
+  grid-area: pictures;
+}
+.composer__field > .composer__plus {
+  grid-area: plus;
+}
+.composer__field > .polvo-field {
+  grid-area: box;
   min-width: 0;
 }
-.composer__row > .polvo-icon-button {
+.composer__actions {
+  grid-area: actions;
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+}
+/* "+", the microphone, Stop and Send are one size. Stop is the kit's danger button (a flame
+   outline, quiet until pressed), so its circle is exactly Send's. */
+.composer__control.polvo-icon-button {
   flex: none;
-  width: 44px;
-  height: 44px;
+  width: var(--composer-control);
+  height: var(--composer-control);
 }
-/* stopping ends the work: flame, quiet until pressed */
-.composer__stop.polvo-icon-button {
-  --_fg: var(--polvo-danger);
-  --_bg-hover: var(--polvo-danger-subtle);
-  --_bg-active: var(--polvo-danger-subtle);
-  color: var(--polvo-danger);
-}
-/* the box is the composer's own surface: no second border, no second focus ring */
+/* the box is the composer's own surface: no border of its own, no second focus ring. No border
+   width either: the kit sets the height to the text's, and a border would leave it two pixels
+   short, which is a scrollbar on an empty box. */
 .composer__box.polvo-textarea,
 .composer__box.polvo-textarea:hover:not(:disabled),
 .composer__box.polvo-textarea:focus {
-  min-height: 44px;
+  min-height: var(--composer-control);
   max-height: 40vh;
-  padding: calc(var(--polvo-space-2) + 3px) var(--polvo-space-2);
+  padding: calc(var(--polvo-space-2) + 2px) var(--composer-inset);
+  /* past the tallest it gets it scrolls (wheel, touch, keys) with no bar drawn */
   overflow-y: auto;
+  scrollbar-width: none;
   font-size: var(--polvo-text-md);
   background: transparent;
-  border-color: transparent;
+  border: 0;
+  border-radius: 0;
   box-shadow: none;
   outline: none;
 }
+.composer__box.polvo-textarea::-webkit-scrollbar {
+  display: none;
+}
+/* a long name in the placeholder is cut, not wrapped under the row */
+.composer__box.polvo-textarea::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* under the box, so a line of help never changes the box's shape */
 .composer__hint {
   margin: 0;
-  padding: 0 var(--polvo-space-3) var(--polvo-space-1);
+  padding: 0 var(--polvo-space-3);
   font-size: var(--polvo-text-xs);
   color: var(--polvo-text-muted);
 }
