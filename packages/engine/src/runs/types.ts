@@ -124,13 +124,15 @@ export interface EngineRuns extends RunService {
   /**
    * A short answer from the session's own agent, in its own conversation (no tools, no edits):
    * the raw result text, not redacted. Null when it cannot be asked or the run failed. `ref` names
-   * the spend row, e.g. `writeup:<sessionId>`. `fork`: on a copy of the conversation (null when the
-   * harness cannot fork); `timeoutMs` caps the run.
+   * the spend row, e.g. `writeup:<sessionId>`. `fork: true`: on a copy of the conversation (null
+   * when the harness cannot fork). `fork: "prefer"`: on a copy where the harness can fork, else in
+   * the conversation itself under the folder's run lock (null while a run holds the folder).
+   * `timeoutMs` caps the run.
    */
   ask(
     space: SpaceRef,
     sessionId: string,
-    o: { prompt: string; ref: string; fork?: boolean; timeoutMs?: number },
+    o: { prompt: string; ref: string; fork?: boolean | "prefer"; timeoutMs?: number },
   ): Promise<string | null>;
   onFinished(fn: (run: FinishedRun) => void | Promise<void>): Disposable;
   setHooks(hooks: RunHooks): void;

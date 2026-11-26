@@ -9,11 +9,15 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
-import { listSessionMessages, updateWorkspace } from "@polvo/db";
+import { getSession, listSessionMessages, listSessionRuns, updateWorkspace } from "@polvo/db";
 
+import { createSecretRedactor } from "../../src/index.js";
 import {
+  FALLBACK_NO_ANSWER,
+  FALLBACK_UNUSABLE,
   commitMessageOf,
   composePrBody,
+  createWriteups,
   defuse,
   defuseCommitBody,
   fallbackWriteup,
@@ -164,6 +168,52 @@ describe("writeup parsing", () => {
       agentName: "Quill",
     });
     expect(dirty).toContain(`passed on this commit (${tip.slice(0, 12)}) with uncommitted changes on top`);
+  });
+});
+
+describe("the plain writeup says why it is plain", () => {
+  const facts = { kind: "pr" as const, files: ["apps/web/src/a.ts"], baseBranch: "dev", chatTitle: "x", agentName: "Quill" };
+  const asking = (answer: string | null) => {
+    const seen: { fork?: boolean | "prefer" }[] = [];
+    const w = createWriteups({
+      redactor: createSecretRedactor({ secrets: [] }),
+      ask: async (_space, _sessionId, o) => {
+        seen.push(o);
+        return answer;
+      },
+    });
+    return { seen, writeup: () => w.writeup({ id: "s" } as never, "session", facts) };
+  };
+
+  it("not blaming the agent when it gave no answer, and saying so when its answer was unusable", async () => {
+    expect(fallbackWriteup(facts).summary.endsWith(FALLBACK_NO_ANSWER)).toBe(true);
+    expect(fallbackWriteup(facts, { unusable: true }).summary.endsWith(FALLBACK_UNUSABLE)).toBe(true);
+    expect(fallbackWriteup(facts).summary).not.toMatch(/did not describe/);
+
+    const none = asking(null);
+    const w1 = await none.writeup();
+    expect(none.seen).toEqual([expect.objectContaining({ fork: "prefer" })]);
+    expect(w1.fromAgent).toBe(false);
+    expect(w1.summary).toContain(FALLBACK_NO_ANSWER);
+
+    const bad = asking("Done! I changed it.");
+    const w2 = await bad.writeup();
+    expect(w2.summary).toContain(FALLBACK_UNUSABLE);
+
+    const good = asking(JSON.stringify(GOOD));
+    expect((await good.writeup()).fromAgent).toBe(true);
+  });
+
+  it("the PR body of a plain writeup reports no account of commands, not an empty one", () => {
+    const tip = "a".repeat(40);
+    const body = composePrBody(fallbackWriteup(facts), { checks: null, tipSha: tip, chatTitle: "x", agentName: "Quill" });
+    expect(body).toContain("- Commands the agent ran: not reported.");
+    expect(body).not.toContain("reports no commands");
+    expect(body).toContain("The description was built from the file list.");
+    const empty = parseWriteup(JSON.stringify({ ...GOOD, testsRun: [] }))!;
+    expect(composePrBody(empty, { checks: null, tipSha: tip, chatTitle: "x", agentName: "Quill" })).toContain(
+      "- The agent reports no commands of its own.",
+    );
   });
 });
 
@@ -526,7 +576,7 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
     expect(nextRemoteNames("polvo/x", "abcdef1234")).toHaveLength(5);
   });
 
-  it("the writeup ask runs on a fork and does not hold the chat; no fork, no ask (M4)", async () => {
+  it("the writeup ask runs on a fork where the harness can fork, and does not hold the chat (M4)", async () => {
     const ws = await t.workspace();
     const agent = await t.agent({ name: "Quill", defaultWorkspaceId: ws.id });
     const ref = await t.engine.threads.open(t.space, agent.id);
@@ -554,21 +604,118 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
     expect(meanwhile.req.conversationId).toBe(ask.req.conversationId);
     open = true;
     expect((await keeping).message.split("\n")[0]).toBe(GOOD.commit.subject);
+  });
 
-    // A harness that cannot fork is not asked: the plain writeup, and no run.
-    await say(ref.threadId, "more", [
-      { writeFile: { path: "src/greeting.ts", content: "export const hi = 2;\n" } },
+  it("a harness that cannot fork is asked in the conversation itself, read-only (Codex, Cursor)", async () => {
+    const ws = await t.workspace();
+    const remote = path.join(t.dataDir, "remotes", `${ws.id}.git`);
+    mkdirSync(remote, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+    await updateWorkspace(t.space, ws.id, { remoteUrl: remote });
+    const agent = await t.agent({ name: "Quill", defaultWorkspaceId: ws.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await say(ref.threadId, "greet", [
+      { writeFile: { path: "src/greeting.ts", content: "export const hi = 1;\n" } },
       ...fakeScripts.reply("ok"),
     ]);
+    const conversation = (await getSession(t.space, ref.sessionId))!.conversationId;
+    expect(conversation).toBeTruthy();
     const caps = fake.capabilities as { fork?: boolean };
     caps.fork = false;
     try {
+      const messages = (await listSessionMessages(t.space, ref.sessionId)).length;
+      const runs = (await listSessionRuns(t.space, ref.sessionId)).length;
+      // Keep: the agent is asked on its own conversation and its subject is the commit. The
+      // harness answers in a conversation with a new id, as a resume may.
+      fake.script([
+        { emit: { kind: "conversation", id: "after-the-ask" } },
+        ...fakeScripts.reply(JSON.stringify(GOOD)),
+      ]);
+      const kept = await t.engine.sessions.commit(t.space, ref.sessionId, { by: by() });
+      const ask = lastAsk();
+      expect(ask.mode).toBe("resume");
+      expect(ask.req.fork).toBeUndefined();
+      expect(ask.req.conversationId).toBe(conversation);
+      // Read-only: no edits, no commands, no tools, no network, never without asking.
+      expect(ask.req).toMatchObject({ purpose: "summary", permission: "read", mcp: null, network: false, autonomy: false });
+      expect(ask.req.limits.timeoutMs).toBeLessThanOrEqual(90_000);
+      expect(ask.req.prompt).toMatch(/reviewers/);
+      expect(kept.message.split("\n")[0]).toBe(GOOD.commit.subject);
+      // The conversation id is stored as a turn stores it; the ask is no chat turn.
+      expect((await getSession(t.space, ref.sessionId))!.conversationId).toBe("after-the-ask");
+      expect((await listSessionMessages(t.space, ref.sessionId)).length).toBe(messages);
+      expect((await listSessionRuns(t.space, ref.sessionId)).length).toBe(runs);
+
+      // A pull request: the title and the summary are the agent's.
+      fake.script(fakeScripts.reply(JSON.stringify(GOOD)));
+      const asked = await t.engine.sessions.requestPr(t.space, ref.sessionId, { by: by() });
+      expect(lastAsk().req.fork).toBeUndefined();
+      expect(lastAsk().req.permission).toBe("read");
+      const card = await t.engine.approvals.get(t.space, asked.approvalId);
+      expect(card.binding).toMatchObject({ kind: "pr", title: GOOD.prTitle });
+      const body = (card.binding as { body: string }).body;
+      expect(body).toContain(GOOD.summary);
+      expect(body).not.toContain(FALLBACK_NO_ANSWER);
+
+      // The next turn continues where the ask left the conversation.
+      const next = await say(ref.threadId, "are you there?", fakeScripts.reply("yes"));
+      expect(next.req.conversationId).toBe("after-the-ask");
+      expect(fake.calls.find((x) => x.req.runId === next.runId)!.mode).toBe("resume");
+    } finally {
+      caps.fork = true;
+    }
+  });
+
+  it("no ask while a run holds the folder, and none on a harness that cannot resume", async () => {
+    const ws = await t.workspace();
+    const agent = await t.agent({ name: "Quill", defaultWorkspaceId: ws.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await say(ref.threadId, "greet", [
+      { writeFile: { path: "src/greeting.ts", content: "export const hi = 1;\n" } },
+      ...fakeScripts.reply("ok"),
+    ]);
+    const caps = fake.capabilities as { fork?: boolean; resume: boolean };
+    caps.fork = false;
+    try {
+      // A run of the chat is going: the ask in the conversation is not made and does not wait.
+      let open = false;
+      fake.script(() =>
+        (function* () {
+          while (!open) yield { sleepMs: 10 } as FakeStep;
+          yield* fakeScripts.reply("ok");
+        })() as unknown as FakeStep[],
+      );
+      const sent = await t.engine.threads.send(t.space, ref.threadId, { text: "work", origin: owner(t.ownerId) });
+      if (sent.kind !== "started") throw new Error("not started");
+      await until(() => fake.calls.some((x) => x.req.runId === sent.runId), "the run");
       const before = fake.calls.length;
-      const plain = await t.engine.sessions.commit(t.space, ref.sessionId, { by: by() });
+      const asked = t.engine.runs.ask(t.space, ref.sessionId, {
+        prompt: "say hi",
+        ref: `writeup:${ref.sessionId}`,
+        fork: "prefer",
+        timeoutMs: 90_000,
+      });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const hung = new Promise((r) => (timer = setTimeout(() => r("hung"), 5_000)));
+      expect(await Promise.race([asked, hung])).toBeNull();
+      clearTimeout(timer);
       expect(fake.calls.length).toBe(before);
+      open = true;
+      await t.done(sent.runId);
+
+      // A harness that can neither fork nor resume is not asked: the plain writeup, and no run.
+      await say(ref.threadId, "more", [
+        { writeFile: { path: "src/greeting.ts", content: "export const hi = 2;\n" } },
+        ...fakeScripts.reply("ok"),
+      ]);
+      caps.resume = false;
+      const calls = fake.calls.length;
+      const plain = await t.engine.sessions.commit(t.space, ref.sessionId, { by: by() });
+      expect(fake.calls.length).toBe(calls);
       expect(plain.message.split("\n")[0]).toBe("chore: update src/greeting.ts");
     } finally {
       caps.fork = true;
+      caps.resume = true;
     }
   });
 });
