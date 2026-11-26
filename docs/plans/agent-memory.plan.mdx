@@ -1,0 +1,57 @@
+---
+slug: agent-memory
+name: "Agent memory: MEMORY.md in context and a shared knowledge folder"
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Agent memory — Execution Plan
+
+Each agent has a memory folder today, but nothing from it reaches the model unless the agent
+opens it. This plan makes `MEMORY.md` the hub polvo hands the agent at the start of a
+conversation, lets the owner see and undo memory changes, and adds a folder the agents of a space
+share. The design and the decisions are in [agent-memory.design.md](./agent-memory.design.md).
+
+<PhaseTimeline src="./agent-memory.flow.yaml" />
+
+## What ships
+
+| Piece | In short |
+| --- | --- |
+| `MEMORY.md` in context | Injected with the first message of a segment, and again after a compaction. Cut at 500 lines or 70 KB. Not in the system prompt, not on every turn |
+| Seeing it | The run shows "memory: N files changed" with a diff and an undo. The agent page lists the folder with sizes |
+| Quiet writes | Codex and Antigravity edit inside the agent's own memory folder without asking |
+| `_shared/` | One folder per space, written by every trusted run, one subject per file. Its `INDEX.md` is injected too, cut at 200 lines or 20 KB |
+| `qmd` spike | Numbers for a Linux build and BM25 search. Nothing shipped from it |
+
+## Flow
+
+<ExecutionFlowchart src="./agent-memory.flow.yaml" />
+
+Three steps start together after approval: the index reader, the ACP rule and the spike. The
+injection and the memory API both build on the reader. `_shared/` comes last because it touches
+the same engine and ACP files as the steps before it.
+
+## Work
+
+<TodoList src="./agent-memory.flow.yaml" />
+
+## Not in this flow
+
+- `qmd` search for agents, consolidation, embeddings: later flows, after this one has run for a
+  while.
+- Skills written by agents: later, as proposals in the app that go to the owner's review queue.
+- Editing memory in the app: after read, diff and undo.
+
+## Risks
+
+- **Cost of the hub.** A full `MEMORY.md` is about 17,500 tokens and a full shared index about
+  5,000, paid once per segment and cached after. The app shows the size so growth is visible.
+- **A wrong or planted note** comes back in every later conversation. The control is the diff and
+  the undo on the run, not a filter.
+- **The sandbox move.** The planned port to another sandbox will mount only the shared folder and
+  the agent's own. `knowledgeDir` is passed the same way as `memoryDir` so that port changes one
+  place.
+- **Not verified by running:** that Codex and Antigravity ask for each memory write today, and
+  that every harness keeps the first message intact for a whole segment. The live check covers
+  both.

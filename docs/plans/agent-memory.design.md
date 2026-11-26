@@ -3,7 +3,7 @@
 A plan, not a build. It covers three things: what polvo does with agent memory today, a
 `MEMORY.md` each agent keeps and that reaches its context on its own, and a knowledge folder the
 agents of a space share. The owner settled the questions on 2026-11-26: section 9 records the
-decisions. No flow file yet.
+decisions. The flow is `agent-memory.flow.yaml`, beside this file.
 
 Code citations are `path:line` at `origin/dev` `99cdc13d`. Marks: **[code]** read in the code, not
 run; **[measured]** measured on a development Mac on 2026-11-26; **[source]** from the linked
