@@ -69,7 +69,7 @@ steps:
     title: "acp: decideByRules allows an edit whose every path is inside the agent's own memory folder, in trusted runs; anything else still asks"
     depends_on: ["plan-approval"]
     artifacts: ["packages/acp/src/bridge.ts", "packages/acp/test/"]
-    status: doing
+    status: done
 
   - id: qmd-spike
     phase: implement
