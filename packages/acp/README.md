@@ -34,7 +34,7 @@ const harness = createAcpHarness(codexProfile, {
 | `src/local.ts` | **the only file that touches the host**: pinned artifacts, homes, the control-file strip, argv and env, and the kernel's duplex launcher. Sandcrab replaces this file and the transport. |
 | `src/computer.ts` | a computer run's checks: pinned artifacts under the harness root, the engine's env unchanged. Pure. |
 | `src/harness.ts` | `createAcpHarness`: start, resume, prepare, probe, models, billing, approvals, `withUpstreamAuth`, the sign-in loan. |
-| `src/settings.ts` | the `approvals` plugin setting, shared by every ACP plugin. |
+| `src/settings.ts` | the `approvals` plugin setting, shared by every ACP plugin, and the own-sign-in opt-in (`ownLoginSettingsField`, Codex and Antigravity). |
 | `src/login.ts` | `AcpLoginRecipe`: the shape of the engine's file sign-in recipe, which a plugin exports for `apps/api` (a plugin never imports the engine), with `plainText` and `loginEnv` for writing one. |
 | `src/testing.ts` | `@polvo/acp/testing`: scripts for the kernel's fake agent and conformance fixtures. |
 
@@ -106,8 +106,9 @@ before hardening finished, or after the run failed or was cancelled, is refused 
    or the run's folder → reject (a string check, nothing more);
 5. no `RunPermissions` service → reject;
 6. `unasked` (the engine's gate set `req.autonomy`, or `approvals: "auto"` on an agent with no
-   model-proxy route, for a run with its own non-root user) → allow, recorded with
-   `RunPermissions.allowed`;
+   model-proxy route, for a run with its own non-root user, unless the plugin's own-sign-in opt-in
+   is on: then the engine's gate is asked for `auto` too and only `req.autonomy` counts) → allow,
+   recorded with `RunPermissions.allowed`;
 7. otherwise `RunPermissions.ask`: the owner's card or a stored rule.
 
 Options are picked by kind: `allow_once` to allow (none offered: reject), `reject_once` to reject
@@ -163,12 +164,16 @@ A computer run (`req.computer.box`, set only by the engine's gate, on top of `re
 never an untrusted or summary run: `acpComputerRun`) gets what the Claude `cli` transport
 guarantees one (`src/computer.ts`), or is not started:
 
-- A profile without `computer` refuses it before anything is spawned (`retry: false`). Codex and
-  Antigravity do: each replaces HOME with a per-run folder, so the computer's HOME (tool homes,
-  the agent's own `~/.gitconfig`) never reaches their commands, and what they pass on to a command
-  (the broker's variables) is unchecked. The engine sends neither one a computer run today (no
-  `capabilities.autonomy`).
-- With `computer: { hostBins }` (Claude): every pinned artifact must resolve under
+- A profile without `computer` refuses it before anything is spawned (`retry: false`).
+- Codex and Antigravity get one only behind their plugin's own-sign-in opt-in
+  (`ownLoginAutonomy`, below): they have no model-proxy route, so the engine's gate lets them
+  through on that opt-in alone. For a computer run their profile keeps the engine's HOME (the
+  computer's) and PATH, and their own state apart: Codex's `CODEX_HOME` is the space's state
+  folder, agy's `--gemini-dir` the run's own (a `~/.gemini` in the computer's HOME is not read:
+  probed). Codex gets `CODEX_CONFIG` with `shell_environment_policy` inherit all, default excludes
+  off, the API key excluded, so the broker's, proxy and git variables reach `git` and `gh`; agy
+  passes its whole env on (spike 3, A4).
+- With `computer: { hostBins }` (Claude, Codex: node; Antigravity: none): every pinned artifact must resolve under
   `/opt/polvo-harness` (`HARNESS_ROOT`, as `computerBin` on `cli`; `..` folded), except the
   `hostBins` (node from the build path), which must lie outside every folder the run can write
   (workdir, extra folders, memory, HOME, the run's folder, the state folder, TMPDIR); the program
@@ -179,6 +184,17 @@ guarantees one (`src/computer.ts`), or is not started:
 - Permissions: as for any run. A gate-approved run (`req.autonomy`) gets `allow_once` for every
   request the order above reaches at step 6, each noted with `RunPermissions.allowed`; it is never
   asked, and no bypass mode or option is ever chosen.
+
+### The own-sign-in opt-in
+
+`AcpPluginOptions.ownLoginAutonomy` (the plugin's `ownLoginAutonomy` setting, `off`/`on`, via
+`ownLoginSettingsField` / `ownLoginFromSettings`) is for an agent with no model-proxy route. Set,
+the harness has a `Harness.ownLoginAutonomy` getter: `true` only while the setting is on and the
+sign-in lent is the space's own (`space`) or a stored key (`secret`); before any sign-in was lent it
+is the setting (a developer's `login` exists only in development, where the gate always says no). A
+gate-approved run lent any other kind is refused. With the opt-in on, `unasked` drops its
+`approvals: "auto"` shortcut, so the engine's gate and the host never disagree. Unset (Claude), the
+getter is absent and nothing changes.
 
 Every run start logs `harness run start` with `runId`, `harness` (the profile id), `transport:
 "acp"`, `computer` and `autonomy`; the Claude plugin's `cli` harness logs the same line with

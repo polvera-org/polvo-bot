@@ -510,6 +510,17 @@ function requiredBy(ctx: MockContext, id: string): AutomationRow[] {
 export const autonomyUnsupported = (name: string): string =>
   `${name} cannot work without asking in polvo. What its own skip-permissions mode does to the deny rules and to polvo's tools has not been checked, so its runs ask as usual. Where its plugin has an Approvals setting, "auto" there lets it answer its own requests.`;
 
+/** As the engine's `ownLoginOff`: Codex or Antigravity, whose own-sign-in opt-in is off. */
+export const ownLoginOff = (name: string): string =>
+  `${name} works without asking only once "Work without asking on this sign-in" is on in its plugin settings: its sign-in is in the run's environment, with no model proxy in between. Its runs ask as usual.`;
+
+/** As the engine's `harnessAutonomyRefusal`: Claude always may; Codex and Antigravity behind their opt-in. */
+function autonomyRefusal(ctx: MockContext, pluginId: string, h: { id: string; name: string }): string | null {
+  if (h.id === "claude") return null;
+  if (h.id !== "codex" && h.id !== "antigravity") return autonomyUnsupported(h.name);
+  return stateOf(ctx, pluginId).config.ownLoginAutonomy === "on" ? null : ownLoginOff(h.name);
+}
+
 /** `GET /agent-editor/options` programs: every harness plugin, switched on or not, and why not ready. */
 export function programOptions(ctx: MockContext): AgentProgramOption[] {
   const out: AgentProgramOption[] = [];
@@ -534,9 +545,9 @@ export function programOptions(ctx: MockContext): AgentProgramOption[] {
         // always take more folders, Cursor only on a 2026.x CLI. The mock plays an older Cursor
         // CLI, so the single-folder note has a harness to show on.
         manyFolders: h.id !== "cursor",
-        // As the real harnesses' `capabilities.autonomy`: Claude Code only (D3, 2026-11-20).
-        autonomy: h.id === "claude",
-        autonomyReason: h.id === "claude" ? null : autonomyUnsupported(h.name),
+        // As the real API: Claude Code, and Codex or Antigravity once their opt-in is on.
+        autonomy: autonomyRefusal(ctx, m.id, h) === null,
+        autonomyReason: autonomyRefusal(ctx, m.id, h),
       });
   }
   return out;

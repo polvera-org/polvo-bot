@@ -849,6 +849,24 @@ describe("approvals and transport", () => {
     expect(document.querySelector("select")).toBeNull();
   });
 
+  it.each([
+    ["codex", "Codex", "ChatGPT sign-in"],
+    ["antigravity", "Antigravity", "Google sign-in"],
+  ])("%s: work without asking on this sign-in is off by default; on warns that the agent can copy it", async (id, name, signIn) => {
+    const user = userEvent.setup();
+    renderApp(`/plugins/${id}`, polvera);
+    await screen.findByRole("heading", { level: 1, name: new RegExp(name) });
+    const field = await screen.findByRole("combobox", { name: "Work without asking on this sign-in" });
+    expect(field).toHaveTextContent("Off");
+    expect(screen.getByText(new RegExp(`can then read and copy this space's ${signIn}`))).toBeInTheDocument();
+    const warning = "The agent works without asking and can read and copy this space's sign-in or key. The sandbox and the network allowlist are the only boundary.";
+    expect(screen.queryByText(warning)).toBeNull();
+    await user.click(field);
+    await user.click(await screen.findByRole("option", { name: "On" }));
+    const shown = await screen.findByText(warning);
+    expect(shown.closest(".schema-form__warn")).toHaveAttribute("role", "status");
+  });
+
   it("Antigravity says what Ask means there: commands, changes outside its folder and tool calls, not edits inside it", async () => {
     renderApp("/plugins/antigravity", polvera);
     expect(
