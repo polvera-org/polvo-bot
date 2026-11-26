@@ -11,12 +11,13 @@ import {
   Intake,
   ManagedWorkspaces,
   Redact,
+  RunNetwork,
+  RunPermissions,
   Runs,
   Sandbox,
   Sessions,
   Tools,
 } from "@polvo/kernel";
-import { RunNetwork, RunPermissions } from "@polvo/kernel/harness";
 
 import { createApprovals } from "../approvals/index.js";
 import type { EngineApprovals } from "../approvals/index.js";

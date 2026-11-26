@@ -2,8 +2,7 @@
 // input) and an ACP agent's (kind, title, input, diff). One card for both, Claude's byte for byte
 // as it was; one `askRequest` behind the MCP tool and the `RunPermissions` service.
 import { describe, expect, it } from "vitest";
-import type { SpaceRef } from "@polvo/kernel";
-import type { RunPermissionRequest } from "@polvo/kernel/harness";
+import type { RunPermissionRequest, SpaceRef } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 
 import {

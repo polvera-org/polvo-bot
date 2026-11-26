@@ -15,10 +15,11 @@ import type {
   HarnessHealth,
   Logger,
   RunHandle,
+  RunPermissionsService,
   RunRequest,
   SpaceRef,
 } from "@polvo/kernel";
-import { failedHandle, type RunPermissionsService } from "@polvo/kernel/harness";
+import { failedHandle } from "@polvo/kernel/harness";
 
 import type { AuthLender, ClaudeAuth } from "./auth.js";
 import { writeSkillsPlugin } from "./files.js";

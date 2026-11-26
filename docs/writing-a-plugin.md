@@ -79,7 +79,8 @@ sandbox.
 
 The service ids are the `serviceKey` ids in `packages/kernel/src/services.ts`: `runs`, `tools`,
 `approvals`, `sessions`, `budget`, `channel-intake`, `audit`, `redact`, `bundled-agents`,
-`managed-workspaces` and `sandbox`, plus `plugin-failures` in `packages/kernel/src/guard.ts`.
+`managed-workspaces`, `sandbox`, `run-network` and `run-permissions`, plus `plugin-failures` in
+`packages/kernel/src/guard.ts`.
 
 ### Scoped services
 

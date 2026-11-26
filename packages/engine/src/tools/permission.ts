@@ -17,8 +17,12 @@
 import path from "node:path";
 
 import { clip, isRecord } from "@polvo/base";
-import type { Logger, SpaceRef } from "@polvo/kernel";
-import type { RunPermissionRequest, RunPermissionsService } from "@polvo/kernel/harness";
+import type {
+  Logger,
+  RunPermissionRequest,
+  RunPermissionsService,
+  SpaceRef,
+} from "@polvo/kernel";
 import { getSpaceSettings } from "@polvo/db";
 
 import type { ApprovalView, EngineApprovals, RememberChoice } from "../approvals/index.js";
