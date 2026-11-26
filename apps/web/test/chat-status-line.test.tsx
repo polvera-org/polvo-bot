@@ -376,6 +376,7 @@ describe("the status line on screen", () => {
       live: !r,
       prompt: null,
       sessionId,
+      memory: null,
     });
 
   const FOLDERS: LineFolder[] = [

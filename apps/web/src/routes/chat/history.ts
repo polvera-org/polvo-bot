@@ -5,6 +5,7 @@ import type {
   MessageDto,
   RunDto,
   RunEvent,
+  RunMemoryDto,
   SessionDetail,
   ThreadDividerReason,
   ThreadItem,
@@ -134,6 +135,8 @@ export type Row =
       prompt: MessageDto | null;
       /** The conversation the run belongs to (whose changes it can keep). */
       sessionId: string | null;
+      /** What the run changed in its agent's memory; null when nothing. */
+      memory: RunMemoryDto | null;
     }
   | { kind: "routine"; id: string; at: string; run: AutomationRunDto; summary: string | null }
   | { kind: "note"; id: string; at: string; note: ChildNoteCard };
@@ -205,6 +208,7 @@ export function buildTimeline({ history, live }: TimelineInput): Row[] {
       live: live?.runId === runId,
       prompt,
       sessionId: prompt?.sessionId ?? run?.sessionId ?? null,
+      memory: run?.memory ?? null,
     };
   };
 
