@@ -21,6 +21,11 @@ internals in [the plugin's README](../packages/plugins/github/README.md) and in
   with a `needs-human` label on the pull request, and as a notification on your phone if you
   turned those on.
 
+Wren and Bram are the same two agents your main agent has on its team. Switching a repository
+on uses the ones in the space, and adds the one that is missing. An agent it adds joins the team
+under your main agent, so the main agent can ask it in a chat too. One that was in the space
+already keeps the lines you drew, and a space with no main agent gets no line.
+
 Polvo **never approves, requests changes, merges, or pushes to your branch.** With the
 [agent's computer](#the-agents-computer-real-git-and-gh) on, your own agents also push their own
 branches and open pull requests with this account; they still do not merge.
