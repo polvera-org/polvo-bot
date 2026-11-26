@@ -89,6 +89,58 @@ const healthRatchet = [
   { files: ["packages/pages/src/{markup,tar,validate}.ts"], rules: { complexity: "off" } },
 ];
 
+// ---------- no spawn outside the launcher (docs/plans/project-structure/01-launcher.spec.md) ----------
+//
+// Every process polvo starts goes through a `Launcher` (@polvo/kernel/harness); only the local
+// launcher (packages/kernel/src/harness/local/) imports node:child_process. A local rule, not
+// no-restricted-imports: a later block setting that rule would replace dbBoundary's options.
+const NO_SPAWN = {
+  modules: ["node:child_process", "child_process", "node:cluster", "execa"],
+  // The local launcher's pieces @polvo/kernel/harness still exports for the files below.
+  names: [
+    "dropPrivileges",
+    "withProcessLimits",
+    "withOomScore",
+    "spawnHarness",
+    "SpawnHarnessOptions",
+    "SpawnedHarness",
+    "probeChildCaps",
+    "SETPRIV_BIN",
+    "PRLIMIT_BIN",
+    "CHOOM_BIN",
+    "RUN_OOM_SCORE",
+    "holdRunUser",
+    "withRunUser",
+  ],
+};
+// Exported for eslint-rules/index.test.mjs, which lints probe files with it.
+export const noSpawn = [
+  {
+    files: ["apps/api/src/**/*.ts", "packages/**/src/**/*.ts"],
+    ignores: ["packages/kernel/src/harness/local/**", "**/src/testing/**", "packages/ui/**"],
+    rules: { "polvo/no-spawn": ["error", NO_SPAWN] },
+  },
+  // Legacy: files that still start processes themselves. Each sub-step of step 2 deletes its
+  // lines when the file goes through the launcher; the list is empty, and deleted, after 2f.
+  {
+    files: [
+      // 2b
+      "packages/workspaces/src/proc.ts",
+      // 2c
+      "packages/engine/src/checks/index.ts",
+      "packages/engine/src/sandbox/slot-procs.ts",
+      "packages/engine/src/sandbox/slot-copy.ts",
+      // 2d
+      "packages/engine/src/harness-login/session.ts",
+      "packages/engine/src/harness-login/file.ts",
+      // 2e
+      "packages/engine/src/isolation/probes.ts",
+      "packages/engine/src/isolation/self-test.ts",
+    ],
+    rules: { "polvo/no-spawn": "off" },
+  },
+];
+
 // ---------- health policy (docs/plans/health.design.md, 1.7 and 4.3) ----------
 //
 // The repository's own rules (eslint-rules/). Errors: every health step cleared its paths, and
@@ -111,6 +163,7 @@ const healthPolicy = [
   { files: ["packages/base/src/**/*.ts"], rules: { "polvo/no-helper-copies": "off" } },
   // The process entry and the ops CLI read the environment by design (design 1.7).
   { files: ["apps/api/src/main.ts", "apps/api/src/ops/cli.ts"], rules: { "polvo/no-process-env": "off" } },
+  ...noSpawn,
 ];
 
 // ---------- database boundary ----------

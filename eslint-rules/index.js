@@ -5,6 +5,7 @@
 //   polvo/log-shape         static log messages; `err` holds the thrown value itself
 //   polvo/no-helper-copies  no local copy of an @polvo/base helper
 //   polvo/no-process-env    no `process.env` outside the process entry points
+//   polvo/no-spawn          nothing starts a process outside the local launcher
 //
 // Tests: scripts/eslint-rules.test.mjs (`pnpm test:scripts`).
 
@@ -316,6 +317,80 @@ const noProcessEnv = {
   },
 };
 
+
+// ---------- polvo/no-spawn ----------
+
+/** The module name of a string literal, or null. */
+const literalOf = (node) => (node?.type === "Literal" && typeof node.value === "string" ? node.value : null);
+
+/** `-x`: a negated first argument, a process group to `process.kill`. */
+const isNegated = (node) => node?.type === "UnaryExpression" && node.operator === "-";
+
+const noSpawn = {
+  meta: {
+    type: "problem",
+    docs: { description: "Nothing starts a process outside the local launcher: go through a Launcher (@polvo/kernel/harness)." },
+    schema: [
+      {
+        type: "object",
+        properties: {
+          modules: { type: "array", items: { type: "string" } },
+          names: { type: "array", items: { type: "string" } },
+        },
+        additionalProperties: false,
+      },
+    ],
+    messages: {
+      module: "`{{ name }}` starts processes: go through a Launcher (currentLauncher() or execCapture from @polvo/kernel/harness).",
+      name: "`{{ name }}` is the local launcher's own piece: go through a Launcher (launcher.spawn, launcher.exec, execCapture).",
+      groupKill: "process.kill on a process group: stop it through its LaunchHandle (cancel) or Launcher.sweep.",
+    },
+  },
+  create(context) {
+    const opts = context.options[0] ?? {};
+    const modules = new Set(opts.modules ?? []);
+    const names = new Set(opts.names ?? []);
+    const checkSource = (source, node) => {
+      const name = literalOf(source);
+      if (name !== null && modules.has(name)) context.report({ node, messageId: "module", data: { name } });
+      return name;
+    };
+    const checkNames = (node, from, specifiers) => {
+      if (from !== "@polvo/kernel/harness") return;
+      for (const spec of specifiers) {
+        const imported = spec.type === "ImportSpecifier" ? spec.imported : spec.type === "ExportSpecifier" ? spec.local : null;
+        const name = imported?.type === "Identifier" ? imported.name : literalOf(imported);
+        if (name && names.has(name)) context.report({ node: spec, messageId: "name", data: { name } });
+      }
+    };
+    return {
+      ImportDeclaration(node) {
+        checkNames(node, checkSource(node.source, node), node.specifiers);
+      },
+      ExportNamedDeclaration(node) {
+        if (node.source) checkNames(node, checkSource(node.source, node), node.specifiers);
+      },
+      ExportAllDeclaration(node) {
+        checkSource(node.source, node);
+      },
+      ImportExpression(node) {
+        checkSource(node.source, node);
+      },
+      CallExpression(node) {
+        const callee = node.callee;
+        if (callee.type === "Identifier" && callee.name === "require") checkSource(node.arguments[0], node);
+        if (
+          memberName(callee) === "kill" &&
+          callee.object.type === "Identifier" &&
+          callee.object.name === "process" &&
+          isNegated(node.arguments[0])
+        )
+          context.report({ node, messageId: "groupKill" });
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: "eslint-plugin-polvo" },
   rules: {
@@ -323,5 +398,6 @@ export default {
     "log-shape": logShape,
     "no-helper-copies": noHelperCopies,
     "no-process-env": noProcessEnv,
+    "no-spawn": noSpawn,
   },
 };
