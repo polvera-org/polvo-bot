@@ -6,7 +6,7 @@ The plugin runtime, and every contract a plugin, the engine or the automation ru
 | --- | --- |
 | `@polvo/kernel` | `createKernel`, the extension-point contracts, the service keys and their interfaces, run-event types and schemas |
 | `@polvo/kernel/harness` | The `Launcher` every process starts through, and the helpers for harness adapters: env, JSON lines, timeouts |
-| `@polvo/kernel/testing` | Fakes for everything above and the conformance suites. No database, no network, no test-runner dependency |
+| `@polvo/kernel/testing` | Fakes for everything above and the conformance suites. No database, no network, no test-runner dependency. Tests only: ESLint refuses it in production sources |
 
 Build it before another package's tests import it (`turbo` does: `test` depends on `^build`).
 

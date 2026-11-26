@@ -270,7 +270,7 @@ through the privilege drop, and is the only code that imports `node:child_proces
 `polvo/no-spawn`); a plugin never sees a launcher, only `runHarnessProcess`, `runHarnessDuplex`
 and `execCapture`. `@polvo/kernel/testing` has a fake harness, a fake launcher, a stand-in CLI
 that replays recorded output, and the conformance suites every harness and every launcher must
-pass. See
+pass; ESLint refuses it in production sources, as it does `@polvo/db/testing`. See
 [the kernel README](../packages/kernel/README.md#harness).
 
 **Harnesses over ACP.** Codex, Antigravity and Claude Code's `acp` transport are written on

@@ -307,7 +307,9 @@ line from the core or safety. `pnpm lint` runs them (`lint:root`).
   `Launcher` (`@polvo/kernel/harness`): `execCapture`, `launcher.exec`, `launcher.spawn`. Only
   the local launcher (`packages/kernel/src/harness/local/`) imports `node:child_process`; the
   local rule `polvo/no-spawn` fails the build anywhere else. Tests and scripts are exempt.
-  [patterns.md](patterns.md#run-a-command) has the recipe.
+  The privilege drop and the spawn that `@polvo/kernel/testing` exports are for tests: ESLint
+  refuses that entry in production sources. [patterns.md](patterns.md#run-a-command) has the
+  recipe.
 
 The full conventions are in the [db README](../packages/db/README.md).
 

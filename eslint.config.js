@@ -182,10 +182,18 @@ const DRIVER_SPECIFIER = String.raw`/^(pg|node:sqlite|sqlite-vec|better-sqlite3|
 // Specifiers that name nothing but a driver: banned as any string, so `const m = "node:sqlite";
 // await import(m)` is caught too. ("pg" alone is too short to ban as any string.)
 const DRIVER_NAME = String.raw`/^(node:sqlite|sqlite-vec|better-sqlite3|kysely|drizzle-orm)([^\w-].*)?$/`;
-const TESTING = {
-  name: "@polvo/db/testing",
-  message: "@polvo/db/testing is for tests: production code goes through repositories and usecases.",
-};
+// Test-only entries production sources never import.
+const TESTING = [
+  {
+    name: "@polvo/db/testing",
+    message: "@polvo/db/testing is for tests: production code goes through repositories and usecases.",
+  },
+  {
+    name: "@polvo/kernel/testing",
+    message:
+      "@polvo/kernel/testing is for tests: its fakes and the launcher's internals (dropPrivileges, spawnHarness, withRunUser) never run in production. Start a process through the Launcher.",
+  },
+];
 const banDrivers = (keys, extraPaths = []) => [
   DB_LEVEL,
   {
@@ -247,17 +255,19 @@ export const dbBoundary = [
       "no-restricted-syntax": NO_SQL_OUTSIDE_DB,
     },
   },
-  // Production sources: no `@polvo/db/testing` (its generic row helpers bypass the repositories).
+  // Production sources: no `@polvo/db/testing` (its generic row helpers bypass the repositories)
+  // and no `@polvo/kernel/testing` (fakes, and the launcher's internals exported for tests). A
+  // package's own testing entry is test code: `@polvo/acp/testing` builds on the kernel's.
   {
     files: ["apps/*/src/**/*.{ts,tsx}", "packages/**/src/**/*.{ts,tsx}"],
-    ignores: ["packages/db/**", "**/*.test.{ts,tsx}", "**/test/**"],
-    rules: { "no-restricted-imports": banDrivers(ALL_DRIVERS, [TESTING]) },
+    ignores: ["packages/db/**", "**/*.test.{ts,tsx}", "**/test/**", "packages/acp/src/testing.ts"],
+    rules: { "no-restricted-imports": banDrivers(ALL_DRIVERS, TESTING) },
   },
   {
     files: ["packages/db/src/**/*.ts"],
     ignores: ["packages/db/src/testing.ts"],
     rules: {
-      "no-restricted-imports": banDrivers(ALL_DRIVERS, [TESTING]),
+      "no-restricted-imports": banDrivers(ALL_DRIVERS, TESTING),
       "no-restricted-syntax": NO_DRIVER_CALLS,
     },
   },
