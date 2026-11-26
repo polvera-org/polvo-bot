@@ -100,7 +100,9 @@ stay: they steer the agent and run nothing.
 `daily-cloudcode-pa.googleapis.com`, `aicode.googleapis.com`, `www.googleapis.com` and
 `lh3.googleusercontent.com` were reached by a turn with the Google sign-in (spike 3).
 `generativelanguage.googleapis.com` is the Gemini API's documented host, for the API key; not
-seen.
+seen. `oauth2.googleapis.com` is where agy refreshes an expired Google sign-in at the start of a
+run: without it the refresh is refused and the run fails as "not signed in" (seen live).
+`play.googleapis.com`, which agy also tries, stays refused: nothing shows a run needs it.
 
 ## Sign-in
 

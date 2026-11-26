@@ -20,9 +20,13 @@ export const AGY_AUTO_UPDATE_OFF = { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } as co
 
 /**
  * Hosts a turn reached with the Google sign-in (spike 3, A4). The API-key route was not run;
- * `generativelanguage.googleapis.com` is the Gemini API's documented host.
+ * `generativelanguage.googleapis.com` is the Gemini API's documented host. `oauth2.googleapis.com`:
+ * agy refreshes an expired sign-in there when a run starts (seen live: refused, the run then
+ * reads as not signed in; A4's token was fresh). `play.googleapis.com` (also tried live) is left
+ * out: nothing shows a run needs it.
  */
 export const ANTIGRAVITY_MODEL_HOSTS = [
+  "oauth2.googleapis.com",
   "daily-cloudcode-pa.googleapis.com",
   "aicode.googleapis.com",
   "www.googleapis.com",
