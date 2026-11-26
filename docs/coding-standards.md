@@ -57,7 +57,8 @@ should.
 - A package is `src/`, `test/` and a `README.md`. `src/index.ts` is the public entry and the only
   thing other packages import. A few packages have a second entry declared in `exports`
   (`@polvo/kernel/harness`, `@polvo/kernel/testing`, `@polvo/db/research`, `@polvo/pages/testing`,
-  `@polvo/base/node`).
+  `@polvo/base/node`). A `/testing` entry is for tests: ESLint refuses every one in production
+  sources, except in another package's own testing entry.
 - Larger packages are split by area: a folder with its own `index.ts`, re-exported from
   `src/index.ts` with one line (`packages/engine/src/`). An area never exports from inside another
   area's folder.

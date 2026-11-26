@@ -194,11 +194,19 @@ const TESTING = [
       "@polvo/kernel/testing is for tests: its fakes and the launcher's internals (dropPrivileges, spawnHarness, withRunUser) never run in production. Start a process through the Launcher.",
   },
 ];
-const banDrivers = (keys, extraPaths = []) => [
+// Every other package's testing entry (`@polvo/pages/testing`, `@polvo/plugin-slack/testing`):
+// the two above keep their own message.
+const TESTING_PATTERNS = [
+  {
+    group: ["@polvo/*/testing", ...TESTING.map((t) => `!${t.name}`)],
+    message: "A package's testing entry is for tests: its fakes never run in production.",
+  },
+];
+const banDrivers = (keys, extraPaths = [], extraPatterns = []) => [
   DB_LEVEL,
   {
     paths: [...keys.flatMap((k) => DRIVER[k].paths ?? []), ...extraPaths],
-    patterns: keys.flatMap((k) => DRIVER[k].patterns ?? []),
+    patterns: [...keys.flatMap((k) => DRIVER[k].patterns ?? []), ...extraPatterns],
   },
 ];
 const NO_SQL_OUTSIDE_DB = [
@@ -255,19 +263,27 @@ export const dbBoundary = [
       "no-restricted-syntax": NO_SQL_OUTSIDE_DB,
     },
   },
-  // Production sources: no `@polvo/db/testing` (its generic row helpers bypass the repositories)
-  // and no `@polvo/kernel/testing` (fakes, and the launcher's internals exported for tests). A
-  // package's own testing entry is test code: `@polvo/acp/testing` builds on the kernel's.
+  // Production sources: no `@polvo/db/testing` (its generic row helpers bypass the repositories),
+  // no `@polvo/kernel/testing` (fakes, and the launcher's internals exported for tests), and no
+  // other package's testing entry. A package's own testing entry (`src/testing.ts`, `src/testing/`)
+  // is test code: `@polvo/acp/testing` builds on the kernel's.
   {
     files: ["apps/*/src/**/*.{ts,tsx}", "packages/**/src/**/*.{ts,tsx}"],
-    ignores: ["packages/db/**", "**/*.test.{ts,tsx}", "**/test/**", "packages/acp/src/testing.ts"],
-    rules: { "no-restricted-imports": banDrivers(ALL_DRIVERS, TESTING) },
+    ignores: [
+      "packages/db/**",
+      "**/*.test.{ts,tsx}",
+      "**/test/**",
+      "packages/acp/src/testing.ts",
+      "**/src/testing.ts",
+      "**/src/testing/**",
+    ],
+    rules: { "no-restricted-imports": banDrivers(ALL_DRIVERS, TESTING, TESTING_PATTERNS) },
   },
   {
     files: ["packages/db/src/**/*.ts"],
     ignores: ["packages/db/src/testing.ts"],
     rules: {
-      "no-restricted-imports": banDrivers(ALL_DRIVERS, TESTING),
+      "no-restricted-imports": banDrivers(ALL_DRIVERS, TESTING, TESTING_PATTERNS),
       "no-restricted-syntax": NO_DRIVER_CALLS,
     },
   },
