@@ -197,6 +197,7 @@ const PROMPTS: Record<ScriptKind, string> = {
   failure: "Make it crash",
   compact: "Tidy up what we know",
   image: "Draw a chart of sales",
+  computer: "Check it from your own computer",
 };
 
 describe("what streams is what replays", () => {
@@ -239,6 +240,7 @@ describe("what streams is what replays", () => {
       };
       expect(live).toMatchObject(expected[kind] ?? { status: "succeeded" });
       if (kind === "steps") expect(live.steps.length).toBeGreaterThan(4);
+      if (kind === "computer") expect(live).toMatchObject({ about: [{}, {}], allowed: [{}, {}], steps: [{}] });
       if (kind === "diff") expect(live.report?.files.length).toBeGreaterThan(0);
       if (kind === "page") expect(live.parts.some((p) => p.kind === "card" && p.card.kind === "page")).toBe(true);
       if (kind === "image") expect(live.parts.some((p) => p.kind === "card" && p.card.kind === "image")).toBe(true);

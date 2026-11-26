@@ -76,6 +76,7 @@ Every message starts a scripted run. A word in the message picks the script (`SC
 | long, essay, explain, detail                           | `long`       | A long streamed answer with headings, a list, a table, code and a link        |
 | steps, investigate, audit, thorough                    | `steps`      | Many steps (one of them fails and is retried), then a short answer            |
 | image, picture, sketch, chart, draw                    | `image`      | A picture in the conversation                                                 |
+| computer, unattended, shell                            | `computer`   | A run that works without asking: what it may do is behind "About this run", an allowed command is a step |
 | approve, install, deploy, push, run                    | `approval`   | Steps, then an approval card. Approve or Deny picks the branch                |
 | delegate, ask, research                                | `delegation` | Hands a task to a helper; the card opens the helper's work (needs an agent it may ask) |
 | fix, change, edit, write, refactor, add, update        | `diff`       | Changes to keep or discard, one private file among them (needs a workspace)   |

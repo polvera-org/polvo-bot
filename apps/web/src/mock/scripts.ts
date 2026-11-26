@@ -42,6 +42,7 @@ export const SCRIPT_KINDS = [
   "failure",
   "compact",
   "image",
+  "computer",
 ] as const;
 export type ScriptKind = (typeof SCRIPT_KINDS)[number];
 
@@ -55,6 +56,7 @@ export const SCRIPT_TRIGGERS: { kind: ScriptKind; words: string[]; needs?: strin
   { kind: "long", words: ["long", "essay", "explain", "detail"] },
   { kind: "steps", words: ["steps", "investigate", "audit", "thorough"] },
   { kind: "image", words: ["image", "picture", "sketch", "chart", "draw"] },
+  { kind: "computer", words: ["computer", "unattended", "shell"] },
   { kind: "approval", words: ["approve", "install", "deploy", "push", "run"] },
   { kind: "delegation", words: ["delegate", "ask", "research"], needs: "an agent it may ask" },
   {
@@ -717,6 +719,57 @@ export function buildScript(input: ScriptInput): Script {
       });
       b.text("The jump at issue three is where the pages got shorter. Tap it to see it larger.");
       b.finish({ summary: "Drew a chart of readers who finish.", tokens: [3_300, 420] });
+      return { steps: b.steps };
+    }
+
+    case "computer": {
+      // What the engine says at the start of a run that works without asking, in its words. The
+      // chat keeps these out of the answer: they are behind "About this run".
+      b.push(
+        {
+          type: "notice",
+          code: "autonomy",
+          message:
+            "Working on its own computer: a shell, the internet over https, git and gh, without asking. It commits and pushes its own branch; it never merges. polvo's spending limits still apply.",
+        },
+        40,
+      );
+      b.push(
+        {
+          type: "notice",
+          code: "autonomy",
+          message:
+            "Codex works without asking: it can read and copy this space's Codex sign-in, and this space's Antigravity sign-in too.",
+        },
+        20,
+      );
+      b.text("I'll check that GitHub is signed in, then look at what changed.");
+      // Allowed by the host, and no tool call reports it: it shows as a step of its own.
+      b.push(
+        {
+          type: "notice",
+          code: "auto_approved",
+          message: `Run a command: ${input.agentName} wants to run: gh auth status`,
+        },
+        300,
+      );
+      // Allowed by the host, and the program reports the call too: one step, not two.
+      b.push(
+        {
+          type: "notice",
+          code: "auto_approved",
+          message: `Run a command: ${input.agentName} wants to run: git status --short`,
+        },
+        200,
+      );
+      b.tool("Bash", "Bash git status --short", {
+        input: { command: "git status --short" },
+        result: "2 files changed",
+      });
+      b.text(
+        "GitHub is signed in and two files changed since the last commit. Nothing was pushed.",
+      );
+      b.finish({ summary: "Checked the sign-in and what changed.", tokens: [4_800, 310] });
       return { steps: b.steps };
     }
 
