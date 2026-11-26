@@ -154,6 +154,16 @@ never before: a run on a harness that can works without asking; a run on one tha
 usual, and the chat says so ("Asks as usual: Cursor cannot work without asking from this switch:
 ..."). The switch only asks; every condition below still has to hold for each run.
 
+**The host's walls.** The gate needs the boot self-test passed in this API process. It reads that
+as the launcher's `isolation` capability (`capabilities()` in `@polvo/kernel/harness`), which
+`apps/api/src/compose.ts` proves from the self-test's latest report (`isolationProof` in
+`packages/engine/src/isolation/self-test.ts`). The capability is read at each decision and never
+kept, so a `polvo verify` that fails shuts the gate for the next run at once. Its reason is the
+line under the agent's switch: "This server runs agents without isolation (POLVO_ISOLATION=none),
+so they always ask.", "This server does not run in polvo's workspace container, so agents always
+ask." or "The isolation self-test has not passed on this server (polvo verify), so agents always
+ask.". `GET /api/instance/isolation` and `polvo verify` still show the self-test's own report.
+
 **Codex and Antigravity: the agent holds the sign-in.** Claude Code reaches its model through
 polvo's model proxy, so its sign-in stays in the host. Codex and Antigravity have no such route:
 their sign-in (the space's own, stored by the sign-in on the plugin page, or an API key saved in
@@ -277,7 +287,9 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
    every condition of [the gate above](#work-without-asking-one-space-no-secrets-beside-it),
    after the space's run-env claim. A computer run is an autonomous run for `createRunEnvGuard`,
    through the same one claim.
-5. **The computer self-test passed** in this API process (four lines, below).
+5. **The computer self-test passed** in this API process (four lines, below): the launcher's
+   `computer` capability, read at each decision like `isolation` above, and never ok while
+   `isolation` is not.
 6. **The egress proxy is running.** Without it there is no computer.
 7. **Who started it:**
 
