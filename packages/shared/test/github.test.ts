@@ -284,6 +284,8 @@ describe("github nodes", () => {
     expect(githubPullRequestPayload.safeParse({ ...p, event: "merged" }).success).toBe(false);
     // CI on the head finished red (github-loop §3.2): same shape as a head event.
     expect(githubPullRequestPayload.safeParse({ ...p, event: "ci_failed" }).success).toBe(true);
+    // CI ran on a head whose fix waited for it: the review to fix rides along.
+    expect(githubPullRequestPayload.safeParse({ ...p, event: "ci_resumed", reviewId: ID }).success).toBe(true);
     const answered = { ...p, event: "answered", questionIds: [ID] };
     expect(githubPullRequestPayload.safeParse(answered).success).toBe(true);
     expect(githubPullRequestPayload.safeParse({ ...answered, questionIds: ["x"] }).success).toBe(false);
@@ -298,6 +300,8 @@ describe("github runs", () => {
     expect(githubRunSchema.safeParse(run({ state: "skipped", reason: "needs_human" })).success).toBe(false);
     expect(githubRunSchema.safeParse(run({ state: "posted", reason: "duplicate" })).success).toBe(false);
     expect(githubRunSchema.safeParse(run({ state: "skipped", reason: "rounds_used" })).success).toBe(true);
+    expect(githubRunSchema.safeParse(run({ state: "skipped", reason: "ci_not_run" })).success).toBe(true);
+    expect(githubRunSchema.safeParse(run({ state: "failed", reason: "ci_not_run" })).success).toBe(false);
     for (const reason of ["checks_baseline_red", "attempts_used"] as const) {
       expect(githubRunSchema.safeParse(run({ kind: "fix", state: "escalated", reason })).success).toBe(true);
       expect(githubRunSchema.safeParse(run({ kind: "fix", state: "failed", reason })).success).toBe(false);
