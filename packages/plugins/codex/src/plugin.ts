@@ -20,8 +20,6 @@ import {
   approvalsFromSettings,
   approvalsSettingsField,
   createAcpHarness,
-  ownLoginFromSettings,
-  ownLoginSettingsField,
   type AcpAuthLender,
 } from "@polvo/acp";
 import { definePlugin, type Harness, type Plugin, type PluginFacts, type SpaceContext } from "@polvo/kernel";
@@ -166,7 +164,7 @@ async function withProbeEnv<T>(fn: (env: Record<string, string>) => Promise<T>):
 
 /** What `approvals` means for Codex (design §4.4). */
 const APPROVALS_HELP =
-  "Codex asks before every file change and every command (its own sandbox cannot run under polvo). Ask: you approve each one. Auto: polvo approves them itself for an edit run that has its own run user, and notes each on the run; a run without one, a read-only run, and anything touching `.codex` still ask or are refused.";
+  "Codex asks before every file change and every command (its own sandbox cannot run under polvo). Ask: you approve each one. Auto: every agent on Codex works without asking, as if its own \"Work without asking\" switch were on, whenever polvo's checks for that pass, and it can then read and copy this space's ChatGPT sign-in or the API key saved here; polvo notes each approval on the run. A run that does not pass, a read-only run, and anything touching `.codex` still ask or are refused.";
 
 export function createCodexPlugin(): Plugin {
   let host: HostSettings = hostSettings({});
@@ -179,7 +177,9 @@ export function createCodexPlugin(): Plugin {
       bins: codexBins(ctx.config, host),
       auth: authLender(ctx, host),
       approvals: approvalsFromSettings(ctx.config),
-      ownLoginAutonomy: ownLoginFromSettings(ctx.config),
+      // No setting: the agent's "Work without asking" switch is the one consent (the editor warns
+      // beside it). The harness still reports it only on the space's own sign-in or a stored key.
+      ownLoginAutonomy: true,
       billing: billingFromSettings(ctx.config),
       permissions: ctx.services.maybe(RunPermissions),
       space: ctx.space,
@@ -217,7 +217,6 @@ export function createCodexPlugin(): Plugin {
             credentialType: "api_key",
           },
           approvalsSettingsField(APPROVALS_HELP),
-          ownLoginSettingsField("Codex", "ChatGPT sign-in"),
           ...billingSettingsFields(
             "Pay per use: polvo's estimate counts against your budgets and a run stops at its budget. Subscription: your ChatGPT plan pays (only with a ChatGPT sign-in: from this page, or your own `codex login` in development), so runs count $0 here and stop at the turn and time limits below. An API key is always pay per use.",
           ),

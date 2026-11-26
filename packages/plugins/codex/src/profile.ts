@@ -15,7 +15,7 @@
 //   in `read-only`: every write and every command arrives as a request the host answers. Never
 //   `agent`, `agent-full-access` or `workspace-write`.
 //
-// A computer run (`req.computer.box`, only behind the plugin's own-sign-in opt-in) keeps the
+// A computer run (`req.computer.box`, only for a run the engine's gate let work without asking) keeps the
 // engine's env as it is: HOME is the computer's (tool homes, `~/.gitconfig`), PATH the engine's
 // (the gh shim first), and CODEX_HOME stays the separate state folder above, so a `~/.codex` in
 // the computer's HOME is never read. `CODEX_COMPUTER_CONFIG` pins Codex's command environment:
@@ -73,7 +73,7 @@ export const CODEX_CAPABILITIES: HarnessCapabilities = {
   permissionPrompt: false,
   hostPrompts: true,
   extraDirs: true,
-  // Only behind the plugin's own-sign-in opt-in (`Harness.ownLoginAutonomy`): no model proxy.
+  // On the space's own sign-in only (`Harness.ownLoginAutonomy`): no model proxy.
   autonomy: true,
 };
 

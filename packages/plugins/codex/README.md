@@ -48,15 +48,17 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
 - **Cards.** Tool names by kind: `shell` (`command`), `edit` (`file_path`), `read` (`file_path`),
   `search` (`query`), `fetch` (`url`). The exec-policy amendment ("don't ask again") is never picked.
 - **Cost.** None reported (`cost: "none"`): the engine estimates. Models are unpriced. Compaction:
-  `engine`. No `untrusted` or `fork`. `autonomy`: yes, behind the opt-in below.
-- **Work without asking on this sign-in** (`ownLoginAutonomy`, `off` by default). Codex has no
+  `engine`. No `untrusted` or `fork`. `autonomy`: yes, on the space's own sign-in (below).
+- **Work without asking.** One switch, the agent's own "Work without asking"; there is no plugin
+  setting for it (a leftover `ownLoginAutonomy` key in saved settings is ignored). Codex has no
   model-proxy route, so its sign-in (the space's ChatGPT login, or the API key) is in the run's
-  environment. On, the owner accepts that an agent working without asking can read and copy it:
-  the engine's gate then lets Codex runs work without asking and get the agent's computer without
-  a proxy grant; every other condition of the gate still holds, and the run-env guard keeps any
-  other harness's sign-in out of reach (`packages/engine` README). Off, the agent's "Work without
-  asking" is refused for Codex, and `approvals: auto` works as before. On, `auto` asks the
-  engine's gate as Claude's does: only a gate-approved run is answered without asking.
+  environment: an agent working without asking can read and copy it, and the agent editor says so
+  beside the switch. The engine's gate lets Codex runs work without asking and get the agent's
+  computer without a proxy grant, only on the space's own sign-in or the stored key (a developer's
+  login is refused); every other condition of the gate still holds, and the run-env guard keeps
+  any other harness's sign-in out of reach (`packages/engine` README). `approvals: auto` asks the
+  engine's gate as Claude's does, for every agent on Codex: only a gate-approved run is answered
+  without asking.
 - **Computer runs** (`@polvo/acp`, "Computer runs"). HOME is the computer's (tool homes,
   `~/.gitconfig`), PATH the engine's (the agent's shims first), every engine variable passed
   unchanged; `CODEX_HOME` stays the space's state folder, so a `~/.codex` there is never read. The

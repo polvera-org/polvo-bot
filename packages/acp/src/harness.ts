@@ -31,7 +31,7 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harn
     kind = auth.kind;
     if (auth.kind !== "none") metered = profile.auth.metered(auth);
   };
-  /** The sign-ins the own-sign-in opt-in covers: the space's own login and a stored key. */
+  /** The sign-ins a run may work without asking on: the space's own login and a stored key. */
   const ownSignIn = (k: AcpAuth["kind"]) => k === "space" || k === "secret";
   const lend = <T>(fn: (auth: AcpAuth) => Promise<T>): Promise<T> =>
     o.auth ? o.auth(fn) : fn({ kind: "none" });
@@ -63,8 +63,8 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harn
     try {
       return await lendFor(r, async (auth) => {
         observe(auth);
-        // Gate-approved on the own-sign-in opt-in, but lent another kind (a developer's login):
-        // not what the owner opted in to.
+        // Gate-approved on its own sign-in, but lent another kind (a developer's login): not
+        // the sign-in the agent's switch warns about.
         if (o.ownLoginAutonomy !== undefined && r.autonomy === true && !r.modelProxy && !ownSignIn(auth.kind))
           return refused(`${profile.name} works without asking only on this space's own sign-in or key, so this run was not started.`);
         let prepared: Awaited<ReturnType<typeof prepareAcpRun>>;
@@ -114,7 +114,7 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harn
     start: (req) => run(req, "start"),
     resume: (req) => run(req, "resume"),
   };
-  // Absent unless the plugin offers the opt-in. Before any sign-in was lent (null) it is the
+  // Absent unless the plugin declares it. Before any sign-in was lent (null) it is the
   // plugin's: a developer's login exists only in development, where the gate always says no.
   if (o.ownLoginAutonomy !== undefined)
     Object.defineProperty(harness, "ownLoginAutonomy", {

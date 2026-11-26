@@ -1,20 +1,22 @@
-// Codex and the agent's computer (only behind the plugin's own-sign-in opt-in): a computer run
+// Codex and the agent's computer (only for a run the engine's gate let work without asking): a computer run
 // keeps the engine's env as it is (HOME the computer's, PATH with the agent's shims first, the
 // broker's variables), CODEX_HOME stays the separate state folder, Codex's command environment is
 // pinned to pass everything but the API key, the launch is `/bin/sh` with the adapter from the
 // harness root and node from the host. Codex stays in `read-only`; a gate-approved escalation is
 // answered allow_once and noted, never asked. Approvals: `ask` is a card; `auto` with a run user
-// is allow_once, unless the opt-in is on, then only the engine's gate decides.
+// is allow_once in the base; the plugin always declares `ownLoginAutonomy`, so only the engine's
+// gate decides.
 import { dirname, join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { OWN_LOGIN_KEY, ownLoginFromSettings, ownLoginSettingsField, unasked } from "@polvo/acp";
+import { unasked } from "@polvo/acp";
 import { asComputerRun, FAKE_ACP_PATH, fakeAcpRecord, fakeAcpRequest } from "@polvo/acp/testing";
 import type { RunRequest } from "@polvo/kernel";
 import { AGENT_BIN_DIR } from "@polvo/kernel/harness";
-import { collectRun, createMemoryLogger, removeRunDirs } from "@polvo/kernel/testing";
+import { collectRun, createMemoryLogger, createTestHost, removeRunDirs } from "@polvo/kernel/testing";
 
+import { codexPlugin, createCodexPlugin } from "../src/plugin.js";
 import { CODEX_API_KEY_ENV, CODEX_COMPUTER_CONFIG } from "../src/profile.js";
 import { API_KEY, PROFILE, SHELL_CALL, harness, permissions, say, shellPermission, tempStateDir } from "./support.js";
 
@@ -89,14 +91,24 @@ describe("a computer run on Codex", () => {
   });
 });
 
-describe("the own-sign-in opt-in", () => {
-  it("is a select, off by default, whose help says the agent can copy the sign-in", () => {
-    const field = ownLoginSettingsField("Codex", "ChatGPT sign-in");
-    expect(field).toMatchObject({ key: OWN_LOGIN_KEY, kind: "select", default: "off" });
-    expect(field.help).toMatch(/read and copy this space's ChatGPT sign-in, or the API key pasted here/);
-    expect(field.help).toMatch(/sandbox and network allowlist are the only boundary/);
-    expect(ownLoginFromSettings({})).toBe(false);
-    expect(ownLoginFromSettings({ [OWN_LOGIN_KEY]: "on" })).toBe(true);
+describe("working without asking on the space's own sign-in", () => {
+  it("is no plugin setting: the plugin's harness reports it whatever a leftover key in saved settings says", async () => {
+    expect(codexPlugin.manifest.settings?.fields.map((f) => f.key)).not.toContain("ownLoginAutonomy");
+    for (const config of [{}, { ownLoginAutonomy: "off" }]) {
+      const host = await createTestHost({ plugins: [createCodexPlugin()], env: {}, secrets: { codex: {} }, config: { codex: config } });
+      try {
+        const h = host.registry.harnesses().find((x) => x.value.id === "codex")?.value;
+        expect(h?.ownLoginAutonomy).toBe(true);
+      } finally {
+        await host.dispose();
+      }
+    }
+  });
+
+  it("approvals on automatic says every agent then works without asking and can copy the sign-in", () => {
+    const help = codexPlugin.manifest.settings?.fields.find((f) => f.key === "approvals")?.help ?? "";
+    expect(help).toMatch(/Auto: every agent on Codex works without asking, as if its own "Work without asking" switch were on/);
+    expect(help).toMatch(/can then read and copy this space's ChatGPT sign-in or the API key saved here/);
   });
 
   it("the harness reports it: absent without, false when off, true on the space's login or a key", async () => {
@@ -138,13 +150,13 @@ describe("approvals on a standard run", () => {
     expect(p.allowedLog.map((r) => r.toolName)).toEqual(["shell"]);
   });
 
-  it("auto: unasked only for a run with its own non-root user; with the opt-in on, only the gate's yes", () => {
+  it("auto: unasked only for a run with its own non-root user; declared (as the plugin does), only the gate's yes", () => {
     const o = { approvals: "auto" as const, bins: {}, log: createMemoryLogger() };
     const withUser = { ...request(), runAs: { uid: 1500, gid: 1500 } };
     expect(unasked(withUser, o, PROFILE)).toBe(true);
     expect(unasked({ ...request(), runAs: null }, o, PROFILE)).toBe(false);
     expect(unasked(withUser, { ...o, approvals: "ask" }, PROFILE)).toBe(false);
-    // The opt-in on: the engine's gate is asked for `auto` (approvalsAskGate), so its answer counts.
+    // Declared: the engine's gate is asked for `auto` (approvalsAskGate), so its answer counts.
     expect(unasked(withUser, { ...o, ownLoginAutonomy: true }, PROFILE)).toBe(false);
     expect(unasked({ ...withUser, autonomy: true }, { ...o, ownLoginAutonomy: true }, PROFILE)).toBe(true);
   });

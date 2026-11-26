@@ -16,6 +16,7 @@ export {
   autonomyUnsupported,
   harnessAutonomyRefusal,
   ownLoginOff,
+  ownLoginWarning,
   decideAutonomy,
   decideRunAutonomy,
   hostAutonomy,

@@ -164,9 +164,9 @@ SHA-256 of each tarball and of the binary inside.
 
 `binaryPath` (absolute path to `agy`; empty: `POLVO_ANTIGRAVITY_BIN`), `apiKey` (secret),
 `approvals` (`ask`, the default: a card for everything agy asks, which is commands, writes
-outside the folder and tool calls, never edits inside it; `auto`: polvo approves and notes each,
-only for runs with their own user, otherwise it asks), `ownLoginAutonomy` ("Work without asking
-on this sign-in", `off` by default; see below), and the billing fields (default subscription).
+outside the folder and tool calls, never edits inside it; `auto`: every agent on agy works without
+asking when the engine's gate says yes, see below; otherwise it asks), and the billing fields
+(default subscription).
 
 | Host variable | Use |
 | --- | --- |
@@ -177,15 +177,17 @@ on this sign-in", `off` by default; see below), and the billing fields (default 
 Capabilities: resume, tools, usage, text deltas, context usage, extra folders, host-answered prompts
 (`hostPrompts`; no MCP `permission` tool);
 cost `none`, compaction `engine`, no images, no hard budget. No `untrusted` or `fork`.
-`autonomy`: yes, behind the opt-in.
+`autonomy`: yes, on the space's own sign-in.
 
-**Work without asking on this sign-in** (`ownLoginAutonomy`). agy has no model-proxy route: the
-Google sign-in (a token file linked into the run) or the Gemini API key (in its env, which agy
-hands to every command) is within the agent's reach. On, the owner accepts that an agent working
-without asking can read and copy it; the engine's gate then lets agy runs work without asking and
-get the agent's computer without a proxy grant (every other condition still holds; the run-env
-guard keeps other harnesses' sign-ins out of reach). Off, "Work without asking" is refused for agy
-and `approvals: auto` works as before; on, `auto` waits for the engine's gate.
+**Work without asking.** One switch, the agent's own "Work without asking"; there is no plugin
+setting for it (a leftover `ownLoginAutonomy` key in saved settings is ignored). agy has no
+model-proxy route: the Google sign-in (a token file linked into the run) or the Gemini API key (in
+its env, which agy hands to every command) is within the agent's reach, so an agent working
+without asking can read and copy it, and the agent editor says so beside the switch. The engine's
+gate lets agy runs work without asking and get the agent's computer without a proxy grant, only on
+the space's own sign-in or the stored key (every other condition still holds; the run-env guard
+keeps other harnesses' sign-ins out of reach). `approvals: auto` asks the same gate for every
+agent on agy: only a gate-approved run is answered without asking.
 
 **Computer runs** (`@polvo/acp`, "Computer runs"). HOME is the computer's and every engine
 variable reaches agy unchanged (agy passes its whole env to commands, spike 3 A4); `--gemini-dir`

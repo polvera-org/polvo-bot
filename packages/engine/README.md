@@ -425,14 +425,17 @@ summary run `"read"`.
 
 **Work without asking** (`src/runs/autonomy.ts`) is the one gate that lets a run skip its harness's
 prompts; it fails closed. Condition 7 wants the run's model proxy grant, so the harness's sign-in
-stays host-side. Its one exception: a harness whose plugin the owner opted in to unattended runs on
-the space's own sign-in (`Harness.ownLoginAutonomy`, Codex and Antigravity, setting "Work without
-asking on this sign-in") passes without the grant; its agent can then read and copy that sign-in.
+stays host-side. Its one exception: a harness with no model-proxy route, running on the
+space's own sign-in or a stored key (`Harness.ownLoginAutonomy`, Codex and Antigravity), passes
+without the grant; its agent can then read and copy that sign-in. There is no separate opt-in: the
+agent's switch is the consent, and the agent editor shows `ownLoginWarning` beside it.
 Every other condition still holds (run user not root or the engine's, edit run, not untrusted or a
 summary, the host's walls, folders under the data folder, process limits). The decision carries
 `ownLogin: true`, and the run log says once at start that the agent holds this space's sign-in.
-With the opt-in off the agent's switch is refused for that harness (`harnessAutonomyRefusal`), and
-its plugin's `approvals: auto` is not routed to the gate (`approvalsAskGate`).
+While another sign-in is in use (a developer's login) the agent's switch is refused for that
+harness (`harnessAutonomyRefusal`, `ownLoginOff`), and its plugin's `approvals: auto` is not routed
+to the gate (`approvalsAskGate`). Otherwise `auto` asks the gate for every agent on that harness,
+exactly as for Claude.
 
 The run-env guard (same file, review N1/N2): every run of a space is the same user, so a run working
 without asking could read another run's environment. Who may run beside whom, now that a run can be

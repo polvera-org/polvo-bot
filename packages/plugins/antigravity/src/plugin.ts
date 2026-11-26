@@ -15,8 +15,6 @@ import {
   approvalsFromSettings,
   approvalsSettingsField,
   createAcpHarness,
-  ownLoginFromSettings,
-  ownLoginSettingsField,
   type AcpAuth,
   type AcpAuthLender,
 } from "@polvo/acp";
@@ -106,7 +104,7 @@ async function withProbeEnv<T>(fn: (env: Record<string, string>) => Promise<T>):
 }
 
 const APPROVALS_HELP =
-  "Ask: Antigravity asks before every command, every file change outside its folder and every tool call, and you answer each one the rules do not cover; changes inside its folder are not asked. Auto: polvo approves them itself and notes each on the run; only the run's own walls (its user, its folder, the firewall) still hold. Auto applies only to runs with their own user; otherwise polvo asks.";
+  "Ask: Antigravity asks before every command, every file change outside its folder and every tool call, and you answer each one the rules do not cover; changes inside its folder are not asked. Auto: every agent on Antigravity works without asking, as if its own \"Work without asking\" switch were on, whenever polvo's checks for that pass, and it can then read and copy this space's Google sign-in or the API key saved here; polvo notes each approval on the run. A run that does not pass still asks.";
 
 /** Said on the health line (review H2): which agents Antigravity will not run. */
 export const READ_ONLY_NOTE =
@@ -146,7 +144,6 @@ const ANTIGRAVITY_MANIFEST: PluginManifest = {
         credentialType: "api_key",
       },
       approvalsSettingsField(APPROVALS_HELP),
-      ownLoginSettingsField("Antigravity", "Google sign-in"),
       ...BILLING_FIELDS,
     ],
   },
@@ -163,7 +160,9 @@ export function createAntigravityPlugin(): Plugin {
       bins: { [ANTIGRAVITY_ID]: binOf(ctx) },
       auth: authLender(ctx, host),
       approvals: approvalsFromSettings(ctx.config),
-      ownLoginAutonomy: ownLoginFromSettings(ctx.config),
+      // No setting: the agent's "Work without asking" switch is the one consent (the editor warns
+      // beside it). The harness still reports it only on the space's own sign-in or a stored key.
+      ownLoginAutonomy: true,
       billing: billingFromSettings({ [BILLING_KEY]: "subscription", ...ctx.config }),
       permissions: ctx.services.maybe(RunPermissions),
       space: ctx.space,

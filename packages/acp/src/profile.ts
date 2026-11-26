@@ -200,10 +200,11 @@ export interface AcpPluginOptions {
   /** The plugin's approvals setting (`approvalsFromSettings`). */
   approvals: "ask" | "auto";
   /**
-   * The plugin's own-sign-in opt-in (`ownLoginSettingsField`), for an agent with no model-proxy
-   * route. Absent: the harness offers none (`Harness.ownLoginAutonomy` stays absent). Set: the
-   * harness reports it, true only while the sign-in lent is the space's own (`space`) or a stored
-   * key (`secret`); and the `approvals: "auto"` shortcut of `unasked` gives way to the engine's gate.
+   * For an agent with no model-proxy route (Codex, Antigravity): its runs may work without
+   * asking on the space's own sign-in. Not a setting: such a plugin passes `true`. Absent:
+   * `Harness.ownLoginAutonomy` stays absent. Set: the harness reports it, true only while the
+   * sign-in lent is the space's own (`space`) or a stored key (`secret`); and the
+   * `approvals: "auto"` shortcut of `unasked` gives way to the engine's gate.
    */
   ownLoginAutonomy?: boolean;
   billing?: HarnessBilling;
