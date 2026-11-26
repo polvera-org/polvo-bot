@@ -71,6 +71,7 @@ import { ApprovalCard, DiscardChanges } from "./cards";
 import { ChildrenStrip } from "./ChildrenStrip";
 import { DeleteChat } from "./DeleteChat";
 import { ProposalStack } from "./ProposalStack";
+import { StatusLine } from "./StatusLine";
 import { WorkStrip } from "./WorkStrip";
 import { RenameChat } from "./RenameChat";
 import type { CommandContext, CommandId } from "./commands";
@@ -213,7 +214,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const requestPr = useRequestPullRequest();
   const queryClient = useQueryClient();
   // The writeup can take a while (up to 90 s): one Keep and one pull request request at a time,
-  // whichever button sent it (the card or the changes sheet).
+  // whichever way it was sent (the changes sheet or a command).
   const keeping = useSessionActionPending("commit");
   const inFlight = (mutationKey: readonly string[]) =>
     queryClient.isMutating({ mutationKey: [...mutationKey] }) > 0;
@@ -233,11 +234,16 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   }
   // A run that ended may have proposed a pull request (an agent's tool): read the stack again.
   const invalidate = useInvalidateSpace();
+  const sessionId = tail.data?.session?.id ?? null;
   const ranBefore = useRef(running);
   useEffect(() => {
-    if (ranBefore.current && !running) void invalidate("proposals", "thread", threadId);
+    if (ranBefore.current && !running) {
+      void invalidate("proposals", "thread", threadId);
+      // What the folder holds moved with the turn: the Changes sheet reads it again.
+      if (sessionId) void invalidate("sessions", sessionId, "diff");
+    }
     ranBefore.current = running;
-  }, [running, invalidate, threadId]);
+  }, [running, invalidate, threadId, sessionId]);
   useEffect(() => {
     if (!cheering) return;
     const timer = setTimeout(() => setCheering(false), CHEER_MS);
@@ -373,15 +379,18 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     );
   };
 
+  const openChanges = useCallback(() => setChangesOpen(true), []);
   const askPr = useCallback(() => {
     if (!session || inFlight(PR_MUTATION_KEY)) return;
     requestPr.mutate(
       // The server has the agent write the branch, title and description for the approval card.
       { id: session.id },
       {
-        // A folder that opens pull requests without asking answers with the card already approved:
+        // The approval card is the only thing shown: the sheet it was asked from steps aside. A
+        // folder that opens pull requests without asking answers with the card already approved:
         // nothing to confirm, the pull request is on its way.
         onSuccess: (approval) => {
+          setChangesOpen(false);
           if (approval.status === "pending") setPrApproval(approval);
           else toast({ title: PR_UNASKED_TOAST, variant: "success" });
         },
@@ -403,9 +412,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       paused: pausedNow,
       thinksWith: (h, m) => thinksWith(harnesses, h, m),
       openModel: () => setModelOpen(true),
-      openChanges: () => setChangesOpen(true),
       say: (text) => void sendMessage(text).catch(() => undefined),
-      requestPr: askPr,
       mergedInto,
       approvalKind: (id) => waitingApprovals?.find((a) => a.id === id)?.kind,
     }),
@@ -418,7 +425,6 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       workspaceName,
       harnesses,
       sendMessage,
-      askPr,
       mergedInto,
       agents,
       thread?.agentDeleted,
@@ -895,6 +901,17 @@ function ThreadFrame({ threadId }: { threadId: string }) {
               />
             </>
           )}
+          {/* The folder's working state, said once and quietly: it opens the Changes sheet. */}
+          {routine ? null : (
+            <StatusLine
+              threadId={threadId}
+              session={session}
+              workspaceName={workspaceName}
+              rows={rows}
+              mergedInto={mergedInto}
+              onOpen={gone || archived ? null : openChanges}
+            />
+          )}
         </div>
       }
     >
@@ -1002,8 +1019,10 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         session={session}
         workspaceName={workspaceName}
         keeping={keeping}
+        busy={running || compactingNow}
         onKeep={() => keep()}
         onDiscard={() => setDiscarding(true)}
+        onRequestPr={mergedInto ? null : askPr}
       />
       <DiscardChanges
         open={discarding}

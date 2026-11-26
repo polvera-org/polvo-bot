@@ -456,10 +456,14 @@ of it.
 
 - A lead or a root chat's agent, with the tool `propose_pull_request`
   ([the tools](github.md#what-an-agent-can-do-with-git)).
-- The owner, with "Open a pull request" in a chat, or "Open pull request" on a helper row.
+- The owner, with "Open a pull request…" in a chat's Changes sheet (the status line under the
+  message box opens it) or the `/pr` command, or "Open pull request" on a helper row. The chat
+  never suggests one by itself.
 - A child does not propose for itself: its lead does, or the owner presses the button in the
   child's chat. Either way the proposal lands on the lead.
-- **Keep changes makes no proposal.** It only saves the work in the chat.
+- **Keep changes makes no proposal.** It only saves the work in the chat. Keep and Discard are in
+  the Changes sheet too (and `/commit`, `/discard`): no card asks about them after a turn. The
+  status line says how many files are uncommitted.
 
 **States.**
 
@@ -544,8 +548,8 @@ A refused request answers `409` with `{ error: { code: "conflict", message, deta
 
 ## Commit and pull request text
 
-When the owner presses Keep changes, or opens a pull request from a chat, the text that goes out
-is written for reviewers by the chat's own agent, not copied from its reply to the owner.
+When the owner presses Keep changes (in the Changes sheet), or opens a pull request from a chat,
+the text that goes out is written for reviewers by the chat's own agent, not copied from its reply to the owner.
 
 - **How it is asked.** The host asks the chat's agent for a writeup (commit message, branch name,
   pull request title, summary, context, the commands it ran) in one short run on a **fork** of the
@@ -557,8 +561,16 @@ is written for reviewers by the chat's own agent, not copied from its reply to t
   conversation itself, with the same prompt, cap and checks. The ask and its answer stay in the
   agent's conversation, so its next turn can see them; they are not shown in the chat. This ask
   takes the folder's run lock: it is not made while a run of the chat is going, and a message the
-  owner sends meanwhile starts when it ends (about 90 seconds at most). Antigravity cannot run read-only,
-  so its ask is refused and the plain writeup is used. A harness that cannot resume is not asked.
+  owner sends meanwhile starts when it ends (about 90 seconds at most). A harness that cannot
+  resume is not asked.
+- **Antigravity** cannot run read-only: it changes files in its folder without asking. It is
+  asked the same way as a harness that cannot fork, but with edit permission and a check of the
+  folder around the ask: every command, write outside the folder or tool it asks for in that run
+  is refused without a card, and polvo compares the folder's files before and after. If the ask
+  changed any file, its answer is not used, the plain writeup is, and the files it changed are put
+  back as they were; the chat's uncommitted work stays as it was. If polvo cannot put them back,
+  it leaves the folder as it is and logs a warning. A chat with no folder (scratch) is not asked.
+  `docs/security.md` has the details.
 - **The plain writeup** lists the changed files. Its summary says "polvo got no description of
   this change from the agent, so it lists what changed." when the agent was not asked or did not
   answer in time, and "The agent's description of this change could not be used, so polvo lists
@@ -667,8 +679,8 @@ exposures are listed, with the planned fix (an OS user and a network namespace p
 Pull request proposals:
 
 - **"Own pull request" for a stacked child is not built.** The helper row offers Merge, not a
-  second button. To send a stacked child as its own pull request, press "Open a pull request" in
-  the child's chat, or have the lead call `propose_pull_request` for it.
+  second button. To send a stacked child as its own pull request, press "Open a pull request…" in
+  the Changes sheet of the child's chat, or have the lead call `propose_pull_request` for it.
 - **A change of base sends an approved child back.** When a lower pull request merges and an
   approved upper one is moved onto the next base, it goes back to `proposed` for a new approval,
   even when its range got smaller.

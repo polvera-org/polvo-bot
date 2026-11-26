@@ -229,6 +229,14 @@ sequenceDiagram
    not stored, and nothing is stored that was not redacted.
 7. **Finish.** The run ends with a `report` event and a terminal `run.status`. Cost is recorded;
    memory changes are committed; the slot is freed; queued messages go next.
+8. **Stop and restart.** On SIGTERM (every deploy) the engine ends each active run as
+   `cancelled` / `shutdown`. It first writes a `restart` notice ("The app restarted while this
+   run was active. Your work is kept on branch …", or "… Files in the working folder are kept."),
+   then ends the run as any other: pending approvals `cancelled`, open tool calls closed, report,
+   terminal status. It waits up to `shutdownWaitMs` (15 s). A run still active at the next start
+   (a crash, or a stop that ran out of time) is ended by recovery (`packages/engine/src/recovery`)
+   as `failed` / `restart`, with the same notice unless the stop already stored it. Folders,
+   branches and the harness conversation are kept either way, so the next message resumes it.
 
 ### The event stream (SSE)
 

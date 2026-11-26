@@ -401,7 +401,7 @@ Ending. The first caller of `end()` wins; every ending runs the same `finalize`:
 | The harness reported success                                                   | `succeeded`                                |
 | The harness reported failure, or died without a result                         | `failed` / `error`                         |
 | Owner pressed Stop (`stop`, audited)                                           | `cancelled` / `user`                       |
-| `shutdown()` or `closeSpace`                                                   | `cancelled` / `shutdown`                   |
+| `shutdown()` (after a `restart` notice) or `closeSpace`                        | `cancelled` / `shutdown`                   |
 | Wall clock, or no event for `idleTimeoutMs` (paused while a tool call is held) | `timed_out` / `timeout`, `idle`            |
 | Turn limit                                                                     | `capped` / `turns`                         |
 | Run cap, agent week or space week crossed, at start or mid-run                 | `capped` / `budget`                        |
@@ -428,7 +428,7 @@ so a parent's cap counts what its children spend.
 (read-only, no tools) and its cost recorded with `budget.record({ kind: "assist" })`. If the
 harness cannot resume or answers nothing, the summary is built from the transcript instead.
 
-`runs.ask(space, sessionId, { prompt, ref, fork?, timeoutMs? })` is one short read-only run of the
+`runs.ask(space, sessionId, { prompt, ref, fork?, timeoutMs?, guard? })` is one short read-only run of the
 session's own conversation that answers `prompt`, or `null` (no resumable harness or conversation,
 no budget, a run holds the folder, the run failed). Billed as `assist`. With `fork: true` it
 continues a copy of the conversation (`RunRequest.fork`, `capabilities.fork`; Claude passes
@@ -439,10 +439,24 @@ resumes the conversation itself: then the ask and its answer stay in the agent's
 in the chat: the ask writes no run or message), the ask takes the folder's run lock, and it is not
 started (`null`) while a run holds or waits for the folder. A run of the conversation itself stores
 the conversation id the harness reports, as a turn does. `timeoutMs` caps the run. Writeups use it
-with `fork: "prefer"` (`src/sessions/writeup.ts`: `createWriteups({ ask, redactor })`).
+with `fork: "prefer"` and `guard: "folder-unchanged"` (`src/sessions/writeup.ts`:
+`createWriteups({ ask, redactor })`).
+
+A harness with `capabilities.unaskedWrites` (Antigravity: it changes files in its folder without a
+permission request, so its adapter refuses `permission: "read"`) is asked only with
+`guard: "folder-unchanged"`; without it `ask` gives `null` and starts nothing, so `summarize` and
+`handOver` fall back as for a harness that cannot resume. The guarded ask needs a session checkout
+(a scratch chat gives `null`), takes the run lock like a resume of the conversation (`null` while a
+run holds or waits for the folder), and is the summary run with `permission: "edit"`: the adapter
+refuses its every request, card or not. Under the lock, before the run,
+`workspaces.guardFolder(checkout)` stores the folder's state (refused, so `null`, when a file
+cannot be taken). After the run, `guard.changed()`: when it lists anything, the answer is dropped,
+`guard.restore()` puts those paths back and a warning lists them; when that throws, or the check
+itself fails, or the run did not stop when told, the folder is left as it is, the guard's store is
+kept (`kept` in the warning) and the answer dropped. Otherwise the store is removed.
 
 A harness is never started with permissions bypassed: every chat run is `permission: "edit"`, the
-summary run `"read"`.
+summary run `"read"` (`"edit"` only for the guarded ask above, which refuses every request).
 
 **Work without asking** (`src/runs/autonomy.ts`) is the one gate that lets a run skip its harness's
 prompts; it fails closed. Condition 7 wants the run's model proxy grant, so the harness's sign-in
@@ -750,6 +764,12 @@ failed / restart`. Expired approvals are swept and thread states recomputed. Fol
 conversation ids and queued messages are untouched: the next message resumes the same
 conversation in the same folder.
 
+A graceful stop (`engine.shutdown()`) writes the same `notice restart` to each active run before
+it ends it with `shutdown` (`restartNotice` in `src/events/restart.ts` is the one sentence for
+both), so the notice is stored even when the `shutdownWaitMs` wait runs out. Recovery does not
+write it a second time for a run whose log already has it; a run the stop ended has nothing left
+for recovery to do. A run the owner had already stopped keeps its own end and gets no notice.
+
 A harness process the host's crash left running is stopped before its run is ended. The engine
 records the harness's pid (the leader of its own process group) and binary on the run row
 (`runs.pid`, `runs.harness_command`) when the harness starts. Recovery sends SIGTERM to the group,
@@ -882,7 +902,7 @@ TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_engine_core pnpm -
 | Approval compare-and-set under 16 concurrent decisions; consumed once under 12 concurrent consumers; expiry; decision after expiry; survives another engine over the same database                                                                                                                                               | `test/approvals/approvals.test.ts`                              |
 | Thread lifecycle: first message, resume, queue order, `/new` clean and dirty, `/clear`, workspace change, self-compaction, engine compaction with a message arriving mid-summary, serialised commands, one first segment under concurrent opens                                                                                  | `test/threads/threads.test.ts`                                  |
 | Session actions: busy during a run, status and diff, push only as approved and only if unchanged, discard with confirmation, scratch, attachments, memory link                                                                                                                                                                   | `test/sessions/sessions.test.ts`                                |
-| Recovery after a crash while running (open tool call, pending approval, unsaved file, queued message), while queued, and before the first event; automation approvals stay answerable; a live run is not an orphan                                                                                                               | `test/recovery/recovery.test.ts`                                |
+| Recovery after a crash while running (open tool call, pending approval, unsaved file, queued message), while queued, and before the first event; automation approvals stay answerable; a live run is not an orphan; a graceful stop: the notice once                                                                             | `test/recovery/recovery.test.ts`                                |
 | Intake: owner gate, dedup, listeners, commands, rate limit, redacted reply                                                                                                                                                                                                                                                       | `test/intake/intake.test.ts`                                    |
 | Extension point: host tool through the proxy, child run parentage, grants and cost roll-up, thrown error redacted                                                                                                                                                                                                                | `test/extension/extension.test.ts`                              |
 | `provide` with a host's own `Budget`; extension recovery hook; per-run tool description; helper routing and spend; helper approval in the root thread; helper session refused; refusal notice; rules in the database and the file import; harness permission capability; a leftover process group stopped, a mismatched one left | `test/gaps/gaps.test.ts`                                        |
@@ -1171,8 +1191,10 @@ removes the scratch folder (refused while a run holds it). Recovery fails a busy
 
 `createWriteups({ ask?, redactor })` → `{ writeup(space, sessionId, facts), plain(facts) }`. The
 commit message, branch slug, PR title, summary, context and the commands run come from one
-`runs.ask` with `fork: "prefer"` (a fork where the harness can fork, else the conversation itself),
-capped at `WRITEUP_ASK_TIMEOUT_MS` (90 s), taken only when nothing holds the copy. `parseWriteup`
+`runs.ask` with `fork: "prefer"` (a fork where the harness can fork, else the conversation itself)
+and `guard: "folder-unchanged"` (Antigravity: an edit-permission ask whose folder is compared
+before and after, its answer dropped and its changes put back when it changed anything), capped at
+`WRITEUP_ASK_TIMEOUT_MS` (90 s), taken only when nothing holds the copy. `parseWriteup`
 validates every field; any failure, a timeout or no answer gives the plain writeup from the changed
 files. Its summary ends with `FALLBACK_NO_ANSWER` when polvo got no answer, or `FALLBACK_UNUSABLE`
 when the agent's answer could not be used. Text is redacted, then `defuse`d (mentions, closing-keyword

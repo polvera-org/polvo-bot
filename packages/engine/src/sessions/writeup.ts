@@ -549,12 +549,20 @@ export interface WriteupDeps {
   /**
    * `runs.ask`: one short run of the session's agent. `fork: "prefer"`: on a copy of its
    * conversation where the harness can fork, else in the conversation itself, and null (no run)
-   * while a run holds the folder. Absent in setups without runs.
+   * while a run holds the folder. `guard: "folder-unchanged"`: a harness that cannot run
+   * read-only (Antigravity) is asked too, its folder compared before and after. Absent in setups
+   * without runs.
    */
   ask?: (
     space: SpaceRef,
     sessionId: string,
-    o: { prompt: string; ref: string; fork?: boolean | "prefer"; timeoutMs?: number },
+    o: {
+      prompt: string;
+      ref: string;
+      fork?: boolean | "prefer";
+      timeoutMs?: number;
+      guard?: "folder-unchanged";
+    },
   ) => Promise<string | null>;
   redactor: SecretRedactor;
 }
@@ -599,6 +607,9 @@ export function createWriteups(d: WriteupDeps) {
           // The conversation itself where the harness cannot fork (Codex, Cursor with resume): the
           // ask then stays in it as a turn, which the prompt is true for as well.
           fork: "prefer",
+          // Antigravity, which cannot run read-only: asked with edit permission, every request
+          // refused; an ask that changed the folder gives no answer and its files are put back.
+          guard: "folder-unchanged",
           timeoutMs: WRITEUP_ASK_TIMEOUT_MS,
         })
         .catch((err: unknown) => {

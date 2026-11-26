@@ -118,7 +118,9 @@ Options are picked by kind: `allow_once` to allow (none offered: reject), `rejec
 
 An agent that changes files in its folder without asking (`profile.unaskedWrites`, Antigravity)
 never sends a request for those changes, so the order above cannot see them (review H2). For it
-a `permission: "read"` run is refused before the spawn (`unaskedWrites.readOnly`, never retried),
+a `permission: "read"` run is refused before the spawn (`unaskedWrites.readOnly`, never retried;
+the harness reports `capabilities.unaskedWrites` so the engine knows; a summary run with
+`permission: "edit"`, the engine's guarded ask, starts, and the order above refuses its every request),
 and every `tool_call`/`tool_call_update` it reports is checked as it comes: a file change (kind
 `edit`, `delete` or `move`; not a polvo tool) whose path names a control file, or a change in a
 read run, ends the run (fatal, never retried; its tool entry, and any other open one, is closed

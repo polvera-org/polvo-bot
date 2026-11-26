@@ -6,6 +6,7 @@ import { clip } from "@polvo/base";
 import { SUMMARY_PROMPT, harnessEventSchema, summaryRequest } from "@polvo/kernel";
 import { createRunWatchdog } from "@polvo/kernel/harness";
 import type { RunRequest, SpaceRef } from "@polvo/kernel";
+import type { FolderGuard } from "@polvo/workspaces";
 import {
   getAgent,
   getSession,
@@ -132,6 +133,43 @@ export function createSummaryOps(
   }
 
   /**
+   * After a guarded ask, under its run lock: `same` when its folder is as it was before; else the
+   * answer is not used and the folder is put back (`restored`), or, when that cannot be done or
+   * proven, left as it is (`left`), with a warning that names the guard's copy of the files before.
+   */
+  async function checkFolder(
+    guard: FolderGuard,
+    sessionId: string,
+    ref: string,
+  ): Promise<"same" | "restored" | "left"> {
+    let changed: string[];
+    try {
+      changed = await guard.changed();
+    } catch (err) {
+      log.warn(
+        { sessionId, ref, err, kept: guard.dir },
+        "could not check the folder after a short ask: its answer is not used and the folder is left as it is",
+      );
+      return "left";
+    }
+    if (changed.length === 0) return "same";
+    try {
+      await guard.restore();
+      log.warn(
+        { sessionId, ref, files: changed.slice(0, 20) },
+        "a short ask changed files in its folder: its answer is not used and the files were put back",
+      );
+      return "restored";
+    } catch (err) {
+      log.warn(
+        { sessionId, ref, err, files: changed.slice(0, 20), kept: guard.dir },
+        "a short ask changed files in its folder and polvo could not put them back: its answer is not used and the folder is left as it is",
+      );
+      return "left";
+    }
+  }
+
+  /**
    * One short resumed run of the session's own conversation that answers `prompt` (no tools, no
    * edits, read permission). Null when it cannot be asked (no resumable harness or conversation,
    * no budget, a run holds the folder) or the run failed; the caller has its own fallback.
@@ -149,11 +187,27 @@ export function createSummaryOps(
    * waits for the folder, so it never queues behind a run.
    *
    * `timeoutMs` caps the run and, with it, the wait for its end.
+   *
+   * A harness that changes files without asking (`capabilities.unaskedWrites`, Antigravity) cannot
+   * be held read-only: it is asked only with `guard: "folder-unchanged"` (a writeup), and only in a
+   * session checkout. The run then has edit permission and stays a summary run, so the adapter
+   * refuses its every request without a card (commands, writes outside the folder, tools); what it
+   * writes in its folder unasked is caught by comparing the folder before and after, under the run
+   * lock, never while a run holds or waits for the folder. A changed folder discards the answer
+   * and is put back (`FolderGuard.restore`, only the paths the ask changed); when that cannot be
+   * done or proven, the folder is left as it is, the guard's copy of the files before is kept
+   * and a warning names it.
    */
   async function askSession(
     space: SpaceRef,
     sessionId: string,
-    o: { prompt: string; ref: string; fork?: boolean | "prefer"; timeoutMs?: number },
+    o: {
+      prompt: string;
+      ref: string;
+      fork?: boolean | "prefer";
+      timeoutMs?: number;
+      guard?: "folder-unchanged";
+    },
   ): Promise<string | null> {
     const rt = await spaces.resolve(space);
     const session = await getSession(space, sessionId);
@@ -162,6 +216,9 @@ export function createSummaryOps(
     const agent = session.agentId ? await getAgent(space, session.agentId) : null;
     if (!harness || !agent || !harness.capabilities.resume || !session.conversationId) return null;
     if (o.fork === true && !harness.capabilities.fork) return null;
+    // It cannot be held read-only: only a guarded ask is made (no summary, no hand-over).
+    const guarded = harness.capabilities.unaskedWrites === true;
+    if (guarded && o.guard !== "folder-unchanged") return null;
     const fork = o.fork === true || (o.fork === "prefer" && harness.capabilities.fork === true);
 
     const runId = randomUUID();
@@ -171,6 +228,9 @@ export function createSummaryOps(
     let runDir: string | null = null;
     // Review N1: the ask's claim on its space goes once its process has ended, not before.
     let exited: Promise<unknown> | null = null;
+    let guard: FolderGuard | null = null;
+    // Kept when the folder was not proven as it was: it holds the files from before the ask.
+    let keepGuard = false;
     try {
       const billing = billingOf(harness);
       const plan = await budget.planRun(space, { agentId: agent.id, billing: billing.mode });
@@ -178,10 +238,14 @@ export function createSummaryOps(
       // Review N2: counted before its folder is touched as the run user; released in `finally`.
       await envGuard.enter(space.id, runId, rt.runAs);
       const workdir = await workdirs.ensure(space, rt, session, agent);
-      if (!fork) {
+      if (guarded && !workdir.checkout) {
+        log.debug({ sessionId, ref: o.ref }, "a short ask was not started: a scratch folder has no guard");
+        return null;
+      }
+      if (!fork || guarded) {
         // A preferred fork that falls back never waits for a run: the caller has its own fallback.
         // No await between the check and `acquireRun`, which counts this ask as running at once.
-        if (o.fork === "prefer" && workspaces.isRunning(workdir.path)) {
+        if ((o.fork === "prefer" || guarded) && workspaces.isRunning(workdir.path)) {
           log.debug(
             { sessionId, ref: o.ref },
             "a short ask was not started: a run holds the folder",
@@ -189,6 +253,17 @@ export function createSummaryOps(
           return null;
         }
         lease = await workspaces.acquireRun(workdir.path);
+      }
+      if (guarded) {
+        try {
+          guard = await workspaces.guardFolder(workdir.checkout!);
+        } catch (err) {
+          log.warn(
+            { sessionId, ref: o.ref, err },
+            "a short ask was not started: polvo could not take the folder's state before it",
+          );
+          return null;
+        }
       }
       // The CLI reports the conversation's cumulative cost; what the session's runs cost is not
       // this ask's.
@@ -225,6 +300,8 @@ export function createSummaryOps(
       const req: RunRequest = {
         ...asked,
         prompt: o.prompt,
+        // Still a summary run: the adapter refuses every request it makes (no card, no command).
+        ...(guarded ? { permission: "edit" as const } : {}),
         ...(fork ? { fork: true } : {}),
         limits: {
           ...asked.limits,
@@ -273,6 +350,14 @@ export function createSummaryOps(
           : await consume;
         if (!ended) {
           log.warn({ sessionId, ref: o.ref }, "a short ask did not stop when told; left behind");
+          // Its folder cannot be checked while it may still write there.
+          if (guard) {
+            keepGuard = true;
+            log.warn(
+              { sessionId, ref: o.ref, kept: guard.dir },
+              "a short ask's folder was not checked: it is left as it is",
+            );
+          }
           return null;
         }
       } finally {
@@ -293,12 +378,29 @@ export function createSummaryOps(
           ref: o.ref,
           agentId: agent.id,
         });
-      return (text ?? "").trim() || null;
+      const answer = (text ?? "").trim() || null;
+      if (guard) {
+        const folder = await checkFolder(guard, sessionId, o.ref);
+        if (folder !== "same") {
+          keepGuard = folder === "left";
+          return null;
+        }
+      }
+      return answer;
     } catch (err) {
       log.warn({ sessionId, ref: o.ref, err }, "a short ask run failed");
+      // A process that started may have written: its folder is checked as after any ask.
+      if (guard && exited) {
+        await exited.catch(() => undefined); // ignore: the ask's failure is logged above
+        keepGuard = (await checkFolder(guard, sessionId, o.ref)) === "left";
+      }
       return null;
     } finally {
       closeNetwork();
+      if (guard && !keepGuard)
+        await guard.close().catch((err: unknown) =>
+          log.warn({ sessionId, err }, "could not remove the folder guard's copy"),
+        );
       lease?.();
       try {
         if (runDir)

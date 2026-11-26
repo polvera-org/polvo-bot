@@ -92,6 +92,45 @@ describe("github entries", () => {
     expect(githubEntry(item({ kind: "rounds", automationId: a, automationRunId: r }), null).link).toBe(`/automations/${a}/runs/${r}`);
   });
 
+  // Live: CI passed on GitHub, polvo ran no checks of its own, the token was refused the check
+  // runs, and the card said "None ran on this pull request".
+  it("the ready entry's checks say GitHub CI and what could not be read, never none when CI ran", () => {
+    const line = (o: Partial<GithubQueueItem>) =>
+      githubEntry(item({ kind: "ready", fixed: 0, decisions: 0, checks: null, ...o }), null).details.find((d) => d.label === "Checks")!.value;
+    const refused = [{ source: "check runs", denied: true }];
+    const HINT =
+      "Fine-grained tokens cannot be given access to check runs; a classic token needs the repo scope. Checks from apps other than GitHub Actions are not seen.";
+    // Read, and none exist: none ran.
+    expect(line({ ci: { state: "none", unread: [] } })).toBe("None ran on this pull request");
+    // Read, with results.
+    expect(line({ ci: { state: "green", unread: [] } })).toBe("GitHub CI passed.");
+    expect(line({ checks, ci: { state: "green", unread: [] } })).toBe("pnpm lint passed, pnpm test passed. GitHub CI passed.");
+    expect(line({ checks, ci: { state: "none", unread: [] } })).toBe("pnpm lint passed, pnpm test passed");
+    // Could not be read: refused, then any other failure.
+    expect(line({ ci: { state: "green", unread: refused } })).toBe(`GitHub CI passed. Could not read the check runs: the GitHub token has no access to them. ${HINT}`);
+    expect(line({ ci: { state: "none", unread: refused } })).toBe(
+      `No GitHub CI found on this commit. Could not read the check runs: the GitHub token has no access to them. ${HINT}`,
+    );
+    expect(line({ ci: { state: "green", unread: [{ source: "check runs", denied: false }] } })).toBe("GitHub CI passed. Could not read the check runs.");
+    expect(
+      line({
+        ci: {
+          state: "none",
+          unread: [
+            { source: "workflow runs", denied: true },
+            { source: "commit statuses", denied: true },
+          ],
+        },
+      }),
+    ).toBe(
+      "No GitHub CI found on this commit. Could not read the workflow runs and the commit statuses: the GitHub token has no access to them. Give the token Actions: Read. Give the token Commit statuses: Read.",
+    );
+    // CI not kept for this head: only polvo's own checks are known.
+    expect(line({ ci: { state: null, unread: [] } })).toBe("Polvo ran none on this pull request");
+    // A fix entry is as it was.
+    expect(githubEntry(item({ kind: "fix", checks: null }), null).details).toContainEqual({ label: "Checks", value: "None ran on this pull request" });
+  });
+
   it("a base conflict waits on the owner; the loop in progress shows where it stands and does not count", () => {
     const conflict = githubEntry(item({ kind: "conflict", message: "It conflicts with its base, and pnpm-lock.yaml" }), null);
     expect(conflict).toMatchObject({ title: "Base not merged: Add chat tabs", state: "waiting", actions: ["open"] });

@@ -5,7 +5,7 @@
 // show as "answered, not started" and fire again once the cap resets.
 import { randomUUID } from "node:crypto";
 
-import { getGhPr, listGhQuestions, saveGhChecks, saveGhIdentity, takeGhQuota, type GhRun } from "@polvo/db/github";
+import { getGhPr, listGhQuestions, saveGhChecks, saveGhIdentity, setGhPrCi, takeGhQuota, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType, TriggerContext } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import {
@@ -232,9 +232,18 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
         fixed: 1,
         decisions: 0,
         checks: expect.arrayContaining([{ command: "pnpm test", install: false, passed: true }]),
+        // CI as sayReady read it on the head, kept on the PR: none here, every source read.
+        ci: { state: "none", unread: [] },
         automationId: AUTOMATION,
       }),
     ]);
+    // What the CI watch could not read on the head reaches the entry; another head's does not.
+    const unread = [{ source: "check runs", denied: true }];
+    await setGhPrCi(w.space, REPO, 1, head, { ciState: "green", ciUnread: unread });
+    expect((await queue())[0]!.ci).toEqual({ state: "green", unread });
+    await setGhPrCi(w.space, REPO, 1, head, { ciSha: sha("d") });
+    expect((await queue())[0]!.ci).toEqual({ state: null, unread: [] });
+    await setGhPrCi(w.space, REPO, 1, head, { ciSha: head, ciState: "none", ciUnread: null });
 
     // Asked again (a re-run, a retry): never a second comment.
     expect(await sayReady(w.scope, verifying)).toBe(true);

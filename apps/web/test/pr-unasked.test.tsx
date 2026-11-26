@@ -1,5 +1,6 @@
-// "Open pull requests without asking" on a folder: the switch through the mock API, and the chat's
-// "Open a pull request", which then asks nothing and says it is on its way.
+// "Open pull requests without asking" on a folder: the switch through the mock API, and the owner's
+// "Open a pull request" (the Changes sheet, `/pr`), which then asks nothing and says it is on its
+// way.
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
@@ -7,7 +8,7 @@ import type { MockServer } from "../src/mock";
 import { AGENT, SPACE, WORKSPACE, threadOf } from "../src/mock/fixtures/ids";
 import { T } from "../src/mock/types";
 import { PR_UNASKED_TOAST } from "../src/routes/chat/ThreadScreen";
-import { idle, lastTurn, say, user } from "./chat-helpers";
+import { box, idle, say, user } from "./chat-helpers";
 import { renderApp } from "./helpers";
 
 const api = (server: MockServer, path: string, init: RequestInit = {}, space = SPACE.caci) =>
@@ -15,6 +16,18 @@ const api = (server: MockServer, path: string, init: RequestInit = {}, space = S
     ...init,
     headers: { "x-space-id": space, "content-type": "application/json" },
   });
+
+/** The line under the message box: found once it is there, then read fresh each time. */
+const statusLine = async () => {
+  await screen.findByTestId("status-line");
+  return () => screen.getByTestId("status-line");
+};
+
+/** The Shop Assistant's folder opens pull requests without asking. */
+const unasked = (server: MockServer) =>
+  server.db
+    .table<{ id: string; openPrsUnasked?: boolean }>(T.workspaces)
+    .update(WORKSPACE.caciSite, { openPrsUnasked: true });
 
 /** The Shop Assistant's folder has somewhere to send a pull request. */
 const shop = () => renderApp(`/chat/${threadOf(AGENT.caciShop)}`, { spaceId: SPACE.caci });
@@ -40,18 +53,20 @@ describe("open pull requests without asking", () => {
     expect(bad.status).toBe(400);
   });
 
-  it("the chat's Open a pull request asks nothing: no sheet, a toast, it opens", async () => {
+  it("the sheet's Open a pull request asks nothing: a toast, no card, then it is open", async () => {
     const u = user();
     const { server } = shop();
-    server.db
-      .table<{ id: string; openPrsUnasked?: boolean }>(T.workspaces)
-      .update(WORKSPACE.caciSite, { openPrsUnasked: true });
+    unasked(server);
     await say(u, "Fix the date format in the footer");
     await idle();
-    const card = await within(lastTurn()).findByTestId("changes-card");
-    await u.click(within(card).getByRole("button", { name: "More about these changes" }));
-    await u.click(await screen.findByRole("menuitem", { name: "Open a pull request…" }));
+    const line = await statusLine();
+    await waitFor(() => expect(line()).toHaveTextContent(/uncommitted files/));
+    await u.click(line());
+    const sheet = await screen.findByRole("dialog", { name: "Changes" });
+    await u.click(within(sheet).getByRole("button", { name: "Open a pull request…" }));
     expect(await screen.findByText(PR_UNASKED_TOAST)).toBeInTheDocument();
+    // Neither the sheet nor an approval card: nothing waits for a yes.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.queryByRole("dialog", { name: /Needs your OK/ })).toBeNull();
     // The card the server answered with is approved already, and the pull request is open.
     const approvals = (await (await api(server, "/approvals?status=approved")).json()).items as {
@@ -59,12 +74,23 @@ describe("open pull requests without asking", () => {
       status: string;
     }[];
     expect(approvals.some((a) => a.kind === "pull_request" && a.status === "approved")).toBe(true);
-    await waitFor(async () => {
-      const sessions = (await (await api(server, "/sessions")).json()).items as {
-        changes: string;
-        prUrl: string | null;
-      }[];
-      expect(sessions.some((s) => s.changes === "pr_open" && s.prUrl !== null)).toBe(true);
-    });
+    await waitFor(() =>
+      expect(line()).toHaveTextContent(/^agent\/\S+ → mainPull request #\d+ open$/),
+    );
+  });
+
+  it("/pr asks nothing either", async () => {
+    const u = user();
+    const { server } = shop();
+    unasked(server);
+    await say(u, "Fix the date format in the footer");
+    await idle();
+    const line = await statusLine();
+    await waitFor(() => expect(line()).toHaveTextContent(/uncommitted files/));
+    await u.type(await box(), "/pr");
+    await u.keyboard("{Enter}");
+    expect(await screen.findByText(PR_UNASKED_TOAST)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: /Needs your OK/ })).toBeNull();
+    await waitFor(() => expect(line()).toHaveTextContent(/Pull request #\d+ open$/));
   });
 });

@@ -6,6 +6,7 @@ import { DEFAULT_RUN_LIMITS, defineTool } from "@polvo/kernel";
 import type { Origin } from "@polvo/kernel";
 import { assertRunLog, createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import {
+  appendRunEvents,
   createAutomation,
   createRun,
   fireAutomation,
@@ -181,6 +182,128 @@ describe.skipIf(!reachable)("recovery at startup", () => {
     });
     // Starting again finds nothing left over.
     expect(await b.t.engine.openSpace(b.t.space)).toEqual({ runs: [], approvals: [], expired: [] });
+  });
+
+  it("a graceful stop ends the run with the restart notice, its approval cancelled and its tool call closed, and the next start adds nothing", async () => {
+    posted.length = 0;
+    const a = await boot();
+    const ws = await a.t.workspace();
+    const agent = await a.t.agent({ allowedTools: ["test_post"], defaultWorkspaceId: ws.id });
+    const ref = await a.t.engine.threads.open(a.t.space, agent.id);
+    a.fake.script([
+      { writeFile: { path: "draft.md", content: "half written\n" } },
+      ...fakeScripts.approval("test_post", { text: "hello" }),
+    ]);
+    const sent = await a.t.engine.threads.send(a.t.space, ref.threadId, {
+      text: "post it",
+      origin: owner(a.t.ownerId),
+    });
+    if (sent.kind !== "started") throw new Error("not started");
+    const approval = await until(
+      async () =>
+        (await a.t.engine.approvals.list(a.t.space, { status: "pending", runId: sent.runId }))[0],
+      "the approval",
+    );
+    const branch = (await getSession(a.t.space, ref.sessionId))?.branch;
+    expect(branch).toBeTruthy();
+    const before = await a.t.events(sent.runId);
+
+    // What every deploy does: the process is asked to stop while the run waits on the owner.
+    const started = Date.now();
+    await a.t.engine.shutdown();
+    // Within the stop's wait (3 s in these tests), with room for closing the proxies.
+    expect(Date.now() - started).toBeLessThan(3000 + 2000);
+
+    const events = await a.t.events(sent.runId);
+    assertRunLog(events);
+    const tail = events.slice(before.length);
+    const notices = tail.filter((e) => e.type === "notice");
+    expect(notices).toEqual([
+      expect.objectContaining({
+        code: "restart",
+        message: `The app restarted while this run was active. Your work is kept on branch ${branch}.`,
+      }),
+    ]);
+    // Written before the end, so it is stored even when the stop's wait runs out.
+    const at = (type: string) => tail.findIndex((e) => e.type === type);
+    expect(at("notice")).toBeLessThan(at("approval.resolved"));
+    expect(tail).toContainEqual(
+      expect.objectContaining({
+        type: "approval.resolved",
+        approvalId: approval.id,
+        status: "cancelled",
+      }),
+    );
+    expect(tail).toContainEqual(
+      expect.objectContaining({ type: "tool.finished", name: "test_post", ok: false }),
+    );
+    expect(tail.at(-1)).toMatchObject({
+      type: "run.status",
+      status: "cancelled",
+      endReason: "shutdown",
+    });
+    expect(await getRun(a.t.space, sent.runId)).toMatchObject({
+      status: "cancelled",
+      endReason: "shutdown",
+    });
+    expect((await a.t.engine.approvals.get(a.t.space, approval.id)).status).toBe("cancelled");
+    expect(posted).toEqual([]);
+
+    // The next start finds nothing to end and writes nothing more.
+    const b = await restart(a.t);
+    expect(b.t.recovered).toEqual({ runs: [], approvals: [], expired: [] });
+    expect(await b.t.events(sent.runId)).toEqual(events);
+
+    // The owner's next message resumes the same conversation in the same folder.
+    b.fake.script(fakeScripts.reply("back again"));
+    const next = await b.t.engine.threads.send(b.t.space, ref.threadId, {
+      text: "carry on",
+      origin: owner(b.t.ownerId),
+    });
+    if (next.kind !== "started") throw new Error("not started");
+    expect((await b.t.done(next.runId)).state).toBe("succeeded");
+    expect(b.fake.calls[0]).toMatchObject({ mode: "resume" });
+  });
+
+  it("does not write the restart notice twice when a graceful stop wrote it and ran out of time", async () => {
+    const a = await boot();
+    const agent = await a.t.agent();
+    const ref = await a.t.engine.threads.open(a.t.space, agent.id);
+    const run = await createRun(a.t.space, {
+      sessionId: ref.sessionId,
+      agentId: agent.id,
+      harness: "fake",
+      model: null,
+      parentRunId: null,
+      rootRunId: null,
+      depth: 0,
+      grants: { tools: [], credentials: [] },
+      limits: { ...DEFAULT_RUN_LIMITS, maxCostMicrousd: 1_000_000 },
+      permission: "edit",
+      idempotencyKey: null,
+    });
+    if (!run.ok) throw new Error("could not insert the run");
+    const at = new Date().toISOString();
+    // What a stop that ran out of time leaves: the notice, and no end.
+    await appendRunEvents(a.t.space, run.run.id, [
+      { seq: 1, type: "run.status", data: { at, status: "queued" } },
+      {
+        seq: 2,
+        type: "notice",
+        data: {
+          at,
+          code: "restart",
+          message: "The app restarted while this run was active. Files in the working folder are kept.",
+        },
+      },
+    ]);
+
+    const b = await restart(a.t);
+    expect(b.t.recovered.runs).toEqual([run.run.id]);
+    const events = await b.t.events(run.run.id);
+    assertRunLog(events);
+    expect(events.map((e) => e.type)).toEqual(["run.status", "notice", "report", "run.status"]);
+    expect(events.at(-1)).toMatchObject({ status: "failed", endReason: "restart" });
   });
 
   it("ends runs that were still queued, and one that died before its first event was stored", async () => {
