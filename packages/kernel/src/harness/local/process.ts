@@ -1,7 +1,7 @@
 // One local child process: started in its own process group with exactly the env it is given,
 // stdout handed over in chunks, the last characters of stderr kept, and a cancel that stops the
-// whole tree (SIGTERM to the group, SIGKILL after the grace). The body of what was
-// `spawnHarness` in proc.ts; `spawnHarness` itself is below, kept for its last callers.
+// whole tree (SIGTERM to the group, SIGKILL after the grace). The launcher's `spawn` and `exec`
+// start through `startProcess`; `spawnHarness` below wraps it for tests that start a child directly.
 // Ported from cib:apps/agentd/src/harness/proc.ts.
 import { spawn, type ChildProcess } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
@@ -242,8 +242,8 @@ export interface SpawnedHarness {
  * Spawns `bin args` with exactly `env` in its own process group, dropping to `runAs` through
  * setpriv when given, under `limits` and `oomScore` when given. The prompt goes through stdin,
  * which is closed after it unless `stdinMode` is `"open"`. Throws when `bin` is a bare name and
- * the child's PATH reaches into its HOME (`binOutsideHomeError`). Internal to the local launcher;
- * exported only until the last callers outside it have moved to `Launcher.spawn`.
+ * the child's PATH reaches into its HOME (`binOutsideHomeError`). The launcher does not use it:
+ * it is exported through `@polvo/kernel/testing` for tests that start a child directly.
  */
 export function spawnHarness({
   bin,

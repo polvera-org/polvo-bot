@@ -29,10 +29,11 @@ import { ORCH, type ChildRow } from "./orchestration";
 import { getInSpace, inSpace } from "./util";
 
 /**
- * Pull request proposals (pr-proposals design 2.2 to 2.4, the API's `routes/proposals.ts`): a
- * chat's branch, pinned at a commit, that becomes a pull request once the owner approves it. The
- * mock keeps the engine's state machine: approve publishes (or waits for the proposal under it to
- * be open), a publish turns `open` a moment later, reject and withdraw block what sits on top.
+ * Pull request proposals (pr-proposals design 2.2 to 2.4, the API's
+ * `modules/proposals/proposals.routes.ts`): a chat's branch, pinned at a commit, that becomes a
+ * pull request once the owner approves it. The mock keeps the engine's state machine: approve
+ * publishes (or waits for the proposal under it to be open), a publish turns `open` a moment
+ * later, reject and withdraw block what sits on top.
  * Nothing is pushed anywhere: an opened pull request gets a made-up address on example.com's
  * GitHub stand-in.
  */

@@ -120,7 +120,15 @@ describe("decide: changed packages only", () => {
     // What apps/api/test/isolation runs for real.
     assert.equal(run(["apps/api/src/purge.ts"]).isolation, true);
     assert.equal(run(["apps/api/src/ops/isolation.ts"]).isolation, true);
-    assert.equal(run(["apps/api/src/compose.ts"]).isolation, false);
+    // The launcher bound and proven, the sign-in uid's sweep, and the conformance the pool-uid suite runs.
+    for (const f of [
+      "apps/api/src/compose.ts",
+      "apps/api/src/compose/harness.ts",
+      "packages/kernel/src/testing/conformance/launcher.ts",
+    ])
+      assert.equal(run([f]).isolation, true, f);
+    assert.equal(run(["apps/api/src/compose/spaces.ts"]).isolation, false);
+    assert.equal(run(["packages/kernel/src/testing/conformance/harness.ts"]).isolation, false);
     // What starts processes as other users (01-launcher spec, finding F2).
     for (const f of [
       "packages/engine/src/checks/index.ts",

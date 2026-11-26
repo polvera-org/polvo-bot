@@ -20,11 +20,12 @@ import {
 import { chmod, lstat, mkdir, readdir, rename, rm, rmdir, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SandboxStep, SpaceRef } from "@polvo/kernel";
 import { NO_USERNS, STOP_SCRIPT, createLocalLauncher } from "@polvo/kernel/harness";
-import { createMemoryLogger } from "@polvo/kernel/testing";
+import { createFakeLauncher, createMemoryLogger } from "@polvo/kernel/testing";
 import type { RunAs } from "@polvo/workspaces";
 
 import {
@@ -890,6 +891,22 @@ describe("per-uid process control", () => {
     await expect(uidHasProcesses(61001)).rejects.toThrow(/could not tell/);
     expect(await killUidProcesses(61001)).toBe(false);
     expect(await stopUidProcesses(61001, { graceMs: 100 })).toBe(false);
+  });
+});
+
+describe("slotExec", () => {
+  it("a failed output is a failed command, also when it exited 0", async () => {
+    const launcher = createFakeLauncher({ exec: () => ({ code: 0, stderr: "warn", outputError: "ENOSPC" }) });
+    const r = await slotExec(launcher, {
+      argv: ["/bin/cat"],
+      as: null,
+      limits: false,
+      cwd: "/",
+      env: {},
+      timeoutMs: 1000,
+      output: new PassThrough(),
+    });
+    expect(r).toEqual({ code: null, timedOut: false, output: "warn\noutput failed: ENOSPC" });
   });
 });
 

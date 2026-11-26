@@ -258,9 +258,14 @@ export async function slotExec(launcher: Launcher, o: SlotExec): Promise<RunResu
     return { code: null, timedOut: false, output: `refused: ${r.message}` };
   const text = o.output ? r.stderr : Buffer.from(r.stdout).toString("utf8");
   return {
-    code: r.code,
+    // A failed `output` fails the command, also one that exited 0: its stdout was cut short.
+    code: r.outputError && r.code === 0 ? null : r.code,
     timedOut: r.timedOut,
-    output: r.spawnError ? `${text}\nspawn failed: ${r.spawnError}` : text,
+    output: r.spawnError
+      ? `${text}\nspawn failed: ${r.spawnError}`
+      : r.outputError
+        ? `${text}\noutput failed: ${r.outputError}`
+        : text,
   };
 }
 

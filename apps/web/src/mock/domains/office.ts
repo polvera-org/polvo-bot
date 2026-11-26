@@ -98,7 +98,7 @@ function merge(fixed: readonly Tally[], live: readonly Tally[]): Tally[] {
   return [...out.values()];
 }
 
-/** The API names the owner "you" (`apps/api/src/routes/office.ts`). */
+/** The API names the owner "you" (`apps/api/src/modules/office/office.routes.ts`). */
 const OWNER_ASKER: OfficeAsker = { kind: "owner", agentId: null, name: "you" };
 
 /** As the API orders them: the owner first, then agents by name. */

@@ -127,14 +127,39 @@ describe("the boundary lint", () => {
       "@polvo/kernel/testing in production code",
       `export { dropPrivileges, spawnHarness } from "@polvo/kernel/testing";`,
     ],
+    ["@polvo/pages/testing in production code", `export { memoryPages } from "@polvo/pages/testing";`],
+    ["a plugin's testing entry in production code", `export { fakeSlack } from "@polvo/plugin-slack/testing";`],
   ])("flags %s outside @polvo/db", async (_what, code) => {
     expect(await lint(code, ENGINE_SRC)).toEqual(
       expect.arrayContaining([expect.stringMatching(/^no-restricted-(syntax|imports): /)]),
     );
   });
 
+  it("flags a testing entry once, with its own message where it has one", async () => {
+    expect(await lint(`export { selectRows } from "@polvo/db/testing";`, ENGINE_SRC)).toEqual([
+      expect.stringMatching(/^no-restricted-imports: '@polvo\/db\/testing' import is restricted .*repositories and usecases/),
+    ]);
+    expect(await lint(`export { fakeSlack } from "@polvo/plugin-slack/testing";`, "apps/api/src/probe.ts")).toEqual([
+      expect.stringMatching(/^no-restricted-imports: .*testing entry is for tests/),
+    ]);
+    expect(await lint(`export { memoryPages } from "@polvo/pages/testing";`, "packages/db/src/probe.ts")).toEqual([
+      expect.stringMatching(/^no-restricted-imports: .*testing entry is for tests/),
+    ]);
+  });
+
   it.each([
     ["@polvo/db/testing in a test", `export { selectRows } from "@polvo/db/testing";`, ENGINE_TEST],
+    ["@polvo/pages/testing in a test", `export { memoryPages } from "@polvo/pages/testing";`, ENGINE_TEST],
+    [
+      "@polvo/kernel/testing in a testing folder",
+      `export { createFakeLauncher } from "@polvo/kernel/testing";`,
+      "packages/plugins/slack/src/testing/index.ts",
+    ],
+    [
+      "@polvo/db/testing in a package's testing entry",
+      `export { selectRows } from "@polvo/db/testing";`,
+      "packages/pages/src/testing.ts",
+    ],
     ["@polvo/kernel/testing in a test", `export { createFakeHarness } from "@polvo/kernel/testing";`, ENGINE_TEST],
     [
       "@polvo/kernel/testing in a package's own testing entry",

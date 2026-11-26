@@ -277,9 +277,51 @@ function execChecks(add: Add, { as, spawnSpec, execSpec, node }: Ctx): void {
     assert.equal(r.stdout.length, 0);
     assert.equal(r.stderr, "warn");
     assert.ok(output.writableFinished, "exec resolved before its output was flushed");
+    assert.equal(output.listenerCount("error"), 0, "exec left its error listener on a flushed output");
     const merged = await l.exec(execSpec(node("process.stdout.write('o');process.stderr.write('e')"), { stderr: "merge" }));
     assert.equal(Buffer.from(merged.stdout).toString().split("").sort().join(""), "eo");
     assert.equal(merged.stderr, "");
+  });
+
+  add("exec: an output that fails stops the tree and fails the outcome, never as an uncaught error", async (l) => {
+    const enospc = () => Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+    let seen = "";
+    const failing = new Writable({
+      write(_c, _e, cb) {
+        cb(enospc());
+      },
+    });
+    const started = Date.now();
+    const r = await l.exec(
+      execSpec(
+        node(
+          "const c=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});process.stdout.write(process.pid+' '+c.pid+'\\n');setInterval(()=>{},1000)",
+        ),
+        {
+          output: failing,
+          onOutput(chunk, stream) {
+            if (stream === "stdout") seen += Buffer.from(chunk).toString();
+          },
+        },
+      ),
+    );
+    assert.equal(r.outputError, "ENOSPC");
+    assert.equal(r.timedOut, false, "the failed output must stop it, not the bound");
+    assert.ok(Date.now() - started < 10_000, "the failed output did not stop it");
+    const pids = seen.trim().split(" ").map(Number);
+    assert.equal(pids.length, 2, `unexpected output: ${seen}`);
+    for (const pid of pids) assert.ok(await goneWithin(pid, 5000), `${pid} outlived the failed output`);
+    // Failing only at the flush, after the command exited 0: still a failure, never a clean run.
+    const late = new Writable({
+      write(_c, _e, cb) {
+        cb();
+      },
+      final(cb) {
+        cb(enospc());
+      },
+    });
+    const flushed = await l.exec(execSpec(node("process.stdout.write('token')"), { output: late }));
+    assert.equal(flushed.outputError, "ENOSPC");
   });
 
   add("exec: onOutput gets each stream's chunks, tagged; stderr stays in the tail and out of stdout", async (l) => {

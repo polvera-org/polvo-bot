@@ -40,12 +40,47 @@ function capture(max: number, keepTail: boolean) {
   };
 }
 
-/** Ends `out` and waits until it flushed (or failed: the outcome still arrives). */
-function finish(out: Writable): Promise<void> {
+/** An output's error as the outcome says it: its code (`ENOSPC`), else its message. */
+const errorName = (err: Error): string => (err as NodeJS.ErrnoException).code ?? err.message;
+
+/** Ends `out` and waits until it flushed. Resolves with its error when it failed, never rejects. */
+function finish(out: Writable): Promise<Error | null> {
+  // Already gone (it failed, or its owner destroyed it): nothing to end, its error if it had one.
+  if (out.destroyed || out.errored) return Promise.resolve(out.errored);
   return new Promise((resolve) => {
-    out.once("error", () => resolve());
-    out.end(() => resolve());
+    const done = (err?: Error | null) => {
+      out.off("error", done);
+      resolve(err ?? null);
+    };
+    out.once("error", done);
+    out.end(done);
   });
+}
+
+/**
+ * Listens for `out`'s errors from the start: unheard, one would end this whole process. `onError`
+ * hears the first. `end()` ends `out`, waits until it flushed, and resolves with the first error
+ * by name, or null. A flushed output gets its listener off again; a failed one keeps it, since its
+ * `error` may still be on its way. No `out`: nothing to watch.
+ */
+function watchOutput(out: Writable | undefined, onError: () => void) {
+  let first: string | null = null;
+  const listener = (err: Error) => {
+    if (first !== null) return;
+    first = errorName(err);
+    onError();
+  };
+  out?.on("error", listener);
+  return {
+    failed: () => first !== null,
+    async end(): Promise<string | null> {
+      if (!out) return null;
+      const failed = await finish(out);
+      if (failed) first ??= errorName(failed);
+      else out.off("error", listener);
+      return first;
+    },
+  };
 }
 
 /** `cmd` (the spec's argv, already wrapped by the caller) under the spec's bounds. Never rejects. */
@@ -65,6 +100,11 @@ export async function runBounded(
   // Set from callbacks: an object, so the end of this function does not read it as never set.
   const stopped: { p: Promise<void> | null } = { p: null };
   const grace = spec.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
+  // Before the command starts: a failing output (a full or failing disk) stops the command and
+  // fails the outcome.
+  const output = watchOutput(spec.output, () => {
+    if (!gone) void stop();
+  });
 
   const proc = startProcess({
     cmd,
@@ -78,6 +118,7 @@ export async function runBounded(
       spec.onOutput?.(chunk, stream);
       if (stream === "stderr") return;
       if (spec.output) {
+        if (output.failed()) return;
         // A slow reader (the other side of a pipeline) pauses the command instead of piling its
         // output up in this process.
         if (!spec.output.write(chunk) && !paused && !gone) {
@@ -126,7 +167,7 @@ export async function runBounded(
     await sleep(20);
   }
   if (stopped.p) await stopped.p;
-  if (spec.output) await finish(spec.output);
+  const outputError = await output.end();
   return {
     code: exit.code,
     signal: exit.signal,
@@ -136,6 +177,7 @@ export async function runBounded(
     aborted,
     overflow: overflow || (out?.over() ?? false),
     spawnError: exit.spawnError,
+    outputError,
     unavailable: false,
   };
 }

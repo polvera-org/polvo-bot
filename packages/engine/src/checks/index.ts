@@ -141,6 +141,7 @@ const notStarted = (why: string): ExecOutcome => ({
   aborted: false,
   overflow: false,
   spawnError: why,
+  outputError: null,
   unavailable: false,
 });
 

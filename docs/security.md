@@ -164,6 +164,17 @@ so they always ask.", "This server does not run in polvo's workspace container, 
 ask." or "The isolation self-test has not passed on this server (polvo verify), so agents always
 ask.". `GET /api/instance/isolation` and `polvo verify` still show the self-test's own report.
 
+**What the launcher does not wall off.** A launch spec names the process's `folders` and
+`network`. The local launcher (`packages/kernel/src/harness/local/`) checks their shape (absolute
+paths, no folder inside another, a run's `spawn` must name its folders, real port numbers) but
+does not enforce them: the process can read and reach whatever its uid can. On Linux in `users`
+mode the walls are the file modes, one uid per space, and the firewall rules in
+`deploy/workspace/polvo.nft`, which give each pool uid the three proxies and nothing else. And
+the login file of a file sign-in passes through the API process: the last step runs `cat` as the
+sign-in uid and the API writes its output into the stored file
+(`packages/engine/src/harness-login/file.ts`). The bytes are in the API's memory only on their way
+there, and never reach a log or a reply.
+
 **Codex and Antigravity: the agent holds the sign-in.** Claude Code reaches its model through
 polvo's model proxy, so its sign-in stays in the host. Codex and Antigravity have no such route:
 their sign-in (the space's own, stored by the sign-in on the plugin page, or an API key saved in

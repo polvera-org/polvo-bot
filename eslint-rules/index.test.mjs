@@ -158,6 +158,7 @@ tester.run("polvo/no-spawn", rules["no-spawn"], {
 const AREAS = [
   {
     root: "packages/engine/src",
+    package: "@polvo/engine",
     groups: { safety: ["redact", "secrets"], core: ["runs", "sessions", "publish.ts"], product: ["proposals"], entry: ["index.ts"] },
     may: { safety: [], core: ["safety"], product: ["safety", "core"], entry: ["safety", "core", "product"] },
     alone: ["safety"],
@@ -187,6 +188,8 @@ areasTester.run("polvo/engine-areas", rules["engine-areas"], {
     areaCase("sessions/actions.ts", "import { createProposals } from '../proposals/service.js';"),
     // packages, node builtins and paths that leave the root are not areas
     areaCase("redact/x.ts", "import { z } from 'zod'; import { a } from '@polvo/kernel'; import { b } from 'node:fs';"),
+    // a package whose name only starts like this one's
+    areaCase("redact/x.ts", "import { a } from '@polvo/engine-extra';"),
     areaCase("redact/x.ts", "import { t } from '../../test/support.js';"),
     // a file outside the root is not checked, unclassified or not
     { code: "import { x } from '../proposals/index.js';", filename: "packages/kernel/src/zzz/x.ts", options: AREAS },
@@ -220,6 +223,15 @@ areasTester.run("polvo/engine-areas", rules["engine-areas"], {
     { ...areaCase("runs/x.ts", "import { z } from '../zzz/index.js';"), errors: [{ messageId: "unclassified", data: { area: "zzz" } }] },
     // so is a root file no group names
     { ...areaCase("stray.ts", "export const x = 1;"), errors: [{ messageId: "unclassified", data: { area: "stray.ts" } }] },
+    // its own package by name: the entry, a subpath, a type, import(), from any area
+    {
+      ...areaCase("sessions/x.ts", "import { createProposals } from '@polvo/engine';"),
+      errors: [{ messageId: "self", data: { file: "sessions/x.ts", spec: "@polvo/engine" } }],
+    },
+    { ...areaCase("redact/x.ts", "import type { T } from '@polvo/engine/testing';"), errors: [{ messageId: "self" }] },
+    { ...areaCase("proposals/x.ts", "export * from '@polvo/engine';"), errors: [{ messageId: "self" }] },
+    { ...areaCase("runs/x.ts", "const e = await import('@polvo/engine');"), errors: [{ messageId: "self" }] },
+    { ...areaCase("runs/x.ts", "let p: import('@polvo/engine').Proposals;"), errors: [{ messageId: "self" }] },
   ],
 });
 

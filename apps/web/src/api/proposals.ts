@@ -19,9 +19,9 @@ import { useInvalidateSpace } from "./hooks";
 import { spaceKey } from "./queryClient";
 
 /**
- * Pull request proposals, on the real API (`apps/api/src/routes/proposals.ts`; pr-proposals
- * design 2.7): a chat's branch, pinned at a commit, that becomes a pull request once the owner
- * approves it. They show on the lead chat (the chat itself when it is not a child).
+ * Pull request proposals, on the real API (`apps/api/src/modules/proposals/proposals.routes.ts`;
+ * pr-proposals design 2.7): a chat's branch, pinned at a commit, that becomes a pull request once
+ * the owner approves it. They show on the lead chat (the chat itself when it is not a child).
  *
  * - `GET /api/threads/:id/proposals` → `{ items }`: the live ones bottom-up (each after the one it
  *   sits on, `parentId`), then the last ten that ended. A child's chat answers its lead's stack.
