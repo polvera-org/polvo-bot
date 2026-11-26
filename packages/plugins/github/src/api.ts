@@ -70,11 +70,7 @@ const repo = z.object({
   archived: z.boolean().default(false),
   permissions: z.object({ push: z.boolean().optional() }).partial().optional(),
 });
-const branchRef = z.object({
-  ref: z.string(),
-  sha: z.string(),
-  repo: z.object({ full_name: z.string() }).nullable().optional(),
-});
+const branchRef = z.object({ ref: z.string(), sha: z.string(), repo: z.object({ full_name: z.string() }).nullable().optional() });
 const pull = z.object({
   number: z.number(),
   title: z.string(),
