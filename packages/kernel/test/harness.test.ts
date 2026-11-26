@@ -9,12 +9,10 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 
 import {
   AGENT_BIN_DIR,
-  NO_USERNS,
-  PYTHON_BIN,
-  SETPRIV_BIN,
   binOutsideHomeError,
   buildHarnessEnv,
   createJsonLineParser,
+  createLocalLauncher,
   createRunWatchdog,
   dropPrivileges,
   execCapture,
@@ -412,65 +410,7 @@ describe("spawnHarness", () => {
     expect((await proc.exit).signal).toBe("SIGKILL");
   });
 
-  it("drops privileges through setpriv with every capability set cleared, never node's uid/gid", () => {
-    // The one setpriv line for every run-user child, harness or workspace helper. This is the only
-    // place its exact flags are asserted; @polvo/workspaces' tests check they delegate here.
-    expect(dropPrivileges("claude", ["-p"], null)).toEqual({ bin: "claude", args: ["-p"] });
-    expect(dropPrivileges("claude", ["-p"], { uid: 2001, gid: 2002 })).toEqual({
-      bin: SETPRIV_BIN,
-      args: [
-        "--reuid=2001",
-        "--regid=2002",
-        "--clear-groups",
-        "--inh-caps=-all",
-        "--ambient-caps=-all",
-        "--bounding-set=-all",
-        "--no-new-privs",
-        "--",
-        PYTHON_BIN,
-        ...NO_USERNS,
-        "claude",
-        "-p",
-      ],
-    });
-    // Only the sandbox launcher may create a user namespace (review M1).
-    expect(
-      dropPrivileges("unshare", ["-rn"], { uid: 2001, gid: 2002 }, SETPRIV_BIN, { allowUserNamespace: true }).args.slice(-3),
-    ).toEqual(["--", "unshare", "-rn"]);
-    expect(SETPRIV_BIN).toBe("/usr/bin/setpriv");
-    expect(dropPrivileges("git", [], { uid: 1, gid: 1 }, "/opt/fake-setpriv").bin).toBe(
-      "/opt/fake-setpriv",
-    );
-
-    const spawned: { bin: string; args: string[]; opts: Record<string, unknown> }[] = [];
-    const spawnFn: SpawnFn = (bin, args, opts) => {
-      spawned.push({ bin, args, opts });
-      const child = Object.assign(new EventEmitter(), {
-        stdout: new PassThrough(),
-        stderr: new PassThrough(),
-        stdin: new PassThrough(),
-        pid: undefined,
-      });
-      queueMicrotask(() => {
-        child.stdout.end();
-        child.emit("close", 0, null);
-      });
-      return child as never;
-    };
-    spawnHarness({
-      bin: "claude",
-      args: ["-p"],
-      env: {},
-      runAs: { uid: 2001, gid: 2002 },
-      spawnFn,
-    });
-    expect(spawned[0]!.bin).toBe(SETPRIV_BIN);
-    expect(spawned[0]!.opts).toMatchObject({ detached: true, env: {} });
-    expect(spawned[0]!.opts).not.toHaveProperty("uid");
-    expect(spawned[0]!.opts).not.toHaveProperty("gid");
-  });
-
-  it("probes a child's capabilities through the same drop, with a setpriv override for tests", async () => {
+  it("probes a child's capabilities through the launcher, with the same drop", async () => {
     const spawned: { bin: string; args: string[] }[] = [];
     const spawnFn: SpawnFn = (bin, args) => {
       spawned.push({ bin, args });
@@ -485,7 +425,8 @@ describe("spawnHarness", () => {
       });
       return child as never;
     };
-    const caps = await probeChildCaps({ uid: 2001, gid: 2002 }, { spawnFn, setprivBin: "/opt/fake-setpriv" });
+    const launcher = createLocalLauncher({ spawnFn, bins: { setpriv: "/opt/fake-setpriv" } });
+    const caps = await probeChildCaps({ uid: 2001, gid: 2002 }, { launcher });
     expect(caps).toEqual({ CapInh: "0000000000000000", CapEff: "00000000000001e1" });
     expect(spawned[0]).toEqual(dropPrivileges("/bin/cat", ["/proc/self/status"], { uid: 2001, gid: 2002 }, "/opt/fake-setpriv"));
   });
@@ -512,7 +453,7 @@ describe("execCapture", () => {
     ).toMatchObject({ ok: false, error: "timeout" });
   });
 
-  it("runs as runAs through setpriv, like a harness child", async () => {
+  it("runs as runAs through the launcher's setpriv, like a harness child", async () => {
     const spawned: { bin: string; args: string[] }[] = [];
     const spawnFn: SpawnFn = (bin, args) => {
       spawned.push({ bin, args });
@@ -531,7 +472,7 @@ describe("execCapture", () => {
     const out = await execCapture("/usr/bin/stat", ["--", "/x"], {
       env: {},
       runAs: { uid: 2001, gid: 2002 },
-      spawnFn,
+      launcher: createLocalLauncher({ spawnFn }),
     });
     expect(out.ok).toBe(true);
     expect(spawned[0]).toEqual(

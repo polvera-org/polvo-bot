@@ -1,0 +1,400 @@
+// The launcher (01-launcher spec, step 2): the local launcher passes the conformance suite as the
+// developer's own user, builds a run user's command line as the privilege drop always has, holds
+// a run user around `exec` and never around `spawn`, and refuses to sweep the app itself. And the
+// one place a run becomes a spec, `launchSpecOf`.
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  CHOOM_BIN,
+  HOST,
+  LauncherError,
+  NO_USERNS,
+  PRLIMIT_BIN,
+  PYTHON_BIN,
+  RUN_OOM_SCORE,
+  SETPRIV_BIN,
+  addRunUserHold,
+  bindLauncher,
+  createLineSplitter,
+  createLocalLauncher,
+  currentLauncher,
+  launchNetworkOf,
+  launchSpecOf,
+  dropPrivileges,
+  runIdentity,
+  withOomScore,
+  withProcessLimits,
+  type LaunchSpec,
+  type SpawnFn,
+} from "../src/harness/index.js";
+import type { PreparedRun, ProcessLimits, RunRequest } from "../src/index.js";
+import { launcherConformance, registerConformance, removeRunDirs, tempRunRequest } from "../src/testing/index.js";
+
+const made: RunRequest[] = [];
+afterEach(() => made.splice(0).forEach(removeRunDirs));
+const request = (over: Partial<RunRequest> = {}) => {
+  const req = tempRunRequest(over);
+  made.push(req);
+  return req;
+};
+const prepared = (argv: string[], env: Record<string, string> = {}, stdin?: string): PreparedRun => ({
+  argv,
+  env,
+  ...(stdin !== undefined ? { stdin } : {}),
+  cleanup: () => Promise.resolve(),
+});
+
+/** A spawn that records each command and answers with a child that exits 0 at once. */
+function recordingSpawn(o: { stdout?: string; code?: number } = {}) {
+  const spawned: { bin: string; args: string[]; opts: Record<string, unknown> }[] = [];
+  const spawnFn: SpawnFn = (bin, args, opts) => {
+    spawned.push({ bin, args, opts });
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      stdin: new PassThrough(),
+      pid: undefined,
+    });
+    queueMicrotask(() => {
+      child.stdout.end(o.stdout ?? "");
+      child.stderr.end();
+      setTimeout(() => child.emit("close", o.code ?? 0, null), 5);
+    });
+    return child as never;
+  };
+  return { spawnFn, spawned };
+}
+
+describe("the local launcher, as the current user", () => {
+  registerConformance(launcherConformance(() => createLocalLauncher()), it);
+});
+
+describe("the local launcher", () => {
+  it("starts a run user's command under setpriv, the user-namespace filter, prlimit and choom, in that order", () => {
+    const { spawnFn, spawned } = recordingSpawn();
+    const launcher = createLocalLauncher({
+      spawnFn,
+      bins: { setpriv: "/x/setpriv", prlimit: "/x/prlimit", choom: "/x/choom", python: "/x/python3" },
+    });
+    launcher.spawn({
+      label: "run:r1",
+      argv: ["/opt/cli", "-p"],
+      env: { PATH: "/usr/bin" },
+      cwd: "/w",
+      as: runIdentity({ uid: 61001, gid: 61001 }),
+      folders: [{ path: "/w", mode: "rw" }],
+      limits: { processes: 64, dataBytes: 1024, fileBytes: 2048, openFiles: 32 },
+      oomVictim: true,
+    });
+    const { bin, args, opts } = spawned[0]!;
+    expect(bin).toBe("/x/setpriv");
+    const afterDrop = args.slice(args.indexOf("--") + 1);
+    expect(afterDrop[0]).toBe("/x/python3");
+    const afterFilter = afterDrop.slice(afterDrop.indexOf("/x/prlimit"));
+    expect(afterFilter).toEqual([
+      "/x/prlimit",
+      "--nproc=64",
+      "--data=1024",
+      "--fsize=2048",
+      "--nofile=32",
+      "--",
+      "/x/choom",
+      "-n",
+      "800",
+      "--",
+      "/opt/cli",
+      "-p",
+    ]);
+    // The spec's env exactly, its own group, never node's uid/gid options.
+    expect(opts).toMatchObject({ detached: true, env: { PATH: "/usr/bin" }, cwd: "/w" });
+    expect(opts).not.toHaveProperty("uid");
+  });
+
+  it("starts the host and a run identity with no run user as itself, and lets the sandbox launcher make a user namespace", () => {
+    const { spawnFn, spawned } = recordingSpawn();
+    const launcher = createLocalLauncher({ spawnFn });
+    const spec = { label: "x", argv: ["/bin/true"], env: {}, cwd: "/", folders: [] };
+    launcher.spawn({ ...spec, as: HOST, oomVictim: true });
+    launcher.spawn({ ...spec, as: runIdentity(null), oomVictim: true });
+    expect(spawned.map((s) => [s.bin, s.args])).toEqual([
+      ["/bin/true", []],
+      ["/bin/true", []],
+    ]);
+    launcher.spawn({ ...spec, argv: ["/usr/bin/unshare", "-rn"], as: runIdentity({ uid: 2, gid: 2 }), local: { userNamespace: true } });
+    expect(spawned[2]!.args.slice(-3)).toEqual(["--", "/usr/bin/unshare", "-rn"]);
+  });
+
+  it("reports a program that cannot start as not started, with the reason, and no orphan", async () => {
+    const h = createLocalLauncher().spawn({
+      label: "x",
+      argv: ["/nonexistent/polvo-nope"],
+      env: {},
+      cwd: "/",
+      as: runIdentity(null),
+      folders: [],
+    });
+    expect(h.started).toBe(false);
+    expect(h.orphan).toBeNull();
+    expect(await h.exit).toMatchObject({ code: null, spawnError: "ENOENT", unavailable: false });
+  });
+
+  it("refuses a malformed spec before anything starts", async () => {
+    const { spawnFn, spawned } = recordingSpawn();
+    const launcher = createLocalLauncher({ spawnFn });
+    const base = { label: "x", argv: ["/bin/true"], env: {}, cwd: "/w", as: runIdentity(null) };
+    expect(() => launcher.spawn(base)).toThrow(/declare its folders/);
+    expect(() => launcher.spawn({ ...base, folders: [{ path: "/a", mode: "rw" }] })).toThrow(/not inside a declared folder/);
+    expect(() =>
+      launcher.spawn({ ...base, folders: [{ path: "/w", mode: "rw" }, { path: "/w/x", mode: "ro" }] }),
+    ).toThrow(/inside another declared folder/);
+    expect(() =>
+      launcher.spawn({ ...base, folders: [{ path: "/w", mode: "rw" }], network: { kind: "endpoints", endpoints: [{ port: 0 }] } }),
+    ).toThrow(LauncherError);
+    expect(() =>
+      launcher.spawn({ ...base, argv: ["claude"], env: { HOME: "/h", PATH: "/h/bin" }, folders: [{ path: "/w", mode: "rw" }] }),
+    ).toThrow(/absolute path/);
+    await expect(launcher.exec({ ...base, timeoutMs: 0 })).rejects.toThrow(LauncherError);
+    expect(spawned).toEqual([]);
+  });
+
+  it("holds a run user around exec, from before the start until the end, and never around spawn", async () => {
+    const events: string[] = [];
+    const { spawnFn } = recordingSpawn();
+    const wrapped: SpawnFn = (bin, args, opts) => {
+      events.push("start");
+      return spawnFn(bin, args, opts);
+    };
+    const remove = addRunUserHold((runAs) => {
+      events.push(`hold ${runAs.uid}`);
+      return Promise.resolve(() => void events.push(`release ${runAs.uid}`));
+    });
+    try {
+      const launcher = createLocalLauncher({ spawnFn: wrapped });
+      const as = runIdentity({ uid: 61001, gid: 61001 });
+      await launcher.exec({ label: "x", argv: ["/bin/true"], env: {}, cwd: "/", as, timeoutMs: 1000 });
+      expect(events).toEqual(["hold 61001", "start", "release 61001"]);
+      events.length = 0;
+      await launcher.exec({ label: "x", argv: ["/bin/true"], env: {}, cwd: "/", as: HOST, timeoutMs: 1000 });
+      await launcher.spawn({ label: "x", argv: ["/bin/true"], env: {}, cwd: "/", as, folders: [] }).exit;
+      expect(events).toEqual(["start", "start"]);
+    } finally {
+      remove();
+    }
+  });
+
+  it("sweep refuses uid 0, the app's own uid, the host and a run identity with no run user", async () => {
+    const { spawnFn, spawned } = recordingSpawn();
+    const launcher = createLocalLauncher({ spawnFn });
+    await expect(launcher.sweep(HOST, { graceMs: 0 })).rejects.toThrow(/host/);
+    await expect(launcher.sweep(runIdentity(null), { graceMs: 0 })).rejects.toThrow(/app's own user/);
+    await expect(launcher.sweep(runIdentity({ uid: 0, gid: 0 }), { graceMs: 0 })).rejects.toThrow(/uid 0/);
+    const own = process.getuid?.();
+    if (own !== undefined && own > 0)
+      await expect(launcher.sweep(runIdentity({ uid: own, gid: own }), { graceMs: 0 })).rejects.toThrow(/own uid/);
+    expect(spawned).toEqual([]);
+  });
+
+  it("sweeps as the uid itself: the kill script with no grace, the stop script with one", async () => {
+    const { spawnFn, spawned } = recordingSpawn();
+    const launcher = createLocalLauncher({ spawnFn, bins: { setpriv: "/x/setpriv" } });
+    expect(await launcher.sweep(runIdentity({ uid: 61001, gid: 61001 }), { graceMs: 0 })).toBe(true);
+    expect(await launcher.sweep(runIdentity({ uid: 61001, gid: 61001 }), { graceMs: 1500 })).toBe(true);
+    for (const s of spawned) {
+      expect(s.bin).toBe("/x/setpriv");
+      expect(s.args).toEqual(expect.arrayContaining(["--reuid=61001", "--regid=61001", "/bin/sh", "-c"]));
+    }
+    expect(spawned[0]!.args.slice(-2)).toEqual(["polvo-kill", "61001"]);
+    expect(spawned[1]!.args.slice(-3)).toEqual(["polvo-stop", "61001", "15"]);
+    const failing = createLocalLauncher({ spawnFn: recordingSpawn({ code: 1 }).spawnFn });
+    expect(await failing.sweep(runIdentity({ uid: 61001, gid: 61001 }), { graceMs: 0 })).toBe(false);
+  });
+
+  it("reap leaves a process it cannot name alone", async () => {
+    const launcher = createLocalLauncher();
+    expect(await launcher.reap({ label: "run:r1", since: new Date(), graceMs: 10 })).toBe("mismatch");
+    expect(await launcher.reap({ label: "run:r1", since: new Date(), graceMs: 10, pid: 1, command: "x" })).toBe("mismatch");
+  });
+
+  it("proves nothing until the host says who proves it, then asks at every call", () => {
+    const launcher = createLocalLauncher();
+    expect(launcher.capabilities()).toMatchObject({ backend: "local", isolation: { ok: false }, computer: { ok: false } });
+    let ok = true;
+    launcher.prove(() => ({
+      isolation: ok ? { ok: true, reason: null } : { ok: false, reason: "a line failed" },
+      computer: { ok: false, reason: "off" },
+    }));
+    expect(launcher.capabilities().isolation).toEqual({ ok: true, reason: null });
+    ok = false;
+    expect(launcher.capabilities().isolation).toEqual({ ok: false, reason: "a line failed" });
+  });
+});
+
+// The command lines of local/privileges.ts. This is the only place their exact flags are asserted;
+// @polvo/workspaces' tests check they delegate here. Moved from harness.test.ts and
+// process-limits.test.ts with the functions.
+describe("the privilege drop", () => {
+  const GIB = 1024 ** 3;
+  const LIMITS: ProcessLimits = { processes: 1024, dataBytes: 8 * GIB, fileBytes: GIB, openFiles: 8192 };
+  const run = (over: Partial<LaunchSpec> = {}) => {
+    const { spawnFn, spawned } = recordingSpawn();
+    createLocalLauncher({ spawnFn }).spawn({
+      label: "run:x",
+      argv: ["claude", "-p"],
+      env: {},
+      cwd: "/",
+      as: runIdentity({ uid: 61000, gid: 61000 }),
+      folders: [],
+      ...over,
+    });
+    return spawned[0]!;
+  };
+
+  it("drops privileges through setpriv with every capability set cleared, never node's uid/gid", () => {
+    expect(dropPrivileges("claude", ["-p"], null)).toEqual({ bin: "claude", args: ["-p"] });
+    expect(dropPrivileges("claude", ["-p"], { uid: 2001, gid: 2002 })).toEqual({
+      bin: SETPRIV_BIN,
+      args: [
+        "--reuid=2001",
+        "--regid=2002",
+        "--clear-groups",
+        "--inh-caps=-all",
+        "--ambient-caps=-all",
+        "--bounding-set=-all",
+        "--no-new-privs",
+        "--",
+        PYTHON_BIN,
+        ...NO_USERNS,
+        "claude",
+        "-p",
+      ],
+    });
+    // Only the sandbox launcher may create a user namespace (review M1).
+    expect(
+      dropPrivileges("unshare", ["-rn"], { uid: 2001, gid: 2002 }, SETPRIV_BIN, { allowUserNamespace: true }).args.slice(-3),
+    ).toEqual(["--", "unshare", "-rn"]);
+    expect(SETPRIV_BIN).toBe("/usr/bin/setpriv");
+    expect(dropPrivileges("git", [], { uid: 1, gid: 1 }, "/opt/fake-setpriv").bin).toBe("/opt/fake-setpriv");
+
+    const spawned = run({ as: runIdentity({ uid: 2001, gid: 2002 }) });
+    expect(spawned.bin).toBe(SETPRIV_BIN);
+    expect(spawned.args).toEqual(dropPrivileges("claude", ["-p"], { uid: 2001, gid: 2002 }).args);
+    expect(spawned.opts).toMatchObject({ detached: true, env: {} });
+    expect(spawned.opts).not.toHaveProperty("uid");
+    expect(spawned.opts).not.toHaveProperty("gid");
+  });
+
+  it("prlimit runs inside setpriv, as the run user, with all four limits, then the CLI", () => {
+    expect(PRLIMIT_BIN).toBe("/usr/bin/prlimit");
+    expect(withProcessLimits("claude", ["-p"], null)).toEqual({ bin: "claude", args: ["-p"] });
+    expect(withProcessLimits("claude", ["-p"], LIMITS)).toEqual({
+      bin: PRLIMIT_BIN,
+      args: ["--nproc=1024", `--data=${8 * GIB}`, `--fsize=${GIB}`, "--nofile=8192", "--", "claude", "-p"],
+    });
+    const spawned = run({ limits: LIMITS });
+    expect(spawned.bin).toBe(SETPRIV_BIN);
+    const dash = spawned.args.indexOf("--");
+    expect(spawned.args.slice(0, dash)).toContain("--reuid=61000");
+    // NO_USERNS outermost (review M1): the child may not create a user namespace.
+    expect(spawned.args.slice(dash + 1)).toEqual([
+      PYTHON_BIN,
+      ...NO_USERNS,
+      PRLIMIT_BIN,
+      ...withProcessLimits("claude", ["-p"], LIMITS).args,
+    ]);
+  });
+
+  it("choom goes innermost: setpriv, then prlimit, then choom -n 800, then the CLI (G3)", () => {
+    expect(CHOOM_BIN).toBe("/usr/bin/choom");
+    expect(RUN_OOM_SCORE).toBe(800);
+    expect(withOomScore("claude", ["-p"], null)).toEqual({ bin: "claude", args: ["-p"] });
+    expect(withOomScore("claude", ["-p"], 800)).toEqual({ bin: CHOOM_BIN, args: ["-n", "800", "--", "claude", "-p"] });
+    expect(() => withOomScore("claude", [], 2000)).toThrow(/oom score/);
+    const { bin, args } = run({ limits: LIMITS, oomVictim: true });
+    expect(bin).toBe(SETPRIV_BIN);
+    const afterDrop = args.slice(args.indexOf("--") + 1 + 1 + NO_USERNS.length);
+    expect(afterDrop[0]).toBe(PRLIMIT_BIN);
+    expect(afterDrop.slice(afterDrop.indexOf("--") + 1)).toEqual([CHOOM_BIN, "-n", "800", "--", "claude", "-p"]);
+    // No run user, no choom: the app's own processes are not offered to the OOM killer first.
+    expect(run({ as: runIdentity(null), oomVictim: true })).toMatchObject({ bin: "claude", args: ["-p"] });
+  });
+});
+
+describe("bindLauncher", () => {
+  it("binds one launcher for the process, and its undo puts the earlier one back", () => {
+    const before = currentLauncher();
+    expect(currentLauncher()).toBe(before); // one default, not one per call
+    const a = createLocalLauncher();
+    const b = createLocalLauncher();
+    const undoA = bindLauncher(a);
+    expect(currentLauncher()).toBe(a);
+    const undoB = bindLauncher(b);
+    expect(currentLauncher()).toBe(b);
+    undoB();
+    expect(currentLauncher()).toBe(a);
+    undoB(); // twice is safe
+    expect(currentLauncher()).toBe(a);
+    undoA();
+    expect(currentLauncher()).toBe(before);
+  });
+});
+
+describe("launchSpecOf", () => {
+  it("a run's spec: its label, identity, cwd, env and input, limits, and whether it goes first under memory pressure", () => {
+    const req = request({ runAs: { uid: 61001, gid: 61001 }, processLimits: { processes: 1, dataBytes: 2, fileBytes: 3, openFiles: 4 } });
+    const spec = launchSpecOf(req, prepared(["/opt/cli", "-p"], { PATH: "/usr/bin" }, "the prompt"), { stdin: "end" });
+    expect(spec).toMatchObject({
+      label: `run:${req.runId}`,
+      argv: ["/opt/cli", "-p"],
+      env: { PATH: "/usr/bin" },
+      cwd: req.workdir,
+      as: { kind: "run", runAs: { uid: 61001, gid: 61001 } },
+      limits: req.processLimits,
+      oomVictim: true,
+      stderr: "tail",
+      stdin: "end",
+      input: "the prompt",
+    });
+    const dev = launchSpecOf(request(), prepared(["/opt/cli"], {}, "p"), { stdin: "open" });
+    expect(dev).toMatchObject({ as: { kind: "run", runAs: null }, oomVictim: false, stdin: "open" });
+    expect(dev).not.toHaveProperty("input");
+  });
+
+  it("declares the run's folders, read-write, with a folder inside another dropped", () => {
+    const req = request();
+    req.extraDirs = [`${req.workdir}/sub`, "/srv/other"];
+    req.memoryDir = "/srv/memory";
+    const paths = launchSpecOf(req, prepared(["/opt/cli"]), { stdin: "end" }).folders!.map((f) => f.path);
+    expect(paths).toEqual(expect.arrayContaining([req.workdir, "/srv/other", "/srv/memory", req.home, req.runDir]));
+    expect(paths).not.toContain(`${req.workdir}/sub`);
+    expect(new Set(paths).size).toBe(paths.length);
+    for (const f of launchSpecOf(req, prepared(["/opt/cli"]), { stdin: "end" }).folders!) expect(f.mode).toBe("rw");
+  });
+
+  it("declares exactly the loopback ports it was told to use; open in development, with no proxy", () => {
+    const req = request({
+      mcp: { name: "polvo", url: "http://127.0.0.1:4421/mcp", token: "t", tools: [] },
+      modelProxy: { url: "http://localhost:4423/v1", token: "t" },
+    });
+    const env = { HTTPS_PROXY: "http://127.0.0.1:4422", HTTP_PROXY: "http://127.0.0.1:4422" };
+    expect(launchSpecOf(req, prepared(["/opt/cli"], env), { stdin: "end" }).network).toEqual({
+      kind: "endpoints",
+      endpoints: [{ port: 4421 }, { port: 4422 }, { port: 4423 }],
+    });
+    expect(launchSpecOf(req, prepared(["/opt/cli"], {}), { stdin: "end" }).network).toEqual({ kind: "open" });
+    // A host that is not loopback is never an endpoint.
+    expect(launchNetworkOf(env, ["https://api.example.com/v1"])).toEqual({ kind: "endpoints", endpoints: [{ port: 4422 }] });
+  });
+});
+
+describe("createLineSplitter", () => {
+  it("cuts on \\n, drops a trailing \\r, decodes characters split across chunks, keeps an unterminated last line", () => {
+    const split = createLineSplitter();
+    const bytes = new TextEncoder().encode("a\r\nü\nlast");
+    const out = [...split.push(bytes.subarray(0, 2)), ...split.push(bytes.subarray(2, 5)), ...split.push(bytes.subarray(5))];
+    expect([...out, ...split.end()]).toEqual(["a", "ü", "last"]);
+    expect(createLineSplitter().end()).toEqual([]);
+  });
+});

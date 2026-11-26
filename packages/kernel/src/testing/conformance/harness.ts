@@ -3,8 +3,10 @@
 // too, which is what makes the fake a fair stand-in.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 
+import { bindLauncher } from "../../harness/bound.js";
+import { runIdentity } from "../../harness/launcher.js";
 import { createRunWatchdog } from "../../harness/watchdog.js";
 import {
   HARNESS_ID_RE,
@@ -16,6 +18,7 @@ import {
   type HarnessEvent,
   type RunRequest,
 } from "../../points/harness.js";
+import { createFakeLauncher } from "../fake-launcher.js";
 import { collectRun, listFiles } from "../runs.js";
 import { check, type ConformanceCase, runConformance } from "./core.js";
 
@@ -66,6 +69,8 @@ export interface HarnessFixtures {
   probe?: { binary?: string; env: Record<string, string> };
   /** Stop must end a run within this long (CHAT-14). Default 10 000. */
   cancelWithinMs?: number;
+  /** The harness runs in this process and starts no child (a fake): the launcher check is skipped. */
+  inProcess?: boolean;
 }
 
 const kinds = (events: HarnessEvent[]) => events.map((e) => e.kind);
@@ -250,6 +255,29 @@ export function harnessConformance(
       await prepared.cleanup(); // twice is safe
     },
   );
+
+  add("a run starts exactly one process, through the launcher, as the run", ["reply"], async (h) => {
+    if (fixtures.inProcess) return;
+    const launcher = createFakeLauncher();
+    const unbind = bindLauncher(launcher);
+    try {
+      const req = await fixtures.request("reply");
+      const { events } = await collectRun(await h.start(req));
+      assert.equal(events.at(-1)?.kind, "result", `expected a result last, got: ${kinds(events).join(", ")}`);
+      const spawns = launcher.spawns();
+      assert.equal(spawns.length, 1, `a run must start exactly one process, started ${spawns.length}`);
+      const spec = spawns[0]!;
+      assert.deepEqual(spec.as, runIdentity(req.runAs), "the run's process must run as the run");
+      assert.equal(spec.cwd, resolve(req.workdir), "the run's process must start in its workdir");
+      for (const [k, v] of Object.entries(req.env)) {
+        // As for `prepare`: a run's own HOME, inside its run directory, is the one exception.
+        if (k === "HOME" && isInside(req.runDir, spec.env.HOME)) continue;
+        assert.equal(spec.env[k], v, `the process env changed or dropped ${k}`);
+      }
+    } finally {
+      unbind();
+    }
+  });
 
   add("start streams a conversation id, text and exactly one result", ["reply"], async (h) => {
     const req = await fixtures.request("reply");

@@ -1,9 +1,13 @@
 // The local lint rules (health design 4.3), under ESLint's RuleTester. Run by `lint:root`
 // (it needs the installed eslint, which the script-tests CI job does not install).
+import { deepEqual, equal } from "node:assert/strict";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { RuleTester } from "eslint";
+import { ESLint, RuleTester } from "eslint";
+import tseslint from "typescript-eslint";
 
+import { noSpawn } from "../eslint.config.js";
 import polvo from "./index.js";
 
 RuleTester.describe = describe;
@@ -121,4 +125,71 @@ tester.run("polvo/no-process-env", rules["no-process-env"], {
     { code: "const h = process['env'].HOME;", errors: [{ messageId: "env" }] },
     { code: "const h = globalThis.process.env.HOME;", errors: [{ messageId: "env" }] },
   ],
+});
+
+const SPAWN_OPTIONS = [{ modules: ["node:child_process", "child_process", "node:cluster", "execa"], names: ["spawnHarness", "dropPrivileges"] }];
+tester.run("polvo/no-spawn", rules["no-spawn"], {
+  valid: [
+    { code: "import { execCapture, runHarnessProcess } from '@polvo/kernel/harness';", options: SPAWN_OPTIONS },
+    { code: "import { spawnHarness } from './local/index.js';", options: SPAWN_OPTIONS },
+    { code: "import { readFile } from 'node:fs';", options: SPAWN_OPTIONS },
+    { code: "process.kill(pid, 0);", options: SPAWN_OPTIONS },
+    { code: "child.kill('SIGKILL');", options: SPAWN_OPTIONS },
+    // script text a child runs is not an import
+    { code: "const s = \"require('node:child_process').spawnSync('x')\";", options: SPAWN_OPTIONS },
+    { code: "export { NO_USERNS } from '@polvo/kernel/harness';", options: SPAWN_OPTIONS },
+  ],
+  invalid: [
+    { code: "import { spawn } from 'node:child_process';", options: SPAWN_OPTIONS, errors: [{ messageId: "module" }] },
+    { code: "import cp from 'child_process';", options: SPAWN_OPTIONS, errors: [{ messageId: "module" }] },
+    { code: "import { execa } from 'execa';", options: SPAWN_OPTIONS, errors: [{ messageId: "module" }] },
+    { code: "export { spawn } from 'node:child_process';", options: SPAWN_OPTIONS, errors: [{ messageId: "module" }] },
+    { code: "export * from 'node:cluster';", options: SPAWN_OPTIONS, errors: [{ messageId: "module" }] },
+    { code: "const cp = await import('node:child_process');", options: SPAWN_OPTIONS, errors: [{ messageId: "module" }] },
+    { code: "const cp = require('child_process');", options: SPAWN_OPTIONS, errors: [{ messageId: "module" }] },
+    {
+      code: "import { spawnHarness, execCapture } from '@polvo/kernel/harness';",
+      options: SPAWN_OPTIONS,
+      errors: [{ messageId: "name", data: { name: "spawnHarness" } }],
+    },
+    { code: "export { dropPrivileges } from '@polvo/kernel/harness';", options: SPAWN_OPTIONS, errors: [{ messageId: "name" }] },
+    { code: "process.kill(-pid, 'SIGTERM');", options: SPAWN_OPTIONS, errors: [{ messageId: "groupKill" }] },
+    { code: "process.kill(-child.pid, 0);", options: SPAWN_OPTIONS, errors: [{ messageId: "groupKill" }] },
+  ],
+});
+
+// The rule through the repository's own blocks (eslint.config.js `noSpawn`), at real paths: what
+// it catches where, and the files it leaves alone.
+describe("polvo/no-spawn in eslint.config.js", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const eslint = new ESLint({
+    cwd: root,
+    overrideConfigFile: true,
+    overrideConfig: [
+      { files: ["**/*.ts"], languageOptions: { parser: tseslint.parser } },
+      { plugins: { polvo } },
+      ...noSpawn,
+    ],
+  });
+  const ruleIds = async (code, file) => {
+    const [res] = await eslint.lintText(code, { filePath: `${root}${file}` });
+    return res.messages.map((m) => m.ruleId);
+  };
+  const SPAWN = 'import { spawn } from "node:child_process";\nexport { spawn };\n';
+
+  it("fails outside the local launcher", async () => {
+    deepEqual(await ruleIds(SPAWN, "packages/engine/src/x.ts"), ["polvo/no-spawn"]);
+    deepEqual(await ruleIds(SPAWN, "apps/api/src/x.ts"), ["polvo/no-spawn"]);
+    deepEqual(
+      await ruleIds('import { spawnHarness } from "@polvo/kernel/harness";\nexport { spawnHarness };\n', "packages/plugins/claude/src/x.ts"),
+      ["polvo/no-spawn"],
+    );
+  });
+
+  it("passes in the local launcher, in tests, and in the files that still wait for it", async () => {
+    equal((await ruleIds(SPAWN, "packages/kernel/src/harness/local/x.ts")).includes("polvo/no-spawn"), false);
+    equal((await ruleIds(SPAWN, "packages/engine/test/x.test.ts")).includes("polvo/no-spawn"), false);
+    equal((await ruleIds(SPAWN, "packages/kernel/src/testing/x.ts")).includes("polvo/no-spawn"), false);
+    equal((await ruleIds(SPAWN, "packages/workspaces/src/proc.ts")).includes("polvo/no-spawn"), false);
+  });
 });

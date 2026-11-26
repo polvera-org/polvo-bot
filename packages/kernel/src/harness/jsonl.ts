@@ -19,8 +19,42 @@ export function parseJsonLine(line: string): Record<string, unknown> | undefined
 }
 
 /**
+ * Splits a byte stream into lines: on `\n`, a trailing `\r` dropped, UTF-8 decoded across chunk
+ * boundaries. `push` returns the lines completed by the chunk; `end` returns an unterminated last
+ * line, if any. What `readline` with `crlfDelay: Infinity` gave a harness child's stdout before.
+ */
+export function createLineSplitter(): {
+  push(chunk: string | Uint8Array): string[];
+  end(): string[];
+} {
+  const decoder = new TextDecoder();
+  let rest = "";
+  const strip = (line: string) => (line.endsWith("\r") ? line.slice(0, -1) : line);
+  return {
+    push(chunk) {
+      rest += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
+      const lines = rest.split("\n");
+      rest = lines.pop() ?? "";
+      return lines.map(strip);
+    },
+    end() {
+      const last = rest + decoder.decode();
+      rest = "";
+      return last === "" ? [] : [strip(last)];
+    },
+  };
+}
+
+/** The lines of a byte stream (`LaunchHandle.stdout`), as `createLineSplitter` cuts them. */
+export async function* linesOf(chunks: AsyncIterable<Uint8Array>): AsyncGenerator<string, void> {
+  const split = createLineSplitter();
+  for await (const chunk of chunks) yield* split.push(chunk);
+  yield* split.end();
+}
+
+/**
  * Splits a byte stream into JSON messages when the source is not line-buffered already
- * (`spawnHarness` is; a socket or a file read is not). `push` returns the messages completed by
+ * (a launched process's stdout is read with `linesOf`; a socket or a file read is not). `push` returns the messages completed by
  * the chunk; `end` returns what an unterminated last line held.
  */
 export function createJsonLineParser(): {

@@ -27,7 +27,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { exists } from "@polvo/base/node";
 import type { RunRequest } from "@polvo/kernel";
-import { execCapture, type SpawnFn } from "@polvo/kernel/harness";
+import { execCapture, type Launcher } from "@polvo/kernel/harness";
 
 import { CursorError } from "./errors.js";
 import { checkToolNames, mcpAllow } from "./mcp.js";
@@ -395,8 +395,8 @@ export interface HomeCheckOptions {
    * child's own privilege drop). Null: the host looks itself.
    */
   runAs?: RunRequest["runAs"];
-  /** Tests record the command instead of running it. */
-  spawnFn?: SpawnFn;
+  /** Tests record the command instead of running it. Default: the bound launcher. */
+  launcher?: Launcher;
 }
 
 /** The refusal when a file could not be checked: the run never goes ahead (fail closed). */
@@ -435,7 +435,7 @@ export async function pathPresent(file: string, o: HomeCheckOptions = {}): Promi
     env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
     runAs: o.runAs,
     timeoutMs: 10_000,
-    ...(o.spawnFn ? { spawnFn: o.spawnFn } : {}),
+    ...(o.launcher ? { launcher: o.launcher } : {}),
   });
   if (out.ok) return true;
   const said = out.stderr.trim();

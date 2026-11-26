@@ -45,6 +45,11 @@ const runAs = (uid: number): RunAs => ({ uid, gid: uid });
 export const A = runAs(pool?.first ?? 61001);
 export const B = runAs((pool?.first ?? 61001) + 1);
 export const UNTRUSTED = runAs(untrusted?.first ?? 62001);
+/**
+ * A pool uid no other suite runs as: the launcher conformance (privilege-drop.test.ts) sweeps it,
+ * which stops every process of that uid, so it must not be one another suite file uses meanwhile.
+ */
+export const SWEPT = runAs(Math.min((pool?.first ?? 61001) + 4, pool?.last ?? 61008));
 /** The last uid of the pool: the firewall matches the whole range, so both ends are checked. */
 export const LAST = runAs(pool?.last ?? 61008);
 /**

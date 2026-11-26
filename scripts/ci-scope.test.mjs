@@ -121,6 +121,16 @@ describe("decide: changed packages only", () => {
     assert.equal(run(["apps/api/src/purge.ts"]).isolation, true);
     assert.equal(run(["apps/api/src/ops/isolation.ts"]).isolation, true);
     assert.equal(run(["apps/api/src/compose.ts"]).isolation, false);
+    // What starts processes as other users (01-launcher spec, finding F2).
+    for (const f of [
+      "packages/engine/src/checks/index.ts",
+      "packages/engine/src/harness-login/session.ts",
+      "packages/engine/src/harness-install/installer.ts",
+      "packages/engine/src/recovery/processes.ts",
+      "packages/acp/src/local.ts",
+    ])
+      assert.equal(run([f]).isolation, true, f);
+    assert.equal(run(["packages/acp/src/bridge.ts"]).isolation, false);
   });
 
   test("an isolation path is a folder (everything under it) or one file (only itself)", () => {

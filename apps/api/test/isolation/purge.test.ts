@@ -137,10 +137,13 @@ describe.skipIf(!IN_CONTAINER)(
 
     it("kills a setsid daemon that outlived its run, and the uid is busy until then", async () => {
       // As an agent would: a loop in its own session. shAs's process group is killed when the
-      // shell exits (as a run's is on stop); the daemon is not in it.
+      // shell exits (the launcher's exec does, as a run's is on stop); the daemon is not in it.
+      // The shell waits until the daemon has left its group (field 5 of /proc/<pid>/stat), or the
+      // kill at its exit could reach it before `setsid` ran.
       const r = await shAs(
         D,
-        'setsid sh -c "while :; do sleep 1; done" </dev/null >/dev/null 2>&1 & echo started',
+        'setsid sh -c "while :; do sleep 1; done" </dev/null >/dev/null 2>&1 & p=$!; ' +
+          'while [ "$(cut -d" " -f5 /proc/$p/stat)" = "$$" ]; do sleep 0.05; done; echo started',
       );
       expect(r.stdout.trim(), r.stderr).toBe("started");
       // The run's group is gone; the daemon is not, and the uid counts as busy.
