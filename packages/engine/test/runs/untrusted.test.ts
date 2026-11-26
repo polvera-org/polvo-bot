@@ -80,6 +80,9 @@ describe.skipIf(!reachable)("untrusted runs", () => {
 
   it("runs with nothing carried in, network off, read permission, and cleans up", async () => {
     const agent = await t.agent({ harness: "fake-safe" });
+    // An index the agent keeps: nothing of it is carried into an untrusted run.
+    mkdirSync(t.memoryDir(agent), { recursive: true });
+    writeFileSync(path.join(t.memoryDir(agent), "MEMORY.md"), "# Memory\n- private note\n");
     let seen: { claude: boolean; dotClaude: boolean; diff: boolean } | null = null;
     safe.script((req) => {
       seen = {
@@ -104,6 +107,8 @@ describe.skipIf(!reachable)("untrusted runs", () => {
     });
     // No harness state (a kept chat store) for an untrusted run.
     expect(req.stateDir).toBeUndefined();
+    expect(req.context).not.toContain("private note");
+    expect(req.instructions).not.toContain("private note");
     expect(req.instructions).toMatch(/nobody has vetted/);
     expect(req.instructions).toMatch(/CLAUDE\.md/);
     expect(seen).toEqual({ claude: false, dotClaude: false, diff: true });
