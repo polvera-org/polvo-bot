@@ -7,6 +7,7 @@ import { exists } from "@polvo/base/node";
 
 import type { WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
+import { readMemoryIndex, type ReadIndexInput } from "./memory-index.js";
 import { assertSlug, isInside, realDir } from "./paths.js";
 import { git, type RunAs } from "./proc.js";
 import type { SnapshotOps } from "./snapshot.js";
@@ -124,5 +125,12 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
         return { sha, files, skipped };
       });
     },
+
+    /**
+     * The head of `MEMORY.md` (or another index file) in an agent's memory folder, read as the run
+     * user: at most 500 lines or 70 KB by default, cut on a line. Null when there is nothing to
+     * show (missing, empty, a link, not a regular file). See memory-index.ts.
+     */
+    readMemoryIndex: (o: ReadIndexInput) => readMemoryIndex(core, o),
   };
 }
