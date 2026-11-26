@@ -88,6 +88,9 @@ One home for each kind of file. The check named in brackets fails when the rule 
   that moves its subject.
 - **Across packages** import `@polvo/<pkg>` or an entry in its `exports`, never `src/` or `dist/`
   [ESLint]. A new entry is a line in `exports` and in `docs/coding-standards.md`.
+- **A process** starts only through the `Launcher` (`@polvo/kernel/harness`): `execCapture`,
+  `launcher.exec`, `launcher.spawn`. Nothing else imports `node:child_process`. Tests and scripts
+  are exempt. [ESLint `polvo/no-spawn`]
 - **A new package needs a second consumer**, or a dependency rule a folder cannot enforce. Try a
   folder with a check first.
 - **Who may import whom** is written in two places and nowhere else: each `package.json`'s

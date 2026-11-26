@@ -300,8 +300,8 @@ const handle = runHarnessDuplex({
 | `parseJsonLine(line)`, `createJsonLineParser()` | One line to an object or undefined; a chunked stream to objects |
 | `createRunWatchdog({ timeoutMs, idleTimeoutMs }, onExpire)` | Wall-clock and idle timers for the engine: `touch()` on every event, `pause()`/`resume()` around a held tool call, `stop()`, `expired` |
 | `execCapture(bin, args, { env, timeoutMs, runAs?, launcher? })` | A short command for `probe` (`--version`), through `launcher.exec`: the tree killed at the timeout and when the command ends, stdout capped at 8 MiB. Never rejects for a command that fails: `{ ok, code, stdout, stderr, error }` |
-| `probeChildCaps`, `eventQueue`, `linesOf`, `createLineSplitter` | The capability probe, the queue, and a byte stream to lines |
-| `dropPrivileges`, `spawnHarness`, `holdRunUser`, `SETPRIV_BIN` and the other local launcher pieces | Internal to the local launcher. Still exported while step 2 of the structure refactor moves their last callers to a `Launcher`; lint rule `polvo/no-spawn` refuses them elsewhere |
+| `eventQueue`, `linesOf`, `createLineSplitter` | The queue, and a byte stream to lines |
+| `addRunUserHold`, `NO_USERNS`, `PYTHON_BIN`, `SpawnFn`, `ProcExit` | The few local launcher pieces callers still name: the engine's sweep guard registers its hold, a sandbox step's network setup uses the filter and the python, tests hand `createLocalLauncher` a spawn stand-in. The rest (`dropPrivileges`, `spawnHarness`, `holdRunUser`, `SETPRIV_BIN`, prlimit and choom) stays inside `src/harness/local/`; `@polvo/kernel/testing` exports `dropPrivileges`, `spawnHarness`, `withRunUser`, `SETPRIV_BIN` and `probeChildCaps` for tests that assert a command line |
 | `billingSettingsFields(help)`, `billingFromSettings(config, { estimateFactor? })` | The plugin's billing settings (metered or subscription, and the subscription turn and minute limits), and the `Harness.billing` they make |
 
 ---

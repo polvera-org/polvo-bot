@@ -18,7 +18,8 @@ Database tests run on SQLite with `POLVO_TEST_DB=sqlite` (no server), or on Post
 
 Contents: [API route](#add-an-api-route) · [Web screen](#add-a-web-screen) ·
 [Plugin](#add-a-plugin) · [Automation step](#add-an-automation-step) ·
-[Bundled agent or skill](#add-a-bundled-agent-or-skill) · [MCP tool](#add-an-mcp-tool)
+[Bundled agent or skill](#add-a-bundled-agent-or-skill) · [MCP tool](#add-an-mcp-tool) ·
+[Run a command](#run-a-command)
 
 ## Add an API route
 
@@ -269,3 +270,25 @@ were granted it.
 Tools that are part of the engine itself (`delegate`, `wait`, `permission`) are host tools
 registered through the engine's extension point (`packages/engine/src/extension/`). `wait` and
 `permission` are reserved names.
+
+## Run a command
+
+Nothing starts a process except through the `Launcher` of `@polvo/kernel/harness`. Only the local
+launcher (`packages/kernel/src/harness/local/`) imports `node:child_process`; lint rule
+`polvo/no-spawn` fails anywhere else in `apps/api/src` and `packages/**/src`.
+
+**Copy from:** `checkCli` in `packages/plugins/claude/src/harness.ts` for a short command;
+`copyAs` in `packages/engine/src/harness-login/file.ts` for `launcher.exec` with a run user.
+
+1. **A short command whose output you read** (a `--version`, a status): `execCapture(bin, args,
+   { env, timeoutMs, runAs? })`. It never rejects for a command that fails; read `ok`, `code`,
+   `stdout`, `stderr` and `error`. Stdout is capped at 8 MiB.
+2. **Anything else** goes to `launcher.exec(spec)` (bounded, captured) or `launcher.spawn(spec)`
+   (long-lived, stdout as chunks). Take the launcher you were handed (`EngineDeps.launcher`, an
+   option), else `currentLauncher()`. A spec names a `label`, the `argv`, the whole `env`, a
+   `cwd` and who runs it: `HOST` for the app's own user, `runIdentity(runAs)` for a run user.
+   `exec` needs a `timeoutMs`.
+3. **Stopping:** a `spawn` handle's `cancel(graceMs)` stops its whole tree; `launcher.sweep`
+   stops every process of a run user. Never `process.kill` a process group yourself.
+4. **Test it** with `createFakeLauncher` from `@polvo/kernel/testing` (it records each spec and
+   answers from your handlers), or `createLocalLauncher({ spawnFn })` to check a command line.

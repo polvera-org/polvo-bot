@@ -207,7 +207,7 @@ Signatures are in the [base README](../packages/base/README.md).
 ## The `polvo/*` lint rules
 
 `eslint-rules/index.js` is a local ESLint plugin, registered as `polvo` in `eslint.config.js`. Its
-four rules are errors in `apps/api/src/**` and `packages/**/src/**` (not `packages/ui`, not
+five rules are errors in `apps/api/src/**` and `packages/**/src/**` (not `packages/ui`, not
 `src/testing/**`):
 
 | Rule | Reports |
@@ -216,6 +216,7 @@ four rules are errors in `apps/api/src/**` and `packages/**/src/**` (not `packag
 | `polvo/log-shape` | a message built with `${}` or `+`; `err`, `error` or `reason` set to `errorMessage(…)`, `String(…)`, `.message`, a redacted copy or an `instanceof Error` conditional; a caught error under `error` or `reason` instead of `err` |
 | `polvo/no-helper-copies` | a local `errorMessage`, `errorText`, `errText`, `sleep`, `isRecord`, `isObject` or `sha256Hex`; `x instanceof Error ? x.message : …`; `new Promise((r) => setTimeout(r, …))`; a one-shot `createHash("sha256")…digest("hex")` |
 | `polvo/no-process-env` | `process.env` outside `apps/api/src/main.ts` and `apps/api/src/ops/cli.ts` |
+| `polvo/no-spawn` | an import, `export … from`, `import()` or `require()` of `node:child_process`, `child_process`, `node:cluster` or `execa`, and `process.kill` of a process group (`-pid`), outside the local launcher (`packages/kernel/src/harness/local/`) |
 
 Their tests are `eslint-rules/index.test.mjs`, run by `pnpm lint` (`lint:root`).
 
@@ -292,6 +293,11 @@ Their tests are `eslint-rules/index.test.mjs`, run by `pnpm lint` (`lint:root`).
   its repositories and usecases; their tests use `@polvo/db/testing`. ESLint and
   `scripts/db-boundary.mjs` fail the build otherwise.
 - Plugins do not own migrations: every table is in the tenant schema folder.
+- **The process boundary:** nothing starts a process except through the
+  `Launcher` (`@polvo/kernel/harness`): `execCapture`, `launcher.exec`, `launcher.spawn`. Only
+  the local launcher (`packages/kernel/src/harness/local/`) imports `node:child_process`; the
+  local rule `polvo/no-spawn` fails the build anywhere else. Tests and scripts are exempt.
+  [patterns.md](patterns.md#run-a-command) has the recipe.
 
 The full conventions are in the [db README](../packages/db/README.md).
 
