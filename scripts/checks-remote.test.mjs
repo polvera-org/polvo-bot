@@ -53,7 +53,6 @@ describe("commands", () => {
     assert.deepEqual(packOptions(CONFIG.hosts.big), []);
     assert.deepEqual(packOptions(CONFIG.hosts.small), [
       "--receive-pack=runuser -u owner -- git-receive-pack",
-      "--upload-pack=runuser -u owner -- git-upload-pack",
     ]);
     assert.equal(MIRROR, "/opt/polvo/checks/mirror.git");
   });

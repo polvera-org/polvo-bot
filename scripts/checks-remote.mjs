@@ -92,13 +92,10 @@ export function pickHost(config, name, scope, free = () => true) {
   return want;
 }
 
-/** git's --receive-pack / --upload-pack for a host whose mirror is another user's. */
+/** git push's --receive-pack for a host whose mirror is another user's: the push runs as them. */
 export function packOptions(host) {
   if (!host.runAs) return [];
-  return [
-    `--receive-pack=runuser -u ${host.runAs} -- git-receive-pack`,
-    `--upload-pack=runuser -u ${host.runAs} -- git-upload-pack`,
-  ];
+  return [`--receive-pack=runuser -u ${host.runAs} -- git-receive-pack`];
 }
 
 /** The launcher's command line on the host. */
