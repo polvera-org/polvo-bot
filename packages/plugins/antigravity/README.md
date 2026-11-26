@@ -175,7 +175,10 @@ subscription).
 Capabilities: resume, tools, usage, text deltas, context usage, extra folders, host-answered prompts
 (`hostPrompts`; no MCP `permission` tool);
 cost `none`, compaction `engine`, no images, no hard budget. No `untrusted`, `fork` or `autonomy`:
-untrusted runs, forks and the engine's "work without asking" gate are not offered on agy.
+untrusted runs, forks and the engine's "work without asking" gate are not offered on agy. No
+computer runs either (no `computer` on the profile, `@polvo/acp` "Computer runs"): agy runs with a
+per-run HOME, so the computer's HOME never reaches its commands; a run with `computer.box` is
+refused before agy starts, never retried. The engine sends none today (no `autonomy`).
 
 ## Tests
 

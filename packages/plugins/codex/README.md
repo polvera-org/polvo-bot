@@ -49,6 +49,11 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
   `search` (`query`), `fetch` (`url`). The exec-policy amendment ("don't ask again") is never picked.
 - **Cost.** None reported (`cost: "none"`): the engine estimates. Models are unpriced. Compaction:
   `engine`. No `untrusted`, `fork` or `autonomy`.
+- **No computer runs.** The profile sets no `computer` (`@polvo/acp`, "Computer runs"): Codex runs
+  with a per-run HOME, so the computer's HOME (tool homes, the agent's `~/.gitconfig`) never
+  reaches its commands, and what Codex passes on to a command (the broker's variables) is
+  unchecked. A run with `computer.box` is refused before the spawn, never retried. The engine
+  sends none today: a computer run needs the autonomy gate, which needs `capabilities.autonomy`.
 
 ## Sign-in
 
