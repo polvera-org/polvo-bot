@@ -161,5 +161,5 @@ steps:
     title: "Ground rules in AGENTS.md and docs brought in line"
     depends_on: [live]
     artifacts: []
-    status: todo
+    status: done
 
