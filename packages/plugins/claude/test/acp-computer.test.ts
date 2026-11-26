@@ -112,8 +112,7 @@ describe("a computer run on acp", () => {
     const req = computerRequest();
     req.env.IS_SANDBOX = "1";
     await run(harness(), req);
-    const [first] = fakeAcpRecord(req) as [{ argv: string[]; env: Record<string, string> }];
-    expect(first.argv).toEqual([process.execPath, FAKE_ACP_PATH]);
+    const [first] = fakeAcpRecord(req) as [{ env: Record<string, string> }];
     expect(first.env.CLAUDE_CODE_EXECUTABLE).toBe(FAKE_CLI_PATH);
     // IS_SANDBOX is never passed on; everything else the engine built is, as it is.
     expect(first.env.IS_SANDBOX).toBeUndefined();
@@ -125,6 +124,12 @@ describe("a computer run on acp", () => {
     // Through the model proxy: the proxy's run token, never the stored sign-in.
     expect(first.env.ANTHROPIC_AUTH_TOKEN).toBe(PROXY.token);
     expect(first.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+  });
+
+  it("prepare: node <adapter>, both pinned", async () => {
+    const prepared = await harness().prepare(computerRequest());
+    expect(prepared.argv).toEqual([process.execPath, FAKE_ACP_PATH]);
+    await prepared.cleanup();
   });
 
   it("a standard run still gets the build path first", async () => {

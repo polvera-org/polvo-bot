@@ -87,8 +87,7 @@ describe("a profile with `computer`", () => {
     const req = computerRequest();
     const { events } = await run(req, COMPUTER, { log });
     expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
-    const [first] = fakeAcpRecord(req) as [{ argv: string[]; env: Record<string, string> }];
-    expect(first.argv[0]).toBe(FAKE_ACP_PATH);
+    const [first] = fakeAcpRecord(req) as [{ env: Record<string, string> }];
     for (const [k, v] of Object.entries(req.env)) expect(first.env[k], k).toBe(v);
     expect(first.env.PATH!.split(":")[0]).toBe("/opt/polvo/agent/bin");
     expect(first.env.HOME).toBe(req.home);
@@ -101,6 +100,12 @@ describe("a profile with `computer`", () => {
       computer: true,
       autonomy: true,
     });
+  });
+
+  it("prepare: the pinned agent is what starts", async () => {
+    const { prepared } = await prepare(computerRequest());
+    expect(prepared.argv).toEqual([FAKE_ACP_PATH]);
+    await prepared.cleanup();
   });
 
   it("a gate-approved computer run: allow_once and a notice, never a card", async () => {
@@ -136,7 +141,10 @@ describe("a profile with `computer`", () => {
     const req = computerRequest();
     const planted = join(req.home, "fake-acp-script.json");
     await expect(prepare(req, COMPUTER, { bins: { ...BINS, node: planted } })).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
-    const fromHome: AcpProfile = { ...COMPUTER, launch: (i) => ({ argv: [planted, i.bins["test-acp"]!], env: {} }) };
+    const fromHome: AcpProfile = {
+      ...COMPUTER,
+      launch: (i) => ({ argv: [join(i.req.home, "fake-acp-script.json"), i.bins["test-acp"]!], env: {} }),
+    };
     await expect(prepare(computerRequest(), fromHome)).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
   });
 
