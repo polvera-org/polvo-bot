@@ -160,8 +160,8 @@ this space's Antigravity sign-in too. polvo's sandbox and network rules are the 
 (the second part names the space's other own sign-ins). Such a run's log says the same once at
 start.
 
-**The plugin's Approvals setting.** Claude Code, Codex and Antigravity have an **Approvals**
-setting, `ask` (the default) or `auto`. `auto` asks the same gate as the agent's switch, for every
+**The plugin's Approvals setting.** Codex, Antigravity and Claude Code (its `acp` transport only)
+have an **Approvals** setting, `ask` (the default) or `auto`. `auto` asks the same gate as the agent's switch, for every
 agent on that harness: only a run the gate approves is answered without asking, and polvo notes
 each request it allowed on the run (it shows as a step in the run's list). Every other run still
 asks.
