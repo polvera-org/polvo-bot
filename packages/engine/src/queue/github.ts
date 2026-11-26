@@ -75,6 +75,18 @@ function loopDetails(l: GithubLoop | undefined): { label: string; value: string 
   ];
 }
 
+/** What a loop that stopped asks of the owner, by the stop's reason (the plugin's `OWNER_SKIPS` and the rest). */
+function stopWords(reason: string | null): string {
+  switch (reason) {
+    case "too_large":
+      return "Polvo did not review it: the change is over the automation's size limit. Raise the limit in the automation's settings, or split the pull request.";
+    case "pr_cap":
+      return "Polvo used its reviews on this pull request and stops reviewing it. New commits are not reviewed.";
+    default:
+      return "The loop stopped and waits on you. Last stop says why; the run has the rest.";
+  }
+}
+
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** The refusals of a fix of answers that pass by themselves (the plugin's `DEFERRED_REFUSALS`). */
 const PASSING = new Set(["daily_cap", "budget", "paused", "stale_head"]);
@@ -154,13 +166,15 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
         details: [...detail("Why", i.message), repo, ...pr],
         problem: "It conflicts with its base.",
       };
-    case "loop":
+    case "loop": {
+      const stopped = i.loop?.waitingOn === "owner";
       return {
-        title: `In the loop: ${i.prTitle}`,
-        asks: "Polvo is still working on this pull request. Nothing to do yet.",
+        title: stopped ? `Stopped: ${i.prTitle}` : `In the loop: ${i.prTitle}`,
+        asks: stopped ? stopWords(i.loop?.lastStop?.reason ?? null) : "Polvo is still working on this pull request. Nothing to do yet.",
         details: [...loopDetails(i.loop), repo, ...pr],
         problem: null,
       };
+    }
     case "rounds":
       return {
         title: `Fix rounds used: ${i.prTitle}`,

@@ -118,6 +118,28 @@ describe("github entries", () => {
     expect(waitsOnOwner(stopped)).toBe(true);
   });
 
+  it("a loop stopped by a skip waits on the owner, says why and what to do, never in progress", () => {
+    const stop = (reason: string, message: string) =>
+      githubEntry(
+        item({ kind: "loop", loop: { waitingOn: "owner", round: { used: 0, of: null }, tries: null, ci: "green", lastStop: { reason, message, at: new Date() } } }),
+        null,
+      );
+    const large = stop("too_large", "3,342 changed lines, over the 3,000 limit. Raise the limit in the automation's settings or split the pull request.");
+    expect(large).toMatchObject({ title: "Stopped: Add chat tabs", state: "waiting", actions: ["open"] });
+    expect(large.asks).toContain("Raise the limit in the automation's settings, or split the pull request.");
+    expect(large.details).toEqual(
+      expect.arrayContaining([
+        { label: "Waiting on", value: "You: the loop stopped" },
+        { label: "Last stop", value: "too_large: 3,342 changed lines, over the 3,000 limit. Raise the limit in the automation's settings or split the pull request." },
+      ]),
+    );
+    expect(waitsOnOwner(large)).toBe(true);
+    const cap = stop("pr_cap", "This pull request had its 10 reviews.");
+    expect(cap).toMatchObject({ title: "Stopped: Add chat tabs", state: "waiting" });
+    expect(cap.asks).toContain("stops reviewing it");
+    expect(stop("needs_human", "1 finding needs a person.").asks).toContain("Last stop says why");
+  });
+
   it("a plugin that is off gives no entries, and the rest of the queue still shows", async () => {
     const off = githubSource(() => Promise.reject(new Error("Switch on the GitHub plugin first.")));
     const other: QueueSource = { name: "x", entries: () => Promise.resolve([]) };
