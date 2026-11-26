@@ -59,7 +59,8 @@ export async function runBounded(
   let timedOut = false;
   let aborted = false;
   let overflow = false;
-  let stopping: Promise<void> | null = null;
+  // Set from callbacks: an object, so the end of this function does not read it as never set.
+  const stopped: { p: Promise<void> | null } = { p: null };
   const grace = spec.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
 
   const proc = startProcess({
@@ -79,11 +80,11 @@ export async function runBounded(
       }
       if (!out!.push(chunk) && !overflow) {
         overflow = true;
-        stop();
+        void stop();
       }
     },
   });
-  const stop = () => (stopping ??= proc.cancel(grace));
+  const stop = () => (stopped.p ??= proc.cancel(grace));
 
   const timer = setTimeout(() => {
     timedOut = true;
@@ -110,7 +111,7 @@ export async function runBounded(
     proc.signalGroup("SIGKILL");
     await sleep(20);
   }
-  if (stopping) await stopping;
+  if (stopped.p) await stopped.p;
   if (spec.output) await finish(spec.output);
   return {
     code: exit.code,
