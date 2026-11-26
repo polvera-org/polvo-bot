@@ -16,7 +16,8 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import type { Disposable } from "@polvo/kernel";
-import { createMemoryLogger } from "@polvo/kernel/testing";
+import { execCapture } from "@polvo/kernel/harness";
+import { createFakeLauncher, createMemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EgressPolicy } from "../../src/egress/index.js";
@@ -133,6 +134,22 @@ async function until(ok: () => boolean | Promise<boolean>, ms = 20_000): Promise
  */
 const fakeClock = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
+/**
+ * `settled` under the fake clock: the launcher's stop polls on setTimeout until the child's group
+ * is gone, so the clock is moved, a little at a time, while the test waits.
+ */
+async function settledOnClock(l: HarnessLogin): Promise<void> {
+  let done = false;
+  const settled = l.settled("fake").then(() => {
+    done = true;
+  });
+  while (!done) {
+    await vi.advanceTimersByTimeAsync(20);
+    await delay(5);
+  }
+  await settled;
+}
+
 describe("harness sign-in sessions", () => {
   let scratch: string;
   let cli: string;
@@ -239,6 +256,64 @@ describe("harness sign-in sessions", () => {
     expect(revoked).toEqual([grants[0]!.token]);
   });
 
+  it("the terminal starts through the launcher: as the sign-in user, its HOME its one folder, the proxy its one endpoint", async () => {
+    const launcher = createFakeLauncher();
+    const loginAs = { uid: 61001, gid: 61001 };
+    const stopped: number[] = [];
+    const l = make({
+      launcher,
+      loginAs,
+      stopUid: (uid) => {
+        stopped.push(uid);
+        return Promise.resolve(true);
+      },
+      ops: {
+        chown: () => Promise.resolve(),
+        // The HOME is emptied as this test's own user: there is no uid 61001 here.
+        exec: (bin, args, opts) => execCapture(bin, args, { ...opts, runAs: null }),
+      },
+    });
+    await l.start("fake", OWNER, () => Promise.resolve());
+    const s = await waiting(l);
+    const home = path.join(homeRoot, readdirSync(homeRoot)[0]!);
+    await l.submit("fake", OWNER, s.id, GOOD);
+    await l.settled("fake");
+    expect((await l.status("fake", OWNER))!.session!.state).toBe("signed_in");
+    expect(launcher.spawns()).toEqual([
+      {
+        label: "sign-in:fake",
+        argv: [process.execPath, cli],
+        env: expect.objectContaining({ HOME: home }),
+        cwd: "/",
+        as: { kind: "run", runAs: loginAs },
+        folders: [{ path: home, mode: "rw" }],
+        network: { kind: "endpoints", endpoints: [{ port: 4422 }] },
+        stdin: "open",
+        stderr: "merge",
+      },
+    ]);
+    // The uid is cleared before the terminal starts and after it ended.
+    expect(stopped.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(stopped)).toEqual(new Set([loginAs.uid]));
+    expect(readdirSync(homeRoot)).toEqual([]);
+  });
+
+  it("a terminal that cannot start fails the sign-in with the recipe's words, and leaves nothing", async () => {
+    const l = make({
+      launcher: createFakeLauncher({
+        spawn: (spec) => createFakeLauncher().spawn({ ...spec, argv: [path.join(scratch, "missing-terminal")] }),
+      }),
+    });
+    await l.start("fake", OWNER, () => Promise.resolve());
+    await l.settled("fake");
+    expect((await l.status("fake", OWNER))!.session).toMatchObject({
+      state: "failed",
+      error: "Fake CLI could not start its sign-in on this server.",
+    });
+    expect(logged()).toContain("the sign-in command did not start");
+    expect(readdirSync(homeRoot)).toEqual([]);
+  });
+
   it("never logs the token, the code or the grant", async () => {
     const l = make();
     const s0 = await l.start("fake", OWNER, () => Promise.resolve());
@@ -335,7 +410,7 @@ describe("harness sign-in sessions", () => {
     const child = await childStarted();
     expect((await l.status("fake", OWNER))!.session).toMatchObject({ state: "starting" });
     await vi.advanceTimersByTimeAsync(300);
-    await l.settled("fake");
+    await settledOnClock(l);
     expect((await l.status("fake", OWNER))!.session).toMatchObject({ state: "failed" });
     expect((await l.status("fake", OWNER))!.session!.error).toMatch(
       /did not show a sign-in link in time/,
@@ -350,7 +425,7 @@ describe("harness sign-in sessions", () => {
     await l.start("fake", OWNER, () => Promise.resolve());
     await waiting(l);
     await vi.advanceTimersByTimeAsync(400);
-    await l.settled("fake");
+    await settledOnClock(l);
     expect((await l.status("fake", OWNER))!.session).toMatchObject({ state: "expired", url: null });
   });
 

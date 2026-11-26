@@ -29,7 +29,6 @@
 //   The sign-in is done when the login file is there (polled, as the sign-in uid); it is then moved
 //   into the space's harness state folder for runs to link (file.ts), never read by polvo.
 import { randomBytes, randomUUID } from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
 import {
   access,
   chmod,
@@ -46,7 +45,15 @@ import { StringDecoder } from "node:string_decoder";
 
 import { CodedError, sleep } from "@polvo/base";
 import type { Disposable, Logger, RunAs } from "@polvo/kernel";
-import { dropPrivileges, execCapture, type SpawnFn } from "@polvo/kernel/harness";
+import {
+  currentLauncher,
+  execCapture,
+  launchNetworkOf,
+  runIdentity,
+  type LaunchExit,
+  type LaunchHandle,
+  type Launcher,
+} from "@polvo/kernel/harness";
 
 import type { EgressProxy } from "../egress/index.js";
 
@@ -200,8 +207,8 @@ export interface HarnessLoginOptions {
    */
   spaceState?: (spaceId: string) => Promise<SpaceState>;
   log: Logger;
-  /** Tests. */
-  spawnFn?: SpawnFn;
+  /** What starts the sign-in's processes. Default: the process's launcher (`currentLauncher()`). */
+  launcher?: Launcher;
   ops?: {
     exec?: typeof execCapture;
     chown?: (p: string, uid: number, gid: number) => Promise<void>;
@@ -267,7 +274,8 @@ interface Live {
   linkState: string | null;
   /** True while `save` runs: the child exiting then is expected. */
   saving: boolean;
-  child: ChildProcess | null;
+  /** The terminal around the CLI, started through the launcher; null until then. */
+  child: LaunchHandle | null;
   home: string | null;
   grant: { token: string; disposable: Disposable } | null;
   timers: NodeJS.Timeout[];
@@ -307,9 +315,10 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
   const finishTimeoutMs = o.finishTimeoutMs ?? 90_000;
   const pollMs = o.pollMs ?? 1000;
   const keepEndedMs = o.keepEndedMs ?? 10 * 60_000;
-  const exec = o.ops?.exec ?? execCapture;
+  const launcher = o.launcher ?? currentLauncher();
+  // Every child of the sign-in, the one-shot file commands too, through the same launcher.
+  const exec: typeof execCapture = o.ops?.exec ?? ((bin, args, opts) => execCapture(bin, args, { ...opts, launcher }));
   const chownFn = o.ops?.chown ?? ((p: string, uid: number, gid: number) => chown(p, uid, gid));
-  const spawnFn: SpawnFn = o.spawnFn ?? ((bin, args, opts) => spawn(bin, args, opts));
   const short = (id: string) => id.slice(0, 8);
 
   const sameOwner = (a: LoginOwner, b: LoginOwner) =>
@@ -378,21 +387,9 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
   // ── Ending ──────────────────────────────────────────────────────────────────────────────────
 
   async function killChild(l: Live): Promise<void> {
-    const child = l.child;
-    if (child && child.exitCode === null && child.signalCode === null && child.pid !== undefined) {
-      const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
-      const group = (sig: NodeJS.Signals) => {
-        try {
-          process.kill(-child.pid!, sig);
-        } catch {
-          // ignore: already gone
-        }
-      };
-      group("SIGTERM");
-      const hard = setTimeout(() => group("SIGKILL"), KILL_GRACE_MS);
-      await Promise.race([closed, sleep(KILL_GRACE_MS * 2)]);
-      clearTimeout(hard);
-    }
+    // The launcher stops the terminal's whole tree: SIGTERM, SIGKILL after the grace. Waited for
+    // at most twice the grace; the uid's sweep below gets whatever is left.
+    if (l.child) await Promise.race([l.child.cancel(KILL_GRACE_MS), sleep(KILL_GRACE_MS * 2)]);
     // `script` gives the CLI its own session: the group kill does not reach it. The uid's does.
     if (o.loginAs && o.stopUid) {
       // ignore: not cleared is logged just below
@@ -510,7 +507,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       if (ENDED.has(l.session.state)) return;
       if (!o.spaceState) throw new Error("no space state folder for a file sign-in");
       const state = await o.spaceState(l.owner.spaceId);
-      await storeLoginFile({ src: file, state, store: r.store, loginAs: o.loginAs, spawnFn, chown: chownFn });
+      await storeLoginFile({ src: file, state, store: r.store, loginAs: o.loginAs, launcher, chown: chownFn });
     } catch (err) {
       // The error names paths and exit codes; the login file's content never reaches it.
       o.log.warn({ harness: r.id, err }, "the signed-in login file was not kept");
@@ -581,34 +578,54 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       proxyUrl = o.egress.proxyUrl(token);
     }
     const cmd = l.recipe.command({ bin, home: l.home, proxyUrl });
-    const run = dropPrivileges(cmd.bin, cmd.args, o.loginAs);
-    const child = spawnFn(run.bin, run.args, {
+    const child = launcher.spawn({
+      label: `sign-in:${l.recipe.id}`,
+      argv: [cmd.bin, ...cmd.args],
       env: cmd.env,
-      // Not the HOME: the spawn changes folder as polvo, before the drop, and polvo cannot enter it.
+      // Not the HOME: the local launcher changes folder as polvo, before the drop, and polvo
+      // cannot enter it.
       cwd: "/",
-      detached: true,
-      stdio: ["pipe", "pipe", "pipe"],
+      as: runIdentity(o.loginAs),
+      folders: [{ path: l.home, mode: "rw" }],
+      // The egress proxy with the sign-in's own grant, and nothing else.
+      network: proxyUrl ? launchNetworkOf({ HTTPS_PROXY: proxyUrl }) : { kind: "none" },
+      stdin: "open",
+      // `script` writes the terminal to stdout; stderr holds only its own complaints, read the same way.
+      stderr: "merge",
     });
     l.child = child;
-    l.closed = new Promise((resolve) => child.once("close", () => resolve()));
-    const out = new StringDecoder("utf8");
-    const err = new StringDecoder("utf8");
-    child.stdout?.on("data", (b: Buffer) => onOutput(l, out.write(b)));
-    // `script` writes the terminal to stdout; stderr holds only its own complaints, read the same way.
-    child.stderr?.on("data", (b: Buffer) => onOutput(l, err.write(b)));
-    child.stdin?.on("error", () => undefined);
-    child.on("error", (e: NodeJS.ErrnoException) => {
-      o.log.warn(
-        { harness: l.recipe.id, code: e.code ?? "unknown" },
-        "the sign-in command did not start",
-      );
-      end(l, "failed", `${l.recipe.name} could not start its sign-in on this server.`);
-    });
-    child.on("close", () => {
+    const onExit = (exit: LaunchExit): void => {
+      if (exit.spawnError || exit.unavailable) {
+        o.log.warn(
+          { harness: l.recipe.id, code: exit.spawnError ?? "unavailable" },
+          "the sign-in command did not start",
+        );
+        end(l, "failed", `${l.recipe.name} could not start its sign-in on this server.`);
+        return;
+      }
       // A token that arrived with the last bytes is being saved: `finish` ends the sign-in.
       if (l.saving || ENDED.has(l.session.state)) return;
       if (l.recipe.kind === "file") void closedFile(l);
       else end(l, "failed", stoppedMessage(l.recipe));
+    };
+    // The exit is read once every byte of the terminal went to the reader: a token printed just
+    // before the CLI exits is seen first.
+    const read = (async () => {
+      const out = new StringDecoder("utf8");
+      for await (const b of child.stdout) onOutput(l, out.write(Buffer.from(b)));
+      return child.exit;
+    })();
+    l.closed = read.then(
+      () => undefined,
+      () => undefined,
+    );
+    void read.then(onExit, (err: unknown) => {
+      // A reader that threw: the sign-in cannot follow the terminal any more.
+      o.log.warn(
+        { harness: l.recipe.id, errKind: err instanceof Error ? err.name : "unknown" },
+        "the sign-in reader failed",
+      );
+      end(l, "failed", stoppedMessage(l.recipe));
     });
   }
 
@@ -714,7 +731,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       const paste = pasteOf(r);
       if (!paste)
         throw new HarnessLoginError("not_waiting", "That sign-in takes no code here: enter it on the sign-in page.");
-      if (l.session.state !== "waiting" || !l.linkState || !l.child?.stdin)
+      if (l.session.state !== "waiting" || !l.linkState || !l.child)
         throw new HarnessLoginError(
           "not_waiting",
           l.session.state === "checking"
@@ -734,14 +751,14 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
             );
         }, finishTimeoutMs),
       );
-      const stdin = l.child.stdin;
+      const child = l.child;
       const keys = paste.keystrokes(checked.code);
       // One write per keystroke group, a beat apart: a paste and its Enter in one chunk can be
       // read by the terminal app as one paste with a newline in it.
       for (const [i, k] of keys.entries()) {
         if (i > 0) await sleep(150);
         if (ENDED.has(l.session.state)) break;
-        stdin.write(k);
+        child.write(k);
       }
       o.log.info({ harness: id, session: short(l.session.id) }, "harness sign-in code sent");
       return statusOf(r, owner);
@@ -768,7 +785,7 @@ export function createHarnessLogin(o: HarnessLoginOptions): HarnessLogin {
       if (!r || r.kind !== "file" || !o.spaceState) return null;
       const state = await o.spaceState(spaceId);
       const had = await removeLoginFile(state, r.store);
-      for (const rel of r.signOutRemoves ?? []) await removeStateFolder(state, rel, o.ops?.exec);
+      for (const rel of r.signOutRemoves ?? []) await removeStateFolder(state, rel, exec);
       o.log.info({ harness: r.id, had }, "harness sign-in removed");
       return had;
     },
