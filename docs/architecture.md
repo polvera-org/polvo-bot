@@ -510,12 +510,14 @@ tables. It is off without `POLVO_VAPID_*` keys. Guide: [notifications.md](notifi
 | Sandbox | `packages/engine/src/sandbox` | Runs repository commands as a slot user in users mode; refuses in development |
 | Audit | `packages/engine/src/audit` | An append-only log of outward actions, and of plugins' undeclared service use |
 
-**Isolation.** `POLVO_ISOLATION` has two values. `none` is development: agents run as your own OS
-user with your own login, inside the harness's own sandbox. `users` is for a deployed host:
-each space gets its own OS user from `POLVO_AGENT_POOL`, network access goes through the egress
-proxy, and untrusted commands run as slot users from `POLVO_UNTRUSTED_POOL`. [dev.md](dev.md)
-says plainly what development mode does and does not protect; [security.md](security.md) covers
-both modes and the known limits.
+**Isolation.** `POLVO_ISOLATION` has two values. `users`, the default, is what a deployed host
+and the development stack (`pnpm dev:stack`, in the workspace container) run: each space gets its
+own OS user from `POLVO_AGENT_POOL`, network access goes through the egress proxy, and untrusted
+commands run as slot users from `POLVO_UNTRUSTED_POOL`. `none` is the explicit unsafe option, by
+hand on the host with `POLVO_UNSAFE_NO_ISOLATION=1`: agents run as your own OS user with your own
+login, inside the harness's own sandbox. [dev.md](dev.md#without-the-container-unsafe) says
+plainly what `none` does and does not protect; [security.md](security.md) covers both modes and
+the known limits.
 
 ## Data model
 

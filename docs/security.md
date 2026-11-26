@@ -11,10 +11,12 @@ The detailed audits are in [docs/reviews/security-review.md](reviews/security-re
 
 Everything below depends on `POLVO_ISOLATION`:
 
-- **`none` (development, your Mac).** Agents run as your own OS user, with your own logins,
+- **`none` (by hand, on the host).** Agents run as your own OS user, with your own logins,
   inside the harness's own sandbox where it has one. There is no second user and no network filter.
-  [dev.md](dev.md) says plainly what this does and does not protect.
-- **`users` (a deployed host).** Each space's agents run as their own OS user from
+  The API refuses it unless `POLVO_UNSAFE_NO_ISOLATION=1` is set, and always inside the workspace
+  container. [dev.md](dev.md#without-the-container-unsafe) says plainly what this does and does
+  not protect.
+- **`users` (a deployed host, and the development stack).** Each space's agents run as their own OS user from
   `POLVO_AGENT_POOL`, network access goes through the egress proxy, and repository code (fix
   checks) runs as separate slot users from `POLVO_UNTRUSTED_POOL`. The setup is the
   workspace container, [deploy/workspace](../deploy/workspace/README.md). Its users-mode paths are
