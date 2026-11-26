@@ -295,6 +295,8 @@ export const folderFreshnessSchema = z.object({
   baseBranch: z.string(),
   /** Commits the base gained since this chat's copy was made or synced. Null: could not tell. */
   behind: z.number().int().nonnegative().nullable(),
+  /** Commits the chat's branch holds that the base does not have. Null or absent: could not tell. */
+  ahead: z.number().int().nonnegative().nullable().optional(),
 });
 export type FolderFreshness = z.infer<typeof folderFreshnessSchema>;
 export const sessionFreshnessSchema = z.object({ items: z.array(folderFreshnessSchema) });
