@@ -419,8 +419,9 @@ export interface Harness {
    * For a harness with no model-proxy route, whose runs hold its sign-in in their environment:
    * whether its runs may work without asking on the sign-in now in use. `true`: it is this
    * space's own sign-in or a stored key; the engine's gate then lets its runs through without the
-   * proxy grant (the agent can read and copy that sign-in), and its run-env guard keeps every
-   * other harness's sign-in out of reach. `false`: another sign-in is in use (a developer's
+   * proxy grant (the agent can read and copy that sign-in). The engine's run-env guard keeps raw
+   * credentials apart from such runs, but not the space's other own sign-ins: any run that works
+   * without asking may read those. `false`: another sign-in is in use (a developer's
    * login), so its runs ask as usual. Absent: the harness never runs this way. Read at the start
    * of every run, like `approvals`.
    */
