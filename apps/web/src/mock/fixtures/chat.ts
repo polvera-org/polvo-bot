@@ -507,6 +507,8 @@ export function chat(): ChatSeed {
       segment: 0,
       prompts: [
         { text: "How should I list the new stoneware mugs?", kind: "default", minutesAgo: 26 * H },
+        // A run that worked without asking: what it may do is behind "About this run".
+        { text: "Check the repository from your own computer", kind: "computer", minutesAgo: 25 * H },
       ],
     },
     out,

@@ -2,8 +2,9 @@ import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { CircleNotchIcon } from "@phosphor-icons/react/dist/csr/CircleNotch";
 import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
+import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
-import { Button, Icon, TypingDots } from "@polvo/ui";
+import { Button, Icon, IconButton, Popover, TypingDots } from "@polvo/ui";
 import { useEffect, useId, useState } from "react";
 
 import { useRunEgress } from "../../api";
@@ -17,6 +18,8 @@ import {
   pendingApproval,
   runDurationMs,
   workLine,
+  workRows,
+  type RunNote,
   type RunView,
   type WorkStep,
 } from "./run";
@@ -74,12 +77,19 @@ function StepRow({ step }: { step: WorkStep }) {
       </Button>
       {open ? (
         <dl className="work-step__detail" id={id}>
-          <div>
-            <dt>Tool</dt>
-            <dd>
-              <code>{step.name}</code>
-            </dd>
-          </div>
+          {step.allowed !== undefined ? (
+            <div>
+              <dt>Allowed without asking</dt>
+              <dd>{step.allowed}</dd>
+            </div>
+          ) : (
+            <div>
+              <dt>Tool</dt>
+              <dd>
+                <code>{step.name}</code>
+              </dd>
+            </div>
+          )}
           {input !== "" ? (
             <div>
               <dt>Asked for</dt>
@@ -145,13 +155,14 @@ function WorkDetails({ run, id }: { run: RunView; id: string }) {
     run.usage && run.usage.turns > 0 ? plural(run.usage.turns, "round") : null,
     run.usage ? costLine(run.usage) : null,
   ].filter(Boolean);
+  const rows = workRows(run);
   return (
     <div className="work" id={id} data-testid="work-details">
-      {run.steps.length === 0 ? (
+      {rows.length === 0 ? (
         <p className="work__empty">No steps yet. It is thinking.</p>
       ) : (
         <ol className="work__steps" role="list">
-          {run.steps.map((s) => (
+          {rows.map((s) => (
             <StepRow key={s.id} step={s} />
           ))}
         </ol>
@@ -163,12 +174,45 @@ function WorkDetails({ run, id }: { run: RunView; id: string }) {
 }
 
 /**
+ * What this run may do and where it works, behind one quiet mark at the foot of the turn. The
+ * engine says it at the start of every run; in the conversation it would stand above the answer,
+ * so it is one tap away instead, whole and in order.
+ */
+function AboutRun({ notes }: { notes: readonly RunNote[] }) {
+  return (
+    <Popover
+      aria-label="About this run"
+      placement="top-start"
+      className="about-run"
+      trigger={({ ref, ...props }) => (
+        <IconButton
+          ref={ref}
+          {...props}
+          size="sm"
+          className="about-run__mark"
+          icon={<Icon icon={InfoIcon} size={14} />}
+          aria-label="About this run"
+          data-testid="about-run"
+        />
+      )}
+    >
+      <ul className="about-run__list" role="list" data-testid="about-run-notes">
+        {notes.map((n) => (
+          <li key={n.id}>{n.message}</li>
+        ))}
+      </ul>
+    </Popover>
+  );
+}
+
+/**
  * The foot of an agent's turn: all the work behind the answer, as one line.
  *
  * While the run is going it says what the agent is doing right now ("Reading the brief") and
  * nothing else; tool calls never pile up in the conversation. When the run is over it shrinks to
  * "Worked 42s · 6 steps" next to the time. Tapping either opens the steps; it closes itself again
- * when the run ends, so history stays calm.
+ * when the run ends, so history stays calm. Last on the line, when the run said what it may do:
+ * the "About this run" mark, in the same place while the run goes and after.
  */
 export function TurnFoot({ run }: { run: RunView }) {
   const env = useChatEnv();
@@ -232,6 +276,7 @@ export function TurnFoot({ run }: { run: RunView }) {
             {clock(at)}
           </time>
         ) : null}
+        {run.about.length > 0 ? <AboutRun notes={run.about} /> : null}
       </div>
       {open ? <WorkDetails run={run} id={id} /> : null}
     </div>
