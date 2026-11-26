@@ -51,6 +51,11 @@ const launched = (req: RunRequest) => fakeAcpRecord(req)[0] as { argv: string[];
 const result = (events: HarnessEvent[]) => events.find((e) => e.kind === "result");
 
 describe("launch", () => {
+  it("lets a run refresh its Google sign-in (oauth2.googleapis.com), not reach play.googleapis.com", () => {
+    expect(antigravityProfile.modelHosts).toContain("oauth2.googleapis.com");
+    expect(antigravityProfile.modelHosts).not.toContain("play.googleapis.com");
+  });
+
   it("asks through the bridge, never through the MCP `permission` tool (review M2)", () => {
     expect(antigravityProfile.capabilities).toMatchObject({ hostPrompts: true, permissionPrompt: false });
   });
