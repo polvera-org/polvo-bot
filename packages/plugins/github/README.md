@@ -8,6 +8,12 @@ Docs: the owner's guide is [docs/github.md](../../../docs/github.md); the plugin
 example in [docs/writing-a-plugin.md](../../../docs/writing-a-plugin.md); the threat model and
 limits are in [docs/security.md](../../../docs/security.md).
 
+Not this plugin: the pull requests agents open from chats (proposals). The engine pushes and opens
+them with the folder's push credential (`packages/engine/src/proposals/`). Whether they wait for
+the owner's approval is the folder's **Open pull requests without asking** switch, on Settings ›
+Folders, not a setting here
+([docs/orchestration.md](../../../docs/orchestration.md#pull-request-proposals)).
+
 - **Connection:** the bot account's token in the plugin's `token` secret slot, checked against
   GitHub before it is saved (`GitHubControl.checkCandidate`).
 - **CI** (`src/ci.ts`): GitHub CI on a head from three sources: Actions workflow runs (the token's

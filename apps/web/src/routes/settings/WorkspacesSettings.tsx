@@ -16,6 +16,7 @@ import {
   SegmentedControl,
   Select,
   Sheet,
+  Switch,
   FormField,
   FormStack,
   useToast,
@@ -126,69 +127,76 @@ export function WorkspacesSettings() {
               const cloning = w.status === "cloning";
               const trouble = w.status === "missing" || w.status === "error";
               return (
-                <div className="set-row" key={w.id}>
-                  <span className="set-row__lead">
-                    <span className="set-tile">
-                      <Icon icon={FolderIcon} size={22} />
+                <div className="set-folder" key={w.id}>
+                  <div className="set-row">
+                    <span className="set-row__lead">
+                      <span className="set-tile">
+                        <Icon icon={FolderIcon} size={22} />
+                      </span>
                     </span>
-                  </span>
-                  <div className="set-row__text">
-                    <span className="set-row__label">
-                      {w.name}
-                      {cloning ? <Badge variant="accent">Copying…</Badge> : null}
-                    </span>
-                    <span className="set-row__line">{whereFrom(w)}</span>
-                    <span className="set-row__line">{usedBy(w, agents.data ?? [])}</span>
-                    <span className="set-row__line" data-testid="check-command">
-                      {checkCommandWords(w)}
-                    </span>
-                    <span
-                      className={`set-row__line ${c?.state === "bad" || (!c && trouble) ? "set-row__line--bad" : ""}`}
-                      role="status"
-                    >
-                      {c?.state === "checking" ? "Checking…" : null}
-                      {c?.state === "ok" ? "polvo can reach it" : null}
-                      {c?.state === "bad"
-                        ? `polvo can't reach it: ${c.message}${c.fix ? ` ${c.fix}` : ""}`
-                        : null}
-                      {!c && trouble ? "polvo couldn't reach it last time. Check it again." : null}
-                    </span>
+                    <div className="set-row__text">
+                      <span className="set-row__label">
+                        {w.name}
+                        {cloning ? <Badge variant="accent">Copying…</Badge> : null}
+                      </span>
+                      <span className="set-row__line">{whereFrom(w)}</span>
+                      <span className="set-row__line">{usedBy(w, agents.data ?? [])}</span>
+                      <span className="set-row__line" data-testid="check-command">
+                        {checkCommandWords(w)}
+                      </span>
+                      <span
+                        className={`set-row__line ${c?.state === "bad" || (!c && trouble) ? "set-row__line--bad" : ""}`}
+                        role="status"
+                      >
+                        {c?.state === "checking" ? "Checking…" : null}
+                        {c?.state === "ok" ? "polvo can reach it" : null}
+                        {c?.state === "bad"
+                          ? `polvo can't reach it: ${c.message}${c.fix ? ` ${c.fix}` : ""}`
+                          : null}
+                        {!c && trouble
+                          ? "polvo couldn't reach it last time. Check it again."
+                          : null}
+                      </span>
+                    </div>
+                    <div className="set-row__end">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={c?.state === "checking"}
+                        onClick={() => runCheck(w)}
+                        aria-label={`Check ${w.name}`}
+                      >
+                        Check
+                      </Button>
+                      <Menu
+                        aria-label={`Actions for ${w.name}`}
+                        trigger={(p) => (
+                          <IconButton
+                            {...p}
+                            variant="ghost"
+                            icon={<Icon icon={DotsThreeIcon} />}
+                            aria-label={`More for ${w.name}`}
+                          />
+                        )}
+                      >
+                        <MenuItem
+                          icon={<Icon icon={ListChecksIcon} />}
+                          onSelect={() => setEditingCheck(w)}
+                        >
+                          Check command…
+                        </MenuItem>
+                        <MenuItem
+                          icon={<Icon icon={TrashIcon} />}
+                          danger
+                          onSelect={() => setRemoving(w)}
+                        >
+                          Remove…
+                        </MenuItem>
+                      </Menu>
+                    </div>
                   </div>
-                  <div className="set-row__end">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      loading={c?.state === "checking"}
-                      onClick={() => runCheck(w)}
-                      aria-label={`Check ${w.name}`}
-                    >
-                      Check
-                    </Button>
-                    <Menu
-                      aria-label={`Actions for ${w.name}`}
-                      trigger={(p) => (
-                        <IconButton
-                          {...p}
-                          variant="ghost"
-                          icon={<Icon icon={DotsThreeIcon} />}
-                          aria-label={`More for ${w.name}`}
-                        />
-                      )}
-                    >
-                      <MenuItem
-                        icon={<Icon icon={ListChecksIcon} />}
-                        onSelect={() => setEditingCheck(w)}
-                      >
-                        Check command…
-                      </MenuItem>
-                      <MenuItem
-                        icon={<Icon icon={TrashIcon} />}
-                        danger
-                        onSelect={() => setRemoving(w)}
-                      >
-                        Remove…
-                      </MenuItem>
-                    </Menu>
+                  <div className="set-folder__body">
+                    <PrsUnasked workspace={w} />
                   </div>
                 </div>
               );
@@ -227,6 +235,45 @@ export function WorkspacesSettings() {
         }}
       />
     </PageScaffold>
+  );
+}
+
+/** The words of the folder's "Open pull requests without asking" switch, pinned in tests. */
+export const PRS_UNASKED_LABEL = "Open pull requests without asking";
+export const PRS_UNASKED_HELP =
+  "When an agent that works without asking, or you, open a pull request from this folder, it goes out with no approval card: the agent pushes its branch and opens the pull request itself. You review it on GitHub or in the review queue. polvo never merges it.";
+
+/**
+ * "Open pull requests without asking" for one folder. Off by default; only the space's owner may
+ * change it (the server says so to anyone else), and the change is audited.
+ */
+function PrsUnasked({ workspace: w }: { workspace: Workspace }) {
+  const update = useUpdateWorkspace();
+  const { toast } = useToast();
+  return (
+    <Switch
+      label={
+        <>
+          {PRS_UNASKED_LABEL}
+          <span className="polvo-sr-only"> for {w.name}</span>
+        </>
+      }
+      description={PRS_UNASKED_HELP}
+      checked={w.openPrsUnasked ?? false}
+      disabled={update.isPending}
+      onCheckedChange={(on) =>
+        update.mutate(
+          { id: w.id, patch: { openPrsUnasked: on } },
+          {
+            onError: (err) =>
+              toast({
+                title: errorMessage(err, "Couldn't change that. Try again."),
+                variant: "danger",
+              }),
+          },
+        )
+      }
+    />
   );
 }
 

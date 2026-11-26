@@ -85,8 +85,9 @@ export async function remoteNameFor(
  * The owner's "Open a pull request" on a chat's main folder (pr-proposals design 2.3): the
  * chat's proposal is made (or updated: re-pinned to this commit) on its lead chat, and the card
  * is its approval, so the button keeps working end to end. A stacked child's proposal stacks on
- * its lead's and goes out after it. `pushOnly`, extra folders, and an engine with no proposals
- * registered keep the plain card.
+ * its lead's and goes out after it. With the folder's "Open pull requests without asking" on, the
+ * card is approved at once in the owner's name: no second confirmation. `pushOnly`, extra
+ * folders, and an engine with no proposals registered keep the plain card, which always asks.
  */
 export async function requestPr(
   c: SessionActionsCtx,
@@ -150,7 +151,7 @@ export async function requestPr(
       textVersion: p.textVersion,
     };
     const stacked = p.baseKind === "stack";
-    return c.approvals.request(space, {
+    const asked = await c.approvals.request(space, {
       origin: { kind: "session_action", sessionId: session.id, action: "pr" },
       sessionId: session.id,
       ...(session.agentId ? { agentId: session.agentId } : {}),
@@ -170,6 +171,15 @@ export async function requestPr(
       binding,
       expiresInMs: settings.chatApprovalMinutes * 60_000,
     });
+    // The folder opens pull requests without asking: the owner's own click is the approval, so
+    // the card is answered at once in their name and goes out the way an approved card does
+    // (`executeApproved`). It stays in the chat as the record of what was sent.
+    if (workspace.openPrsUnasked)
+      await c.approvals.decide(space, asked.approvalId, "approve", {
+        userId: o.by.userId,
+        via: "app",
+      });
+    return asked;
   }
 
   // The writeup (decisions 11-15): asked before the card, so the owner approves what goes out.

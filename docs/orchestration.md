@@ -505,6 +505,29 @@ is `changed` and nothing goes out. Just before the push the range is measured ag
 moved or the range grew, the proposal goes back to `proposed` with a note and nothing is pushed.
 The reasons are in [security.md](security.md#pull-request-proposals).
 
+**Without asking.** Each folder has **Open pull requests without asking** (Settings › Folders, under
+the folder; off by default). Only the space's owner can switch it, and each change is audited as
+`workspace.open_prs_unasked`. With it on:
+
+- `propose_pull_request` from a run that works without asking is approved by the host at once
+  and published before the tool answers. The answer has the pull request's link, or the error.
+  "Works without asking" is the run's own gate (the agent's "Work without asking", or its plugin's
+  Approvals set to Auto, and every check of
+  [security.md](security.md#work-without-asking-one-space-no-secrets-beside-it)). A run that asks
+  still waits for you, as above.
+- The approval is the same one yours is: the pinned commit and text, the range measured again
+  before the push, a stacked one after the one under it (which is approved the same way when it
+  was waiting). Only `proposed` rows are approved this way.
+- Your own "Open a pull request" in a chat needs no second click: its card is answered at once in
+  your name and stays in the chat as the record. "Push branch", an extra folder's button and an
+  engine without proposals keep the plain card, which always asks.
+- The chat says "Opened pull request #N without asking, as this folder's settings allow." The audit
+  has `proposal.approve` and `proposal.publish` by `system` with `unasked: true` and who it was
+  for, and `session.pr` with `unasked: true`.
+- A push or open that fails ends `failed`, with the reason in the chat and in the tool's answer.
+  Nothing retries it; you can retry it from its row.
+- New commits on an open pull request still wait for your approval, and Polvo never merges.
+
 **Routes.** All writes are the owner's; reads are for any member.
 
 | Route | What |

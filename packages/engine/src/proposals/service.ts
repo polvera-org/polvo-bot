@@ -17,7 +17,9 @@
 //
 //   types.ts       constants, notes and types     text.ts        text cleaning and versions
 //   ctx.ts         context, shared reads, moves   views.ts       views and lists
-//   propose.ts     propose, update, withdraw      decide.ts      the owner's decisions
+//   propose.ts     propose, update, withdraw      decide.ts      the owner's decisions, and the
+//                                                                host's for a folder that opens
+//                                                                pull requests without asking
 //   publishing.ts  push and pull request, stacks  remote.ts      retarget, watcher reads, sync
 //   recovery.ts    after a restart
 import type { SpaceRef } from "@polvo/kernel";
@@ -27,7 +29,7 @@ import { Tasks } from "../core/util.js";
 import { asEngineError } from "../sessions/errors.js";
 import type { ProposalCtx, ProposalOps } from "./ctx.js";
 import { mustRow, onChanged, recorder } from "./ctx.js";
-import { approveFromCard, approveStack, decide, pinOf } from "./decide.js";
+import { approveFromCard, approveStack, decide, openUnasked, pinOf } from "./decide.js";
 import { propose, update, withdraw } from "./propose.js";
 import {
   blockAbove,
@@ -63,7 +65,10 @@ export {
   REMOTE_MOVED_NOTE,
   STALE_NOTE,
   UNSAVED_NOTE,
+  unaskedOpenedNote,
+  unaskedPushedNote,
 } from "./types.js";
+export { unaskedAllowed } from "./ctx.js";
 export type {
   ProposalActor,
   ProposalChange,
@@ -129,6 +134,7 @@ export function createProposals(d: ProposalDeps) {
     decide: bind(decide),
     approveStack: bind(approveStack),
     approveFromCard: bind(approveFromCard),
+    openUnasked: bind(openUnasked),
     settle: bind(settle),
     parentOpened: bind(parentOpened),
     retarget: bind(retarget),

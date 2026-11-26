@@ -1,17 +1,19 @@
 // Pull request proposals: the owner's decisions. An approval holds for the pinned commit and text
 // only; a row that moved since is re-pinned and waits for a fresh look.
 import type { SpaceRef } from "@polvo/kernel";
-import { ensureCurrentSegment, getProposal, listProposals } from "@polvo/db";
+import { ensureCurrentSegment, getProposal, getWorkspace, listProposals } from "@polvo/db";
 import type { Proposal, ProposalPatch, ProposalState } from "@polvo/db";
+import type { Release } from "@polvo/workspaces";
 
 import { EngineError } from "../core/errors.js";
 import type { Pin, ProposalCtx } from "./ctx.js";
-import { measure, move, mustRow, refused } from "./ctx.js";
+import { mayTouch, measure, move, mustRow, refused, unaskedAllowed } from "./ctx.js";
 import { baseOfRow, chainTo, lowerWontLand, parentReady } from "./stack.js";
 import { proposalTextVersion, sameAsSeen } from "./text.js";
 import { BLOCKED_NOTE, LIVE, REJECTABLE, STALE_NOTE, UNSAVED_NOTE } from "./types.js";
 import type {
   AuditActor,
+  ProposalActor,
   ProposalDecision,
   ProposalOutcome,
   ProposalSeen,
@@ -101,9 +103,23 @@ export async function approveLocked(
   c: ProposalCtx,
   space: SpaceRef,
   row: Proposal,
-  o: { userId: string; note?: string; wait: boolean; retry?: boolean },
+  o: {
+    /** The owner who approves; null with `host`. */
+    userId: string | null;
+    note?: string;
+    wait: boolean;
+    retry?: boolean;
+    /**
+     * Approved by the host, not by a person (`openUnasked`): audited as this actor with this
+     * detail, and `decidedBy` stays null, which the publish reads as "without asking".
+     */
+    host?: { actor: AuditActor; detail: Record<string, unknown> };
+    /** The calling run's lease of the row's copy: the push runs during that run. */
+    lease?: Release;
+  },
 ): Promise<{ proposal: Proposal; outcome: ProposalOutcome }> {
-  const actor: AuditActor = { kind: "owner", ref: o.userId };
+  const actor: AuditActor = o.host?.actor ?? { kind: "owner", ref: o.userId };
+  const by = o.host ? null : o.userId;
   const state = row.state as ProposalState;
   if (o.retry && state !== "failed")
     throw new EngineError("not_open", "Only a failed pull request can be retried.");
@@ -115,11 +131,11 @@ export async function approveLocked(
       return { proposal: await goStale(c, space, row, actor, pinned), outcome: "changed" };
     const now = await move(c, space, row, "publishing", {
       from: ["open"],
-      by: o.userId,
+      by,
       ...(o.note !== undefined ? { note: o.note } : {}),
       actor,
       action: "proposal.approve",
-      detail: { update: true },
+      detail: { update: true, ...o.host?.detail },
     });
     if (!now) throw new EngineError("not_open", "Someone else decided this proposal first.");
     await c.ops.startPublish(space, now, o.wait);
@@ -165,11 +181,12 @@ export async function approveLocked(
   }
   const approved = await move(c, space, row, "approved", {
     from: [state],
-    by: o.userId,
+    by,
     note: o.note ?? null,
     patch: { error: null },
     actor,
     action: o.retry ? "proposal.retry" : "proposal.approve",
+    ...(o.host ? { detail: o.host.detail } : {}),
   });
   if (!approved) throw new EngineError("not_open", "Someone else decided this proposal first.");
   // Read the lower one again: it may have opened meanwhile, after it looked for approved uppers.
@@ -177,7 +194,7 @@ export async function approveLocked(
   if (!parentReady(approved, lowerNow)) return { proposal: approved, outcome: "waiting_parent" };
   const publishing = await c.ops.toPublishing(space, approved, lowerNow);
   if (!publishing) return { proposal: approved, outcome: "waiting_parent" };
-  await c.ops.startPublish(space, publishing, o.wait);
+  await c.ops.startPublish(space, publishing, o.wait, o.lease);
   return {
     proposal: (await getProposal(space, row.id)) ?? publishing,
     outcome: "publishing",
@@ -290,6 +307,56 @@ export async function approveStack(
   for (const r of results)
     out.push({ proposal: await c.ops.viewOf(space, r.proposal), outcome: r.outcome });
   return out;
+}
+
+/**
+ * A proposal the folder lets go out without asking (`unaskedAllowed`: its "Open pull requests
+ * without asking" is on, and the caller is the owner or a run that works without asking),
+ * approved by the host at once: the same `approveLocked` as the owner's approval (the pinned
+ * commit and text, a stack bottom-up as "Approve stack" does it, the blocked and moved checks),
+ * then the same publish (push, pull request, notes, events, audit), waited for. Only `proposed`
+ * rows are approved; nothing is retried. Null when it is not allowed: the proposal waits for the
+ * owner as before.
+ */
+export async function openUnasked(
+  c: ProposalCtx,
+  space: SpaceRef,
+  id: string,
+  o: { by: ProposalActor },
+): Promise<{ proposal: ProposalView; outcome: ProposalOutcome } | null> {
+  await c.ops.ready(space);
+  const found = await mustRow(space, id);
+  const r = await c.locks.run(found.leadThreadId, async () => {
+    const row = await mustRow(space, id);
+    mayTouch(o.by, row);
+    if (!unaskedAllowed(await getWorkspace(space, row.workspaceId), o.by)) return null;
+    const host = {
+      actor: { kind: "system" } as AuditActor,
+      detail: { unasked: true, for: c.actorOf(o.by) },
+    };
+    const rows = await listProposals(space, { leadThreadId: row.leadThreadId, states: LIVE });
+    let outcome: ProposalOutcome = "changed";
+    for (const at of chainTo(new Map(rows.map((x) => [x.id, x])), id)) {
+      const now = await mustRow(space, at.id);
+      if (now.state !== "proposed") continue;
+      // The run's own copy is held by the run: its push goes under the run's lease.
+      const lease =
+        o.by.kind === "agent" && o.by.threadId === now.sourceThreadId ? o.by.lease : undefined;
+      const done = await approveLocked(c, space, now, {
+        userId: null,
+        wait: false,
+        host,
+        ...(lease ? { lease } : {}),
+      });
+      outcome = done.outcome;
+      if (done.outcome === "changed") break;
+    }
+    return outcome;
+  });
+  if (r === null) return null;
+  // The publish runs outside the lock; the caller hears how it ended.
+  await c.tasks.idle();
+  return { proposal: await c.ops.viewOf(space, await mustRow(space, id)), outcome: r };
 }
 
 /**

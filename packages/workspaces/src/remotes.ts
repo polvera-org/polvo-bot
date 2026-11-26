@@ -27,6 +27,7 @@ import {
   type PrState,
   type UpdatePrInput,
 } from "./remote.js";
+import type { LeaseOption } from "./locks.js";
 import type { SnapshotOps } from "./snapshot.js";
 import type { CheckoutRef } from "./types.js";
 
@@ -100,6 +101,11 @@ export function createRemoteOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
          */
         anyBranch?: boolean;
       },
+      /**
+       * The calling run's lease: a push from inside the run that holds the checkout (a pull
+       * request its folder opens without asking). Without it, a running checkout is `busy`.
+       */
+      opt?: LeaseOption,
     ): Promise<{ sha: string; remoteBranch: string }> {
       checkRef(c);
       const remoteBranch = o.remoteBranch ?? c.branch;
@@ -191,7 +197,7 @@ export function createRemoteOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
           }
           return { sha, remoteBranch };
         });
-      });
+      }, opt);
     },
 
     /**

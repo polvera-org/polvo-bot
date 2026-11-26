@@ -1,7 +1,8 @@
 import type { Db } from "../db.js";
 import type { NetworkPolicy, WorkspaceStatus } from "../types.js";
+import { bool } from "../codec.js";
 import { sql } from "../sql.js";
-import { at, atN, insertValues, newId, setList, stamp, strN } from "./rows.js";
+import { at, atN, flag, insertValues, newId, setList, stamp, strN } from "./rows.js";
 import type { Raw } from "./rows.js";
 import { one } from "./util.js";
 
@@ -22,6 +23,12 @@ export interface Workspace {
   managedByPlugin: string | null;
   managedKey: string | null;
   checkCommand: string | null;
+  /**
+   * "Open pull requests without asking": a pull request proposed from this folder by a run that
+   * works without asking, or by the owner's own button, is approved by the host at once instead of
+   * waiting on the owner's card (the engine's `unaskedAllowed`). Owner-written only. Default off.
+   */
+  openPrsUnasked: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -56,6 +63,7 @@ export type WorkspacePatch = Partial<
     | "cloneCredentialId"
     | "pushCredentialId"
     | "checkCommand"
+    | "openPrsUnasked"
   >
 >;
 
@@ -76,6 +84,7 @@ const toWorkspace = (r: Raw): Workspace => ({
   managedByPlugin: strN(r.managed_by_plugin),
   managedKey: strN(r.managed_key),
   checkCommand: strN(r.check_command),
+  openPrsUnasked: flag(r.open_prs_unasked),
   createdAt: at(r.created_at),
   updatedAt: at(r.updated_at),
 });
@@ -88,7 +97,7 @@ type WorkspaceFields = WorkspacePatch & {
   managedByPlugin?: string;
   managedKey?: string;
 };
-const workspaceColumns = (w: WorkspaceFields): Raw => ({
+const workspaceColumns = (db: Db, w: WorkspaceFields): Raw => ({
   name: w.name,
   source_kind: w.sourceKind,
   source_path: w.sourcePath,
@@ -99,13 +108,14 @@ const workspaceColumns = (w: WorkspaceFields): Raw => ({
   clone_credential_id: w.cloneCredentialId,
   push_credential_id: w.pushCredentialId,
   check_command: w.checkCommand,
+  open_prs_unasked: w.openPrsUnasked === undefined ? undefined : bool.enc(w.openPrsUnasked, db.kind),
   managed_by_plugin: w.managedByPlugin,
   managed_key: w.managedKey,
 });
 
 function insertWorkspace(db: Db, w: WorkspaceFields) {
   const t = stamp(db.kind);
-  return insertValues({ id: newId(), ...workspaceColumns(w), created_at: t, updated_at: t });
+  return insertValues({ id: newId(), ...workspaceColumns(db, w), created_at: t, updated_at: t });
 }
 
 /** Unique violation (23505) on a taken name. Starts `cloning`. */
@@ -143,7 +153,7 @@ export async function updateWorkspace(
   id: string,
   patch: WorkspacePatch,
 ): Promise<Workspace | null> {
-  return updateRow(db, id, workspaceColumns(patch));
+  return updateRow(db, id, workspaceColumns(db, patch));
 }
 
 export async function setWorkspaceStatus(

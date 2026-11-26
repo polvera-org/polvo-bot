@@ -220,6 +220,23 @@ describe("push", () => {
     expect(sh(f.remote, "rev-parse", "main")).toBe(c.baseSha);
   });
 
+  test("during a run: busy, unless the holding run's lease is passed", async () => {
+    const c = await newCheckout(f);
+    write(c.checkoutPath, "leased.txt", "l\n");
+    const { sha } = await f.ws.commit(c, { message: "leased", author: OWNER });
+    const lease = await f.ws.acquireRun(c.checkoutPath);
+    try {
+      await expect(f.ws.push(c, { remoteUrl: f.remote })).rejects.toMatchObject({ code: "busy" });
+      await expect(
+        f.ws.push(c, { remoteUrl: f.remote }, { lease: () => {} }),
+      ).rejects.toMatchObject({ code: "busy" });
+      expect((await f.ws.push(c, { remoteUrl: f.remote }, { lease })).sha).toBe(sha);
+      expect(sh(f.remote, "rev-parse", c.branch)).toBe(sha);
+    } finally {
+      lease();
+    }
+  });
+
   test("refuses: nothing to push, CI changes, non-agent branches, credentials in URL", async () => {
     const c = await newCheckout(f);
     await expect(f.ws.push(c, { remoteUrl: f.remote })).rejects.toMatchObject({ code: "empty" });

@@ -25,6 +25,9 @@ export {
   createProposals,
   isWaiting,
   proposalTextVersion,
+  unaskedAllowed,
+  unaskedOpenedNote,
+  unaskedPushedNote,
 } from "./service.js";
 export type {
   ProposalActor,
