@@ -438,17 +438,21 @@ describe("the plugin's transport setting", () => {
     await dispose();
   });
 
-  it("acp drives its own pinned CLI (POLVO_CLAUDE_ACP_CLI_BIN); cli runs keep theirs (review H3)", async () => {
-    // The adapter's CLI stand-in: any absolute file; the fake adapter never runs it.
-    const acpCli = process.execPath;
+  it("acp and cli run one CLI, POLVO_CLAUDE_BIN's; the retired POLVO_CLAUDE_ACP_CLI_BIN is ignored (O-1)", async () => {
     const { h, dispose } = await registered(
-      { transport: "acp" },
-      { POLVO_CLAUDE_ACP_BIN: FAKE_ACP_PATH, POLVO_CLAUDE_ACP_CLI_BIN: acpCli, POLVO_BUILD_PATH: dirname(process.execPath) },
+      { transport: "acp", binaryPath: "" },
+      {
+        POLVO_CLAUDE_BIN: FAKE_CLI_PATH,
+        POLVO_CLAUDE_ACP_BIN: FAKE_ACP_PATH,
+        // Left in an older server's env: names nothing any more.
+        POLVO_CLAUDE_ACP_CLI_BIN: process.execPath,
+        POLVO_BUILD_PATH: dirname(process.execPath),
+      },
     );
     const req = request();
     const onAcp = await h.prepare(req);
     await onAcp.cleanup();
-    expect(onAcp.env.CLAUDE_CODE_EXECUTABLE).toBe(acpCli);
+    expect(onAcp.env.CLAUDE_CODE_EXECUTABLE).toBe(FAKE_CLI_PATH);
     const forked = tempRunRequest({ fork: true, conversationId: "c-1" });
     made.push(forked);
     const onCli = await h.prepare(forked);

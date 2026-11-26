@@ -49,12 +49,11 @@ describe("plugin registry (H-06)", () => {
     expect(claude.find((f) => f.key === "transport")).toMatchObject({ kind: "select", default: "cli" });
   });
 
-  it("every harness plugin has an install recipe; Claude Code owns its CLI, its ACP adapter and the adapter's CLI", () => {
+  it("every harness plugin has an install recipe; Claude Code owns its CLI and its ACP adapter", () => {
     const recipes = harnessRecipes();
     expect(recipes.map((r) => [r.id, r.plugin ?? r.id])).toEqual([
       ["claude", "claude"],
       ["claude-acp", "claude"],
-      ["claude-acp-cli", "claude"],
       ["cursor", "cursor"],
       ["codex", "codex"],
       ["antigravity", "antigravity"],
@@ -63,13 +62,14 @@ describe("plugin registry (H-06)", () => {
     for (const r of recipes) expect(plugins.has(r.plugin ?? r.id)).toBe(true);
   });
 
-  it("Claude Code's `cli` transport stays on the CLI it was verified on; `acp` gets its own (review H3)", () => {
-    const [cli, , acpCli] = harnessRecipes();
-    expect(cli).toMatchObject({ id: "claude", name: "Claude Code", version: "2.1.322", bin: "claude" });
-    expect(acpCli).toMatchObject({ id: "claude-acp-cli", plugin: "claude", name: "Claude Code for ACP", version: "2.1.332", bin: "claude" });
-    expect(acpCli!.versionMatches("2.1.332 (Claude Code)\n")).toBe(true);
-    expect(acpCli!.versionMatches("2.1.322 (Claude Code)\n")).toBe(false);
-    expect(harnessBinVar(acpCli!.id)).toBe("POLVO_CLAUDE_ACP_CLI_BIN");
+  it("Claude Code: one CLI for both transports, its id's bin variable the only one (O-1)", () => {
+    const recipes = harnessRecipes();
+    const cli = recipes[0]!;
+    expect(cli).toMatchObject({ id: "claude", name: "Claude Code", version: "2.1.332", bin: "claude" });
+    expect(cli.versionMatches("2.1.332 (Claude Code)\n")).toBe(true);
+    expect(cli.versionMatches("2.1.322 (Claude Code)\n")).toBe(false);
+    expect(recipes.filter((r) => r.bin === "claude").map((r) => r.id)).toEqual(["claude"]);
+    expect(harnessBinVar(cli.id)).toBe("POLVO_CLAUDE_BIN");
   });
 
   it("sign-ins: Claude Code's token goes to its secret field; Codex and Antigravity keep a login file", () => {
