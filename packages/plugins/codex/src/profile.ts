@@ -318,6 +318,11 @@ export function codexProfile(o: CodexProfileOptions): AcpProfile {
     appTool: codexAppTool,
     describe: codexDescribe,
     noise: (text) => NOISE.test(text),
+    // The agent's skills: the adapter (2.12.0, `refreshSkills`) makes `<dir>/.agents/skills` of
+    // every session folder a Codex skill root. Probed 2026-11-26 on Codex 0.171.0: listed, read
+    // and followed, on resume too. Not `CODEX_HOME/skills`: the runs of a space share CODEX_HOME,
+    // and the launch removes it each run.
+    skills: "extraRoot",
     controlFiles: [".codex"],
     auth: {
       env: (a): Record<string, string> =>
