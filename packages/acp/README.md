@@ -203,9 +203,11 @@ guarantees one (`src/computer.ts`), or is not started:
   have no model-proxy route, so the engine's gate lets them through on that exception alone. For a computer run their profile keeps the engine's HOME (the
   computer's) and PATH, and their own state apart: Codex's `CODEX_HOME` is the space's state
   folder, agy's `--gemini-dir` the run's own (a `~/.gemini` in the computer's HOME is not read:
-  probed). Codex gets `CODEX_CONFIG` with `shell_environment_policy` inherit all, default excludes
-  off, the API key excluded, so the broker's, proxy and git variables reach `git` and `gh`; agy
-  passes its whole env on (spike 3, A4).
+  probed). Every Codex run gets a base `CODEX_CONFIG` (bundled skills off, no login shell, no
+  shell snapshot, the sandbox note; see the Codex README); a computer run's adds
+  `shell_environment_policy` inherit all, default excludes off, the API key excluded, so the
+  broker's, proxy and git variables reach `git` and `gh`. agy passes its whole env on (spike 3,
+  A4).
 - With `computer: { hostBins }` (Claude, Codex: node; Antigravity: none): every pinned artifact must resolve under
   `/opt/polvo-harness` (`HARNESS_ROOT`, as `computerBin` on `cli`; `..` folded), except the
   `hostBins` (node from the build path), which must lie outside every folder the run can write
@@ -268,13 +270,11 @@ registerConformance(
 
 ## Not done here
 
-- Skills: the agents' own built-in skills still show (Codex: `imagegen`, `openai-docs`,
-  `skill-creator`, `skill-installer`; Antigravity: six of its own). Codex hides its built-ins
-  with the config `skills.bundled.enabled = false` (probed: the model then listed only polvo's);
-  not set, the owner decides. No such switch was found for Antigravity.
-
-- No real agent has been run through this package. The three profiles (Claude, Codex,
-  Antigravity) are later steps.
+- Built-in skills are the profile's business, not the base's. Codex hides its own with
+  `skills.bundled.enabled = false` in every run's config. Antigravity's six built-ins still show:
+  nothing found turns them off (the Antigravity README has the probe).
+- The base's tests run the kernel's scripted agent only. What ran against the real agents is in
+  each plugin's README.
 - `session/fork` is not used (unstable in ACP); a profile declares `fork: false`.
 - No mid-run scan for control files: a shell command that writes one is caught by the next run's
   strip.
