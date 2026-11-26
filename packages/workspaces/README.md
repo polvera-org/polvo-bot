@@ -1,7 +1,8 @@
 # @polvo/workspaces
 
 Git and filesystem for workspaces, session checkouts, agent memory and attachments (architecture
-section 6). No database, no kernel, no secrets store: the engine passes paths, the harness user and,
+section 6). No database and no secrets store: imports `@polvo/kernel` (`Logger`, and `Launcher`
+from `@polvo/kernel/harness`) and `@polvo/base`; the engine passes paths, the harness user and,
 for one call at a time, a decrypted credential.
 
 ```ts

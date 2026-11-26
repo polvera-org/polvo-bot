@@ -485,22 +485,26 @@ after you resume it. You do not need to push a new commit.
 
 ## It is all automations
 
-The switches are a friendly view of two ready-made automations the plugin brings:
+The switches are a friendly view of three ready-made automations the plugin brings:
 
 - **Review new PRs**: when a pull request changes, review it; if anything needs a person, ask;
   if you approve, fix what you approved.
 - **Review and fix PRs**: the same, plus fixing the minor findings straight away.
+- **Review and fix issues**: reviews with the autonomous rubric, fixes findings with checks, fixes
+  failed CI, merges the base branch in when behind or in conflict, and continues when you answer a
+  question.
 
 Switching **Auto review** on installs "Review new PRs" for that repository and turns it on.
-Switching **Auto fix** on turns on "Review and fix PRs" in its place. The program and the limits
-you choose are that automation's settings.
+Switching **Auto fix** on turns on "Review and fix PRs" or "Review and fix issues" in its place,
+depending on the mode you pick. The program and the limits you choose are that automation's
+settings.
 
 So you can open them in **Automations** like any other, and:
 
 - **edit** them: change a step, the waiting time, the label, add checks;
 - **duplicate** one and change the copy;
 - **build your own** from the GitHub steps: *A pull request changes*, *Review*, *Escalate*,
-  *Fix*, *Comment*, *Label*, *List pull requests*.
+  *Fix*, *Bring a pull request up to date with its base*, *Comment*, *Label*, *List pull requests*.
 
 Once you edit a repository's automation, its row on the GitHub screen says **Custom automation**,
 links to it, and the switches step aside. **Reset…** puts back the ready-made automation with the
@@ -511,7 +515,7 @@ A switched-off automation is never deleted, so its history stays.
 
 The safety rules below are inside the GitHub steps themselves, so a custom automation keeps them.
 
-Agents can use GitHub too, in a chat: list pull requests freely, and comment, label or ask the
+Agents can use GitHub too, in a chat: list pull requests freely, and comment, label or ask
 Wren for a review after you approve each one.
 
 ## What an agent can do with git
@@ -544,10 +548,14 @@ A computer run is not offered `git_status`, the four proposal tools, `github_lis
 `github_comment` or `github_label`. Its commits are taken into the chat's branch at the end of the
 run (and before a merge or check reads the branch), not undone into unsaved changes.
 
-**The Work strip.** Above the message box, a computer run's chat shows one row per folder with
-pushed or unpushed work, and its helpers' rows: the branch, pushed and unpushed commits, the pull
-request and its state, the checks on its head, **View changes** and **Open on GitHub**. Nothing
-there needs approval. Polvo reads it from GitHub with this connection after each computer run and
+**The status line and the Changes sheet.** Under the message box, one line says the folder's
+state: the branch (a menu of the folders the agent may work in; picking another starts a new
+conversation, after a question), the branch it goes into, how far it is from there ("2 commits
+behind, 2 commits ahead of dev"), uncommitted files with their added and removed lines, and the
+open pull request as a link. The middle of the line opens the **Changes** sheet: one row per
+folder with pushed or unpushed work, and its helpers' rows, with the pull request and its state,
+the checks on its head, **View changes**, **Open on GitHub**, keeping and discarding, and **Fetch
+and sync**. On a conflict the sheet offers to ask the agent to resolve it. Polvo reads the rows from GitHub with this connection after each computer run and
 about once a minute (`GET /api/threads/:id/work`). A pull request counts as the chat's when its head
 commit is in the chat's history and the bot account opened it. Flags: "Pushed outside polvo/" and
 "History was rewritten".

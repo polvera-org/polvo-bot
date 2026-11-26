@@ -274,6 +274,7 @@ GitHub nodes in `packages/plugins/github/src/nodes.ts`:
 | `github.review` | action | Starts the review run; waits on it; ports `reviewed`, `skipped` |
 | `github.escalate` | action | Comment, label, approval; waits on it; ports `approved`, `denied` |
 | `github.fix` | action | The fix flow; ports `fixed`, `not_fixed` |
+| `github.sync` | action | Brings a pull request up to date with its base (GitHub update or a checked merge commit); ports `synced`, `not_synced` |
 | `github.comment`, `github.label`, `github.list_prs` | action | Made from the tools with `nodeFromTool` |
 
 Rules that matter:
@@ -362,14 +363,16 @@ those nodes can only make one narrow, host-built post. Anything broader goes thr
 `outward` tool with `confirm`. If you add a node that acts outward without asking, keep it that
 narrow, and write down why.
 
-## 8. Agents a plugin ships: `BundledAgents`
+## 8. Bundled agents a plugin uses: `BundledAgents`
 
-A bundled agent (`reviewer` in `bundle.ts`) is data: name, instructions, tools, skills. When a
-node or tool needs its id in a space, it asks the `BundledAgents` service:
+A plugin can ship its own bundled agents in `bundle.ts` (as `packages/plugins/research` ships
+`research/editor`), or reuse agents from the core catalog (`@polvo/bundles`, plugin id `"bundles"`),
+as GitHub does for Wren (`core/wren`) and Bram (`core/bram`). When a node or tool needs a bundled
+agent's id in a space, it asks the `BundledAgents` service:
 
 ```ts
 const { agentId } = await ctx.services.get(BundledAgents)
-  .ensure(ctx.space, { pluginId: "github", key: GITHUB_BUNDLE_KEYS.reviewer });
+  .ensure(ctx.space, { pluginId: GITHUB_AGENT_SOURCE, key: GITHUB_BUNDLE_KEYS.reviewer });
 ```
 
 `ensure` installs the agent if it is missing and returns its id. It is idempotent. See

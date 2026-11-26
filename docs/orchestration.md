@@ -436,7 +436,7 @@ with real git in its own copy, so the host takes those commits instead of undoin
 
 A computer lead is not offered the proposal tools. Its guide says merged children go out in its
 own pull request, which it pushes and opens with git and gh, and an independent child pushes and
-opens its own. The chat's **Work** strip shows those branches and pull requests
+opens its own. The chat's status line and its Changes sheet show those branches and pull requests
 ([github.md](github.md#the-agents-computer-real-git-and-gh)). Each run's details have a
 **Network** section: the hosts it reached and the ones refused.
 
@@ -641,7 +641,7 @@ a deleted agent are never listed as an asker.
 | `POST /api/children/:id/merge` | The owner's merge. Answers `{ child, outcome }`: `merged`, `queued`, `conflicts`, `changed`, `waiting` or `in_review`. Owner only. Refuses `nothing_to_merge` for a `done` child |
 | `POST /api/children/:id/stop` | The owner's stop, `{ discard? }`. Owner only |
 | `GET /api/review` | The one queue: `entries` (approvals, merges, ready children, proposals) with the shared `count`, plus the older `items` and `ready` lists. `open` is the same number as `count` |
-| `GET /api/threads/:id/work` | The Work strip: one row per folder of the chat and its children with pushed or unpushed work or a pull request (`session_work`) |
+| `GET /api/threads/:id/work` | The work rows of the Changes sheet: one row per folder of the chat and its children with pushed or unpushed work or a pull request (`session_work`) |
 | `GET /api/sessions/:id/work/diff` | A Work row's View changes: the branch's base to tip from the host's mirror, redacted and capped |
 | `GET /api/runs/:id/egress`, `GET /api/space/egress?days=7&refused=true` | A run's network log; the space's hosts over 1 to 30 days |
 | `/api/threads/:id/proposals`, `/api/proposals/…` | Pull request proposals: [the table above](#pull-request-proposals) |

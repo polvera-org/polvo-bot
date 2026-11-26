@@ -36,7 +36,7 @@ The keys are plugin secret slots. The plugin never reads the environment. A miss
 
 ## Stages
 
-All stages write only to the space's `rs_*` tables, through `@polvo/db/research` plus plain SQL on the same pinned client. Each one is idempotent per research run:
+All stages write only to the space's `rs_*` tables, through `@polvo/db/research`. Each one is idempotent per research run:
 
 - `research_collect` opens or reuses a research run under `runKey`. The default key is the step's idempotency key without its attempt number, so retries share one run.
 - Every later stage takes `researchRunId`.
