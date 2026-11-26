@@ -256,6 +256,8 @@ GET    /plugins/github/runs?limit=&cursor=        GET /plugins/github/runs/:id
 POST   /plugins/github/demo          (mock only: { scenario }, see fixtures/github.ts)
 POST   /plugins/github/questions/:id/answer       POST /plugins/github/questions/:id/answer/post
        (the review queue's question; a note with "offline" plays a failed post on GitHub)
+POST   /plugins/github/repos/:owner/:repo/pulls/:number/run
+       (the review queue's "Review again": the size stop starts, the review cap stop is skipped again)
 GET    /market                       POST /market/:id/install
 
 GET    /workspaces                   POST /workspaces

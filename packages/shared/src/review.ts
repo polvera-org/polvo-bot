@@ -86,8 +86,11 @@ export type ReviewItemDto = z.infer<typeof reviewItemSchema>;
  *   merge, a fix pull request to merge or that did not pass its checks, fix rounds used. `url` is
  *   the page on GitHub. A question also has `answer` (`POST
  *   /api/plugins/github/questions/:sourceId/answer`, `githubAnswerInput`) and its `question`; the
- *   rest is read-only (`open`). It closes by itself when GitHub changes, and it counts
- *   (`waitsOnOwner`).
+ *   rest is read-only (`open`), but a pull request whose review was skipped for its size or its
+ *   review cap: it has `retry` and names the pull request (`retry`, `POST
+ *   /api/plugins/github/repos/:owner/:repo/pulls/:number/run`), so the owner can have the same
+ *   commit reviewed once the limit is changed. It closes by itself when GitHub changes, and it
+ *   counts (`waitsOnOwner`).
  */
 export const QUEUE_KINDS = [
   "approval",
@@ -149,6 +152,13 @@ export const queueEntrySchema = z.object({
   /** A `github` question: its text, its options and the one polvo would pick. Absent otherwise. */
   question: z
     .object({ text: z.string(), options: z.array(z.string()), recommended: z.string().nullable() })
+    .optional(),
+  /**
+   * A `github` entry with the `retry` action: the pull request to review again, as the path of
+   * `POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run` takes it. Absent otherwise.
+   */
+  retry: z
+    .object({ owner: z.string().min(1), repo: z.string().min(1), number: z.number().int().positive() })
     .optional(),
   /** A run or an automation step is held until the owner answers. Listed first. */
   blocking: z.boolean(),

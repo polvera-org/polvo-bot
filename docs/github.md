@@ -404,6 +404,18 @@ automation's review step, under Advanced, switch on **Skip large pull requests**
 changed lines** (3000 when you switch it on). A pull request skipped for its size gets one short
 comment per commit, and its entry on the Review page waits on you with the numbers.
 
+**Review again.** An entry stopped for its size, or because the pull request used its reviews
+(**Reviews per pull request**, in the same step under Advanced), has a **Review again** button on
+the Review page. Change the limit first: in Automations, open the repository's automation, pick
+its "Review it" step and look under Advanced. Then press the button. Polvo reviews the same
+commit, and the entry moves to "Under way". If the limit is unchanged, the review is skipped again
+and the page says why; the entry stays, and the pull request gets no second comment.
+
+**Skips that pass by themselves.** A review skipped because the day's reviews or the budget were
+used is tried again on the same commit after the next midnight (in the space's time zone), once a
+day until it runs. One skipped while the repository was paused is tried again on the next poll
+after you resume it. You do not need to push a new commit.
+
 ## It is all automations
 
 The switches are a friendly view of two ready-made automations the plugin brings:

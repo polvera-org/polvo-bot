@@ -1,7 +1,8 @@
 // The queue's `github` entries (github-autofix design 2.6): what the GitHub plugin's review loop
 // leaves for the owner on GitHub. Each links out (`url`), since Polvo never merges; a question can
-// also be answered here (`answer`, github-loop design §5), the rest is read-only. Each closes by
-// itself once the plugin's poll sees GitHub change.
+// also be answered here (`answer`, github-loop design §5), and a pull request whose review was
+// skipped for its size or its review cap can be reviewed again (`retry`); the rest is read-only.
+// Each closes by itself once the plugin's poll sees GitHub change.
 // The plugin reads them from its own tables (`GitHubControl.queue`); this file only puts them in
 // words. The engine does not depend on the plugin: `GithubQueueItem` here is the plugin's shape.
 import type { SpaceRef } from "@polvo/kernel";
@@ -75,13 +76,29 @@ function loopDetails(l: GithubLoop | undefined): { label: string; value: string 
   ];
 }
 
+/**
+ * The stops a review of the same commit can get past once the owner changed a limit (the plugin's
+ * `OWNER_SKIPS`): both limits are on the automation's review step, and the skip left no review of
+ * the commit, so `POST .../pulls/:number/run` reviews it. Unchanged, that run is skipped again
+ * and says why.
+ */
+const RETRY_STOPS: ReadonlySet<string> = new Set(["too_large", "pr_cap"]);
+
+/** The stopped loop's pull request, for `retry`: null when the stop is not one a re-run gets past. */
+function retryOf(i: GithubQueueItem): { owner: string; repo: string; number: number } | null {
+  if (i.kind !== "loop" || i.loop?.waitingOn !== "owner" || !RETRY_STOPS.has(i.loop.lastStop?.reason ?? "")) return null;
+  const [owner, repo, ...rest] = i.repo.split("/");
+  if (!owner || !repo || rest.length || !Number.isInteger(i.prNumber) || i.prNumber < 1) return null;
+  return { owner, repo, number: i.prNumber };
+}
+
 /** What a loop that stopped asks of the owner, by the stop's reason (the plugin's `OWNER_SKIPS` and the rest). */
 function stopWords(reason: string | null): string {
   switch (reason) {
     case "too_large":
-      return "Polvo did not review it: the change is over the automation's size limit. Raise the limit in the automation's settings, or split the pull request.";
+      return 'Polvo did not review it: the change is over the automation\'s size limit. To change the limit, open the automation in Automations, pick its "Review it" step, and under Advanced set Skip large pull requests. Then review it again here. Or split the pull request.';
     case "pr_cap":
-      return "Polvo used its reviews on this pull request and stops reviewing it. New commits are not reviewed.";
+      return 'Polvo used its reviews on this pull request and stops reviewing it. New commits are not reviewed. For more, raise Reviews per pull request under Advanced in the automation\'s "Review it" step, then review it again here.';
     default:
       return "The loop stopped and waits on you. Last stop says why; the run has the rest.";
   }
@@ -186,14 +203,16 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
 }
 
 export function githubEntry(i: GithubQueueItem, automationName: string | null): QueueEntry {
+  const retry = retryOf(i);
   return {
     id: `github:${i.id}`,
     kind: "github",
     sourceId: i.id,
     ...words(i),
     from: { kind: "automation", threadId: null, agentId: null, label: automationName ?? i.repo },
-    actions: i.kind === "question" ? ["answer", "open"] : ["open"],
+    actions: i.kind === "question" ? ["answer", "open"] : retry ? ["retry", "open"] : ["open"],
     ...(i.kind === "question" && i.question ? { question: i.question } : {}),
+    ...(retry ? { retry } : {}),
     link: i.automationId && i.automationRunId ? `/automations/${i.automationId}/runs/${i.automationRunId}` : "/settings/github",
     url: i.url,
     blocking: false,

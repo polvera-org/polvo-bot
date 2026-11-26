@@ -6,6 +6,7 @@
 // one is enabled per repo. What the settings must ask GitHub (answerers' ids, check suggestions)
 // comes through `GitHubLookup`.
 import type { Automations, AutomationView, InstanceView } from "@polvo/automations";
+import { sleep } from "@polvo/base";
 import { getPluginState } from "@polvo/db";
 import { Audit, type SpaceRef } from "@polvo/kernel";
 import {
@@ -43,6 +44,7 @@ import {
   type GithubRepoAutomation,
   type GithubRepoDto,
   type GithubRepoSettings,
+  type GithubRunDto,
   type GithubScope,
 } from "@polvo/shared";
 import type { FastifyRequest } from "fastify";
@@ -307,6 +309,29 @@ async function oneRepo(deps: ApiDeps, space: SpaceRef, fullName: string): Promis
   return repoDto(seen, await repoContext(deps, space));
 }
 
+/** How long a manual run's answer waits for its ledger row, and how often it looks. */
+const RERUN_WAIT = { ms: 5_000, stepMs: 250 };
+
+/**
+ * The ledger rows a manual run wrote. The automation's run starts in the background, so the answer
+ * waits a short while for the review step's row: the caller then reads at once whether the review
+ * started or was skipped again, and why (`state`, `message`). None in time: an empty list; the
+ * run goes on and shows in the repository's runs.
+ */
+async function rerunRows(
+  control: GitHubControlService,
+  space: SpaceRef,
+  q: { repo: string; pr: number; automationRunId: string },
+): Promise<GithubRunDto[]> {
+  const until = Date.now() + RERUN_WAIT.ms;
+  for (;;) {
+    const runs = await guarded(() => control.runs(space, { repo: q.repo, pr: q.pr, limit: 10 }));
+    const mine = runs.items.filter((r) => r.links.automationRunId === q.automationRunId);
+    if (mine.length > 0 || Date.now() >= until) return mine;
+    await sleep(RERUN_WAIT.stepMs);
+  }
+}
+
 export function githubRoutes(app: ZApp, ctx: RouteContext): void {
   const { deps } = ctx;
   const base = "/api/plugins/github";
@@ -465,8 +490,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
         overlap: "allow",
       });
       await audit(deps, req, "github.rerun", `${fullName}#${payload.prNumber}`, { sha: payload.headSha, automationRunId: fired?.run.id ?? null, note: req.body?.note ?? null });
-      const runs = await guarded(() => control.runs(space, { repo: fullName, pr: payload.prNumber, limit: 10 }));
-      return reply.code(201).send(runs.items.filter((r) => r.links.automationRunId === fired?.run.id));
+      return reply.code(201).send(fired ? await rerunRows(control, space, { repo: fullName, pr: payload.prNumber, automationRunId: fired.run.id }) : []);
     },
   );
 
