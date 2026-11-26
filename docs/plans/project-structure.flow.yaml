@@ -89,7 +89,7 @@ steps:
     title: "Legacy exports dropped; spawn rule with an empty legacy list"
     depends_on: [2e]
     artifacts: []
-    status: doing
+    status: done
 
   - id: 3a
     phase: implement
@@ -97,7 +97,7 @@ steps:
     title: "Engine areas rule on, with todays exceptions"
     depends_on: [2f]
     artifacts: []
-    status: todo
+    status: done
 
   - id: 3b
     phase: implement
@@ -113,7 +113,7 @@ steps:
     title: "Publish and the checks audit constant move into sessions"
     depends_on: [3a]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: 4
     phase: implement
