@@ -99,7 +99,7 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): AcpH
         return Promise.resolve();
       });
     } catch (err) {
-      o.log.warn({ err }, `${profile.id}: the sign-in could not be read; its kind stays unknown`);
+      o.log.warn({ err, harness: profile.id }, "the sign-in could not be read; its kind stays unknown");
       metered = null;
     }
   };
