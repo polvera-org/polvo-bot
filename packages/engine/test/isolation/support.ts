@@ -46,6 +46,12 @@ export const A = runAs(pool?.first ?? 61001);
 export const B = runAs((pool?.first ?? 61001) + 1);
 export const UNTRUSTED = runAs(untrusted?.first ?? 62001);
 /**
+ * The last sandbox uid, for the self-test alone: sandbox-network.test.ts kills every process of
+ * the first two (killUidProcesses, cleanSlot) while another worker runs the self-test's probes,
+ * and a probe killed that way reads as a failed line.
+ */
+export const UNTRUSTED_LAST = runAs(untrusted?.last ?? 62004);
+/**
  * A pool uid no other suite runs as: the launcher conformance (privilege-drop.test.ts) sweeps it,
  * which stops every process of that uid, so it must not be one another suite file uses meanwhile.
  */
