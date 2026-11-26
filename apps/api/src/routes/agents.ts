@@ -1,7 +1,7 @@
 // Agents, the agent editor's options and its writing help (AGT-4).
 import { getAgentWithGrants, inAgentsTx, isUniqueViolation, listAgents, pgErrorCode } from "@polvo/db";
 import type { AgentOps, AgentPatch as DbAgentPatch } from "@polvo/db";
-import { harnessAutonomyRefusal } from "@polvo/engine";
+import { harnessAutonomyRefusal, ownLoginWarning } from "@polvo/engine";
 import { guard } from "@polvo/kernel";
 import type { SpaceRef } from "@polvo/kernel";
 import type { AssistResult } from "@polvo/router";
@@ -190,6 +190,7 @@ export async function programOptions(deps: ApiDeps, space: SpaceRef): Promise<Ag
         manyFolders: h.capabilities.extraDirs === true,
         autonomy: harnessAutonomyRefusal(h) === null,
         autonomyReason: harnessAutonomyRefusal(h),
+        autonomyWarning: ownLoginWarning(h),
       });
     }
   }

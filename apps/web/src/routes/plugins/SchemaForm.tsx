@@ -1,11 +1,11 @@
 import type { SettingsField } from "@polvo/shared";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
-import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import { Button, FormField, FormStack, Icon, Input, Select, Switch } from "@polvo/ui";
 import { useState, type FormEvent } from "react";
 
 import { useAgents, useWorkspaces, type Plugin } from "../../api";
 import { Disclosure } from "../../components/Disclosure";
+import { WarnLine } from "../../components/WarnLine";
 import { Rich } from "./model";
 import type { SchemaFormState } from "./formState";
 
@@ -249,11 +249,7 @@ function ChoiceField({
         placeholder="Choose one"
         onChange={(v) => form.setValue(field.key, v === NONE ? "" : v)}
       />
-      {warn ? (
-        <p className="schema-form__warn" role="status">
-          <Icon icon={WarningIcon} size={16} weight="bold" /> <span>{warn}</span>
-        </p>
-      ) : null}
+      {warn ? <WarnLine>{warn}</WarnLine> : null}
     </div>
   );
 }
