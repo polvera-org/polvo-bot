@@ -121,7 +121,7 @@ steps:
     title: "apps/api modules: route table pinned, helpers out, the move, docs"
     depends_on: [specs]
     artifacts: []
-    status: todo
+    status: done
 
   - id: 3d
     phase: implement
@@ -137,7 +137,7 @@ steps:
     title: "Delete the unused web signals helper"
     depends_on: [specs]
     artifacts: []
-    status: todo
+    status: done
 
   - id: review
     phase: verify
