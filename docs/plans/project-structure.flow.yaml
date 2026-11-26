@@ -1,0 +1,165 @@
+# ministack execution flow — project structure refactor.
+# RULE: parallelism is the ABSENCE of a dependency edge.
+
+slug: project-structure
+name: Project structure refactor
+summary: >-
+  No new packages. Path-keys guard, kernel service keys, the Launcher interface with today's code
+  behind it, the engine's core cut from its product areas with lint rules, and apps/api domain
+  modules. Specs in docs/plans/project-structure/. Branch refactor/structure, merged locally,
+  checks on the check box, one deploy at the end.
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: specs
+    phase: plan
+    agent: turing
+    title: "Three specs and the cross-check"
+    depends_on: []
+    artifacts: []
+    status: done
+
+  - id: i0
+    phase: verify
+    agent: ada
+    title: "Isolation suites baseline on the check box"
+    depends_on: [specs]
+    artifacts: []
+    status: todo
+
+  - id: p0
+    phase: implement
+    agent: ada
+    title: "Path-keys guard; isolation triggers"
+    depends_on: [specs]
+    artifacts: []
+    status: todo
+
+  - id: s1
+    phase: implement
+    agent: ada
+    title: "RunNetwork and RunPermissions join the kernel service keys"
+    depends_on: [specs]
+    artifacts: []
+    status: todo
+
+  - id: 2a
+    phase: implement
+    agent: ada
+    title: "Launcher interface, local launcher, harness callers"
+    depends_on: [p0, s1, i0]
+    artifacts: []
+    status: todo
+
+  - id: 2b
+    phase: implement
+    agent: ada
+    title: "Workspaces go through the launcher"
+    depends_on: [2a]
+    artifacts: []
+    status: todo
+
+  - id: 2c
+    phase: implement
+    agent: ada
+    title: "Checks, sandbox and recovery go through the launcher"
+    depends_on: [2b]
+    artifacts: []
+    status: todo
+
+  - id: 2d
+    phase: implement
+    agent: ada
+    title: "Sign-in and install go through the launcher"
+    depends_on: [2c]
+    artifacts: []
+    status: todo
+
+  - id: 2e
+    phase: implement
+    agent: ada
+    title: "Probes and capabilities replace the self-test booleans"
+    depends_on: [2d]
+    artifacts: []
+    status: todo
+
+  - id: 2f
+    phase: implement
+    agent: ada
+    title: "Legacy exports dropped; spawn rule with an empty legacy list"
+    depends_on: [2e]
+    artifacts: []
+    status: todo
+
+  - id: 3a
+    phase: implement
+    agent: ada
+    title: "Engine areas rule on, with todays exceptions"
+    depends_on: [2f]
+    artifacts: []
+    status: todo
+
+  - id: 3b
+    phase: implement
+    agent: ada
+    title: "Fixed package import rules"
+    depends_on: [p0]
+    artifacts: []
+    status: todo
+
+  - id: 3c
+    phase: implement
+    agent: ada
+    title: "Publish and the checks audit constant move into sessions"
+    depends_on: [3a]
+    artifacts: []
+    status: todo
+
+  - id: 4
+    phase: implement
+    agent: ada
+    title: "apps/api modules: route table pinned, helpers out, the move, docs"
+    depends_on: [specs]
+    artifacts: []
+    status: todo
+
+  - id: 3d
+    phase: implement
+    agent: ada
+    title: "Pull request port on the engine extension"
+    depends_on: [3c, 4]
+    artifacts: []
+    status: todo
+
+  - id: web-signals
+    phase: implement
+    agent: ada
+    title: "Delete the unused web signals helper"
+    depends_on: [specs]
+    artifacts: []
+    status: todo
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "Review of the whole branch against the specs"
+    depends_on: [3d, 3b, web-signals]
+    artifacts: []
+    status: todo
+
+  - id: live
+    phase: verify
+    agent: nova
+    title: "Full checks, isolation suites, one deploy, live checks"
+    depends_on: [review]
+    artifacts: []
+    status: todo
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Ground rules in AGENTS.md and docs brought in line"
+    depends_on: [live]
+    artifacts: []
+    status: todo
+
