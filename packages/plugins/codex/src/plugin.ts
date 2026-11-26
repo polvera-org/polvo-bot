@@ -22,13 +22,15 @@ import {
   createAcpHarness,
   type AcpAuthLender,
 } from "@polvo/acp";
-import { definePlugin, type Harness, type Plugin, type PluginFacts, type SpaceContext } from "@polvo/kernel";
 import {
-  billingFromSettings,
-  billingSettingsFields,
-  buildHarnessEnv,
+  definePlugin,
   RunPermissions,
-} from "@polvo/kernel/harness";
+  type Harness,
+  type Plugin,
+  type PluginFacts,
+  type SpaceContext,
+} from "@polvo/kernel";
+import { billingFromSettings, billingSettingsFields, buildHarnessEnv } from "@polvo/kernel/harness";
 
 import { CODEX_MODELS } from "./models.js";
 import { CODEX_ADAPTER_BIN, CODEX_HARNESS_ID, CODEX_MODEL_HOSTS, codexProfile, NODE_BIN } from "./profile.js";

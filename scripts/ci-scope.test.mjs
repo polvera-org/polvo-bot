@@ -16,6 +16,7 @@ import {
   inputFrom,
   outputLines,
   parseTurboLs,
+  pathsRegex,
   repo,
   resolveBase,
   scope,
@@ -116,6 +117,19 @@ describe("decide: changed packages only", () => {
     assert.equal(run(["packages/workspaces/src/index.ts"]).isolation, true);
     assert.equal(run(["packages/engine/src/sandbox/slot.ts"]).isolation, true);
     assert.equal(run(["packages/engine/src/core/context.ts"]).isolation, false);
+    // What apps/api/test/isolation runs for real.
+    assert.equal(run(["apps/api/src/purge.ts"]).isolation, true);
+    assert.equal(run(["apps/api/src/ops/isolation.ts"]).isolation, true);
+    assert.equal(run(["apps/api/src/compose.ts"]).isolation, false);
+  });
+
+  test("an isolation path is a folder (everything under it) or one file (only itself)", () => {
+    const re = pathsRegex(["deploy/workspace/", "scripts/test-isolation.mjs"]);
+    assert.ok(re.test("deploy/workspace/a/b.sh"));
+    assert.ok(re.test("scripts/test-isolation.mjs"));
+    assert.ok(!re.test("scripts/test-isolation.mjs.bak"));
+    assert.ok(!re.test("deploy/workspacex/a"));
+    assert.ok(!re.test("x/deploy/workspace/a"));
   });
 
   test("root files (workflows, scripts): script tests only", () => {

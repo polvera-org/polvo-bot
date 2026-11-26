@@ -7,8 +7,7 @@
 // Options are picked by `kind` only, never by id, and an "always" option is never chosen: polvo
 // keeps its own rules, the agent must not keep one.
 import { clip, isRecord } from "@polvo/base";
-import type { RunRequest } from "@polvo/kernel";
-import type { RunPermissionRequest } from "@polvo/kernel/harness";
+import type { RunPermissionRequest, RunRequest } from "@polvo/kernel";
 
 import { mergeView, toolView, type EventState } from "./events.js";
 import type { AcpPluginOptions, AcpProfile, ToolCallView } from "./profile.js";

@@ -9,7 +9,7 @@ The design is `docs/plans/acp.design.md`.
 
 ```ts
 import { approvalsFromSettings, createAcpHarness } from "@polvo/acp";
-import { RunPermissions } from "@polvo/kernel/harness";
+import { RunPermissions } from "@polvo/kernel";
 
 const harness = createAcpHarness(codexProfile, {
   bins: { codex: "/opt/polvo-harness/codex/current/node_modules/@agentclientprotocol/codex-acp/dist/index.js", node },

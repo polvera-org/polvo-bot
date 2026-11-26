@@ -33,7 +33,7 @@ steps:
     title: "Path-keys guard; isolation triggers"
     depends_on: [specs]
     artifacts: []
-    status: todo
+    status: done
 
   - id: s1
     phase: implement
@@ -41,7 +41,7 @@ steps:
     title: "RunNetwork and RunPermissions join the kernel service keys"
     depends_on: [specs]
     artifacts: []
-    status: todo
+    status: done
 
   - id: 2a
     phase: implement

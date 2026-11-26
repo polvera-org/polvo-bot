@@ -13,11 +13,11 @@ import {
   nodeFromTool,
   type NodePolicy,
   type NodeType,
+  RunNetwork,
   type ToolCallContext,
   type ToolDef,
   withSpend,
 } from "@polvo/kernel";
-import { RunNetwork } from "@polvo/kernel/harness";
 import { z } from "zod";
 
 import type { ClientFactory, Clients } from "./clients/types.js";
