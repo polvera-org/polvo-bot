@@ -320,6 +320,24 @@ still run alone. Every run goes to the hosts file's default host; `--host <name>
 another listed host by hand (a fallback while the default is kept idle), with that host's
 `limit`.
 
+**The isolation suites.** Neither scope runs them: they need Docker with privileged containers
+and the firewall, which the checks user never has. When your branch changes a path listed in
+`ISOLATION_PATHS` ([`scripts/ci-scope.mjs`](../scripts/ci-scope.mjs)), run them on the check host
+as well:
+
+```sh
+node scripts/checks-remote.mjs isolation --ref HEAD --wait    # scripts/test-isolation.mjs for a commit
+```
+
+It pushes the commit to the mirror like a check, then starts `scripts/test-isolation.mjs` as the
+ssh login (in the `docker` group) in a systemd unit `polvo-isolation-<id>`, from its own clone in
+`/opt/polvo/isolation/repo`. One isolation run at a time per host: the Compose project and its
+host ports are fixed, so a second run waits for the first one's lock. `status` shows whether the
+lock is held, and `result <run-id>` reads the run like a check. The suites' network takes the
+script's default `/24`; on a host where that subnet is already routed the run stops and says so.
+Give that host a free one in the hosts file (`"isolationSubnet": "a.b.c.0/24"`), which reaches
+the script as `POLVO_ISOLATION_SUBNET`.
+
 ## CI on GitHub
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs install, build, lint, typecheck

@@ -299,6 +299,13 @@ files skip; `POLVO_REQUIRE_ISOLATION=1` makes them fail instead, as `pnpm test:i
 A test named `KNOWN DEFECT` is expected to fail until the defect it describes is fixed; when it
 starts passing, it turns red: remove the mark.
 
+Run them when your change touches a path in `ISOLATION_PATHS` (`scripts/ci-scope.mjs`). Where you
+have a check host, run them there instead of on your machine, one run at a time:
+`node scripts/checks-remote.mjs isolation --ref HEAD --wait`. A step or full check
+(`checks-remote.mjs --scope …`) does not include them. On a host where the suites' default subnet
+is taken, set `POLVO_ISOLATION_SUBNET` (through `isolationSubnet` in the hosts file);
+[docs/dev.md](docs/dev.md#checks-on-a-check-host) has the details.
+
 There is no browser automation in this repository, and we do not want any added. Screens are
 reviewed by a person. If you change something visual, look at it yourself in light and in dark, at
 phone width and wide, and say in the pull request what you looked at.
@@ -308,11 +315,10 @@ phone width and wide, and say in the pull request what you looked at.
 GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml): install, build, lint,
 typecheck and test, with the database suites on Postgres 17 with pgvector and again on SQLite. One
 job, `isolation`, runs
-[the isolation suite](#the-isolation-suite) on every push to `dev` and `main`, and on a PR only
-when it changes the walls' code (`deploy/workspace/`,
-`packages/kernel/src/harness/`, `packages/workspaces/`, the engine's `runs`, `egress`, `sandbox`
-and `isolation` folders, or the suites themselves). It is not required yet: its time is still
-being measured. Deploys are not part
+[the isolation suite](#the-isolation-suite) when a PR or a push to `dev` or `main` changes a path
+in `ISOLATION_PATHS` (`scripts/ci-scope.mjs`: the walls' code, the code that starts processes as
+another user, and the suites themselves), and on every run that checks everything. It is not
+required yet: its time is still being measured. Deploys are not part
 of it; they stay manual ([deploy/workspace/README.md](deploy/workspace/README.md#upgrade)).
 
 **When it runs**
