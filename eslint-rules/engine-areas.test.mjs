@@ -3,7 +3,7 @@
 // exactly the imports that need it and has no line from the core or safety, and the block in
 // eslint.config.js reaches the engine. Run by `lint:root` with the other rule tests.
 import { deepEqual, equal, ok } from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -47,6 +47,11 @@ describe("ENGINE_AREAS", () => {
     for (const [g, targets] of Object.entries(ENGINE_AREAS.may))
       for (const t of targets) ok(groups.includes(t), `may.${g} names no group ${t}`);
     for (const g of ENGINE_AREAS.alone) ok(groups.includes(g), `alone names no group ${g}`);
+  });
+
+  it("names the package its root belongs to", () => {
+    const pkg = JSON.parse(readFileSync(`${engineSrc}../package.json`, "utf8"));
+    equal(ENGINE_AREAS.package, pkg.name);
   });
 
   it("lists in except exactly the imports that break the groups, no stale line and no missing one", async () => {

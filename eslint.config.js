@@ -314,6 +314,7 @@ export const dbBoundary = [
 // options. eslint-rules/engine-areas.test.mjs holds this list to the disk and to the real imports.
 export const ENGINE_AREAS = {
   root: "packages/engine/src",
+  package: "@polvo/engine",
   groups: {
     safety: ["secrets", "redact", "budget", "egress"],
     environment: ["sandbox", "isolation", "computer", "testdb"],

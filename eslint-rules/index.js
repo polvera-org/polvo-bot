@@ -412,6 +412,8 @@ const engineAreas = {
         type: "object",
         properties: {
           root: { type: "string" },
+          /** The package's own name: an import of it (or a subpath) from under `root` is refused. */
+          package: { type: "string" },
           groups: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } },
           may: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } },
           alone: { type: "array", items: { type: "string" } },
@@ -432,6 +434,7 @@ const engineAreas = {
     messages: {
       unclassified: "Area `{{ area }}` is in no group of ENGINE_AREAS (eslint.config.js): put it in one.",
       edge: "{{ fromGroup }} area `{{ from }}` may not import {{ toGroup }} area `{{ to }}`: `{{ file }}` imports `{{ target }}` (ENGINE_AREAS in eslint.config.js).",
+      self: "`{{ file }}` imports its own package as `{{ spec }}`: import the area by its relative path.",
     },
   },
   create(context) {
@@ -452,7 +455,11 @@ const engineAreas = {
 
     const check = (node) => {
       const spec = importSource(node);
-      if (spec === null || !spec.startsWith(".")) return;
+      if (spec === null) return;
+      // Through the package's name the import would skip every check below.
+      if (o.package && (spec === o.package || spec.startsWith(`${o.package}/`)))
+        return context.report({ node, messageId: "self", data: { file, spec } });
+      if (!spec.startsWith(".")) return;
       const target = resolveUnder(dir, spec);
       if (target === null || target === "") return;
       const to = areaOf(target);
