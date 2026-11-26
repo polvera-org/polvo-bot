@@ -225,6 +225,7 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
     error: null,
     lastSeq: 0,
     costUsd: null,
+    memory: null,
     startedAt: null,
     finishedAt: null,
     createdAt: now,

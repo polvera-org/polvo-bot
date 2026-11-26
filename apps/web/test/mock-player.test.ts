@@ -25,6 +25,7 @@ function setup() {
           error: null,
           lastSeq: 0,
           costUsd: null,
+          memory: null,
           startedAt: null,
           finishedAt: null,
           createdAt: new Date(START).toISOString(),
