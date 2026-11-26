@@ -95,7 +95,7 @@ What `ctx.services` hands a plugin in `enable` is a per-space proxy
 - there is no `provide`. A process-wide service is provided in `load`, through `host.services`.
 
 The GitHub plugin provides `GitHubControl` in `load` (`plugin.ts`, `host.services.provide(...)`)
-for its API routes in `apps/api/src/routes/github.ts`. That service is process-wide by design.
+for its API routes in `apps/api/src/modules/github/github.routes.ts`. That service is process-wide by design.
 
 ## 2. The registry and facts
 
@@ -317,7 +317,7 @@ An **instance** is one installed copy of a bundled automation, with its slots fi
 
 The GitHub screen is a view over these. One repository is one instance, keyed by its full name.
 The switches call `installInstance`, `updateInstanceParams` and `setEnabled`
-(`applySwitches` in `apps/api/src/routes/github.ts`), and **Reset…** calls `resetInstance`. Once
+(`applySwitches` in `apps/api/src/modules/github/github.routes.ts`), and **Reset…** calls `resetInstance`. Once
 the owner edits an instance, it shows as custom and the switches step aside.
 
 Instances and bundle installs always land switched off. No agent tool creates or enables an

@@ -22,8 +22,8 @@ Contents: [API route](#add-an-api-route) · [Web screen](#add-a-web-screen) ·
 
 ## Add an API route
 
-**Copy from:** `apps/api/src/routes/skills.ts`, a small, complete domain: list, create, read,
-patch, delete.
+**Copy from:** `apps/api/src/modules/skills/skills.routes.ts`, a small, complete domain: list,
+create, read, patch, delete.
 
 1. **The shape.** Add or extend the zod schemas in `packages/shared/src/<domain>.ts`:
    `<thing>Schema` for what goes out, `<thing>InputSchema` and `<thing>PatchSchema` for what comes
@@ -32,17 +32,19 @@ patch, delete.
    [db README](../packages/db/README.md): a hand-written migration for each backend, and
    repository functions in `packages/db/src/repos/<domain>.ts` (exported in their `(space, …)`
    form from the index) with a test.
-3. **The mapper.** Add `<thing>Dto(row)` to `apps/api/src/dto/map.ts`. Rows are mapped to DTOs
-   there and nowhere else.
-4. **The route.** In `apps/api/src/routes/<domain>.ts`, export
-   `<domain>Routes(app: ZApp, ctx: RouteContext)`. Per route:
+3. **The mapper.** Add `<thing>Dto(row)` to `apps/api/src/dto/map.ts`, or to `<domain>.ts` beside
+   it. Rows are mapped to DTOs in `apps/api/src/dto/` and nowhere else.
+4. **The route.** In `apps/api/src/modules/<domain>/<domain>.routes.ts`, export
+   `<domain>Routes(app: ZApp, ctx: RouteContext)`. A helper only this module uses goes in the same
+   folder; one that another module needs goes to `src/http/`, `src/dto/` or a named file at
+   `src/` ([AGENTS.md](../AGENTS.md#where-code-goes)). Per route:
    - declare `schema: { params, querystring, body, response }` with the shared schemas;
    - reach the database through `@polvo/db`'s functions with `spaceOf(req)`; when several
      statements must be one transaction, add a usecase in `packages/db/src/usecases/api.ts`;
    - throw `notFound(...)`, `conflict(...)` or `invalid(...)` from `src/http/errors.ts`. Do not
      build an error response by hand.
-5. **Register it.** A new module is imported and called in `apps/api/src/app.ts`, next to the
-   others.
+5. **Register it.** A new route file is imported and called in `apps/api/src/app.ts`, next to the
+   others. `apps/api/test/module-layout.test.ts` fails on one that is not.
 6. **A package behind it.** A route reaches a package only through `ctx.deps`
    (`apps/api/src/deps.ts`). Something new is added there and built in `apps/api/src/compose.ts`.
 7. **Guard options.** Sign-in, the space check and CSRF are done for you by the guard. A route
@@ -58,7 +60,7 @@ patch, delete.
    --filter @polvo/api exec vitest run test/route-table.test.ts` and commit the diff.
 10. **Docs.** Add the route to the table in `apps/api/README.md`.
 
-A streaming route: copy `GET /api/runs/:id/events` in `apps/api/src/routes/runs.ts` and use
+A streaming route: copy `GET /api/runs/:id/events` in `apps/api/src/modules/runs/runs.routes.ts` and use
 `streamRun` from `apps/api/src/http/sse.ts`.
 
 ## Add a web screen

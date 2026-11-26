@@ -620,7 +620,7 @@ a deleted agent are never listed as an asker.
 | The one review queue | `packages/engine/src/queue/` |
 | Computer runs: the decision, broker, egress log, adopt, Work watcher | `packages/engine/src/runs/computer.ts`, `src/computer/`, `src/sessions/adopt.ts`, `src/work/` |
 | Tables `children`, `review_items`, `pr_proposals` | `packages/db/drizzle/tenant/` (migrations), `src/repos/orchestration.ts`, `src/repos/review.ts`, `src/repos/proposals.ts` |
-| Routes | `apps/api/src/routes/children.ts`, `review.ts`, `proposals.ts`, `threads.ts`, `office.ts` |
+| Routes | `apps/api/src/modules/`: `children/children.routes.ts`, `review/review.routes.ts`, `proposals/proposals.routes.ts`, `threads/threads.routes.ts`, `office/office.routes.ts` |
 | The office page, the sidebar line | `apps/web/src/routes/office/`, `apps/web/src/layout/SlotMeter.tsx` |
 
 ## Known limits
