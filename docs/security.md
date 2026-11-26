@@ -537,7 +537,7 @@ stays here until someone checks it, then moves out with the date and the result.
 - **Cursor with permissions skipped.** `--force` (alias `--yolo`) exists on the pinned Cursor CLI
   (2026.11.17). From reading its bundled code it also trusts the workspace and approves web fetch
   and web search by itself. It was never run with the flag, so its effect on deny rules, on MCP
-  tools and as root is unknown. Decision (2026-11-20): autonomy ships for Claude only; Cursor
+  tools and as root is unknown. Decision (2026-11-20): autonomy shipped for Claude only (Codex and Antigravity followed on 2026-11-26); Cursor
   stays fail-closed until one supervised run with a throwaway key in a throwaway container
   checks it.
 - **Claude sign-in with no browser, last step.** In the container, `setup-token` on the
