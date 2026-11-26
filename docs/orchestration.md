@@ -527,10 +527,20 @@ is written for reviewers by the chat's own agent, not copied from its reply to t
 - **How it is asked.** The host asks the chat's agent for a writeup (commit message, branch name,
   pull request title, summary, context, the commands it ran) in one short run on a **fork** of the
   conversation. With Claude that is `--resume <id> --fork-session`: the ask and the answer never
-  show up in the agent's next real turn. A harness that cannot fork is not asked; it gets the plain
-  writeup built from the list of changed files. The ask is read-only, takes no run slot and no
-  run lock, is billed as `assist` and is cut off after **90 seconds** (then the plain writeup is
-  used). A message the owner sends meanwhile starts at once.
+  show up in the agent's next real turn. The ask is read-only, takes no run slot and no run lock,
+  is billed as `assist` and is cut off after **90 seconds** (then the plain writeup is used). A
+  message the owner sends meanwhile starts at once.
+- **A harness that cannot fork** (Codex, Cursor when its resume is on) is asked in the
+  conversation itself, with the same prompt, cap and checks. The ask and its answer stay in the
+  agent's conversation, so its next turn can see them; they are not shown in the chat. This ask
+  takes the folder's run lock: it is not made while a run of the chat is going, and a message the
+  owner sends meanwhile starts when it ends (about 90 seconds at most). Antigravity cannot run read-only,
+  so its ask is refused and the plain writeup is used. A harness that cannot resume is not asked.
+- **The plain writeup** lists the changed files. Its summary says "polvo got no description of
+  this change from the agent, so it lists what changed." when the agent was not asked or did not
+  answer in time, and "The agent's description of this change could not be used, so polvo lists
+  what changed." when it answered with something that failed the checks below. Its pull request
+  body says "Commands the agent ran: not reported."
 - **Validation.** Every field is checked: a Conventional Commits subject of at most 72
   characters, a kebab branch slug, limits on each length, and no reply-to-the-owner wording ("Sure,",
   "Done!", "I've", first person). A field that fails sends the whole writeup to the plain fallback.
