@@ -386,8 +386,19 @@ export function threadDto(f: ThreadFacts): ThreadDtoOutput {
     archived: t.archivedAt !== null,
     child: f.child ?? null,
     otherChats: t.isDefault ? (f.otherChats ?? 0) : 0,
+    canDelete: canDeleteThread(t),
   };
 }
+
+/** Whether the owner may delete the chat; the engine checks it again (`threads.delete`). */
+export const canDeleteThread = (
+  t: Pick<Thread, "kind" | "isDefault" | "protectedBy" | "origin" | "parentThreadId">,
+): boolean =>
+  t.kind === "agent" &&
+  !t.isDefault &&
+  t.protectedBy === null &&
+  t.origin !== "child" &&
+  t.parentThreadId === null;
 
 /** `GET` and `PATCH /api/space/settings`: the space's time zone and its orchestration limits. */
 export function spaceSettingsDto(timezone: string, s: SpaceSettings): SpaceSettingsDtoOutput {

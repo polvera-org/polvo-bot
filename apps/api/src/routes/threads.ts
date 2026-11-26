@@ -1,5 +1,5 @@
 // Threads (chats): the chat list, one agent's chats, its main chat (made on first use), New chat,
-// the scroll, sending, attachments, `/clear`, settings (rename and archive included), read.
+// the scroll, sending, attachments, `/clear`, settings (rename and archive included), read, delete.
 import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
@@ -297,6 +297,17 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
     if (body.archived === true) await engine.threads.archive(space, t.id);
     const fresh = await mustThread(req, t.id);
     return loadThread(spaceOf(req), fresh);
+  });
+
+  /**
+   * Deletes a chat for good, with its messages, runs and files (`engine.threads.delete`). 409 with
+   * `reason`: `default_chat`, `protected` (a plugin keeps it), `child_chat`, `lead_chat`, `busy`,
+   * `not_a_chat` (a routine's thread). Archived chats and a deleted agent's chats may be deleted.
+   */
+  app.delete("/api/threads/:id", { schema: { params: idParam } }, async (req, reply) => {
+    const t = await mustThread(req, req.params.id);
+    await engine.threads.delete(spaceOf(req), t.id, { by: { userId: userOf(req).id } });
+    return reply.code(204).send();
   });
 
   app.get("/api/threads/:id/messages", { schema: { params: idParam, querystring: threadPageQuery } }, async (req) => {
