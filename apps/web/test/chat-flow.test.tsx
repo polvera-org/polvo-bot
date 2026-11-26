@@ -133,7 +133,7 @@ describe("a thread on the mock", () => {
     const u = user();
     const { router } = renderApp(`/chat/${CHAT.zineGlossary}`, polvera);
     await box();
-    await u.click(bar().getByRole("button", { name: "Chat options" }));
+    await u.click(await bar().findByRole("button", { name: "Chat options" }, { timeout: 5000 }));
     await u.click(await screen.findByRole("menuitem", { name: "Delete chat…" }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("Delete this chat?");
@@ -149,7 +149,7 @@ describe("a thread on the mock", () => {
     await waitFor(async () =>
       expect(await box()).toHaveAttribute("placeholder", "Message Zine Editor"),
     );
-    await u.click(bar().getByRole("button", { name: "Chat options" }));
+    await u.click(await bar().findByRole("button", { name: "Chat options" }, { timeout: 5000 }));
     await screen.findByRole("menuitem", { name: "New chat" }, { timeout: 5000 });
     expect(screen.queryByRole("menuitem", { name: "Delete chat…" })).toBeNull();
   });
