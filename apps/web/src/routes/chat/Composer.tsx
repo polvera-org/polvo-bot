@@ -53,6 +53,9 @@ export const VOICE_SOON = "Voice input is coming soon.";
  */
 export const STOP_GUARD_MS = 600;
 
+/** The time, read only when something is pressed or sent, never while drawing. */
+const clock = () => Date.now();
+
 /**
  * Whether what the box measured is more than one line of text. `line` and `padding` are the
  * box's computed line height and its top and bottom padding together; a line height that cannot
@@ -243,7 +246,7 @@ export function Composer({
     if (!canSend) return;
     const sent = text;
     const kept = pictures;
-    sentAt.current = Date.now();
+    sentAt.current = clock();
     setSending(true);
     // Cleared at once so the next thought can be typed; put back if sending fails.
     change("");
@@ -455,7 +458,7 @@ export function Composer({
               icon={<Icon icon={StopIcon} weight="fill" />}
               aria-label="Stop"
               onClick={() => {
-                if (Date.now() - sentAt.current >= STOP_GUARD_MS) onStop();
+                if (clock() - sentAt.current >= STOP_GUARD_MS) onStop();
               }}
             />
           ) : (
