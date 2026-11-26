@@ -126,6 +126,15 @@ export interface AcpProfile {
   modes: { read: string; edit: string };
   /** Mode ids that must never be current. Seeing one after hardening is fatal. */
   forbiddenModes: string[];
+  /**
+   * When the agent reports its mode after `session/set_mode` (in the answer, a
+   * `current_mode_update` or the mode in a `config_option_update`).
+   * - `always` (default): every time, even when the mode did not change. No report is fatal.
+   * - `changes`: only when the mode changed. A set_mode to the mode the session itself just
+   *   reported (session/new, load or resume) is then taken without a report; any other still
+   *   needs one, and a later report of another mode still ends the run.
+   */
+  modeReport?: "always" | "changes";
   /** Extra config options sent with the model (reasoning_effort, thought_level). */
   modelOptions(model: string | null): { configId: string; value: string }[];
   /**

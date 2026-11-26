@@ -51,6 +51,8 @@ interface Ctx extends DriveInput {
   state: EventState;
   sessionId: string | null;
   current: string | null;
+  /** The mode ids session/new, load or resume offered (`availableModes`), when it listed them. */
+  offered: string[] | null;
   wanted: string | null;
   hardened: boolean;
   modeWaiters: ((mode: string) => void)[];
@@ -203,6 +205,12 @@ const currentModeOf = (value: Record<string, unknown>): string | null => {
   return typeof value.currentModeId === "string" ? value.currentModeId : null;
 };
 
+const offeredModesOf = (value: Record<string, unknown>): string[] | null => {
+  const modes = value.modes;
+  if (!isRecord(modes) || !Array.isArray(modes.availableModes)) return null;
+  return modes.availableModes.flatMap((m) => (isRecord(m) && typeof m.id === "string" ? [m.id] : []));
+};
+
 /**
  * The `std` persona (design §2): the same on new, resume and load. `req.instructions` is the same
  * bytes on every run of a session, so resending it keeps the agent's system prompt, and the
@@ -224,6 +232,7 @@ async function openSession(ctx: Ctx, features: AgentFeatures): Promise<boolean> 
       return fatal(ctx, `${profile.name} started a conversation without an id.`);
     ctx.sessionId = r.value.sessionId;
     ctx.current = currentModeOf(r.value);
+    ctx.offered = offeredModesOf(r.value);
     return true;
   }
   const sessionId = req.conversationId!;
@@ -236,6 +245,7 @@ async function openSession(ctx: Ctx, features: AgentFeatures): Promise<boolean> 
   if (!r.ok) return setupFailed(ctx, "could not continue the conversation", r);
   ctx.sessionId = sessionId;
   ctx.current = currentModeOf(r.value);
+  ctx.offered = offeredModesOf(r.value);
   return true;
 }
 
@@ -259,10 +269,15 @@ async function harden(ctx: Ctx): Promise<boolean> {
   const edit = req.permission === "edit" && req.purpose !== "summary";
   const wanted = edit ? profile.modes.edit : profile.modes.read;
   ctx.wanted = wanted;
-  const reported = nextMode(ctx, MODE_REPORT_MS);
+  if (ctx.offered && !ctx.offered.includes(wanted)) return hardeningFailed(ctx, "permission mode");
+  // An agent that reports only changes says nothing when the session already is in the mode
+  // (Codex and Antigravity, whose sessions start in it): the session's own report stands, and
+  // any report that arrives meanwhile still counts (it moved `ctx.current`).
+  const unchanged = profile.modeReport === "changes" && ctx.current === wanted;
+  const reported = unchanged ? null : nextMode(ctx, MODE_REPORT_MS);
   const r = await ctx.conn.call("session/set_mode", { sessionId: ctx.sessionId, modeId: wanted }, SETUP_TIMEOUT_MS);
   if (!r.ok) return r.kind === "closed" ? false : hardeningFailed(ctx, "permission mode");
-  const mode = currentModeOf(r.value) ?? (await reported);
+  const mode = currentModeOf(r.value) ?? (reported ? await reported : ctx.current);
   if (mode !== null) ctx.current = mode;
   if (mode !== wanted || profile.forbiddenModes.includes(mode)) return hardeningFailed(ctx, "permission mode");
   const options = [
@@ -341,6 +356,7 @@ export function createAcpDriver(input: DriveInput): AcpDriver {
         state: createEventState(),
         sessionId: null,
         current: null,
+        offered: null,
         wanted: null,
         hardened: false,
         modeWaiters: [],

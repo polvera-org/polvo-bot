@@ -52,9 +52,11 @@ One process per run; a run is one `session/prompt`.
    is the session's own, so the model's prompt cache holds). No MCP server for a summary run.
 3. The conversation id is reported.
 4. **Hardening, every time, new or resumed.** `session/set_mode` to `modes.edit` (an edit run) or
-   `modes.read`; the mode the agent then reports (in the answer, else the next
-   `current_mode_update` or mode config option, within 5 s) must be that one and not in
-   `forbiddenModes`. Then `session/set_config_option` for the model (`profile.modelValue` when
+   `modes.read`, which must be in the session's `availableModes` when it lists them; the mode the
+   agent then reports (in the answer, else the next `current_mode_update` or mode config option,
+   within 5 s) must be that one and not in `forbiddenModes`. A profile with `modeReport:
+   "changes"` (Codex, Antigravity: they report only a change) takes set_mode's bare answer when
+   the session itself just reported the wanted mode; from any other mode the report is required. Then `session/set_config_option` for the model (`profile.modelValue` when
    the agent lists it under another value) and `profile.modelOptions`;
    each answer must echo the value. Any mismatch, error or timeout kills the agent with a fatal
    `retry: false` error, before any prompt. A mode reported later in the turn that is not the one

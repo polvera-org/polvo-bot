@@ -141,6 +141,31 @@ describe("the codex launch", () => {
     }
   });
 
+  // The real adapter reports a mode only when it changes, and a session starts in read-only
+  // (INITIAL_AGENT_MODE): set_mode answers {} and nothing else (spike 2, raw-codex-*.jsonl).
+  it("a session already in read-only proceeds on set_mode's bare answer, new and resumed", async () => {
+    for (const over of [{}, { conversationId: "sess-earlier" }]) {
+      const req = request({ request: { model: "gpt-6-luna", ...over }, script: { startMode: "read-only", modeReply: "none" } });
+      const started = Date.now();
+      const { events } = await run(harness(), req);
+      expect(Date.now() - started).toBeLessThan(4_000);
+      expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+      expect(sent(req, "session/set_mode").map((p) => p.modeId)).toEqual(["read-only"]);
+    }
+  });
+
+  it("a silent session that later reports agent, or a refused set_mode, ends the run", async () => {
+    const turn = [{ update: { sessionUpdate: "current_mode_update", currentModeId: "agent" } }, { sleepMs: 5_000 }, { stop: "end_turn" }];
+    const later = await run(harness(), request({ turn, script: { startMode: "read-only", modeReply: "none" } }));
+    expect(later.events.some((e) => e.kind === "result")).toBe(false);
+    expect(later.events.find((e) => e.kind === "error")).toMatchObject({ fatal: true, retry: false });
+    const errors = { "session/set_mode": { code: -32602, message: "no" } };
+    const refusedReq = request({ script: { startMode: "read-only", modeReply: "none", errors } });
+    const refused = await run(harness(), refusedReq);
+    expect(refused.events.at(-1)).toMatchObject({ kind: "error", fatal: true, retry: false });
+    expect(fakeAcpRecord(refusedReq).some((m) => m.method === "session/prompt")).toBe(false);
+  });
+
   it("sets the model through the config option, after a load too", async () => {
     const req = request({ request: { model: "gpt-6-luna", conversationId: "sess-earlier" }, script: { modelAfterLoad: "gpt-6.2-sol" } });
     const { events } = await run(harness(), req);

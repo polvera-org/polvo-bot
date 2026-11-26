@@ -173,6 +173,10 @@ export const antigravityProfile: AcpProfile = {
   // sandbox works may start in `auto`: hardening moves it back.
   modes: { read: "default", edit: "default" },
   forbiddenModes: ["auto"],
+  // `set_mode default` on a session that reports `default` answers `{}` with no update at all
+  // (spike 2 logs raw-agy-{cancel,instr,mcpacp,resume1,resume2-*}.jsonl). A real change was never
+  // recorded: from another mode a report is still required, and its absence fails closed.
+  modeReport: "changes",
   modelOptions: () => [],
   // agy ignores the standard `systemPrompt`; this is its only persona channel (spike 2). Sent on
   // new, resume and load alike, the same bytes each time.

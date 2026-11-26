@@ -242,6 +242,11 @@ export function codexProfile(o: CodexProfileOptions): AcpProfile {
     homes: codexHomes,
     modes: { ...CODEX_MODES },
     forbiddenModes: [...CODEX_FORBIDDEN_MODES],
+    // The adapter (2.12.0, `updateSessionConfig`) sends `config_option_update` only when an option
+    // changed, never `current_mode_update`; a session already starts in `read-only`
+    // (`INITIAL_AGENT_MODE`), so `set_mode read-only` answers `{}` and nothing else (spike 2 logs
+    // raw-codex-*.jsonl; a real change, `agent` → `read-only`, came as the `mode` option's update).
+    modeReport: "changes",
     modelOptions: () => [],
     sessionMeta: () => undefined,
     persona: "std",
