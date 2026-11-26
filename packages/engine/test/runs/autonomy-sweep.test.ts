@@ -339,6 +339,35 @@ describe("the sweep of a space's run user (review N2)", () => {
     });
   });
 
+  it("own sign-in runs (Codex): the same harness follows freely; another's credential waits for a sweep, both ways", async () => {
+    const t = processTable();
+    const g = createRunEnvGuard({ sweep: t.sweep });
+    const OWN: AutonomyDecision = { on: true, reason: null, ownLogin: true };
+    const codex = { ...NO_GRANT, harness: "codex", runAs: S1 };
+    const cursor = { ...NO_GRANT, harness: "cursor", runAs: S1 };
+    expect(await g.sweepIdle("s1", S1)).toBe(true);
+    await g.enter("s1", "c1", S1);
+    expect(g.claim("s1", "c1", codex, OWN)).toEqual({ ok: true, autonomy: OWN });
+    // Codex's standard run beside it, and a second own run: the same sign-in.
+    await g.enter("s1", "c2", S1);
+    expect(g.claim("s1", "c2", codex, NOT_ASKED)).toEqual({ ok: true, autonomy: NOT_ASKED });
+    await g.enter("s1", "c3", S1);
+    expect(g.claim("s1", "c3", codex, OWN)).toEqual({ ok: true, autonomy: OWN });
+    g.release("s1", "c1");
+    g.release("s1", "c2");
+    g.release("s1", "c3");
+    await g.settled("s1");
+    // The sweep confirmed the user empty at the last zero: Cursor may start.
+    await g.enter("s1", "cursor", S1);
+    expect(g.claim("s1", "cursor", cursor, NOT_ASKED)).toEqual({ ok: true, autonomy: NOT_ASKED });
+    g.release("s1", "cursor");
+    // A failed sweep after Cursor: a Codex own run would hold Cursor's leftovers in reach, so it asks.
+    t.add(S1.uid, 999_999, false);
+    await g.settled("s1");
+    await g.enter("s1", "c4", S1);
+    expect(g.claim("s1", "c4", codex, OWN)).toEqual({ ok: true, autonomy: UNSWEPT });
+  });
+
   it("a credential run that ends beside another run leaves autonomy off until the space is swept", async () => {
     const t = processTable();
     const g = createRunEnvGuard({ sweep: t.sweep });

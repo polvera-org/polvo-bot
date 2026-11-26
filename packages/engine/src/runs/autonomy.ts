@@ -12,9 +12,13 @@
 // 7. The run reaches its model through polvo's model proxy, with a per-run grant (S-01). Without
 //    it the harness's own sign-in is in the run's env, readable with nothing to ask first: the
 //    proxy off (`POLVO_MODEL_PROXY=off`), not bound at boot, or a failed grant all say no.
-// Plus: the harness implements it (`capabilities.autonomy`: Claude Code only, owner's decision on
-// D3, 2026-11-20), and the run may edit (a `read` run or a summary never skips anything).
-// Condition 6 is also met by the plugin's approvals setting at "auto" (`approvalsAskGate`).
+//    The one exception (owner's decision, 2026-11-26): a harness whose plugin the owner opted in
+//    to unattended runs on the space's own sign-in (`Harness.ownLoginAutonomy`, Codex and
+//    Antigravity) passes without the grant. Its agent can then read and copy that sign-in; the
+//    run-env guard below still keeps every other harness's sign-in out of its reach.
+// Plus: the harness implements it (`capabilities.autonomy`: Claude Code, and Codex and
+// Antigravity behind their opt-in), and the run may edit (a `read` run or a summary never skips
+// anything). Condition 6 is also met by the plugin's approvals setting at "auto" (`approvalsAskGate`).
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 
@@ -36,16 +40,35 @@ import { autonomyUnderLimits } from "./limits.js";
 export const autonomyUnsupported = (harnessName: string): string =>
   `${harnessName} cannot work without asking from this switch: what its own skip-permissions mode does to the deny rules and to polvo's tools has not been checked. Its runs ask as usual. Where its plugin has an Approvals setting, "auto" there lets it answer its own requests.`;
 
+/** Why a harness that can work without asking on its own sign-in does not: its opt-in is off. */
+export const ownLoginOff = (harnessName: string): string =>
+  `${harnessName} works without asking only once "Work without asking on this sign-in" is on in its plugin settings: its sign-in is in the run's environment, with no model proxy in between. Its runs ask as usual.`;
+
+/** The run-log line of a run that works without asking on its own sign-in (`ownLoginAutonomy`). */
+export const ownLoginNotice = (harnessName: string): string =>
+  `${harnessName} works without asking and holds this space's ${harnessName} sign-in: it can read and copy it.`;
+
+type GateHarness = Pick<Harness, "ownLoginAutonomy"> & { capabilities: Pick<HarnessCapabilities, "autonomy"> };
+
+/**
+ * Why this harness can never work without asking now, or null when the gate may let it: its
+ * capability is off, or it declares the own-sign-in opt-in and it is off.
+ */
+export function harnessAutonomyRefusal(harness: GateHarness & { name: string }): string | null {
+  if (harness.capabilities.autonomy !== true) return autonomyUnsupported(harness.name);
+  if (harness.ownLoginAutonomy === false) return ownLoginOff(harness.name);
+  return null;
+}
+
 /**
  * The plugin's approvals setting (`Harness.approvals`, design 4.4), read when the run starts: for
  * a harness the gate can let work without asking, "auto" asks the gate exactly as the agent's
- * switch does, and the whole gate still applies. For any other harness it says nothing here; the
- * plugin's adapter decides for itself, within the run's own walls.
+ * switch does, and the whole gate still applies. For any other harness (and one whose own-sign-in
+ * opt-in is off) it says nothing here; the plugin's adapter decides for itself, within the run's
+ * own walls.
  */
-export function approvalsAskGate(
-  harness: Pick<Harness, "approvals"> & { capabilities: Pick<HarnessCapabilities, "autonomy"> },
-): boolean {
-  return harness.approvals === "auto" && harness.capabilities.autonomy === true;
+export function approvalsAskGate(harness: Pick<Harness, "approvals"> & GateHarness): boolean {
+  return harness.approvals === "auto" && harness.capabilities.autonomy === true && harness.ownLoginAutonomy !== false;
 }
 
 /**
@@ -72,7 +95,7 @@ export interface AutonomyInput {
   selfTest: Pick<IsolationSelfTest, "report"> | null | undefined;
   /** The agent's own setting ("Work without asking"). */
   agentSetting: boolean;
-  harness: { name: string; capabilities: Pick<HarnessCapabilities, "autonomy"> };
+  harness: { name: string; capabilities: Pick<HarnessCapabilities, "autonomy">; ownLoginAutonomy?: boolean };
   profile: RunProfile;
   permission: PermissionMode;
   runAs: RunAs | null;
@@ -84,10 +107,14 @@ export interface AutonomyInput {
   modelProxy: boolean;
 }
 
-/** `on`: the run works without asking. `reason`: why not, when the agent asked for it; null when it did not. */
+/**
+ * `on`: the run works without asking. `reason`: why not, when the agent asked for it; null when it
+ * did not. `ownLogin`: on through the own-sign-in exception (no model proxy grant).
+ */
 export interface AutonomyDecision {
   on: boolean;
   reason: string | null;
+  ownLogin?: boolean;
 }
 
 const off = (reason: string | null): AutonomyDecision => ({ on: false, reason });
@@ -123,12 +150,15 @@ export async function decideAutonomy(i: AutonomyInput): Promise<AutonomyDecision
   // Condition 4: before anything else, so no other answer can read as "almost".
   if (i.profile === "untrusted") return off("An untrusted run never works without asking.");
   if (i.harness.capabilities.autonomy !== true) return off(autonomyUnsupported(i.harness.name));
+  // Its own-sign-in opt-in is off: nothing below could make it yes.
+  if (!i.modelProxy && i.harness.ownLoginAutonomy === false) return off(ownLoginOff(i.harness.name));
   // Conditions 1 to 3 and the instance switch.
   const host = hostAutonomy(i.config, i.selfTest);
   if (host) return off(host);
   if (i.permission !== "edit") return off("A read-only run never works without asking.");
-  // Condition 7.
-  if (!i.modelProxy)
+  // Condition 7, or its one exception: the owner opted this harness in on its own sign-in.
+  const ownLogin = !i.modelProxy && i.harness.ownLoginAutonomy === true;
+  if (!i.modelProxy && !ownLogin)
     return off(
       "polvo's model proxy is not running for this run, so it asks as usual: without the proxy, the harness's sign-in would be in the run's environment.",
     );
@@ -145,7 +175,7 @@ export async function decideAutonomy(i: AutonomyInput): Promise<AutonomyDecision
     // ignore: the refusal says why, and the run asks as usual
     return off("A folder of this run could not be checked, so it asks as usual.");
   }
-  return { on: true, reason: null };
+  return ownLogin ? { on: true, reason: null, ownLogin: true } : { on: true, reason: null };
 }
 
 /**
@@ -195,6 +225,12 @@ export async function decideRunAutonomy(
 // autonomous run has run since the last confirmed sweep. Anything unknown (a sweep that failed, a
 // restart, a uid outside the pool) counts as the worst case. Without a run user (development,
 // `POLVO_ISOLATION=none`) nothing is ever swept, and autonomy is off there anyway.
+//
+// An own-sign-in run (the gate's `ownLogin`: Codex or Antigravity, opted in) is both: it works
+// without asking and its environment holds its harness's sign-in. The owner accepted that its
+// agent reads that one sign-in, so runs of the same harness (with or without asking) may run
+// beside it; any other harness's sign-in or key never: it gives way to one (asks as usual), and a
+// run with another harness's credential is refused beside it, as beside any autonomous run.
 
 /**
  * True when this built request puts a provider credential (a sign-in token or a key) in its
@@ -274,7 +310,7 @@ export interface RunEnvGuard {
   claim(
     spaceId: string,
     runId: string,
-    req: Pick<RunRequest, "modelProxy"> & { runAs?: RunAs | null },
+    req: Pick<RunRequest, "modelProxy"> & { runAs?: RunAs | null; harness?: string },
     gate: AutonomyDecision,
   ): EnvClaim;
   /**
@@ -300,11 +336,18 @@ export interface RunEnvGuard {
   settled(spaceId: string): Promise<void>;
 }
 
-type RunKind = "autonomous" | "credential" | "other";
+/** `own`: works without asking on its harness's own sign-in (`ownLogin`), so it holds it too. */
+type RunKind = "autonomous" | "own" | "credential" | "other";
+
+/** What a run claimed, and whose sign-in it holds (its harness id; "" when not told). */
+interface Claimed {
+  kind: RunKind;
+  harness: string;
+}
 
 interface SpaceState {
   /** Every counted run of the space, and what it claimed ("other" until it claims). */
-  runs: Map<string, RunKind>;
+  runs: Map<string, Claimed>;
   /** The space's run user, from its runs; null in development. */
   uid: number | null;
   sweeping: Promise<void> | null;
@@ -316,6 +359,10 @@ interface SpaceState {
   autonomousSince: boolean;
   /** A run with a credential in its environment was recorded since the last confirmed sweep. */
   credentialSince: boolean;
+  /** Whose credentials (harness ids) those runs held; known only after a confirmed sweep. */
+  credentialFrom: Set<string>;
+  /** The harnesses whose own-sign-in runs worked without asking since the last confirmed sweep. */
+  ownSince: Set<string>;
 }
 
 /**
@@ -378,6 +425,8 @@ export function createRunEnvGuard(
         unconfirmed: true,
         autonomousSince: true,
         credentialSince: true,
+        credentialFrom: new Set(),
+        ownSince: new Set(),
       };
       spaces.set(spaceId, s);
     }
@@ -430,6 +479,8 @@ export function createRunEnvGuard(
         s.unconfirmed = false;
         s.autonomousSince = false;
         s.credentialSince = false;
+        s.credentialFrom.clear();
+        s.ownSince.clear();
       } else {
         s.unconfirmed = true;
         o.onUnswept?.(spaceId, uid, why ?? new Error(`processes of uid ${uid} are left`));
@@ -478,7 +529,7 @@ export function createRunEnvGuard(
           s.unconfirmed = true;
         }
         // Checked and recorded with nothing awaited in between: no sweep can start under it.
-        if (!s.runs.has(runId)) s.runs.set(runId, "other");
+        if (!s.runs.has(runId)) s.runs.set(runId, { kind: "other", harness: "" });
         return;
       }
     },
@@ -491,24 +542,49 @@ export function createRunEnvGuard(
       const tracked = s.uid !== null;
       s.runs.delete(runId);
       const others = [...s.runs.values()];
-      const record = (kind: RunKind) => s.runs.set(runId, kind);
+      const harness = req.harness ?? "";
+      const record = (kind: RunKind) => s.runs.set(runId, { kind, harness });
       if (carriesRawCredential(req)) {
-        if (others.includes("autonomous")) {
+        // A run that could read this run's credential: one working without asking, unless it is
+        // an own-sign-in run of this same harness (it holds the same sign-in already).
+        const reader = (c: Claimed) => c.kind === "autonomous" || (c.kind === "own" && c.harness !== harness);
+        if (others.some(reader)) {
           if (entered) record("other");
           return { ok: false, why: "autonomous" };
         }
-        if (tracked && s.autonomousSince) {
+        if (tracked && (s.autonomousSince || [...s.ownSince].some((h) => h !== harness))) {
           if (entered) record("other");
           return { ok: false, why: "unswept" };
         }
+        // The own-sign-in exception: works without asking unless another harness's sign-in or
+        // key is, or may still be, within its reach; then it gives way and asks.
+        if (gate.on && gate.ownLogin === true && harness) {
+          const foreign = others.some((c) => (c.kind === "credential" || c.kind === "own") && c.harness !== harness);
+          const decided = foreign
+            ? off(AUTONOMY_YIELDS)
+            : tracked && (s.unconfirmed || [...s.credentialFrom].some((h) => h !== harness))
+              ? off(AUTONOMY_UNSWEPT)
+              : gate;
+          record(decided.on ? "own" : "credential");
+          if (tracked) {
+            s.credentialSince = true;
+            s.credentialFrom.add(harness);
+            if (decided.on) s.ownSince.add(harness);
+          }
+          return { ok: true, autonomy: decided };
+        }
         record("credential");
-        if (tracked) s.credentialSince = true;
+        if (tracked) {
+          s.credentialSince = true;
+          s.credentialFrom.add(harness);
+        }
         // The gate never says yes without the grant; should it, the credential wins and it asks.
         return { ok: true, autonomy: gate.on ? off(AUTONOMY_YIELDS) : gate };
       }
       record("other");
       if (!gate.on) return { ok: true, autonomy: gate };
-      if (others.includes("credential")) return { ok: true, autonomy: off(AUTONOMY_YIELDS) };
+      if (others.some((c) => c.kind === "credential" || c.kind === "own"))
+        return { ok: true, autonomy: off(AUTONOMY_YIELDS) };
       if (tracked && (s.unconfirmed || s.credentialSince))
         return { ok: true, autonomy: off(AUTONOMY_UNSWEPT) };
       record("autonomous");

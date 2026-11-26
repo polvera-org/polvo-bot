@@ -416,6 +416,15 @@ export interface Harness {
    */
   approvals?: ApprovalMode;
   /**
+   * For a harness with no model-proxy route, whose runs hold its sign-in in their environment:
+   * whether the owner opted in to runs that work without asking on this space's own sign-in
+   * (accepting that the agent can read and copy it). The engine's gate then lets its runs through
+   * without the proxy grant, and its run-env guard keeps every other harness's sign-in out of
+   * reach. `false`: the harness offers the opt-in and it is off. Absent: no such opt-in. Read at
+   * the start of every run, like `approvals`.
+   */
+  ownLoginAutonomy?: boolean;
+  /**
    * Whether this run's agent sends its prompts to the MCP `permission` tool, for a harness where
    * that differs per run (Claude with the `acp` transport: only the runs that stay on the CLI).
    * Read once the run's request is built. Absent: `capabilities.permissionPrompt`.
@@ -445,6 +454,8 @@ export function checkHarness(h: Harness): string[] {
     problems.push(`billing.mode must be one of ${BILLING_MODES.join(", ")}`);
   if (h.approvals !== undefined && !(APPROVAL_MODES as readonly string[]).includes(h.approvals))
     problems.push(`approvals must be one of ${APPROVAL_MODES.join(", ")}`);
+  if (h.ownLoginAutonomy !== undefined && typeof h.ownLoginAutonomy !== "boolean")
+    problems.push("ownLoginAutonomy must be a boolean");
   if (!Array.isArray(h.modelHosts) || !h.modelHosts.every((x) => typeof x === "string"))
     problems.push("modelHosts must be a list of host names");
   for (const fn of ["models", "probe", "prepare", "start", "resume"] as const)

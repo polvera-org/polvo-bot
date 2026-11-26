@@ -14,6 +14,8 @@ export type {
 export {
   allUnder,
   autonomyUnsupported,
+  harnessAutonomyRefusal,
+  ownLoginOff,
   decideAutonomy,
   decideRunAutonomy,
   hostAutonomy,

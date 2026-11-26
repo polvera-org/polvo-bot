@@ -1,7 +1,7 @@
 // Agents, the agent editor's options and its writing help (AGT-4).
 import { getAgentWithGrants, inAgentsTx, isUniqueViolation, listAgents, pgErrorCode } from "@polvo/db";
 import type { AgentOps, AgentPatch as DbAgentPatch } from "@polvo/db";
-import { autonomyUnsupported } from "@polvo/engine";
+import { harnessAutonomyRefusal } from "@polvo/engine";
 import { guard } from "@polvo/kernel";
 import type { SpaceRef } from "@polvo/kernel";
 import type { AssistResult } from "@polvo/router";
@@ -91,7 +91,7 @@ export function autonomyRefusal(deps: ApiDeps, space: SpaceRef, harnessId: strin
   if (!harnessId) return null;
   const h = deps.kernel.registry(space.id).harnesses().find((x) => x.value.id === harnessId)?.value;
   if (!h) return `The harness "${harnessId}" is switched off in this space. Switch it on in Plugins first.`;
-  return h.capabilities.autonomy === true ? null : autonomyUnsupported(h.name);
+  return harnessAutonomyRefusal(h);
 }
 
 /**
@@ -188,8 +188,8 @@ export async function programOptions(deps: ApiDeps, space: SpaceRef): Promise<Ag
         reason: ok ? null : (st?.error ?? health?.message ?? `${h.name} is not ready.`),
         models,
         manyFolders: h.capabilities.extraDirs === true,
-        autonomy: h.capabilities.autonomy === true,
-        autonomyReason: h.capabilities.autonomy === true ? null : autonomyUnsupported(h.name),
+        autonomy: harnessAutonomyRefusal(h) === null,
+        autonomyReason: harnessAutonomyRefusal(h),
       });
     }
   }
