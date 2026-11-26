@@ -1,28 +1,18 @@
 // A lead chat's children (orchestration design 11.8, 12.6): the list the chat shows, and the
 // owner's stop and merge.
 import { OrchestrationService } from "@polvo/engine";
-import type { ChildView, Orchestration } from "@polvo/engine";
+import type { Orchestration } from "@polvo/engine";
 import { getThread } from "@polvo/db";
 import { childListSchema, childMergeResult, childSchema, childStopInput } from "@polvo/shared";
-import type { ChildDto } from "@polvo/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
+import { childDto } from "../dto/child.js";
 import { requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
 import { ApiError, notFound } from "../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
-
-/** The engine's view of a child, as the wire carries it. */
-export function childDto(v: ChildView): ChildDto {
-  return {
-    ...v,
-    reportedAt: v.reportedAt ? v.reportedAt.toISOString() : null,
-    createdAt: v.createdAt.toISOString(),
-    updatedAt: v.updatedAt.toISOString(),
-  };
-}
 
 export function childrenRoutes(app: ZApp, ctx: RouteContext): void {
   const service = (): Orchestration => {

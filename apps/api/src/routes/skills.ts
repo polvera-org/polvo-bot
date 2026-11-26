@@ -12,9 +12,8 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../app.js";
 import { skillDto } from "../dto/map.js";
 import { spaceOf } from "../http/context.js";
-import { conflict, notFound } from "../http/errors.js";
+import { assistFailure, conflict, notFound } from "../http/errors.js";
 import { rehashSkill } from "../market/service.js";
-import { assistFailure } from "./agents.js";
 
 const idParam = z.object({ id: z.uuid() });
 

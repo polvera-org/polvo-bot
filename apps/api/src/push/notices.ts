@@ -17,7 +17,7 @@ import type { Engine } from "@polvo/engine";
 import type { KernelEvents } from "@polvo/kernel";
 import type { PushKind } from "@polvo/shared";
 
-import { spaceRefOf } from "../routes/instance.js";
+import { spaceRefOf } from "../spaces.js";
 
 /** A notification before it is addressed and sent. */
 export interface Notice {

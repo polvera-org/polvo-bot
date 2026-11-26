@@ -15,37 +15,18 @@ import {
   reviewItemSource,
   waitingCount,
 } from "@polvo/engine";
-import type { Orchestration, QueueEntry, ReviewView } from "@polvo/engine";
+import type { Orchestration } from "@polvo/engine";
 import { reviewDecisionInput, reviewDecisionResult, reviewListSchema } from "@polvo/shared";
-import type { QueueEntryDto, ReviewItemDto } from "@polvo/shared";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
-import { childDto } from "./children.js";
+import { childDto } from "../dto/child.js";
+import { queueEntryDto, reviewDto } from "../dto/review.js";
 import { GitHubControl } from "../plugins/registry.js";
 import { requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
 import { ApiError } from "../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
-
-/** The engine's view of an item, as the wire carries it. */
-export function reviewDto(v: ReviewView): ReviewItemDto {
-  return {
-    ...v,
-    reasons: v.reasons as ReviewItemDto["reasons"],
-    createdAt: v.createdAt.toISOString(),
-    decidedAt: v.decidedAt ? v.decidedAt.toISOString() : null,
-  };
-}
-
-/** One entry of the queue, as the wire carries it. */
-export function queueEntryDto(e: QueueEntry): QueueEntryDto {
-  return {
-    ...e,
-    since: e.since.toISOString(),
-    expiresAt: e.expiresAt ? e.expiresAt.toISOString() : null,
-  };
-}
 
 export function reviewRoutes(app: ZApp, ctx: RouteContext): void {
   const service = (): Orchestration => {

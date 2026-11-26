@@ -4,7 +4,6 @@ import type { AgentOps, AgentPatch as DbAgentPatch } from "@polvo/db";
 import { harnessAutonomyRefusal, ownLoginWarning } from "@polvo/engine";
 import { guard } from "@polvo/kernel";
 import type { SpaceRef } from "@polvo/kernel";
-import type { AssistResult } from "@polvo/router";
 import {
   agentDraftInput,
   agentEditorOptions,
@@ -25,7 +24,7 @@ import type { RouteContext, ZApp } from "../app.js";
 import type { ApiDeps } from "../deps.js";
 import { agentDto, microusdOrNull } from "../dto/map.js";
 import { requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
-import { ApiError, conflict, invalid, notFound } from "../http/errors.js";
+import { ApiError, assistFailure, conflict, invalid, notFound } from "../http/errors.js";
 import { agentSlugOf, rehashAgent } from "../market/service.js";
 import type { Market } from "../market/service.js";
 
@@ -57,17 +56,6 @@ export function foldersOf(
   const keep = current.defaultWorkspaceId && ids.includes(current.defaultWorkspaceId) ? current.defaultWorkspaceId : null;
   const d = b.defaultWorkspaceId !== undefined ? b.defaultWorkspaceId : (keep ?? ids[0] ?? null);
   return { defaultWorkspaceId: d, extras: ids.filter((id) => id !== d) };
-}
-
-/** A failed help call: no key is 503 `not_configured`; anything else is the model's fault. */
-export function assistFailure(r: Extract<AssistResult, { ok: false }>): ApiError {
-  if (r.reason === "unavailable")
-    return new ApiError(
-      "not_configured",
-      "Writing help needs an OpenRouter key, and none is set. Write it yourself, or add a key in Settings.",
-    );
-  if (r.reason === "invalid_input") return invalid("That is too long for the helper. Shorten it and try again.");
-  return new ApiError("upstream_error", "The helper did not answer. Try again, or write it by hand.");
 }
 
 /** Maps a foreign-key violation (unknown skill, credential or workspace id) to a 400. */

@@ -8,14 +8,11 @@ import {
   getUserByEmail,
   hasAnyUser,
   inAgentsTx,
-  isUniqueViolation,
   pingDatabase,
-  provisionSpace,
   releaseBootstrap,
   setBootstrapOwner,
   takeOverStaleBootstrap,
 } from "@polvo/db";
-import type { Space } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import {
   aboutSchema,
@@ -57,6 +54,7 @@ import {
 } from "../http/rate-limit.js";
 import { liveEdges, rehashAgent } from "../market/service.js";
 import { ISOLATION_NOT_RUN } from "../ops/isolation.js";
+import { createSpace, spaceRefOf } from "../spaces.js";
 
 /** An unfinished claim older than this (the sign-up crashed) may be taken over. */
 const STALE_CLAIM_MS = 2 * 60 * 1000;
@@ -95,46 +93,6 @@ const sameSecret = (a: string, b: string): boolean => {
   const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 };
-
-export const slugify = (name: string): string =>
-  name
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48) || "space";
-
-export const spaceRefOf = (s: Space): SpaceRef => ({
-  id: s.id,
-  schemaName: s.schemaName,
-  slug: s.slug,
-  timezone: s.timezone,
-});
-
-/** Creates a space with a free slug (`name`, `name-2`, …) and opens it in every package. */
-export async function createSpace(
-  ctx: RouteContext,
-  input: { name: string; ownerUserId: string; timeZone?: string | undefined },
-): Promise<Space> {
-  const base = slugify(input.name);
-  for (let n = 1; n < 50; n++) {
-    const slug = n === 1 ? base : `${base}-${n}`;
-    try {
-      const space = await provisionSpace({
-        name: input.name,
-        slug,
-        ownerUserId: input.ownerUserId,
-        ...(input.timeZone ? { timezone: input.timeZone } : {}),
-      });
-      await ctx.deps.spaces.open(spaceRefOf(space));
-      return space;
-    } catch (err) {
-      if (!isUniqueViolation(err)) throw err;
-    }
-  }
-  throw new ApiError("conflict", "Pick another name for the space.");
-}
 
 type CatalogPick = { agent: string; blurb: string; firstMessage: string };
 

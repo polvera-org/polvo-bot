@@ -7,7 +7,7 @@ import type { RouteContext, ZApp } from "../app.js";
 import { spaceDto } from "../dto/map.js";
 import { userOf } from "../http/context.js";
 import { ApiError, conflict, notFound } from "../http/errors.js";
-import { createSpace } from "./instance.js";
+import { createSpace } from "../spaces.js";
 
 const idParam = z.object({ id: z.uuid() });
 

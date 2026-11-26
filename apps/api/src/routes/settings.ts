@@ -44,7 +44,7 @@ import { credentialDto, microusd, spaceSettingsDto, workspaceDto } from "../dto/
 import { spaceOf } from "../http/context.js";
 import { conflict, invalid, notFound } from "../http/errors.js";
 import { checkOk, expandHome, folderProblem, githubHttpsUrl, isNewFolderPath, makeEmptyProject, problemOf } from "../settings/folders.js";
-import { spaceRefOf } from "./instance.js";
+import { spaceRefOf } from "../spaces.js";
 
 const idParam = z.object({ id: z.uuid() });
 
