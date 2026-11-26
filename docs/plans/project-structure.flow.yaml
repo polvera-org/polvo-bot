@@ -33,7 +33,7 @@ steps:
     title: "Path-keys guard; isolation triggers"
     depends_on: [specs]
     artifacts: []
-    status: todo
+    status: done
 
   - id: s1
     phase: implement
