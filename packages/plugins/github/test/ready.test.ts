@@ -141,6 +141,20 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     expect(comments()[0]!.body).toContain("CI: none on this head.");
   });
 
+  // The repo's only CI seen so far is CI GitHub did not start (Actions billing): it still has
+  // workflows, so a head read before GitHub queued them is not called ready with no CI.
+  it("CI GitHub did not start on another pull request still counts as a repo with CI: the grace holds", async () => {
+    const review = await setup([]);
+    await seeGhPr(
+      w.space,
+      { fullName: REPO, number: 2, headSha: sha("c"), headRef: "feature-2", baseRef: "main", fromFork: false, draft: false, title: "PR 2", url: `${w.gh.url}/${REPO}/pull/2`, authorLogin: "dev" },
+      w.clock.now,
+    );
+    await setGhPrCi(w.space, REPO, 2, sha("c"), { ciSha: sha("c"), ciState: "not_run" });
+    expect(await sayReady(w.scope, review)).toBe(false);
+    expect(comments()).toHaveLength(0);
+  });
+
   // A fine-grained token is refused the check runs (GitHub offers it no Checks permission): the
   // Actions runs still say green, so it is ready, and the comment and `gh_prs` say what was not read.
   it("check runs refused, Actions green: ready, and the comment says the check runs were not read", async () => {

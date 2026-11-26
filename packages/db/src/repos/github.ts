@@ -264,11 +264,12 @@ export const listGhPrsCiDue = (db: Db, fullName: string, now: Date): Promise<GhP
 
 /**
  * Whether some pull request of the repo, open or closed, had GitHub CI on its head (a state the CI
- * watch read that was neither `none` nor `unknown`): the repo has workflows that run on PRs.
+ * watch read that was neither `none` nor `unknown`): the repo has workflows that run on PRs. CI that
+ * GitHub did not start (`not_run`: the account's Actions billing failed) counts: the workflows are there.
  */
 export const ghRepoHasCi = async (db: Db, fullName: string): Promise<boolean> => {
   const row = await db.one(sql`SELECT number FROM gh_prs
-    WHERE full_name = ${fullName} AND ci_state IN ${sql.in(["pending", "green", "red"])} LIMIT 1`);
+    WHERE full_name = ${fullName} AND ci_state IN ${sql.in(["pending", "green", "red", "not_run"])} LIMIT 1`);
   return row !== undefined;
 };
 
