@@ -182,8 +182,9 @@ L3, X1 and X3.
 Checks run on the check box, never on a laptop. "Step" is
 `node scripts/checks-remote.mjs --scope step --ref HEAD --base origin/dev`, then
 `node scripts/checks-remote.mjs result <run-id> --wait`. "Isolation" is
-`node scripts/test-isolation.mjs` in a checkout of the branch on the check box, one run at a
-time. A sub-step that touches `packages/kernel` tests every package.
+`node scripts/test-isolation.mjs` on the check box, one run at a time, started with
+`node scripts/checks-remote.mjs isolation` (see "Isolation suites on the box" below). A sub-step
+that touches `packages/kernel` tests every package.
 
 | Sub-step | Check | Isolation by hand | Deploy, then live check |
 | --- | --- | --- | --- |
@@ -214,6 +215,53 @@ only while no later commit edited a moved file, else fix forward.
 
 Acceptance lines the cross-check changed because they could not be checked on the box: the two
 "try it, do not commit it" lines of 02 (A and B) now point at the fixture and `RuleTester` cases.
+
+### Isolation suites on the box
+
+Written by I0 (2026-11-26). The isolation suites (`scripts/test-isolation.mjs`: the entrypoint's
+refusals, then `test/isolation/` of `packages/engine`, `packages/plugins/cursor` and `apps/api`
+inside the workspace container) run on the check box through `checks-remote.mjs`, from your
+worktree:
+
+```sh
+node scripts/checks-remote.mjs isolation --ref HEAD --wait
+# or start it, then read it like any check:
+node scripts/checks-remote.mjs isolation --ref HEAD
+node scripts/checks-remote.mjs result <run-id> --wait
+node scripts/checks-remote.mjs status          # "isolation: busy" while one runs
+```
+
+It pushes the commit into the box's mirror, as a check does, and starts a systemd unit
+`polvo-isolation-<id>` in the checks' slice. That unit runs as the ssh login, not as the checks
+user: the suites need Docker, which the checks user must never have. It checks the commit out in
+its own clone (`/opt/polvo/isolation/repo`), runs `pnpm install --frozen-lockfile`, then
+`node scripts/test-isolation.mjs`. Results are in the same runs folder as the checks
+(`summary.txt`, `output.txt`, `exit-code` last). The summary's first line reads
+`ISOLATION <sha>: GREEN|RED (exit N) in S s`; then the entrypoint lines and each suite's totals.
+
+- **One at a time.** The Compose project (`polvo-isolation`) and its host ports (4820, 4830) are
+  fixed, so a host runs one isolation run at a time. A second one waits for the first's lock
+  (`/opt/polvo/isolation/lock`); it does not fail. Do not start one while `status` says
+  `isolation: busy` unless you mean to queue it. The three check slots keep running beside it.
+- **How long.** About 2 minutes once the box has the image and a warm install (130 s measured).
+  The first run on a box builds the image `polvo-isolation:base` and installs from scratch: about
+  8 minutes (486 s measured). A change to `deploy/workspace/Dockerfile` rebuilds the image. The
+  image stays on the box for the next run.
+- **Baseline.** `origin/refactor/structure` at `92e76aa0` (the same code as `dev`) plus I0's
+  script changes, run twice: GREEN both times. Entrypoint 5 of 5; engine 9 files, 147 passed and 1
+  skipped; cursor 1 file, 7 passed; api 2 files, 12 passed. The one skip is expected and not a
+  failure to fix: `harness-install.test.ts`, "a real Claude Code install, when there is one",
+  skips because the throwaway harness volume has no real Claude Code. There are no known failures
+  to ignore: any red is new.
+- **The subnet.** The script's default network, `172.30.48.0/24`, overlaps a Sandcrab tap on the
+  box (`172.30.48.0/30`). The box's entry in `~/.config/polvo-checks/hosts.json` therefore has
+  `"isolationSubnet": "172.31.48.0/24"`, which reaches the script as `POLVO_ISOLATION_SUBNET`.
+  The run refuses a subnet the host already routes, and a commit whose `test-isolation.mjs`
+  does not read that variable (a branch from before I0: merge `origin/refactor/structure`).
+- **Stop, leftovers.** Stop with `ssh <box> sudo systemctl stop polvo-isolation-<id>`: the script
+  tears its project down. A project a killed run left up is removed before the next run starts.
+  Nothing outside the `polvo-isolation` project is touched; the image `polvo-isolation:base` is
+  the only thing that stays.
 
 ---
 
@@ -267,8 +315,8 @@ of `holdRunUser` (seven calls in four files). Not changed.
 ## What nobody has verified
 
 - Any build, lint, typecheck or test. The specs and this cross-check are reading only.
-- That `node scripts/test-isolation.mjs` runs on the check box at all (Docker with Compose 2.17
-  or newer, a host build, privileged containers), and how long it takes. I0 answers it.
+- Answered by I0: `node scripts/test-isolation.mjs` runs on the check box (Docker 29.10,
+  Compose 5.8.0) and is green there; see "Isolation suites on the box".
 - 01: the count of 124 call sites in `@polvo/workspaces`; that no git setting needs a child to
   outlive the group kill; that the sandbox timing tests survive the extra layer; that
   `currentLauncher()` as module state is one instance when vitest aliases `@polvo/kernel` to

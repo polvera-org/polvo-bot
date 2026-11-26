@@ -30,7 +30,8 @@
 //      or Ctrl-C. On failure it first prints what is needed to debug from a CI log: the ruleset,
 //      `id`, capabilities, kernel, container state and logs.
 //
-// Settings (environment): POLVO_PG_IMAGE (default compose.yaml's) for db and test-db.
+// Settings (environment): POLVO_PG_IMAGE (default compose.yaml's) for db and test-db;
+// POLVO_ISOLATION_SUBNET, a free a.b.c.0/24 for the project's network (default 172.30.48.0/24).
 // Needs Docker with Compose 2.17 or newer. Never changes the Docker context.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -45,11 +46,13 @@ const PROJECT = "polvo-isolation";
 const IMAGE = "polvo-isolation";
 const TAG = "base";
 // Host ports and subnet of this project alone: not the product's 4420/4430, not the development
-// ports (4400-4430, 5440), not 47xx (W5's checks).
+// ports (4400-4430, 5440), not 47xx (W5's checks). A host whose own interfaces already use the
+// subnet (the check box: Sandcrab's taps are 172.30.<n>.0/30) passes another /24 in
+// POLVO_ISOLATION_SUBNET; the gateway is its .1.
 const HOST_PORT = "4820";
 const HOST_PAGES_PORT = "4830";
-const SUBNET = "172.30.48.0/24";
-const GATEWAY = "172.30.48.1";
+const SUBNET = process.env.POLVO_ISOLATION_SUBNET || "172.30.48.0/24";
+const GATEWAY = SUBNET.replace(/\.0\/24$/, ".1");
 // The pools the suites run as. Inside the image's baked ranges (Dockerfile), and leaving uids of
 // those ranges outside the pool, which a test uses as "a uid the firewall does not know".
 const AGENT_POOL = "61001-61008";
@@ -354,6 +357,10 @@ function main() {
     writeEnvFiles();
     down();
     return 0;
+  }
+  if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}\.0\/24$/.test(SUBNET)) {
+    warn(`POLVO_ISOLATION_SUBNET ${SUBNET}: a /24 like 172.31.48.0/24`);
+    return 2;
   }
   const v = capture("docker", ["compose", "version", "--short"]);
   if (v.code !== 0) {
