@@ -122,7 +122,10 @@ export interface ExecSpec extends LaunchBase {
   /** Default 500. 0: force at once. */
   killGraceMs?: number;
   input?: string | Uint8Array | Readable;
-  /** Stdout goes here instead of being captured. `exec` ends it and resolves after it was flushed. */
+  /**
+   * Stdout goes here instead of being captured. `exec` ends it and resolves after it was flushed.
+   * A write that returns false holds the command's output back until `drain`.
+   */
   output?: Writable;
   /** Default 8 MiB of captured stdout. */
   maxOutputBytes?: number;

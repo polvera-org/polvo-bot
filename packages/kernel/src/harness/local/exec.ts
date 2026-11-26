@@ -59,6 +59,7 @@ export async function runBounded(
   let timedOut = false;
   let aborted = false;
   let overflow = false;
+  let paused = false;
   // Set from callbacks: an object, so the end of this function does not read it as never set.
   const stopped: { p: Promise<void> | null } = { p: null };
   const grace = spec.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
@@ -75,7 +76,16 @@ export async function runBounded(
       spec.onOutput?.(chunk, stream);
       if (stream === "stderr") return;
       if (spec.output) {
-        spec.output.write(chunk);
+        // A slow reader (the other side of a pipeline) pauses the command instead of piling its
+        // output up in this process.
+        if (!spec.output.write(chunk) && !paused) {
+          paused = true;
+          proc.pauseOutput();
+          spec.output.once("drain", () => {
+            paused = false;
+            proc.resumeOutput();
+          });
+        }
         return;
       }
       if (!out!.push(chunk) && !overflow) {

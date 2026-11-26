@@ -3,7 +3,7 @@
 // a run user around `exec` and never around `spawn`, and refuses to sweep the app itself. And the
 // one place a run becomes a spec, `launchSpecOf`.
 import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -216,6 +216,37 @@ describe("the local launcher", () => {
     const launcher = createLocalLauncher();
     expect(await launcher.reap({ label: "run:r1", since: new Date(), graceMs: 10 })).toBe("mismatch");
     expect(await launcher.reap({ label: "run:r1", since: new Date(), graceMs: 10, pid: 1, command: "x" })).toBe("mismatch");
+  });
+
+  it("exec holds the command back while its output stream is full, instead of piling up its output", async () => {
+    const total = 8 * 1024 * 1024;
+    let taken = 0;
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    // A reader that takes nothing until the test lets it.
+    const output = new Writable({
+      highWaterMark: 16 * 1024,
+      write(chunk: Buffer, _enc, done) {
+        taken += chunk.length;
+        void released.then(() => done());
+      },
+    });
+    const pending = createLocalLauncher().exec({
+      label: "x",
+      argv: [process.execPath, "-e", `process.stdout.write(Buffer.alloc(${total}))`],
+      env: {},
+      cwd: "/",
+      as: HOST,
+      timeoutMs: 30_000,
+      output,
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    // Without the hold, all 8 MiB would have gone into the stream's buffer by now.
+    expect(output.writableLength).toBeLessThan(1024 * 1024);
+    release();
+    const r = await pending;
+    expect(r.code).toBe(0);
+    expect(taken).toBe(total);
   });
 
   it("proves nothing until the host says who proves it, then asks at every call", () => {
