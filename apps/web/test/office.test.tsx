@@ -247,7 +247,7 @@ function onlyRunsIn(server: MockServer, agentId: string, keep: string[]) {
 describe("office: the page", () => {
   it("draws the team live, read-only, under the machine's line", async () => {
     renderApp("/office", { ...polvera, resume: false });
-    expect(await screen.findByRole("heading", { level: 1, name: "Office" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByTestId("office-line")).toHaveTextContent("5 of 6 running · 2 waiting"),
     );
