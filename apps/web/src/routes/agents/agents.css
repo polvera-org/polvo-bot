@@ -265,3 +265,24 @@
 .agent-instructions {
   max-height: 60vh;
 }
+
+/* Its memory folder: one hairline row per file, the path first, size and time after it. */
+.agent-memory__file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--polvo-space-1) var(--polvo-space-3);
+}
+.agent-memory__path {
+  min-width: 0;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-sm);
+  overflow-wrap: anywhere;
+}
+.agent-memory__meta {
+  flex: none;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  font-variant-numeric: tabular-nums;
+}

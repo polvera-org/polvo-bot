@@ -28,6 +28,7 @@ import { LinkRow } from "../../components/LinkRow";
 import { chatTime } from "../../lib/dates";
 import { useMessageAgent } from "../../lib/messageAgent";
 import { skillTitle } from "../../lib/skills";
+import { MemorySection } from "./MemorySection";
 import {
   accessSentences,
   nearLimit,
@@ -200,6 +201,8 @@ export function ProfileBody({
           </div>
         ) : null}
       </section>
+
+      <MemorySection agentId={agent.id} />
 
       <section className="agents-group" aria-labelledby="ap-setup">
         <h2 className="agents-group__title" id="ap-setup">
