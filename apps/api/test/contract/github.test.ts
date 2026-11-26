@@ -297,7 +297,10 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     gh.pull(APP, { number: 1, sha: "1".repeat(40), title: "Add a thing", user: { login: "dev", id: 42 }, head: { ref: "feat", sha: "1".repeat(40), repo: { full_name: APP } }, base: { ref: "main" } });
     const fired = await m.c.call("POST", `/api/plugins/github/repos/${APP}/pulls/1/run`, { note: "again" });
     expect(fired.status).toBe(201);
-    z.array(githubRunSchema).parse(fired.json);
+    // The answer waits for the review step's ledger row: it says at once whether the review started.
+    const rows = z.array(githubRunSchema).parse(fired.json);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ kind: "review", repo: APP, prNumber: 1 });
   });
 
   it("answer a question in Polvo: the session, the options, once; a failed post on GitHub keeps the answer", async () => {
