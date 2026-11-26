@@ -156,7 +156,8 @@ describe("memory history", () => {
 
   test("undo refuses to write through a folder swapped for a link", async () => {
     mkdirSync(path.join(ada, "sub"));
-    await commit("empty sub");
+    writeFileSync(path.join(ada, "sub", "keep.md"), "keep\n");
+    await commit("sub");
     writeFileSync(path.join(ada, "sub", "note.md"), "note\n");
     const bad = await commit("adds sub/note.md");
     // the folder becomes a link to a host folder
