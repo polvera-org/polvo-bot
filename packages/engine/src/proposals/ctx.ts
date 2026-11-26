@@ -273,6 +273,21 @@ export async function mustRow(space: SpaceRef, id: string): Promise<Proposal> {
   return row;
 }
 
+/**
+ * Whether a proposal goes out with no owner's card (the folder's "Open pull requests without
+ * asking"): the folder's switch is on, and the caller is the owner (their own "Open a pull
+ * request") or an agent's run that works without asking. A run that asks (the agent's switch off,
+ * a read-only, untrusted or summary run, a run on another sign-in, a server where the gate cannot
+ * prove its walls) is not allowed: its proposal waits for the owner as before.
+ */
+export function unaskedAllowed(
+  workspace: Pick<Workspace, "openPrsUnasked"> | null,
+  by: ProposalActor,
+): boolean {
+  if (!workspace?.openPrsUnasked) return false;
+  return by.kind === "owner" || by.autonomous === true;
+}
+
 /** An agent may act on its own chat's proposals, and a lead on its stack. */
 export function mayTouch(by: ProposalActor, row: Proposal): void {
   if (by.kind === "owner") return;
