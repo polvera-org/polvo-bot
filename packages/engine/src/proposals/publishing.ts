@@ -13,6 +13,7 @@ import {
   updateSession,
 } from "@polvo/db";
 import type { Proposal, ProposalState, Workspace } from "@polvo/db";
+import type { Release } from "@polvo/workspaces";
 
 import { EngineError } from "../core/errors.js";
 import { shortReason } from "../sessions/errors.js";
@@ -49,10 +50,11 @@ export async function startPublish(
   space: SpaceRef,
   row: Proposal,
   wait: boolean,
+  lease?: Release,
 ): Promise<void> {
   c.state.inFlight.add(row.id);
   const run = () =>
-    publish(c, space, row.id).finally(() => {
+    publish(c, space, row.id, lease).finally(() => {
       c.state.inFlight.delete(row.id);
     });
   if (wait) {
@@ -120,7 +122,12 @@ export async function sendText(
  * The source chat hears how it went (as the approval cards did), and the proposals that waited
  * on this one go out next, bottom-up.
  */
-export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Promise<void> {
+export async function publish(
+  c: ProposalCtx,
+  space: SpaceRef,
+  id: string,
+  lease?: Release,
+): Promise<void> {
   const row = await getProposal(space, id);
   if (!row || row.state !== "publishing") return;
   // `decidedBy` null: the host approved it, as the folder's "Open pull requests without asking"
@@ -208,6 +215,7 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
       body: row.body,
       draft: row.draft,
       openPr: true,
+      ...(lease ? { lease } : {}),
     });
     const prUrl = out.prUrl ?? row.prUrl;
     const prNumber = out.prNumber ?? row.prNumber;

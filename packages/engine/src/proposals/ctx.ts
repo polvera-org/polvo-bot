@@ -19,7 +19,13 @@ import type {
   Workspace,
 } from "@polvo/db";
 import { ciConfigPaths } from "@polvo/workspaces";
-import type { CheckoutRef, CheckoutStatus, KeyedMutex, Workspaces } from "@polvo/workspaces";
+import type {
+  CheckoutRef,
+  CheckoutStatus,
+  KeyedMutex,
+  Release,
+  Workspaces,
+} from "@polvo/workspaces";
 
 import type { EngineAudit } from "../audit/index.js";
 import type { SpaceRuntime } from "../core/context.js";
@@ -54,7 +60,8 @@ export interface ProposalOps {
   viewsOf(space: SpaceRef, rows: Proposal[]): Promise<ProposalView[]>;
   pinOf(space: SpaceRef, row: Proposal): Promise<Pin>;
   toPublishing(space: SpaceRef, row: Proposal, parent: Proposal | null): Promise<Proposal | null>;
-  startPublish(space: SpaceRef, row: Proposal, wait: boolean): Promise<void>;
+  /** `lease`: the calling run's lease of the row's copy (a pull request opened without asking). */
+  startPublish(space: SpaceRef, row: Proposal, wait: boolean, lease?: Release): Promise<void>;
   publishAbove(space: SpaceRef, lower: Proposal): Promise<void>;
   blockAbove(space: SpaceRef, lower: Proposal): Promise<void>;
   say(space: SpaceRef, sessionId: string, text: string, card?: unknown): Promise<void>;

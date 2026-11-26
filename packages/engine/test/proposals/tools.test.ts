@@ -347,7 +347,11 @@ describe.skipIf(!reachable)("pull request tools", () => {
         workspaceId: t.ws.id,
         autonomous: true,
       } as unknown as RunScope;
-      const ctx = { scope, toolCallId: "call", signal: new AbortController().signal } as HostToolContext;
+      const ctx: HostToolContext = {
+        scope,
+        toolCallId: "call",
+        signal: new AbortController().signal,
+      };
       const input = { title: "Unasked note", body: "Why: asked for." };
 
       // The folder's switch off: the card, as always, even for a run that works without asking.
@@ -359,7 +363,7 @@ describe.skipIf(!reachable)("pull request tools", () => {
 
       await updateWorkspace(t.space, t.ws.id, { openPrsUnasked: true });
       expect(await tool.describe!(scope)).toContain("without asking: this folder's settings allow it for this run");
-      expect(await tool.describe!({ ...scope, autonomous: false } as RunScope)).toContain(
+      expect(await tool.describe!({ ...scope, autonomous: false })).toContain(
         "Nothing is pushed: the owner approves it",
       );
       const r = (await tool.call(input, ctx)) as { ok: true; output: ProposalOutput };

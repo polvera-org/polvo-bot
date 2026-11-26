@@ -3,6 +3,7 @@
 import type { SpaceRef } from "@polvo/kernel";
 import { ensureCurrentSegment, getProposal, getWorkspace, listProposals } from "@polvo/db";
 import type { Proposal, ProposalPatch, ProposalState } from "@polvo/db";
+import type { Release } from "@polvo/workspaces";
 
 import { EngineError } from "../core/errors.js";
 import type { Pin, ProposalCtx } from "./ctx.js";
@@ -113,6 +114,8 @@ export async function approveLocked(
      * detail, and `decidedBy` stays null, which the publish reads as "without asking".
      */
     host?: { actor: AuditActor; detail: Record<string, unknown> };
+    /** The calling run's lease of the row's copy: the push runs during that run. */
+    lease?: Release;
   },
 ): Promise<{ proposal: Proposal; outcome: ProposalOutcome }> {
   const actor: AuditActor = o.host?.actor ?? { kind: "owner", ref: o.userId };
@@ -191,7 +194,7 @@ export async function approveLocked(
   if (!parentReady(approved, lowerNow)) return { proposal: approved, outcome: "waiting_parent" };
   const publishing = await c.ops.toPublishing(space, approved, lowerNow);
   if (!publishing) return { proposal: approved, outcome: "waiting_parent" };
-  await c.ops.startPublish(space, publishing, o.wait);
+  await c.ops.startPublish(space, publishing, o.wait, o.lease);
   return {
     proposal: (await getProposal(space, row.id)) ?? publishing,
     outcome: "publishing",
@@ -336,7 +339,15 @@ export async function openUnasked(
     for (const at of chainTo(new Map(rows.map((x) => [x.id, x])), id)) {
       const now = await mustRow(space, at.id);
       if (now.state !== "proposed") continue;
-      const done = await approveLocked(c, space, now, { userId: null, wait: false, host });
+      // The run's own copy is held by the run: its push goes under the run's lease.
+      const lease =
+        o.by.kind === "agent" && o.by.threadId === now.sourceThreadId ? o.by.lease : undefined;
+      const done = await approveLocked(c, space, now, {
+        userId: null,
+        wait: false,
+        host,
+        ...(lease ? { lease } : {}),
+      });
       outcome = done.outcome;
       if (done.outcome === "changed") break;
     }
