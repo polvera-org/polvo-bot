@@ -65,7 +65,7 @@ steps:
     title: "Checks, sandbox and recovery go through the launcher"
     depends_on: [2b]
     artifacts: []
-    status: doing
+    status: done
 
   - id: 2d
     phase: implement
@@ -73,7 +73,7 @@ steps:
     title: "Sign-in and install go through the launcher"
     depends_on: [2c]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: 2e
     phase: implement
