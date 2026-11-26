@@ -617,6 +617,31 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     expect(t.ci()).toHaveLength(0);
   });
 
+  // The live data: two jobs failed in 2 s with runner 0, "" and no step, six skipped behind them
+  // (runner null, no step), the run itself "failure". A token that reads check runs (a classic one)
+  // also sees each job as a failed or skipped Actions check run: those stand for the jobs already
+  // read and change nothing. A failed check run of another app is red.
+  it("the live shape is not_run with skipped jobs and the jobs' own check runs; another app's failed check is red", async () => {
+    w = await world(db);
+    w.gh.pull(REPO, { number: 1, sha: HEAD });
+    const skipped = (id: number) => ({ id, name: `job ${id}`, status: "completed", conclusion: "skipped", steps: [], runner_id: null, runner_name: null });
+    setRuns([failing({ jobs: [unstarted(701, "build"), unstarted(702, "lint"), ...[703, 704, 705, 706, 707, 708].map(skipped)] })]);
+    const actions = (name: string, conclusion: string) => ({ name, app: { slug: "github-actions" }, status: "completed", conclusion });
+    const own = [actions("build", "failure"), actions("lint", "failure"), ...[703, 704, 705, 706, 707, 708].map((id) => actions(`job ${id}`, "skipped"))];
+    w.gh.state.repos[REPO]!.checks = { [HEAD]: { runs: own } };
+    await cleanReview();
+    const t = trigger();
+    await t.poll();
+    expect(await pr()).toMatchObject({ ciState: "not_run", ciUnread: null, readySha: null });
+    expect(reruns()).toHaveLength(0);
+    // Another app's failed check on the same head: red, the re-run of the Actions run follows.
+    w.gh.state.repos[REPO]!.checks = { [HEAD]: { runs: [...own, { name: "lint-bot", app: { slug: "lint-bot" }, status: "completed", conclusion: "failure" }] } };
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    expect(await pr()).toMatchObject({ ciState: "pending", ciReranSha: HEAD });
+    expect(reruns()).toHaveLength(1);
+  });
+
   it("a job that really failed beside one never started is red, as before", async () => {
     w = await world(db);
     w.gh.pull(REPO, { number: 1, sha: HEAD });

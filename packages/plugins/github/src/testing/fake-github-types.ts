@@ -75,7 +75,8 @@ export interface FakeRepo {
   checks?: Record<
     string,
     {
-      runs?: { status: string; conclusion?: string | null; html_url?: string }[];
+      /** `app.slug` `github-actions` for an Actions job's own check run. */
+      runs?: { name?: string; app?: { slug: string }; status: string; conclusion?: string | null; html_url?: string }[];
       statuses?: { state: string; target_url?: string | null }[];
       denied?: ("runs" | "statuses")[];
     }
