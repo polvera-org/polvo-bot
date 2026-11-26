@@ -73,7 +73,7 @@ steps:
     title: "Sign-in and install go through the launcher"
     depends_on: [2c]
     artifacts: []
-    status: doing
+    status: done
 
   - id: 2e
     phase: implement
@@ -81,7 +81,7 @@ steps:
     title: "Probes and capabilities replace the self-test booleans"
     depends_on: [2d]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: 2f
     phase: implement
