@@ -16,10 +16,9 @@ import {
 const CONFIG = readHosts(
   JSON.stringify({
     default: "big",
-    overflow: "small",
     hosts: {
       big: { ssh: "user@big.example", sudo: true },
-      small: { ssh: "root@small.example", runAs: "owner", scopes: ["step"], limit: "50%" },
+      small: { ssh: "root@small.example", runAs: "owner", limit: "50%" },
     },
   }),
 );
@@ -27,24 +26,16 @@ const SHA = "a".repeat(40);
 const BASE = "b".repeat(40);
 
 describe("hosts", () => {
-  test("a hosts file names an ssh destination per host, and only known scopes and users", () => {
+  test("a hosts file names an ssh destination per host, and only plain user names", () => {
     assert.throws(() => readHosts('{"hosts":{"x":{"ssh":"a b"}}}'), /user@host/);
     assert.throws(() => readHosts('{"hosts":{"x":{"ssh":"a@b","runAs":"Root;"}}}'), /runAs/);
-    assert.throws(() => readHosts('{"hosts":{"x":{"ssh":"a@b","scopes":["all"]}}}'), /scope all/);
     assert.throws(() => readHosts('{"default":"y","hosts":{"x":{"ssh":"a@b"}}}'), /not listed/);
   });
 
-  test("the default host; auto overflows a step to the light host when the default is full", () => {
-    assert.equal(pickHost(CONFIG, undefined, "full"), "big");
-    assert.equal(pickHost(CONFIG, "auto", "step"), "big");
-    const busy = (name) => name !== "big";
-    assert.equal(pickHost(CONFIG, "auto", "step", busy), "small");
-    // A full run never overflows: the light host takes steps only.
-    assert.equal(pickHost(CONFIG, "auto", "full", busy), "big");
-    assert.throws(() => pickHost(CONFIG, "small", "full"), /takes step runs only/);
-    // Both full: wait on the default.
-    assert.equal(pickHost(CONFIG, "auto", "step", () => false), "big");
-    assert.throws(() => pickHost(CONFIG, "nope", "step"), /no host nope/);
+  test("the default host, or the one named by hand", () => {
+    assert.equal(pickHost(CONFIG, undefined), "big");
+    assert.equal(pickHost(CONFIG, "small"), "small");
+    assert.throws(() => pickHost(CONFIG, "nope"), /no host nope/);
   });
 });
 

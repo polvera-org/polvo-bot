@@ -16,21 +16,20 @@
 //   --scope S      step (a flow step: changed packages' tests on SQLite, narrowed in engine, api
 //                  and web) or full (default: both databases, every test file of the changed
 //                  packages; once on the merged flow branch)
-//   --host NAME    a host from the hosts file (default: its "default"; "auto" also tries its
-//                  "overflow" host for a step when every slot of the default is busy)
+//   --host NAME    a host from the hosts file (default: its "default"); another one only by hand,
+//                  as a fallback when the default host is kept idle
 //   --limit P      the run's --limit (default: the host's "limit", else the host's own default)
 //   --wait         wait for the run's end, print its summary, exit with its exit code
 //   -- …           more checks.mjs options (--only engine, --backends sqlite, --cap 4, …)
 //
 // Hosts file: ~/.config/polvo-checks/hosts.json (or POLVO_CHECK_HOSTS); addresses stay out of git
 // (the owner's are in docs/private/hosts.md, not committed):
-//   { "default": "main", "overflow": "small",
-//     "hosts": { "main":  { "ssh": "user@host", "sudo": true },
-//                "small": { "ssh": "root@host", "runAs": "owner", "scopes": ["step"],
-//                           "limit": "50%" } } }
+//   { "default": "main",
+//     "hosts": { "main":     { "ssh": "user@host", "sudo": true },
+//                "fallback": { "ssh": "root@host", "runAs": "owner", "limit": "50%" } } }
 //   ssh      the ssh destination; `sudo`: run the launcher with sudo (a non-root login)
-//   runAs    the mirror's owner, when the login is another user (root): git runs as that user
-//   scopes   the scopes the host takes (default both); limit: the default --limit there
+//   runAs    the mirror's owner, when the login is another user (root): git pushes as that user
+//   limit    the default --limit there
 //
 // Exit code: 0 started (with --wait: the run's exit code), 2 bad usage or a refused start.
 import { execFileSync, spawnSync } from "node:child_process";
@@ -56,7 +55,7 @@ const USAGE = readFileSync(SELF, "utf8")
 /** Single-quotes a word for the remote shell when it needs it. */
 export const quote = (a) => (/^[\w@%/.:=,+-]+$/.test(a) ? a : `'${String(a).replaceAll("'", "'\\''")}'`);
 
-/** The hosts file, checked: { default, overflow, hosts: { name: { ssh, sudo, runAs, scopes, limit } } }. */
+/** The hosts file, checked: { default, hosts: { name: { ssh, sudo, runAs, limit } } }. */
 export function readHosts(text) {
   const c = JSON.parse(text);
   if (!c || typeof c.hosts !== "object") throw new Error("the hosts file has no \"hosts\"");
@@ -65,30 +64,15 @@ export function readHosts(text) {
       throw new Error(`host ${name}: "ssh" must be user@host`);
     if (h.runAs !== undefined && !/^[a-z_][a-z0-9_-]*$/.test(h.runAs))
       throw new Error(`host ${name}: "runAs" must be a user name`);
-    for (const s of h.scopes ?? ["step", "full"])
-      if (s !== "step" && s !== "full") throw new Error(`host ${name}: scope ${s}`);
   }
   if (c.default && !c.hosts[c.default]) throw new Error(`default host ${c.default} is not listed`);
-  if (c.overflow && !c.hosts[c.overflow]) throw new Error(`overflow host ${c.overflow} is not listed`);
   return c;
 }
 
-/** Whether `host` takes a run of `scope` (--all counts as full). */
-export const takes = (host, scope) => (host.scopes ?? ["step", "full"]).includes(scope);
-
-/**
- * The host for a run: the named one, or with "auto" the default, unless the run is a step, the
- * default has no free slot (`free(name)` → boolean) and the overflow host has one.
- */
-export function pickHost(config, name, scope, free = () => true) {
-  const want = name === "auto" || !name ? config.default : name;
+/** The host for a run: the named one, else the hosts file's default. */
+export function pickHost(config, name) {
+  const want = name ?? config.default;
   if (!want || !config.hosts[want]) throw new Error(`no host ${want ?? "(none: pass --host)"}`);
-  if (name === "auto" && scope === "step" && config.overflow && !free(want)) {
-    const over = config.overflow;
-    if (takes(config.hosts[over], scope) && free(over)) return over;
-  }
-  if (!takes(config.hosts[want], scope))
-    throw new Error(`host ${want} takes ${config.hosts[want].scopes.join(", ")} runs only, not ${scope}`);
   return want;
 }
 
@@ -138,12 +122,6 @@ function hostsFile() {
   return readHosts(text);
 }
 
-/** Whether a host has a free slot (the launcher's --status). */
-function hasFreeSlot(host) {
-  const r = ssh(host, `${host.sudo ? "sudo -n " : ""}polvo-checks --status`);
-  return r.status === 0 && /: free$/m.test(r.stdout);
-}
-
 /** Prints a run's state; with `wait`, polls until it ends. Resolves to its exit code, or null. */
 async function result(host, id, { wait }) {
   if (!/^\d{8}-\d{6}-\d+$/.test(id)) throw new Error(`${id}: not a run id`);
@@ -186,9 +164,8 @@ async function main() {
   const config = hostsFile();
   const [cmd, ...rest] = positionals;
   if (cmd === "result" || cmd === "status") {
-    const name = values.host && values.host !== "auto" ? values.host : config.default;
+    const name = pickHost(config, values.host);
     const host = config.hosts[name];
-    if (!host) throw new Error(`no host ${name}`);
     if (cmd === "status") {
       const r = ssh(host, `${host.sudo ? "sudo -n " : ""}polvo-checks --status`);
       process.stdout.write(`${name}\n${r.stdout}${r.stderr}`);
@@ -215,8 +192,7 @@ async function main() {
     throw new Error(
       `${values.ref}'s scripts/checks.mjs has no --scope (older than step checks): merge the branch that brought it, or run --scope full`,
     );
-  const free = (name) => hasFreeSlot(config.hosts[name]);
-  const name = pickHost(config, values.host ?? (config.overflow ? "auto" : config.default), scope, free);
+  const name = pickHost(config, values.host);
   const host = config.hosts[name];
 
   // The commits into the mirror, under refs/polvo-checks/<sha> (the clones there fetch those).

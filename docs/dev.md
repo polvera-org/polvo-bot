@@ -316,10 +316,9 @@ per job and shards of the big suites follow the CPUs and memory of the limit (`s
 `checks.mjs`; `--cap`, `--workers` and `--shards` override it), and the runs of all slots share
 that many jobs at once (token files in `out/tokens/`): three runs load the host like one, each
 going slower. The serial lane waits for the other slots' parallel stages, so its timing tests
-still run alone. A host that also serves something else (the owner's live stack)
-takes `step` runs only, with a lower `--limit`: set `scopes` and `limit` for it in the hosts file;
-`--host auto` (the default when the file names an `overflow` host) sends a step there when every
-slot of the default host is busy.
+still run alone. Every run goes to the hosts file's default host; `--host <name>` sends one to
+another listed host by hand (a fallback while the default is kept idle), with that host's
+`limit`.
 
 ## CI on GitHub
 
