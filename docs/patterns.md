@@ -53,7 +53,9 @@ patch, delete.
    `apps/web/src/mock/domains/<domain>.ts`.
 9. **Tests.** A contract test in `apps/api/test/contract/<domain>.test.ts` (copy
    `skills.test.ts`). It drives the real server with the web app's own client and parses each
-   answer with the shared schema.
+   answer with the shared schema. A new or changed route also changes
+   `apps/api/test/fixtures/route-table.txt`: rewrite it with `POLVO_UPDATE_ROUTE_TABLE=1 pnpm
+   --filter @polvo/api exec vitest run test/route-table.test.ts` and commit the diff.
 10. **Docs.** Add the route to the table in `apps/api/README.md`.
 
 A streaming route: copy `GET /api/runs/:id/events` in `apps/api/src/routes/runs.ts` and use
