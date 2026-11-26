@@ -5,7 +5,7 @@ import type { FakeHarness } from "@polvo/kernel/testing";
 import { getRun, getSession } from "@polvo/db";
 import { z } from "zod";
 
-import type { RunScope } from "../../src/index.js";
+import type { PullRequestProposals, RunScope } from "../../src/index.js";
 import { owner, startEngine } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -107,6 +107,21 @@ describe.skipIf(!reachable)("the extension point", () => {
           ],
         }),
       ).toThrow();
+  });
+
+  it("takes one provider of pull request proposals: a second one throws at extend", () => {
+    const never = () => Promise.reject(new Error("not called in this test"));
+    const pullRequests: PullRequestProposals = {
+      refuse: never,
+      propose: never,
+      approveFromCard: never,
+    };
+    t.engine.extend({ name: "test-proposals", pullRequests });
+    expect(() => t.engine.extend({ name: "other-proposals", pullRequests })).toThrow(
+      'pull request proposals are already provided by "test-proposals"',
+    );
+    // Refused whole: the name is still free for an extension without them.
+    expect(() => t.engine.extend({ name: "other-proposals" })).not.toThrow();
   });
 
   it("serves a host tool through the proxy, and a child run rolls its cost up to its parent", async () => {

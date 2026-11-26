@@ -143,7 +143,7 @@ export async function startCrew(o: CrewOptions): Promise<Crew> {
     async settle() {
       for (let i = 0; i < 3; i++) {
         await t.engine.idle();
-        await t.engine.internals.actions.proposals.idle();
+        await orch.proposals.idle();
         await orch.idle();
       }
       await t.engine.idle();

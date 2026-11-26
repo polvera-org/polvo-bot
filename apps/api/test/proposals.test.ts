@@ -56,7 +56,7 @@ describe.skipIf(!reachable)("proposal routes", () => {
     for (let i = 0; i < 3; i++) {
       await w.engine.idle();
       await orch.idle();
-      await w.engine.proposals.idle();
+      await orch.proposals.idle();
     }
   };
   const stackOf = async (threadId: string): Promise<ProposalDto[]> => {

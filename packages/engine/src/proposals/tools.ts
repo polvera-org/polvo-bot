@@ -14,14 +14,14 @@ import type { KeyedMutex } from "@polvo/workspaces";
 import { z } from "zod";
 
 import type { Engine } from "../compose/index.js";
-import type { EngineExtension, HostTool, HostToolResult } from "../extension/index.js";
+import type { HostTool, HostToolResult } from "../extension/index.js";
 import { reasonsInWords } from "../orchestration/limits.js";
 import { childOf } from "../orchestration/service.js";
 import type { RunScope } from "../tools/scope.js";
 import { refuse, refusalOf, sentences } from "./refusals.js";
 import type { ProposalToolRefusal } from "./refusals.js";
 import { PROPOSAL_BODY_MAX, PROPOSAL_TITLE_MAX, isWaiting } from "./service.js";
-import type { ProposalActor, ProposalView } from "./service.js";
+import type { ProposalActor, ProposalView, Proposals } from "./service.js";
 
 const proposalField = z
   .string()
@@ -196,9 +196,14 @@ export interface ProposalToolsOptions {
   leadLocks?: KeyedMutex;
 }
 
-export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): HostTool[] {
+/** The tools' options and the service they call (`createProposalExtension` makes it). */
+export interface ProposalToolsDeps extends ProposalToolsOptions {
+  proposals: Proposals;
+}
+
+export function proposalTools(engine: Engine, o: ProposalToolsDeps): HostTool[] {
   const { actions, deps } = engine.internals;
-  const proposals = actions.proposals;
+  const { proposals } = o;
   const redact = (s: string) => deps.redactor.redact(s);
   const log = deps.log.child({ area: "proposals" });
   const locked = <T>(key: string, fn: () => Promise<T>): Promise<T> =>
@@ -585,21 +590,12 @@ export function proposalsGuide(): string {
 }
 
 /**
- * The `proposals` extension: the tools above, and the guide for a chat that may propose (a lead or
- * a root chat with a repository folder; a child's lead proposes for it).
+ * The guide for a run that may propose (a lead or a root chat with a repository folder; a child's
+ * lead proposes for it). Null for any other run.
  */
-export function createProposalExtension(
-  engine: Engine,
-  o: ProposalToolsOptions = {},
-): EngineExtension {
-  return {
-    name: "proposals",
-    hostTools: proposalTools(engine, o),
-    async guide(scope) {
-      // A computer run is not offered these tools (agent's computer design 7): no guide either.
-      if (scope.computer?.box) return null;
-      const chat = await chatOf(scope);
-      return chat && !chat.child ? GUIDE : null;
-    },
-  };
+export async function proposalsGuideFor(scope: RunScope): Promise<string | null> {
+  // A computer run is not offered these tools (agent's computer design 7): no guide either.
+  if (scope.computer?.box) return null;
+  const chat = await chatOf(scope);
+  return chat && !chat.child ? GUIDE : null;
 }

@@ -312,8 +312,9 @@ export const ENGINE_AREAS = {
   alone: ["safety"],
   /**
    * One line per accepted import (file to file, under root), with the reason. A new line is a
-   * reviewed change; the test fails on a line no import needs. `until`: the sub-step of step 3
-   * that removes it (02-engine-boundaries.spec.md); a line without one stays until Sandcrab.
+   * reviewed change; the test fails on a line no import needs, and on a line from the core or
+   * safety (those never get one). `until`: the change that removes a temporary line; a line
+   * without one stays until Sandcrab.
    */
   except: [
     // The run environment and harness operations into the core: accepted, not inverted.
@@ -326,11 +327,6 @@ export const ENGINE_AREAS = {
     { from: "testdb/index.ts", to: "runs/index.ts", why: "the EnvProvider type: testdb is an env provider for runs" },
     { from: "harness-login/file.ts", to: "runs/harness-state.ts", why: "ensureHarnessState; the ownership work in this file goes with Sandcrab" },
     { from: "harness-login/file.ts", to: "runs/untrusted-home.ts", why: "defaultHomeOps; runs/untrusted-home.ts is on Sandcrab's deleted list" },
-    // The core into product: temporary, each inversion of step 3 removes its lines.
-    { from: "sessions/actions.ts", to: "proposals/service.ts", why: "the session actions build the proposals service; the port replaces it", until: "3D" },
-    { from: "sessions/actions/ctx.ts", to: "proposals/service.ts", why: "the Proposals type of the actions' context; the port replaces it", until: "3D" },
-    { from: "sessions/actions/ctx.ts", to: "orchestration/refusals.ts", why: "refuseOnMergedChild's sentence; the refusal moves to orchestration/", until: "3D" },
-    { from: "compose/index.ts", to: "proposals/index.ts", why: "the Proposals type of Engine.proposals, which goes", until: "3D" },
   ],
 };
 export const engineAreas = [

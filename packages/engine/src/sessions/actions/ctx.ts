@@ -1,14 +1,7 @@
 // Session actions: the context the action modules share (health design 6.1), and the reads every
 // module uses: the session and checkout an action is about, the writeup, the published listeners.
 import type { Disposable, SpaceRef } from "@polvo/kernel";
-import {
-  getAgent,
-  getChildByThread,
-  getSession,
-  getSessionWorkspace,
-  getThread,
-  listAudit,
-} from "@polvo/db";
+import { getAgent, getSession, getSessionWorkspace, listAudit } from "@polvo/db";
 import type { Session } from "@polvo/db";
 import type { CheckoutRef, FilePatch, Release, Workspaces } from "@polvo/workspaces";
 
@@ -16,8 +9,6 @@ import type { EngineApprovals } from "../../approvals/index.js";
 import type { EngineAudit } from "../../audit/index.js";
 import type { Spaces } from "../../core/context.js";
 import { EngineError } from "../../core/errors.js";
-import { MERGED_INTO_LEAD_REFUSAL, sentences } from "../../orchestration/refusals.js";
-import type { Proposals } from "../../proposals/service.js";
 import type { SecretRedactor } from "../../redact/index.js";
 import type { IsComputerRun } from "../adopt.js";
 import type { PublishedInfo } from "../errors.js";
@@ -42,8 +33,6 @@ export interface SessionActionsCtx {
     fetchedAt: Map<string, number>;
     published: Set<(space: SpaceRef, info: PublishedInfo) => void | Promise<void>>;
   };
-  /** Made by the factory after the context, with the actions it reads chats' copies with. */
-  proposals: Proposals;
 }
 
 /**
@@ -160,30 +149,6 @@ export async function load(
   const folder = await getSessionWorkspace(space, session.id, workspaceId);
   if (!folder) throw new EngineError("no_checkout", "This chat has no checkout of that folder.");
   return { rt, session, ref: extraCheckoutRefOf(c.spaces, rt, folder), folder };
-}
-
-/**
- * A stacked child its lead merged has no copy or branch left: its work is in the lead's branch
- * and goes out with the lead's pull request. Said as that, not as "no workspace folder".
- */
-export async function refuseOnMergedChild(space: SpaceRef, session: Session): Promise<void> {
-  if (!session.threadId) return;
-  const threadId = session.threadId;
-  const merged = await (async () => {
-    const child = await getChildByThread(space, threadId);
-    if (child?.state !== "merged") return null;
-    const lead = await getThread(space, child.parentThreadId);
-    const leadAgent = lead?.agentId ? await getAgent(space, lead.agentId) : null;
-    const title = lead
-      ? lead.title.trim() || (lead.isDefault ? (leadAgent?.name ?? "the lead") : "New chat")
-      : "the lead's chat";
-    return { leadThreadId: child.parentThreadId, title };
-  })();
-  if (!merged) return;
-  throw new EngineError("refused", sentences.mergedIntoLead(merged.title), {
-    reason: MERGED_INTO_LEAD_REFUSAL,
-    leadThreadId: merged.leadThreadId,
-  });
 }
 
 export function need(ref: CheckoutRef | null): CheckoutRef {

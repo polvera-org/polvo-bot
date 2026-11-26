@@ -3,8 +3,10 @@
 // and opening a pull request are outward, so they go through an approval bound to the exact
 // branch, commit and remote (CHAT-27).
 //
-// Split by concern (health design 6.1): this file builds the context (`actions/ctx.ts`), makes the
-// proposals service with the actions it reads chats' copies with, and returns the public object.
+// Split by concern (health design 6.1): this file builds the context (`actions/ctx.ts`) and returns
+// the public object. Pull request proposals are not made here: the extension that provides them
+// (`pullRequests` on `SessionActionsDeps`) is read at each call, and builds its service from the
+// functions returned below.
 //
 //   actions/types.ts     public types              actions/ctx.ts            context, shared reads
 //   actions/checkout.ts  status, diff, commit      actions/pull-requests.ts  push, pull request
@@ -14,8 +16,6 @@ import type { Session, SessionWorkspace } from "@polvo/db";
 import type { CheckoutRef, FilePatch, Release } from "@polvo/workspaces";
 
 import type { SpaceRuntime } from "../core/context.js";
-import { isEngineError } from "../core/errors.js";
-import { createProposals } from "../proposals/service.js";
 import { neverComputerRun } from "./adopt.js";
 import {
   commit,
@@ -30,17 +30,10 @@ import {
   status,
 } from "./actions/checkout.js";
 import type { SessionActionsCtx } from "./actions/ctx.js";
-import {
-  checksOf,
-  load,
-  onPublished,
-  refuseOnMergedChild,
-  tellPublished,
-  writeupOf,
-} from "./actions/ctx.js";
+import { checksOf, load, onPublished, tellPublished, writeupOf } from "./actions/ctx.js";
 import { freshness, gitCredentialFor, prepareWorkspace, sync } from "./actions/folders.js";
 import { executeApproved, remoteNameFor, requestPr } from "./actions/pull-requests.js";
-import type { PrBinding, SessionActionsDeps } from "./actions/types.js";
+import type { SessionActionsDeps } from "./actions/types.js";
 import { createWriteups } from "./writeup.js";
 
 export type {
@@ -62,7 +55,7 @@ export type { PublishedInfo } from "./errors.js";
 
 export function createSessionActions(d: SessionActionsDeps) {
   const { spaces, workspaces, approvals, audit, redactor } = d;
-  const c = {
+  const c: SessionActionsCtx = {
     d,
     spaces,
     workspaces,
@@ -73,8 +66,8 @@ export function createSessionActions(d: SessionActionsDeps) {
     writeups: createWriteups({ ...(d.ask ? { ask: d.ask } : {}), redactor, log: d.log }),
     redactPatch: (p: FilePatch): FilePatch =>
       p.patch === null ? p : { ...p, patch: redactor.redact(p.patch) },
-    state: { fetchedAt: new Map(), published: new Set() } satisfies SessionActionsCtx["state"],
-  } as Omit<SessionActionsCtx, "proposals"> as SessionActionsCtx;
+    state: { fetchedAt: new Map(), published: new Set() },
+  };
   /** A module function with the context bound. */
   const bind =
     <A extends unknown[], R>(fn: (c: SessionActionsCtx, ...a: A) => R) =>
@@ -103,48 +96,7 @@ export function createSessionActions(d: SessionActionsDeps) {
     folder: SessionWorkspace | null = null,
   ) => discardRef(c, space, { session, ref, folder }, o);
 
-  // Proposals (pr-proposals design 2.3) read and commit the chat's copy with the actions above.
-  c.proposals = createProposals({
-    workspaces,
-    credentials: d.credentials,
-    audit,
-    redactor,
-    events: d.events,
-    log: d.log.child({ area: "proposals" }),
-    session: {
-      load: bind(load),
-      commitRef: commitRefOf,
-      writeupOf: bind(writeupOf),
-      checksOf: bind(checksOf),
-      remoteNameFor: bind(remoteNameFor),
-      refuseOnMergedChild,
-      rangeDiff: bind(rangeDiff),
-      tellPublished: bind(tellPublished),
-    },
-  });
-  const proposals = c.proposals;
-  // The owner denied the card of a proposal: the proposal is rejected. Expired or cancelled cards
-  // leave it proposed, on the lead chat, for a later decision.
-  approvals.onResolved((space, approval) => {
-    const b = approval.binding as PrBinding | null;
-    if (approval.status !== "denied" || approval.origin.kind !== "session_action" || !b?.proposalId)
-      return;
-    return proposals
-      .decide(space, b.proposalId, {
-        decision: "reject",
-        by: { userId: approval.decidedBy ?? "" },
-      })
-      .then(
-        () => undefined,
-        (err: unknown) => {
-          if (!isEngineError(err, "not_open"))
-            d.log.warn({ err }, "a denied proposal card was not applied");
-        },
-      );
-  });
-
   return {
-    proposals,
     load: bind(load),
     status: bind(status),
     freshness: bind(freshness),
@@ -164,6 +116,11 @@ export function createSessionActions(d: SessionActionsDeps) {
     listStale,
     saveAttachment: bind(saveAttachment),
     prepareWorkspace: bind(prepareWorkspace),
+    // What pull request proposals read and tell chats with (`proposals/extension.ts`).
+    writeupOf: bind(writeupOf),
+    checksOf: bind(checksOf),
+    remoteNameFor: bind(remoteNameFor),
+    tellPublished: bind(tellPublished),
   };
 }
 

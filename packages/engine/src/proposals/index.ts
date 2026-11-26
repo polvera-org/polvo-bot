@@ -1,13 +1,13 @@
 // Pull request proposals (pr-proposals design 2): a chat's branch, pinned at a commit, that goes
 // out as a pull request once the owner approves it, stacked on its lead's when it is a stacked
-// child's. The service is made with the session actions (it reads and commits chats' copies with
-// them): `engine.internals.actions.proposals`. The agent tools (S6), the routes (S7) and the
-// watcher (S8, `watch.ts`) use the functions below. `createOrchestration` starts the watcher and
-// stops it with `dispose`.
+// child's. The service is made by `createProposalExtension` (extension.ts) from the session
+// actions it reads and commits chats' copies with, and is `orchestration.proposals`. The agent
+// tools (S6), the routes (S7) and the watcher (S8, `watch.ts`) use the functions below.
+// `createOrchestration` starts the watcher and stops it with `dispose`.
 //
-// The agent's tools and guide are the `proposals` extension (`createProposalExtension`, tools.ts).
-// `createOrchestration` registers it with the engine, so it comes with orchestration wherever that
-// is registered (the API, the tests' crews), with the lead chats' lock shared.
+// The agent's tools and guide, and the owner's card (`pullRequests`), are the `proposals`
+// extension. `createOrchestration` registers it with the engine, so it comes with orchestration
+// wherever that is registered (the API, the tests' crews), with the lead chats' lock shared.
 export {
   PROPOSAL_BODY_MAX,
   PROPOSAL_LIVE_PER_LEAD,
@@ -54,8 +54,9 @@ export {
   stackOrder,
 } from "./stack.js";
 export type { ResolvedBase } from "./stack.js";
+export { createProposalExtension } from "./extension.js";
+export type { ProposalExtension } from "./extension.js";
 export {
-  createProposalExtension,
   gitStatusInput,
   lineOfProposal,
   listPullRequestsInput,
@@ -68,6 +69,7 @@ export {
 } from "./tools.js";
 export type {
   ProposalLine,
+  ProposalToolsDeps,
   ProposalToolsOptions,
   ProposePullRequestInput,
   UpdatePullRequestInput,

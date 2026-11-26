@@ -42,7 +42,7 @@ describe.skipIf(!reachable)("pull request watcher", () => {
   let t: Crew;
   let restore: () => void;
   let credentialId: string;
-  const p = (): Proposals => t.engine.internals.actions.proposals;
+  const p = (): Proposals => t.orch.proposals;
   const by = () => ({ userId: t.ownerId });
   /** What a card shows now: its commit and its text version. */
   const seenOf = (v: { tipSha: string; textVersion: string }) => ({ tipSha: v.tipSha, textVersion: v.textVersion });
