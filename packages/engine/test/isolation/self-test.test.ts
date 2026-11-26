@@ -21,7 +21,7 @@ import {
 } from "../../src/isolation/index.js";
 import type { IsolationSelfTestOptions } from "../../src/isolation/index.js";
 import { isolationProven } from "../../src/isolation/self-test.js";
-import { A, DATA, IN_CONTAINER, LAST, OUTSIDE_POOL, UNTRUSTED_LAST } from "./support.js";
+import { A, DATA, IN_CONTAINER, LAST, OUTSIDE_POOL, UNTRUSTED } from "./support.js";
 
 const CONFIG = {
   isolation: "users" as const,
@@ -35,7 +35,7 @@ const selfTest = (o: Partial<IsolationSelfTestOptions> = {}) =>
     config: CONFIG,
     probeAs: A,
     lastPoolAs: LAST,
-    sandboxAs: UNTRUSTED_LAST,
+    sandboxAs: UNTRUSTED,
     egressPort: 4422,
     // The running API's socket for sandbox steps: the sandbox line also runs a step's network.
     egressSocket: path.join(DATA, "untrusted", "egress.sock"),
