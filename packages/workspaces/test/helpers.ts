@@ -13,6 +13,8 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { createLocalLauncher } from "@polvo/kernel/harness";
+
 import { createWorkspaces, type CheckoutRef, type Workspaces } from "../src/index.js";
 
 const IDENT = {
@@ -160,7 +162,7 @@ export function onFirstMove(
   const ws = createWorkspaces({
     dataDir: f.data,
     allowLocalRemotes: true,
-    setprivBin: setprivOnFirstMove(dir, first),
+    launcher: createLocalLauncher({ bins: { setpriv: setprivOnFirstMove(dir, first) } }),
   });
   const runAs = { uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0 };
   return { ws, ref: { ...c, runAs }, cleanup: () => rmSync(dir, { recursive: true, force: true }) };

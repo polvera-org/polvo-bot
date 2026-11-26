@@ -5,7 +5,7 @@ import { chmod, chown, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/p
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { SETPRIV_BIN, execCapture } from "@polvo/kernel/harness";
+import { SETPRIV_BIN, createLocalLauncher, execCapture } from "@polvo/kernel/harness";
 import { createWorkspaces } from "@polvo/workspaces";
 
 import { afterAll, afterEach, describe, expect, it } from "vitest";
@@ -239,7 +239,7 @@ async function countingWorkspaces(): Promise<{
     { mode: 0o755 },
   );
   return {
-    ws: createWorkspaces({ dataDir: DATA, setprivBin: bin }),
+    ws: createWorkspaces({ dataDir: DATA, launcher: createLocalLauncher({ bins: { setpriv: bin } }) }),
     entered: async () =>
       (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean).length,
   };

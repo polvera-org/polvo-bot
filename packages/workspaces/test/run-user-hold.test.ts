@@ -6,7 +6,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { addRunUserHold } from "@polvo/kernel/harness";
+import { addRunUserHold, createLocalLauncher } from "@polvo/kernel/harness";
 import { afterAll, describe, expect, test } from "vitest";
 
 import { exec } from "../src/proc.js";
@@ -18,6 +18,7 @@ writeFileSync(
   '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n',
 );
 chmodSync(fakeSetpriv, 0o755);
+const launcher = createLocalLauncher({ bins: { setpriv: fakeSetpriv } });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("exec holds the run user (review N2)", () => {
@@ -33,7 +34,7 @@ describe("exec holds the run user (review N2)", () => {
         const out = await exec("/bin/sh", ["-c", "echo ran"], {
           env: { PATH: "/usr/bin:/bin" },
           runAs: { uid: 61001, gid: 61001 },
-          setprivBin: fakeSetpriv,
+          launcher,
         }).then((r) => {
           events.push("closed");
           return r;
@@ -63,7 +64,7 @@ describe("exec holds the run user (review N2)", () => {
       const running = exec("/bin/sh", ["-c", "true"], {
         env: { PATH: "/usr/bin:/bin" },
         runAs: { uid: 61001, gid: 61001 },
-        setprivBin: fakeSetpriv,
+        launcher,
       }).then(() => {
         spawned = true;
       });

@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { NO_USERNS, PYTHON_BIN } from "@polvo/kernel/harness";
+import { NO_USERNS, PYTHON_BIN, createLocalLauncher } from "@polvo/kernel/harness";
 import { createWorkspaces } from "@polvo/workspaces";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -134,7 +134,7 @@ describe("purge: users isolation", () => {
     const log = path.join(bin, "calls.log");
     const setpriv = path.join(bin, "setpriv");
     writeFileSync(setpriv, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n`, { mode: 0o755 });
-    const ws = createWorkspaces({ dataDir: root, setprivBin: setpriv });
+    const ws = createWorkspaces({ dataDir: root, launcher: createLocalLauncher({ bins: { setpriv } }) });
     const home = path.join(root, "agent-home", HEX);
     mkdirSync(path.join(home, ".cache"), { recursive: true });
     symlinkSync(outside, path.join(home, "escape"));

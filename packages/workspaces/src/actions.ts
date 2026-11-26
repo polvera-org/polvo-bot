@@ -27,7 +27,7 @@ export function createActionOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
     maxPatchBytes,
     maxDiffBytes,
     maxPatchFiles,
-    setprivBin,
+    launcher,
     isHidden,
     mirrorLocks,
     indexLocks,
@@ -81,7 +81,7 @@ export function createActionOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
       await indexLocks.run(s.index, async () => {
         const G = (args: string[]) =>
           git(args, {
-            setprivBin,
+            launcher,
             gitDir: s.mirror,
             workTree: s.checkout,
             extraEnv: { GIT_INDEX_FILE: s.index },
@@ -136,7 +136,7 @@ export function createActionOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
                 literal(clean),
               ],
               {
-                setprivBin,
+                launcher,
                 gitDir: s.mirror,
                 workTree: s.checkout,
                 extraEnv: { GIT_INDEX_FILE: s.index },

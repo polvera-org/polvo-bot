@@ -124,9 +124,8 @@ export const noSpawn = [
   // lines when the file goes through the launcher; the list is empty, and deleted, after 2f.
   {
     files: [
-      // 2b
-      "packages/workspaces/src/proc.ts",
-      // 2c
+      // 2c (privileged.ts: privilegedCommand, for the engine's checks and sandbox below)
+      "packages/workspaces/src/privileged.ts",
       "packages/engine/src/checks/index.ts",
       "packages/engine/src/sandbox/slot-procs.ts",
       "packages/engine/src/sandbox/slot-copy.ts",
