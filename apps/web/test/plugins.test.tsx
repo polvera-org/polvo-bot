@@ -530,7 +530,7 @@ describe("the harness CLI this server installs (the mock plays the workspace con
   it("says which version is installed when it is", async () => {
     renderApp("/plugins/claude", polvera);
     expect(
-      await screen.findByText("Claude Code 2.1.322 is installed on this server."),
+      await screen.findByText("Claude Code 2.1.332 is installed on this server."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Install Claude Code/ })).toBeNull();
   });
@@ -542,12 +542,12 @@ describe("the harness CLI this server installs (the mock plays the workspace con
     expect(banner.closest(".polvo-banner")).toHaveClass("polvo-banner--warning");
     await user.click(screen.getByRole("button", { name: "Install Claude Code" }));
     expect(
-      await screen.findByText("Installing Claude Code 2.1.322 on this server."),
+      await screen.findByText("Installing Claude Code 2.1.332 on this server."),
     ).toBeInTheDocument();
     expect(await screen.findByText(/^(Downloading|Checking the download)/)).toBeInTheDocument();
     expect(
       await screen.findByText(
-        "Claude Code 2.1.322 is installed on this server.",
+        "Claude Code 2.1.332 is installed on this server.",
         {},
         { timeout: 6000 },
       ),
@@ -561,7 +561,7 @@ describe("the harness CLI this server installs (the mock plays the workspace con
     await openIn("install_fails");
     await user.click(await screen.findByRole("button", { name: "Install Claude Code" }));
     const title = await screen.findByText(
-      "Claude Code 2.1.322 was not installed.",
+      "Claude Code 2.1.332 was not installed.",
       {},
       { timeout: 6000 },
     );
