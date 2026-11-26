@@ -175,6 +175,7 @@ interrupted. A run with no database suite on Postgres in its scope starts none.
 ```sh
 pnpm checks                          # what you changed (vs origin/dev) and what depends on it
 pnpm checks --base origin/main       # the same against another base
+pnpm checks --scope step             # a flow step: changed packages' tests on SQLite, narrowed
 pnpm checks --all                    # everything (by hand only)
 pnpm checks --only engine --only db  # these packages (name, folder, or the name's last part)
 pnpm checks --backends sqlite        # the database suites on SQLite only
@@ -182,8 +183,15 @@ pnpm checks --detach                 # in the background: prints where the summa
 pnpm checks --dry-run                # the plan, run nothing
 ```
 
-On the shared check host, start it through the launcher, as root (below):
-`polvo-checks --ref origin/<branch> --detach`.
+On a check host, start it through the launcher, as root (below):
+`polvo-checks --ref origin/<branch> --detach`. From a laptop, `node scripts/checks-remote.mjs`
+sends a commit to a check host and starts it there ([docs/dev.md](docs/dev.md#checks-on-a-check-host)).
+
+`--scope full` (the default) is what is described below. `--scope step` is for each step of a
+flow: the same build, lint and typecheck, but only the changed packages' tests on SQLite, and in
+`@polvo/engine`, `@polvo/api` and `@polvo/web` only the test files related to what changed since
+the merge base (`vitest --changed`). Its summary says `STEP CHECK, NOT A FULL PASS`; run
+`--scope full` once on the merged branch.
 
 By default it checks what changed since the merge base with `origin/dev` (committed or not),
 exactly as CI scopes it (`scripts/ci-scope.mjs`). **Only the changed packages are tested**: a
@@ -194,15 +202,19 @@ tests and the root lint, and no package's tests; a root config (the lockfile, `p
 `turbo.json`, a `tsconfig`, `eslint.config.js`, `vitest.shared.ts`) also typechecks every package. `pnpm checks --all` checks everything, by hand
 only: nothing runs it by default, here or in CI.
 
-**It takes up to 90% of the machine.** The check host also runs the app, which keeps the rest.
+**It takes up to 90% of the machine** by default. A shared check host also runs the app, which
+keeps the rest; a dedicated host sets its own default (`--limit` of setup.sh, and `--reserve-mb`
+for the memory it never takes).
 The whole run (the script, every process it starts and its Postgres container) runs in the
 systemd slice `polvo_checks.slice`, capped at 90% of the CPUs (`CPUQuota`) and 90% of the memory
-but never more than all but 1 GB (`MemoryMax`, no swap), at nice 19 and idle IO priority. CPU
+but never more than all but 1 GB, or the host's reserve (`MemoryMax`, no swap), at nice 19 and idle IO priority. CPU
 yields to the app: under contention the app's processes win. Memory does not: the run holds what
 it allocates up to its ceiling, so the app is sure of the 1 GB left and of nothing more, and with
 no swap a host that runs out kills a process; the run's processes are the likelier pick
-(`oom_score_adj` 500). The number of jobs at once and vitest's workers follow from the share of
-the machine's CPUs. `--limit 50%` changes the share (or `POLVO_CHECKS_LIMIT`), `--memory MB` the
+(`oom_score_adj` 500). The number of jobs at once, vitest's workers and the shards of the big
+suites follow from the share of the machine's CPUs and the memory (`sizing()`; `--cap`,
+`--workers`, `--shards engine=6,api=4` override them); the runs of a host's slots share that many
+jobs at once. `--limit 50%` changes the share (or `POLVO_CHECKS_LIMIT`), `--memory MB` the
 memory ceiling. `--limit priority` sets no CPU quota but the lowest CPU and IO weight: the run
 only gets the CPU the app leaves idle (memory: half by default). `--limit none` runs without a
 slice (a laptop, CI). The summary prints the limit in force, the run's peak memory and any
@@ -215,32 +227,39 @@ own: with a small `--limit` (20% of a 7.7 GB host is 1.59 GB), give that run `--
 branch's code, so `scripts/checks.mjs` never runs as root (it refuses), and without the launcher
 it refuses any limit but `none`. The launcher,
 [`deploy/checks/polvo-checks`](deploy/checks/polvo-checks), installed root-owned as
-`/usr/local/sbin/polvo-checks`, is the only part root runs: it sets the slice, takes the lock,
+`/usr/local/sbin/polvo-checks`, is the only part root runs: it sets the slice, takes a slot,
 and runs `node scripts/checks.mjs` as `polvo-checks`, a system user in neither the `docker` nor
 the `sudo` group, with no new privileges and an empty environment. It starts Postgres, with fixed
 arguments, only when checks.mjs asks for it: one byte into a FIFO under `/opt/polvo/checks/run/`
 that only the checks user's group may write, answered with the URL in a root-owned file there.
 Root reads that one byte and nothing else the checks user wrote. A ref whose checks.mjs predates
-this gets Postgres up front, as before. That user's clone is `/opt/polvo/checks/repo`; it fetches from a bare mirror the
-owner's account refreshes from GitHub at each start, so `polvo-checks` holds no credential. It
-takes checks.mjs's options except `--dir` and `--lock` (fixed). Set it up once with
-[`deploy/checks/setup.sh`](deploy/checks/setup.sh) (as root, from a checkout you trust: read both
-files first). With `--ref`, checks.mjs checks the ref out and then runs that ref's own
-checks.mjs, so its scope rules and serial lane apply.
+this gets Postgres up front, as before. That user's clones are `/opt/polvo/checks/repo` (and
+`repo-<n>` for slot n); they fetch from a bare mirror that the owner's account refreshes from
+GitHub at each start (`--fetch-user`), or, on a host that must hold no credential
+(`--push-user`), that a laptop pushes commits into over ssh (`refs/polvo-checks/<sha>`), so
+`polvo-checks` holds no credential. It takes checks.mjs's options except `--dir` and `--lock`
+(fixed). Set it up once with [`deploy/checks/setup.sh`](deploy/checks/setup.sh) (as root, from a
+checkout you trust: read both files first). With `--ref`, the launcher checks the ref out in the
+slot's clone (as the checks user, git hooks off) and runs that ref's own checks.mjs, so its scope
+rules and serial lane apply.
 
-It takes a lock (`/opt/polvo/checks.lock`, or `--lock`), so two runs on one machine queue instead
-of slowing each other down, and it refuses to start with less than 5 GB free. Logs, vitest's JSON
+It takes a lock (`/opt/polvo/checks.lock`, or `--lock`), so two runs in one checkout queue
+instead of slowing each other down, and it refuses to start with less than 5 GB free. Through the
+launcher the lock is a slot's: a host with `--slots 3` runs three checks at once, each in its own
+clone with its own temp folder and Postgres, and a fourth waits for a free slot. Logs, vitest's JSON
 reports and the summary go to `~/.cache/polvo-checks/runs/<id>/` (`--dir`; temp files under
 `/var/tmp/polvo-checks-<user>/`, outside any home folder); through the launcher, to
-`/opt/polvo/checks/out/runs/<id>/` (temp files in `/opt/polvo/checks/tmp/`). `latest` points at
+`/opt/polvo/checks/out/runs/<id>/` (temp files in `/opt/polvo/checks/tmp/<slot>/`, a tmpfs with
+setup.sh's `--tmpfs-mb`, which also puts each run's Postgres data in memory). `latest` points at
 the newest run. `summary.txt` has the time of each stage and job, the tests passed, failed and skipped
 per package and backend, the peak load and the verdict; `exit-code` appears when the run is over
 (0 green, 1 a failure). A test file that failed is run again alone at the end: "passes alone"
 means it failed from load, which is still red, and a sign it belongs in the serial lane.
 
 How it orders the work: the build, typecheck, lint and every test job (package × backend; with
-more than one job at once the engine and the API split into shards) share one concurrency cap
-(`--cap`, from the limit), longest job first, timed from the last run. Tests that need no build
+more than one job at once the engine and the API split into shards, and the web app too on a
+large host) share one concurrency cap (`--cap`, from the limit), longest job first, timed from the
+last run. With a cap of 4 or more, typecheck and lint check several packages at once (up to 4). Tests that need no build
 start while the build runs. Most packages' tests run with vitest's `isolate: false` (each config says
 why; not the API's composed-server suites, the Cursor plugin or the jsdom ones): a worker keeps its modules between files, which cut
 the engine's collect time tenfold.
@@ -248,7 +267,9 @@ the engine's collect time tenfold.
 **The serial lane.** A few test files measure time (the sandbox's bounds) or test the machine's
 walls; under a loaded CPU they fail without being broken. They are listed in
 [`scripts/test-lanes.mjs`](scripts/test-lanes.mjs) and run at the end, one job at a time, with
-nothing else running (once per package, on the first backend: none of them reads the database). CI does the same: each test job runs them as a separate step after the rest.
+nothing else running (once per package, on the first backend: none of them reads the database), and
+not beside another slot's parallel stage either (a shared lock, `serial.lock` in the runs' folder,
+that the serial stage takes alone, waiting at most 10 minutes). CI does the same: each test job runs them as a separate step after the rest.
 To move a test there, add its folder (`"test/x/"`) or its file (`"test/x.test.ts"`) under its
 package in that file, with a comment saying why. Fix the test first when you can: the lane is for
 tests whose subject is time or load, not for hiding a race.
