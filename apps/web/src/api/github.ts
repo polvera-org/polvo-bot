@@ -84,6 +84,24 @@ export const retryGithubAnswerPost = (id: string) =>
     method: "POST",
   });
 
+/** The pull request a queue entry asks to review again (`QueueEntry.retry`). */
+export interface GithubPullRef {
+  owner: string;
+  repo: string;
+  number: number;
+}
+
+/**
+ * Runs the repository's automation again on a pull request's current commit ("Review again" on the
+ * Review page). The answer has the run's first ledger rows: one that is `skipped` or `failed`
+ * says the review did not start, and why (`message`); none, that it had not reached its review yet.
+ */
+export const reviewGithubPullAgain = (pull: GithubPullRef) =>
+  request<GithubRunDto[]>(`${repoPath(`${pull.owner}/${pull.repo}`)}/pulls/${pull.number}/run`, {
+    method: "POST",
+    body: {},
+  });
+
 /** Check commands named after the repo's own scripts; the owner picks what to add. */
 export const getGithubCheckSuggestions = (fullName: string) =>
   request<GithubCheckSuggestionsDto>(`${repoPath(fullName)}/check-suggestions`);
@@ -184,6 +202,18 @@ export function useAnswerGithubQuestion() {
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: GithubAnswerInput }) =>
       answerGithubQuestion(id, body),
+    onSettled: async () => {
+      await invalidate("review");
+      await invalidate("github");
+    },
+  });
+}
+
+/** A review asked for again changes the review queue: it is read again whatever the outcome. */
+export function useReviewGithubPullAgain() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: reviewGithubPullAgain,
     onSettled: async () => {
       await invalidate("review");
       await invalidate("github");

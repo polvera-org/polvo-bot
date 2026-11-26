@@ -43,7 +43,7 @@ import {
   type ManagedKind,
 } from "../fixtures/github";
 import { defaultRuntime, type PluginRuntimeRow } from "../fixtures/plugins";
-import { GITHUB_QUEUE_SPACE, githubQueueEntries } from "../fixtures/githubQueue";
+import { GITHUB_QUEUE_SPACE, githubQueueEntries, githubReviewAgain } from "../fixtures/githubQueue";
 import { conflict, HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
 import { T, type AgentRow, type AutomationRow, type AutomationRunRow } from "../types";
 import { enabledPlugins } from "./plugins";
@@ -59,6 +59,8 @@ import { inSpace } from "./util";
 const STATE = "githubState";
 /** Questions of the review queue answered here (`fixtures/githubQueue.ts`), by id. */
 const ANSWERED = "githubAnswered";
+/** Stopped pull requests of the review queue whose review started again, by the entry's id. */
+const REVIEWING = "githubReviewing";
 const SOURCES = "automationSources";
 const RUNTIME = "pluginRuntime";
 const BASE = "/plugins/github";
@@ -383,6 +385,18 @@ export function answeredGithubQuestions(ctx: MockContext): Set<string> {
   );
 }
 
+/** The queue's stopped pull requests reviewed again in this space: under way. */
+export function reviewingGithubPulls(ctx: MockContext): Set<string> {
+  const space = ctx.space();
+  return new Set(
+    ctx.db
+      .table<{ id: string; space: string }>(REVIEWING)
+      .all()
+      .filter((r) => r.space === space)
+      .map((r) => r.id),
+  );
+}
+
 /** The mock's stand-in for GitHub refusing the bot's reply: a note that says "offline". */
 const OFFLINE = /offline/i;
 const NOT_POSTED = "Saved in Polvo, but it could not be posted on GitHub. The fix still starts from it.";
@@ -412,6 +426,17 @@ export const routes = [
     table.update(row.id, { posted: true });
     return { posted: true, message: null };
   }),
+
+  // "Review again" on a stopped pull request of the review queue (`fixtures/githubQueue.ts`): the
+  // run's ledger row, as the real route answers it. Any other pull request is not open here.
+  route("POST", `${BASE}/repos/:owner/:repo/pulls/:number/run`, (ctx): GithubRunDto[] => {
+    const pull = { repo: `${ctx.params.owner}/${ctx.params.repo}`, number: Number(ctx.params.number) };
+    const out = ctx.space() === GITHUB_QUEUE_SPACE ? githubReviewAgain(new Date(ctx.now()), pull, () => ctx.uuid()) : null;
+    if (!out) throw conflict("That pull request is not open.");
+    const table = ctx.db.table<{ id: string; space: string }>(REVIEWING);
+    if (out.starts && !table.get(out.starts)) table.insert({ id: out.starts, space: ctx.space() });
+    return [out.run];
+  }, 201),
 
   route("GET", `${BASE}/overview`, (ctx) => overviewOf(ctx, load(ctx))),
 
