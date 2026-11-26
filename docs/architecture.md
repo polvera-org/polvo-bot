@@ -76,17 +76,23 @@ agent's computer gets inside the image, [README](../deploy/agent/README.md)) and
 
 - `base` imports nothing. Every other package may import it; its `.` entry runs in the browser
   too, and `@polvo/base/node` is for server code only.
-- `kernel` imports `base` only. Plugins import `kernel` and never the engine.
+- `kernel` imports `base` only. Plugins import `kernel` and never the engine. The Claude Code,
+  Codex and Antigravity plugins also import `acp`; the GitHub plugin imports `db`,
+  `automations` and `shared`; the research plugin imports `db`, `automations` and `web-tools`.
 - `engine` imports `kernel`, `db` and `workspaces`. It does not import Fastify, a plugin or
   `shared`.
-- `automations` and `pages` import `kernel` and `db`. They reach the engine only through the
-  kernel's service keys.
+- `automations` imports `kernel`, `db` and `shared`; `pages` imports `kernel`, `db` and
+  `site-kit`. They reach the engine only through the kernel's service keys.
 - `shared` and `router` import `zod` and `base` only.
 - `apps/api` is the only place that imports everything and wires it together.
 - `apps/web` imports `shared` and `ui`. It never imports a server package.
 
 Across packages, import the public entry (`@polvo/<pkg>`) only. ESLint refuses
 `@polvo/*/src` and `@polvo/*/dist/*`.
+
+A package's edges are the workspace packages in its `package.json`. `scripts/package-edges.mjs`
+(part of `pnpm lint:root`) checks three of them: only `apps/api` depends on `engine` or on a
+plugin, and `kernel` depends on `base` only. The other lines above are kept by review.
 
 ## Ports and processes
 
