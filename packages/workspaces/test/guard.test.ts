@@ -7,6 +7,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   readlinkSync,
@@ -15,6 +16,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -137,5 +139,25 @@ describe("folder guards", () => {
     // Nothing guessed: not even the file it could have put back.
     expect(filesOf(c.checkoutPath)).toEqual(after);
     await g.close();
+  });
+
+  test("a folder swapped for a link outside the checkout: refused, nothing written through it", async () => {
+    const { c, at } = await dirty();
+    const g = await f.ws.guardFolder(c);
+    const outside = mkdtempSync(path.join(os.tmpdir(), "guard-outside-"));
+    try {
+      rmSync(at("src"), { recursive: true, force: true });
+      symlinkSync(outside, at("src"));
+      expect(await g.changed()).toEqual(expect.arrayContaining(["src", "src/app.ts"]));
+      const err = await g.restore().catch((e: unknown) => e);
+      expect(isWorkspaceError(err, "refused")).toBe(true);
+      expect((err as Error).message).toContain("outside the checkout");
+      // Nothing written outside, and the folder left as it is.
+      expect(readdirSync(outside)).toEqual([]);
+      expect(lstatSync(at("src")).isSymbolicLink()).toBe(true);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+      await g.close();
+    }
   });
 });

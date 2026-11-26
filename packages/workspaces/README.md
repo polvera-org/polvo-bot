@@ -113,7 +113,8 @@ paths `diff-tree` lists between the two states, as the harness user: what was no
 (`rm -f`), then each file back through a new file beside it (`tee`, `chmod +x` for 100755, `ln -s`
 for a link) renamed over the path (`mv -f`), after removing a link or an empty folder in its place.
 It refuses, before writing anything, when the branch moved, a changed file cannot be taken, a path
-is a submodule, or more than 500 paths changed. Empty folders the run made are left.
+is a submodule, a path's folder resolves (links followed) outside the checkout (a folder swapped
+for a link), or more than 500 paths changed. Empty folders the run made are left.
 
 ### Merges between chats (orchestration design 7)
 
