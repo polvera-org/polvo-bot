@@ -251,6 +251,8 @@ GET    /plugins/github/overview      GET /plugins/github/limits
 GET    /plugins/github/connection    POST /plugins/github/connection   DELETE /plugins/github/connection
 POST   /plugins/github/connection/check
 GET    /plugins/github/repos         PATCH /plugins/github/repos/:owner/:repo
+       (a PATCH that renders a repo's automation adds Wren and Bram from the Market's catalog
+        when the space lacks them, each one added with a line from the main agent, as the API)
 POST   /plugins/github/repos/:owner/:repo/pause   POST /plugins/github/pause
 POST   /plugins/github/repos/:owner/:repo/automation/reset   { discardEdits: true }
 GET    /plugins/github/runs?limit=&cursor=        GET /plugins/github/runs/:id
