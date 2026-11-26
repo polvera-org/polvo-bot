@@ -72,14 +72,14 @@ export type PolvoPresetId =
  */
 export const POLVO_PRESETS: Readonly<Record<PolvoPresetId, PolvoLook>> = {
   polvo: { color: POLVO.color, head: POLVO.head, accessory: POLVO.accessory },
-  scout: { color: "sun", head: "round", accessory: "glasses" },
-  pixel: { color: "rose", head: "wide", accessory: "beret" },
-  quill: { color: "lilac", head: "tall", accessory: "pencil" },
-  juno: { color: "leaf", head: "bulb", accessory: "cap" },
-  noor: { color: "coral", head: "round", accessory: "sprout" },
-  sweep: { color: "stone", head: "wide", accessory: "headset" },
-  bram: { color: "moss", head: "bell", accessory: "visor" },
-  wren: { color: "sand", head: "tall", accessory: "none" },
+  scout: { color: "sun", head: "drop", accessory: "glasses" },
+  pixel: { color: "rose", head: "heart", accessory: "beret" },
+  quill: { color: "lilac", head: "mushroom", accessory: "pencil" },
+  juno: { color: "leaf", head: "star", accessory: "cap" },
+  noor: { color: "coral", head: "cloud", accessory: "sprout" },
+  sweep: { color: "stone", head: "ghost", accessory: "headset" },
+  bram: { color: "moss", head: "squircle", accessory: "visor" },
+  wren: { color: "sand", head: "bean", accessory: "none" },
 };
 
 /** Saved avatar seeds that always get a preset. The lead agent is Polvo. */

@@ -83,6 +83,8 @@ export interface PolvoState {
   /** A look it took by itself, and when (in `t`) it ends. */
   glance: PolvoGaze;
   glanceUntil: number;
+  /** When (in `t`) it next glances somewhere by itself, so an avatar at rest is not a statue. */
+  nextGlance: number;
   /** How far each hand has turned toward the pointer. */
   reach: [PolvoReach, PolvoReach];
   /** Seconds into a hop, or -1. */
@@ -124,6 +126,7 @@ export function createPolvoState(
     pointer: null,
     glance: AHEAD,
     glanceUntil: 0,
+    nextGlance: 1.5 + rng() * 4,
     reach: noReach(),
     hopT: -1,
     emoteUntil: 0,
@@ -217,6 +220,12 @@ export function advancePolvo(state: PolvoState, dt: number): void {
 
   /* attention: the eyes chase the pointer (else a glance, else straight ahead), and a hand
      that has nothing else to do turns toward a pointer that is close */
+  if (!state.pointer && state.t >= state.nextGlance && state.t >= state.glanceUntil) {
+    const r = state.rng;
+    /* a quick look aside now and then, sometimes a long one, sometimes back to centre */
+    glancePolvo(state, r() < 0.25 ? AHEAD : [(r() - 0.5) * 1.6, (r() - 0.5) * 0.9], 0.6 + r() * 1.6);
+    state.nextGlance = state.glanceUntil + 1.2 + r() * 4.5;
+  }
   const to = state.pointer?.look ?? (state.t < state.glanceUntil ? state.glance : AHEAD);
   const lookK = 1 - Math.exp(-dt / 0.16);
   state.look = [lerp(state.look[0], to[0], lookK), lerp(state.look[1], to[1], lookK)];
