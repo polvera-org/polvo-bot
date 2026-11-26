@@ -229,7 +229,7 @@ describe("cards in the conversation", () => {
     shop();
     // Before any work: the branch and where it goes, calm, and nothing else.
     const line = await statusLine();
-    expect(line()).toHaveTextContent(/^agent\/\S+ → main$/);
+    await waitFor(() => expect(line()).toHaveTextContent(/^agent\/\S+ → main$/));
     expect(line()).not.toHaveClass("status-line--waiting");
     expect(line()).toHaveAccessibleName(/^Branch agent\/\S+, going into main\. Open the changes$/);
 

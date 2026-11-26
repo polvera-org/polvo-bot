@@ -254,7 +254,7 @@ describe("the status line on screen", () => {
       live: !r,
       prompt: null,
       sessionId,
-    }) as Row;
+    });
 
   function show(p: {
     session?: SessionDto | null;

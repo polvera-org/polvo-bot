@@ -255,16 +255,12 @@ export function ProposalChangesSheet({
       size="lg"
       title={`Changes in ${p.title}`}
       description={
-        waiting && diff.data
+        diff.data
           ? `${plural(files.length, "file")}, ${diff.data.branch} → ${diff.data.base} at ${diff.data.tipSha.slice(0, 12)}. Lines with + were added, lines with − were removed.`
           : undefined
       }
     >
-      {!waiting ? (
-        <p className="sheet-note" data-testid="changes-none">
-          {kept ? KEPT_NOTE : prHref ? SENT_NOTE : NONE_NOTE}
-        </p>
-      ) : diff.isPending ? (
+      {diff.isPending ? (
         <SkeletonList label="Loading the changes" rows={4} />
       ) : diff.isError ? (
         <Banner
@@ -336,7 +332,7 @@ export function WorkChangesSheet({
       size="lg"
       title={`Changes in ${branch}`}
       description={
-        waiting && diff.data
+        diff.data
           ? `${plural(files.length, "file")}${work.workspaceName ? ` in ${work.workspaceName}` : ""}. Lines with + were added, lines with − were removed.`
           : undefined
       }
