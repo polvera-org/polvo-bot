@@ -23,7 +23,10 @@ describe("open pull requests without asking", () => {
   it("the mock keeps the folder's switch, off by default, like the API", async () => {
     const { server } = shop();
     const id = WORKSPACE.caciSite;
-    const list = (await (await api(server, "/workspaces")).json()).items as { id: string; openPrsUnasked?: boolean }[];
+    const list = (await (await api(server, "/workspaces")).json()).items as {
+      id: string;
+      openPrsUnasked?: boolean;
+    }[];
     expect(list.find((w) => w.id === id)?.openPrsUnasked ?? false).toBe(false);
     const on = await api(server, `/workspaces/${id}`, {
       method: "PATCH",
@@ -37,12 +40,12 @@ describe("open pull requests without asking", () => {
     expect(bad.status).toBe(400);
   });
 
-  it("the chat's Open a pull request asks nothing: no sheet, a toast, the pull request opens", async () => {
+  it("the chat's Open a pull request asks nothing: no sheet, a toast, it opens", async () => {
     const u = user();
     const { server } = shop();
-    server.db.table<{ id: string; openPrsUnasked?: boolean }>(T.workspaces).update(WORKSPACE.caciSite, {
-      openPrsUnasked: true,
-    });
+    server.db
+      .table<{ id: string; openPrsUnasked?: boolean }>(T.workspaces)
+      .update(WORKSPACE.caciSite, { openPrsUnasked: true });
     await say(u, "Fix the date format in the footer");
     await idle();
     const card = await within(lastTurn()).findByTestId("changes-card");
@@ -57,7 +60,10 @@ describe("open pull requests without asking", () => {
     }[];
     expect(approvals.some((a) => a.kind === "pull_request" && a.status === "approved")).toBe(true);
     await waitFor(async () => {
-      const sessions = (await (await api(server, "/sessions")).json()).items as { changes: string; prUrl: string | null }[];
+      const sessions = (await (await api(server, "/sessions")).json()).items as {
+        changes: string;
+        prUrl: string | null;
+      }[];
       expect(sessions.some((s) => s.changes === "pr_open" && s.prUrl !== null)).toBe(true);
     });
   });
